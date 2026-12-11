@@ -1,0 +1,62 @@
+# Reserves the "vibegarden" name on npm with a placeholder that holds no code.
+# Runs only when started by hand from the Actions tab, with the NPM_TOKEN
+# repository secret (an npm granular token that can publish).
+name: Reserve npm name
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: Type vibegarden to publish the placeholder
+        required: true
+
+permissions: {}
+
+concurrency:
+  group: npm-publish
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: inputs.confirm == 'vibegarden'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+          registry-url: https://registry.npmjs.org
+
+      - name: Stop if the name is already taken
+        run: |
+          if npm view vibegarden name >/dev/null 2>&1; then
+            echo "::error::vibegarden already exists on npm"
+            exit 1
+          fi
+
+      - name: Write the placeholder
+        run: |
+          mkdir placeholder
+          cat > placeholder/package.json <<'EOF'
+          {
+            "name": "vibegarden",
+            "version": "0.0.1",
+            "description": "Reserved for VibeGarden: see your app's pages and tests as a living tree. Not yet released.",
+            "license": "Apache-2.0",
+            "files": ["README.md"]
+          }
+          EOF
+          cat > placeholder/README.md <<'EOF'
+          # vibegarden
+
+          Reserved for VibeGarden: see your app's pages and tests as a living tree.
+
+          Not yet released. This version contains no code.
+          EOF
+          npm pack --dry-run ./placeholder
+
+      - name: Publish
+        working-directory: placeholder
+        run: npm publish --access public
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}

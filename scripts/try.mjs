@@ -1,0 +1,226 @@
+// npm run try: set Vibegarden up in a fresh copy of the lab's app the way a
+// newcomer would, and check that it worked. For release day: day to day,
+// npm run lab -- init does the same from this checkout in seconds.
+//
+//   npm run try                 this checkout, without publishing: packed under a
+//                               one-off version and served by a local npm registry
+//                               (Verdaccio) for the length of the try
+//   npm run try -- --published  what is on npm now, after a release
+//   npm run try -- --agent      also one real Claude Code session with the bubble's
+//                               prompt, checked for a recorded change (costs tokens)
+//   npm run try -- --open       leave the app running at the end and open it
+//
+// Both modes run the same steps on a throwaway clone of the lab's app (npm
+// run lab, once, fetches it), outside this folder so no package resolves from
+// this checkout: npm ci, then `npx vibegarden init --yes`, then checks on what
+// init wrote, on the dev server, and on the version that was installed. Only
+// the registry npx and init's npm install read from differs. The app's own
+// dev server runs against the lab's stand-in backend, never its hosted one.
+import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { existsSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { createServer } from "node:net";
+import { homedir, tmpdir } from "node:os";
+import { basename, dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { readPairs } from "../src/pairs.mjs";
+
+const VERDACCIO = "verdaccio@6.11.4"; // 7.x needs Node 24
+const PROMPT = "Make one small change a visitor can see on the home page, your pick, and show it to me before and after.";
+const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+
+const argv = process.argv.slice(2);
+const flag = (name) => argv.includes(name);
+const known = new Set(["--published", "--agent", "--open", "--help", "-h"]);
+const unknown = argv.filter((a) => !known.has(a));
+if (flag("--help") || flag("-h") || unknown.length) {
+  console.log("Usage: npm run try [-- --published] [-- --agent] [-- --open]");
+  process.exit(unknown.length ? 1 : 0);
+}
+const published = flag("--published");
+const LAB = join(root, "lab");
+if (!existsSync(join(LAB, "lab.json")) || !existsSync(join(LAB, "upstream.git"))) stop("The try runs on the lab's app: run npm run lab once first, to fetch it.");
+const labConfig = JSON.parse(readFileSync(join(LAB, "lab.json"), "utf8"));
+// A fixed name, so its output folder (~/.vibegarden/lovable-try) is one known
+// place, apart from the lab's own
+const tryRoot = join(tmpdir(), "vibegarden-try-app");
+const app = join(tryRoot, "lovable-try");
+const output = join(homedir(), ".vibegarden", basename(app));
+
+// npm run sets npm_* variables (the project folder among them) that would
+// make npm in the app act on this repository: run without them
+const cleanEnv = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^npm_/i.test(k)));
+const children = new Set();
+let work = null, registry = null, keepApp = false;
+const kill = (proc) => { try { process.kill(-proc.child.pid, "SIGTERM"); } catch {} children.delete(proc.child); };
+function cleanup() {
+  for (const child of children) { try { process.kill(-child.pid, "SIGTERM"); } catch {} }
+  children.clear();
+  if (work) rmSync(work, { recursive: true, force: true });
+  if (!keepApp) for (const dir of [tryRoot, output]) rmSync(dir, { recursive: true, force: true });
+}
+process.on("SIGINT", () => { cleanup(); process.exit(130); });
+
+function stop(message) {
+  console.error(`\n${message}`);
+  cleanup();
+  process.exit(1);
+}
+function step(text) { console.log(`\n== ${text}`); }
+function run(cmd, args, { cwd = existsSync(app) ? app : root, env = cleanEnv, quiet = false } = {}) {
+  const out = spawnSync(cmd, args, { cwd, env, stdio: quiet ? "pipe" : "inherit", encoding: "utf8" });
+  if (out.status !== 0) stop(`${cmd} ${args.join(" ")} exited with ${out.status}.${quiet ? `\n${(out.stderr || out.stdout || "").trim().split("\n").slice(-12).join("\n")}` : ""}`);
+  return out.stdout?.trim() ?? "";
+}
+function background(cmd, args, { cwd, env }) {
+  const child = spawn(cmd, args, { cwd, env, detached: true, stdio: ["ignore", "pipe", "pipe"] });
+  let tail = "";
+  const keep = (b) => { tail = (tail + b).slice(-4000); };
+  child.stdout.on("data", keep); child.stderr.on("data", keep);
+  children.add(child);
+  return { child, tail: () => tail };
+}
+const freePort = () => new Promise((done) => {
+  const server = createServer().listen(0, "127.0.0.1", () => { const { port } = server.address(); server.close(() => done(port)); });
+});
+async function waitFor(url, seconds, proc) {
+  for (let i = 0; i < seconds * 4; i++) {
+    if (proc?.child.exitCode != null) return false;
+    try { if ((await fetch(url)).ok) return true; } catch {}
+    await new Promise((r) => setTimeout(r, 250));
+  }
+  return false;
+}
+
+// One-off version for an unpublished try: the next patch, marked as a try
+function tryVersion(version) {
+  const [major, minor, patch] = version.split(/[.-]/).map(Number);
+  const d = new Date(), two = (n) => String(n).padStart(2, "0");
+  return `${major}.${minor}.${patch + 1}-try.${d.getFullYear()}${two(d.getMonth() + 1)}${two(d.getDate())}${two(d.getHours())}${two(d.getMinutes())}${two(d.getSeconds())}`;
+}
+
+// Pack this checkout, give it the try version, and serve it from a local
+// registry that proxies every other package to npm
+async function localRegistry() {
+  work = await mkdtemp(join(tmpdir(), "vibegarden-try-"));
+  const version = tryVersion(JSON.parse(readFileSync(join(root, "package.json"), "utf8")).version);
+  step(`Packing this checkout as vibegarden ${version}`);
+  const tgz = run("npm", ["pack", "--silent", "--pack-destination", work], { cwd: root, quiet: true }).split("\n").at(-1);
+  await mkdir(join(work, "pkg"));
+  run("tar", ["-xzf", join(work, tgz), "-C", join(work, "pkg")], { quiet: true });
+  const pkgDir = join(work, "pkg", "package"), pkgFile = join(pkgDir, "package.json");
+  const pkg = JSON.parse(await readFile(pkgFile, "utf8"));
+  pkg.version = version;
+  await writeFile(pkgFile, `${JSON.stringify(pkg, null, 2)}\n`);
+
+  const port = await freePort(), url = `http://127.0.0.1:${port}/`;
+  await writeFile(join(work, "config.yaml"), [
+    `storage: ${join(work, "storage")}`,
+    "auth:", "  htpasswd:", `    file: ${join(work, "htpasswd")}`, "    max_users: 5",
+    "uplinks:", "  npmjs:", "    url: https://registry.npmjs.org/",
+    "packages:",
+    "  'vibegarden':", "    access: $all", "    publish: $authenticated", // never proxied: only the try version exists
+    "  '**':", "    access: $all", "    proxy: npmjs",
+    "log: { type: stdout, format: pretty, level: warn }", "",
+  ].join("\n"));
+  step(`Starting a local npm registry (${VERDACCIO}) at ${url}`);
+  registry = background("npx", ["--yes", VERDACCIO, "--config", join(work, "config.yaml"), "--listen", `127.0.0.1:${port}`], { cwd: work, env: cleanEnv });
+  if (!await waitFor(`${url}-/ping`, 90, registry)) stop(`The local registry didn't start. Its last lines:\n${registry.tail()}`);
+
+  const password = Math.random().toString(36).slice(2);
+  const res = await fetch(`${url}-/user/org.couchdb.user:try`, {
+    method: "PUT", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ name: "try", password, type: "user", roles: [], date: new Date().toISOString() }),
+  });
+  const { token } = await res.json().catch(() => ({}));
+  if (!token) stop(`The local registry refused a user (${res.status}).`);
+  const npmrc = join(work, "npmrc");
+  await writeFile(npmrc, `registry=${url}\n//127.0.0.1:${port}/:_authToken=${token}\n`);
+  run("npm", ["publish", pkgDir, "--tag", "latest", "--userconfig", npmrc, "--registry", url, "--loglevel=error"], { cwd: work, quiet: true });
+  console.log(`Published vibegarden ${version} there only.`);
+  return { version, env: { ...cleanEnv, npm_config_registry: url } };
+}
+
+const results = [];
+function check(ok, text, why = "") {
+  results.push({ ok, text });
+  console.log(`${ok ? "✓" : "✗"} ${text}${ok || !why ? "" : `: ${why}`}`);
+}
+const readText = (file) => { try { return readFileSync(join(app, file), "utf8"); } catch { return ""; } };
+
+// ---- the try
+const source = published ? { version: null, env: cleanEnv } : await localRegistry();
+if (published) {
+  source.version = run("npm", ["view", "vibegarden", "version"], { quiet: true });
+  console.log(`Trying vibegarden ${source.version}, the latest on npm.`);
+}
+
+step(`A fresh copy of the lab's app at ${labConfig.pin.slice(0, 7)}`);
+for (const dir of [tryRoot, output, join(homedir(), ".vibegarden", ".sessions", basename(app))]) rmSync(dir, { recursive: true, force: true });
+run("git", ["clone", "--quiet", "--no-checkout", join(LAB, "upstream.git"), app], { cwd: root, quiet: true });
+run("git", ["checkout", "--quiet", "--detach", labConfig.pin], { quiet: true });
+// Builders install with bun, which doesn't hold to peer ranges; the binaries
+// the app needs come as optional packages, so no install script runs
+run("npm", ["ci", "--ignore-scripts", "--legacy-peer-deps", "--no-audit", "--no-fund", "--loglevel=error"]);
+// npx keeps what it fetched and may run that instead of the version tried
+const npxCache = join(run("npm", ["config", "get", "cache"], { cwd: root, quiet: true }), "_npx");
+for (const dir of existsSync(npxCache) ? readdirSync(npxCache) : []) {
+  try { if (JSON.parse(readFileSync(join(npxCache, dir, "package.json"), "utf8")).dependencies?.vibegarden) rmSync(join(npxCache, dir), { recursive: true, force: true }); } catch {}
+}
+
+step("npx vibegarden init --yes");
+run("npx", ["--yes", "vibegarden", "init", "--yes", "--no-open"], { env: source.env });
+
+step("Checking what init did");
+const installed = (() => { try { return JSON.parse(readText("node_modules/vibegarden/package.json")).version; } catch { return null; } })();
+check(installed === source.version, `installed vibegarden ${source.version}`, installed ? `got ${installed}` : "not installed");
+check(/"vibegarden":\s*"\^/.test(readText("package.json")), "package.json has vibegarden as a devDependency");
+check(readText("vite.config.ts").includes("vibegarden"), "vite.config.ts has the plugin");
+check(readText("AGENTS.md").includes("<!-- vibegarden:start -->"), "AGENTS.md has the agent note");
+const hooks = (readText(".claude/settings.json").match(/node_modules\/vibegarden\/bin\/hook\.mjs/g) ?? []).length;
+check(hooks === 4, "Claude Code has the four hooks", `found ${hooks}`);
+check(existsSync(join(app, "node_modules/vibegarden/bin/hook.mjs")), "the hook script the hooks point at exists");
+
+step("Starting the app's own dev server, against the lab's stand-in backend");
+const [appPort, backendPort] = [await freePort(), await freePort()];
+const APP = `http://127.0.0.1:${appPort}`;
+background(process.execPath, [join(root, "scripts", "lab", "backend.mjs"), "--port", String(backendPort), "--seed", join(root, "scripts", "lab", "seed")], { cwd: root, env: cleanEnv });
+const standIn = { VITE_SUPABASE_URL: `http://127.0.0.1:${backendPort}`, VITE_SUPABASE_PUBLISHABLE_KEY: "lab-anon-key", VITE_SUPABASE_PROJECT_ID: "lab" };
+const dev = background("npm", ["run", "dev", "--", "--host", "127.0.0.1", "--port", String(appPort), "--strictPort"], { cwd: app, env: { ...cleanEnv, ...standIn, BROWSER: "none" } });
+const up = await waitFor(APP, 60, dev);
+check(up, `the app answers at ${APP}`, `its last lines:\n${dev.tail()}`);
+if (up) {
+  const get = async (path) => { try { const r = await fetch(APP + path); return { status: r.status, text: await r.text() }; } catch (e) { return { status: 0, text: String(e) }; } };
+  const garden = await get("/vibegarden/");
+  check(garden.status === 200 && /vibegarden/i.test(garden.text), "the garden answers at /vibegarden/", `status ${garden.status}`);
+  const bubble = await get("/vibegarden/bubble.js");
+  check(bubble.status === 200, "the bubble's script is served", `status ${bubble.status}`);
+  const page = await get("/");
+  check(page.text.includes("/vibegarden/bubble.js"), "the app's pages carry the bubble");
+  const status = await get("/vibegarden/status.json");
+  check(status.status === 200, "the bubble's status answers", `status ${status.status}`);
+}
+
+if (flag("--agent") && up) {
+  step("One Claude Code session with the bubble's prompt (this takes a few minutes)");
+  console.log(`> ${PROMPT}`);
+  const out = spawnSync("claude", ["-p", PROMPT, "--permission-mode", "acceptEdits"], { cwd: app, env: { ...cleanEnv, ...standIn }, encoding: "utf8", timeout: 15 * 60_000 });
+  const reply = `${out.stdout ?? ""}`.trim();
+  console.log(reply.split("\n").slice(-8).join("\n"));
+  const finished = (await readPairs(output)).some((pair) => pair.after);
+  check(/See it: http/.test(reply), "the agent ended with a See it address", out.error ? String(out.error) : "not in its reply");
+  check(finished, "a change was recorded before and after");
+}
+
+const failed = results.filter((r) => !r.ok).length;
+console.log(`\n${failed ? `${failed} of ${results.length} checks failed` : `All ${results.length} checks passed`} for vibegarden ${source.version}${published ? " from npm" : " from this checkout"}.`);
+if (flag("--open") && up && !failed) {
+  console.log(`The app is running at ${APP}: open it in a private window to see the bubble greet you. Stop with Ctrl-C.`);
+  if (registry) kill(registry); // the app no longer needs it
+  keepApp = true;
+  spawnSync("open", [APP]);
+  await new Promise(() => {});
+}
+cleanup();
+console.log("Removed the copy. To look around yourself: npm run lab -- init, then npm run lab.");
+process.exit(failed ? 1 : 0);
