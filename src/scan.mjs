@@ -1,0 +1,105 @@
+// Reads a web app's pages and journeys from its source. Pages come from the
+// framework's routing (src/routes); when no framework is recognised, they
+// are guessed from route strings and route regexes in the code, each with
+// the file and line it came from. Journeys are guessed from the code: guest
+// always; member when there is auth code; owner and collaborator as
+// contexts (the same account in a different relation to a record) when
+// there is ownership or collaboration code
+import ts from "typescript";
+import { readRoutes } from "./routes/index.mjs";
+import { byCodeUnit, lineOf } from "./routes/files.mjs";
+import { fileRoutesIn } from "./routes/code-routers.mjs";
+// Test sources, generated route trees and runner configs are not app code
+import { isSource } from "./source-files.mjs";
+
+// Ownership and collaboration count only as names in the code (ownerId,
+// isOwner, collaborators), never as words in text a person reads
+const OWNER_NAME = /^(?:is)?owner(?:s|id|_id|ids)?$/i;
+const COLLABORATOR_NAME = /^(?:is)?collaborators?(?:id|_id|ids)?$/i;
+const ASSET = /\.(?:svg|png|jpe?g|webp|gif|ico|css|json|pdf)(?:\?|$)/i;
+
+function routeFromRegex(raw) {
+  if (!raw.startsWith("/^\\/")) return null;
+  let body = raw.slice(1, raw.lastIndexOf("/"));
+  body = body.replace(/^\^/, "").replace(/\$$/, "").replace(/\\\//g, "/");
+  body = body.replace(/\(\[\^\/]\+\)/g, ":id").replace(/\(\.\*\)/g, ":path");
+  return /^\/[\w/:.-]+$/.test(body) ? body : null;
+}
+
+function routeValue(value) {
+  if (!value.startsWith("/") || value.startsWith("//") || value.length > 140 || /\s/.test(value) || ASSET.test(value)) return null;
+  if (/^\/(?:api|brand|assets|images|fonts)(?:\/|$)/.test(value)) return null;
+  if (value.includes("${")) return null;
+  const path = value.split(/[?#]/)[0].replace(/\/+$/, "") || "/";
+  return /^\/[\w/.:%-]*$/.test(path) ? path : null;
+}
+
+// The fallback: any string or regex in app code that looks like a page
+// address, plus TanStack file routes. Read from the first of the usual
+// source folders
+async function guessRoutes(ctx, sources, prefix) {
+  const base = ["apps/web/src", "src", "app", "pages"].find((dir) => sources.some((f) => f.startsWith(`${dir}/`)));
+  const files = base ? sources.filter((f) => f.startsWith(`${base}/`)) : sources;
+  const routes = new Map();
+  const add = (path, evidence) => {
+    const entry = routes.get(path) ?? { path, evidence: [], files: [] };
+    if (!entry.evidence.some((e) => e.file === evidence.file && e.line === evidence.line)) entry.evidence.push(evidence);
+    routes.set(path, entry);
+  };
+  for (const file of files) {
+    // Relative API fragments in a client helper are endpoints, not screens.
+    if (/\/(?:api|client)\.[cm]?[jt]sx?$/.test(file)) continue;
+    const source = await ctx.parse(file);
+    if (!source) continue;
+    const rel = prefix + file;
+    for (const r of await fileRoutesIn(file, source)) add(r.path, { file: rel, line: r.line, kind: "file-route" });
+    (function visit(node) {
+      if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && /^(?:create(?:Lazy)?FileRoute|getRouteApi)$/.test(node.expression.text)) return;
+      const route = ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node) ? routeValue(node.text) :
+        node.kind === ts.SyntaxKind.RegularExpressionLiteral ? routeFromRegex(node.getText(source)) : null;
+      if (route) add(route, { file: rel, line: lineOf(source, node), kind: node.kind === ts.SyntaxKind.RegularExpressionLiteral ? "regex" : "route-string" });
+      ts.forEachChild(node, visit);
+    })(source);
+  }
+  return { routes: [...routes.values()], read: files.length };
+}
+
+// Journeys from names in the code. Only files that mention an owner or a
+// collaborator are parsed, so the guess stays cheap on a large app
+async function guessRoles(ctx, sources, prefix) {
+  const evidence = { guest: [], member: [], owner: [], collaborator: [] };
+  for (const file of sources) {
+    const content = await ctx.read(file);
+    if (!content) continue;
+    if (/useSession|signInWithGoogle|storageState|authClient/.test(content)) evidence.member.push({ file: prefix + file, line: 1, kind: "auth-code" });
+    if (!/owner|collaborator/i.test(content)) continue;
+    const source = await ctx.parse(file), named = { owner: false, collaborator: false };
+    (function visit(node) {
+      if (ts.isIdentifier(node)) {
+        const [role, kind] = OWNER_NAME.test(node.text) ? ["owner", "ownership-code"] : COLLABORATOR_NAME.test(node.text) ? ["collaborator", "collaboration-code"] : [];
+        if (role && !named[role]) { named[role] = true; evidence[role].push({ file: prefix + file, line: lineOf(source, node), kind }); }
+      }
+      ts.forEachChild(node, visit);
+    })(source);
+  }
+  const roles = [{ name: "guest", kind: "account", evidence: evidence.guest }];
+  if (evidence.member.length) roles.push({ name: "member", kind: "account", evidence: evidence.member.slice(0, 4) });
+  if (evidence.owner.length) roles.push({ name: "owner", kind: "context", evidence: evidence.owner.slice(0, 4) });
+  if (evidence.collaborator.length) roles.push({ name: "collaborator", kind: "context", evidence: evidence.collaborator.slice(0, 4) });
+  return roles;
+}
+
+export async function scanRepository(repo, { app = null, readdir } = {}) {
+  const found = await readRoutes(repo, { app, readdir });
+  const prefix = found.app ? `${found.app}/` : "";
+  const sources = found.files.filter(isSource);
+  let routes = found.routes, guessed = false;
+  if (!routes.length) { routes = (await guessRoutes(found.ctx, sources, prefix)).routes; guessed = true; }
+  if (!routes.some((r) => r.path === "/")) routes.push({ path: "/", evidence: [], files: [] });
+  routes.sort((a, b) => byCodeUnit(a.path, b.path));
+  const roles = await guessRoles(found.ctx, sources, prefix);
+  const scan = { app: found.app, webRoot: found.app, frameworks: found.frameworks, guessed, filesScanned: sources.length, routes, roles };
+  // The app's files and parse cache, for reading its tests next; never saved
+  Object.defineProperty(scan, "ctx", { value: found.ctx, enumerable: false });
+  return scan;
+}

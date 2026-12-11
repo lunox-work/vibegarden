@@ -1,0 +1,201 @@
+// When each page's code last changed, read from git: no tokens, no network.
+// Read when the code is read, so the first snapshot carries it.
+//
+// A page's files are its page component files plus every file that only it
+// reaches through imports; a file two pages reach (a layout, a Button)
+// belongs to neither, so a shared change doesn't make every page look fresh.
+// Each file's time is its modified time while it has changes not committed
+// (the agent working now), else its last commit's. Outside git there are no
+// times: file dates alone would say a fresh clone changed everything.
+// Any failure means no times, never a failed run.
+import { spawn, execFile } from "node:child_process";
+import { stat } from "node:fs/promises";
+import { join } from "node:path";
+import { promisify } from "node:util";
+import ts from "typescript";
+import { resolveImport } from "./routes/imports.mjs";
+import { backendParts, pageParts } from "./behind.mjs";
+
+const exec = promisify(execFile);
+const SOURCE = /\.[cm]?[jt]sx?$/;
+const MAX_COMMITS = 5000, TIMEOUT_MS = 3000;
+// Literal pathspecs: a Next.js folder like [id] is a name, not a glob
+const GIT = ["-c", "core.quotePath=false", "--no-optional-locks", "--literal-pathspecs"];
+
+// Who made a commit, from its author and trailers. Agents by their known
+// marks; anyone else by the author's name
+const AGENTS = [
+  ["Lovable", (c) => /lovable|gpt-engineer/i.test(c.author + " " + c.email)],
+  ["Claude Code", (c) => /^co-authored-by:\s*claude\b/im.test(c.body) || /generated with \[?claude code/i.test(c.body) || /noreply@anthropic\.com/i.test(c.email)],
+  ["Cursor", (c) => /cursoragent@cursor\.com/i.test(c.email + " " + c.body)],
+  ["Copilot", (c) => /copilot/i.test(c.author) && /\[bot\]|github/i.test(c.author + c.email)],
+  ["Codex", (c) => /codex/i.test(c.author + " " + c.email) || /^co-authored-by:\s*codex\b/im.test(c.body)],
+  ["Replit", (c) => /^replit-commit-author:\s*agent/im.test(c.body)],
+  ["Bolt", (c) => /\bbolt\b.*\[bot\]/i.test(c.author)],
+];
+export function whoMade(commit) {
+  return AGENTS.find(([, test]) => test(commit))?.[0] ?? (commit.author || null);
+}
+
+// A commit's web address, from the repository's origin remote: GitHub,
+// GitLab and Bitbucket, over SSH or HTTPS. Anything else, or a remote with
+// no host we know, gives no link. A user name or token in an HTTPS remote is
+// never carried over
+const COMMIT_PATH = { "github.com": "commit", "gitlab.com": "-/commit", "bitbucket.org": "commits" };
+export function commitUrl(remote, commit) {
+  const r = String(remote ?? "").trim();
+  const m = r.match(/^(?:ssh:\/\/)?git@([^:/]+)[:/](.+?)(?:\.git)?\/?$/) ?? r.match(/^https?:\/\/(?:[^@/]+@)?([^/:]+)\/(.+?)(?:\.git)?\/?$/);
+  if (!m || !COMMIT_PATH[m[1]] || !/^[\w.-]+(\/[\w.-]+)+$/.test(m[2]) || !/^[0-9a-f]{4,40}$/.test(commit ?? "")) return null;
+  return `https://${m[1]}/${m[2]}/${COMMIT_PATH[m[1]]}/${commit}`;
+}
+
+// The files each route owns, as paths relative to the app folder. The map's
+// `reached` is every file any page reaches, its own or shared
+export async function pageFiles(ctx, routes, prefix = "") {
+  const fileSet = new Set(ctx.files);
+  const has = (f) => fileSet.has(f);
+  const imports = new Map();
+  async function importsOf(file) {
+    if (!imports.has(file)) {
+      const text = SOURCE.test(file) ? await ctx.read(file) : null;
+      const targets = [];
+      if (text) for (const { fileName } of ts.preProcessFile(text, true, true).importedFiles) {
+        const target = resolveImport(file, fileName, has, ctx.aliases ?? []);
+        if (target && !targets.includes(target)) targets.push(target);
+      }
+      imports.set(file, targets);
+    }
+    return imports.get(file);
+  }
+  const strip = (f) => (prefix && f.startsWith(prefix) ? f.slice(prefix.length) : f);
+  const reach = new Map(), reachedBy = new Map();
+  for (const route of routes) {
+    const own = (route.files ?? []).map(strip).filter(has);
+    const seen = new Set(own), queue = [...own];
+    while (queue.length) for (const next of await importsOf(queue.shift())) if (!seen.has(next)) { seen.add(next); queue.push(next); }
+    reach.set(route.path, { own, seen });
+    for (const f of seen) reachedBy.set(f, (reachedBy.get(f) ?? 0) + 1);
+  }
+  const owned = new Map();
+  for (const [path, { own, seen }] of reach) {
+    const files = new Set(own);
+    for (const f of seen) if (reachedBy.get(f) === 1) files.add(f);
+    if (files.size) owned.set(path, [...files]);
+  }
+  owned.reached = new Set(reachedBy.keys());
+  return owned;
+}
+
+// Commits newest first, each with the files it touched among `paths`.
+// Stops git as soon as every path has its commit
+function lastCommits(dir, paths, deadline) {
+  return new Promise((done) => {
+    const found = new Map(), want = new Set(paths);
+    if (!want.size) return done(found);
+    const git = spawn("git", [...GIT, "-C", dir, "log", "--relative", "--name-only", "--no-merges", `-n${MAX_COMMITS}`,
+      "--format=%x1e%h%x1f%ct%x1f%an%x1f%ae%x1f%B%x1d", "--", ...paths], { stdio: ["ignore", "pipe", "ignore"] });
+    const timer = setTimeout(() => git.kill(), Math.max(0, deadline - Date.now()));
+    let buffer = "", finished = false;
+    const finish = () => { if (finished) return; finished = true; clearTimeout(timer); git.kill(); done(found); };
+    const take = (record) => {
+      const end = record.indexOf("\x1d");
+      if (end < 0) return;
+      const [commit, ct, author, email, body = ""] = record.slice(0, end).split("\x1f");
+      const files = record.slice(end + 1).split("\n").map((l) => l.trim()).filter((f) => want.has(f));
+      if (!files.length) return;
+      const entry = { commit, at: Number(ct) * 1000, subject: body.split("\n")[0].trim(), by: whoMade({ author, email, body }), files };
+      for (const f of files) { found.set(f, entry); want.delete(f); }
+    };
+    git.stdout.setEncoding("utf8");
+    git.stdout.on("data", (chunk) => {
+      buffer += chunk;
+      const records = buffer.split("\x1e");
+      buffer = records.pop();
+      for (const r of records) take(r);
+      if (!want.size) finish();
+    });
+    git.on("error", finish);
+    git.on("close", () => { if (!finished) { take(buffer); finish(); } });
+  });
+}
+
+// Files with changes not committed, relative to dir. Porcelain paths are
+// the repository root's, so the app's prefix in the repository goes
+async function uncommittedFiles(dir, repoPrefix, timeout) {
+  const { stdout } = await exec("git", [...GIT, "-C", dir, "status", "--porcelain=v1", "-z", "--untracked-files=all", "--no-renames", "--", "."], { timeout, maxBuffer: 32 * 1024 * 1024 });
+  const files = new Set();
+  for (const entry of stdout.split("\0")) {
+    if (entry.length < 4 || entry[0] === "D" || entry[1] === "D") continue;
+    const path = entry.slice(3);
+    if (path.startsWith(repoPrefix)) files.add(path.slice(repoPrefix.length));
+  }
+  return files;
+}
+
+// scan: scanRepository's result. Returns route path → lastChange, or an
+// empty map
+export async function readLastChanges(scan, options) {
+  return (await readChanges(scan, options)).pages;
+}
+
+// Both dates for each page: `pages`, route path → lastChange, the newest
+// change to the page's own files; `behind`, route path → the newest change
+// to the backend parts its own files call (src/behind.mjs), with `through`
+// naming the part. Empty maps outside git or on any failure
+export async function readChanges(scan, { timeoutMs = TIMEOUT_MS } = {}) {
+  const pages = new Map(), behind = new Map();
+  const ctx = scan?.ctx;
+  if (!ctx) return { pages, behind };
+  const deadline = Date.now() + timeoutMs;
+  try {
+    const dir = ctx.root, prefix = scan.app ? `${scan.app}/` : "";
+    const [{ stdout: repoPrefix }, owned, remote] = await Promise.all([
+      exec("git", [...GIT, "-C", dir, "rev-parse", "--show-prefix"], { timeout: timeoutMs }),
+      pageFiles(ctx, scan.routes, prefix),
+      exec("git", [...GIT, "-C", dir, "remote", "get-url", "origin"], { timeout: timeoutMs }).then(({ stdout }) => stdout.trim(), () => null),
+    ]);
+    const parts = await backendParts(ctx, owned.reached);
+    const calls = await pageParts(ctx, owned, parts);
+    const all = [...new Set([...owned.values(), ...parts.map((p) => p.files)].flat())].sort();
+    if (!all.length) return { pages, behind };
+    const dirty = await uncommittedFiles(dir, repoPrefix.trim(), Math.max(1, deadline - Date.now()));
+    const fileTimes = new Map();
+    await Promise.all(all.filter((f) => dirty.has(f)).map(async (f) => {
+      const s = await stat(join(dir, f)).catch(() => null);
+      if (s) fileTimes.set(f, s.mtimeMs);
+    }));
+    const commits = await lastCommits(dir, all.filter((f) => !fileTimes.has(f)), deadline);
+    // The newest change among some files, in a lastChange's shape
+    const newest = (files) => {
+      let best = null;
+      for (const f of files) {
+        const at = fileTimes.get(f) ?? commits.get(f)?.at;
+        if (at != null && (!best || at > best.at)) best = { at, file: f };
+      }
+      if (!best) return null;
+      const commit = fileTimes.has(best.file) ? null : commits.get(best.file);
+      // How many of the files the same change touched: the same commit, or
+      // work not committed yet
+      const touched = commit ? files.filter((f) => !fileTimes.has(f) && commits.get(f) === commit).length : files.filter((f) => fileTimes.has(f)).length;
+      return {
+        at: new Date(best.at).toISOString(), file: prefix + best.file, files: touched,
+        ...(commit ? { commit: commit.commit, subject: commit.subject, by: commit.by, ...(commitUrl(remote, commit.commit) ? { url: commitUrl(remote, commit.commit) } : {}) } : { uncommitted: true }),
+      };
+    };
+    for (const [path, files] of owned) {
+      const change = newest(files);
+      if (change) pages.set(path, change);
+    }
+    for (const [path, used] of calls) {
+      let best = null;
+      for (const part of used) {
+        const change = newest(part.files);
+        if (change && (!best || change.at > best.at)) best = { ...change, through: { kind: part.kind, name: part.name } };
+      }
+      if (best) behind.set(path, best);
+    }
+  } catch {
+    return { pages: new Map(), behind: new Map() };
+  }
+  return { pages, behind };
+}

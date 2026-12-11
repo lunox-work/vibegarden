@@ -1,0 +1,202 @@
+{
+  "version": 1,
+  "manifest": {
+    "provider": "Clickstream sample",
+    "domain": "articles.example.org",
+    "from": "2025-01-01T00:00:00Z",
+    "to": "2025-02-01T00:00:00Z",
+    "timezone": "UTC",
+    "kind": "aggregates",
+    "metric": "requests",
+    "sample": "Small sample. Counts cover referrer pairs for five articles."
+  },
+  "rows": [
+    {
+      "type": "page",
+      "path": "/wiki/Indonesia",
+      "count": 2166
+    },
+    {
+      "type": "page",
+      "path": "/wiki/Johor",
+      "count": 3200
+    },
+    {
+      "type": "page",
+      "path": "/wiki/Kuala_Lumpur",
+      "count": 3271
+    },
+    {
+      "type": "page",
+      "path": "/wiki/Malaysia",
+      "count": 6898
+    },
+    {
+      "type": "page",
+      "path": "/wiki/Singapura",
+      "count": 1848
+    },
+    {
+      "type": "source",
+      "source": "No referrer reported",
+      "path": "/wiki/Indonesia",
+      "count": 978
+    },
+    {
+      "type": "source",
+      "source": "Other projects",
+      "path": "/wiki/Indonesia",
+      "count": 164
+    },
+    {
+      "type": "source",
+      "source": "Other referrers",
+      "path": "/wiki/Indonesia",
+      "count": 13
+    },
+    {
+      "type": "source",
+      "source": "Search engines",
+      "path": "/wiki/Indonesia",
+      "count": 792
+    },
+    {
+      "type": "source",
+      "source": "External sites",
+      "path": "/wiki/Johor",
+      "count": 14
+    },
+    {
+      "type": "source",
+      "source": "No referrer reported",
+      "path": "/wiki/Johor",
+      "count": 532
+    },
+    {
+      "type": "source",
+      "source": "Other projects",
+      "path": "/wiki/Johor",
+      "count": 110
+    },
+    {
+      "type": "source",
+      "source": "Search engines",
+      "path": "/wiki/Johor",
+      "count": 2199
+    },
+    {
+      "type": "source",
+      "source": "External sites",
+      "path": "/wiki/Kuala_Lumpur",
+      "count": 59
+    },
+    {
+      "type": "source",
+      "source": "No referrer reported",
+      "path": "/wiki/Kuala_Lumpur",
+      "count": 804
+    },
+    {
+      "type": "source",
+      "source": "Other projects",
+      "path": "/wiki/Kuala_Lumpur",
+      "count": 144
+    },
+    {
+      "type": "source",
+      "source": "Search engines",
+      "path": "/wiki/Kuala_Lumpur",
+      "count": 1918
+    },
+    {
+      "type": "source",
+      "source": "External sites",
+      "path": "/wiki/Malaysia",
+      "count": 98
+    },
+    {
+      "type": "source",
+      "source": "No referrer reported",
+      "path": "/wiki/Malaysia",
+      "count": 2168
+    },
+    {
+      "type": "source",
+      "source": "Other projects",
+      "path": "/wiki/Malaysia",
+      "count": 844
+    },
+    {
+      "type": "source",
+      "source": "Search engines",
+      "path": "/wiki/Malaysia",
+      "count": 2919
+    },
+    {
+      "type": "source",
+      "source": "External sites",
+      "path": "/wiki/Singapura",
+      "count": 29
+    },
+    {
+      "type": "source",
+      "source": "No referrer reported",
+      "path": "/wiki/Singapura",
+      "count": 463
+    },
+    {
+      "type": "source",
+      "source": "Other projects",
+      "path": "/wiki/Singapura",
+      "count": 174
+    },
+    {
+      "type": "source",
+      "source": "Search engines",
+      "path": "/wiki/Singapura",
+      "count": 1075
+    },
+    {
+      "type": "transition",
+      "from": "/wiki/Indonesia",
+      "to": "/wiki/Malaysia",
+      "count": 32
+    },
+    {
+      "type": "transition",
+      "from": "/wiki/Indonesia",
+      "to": "/wiki/Singapura",
+      "count": 15
+    },
+    {
+      "type": "transition",
+      "from": "/wiki/Johor",
+      "to": "/wiki/Malaysia",
+      "count": 15
+    },
+    {
+      "type": "transition",
+      "from": "/wiki/Kuala_Lumpur",
+      "to": "/wiki/Malaysia",
+      "count": 23
+    },
+    {
+      "type": "transition",
+      "from": "/wiki/Malaysia",
+      "to": "/wiki/Indonesia",
+      "count": 51
+    },
+    {
+      "type": "transition",
+      "from": "/wiki/Malaysia",
+      "to": "/wiki/Kuala_Lumpur",
+      "count": 55
+    },
+    {
+      "type": "transition",
+      "from": "/wiki/Malaysia",
+      "to": "/wiki/Singapura",
+      "count": 33
+    }
+  ]
+}

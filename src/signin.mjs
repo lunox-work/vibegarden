@@ -1,0 +1,96 @@
+// `vibegarden signin [who]`: opens a headed Chrome on the running app, waits
+// for the person to sign in, and saves the browser state (cookies, storage,
+// IndexedDB) as a journey every later run walks. The file holds session
+// credentials: it is written 0600 into ~/.vibegarden/.sessions/<repo>/,
+// outside the output folder, and never copied into it.
+// Signed in means the app's session endpoint (default /api/auth/get-session,
+// override with --session-path) answers with a user id
+import { chmod, mkdir, readdir, readFile } from "node:fs/promises";
+import { homedir } from "node:os";
+import { basename, join, resolve } from "node:path";
+import { optionalImport } from "./optional.mjs";
+import { roleLabel } from "./tests/plain.mjs";
+
+export const SIGNIN_USAGE = "vibegarden signin [who] [--url http://localhost:PORT] [--session-path /api/auth/get-session]";
+const NAME = /^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$/;
+
+// The dot keeps it apart from output folders, which are ~/.vibegarden/<repo>
+export const sessionsDir = (repo) => process.env.VIBEGARDEN_SESSIONS
+  ? join(resolve(process.env.VIBEGARDEN_SESSIONS), basename(resolve(repo)))
+  : join(homedir(), ".vibegarden", ".sessions", basename(resolve(repo)));
+
+// Every sign-in saved for this app, as roles: { name, storageState }
+export async function savedRoles(repo) {
+  const dir = sessionsDir(repo);
+  const names = await readdir(dir).catch(() => []);
+  return names.filter((file) => file.endsWith(".json") && NAME.test(file.slice(0, -5))).sort()
+    .map((file) => ({ name: file.slice(0, -5), storageState: join(dir, file) }));
+}
+
+// The journeys a command walks: the role config's, then each saved sign-in
+// the config doesn't name. A config role laid over a saved sign-in of the
+// same name keeps its session unless it names another file, so the config
+// can add a user, a label, startPaths and verifyText to a sign-in
+export async function journeyRoles(repo, configPath = null) {
+  const config = configPath ? JSON.parse(await readFile(resolve(configPath), "utf8")) : {};
+  const configured = Array.isArray(config.roles) ? config.roles : [];
+  const saved = await savedRoles(repo);
+  const merged = configured.map((role) => ({ ...saved.find((s) => s.name === role.name), ...role }));
+  return [...merged, ...saved.filter((s) => !configured.some((c) => c.name === s.name))];
+}
+
+export function parseSigninArgs(argv) {
+  const opt = { who: null, url: null, sessionPath: "/api/auth/get-session", help: false };
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i];
+    if (arg === "--help" || arg === "-h") opt.help = true;
+    else if (arg === "--url" || arg === "--session-path") {
+      const value = argv[++i];
+      if (!value || value.startsWith("--")) throw new Error(`${arg} needs a value`);
+      opt[arg === "--url" ? "url" : "sessionPath"] = value;
+    } else if (!arg.startsWith("-") && !opt.who) opt.who = arg;
+    else throw new Error(`unknown argument ${arg}\nusage: ${SIGNIN_USAGE}`);
+  }
+  opt.who ??= "member";
+  if (!opt.help && (!NAME.test(opt.who) || opt.who === "guest")) throw new Error(`${opt.who} can't name a sign-in: use lowercase letters, digits and dashes, like member or admin`);
+  return opt;
+}
+
+export async function signin(argv, { dir = process.cwd(), log = console.log } = {}) {
+  const opt = parseSigninArgs(argv);
+  if (opt.help) { log(SIGNIN_USAGE); return; }
+  const { findApp, runningApp } = await import("./host/proxy.mjs");
+  const target = opt.url ? await findApp(opt.url, dir) : await runningApp(dir);
+  if (!target) throw new Error("Your app isn't running. Start your dev server, or pass --url.");
+  const file = join(sessionsDir(dir), `${opt.who}.json`);
+  const { chromium } = await optionalImport("playwright");
+  const browser = await chromium.launch({ channel: "chrome", headless: false });
+  const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+  const page = await context.newPage();
+  try {
+    await page.goto(target.href);
+    log("Sign in using the opened browser window. Waiting up to five minutes for a local app session.");
+    const deadline = Date.now() + 5 * 60_000;
+    let session = false;
+    while (Date.now() < deadline && !page.isClosed()) {
+      try {
+        session = await page.evaluate(async (path) => {
+          const response = await fetch(path, { credentials: "include" });
+          if (!response.ok) return false;
+          const value = await response.json();
+          return Boolean(value?.user?.id);
+        }, opt.sessionPath);
+        if (session) break;
+      } catch { /* OAuth has navigated away; retry when it returns */ }
+      await new Promise((done) => setTimeout(done, 1000));
+    }
+    if (!session) throw new Error("No signed-in local session was detected within five minutes");
+    await mkdir(sessionsDir(dir), { recursive: true, mode: 0o700 });
+    await context.storageState({ path: file, indexedDB: true });
+    await chmod(file, 0o600);
+    log(`Signed in: every run now walks ${roleLabel({ name: opt.who })}.`);
+    log(`Kept privately in ${file}`);
+  } finally {
+    await browser.close();
+  }
+}

@@ -1,0 +1,67 @@
+{
+  "name": "vibegarden",
+  "version": "0.5.0",
+  "description": "Grow an evidence-backed garden of a web app's pages and tests from its repository",
+  "type": "module",
+  "bin": {
+    "vibegarden": "bin/vibegarden.mjs"
+  },
+  "exports": {
+    ".": "./src/garden.mjs",
+    "./vite": {
+      "types": "./src/host/vite.d.mts",
+      "default": "./src/host/vite.mjs"
+    },
+    "./next": {
+      "types": "./src/host/next.d.mts",
+      "default": "./src/host/next.mjs"
+    },
+    "./next/preview": {
+      "types": "./src/host/next-preview.d.mts",
+      "default": "./src/host/next-preview.mjs"
+    },
+    "./package.json": "./package.json"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.mjs",
+    "test:unit": "node --test test/cli.test.mjs test/scan.test.mjs test/routes.test.mjs test/found.test.mjs test/garden.test.mjs test/graph.test.mjs test/tests.test.mjs test/plain.test.mjs test/prompts.test.mjs test/captions.test.mjs test/history.test.mjs test/output.test.mjs test/change.test.mjs test/skill.test.mjs test/install.test.mjs test/optional.test.mjs test/notes.test.mjs test/hooks.test.mjs test/last-change.test.mjs",
+    "preview": "node scripts/preview.mjs",
+    "install:local": "node scripts/install-local.mjs",
+    "try": "node scripts/try.mjs",
+    "lab": "node scripts/lab.mjs"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "typescript": "^5.9.3"
+  },
+  "files": [
+    "bin/",
+    "src/",
+    "scripts/install-local.mjs",
+    "skills/vibegarden/",
+    "NOTICE"
+  ],
+  "license": "Apache-2.0",
+  "homepage": "https://github.com/lunox-work/vibegarden#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/lunox-work/vibegarden.git"
+  },
+  "keywords": [
+    "testing",
+    "playwright",
+    "vite",
+    "nextjs",
+    "agent-skills",
+    "lovable",
+    "bolt",
+    "replit"
+  ],
+  "devDependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "playwright": "^1.57.0",
+    "vite": "^6.4.6"
+  }
+}

@@ -1,0 +1,49 @@
+// The repository's files, walked in a fixed order: names are compared by
+// code unit, never by locale, so the same tree gives the same list on every
+// machine whatever order the file system returns
+import { readdir as fsReaddir, readFile } from "node:fs/promises";
+import { join, relative, sep } from "node:path";
+import ts from "typescript";
+
+import { SKIP_DIRS } from "../source-files.mjs";
+export { SKIP_DIRS };
+export const byCodeUnit = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
+
+// Every file under root as a "/" path relative to it. Hidden folders
+// (.git, .next, .svelte-kit, .vibegarden) and SKIP_DIRS are left out
+export async function walk(root, { limit = 20000, readdir = fsReaddir } = {}) {
+  const found = [];
+  async function at(dir) {
+    let entries;
+    try { entries = await readdir(dir, { withFileTypes: true }); } catch { return; }
+    entries = [...entries].sort((a, b) => byCodeUnit(a.name, b.name));
+    for (const entry of entries) {
+      if (found.length >= limit) return;
+      if (entry.isDirectory()) {
+        if (!entry.name.startsWith(".") && !SKIP_DIRS.has(entry.name)) await at(join(dir, entry.name));
+      } else if (entry.isFile()) found.push(relative(root, join(dir, entry.name)).split(sep).join("/"));
+    }
+  }
+  await at(root);
+  return found;
+}
+
+// What adapters read the app through: its file list, and cached reads and
+// parses, so a file two adapters need is read once
+export function appContext(root, files) {
+  const texts = new Map(), trees = new Map();
+  const read = async (file) => {
+    if (!texts.has(file)) texts.set(file, await readFile(join(root, file), "utf8").catch(() => null));
+    return texts.get(file);
+  };
+  const parse = async (file) => {
+    if (!trees.has(file)) {
+      const text = await read(file);
+      trees.set(file, text == null ? null : ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, /x$/.test(file) ? ts.ScriptKind.TSX : ts.ScriptKind.TS));
+    }
+    return trees.get(file);
+  };
+  return { root, files, has: (file) => files.includes(file), read, parse };
+}
+
+export const lineOf = (source, node) => source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1;
