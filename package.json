@@ -1,6 +1,6 @@
 {
   "name": "vibegarden",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "description": "Draw a web app's pages as a tree from its repository, with a picture of each and when it last changed",
   "type": "module",
   "bin": {
