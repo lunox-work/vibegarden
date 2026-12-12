@@ -6,6 +6,7 @@
 //     back to the frame proxy, which writes it into the saved sign-in
 //   - The garden hears that the app's page started, and each move to
 //     another address, through postMessage to its own origin alone
+//   - Asked by the garden, it answers with the parts on screen (Edit page)
 (() => {
   const me = document.currentScript;
   let config;
@@ -53,6 +54,15 @@
   }
   addEventListener("popstate", moved);
   addEventListener("hashchange", moved);
+  // Edit page: the garden asks for the parts on screen, and hears them from
+  // collectParts (src/elements.mjs), which the proxy puts around this script
+  addEventListener("message", (e) => {
+    const ask = e.data;
+    if (e.source !== window.parent || !(config.parents ?? []).includes(e.origin) || ask?.vibegarden !== "garden" || ask.type !== "parts") return;
+    let raw = null;
+    try { if (typeof collectParts === "function") raw = collectParts(config.cap); } catch {}
+    try { window.parent.postMessage({ vibegarden: "frame", type: "parts", id: ask.id, raw }, e.origin); } catch {}
+  });
   // Started: the app's own scripts have run and drawn once
   const started = () => requestAnimationFrame(() => requestAnimationFrame(() => { last = where(); tell({ type: "started", path: last }); }));
   if (document.readyState === "loading") addEventListener("DOMContentLoaded", started, { once: true });

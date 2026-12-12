@@ -5,11 +5,13 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createServer, request } from "node:http";
 import { connect } from "node:net";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createFrameProxy, frameSignin, SEED_COOKIE, SEED_PATH } from "../src/host/frame.mjs";
 import { updateSaved } from "../src/signin.mjs";
+import { PART_CAP } from "../src/notes.mjs";
+import { createHost } from "../src/host/core.mjs";
 
 // A small app: an HTML page, a script, a redirect to its own address, a
 // cookie with a Domain, and a websocket that answers with the Host it got
@@ -84,7 +86,8 @@ test("a journey's host goes to the app with the app's own Host, and its pages ca
   assert.equal(app.seen.at(-1).origin, app.origin, "and its own Origin");
   assert.match(page.text, /^<!doctype html><html><head><script data-vibegarden="[^"]*">/);
   const config = JSON.parse(/data-vibegarden="([^"]*)"/.exec(page.text)[1].replace(/&quot;/g, '"').replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&"));
-  assert.deepEqual(config, { journey: "guest", storage: [], post: null, parents: ["http://localhost:5173"] });
+  assert.deepEqual(config, { journey: "guest", storage: [], post: null, parents: ["http://localhost:5173"], cap: PART_CAP });
+  assert.match(page.text, /const collectParts = function collectParts\(cap\)/, "the parts collector, for Edit page");
   assert.equal(page.headers["content-security-policy"], undefined);
   assert.equal(page.headers["x-frame-options"], undefined);
   assert.equal(page.headers["set-cookie"], undefined, "Visitor gets no sign-in");
@@ -184,4 +187,51 @@ test("websockets reach the app with its own Host and Origin", async (t) => {
   assert.match(answer, /^HTTP\/1\.1 101/);
   assert.match(answer, new RegExp(`x-host: ${new URL(app.origin).host.replace(/\./g, "\\.")}`));
   assert.match(answer, new RegExp(`x-origin: ${app.origin.replace(/[.:/]/g, "\\$&")}`));
+});
+
+// Edit page on a live page: the parts the frame read, placed in the code by
+// the host through the app's own source maps
+const B64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+const vlq = (n) => { let v = n < 0 ? (-n << 1) | 1 : n << 1, s = ""; do { let d = v & 31; v >>>= 5; if (v) d |= 32; s += B64[d]; } while (v); return s; };
+const inlineMap = (source, [gl, gc], [ol, oc]) => `//# sourceMappingURL=data:application/json;base64,${Buffer.from(JSON.stringify({ version: 3, sources: [source], names: [], mappings: ";".repeat(gl - 1) + [gc - 1, 0, ol - 1, oc - 1].map(vlq).join("") })).toString("base64")}`;
+
+test("POST /vibegarden/parts places a frame's parts in the code, reading modules only at the app's address", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "vibegarden-parts-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await mkdir(join(root, "src", "components"), { recursive: true });
+  await writeFile(join(root, "src", "components", "PlanCard.tsx"), "export function PlanCard() {}\n");
+  const read = [];
+  const app = createServer((req, res) => {
+    read.push(req.url);
+    res.writeHead(200, { "content-type": "text/javascript" });
+    res.end(`export const Plan = 1;\n${inlineMap("/src/components/PlanCard.tsx", [1, 1], [24, 3])}`);
+  });
+  await new Promise((done) => app.listen(0, "127.0.0.1", done));
+  t.after(() => app.close());
+  const appOrigin = `http://127.0.0.1:${app.address().port}`;
+  const host = createHost({ repo: root, out: join(root, "out"), garden: { start: async () => {}, subscribe: () => () => {}, close() {}, graph: null, stage: null, state: {}, appAddress: async () => appOrigin } });
+  t.after(() => host.close());
+  const server = createServer((req, res) => { if (!host.handleNode(req, res)) { res.writeHead(404); res.end(); } });
+  await new Promise((done) => server.listen(0, "127.0.0.1", done));
+  t.after(() => server.close());
+  const base = `http://127.0.0.1:${server.address().port}/vibegarden`;
+  const framePort = (await (await fetch(`${base}/frame`)).json()).port;
+  assert.ok(framePort, "the frame proxy started");
+
+  const item = (url) => ({ tag: "button", role: "button", name: "Choose Pro", box: [10, 20, 100, 30], url, line: 1, col: 1 });
+  const raw = { viewport: [1280, 800], items: [item(`http://guest.localhost:${framePort}/src/components/PlanCard.tsx?t=1`), item("http://example.com/evil.js"), item(`http://guest.localhost:${framePort + 1}/x.js`)] };
+  const post = (body, type = "application/json") => fetch(`${base}/parts`, { method: "POST", headers: { "content-type": type }, body });
+  const answer = await post(JSON.stringify({ raw }));
+  assert.equal(answer.status, 200);
+  const { elements } = await answer.json();
+  assert.equal(elements.items[0].file, "src/components/PlanCard.tsx");
+  assert.equal(elements.items[0].line, 24);
+  assert.equal(elements.items[1].file, undefined, "another site's module is never read");
+  assert.equal(elements.items[2].file, undefined, "nor another port's");
+  assert.deepEqual(read, ["/src/components/PlanCard.tsx?t=1"], "only the app's own module, at the app's address");
+
+  assert.equal((await post(JSON.stringify({ raw }), "text/plain")).status, 415, "JSON only");
+  assert.equal((await post("{")).status, 400);
+  assert.equal((await post(JSON.stringify({ raw: { items: 1 } }))).status, 400);
+  assert.equal((await fetch(`${base}/parts`)).status, 405);
 });

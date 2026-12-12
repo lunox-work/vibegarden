@@ -155,6 +155,22 @@ test("notes make one request: each page, its part, where it is in the code and o
   assert.equal(cleanNote({ ...notes[0], size: "watch" }).size, "desktop");
 });
 
+test("a note picked on the live page says so, names no picture, and keeps when it was picked", () => {
+  const { graph, notes } = noted();
+  const c = promptContext(graph);
+  const live = { ...notes[0], shot: null, live: "2026-12-12T10:30:00.000Z" };
+  assert.equal(cleanNote(live).live, "2026-12-12T10:30:00.000Z");
+  assert.equal(cleanNote({ ...live, live: "soon" }).live, undefined, "a time that isn't one is dropped");
+  assert.equal("live" in cleanNote(notes[0]), false);
+  const alone = notesPrompt(c, [cleanNote(live), cleanNote({ ...live, live: "2026-12-11T08:00:00.000Z" })], { at: graph.generatedAt });
+  assert.match(alone, /^Make these changes to the app\. Each note points at one part of a page, picked on the live page on 12 Dec\. The code may have moved since/);
+  assert.doesNotMatch(alone, /Picture:/);
+  const mixed = notesPrompt(c, [cleanNote(notes[0]), cleanNote(live)], { at: graph.generatedAt });
+  assert.match(mixed, /picked on a picture taken on 8 Dec or on the live page\./);
+  assert.equal(mixed.match(/Picture:/g).length, 1, "only the picture's note names it");
+  assert.match(notesPrompt(c, [cleanNote(notes[0]), cleanNote(live)]), /picked on a picture taken earlier or on the live page\./);
+});
+
 test("the host builds the same request from notes, names pictures only for a local agent, and refuses notes it can't place", async () => {
   const { graph, notes } = noted();
   const garden = { graph, state: {} };

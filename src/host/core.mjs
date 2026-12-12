@@ -30,6 +30,7 @@ import { status } from "../status.mjs";
 import { devMode, devToolsOn, watchViewer } from "./dev.mjs";
 import { createDevTools, DEV_HEADER } from "./dev-tools.mjs";
 import { createFrameProxy } from "./frame.mjs";
+import { resolveParts } from "../elements.mjs";
 
 export const BASE = "/vibegarden";
 export const PREVIEW_NOTICE = "Anyone with this preview link can see this garden.";
@@ -127,6 +128,28 @@ export function createHost({
     frames.allowParent(origin);
     return JSON.stringify({ port, journeys: await frames.journeys(app) });
   }
+  // Edit page on a live page: the parts the frame read, placed in the code
+  // through the app's source maps. A module is read only at the app's own
+  // address (a frame's address stands for it); JSON only, so a page on
+  // another site can't send this without asking first
+  async function partsBody(type, text) {
+    if (!/^application\/json\b/i.test(type ?? "")) return { status: 415, body: { ok: false } };
+    let raw;
+    try { raw = JSON.parse(text).raw; } catch { return { status: 400, body: { ok: false } }; }
+    if (!raw || typeof raw !== "object" || !Array.isArray(raw.items)) return { status: 400, body: { ok: false } };
+    const app = await garden.appAddress?.();
+    if (!app) return { status: 200, body: { ok: true, elements: null } };
+    const get = async (url) => {
+      const at = frames.appUrlOf(url, app);
+      if (!at) return null;
+      const answer = await fetch(at, { signal: AbortSignal.timeout(5000) });
+      return answer.ok ? answer.text() : null;
+    };
+    const scanApp = garden.state.scan?.app;
+    const elements = await resolveParts(raw, scanApp ? [repo, join(repo, scanApp)] : repo, get);
+    return { status: 200, body: { ok: true, elements } };
+  }
+  const PARTS_MAX = 2 * 1024 * 1024;
   const eventOf = (s) => `data: ${JSON.stringify({ seq: s.seq, stage: s.stage, notice, graph: s.graph, ...(traffic ? { traffic } : {}), ...(dev ? { dev: dev.id } : {}), ...timings() })}\n\n`;
 
   function route({ method, path, host, address }) {
@@ -138,6 +161,7 @@ export function createHost({
     if (callback) return { type: "agent-callback", provider: callback[1] };
     const devAction = devTools && /^\/dev\/([a-z]+)$/.exec(rest)?.[1];
     if (devAction) return { type: "dev", action: devAction, method };
+    if (rest === "/parts" && frames) return method === "POST" ? { type: "parts" } : { type: "not-allowed" };
     if (method !== "GET" && method !== "HEAD") return { type: "not-allowed" };
     if (rest === "" || rest === "/" || rest === "/index.html") return { type: "page" };
     if (rest === "/events" || rest === "/events/") return { type: "events" };
@@ -155,7 +179,7 @@ export function createHost({
   }
 
   const page = async () => renderHtml((await Promise.all([firstGraph(), trafficReady]))[0], {
-    traffic, live: { events: `${BASE}/events`, media: `${BASE}/media/`, ...(frames ? { frame: `${BASE}/frame` } : {}), ...(agents ? { agents: { url: `${BASE}/agent`, token: agents.token } } : {}), ...(dev ? { dev: dev.id } : {}), ...(devTools ? { devTools: { url: `${BASE}/dev/`, token: devTools.token, header: DEV_HEADER, lab: devTools.lab } } : {}) },
+    traffic, live: { events: `${BASE}/events`, media: `${BASE}/media/`, ...(frames ? { frame: `${BASE}/frame`, parts: `${BASE}/parts` } : {}), ...(agents ? { agents: { url: `${BASE}/agent`, token: agents.token } } : {}), ...(dev ? { dev: dev.id } : {}), ...(devTools ? { devTools: { url: `${BASE}/dev/`, token: devTools.token, header: DEV_HEADER, lab: devTools.lab } } : {}) },
   });
   // Answers at once, even while the garden is still growing
   const statusBody = async () => JSON.stringify(status({ graph: garden.graph, stage: garden.stage }));
@@ -195,6 +219,15 @@ export function createHost({
     }
     if (decision.type === "page") { page().then((html) => send(200, "text/html; charset=utf-8", html), () => send(TEXT.failed[0], "text/plain; charset=utf-8", TEXT.failed[1])); return true; }
     if (decision.type === "status") { statusBody().then((body) => send(200, "application/json; charset=utf-8", body), () => send(TEXT.failed[0], "text/plain; charset=utf-8", TEXT.failed[1])); return true; }
+    if (decision.type === "parts") {
+      (async () => {
+        let size = 0;
+        const chunks = [];
+        for await (const chunk of req) { size += chunk.length; if (size > PARTS_MAX) return { status: 413, body: { ok: false } }; chunks.push(chunk); }
+        return partsBody(req.headers["content-type"], Buffer.concat(chunks).toString("utf8"));
+      })().then(({ status, body }) => send(status, "application/json; charset=utf-8", JSON.stringify(body)), () => send(500, "application/json; charset=utf-8", JSON.stringify({ ok: false })));
+      return true;
+    }
     if (decision.type === "frame") { frameBody(`${req.socket?.encrypted ? "https" : "http"}://${req.headers.host}`).then((body) => send(200, "application/json; charset=utf-8", body), () => send(TEXT.failed[0], "text/plain; charset=utf-8", TEXT.failed[1])); return true; }
     if (decision.type === "bubble") { bubbleBody().then((body) => send(200, "text/javascript; charset=utf-8", body), () => send(404, "text/plain; charset=utf-8", TEXT.missing[1])); return true; }
     if (decision.type === "file") {
@@ -249,6 +282,11 @@ export function createHost({
     if (decision.type === "status") {
       try { return new Response(head ? null : await statusBody(), { headers: headers("application/json; charset=utf-8") }); }
       catch { return text(TEXT.failed); }
+    }
+    if (decision.type === "parts") {
+      const text = await request.text().catch(() => "");
+      const { status, body } = text.length > PARTS_MAX ? { status: 413, body: { ok: false } } : await partsBody(request.headers.get("content-type"), text).catch(() => ({ status: 500, body: { ok: false } }));
+      return new Response(JSON.stringify(body), { status, headers: headers("application/json; charset=utf-8") });
     }
     if (decision.type === "frame") {
       try { return new Response(head ? null : await frameBody(`${url.protocol}//${request.headers.get("host") ?? url.host}`), { headers: headers("application/json; charset=utf-8") }); }

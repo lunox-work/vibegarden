@@ -4,8 +4,11 @@
 // the pointer is outlined and named, a click pins it with a numbered note,
 // and the notes strip turns every note into one request, copied or handed
 // to an agent. Notes are kept in this browser, with a copy of their part,
-// so a reload or a live snapshot keeps them as they were.
-// Spec: docs/specs/2026-12-10-point-and-ask-design.md
+// so a reload or a live snapshot keeps them as they were. Over a live page
+// the parts are read from the running app instead (frame.js), and a note
+// keeps the time it was picked in place of a picture.
+// Spec: docs/specs/2026-12-10-point-and-ask-design.md,
+// docs/specs/2026-12-12-live-edit-page-design.md
 const NOTES_KEY = `vibegarden:${graph.name}:notes`;
 let pointing = false;
 // The note whose card is open, and the picture's overlay drawn now
@@ -59,27 +62,36 @@ function placeBox(div, box, [vw, vh]) {
   div.style.width = pct(box[2], vw); div.style.height = pct(box[3], vh);
 }
 
-// Called by frameFor for a page's picture
-function attachParts(frame, img, node) {
-  const found = partsFor(node);
-  if (!found) return;
-  const layer = el("div", "parts");
+// A view is where parts are drawn: `frame` holds its layer and note card,
+// rect() is where the page is drawn inside it, and the map's viewport (or
+// vp) is the page's own size. A picture's view or the live frame's
+function mountParts(view) {
+  const { frame, layer } = view;
   layer.setAttribute("role", "group");
   layer.setAttribute("aria-label", "Parts of this page");
-  const view = { node, frame, img, layer, ...found, hover: null };
   partsView = view;
   frame.append(layer);
-  if (pointing && !found.map) frame.append(el("p", "frame-note parts-note", found.why));
-  const layout = () => {
-    const r = pictureRect(img);
+  view.layout = () => {
+    const r = view.rect();
     layer.hidden = !r;
     if (!r) return;
     Object.assign(layer.style, { left: `${r.x}px`, top: `${r.y}px`, width: `${r.w}px`, height: `${r.h}px` });
     placeNoteCard(view);
   };
-  if (img.complete) requestAnimationFrame(layout); else img.addEventListener("load", layout, { once: true });
-  new ResizeObserver(layout).observe(frame);
+  const watch = new ResizeObserver(() => { if (layer.isConnected) view.layout(); else if (partsView !== view) watch.disconnect(); });
+  watch.observe(frame);
   drawParts(view);
+}
+const viewSize = (view) => view.map?.viewport ?? view.vp();
+
+// Called by frameFor for a page's picture
+function attachParts(frame, img, node) {
+  const found = partsFor(node);
+  if (!found) return;
+  const view = { node, frame, layer: el("div", "parts"), ...found, hover: null, rect: () => pictureRect(img), vp: () => [img.naturalWidth || 1, img.naturalHeight || 1] };
+  if (pointing && !found.map) frame.append(el("p", "frame-note parts-note", found.why));
+  mountParts(view);
+  if (img.complete) requestAnimationFrame(view.layout); else img.addEventListener("load", view.layout, { once: true });
 }
 
 const ancestorsOf = (map, index) => {
@@ -87,13 +99,14 @@ const ancestorsOf = (map, index) => {
   for (let i = map.items[index]?.parent; Number.isInteger(i) && up.length < 4; i = map.items[i]?.parent) up.push(i);
   return up;
 };
-const notesHere = (view) => notes.filter((n) => n.node === view.node.id && n.size === screenSize && n.shot === view.shot);
+// A picture's notes are its own; the live page's are those picked live
+const notesHere = (view) => notes.filter((n) => n.node === view.node.id && n.size === screenSize && (view.live ? !!n.live && !n.shot : n.shot === view.shot));
 
 function drawParts(view) {
   const { layer, map } = view;
   layer.replaceChildren();
   layer.classList.toggle("pointing", pointing && !!map);
-  const vp = map?.viewport ?? [view.img.naturalWidth || 1, view.img.naturalHeight || 1];
+  const vp = viewSize(view);
   if (pointing && map) {
     // One button per part, for the keyboard; the pointer picks the
     // smallest part under it on the layer itself
@@ -178,7 +191,7 @@ function addNote(view, index) {
   if (same) { openNote(same.id); return; }
   if (notes.length >= NOTE_LIMIT) { flashStrip(`A request takes up to ${NOTE_LIMIT} notes.`); return; }
   const id = Math.max(0, ...notes.map((n) => n.id)) + 1;
-  notes.push({ id, node: view.node.id, size: screenSize, part, index, text: "", shot: view.shot, label: view.node.label, path: view.node.path });
+  notes.push({ id, node: view.node.id, size: screenSize, part, index, text: "", shot: view.shot, ...(view.live ? { live: new Date().toISOString() } : {}), label: view.node.label, path: view.node.path });
   noteOpen = id;
   saveNotes();
   drawParts(view);
@@ -259,9 +272,9 @@ function noteCard(view, note) {
 function placeNoteCard(view) {
   const card = view.card, note = notes.find((n) => n.id === noteOpen);
   if (!card || !note) return;
-  const r = pictureRect(view.img);
+  const r = view.rect();
   if (!r) return;
-  const vp = view.map?.viewport ?? [view.img.naturalWidth, view.img.naturalHeight];
+  const vp = viewSize(view);
   const k = r.w / vp[0], fw = view.frame.clientWidth, fh = view.frame.clientHeight;
   const [bx, by, , bh] = note.part.box.map((v) => v * k);
   const cw = Math.min(320, fw - 16);
@@ -274,10 +287,10 @@ function placeNoteCard(view) {
   card.style.top = `${top}px`;
 }
 
-// Point and ask over a page's picture
+// Edit page over a page's picture, or over the live page
 const pointButton = $("pointAsk");
 function markPoint(step) {
-  const show = !!step && step.node.type === "page" && !!sizedShot(step.node).shot;
+  const show = !!step && step.node.type === "page" && (!!sizedShot(step.node).shot || liveCan(step.node));
   pointButton.hidden = !show;
   pointButton.setAttribute("aria-pressed", String(pointing && show));
   app.classList.toggle("pointing", pointing && show);
@@ -289,7 +302,7 @@ function markPoint(step) {
 const stripWanted = () => notes.length > 0 || (pointing && !pointButton.hidden && mode === "replay");
 function setPointing(on) {
   pointing = on;
-  if (!on) noteOpen = null;
+  if (!on) { noteOpen = null; liveFrameRelease(); }
   if (replay) renderSnapshot();
 }
 pointButton.onclick = () => setPointing(!pointing);
@@ -368,6 +381,8 @@ function openNoteFrom(note) {
   if (!page) { flashStrip("That page isn't in this garden any more."); return; }
   screenSize = note.size;
   noteOpen = note.id;
+  // A live note shows over the live page while Edit page is on
+  if (note.live) pointing = true;
   if (page.role !== role) setRole(page.role);
   if (replay?.target.id === page.id && replay.steps[replay.i]?.node.id === page.id) renderSnapshot();
   else choose(page.id);

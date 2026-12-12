@@ -1,6 +1,7 @@
 // The live frame in a real browser: an open page shows the running app as
 // the open journey, at the picked screen size, follows the frame's address,
-// keeps a refreshed sign-in, and keeps to the picture when the app is gone
+// keeps a refreshed sign-in, takes notes on the app held still under Edit
+// page, and keeps to the picture when the app is gone
 process.env.VIBEGARDEN_PICTURES ??= "0";
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -59,7 +60,9 @@ test("an open page shows the live app as its journey, at its size, and falls bac
 
   const browser = await launchBrowser({ installs: false });
   t.after(() => browser.close());
-  const tab = await browser.newPage({ viewport: { width: 1280, height: 860 } });
+  const context = await browser.newContext({ viewport: { width: 1280, height: 860 } });
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  const tab = await context.newPage();
   const frameText = async (journey) => {
     const frame = tab.frames().find((f) => f.url().startsWith(`http://${journey}.localhost:`));
     return frame?.textContent("#who");
@@ -76,8 +79,42 @@ test("an open page shows the live app as its journey, at its size, and falls bac
   assert.equal(await tab.$eval(".frame iframe", (f) => f.style.width), "768px");
   assert.equal(await tab.locator(".frame iframe").count(), 1, "the same frame, not a new one");
 
+  // A narrow window lays the app out at the room there is, unshrunk, so its own breakpoints apply
+  await tab.click('#sizes [data-size="desktop"]');
+  await tab.setViewportSize({ width: 390, height: 780 });
+  await tab.waitForFunction(() => {
+    const f = document.querySelector(".frame iframe");
+    return f && parseFloat(f.style.width) === f.parentElement.clientWidth && f.parentElement.clientWidth < 390;
+  });
+  assert.equal(await tab.$eval(".frame iframe", (f) => f.style.transform), "translateX(-50%)", "not shrunk");
+  await tab.setViewportSize({ width: 1280, height: 860 });
+
+  // Edit page holds the app still and reads its parts: the pointer names
+  // the link, a click pins a note on it instead of following it
+  const guestFrame = () => tab.frames().find((f) => f.url().includes("guest.localhost"));
+  await tab.click("#pointAsk");
+  await tab.waitForSelector(".live .parts.pointing .part-hit", { timeout: 5000 });
+  const link = await guestFrame().locator("#go").boundingBox();
+  const at = { x: link.x + link.width / 2, y: link.y + link.height / 2 };
+  await tab.mouse.move(at.x, at.y);
+  assert.equal(await tab.locator(".live .part-tag").textContent(), "Link “Pricing”");
+  await tab.mouse.click(at.x, at.y);
+  await tab.locator(".note-card textarea").fill("Call it Plans");
+  await tab.locator(".note-card").getByRole("button", { name: "Done" }).click();
+  assert.deepEqual(await tab.locator(".live .note-pin").allTextContents(), ["1"]);
+  assert.equal(await guestFrame().evaluate(() => location.pathname), "/", "the app didn't follow the click");
+  await tab.getByRole("button", { name: "Copy request" }).click();
+  const request = await tab.evaluate(() => navigator.clipboard.readText());
+  assert.match(request, /picked on the live page on \d+ \w+\./);
+  assert.match(request, /1\. Home \(\/\)(?: · Visitor)?, desktop\n   The part: Link “Pricing”\n   Not tied to a line of code\n   Change: Call it Plans/);
+  assert.doesNotMatch(request, /Picture:/);
+  // Off again: the layer goes, and the app answers the pointer
+  await tab.click("#pointAsk");
+  assert.equal(await tab.locator(".live .parts").count(), 0);
+  assert.equal(await tab.locator(".frame iframe").count(), 1, "the same frame, not a new one");
+
   // The address bar follows the frame
-  await tab.frames().find((f) => f.url().includes("guest.localhost")).click("#go");
+  await guestFrame().click("#go");
   await tab.waitForFunction(() => document.getElementById("url").textContent.endsWith("/pricing"));
 
   // Member: its saved sign-in, and the refreshed one written back

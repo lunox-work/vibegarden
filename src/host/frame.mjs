@@ -22,6 +22,8 @@ import { readFile } from "node:fs/promises";
 import { createServer, request as httpRequest } from "node:http";
 import { forwardUpgrade, isLoopbackAddress } from "./forward.mjs";
 import { savedOrigin, savedRoles, updateSaved } from "../signin.mjs";
+import { collectParts } from "../elements.mjs";
+import { PART_CAP } from "../notes.mjs";
 
 export const SEED_PATH = "/__vibegarden/seed";
 export const SEED_COOKIE = "__vibegarden_seeded";
@@ -135,8 +137,9 @@ export function createFrameProxy({ repo, target, sessions = () => savedRoles(rep
         if (journey.storageState && !seeded) {
           out["set-cookie"] = [...(out["set-cookie"] ?? []), ...signin.cookies.map(setCookieOf), `${SEED_COOKIE}=1; Path=/; SameSite=Lax`];
         }
-        const config = { journey: journey.name, storage: journey.storageState ? signin.storage : [], post: journey.storageState ? SEED_PATH : null, parents: [...parents] };
-        const tag = `<script data-vibegarden="${attr(JSON.stringify(config))}">${await seedScript()}</script>`;
+        const config = { journey: journey.name, storage: journey.storageState ? signin.storage : [], post: journey.storageState ? SEED_PATH : null, parents: [...parents], cap: PART_CAP };
+        // The parts collector the picture browser runs, for Edit page
+        const tag = `<script data-vibegarden="${attr(JSON.stringify(config))}">(() => { const collectParts = ${collectParts.toString()};\n${await seedScript()}\n})();</script>`;
         const page = Buffer.concat(chunks).toString("utf8");
         const head = /<head(?:\s[^>]*)?>/i.exec(page);
         const body = head ? page.slice(0, head.index + head[0].length) + tag + page.slice(head.index + head[0].length) : tag + page;
@@ -196,6 +199,17 @@ export function createFrameProxy({ repo, target, sessions = () => savedRoles(rep
     get port() { return port; },
     // A garden page at this origin may hear from the frames
     allowParent(origin) { parents.add(origin); },
+    // An address in a frame as the app's own, or null for one that is
+    // neither a frame's nor the app's: a module the host may read
+    appUrlOf(url, appOrigin) {
+      let u;
+      try { u = new URL(url); } catch { return null; }
+      const app = new URL(appOrigin);
+      if (u.origin === app.origin) return u.href;
+      const match = HOST.exec(u.host);
+      if (u.protocol !== "http:" || !match || Number(match[2]) !== port) return null;
+      return app.origin + u.pathname + u.search;
+    },
     // Each journey a frame can show, and whether its sign-in can be used
     async journeys(appOrigin) {
       return Promise.all((await journeys()).map(async (j) => ({ name: j.name, usable: (await frameSignin(j.storageState, appOrigin)).usable })));

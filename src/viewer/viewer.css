@@ -115,6 +115,8 @@ h1{min-width:0;font-family:Georgia,"Iowan Old Style",serif;font-weight:400;font-
 /* The saves line shows for a while over the app, then stays as the Live marker's tooltip */
 .live-note{position:absolute;left:12px;bottom:10px;margin:0;font-size:11px;color:var(--muted);background:var(--chrome);border:1px solid var(--line-2);border-radius:999px;padding:3px 10px;pointer-events:none;opacity:0}
 .frame.live-on .live-note{animation:live-note 6s ease .2s both}
+/* Edit page holds the app still: the layer over it takes the pointer */
+.frame .live.held .live-note{display:none}
 @keyframes live-note{0%,100%{opacity:0}6%,88%{opacity:1}}
 .live-mark{flex:none;display:inline-flex;align-items:center;gap:5px;font-size:11px;font-weight:600;letter-spacing:.04em;color:var(--accent)}
 .live-mark::before{content:"";width:6px;height:6px;border-radius:50%;background:currentColor;box-shadow:0 0 0 3px color-mix(in srgb,currentColor 22%,transparent)}
