@@ -44,8 +44,12 @@ function draw(now) {
   // own; everything else (points, buttons, input) stays on the real one
   const shown = model;
   leafHost = shown;
+  // The sway moves on the real tree (sway.js), before a reshape's frame
+  swayStep(now);
+  const t0 = performance.now();
   if (reshapeFx) model = reshapeFrame(now) ?? shown;
   try { drawTree(now); } finally { model = shown; }
+  swayCostNote(performance.now() - t0);
   if (!reshapeFx && front(now) >= model.maxArc && !pointsShown) showPoints();
 }
 function drawTree(now) {
@@ -56,8 +60,10 @@ function drawTree(now) {
   ctx.setTransform(cam.k * DPR, 0, 0, -cam.k * DPR, (W / 2 - cam.x * cam.k) * DPR, (H / 2 + cam.y * cam.k) * DPR);
   const px = 1 / cam.k;
   drawRoots(fr, px);
+  drawGroundUnder(now, fr, px);
   drawLeavesBehind(now, fr);
   drawWood(fr, px);
+  drawGroundOver(fr, px);
   drawCollars(fr, px);
   drawLeaves(fr);
   // The veins grow in last, behind the wood and the leaves (routes.js)
@@ -66,9 +72,8 @@ function drawTree(now) {
   drawBehindVeins(now, fr, px);
   drawSections(now, px);
   drawHover(now, px);
-  drawCrossLinks(fr, px);
   drawTraffic(fr, px);
-  drawSelection(vf, px);
+  drawSelection(px);
   drawStops(vf, px);
 }
 
@@ -150,29 +155,16 @@ function drawWood(fr, px) {
     const f = grownOf(s, fr);
     if (f <= 0) continue;
     const widen = 0.35 + 0.65 * smooth(0, 1, f);
-    const p = new Path2D();
+    const p = new Path2D(), n = swayPage(s);
     stemPath(p, s, f, widen);
     ctx.fillStyle = woodFill(s);
-    ctx.fill(p);
-    if (s.r0 * cam.k > 2.2) stemPath(lit, s, f, widen, 0.38, 0.42, true);
+    swayed(n, () => ctx.fill(p));
+    if (s.r0 * cam.k > 2.2) {
+      if (!n?.sway) stemPath(lit, s, f, widen, 0.38, 0.42, true);
+      else { const q = new Path2D(); stemPath(q, s, f, widen, 0.38, 0.42, true); swayAdd(lit, q, n); }
+    }
   }
   ctx.fillStyle = col("litLive"); ctx.fill(lit);
-}
-
-// Links between pages that are not parent and child: drawn only for the
-// open page, so the whole tree is never laced with faint dashes nobody
-// can read
-function drawCrossLinks(fr, px) {
-  const sel = selectedPage();
-  if (fr < model.maxArc || !sel) return;
-  ctx.setLineDash([4 * px, 5 * px]); ctx.lineCap = "round";
-  ctx.strokeStyle = col("accent", 0.85); ctx.lineWidth = 1.6 * px;
-  for (const l of model.crossLinks) {
-    if (l.a.page !== sel && l.b.page !== sel) continue;
-    const mx = (l.a.pos.x + l.b.pos.x) / 2, my = Math.max(l.a.pos.y, l.b.pos.y) + 40 + Math.abs(l.a.pos.x - l.b.pos.x) * 0.18;
-    ctx.beginPath(); ctx.moveTo(l.a.pos.x, l.a.pos.y); ctx.quadraticCurveTo(mx, my, l.b.pos.x, l.b.pos.y); ctx.stroke();
-  }
-  ctx.setLineDash([]);
 }
 
 function strokeSelection(g, now, width) {
@@ -334,12 +326,9 @@ function drawNode(p, since, arrived, px) {
   g.fillStyle = col("flowCore", 0.55 + 0.45 * glow); g.beginPath(); g.arc(p.x, p.y, r * (0.34 + 0.2 * glow), 0, Math.PI * 2); g.fill();
 }
 // The selected path mutes with the rest while another page is hovered
-function drawSelection(vf, px) {
+function drawSelection(px) {
   const sel = selectedPage(), now = performance.now();
   drawHoverTrails(now, px);
-  // The hovered page's way in its route colours, over its trail, as far as
-  // the veins have grown (routes.js)
-  drawRoutes(vf, px, wayOf(wayPage()));
   ctx.save();
   if (sel) ctx.globalAlpha = 1 - 0.6 * muteOf(model.info.get(sel.id));
   strokeSelection(ctx, now, 2.4 * px);

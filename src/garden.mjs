@@ -10,6 +10,11 @@
 // Once the tree is drawn, and whenever the code changes, pages without a
 // current picture are pictured in the background while the app answers at
 // appUrl (pictures.mjs); each picture is published as it arrives.
+//
+// Every saved sign-in is a journey, beside the role config's; signedIn()
+// reads them again after the garden's Sign in button saved one, and takes
+// again every page the garden couldn't open (retakePages): the Sign in and
+// Try again of a fallen branch (docs/specs/2026-12-12-ground-design.md).
 import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { scanRepository } from "./scan.mjs";
 import { buildGraph } from "./graph.mjs";
@@ -67,6 +72,14 @@ export function createGarden({
 } = {}) {
   repo = resolve(repo);
   let scan = null, paths = null, settings = {}, settingProblems = [], changes = null;
+  // The role config's journeys, then each saved sign-in it doesn't name
+  let journeys = configRoles;
+  async function readJourneys() {
+    const saved = await savedRoles(repo).catch(() => []);
+    journeys = [...configRoles, ...saved.filter((s) => !configRoles.some((c) => c.name === s.name)).map(({ name }) => ({ name }))];
+  }
+  // Pictures asked for again, taken first in the next pass
+  const first = new Set();
   let graph = null, stage = null, seq = 0, started = null, closed = false;
   // A reset ends the work under way: a picture pass of an older generation
   // stops between pages and its results are dropped
@@ -128,7 +141,7 @@ export function createGarden({
 
   // The pages from the code, with the pictures the garden has of them
   function build() {
-    graph = applyPictures(buildGraph({ repoName: name, scan, configRoles, out, lastChanges: changes?.pages, behindChanges: changes?.behind }), pictures);
+    graph = applyPictures(buildGraph({ repoName: name, scan, configRoles: journeys, out, lastChanges: changes?.pages, behindChanges: changes?.behind }), pictures);
     // A setting that was left out is said, not only logged: a bad writeHosts
     // would otherwise let the picture browser save without anyone knowing
     if (settingProblems.length) graph.settingProblems = [...settingProblems];
@@ -157,6 +170,7 @@ export function createGarden({
     const gen = generation;
     const saved = out && takeOwnPictures ? timed(tl, "saved-pictures", "Reading saved pictures", () => readPictures(out).catch(() => new Map()), (p) => `${p.size} kept`) : null;
     await readCode(tl);
+    await readJourneys();
     // The settings are in the app's folder, which reading the code finds
     await readSettings(tl);
     if (saved) pictures = await saved;
@@ -191,7 +205,10 @@ export function createGarden({
       if (!baseUrl) return;
       const accounts = new Set(graph.roles.filter((r) => r.kind !== "context").map((r) => r.name));
       const sessions = Object.fromEntries((await savedRoles(repo)).filter((r) => accounts.has(r.name) && r.name !== "guest").map((r) => [r.name, r.storageState]));
-      const targets = wantedPictures(graph, pictures, { roles: ["guest", ...Object.keys(sessions)].filter((r) => accounts.has(r) || r === "guest") });
+      const wanted = wantedPictures(graph, pictures, { roles: ["guest", ...Object.keys(sessions)].filter((r) => accounts.has(r) || r === "guest") });
+      const asked = (t) => Number(!first.has(pictureKey(t.role, t.path)));
+      const targets = wanted.sort((a, b) => asked(a) - asked(b));
+      first.clear();
       if (!targets.some((t) => t.url)) { step(tl, "pictures-none", "Pictures: every page has a current one", { mark: true }); return; }
       const asking = step(tl, "app", "Waiting for the app to answer", { detail: baseUrl });
       if (!(await answers(baseUrl))) { asking.done(`not answering at ${baseUrl}: trying again in ${seconds(pictureRetryMs)}`); log(`pictures: the app isn't answering at ${baseUrl}`, "warn"); schedulePictures(pictureRetryMs); return; }
@@ -358,8 +375,41 @@ export function createGarden({
     schedulePictures(0);
   }
 
+  // The pages keyed (pictureKey) taken again, first, in the next pass: their
+  // kept entries go, so they are wanted again. A pass under way finishes
+  // first. Returns how many were asked for
+  function retakePages(keys) {
+    if (closed || !graph) return 0;
+    let n = 0;
+    for (const key of keys) {
+      if (!graph.nodes.some((p) => p.type === "page" && pictureKey(p.role, p.path) === key)) continue;
+      pictures.delete(key);
+      first.add(key);
+      n++;
+    }
+    if (!n) return 0;
+    log(`retaking ${n} page${n === 1 ? "" : "s"}: ${[...keys].slice(0, 5).join(", ")}`);
+    build();
+    publish();
+    schedulePictures(0);
+    return n;
+  }
+  // A sign-in was saved: its journey joins (or keeps) the garden, and every
+  // page the garden couldn't open, in every journey, is taken again
+  async function signedIn() {
+    if (closed) return;
+    await started;
+    await readJourneys();
+    build();
+    const broken = graph.nodes.filter((p) => p.type === "page" && p.broken).map((p) => pictureKey(p.role, p.path));
+    log(`signed in: ${graph.roles.map((r) => r.name).join(", ")}`);
+    if (!retakePages(broken)) { publish(); schedulePictures(0); }
+  }
+
   return {
     start() { started ??= start(); return started; },
+    retakePages,
+    signedIn,
     changed,
     subscribe(fn) {
       subscribers.add(fn);

@@ -7,3 +7,7 @@ licensed under the Apache License, Version 2.0 (see the LICENSE file).
 Under section 4(d) of the License, any work that redistributes Vibegarden,
 or is derived from it, must include a readable copy of the attribution
 notices in this file.
+
+The garden is set in Overpass, Copyright 2021 The Overpass Project Authors
+(https://github.com/RedHatOfficial/Overpass), licensed under the SIL Open
+Font License, Version 1.1 (see src/viewer/fonts/OFL.txt).

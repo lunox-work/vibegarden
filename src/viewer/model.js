@@ -1,36 +1,47 @@
 // ---------- Model: pages into a tree --------------------------------------------------------
-// Lines: a page's first child carries on its line, in its colour; each
-// other child starts a new line. A new line takes a colour that its parent
+// Each mark means one thing: a branch, that the page is in the code; leaves,
+// that its picture is saved; a vein, that a person can click their way to
+// it (reach, worked out by src/pictures.mjs from the links the browser saw).
+// Spec: docs/specs/2026-12-12-tree-marks-design.md
+const pictured = (p) => p?.status === "observed" && !!p.evidence?.some((e) => e.screenshot);
+const reachable = (p) => !!p?.reach && pictured(p);
+
+// Lines, for reachable pages only: a page without a vein has no colour.
+// A page's first child it links to carries on its line, in its colour; each
+// other reachable child starts a new line, as does one reached from
+// elsewhere. A new line takes a colour that its parent
 // and its siblings don't have, then the colour used least so far, then the
 // one after its last sibling's in the palette, so a big app spreads its
 // colours evenly and lines that leave the same page never share one, until
 // a page has more children than there are colours. Pages are coloured
 // level by level from Home, so no corner of the tree uses up the palette.
-// Home's own line is charcoal: every line starts from it
-function pageRouteColors(pages, root, parent) {
+// Home's own line is charcoal: every line from it starts there
+function pageRouteColors(pages, root, parent, linked) {
   const children = new Map(pages.map((page) => [page.id, []]));
-  const pending = (page) => Number(page.status !== "observed");
-  const ordered = [...pages].sort((a, b) => pending(a) - pending(b) || a.path.localeCompare(b.path));
+  const away = (page) => Number(!reachable(page));
+  const ordered = [...pages].sort((a, b) => away(a) - away(b) || a.path.localeCompare(b.path));
   for (const page of ordered) children.get(parent.get(page.id)?.id)?.push(page);
-  const colors = new Map([[root.id, HOME_COLOR]]);
+  const colors = new Map([[root.id, reachable(root) ? HOME_COLOR : null]]);
   const used = new Map(ROUTE_COLORS.map((c) => [c, 0]));
   const queue = [root];
   while (queue.length) {
     const page = queue.shift(), own = colors.get(page.id);
     const taken = new Set([own]);
-    let last = own === HOME_COLOR ? ROUTE_COLORS.length - 1 : ROUTE_COLORS.indexOf(own);
-    children.get(page.id).forEach((child, i) => {
+    let last = own === HOME_COLOR || !own ? ROUTE_COLORS.length - 1 : ROUTE_COLORS.indexOf(own);
+    let carried = page === root || !own;
+    for (const child of children.get(page.id)) {
+      queue.push(child);
+      if (!reachable(child)) { colors.set(child.id, null); continue; }
       let c = own;
-      if (i > 0 || page === root) {
+      if (carried || !linked(page, child)) {
         const after = (x) => (ROUTE_COLORS.indexOf(x) - last - 1 + ROUTE_COLORS.length) % ROUTE_COLORS.length;
         c = [...ROUTE_COLORS].sort((a, b) => taken.has(a) - taken.has(b) || used.get(a) - used.get(b) || after(a) - after(b))[0];
         used.set(c, used.get(c) + 1);
-      }
+      } else carried = true;
       taken.add(c);
       last = ROUTE_COLORS.indexOf(c);
       colors.set(child.id, c);
-      queue.push(child);
-    });
+    }
   }
   return colors;
 }
@@ -39,37 +50,25 @@ function pageRouteColors(pages, root, parent) {
 // page's place, weight and angle come from shape instead of the layout, and
 // shape.split is the weight forks are split by, 0 for a page that is only
 // passing through. The wood is grown from those as usual
+// How much the crown's sides sag under their weight, as a share of its size
+const SAG = 0.07;
 function buildModel(roleName, shape = null) {
   const all = graph.nodes.filter((n) => n.role === roleName && n.type === "page");
   const byId = new Map(all.map((n) => [n.id, n]));
   const pages = all;
-  if (!pages.length) return { empty: true, all, pages: [], branches: [], segments: [], crossLinks: [] };
+  if (!pages.length) return { empty: true, all, pages: [], branches: [], segments: [] };
   const pageByPath = new Map(pages.map((p) => [p.path, p]));
   const root = pageByPath.get("/") ?? [...pages].sort((a, b) => a.path.length - b.path.length || a.path.localeCompare(b.path))[0];
   const pageOf = (id) => byId.get(id) ?? null;
 
-  // Parents: the first observed transition that reaches a page from the
-  // root wins; anything never reached hangs off its longest path prefix
-  const out = new Map();
-  const links = [];
-  for (const e of graph.edges ?? []) {
-    if (e.role !== roleName || e.status !== "observed") continue;
-    const a = pageOf(e.from), b = pageOf(e.to);
-    if (!a || !b || a === b) continue;
-    if (!out.has(a.id)) out.set(a.id, []);
-    out.get(a.id).push({ to: b, action: e.action });
-    links.push({ a, b, action: e.action });
-  }
-  const parent = new Map(), via = new Map();
+  // Links the browser saw between pages of this journey (src/pictures.mjs).
+  // They draw veins, never the shape: a navbar links to everything
+  const linkSet = new Set();
+  for (const e of graph.edges ?? []) if (e.role === roleName && pageOf(e.from) && pageOf(e.to)) linkSet.add(e.from + "\u0000" + e.to);
+  const linked = (a, b) => linkSet.has(a.id + "\u0000" + b.id);
+  // Parents: each page hangs off its longest path prefix, else Home
+  const parent = new Map();
   const seen = new Set([root.id]);
-  const queue = [root];
-  while (queue.length) {
-    const p = queue.shift();
-    for (const { to, action } of (out.get(p.id) ?? []).sort((x, y) => x.to.path.localeCompare(y.to.path))) {
-      if (seen.has(to.id)) continue;
-      seen.add(to.id); parent.set(to.id, p); via.set(to.id, action ?? "link"); queue.push(to);
-    }
-  }
   const depthOf = (p) => p.path.split("/").filter(Boolean).length;
   for (const p of [...pages].sort((a, b) => depthOf(a) - depthOf(b) || a.path.localeCompare(b.path))) {
     if (seen.has(p.id)) continue;
@@ -77,14 +76,33 @@ function buildModel(roleName, shape = null) {
     let host = root;
     for (let i = segs.length - 1; i >= 1; i--) { const c = pageByPath.get("/" + segs.slice(0, i).join("/")); if (c && c !== p) { host = c; break; } }
     if (host === p) host = root;
-    parent.set(p.id, host); via.set(p.id, null); seen.add(p.id);
+    parent.set(p.id, host); seen.add(p.id);
   }
 
-  const colors = pageRouteColors(pages, root, parent);
-  const info = new Map(pages.map((p) => [p.id, { page: p, routeColor: colors.get(p.id), kids: [], parent: parent.get(p.id) ?? null, via: via.get(p.id) ?? null }]));
+  const colors = pageRouteColors(pages, root, parent, linked);
+  // entry: reachable, but not through its parent on the tree, so its line
+  // comes in near the foot of its own stem
+  const entryOf = (p) => { const par = parent.get(p.id); return reachable(p) && !!par && !(reachable(par) && linked(par, p)); };
+  const info = new Map(pages.map((p) => [p.id, { page: p, routeColor: colors.get(p.id), reached: reachable(p), entry: entryOf(p), kids: [], parent: parent.get(p.id) ?? null }]));
   for (const p of pages) { const par = parent.get(p.id); if (par) info.get(par.id).kids.push(info.get(p.id)); }
   for (const n of info.values()) n.kids.sort((a, b) => a.page.path.localeCompare(b.page.path));
   const R = info.get(root.id);
+  // Pages that leave the tree for the ground (ground.js): a page the garden
+  // tried and couldn't open falls with everything under it; a page pictured
+  // but with no link to it stands in a pot with what is under it, unless a
+  // page under it can be reached. Home never leaves: it is the trunk. A
+  // journey with no page reached at all (pictures from before links were
+  // kept) pots nothing. In a move between trees, the pieces whose foot the
+  // move carries
+  const anyReached = pages.some(reachable);
+  (function reachBelow(n) { n.reachBelow = n.kids.reduce((s, k) => reachBelow(k) || s, false); return n.reachBelow || reachable(n.page); })(R);
+  (function leave(n, up) {
+    n.off = up || n === R ? null
+      : shape ? shape.off.get(n.page.id) ?? null
+      : n.page.broken ? "fallen"
+      : anyReached && pictured(n.page) && !reachable(n.page) && !n.reachBelow ? "pot" : null;
+    for (const k of n.kids) leave(k, up || !!n.off);
+  })(R, false);
 
   // Pipe model: a stem carries the pages above it; radius grows with what it
   // carries, a little more gently than area alone, so the trunk stays sturdy
@@ -133,7 +151,10 @@ function buildModel(roleName, shape = null) {
       // near there
       const reach = k.reach = k.kids.length ? 0.2 + 0.8 * (k.up / (k.up + k.down)) ** 0.9 : Math.max(0.9 + rnd() * 0.12, (n.reach ?? 0) + 0.07 * need(k));
       const t = theta + (rnd() - 0.5) * Math.min(share, 0.12);
-      k.pos = { x: O.x + Math.sin(t) * crown * reach * 1.02, y: Math.max(O.y + Math.cos(t) * crown * reach * 1.04, n.pos.y + 6) };
+      // Gravity: the crown's far reach sags a little at its sides, more the
+      // further out it reaches, so the crown is a dome with weight in it
+      const sag = SAG * crown * Math.sin(t) ** 2 * reach ** 2;
+      k.pos = { x: O.x + Math.sin(t) * crown * reach * 1.02, y: Math.max(O.y + Math.cos(t) * crown * reach * 1.04 - sag, n.pos.y + 6) };
       // Never closer to the parent than a short stem
       const dx = k.pos.x - n.pos.x, dy = k.pos.y - n.pos.y, d = Math.hypot(dx, dy);
       if (d < 26) { k.pos.x = n.pos.x + (dx / (d || 1)) * 26; k.pos.y = n.pos.y + (dy / (d || 1)) * 26; }
@@ -153,10 +174,14 @@ function buildModel(roleName, shape = null) {
   // A stem from p, leaving between heading dir and its own way, arriving
   // at q turned up towards the light by lift. seed bends it a little its
   // own way, as wood grows, instead of a smooth arc
-  const curve = (p, dir, q, lift, follow, seed) => {
+  // Gravity (droop): a stem reaching sideways bends under its own weight,
+  // leaving a little higher than its chord and arriving lower, so it arches
+  // over; an upright one barely does
+  const curve = (p, dir, q, lift, follow, seed, droop = 0) => {
     const len = Math.hypot(q.x - p.x, q.y - p.y), chord = unit(q.x - p.x, q.y - p.y);
-    const head = unit(dir.x + chord.x * follow, dir.y + chord.y * follow);
-    const rise = unit(chord.x, chord.y + lift * (1 - Math.abs(chord.y) * 0.5));
+    const bend = droop * Math.abs(chord.x);
+    const head = unit(dir.x + chord.x * follow, dir.y + chord.y * follow + bend * 0.6);
+    const rise = unit(chord.x, chord.y + lift * (1 - Math.abs(chord.y) * 0.5) - bend);
     const rnd = mulberry32(seed), b1 = (rnd() - 0.5) * 0.22, b2 = (rnd() - 0.5) * 0.18, nx = -chord.y, ny = chord.x;
     const c1 = { x: p.x + head.x * len * 0.4 + nx * len * b1, y: p.y + head.y * len * 0.4 + ny * len * b1 };
     const c2 = { x: q.x - rise.x * len * 0.3 + nx * len * b2, y: q.y - rise.y * len * 0.3 + ny * len * b2 };
@@ -166,11 +191,26 @@ function buildModel(roleName, shape = null) {
     return c;
   };
   function stem(k, p, dir, arc, via) {
-    const c = curve(p, dir, k.pos, realKids(k).length ? 0.28 : 0.5, 0.55, hash(k.page.id));
+    // Thin wood bends more than thick; a page with no children most
+    const thin = clamp(1.2 - k.r / R.r, 0.2, 1);
+    const c = curve(p, dir, k.pos, realKids(k).length ? 0.28 : 0.5, 0.55, hash(k.page.id), (realKids(k).length ? 0.35 : 0.8) * thin);
     Object.assign(k, { from: p, c1: c.c1, c2: c.c2, endDir: c.endDir, len: c.len, arc0: arc, arc1: arc + c.len, limbs: via });
     k.angle = Math.atan2(k.pos.x - p.x, k.pos.y - p.y);
-    const g = fork(k, [...k.kids].sort((a, b) => a.theta - b.theta), k.pos, k.endDir, k.arc1, []);
-    k.tipR = realKids(k).length ? g : k.r * 0.42;
+    const g = fork(k, [...k.kids].filter((c) => !c.off).sort((a, b) => a.theta - b.theta), k.pos, k.endDir, k.arc1, []);
+    // A page whose children all left tapers to a tip of its own
+    k.tipR = realKids(k).some((c) => !c.off) ? g : k.r * 0.42;
+    breakOff(k);
+  }
+  // A piece on the ground leaves its page on a stem of its own, from a foot
+  // of its own: where it would join, or, in a move, where the move has it
+  function breakOff(n) {
+    for (const f of n.kids.filter((c) => c.off)) {
+      const foot = shape ? shape.foot.get(f.page.id) : n.pos;
+      stem(f, { x: foot.x, y: foot.y }, n.endDir, n.arc1, []);
+      // dir: the way it left the wood, for the stub left behind (in a move,
+      // the way its page's wood carries on)
+      f.lie = { kind: f.off, foot: f.from, at: n, dir: shape ? n.endDir : unitV(f.c1.x - f.from.x, f.c1.y - f.from.y) };
+    }
   }
   // Returns the girth of the wood that leaves p for this group
   function fork(n, group, p, dir, arc, via) {
@@ -195,7 +235,7 @@ function buildModel(roleName, shape = null) {
       const near = Math.min(...own.map((k) => Math.hypot(k.pos.x - p.x, k.pos.y - p.y)));
       const dm = Math.hypot(m.x - p.x, m.y - p.y) || 1, go = Math.min(dm * 0.42, near * 0.5);
       const q = { x: p.x + ((m.x - p.x) / dm) * go, y: p.y + ((m.y - p.y) / dm) * go };
-      const c = curve(p, dir, q, 0.15, 0.7, hash(own.map((k) => k.page.id).join()));
+      const c = curve(p, dir, q, 0.15, 0.7, hash(own.map((k) => k.page.id).join()), 0.12);
       const limb = { ...c, limb: true, owner: n, pages: [], r0: girthOf(w), arc0: arc, arc1: arc + c.len, next: [] };
       limbs.push(limb);
       limb.r1 = fork(n, half, q, c.endDir, limb.arc1, [...via, limb]);
@@ -203,7 +243,10 @@ function buildModel(roleName, shape = null) {
     }
     return girth;
   }
-  R.tipR = fork(R, [...R.kids].sort((a, b) => a.theta - b.theta), R.pos, R.endDir, R.arc1, []);
+  R.tipR = fork(R, [...R.kids].filter((c) => !c.off).sort((a, b) => a.theta - b.theta), R.pos, R.endDir, R.arc1, []) || R.r * 0.42;
+  breakOff(R);
+  // Then down onto the ground beneath the crown
+  const ground = shape ? [...info.values()].filter((n) => n.lie) : settleGround(info, R, limbs, crown);
 
   const branches = [...info.values()];
   const maxArc = Math.max(...branches.map((n) => n.arc1));
@@ -260,10 +303,9 @@ function buildModel(roleName, shape = null) {
     R.segment.grad = { x0: 0, y0: 0, x1: 0, y1: R.pos.y, stops: [[0, R.segment], [0.45, R.segment], [1, leader]] };
   }
 
-  const crossLinks = links.filter(({ a, b }) => info.get(b.id).parent !== a).map(({ a, b, action }) => ({ a: info.get(a.id), b: info.get(b.id), action }));
   const roots = makeRoots(R, rMax);
   let minX = Infinity, maxX = -Infinity, maxY = -Infinity;
-  const m = { empty: false, all, byId, pages, info, root: R, branches, segments, crossLinks, roots, maxArc, rMax };
+  const m = { empty: false, all, byId, pages, info, root: R, branches, segments, roots, maxArc, rMax, ground, potH: potHeight(crown) };
   // Room round the tips for the leaves (leaves.js), which reach further on a
   // bigger crown
   const pad = 40 * Math.max(1, crownScale(m));

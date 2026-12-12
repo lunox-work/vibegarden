@@ -148,7 +148,7 @@ function drawTraffic(fr, px) {
     ctx.save();
     ctx.translate(x, y);
     ctx.scale(px, -px);
-    ctx.font = "600 10px system-ui, sans-serif";
+    ctx.font = "600 10px Overpass, system-ui, sans-serif";
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
     ctx.lineWidth = 2;

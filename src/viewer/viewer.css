@@ -1,7 +1,7 @@
-:root{interpolate-size:allow-keywords;view-transition-name:none;--side:288px;--detail-w:348px;--morph:.56s;--sheet:cubic-bezier(.32,.72,0,1);--ease-out:cubic-bezier(.23,1,.32,1);--dock:0px}
+:root{interpolate-size:allow-keywords;--sans:"Overpass",ui-sans-serif,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;view-transition-name:none;--side:288px;--detail-w:348px;--morph:.56s;--sheet:cubic-bezier(.32,.72,0,1);--ease-out:cubic-bezier(.23,1,.32,1);--dock:0px}
 *{box-sizing:border-box}
 html,body{height:100%;overflow:hidden;overscroll-behavior:none}
-body{margin:0;background:var(--paper);color:var(--ink);font-family:ui-sans-serif,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;-webkit-font-smoothing:antialiased}
+body{margin:0;background:var(--paper);color:var(--ink);font-family:var(--sans);-webkit-font-smoothing:antialiased}
 button,input,select{font:inherit;color:inherit}
 button{cursor:pointer}
 button:focus-visible,input:focus-visible,select:focus-visible,summary:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
@@ -13,7 +13,7 @@ select,input{border:1px solid var(--line);background:var(--field);padding:7px 10
 .sitemap-eyebrow{margin:0 0 3px;font-size:10px;font-weight:600;letter-spacing:.14em;text-transform:uppercase;color:var(--muted);opacity:.8}
 .panel-head.home{position:relative;z-index:2;display:flex;flex-direction:column;align-items:stretch;gap:0;padding:20px 14px 14px 20px}
 .who{display:flex;align-items:center;justify-content:space-between;gap:8px}
-h1{min-width:0;font-family:Georgia,"Iowan Old Style",serif;font-weight:400;font-size:24px;line-height:1.15;letter-spacing:-.02em;margin:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+h1{min-width:0;font-family:var(--sans);font-weight:400;font-size:24px;line-height:1.15;letter-spacing:-.01em;margin:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .journeys{display:flex;flex-direction:column;gap:4px;margin:12px 0 0}
 .journeys:empty{display:none}
 .journey-row{display:grid;grid-template-columns:38px minmax(0,1fr);align-items:center}
@@ -104,7 +104,7 @@ h1{min-width:0;font-family:Georgia,"Iowan Old Style",serif;font-weight:400;font-
 .where .home svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
 .where .home:active{transform:scale(.94)}
 @media(hover:hover){.where .home:hover{background:var(--hover)}}
-#replayTitle{font-family:Georgia,serif;font-size:17px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#replayTitle{font-family:var(--sans);font-size:17px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .screen{position:relative;margin:0;min-height:0;display:flex;flex-direction:column;background:var(--field);border:1px solid var(--line);border-radius:10px;overflow:hidden;box-shadow:0 26px 50px -36px color-mix(in srgb,var(--shade) 66.7%,transparent)}
 .chrome{display:flex;align-items:center;gap:6px;padding:9px 12px;border-bottom:1px solid var(--line-2);background:var(--chrome)}
 .url{flex:1;min-width:0;font:12px ui-monospace,Menlo,monospace;color:var(--muted);background:var(--field);border:1px solid var(--line-2);border-radius:999px;padding:3px 12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -114,7 +114,7 @@ h1{min-width:0;font-family:Georgia,"Iowan Old Style",serif;font-weight:400;font-
 .frame :is(img,video){display:block;width:100%;height:100%;object-fit:contain;object-position:top center;background:#fff}
 .noshot{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;padding:24px 24px 72px;text-align:center}
 .noshot code{font:12px ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--muted)}
-.noshot h3{margin:0;font-family:Georgia,serif;font-weight:400;font-size:clamp(26px,3.4vw,40px);line-height:1.05;letter-spacing:-.03em}
+.noshot h3{margin:0;font-family:var(--sans);font-weight:400;font-size:clamp(26px,3.4vw,40px);line-height:1.05;letter-spacing:-.015em}
 .noshot p{max-width:36ch;margin:0;color:var(--muted);font-size:13px;line-height:1.5}
 .frame.blocked .noshot h3,.frame.source-only .noshot h3{color:var(--muted)}
 .frame-note{position:absolute;right:14px;top:12px;margin:0;font-size:11px;color:var(--muted);background:var(--chrome);border:1px solid var(--line-2);border-radius:999px;padding:3px 10px}
@@ -164,8 +164,8 @@ h1{min-width:0;font-family:Georgia,"Iowan Old Style",serif;font-weight:400;font-
 @media(hover:hover){.outline button:hover{background:var(--hover-2)}}
 .dot{width:7px;height:7px;flex:none;border-radius:50%;background:var(--ink-2)}
 .dot.source-only,.dot.blocked{background:transparent;box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--moss) 53.3%,transparent)}
-.outline .dot{background:var(--tube-route)}
-.outline .dot:is(.source-only,.blocked){background:transparent;box-shadow:inset 0 0 0 1px var(--tube-route)}
+.outline .dot{background:var(--tube-route,var(--muted))}
+.outline .dot:is(.source-only,.blocked){background:transparent;box-shadow:inset 0 0 0 1px var(--tube-route,var(--muted))}
 kbd{font:10px ui-monospace,Menlo,monospace;border:1px solid var(--line);border-bottom-width:2px;border-radius:3px;padding:0 4px;margin-right:2px;background:var(--field)}
 /* Points: the pages, over the canvas */
 .points{position:absolute;inset:0;z-index:2;pointer-events:none}
@@ -176,10 +176,10 @@ kbd{font:10px ui-monospace,Menlo,monospace;border:1px solid var(--line);border-b
    lets the pointer through except where its label shows. The label may
    slide along the stem to a clearer spot (--lx, --ly from labelPass) */
 .pt{position:absolute;z-index:1;left:0;top:0;width:30px;height:30px;margin:-15px 0 0 -15px;border:0;padding:0;background:transparent;pointer-events:none;border-radius:50%;--off:0px;--lx:0px;--ly:0px}
-.pt .tag{position:absolute;left:calc(var(--off) + 23px + var(--lx));top:calc(50% + var(--ly));transform:translateY(-50%);white-space:nowrap;font-family:Georgia,serif;font-size:13px;line-height:1;color:var(--ink);padding:4px 5px;border-radius:4px;background:transparent;-webkit-text-stroke:3.5px var(--paper-2);paint-order:stroke fill;text-shadow:0 0 6px var(--paper-2),0 0 12px var(--paper-2);opacity:1;transition:opacity .22s ease,transform .18s var(--ease-out),background-color .25s ease,color .25s ease;pointer-events:none}
+.pt .tag{position:absolute;left:calc(var(--off) + 23px + var(--lx));top:calc(50% + var(--ly));transform:translateY(-50%);white-space:nowrap;font-family:var(--sans);font-size:13px;line-height:1;color:var(--ink);padding:4px 5px;border-radius:4px;background:transparent;-webkit-text-stroke:3.5px var(--paper-2);paint-order:stroke fill;text-shadow:0 0 6px var(--paper-2),0 0 12px var(--paper-2);opacity:1;transition:opacity .22s ease,transform .18s var(--ease-out),background-color .25s ease,color .25s ease;pointer-events:none}
 /* A pending page is a bare branch, its label a little muted */
 .pt:is(.source-only,.blocked) .tag{color:color-mix(in srgb,var(--ink) 62%,var(--muted))}
-.pt .tag .st{margin-left:6px;font:italic 11.5px/1 Georgia,serif;text-transform:lowercase}
+.pt .tag .st{margin-left:6px;font:italic 11.5px/1 var(--sans);text-transform:lowercase}
 /* Page status shows only on hover, focus or selection: the wood already
    says it (a dotted heart on a pending page), and a tag on every page is noise */
 .pt .tag .st{opacity:0;margin-left:0;font-size:0;transition:opacity .18s ease}
@@ -226,7 +226,7 @@ kbd{font:10px ui-monospace,Menlo,monospace;border:1px solid var(--line);border-b
 .when{margin:12px 0 2px;padding:9px 12px 10px;border:1px solid var(--line-2);border-radius:8px;background:color-mix(in srgb,var(--card) 50%,transparent)}
 .when-line{display:flex;align-items:center;gap:7px;font-size:12.5px;line-height:1.4;color:var(--ink)}
 .when-who{margin:0 0 0 13px;font-size:12px;line-height:1.4;color:var(--muted)}
-.when-what{display:block;margin:4px 0 0 13px;font-family:Georgia,"Iowan Old Style",serif;font-size:14.5px;line-height:1.3;color:var(--ink);overflow-wrap:anywhere}
+.when-what{display:block;margin:4px 0 0 13px;font-family:var(--sans);font-size:14.5px;line-height:1.3;color:var(--ink);overflow-wrap:anywhere}
 .when-file{margin:5px 0 0 13px;font-size:11.5px;line-height:1.45;color:var(--muted);overflow-wrap:anywhere}
 .when-file code{font:10.5px/1 ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--ink-2)}
 /* The code behind a page (behind.js), in the same card as the page's own
@@ -246,7 +246,7 @@ kbd{font:10px ui-monospace,Menlo,monospace;border:1px solid var(--line);border-b
 .peek-behind + .peek-who{padding-left:12px}
 /* Details */
 #detail{padding:14px 18px 18px}
-#detail h2{view-transition-name:vt-title;width:fit-content;font-family:Georgia,serif;font-weight:400;font-size:27px;line-height:1.08;letter-spacing:-.03em;margin:8px 0 6px}
+#detail h2{view-transition-name:vt-title;width:fit-content;font-family:var(--sans);font-weight:400;font-size:27px;line-height:1.08;letter-spacing:-.015em;margin:8px 0 6px}
 .app[data-mode=replay] #detail h2{display:none}
 /* In a replay the title sits over the screen, so Details opens on its
    status: the status, its sentence and the copy button read as one block */
@@ -290,12 +290,12 @@ kbd{font:10px ui-monospace,Menlo,monospace;border:1px solid var(--line);border-b
 @keyframes vt-rise{from{opacity:0;transform:translateY(5px)}}
 /* The summary sits below the tree and an open page. */
 .summary{position:absolute;z-index:7;bottom:var(--dock);inset-inline:0;padding:8px 12px;background:var(--paper-2);border-top:1px solid var(--line);text-align:center}
-.line{margin:0;font-family:Georgia,"Iowan Old Style",serif;font-size:15px;line-height:1.35;color:var(--ink)}
+.line{margin:0;font-family:var(--sans);font-size:15px;line-height:1.35;color:var(--ink)}
 .line .sep{color:var(--muted)}
 .line .growing{color:var(--muted);font-style:italic}
 /* On the tree the chip over it says what the garden is doing */
 .app:not([data-mode=replay]) .line .growing,.app:not([data-mode=replay]) .line .growing + .sep{display:none}
-.growing-chip{position:absolute;z-index:4;left:50%;top:60px;translate:-50% 0;display:flex;align-items:center;gap:8px;max-width:min(440px,calc(100% - 24px));padding:6px 12px 8px 10px;border:1px solid var(--line);border-radius:999px;background:color-mix(in srgb,var(--panel) 92%,transparent);box-shadow:0 10px 26px -18px color-mix(in srgb,var(--shade) 60%,transparent);font:italic 13px/1.2 Georgia,serif;color:var(--muted);pointer-events:none;opacity:0;visibility:hidden;scale:.96;transition:opacity .3s ease,scale .3s var(--ease-out),visibility 0s linear .3s}
+.growing-chip{position:absolute;z-index:4;left:50%;top:60px;translate:-50% 0;display:flex;align-items:center;gap:8px;max-width:min(440px,calc(100% - 24px));padding:6px 12px 8px 10px;border:1px solid var(--line);border-radius:999px;background:color-mix(in srgb,var(--panel) 92%,transparent);box-shadow:0 10px 26px -18px color-mix(in srgb,var(--shade) 60%,transparent);font:italic 13px/1.2 var(--sans);color:var(--muted);pointer-events:none;opacity:0;visibility:hidden;scale:.96;transition:opacity .3s ease,scale .3s var(--ease-out),visibility 0s linear .3s}
 .growing-chip.on{opacity:1;visibility:visible;scale:1;transition:opacity .3s ease,scale .3s var(--ease-out),visibility 0s}
 .app[data-mode=replay] .growing-chip{opacity:0;visibility:hidden}
 .growing-chip span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -313,7 +313,7 @@ kbd{font:10px ui-monospace,Menlo,monospace;border:1px solid var(--line);border-b
 .pt .taking-line{position:absolute;left:0;top:100%;margin-top:-2px;padding:4px 6px 5px;border-radius:6px;background:var(--paper-2);box-shadow:0 0 0 1px color-mix(in srgb,var(--line) 70%,transparent),0 6px 16px -12px color-mix(in srgb,var(--shade) 70%,transparent);animation:taking-in .35s var(--ease-out) both}
 .pt.left .taking-line,.pt:not(.left) .taking-line.flip{left:auto;right:0}
 .pt.left .taking-line.flip{left:0;right:auto}
-.pt .tl-words{display:flex;align-items:center;gap:5px;font:italic 11.5px/1 Georgia,serif;color:var(--muted)}
+.pt .tl-words{display:flex;align-items:center;gap:5px;font:italic 11.5px/1 var(--sans);color:var(--muted)}
 .pt .tl-words > i{flex:none;width:6px;height:6px;border-radius:50%;background:var(--accent);-webkit-text-stroke:0;animation:growing-dot 1.4s ease-in-out infinite}
 .pt .taking-line .bar{display:block;height:2px;margin-top:5px;border-radius:2px;background:color-mix(in srgb,var(--accent) 16%,transparent);overflow:hidden}
 .pt .taking-line .bar > b{display:block;height:100%;width:0;border-radius:2px;background:var(--accent);transition:width .45s var(--ease-out)}
@@ -365,7 +365,7 @@ kbd{font:10px ui-monospace,Menlo,monospace;border:1px solid var(--line);border-b
 .tl-item.code .tl-dot{border-color:var(--accent)}
 .tl-when{font-size:11px;color:var(--muted);font-variant-numeric:tabular-nums}
 .tl-title{font-weight:600;line-height:1.35}
-.tl-quote{font-family:Georgia,"Iowan Old Style",serif;font-size:14px;line-height:1.3;overflow-wrap:anywhere}
+.tl-quote{font-family:var(--sans);font-size:14px;line-height:1.3;overflow-wrap:anywhere}
 .tl-sub{margin:0;font-size:11.5px;line-height:1.4;color:var(--muted);overflow-wrap:anywhere}
 .tl-links{display:flex;flex-wrap:wrap;gap:4px 12px;margin-top:2px}
 /* Details opens and closes from its button over the replay; closed, the
@@ -515,7 +515,7 @@ kbd{font:10px ui-monospace,Menlo,monospace;border:1px solid var(--line);border-b
 .agent-dialog [hidden]{display:none!important}
 .agent-dialog-head,.agent-controls{display:flex;align-items:center;gap:8px}
 .agent-dialog-head{justify-content:space-between}
-.agent-dialog h2{font:400 25px Georgia,serif;margin:0}
+.agent-dialog h2{font:400 25px var(--sans);margin:0}
 .agent-subject,.agent-status{color:var(--muted);font-size:13px}
 .agent-status:empty{display:none}
 .agent-form{display:grid;gap:10px}
@@ -535,7 +535,7 @@ kbd{font:10px ui-monospace,Menlo,monospace;border:1px solid var(--line);border-b
 .summary:has(#trafficToggle:not([hidden])) .line{padding-left:55px}
 .summary:has(#trafficCounts:not([hidden])) .line{padding-left:102px}
 .traffic-panel{position:absolute;left:9px;bottom:calc(100% + 8px);width:min(390px,calc(100vw - 18px));max-height:min(430px,45dvh);padding:13px 15px;text-align:left;background:var(--paper-2);border:1px solid var(--line);border-radius:9px;box-shadow:0 16px 28px -16px var(--shade);overflow:auto;overscroll-behavior:contain}
-.traffic-panel h2{font:500 18px Georgia,serif;margin:0 0 3px}
+.traffic-panel h2{font:500 18px var(--sans);margin:0 0 3px}
 .traffic-provenance,.traffic-sample{color:var(--muted);font-size:12px;margin:4px 0;overflow-wrap:anywhere}
 .traffic-sample,.traffic-page{color:var(--traffic-ink)}
 .traffic-measure{margin-top:8px;padding-top:7px;border-top:1px solid var(--line)}
@@ -740,3 +740,21 @@ kbd{font:10px ui-monospace,Menlo,monospace;border:1px solid var(--line);border-b
 .dev-note{margin:0;color:var(--t-amber);font-size:11.5px}
 .dev-note:empty{display:none}
 .dev-note::before{content:"› "}
+/* The card of a page on the ground (mend.js): beside its label, taking the pointer */
+.mend{position:absolute;z-index:4;left:0;top:0;width:250px;max-width:calc(100% - 16px);box-sizing:border-box;padding:10px 12px 11px;background:var(--paper-2);border:1px solid var(--line);border-radius:8px;box-shadow:0 14px 34px -16px color-mix(in srgb,var(--shade) 50%,transparent);pointer-events:auto;opacity:0;translate:0 -4px;transition:opacity .16s ease,translate .22s var(--ease-out)}
+.mend.on{opacity:1;translate:0 0}
+.mend-head{display:flex;align-items:baseline;gap:8px;margin:0 0 3px;font:13px/1.3 var(--sans);color:var(--ink)}
+.mend-why{font:italic 11.5px/1 var(--sans);color:var(--muted);text-transform:lowercase}
+.mend-note{margin:0 0 9px;font:12px/1.35 var(--sans);color:var(--muted)}
+.mend-do{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:8px}
+.mend .mend-do{margin-top:0}
+.mend-b::before{display:none}
+.mend-b:disabled{opacity:.55}
+.mend-other{display:flex;gap:6px;flex-basis:100%}
+.mend-other input{flex:1;min-width:0;border:1px solid var(--line);border-radius:999px;padding:5px 11px;font:12.5px var(--sans);background:var(--panel);color:var(--ink)}
+.mend-next{margin:0;font:12px/1.4 var(--sans);color:var(--ink)}
+.mend-command{flex-basis:100%;font:11.5px/1.4 ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--ink)}
+.mend-say{flex-basis:100%;margin:2px 0 0;font:12px/1.35 var(--sans);color:var(--muted)}
+.mend-say:empty{display:none}
+.app[data-mode=replay] .mend,.app[data-tree-moving] .mend{display:none}
+@media (prefers-reduced-motion:reduce){.mend{transition:none;translate:0 0}}

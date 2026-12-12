@@ -26,7 +26,8 @@ const pagePeekShot = (page) => (page.status === "observed" ? sizedShot(page).sho
 function peekTarget() {
   if (mode !== "tree" || drag?.moved || pinch) return null;
   const n = hotSec;
-  if (!n) return null;
+  // A page on the ground has its card instead (mend.js)
+  if (!n || mendable(n)) return null;
   const src = pagePeekShot(n.page), change = lastChangeOf(n.page) ?? behindOf(n.page);
   return src || change ? { key: "page:" + n.page.id + ":" + (change?.at ?? ""), src, page: n.page, anchor: () => n.el?.firstChild, side: n.el?.classList.contains("left") ? "left" : "right" } : null;
 }

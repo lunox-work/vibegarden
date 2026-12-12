@@ -142,6 +142,8 @@ const signinName = (r) => (r.kind === "context" ? String(r.user ?? "member").toL
 const SIGNIN_NEXT = (name) => `Sign in once with vibegarden signin ${name}: the garden then pictures this journey's pages.`;
 function nextStep(node) {
   const r = graph.roles.find((x) => x.name === node.role) ?? { name: node.role };
+  // Sent to another page: Note, below, says where
+  if (node.status === "blocked" && node.reason && node.reason !== "Sign-in gate") return null;
   if (node.status === "source-only") {
     // The picture was tried and failed: Note, below, says why
     if (node.reason) return null;
@@ -163,12 +165,25 @@ function nextLine(node, cls = "next") {
   return p;
 }
 
+// How a person gets to a pictured page: from the page that links to it,
+// where a visit starts, or only by its address (src/pictures.mjs, reach)
+function reachedText(node) {
+  if (!pictured(node)) return null;
+  if (!node.reach) return "Only by its address: no page links here";
+  if (!node.reach.from) return "Where a visit starts";
+  const from = graph.nodes.find((n) => n.id === node.reach.from);
+  return from ? `From ${from.label}` : null;
+}
+
 function renderPage(wrap, node) {
   const pending = node.status !== "observed";
   head(wrap, node.label, pending ? "missing" : "observed", pending ? "Pending" : null);
   wrap.append(el("p", "reason", PAGE_SENTENCE[node.status] ?? node.status));
   const next = nextLine(node);
   if (next) wrap.append(next);
+  // A page the garden couldn't open: what mends it (mend.js)
+  const mend = mendActions(node);
+  if (mend) wrap.append(mend);
   const when = whenBlock(node);
   if (when) wrap.append(when);
   wrap.append(trafficPage(node));
@@ -179,7 +194,7 @@ function renderPage(wrap, node) {
     wrap.append(actions);
   }
   wrap.append(agentBox({
-    facts: [["Address", node.path, true], ["Note", node.reason], ["Seen", node.evidence?.find((e) => e.summary)?.summary]],
+    facts: [["Address", node.path, true], ["Reached", reachedText(node)], ["Note", node.reason], ["Seen", node.evidence?.find((e) => e.summary)?.summary]],
     places: node.evidence ?? [], timeline: pageTimeline(node),
   }));
 }

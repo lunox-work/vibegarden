@@ -27,8 +27,8 @@ function makePoint(id) {
   // way except where its label shows
   b.addEventListener("click", (e) => { e.stopPropagation(); choose(id); });
   // Keyboard focus is drawn round the section on the canvas
-  b.addEventListener("focus", () => { if (b.matches(":focus-visible")) focusSec = model.info.get(id) ?? null; });
-  b.addEventListener("blur", () => { if (focusSec?.page.id === id) focusSec = null; });
+  b.addEventListener("focus", () => { if (b.matches(":focus-visible")) focusSec = model.info.get(id) ?? null; mendHover(model.info.get(id)); });
+  b.addEventListener("blur", (e) => { if (focusSec?.page.id === id) focusSec = null; mendBlur(id, e.relatedTarget); });
   return b;
 }
 // Its words: the label spells out the page's status; the wood shows it
@@ -168,6 +168,13 @@ const LABEL_GAP = { x: 10, y: 6 };
 // to another spot if that lets both show. A selected page or a match always
 // shows; the rest show on hover, parked where they overlap the shown labels
 // least
+// A label's width is measured once (tagW). One measured before the
+// typeface (src/font.mjs) came in is the fallback's, so measure again then
+document.fonts?.ready.then(() => {
+  if (!model || model.empty) return;
+  for (const n of model.branches) n.tagW = 0;
+  labelPass();
+});
 function labelPass() {
   if (!model || model.empty) return;
   const sel = selectedPage();

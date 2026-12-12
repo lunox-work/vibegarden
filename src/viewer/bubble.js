@@ -22,9 +22,16 @@
   customElements.define("vibegarden-bubble", class extends HTMLElement {});
 
   const base = new URL(".", script.src);
+  // The garden's typeface (src/font.mjs): the host puts its data in place of
+  // the marker. Added to the page's fonts under a name of the garden's own,
+  // so the app's styles never pick it up; a shadow root can't declare one
+  const FONT = "__VIBEGARDEN_FONT__";
+  if (FONT.startsWith("data:") && window.FontFace && document.fonts) {
+    try { document.fonts.add(new FontFace("Vibegarden Overpass", `url(${FONT})`, { weight: "100 900" })); } catch {}
+  }
   const host = document.createElement("vibegarden-bubble"), root = host.attachShadow({ mode: "open" });
   root.innerHTML = `<style>
-:host{all:initial;position:fixed;right:18px;bottom:18px;z-index:2147483647;font:13px/1.4 ui-sans-serif,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;color:var(--ink);--paper:#f4f0e6;--panel:#f6f2e8;--ink:#1f2a23;--muted:#5a645b;--line:#cfc8b6;--green:#3f6d4b;--red:#a8604e;--accent:#4d55a7;--hover:#e8e4d6;--moss:#33402f;--on-ink:#f6f1e4;--shade:#1f2a23;--pending:#e1e6d0}
+:host{all:initial;position:fixed;right:18px;bottom:18px;z-index:2147483647;font:13px/1.4 "Vibegarden Overpass",ui-sans-serif,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;color:var(--ink);--paper:#f4f0e6;--panel:#f6f2e8;--ink:#1f2a23;--muted:#5a645b;--line:#cfc8b6;--green:#3f6d4b;--red:#a8604e;--accent:#4d55a7;--hover:#e8e4d6;--moss:#33402f;--on-ink:#f6f1e4;--shade:#1f2a23;--pending:#e1e6d0}
 :host([data-theme=night]){--paper:#161e19;--panel:#19221c;--ink:#e3e8de;--muted:#95a197;--line:#2e3a32;--green:#7fbf8e;--red:#e0866f;--accent:#aab4ff;--hover:#25302a;--moss:#c9d4c0;--on-ink:#131a16;--shade:#000;--pending:#3c4a3f}
 *{box-sizing:border-box}
 button{font:inherit;cursor:pointer}
@@ -33,7 +40,7 @@ button{font:inherit;cursor:pointer}
 .b svg{width:21px;height:21px}
 .p{position:absolute;right:0;bottom:56px;width:330px;max-height:min(480px,calc(100vh - 96px));overflow:auto;padding:13px 10px 10px;border:1px solid var(--line);border-radius:12px;background:var(--panel);box-shadow:0 26px 54px -26px color-mix(in srgb,var(--shade) 66%,transparent)}
 [hidden]{display:none!important}
-h2{margin:0 6px 2px;font:400 19px/1.2 Georgia,"Iowan Old Style",serif}
+h2{margin:0 6px 2px;font-weight:400;font-size:19px;line-height:1.2}
 .c{margin:0 6px 6px;color:var(--muted);font-size:12.5px}
 .f{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:10px;padding:10px 6px 0;border-top:1px solid var(--line)}
 .go{padding:7px 14px;border-radius:999px;background:var(--moss);color:var(--on-ink);font-size:12.5px;text-decoration:none}

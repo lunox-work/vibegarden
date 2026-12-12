@@ -188,10 +188,11 @@ function setHotSection(n) {
   if (n) stage.dataset.section = n.page.id; else delete stage.dataset.section;
   muteFor(n);
   updatePeek();
+  mendHover(n);
 }
 function muteFor(n) {
   const id = n && CSS.escape(n.page.id);
-  muteStyle.textContent = n ? `#points .pt:not(.quiet):not([data-id="${id}"]) .tag{opacity:.38}` : "";
+  muteStyle.textContent = n ? `#points .pt:not(.quiet):not([data-id="${id}"]) .tag{opacity:.3}` : "";
 }
 // How much a piece of wood of page n is muted right now
 const muteOf = (n) => muteA * (1 - (n?.hov ?? 0));
@@ -206,6 +207,7 @@ function drawCollars(fr, px) {
     if (!c || c.r * cam.k < 1.4 || grownOf(s, fr) < c.t) continue;
     const a = Math.atan2(c.d.y, c.d.x), r = c.r;
     ctx.save();
+    if (n.sway) ctx.transform(...n.sway);
     ctx.translate(c.p.x, c.p.y); ctx.rotate(a);
     // The seam bows towards the tip, a ring seen round a round stem: a
     // shadow line with a lit one just below it

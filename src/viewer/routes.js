@@ -1,17 +1,23 @@
 // ---------- Routes: which branch leads where ------------------------------------------------------
-// The tree keeps the Sitemap panel's route colours (pageRouteColors in
-// model.js), so the two can be read against each other, as a metro map is
-// (the Singapore MRT map was the model). A page's colour is the line it is
-// on: the first child keeps its parent's colour, so a main line runs on,
-// and a side branch is a new line starting from its parent. Each line is a
-// single vein down the middle of the wood, over the leaves; lines never run
-// side by side. A page's own stem carries its line; a limb carries the line
-// that goes on through it: its parent's, when a page beyond it continues
-// that line, else the line of the heaviest page it leads to. Each page is a
+// A vein means a person can click their way to the page: only a reachable
+// page (model.js) has a line, a colour and a stop. The tree keeps the
+// Sitemap panel's route colours (pageRouteColors in model.js), so the two
+// can be read against each other, as a metro map is (the Singapore MRT map
+// was the model). A page's colour is the line it is on: the first child its
+// page links to keeps its parent's colour, so a main line runs on, and a
+// side branch is a new line starting from its parent. Each line is a single
+// vein down the middle of the wood, over the leaves; lines never run side
+// by side. A reachable page's own stem carries its line; a limb carries the
+// line that goes on through it to the pages its owner links to: its
+// parent's, when a page beyond it continues that line, else the line of the
+// heaviest such page. A page reached from elsewhere (entry) starts its line
+// a short way up its own stem, at a hollow ring. Each reachable page is a
 // stop at the end of its own stem, the fork its children leave from, tied
-// to its label by a hairline leader: a dot on its line, or where other lines start from it, an interchange, a filled
-// pill with a cell in each line's colour. Every stop looks the same
-// whatever the page's status: leaves already say which pages were opened
+// to its label by a hairline leader: a dot on its line, or where other
+// lines start from it, an interchange, a filled pill with a cell in each
+// line's colour. A page without a vein has no stop, and its leader is muted
+// ink. A hover hides them all and shows the hovered page's trail instead.
+// Spec: docs/specs/2026-12-12-tree-marks-design.md
 // Lines and stops thin as the tree is drawn smaller, so a small tree (a
 // phone, a long app) stays wood with lines on it, not a cluster of dots
 const routeZoom = () => clamp(cam.k / 1.9, 0.5, 1);
@@ -28,26 +34,6 @@ function routeStyle(css) {
   }
   return s;
 }
-// Under a hover, the way from Home to the page and on to its children (its
-// next stops) keeps its colour while the rest mutes with the wood
-let routeWay = { hot: null, set: new Set() };
-function wayOf(hot) {
-  if (routeWay.hot !== hot || routeWay.model !== model) {
-    const set = new Set();
-    if (hot) { for (const n of chainOf(hot.page)) set.add(n); for (const k of hot.kids) set.add(k); }
-    routeWay = { hot, model, set };
-  }
-  return routeWay.set;
-}
-// The page whose way shows: the one hovered, or while a hover fades out,
-// the one fading, so the way fades with the rest of the tree
-function wayPage() {
-  if (!sectionsLive()) return null;
-  if (hotSec) return hotSec;
-  let best = null;
-  for (const n of lit) if (n.hov > (best?.hov ?? 0)) best = n;
-  return best;
-}
 // The veins grow in last: once the wood has grown and the leaves are mostly
 // in (leafTarget, leaves.js), from the ground up along the wood, each stop
 // coming in as its vein reaches it. A tree moving into a new shape, or
@@ -61,18 +47,18 @@ function veinFront(now) {
   treeNeedsPaint = true;
   return t <= 0 ? -1 : easeInOutCubic(t) * model.maxArc * 1.04;
 }
-// How strongly page n's veins show now: muted with its wood under another
-// page's hover, unless it is on the hovered page's way, and under a search
-// that it doesn't match
-const routeAlpha = (n) => (wayOf(wayPage()).has(n) ? 1 : 1 - 0.8 * muteA) * (query && !n.match ? 0.25 : 1);
+// How strongly page n's veins and stop show now. A hover is the old trail
+// alone: the hovered page's way from the ground as a pale vein and its
+// lifted wood (drawHoverTrails, drawHover), so every line and stop fades
+// out with the rest of the tree. A search mutes those that don't match
+const routeAlpha = (n) => (1 - muteA) * (query && !n.match ? 0.25 : 1);
 
-// The line a piece of wood carries. On the hovered page's way (way), a
-// limb carries the line of the page on the way it leads to, so the way
-// lights in the lines travelled
-function lineOf(w, way = null) {
+// The line a piece of wood carries, or null for none: a limb carries only
+// the lines that go on from its owner, not one that comes in further up
+function lineOf(w) {
   if (!w.limb) return w.node.routeColor;
-  const owner = w.owner, pages = w.pages;
-  if (way) { const k = pages.find((k) => way.has(k)); if (k) return k.routeColor; }
+  const owner = w.owner, pages = w.pages.filter((k) => k.routeColor && !k.entry);
+  if (!owner.routeColor || !pages.length) return null;
   if (pages.some((k) => k.routeColor === owner.routeColor)) return owner.routeColor;
   return [...pages].sort((a, b) => b.weight - a.weight || a.theta - b.theta)[0].routeColor;
 }
@@ -84,46 +70,45 @@ function lineOf(w, way = null) {
 const VEIN = 0.34, VEIN_RIM = 1.4, VEIN_MIN = 1.6, VEIN_MAX = 6;
 // A vein's half-width on a piece of wood grown to f, as a share of its
 // girth (stemPath's scale)
-function veinShare(w, f, widen, grow = 1) {
+function veinShare(w, f, widen) {
   const z = routeZoom(), k1 = cam.k * widen;
   const tipR = Math.max(radAt(w, f) * k1, 0.01), baseR = Math.max((w.flare ? w.r0 : radAt(w, 0)) * k1, 0.01);
-  return Math.min(0.6, Math.max(Math.min(VEIN * grow, (VEIN_MAX * z * grow) / (2 * baseR)), (VEIN_MIN * z) / (2 * tipR)));
+  return Math.min(0.6, Math.max(Math.min(VEIN, (VEIN_MAX * z) / (2 * baseR)), (VEIN_MIN * z) / (2 * tipR)));
 }
 
-// The lines, grown as far as fr. Drawn after the leaves, and the hovered
-// page's way again over its lifted wood and trail (way), a little wider
-function drawRoutes(fr, px, way = null) {
-  if (fr < 0 || (way && (!way.size || !muteA))) return;
-  ctx.save();
-  if (way) ctx.globalAlpha = muteA;
-  const grow = way ? 1.2 : 1;
-  // The limbs from n's fork towards its children: on a way, only those
-  // towards a child on it
-  const limbsOf = (n) => new Set(n.kids.filter((k) => !way || way.has(k)).flatMap((k) => k.limbs));
+// Where on its stem a page reached from elsewhere starts its line: a short
+// way up, so its ring never sits on its parent's stop
+const ENTRY_GAP = 16;
+const entryT = (n, px) => (n.entry ? clamp((ENTRY_GAP * routeZoom() * px) / n.segment.len, 0, 0.45) : 0);
+
+// The lines, grown as far as fr, drawn after the leaves
+function drawRoutes(fr, px) {
+  if (fr < 0 || muteA >= 1) return;
   // The casing first, all at once, so where veins meet at a fork it does
   // not cut across the vein that was there before
   const casing = new Path2D();
   const veins = [];
   for (const n of model.branches) {
-    if (way && !way.has(n)) continue;
-    for (const w of [n.segment, ...limbsOf(n)]) {
-      const f = grownOf(w, fr);
-      if (f <= 0) continue;
-      const widen = 0.35 + 0.65 * smooth(0, 1, f), share = veinShare(w, f, widen, grow);
-      const path = new Path2D();
-      stemPath(path, w, f, widen, 0, share);
-      stemPath(casing, w, f, widen, 0, Math.min(0.9, share * VEIN_RIM));
-      veins.push([n, lineOf(w, way), path]);
+    for (const w of [n.segment, ...new Set(n.kids.flatMap((k) => k.limbs))]) {
+      const line = lineOf(w);
+      if (!line) continue;
+      const f = grownOf(w, fr), t0 = w === n.segment ? entryT(n, px) : 0;
+      if (f <= t0) continue;
+      const widen = 0.35 + 0.65 * smooth(0, 1, f), share = veinShare(w, f, widen);
+      const path = new Path2D(), rim = new Path2D();
+      stemPath(path, w, f, widen, 0, share, false, t0);
+      stemPath(rim, w, f, widen, 0, Math.min(0.9, share * VEIN_RIM), false, t0);
+      swayAdd(casing, rim, n);
+      veins.push([n, line, path]);
     }
   }
-  const base = ctx.globalAlpha;
-  // Under a hover the rims mute with the rest; the way's are drawn again
-  ctx.globalAlpha = base * (way ? 1 : 1 - 0.8 * muteA);
+  ctx.save();
+  ctx.globalAlpha = 1 - muteA;
   ctx.fillStyle = col("paper", 0.6); ctx.fill(casing);
   for (const [n, colour, path] of veins) {
-    ctx.globalAlpha = base * (way ? 1 : routeAlpha(n));
+    ctx.globalAlpha = routeAlpha(n);
     ctx.fillStyle = routeStyle(colour);
-    ctx.fill(path);
+    swayed(n, () => ctx.fill(path));
   }
   ctx.restore();
 }
@@ -133,11 +118,13 @@ function drawRoutes(fr, px, way = null) {
 // leaves the fork itself: a line that starts further up, where a limb
 // divides, is not listed here. One line is a plain stop
 function stopLines(n) {
+  if (!n.routeColor) return [];
   const out = [n.routeColor], p = n.segment.to;
   const away = (w) => Math.atan2(w.to.x - p.x, w.to.y - p.y);
   for (const w of [...n.segment.next].sort((a, b) => away(a) - away(b))) {
-    const c = lineOf(w);
-    if (!out.includes(c)) out.push(c);
+    // A line that comes in from elsewhere starts on its own stem, not here
+    const c = !w.limb && w.node.entry ? null : lineOf(w);
+    if (c && !out.includes(c)) out.push(c);
   }
   return out;
 }
@@ -163,20 +150,23 @@ function pillReach(n) {
 // They come in as the veins reach them: a dot on its line, or an
 // interchange pill, level, its first cell over the fork and the rest
 // towards the label, each cell filled in its line's colour with a hairline
-// of paper between, ringed in paper. A label that shows is tied to its stop
-// by a hairline leader from its spot along the stem
+// of paper between, ringed in paper. A page reached from elsewhere has a
+// hollow ring near the foot of its stem, where its line comes in. A label
+// that shows is tied to its stop by a hairline leader from its spot along
+// the stem, in muted ink for a page without a vein
 const STOP_R = 3.4;
 function drawStops(vf, px) {
   if (!pointsShown || vf < 0) return;
   ctx.save();
   ctx.lineCap = "round";
   const z = routeZoom(), r = STOP_R * z;
-  for (const n of model.branches) {
-    if (n.labelT == null) continue;
+  // One page's stop, and the leader to its label
+  const stop = (n) => {
+    if (n.labelT == null) return;
     const s = n.segment;
     const come = vf === Infinity ? 1 : clamp((vf - s.arc1) / 24, 0, 1);
-    if (!come) continue;
-    const p = s.to, colour = routeStyle(n.routeColor);
+    if (!come) return;
+    const p = s.to, colour = n.routeColor ? routeStyle(n.routeColor) : col("leader");
     const dir = n.el?.classList.contains("left") ? -1 : 1;
     ctx.globalAlpha = routeAlpha(n) * come;
     const showing = n.el && (!n.el.classList.contains("quiet") || n === hotSec || n.page === selectedPage());
@@ -189,11 +179,21 @@ function drawStops(vf, px) {
       ctx.strokeStyle = colour; ctx.lineWidth = 1.3 * z * px;
       ctx.beginPath(); ctx.moveTo(p.x, p.y); ctx.lineTo(e.x, e.y); ctx.stroke();
     }
+    if (!n.routeColor) return;
+    // Where a line from elsewhere comes in: a hollow ring near the stem's foot
+    if (n.entry) {
+      const t0 = entryT(n, px), f = bez(s, t0), at = vf === Infinity ? 1 : clamp((vf - s.arc0 - t0 * s.len) / 24, 0, 1);
+      ctx.globalAlpha = routeAlpha(n) * at;
+      ctx.fillStyle = col("paper"); ctx.beginPath(); ctx.arc(f.x, f.y, (r + 1.4 * z) * px, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = colour; ctx.lineWidth = 1.6 * z * px;
+      ctx.beginPath(); ctx.arc(f.x, f.y, (r - 0.4 * z) * px, 0, Math.PI * 2); ctx.stroke();
+      ctx.globalAlpha = routeAlpha(n) * come;
+    }
     const P = pillSize(n);
     if (!P) {
       ctx.fillStyle = col("paper"); ctx.beginPath(); ctx.arc(p.x, p.y, (r + 1.4 * z) * px, 0, Math.PI * 2); ctx.fill();
       ctx.fillStyle = colour; ctx.beginPath(); ctx.arc(p.x, p.y, r * px, 0, Math.PI * 2); ctx.fill();
-      continue;
+      return;
     }
     // The pill, in world units: from half a cell behind the stem to its far end
     const x0 = p.x - dir * (P.cell / 2) * px, x1 = x0 + dir * P.w * px, h = P.h * px, rim = P.rim * px;
@@ -210,6 +210,7 @@ function drawStops(vf, px) {
       if (i) { ctx.fillStyle = col("paper"); ctx.fillRect(a - 0.5 * z * px, p.y - h, z * px, 2 * h); }
     });
     ctx.restore();
-  }
+  };
+  for (const n of model.branches) swayed(n, () => stop(n));
   ctx.restore();
 }
