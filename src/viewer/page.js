@@ -1,0 +1,83 @@
+// ---------- The open page ------------------------------------------------------------------------
+// Choosing a page opens its picture: the one the garden took at the chosen
+// screen size, or a plain note saying there is none (never a made-up page).
+// The open page is held as `replay`, a walk of one step, in the shape the
+// stashed test replay used (stash/src/viewer/replay.js), so notes, Details
+// and the rest read it the same way when that comes back
+const shotOf = (n) => n.evidence?.find((e) => e.screenshot)?.screenshot ?? null;
+// A page pictured at several screen sizes
+const SIZES = { desktop: "Desktop", tablet: "Tablet", phone: "Phone" };
+let screenSize = "desktop";
+const sizedOf = (n) => n.evidence?.find((e) => e.profiles) ?? null;
+const hasSizes = (n) => n?.type === "page" && !!sizedOf(n);
+// The picture at the chosen size, or why there is none
+function sizedShot(n) {
+  const ev = sizedOf(n);
+  if (!ev) return { shot: shotOf(n) };
+  if (screenSize === "desktop") return { shot: shotOf(n) };
+  const shot = ev.profiles?.[screenSize];
+  if (shot) return { shot };
+  const why = ev.outcomes?.[screenSize]?.reason;
+  return { shot: null, note: `No ${SIZES[screenSize].toLowerCase()} picture${why ? `: ${why}.` : " yet."}` };
+}
+const baseOf = (g) => String(g.baseUrl ?? "").replace(/\/$/, "").replace(/^https?:\/\//, "");
+let base = baseOf(graph);
+const urlOf = (path) => base + (path === "/" && base ? "" : path);
+function buildReplay(id) {
+  const page = pageOfNode(model.byId.get(id));
+  return { target: page, steps: [{ node: page, page }], i: 0 };
+}
+const noteOf = (n) => n.status === "blocked" ? "Pending: the browser couldn’t get in." : n.status === "source-only" ? "Pending: found in the code, never opened." : "The browser opened this page but saved no picture.";
+// The page's frame: its picture with its parts over it (notes.js), or the note
+function frameFor(step) {
+  const { node } = step;
+  const f = el("div", `frame page ${node.status}`);
+  const sized = sizedShot(node);
+  if (hasSizes(node)) f.classList.add(`size-${screenSize}`);
+  const sketch = (missing = false) => {
+    const empty = el("div", "noshot");
+    empty.append(el("code", null, node.path), el("h3", null, node.label));
+    const note = sized.note ?? (missing && hasSizes(node) && screenSize !== "desktop" ? `The ${SIZES[screenSize].toLowerCase()} picture is missing.` : null) ?? noteOf(node);
+    empty.append(el("p", null, note));
+    const next = sized.note ? null : nextLine(node);
+    if (next) empty.append(next);
+    return [empty];
+  };
+  if (sized.shot) {
+    // A picture that has gone missing falls back to the note
+    const img = el("img");
+    img.alt = `Picture of ${node.label}`;
+    img.onerror = () => img.replaceWith(...sketch(true));
+    img.src = sized.shot;
+    f.append(img);
+    attachParts(f, img, node);
+  } else f.append(...sketch());
+  return f;
+}
+function renderReplay() {
+  if (!replay) return;
+  $("replayTitle").textContent = replay.target.label;
+  renderSnapshot();
+}
+function renderSnapshot() {
+  $("view").replaceChildren(frameFor(replay.steps[replay.i]));
+  markReplayStep();
+}
+// Desktop, Tablet and Phone over a page pictured at those sizes
+function markSizes(s) {
+  const show = hasSizes(s.node);
+  $("sizes").hidden = !show;
+  if (!show) return;
+  for (const b of $("sizes").querySelectorAll("button")) b.setAttribute("aria-pressed", String(b.dataset.size === screenSize));
+}
+for (const b of $("sizes").querySelectorAll("button")) b.onclick = () => {
+  if (screenSize === b.dataset.size || !replay) return;
+  screenSize = b.dataset.size;
+  renderSnapshot();
+};
+function markReplayStep() {
+  const s = replay.steps[replay.i];
+  markSizes(s);
+  markPoint(s);
+  $("url").textContent = urlOf(s.page.path) || s.page.path;
+}

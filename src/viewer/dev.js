@@ -1,37 +1,48 @@
 // ---------- Dev: working on Vibegarden itself ------------------------------------------------------
 // Only in a live page with LIVE.devTools: VIBEGARDEN_DEVTOOLS=1 from a
 // checkout of the repository (devToolsOn in src/host/dev.mjs), off by
-// default, the lab included. A Dev button in the footer, or Shift+D, opens a
-// terminal-like panel for debugging the whole experience:
-//   - actions: start from zero (the output folder removed, the garden grown
-//     from the code as on a first run), restart, retake pictures, the lab's
-//     history index, the whole lab reset
-//   - timings: each stage as a live waterfall: reading the code, finding
-//     tests, the pictures at each size, the history index
-//   - log: what the engine did (stages, file events, each picture's outcome)
-//   - inspect: the graph's counts, the viewer's state, the snapshots, the
-//     open page or test as JSON, and a way to forget this browser's state
+// default, the lab included. A floating bubble at the bottom right, or
+// Shift+D, grows into a terminal-like panel for debugging the whole experience: each stage's
+// timing as a live waterfall (reading the code, the pictures at each size,
+// the history index), and actions under it: start from zero (the output
+// folder removed, the garden grown from the code as on a first run),
+// restart, retake pictures, the lab's history index, the whole lab reset.
 // A reset blanks the tree, and the new run's first graph grows from the
 // ground as on a first visit. Never in a saved file or for a vibecoder, so
 // its words are a developer's and stay out of the Words people see table.
-const DEV_KEYS = { open: "vibegarden:dev-panel", tab: "vibegarden:dev-tab" };
-const DEV_TABS = ["timings", "log", "inspect"];
+const DEV_KEYS = { open: "vibegarden:dev-panel" };
 const DEV_ACTIONS = [
-  { id: "zero", label: "start from zero", wipes: true, what: "Remove ~/.vibegarden/<app> (pictures, runs, history, recorded changes; sign-ins stay), then grow the garden from the code as on a first run" },
-  { id: "restart", label: "restart", what: "Grow it again from the code, keeping what it saved: a dev server restart" },
-  { id: "pictures", label: "retake pictures", what: "Remove the garden's own pictures and take every page again at all three sizes; the tree stays" },
-  { id: "history", label: "rebuild history", lab: true, what: "The lab's history index from nothing: its second clone and its answer removed, every commit read again" },
-  { id: "lab", label: "reset lab", lab: true, wipes: true, what: "npm run lab -- reset: the app back to its pinned commit, output and sign-ins removed, the app restarted" },
+  { id: "zero", icon: "sprout", label: "start from zero", wipes: true, what: "Remove ~/.vibegarden/<app> (pictures and the saved garden; sign-ins stay), then grow the garden from the code as on a first run" },
+  { id: "restart", icon: "restart", label: "restart", what: "Grow it again from the code, keeping what it saved: a dev server restart" },
+  { id: "pictures", icon: "camera", label: "retake pictures", what: "Remove the garden's own pictures and take every page again at all three sizes; the tree stays" },
+  { id: "history", icon: "history", label: "rebuild history", lab: true, what: "The lab's history index from nothing: its second clone and its answer removed, every commit read again" },
+  { id: "lab", icon: "flask", label: "reset lab", lab: true, wipes: true, what: "npm run lab -- reset: the app back to its pinned commit, output and sign-ins removed, the app restarted" },
 ];
 const DEV_KINDS = { zero: "from zero", pictures: "pictures", restart: "restart", start: "start", history: "history" };
+// The panel's icons, 16 px on a 24 grid, drawn in the text's colour
+const DEV_ICONS = {
+  sprout: '<path d="M12 21v-9"/><path d="M12 12c0-4 3-6.5 7.5-6.5 0 4.5-3 6.5-7.5 6.5Z" fill="currentColor" fill-opacity=".28"/><path d="M12 14.5C12 11 9.5 9 5 9c0 3.5 2.5 5.5 7 5.5Z" fill="currentColor" fill-opacity=".28"/><path d="M7 21h10"/>',
+  restart: '<path d="M20 12a8 8 0 1 1-2.4-5.7"/><path d="M20 4v4.5h-4.5"/>',
+  camera: '<path d="M4 8.5A1.5 1.5 0 0 1 5.5 7h2l1.6-2.2h5.8L16.5 7h2A1.5 1.5 0 0 1 20 8.5v9a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 17.5Z"/><circle cx="12" cy="13" r="3.4" fill="currentColor" fill-opacity=".28"/>',
+  history: '<path d="M3.5 12a8.5 8.5 0 1 0 2.6-6.1"/><path d="M3.5 4v4h4"/><path d="M12 8v4.3l2.8 1.8"/>',
+  flask: '<path d="M9.5 3.5h5"/><path d="M10.5 3.5v5.2L5.2 18a1.8 1.8 0 0 0 1.6 2.6h10.4a1.8 1.8 0 0 0 1.6-2.6l-5.3-9.3V3.5"/><path d="M7.4 15h9.2l1.7 3.2a.9.9 0 0 1-.8 1.4H6.5a.9.9 0 0 1-.8-1.4Z" fill="currentColor" stroke="none" fill-opacity=".45"/>',
+  copy: '<rect x="8.5" y="8.5" width="11" height="11" rx="2"/><path d="M15.5 8.5V6.5a2 2 0 0 0-2-2h-7a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h2"/>',
+  check: '<path d="m5 12.5 4.5 4.5L19 7.5"/>',
+  close: '<path d="m6.5 6.5 11 11M17.5 6.5l-11 11"/>',
+  terminal: '<path d="m6 8 4 4-4 4"/><path d="M12.5 16.5H18"/>',
+};
+function devIcon(name, size = 16) {
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  for (const [k, v] of Object.entries({ viewBox: "0 0 24 24", width: size, height: size, fill: "none", stroke: "currentColor", "stroke-width": 1.7, "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true", class: "dev-icon" })) svg.setAttribute(k, v);
+  svg.innerHTML = DEV_ICONS[name];
+  return svg;
+}
 
 // Everything the panel knows, in one place
 const dev = {
   run: null, waiting: false, // the timeline's run; a new fresh run blanks the tree until its first graph
-  timeline: null, tasks: null, log: [], got: 0, // from the last snapshot, and when it came (performance.now)
+  timeline: null, tasks: null, got: 0, // from the last snapshot, and when it came (performance.now)
   state: null, busy: null, note: "", // the output folder, an action under way, and its answer
-  tab: "timings",
-  stats: { count: 0, bytes: 0, at: 0, graphs: 0 }, // the event stream
   tick: null, poll: null,
   ui: null, // the panel's parts, once built
 };
@@ -41,7 +52,6 @@ const devSec = (ms) => (ms == null ? "" : `${(ms / 1000).toFixed(ms < 10000 ? 2 
 // A duration as a person reads it: 4 ms, 210 ms, 1.27 s, 17.8 s
 const devDur = (ms) => (ms == null ? "" : ms < 1 ? "<1 ms" : ms < 1000 ? `${Math.round(ms)} ms` : devSec(ms));
 const devClock = (at) => new Date(at).toLocaleTimeString([], { hour12: false });
-const devKB = (bytes) => (bytes >= 1048576 ? `${(bytes / 1048576).toFixed(1)} MB` : `${Math.round(bytes / 1024)} KB`);
 const devHome = (path) => String(path ?? "").replace(/^\/(?:Users|home)\/[^/]+/, "~");
 const devNow = (tl) => (tl ? tl.now + (performance.now() - dev.got) : 0);
 const devRunning = (tl) => !!tl?.steps.some((s) => s.end === null);
@@ -55,21 +65,15 @@ async function devFetch(action, method = "POST") {
 }
 
 // ---- From live.js
-// Every message on the event stream, counted
-function devSeen(text) {
-  const s = dev.stats;
-  s.count++;
-  s.bytes = text.length;
-  s.at = Date.now();
-  if (text.includes('"graph":{')) s.graphs++;
-}
-// Each snapshot's timelines and log; a new fresh run blanks the tree
+// Each snapshot's timelines; a new fresh run blanks the tree
 function devReceive(snapshot) {
   if (!LIVE?.devTools || !snapshot.timeline) return;
   if (snapshot.devToken) LIVE.devTools.token = snapshot.devToken; // a restarted host has a new one
   const tl = snapshot.timeline;
   if (dev.run && tl.run !== dev.run && tl.fresh) { dev.waiting = true; stage.classList.add("dev-blank"); }
-  Object.assign(dev, { run: tl.run, timeline: tl, tasks: snapshot.tasks ?? null, log: snapshot.log ?? dev.log, got: performance.now() });
+  Object.assign(dev, { run: tl.run, timeline: tl, tasks: snapshot.tasks ?? null, got: performance.now() });
+  // The closed bubble shows a run under way with a dot
+  dev.ui?.button.classList.toggle("running", devRunning(dev.timeline) || devRunning(dev.tasks));
   devRender();
 }
 const devWantsGraph = () => dev.waiting;
@@ -88,10 +92,13 @@ function devFreshGraph(next) {
 }
 
 // ---- Opening, polling, acting
-const devIsOpen = () => !!dev.ui && !dev.ui.panel.hidden;
+// The panel grows out of the bubble and shrinks back into it (viewer.css):
+// closed, it stays in the page, clipped to the bubble, inert and unseen
+const devIsOpen = () => !!dev.ui?.panel.classList.contains("open");
 function devSetOpen(open) {
   if (!dev.ui) return;
-  dev.ui.panel.hidden = !open;
+  dev.ui.panel.classList.toggle("open", open);
+  dev.ui.panel.inert = !open;
   dev.ui.button.setAttribute("aria-expanded", String(open));
   try { localStorage.setItem(DEV_KEYS.open, open ? "1" : "0"); } catch {}
   clearInterval(dev.poll);
@@ -118,32 +125,25 @@ async function devAct(action) {
   dev.busy = null;
   devRefresh();
 }
-function devSetTab(tab) {
-  dev.tab = DEV_TABS.includes(tab) ? tab : "timings";
-  try { localStorage.setItem(DEV_KEYS.tab, dev.tab); } catch {}
-  devRender();
-}
-
 // ---- Small parts
-function devButton(label, onClick, cls = "dev-btn") {
-  const b = el("button", cls, label);
+function devButton(label, onClick, { cls = "dev-btn", icon } = {}) {
+  const b = el("button", cls);
   b.type = "button";
+  if (icon) b.append(devIcon(icon));
+  b.append(el("span", "dev-btn-text", label));
   b.addEventListener("click", () => onClick(b));
   return b;
 }
 // A button that copies what text() gives, and says so for a moment
 function devCopy(label, text) {
   return devButton(label, async (b) => {
-    try { await navigator.clipboard.writeText(text()); b.textContent = "copied"; } catch { b.textContent = "couldn't copy"; }
-    setTimeout(() => { b.textContent = label; }, 1500);
-  });
-}
-function devFacts(title, rows) {
-  const box = el("section", "dev-block");
-  const dl = el("dl", "dev-facts");
-  for (const [k, v] of rows) if (v != null && v !== "") dl.append(el("dt", "", k), el("dd", "", String(v)));
-  box.append(el("h3", "dev-h", title), dl);
-  return box;
+    const said = b.querySelector(".dev-btn-text");
+    let ok = true;
+    try { await navigator.clipboard.writeText(text()); } catch { ok = false; }
+    said.textContent = ok ? "copied" : "couldn't copy";
+    if (ok) b.querySelector(".dev-icon").replaceWith(devIcon("check"));
+    setTimeout(() => { said.textContent = label; b.querySelector(".dev-icon").replaceWith(devIcon("copy")); }, 1500);
+  }, { icon: "copy", cls: "dev-btn quiet" });
 }
 const devToolbar = (...buttons) => { const bar = el("div", "dev-toolbar"); bar.append(...buttons); return bar; };
 
@@ -166,7 +166,7 @@ function devTicks(span) {
 }
 // One timeline as a waterfall on one scale: a time axis, a bar per step from
 // its start to its end (to now while it runs), and each moment (the tree
-// drawn, the leaves drawn) as a hairline down every track
+// drawn, the pictures done) as a hairline down every track
 function devWaterfall(title, tl, { total = true } = {}) {
   const now = devNow(tl), running = devRunning(tl);
   const steps = tl.steps.filter((s) => !s.mark), marks = tl.steps.filter((s) => s.mark);
@@ -210,19 +210,19 @@ function devWaterfall(title, tl, { total = true } = {}) {
   }
   return box;
 }
-// The moments that matter most, large: when the tree and the leaves were
-// drawn, when every picture was taken, and how long it all took. A run that
-// only retakes pictures has no tree or leaves to time
+// The moments that matter most, large: when the tree was drawn, when every
+// picture was taken, and how long it all took. A run that only retakes
+// pictures has no tree to time
 const DEV_KPIS = { pictures: ["pictures", "total"], history: ["total"] };
 function devKpis(tl) {
   const at = (id) => tl.steps.find((s) => s.id === id)?.start;
   const running = devRunning(tl);
   const value = {
-    tree: at("tree"), leaves: at("leaves"), pictures: at("pictures-done") ?? at("pictures-none"),
+    tree: at("tree"), pictures: at("pictures-done") ?? at("pictures-none"),
     total: running ? devNow(tl) : Math.max(0, ...tl.steps.map((s) => s.end ?? s.start)),
   };
   const kpi = el("div", "dev-kpis");
-  for (const name of DEV_KPIS[tl.kind] ?? ["tree", "leaves", "pictures", "total"]) {
+  for (const name of DEV_KPIS[tl.kind] ?? ["tree", "pictures", "total"]) {
     const ms = value[name], live = name === "total" && running;
     const cell = el("div", `dev-kpi${ms == null ? " waiting" : ""}${live ? " live" : ""}`);
     cell.append(el("strong", "", ms == null ? "…" : `${devDur(ms)}${live ? "…" : ""}`), el("span", "", name));
@@ -239,85 +239,7 @@ function devTimings() {
   return parts;
 }
 
-// ---- Log, newest first
-function devLogView() {
-  if (!dev.log.length) return [el("p", "dev-dim", "Nothing logged yet.")];
-  const list = el("ol", "dev-log");
-  for (const line of dev.log.slice().reverse()) {
-    const row = el("li", `dev-line ${line.level}`);
-    row.append(el("time", "", devClock(line.at)), el("span", "dev-level", line.level), el("span", "", line.text));
-    list.append(row);
-  }
-  return [list, devToolbar(devCopy("copy log", () => dev.log.map((l) => `${devClock(l.at)} ${l.level.padEnd(5)} ${l.text}`).join("\n")))];
-}
-
-// ---- Inspect
-function devInspect() {
-  const nodes = graph.nodes ?? [];
-  const count = (f) => nodes.filter(f).length;
-  const pages = (f) => count((n) => n.type === "page" && f(n));
-  const src = graph.source ?? {};
-  const s = dev.stats;
-  const node = selected && model?.byId?.get(selected) ? nodes.find((n) => n.id === selected) : null;
-  const bubble = el("label", "dev-check");
-  const box = el("input");
-  box.type = "checkbox";
-  try { box.checked = localStorage.getItem("vibegarden:bubble") === "show"; } catch {}
-  box.addEventListener("change", () => { try { if (box.checked) localStorage.setItem("vibegarden:bubble", "show"); else localStorage.removeItem("vibegarden:bubble"); } catch {} });
-  bubble.append(box, document.createTextNode(" show the bubble under automation (Playwright, Cypress)"));
-  const parts = [
-    devFacts("graph", [
-      ["name", graph.name],
-      ["source", `${(src.frameworks ?? []).join(", ") || "no framework"}${src.guessed ? " (pages guessed)" : ""} · ${src.filesScanned ?? 0} files${src.app ? ` · app in ${src.app}` : ""}`],
-      ["journeys", (graph.roles ?? []).map((r) => `${r.label ?? r.name}${r.status === "blocked" ? " (blocked)" : ""}`).join(", ")],
-      ["pages", `${pages(() => true)} · ${pages((n) => n.status === "observed")} opened · ${pages((n) => n.status === "source-only")} code only · ${pages((n) => n.status === "blocked")} blocked`],
-      ["pictures", `${pages((n) => n.evidence?.some((e) => e.live))} from the garden · ${pages((n) => n.evidence?.some((e) => e.kind === "browser" && !e.live))} from a CLI run`],
-      ["tests", `${count((n) => n.type === "test")} · ${count((n) => n.status === "passed")} work · ${count((n) => n.status === "failed")} broken · ${count((n) => n.type === "test" && (n.status === "missing" || n.status === "not-run"))} pending`],
-      ["changed", `${pages((n) => n.lastChange)} dated · ${pages((n) => n.behind)} with code behind`],
-      ["last cli run", graph.lastRun?.at ? new Date(graph.lastRun.at).toLocaleString() : "none"],
-      ["edges", (graph.edges ?? []).length],
-      ["test problems", (graph.testProblems ?? []).length || null],
-    ]),
-    devFacts("viewer", [
-      ["mode", mode], ["journey", role], ["selected", selected], ["zoomed in", focused],
-      ["camera", `x ${cam.x.toFixed(0)} · y ${cam.y.toFixed(0)} · zoom ${cam.k.toFixed(2)}${userMovedCamera ? " · moved by hand" : ""}`],
-      ["stage", liveStage ?? "done"], ["notice", liveNotice],
-    ]),
-    devFacts("stream", [
-      ["received", `${s.count} messages · ${s.graphs} with a graph`],
-      ["last", s.at ? `${Math.round((Date.now() - s.at) / 1000)} s ago · ${devKB(s.bytes)}` : "none yet"],
-    ]),
-    devToolbar(
-      devCopy("copy graph", () => JSON.stringify(graph, null, 2)),
-      devButton("download graph", () => {
-        const a = el("a");
-        a.href = URL.createObjectURL(new Blob([JSON.stringify(graph, null, 2)], { type: "application/json" }));
-        a.download = `${graph.name}-graph.json`;
-        a.click();
-        setTimeout(() => URL.revokeObjectURL(a.href), 1000);
-      }),
-      devButton("status.json", () => open(LIVE.status, "_blank")),
-      devButton("forget this browser", () => {
-        // First-visit behaviour again: the bubble's greeting, the theme, the
-        // journey, notes, the last change seen; the panel stays open
-        for (const store of [localStorage, sessionStorage]) for (const k of Object.keys(store)) if (k.startsWith("vibegarden") && !Object.values(DEV_KEYS).includes(k)) store.removeItem(k);
-        location.reload();
-      }),
-    ),
-    bubble,
-  ];
-  const json = el("section", "dev-block");
-  json.append(el("h3", "dev-h", node ? `${node.type} · ${node.id}` : "open a page or test to see it as JSON"));
-  if (node) {
-    const pre = el("pre", "dev-json", JSON.stringify(node, null, 2));
-    json.append(pre, devToolbar(devCopy("copy node", () => pre.textContent)));
-  }
-  parts.push(json);
-  return parts;
-}
-const DEV_VIEWS = { timings: devTimings, log: devLogView, inspect: devInspect };
-
-// ---- Drawing: the status line and actions update in place, the view redraws
+// ---- Drawing: the status line and actions update in place, the timings redraw
 // The output folder in one quiet line: where, then what it holds
 function devStatus() {
   const o = dev.state?.output;
@@ -326,77 +248,60 @@ function devStatus() {
   line.append(el("span", "dev-path", devHome(o.out)));
   line.title = o.out;
   const held = o.exists
-    ? [[o.files, "files"], [o.size, ""], [o.pictures, "pictures"], [o.runShots, "run shots"], [o.clips, "clips"], [o.changes, "changes"]].filter(([n]) => n !== 0 && n != null).map(([n, w]) => `${n}${w ? ` ${w}` : ""}`)
+    ? [[o.files, "files"], [o.size, ""], [o.pictures, "pictures"]].filter(([n]) => n !== 0 && n != null).map(([n, w]) => `${n}${w ? ` ${w}` : ""}`)
     : ["empty"];
-  if (o.lastRun) held.push("last run");
-  if (o.history) held.push("run history");
+  if (o.picturesFile) held.push("pictures.json");
+  if (o.savedGarden) held.push("saved garden");
   line.append(el("span", "dev-held", held.join(" · ")));
   return line;
 }
 function devRender() {
   if (!devIsOpen()) return;
-  const { actions, note, tabs, view } = dev.ui;
+  const { actions, note, view } = dev.ui;
   const status = devStatus();
   dev.ui.status.replaceWith(status);
   dev.ui.status = status;
   const busy = dev.busy ?? dev.state?.busy ?? null;
   for (const b of actions) {
     const a = DEV_ACTIONS.find((x) => x.id === b.dataset.action);
-    b.textContent = dev.busy === a.id ? `${a.label}…` : a.label;
+    b.querySelector(".dev-btn-text").textContent = dev.busy === a.id ? `${a.label}…` : a.label;
+    b.classList.toggle("busy", busy === a.id);
     b.disabled = !!busy;
   }
   note.textContent = dev.note || (busy ? `busy: ${DEV_ACTIONS.find((a) => a.id === busy)?.label ?? busy}` : "");
-  for (const t of tabs) {
-    const on = t.dataset.tab === dev.tab;
-    t.setAttribute("aria-selected", String(on));
-    t.tabIndex = on ? 0 : -1;
-  }
   const keep = view.scrollTop;
-  view.replaceChildren(...DEV_VIEWS[dev.tab]());
+  view.replaceChildren(...devTimings());
   view.scrollTop = keep;
   // A running step's bar and time keep moving
   clearTimeout(dev.tick);
-  if (dev.tab === "timings" && (devRunning(dev.timeline) || devRunning(dev.tasks))) dev.tick = setTimeout(devRender, 200);
+  if (devRunning(dev.timeline) || devRunning(dev.tasks)) dev.tick = setTimeout(devRender, 200);
 }
 
 // ---- Built once
 function setupDev() {
   if (!LIVE?.devTools) return;
-  const button = el("button", "dev-open", "Dev");
-  Object.assign(button, { id: "devOpen", type: "button", title: "Working on Vibegarden: reset, timings, log, inspect (Shift+D)" });
+  const button = el("button", "dev-bubble");
+  Object.assign(button, { id: "devOpen", type: "button", title: "Working on Vibegarden: timings and resets (Shift+D)" });
+  button.append(devIcon("terminal", 20));
+  button.setAttribute("aria-label", "Dev");
   button.setAttribute("aria-controls", "devPanel");
   button.setAttribute("aria-expanded", "false");
-  $("changesOpen").parentElement.prepend(button);
 
   const panel = el("section", "dev-panel");
-  Object.assign(panel, { id: "devPanel", hidden: true });
+  Object.assign(panel, { id: "devPanel", inert: true });
   panel.setAttribute("aria-label", "Dev");
   const title = el("div", "dev-title");
   const name = el("span", "dev-name");
   name.append(el("span", "dev-prompt", "❯"), document.createTextNode(" vibegarden dev"));
-  const tabList = el("div", "dev-tabs");
-  tabList.setAttribute("role", "tablist");
-  const tabs = DEV_TABS.map((id) => {
-    const t = devButton(id, () => devSetTab(id), "dev-tab");
-    t.dataset.tab = id;
-    t.setAttribute("role", "tab");
-    return t;
-  });
-  // Arrow keys move between tabs, as in any tab list
-  tabList.addEventListener("keydown", (e) => {
-    const step = { ArrowRight: 1, ArrowLeft: -1 }[e.key];
-    if (!step) return;
-    const next = DEV_TABS[(DEV_TABS.indexOf(dev.tab) + step + DEV_TABS.length) % DEV_TABS.length];
-    devSetTab(next);
-    tabs.find((t) => t.dataset.tab === next).focus();
-  });
-  tabList.append(...tabs);
-  const close = devButton("×", () => devSetOpen(false), "dev-close");
+  const close = el("button", "dev-close");
+  close.type = "button";
+  close.append(devIcon("close"));
   close.setAttribute("aria-label", "Close dev panel");
-  title.append(name, tabList, close);
+  close.addEventListener("click", () => { devSetOpen(false); button.focus(); });
+  title.append(name, close);
 
   const actions = DEV_ACTIONS.filter((a) => !a.lab || LIVE.devTools.lab).map((a) => {
-    const b = devButton(a.label, () => devAct(a.id), `dev-btn${a.wipes ? " wipes" : ""}`);
+    const b = devButton(a.label, () => devAct(a.id), { cls: `dev-btn${a.wipes ? " wipes" : ""}`, icon: a.icon });
     b.dataset.action = a.id;
     b.title = a.what;
     return b;
@@ -410,21 +315,17 @@ function setupDev() {
   foot.append(note, status, devToolbar(...actions));
   const view = el("div", "dev-view");
   panel.append(title, view, foot);
-  $("summary").append(panel);
-  dev.ui = { panel, button, status, actions, note, tabs, view };
+  app.append(button, panel);
+  dev.ui = { panel, button, status, actions, note, view };
 
-  button.addEventListener("click", () => devSetOpen(panel.hidden));
+  button.addEventListener("click", () => devSetOpen(!devIsOpen()));
   panel.addEventListener("keydown", (e) => { if (e.key === "Escape") { e.stopPropagation(); devSetOpen(false); button.focus(); } });
   addEventListener("keydown", (e) => {
     if (e.code !== "KeyD" || !e.shiftKey || e.metaKey || e.ctrlKey || e.altKey || /^(INPUT|SELECT|TEXTAREA)$/.test(document.activeElement?.tagName)) return;
     e.preventDefault();
-    devSetOpen(panel.hidden);
+    devSetOpen(!devIsOpen());
   });
-  // The open page or test, as it changes, in inspect
-  addEventListener("click", (e) => { if (dev.tab === "inspect" && devIsOpen() && !panel.contains(e.target)) setTimeout(devRender, 400); });
   try {
-    const tab = localStorage.getItem(DEV_KEYS.tab);
-    if (DEV_TABS.includes(tab)) dev.tab = tab;
     if (localStorage.getItem(DEV_KEYS.open) === "1") devSetOpen(true);
   } catch {}
 }

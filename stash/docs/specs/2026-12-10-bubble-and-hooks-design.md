@@ -2,6 +2,8 @@
 
 Status: built 2026-12-10, released in 0.4.0. Checked with three real Claude Code sessions on a copy of a test app; what they showed is in `docs/known-issues.md` under Bubble and hooks.
 
+Since then: set aside on 2026-12-12 ([the stash](../../README.md)). The bubble stays on the app's pages as a button that opens the garden, with the page count; its announcements, its Changes and Broken lists, and the hooks are here.
+
 Since then: [hassle-free setup](2026-12-10-hassle-free-setup-design.md) changed the hooks. `init` writes four, the fourth approving the exact recording commands. Every edit within 1.5 s of the first refusal is refused with it, and the command the agent is sent to carries `--name`. The end-of-turn reminder answers with `additionalContext`, and names `--start` only for an app that isn't Vite or Next. `isSource` is in `src/source-files.mjs`, the hooks' texts are in `src/hooks.mjs`, and the words are in the AGENTS.md table. The bubble also greets a first visit, shows a line while a side records, and offers a prompt to try.
 
 ## Why

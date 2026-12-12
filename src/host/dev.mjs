@@ -13,7 +13,7 @@ import { existsSync, readdirSync, readFileSync, watch } from "node:fs";
 const SRC = new URL("../", import.meta.url);
 const VIEWER = new URL("viewer/", SRC);
 // Inlined into the page by render.mjs, so they are the viewer's code too
-const SHARED = ["render.mjs", "tests/plain.mjs", "tests/rubric.mjs", "prompts.mjs", "notes.mjs"];
+const SHARED = ["render.mjs", "journeys.mjs", "notes.mjs"];
 
 export const devMode = (env = process.env) => env.VIBEGARDEN_DEV === "1";
 

@@ -10,8 +10,8 @@ let hotSec = null, focusSec = null, secFlash = null;
 // from one stretch to the next crossfades instead of switching
 let muteA = 0, muteT = 0;
 const lit = new Set();
-// Labels and cluster badges of other pages mute with the wood, by a rule
-// written for the hovered page
+// Labels of other pages mute with the wood, by a rule written for the
+// hovered page
 const muteStyle = document.head.appendChild(document.createElement("style"));
 // Within this many screen pixels of its bark a stretch is still hit, so a
 // thin branch is as easy to find as a thick one
@@ -187,17 +187,14 @@ function setHotSection(n) {
   if (n && n.hov < 0.3) n.trailT0 = performance.now();
   stage.classList.toggle("on-section", !!n);
   if (n) stage.dataset.section = n.page.id; else delete stage.dataset.section;
-  muteFor(n ?? restSection());
+  muteFor(n);
   updatePeek();
 }
-// A section zoomed in on stays lit as if hovered while nothing else is,
-// so the rest of the tree stays under its veil
-const restSection = () => (mode === "tree" && focused && model && !model.empty ? model.info.get(focused) ?? null : null);
 function muteFor(n) {
   const id = n && CSS.escape(n.page.id);
-  muteStyle.textContent = n ? `#points .pt:not(.quiet):not([data-id="${id}"]) .tag,#points .leaf.cluster:not([data-page="${id}"]){opacity:.38}` : "";
+  muteStyle.textContent = n ? `#points .pt:not(.quiet):not([data-id="${id}"]) .tag{opacity:.38}` : "";
 }
-// How much a leaf or a piece of wood of page n is muted right now
+// How much a piece of wood of page n is muted right now
 const muteOf = (n) => muteA * (1 - (n?.hov ?? 0));
 
 // Collars: where a page's own stem leaves the wood it grows from, a thin
@@ -278,7 +275,7 @@ function easeTo(v, target, dt, tin, tout) {
 // darken), and the hovered section is drawn again above it, round, with a
 // shine round its sides
 function drawHover(now, px) {
-  const hot = sectionsLive() ? hotSec ?? restSection() : null;
+  const hot = sectionsLive() ? hotSec : null;
   const dt = Math.min(now - (muteT || now), 100); muteT = now;
   if (hot) lit.add(hot);
   for (const n of lit) {

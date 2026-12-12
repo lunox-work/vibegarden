@@ -3,6 +3,8 @@
 Date: 2026-12-07
 Status: built 2026-12-07
 
+Since then: set aside on 2026-12-12 with the replay it sits in ([the stash](../../README.md)). `stash/src/viewer/tube.js` is the code.
+
 Since then: the card is the medium size (208 px) at every width above a phone, so it shows two ways in, no **Leads to** or **Ways in** captions and no path under the open page's name, and says "3 more" and "2 more ways in" for what it leaves out; the layout for a card 250 px or wider never ran and was removed on 2026-12-11. The dot for the open page takes its route's colour and carries a **You are here** tag, the lines take route colours, and a long way in shows its earlier stops in batches (**View 3 more**, **View newer**).
 
 In a replay the card at the bottom left shows the open page as a tube

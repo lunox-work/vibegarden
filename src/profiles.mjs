@@ -1,16 +1,13 @@
-// Every page a journey opened, at three screen sizes. The crawl's own
-// screenshot is the desktop one; tablet and phone open the same concrete
-// address again in a fresh context each, on one browser, a few at a time.
-// These are responsive Chromium views: the viewport changes, at scale 1,
-// with no touch or mobile emulation, so a layout's own breakpoints decide
-// what shows. Each slot ends with an outcome, and an image is named only
-// once its file exists
-import { mkdir } from "node:fs/promises";
+// A page at one screen size. The garden's pictures (pictures.mjs) take the
+// desktop one themselves; tablet and phone open the same concrete address
+// again in a fresh context each. These are responsive Chromium views: the
+// viewport changes, at scale 1, with no touch or mobile emulation, so a
+// layout's own breakpoints decide what shows. Each size ends with an
+// outcome, and an image is named only once its file exists
 import { join } from "node:path";
-import { contextOptions, launchBrowser } from "./browser.mjs";
+import { contextOptions } from "./browser.mjs";
 import { firstLine, hasFile, shortHash } from "./util.mjs";
-import { routeResolver } from "./graph.mjs";
-import { guardWrites } from "./tests/run.mjs";
+import { guardWrites } from "./guard.mjs";
 import { recordElements } from "./elements.mjs";
 
 export const PROFILES = [
@@ -21,26 +18,9 @@ export const PROFILES = [
 const READY_MS = 5000;
 const pathOf = (url) => new URL(url).pathname.replace(/\/+$/, "") || "/";
 
-// The pages to capture: one per journey and route, at the first concrete
-// address the crawl opened for it (/items/1 for /items/:id), so two runs
-// from the same data pick the same one. Interface states and sign-in gates
-// stay out: a tab or a dialog belongs to a test's replay
-function captureTargets(run, routes = []) {
-  const routeFor = routeResolver(routes);
-  const seen = new Set(), targets = [];
-  for (const node of run.nodes) {
-    const shot = node.evidence?.find((e) => e.kind === "browser");
-    const route = routeFor(node.path);
-    if (node.type !== "page" || node.gate || !shot?.url || seen.has(route)) continue;
-    seen.add(route);
-    targets.push({ node, evidence: shot });
-  }
-  return targets;
-}
-
 // One page at one size: open it, wait for the load, the fonts and the
-// heading the crawl saw, then save the picture. The live garden's own
-// pictures (pictures.mjs) name their files themselves
+// heading the desktop picture saw, then save the picture. The garden's
+// pictures name their files themselves (shotName)
 export async function captureOne(browser, { node, evidence }, profile, { out, root, role, storageState, settings, watch, shotName = null }) {
   const context = await browser.newContext({ ...(storageState ? { storageState } : {}), ...contextOptions(settings), viewport: profile.viewport, deviceScaleFactor: 1, isMobile: false, hasTouch: false });
   try {
@@ -69,51 +49,4 @@ export async function captureOne(browser, { node, evidence }, profile, { out, ro
   } finally {
     await context.close().catch(() => {});
   }
-}
-
-// Adds `profiles` (name → screenshot) and `outcomes` (name → { status,
-// reason }) to each captured page's browser evidence, and returns what the
-// run captured for the report
-export async function captureProfiles({ runs, routes = [], configured = [], out, root = null, settings = {}, concurrency = 3, say = () => {}, watch = { blocked: [], uncovered: new Set() } }) {
-  const jobs = [];
-  for (const run of runs) {
-    const storageState = configured.find((r) => r.name === run.role)?.storageState;
-    for (const target of captureTargets(run, routes)) {
-      const desktop = target.evidence.screenshot && (await hasFile(join(out, target.evidence.screenshot)));
-      target.evidence.profiles = desktop ? { desktop: target.evidence.screenshot } : {};
-      target.evidence.outcomes = { desktop: desktop ? { status: "captured" } : { status: "failed", reason: "The crawl's screenshot wasn't saved" } };
-      for (const profile of PROFILES.slice(1)) jobs.push({ target, profile, role: run.role, storageState });
-    }
-  }
-  const summary = { profiles: PROFILES.map((p) => ({ name: p.name, viewport: p.viewport, deviceScaleFactor: 1, touch: false, mobile: false })), browser: null, slots: 0, captured: 0 };
-  if (!jobs.length) return summary;
-  await mkdir(join(out, "shots"), { recursive: true });
-  say(`Opening pages at tablet and phone sizes (${jobs.length / 2})…`);
-  const browser = await launchBrowser();
-  summary.browser = `${browser.browserType().name()} ${browser.version()}`;
-  try {
-    let next = 0;
-    const worker = async () => {
-      while (next < jobs.length) {
-        const { target, profile, role, storageState } = jobs[next++];
-        const result = await captureOne(browser, target, profile, { out, root, role, storageState, settings, watch });
-        if (result.screenshot) target.evidence.profiles[profile.name] = result.screenshot;
-        if (result.elements) (target.evidence.elements ??= {})[profile.name] = result.elements;
-        target.evidence.outcomes[profile.name] = result.screenshot ? { status: "captured" } : { status: result.status, reason: result.reason };
-      }
-    };
-    await Promise.all(Array.from({ length: Math.min(concurrency, jobs.length) }, worker));
-  } finally {
-    await browser.close();
-  }
-  // In profile order, whichever finished first, so two runs write the same
-  const ordered = (map) => Object.fromEntries(PROFILES.filter((p) => map[p.name]).map((p) => [p.name, map[p.name]]));
-  for (const run of runs) for (const { evidence } of captureTargets(run, routes)) {
-    evidence.profiles = ordered(evidence.profiles);
-    evidence.outcomes = ordered(evidence.outcomes);
-    if (evidence.elements) evidence.elements = ordered(evidence.elements);
-    summary.slots += PROFILES.length;
-    summary.captured += Object.keys(evidence.profiles ?? {}).length;
-  }
-  return summary;
 }

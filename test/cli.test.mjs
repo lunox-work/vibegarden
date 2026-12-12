@@ -6,21 +6,14 @@ import { mkdtemp, mkdir, writeFile, chmod, readdir, readFile, realpath, rm } fro
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawn } from "node:child_process";
-import { HELP, TEST_USAGE, USAGE, carryHistory, parseArgs, resetRunner, runJson, shouldOpen, strictFailures, suitePaths, summaryLines, wantsLive } from "../src/cli.mjs";
+import { HELP, USAGE, main, parseArgs, runJson, setAsideText, shouldOpen, summaryLines, wantsLive } from "../src/cli.mjs";
+import { suitePaths } from "../src/suite-paths.mjs";
 
 test("arguments: the repo, value flags, switches and defaults", () => {
-  const o = parseArgs(["app", "--url", "http://localhost:5175", "--max-pages", "5", "--allow-writes"], "test");
-  assert.equal(o.repo, "app");
-  assert.equal(o.url, "http://localhost:5175/");
-  assert.equal(o.maxPages, 5);
-  assert.equal(o.maxStates, 80);
-  assert.equal(o.allowWrites, true);
-  assert.equal(o.tests, null);
-  assert.equal(o.open, true);
+  const o = parseArgs(["app", "--out", "/tmp/o", "--config", "roles.json"]);
+  assert.deepEqual([o.repo, o.out, o.config, o.app], ["app", "/tmp/o", "roles.json", null]);
+  assert.deepEqual([o.open, o.json, o.live, o.port], [true, false, false, 5199]);
   assert.equal(parseArgs(["app", "--no-open"]).open, false);
-  assert.deepEqual([o.retry, o.pace, o.only], [true, 0, null]);
-  const focused = parseArgs(["app", "--no-retry", "--pace", "250", "--only", " /items "], "test");
-  assert.deepEqual([focused.retry, focused.pace, focused.only], [false, 250, "/items"]);
 });
 
 test("the tree opens only for a person at a terminal", () => {
@@ -44,34 +37,18 @@ test("piped CLI output never opens a browser", async (t) => {
   let stdout = "";
   child.stdout.on("data", (c) => { stdout += c; });
   assert.equal(await new Promise((r) => child.on("close", r)), 0);
-  assert.match(stdout, /Tests: 0 work · 0 broken · 0 pending/, "a first run draws only tests that exist");
+  assert.match(stdout, /^Vibegarden: .*index\.html$/m);
+  assert.match(stdout, /^Journeys: Visitor$/m);
   await new Promise((r) => setTimeout(r, 200));
   assert.deepEqual(await readdir(marks), []);
 });
 
-test("the summary names each broken test with what went wrong", () => {
-  const page = { id: "p", type: "page", role: "member", path: "/items", label: "Items" };
-  const t = (status, extra) => ({ type: "test", role: "member", page: "p", path: "/items", label: "Saving works", status, ...extra });
-  const graph = { roles: [{ name: "member", label: "Signed in", status: "observed" }], testProblems: [], nodes: [page, t("passed"), t("failed", { broken: { saw: "Couldn't find the “Save” button after 10 s" } }), t("missing"), t("not-run")] };
-  assert.deepEqual(summaryLines({ out: "/o", graph }).slice(2), ["Journeys: Member: Signed in", "Tests: 1 work · 1 broken · 2 pending", "Broken:", "  - Items (/items): Saving works — Couldn't find the “Save” button after 10 s"]);
-  const raw = "locator.click: Target page, context or browser has been closed";
-  graph.nodes.find((n) => n.status === "failed").broken = { saw: `Something went wrong: ${raw}`, raw };
-  assert.equal(summaryLines({ out: "/o", graph }).at(-1), "  - Items (/items): Saving works — Something went wrong.");
-  // A test with recorded steps is named as the garden names it, here and under "Since your last prompt"
-  Object.assign(graph.nodes.find((n) => n.status === "failed"), { id: "t-save", steps: [{ text: "Go to /items" }, { text: "Click Save" }], expect: [{ text: "The text “Saved” shows" }] });
-  Object.assign(graph, { run: { full: true, comparedWith: 1 }, changes: [{ kind: "broke", nodeId: "t-save", role: "member", page: "/items", label: "Saving works" }, { kind: "removed", role: "member", page: "/items", label: "Old test" }] });
-  const named = summaryLines({ out: "/o", graph });
-  assert.deepEqual(named.slice(2, 5), ["Since your last prompt:", "  - Broke · When a member clicks “Save”, they see “Saved” · /items · Signed in", "  - Removed · Old test · /items · Signed in"]);
-  assert.equal(named.at(-1), "  - Items (/items): When a member clicks “Save”, they see “Saved” — Something went wrong.");
-  delete graph.run; delete graph.changes;
+test("the summary says where the tree is and names the journeys by who", () => {
+  const graph = { roles: [{ name: "member", label: "Signed in", status: "source-only" }], nodes: [] };
+  assert.deepEqual(summaryLines({ out: "/o", graph }), ["Vibegarden: /o/index.html", "Journeys: Member: Signed in"]);
   // Journeys grouped by who, as the viewer's picker shows them
-  const roles = [{ name: "guest", status: "observed" }, { name: "owner", kind: "context", status: "blocked", reason: "No start path" }, { name: "member", status: "observed" }, { name: "newcomer", user: "New account", state: "Signed in", status: "observed" }];
-  assert.equal(summaryLines({ out: "/o", graph: { ...graph, roles } })[2], "Journeys: Visitor · Member: Signed in, Owner (couldn't get in: No start path) · New account: Signed in");
-  // A host the app saved to that the guard doesn't cover is named, with the setting
-  assert.equal(summaryLines({ out: "/o", graph: { ...graph, guard: { uncovered: ["abc.supabase.co"], crawlStopped: [] } } })[2], "This app sent saves to abc.supabase.co, which the guard doesn't cover. Add it to settings.writeHosts in the test file.");
-  assert.equal(summaryLines({ out: "/o", graph: { ...graph, guard: { uncovered: ["a.example.com", "b.example.com", "c.example.com"], crawlStopped: [] } } })[2], "This app sent saves to a.example.com, b.example.com and c.example.com, which the guard doesn't cover. Add them to settings.writeHosts in the test file.");
-  graph.testProblems.push("One test has no route");
-  assert.match(summaryLines({ out: "/o", graph })[3], /1 test file problem \(see COVERAGE\.md\)$/);
+  const roles = [{ name: "guest" }, { name: "owner", kind: "context" }, { name: "member" }, { name: "newcomer", user: "New account", state: "Signed in" }];
+  assert.equal(summaryLines({ out: "/o", graph: { ...graph, roles } })[1], "Journeys: Visitor · Member: Signed in, Owner · New account: Signed in");
 });
 
 test("help needs no repo, and -h is never taken for one", () => {
@@ -83,45 +60,37 @@ test("help needs no repo, and -h is never taken for one", () => {
 test("with no folder named, a run reads the one it was started from", () => {
   assert.equal(parseArgs([]).repo, ".");
   assert.equal(parseArgs(["--no-open"]).repo, ".");
-  assert.equal(parseArgs(["--url", "http://localhost:5173"], "test").repo, ".");
 });
 
 test("help names every command, and every option of a run", () => {
-  for (const command of ["test", "signin", "before", "after", "init", "traffic"]) assert.match(HELP, new RegExp(`^  vibegarden ${command}\\b`, "m"), command);
-  for (const gone of ["dev", "auth", "change", "pages", "changes"]) assert.doesNotMatch(HELP, new RegExp(`^  vibegarden ${gone}\\b`, "m"), gone);
-  const flags = [...`${USAGE} ${TEST_USAGE}`.matchAll(/--[a-z-]+/g)].map(([flag]) => flag);
+  for (const command of ["signin", "init", "traffic"]) assert.match(HELP, new RegExp(`^  vibegarden ${command}\\b`, "m"), command);
+  // Set aside in stash/ with the tests and before-and-after they belong to
+  for (const gone of ["test", "before", "after", "dev", "auth", "change", "pages", "changes"]) assert.doesNotMatch(HELP, new RegExp(`^  vibegarden ${gone}\\b`, "m"), gone);
+  const flags = [...USAGE.matchAll(/--[a-z-]+/g)].map(([flag]) => flag);
   for (const flag of flags) assert.ok(HELP.includes(flag), flag);
 });
 
-test("a test's flags say where they go", () => {
-  assert.throws(() => parseArgs(["--url", "http://localhost:5173"]), /^Error: --url goes with vibegarden test$/);
-  assert.throws(() => parseArgs(["--strict"]), /^Error: --strict goes with vibegarden test$/);
-  assert.throws(() => parseArgs(["--live"], "test"), /unknown argument --live/);
-  assert.throws(() => parseArgs(["app", "--scenarios", "mine.json"]), /unknown argument --scenarios/);
-});
-
 test("bad arguments are refused with a reason", () => {
-  assert.throws(() => parseArgs(["app", "--url"], "test"), /--url needs a value/);
+  assert.throws(() => parseArgs(["app", "--out"]), /--out needs a value/);
   assert.throws(() => parseArgs(["app", "--nope"]), /unknown argument --nope/);
   assert.throws(() => parseArgs(["app", "extra-repo"]), /unknown argument extra-repo/);
-  assert.throws(() => parseArgs(["app", "--max-states", "0"], "test"), /positive integers/);
-  assert.throws(() => parseArgs(["app", "--pace", "-1"], "test"), /whole number of milliseconds/);
-  assert.throws(() => parseArgs(["app", "--pace", "1.5"], "test"), /whole number of milliseconds/);
-  assert.throws(() => parseArgs(["app", "--only", "--no-retry"], "test"), /--only needs a value/);
-  assert.throws(() => parseArgs(["app", "--only", " "], "test"), /--only needs text/);
-  assert.throws(() => parseArgs(["app", "--url", "https://example.com"], "test"), /local URL/);
+  // A test run's flags went to stash/ with it
+  for (const flag of ["--url", "--strict", "--reset", "--allow-writes", "--only"]) assert.throws(() => parseArgs(["app", flag]), new RegExp(`unknown argument ${flag}`), flag);
 });
 
-test("--strict and --reset, which lets tests save data", () => {
-  const o = parseArgs(["app", "--strict", "--reset", "npm run db:reset"], "test");
-  assert.deepEqual([o.strict, o.open, o.reset, o.allowWrites], [true, false, "npm run db:reset", true]);
-  const plain = parseArgs(["app"], "test");
-  assert.deepEqual([plain.strict, plain.reset, plain.allowWrites], [false, null, false]);
-  assert.throws(() => parseArgs(["app", "--reset", "--strict"], "test"), /--reset needs a value/);
-  assert.throws(() => parseArgs(["app", "--reset", "  "], "test"), /--reset needs a command/);
+// So `vibegarden test` in an app with a test/ folder never draws that folder
+// as the app, and an old note's `before`/`after` says what happened
+test("the set-aside commands are refused by name", async () => {
+  for (const verb of ["test", "before", "after"]) await assert.rejects(main([verb, "x"]), { message: setAsideText(verb) }, verb);
+  assert.equal(setAsideText("test"), "vibegarden test is set aside for now. Run vibegarden to draw the tree.");
 });
 
-test("the suite is read from the app's .vibegarden folder, else the output folder", async (t) => {
+test("a setting the picture browser left out is said in the summary", () => {
+  const graph = { roles: [{ name: "guest", kind: "account" }], nodes: [], settingProblems: ["tests.json: settings.writeHosts must be a list of host names"] };
+  assert.ok(summaryLines({ out: "/o", graph }).includes("Setting not used: tests.json: settings.writeHosts must be a list of host names"));
+});
+
+test("the app's settings are read from its .vibegarden folder, else the output folder", async (t) => {
   const temp = await mkdtemp(join(tmpdir(), "vibegarden-suite-"));
   t.after(() => rm(temp, { recursive: true, force: true }));
   const repo = join(temp, "app"), out = join(temp, "out");
@@ -135,7 +104,7 @@ test("the suite is read from the app's .vibegarden folder, else the output folde
 
 test("--app picks the app in a monorepo, and guessed pages are said in the summary", () => {
   assert.equal(parseArgs(["repo", "--app", "apps/web"]).app, "apps/web");
-  const graph = { source: { guessed: true }, roles: [{ name: "guest", label: "Visitor", status: "observed" }], testProblems: [], nodes: [] };
+  const graph = { source: { guessed: true }, roles: [{ name: "guest", label: "Visitor", status: "source-only" }], nodes: [] };
   assert.ok(summaryLines({ out: "/o", graph }).includes("Pages guessed from paths in the code."));
   assert.ok(!summaryLines({ out: "/o", graph: { ...graph, source: { guessed: false, frameworks: ["next"] } } }).some((l) => l.startsWith("Pages guessed")));
 });
@@ -150,22 +119,6 @@ test("an app's old .flow-tree folder is read until it has a .vibegarden one", as
   assert.deepEqual(await suitePaths(repo, out), { generated: join(old, "tests.generated.json"), inRepo: true, user: join(old, "tests.json") });
   await mkdir(join(repo, ".vibegarden"));
   assert.deepEqual(await suitePaths(repo, out), { generated: join(out, "tests.generated.json"), inRepo: false, user: null }, "a .vibegarden folder, even empty, takes over");
-});
-
-test("run history moves from the old output folder once, by copy", async (t) => {
-  const temp = await mkdtemp(join(tmpdir(), "vibegarden-history-"));
-  t.after(() => rm(temp, { recursive: true, force: true }));
-  const old = join(temp, "old"), out = join(temp, "new");
-  assert.equal(await carryHistory(out, old), false, "nothing to carry");
-  await mkdir(join(old, "history", "clips"), { recursive: true });
-  await writeFile(join(old, "history", "history.json"), "{\"version\":1}");
-  await writeFile(join(old, "history", "clips", "a.webm"), "clip");
-  assert.equal(await carryHistory(out, old), true);
-  assert.equal(await readFile(join(out, "history", "clips", "a.webm"), "utf8"), "clip");
-  assert.equal(await readFile(join(old, "history", "history.json"), "utf8"), "{\"version\":1}", "the old folder is left as it was");
-  await writeFile(join(old, "history", "history.json"), "{\"version\":2}");
-  assert.equal(await carryHistory(out, old), false, "a folder with its own history keeps it");
-  assert.equal(await readFile(join(out, "history", "history.json"), "utf8"), "{\"version\":1}");
 });
 
 test("a suite under the old scenario file names is still read, and the new names win", async (t) => {
@@ -184,33 +137,6 @@ test("a suite under the old scenario file names is still read, and the new names
   assert.deepEqual(await suitePaths(repo, out), { generated: join(folder, "tests.generated.json"), inRepo: true, user: join(folder, "tests.json") });
 });
 
-test("a strict run fails on broken, retried, changed checks, file problems, stopped journeys and partial runs", () => {
-  const t = (extra) => ({ type: "test", role: "guest", page: "p", status: "passed", ...extra });
-  const clean = { nodes: [t(), t({ status: "missing" }), t({ status: "not-run" })], changes: [{ kind: "broke" }], testProblems: [], run: { full: true } };
-  assert.deepEqual(strictFailures({ graph: clean }), [], "pending never fails it");
-  const bad = { nodes: [t({ status: "failed" }), t({ flaky: true })], changes: [{ kind: "check-changed" }, { kind: "check-changed" }], testProblems: ["x"], run: { full: false } };
-  assert.deepEqual(strictFailures({ graph: bad, stopped: ["Signed in"] }), ["1 broken", "1 failed once, then passed", "2 checks changed", "1 test file problem", "Signed in couldn't get in", "partial run"]);
-});
-
-test("the summary says where the tests came from and which passed only on retry", () => {
-  const page = { id: "p", type: "page", role: "guest", path: "/items", label: "Items" };
-  const graph = { roles: [{ name: "guest", label: "Visitor", status: "observed" }], testProblems: [], nodes: [page, { type: "test", role: "guest", page: "p", path: "/items", label: "Saving works", status: "passed", flaky: true }] };
-  const lines = summaryLines({ out: "/o", graph, suite: "Tests from: .vibegarden/tests.generated.json" });
-  assert.equal(lines[2], "Tests from: .vibegarden/tests.generated.json");
-  assert.deepEqual(lines.slice(-2), ["Failed once, then passed:", "  - Items (/items): Saving works"]);
-});
-
-test("--reset runs in the app's folder and fails with the command's last lines", async (t) => {
-  const temp = await mkdtemp(join(tmpdir(), "vibegarden-reset-"));
-  t.after(() => rm(temp, { recursive: true, force: true }));
-  const said = [];
-  const ok = resetRunner("pwd > where.txt", temp, (line) => said.push(line));
-  await ok(); await ok();
-  assert.equal((await readFile(join(temp, "where.txt"), "utf8")).trim(), await realpath(temp));
-  assert.deepEqual(said, ["Resetting data with: pwd > where.txt"], "said once");
-  await assert.rejects(resetRunner("echo one; echo two >&2; exit 3", temp)(), /--reset exited with 3:\none\ntwo/);
-});
-
 test("--json prints the run as data; the app's .vibegarden folder is only read", async (t) => {
   const temp = await mkdtemp(join(tmpdir(), "vibegarden-strict-"));
   t.after(() => rm(temp, { recursive: true, force: true }));
@@ -226,17 +152,11 @@ test("--json prints the run as data; the app's .vibegarden folder is only read",
   assert.equal(await new Promise((r) => child.on("close", r)), 0);
   const data = JSON.parse(stdout);
   assert.equal(data.tree, join(await realpath(temp), "out", "index.html"));
-  assert.equal(data.tests.problems, 1);
-  assert.equal(data.run.full, false);
-  assert.equal("pages" in data, false);
+  assert.deepEqual(data.pages.map((p) => [p.path, p.journey, p.status]), [["/", "Visitor", "source-only"]]);
+  assert.deepEqual(data.journeys, [{ name: "guest", label: "Visitor" }]);
+  assert.equal(data.guessed, true);
   assert.deepEqual(await readdir(join(repo, ".vibegarden")), ["tests.generated.json"]);
   assert.equal(await readFile(join(repo, ".vibegarden", "tests.generated.json"), "utf8"), suite);
-});
-
-test("--reset is stopped at its time limit, with what it started", async () => {
-  const began = Date.now();
-  await assert.rejects(resetRunner("echo start; sleep 5; echo done", tmpdir(), () => {}, 300)(), /^Error: --reset stopped after 0\.3 s:\nstart$/);
-  assert.ok(Date.now() - began < 2000, `took ${Date.now() - began} ms`);
 });
 
 test("a bare run goes live for a person at a terminal, or when --live asks", () => {
@@ -246,28 +166,22 @@ test("a bare run goes live for a person at a terminal, or when --live asks", () 
   assert.equal(wantsLive(parseArgs([]), { stdout: tty, env: { CI: "1" } }), false, "CI exits");
   assert.equal(wantsLive(parseArgs(["--json"]), { stdout: tty, env: {} }), false, "--json is for an agent");
   assert.equal(wantsLive(parseArgs(["--live"]), { stdout: pipe, env: { CI: "1" } }), true, "unless it asks");
-  assert.equal(wantsLive(parseArgs([], "test"), { stdout: tty, env: {} }), false, "a test run exits");
   assert.equal(parseArgs(["--port", "5300"]).port, 5300);
   assert.throws(() => parseArgs(["--port", "0"]), /--port needs a port number/);
   assert.equal(parseArgs(["--json"]).open, false, "--json opens nothing");
   assert.equal(parseArgs(["--json", "--open"]).open, "always", "unless asked");
 });
 
-test("the JSON run says what the summary says", () => {
-  const page = { id: "p", type: "page", role: "guest", path: "/items", label: "Items" };
-  const t = (status, extra) => ({ type: "test", role: "guest", page: "p", path: "/items", test: `items.${status}`, label: "Saving works", status, ...extra });
-  const graph = { roles: [{ name: "guest", label: "Visitor", status: "observed" }], testProblems: [], repoTests: { unplaced: [1, 2] },
-    nodes: [page, t("passed", { flaky: true }), t("failed", { broken: { saw: "Couldn't find the “Save” button after 10 s" } }), t("missing")], run: { full: true }, changes: [{ kind: "broke" }] };
-  const data = runJson({ out: "/o", graph, stopped: [] });
-  assert.deepEqual(data.tests, { works: 1, broken: 1, pending: 1, unplaced: 2, problems: 0 });
-  assert.deepEqual(data.broken, [{ id: "items.failed", test: "Saving works", name: "Saving works", page: "Items", path: "/items", journey: "Visitor", why: "Couldn't find the “Save” button after 10 s" }]);
-  assert.deepEqual(data.failedOnce.map((x) => x.id), ["items.passed"]);
-  assert.deepEqual(data.changes, [{ kind: "broke" }]);
+test("the JSON run lists the pages, each with its journey and when it last changed", () => {
+  const page = (path, extra) => ({ id: `p:guest:${path}`, type: "page", role: "guest", path, label: path === "/" ? "Home" : "Items", status: "source-only", ...extra });
+  const graph = { roles: [{ name: "guest", label: "Visitor" }], nodes: [page("/"), page("/items", { status: "observed", lastChange: { at: "2026-12-08T10:00:00.000Z" } })] };
+  assert.deepEqual(runJson({ out: "/o", graph }), { tree: "/o/index.html", guessed: false, journeys: [{ name: "guest", label: "Visitor" }], pages: [
+    { path: "/", name: "Home", journey: "Visitor", status: "source-only", changed: null },
+    { path: "/items", name: "Items", journey: "Visitor", status: "observed", changed: "2026-12-08T10:00:00.000Z" }] });
 });
 
-test("--open opens the tree from a pipe; --strict still never does", () => {
+test("--open opens the tree from a pipe", () => {
   assert.equal(shouldOpen(parseArgs(["--open"]), { stdout: { isTTY: false }, env: {} }), true);
-  assert.equal(shouldOpen(parseArgs(["--open", "--strict"], "test"), { stdout: { isTTY: true }, env: {} }), false);
 });
 
 test("the app is looked for first where its setup says it serves", async (t) => {

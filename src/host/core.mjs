@@ -2,10 +2,8 @@
 //
 //   /vibegarden/         the viewer, live (renderHtml with an event stream)
 //   /vibegarden/events   the snapshots, as server-sent events
-//   /vibegarden/media/… screenshots and clips from the output folder
-//   /vibegarden/change/<id>   the viewer with one recorded change opened, before and after
-//   /vibegarden/changes/<id>.vibegarden.json   that change's one file, from the output folder
-//   /vibegarden/status.json   counts, broken tests and recorded changes, for the bubble and the Changes list
+//   /vibegarden/media/… the pages' pictures from the output folder
+//   /vibegarden/status.json   how many pages, or the stage while it grows, for the bubble
 //   /vibegarden/bubble.js   the bubble the Vite plugin puts on the app's pages
 //
 // Dev only, and only to this machine: a request is answered when it comes
@@ -19,27 +17,25 @@
 //
 // route() reduces a request to a decision; the Node adapter (handleNode) and
 // the Web one (handleWeb, for the Next route) turn it into a response
-import { createReadStream, unwatchFile, watch, watchFile } from "node:fs";
+import { createReadStream, watch } from "node:fs";
 import { readFile, realpath, stat } from "node:fs/promises";
 import { isIP } from "node:net";
-import { extname, join, relative, resolve, sep } from "node:path";
+import { extname, join, relative, sep } from "node:path";
 import { Readable, pipeline } from "node:stream";
 import { createGarden } from "../garden.mjs";
 import { renderHtml } from "../render.mjs";
 import { trafficPath, watchTraffic } from "../traffic/cache.mjs";
 import { createAgentActions } from "../agents/actions.mjs";
 import { agentResponse } from "./agent-http.mjs";
-import { CHANGE_ID } from "../pairs.mjs";
 import { status } from "../status.mjs";
 import { devMode, devToolsOn, watchViewer } from "./dev.mjs";
 import { createDevTools, DEV_HEADER } from "./dev-tools.mjs";
 
 export const BASE = "/vibegarden";
 export const PREVIEW_NOTICE = "Anyone with this preview link can see this garden.";
-const MEDIA = /^media\/((?:shots|clips|history\/clips)\/[\w.-]+)$/;
-const TYPES = { ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp", ".webm": "video/webm", ".mp4": "video/mp4", ".vtt": "text/vtt; charset=utf-8" };
+const MEDIA = /^media\/(shots\/[\w.-]+)$/;
+const TYPES = { ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp" };
 const HEARTBEAT_MS = 25000;
-const changeFile = (out, id) => readFile(join(resolve(out), "pairs", id, `${id}.vibegarden.json`));
 
 export function isLoopbackAddress(address) {
   if (address === "::1") return true;
@@ -69,7 +65,7 @@ async function openMedia(out, decision, range) {
   };
 }
 
-// appLocation lives with the other paths, so the Claude Code hook can use it
+// appLocation lives with the other paths
 export { appLocation } from "../suite-paths.mjs";
 
 // Paths a host's own watcher never passes on
@@ -83,7 +79,7 @@ export function createHost({
   const working = devMode() && !preview;
   const tooling = devToolsOn() && !preview;
   garden ??= createGarden({ repo, app, out, appUrl, timings: tooling, ...(preview ? { pictures: false } : {}) });
-  const agents = agentOptions && !preview ? createAgentActions({ repo, app, out, garden, appUrl, ...agentOptions }) : null;
+  const agents = agentOptions && !preview ? createAgentActions({ repo, app, out, garden, ...agentOptions }) : null;
   const started = garden.start();
   started.catch(() => {});
   const streams = new Set();
@@ -96,12 +92,6 @@ export function createHost({
     batch.add(path);
     timer ??= setTimeout(() => { timer = null; const paths = [...batch]; batch = new Set(); garden.changed(paths).catch(() => {}); }, batchMs);
   }
-
-  // A CLI run finishing (flow.json and its history rewritten) brings its
-  // results into the live page; polled, since a run replaces the files
-  const lastRunFiles = out ? [join(resolve(out), "flow.json"), join(resolve(out), "history", "history.json")] : [];
-  const onLastRun = (path) => (now, before) => { if (now.mtimeMs !== before.mtimeMs) garden.changed([path]).catch(() => {}); };
-  for (const file of lastRunFiles) watchFile(file, { interval: 1000, persistent: false }, onLastRun(file));
 
   // The first snapshot: a page opened before the pages are read waits for them
   function firstGraph() {
@@ -131,7 +121,7 @@ export function createHost({
   // The token too: a restarted host (the lab after an engine edit) has a new
   // one, and a page left open picks it up from the stream it reconnects to,
   // which a page on another site can't read
-  const timings = () => (devTools ? { timeline: garden.timeline, tasks: devTools.tasks, log: garden.log, devToken: devTools.token } : {});
+  const timings = () => (devTools ? { timeline: garden.timeline, tasks: devTools.tasks, devToken: devTools.token } : {});
   const devTools = tooling && out ? createDevTools({ garden, out, push: () => { for (const s of streams) s.write(`data: ${JSON.stringify({ stage: garden.stage, notice, ...timings() })}\n\n`); } }) : null;
   const eventOf = (s) => `data: ${JSON.stringify({ seq: s.seq, stage: s.stage, notice, graph: s.graph, ...(traffic ? { traffic } : {}), ...(dev ? { dev: dev.id } : {}), ...timings() })}\n\n`;
 
@@ -149,11 +139,6 @@ export function createHost({
     if (rest === "/events" || rest === "/events/") return { type: "events" };
     if (rest === "/status.json") return { type: "status" };
     if (rest === "/bubble.js") return { type: "bubble" };
-    // One recorded change: its page, and the file the page reads
-    const change = /^\/change\/([^/]+)\/?$/.exec(rest)?.[1];
-    if (change) return CHANGE_ID.test(change) ? { type: "page", change } : { type: "missing" };
-    const changeData = out && /^\/changes\/([^/]+)\.vibegarden\.json$/.exec(rest)?.[1];
-    if (changeData) return CHANGE_ID.test(changeData) ? { type: "change", id: changeData } : { type: "missing" };
     if (out) {
       let decoded;
       try { decoded = decodeURIComponent(rest.slice(1)); } catch { return { type: "missing" }; }
@@ -164,11 +149,11 @@ export function createHost({
     return { type: "missing" };
   }
 
-  const page = async (change = null) => renderHtml((await Promise.all([firstGraph(), trafficReady]))[0], {
-    traffic, live: { events: `${BASE}/events`, media: `${BASE}/media/`, changes: `${BASE}/changes/`, status: `${BASE}/status.json`, ...(change ? { change } : {}), ...(agents ? { agents: { url: `${BASE}/agent`, token: agents.token } } : {}), ...(dev ? { dev: dev.id } : {}), ...(devTools ? { devTools: { url: `${BASE}/dev/`, token: devTools.token, header: DEV_HEADER, lab: devTools.lab } } : {}) },
+  const page = async () => renderHtml((await Promise.all([firstGraph(), trafficReady]))[0], {
+    traffic, live: { events: `${BASE}/events`, media: `${BASE}/media/`, ...(agents ? { agents: { url: `${BASE}/agent`, token: agents.token } } : {}), ...(dev ? { dev: dev.id } : {}), ...(devTools ? { devTools: { url: `${BASE}/dev/`, token: devTools.token, header: DEV_HEADER, lab: devTools.lab } } : {}) },
   });
   // Answers at once, even while the garden is still growing
-  const statusBody = async () => JSON.stringify(await status({ graph: garden.graph, out, stage: garden.stage }));
+  const statusBody = async () => JSON.stringify(status({ graph: garden.graph, stage: garden.stage }));
   const bubbleBody = () => (dev ? readFile(new URL("../viewer/bubble.js", import.meta.url), "utf8") : (bubbleScript ??= readFile(new URL("../viewer/bubble.js", import.meta.url), "utf8")));
   let bubbleScript = null;
   const agentHeaders = { "referrer-policy": "no-referrer", "x-content-type-options": "nosniff" };
@@ -203,10 +188,9 @@ export function createHost({
         .then(({ status, body }) => send(status, "application/json; charset=utf-8", JSON.stringify(body)), (error) => send(500, "application/json; charset=utf-8", JSON.stringify({ ok: false, message: error.message })));
       return true;
     }
-    if (decision.type === "page") { page(decision.change).then((html) => send(200, "text/html; charset=utf-8", html), () => send(TEXT.failed[0], "text/plain; charset=utf-8", TEXT.failed[1])); return true; }
+    if (decision.type === "page") { page().then((html) => send(200, "text/html; charset=utf-8", html), () => send(TEXT.failed[0], "text/plain; charset=utf-8", TEXT.failed[1])); return true; }
     if (decision.type === "status") { statusBody().then((body) => send(200, "application/json; charset=utf-8", body), () => send(TEXT.failed[0], "text/plain; charset=utf-8", TEXT.failed[1])); return true; }
     if (decision.type === "bubble") { bubbleBody().then((body) => send(200, "text/javascript; charset=utf-8", body), () => send(404, "text/plain; charset=utf-8", TEXT.missing[1])); return true; }
-    if (decision.type === "change") { changeFile(out, decision.id).then((body) => send(200, "application/json; charset=utf-8", body), () => send(404, "text/plain; charset=utf-8", TEXT.missing[1])); return true; }
     if (decision.type === "file") {
       openMedia(out, decision, req.headers.range).then(({ status, headers, path, options }) => {
         res.writeHead(status, headers);
@@ -253,7 +237,7 @@ export function createHost({
       return new Response(head ? null : JSON.stringify(body), { status, headers: headers("application/json; charset=utf-8") });
     }
     if (decision.type === "page") {
-      try { return new Response(head ? null : await page(decision.change), { headers: headers("text/html; charset=utf-8") }); }
+      try { return new Response(head ? null : await page(), { headers: headers("text/html; charset=utf-8") }); }
       catch { return text(TEXT.failed); }
     }
     if (decision.type === "status") {
@@ -262,10 +246,6 @@ export function createHost({
     }
     if (decision.type === "bubble") {
       try { return new Response(head ? null : await bubbleBody(), { headers: headers("text/javascript; charset=utf-8") }); }
-      catch { return text(TEXT.missing); }
-    }
-    if (decision.type === "change") {
-      try { return new Response(head ? null : await changeFile(out, decision.id), { headers: headers("application/json; charset=utf-8") }); }
       catch { return text(TEXT.missing); }
     }
     if (decision.type === "file") {
@@ -328,7 +308,6 @@ export function createHost({
       dev?.close();
       clearTimeout(timer);
       watcher?.close();
-      for (const file of lastRunFiles) unwatchFile(file);
       for (const stream of streams) stream.close();
       agents?.close();
       garden.close();

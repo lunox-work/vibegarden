@@ -4,8 +4,8 @@
 // goes into the tree as it arrives (garden.mjs publishes a snapshot each).
 //
 // Only looking: each page is opened, waited on and pictured at desktop,
-// then at tablet and phone. Nothing is clicked, and the tests' writes guard
-// drops anything that would save. Visitor pages, plus the pages of each
+// then at tablet and phone. Nothing is clicked, and the writes guard
+// (guard.mjs) drops anything that would save. Visitor pages, plus the pages of each
 // account journey with a saved sign-in (vibegarden signin). A pattern page
 // (/projects/:id) is opened at the first address a pictured page links to.
 //
@@ -13,19 +13,19 @@
 // code behind it, changed after its picture was taken (lastChange, behind).
 // What each page showed is kept in the output folder's pictures.json, so a
 // restarted dev server shows the pictures at once and retakes only stale
-// ones. A later CLI run's own picture of a page wins until the page changes.
+// ones.
 //
-// Honest like the crawl: a page counts as opened only when the browser saw
-// it. A sign-in gate, the app's not-found screen or an HTTP error never
-// does; a page that moved the browser elsewhere is a redirect, as in a run.
+// Honest: a page counts as opened only when the browser saw it. A sign-in
+// gate, the app's not-found screen or an HTTP error never does; a page that
+// moved the browser elsewhere is a redirect.
 import { mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { contextOptions, launchBrowser } from "./browser.mjs";
-import { failureOf, notFoundProbe, snapshot, watchAnswers } from "./explore.mjs";
+import { failureOf, notFoundProbe, snapshot, watchAnswers } from "./screen.mjs";
 import { routeResolver } from "./graph.mjs";
 import { PROFILES, captureOne } from "./profiles.mjs";
 import { recordElements } from "./elements.mjs";
-import { guardWrites } from "./tests/run.mjs";
+import { guardWrites } from "./guard.mjs";
 import { firstLine, hasFile, shortHash, timeOf } from "./util.mjs";
 
 export const PICTURES_FILE = "pictures.json";
@@ -57,24 +57,18 @@ export async function writePictures(out, pictures) {
   await rename(tmp, file);
 }
 
-// When a page's current picture, or the browser's last word on it, is from
-function seenAt(page, picture, lastRunAt = null) {
-  const ran = page.status !== "source-only" || page.evidence?.some((e) => e.kind === "browser");
-  return Math.max(timeOf(picture?.at), ran ? timeOf(lastRunAt) : 0);
-}
 const changedAt = (page) => Math.max(timeOf(page.lastChange?.at), timeOf(page.behind?.at));
 
 // The pages to picture now: per journey, in tree order, each with the
 // address to open (null for a pattern page no picture has an address for)
 export function wantedPictures(graph, pictures, { roles = ["guest"], max = MAX_PICTURES } = {}) {
   if (!graph) return [];
-  const lastRunAt = graph.lastRun?.at ?? null;
   const targets = [];
   for (const role of roles) {
     for (const page of graph.nodes) {
       if (page.type !== "page" || page.role !== role) continue;
       const picture = pictures.get(pictureKey(role, page.path));
-      const seen = seenAt(page, picture, lastRunAt);
+      const seen = timeOf(picture?.at);
       if (seen && seen >= changedAt(page)) continue;
       const known = picture?.url ?? page.evidence?.find((e) => e.kind === "browser" && e.url)?.url ?? null;
       targets.push({ role, path: page.path, url: page.path.includes(":") ? (known ? new URL(known).pathname : null) : page.path, label: page.label });
@@ -83,8 +77,7 @@ export function wantedPictures(graph, pictures, { roles = ["guest"], max = MAX_P
   return targets.slice(0, max);
 }
 
-// The pictures onto a fresh graph. A picture newer than the last CLI run's
-// view of its page replaces it; an older one leaves the run's in place
+// The pictures onto a fresh graph
 export function applyPictures(graph, pictures) {
   if (!graph || !pictures?.size) return graph;
   const named = [];
@@ -92,12 +85,11 @@ export function applyPictures(graph, pictures) {
     if (page.type !== "page") continue;
     const p = pictures.get(pictureKey(page.role, page.path));
     if (!p) continue;
-    if (seenAt(page, null, graph.lastRun?.at) >= timeOf(p.at)) continue;
     const source = page.evidence.filter((e) => e.kind !== "browser");
     if (p.status === "captured") {
       const { url, screenshot, summary, profiles, outcomes, elements, at } = p;
       Object.assign(page, { status: "observed", reason: null, evidence: [...source, { kind: "browser", url, screenshot, summary, ...(profiles ? { profiles } : {}), ...(outcomes ? { outcomes } : {}), ...(elements ? { elements } : {}), at, live: true }] });
-      // Named by its heading, as a run names it; a pattern page keeps the
+      // Named by its heading; a pattern page keeps the
       // name its path gives, since one record's title would name them all
       if (p.heading && page.path !== "/" && !page.path.includes(":")) named.push([page, p.heading]);
     } else if (p.status === "gate") Object.assign(page, { status: "blocked", reason: "Sign-in gate", evidence: source });

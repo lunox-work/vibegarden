@@ -1,0 +1,136 @@
+diff --git a/src/viewer/input.js b/src/viewer/input.js
+index ed92bec..b5f47fe 100644
+--- a/src/viewer/input.js
++++ b/src/viewer/input.js
+@@ -16,7 +16,6 @@ function resize() {
+     else Object.assign(cam, dock);
+   } else if (!userMovedCamera && !camAnim) Object.assign(cam, treeView());
+   positionPoints();
+-  if (mode === "replay" && tubeShown && (tubeSvg.clientWidth !== tubeSize.w || tubeSvg.clientHeight !== tubeSize.h)) renderTube();
+ }
+ // One pointer pans; two pinch, keeping the world point between the fingers
+ // under them
+@@ -25,7 +24,7 @@ const pointers = new Map();
+ const local = (e) => { const r = stage.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; };
+ const pair = () => { const [a, b] = [...pointers.values()]; return { d: Math.hypot(a.x - b.x, a.y - b.y) || 1, mid: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 } }; };
+ stage.addEventListener("pointerdown", (e) => {
+-  if (mode === "replay" || e.target.closest(".pt,.leaf")) return;
++  if (mode === "replay" || e.target.closest(".pt")) return;
+   pointers.set(e.pointerId, local(e));
+   stage.setPointerCapture(e.pointerId);
+   if (pointers.size === 2) {
+@@ -61,9 +60,8 @@ const endDrag = (e) => {
+ };
+ stage.addEventListener("pointerup", endDrag);
+ stage.addEventListener("pointercancel", endDrag);
+-// Zooming out stops where the whole tree fits; zooming in, at 4, or as
+-// close as a zoomed-in section came
+-const clampZoom = (k) => { const min = fitView().k; return clamp(k, min, Math.max(4, min, focused ? focusView().k : 0)); };
++// Zooming out stops where the whole tree fits; zooming in, at 4
++const clampZoom = (k) => { const min = fitView().k; return clamp(k, min, Math.max(4, min)); };
+ // On the way out the camera drifts back over the tree, so the last step
+ // out lands on the fitted view wherever the zoom started: it moves the
+ // share of the way to the fitted centre that the zoom, in log steps from
+@@ -92,28 +90,25 @@ stage.addEventListener("wheel", (e) => {
+   zoomAt(e.clientX - r.left, e.clientY - r.top, cam.k * Math.exp(-e.deltaY * 0.0015));
+   positionPoints();
+ }, { passive: false });
+-// Back out to the whole tree: off a zoomed-in section if one is open
++// Back out to the whole tree
+ function fitTree() {
+-  if (focused) unfocus();
+-  else { userMovedCamera = false; flyTo(fitView); }
++  userMovedCamera = false;
++  flyTo(fitView);
+ }
+-stage.addEventListener("dblclick", (e) => { if (mode === "tree" && !e.target.closest(".pt,.leaf") && !sectionHit(local(e).x, local(e).y)) fitTree(); });
++stage.addEventListener("dblclick", (e) => { if (mode === "tree" && !e.target.closest(".pt") && !sectionHit(local(e).x, local(e).y)) fitTree(); });
+ // Pages are found on the wood. Hovering a stretch lights it and shows its
+-// label, as does hovering a shown label or one of its leaves. A press and
+-// release that moves under 3 px replays the way to the page, as its label
+-// does; on bare ground it zooms back out of a section. Anything more was a pan.
+-// Leaves and buttons sit over the wood and take their own clicks.
+-// Zoomed in, only that section is found: the rest of the tree is ground
++// label, as does hovering a shown label. A press and release that moves
++// under 3 px opens the page, as its label does. Anything more was a pan.
++// Buttons sit over the wood and take their own clicks
+ const sectionUnder = (e) => {
+   if (mode !== "tree") return null;
+-  const on = e.target.closest(".pt,.leaf");
+-  if (on) return onlyFocused(sectionsLive() ? model.info.get(on.classList.contains("pt") ? on.dataset.id : on.dataset.page) ?? null : null);
++  const on = e.target.closest(".pt");
++  if (on) return sectionsLive() ? model.info.get(on.dataset.id) ?? null : null;
+   if (e.target.closest("button")) return null;
+   const p = local(e);
+   return sectionHit(p.x, p.y);
+ };
+-const onlyFocused = (n) => (!focused || n?.page.id === focused ? n : null);
+-const sectionHit = (x, y) => onlyFocused(sectionAt(x, y, focused ? restSection() : hotSec));
++const sectionHit = (x, y) => sectionAt(x, y, hotSec);
+ stage.addEventListener("pointermove", (e) => { if (e.pointerType !== "touch") setHotSection(drag?.moved || pinch ? null : sectionUnder(e)); });
+ stage.addEventListener("pointerleave", () => setHotSection(null));
+ let press = null;
+@@ -121,42 +116,20 @@ stage.addEventListener("pointerdown", (e) => { press = pointers.size > 1 ? { can
+ stage.addEventListener("pointerup", (e) => {
+   const p = press;
+   if (!pointers.size) press = null;
+-  if (mode !== "tree" || !p || p.cancel || Math.hypot(e.clientX - p.x, e.clientY - p.y) >= 3 || e.target.closest("button,.leaf")) return;
++  if (mode !== "tree" || !p || p.cancel || Math.hypot(e.clientX - p.x, e.clientY - p.y) >= 3 || e.target.closest("button")) return;
+   // A click opens what is lit, if a pointer that hovers has lit it
+   const r = stage.getBoundingClientRect(), n = sectionHit(e.clientX - r.left, e.clientY - r.top);
+   if (n) { setHotSection(null); choose(n.page.id); }
+-  else if (focused) unfocus();
+ });
+ stage.addEventListener("pointercancel", () => { press = null; });
+ $("back").onclick = $("home").onclick = () => setMode("tree");
+-$("prev").onclick = () => goStep(replay.i - 1);
+-$("next").onclick = () => goStep(replay.i + 1);
+-$("play").onclick = () => setPlaying(!playing());
+-// The note under the toggles says what each word means, the one pointed at in full
+-const FILTER_NOTES = {
+-  works: "Works: the test ran in the browser and passed.",
+-  failing: "Broken: the test ran, and the app didn't do what it checks.",
+-  gaps: "Pending: not tested yet. Never written, didn't run, or the browser never reached the page.",
+-};
+-const filterNote = $("filterNote"), filterRest = [...filterNote.childNodes];
+-for (const b of document.querySelectorAll("[data-filter]")) {
+-  b.onclick = () => toggleFilter(b.dataset.filter);
+-  const show = () => { filterNote.textContent = FILTER_NOTES[b.dataset.filter]; };
+-  const rest = () => { if (!b.matches(":focus-visible, :hover")) filterNote.replaceChildren(...filterRest); };
+-  // A mouse or the keyboard only: a tap would flash it and put it back
+-  b.onpointerenter = (e) => { if (e.pointerType === "mouse") show(); };
+-  b.onfocus = () => { if (b.matches(":focus-visible")) show(); };
+-  b.onpointerleave = b.onblur = rest;
+-}
+ 
+ const togglePanel = (id, on) => (id === "detailPanel" ? openDetails(on) : openPanel(id, on));
+ for (const b of document.querySelectorAll("[data-panel]")) b.onclick = () => togglePanel(b.dataset.panel, !isOpen(b.dataset.panel));
+ for (const b of document.querySelectorAll("[data-close]")) b.onclick = () => togglePanel(b.dataset.close, false);
+ $("detailsToggle").onclick = () => openDetails(!isOpen("detailPanel"));
+-// "/" finds, f fits the tree, [ and ] step through a page's leaves; in a
+-// replay the arrows step and space plays;
+-// Esc closes a sheet or drawer first, then leaves the replay, then the
+-// zoomed-in section
++// "/" finds, f fits the tree; Esc closes a sheet or drawer first, then
++// leaves the open page
+ addEventListener("keydown", (e) => {
+   const t = document.activeElement;
+   const typing = /^(INPUT|SELECT|TEXTAREA)$/.test(t?.tagName);
+@@ -164,16 +137,6 @@ addEventListener("keydown", (e) => {
+   if (e.key === "/") { e.preventDefault(); openSearch(); }
+   else if (e.key === "Escape") {
+     const sheet = narrow() ? PANELS.find(isOpen) : (medium() || mode === "replay") && isOpen("pagesPanel") ? "pagesPanel" : null;
+-    if (sheet) openPanel(sheet, false); else if (mode === "replay") setMode("tree"); else unfocus();
++    if (sheet) openPanel(sheet, false); else if (mode === "replay") setMode("tree");
+   } else if (mode === "tree" && e.key === "f") fitTree();
+-  else if ((e.key === "[" || e.key === "]") && selectedPage()) {
+-    // Step through the selected page's leaves
+-    const leaves = model.info.get(selectedPage().id).leaves;
+-    if (!leaves.length) return;
+-    e.preventDefault();
+-    const i = leaves.findIndex((l) => l.id === selected), d = e.key === "]" ? 1 : -1;
+-    choose(leaves[i < 0 ? (d > 0 ? 0 : leaves.length - 1) : (i + d + leaves.length) % leaves.length].id);
+-  }
+-  else if (mode === "replay" && (e.key === "ArrowLeft" || e.key === "ArrowRight") && !t?.closest?.(".panel-body")) { e.preventDefault(); goStep(replay.i + (e.key === "ArrowRight" ? 1 : -1)); }
+-  else if (mode === "replay" && e.key === " " && t?.tagName !== "BUTTON") { e.preventDefault(); setPlaying(!playing()); }
+ });

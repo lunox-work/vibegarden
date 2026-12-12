@@ -1,7 +1,7 @@
 {
   "name": "vibegarden",
   "version": "0.5.0",
-  "description": "Draws a web app's pages as branches and its tests as leaves, from the code and its test reports, in seconds. Opens live at /vibegarden beside your dev server.",
+  "description": "Draws a web app's pages as the branches of a tree, from the code, in seconds, with a picture of each and when it last changed. Opens live at /vibegarden beside your dev server.",
   "author": {
     "name": "lunox-work",
     "url": "https://github.com/lunox-work"
@@ -10,19 +10,18 @@
   "repository": "https://github.com/lunox-work/vibegarden",
   "license": "Apache-2.0",
   "keywords": [
-    "testing",
-    "playwright",
+    "sitemap",
+    "git",
     "vite",
     "nextjs",
-    "coverage",
     "vibecoding"
   ],
   "skills": "./skills/",
   "requires_local_executor": true,
   "interface": {
     "displayName": "Vibegarden",
-    "shortDescription": "See your app's pages and tests as a tree",
-    "longDescription": "Codex reads your web app's routes and its own tests and draws them as a tree: pages are branches, tests are leaves that show works, broken or pending. The first tree comes from the code and existing test reports in seconds, with no model involved. A live garden at /vibegarden updates as you save, and an optional browser run adds screenshots, clips and new tests.",
+    "shortDescription": "See your app's pages as a tree",
+    "longDescription": "Codex reads your web app's routes and draws them as a tree: each page is a branch that says when its code last changed. The first tree comes from the code in seconds, with no model involved. A live garden at /vibegarden updates as you save and takes a picture of each page at desktop, tablet and phone sizes.",
     "developerName": "lunox-work",
     "category": "Developer Tools",
     "capabilities": [
@@ -33,7 +32,7 @@
     "websiteURL": "https://github.com/lunox-work/vibegarden",
     "defaultPrompt": [
       "Show me this app as a Vibegarden",
-      "Which pages have no tests?",
+      "Which pages changed most recently?",
       "Set up the live Vibegarden in this app"
     ],
     "screenshots": []

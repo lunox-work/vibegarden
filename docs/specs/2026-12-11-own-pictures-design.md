@@ -2,6 +2,8 @@
 
 Status: built 11 December 2026 (unreleased).
 
+Since then: on 2026-12-12 the test run and its crawl were set aside ([the stash](../../stash/README.md)), so these are the garden's only pictures: nothing from a last run is carried under them (`carryBrowser` is stashed), and a bare `vibegarden` keeps the pictures a live garden took. `captureOne` and the screen sizes stay in `src/profiles.mjs`; what a screen showed is read by `src/screen.mjs`, and the writes guard is `src/guard.mjs`.
+
 ## Why
 
 A newcomer's garden had no pictures. `init`, a bare `vibegarden` and the live garden read only the code, so every page was pending, "Found in the code, never opened", and clicking one showed an empty frame. Pictures came only from `vibegarden test`, which also runs every test: slow, and nothing a newcomer knows to run.

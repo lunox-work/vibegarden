@@ -95,7 +95,6 @@ function col(name, a = 1) {
   return s;
 }
 const mixRgb = (day, night) => day.map((v, i) => Math.round(lerp(v, night[i], nightK)));
-const leafGreen = (tone) => col(`leaf${tone % 5}`);
 // Moves the blend on; true while a switch is running. Called each frame
 function themeTick(now) {
   if (!themeFx) return false;
