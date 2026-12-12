@@ -194,7 +194,7 @@ function smallApp(t) {
   return new Promise((done) => server.listen(0, "127.0.0.1", () => done({ url: `http://127.0.0.1:${server.address().port}`, posts })));
 }
 
-test("in a real browser: each page at three sizes, a pattern page by a link, and nothing counted that wasn't seen", { timeout: 120000 }, async (t) => {
+test("in a real browser: each page at desktop size, a pattern page by a link, and nothing counted that wasn't seen", { timeout: 120000 }, async (t) => {
   const { url, posts } = await smallApp(t);
   const out = await mkdtemp(join(tmpdir(), "vibegarden-pictures-out-"));
   t.after(() => rm(out, { recursive: true, force: true }));
@@ -203,7 +203,7 @@ test("in a real browser: each page at three sizes, a pattern page by a link, and
   const got = [], progress = [];
   await takePictures({ baseUrl: url, targets, out, routes: paths.map((path) => ({ path })), onPicture: (e) => got.push(structuredClone(e)), onProgress: (...p) => progress.push(p.join(" ")) });
   // The pattern page joins the count once Home's link gives it an address
-  assert.deepEqual(progress, ["0 5 pages", "1 6 pages", "2 6 pages", "3 6 pages", "4 6 pages", "5 6 pages", "6 6 pages", "0 3 sizes", "1 3 sizes", "2 3 sizes", "3 3 sizes"]);
+  assert.deepEqual(progress, ["0 5 pages", "1 6 pages", "2 6 pages", "3 6 pages", "4 6 pages", "5 6 pages", "6 6 pages"], "one pass, at desktop: tablet and phone are the live frame's");
   const last = new Map(got.map((e) => [e.path, e]));
   assert.deepEqual(paths.map((p) => last.get(p)?.status), ["captured", "captured", "captured", "redirected", "gate", "failed"]);
   assert.equal(last.get("/items/:id").url, `${url}/items/7`);
@@ -212,15 +212,13 @@ test("in a real browser: each page at three sizes, a pattern page by a link, and
   assert.equal(last.get("/gone").reason, "Answered HTTP 404");
   for (const p of ["/", "/about", "/items/:id"]) {
     const e = last.get(p);
-    assert.deepEqual(Object.keys(e.profiles), ["desktop", "tablet", "phone"], p);
+    assert.deepEqual(Object.keys(e.profiles), ["desktop"], p);
     for (const shot of Object.values(e.profiles)) {
       assert.match(shot, /^shots\/live-guest-/);
       assert.ok((await stat(join(out, shot))).size > 0, shot);
     }
   }
-  // Desktop first for every page, so the tree fills in before the other sizes
-  const firstSized = got.findIndex((e) => e.profiles?.tablet);
-  assert.ok(got.slice(0, firstSized).length >= paths.length, "every page's desktop picture comes before any tablet one");
+  assert.equal(got.length, paths.length, "each page once");
   assert.deepEqual(posts, [], "the writes guard dropped the beacon");
   const read = await readPictures(out);
   assert.equal(read.size, 0, "nothing kept until the garden writes it");

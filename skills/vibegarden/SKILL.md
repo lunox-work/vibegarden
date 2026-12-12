@@ -34,7 +34,7 @@ Do this first, without asking: it changes nothing in the repository.
 
 ## Pictures and signed-in pages
 
-A live garden opens each page in a background browser and takes its picture at desktop, tablet and phone sizes, while the app answers on this computer. It only looks: it clicks nothing, and it can't save data to a local address. You don't run anything for this.
+A live garden opens each page in a background browser and takes its picture at desktop size, while the app answers on this computer; an open page then shows the running app itself, at desktop, tablet and phone widths. It only looks: it clicks nothing, and it can't save data to a local address. You don't run anything for this.
 
 - Visitor pages are pictured as they are. A signed-in user's pages are pictured once the user has signed in: run `vibegarden signin` (a member) or `vibegarden signin <role>` (another account, such as `admin`) and ask them to sign in in the opened browser. It waits for a valid local session and saves it privately, outside the output folder. Never inspect or print the saved state. Do not create accounts or bypass auth.
 - An app with a hosted backend (Supabase and the like) should name its host, so the picture browser can't save there either. In `<app>/.vibegarden/tests.json`, and only with the user's agreement since the file is theirs:

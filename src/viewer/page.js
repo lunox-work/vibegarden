@@ -5,20 +5,20 @@
 // stashed test replay used (stash/src/viewer/replay.js), so notes, Details
 // and the rest read it the same way when that comes back
 const shotOf = (n) => n.evidence?.find((e) => e.screenshot)?.screenshot ?? null;
-// A page pictured at several screen sizes
+// Desktop is pictured; tablet and phone are the live frame's (frame.js),
+// or an older picture taken at that size
 const SIZES = { desktop: "Desktop", tablet: "Tablet", phone: "Phone" };
+const NO_SIZE = "Start your app to see it at tablet and phone sizes.";
 let screenSize = "desktop";
 const sizedOf = (n) => n.evidence?.find((e) => e.profiles) ?? null;
-const hasSizes = (n) => n?.type === "page" && !!sizedOf(n);
+const hasSizes = (n) => n?.type === "page" && Object.keys(sizedOf(n)?.profiles ?? {}).some((size) => size !== "desktop");
 // The picture at the chosen size, or why there is none
 function sizedShot(n) {
-  const ev = sizedOf(n);
-  if (!ev) return { shot: shotOf(n) };
   if (screenSize === "desktop") return { shot: shotOf(n) };
-  const shot = ev.profiles?.[screenSize];
+  const ev = sizedOf(n), shot = ev?.profiles?.[screenSize];
   if (shot) return { shot };
-  const why = ev.outcomes?.[screenSize]?.reason;
-  return { shot: null, note: `No ${SIZES[screenSize].toLowerCase()} picture${why ? `: ${why}.` : " yet."}` };
+  const why = ev?.outcomes?.[screenSize]?.reason;
+  return { shot: null, note: why ? `No ${SIZES[screenSize].toLowerCase()} picture: ${why}.` : NO_SIZE };
 }
 const baseOf = (g) => String(g.baseUrl ?? "").replace(/\/$/, "").replace(/^https?:\/\//, "");
 let base = baseOf(graph);
@@ -36,7 +36,7 @@ function pictureFrame(step) {
   const { node } = step;
   const f = el("div", `frame page ${node.status}`);
   const sized = sizedShot(node);
-  if (hasSizes(node)) f.classList.add(`size-${screenSize}`);
+  if (screenSize !== "desktop") f.classList.add(`size-${screenSize}`);
   const sketch = (missing = false) => {
     const empty = el("div", "noshot");
     empty.append(el("code", null, node.path), el("h3", null, node.label));
@@ -63,7 +63,10 @@ function renderReplay() {
   renderSnapshot();
 }
 function renderSnapshot() {
-  const f = frameFor(replay.steps[replay.i]);
+  const step = replay.steps[replay.i];
+  // A page with no other size to show opens at desktop
+  if (screenSize !== "desktop" && !hasSizes(step.node) && !liveCan(step.node)) screenSize = "desktop";
+  const f = frameFor(step);
   // A live frame kept at another size stays where it is: moving it reloads it
   if (f !== $("view").firstElementChild) $("view").replaceChildren(f);
   markReplayStep();
