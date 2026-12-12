@@ -13,6 +13,8 @@ const PARTS = [
   "camera.js", // world and screen, fitting, flying
   "traffic.js", // traffic aggregates and their overlay
   "draw-tree.js", // the frame loop: ground, shadow, roots, wood, links, selection
+  "leaves.js", // a page the browser opened in leaf: layout, growth, drawing
+  "routes.js", // route colours down the wood and a stop for each label: which branch leads where
   "reshape.js", // moving one tree into another when a live garden changes
   "points.js", // page points and their labels
   "when.js", // a page's last change, from git, in words that stay current
@@ -51,7 +53,7 @@ const asset = (name) => readFileSync(new URL(`./viewer/${name}`, import.meta.url
 const inline = (code) => code.replace(/<\/(script)/gi, "<\\/$1");
 
 // Tests reach the viewer's geometry through this; it is never in a real report
-const TEST_HOOKS = "window.vibegardenTest = { get model() { return model; }, get cam() { return cam; }, get selected() { return selected; }, get reshaping() { return !!reshapeFx; }, sectionAt, toScreen, fitView, applyGraph, receive, setRole };";
+const TEST_HOOKS = "window.vibegardenTest = { get model() { return model; }, get cam() { return cam; }, get selected() { return selected; }, get reshaping() { return !!reshapeFx; }, leafGrowth: (id) => leafState.get(id)?.g ?? 0, leafOutline: (id) => leafState.get(id)?.o ?? 0, sectionAt, toScreen, fitView, applyGraph, receive, setRole };";
 
 // live: { events: "/vibegarden/events" } in a page served by a host; a
 // saved file has none

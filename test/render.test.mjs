@@ -453,6 +453,25 @@ test("an empty journey says so instead of drawing", async (t) => {
   assert.deepEqual(errors, []);
 });
 
+test("each line has one colour: a page's line carries on into one child, and the lines leaving a page spread over the palette", async (t) => {
+  const { page, errors } = await newPage(t);
+  await page.setContent(renderHtml(sampleGraph(), { testHooks: true }));
+  await grown(page);
+  const pages = await page.evaluate(() => vibegardenTest.model.branches.map((n) => ({ path: n.page.path, root: n === vibegardenTest.model.root, own: n.routeColor, kids: n.kids.map((k) => k.routeColor) })));
+  const palette = 8;
+  for (const p of pages) {
+    if (p.root) assert.equal(p.own, "var(--tube-home)", "Home's line is its own");
+    if (!p.kids.length) continue;
+    const carried = p.kids.filter((c) => c === p.own).length;
+    assert.equal(carried, p.root ? 0 : 1, `${p.path}: its line carries on into exactly one child`);
+    const fresh = p.kids.filter((c) => c !== p.own), counts = new Map();
+    for (const c of fresh) counts.set(c, (counts.get(c) ?? 0) + 1);
+    assert.ok(Math.max(0, ...counts.values()) <= Math.ceil(fresh.length / palette), `${p.path}: new lines share a colour only once the palette is used up: ${fresh}`);
+  }
+  assert.ok(pages.find((p) => p.root).kids.length > palette, "the sample has a page with more lines than colours");
+  assert.deepEqual(errors, []);
+});
+
 test("night mode follows the system until chosen, is remembered, and blends the tree and panels on a switch", async (t) => {
   const dir = await mkdtemp(join(tmpdir(), "vibegarden-theme-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
@@ -470,9 +489,10 @@ test("night mode follows the system until chosen, is remembered, and blends the 
   assert.equal(await page.locator("#theme").getAttribute("title"), "Switch to night");
   await page.waitForTimeout(700);
 
-  // A pixel of the trunk, and the page's background, by day, mid-switch and at night
+  // A pixel of the trunk's bark, beside Home's vein down its middle, and the
+  // page's background, by day, mid-switch and at night
   const sample = () => page.evaluate(() => {
-    const m = vibegardenTest.model, p = vibegardenTest.toScreen(m.root.pos.x, m.root.pos.y * 0.5), c = document.getElementById("tree");
+    const m = vibegardenTest.model, p = vibegardenTest.toScreen(m.root.pos.x + m.root.r * 0.75, m.root.pos.y * 0.5), c = document.getElementById("tree");
     const k = c.width / c.clientWidth, px = c.getContext("2d").getImageData(Math.round(p.x * k), Math.round(p.y * k), 1, 1).data;
     return { trunk: [px[0], px[1], px[2]], body: getComputedStyle(document.body).backgroundColor };
   });
@@ -587,6 +607,32 @@ test("a live garden grows into each snapshot in place: a new page, the open page
   // A notice from the host comes first in the footer
   await page.evaluate(() => vibegardenTest.receive({ stage: null, notice: "Your app isn't running at :5173" }));
   assert.equal(await page.locator("#headLine").textContent(), "Your app isn't running at :5173 · 28 pages");
+  assert.deepEqual(errors, []);
+});
+
+// Every branch is solid wood; a page the browser opened comes into leaf
+// once the wood has grown, a pending page stays bare, and the page being
+// pictured shows its leaves in outline, then fills in when its picture comes in
+test("a page the browser opened comes into leaf after the wood grows; a pending page is bare; the page being pictured shows outlines, then leafs", async (t) => {
+  const graph = sampleGraph({ roles: ["member"] });
+  const { page, errors } = await newPage(t);
+  await page.setContent(renderHtml(graph, { testHooks: true }));
+  const growth = (path) => page.evaluate((path) => vibegardenTest.leafGrowth(vibegardenTest.model.pages.find((p) => p.path === path).id), path);
+  // The wood first: no leaves while it grows
+  await page.waitForTimeout(400);
+  assert.equal(await growth("/pricing"), 0, "no leaves while the wood grows");
+  await grown(page);
+  await page.waitForFunction(() => vibegardenTest.leafGrowth(vibegardenTest.model.pages.find((p) => p.path === "/pricing").id) === 1, null, { timeout: 5000 });
+  assert.equal(await growth("/pricing/enterprise"), 0, "a page never opened stays bare");
+  assert.equal(await growth("/dashboard/billing"), 0, "a page it couldn't get into stays bare");
+  // Pictured: its leaves show in outline, then grow in full when its picture comes in
+  const id = await page.evaluate(() => vibegardenTest.model.pages.find((p) => p.path === "/pricing/enterprise").id);
+  await page.evaluate((id) => vibegardenTest.receive({ stage: "Taking pictures of the pages… 1 of 2", picturing: { page: id, done: 1, total: 2 } }), id);
+  await page.waitForFunction((id) => vibegardenTest.leafOutline(id) === 1, id, { timeout: 3000 });
+  assert.equal(await growth("/pricing/enterprise"), 0, "outlines only while its picture is taken");
+  const next = { ...graph, nodes: graph.nodes.map((n) => (n.id === id ? { ...n, status: "observed" } : n)) };
+  await page.evaluate((g) => vibegardenTest.receive({ stage: null, picturing: null, graph: g }), next);
+  await page.waitForFunction((id) => vibegardenTest.leafGrowth(id) === 1 && vibegardenTest.leafOutline(id) === 0, id, { timeout: 4000 });
   assert.deepEqual(errors, []);
 });
 
