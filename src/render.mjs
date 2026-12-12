@@ -22,6 +22,7 @@ const PARTS = [
   "copy.js", // the copy button, the clipboard, the fallback box
   "page.js", // an open page: its picture at each screen size
   "notes.js", // Point and ask: parts of a page picture, notes on them, the request
+  "frame.js", // the live app in a frame over an open page's picture
   "agent-actions.js", // requests from a live page
   "details.js", // the Details panel
   "panels.js", // panels, the free area, the tree and an open page

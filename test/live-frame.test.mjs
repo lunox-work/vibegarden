@@ -1,0 +1,104 @@
+// The live frame in a real browser: an open page shows the running app as
+// the open journey, at the picked screen size, follows the frame's address,
+// keeps a refreshed sign-in, and keeps to the picture when the app is gone
+process.env.VIBEGARDEN_PICTURES ??= "0";
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { createServer } from "node:http";
+import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { launchBrowser } from "../src/browser.mjs";
+import { startProxy } from "../src/host/proxy.mjs";
+
+const routes = (...paths) => `import { Routes, Route } from "react-router-dom";\n${paths.map((_, i) => `import P${i} from "./pages/P${i}";`).join("\n")}\nexport const App = () => (<Routes>\n${paths.map((p, i) => `  <Route path="${p}" element={<P${i} />} />`).join("\n")}\n</Routes>);\n`;
+const page = "export default function P() { return <main><h1>Page</h1></main>; }\n";
+const APP = {
+  ".git/HEAD": "ref: refs/heads/main\n",
+  "package.json": JSON.stringify({ name: "frame-app", private: true, type: "module", dependencies: { "react-router-dom": "6" }, devDependencies: { vite: "6" } }),
+  "src/App.tsx": routes("/", "/pricing"),
+  "src/pages/P0.tsx": page, "src/pages/P1.tsx": page,
+  // Sign-in code, so the garden draws Member too
+  "src/auth.ts": "export { useSession } from \"./session\";\n",
+};
+const TOKEN = "sb-app-auth-token";
+// The app: says whether it is signed in from its localStorage, refreshes its
+// session the way Supabase does, and moves to /pricing without a reload
+const APP_PAGE = `<!doctype html><html><head><title>App</title></head><body><h1 id="who"></h1><a id="go" href="/pricing">Pricing</a><script>
+  const token = localStorage.getItem(${JSON.stringify(TOKEN)});
+  document.getElementById("who").textContent = token ? "Signed in" : "Signed out";
+  if (token === "t1") setTimeout(() => localStorage.setItem(${JSON.stringify(TOKEN)}, "t2"), 50);
+  document.getElementById("go").onclick = (e) => { e.preventDefault(); history.pushState({}, "", "/pricing"); };
+</script></body></html>`;
+
+test("an open page shows the live app as its journey, at its size, and falls back to its picture", async (t) => {
+  const base = await mkdtemp(join(tmpdir(), "vibegarden-live-frame-"));
+  t.after(() => rm(base, { recursive: true, force: true }));
+  const root = join(base, "frame-app");
+  for (const [file, text] of Object.entries(APP)) { await mkdir(join(root, file, ".."), { recursive: true }); await writeFile(join(root, file), text); }
+
+  const app = createServer((req, res) => { res.writeHead(200, { "content-type": "text/html; charset=utf-8" }); res.end(APP_PAGE); });
+  await new Promise((done) => app.listen(0, "127.0.0.1", done));
+  const appPort = app.address().port;
+  t.after(() => new Promise((done) => { app.closeAllConnections(); app.close(() => done()); }));
+
+  // Member's saved sign-in, kept where vibegarden signin keeps it
+  const was = process.env.VIBEGARDEN_SESSIONS;
+  process.env.VIBEGARDEN_SESSIONS = join(base, "sessions");
+  t.after(() => { if (was === undefined) delete process.env.VIBEGARDEN_SESSIONS; else process.env.VIBEGARDEN_SESSIONS = was; });
+  const session = join(base, "sessions", "frame-app", "member.json");
+  await mkdir(join(session, ".."), { recursive: true });
+  await writeFile(session, JSON.stringify({ cookies: [], origins: [{ origin: `http://localhost:${appPort}`, localStorage: [{ name: TOKEN, value: "t1" }] }] }));
+
+  const proxy = await startProxy({ dir: root, url: `http://localhost:${appPort}`, port: 0, out: join(base, "out") });
+  t.after(() => proxy.close());
+  const deadline = Date.now() + 10000;
+  while (!proxy.host.garden.graph && Date.now() < deadline) await new Promise((done) => setTimeout(done, 50));
+  const idOf = (role, path) => proxy.host.garden.graph.nodes.find((n) => n.type === "page" && n.role === role && n.path === path)?.id;
+  assert.ok(idOf("guest", "/") && idOf("member", "/"), "both journeys have the home page");
+
+  const browser = await launchBrowser({ installs: false });
+  t.after(() => browser.close());
+  const tab = await browser.newPage({ viewport: { width: 1280, height: 860 } });
+  const frameText = async (journey) => {
+    const frame = tab.frames().find((f) => f.url().startsWith(`http://${journey}.localhost:`));
+    return frame?.textContent("#who");
+  };
+
+  // Visitor: signed out, whatever the browser's own storage holds
+  await tab.goto(`${proxy.address}/vibegarden/#open=${encodeURIComponent(idOf("guest", "/"))}`);
+  await tab.waitForSelector(".frame.live-on iframe", { timeout: 10000 });
+  assert.equal(await frameText("guest"), "Signed out");
+  assert.equal(await tab.isVisible("#liveMark"), true);
+
+  // The sizes lay the frame out at their width
+  await tab.click('#sizes [data-size="tablet"]');
+  assert.equal(await tab.$eval(".frame iframe", (f) => f.style.width), "768px");
+  assert.equal(await tab.locator(".frame iframe").count(), 1, "the same frame, not a new one");
+
+  // The address bar follows the frame
+  await tab.frames().find((f) => f.url().includes("guest.localhost")).click("#go");
+  await tab.waitForFunction(() => document.getElementById("url").textContent.endsWith("/pricing"));
+
+  // Member: its saved sign-in, and the refreshed one written back
+  await tab.goto(`${proxy.address}/vibegarden/#open=${encodeURIComponent(idOf("member", "/"))}`);
+  await tab.reload();
+  await tab.waitForSelector(".frame.live-on iframe", { timeout: 10000 });
+  assert.equal(await frameText("member"), "Signed in");
+  const until = Date.now() + 5000;
+  let saved;
+  while (Date.now() < until) {
+    saved = JSON.parse(await readFile(session, "utf8")).origins[0].localStorage.find((e) => e.name === TOKEN)?.value;
+    if (saved === "t2") break;
+    await new Promise((done) => setTimeout(done, 100));
+  }
+  assert.equal(saved, "t2", "the frame's refreshed session is the saved one");
+
+  // The app gone: the frame never starts, and the page keeps to its picture
+  await new Promise((done) => { app.closeAllConnections(); app.close(() => done()); });
+  await tab.goto(`${proxy.address}/vibegarden/#open=${encodeURIComponent(idOf("guest", "/"))}`);
+  await tab.reload();
+  await tab.waitForSelector(".frame.live-gone", { timeout: 10000 });
+  assert.equal(await tab.locator(".frame iframe").count(), 0);
+  assert.equal(await tab.isVisible("#liveMark"), false);
+});

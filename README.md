@@ -14,7 +14,7 @@ A few seconds later the tree opens in your browser. It comes from your routes an
 
 If your dev server is running, the tree stays live at `http://localhost:5199/vibegarden/`, updating as you save, until you press Ctrl-C. If it isn't, Vibegarden saves the tree and exits.
 
-- **Pages are branches.** Click one to open its picture at desktop, tablet and phone sizes.
+- **Pages are branches.** Click one to open it: while your app runs, the page itself, live, as the user you picked, at desktop, tablet and phone sizes; otherwise its picture.
 - **Each page says when it last changed**, and who changed it: Claude Code, Lovable, or whoever committed it. When the code behind a page changes (an API route it calls, a table it reads), the page says that too.
 - **Point at a part of a page and say what should change.** Vibegarden turns your notes into one request for your coding agent.
 
@@ -41,7 +41,7 @@ You get, in `~/.vibegarden/<repo>/`:
 
 Start your app's dev server, then, in its folder, run `npx vibegarden`. It finds the dev server on the port your Vite config or dev script names, else on the usual ports, and keeps the tree live at `http://localhost:5199/vibegarden/`. The garden forwards app pages and development websockets, so the app works through the same address. `--port` chooses another port, `--no-open` keeps the browser closed, and `--live` keeps the garden running even when no dev server answers (an agent starting it in the background uses this; the garden says when the app is down). Run from a script, a pipe or CI, `vibegarden` always saves the tree and exits.
 
-The tree appears at once, drawn from the code. Then, while your app runs, the garden opens each page in a browser in the background and takes its picture at desktop, tablet and phone sizes. Each picture appears in the tree as soon as it's taken, and the footer counts them ("Taking pictures of the pages… 3 of 13"). Hover a page to see it, and click it to open its picture. It only looks: it clicks nothing and can't save data on this computer. When a page's code changes, its picture is taken again. The pictures stay in the output folder, so a restarted dev server shows them at once.
+The tree appears at once, drawn from the code. Then, while your app runs, the garden opens each page in a browser in the background and takes its picture at desktop, tablet and phone sizes. Each picture appears in the tree as soon as it's taken, and the footer counts them ("Taking pictures of the pages… 3 of 13"). Hover a page to see its picture. Click it to open the page: while your app runs, that is your app itself, live in a frame (marked **Live**), scrolling and clicking as it does in a browser, laid out at the size you pick, and signed in as the user picked under **Who**, with the sign-in `vibegarden signin` saved. What you do there saves, as it does in your app. Without a running app, the page shows its picture. The picture browser only looks: it clicks nothing and can't save data on this computer. When a page's code changes, its picture is taken again. The pictures stay in the output folder, so a restarted dev server shows them at once.
 
 A page the browser hasn't opened is **pending**, and says why and what to do next: start your dev server, or sign in.
 

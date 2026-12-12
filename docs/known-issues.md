@@ -40,3 +40,9 @@ Open problems found on real-app runs ([first run](runs/2026-12-05-first-real-run
 
 - **The bubble is Vite only.** Next and the proxy serve `/vibegarden/bubble.js` and `status.json`, but nothing puts the bubble on the app's pages there. *Proposed:* a one-line `<Script>` init could add to the Next layout, kept out of production by `NODE_ENV`.
 - **The CLI and the live hosts name the output folder differently in a monorepo.** The CLI uses the app folder's name (`~/.vibegarden/web`), the hosts the repository root's (`~/.vibegarden/<repo>`), so in an app below the root a bare `vibegarden`'s saved tree doesn't carry the pictures the app's own dev server took. A single-app repository is unaffected. *Proposed:* both take `defaultOut` of the app folder.
+
+## Live frame
+
+- **Safari may not open `*.localhost`.** The live frame gives each journey a host name under `.localhost`, which Chrome and Firefox send to this machine. Where a browser doesn't, the frame never says it started, and the page keeps to its picture after 5 s. *Proposed:* a port per journey instead of a name, which keeps storage apart but not cookies.
+- **A sign-in kept only in IndexedDB (Firebase) can't be used in the frame.** That journey shows its picture, and says so. *Proposed:* put IndexedDB in place from `frame-seed.js` before the app's scripts load, holding them back until it is done.
+- **Signing out in the frame signs the saved sign-in out too.** The frame writes its session back so the pictures stay on it, and Supabase's sign-out ends the session everywhere. Sign in again with `vibegarden signin member`.

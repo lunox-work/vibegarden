@@ -105,6 +105,22 @@ h1{min-width:0;font-family:Georgia,"Iowan Old Style",serif;font-weight:400;font-
 .frame.blocked .noshot h3,.frame.source-only .noshot h3{color:var(--muted)}
 .frame-note{position:absolute;right:14px;top:12px;margin:0;font-size:11px;color:var(--muted);background:var(--chrome);border:1px solid var(--line-2);border-radius:999px;padding:3px 10px}
 .view{container-type:inline-size}
+/* The live app over a page's picture (frame.js): laid out at the size's
+   width, shrunk to fit, faded in once the app's page has started */
+.frame .live{position:absolute;inset:0;overflow:hidden}
+.frame .live iframe{position:absolute;top:0;left:50%;border:0;background:#fff;transform-origin:top center;opacity:0;transition:opacity .3s ease}
+.frame .live:is([data-size=tablet],[data-size=phone]) iframe{box-shadow:0 0 0 1px var(--line-2),0 10px 28px -12px color-mix(in srgb,var(--shade) 45%,transparent)}
+.frame.live-on .live iframe{opacity:1}
+.frame.live-on > :not(.live){visibility:hidden}
+/* The saves line shows for a while over the app, then stays as the Live marker's tooltip */
+.live-note{position:absolute;left:12px;bottom:10px;margin:0;font-size:11px;color:var(--muted);background:var(--chrome);border:1px solid var(--line-2);border-radius:999px;padding:3px 10px;pointer-events:none;opacity:0}
+.frame.live-on .live-note{animation:live-note 6s ease .2s both}
+@keyframes live-note{0%,100%{opacity:0}6%,88%{opacity:1}}
+.live-mark{flex:none;display:inline-flex;align-items:center;gap:5px;font-size:11px;font-weight:600;letter-spacing:.04em;color:var(--accent)}
+.live-mark::before{content:"";width:6px;height:6px;border-radius:50%;background:currentColor;box-shadow:0 0 0 3px color-mix(in srgb,currentColor 22%,transparent)}
+.live-mark[hidden]{display:none}
+@media(prefers-reduced-motion:reduce){.frame .live iframe{transition:none}.frame.live-on .live-note{animation-name:live-note-still}}
+@keyframes live-note-still{0%,99%{opacity:1}100%{opacity:0}}
 /* A row: glyph, then the title with its kind under it, then the result,
    so a long title has the width to itself */
 @keyframes state-in{from{opacity:0;transform:translateY(10px) scale(.97)}}
