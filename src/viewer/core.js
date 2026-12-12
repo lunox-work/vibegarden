@@ -16,6 +16,9 @@
 let graph = JSON.parse(document.getElementById("data").textContent);
 // In a live page, what the garden is doing while it grows ("Reading the code…")
 let liveStage = null;
+// The picture pass under way: { page, done, total } (page: the node id the
+// browser has open), or null
+let liveTaking = null;
 // And what its host wants said, such as the app not running
 let liveNotice = null;
 const $ = (id) => document.getElementById(id);
@@ -24,6 +27,8 @@ const TAU = Math.PI * 2;
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const lerp = (a, b, t) => a + (b - a) * t;
 const easeOutCubic = (t) => 1 - (1 - t) ** 3;
+// Smooth both ends and through the middle: no step at the halfway point
+const easeInOutCubic = (t) => (t < 0.5 ? 4 * t ** 3 : 1 - (-2 * t + 2) ** 3 / 2);
 const easeInOutCirc = (t) => (t < 0.5 ? (1 - Math.sqrt(1 - (2 * t) ** 2)) / 2 : (Math.sqrt(1 - (-2 * t + 2) ** 2) + 1) / 2);
 const smooth = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
 function mulberry32(a) { return () => { a |= 0; a = (a + 0x6d2b79f5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }

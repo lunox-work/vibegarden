@@ -22,7 +22,7 @@ const centreAt = (w, sx, sy, k) => ({ x: w.x - (sx - W / 2) / k, y: w.y + (sy - 
 // longer, never under a third of a second
 // A target may be a function: it is asked again every frame, so the camera
 // can follow a frame that is itself changing size
-function flyTo(target, fixedDur, ease = easeInOutCirc) {
+function flyTo(target, fixedDur, ease = easeInOutCubic) {
   const goal = typeof target === "function" ? target() : target;
   if (reduceMotion) { Object.assign(cam, goal); positionPoints(); return; }
   const from = { ...cam };

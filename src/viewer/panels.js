@@ -42,6 +42,7 @@ function measureFree() {
     if (mode === "tree" && isOpen("detailPanel")) free.x1 = $("detailPanel").offsetLeft;
   }
   stage.style.setProperty("--pb", `${AH - free.y1}px`);
+  placeGrowing();
 }
 // Fit the actual crown and roots inside the button. Measure in layout
 // coordinates so the open page's own entrance transform does not skew the fit.
@@ -73,6 +74,10 @@ function setMode(next) {
   stage.inert = mode === "replay" || duration > 0;
   // Back on the tree nothing stays chosen: no trail, tag or lit section
   if (mode === "tree") {
+    // Cleared once this step is done, and only if no page opened in it: a
+    // switch of journey on the way to a page (#open=, a note) would
+    // otherwise show the browser an address without it for a moment
+    queueMicrotask(() => { if (mode === "tree") keepAddress(null); });
     setPanel("detailPanel", false);
     if (selected) select(null);
     if (!medium()) setPanel("pagesPanel", true);

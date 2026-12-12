@@ -63,12 +63,16 @@ function applySearch() {
 
 // Search results: pages, names that start with the query before names that
 // merely contain it
-let hits = [], active = 0;
+let hits = [], active = 0, hitsFor = null;
 function renderResults() {
   const ul = $("results");
   ul.textContent = "";
+  // The result picked with the arrows stays picked when the list is drawn
+  // again for a new snapshot and still holds it
+  const was = query === hitsFor ? hits[active]?.id : null;
+  hitsFor = query;
   hits = query && model && !model.empty ? model.pages.filter(hit).sort((a, b) => !a.label.toLowerCase().startsWith(query) - !b.label.toLowerCase().startsWith(query)).slice(0, 8) : [];
-  active = 0;
+  active = Math.max(0, hits.findIndex((n) => n.id === was));
   const show = !!query && document.activeElement === search;
   ul.hidden = !show;
   search.setAttribute("aria-expanded", String(show));

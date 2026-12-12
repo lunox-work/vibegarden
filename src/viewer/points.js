@@ -1,34 +1,82 @@
 // ---------- Points: the pages, as buttons over the canvas -------------------------------------
 let pointsShown = false;
+// A fresh tree: every label waits for the tree to grow, then fades in
 function buildPoints() {
   pointsLayer.textContent = "";
   pointsShown = false;
   pointsLayer.classList.remove("shown");
   if (!model || model.empty) return;
   for (const n of model.branches) {
-    const b = document.createElement("button");
-    b.className = "pt quiet " + n.page.status;
-    b.dataset.id = n.page.id;
-    b.setAttribute("aria-label", [n.page.label, n.page.path, n.page.status === "observed" ? null : `Pending, ${PAGE_SENTENCE[n.page.status].toLowerCase()}`].filter(Boolean).join(", "));
-    b.style.opacity = "0";
-    // No dot: the page is its stretch of wood (sections.js). The button
-    // carries the label and keyboard focus, and stays out of the pointer's
-    // way except where its label shows. The label spells out the page's
-    // status; the wood shows it when the label is hidden
-    const tag = document.createElement("span"); tag.className = "tag";
-    tag.append(n.page.label);
-    if (PAGE_TEXT[n.page.status]) tag.append(el("em", "st " + n.page.status, PAGE_TEXT[n.page.status]));
-    const small = document.createElement("small"); small.textContent = n.page.path; tag.append(small);
-    b.append(tag);
-    b.addEventListener("click", (e) => { e.stopPropagation(); choose(n.page.id); });
-    // Keyboard focus is drawn round the section on the canvas
-    b.addEventListener("focus", () => { if (b.matches(":focus-visible")) focusSec = n; });
-    b.addEventListener("blur", () => { if (focusSec === n) focusSec = null; });
-    n.el = b;
+    n.el = makePoint(n.page.id);
     n.tagW = 0;
-    pointsLayer.append(b);
+    fillPoint(n);
+    n.el.style.opacity = "0";
+    pointsLayer.append(n.el);
   }
   positionPoints();
+}
+// One page's button, found again by its page id so it outlives the model
+// it was made for: a live garden's new snapshot keeps it (syncPoints)
+function makePoint(id) {
+  const b = document.createElement("button");
+  b.dataset.id = id;
+  b.className = "pt quiet";
+  // No dot: the page is its stretch of wood (sections.js). The button
+  // carries the label and keyboard focus, and stays out of the pointer's
+  // way except where its label shows
+  b.addEventListener("click", (e) => { e.stopPropagation(); choose(id); });
+  // Keyboard focus is drawn round the section on the canvas
+  b.addEventListener("focus", () => { if (b.matches(":focus-visible")) focusSec = model.info.get(id) ?? null; });
+  b.addEventListener("blur", () => { if (focusSec?.page.id === id) focusSec = null; });
+  return b;
+}
+// Its words: the label spells out the page's status; the wood shows it
+// when the label is hidden. Rewritten only when they change, so a label
+// keeps its measured width
+function fillPoint(n) {
+  const b = n.el, p = n.page;
+  for (const s of ["observed", "source-only", "blocked"]) b.classList.toggle(s, p.status === s);
+  b.setAttribute("aria-label", [p.label, p.path, p.status === "observed" ? null : `Pending, ${PAGE_SENTENCE[p.status].toLowerCase()}`].filter(Boolean).join(", "));
+  const words = `${p.label}\u0000${p.status}\u0000${p.path}`;
+  if (b.dataset.words === words) return;
+  b.dataset.words = words;
+  const tag = document.createElement("span"); tag.className = "tag";
+  tag.append(p.label);
+  if (PAGE_TEXT[p.status]) tag.append(el("em", "st " + p.status, PAGE_TEXT[p.status]));
+  const small = document.createElement("small"); small.textContent = p.path; tag.append(small);
+  b.replaceChildren(tag);
+  n.tagW = 0;
+}
+// A new snapshot of the same journey: each page keeps its button, label and
+// place; a new page's fades in once the tree has moved, a page gone fades out
+function syncPoints(old) {
+  if (!model || model.empty) { buildPoints(); return; }
+  const had = new Map((old?.branches ?? []).filter((n) => n.el).map((n) => [n.page.id, n]));
+  const fresh = [];
+  for (const n of model.branches) {
+    const was = had.get(n.page.id);
+    had.delete(n.page.id);
+    n.el = was?.el ?? makePoint(n.page.id);
+    n.tagW = was?.tagW ?? 0;
+    fillPoint(n);
+    if (!was) { n.el.style.opacity = "0"; pointsLayer.append(n.el); fresh.push(n); }
+  }
+  for (const gone of had.values()) {
+    const b = gone.el;
+    if (document.activeElement === b) b.blur();
+    b.style.transition = reduceMotion ? "none" : "opacity .25s ease";
+    b.style.opacity = "0";
+    b.style.pointerEvents = "none";
+    setTimeout(() => b.remove(), reduceMotion ? 0 : 260);
+  }
+  if (!pointsShown) return;
+  // Shown with the tree: after its move, or at once when it doesn't move
+  const show = () => fresh.forEach((n, i) => {
+    if (!n.el.isConnected) return;
+    n.el.style.transition = reduceMotion ? "none" : `opacity .4s ease ${Math.min(i * 30, 300)}ms`;
+    n.el.style.opacity = "";
+  });
+  if (reshapeFx) reshapeFx.then = show; else requestAnimationFrame(show);
 }
 function showPoints() {
   pointsShown = true;
@@ -38,6 +86,45 @@ function showPoints() {
     n.el.style.opacity = "";
   });
   labelPass();
+}
+// The page the garden is picturing says so on its own branch: its label
+// shows where it sits at rest, with a line under it and how far the pass
+// has got, over its neighbours rather than moving them: the labels stay
+// still while one page after another is pictured. A page of another
+// journey, or a tree not shown yet, leaves it to the chip
+let takingShown = null;
+function markTaking() {
+  const p = liveTaking, n = p?.page && pointsShown && model && !model.empty ? model.info.get(p.page) ?? null : null;
+  if (takingShown && takingShown !== n) {
+    takingShown.el?.classList.remove("taking");
+    takingShown.el?.querySelector(".taking-line")?.remove();
+    takingShown.tagW = 0;
+  }
+  const changed = (takingShown?.page ?? null) !== (n?.page ?? null);
+  takingShown = n;
+  if (n?.el) {
+    let line = n.el.querySelector(".taking-line");
+    // fillPoint rewrites a tag whose words changed, and the line with it
+    if (!line) {
+      line = el("span", "taking-line");
+      const words = el("span", "tl-words");
+      words.append(el("i"), el("span"));
+      const bar = el("b", "bar"); bar.append(el("b"));
+      line.append(words, bar);
+      n.el.firstChild.append(line);
+      n.el.classList.add("taking");
+      n.tagW = 0;
+    }
+    const text = p.total ? `Taking its picture… ${p.no} of ${p.total}` : "Taking its picture…";
+    const words = line.querySelector(".tl-words span");
+    if (words.textContent !== text) words.textContent = text;
+    line.querySelector(".bar > b").style.width = p.total ? `${Math.max(4, Math.round((p.done / p.total) * 100))}%` : "4%";
+    // A line that would leave the free area hangs the other way
+    line.classList.remove("flip");
+    const r = line.getBoundingClientRect();
+    if (r.left < free.x0 + 4 || r.right > free.x1 - 4) line.classList.add("flip");
+  }
+  if (changed) renderGrowing();
 }
 function positionPoints() {
   if (!model || model.empty) return;
@@ -52,6 +139,17 @@ function positionPoints() {
   labelPass();
   // The peek follows its label as the camera moves
   if (peekWant) placePeek();
+}
+// While the tree moves into its new shape, each label rides on its page's
+// stem in the frame drawn (m), keeping the place labelPass chose for the
+// shape it is moving to
+function followPoints(m) {
+  for (const n of model.branches) {
+    const f = m.info.get(n.page.id);
+    if (!f?.segment) continue;
+    const q = bez(f.segment, 0.5), p = toScreen(q.x, q.y);
+    n.el.style.transform = `translate(${p.x}px,${p.y}px)`;
+  }
 }
 // Where along its own stem a label may sit, best first: the middle, then
 // toward the tip, then toward the collar. Failing those, it stands a little
@@ -133,4 +231,6 @@ function labelPass() {
     n.el.classList.toggle("left", best.left);
     n.el.classList.toggle("quiet", !shown.has(n));
   }
+  // Once every label is in place, so its line is measured where it is
+  markTaking();
 }

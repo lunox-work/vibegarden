@@ -6,7 +6,7 @@
 // Each frame is a model of its own, grown from the two trees' shapes blended
 // (buildModel's shape). Forks split as in the old tree until halfway, then
 // as in the new, so the first and last frames are exactly the two trees
-const RESHAPE_MS = reduceMotion ? 0 : 750;
+const RESHAPE_MS = reduceMotion ? 0 : 820;
 let reshapeFx = null;
 
 // Call with the tree on screen before the change (from), after the new
@@ -32,8 +32,14 @@ function anchorIn(m, id) {
 // The model to draw this frame, or null once the move is over
 function reshapeFrame(now) {
   const fx = reshapeFx, t = clamp((now - fx.t0) / RESHAPE_MS, 0, 1);
-  if (t >= 1) { reshapeFx = null; return null; }
-  const e = easeInOutCirc(t), early = e < 0.5;
+  if (t >= 1) {
+    // Landed: labels settle on the real tree, and new ones come in
+    reshapeFx = null;
+    positionPoints();
+    fx.then?.();
+    return null;
+  }
+  const e = easeInOutCubic(t), early = e < 0.5;
   const shape = { pos: new Map(), weight: new Map(), theta: new Map(), split: new Map() };
   for (const id of fx.to.info.keys()) {
     const a = fx.from.info.get(id), b = fx.to.info.get(id);
@@ -45,5 +51,6 @@ function reshapeFrame(now) {
   }
   const m = buildModel(role, shape);
   fx.last = m;
+  followPoints(m);
   return m;
 }

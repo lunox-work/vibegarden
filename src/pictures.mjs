@@ -111,10 +111,11 @@ export function applyPictures(graph, pictures) {
 
 // Opens each target at desktop size and calls onPicture(entry) as each one
 // is done; tablet and phone are the live frame's (src/viewer/frame.js).
-// Stops between pages once stopped() says so. onProgress(done, total,
+// Stops between pages once stopped() says so. onTaking({ role, path }) says
+// which page it opens next. onProgress(done, total,
 // "pages") counts the pages with an address (a pattern page joins when a
 // link gives it one). Returns the entries
-export async function takePictures({ baseUrl, targets, out, root = null, settings = {}, sessions = {}, routes = [], onPicture = () => {}, onProgress = () => {}, stopped = () => false, launch = launchBrowser }) {
+export async function takePictures({ baseUrl, targets, out, root = null, settings = {}, sessions = {}, routes = [], onPicture = () => {}, onProgress = () => {}, onTaking = () => {}, stopped = () => false, launch = launchBrowser }) {
   if (!targets.length) return [];
   await mkdir(join(out, "shots"), { recursive: true });
   const routeFor = routeResolver(routes.length ? routes : targets.map((t) => ({ path: t.path })));
@@ -141,6 +142,7 @@ export async function takePictures({ baseUrl, targets, out, root = null, setting
         const queue = mine.filter((t) => t.url);
         while (queue.length && !stopped()) {
           const target = queue.shift();
+          onTaking({ role, path: target.path });
           const at = new Date().toISOString();
           let entry;
           try {

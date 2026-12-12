@@ -4,13 +4,26 @@ function choose(id, { during = null } = {}) {
   // The tree owns its enter animation. Moving between open pages uses the
   // frame and Details view transitions.
   const transition = mode === "tree" ? (run) => run() : morph;
+  // From the Sitemap drawer over an open page, the drawer leaves first: a
+  // view transition's pictures are drawn over everything, and would cut
+  // the closing drawer in two
+  if (mode === "replay" && canMorph && isOpen("pagesPanel")) {
+    setPanel("pagesPanel", false);
+    measureFree();
+    clearTimeout(choose.later);
+    choose.later = setTimeout(() => transition(() => { during?.(); go(id); }), DRAWER_OUT_MS);
+    return;
+  }
   transition(() => { during?.(); go(id); });
 }
+// How long the drawer takes to fade (.panel's opacity in viewer.css)
+const DRAWER_OUT_MS = 200;
 function go(id) {
   if (!model || model.empty || !model.byId.has(id)) return;
   replay = buildReplay(id);
   select(id);
   setMode("replay");
+  keepAddress(id);
   // Beside an open page the Sitemap is a drawer at every width: it closes
   if (isOpen("pagesPanel")) { setPanel("pagesPanel", false); measureFree(); }
   renderReplay();

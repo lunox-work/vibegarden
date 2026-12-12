@@ -98,9 +98,12 @@ export function createGarden({
   // The garden's own pictures: what each page showed, the pass under way,
   // and its progress line, shown in the footer once the stages are done
   let pictures = new Map(), picturing = null, again = false, pictureTimer = null, pictureStage = null, pictureUrl = null, noBrowser = false;
+  // The pass under way, for the tree: the page being pictured (its node id)
+  // and the count, or null between passes
+  let taking = null;
 
   const shownStage = () => stage ?? pictureStage;
-  const snapshot = () => ({ seq, stage: shownStage(), graph });
+  const snapshot = () => ({ seq, stage: shownStage(), graph, picturing: taking });
   function send() {
     timer = null;
     lastSent = Date.now();
@@ -209,8 +212,17 @@ export function createGarden({
       await takePictures({
         baseUrl, targets, out, root: scan?.app ? [repo, join(repo, scan.app)] : repo, settings, sessions, routes: scan?.routes ?? [],
         stopped: gone,
+        onTaking: ({ role, path }) => {
+          if (gone()) return;
+          const page = graph?.nodes.find((n) => n.type === "page" && n.role === role && n.path === path)?.id ?? null;
+          taking = { page, done: taking?.done ?? 0, total: taking?.total ?? 0 };
+          publish();
+        },
         onProgress: (done, total, kind) => {
           if (gone()) return;
+          // The page just pictured stays named until the next one starts,
+          // so the tree doesn't blink between them
+          taking = done < total ? { page: taking?.page ?? null, done, total } : null;
           if (!desktop) { launching.done(); desktop = step(tl, "desktop", "Pictures at desktop size", { detail: `0 of ${total}` }); open.push(desktop); lap = performance.now(); }
           else desktop.update(lapsText(laps, done, total));
           pictureStage = done < total ? PICTURES_STAGE(done, total) : null;
@@ -239,7 +251,7 @@ export function createGarden({
     }).finally(() => {
       for (const s of open) s.done(gen !== generation ? "stopped by a reset" : undefined);
       picturing = null;
-      if (pictureStage) { pictureStage = null; publish(); }
+      if (pictureStage || taking) { pictureStage = null; taking = null; publish(); }
       if (again) { again = false; schedulePictures(0); }
     });
     return picturing;

@@ -63,8 +63,20 @@
     try { if (typeof collectParts === "function") raw = collectParts(config.cap); } catch {}
     try { window.parent.postMessage({ vibegarden: "frame", type: "parts", id: ask.id, raw }, e.origin); } catch {}
   });
-  // Started: the app's own scripts have run and drawn once
-  const started = () => requestAnimationFrame(() => requestAnimationFrame(() => { last = where(); tell({ type: "started", path: last }); }));
-  if (document.readyState === "loading") addEventListener("DOMContentLoaded", started, { once: true });
-  else started();
+  // Started: the page has loaded (its images too) and drawn once, so the
+  // garden fades it in over its picture without the app's loading state
+  // first; a page still loading 2.5 s after its HTML is shown as it is
+  let told = false;
+  const started = () => {
+    if (told) return;
+    told = true;
+    requestAnimationFrame(() => requestAnimationFrame(() => { last = where(); tell({ type: "started", path: last }); }));
+  };
+  if (document.readyState === "complete") started();
+  else {
+    addEventListener("load", started, { once: true });
+    const late = () => setTimeout(started, 2500);
+    if (document.readyState === "loading") addEventListener("DOMContentLoaded", late, { once: true });
+    else late();
+  }
 })();

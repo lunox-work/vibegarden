@@ -166,7 +166,7 @@ test("the tree draws; a page opens from the Sitemap, the tree and search; journe
   assert.deepEqual(errors, []);
 });
 
-test("#open=<node id> opens that page, in its own journey, from a saved file and on a hash change; an unknown id changes nothing", async (t) => {
+test("#open=<node id> opens that page, in its own journey, from a saved file and on a hash change; an unknown id changes nothing; the open page stays in the address", async (t) => {
   const graph = sampleGraph();
   const dir = await mkdtemp(join(tmpdir(), "vibegarden-open-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
@@ -189,6 +189,30 @@ test("#open=<node id> opens that page, in its own journey, from a saved file and
   await page.evaluate((id) => { location.hash = "open=" + encodeURIComponent(id); }, "p:member:/blog");
   await modeIs(page, "replay");
   assert.equal(await page.locator("#replayTitle").textContent(), "Blog");
+  // The open page stays in the address, so a reload opens it again; back on
+  // the tree, the address is the garden's own
+  await page.locator("#home").click();
+  await modeIs(page, "tree");
+  assert.equal(await page.evaluate(() => location.hash), "");
+  await page.locator("#outline button", { hasText: "Blog" }).first().click();
+  await modeIs(page, "replay");
+  assert.equal(await page.evaluate(() => decodeURIComponent(location.hash)), "#open=p:member:/blog");
+  await page.reload();
+  await modeIs(page, "replay");
+  assert.equal(await page.locator("#replayTitle").textContent(), "Blog");
+  // A page in another journey opens without the address ever losing it:
+  // the switch of journey on the way doesn't clear it for a moment, where a
+  // reload or a copied address would land on the bare tree
+  await page.evaluate(() => {
+    window.__addresses = [];
+    const replace = history.replaceState;
+    history.replaceState = function (...a) { window.__addresses.push(String(a[2])); return replace.apply(this, a); };
+  });
+  await page.evaluate((id) => { location.hash = "open=" + encodeURIComponent(id); }, "p:guest:/pricing");
+  await modeIs(page, "replay");
+  assert.equal(await page.locator("#replayTitle").textContent(), "Pricing");
+  await page.waitForTimeout(50);
+  assert.deepEqual((await page.evaluate(() => window.__addresses)).filter((a) => !a.includes("#open=")), []);
   assert.deepEqual(errors, []);
 });
 
@@ -481,7 +505,7 @@ test("night mode follows the system until chosen, is remembered, and blends the 
   assert.deepEqual(errors, []);
 });
 
-test("a live garden grows into each snapshot: a new page, the selection kept, the camera fitted until the user moves it", async (t) => {
+test("a live garden grows into each snapshot in place: a new page, the open page and its frame kept, labels and rows kept, the camera fitted until the user moves it", async (t) => {
   const full = sampleGraph({ roles: ["member"] });
   const gone = "/settings/notifications";
   const first = { ...full, nodes: full.nodes.filter((n) => n.path !== gone) };
@@ -495,17 +519,28 @@ test("a live garden grows into each snapshot: a new page, the selection kept, th
   // An open page stays open as the garden grows, and the footer says what it is doing
   await openPage(page, "Project");
   const chosen = await page.evaluate(() => vibegardenTest.selected);
+  await page.evaluate(() => {
+    window.kept = { frame: document.querySelector("#view .frame"), modes: [] };
+    new MutationObserver(() => window.kept.modes.push(document.querySelector(".app").dataset.mode)).observe(document.querySelector(".app"), { attributeFilter: ["data-mode"] });
+  });
   await page.evaluate((g) => vibegardenTest.receive({ stage: "Taking pictures of the pages… 3 of 13", graph: g }), full);
   assert.ok((await pagesNow()).includes(gone), "the new page is in the tree");
   assert.equal(await page.evaluate(() => vibegardenTest.selected), chosen);
+  assert.deepEqual(await page.evaluate(() => window.kept.modes), [], "the open page never gives way to the tree");
+  assert.ok(await page.evaluate(() => document.querySelector("#view .frame") === window.kept.frame), "its frame is the same one, not drawn again");
   assert.equal(await page.locator("#headLine").textContent(), "Taking pictures of the pages… 3 of 13 · 28 pages");
   await heading(page, "Project");
   await page.locator("#home").click();
   await modeIs(page, "tree");
 
-  // The camera fits each new tree until the user moves it
+  // The camera fits each new tree until the user moves it. A page in both
+  // trees keeps its label and its Sitemap row, shown all along
   const settled = () => page.waitForFunction(() => !vibegardenTest.reshaping, null, { timeout: 3000 }).catch(() => {});
+  await page.waitForFunction(() => document.querySelector(".points.shown"));
+  await page.evaluate(() => { window.kept = { pt: document.querySelector(".pt[data-id]"), row: document.querySelector("#outline li") }; });
   await page.evaluate((g) => vibegardenTest.receive({ stage: null, graph: g }), first);
+  const same = await page.evaluate(() => ({ pt: window.kept.pt.isConnected, row: window.kept.row.isConnected, hidden: [...document.querySelectorAll(".pt")].filter((b) => vibegardenTest.model.info.has(b.dataset.id) && b.style.opacity === "0").length, shown: !!document.querySelector(".points.shown") }));
+  assert.deepEqual(same, { pt: true, row: true, hidden: 0, shown: true }, "labels and rows are kept, none hidden while the tree moves");
   await page.waitForTimeout(1000);
   await settled();
   const fitted = await page.evaluate(() => { const f = vibegardenTest.fitView(), c = vibegardenTest.cam; return Math.abs(f.x - c.x) + Math.abs(f.y - c.y) + Math.abs(f.k - c.k) * 100; });
@@ -521,6 +556,29 @@ test("a live garden grows into each snapshot: a new page, the selection kept, th
   await page.waitForTimeout(1000);
   assert.deepEqual(await page.evaluate(() => ({ ...vibegardenTest.cam })), before, "after the user zooms, the camera stays where they put it");
   assert.ok((await pagesNow()).includes(gone));
+
+  // The page being pictured says so under its label, over its neighbours:
+  // no other label moves. Its number stays while its own picture comes in.
+  // A page outside this journey leaves it to the chip at the foot of the tree
+  const pid = await page.evaluate(() => vibegardenTest.model.pages[1].id);
+  const places = () => page.evaluate((id) => [...document.querySelectorAll(".pt")].filter((b) => b.dataset.id !== id).map((b) => [b.dataset.id, b.classList.contains("quiet"), b.style.getPropertyValue("--lx"), b.style.getPropertyValue("--ly")].join(" ")).join("\n"), pid);
+  const chipOn = () => page.evaluate(() => document.getElementById("growing").classList.contains("on"));
+  const resting = await places();
+  await page.evaluate((id) => vibegardenTest.receive({ stage: "Taking pictures of the pages… 3 of 13", picturing: { page: id, done: 3, total: 13 } }), pid);
+  const line = page.locator(`.pt.taking[data-id="${pid}"] .taking-line`);
+  assert.equal(await line.textContent(), "Taking its picture… 4 of 13");
+  assert.equal(await page.locator(`.pt[data-id="${pid}"] .tag`).evaluate((t) => getComputedStyle(t).opacity !== "0" || t.getAnimations().length > 0), true, "its label shows");
+  await page.waitForFunction(() => !document.getElementById("growing").classList.contains("on"));
+  assert.equal(await places(), resting, "no other label moves");
+  await page.evaluate((id) => vibegardenTest.receive({ stage: "Taking pictures of the pages… 4 of 13", picturing: { page: id, done: 4, total: 13 } }), pid);
+  assert.equal(await line.textContent(), "Taking its picture… 4 of 13");
+  await page.evaluate(() => vibegardenTest.receive({ stage: "Taking pictures of the pages… 5 of 13", picturing: { page: "p:guest:/elsewhere", done: 5, total: 13 } }));
+  assert.equal(await page.locator(".pt.taking").count(), 0);
+  assert.equal(await chipOn(), true);
+  assert.equal(await page.locator("#growing span").textContent(), "Taking pictures of the pages… 5 of 13");
+  await page.evaluate(() => vibegardenTest.receive({ stage: null, picturing: null }));
+  await page.waitForFunction(() => !document.getElementById("growing").classList.contains("on"));
+  assert.equal(await page.locator(".taking-line").count(), 0);
 
   // The same graph again changes nothing
   const model = await page.evaluate(() => { window.modelBefore = vibegardenTest.model; return true; });

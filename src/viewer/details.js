@@ -184,12 +184,14 @@ function renderPage(wrap, node) {
   }));
 }
 
-function renderDetail() {
+// A new snapshot of the open page redraws it in place, without the fade a
+// newly opened page gets
+function renderDetail({ fade = true } = {}) {
   const d = $("detail");
   d.textContent = "";
   const step = replay?.steps[replay.i];
   if (!step) { d.append(el("p", "empty", model?.empty ? "This journey has no pages yet." : "Pick a page to open it.")); return; }
-  const wrap = el("div", "detail-body" + (canMorph ? "" : " fade-in"));
+  const wrap = el("div", "detail-body" + (canMorph || !fade ? "" : " fade-in"));
   renderPage(wrap, step.node);
   d.append(wrap);
 }
