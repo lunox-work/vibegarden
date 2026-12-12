@@ -8,8 +8,6 @@ import { readReports, reportPaths } from "./reports.mjs";
 
 export { reportPaths };
 
-export const RUNNER_NAMES = { playwright: "Playwright", cypress: "Cypress", unit: "Vitest or Jest" };
-
 const prefixOf = (scan) => (scan.app ? `${scan.app}/` : "");
 
 // Stage one: the test files and the tests in them

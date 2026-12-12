@@ -1,4 +1,7 @@
 // Small helpers shared by the CLI and its modules
+import { createHash } from "node:crypto";
+import { stat } from "node:fs/promises";
+import { createServer } from "node:net";
 
 // The only hosts the CLI will point a browser at, or let a test write to
 export const LOCAL_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
@@ -9,3 +12,38 @@ export function isLocalUrl(url) {
 
 // An error's first line: Playwright errors carry a call log after it
 export const firstLine = (error) => String(error?.message ?? error).split("\n")[0];
+
+export const stderr = (line) => process.stderr.write(`${line}\n`);
+
+// Whether a file or folder is there
+export const exists = (path) => stat(path).then(() => true, () => false);
+// Whether a file was written with something in it: a screenshot, a clip, a record
+export const hasFile = (path) => stat(path).then((s) => s.isFile() && s.size > 0, () => false);
+
+// A short, stable name for a value, for file names
+export const shortHash = (value, length = 10) => createHash("sha1").update(value).digest("hex").slice(0, length);
+
+// Whether a process is running (EPERM: running, as another user)
+export const alive = (pid) => {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try { process.kill(pid, 0); return true; } catch (error) { return error.code === "EPERM"; }
+};
+
+// A port nothing listens on, on this computer
+export const freePort = () => new Promise((resolve, reject) => {
+  const server = createServer();
+  server.unref();
+  server.on("error", reject);
+  server.listen(0, "127.0.0.1", () => { const { port } = server.address(); server.close(() => resolve(port)); });
+});
+
+// An ISO time in milliseconds; 0 when missing or not a time
+export const timeOf = (iso) => { const t = Date.parse(iso ?? ""); return Number.isNaN(t) ? 0 : t; };
+
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+// "8 Dec", in UTC; a value that isn't a time comes back as it is
+export const shortDate = (iso) => { const d = new Date(iso); return Number.isNaN(d.getTime()) ? iso : `${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]}`; };
+
+export const quote = (v) => `“${v}”`;
+// "a, b, c and 2 more"
+export const listed = (items) => `${items.slice(0, 3).join(", ")}${items.length > 3 ? ` and ${items.length - 3} more` : ""}`;

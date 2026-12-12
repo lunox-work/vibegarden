@@ -3,6 +3,7 @@
 // it, and the hook runs before every file edit, so this imports node: only
 import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
+import { alive } from "./util.mjs";
 
 // A change's id, as `vibegarden before` makes it: nothing that leaves pairs/
 export const CHANGE_ID = /^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$/;
@@ -27,10 +28,6 @@ export async function readPairs(out) {
 // CHANGE_ID, so it is never read as a change
 export const RECORDING_FILE = ".recording.json";
 const RECORDING_MS = 2 * 60000;
-const alive = (pid) => {
-  if (!Number.isInteger(pid) || pid <= 0) return false;
-  try { process.kill(pid, 0); return true; } catch (error) { return error.code === "EPERM"; }
-};
 // { id, name, side } while a recording is under way, else null: a marker
 // older than two minutes, or whose process is gone, was left by one that
 // was killed

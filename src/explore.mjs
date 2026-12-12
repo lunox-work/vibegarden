@@ -5,9 +5,8 @@
 // between them and a screenshot of each. Bounded by maxPages and maxStates
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
-import { createHash } from "node:crypto";
 import { contextOptions, launchBrowser } from "./browser.mjs";
-import { firstLine } from "./util.mjs";
+import { firstLine, shortHash } from "./util.mjs";
 import { guardWrites, blockedText } from "./tests/run.mjs";
 import { recordElements } from "./elements.mjs";
 
@@ -16,7 +15,6 @@ const UNSAFE = /save|delete|remove|publish|send|submit|create|update|sign.?out|l
 // A page whose text offers only a provider sign-in is a gate, not content
 const SIGN_IN_GATE = /continue with (?:google|github|apple|microsoft)|sign in with (?:your )?(?:google|github|apple|microsoft)(?: account)?/i;
 const NOT_FOUND = /\b404\b|not found|could ?n[o']t (?:be )?find|does ?n[o']t exist|no such page/i;
-const hash = (value) => createHash("sha1").update(value).digest("hex").slice(0, 12);
 const compact = (s) => s.replace(/\s+/g, " ").trim();
 
 function normalizedPath(url, base) {
@@ -32,7 +30,7 @@ export async function snapshot(page) {
   const dialog = compact(await page.locator("[role=dialog]:visible").first().innerText({ timeout: 250 }).catch(() => ""));
   const selected = await page.locator('[role="tab"][aria-selected="true"]').allTextContents().catch(() => []);
   const gate = SIGN_IN_GATE.test(text);
-  return { url, path: new URL(url).pathname.replace(/\/+$/, "") || "/", heading, text, dialog, selected: selected.map(compact), gate, key: hash([heading, dialog, selected.join("|"), text.slice(0, 500)].join("|")) };
+  return { url, path: new URL(url).pathname.replace(/\/+$/, "") || "/", heading, text, dialog, selected: selected.map(compact), gate, key: shortHash([heading, dialog, selected.join("|"), text.slice(0, 500)].join("|"), 12) };
 }
 
 // The last HTTP status each address answered with. A server's error page

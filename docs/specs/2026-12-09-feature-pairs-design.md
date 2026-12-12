@@ -1,6 +1,8 @@
 # Feature pairs, portable evidence and responsive captures
 
-Status — Built 9 December 2026, verified locally on a test app and a disposable copy of it. Not yet opened in a real Lovable preview. Implements milestones 2–3 of the [launch plan](2026-12-09-deterministic-launch-plan.md), and its MVP additions 1–5 (one file, side by side, new page errors, the guard for hosted saves, before from a copy).
+Status — Built 9 December 2026, verified locally on a test app and a disposable copy of it. Not yet opened in a real Lovable preview. It covers the pair, the three screen sizes, and the five additions made the same day: one file, side by side, new page errors, the guard for hosted saves (`settings.writeHosts`; its contract is in [architecture](../architecture.md) and [tests.md](../../skills/vibegarden/tests.md)) and before from a copy.
+
+Since then: the commands were renamed the same week ([one command, seven verbs](2026-12-09-one-command-design.md)). `vibegarden change begin` is `vibegarden before <test>` and `change finish` is `vibegarden after`, both run in the app's folder: the journey comes from the test, and `--url` and `--id` are optional. A finished change is recorded again with `after --again`, which is also where the two revision conflicts below now point. Begin prints the Change, Test, Before, File and Next lines. `vibegarden pages` is gone: every `vibegarden test` writes the pages file. `--start` is needed only for an app that isn't Vite or Next. The commands below are as first built; the README has today's. On 12 December **Open a change**, the drop, the `File:` line and the pages file were removed: vibecoders don't think in files. A change opens from its `See it:` address and **Changes** only, and a builder's preview no longer shows one.
 
 ## What a person sees
 

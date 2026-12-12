@@ -7,10 +7,9 @@ import { createHash } from "node:crypto";
 import { KINDS, RESULT_ORDER, pendingSentence, pendingTitle, requiredKinds } from "./tests/rubric.mjs";
 import { NOT_RUN, roleLabel, roleState, roleUser } from "./tests/plain.mjs";
 import { routeMatcher } from "./routes/paths.mjs";
+import { shortDate } from "./util.mjs";
 
 const idFor = (role, path) => `route:${role}:${createHash("sha1").update(path).digest("hex").slice(0, 12)}`;
-const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-const shortDate = (iso) => { const d = new Date(iso); return Number.isNaN(d.getTime()) ? iso : `${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]}`; };
 
 // A page's name from its path: / is Home, /settings/billing is Billing,
 // and a pattern is named by what it shows: /projects/:id is Project

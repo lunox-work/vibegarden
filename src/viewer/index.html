@@ -44,12 +44,12 @@
 <footer class="summary" id="summary" aria-label="Summary">
 <div class="traffic-controls"><button type="button" id="trafficToggle" aria-pressed="false" hidden>Traffic</button><button type="button" id="trafficCounts" aria-label="Traffic counts" aria-expanded="false" aria-controls="trafficPanel" hidden>Counts</button></div>
 <section id="trafficPanel" class="traffic-panel" aria-label="Traffic counts" tabindex="0" hidden></section>
-<div class="evidence-controls"><button type="button" id="changesOpen" aria-expanded="false" aria-controls="headList" title="Changes your coding agent recorded, before and after" hidden>Changes</button><button type="button" id="evidenceOpen" title="Open the file a change recorded">Open a change</button><input type="file" id="evidenceFiles" multiple accept=".json,.webm,.vtt,.png" hidden><div class="evidence-changes" id="evidenceChanges" hidden></div></div>
+<div class="evidence-controls"><button type="button" id="changesOpen" aria-expanded="false" aria-controls="headList" title="Changes your coding agent recorded, before and after" hidden>Changes</button><div class="evidence-changes" id="evidenceChanges" hidden></div></div>
 <p class="line" id="headLine"></p><p class="evidence-note" id="evidenceNote" role="status"></p>
 <button type="button" class="theme" id="theme" aria-label="Night mode" aria-pressed="false" title="Switch to night"><svg viewBox="0 0 20 20" aria-hidden="true"><g class="sun"><circle cx="10" cy="10" r="3.6"/><path d="M10 1.8v2.1M10 16.1v2.1M1.8 10h2.1M16.1 10h2.1M4.2 4.2l1.5 1.5M14.3 14.3l1.5 1.5M4.2 15.8l1.5-1.5M14.3 5.7l1.5-1.5"/></g><path class="moon" d="M15.6 12.4A6.4 6.4 0 0 1 7.6 4.4a6.4 6.4 0 1 0 8 8z"/></svg></button>
 <div class="headlist" id="headList" role="region" aria-label="Tests" hidden></div>
 </footer>
-<div class="evidence-drop" id="evidenceDrop" aria-hidden="true" hidden><p>Drop the change here</p></div>
+
 </div>
 <script type="application/json" id="data">{{data}}</script>
 <script>{{script}}</script>

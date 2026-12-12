@@ -440,3 +440,49 @@ test("a host in settings.writeHosts is guarded like a local one; a host it doesn
   assert.deepEqual([hosted, saving, read].map((r) => r.uncovered), [[], [], []]);
   assert.deepEqual(log.filter((l) => !l.startsWith("GET")), ["POST api.localhost /auth/v1/token", "POST other.localhost /rest/v1/notes"], "no save ever reached the listed host");
 });
+
+test("a clip's clock starts with its steps, however long the first page takes", async (t) => {
+  // /slow takes 1.5 s to answer; a click then turns it red
+  const server = createServer((req, res) => {
+    setTimeout(() => res.writeHead(200, { "content-type": "text/html" }).end('<!doctype html><title>Slow</title><body style="margin:0;background:#fff"><button onclick="document.body.style.background=\'rgb(255,0,0)\'">Paint</button></body>'), req.url === "/slow" ? 1500 : 0);
+  });
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  const out = await mkdtemp(join(tmpdir(), "flow-run-"));
+  t.after(async () => { server.closeAllConnections(); server.close(); await rm(out, { recursive: true, force: true }); });
+  // It runs second: a browser's first page can get a frame before anything
+  // paints, and the pages after it don't
+  const shape = { role: "guest", source: "generated", kind: "happy", writes: false, expect: [] };
+  const [, result] = await runTests({
+    baseUrl: `http://127.0.0.1:${server.address().port}`, out, roles: [{ name: "guest" }], retry: false,
+    tests: [
+      { ...shape, page: "/fast", id: "fast-start", title: "Opens", steps: [{ goto: "/fast" }] },
+      { ...shape, page: "/slow", id: "slow-start", title: "Paints", steps: [{ goto: "/slow" }, { click: { role: "button", name: "Paint" } }] },
+    ],
+  });
+  assert.equal(result.status, "passed");
+  const click = result.steps[1];
+  assert.ok(click.at >= 1500, "the click came after the slow page");
+  // The clip at the click's own times: not red just before it, red just after
+  const browser = await launchBrowser();
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  const seen = await page.evaluate(async ({ data, times }) => {
+    const video = document.createElement("video");
+    video.muted = true;
+    video.src = URL.createObjectURL(await (await fetch(`data:video/webm;base64,${data}`)).blob());
+    await new Promise((r) => video.addEventListener("loadeddata", r, { once: true }));
+    const canvas = document.createElement("canvas"), g = canvas.getContext("2d", { willReadFrequently: true });
+    canvas.width = canvas.height = 4;
+    const red = [];
+    for (const time of times) {
+      video.currentTime = Math.min(time, video.duration);
+      await new Promise((r) => video.addEventListener("seeked", r, { once: true }));
+      g.drawImage(video, video.videoWidth / 2, video.videoHeight / 2, 4, 4, 0, 0, 4, 4);
+      const [r, gr] = g.getImageData(2, 2, 1, 1).data;
+      red.push(r > 180 && gr < 90);
+    }
+    return { duration: video.duration, red };
+  }, { data: (await readFile(join(out, result.clip.video))).toString("base64"), times: [(click.at - 400) / 1000, (click.at + click.ms + 400) / 1000] });
+  assert.ok(seen.duration * 1000 >= click.at + click.ms, `the clip (${seen.duration} s) is as long as its steps (${click.at + click.ms} ms)`);
+  assert.deepEqual(seen.red, [false, true], "the picture turns red at the click's time in the clip");
+});

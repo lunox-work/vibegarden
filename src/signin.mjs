@@ -11,7 +11,7 @@ import { basename, join, resolve } from "node:path";
 import { optionalImport } from "./optional.mjs";
 import { roleLabel } from "./tests/plain.mjs";
 
-export const SIGNIN_USAGE = "vibegarden signin [who] [--url http://localhost:PORT] [--session-path /api/auth/get-session]";
+const SIGNIN_USAGE = "vibegarden signin [who] [--url http://localhost:PORT] [--session-path /api/auth/get-session]";
 const NAME = /^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$/;
 
 // The dot keeps it apart from output folders, which are ~/.vibegarden/<repo>

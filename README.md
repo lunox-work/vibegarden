@@ -138,7 +138,7 @@ For a Claude Code edit started on a signed-out Vibegarden test that does not sav
 
 ## Point at a part and ask
 
-Every page picture a test run saves also records the parts on it: what each part is, where it is on the screen, and, when the app says so, where it is in the code. Open a page in the garden and press **Edit page** beside the **Desktop**, **Tablet** and **Phone** icons. Move over the picture to see each part named, click one, and write what should change there. **Wider part** picks the part around it, such as the whole card around a button. Add as many notes as you like, on one page or several, at any size.
+Every page picture a test run saves, or the live garden takes, also records the parts on it: what each part is, where it is on the screen, and, when the app says so, where it is in the code. Open a page in the garden and press **Edit page** beside the **Desktop**, **Tablet** and **Phone** icons. Move over the picture to see each part named, click one, and write what should change there. **Wider part** picks the part around it, such as the whole card around a button. Add as many notes as you like, on one page or several, at any size.
 
 The notes strip under the address bar turns all of them into one request, numbered in the order you made them, with each part's page, its name, its file and line, and what should change:
 
@@ -185,12 +185,11 @@ Journeys: Visitor · Signed in
 Tests: 40 work · 2 broken · 12 pending
 Broken:
   - Signup (/signup · Visitor): When a visitor types a long text into “Email” and clicks “Create account”, they see “That email is too long” — Couldn't find the “Create account” button after 10 s
-Pages: /home/me/.vibegarden/my-app/pages/pages-8d637e4.vibegarden.json (1.2 MB; for a builder's preview, choose it with Open a change)
 ```
 
 Progress goes to stderr and the summary to stdout, so piping the summary keeps it clean. A test is named as the garden names it, by what it checks. `--json` prints the run as JSON instead (paths, counts, broken tests with their id, their name in the test file and that sentence, the run and what changed), for an agent. Run from a terminal, it then opens the tree in your browser; it doesn't when output is piped, in CI, or with `--no-open` or `--json`, unless you pass `--open`.
 
-The first `vibegarden test` on a machine installs Playwright, and Chromium when there is no Chrome, into `~/.vibegarden/.runtime` (once, about a minute). Agent requests to Lovable and Replit install their client the same way. Where `vibegarden init` installed vibegarden in the app, it uses the app's Playwright instead.
+The first command that needs a browser on a machine (`vibegarden init`, else the first `vibegarden test`, `before` or `signin`) installs Playwright, and Chromium when there is no Chrome, into `~/.vibegarden/.runtime` (once, about a minute). Agent requests to Lovable and Replit install their client the same way. An app that has Playwright among its own packages, with vibegarden installed beside it, uses that one instead.
 
 Vibegarden writes reports and recordings to `~/.vibegarden/<repo-name>/` by default:
 
@@ -390,7 +389,6 @@ Change: pricing-annual-savings-3f9a · Pricing annual savings
 Test: Yearly billing shows yearly prices · Visitor · /pricing
 Before: Works · app at 8d637e4 · recorded in 1.7 s
 After: Works · app at b8529aa · recorded in 1.2 s
-File: /home/me/.vibegarden/web-app/pairs/pricing-annual-savings-3f9a/pricing-annual-savings-3f9a.vibegarden.json (498 KB; choose it with Open a change in the garden, or drop it there)
 See it: http://localhost:5173/vibegarden/change/pricing-annual-savings-3f9a
 ```
 
@@ -407,15 +405,13 @@ Every change recorded for the app is listed under **Changes** in a live garden's
   ```sh
   vibegarden before pricing.custom.yearly --at HEAD~1
   ```
-- The After line also says what the page reported after the change that it didn't before: errors in the page and requests that now fail (`After: Works · 1 new error in the page`), or `no new errors in the page`. This never turns Works into Broken. The garden says the same on **After** and **Side by side**; the file you share carries counts and `METHOD /path (status)` only, never the error text.
+- The After line also says what the page reported after the change that it didn't before: errors in the page and requests that now fail (`After: Works · 1 new error in the page`), or `no new errors in the page`. This never turns Works into Broken. The garden says the same on **After** and **Side by side**; the change's saved files carry counts and `METHOD /path (status)` only, never the error text.
 
-Away from that address (a saved report, another computer, a builder's preview), **Open a change** in the garden's footer takes the one file on the `File:` line, or drop it anywhere on the garden. The test's replay then has **Before**, **After**, **Side by side** and **This run** above the clip. **Side by side** shows each step's picture from both sides next to each other, and **Show what changed** outlines the areas that differ. The outline only shows where to look: Works and Broken come from the checks. The file is read in your browser and never uploaded, so this works in a saved report, a live garden and a builder's preview alike. The `evidence/` folder beside it holds the same clips and pictures as separate files, for looking at directly.
+On the change's page the test's replay has **Before**, **After**, **Side by side** and **This run** above the clip. **Side by side** shows each step's picture from both sides next to each other, and **Show what changed** outlines the areas that differ. The outline only shows where to look: Works and Broken come from the checks. The clips and pictures are kept in `<out>/pairs/<id>/evidence/`, for looking at directly.
 
 ### Pages at three sizes
 
 `vibegarden test` opens every page it reached again at tablet (768 × 1024) and phone (390 × 844) sizes, beside the desktop picture (1280 × 800). These are Chromium windows of those sizes, not phone emulation: the page's own breakpoints decide the layout. A page's replay offers **Desktop**, **Tablet** and **Phone** icons at the right of its address bar; a size with no picture says why (the page went elsewhere, or its heading never showed).
-
-A builder's preview can't read your output folder, so every test run also writes its pictures into one file under `<out>/pages/`, named on the summary's `Pages:` line, for **Open a change** (about 57 KB a picture).
 
 ## Limits
 

@@ -6,7 +6,7 @@ What's documented:
 - Whats core that is still missing
 - Key limitations thats needs improvements
 
-Detail: [specs](specs/), [architecture](architecture.md), [known issues](known-issues.md).
+Detail: [specs](docs/specs/), [architecture](docs/architecture.md), [known issues](docs/known-issues.md).
 
 ## How to run the app
 

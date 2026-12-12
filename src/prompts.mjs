@@ -6,7 +6,6 @@
 //
 // The viewer inlines this file (see src/render.mjs), so it imports nothing
 // but plain.mjs, which is inlined beside it, and touches no Node API.
-// Spec: docs/specs/2026-12-06-recorded-leaves-and-history-design.md
 import { NOT_RUN_FIX, roleLabel } from "./tests/plain.mjs";
 
 export const ASK = {
@@ -130,28 +129,6 @@ function pendingLines(c, tests) {
 }
 export function pendingListPrompt(c, tests) {
   return [`${tests.length} pending test${tests.length === 1 ? "" : "s"}`, ...pendingLines(c, tests), "", ASK.pendingList].join("\n");
-}
-
-// Everything the headline counts, as one prompt
-export function headlinePrompt(c, { broken = [], pending = [], changes = [] }) {
-  const lines = [];
-  if (changes.length) {
-    lines.push("Since your last prompt:");
-    for (const kind of Object.keys(CHANGE_TEXT)) {
-      for (const change of changes.filter((entry) => entry.kind === kind)) {
-        const node = c.node(change.nodeId);
-        lines.push("", node && ["check-changed", "edited", "fixed"].includes(kind)
-          ? changedPrompt(c, node, change)
-          : `${CHANGE_TEXT[kind]} · ${change.label} (${change.page} · ${c.who(change.role)})`);
-      }
-    }
-    lines.push("");
-  }
-  lines.push(`${broken.length} broken · ${pending.length} pending`);
-  broken.forEach((n, i) => lines.push("", `Broken ${i + 1} of ${broken.length}, on ${where(c, n)}`, ...testBody(c, n)));
-  if (broken.length) lines.push("", `For each broken test: ${ASK.broken}`);
-  if (pending.length) lines.push("", "Pending:", ...pendingLines(c, pending), "", `For the pending tests: ${ASK.pendingList}`);
-  return [...lines, "", ASK.headline].join("\n");
 }
 
 // A page with no tests at all: a few basic ones, kept short so asking costs

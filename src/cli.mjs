@@ -1,9 +1,8 @@
 // The vibegarden command: scan the source, walk each journey in a browser,
 // run the tests, then write flow.json, crawl.json, COVERAGE.md and the
 // viewer. Never writes into the scanned repository
-import { cp, readFile, mkdir, mkdtemp, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
+import { cp, readFile, mkdir, mkdtemp, realpath, rename, rm, writeFile } from "node:fs/promises";
 import { basename, resolve, join, relative, isAbsolute, sep, posix } from "node:path";
-import { homedir } from "node:os";
 import { execFile, spawn } from "node:child_process";
 import { promisify } from "node:util";
 import { createGarden, STAGES } from "./garden.mjs";
@@ -377,7 +376,7 @@ function journeysLine(roles) {
 // test by name with what went wrong
 // A host the app sent saves to that the guard neither drops nor knows
 const hostList = (hosts) => hosts.length === 1 ? hosts[0] : `${hosts.slice(0, -1).join(", ")} and ${hosts.at(-1)}`;
-export function uncoveredLine(graph) {
+function uncoveredLine(graph) {
   const hosts = graph.guard?.uncovered ?? [];
   return hosts.length ? `This app sent saves to ${hostList(hosts)}, which the guard doesn't cover. Add ${hosts.length === 1 ? "it" : "them"} to settings.writeHosts in the test file.` : null;
 }
@@ -451,13 +450,13 @@ export function openFile(file) {
 }
 
 // The run for an agent: what the summary says, as data
-export function runJson({ out, graph, stopped = [] }, pages = null) {
+export function runJson({ out, graph, stopped = [] }) {
   const tests = graph.nodes.filter((n) => n.type === "test"), byId = new Map(graph.nodes.map((x) => [x.id, x]));
   const journey = (name) => graph.roles.find((r) => r.name === name)?.label ?? name;
   const listed = (x) => ({ id: x.test ?? x.id, test: x.label, name: shownTest(graph, x), page: byId.get(x.page)?.label ?? x.path, path: byId.get(x.page)?.path ?? x.path, journey: journey(x.role) });
   const n = (...st) => tests.filter((x) => st.includes(x.status)).length;
   return {
-    tree: join(out, "index.html"), coverage: join(out, "COVERAGE.md"), pages: pages?.file ?? null,
+    tree: join(out, "index.html"), coverage: join(out, "COVERAGE.md"),
     journeys: graph.roles.map((r) => ({ name: r.name, label: r.label ?? r.name, status: r.status, reason: r.reason ?? null })),
     tests: { works: n("passed"), broken: n("failed"), pending: n("missing", "not-run"), unplaced: graph.repoTests?.unplaced.length ?? 0, problems: graph.testProblems?.length ?? 0 },
     broken: tests.filter((x) => x.status === "failed").map((x) => ({ ...listed(x), why: publicFailure(x.broken) ?? "didn't hold" })),
@@ -503,17 +502,8 @@ async function tree(argv, command) {
     opt.url = found.href;
   }
   const result = await run(opt);
-  let pages = null;
-  if (command === "test") {
-    const { exportPages } = await import("./change.mjs");
-    pages = await exportPages({ out: result.out }).catch(() => null);
-    if (!pages?.pages.length) pages = null;
-  }
-  if (opt.json) console.log(JSON.stringify(runJson(result, pages), null, 2));
-  else {
-    for (const line of summaryLines(result)) console.log(line);
-    if (pages) console.log(pagesLine(pages));
-  }
+  if (opt.json) console.log(JSON.stringify(runJson(result), null, 2));
+  else for (const line of summaryLines(result)) console.log(line);
   if (opt.strict) {
     const failures = strictFailures(result);
     if (!opt.json) console.log(failures.length ? `Strict: failed · ${failures.join(" · ")}` : "Strict: passed");
@@ -526,8 +516,6 @@ async function tree(argv, command) {
   if (shouldOpen(opt)) openFile(join(result.out, "index.html"));
 }
 
-const kb = (bytes) => (bytes >= 1e6 ? `${(bytes / 1e6).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1e3))} KB`);
-export const pagesLine = ({ file, bytes }) => `Pages: ${file} (${kb(bytes)}; for a builder's preview, choose it with Open a change)`;
 
 const COMMANDS = {
   test: (argv) => tree(argv, "test"),

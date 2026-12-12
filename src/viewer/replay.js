@@ -7,19 +7,17 @@ const shotOf = (n) => n.evidence?.find((e) => e.screenshot)?.screenshot ?? null;
 // screenshot, so a report from before sizes reads as it always did
 const SIZES = { desktop: "Desktop", tablet: "Tablet", phone: "Phone" };
 let screenSize = "desktop";
-// Pictures opened from files win over the report's own: they are newer
-const sizedOf = (n) => importedPage(n) ?? n.evidence?.find((e) => e.profiles) ?? null;
+const sizedOf = (n) => n.evidence?.find((e) => e.profiles) ?? null;
 const hasSizes = (n) => n?.type === "page" && !!sizedOf(n);
 // The picture at the chosen size, or why there is none
 function sizedShot(n) {
   const ev = sizedOf(n);
   if (!ev) return { shot: shotOf(n) };
-  const from = ev.imported ? `From the files you opened${ev.revision ? `, app at ${ev.revision}` : ""}.` : null;
-  if (screenSize === "desktop" && !ev.imported) return { shot: shotOf(n) };
+  if (screenSize === "desktop") return { shot: shotOf(n) };
   const shot = ev.profiles?.[screenSize];
-  if (shot) return { shot, from };
+  if (shot) return { shot };
   const why = ev.outcomes?.[screenSize]?.reason;
-  return { shot: null, from, note: `No ${SIZES[screenSize].toLowerCase()} picture${why ? `: ${why}.` : ev.imported ? " in the files you opened." : " from this run."}` };
+  return { shot: null, note: `No ${SIZES[screenSize].toLowerCase()} picture${why ? `: ${why}.` : " from this run."}` };
 }
 const baseOf = (g) => String(g.baseUrl ?? "").replace(/\/$/, "").replace(/^https?:\/\//, "");
 let base = baseOf(graph);
@@ -144,7 +142,6 @@ function frameFor(step) {
     f.append(img);
     if (node.type === "page" && !step.result) attachParts(f, img, node);
   } else if (!step.result) f.append(...sketch());
-  if (sized?.from) f.append(el("p", "frame-note", sized.from));
   if (step.result) f.append(verdictCard(node));
   if (step.broken) {
     const failure = publicFailure(step.check === undefined ? node.broken : node.expect[step.check]);

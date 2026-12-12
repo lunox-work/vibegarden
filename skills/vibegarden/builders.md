@@ -82,14 +82,12 @@ Tests need a browser and the app running on the same machine.
 
 To show one feature before and after a change, the test has to run on a computer, as in step 4. With the project synced there:
 
-1. On the computer, with the dev server running, before the builder edits: `npx vibegarden before <test id> --name "<feature>"` in the app's folder. If the builder already made the edit, record the before side from the commit before it: add `--at <commit> --start "npx vite --port {port} --strictPort"` (the project's own dev command, with `{port}`), and go to step 2's `after`.
-2. Make the change in the builder. Pull it onto the computer, check the dev server shows it, then `npx vibegarden after`. On that computer its `See it:` address opens the change in a live garden.
-3. In the builder's preview, open `/vibegarden`, choose **Open a change** in the footer and pick the one file on the `File:` line the command printed, or drop it on the garden. The file stays in the browser; nothing is uploaded to the builder. If the builder's editor frame won't open a file picker, open the preview in its own tab and try there.
-4. For pages at desktop, tablet and phone sizes: every `npx vibegarden test` on the computer names a file on its `Pages:` line to open the same way.
+1. On the computer, with the dev server running, before the builder edits: `npx vibegarden before <test id> --name "<feature>"` in the app's folder. If the builder already made the edit, record the before side from the commit before it: add `--at <commit>`, and go to step 2's `after`. A Vite or Next app starts the copy with its own command; any other app also needs `--start "<the project's own dev command, with {port} where the port goes>"`.
+2. Make the change in the builder. Pull it onto the computer, check the dev server shows it, then `npx vibegarden after`. Its `See it:` address opens the change in a live garden on that computer; that is where the user watches it. The builder's preview can't show a change recorded on a computer.
 
 Never claim the after side works unless `after` printed **After: Works**.
 
-The same pages file brings each picture's parts. In the preview, **Edit page** over a page's picture lets the user click parts and write what should change on each; **Copy request** gives one request to paste into the builder's chat. When such a request reaches you ("Each note points at one part of a page…"), check each named file and line before editing: the pictures come from the last run on the computer, and the code may have moved since.
+In a garden with pictures, **Edit page** over a page's picture lets the user click parts and write what should change on each; **Copy request** gives one request to paste into the builder's chat. When such a request reaches you ("Each note points at one part of a page…"), check each named file and line before editing: the pictures come from the last run on the computer, and the code may have moved since.
 
 ## 6. Report
 

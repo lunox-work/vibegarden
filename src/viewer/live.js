@@ -35,10 +35,14 @@ function applyGraph(next) {
 // One snapshot: the stage line always; the tree only when the graph changed
 function receive(snapshot) {
   if (LIVE?.dev && snapshot.dev && snapshot.dev !== LIVE.dev) { devReload(); return; }
+  devReceive(snapshot);
   const stageChanged = (snapshot.stage ?? null) !== liveStage || (snapshot.notice ?? null) !== liveNotice;
   liveStage = snapshot.stage ?? null;
   liveNotice = snapshot.notice ?? null;
-  if (snapshot.graph && graphKey(snapshot.graph) !== liveKey) applyGraph(snapshot.graph);
+  // After a reset in the Dev panel (dev.js) the new run's first graph is
+  // drawn fresh, growing from the ground
+  if (snapshot.graph && devWantsGraph()) devFreshGraph(snapshot.graph);
+  else if (snapshot.graph && graphKey(snapshot.graph) !== liveKey) applyGraph(snapshot.graph);
   else if (stageChanged) renderHeadline();
   if (Object.hasOwn(snapshot, "traffic") && JSON.stringify(snapshot.traffic) !== JSON.stringify(trafficData)) setTraffic(snapshot.traffic);
 }
@@ -52,7 +56,7 @@ function connectLive() {
   (function open() {
     const stream = new EventSource(LIVE.events);
     stream.onopen = () => { wait = 1000; };
-    stream.onmessage = (e) => { try { receive(JSON.parse(e.data)); } catch {} };
+    stream.onmessage = (e) => { if (LIVE.devTools) devSeen(e.data); try { receive(JSON.parse(e.data)); } catch {} };
     stream.onerror = () => {
       if (stream.readyState !== EventSource.CLOSED) return;
       setTimeout(open, wait);

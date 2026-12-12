@@ -8,10 +8,11 @@
 // Not peerDependencies: npm refuses an install when an app already has an
 // older Playwright, even for an optional peer
 import { spawn } from "node:child_process";
-import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { exists, stderr } from "./util.mjs";
 
 export const OPTIONAL = {
   playwright: { range: "^1.57.0", label: "Playwright", why: "for the browser run" },
@@ -19,11 +20,9 @@ export const OPTIONAL = {
 };
 
 // The dot keeps it apart from output folders, which are ~/.vibegarden/<repo>
-export const runtimeDir = () => process.env.VIBEGARDEN_RUNTIME || join(homedir(), ".vibegarden", ".runtime");
+const runtimeDir = () => process.env.VIBEGARDEN_RUNTIME || join(homedir(), ".vibegarden", ".runtime");
 
 export const packageOf = (specifier) => specifier.split("/").slice(0, specifier.startsWith("@") ? 2 : 1).join("/");
-const exists = (path) => stat(path).then(() => true, () => false);
-const stderr = (line) => process.stderr.write(`${line}\n`);
 
 // Only the package itself being absent counts; a broken install of it, or a
 // package it needs gone missing, is a real error and stays one

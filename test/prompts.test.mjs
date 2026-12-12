@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { promptContext, brokenPrompt, pendingPrompt, behaviorPrompt, pendingListPrompt, headlinePrompt, noTestsPrompt, noTestsRequest, ASK } from "../src/prompts.mjs";
+import { promptContext, brokenPrompt, pendingPrompt, behaviorPrompt, pendingListPrompt, noTestsPrompt, noTestsRequest, ASK } from "../src/prompts.mjs";
 import { sampleGraph } from "./fixtures/sample-graph.mjs";
 
 // The sample graph as the CLI writes it, with its output folder
@@ -64,16 +64,11 @@ test("a behavior with a broken test asks for a fix, not a new test", () => {
   assert.ok(text.endsWith(ASK.behaviorBroken));
 });
 
-test("the pending list groups by page, and the headline puts broken tests first", () => {
+test("the pending list groups by page", () => {
   const list = pendingListPrompt(c, pending);
   assert.match(list, new RegExp(`^${pending.length} pending tests\n`));
   assert.match(list, /\nSign up \(\/signup\) · Member · Signed in:\n- "A 254-character email is accepted" \(id signup\.boundary\.1\): Didn't run: .*\n- recovery: No one has tried getting back on track after a failed save yet\n/);
   assert.ok(list.endsWith(ASK.pendingList));
-  const head = headlinePrompt(c, { broken, pending });
-  assert.match(head, new RegExp(`^${broken.length} broken · ${pending.length} pending\n\nBroken 1 of ${broken.length}, on `));
-  assert.ok(head.indexOf("Broken 1 of") < head.indexOf("Pending:"), "broken before pending");
-  assert.match(head, /Screenshot: \/home\/me\/\.vibegarden\/sample-app\/shots\//);
-  assert.ok(head.endsWith(ASK.headline));
 });
 
 test("a page with no tests asks for a happy, an unhappy and a boundary test, briefly", () => {

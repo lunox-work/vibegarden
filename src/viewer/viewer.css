@@ -92,10 +92,10 @@ h1{min-width:0;font-family:Georgia,"Iowan Old Style",serif;font-weight:400;font-
 .tube-st:is(.tick,.end) .tube-dot{fill:var(--tube-route);stroke:transparent;stroke-width:0}
 .tube-st.here .tube-dot{fill:color-mix(in srgb,var(--tube-route) 8%,var(--frame));stroke:color-mix(in srgb,var(--ink) 72%,var(--frame));stroke-width:1.65}
 .tube-st.pending .tube-dot{fill:var(--frame);stroke:var(--tube-route,var(--tick));stroke-width:1.5;stroke-dasharray:2 1.6}
-.tube-name{font-size:11px;letter-spacing:.005em;fill:var(--ink-2);dominant-baseline:central;paint-order:stroke;stroke:var(--frame);stroke-width:3.5px;stroke-linejoin:round;transition:fill .15s ease}
-.tube-st.here .tube-name{font-size:12.5px;font-weight:600;fill:var(--ink);letter-spacing:0}
+/* The card is medium-sized beside the timeline at every width above a phone */
+.tube-name{font-size:10px;letter-spacing:.005em;fill:var(--ink-2);dominant-baseline:central;paint-order:stroke;stroke:var(--frame);stroke-width:3.5px;stroke-linejoin:round;transition:fill .15s ease}
+.tube-st.here .tube-name{font-size:11.5px;font-weight:600;fill:var(--ink);letter-spacing:0}
 .tube-st.now .tube-name{font-weight:600;fill:var(--ink)}
-.tube-path{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:9.5px;fill:var(--muted);dominant-baseline:central;paint-order:stroke;stroke:var(--frame);stroke-width:3px}
 .tube-st.pending .tube-name{fill:var(--muted)}
 .tube-st:focus-visible .tube-dot{stroke:var(--accent);stroke-width:2.6}
 .tube-st:focus-visible .tube-name{fill:var(--ink);text-decoration:underline;text-decoration-color:var(--accent)}
@@ -109,16 +109,12 @@ h1{min-width:0;font-family:Georgia,"Iowan Old Style",serif;font-weight:400;font-
 .tube-yah{transition:opacity .2s ease}
 .tube-yah.off{opacity:0}
 .tube-yah .tag{fill:var(--ink)}
-.tube-yah text{font-size:8.5px;font-weight:600;letter-spacing:.1em;text-transform:uppercase;fill:var(--on-ink);text-anchor:middle;dominant-baseline:central}
-.tube-yah.small text{font-size:7.5px;letter-spacing:.06em}
+.tube-yah text{font-size:7.5px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;fill:var(--on-ink);text-anchor:middle;dominant-baseline:central}
 .tube-here.fresh .tube-yah:not(.off){animation:yah-in .45s var(--ease-out) .7s both}
 @keyframes yah-in{from{opacity:0;translate:0 3px}}
 .tube-note{font-size:10px;fill:var(--muted);dominant-baseline:central}
 .tube-more{font-size:10px;font-weight:600;fill:var(--ink-2);dominant-baseline:central;cursor:pointer;text-decoration:underline;text-underline-offset:2px;paint-order:stroke;stroke:var(--frame);stroke-width:3px}
 .tube-more:hover,.tube-more:focus-visible{fill:var(--ink);text-decoration-color:var(--accent)}
-.tube-cap{font-size:8.5px;font-weight:600;letter-spacing:.12em;text-transform:uppercase;fill:var(--muted);opacity:.8;dominant-baseline:central}
-/* The card is medium-sized beside the timeline at every width above a phone */
-.tube .tube-name{font-size:10px}.tube .tube-st.here .tube-name{font-size:11.5px}
 @media(prefers-reduced-motion:reduce){.tube *,.tube,.stage,.app::before,.app::after{transition:none!important;animation:none!important}}
 /* Panels: the directory on the left, the step on the right */
 /* Panels are as tall as what they hold, up to the window: a short list is a
@@ -404,7 +400,7 @@ kbd{font:10px ui-monospace,Menlo,monospace;border:1px solid var(--line);border-b
 .noshot .next{max-width:40ch;margin:0;color:var(--ink-2)}
 .detail-body{view-transition-name:vt-body}
 /* The open page end-on, at the foot of Details, bottom right: its tests
-   around the cut, what it does in the background as rings inside. Leaves
+   around the cut, its behaviours as rings inside. Leaves
    take the pointer through their buttons; rings are found on the canvas,
    and their buttons are for the keyboard, focus drawn on the canvas */
 .xsec{position:relative;flex:none;display:flex;justify-content:center;border-top:1px solid var(--line);padding:10px 18px 12px}
@@ -628,15 +624,19 @@ a.hl-row{color:inherit;text-decoration:none}
   #detail h2{font-size:24px;max-width:calc(100% - 32px)}
   #detail .detail-body > .eyebrow{display:block;max-width:calc(100% - 32px)}
 }
-@media(prefers-reduced-motion:reduce){*{animation-duration:.01ms!important;transition-duration:.01ms!important}}
+/* With reduced motion nothing transitions at all. Even a .01ms transition on
+   every element makes an inherited change (a replay turning visible) arrive
+   a frame later at each level down, and until it does the replay's buttons
+   can't take the keyboard */
+@media(prefers-reduced-motion:reduce){*{animation-duration:.01ms!important;transition-duration:0s!important;transition-delay:0s!important}}
 
 /* The compared results sit beside Works, Broken or Pending. */
 .line .check-changed,.change-word.check-changed{color:var(--amber-ink)}
 .line button.check-changed{text-decoration-color:color-mix(in srgb,var(--amber-ink) 50.2%,transparent)}
 .line .broke,.change-word.broke{color:var(--red-ink)}
 .line .fixed,.change-word.fixed{color:var(--green-ink)}
-.line .edited,.change-word.edited,.run-note{color:var(--muted)}
-.change-word,.run-note{font-size:12px}
+.line .edited,.change-word.edited{color:var(--muted)}
+.change-word{font-size:12px}
 .change-word .sep{color:var(--muted)}
 .meta .change-word{margin-left:-4px}
 /* In the verdict the result and its change are one line of text that wraps */
@@ -764,7 +764,7 @@ a.hl-row{color:inherit;text-decoration:none}
 
 .traffic-more{margin-top:5px;padding:0;background:none;border:0;color:var(--traffic-ink);text-decoration:underline;font-size:12px}
 
-/* Evidence: Open a change and the changes opened, beside the night toggle */
+/* Evidence: Changes and the change opened, beside the night toggle */
 .evidence-controls{position:absolute;right:48px;top:50%;translate:0 -50%;display:flex;align-items:center;gap:4px}
 .evidence-controls > button{padding:4px 7px;border:1px solid transparent;border-radius:5px;background:transparent;color:var(--muted);font-size:12px;white-space:nowrap}
 @media(hover:hover){.evidence-controls > button:hover{background:var(--hover);color:var(--ink)}}
@@ -773,21 +773,16 @@ a.hl-row{color:inherit;text-decoration:none}
 .evidence-change{max-width:190px;overflow:hidden;text-overflow:ellipsis;padding:4px 10px;border:1px solid var(--line);border-radius:999px;background:var(--chip);color:var(--ink);font-size:12px;white-space:nowrap}
 .evidence-close{width:24px;height:24px;padding:0;border:0;border-radius:50%;background:transparent;color:var(--muted);font-size:15px;line-height:1}
 @media(hover:hover){.evidence-change:hover,.evidence-close:hover{background:var(--hover);color:var(--ink)}}
-.summary:has(#evidenceOpen){padding-right:150px}
-.summary:has(#changesOpen:not([hidden])){padding-right:215px}
-.summary:has(#evidenceChanges:not([hidden])){padding-right:min(380px,40vw)}
-/* Changes, Open a change and an open change's chip together: room for all three, or above the line when that leaves the line too little */
-.summary:has(#changesOpen:not([hidden])):has(#evidenceChanges:not([hidden])){padding-right:455px}
+.summary:has(#changesOpen:not([hidden])){padding-right:130px}
+.summary:has(#evidenceChanges:not([hidden])){padding-right:min(300px,40vw)}
+/* Changes and an open change's chip together: room for both, or above the line when that leaves the line too little */
+.summary:has(#changesOpen:not([hidden])):has(#evidenceChanges:not([hidden])){padding-right:370px}
 @media(max-width:1180px){
   .summary:has(#changesOpen:not([hidden])):has(#evidenceChanges:not([hidden])){padding-top:32px;padding-right:52px}
   .summary:has(#changesOpen:not([hidden])):has(#evidenceChanges:not([hidden])) .evidence-controls{top:5px;translate:none}
 }
 .evidence-note{margin:3px 0 0;color:var(--amber-ink);font-size:12.5px;line-height:1.35}
 .evidence-note:empty{display:none}
-/* While a file is dragged over the garden */
-.evidence-drop{position:fixed;inset:10px;z-index:60;display:grid;place-items:center;border:2px dashed var(--accent);border-radius:14px;background:color-mix(in srgb,var(--paper) 78%,transparent);pointer-events:none}
-.evidence-drop[hidden]{display:none}
-.evidence-drop p{margin:0;padding:10px 18px;border-radius:999px;background:var(--chip);color:var(--ink);font-size:15px;font-weight:600}
 .pair-sides{display:flex;flex:none;gap:6px;flex-wrap:wrap;justify-content:flex-end}
 .pair-strip > div:first-child{flex:1 1 0;min-width:0}
 .pair-sides .history-button[aria-pressed=true]{border-color:var(--ink);background:var(--chip);font-weight:600}
@@ -813,9 +808,9 @@ a.hl-row{color:inherit;text-decoration:none}
 .pair-picture .verdict{width:min(420px,92%)}
 @media(max-width:680px){.pair-grid{grid-template-columns:1fr;grid-template-rows:1fr 1fr;gap:8px;padding:8px}}
 @media(max-width:760px){
-  .summary:has(#evidenceOpen),.summary:has(#changesOpen:not([hidden])),.summary:has(#evidenceChanges:not([hidden])){padding-top:32px;padding-right:52px}
+  .summary:has(#changesOpen:not([hidden])),.summary:has(#evidenceChanges:not([hidden])){padding-top:32px;padding-right:52px}
   .evidence-controls{top:5px;translate:none;left:8px;justify-content:flex-end}
-  /* The open change's name gives way first, so Changes and Open a change stay on screen */
+  /* The open change's name gives way first, so Changes stays on screen */
   .evidence-controls > button{flex:none}
   .evidence-changes{flex:0 1 auto;min-width:0}
   .evidence-change{flex:0 1 auto;min-width:48px}
@@ -883,3 +878,115 @@ a.hl-row{color:inherit;text-decoration:none}
 .notes-row span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .notes-row small{color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .app.pointing .frame > .caption{visibility:hidden}
+/* Dev: working on Vibegarden (VIBEGARDEN_DEVTOOLS=1 only, src/viewer/dev.js).
+   A terminal: dark over the day theme, bright over night, so it never reads as part of the garden */
+.summary:has(#devOpen){padding-right:110px}
+.summary:has(#devOpen):has(#changesOpen:not([hidden])){padding-right:180px}
+@media(max-width:760px){.summary:has(#devOpen),.summary:has(#devOpen):has(#changesOpen:not([hidden])){padding-top:32px;padding-right:52px}}
+.evidence-controls > .dev-open{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11.5px}
+.evidence-controls > .dev-open[aria-expanded=true]{background:#16181d;color:#e6e8ec}
+:root[data-theme=night] .evidence-controls > .dev-open[aria-expanded=true]{background:#f6f6f1;color:#1b1e24}
+.stage.dev-blank canvas,.stage.dev-blank .points{opacity:0;transition:opacity .2s ease}
+.dev-panel{
+  --t-bg:rgb(18 20 25 / .62);--t-bg-2:rgb(255 255 255 / .05);--t-fg:#f2f4f7;--t-dim:#b3bac5;--t-line:rgb(255 255 255 / .12);--t-hi:rgb(255 255 255 / .1);--t-solid:#16181d;
+  --t-acc:#7cc4ff;--t-acc-2:#2f5d86;--t-amber:#f2c66d;--t-red:#ff8a80;--t-ok:#a5d6a7;
+  position:absolute;right:10px;bottom:calc(100% + 8px);z-index:9;width:min(640px,calc(100vw - 20px));max-height:min(76vh,700px);
+  display:flex;flex-direction:column;overflow:hidden;color-scheme:dark;
+  background:var(--t-bg);color:var(--t-fg);border:1px solid rgb(255 255 255 / .14);border-radius:10px;
+  -webkit-backdrop-filter:blur(5px) saturate(150%);backdrop-filter:blur(5px) saturate(150%);
+
+  box-shadow:0 22px 50px -18px rgb(0 0 0 / .55),0 0 0 1px rgb(255 255 255 / .04) inset;
+  text-align:left;font:12px/1.5 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-variant-numeric:tabular-nums
+}
+:root[data-theme=night] .dev-panel{
+  --t-bg:rgb(248 248 243 / .66);--t-bg-2:rgb(0 0 0 / .04);--t-fg:#14171c;--t-dim:#4f5662;--t-line:rgb(0 0 0 / .12);--t-hi:rgb(0 0 0 / .07);--t-solid:#f6f6f1;
+  --t-acc:#1f5fbf;--t-acc-2:#a9c6f0;--t-amber:#8a5a00;--t-red:#b3261e;--t-ok:#2e6b34;
+  color-scheme:light;border-color:rgb(255 255 255 / .5);box-shadow:0 22px 50px -18px rgb(0 0 0 / .7)
+}
+.dev-panel[hidden]{display:none}
+@supports not ((backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px))){.dev-panel{--t-bg:rgb(18 20 25 / .94)}:root[data-theme=night] .dev-panel{--t-bg:rgb(248 248 243 / .95)}}
+.dev-panel button{font:inherit;color:inherit}
+.dev-panel :focus-visible{outline:2px solid var(--t-acc);outline-offset:1px}
+.dev-panel:not([hidden]){animation:dev-in .16s cubic-bezier(.2,.8,.2,1)}
+@keyframes dev-in{from{opacity:0;translate:0 6px}}
+@media(prefers-reduced-motion:reduce){.dev-panel:not([hidden]){animation:none}}
+/* Title bar: name, tabs, close */
+.dev-title{display:flex;align-items:center;gap:14px;padding:0 6px 0 14px;height:36px;border-bottom:1px solid var(--t-line)}
+.dev-name{font-weight:600;white-space:nowrap;letter-spacing:-.01em}
+.dev-prompt{color:var(--t-acc)}
+.dev-tabs{display:flex;align-self:stretch;gap:2px}
+.dev-tab{position:relative;padding:0 9px;border:0;background:transparent;color:var(--t-dim)}
+.dev-tab::after{content:"";position:absolute;left:9px;right:9px;bottom:-1px;height:2px;border-radius:2px;background:var(--t-acc);scale:0 1;transition:scale .18s cubic-bezier(.2,.8,.2,1)}
+.dev-tab[aria-selected=true]{color:var(--t-fg)}
+.dev-tab[aria-selected=true]::after{scale:1 1}
+@media(hover:hover){.dev-tab:hover{color:var(--t-fg)}}
+.dev-close{margin-left:auto;width:26px;height:26px;padding:0;border:0;border-radius:6px;background:transparent;color:var(--t-dim);font-size:16px;line-height:1}
+@media(hover:hover){.dev-close:hover{background:var(--t-hi);color:var(--t-fg)}}
+/* The view scrolls; the footer stays */
+.dev-view{flex:1;min-height:0;overflow:auto;padding:14px 14px 12px;display:flex;flex-direction:column;gap:16px}
+.dev-dim{margin:0;color:var(--t-dim)}
+.dev-block{display:flex;flex-direction:column;gap:8px}
+.dev-h{display:flex;justify-content:space-between;gap:12px;margin:0;font-size:10.5px;font-weight:500;letter-spacing:.08em;text-transform:uppercase;color:var(--t-dim)}
+.dev-h-end{color:var(--t-fg);letter-spacing:0;text-transform:none;font-size:11.5px}
+/* The numbers that matter, large */
+.dev-kpis{display:grid;grid-auto-columns:1fr;grid-auto-flow:column}
+.dev-kpi{display:flex;flex-direction:column;gap:3px;padding:0 14px;border-left:1px solid var(--t-line)}
+.dev-kpi:first-child{padding-left:0;border-left:0}
+.dev-kpi strong{font-size:20px;font-weight:600;letter-spacing:-.03em;line-height:1.1}
+.dev-kpi.live strong{color:var(--t-acc)}
+.dev-kpi span{color:var(--t-dim);font-size:10.5px;letter-spacing:.06em;text-transform:uppercase}
+.dev-kpi.waiting strong{color:var(--t-dim)}
+/* Waterfall: an axis, a bar per step, moments as hairlines */
+.dev-steps{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:minmax(0,1.3fr) minmax(120px,1fr) 64px;column-gap:12px}
+.dev-step,.dev-axis{display:contents}
+.dev-axis > span{height:18px}
+.dev-ticks{position:relative;border-bottom:1px solid var(--t-line)}
+.dev-ticks i{position:absolute;bottom:3px;translate:-50% 0;font-style:normal;font-size:10px;color:var(--t-dim);white-space:nowrap}
+.dev-ticks i:first-child{translate:0 0}
+.dev-ticks i:last-child:not(:first-child){translate:-100% 0}
+.dev-label{display:flex;flex-direction:column;justify-content:center;min-width:0;padding:4px 0}
+.dev-name-text,.dev-label small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dev-label small{font-size:10.5px;color:var(--t-dim)}
+.dev-track{position:relative;min-height:26px}
+.dev-step > *{border-top:1px solid color-mix(in srgb,var(--t-line) 60%,transparent)}
+@media(hover:hover){.dev-step:hover > *{background:var(--t-hi)}}
+.dev-bar{position:absolute;top:50%;height:8px;translate:0 -50%;border-radius:2px;background:color-mix(in srgb,var(--t-acc) 60%,transparent)}
+.dev-step.running .dev-bar{background:var(--t-acc);background-image:linear-gradient(90deg,transparent,rgb(255 255 255 / .45),transparent);background-size:40px 100%;background-repeat:no-repeat;animation:dev-sheen 1.1s linear infinite}
+@keyframes dev-sheen{from{background-position:-40px 0}to{background-position:calc(100% + 40px) 0}}
+@media(prefers-reduced-motion:reduce){.dev-step.running .dev-bar{animation:none}}
+.dev-ms{position:absolute;top:0;bottom:0;width:0;border-left:1px dashed color-mix(in srgb,var(--t-amber) 55%,transparent)}
+.dev-time{display:flex;align-items:center;justify-content:flex-end}
+.dev-step.running .dev-time{color:var(--t-acc)}
+.dev-step.quick .dev-time,.dev-step.quick .dev-name-text{color:var(--t-dim)}
+.dev-moments{display:flex;flex-wrap:wrap;gap:4px 16px;margin:0;color:var(--t-dim);font-size:11px}
+.dev-moments b{color:var(--t-amber);font-weight:400;font-size:9px}
+.dev-moments em{font-style:normal;color:var(--t-fg)}
+/* Footer: the output folder and the actions */
+.dev-foot{display:flex;flex-direction:column;gap:8px;padding:10px 14px 12px;border-top:1px solid var(--t-line);background:var(--t-bg-2)}
+.dev-status{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 12px;margin:0;font-size:11px}
+.dev-path{color:var(--t-fg)}
+.dev-held{color:var(--t-dim)}
+.dev-toolbar{display:flex;flex-wrap:wrap;gap:6px}
+.dev-btn{height:26px;padding:0 10px;border:1px solid var(--t-line);border-radius:6px;background:transparent;transition:background-color .12s,border-color .12s}
+.dev-btn.wipes{color:var(--t-amber) !important}
+.dev-btn:disabled{opacity:.45;cursor:default}
+@media(hover:hover){.dev-btn:not(:disabled):hover{background:var(--t-hi);border-color:color-mix(in srgb,var(--t-fg) 30%,transparent)}}
+.dev-btn:not(:disabled):active{translate:0 1px}
+.dev-note{margin:0;color:var(--t-amber);font-size:11.5px}
+.dev-note:empty{display:none}
+.dev-note::before{content:"› "}
+/* Log */
+.dev-log{list-style:none;margin:0;padding:0;font-size:11.5px}
+.dev-line{display:grid;grid-template-columns:8ch 5ch 1fr;gap:10px;padding:3px 6px;border-radius:4px}
+.dev-line:nth-child(even){background:var(--t-bg-2)}
+.dev-line time,.dev-level{color:var(--t-dim)}
+.dev-line span{overflow-wrap:anywhere}
+.dev-line.warn .dev-level,.dev-line.warn span:last-child{color:var(--t-amber)}
+.dev-line.error .dev-level,.dev-line.error span:last-child{color:var(--t-red)}
+/* Inspect */
+.dev-facts{display:grid;grid-template-columns:14ch 1fr;gap:3px 12px;margin:0}
+.dev-facts dt{color:var(--t-dim)}
+.dev-facts dd{margin:0;overflow-wrap:anywhere}
+.dev-json{margin:0;max-height:280px;overflow:auto;padding:10px 12px;border:1px solid var(--t-line);border-radius:6px;background:var(--t-bg-2);font-size:11px;line-height:1.45;white-space:pre}
+.dev-check{display:flex;align-items:center;gap:6px;color:var(--t-dim)}
+.dev-check input{accent-color:var(--t-acc)}

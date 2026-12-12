@@ -88,8 +88,8 @@ export function validateTest(s) {
 }
 
 // A behavior is something a page does, seen or not: autosave, retries,
-// session expiry. It is listed in its page's Details; tests link to
-// the ones they exercise. Everything wrong with one, as sentences
+// session expiry. It is a ring in the end-on view under its page's
+// Details; tests link to the ones they exercise. Everything wrong with one, as sentences
 export function validateBehavior(b) {
   if (!isObj(b)) return ["behavior is not an object"];
   const out = [];

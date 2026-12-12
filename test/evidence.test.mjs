@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { mkdtemp, mkdir, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { createServer } from "node:http";
 import { execFile, spawn } from "node:child_process";
 import { promisify } from "node:util";
@@ -66,7 +66,6 @@ test("a recorded change opens as evidence: before, after, seeking, and gaps said
   const done = await finish({ ...opt, action: "after", id: started.pair.id });
   assert.equal(done.pair.after.status, "passed", "the same price checks pass after the change");
   const id = done.pair.id, folder = done.evidence;
-  const files = (await readdir(folder)).map((name) => join(folder, name));
 
   // A report with the test hooks, to send it a live graph later
   const graph = JSON.parse(await readFile(join(out, "flow.json"), "utf8"));
@@ -81,8 +80,15 @@ test("a recorded change opens as evidence: before, after, seeking, and gaps said
   await page.waitForFunction(() => window.vibegardenTest?.model);
   const pressed = () => page.locator("#replayPair button[aria-pressed=true]").textContent();
   const videoSrc = () => page.locator("#view video").getAttribute("src");
+  // A change's one file, opened as its address opens it (nobody picks files)
+  const openFiles = async (paths) => {
+    const list = await Promise.all(paths.map(async (p) => ({ name: basename(p), data: (await readFile(p)).toString("base64") })));
+    await page.evaluate((list) => window.vibegardenTest.openEvidence(list.map(({ name, data }) => new File([Uint8Array.from(atob(data), (c) => c.charCodeAt(0))], name, { type: "application/json" }))), list);
+  };
 
-  await page.setInputFiles("#evidenceFiles", files);
+  const oneFile = done.file;
+  assert.equal(oneFile, join(out, "pairs", id, `${id}.vibegarden.json`));
+  await openFiles([oneFile]);
   await page.locator("#replayPair").waitFor({ state: "visible" });
   // The test is named by what it checks
   assert.equal(await page.locator("#replayTitle").textContent(), "When a visitor clicks “Yearly”, they see “$120” and “$390”");
@@ -95,8 +101,8 @@ test("a recorded change opens as evidence: before, after, seeking, and gaps said
 
   // Keyboard: the strip's buttons switch sides
   await page.locator('#replayPair button[data-side="after"]').press("Enter");
-  // A rare miss here under a loaded full suite (about 1 in 20) hasn't been
-  // explained yet: the failure says what the page had pressed and focused
+  // The strip's buttons take the keyboard as soon as it shows, with reduced
+  // motion too; a miss says what the page had pressed and focused
   await page.waitForFunction(() => document.querySelector("#replayPair button[aria-pressed=true]")?.textContent === "After").catch(async () => {
     const state = await page.evaluate(() => ({ pressed: document.querySelector("#replayPair button[aria-pressed=true]")?.textContent, focused: document.activeElement?.outerHTML?.slice(0, 120), transition: !!document.querySelector(":root:active-view-transition") }));
     throw new Error(`Enter on After didn't switch sides: ${JSON.stringify(state)}`);
@@ -121,11 +127,16 @@ test("a recorded change opens as evidence: before, after, seeking, and gaps said
   await page.waitForFunction(() => document.querySelector("#replayPair button[aria-pressed=true]")?.textContent === "This run");
   assert.match(await videoSrc(), /^clips\//);
 
-  // Picking again replaces the evidence and frees the old files' addresses
-  const missing = files.filter((f) => !f.endsWith(`${id}.after.webm`));
-  await page.setInputFiles("#evidenceFiles", missing);
+  // Opening again replaces the evidence and frees the old files' addresses;
+  // a file without one of its clips says which
+  const one = JSON.parse(await readFile(oneFile, "utf8"));
+  const odd = join(temp, "odd"); await mkdir(odd);
+  const { [`${id}.after.webm`]: _gone, ...withoutClip } = one.files;
+  const short = join(odd, "short.vibegarden.json");
+  await writeFile(short, JSON.stringify({ ...one, files: withoutClip }));
+  await openFiles([short]);
   await page.waitForFunction(() => document.getElementById("evidenceNote").textContent !== "");
-  assert.equal(await page.locator("#evidenceNote").textContent(), `1 file wasn't chosen: ${id}.after.webm.`);
+  assert.equal(await page.locator("#evidenceNote").textContent(), `short.vibegarden.json is missing ${id}.after.webm.`);
   assert.equal(await page.evaluate((href) => fetch(href).then(() => "read", () => "gone"), afterSrc), "gone");
   await page.locator('#replayPair button[data-side="after"]').click();
   await page.waitForFunction(() => document.querySelector("#replayPair button[aria-pressed=true]")?.textContent === "After");
@@ -134,13 +145,12 @@ test("a recorded change opens as evidence: before, after, seeking, and gaps said
 
   // An unknown version and a test this garden doesn't have are said, not dropped
   const manifest = JSON.parse(await readFile(join(folder, `${id}.vibegarden.json`), "utf8"));
-  const odd = join(temp, "odd"); await mkdir(odd);
   await writeFile(join(odd, "future.vibegarden.json"), JSON.stringify({ ...manifest, version: 2 }));
-  await page.setInputFiles("#evidenceFiles", [join(odd, "future.vibegarden.json")]);
+  await openFiles([join(odd, "future.vibegarden.json")]);
   await page.waitForFunction(() => /version 2/.test(document.getElementById("evidenceNote").textContent));
   assert.equal(await page.locator("#evidenceNote").textContent(), "future.vibegarden.json is a version 2 change; this Vibegarden reads version 1. Update Vibegarden to open it.");
-  await writeFile(join(odd, "other.vibegarden.json"), JSON.stringify({ ...manifest, test: { id: "pricing.gone", label: "Gone test" } }));
-  await page.setInputFiles("#evidenceFiles", [join(odd, "other.vibegarden.json"), ...files.filter((f) => !f.endsWith(".json"))]);
+  await writeFile(join(odd, "other.vibegarden.json"), JSON.stringify({ ...one, test: { id: "pricing.gone", label: "Gone test" } }));
+  await openFiles([join(odd, "other.vibegarden.json")]);
   await page.waitForFunction(() => /no test/.test(document.getElementById("evidenceNote").textContent));
   assert.equal(await page.locator("#evidenceNote").textContent(), "This garden has no test “Gone test” for Visitor.");
 
@@ -151,9 +161,7 @@ test("a recorded change opens as evidence: before, after, seeking, and gaps said
 
   // One file opens the whole change: both sides play and seek, and every
   // step picture decodes
-  const oneFile = done.file;
-  assert.equal(oneFile, join(out, "pairs", id, `${id}.vibegarden.json`));
-  await page.setInputFiles("#evidenceFiles", [oneFile]);
+  await openFiles([oneFile]);
   await page.locator("#replayPair").waitFor({ state: "visible" });
   assert.equal(await pressed(), "Before");
   assert.equal(await page.locator("#evidenceNote").textContent(), "");
@@ -171,47 +179,21 @@ test("a recorded change opens as evidence: before, after, seeking, and gaps said
   await page.waitForFunction((at) => { const v = document.querySelector("#view video"); return v && v.readyState >= 1 && Math.abs(v.currentTime - at) < 0.6; }, yearlyAt, { timeout: 5000 });
   const oneUrls = await page.evaluate(() => window.vibegardenTest.evidence.urls);
 
-  // The one file and the folder picked together open the change once
-  await page.setInputFiles("#evidenceFiles", [oneFile, ...files]);
+  // Opening it again replaces it and frees every address the first made
+  await openFiles([oneFile]);
   await page.waitForFunction((old) => window.vibegardenTest.evidence?.urls[0] !== old, oneUrls[0]);
   assert.deepEqual(await page.locator("#evidenceChanges button").allTextContents(), ["Pricing annual savings", "×"]);
-  assert.equal(await page.evaluate(() => window.vibegardenTest.evidence.changes.length), 1);
   assert.equal(await page.locator("#evidenceNote").textContent(), "");
   assert.deepEqual(await Promise.all(oneUrls.map((href) => page.evaluate((h) => fetch(h).then(() => "read", () => "gone"), href))), oneUrls.map(() => "gone"), "replacing frees every address");
 
-  // Dropping the one file on the garden opens it like the picker, with a
-  // visible drop state while it is dragged over
-  const oneBytes = (await readFile(oneFile)).toString("base64");
-  await page.evaluate(({ data, name }) => {
-    const bytes = Uint8Array.from(atob(data), (c) => c.charCodeAt(0));
-    window.__drop = new DataTransfer();
-    window.__drop.items.add(new File([bytes], name, { type: "application/json" }));
-    document.body.dispatchEvent(new DragEvent("dragenter", { dataTransfer: window.__drop, bubbles: true, cancelable: true }));
-  }, { data: oneBytes, name: `${id}.vibegarden.json` });
-  assert.equal(await page.locator("#evidenceDrop").isVisible(), true);
-  assert.equal(await page.locator("#evidenceDrop").textContent(), "Drop the change here");
-  const beforeDrop = await page.evaluate(() => window.vibegardenTest.evidence.urls[0]);
-  await page.evaluate(() => document.body.dispatchEvent(new DragEvent("drop", { dataTransfer: window.__drop, bubbles: true, cancelable: true })));
-  await page.waitForFunction((old) => window.vibegardenTest.evidence?.urls[0] !== old, beforeDrop);
-  assert.equal(await page.locator("#evidenceDrop").isHidden(), true);
-  assert.equal(await pressed(), "Before");
-  assert.match(await videoSrc(), /^blob:/);
-  // A drag that leaves takes the drop state with it
-  await page.evaluate(() => {
-    document.body.dispatchEvent(new DragEvent("dragenter", { dataTransfer: window.__drop, bubbles: true, cancelable: true }));
-    document.body.dispatchEvent(new DragEvent("dragleave", { dataTransfer: window.__drop, bubbles: true, cancelable: true }));
-  });
-  assert.equal(await page.locator("#evidenceDrop").isHidden(), true);
-
   // Damaged bytes are named, not dropped; a file over the ceiling is refused
-  const one = JSON.parse(await readFile(oneFile, "utf8"));
   const broken = join(odd, "broken.vibegarden.json");
   await writeFile(broken, JSON.stringify({ ...one, files: { ...one.files, [`${id}.after.webm`]: { type: "video/webm", data: "%%%not base64%%%" } } }));
-  await page.setInputFiles("#evidenceFiles", [broken]);
+  await openFiles([broken]);
   await page.waitForFunction(() => /damaged/.test(document.getElementById("evidenceNote").textContent));
   assert.equal(await page.locator("#evidenceNote").textContent(), `broken.vibegarden.json is damaged: ${id}.after.webm couldn't be read.`);
   await page.evaluate(() => Object.defineProperty(File.prototype, "size", { configurable: true, get: () => 400e6 }));
-  await page.setInputFiles("#evidenceFiles", [oneFile]);
+  await openFiles([oneFile]);
   await page.waitForFunction(() => /too large/.test(document.getElementById("evidenceNote").textContent));
   assert.equal(await page.locator("#evidenceNote").textContent(), `${id}.vibegarden.json is too large to open here.`);
   await page.evaluate(() => delete File.prototype.size);
@@ -242,7 +224,7 @@ test("a recorded change opens as evidence: before, after, seeking, and gaps said
       [`${fx}.before.step-3.png`]: png(plain), [`${fx}.after.step-3.png`]: png(narrow), [`${fx}.after.step-4.png`]: png(marked) } };
   const fixtureFile = join(odd, `${fx}.vibegarden.json`);
   await writeFile(fixtureFile, JSON.stringify(fixture));
-  await page.setInputFiles("#evidenceFiles", [fixtureFile]);
+  await openFiles([fixtureFile]);
   await page.locator("#replayPair").waitFor({ state: "visible" });
   // The keyboard reaches Side by side and Show what changed
   await page.locator('#replayPair button[data-side="after"]').focus();
@@ -288,7 +270,7 @@ test("a recorded change opens as evidence: before, after, seeking, and gaps said
   await page.waitForFunction(() => document.querySelectorAll(".pair-frame .verdict").length === 2);
   // Side by side is offered only when both sides exist
   await writeFile(fixtureFile, JSON.stringify({ ...fixture, after: null }));
-  await page.setInputFiles("#evidenceFiles", [fixtureFile]);
+  await openFiles([fixtureFile]);
   await page.waitForFunction(() => document.querySelector("#replayPair button[aria-pressed=true]")?.textContent === "Before");
   assert.equal(await page.locator('#replayPair button[data-side="both"]').isDisabled(), true);
   assert.deepEqual(errors, []);
@@ -310,6 +292,9 @@ test("a recorded change opens as evidence: before, after, seeking, and gaps said
   assert.equal(await linked.locator("#replayTitle").textContent(), "When a visitor clicks “Yearly”, they see “$120” and “$390”");
   assert.match(await linked.locator("#pairNote").textContent(), /^Before and after the change, side by side\./);
   assert.deepEqual(await linked.locator("#evidenceChanges button").allTextContents(), ["Pricing annual savings", "×"]);
+  // The address and Changes open every change: no file to pick or drop
+  assert.equal(await linked.locator("#evidenceOpen").count(), 0);
+  assert.equal(await linked.locator("#evidenceDrop").count(), 0);
   // One nobody recorded says so, and the garden is still there
   await linked.goto(`${address}/change/nope-0000`);
   await linked.waitForFunction(() => document.getElementById("evidenceNote").textContent !== "");

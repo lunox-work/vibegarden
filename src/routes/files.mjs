@@ -46,4 +46,6 @@ export function appContext(root, files) {
   return { root, files, has: (file) => files.includes(file), read, parse };
 }
 
+// A string literal's text ('x', "x" or `x` with nothing put in), else null
+export const literalText = (node) => (node && (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) ? node.text : null);
 export const lineOf = (source, node) => source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1;

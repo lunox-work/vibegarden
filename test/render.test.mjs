@@ -9,7 +9,7 @@ import { createServer } from "node:http";
 import { launchBrowser as launch } from "../src/browser.mjs";
 import { renderHtml } from "../src/render.mjs";
 import { KINDS } from "../src/tests/rubric.mjs";
-import { brokenPrompt, noTestsPrompt, noTestsRequest, promptContext } from "../src/prompts.mjs";
+import { brokenPrompt, changedPrompt, noTestsPrompt, noTestsRequest, promptContext } from "../src/prompts.mjs";
 import { sampleGraph, withBackendChanges } from "./fixtures/sample-graph.mjs";
 import { shownTest as shownName } from "../src/tests/plain.mjs";
 
@@ -847,6 +847,24 @@ test("Copy for your agent works from a file:// page, and falls back to a selecte
   assert.equal(copied, brokenPrompt(ctx, node));
   assert.ok(copied.includes(node.label) && copied.includes(node.broken.saw), "the words carry the test and what went wrong, plainly");
   assert.ok(await page.locator("#copyBox").count() === 0 || await page.locator("#copyBox").isHidden(), "no fallback when the clipboard works");
+  assert.deepEqual(errors, []);
+
+  // A test that changed without breaking has its own words: fixed since the
+  // last prompt, with the question to ask about it
+  const changed = sampleGraph();
+  const fixed = tests(changed).find((n) => n.status === "passed" && n.steps?.length);
+  fixed.change = { kind: "fixed" };
+  const changedFile = join(dir, "changed.html");
+  await writeFile(changedFile, renderHtml(changed));
+  await page.goto(`${pathToFileURL(changedFile).href}#open=${encodeURIComponent(fixed.id)}`);
+  await modeIs(page, "replay");
+  await showDetails(page);
+  await heading(page, shownName(changed, fixed));
+  await page.locator("#detail > .detail-body > .copy").click();
+  await page.waitForFunction(() => document.querySelector("#detail .copy span")?.textContent === "Copied", null, { timeout: 2000 });
+  const fixedWords = await page.evaluate(() => navigator.clipboard.readText());
+  assert.equal(fixedWords, changedPrompt(promptContext(changed), fixed));
+  assert.match(fixedWords, /^Fixed on /);
   assert.deepEqual(errors, []);
 
   // Refused: the words open in a box, all selected; Esc closes it and

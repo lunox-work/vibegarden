@@ -2,9 +2,8 @@
 process.env.VIBEGARDEN_PICTURES ??= "0";
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { mkdtemp, mkdir, readdir, readFile, realpath, writeFile, rm, symlink } from "node:fs/promises";
+import { mkdir, readdir, readFile, writeFile, symlink } from "node:fs/promises";
 import { createServer, request } from "node:http";
-import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { createServer as createVite, build as viteBuild } from "vite";
 import { createHost, isLoopbackAddress, isLoopbackHost, PREVIEW_NOTICE } from "../src/host/core.mjs";
@@ -14,17 +13,10 @@ import * as NEXT_PREVIEW from "../src/host/next-preview.mjs";
 import { startProxy } from "../src/host/proxy.mjs";
 import { AGENT_NOTE, claudeHooks, HOOK_MARK, init as realInit, installCommand, olderVersion, packageManager, vibegardenIn, withAgentNote, withClaudeHooks, withVitePlugin } from "../src/init.mjs";
 import { fileURLToPath } from "node:url";
+import { tempFolder } from "./fixtures/folder.mjs";
 
 // ---------- Helpers -------------------------------------------------------------------------------
-async function folder(t, files) {
-  const root = await realpath(await mkdtemp(join(tmpdir(), "vibegarden-host-")));
-  t.after(() => rm(root, { recursive: true, force: true }));
-  for (const [path, content] of Object.entries(files)) {
-    await mkdir(join(root, path, ".."), { recursive: true });
-    await writeFile(join(root, path), typeof content === "string" ? content : JSON.stringify(content, null, 2) + "\n");
-  }
-  return root;
-}
+const folder = (t, files) => tempFolder(t, "host", files);
 const routes = (...paths) => [
   'import { Routes, Route } from "react-router-dom";',
   ...paths.map((p, i) => `import P${i} from "./pages/P${i}";`),

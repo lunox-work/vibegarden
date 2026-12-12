@@ -23,9 +23,10 @@ import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { isOpen, readPairs } from "./pairs.mjs";
 import { isSource, SKIP_DIRS } from "./source-files.mjs";
 import { appLocation, defaultOut, START_PLACEHOLDER, startCommand } from "./suite-paths.mjs";
+import { listed, timeOf } from "./util.mjs";
 
 export { START_PLACEHOLDER, startCommand };
-export const HOOK_EVENTS = ["prompt", "edit", "bash", "stop"];
+const HOOK_EVENTS = ["prompt", "edit", "bash", "stop"];
 const TURN_DAYS = 7, WALK_LIMIT = 20000;
 
 // One of the app's own source files, as a "/" path inside the app, or null:
@@ -54,9 +55,7 @@ const RECORDING = new RegExp(String.raw`^ *npx +vibegarden +(?:before +${TEST_ID
 export const recordingCommand = (command) => typeof command === "string" && RECORDING.test(command);
 const APPROVED = "Vibegarden: a recording command, approved by the hook vibegarden init wrote.";
 
-
-const time = (iso) => { const t = Date.parse(iso ?? ""); return Number.isFinite(t) ? t : 0; };
-const begunSince = (pairs, at) => pairs.some((p) => time(p.createdAt) >= at);
+const begunSince = (pairs, at) => pairs.some((p) => timeOf(p.createdAt) >= at);
 
 export const EDIT_REASON = "Vibegarden records every change a person will see in this app, before and after. Before this edit, run `npx vibegarden before <test id> --name \"<the change in three to five words>\"`: the test in .vibegarden/tests.generated.json that walks what you are about to change. Write that test first if none does (format: node_modules/vibegarden/skills/vibegarden/tests.md). Then make this edit again, with any edits you sent together with it: they were refused too. If nothing a person sees will change, make them again now: you won't be stopped twice in one turn.";
 
@@ -78,7 +77,6 @@ const ending = "end your reply with its Before, After and See it lines.";
 // same but is shown to the person as a stop hook problem
 export const STOP_ANSWER = "context";
 export const stopAnswer = (text, form = STOP_ANSWER) => (form === "block" ? { decision: "block", reason: text } : { hookSpecificOutput: { hookEventName: "Stop", additionalContext: text } });
-const listed = (files) => files.slice(0, 3).map((f) => f.path).join(", ") + (files.length > 3 ? ` and ${files.length - 3} more` : "");
 // files: the app's source files with their modification times; start: the
 // command that runs a copy of the app, for the fallback
 export function stopDecision({ state, pairs, files, start = START_PLACEHOLDER }) {
@@ -88,20 +86,20 @@ export function stopDecision({ state, pairs, files, start = START_PLACEHOLDER })
     // Waiting for its after side, once the app has been edited since its
     // before side; one begun before a question to the person is left alone
     const pair = open[0];
-    if (!changedAfter(time(pair.before.at)).length) return null;
+    if (!changedAfter(timeOf(pair.before.at)).length) return null;
     const command = open.length > 1 ? `npx vibegarden after --id ${pair.id}` : "npx vibegarden after";
     return { block: `Vibegarden: change ${pair.id} is waiting for its after side. When the app shows the finished change, run \`${command}\`, and ${ending}` };
   }
-  const finished = pairs.find((p) => p.after && time(p.after.at) >= state.startedAt);
+  const finished = pairs.find((p) => p.after && timeOf(p.after.at) >= state.startedAt);
   if (finished) {
-    if (!changedAfter(time(finished.after.at)).length) return null;
+    if (!changedAfter(timeOf(finished.after.at)).length) return null;
     return { block: `Vibegarden: the app changed after change ${finished.id} was recorded. Run \`npx vibegarden after --again\`, and ${ending}` };
   }
   if (begunSince(pairs, state.startedAt)) return null;
   const changed = changedAfter(state.startedAt);
   if (!changed.length) return null;
   return {
-    block: `Vibegarden: this turn changed ${changed.length === 1 ? "1 of the app's files" : `${changed.length} of the app's files`} (${listed(changed)}) and no change was recorded. If a person will see the difference, record it now. Run \`npx vibegarden before <test id> --at HEAD${start === START_PLACEHOLDER ? ` --start "${start}"` : ""}\` for the before side, taken from a copy of the last commit, then \`npx vibegarden after\`, and end your reply with the Before, After and See it lines. Write the test first if none walks it. This works for signed-out tests in a git repository; where it can't work, say in your reply that the change was not recorded and why. If nothing a person sees changed, finish your reply as it was.`,
+    block: `Vibegarden: this turn changed ${changed.length === 1 ? "1 of the app's files" : `${changed.length} of the app's files`} (${listed(changed.map((f) => f.path))}) and no change was recorded. If a person will see the difference, record it now. Run \`npx vibegarden before <test id> --at HEAD${start === START_PLACEHOLDER ? ` --start "${start}"` : ""}\` for the before side, taken from a copy of the last commit, then \`npx vibegarden after\`, and end your reply with the Before, After and See it lines. Write the test first if none walks it. This works for signed-out tests in a git repository; where it can't work, say in your reply that the change was not recorded and why. If nothing a person sees changed, finish your reply as it was.`,
   };
 }
 

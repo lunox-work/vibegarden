@@ -2,3 +2,9 @@ node_modules/
 out/
 .DS_Store
 /lab/
+# Planning notes a coding agent keeps while it works
+/task_plan.md
+/findings.md
+/progress.md
+# npm pack
+*.tgz

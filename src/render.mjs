@@ -23,7 +23,7 @@ const PARTS = [
   "motion.js", // view-transition morph and sliding highlights
   "prompts.js", // Copy for your agent: prompts, clipboard, the fallback box
   "history.js", // change words and the previous recording
-  "evidence.js", // a change's before and after, opened from files
+  "evidence.js", // a change's before and after, opened by its address
   "replay.js", // the replay: steps, frames, verdicts, play
   "compare.js", // Side by side: a change's two pictures of one step, and Show what changed
   "notes.js", // Point and ask: parts of a page picture, notes on them, the request
@@ -37,6 +37,7 @@ const PARTS = [
   "search.js", // search and its results
   "headline.js", // the summary footer and its result lists
   "live.js", // a live page: snapshots from the event stream, applyGraph
+  "dev.js", // working on Vibegarden (VIBEGARDEN_DEVTOOLS=1): reset, timings, log, inspect
   "input.js", // pointer, wheel, buttons and keys
   "main.js", // start
 ];
@@ -44,7 +45,7 @@ const PARTS = [
 // Modules the CLI and the viewer share, inlined in their own scope so their
 // helpers never meet the viewer's; only these names come out
 const SHARED = ["tests/plain.mjs", "prompts.mjs", "notes.mjs"];
-const SHARED_NAMES = ["roleLabel", "roleUser", "shownTest", "roleState", "NOT_RUN_NEXT", "MISSING_NEXT", "journeyOrder", "publicFailure", "promptContext", "brokenPrompt", "pendingPrompt", "behaviorPrompt", "pendingListPrompt", "noTestsPrompt", "noTestsRequest", "NOTE_LIMIT", "NOTE_TEXT", "cleanElements", "cleanNote", "partLabel", "partName", "codePlace", "notesPrompt"];
+const SHARED_NAMES = ["roleLabel", "roleUser", "shownTest", "roleState", "NOT_RUN_NEXT", "MISSING_NEXT", "journeyOrder", "publicFailure", "promptContext", "brokenPrompt", "pendingPrompt", "behaviorPrompt", "changedPrompt", "pendingListPrompt", "noTestsPrompt", "noTestsRequest", "NOTE_LIMIT", "NOTE_TEXT", "cleanElements", "cleanNote", "partLabel", "codePlace", "notesPrompt"];
 function sharedScript() {
   const code = SHARED.map((f) => readFileSync(new URL(`./${f}`, import.meta.url), "utf8").replace(/^import .*$/gm, "").replace(/^export /gm, "")).join("\n");
   return `const { ${SHARED_NAMES.join(", ")} } = (() => {\n${code}\nreturn { ${SHARED_NAMES.join(", ")} };\n})();`;
@@ -56,7 +57,7 @@ const asset = (name) => readFileSync(new URL(`./viewer/${name}`, import.meta.url
 const inline = (code) => code.replace(/<\/(script)/gi, "<\\/$1");
 
 // Tests reach the viewer's geometry through this; it is never in a real report
-const TEST_HOOKS = "window.vibegardenTest = { get model() { return model; }, get cam() { return cam; }, get selected() { return selected; }, get reshaping() { return !!reshapeFx; }, get evidence() { return evidence; }, sectionAt, toScreen, fitView, applyGraph, receive, setRole };";
+const TEST_HOOKS = "window.vibegardenTest = { get model() { return model; }, get cam() { return cam; }, get selected() { return selected; }, get reshaping() { return !!reshapeFx; }, get evidence() { return evidence; }, openEvidence, sectionAt, toScreen, fitView, applyGraph, receive, setRole };";
 
 // live: { events: "/vibegarden/events" } in a page served by a host; a
 // saved file has none

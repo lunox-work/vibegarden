@@ -7,7 +7,7 @@
 export const PART_CAP = 120;
 export const NOTE_LIMIT = 12;
 export const NOTE_TEXT = 1000;
-export const PICTURE_SIZES = ["desktop", "tablet", "phone"];
+const PICTURE_SIZES = ["desktop", "tablet", "phone"];
 
 const NOTE_MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const noteDate = (iso) => { if (!iso) return null; const d = new Date(iso); return Number.isNaN(d.getTime()) ? null : `${d.getUTCDate()} ${NOTE_MONTHS[d.getUTCMonth()]}`; };
@@ -74,7 +74,7 @@ const KIND_OF_TAG = {
   h1: "Heading", h2: "Heading", h3: "Heading", h4: "Heading", h5: "Heading", h6: "Heading",
 };
 // The part's kind in plain words: Button, Heading, Section, …
-export const partKind = (part) => KIND_OF_ROLE[part.role] ?? KIND_OF_TAG[part.tag] ?? "Part";
+const partKind = (part) => KIND_OF_ROLE[part.role] ?? KIND_OF_TAG[part.tag] ?? "Part";
 // Button “Choose Pro”
 export function partName(part) {
   const name = part.name && part.name.length > 48 ? `${part.name.slice(0, 47)}…` : part.name;

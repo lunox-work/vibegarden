@@ -4,24 +4,16 @@ process.env.VIBEGARDEN_PICTURES ??= "0";
 // browser against the Vite dev server and a live host
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { mkdtemp, mkdir, realpath, rm, writeFile } from "node:fs/promises";
+import { mkdir, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createServer as createVite } from "vite";
 import { launchBrowser } from "../src/browser.mjs";
 import { createHost } from "../src/host/core.mjs";
 import vibegarden from "../src/host/vite.mjs";
+import { tempFolder } from "./fixtures/folder.mjs";
 
-async function folder(t, files) {
-  const root = await realpath(await mkdtemp(join(tmpdir(), "vibegarden-bubble-")));
-  t.after(() => rm(root, { recursive: true, force: true }));
-  for (const [path, content] of Object.entries(files)) {
-    await mkdir(join(root, path, ".."), { recursive: true });
-    await writeFile(join(root, path), typeof content === "string" ? content : JSON.stringify(content, null, 2) + "\n");
-  }
-  return root;
-}
+const folder = (t, files) => tempFolder(t, "bubble", files);
 const APP = {
   ".git/HEAD": "ref: refs/heads/main\n",
   "package.json": { name: "bubble-app", private: true, type: "module", dependencies: { "react-router-dom": "6" }, devDependencies: { vite: "6" } },

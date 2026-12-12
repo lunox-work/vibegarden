@@ -5,13 +5,11 @@
 // Playwright, .cy files and cy. calls are Cypress, the rest is a unit
 // runner (Vitest or Jest)
 import ts from "typescript";
-import { lineOf } from "../routes/files.mjs";
+import { lineOf, literalText as text } from "../routes/files.mjs";
 import { resolveImport } from "../routes/imports.mjs";
 
 export const TEST_FILE = /\.(?:test|spec|cy|e2e)\.[cm]?[jt]sx?$/;
 const PLAYWRIGHT = /^(?:@playwright\/test|playwright\/test)$/;
-
-const text = (node) => (node && (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) ? node.text : null);
 
 // test, it, test.only, it.skip, test.describe.serial, describe.each ...
 function callName(call) {
@@ -34,7 +32,7 @@ function moduleSpecifiers(source) {
   return source.statements.filter(ts.isImportDeclaration).map((s) => s.moduleSpecifier.text);
 }
 
-export function runnerOf(file, source, viaFixtures) {
+function runnerOf(file, source, viaFixtures) {
   if (/\.cy\.[cm]?[jt]sx?$/.test(file) || /\bcy\.\w+\(/.test(source.text)) return "cypress";
   const specs = moduleSpecifiers(source);
   if (specs.some((s) => PLAYWRIGHT.test(s)) || viaFixtures) return "playwright";
@@ -44,7 +42,7 @@ export function runnerOf(file, source, viaFixtures) {
 // Every test in a file, in source order: { title, path: [describe titles],
 // line, skipped, hook-free node for placement }. Tests built in a loop or
 // with a computed title are problems, not tests
-export function testsIn(file, source) {
+function testsIn(file, source) {
   const tests = [], problems = [];
   function visit(node, describes, skipped, inLoop) {
     if (ts.isCallExpression(node)) {

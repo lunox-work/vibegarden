@@ -112,7 +112,7 @@ A target is exactly one of `{ "role": "button", "name": "Save" }`, `{ "label": "
 
 ## Behaviors
 
-A behavior is something a page does that a test can exercise but that is not itself a test. Some users never see it directly: autosave, background retries, session expiry. On `/articles/new`, "Recover a draft after a network drop" is a test. "Save drafts locally while offline" is a behavior. Each behavior is listed in its page's Details, under "What it does in the background", and in `COVERAGE.md`. Its result comes from the tests that link to it:
+A behavior is something a page does that a test can exercise but that is not itself a test. Some users never see it directly: autosave, background retries, session expiry. On `/articles/new`, "Recover a draft after a network drop" is a test. "Save drafts locally while offline" is a behavior. Each behavior is a ring in the end-on view under its page's Details (**Layers of your page**), and is listed in `COVERAGE.md`. Its result comes from the tests that link to it:
 - **failed** (shown as broken): any linked test failed.
 - **proven** (shown as works): a linked test passed and none failed.
 - **untested** (shown as pending): nothing linked to it ran.

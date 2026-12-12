@@ -18,17 +18,17 @@
 // link, file:) is not added to package.json, where an unpublished version
 // would break the next install
 import { existsSync, readFileSync } from "node:fs";
-import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { delimiter, dirname, join, relative, resolve, sep } from "node:path";
 import { createInterface } from "node:readline";
 import { lastLines, runQuietly } from "./optional.mjs";
 import ts from "typescript";
 import { findApp } from "./routes/detect.mjs";
-import { appLocation } from "./suite-paths.mjs";
+import { appLocation, LOCKFILES, VITE_CONFIGS } from "./suite-paths.mjs";
+import { exists } from "./util.mjs";
 
-export const INIT_USAGE = "vibegarden init [<app folder>] [--yes] [--preview] [--no-open]";
-const VITE_CONFIGS = ["vite.config.ts", "vite.config.mts", "vite.config.js", "vite.config.mjs"];
+const INIT_USAGE = "vibegarden init [<app folder>] [--yes] [--preview] [--no-open]";
 const IMPORT_LINE = 'import vibegarden from "vibegarden/vite";';
 function nextRoute(ext, { agent = true, preview = false } = {}) {
   const param = ext === "ts" ? "request: Request" : "request";
@@ -159,7 +159,6 @@ async function hookWrites(dir, shown, say) {
 
 const pluginCall = (preview) => (preview ? "vibegarden({ preview: true })" : "vibegarden()");
 const NEXT_CONFIGS = ["next.config.js", "next.config.mjs", "next.config.ts"];
-const exists = (path) => stat(path).then(() => true, () => false);
 const optionalText = (path) => readFile(path, "utf8").catch((error) => {
   if (error.code === "ENOENT") return null;
   throw error;
@@ -180,7 +179,7 @@ export function vibegardenIn(dir) {
 }
 
 // The version of vibegarden the app has installed, or null
-export function installedVersion(dir) {
+function installedVersion(dir) {
   try {
     const found = createRequire(join(dir, "package.json")).resolve("vibegarden/package.json");
     return JSON.parse(readFileSync(found, "utf8")).version ?? null;
@@ -194,13 +193,12 @@ export function olderVersion(a, b) {
   return false;
 }
 
-// The app's package manager: its packageManager field, else the nearest
-// lockfile in its folder or above it (a workspace keeps one at its root)
-const LOCKFILES = [["pnpm-lock.yaml", "pnpm"], ["yarn.lock", "yarn"], ["bun.lock", "bun"], ["bun.lockb", "bun"], ["package-lock.json", "npm"], ["npm-shrinkwrap.json", "npm"]];
 // A command this machine can run, from PATH
-export function onPath(command, path = process.env.PATH ?? "") {
+function onPath(command, path = process.env.PATH ?? "") {
   return path.split(delimiter).some((dir) => dir && existsSync(join(dir, command)));
 }
+// The app's package manager: its packageManager field, else the nearest
+// lockfile in its folder or above it (a workspace keeps one at its root).
 // The package.json's packageManager wins. A folder with lockfiles for more
 // than one (an app builder's export carries bun's and npm's) gets the one
 // that installed its node_modules, else the first this machine has

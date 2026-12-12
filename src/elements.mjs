@@ -196,7 +196,7 @@ async function mapperFor(page, url) {
   }
   return sourceMaps.get(url);
 }
-export async function mapStackSources(page, raw) {
+async function mapStackSources(page, raw) {
   for (const place of (raw?.items ?? []).flatMap((item) => [item, item.use]).filter(Boolean)) {
     if (!place.url) continue;
     const { url, line, col } = place;

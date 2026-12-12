@@ -3,15 +3,13 @@
 // Remix route config and flat route files, and TanStack file routes
 import ts from "typescript";
 import { posix } from "node:path";
-import { lineOf } from "./files.mjs";
+import { lineOf, literalText as text } from "./files.mjs";
 import { cleanRoutePath, joinPath } from "./paths.mjs";
 import { resolveImport } from "./imports.mjs";
+import { GENERATED, SOURCE } from "../source-files.mjs";
 
-const SOURCE = /\.(?:[cm]?[jt]sx?)$/;
 const TEST_FILE = /\.(?:test|spec|stories|e2e|cy)\.[cm]?[jt]sx?$|(?:^|\/)(?:__tests__|__mocks__|e2e|cypress|tests?)\//;
-const GENERATED = /\.gen\.[cm]?[jt]sx?$/;
 const sources = (files) => files.filter((f) => SOURCE.test(f) && !TEST_FILE.test(f) && !GENERATED.test(f) && !f.endsWith(".d.ts"));
-const text = (node) => (node && (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) ? node.text : null);
 
 // Local names a file imports, with the module each comes from
 function importsOf(source) {
@@ -156,7 +154,7 @@ export const reactRouterFramework = {
 // getRouteApi) names folders, not only the address: "(group)" and "_layout"
 // segments add no path, "posts_" opts out of nesting, and "$id" is a parameter
 const FILE_ROUTE = /^(?:create(?:Lazy)?FileRoute|getRouteApi)$/;
-export function fileRoutePath(id) {
+function fileRoutePath(id) {
   const parts = id.split("/").filter((p) => p && !/^\(.*\)$/.test(p) && !p.startsWith("_") && p !== "index")
     .map((p) => (p === "$" ? ":splat*" : p.replace(/_$/, "").replace(/^\$/, ":")));
   return joinPath(...parts);

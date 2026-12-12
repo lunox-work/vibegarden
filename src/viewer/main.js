@@ -10,6 +10,7 @@ resize();
 setRole(role);
 setupTraffic();
 requestAnimationFrame(frame);
+setupDev();
 connectLive();
 openLinkedChange();
 openFromHash();

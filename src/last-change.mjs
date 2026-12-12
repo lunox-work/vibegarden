@@ -15,9 +15,9 @@ import { promisify } from "node:util";
 import ts from "typescript";
 import { resolveImport } from "./routes/imports.mjs";
 import { backendParts, pageParts } from "./behind.mjs";
+import { SOURCE } from "./source-files.mjs";
 
 const exec = promisify(execFile);
-const SOURCE = /\.[cm]?[jt]sx?$/;
 const MAX_COMMITS = 5000, TIMEOUT_MS = 3000;
 // Literal pathspecs: a Next.js folder like [id] is a name, not a glob
 const GIT = ["-c", "core.quotePath=false", "--no-optional-locks", "--literal-pathspecs"];

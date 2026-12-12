@@ -2,6 +2,8 @@
 
 Status — Built 10 December 2026. Verified on throwaway git repositories (React Router, and a Next.js monorepo app with an `[id]` folder), on the sample preview at 1440, 1000 and 390 px, day and night, and with a bare `vibegarden` run on a real React Router app with 150 commits (32 of 32 pages dated, 83 ms of git, 0.4 s for the whole run). Not yet tried on a Lovable project synced to GitHub, or inside Lovable's preview.
 
+Since then: tried on a Lovable export through the lab's history index, which runs `whoMade` over its commits ([the lab](2026-12-11-lab-design.md)). Bolt's bot is recognised as well, a commit carries `url` when the origin is a known host, and the log leaves merges out.
+
 ## Problem
 
 A vibecoder asks an agent (Claude Code, Lovable, Cursor) for changes all day and loses track of what moved. The garden shows which pages work, but not which of them were touched a minute ago and which have sat still for weeks. The answer is already on disk, in git. Reading it costs no tokens and no network.
