@@ -19,7 +19,7 @@ function frame(now) {
   const cameraMoving = !!camAnim;
   if (camAnim) {
     const t = clamp((now - camAnim.t0) / camAnim.dur, 0, 1);
-    const e = (camAnim.ease ?? easeInOutCirc)(t);
+    const e = (camAnim.ease ?? easeInOutCubic)(t);
     const to = typeof camAnim.to === "function" ? camAnim.to() : camAnim.to;
     // Scale the starting view if the viewport changes during the flight.
     const fk = camAnim.from.k * Math.sqrt((W / camAnim.W0) * (H / camAnim.H0));
@@ -28,6 +28,7 @@ function frame(now) {
     if (t >= 1) camAnim = null;
   }
   if (mode === "tree" && !treeMoving && (cameraMoving || treeLanded)) positionPoints();
+  if (mode === "tree") placeGrowing();
   if (mode === "tree" || treeNeedsPaint || cameraMoving || themeChanged || !pointsShown || reshapeFx || (!reduceMotion && selFx)) {
     treeNeedsPaint = false;
     draw(now);
@@ -58,6 +59,7 @@ function drawTree(now) {
   drawCollars(fr, px);
   drawBehindVeins(now, fr, px);
   drawSections(now, px);
+  drawTaking(now, px);
   drawHover(now, px);
   drawCrossLinks(fr, px);
   drawTraffic(fr, px);
@@ -133,7 +135,30 @@ function drawRoots(fr, px) {
   ctx.fill(path);
 }
 
+// A page whose status changed in a new snapshot eases from its old wood to
+// its new: a picture coming in fills the branch from its collar to its tip;
+// any other change fades
+const STATUS_MS = reduceMotion ? 0 : 900;
+const statusFx = new Map();
+function noteStatusChanges(old, next) {
+  if (!STATUS_MS || !old || old.empty || !next || next.empty) return;
+  const now = performance.now();
+  for (const [id, n] of next.info) {
+    const was = old.info.get(id)?.page.status;
+    if (was && was !== n.page.status) statusFx.set(id, { from: was, t0: now });
+  }
+}
+// The page the browser has open for its picture breathes in the accent
+// colour until its picture comes in
+function drawTaking(now, px) {
+  const id = liveTaking?.page, n = id && pointsShown ? model.info.get(id) : null;
+  if (!n?.band) return;
+  const a = reduceMotion ? 0.6 : 0.4 + 0.35 * Math.sin(now / 260);
+  ctx.fillStyle = col("accent", 0.16 * a); ctx.fill(n.band);
+  outerEdge(n.band, col("accent", 0.9 * a), 1.6 * px, null, 10);
+}
 function drawWood(fr, px) {
+  const now = performance.now();
   // Light from the upper right: a lit strip along one flank of each stem.
   // The strips are filled together once all the wood is down, so where a
   // stem carries on from another their light runs on as one, with no band
@@ -144,14 +169,37 @@ function drawWood(fr, px) {
     const widen = 0.35 + 0.65 * smooth(0, 1, f);
     const p = new Path2D();
     stemPath(p, s, f, widen);
-    ctx.fillStyle = woodFill(s);
-    ctx.globalAlpha = s.live ? 1 : 0.85;
-    ctx.fill(p);
+    let fx = !s.limb && s.node ? statusFx.get(s.node.page.id) : null;
+    const k = fx ? easeInOutCubic(clamp((now - fx.t0) / STATUS_MS, 0, 1)) : 1, gone = 1 - k;
+    if (fx && k >= 1) { statusFx.delete(s.node.page.id); fx = null; }
+    if (fx && s.live && fx.from !== "observed") {
+      // Its picture came in: the page's wood fills from its collar to its tip
+      ctx.globalAlpha = 0.85;
+      ctx.fillStyle = woodColour(s.girth, fx.from);
+      ctx.fill(p);
+      const filled = new Path2D();
+      stemPath(filled, s, f * k, widen);
+      ctx.globalAlpha = 1;
+      ctx.fillStyle = woodFill(s);
+      ctx.fill(filled);
+    } else {
+      ctx.fillStyle = woodFill(s);
+      ctx.globalAlpha = s.live ? 1 : 0.85;
+      ctx.fill(p);
+      // Any other change of look fades from the old to the new
+      if (fx) {
+        ctx.globalAlpha = gone * (fx.from === "observed" ? 1 : 0.85);
+        ctx.fillStyle = woodColour(s.girth, fx.from);
+        ctx.fill(p);
+      }
+    }
     if (s.r0 * cam.k > 2.2) stemPath(s.live ? lit : litDry, s, f, widen, 0.38, 0.42, true);
     // Legible when labels are hidden: a pending page, whether the
     // browser never got there or was stopped at a sign-in, has a dotted heart
-    if (s.status !== "observed" && !s.limb) {
+    const dots = s.limb ? 0 : s.status !== "observed" ? (fx && fx.from === "observed" ? 1 - gone : 1) : fx && fx.from !== "observed" ? gone : 0;
+    if (dots > 0) {
       ctx.save();
+      ctx.globalAlpha = dots;
       ctx.setLineDash([0.01, 3.4 * px]); ctx.lineCap = "round";
       ctx.strokeStyle = col("heartDots"); ctx.lineWidth = Math.max(1.3 * px, s.r1 * 0.38);
       ctx.beginPath(); partCurve(ctx, s, f); ctx.stroke();

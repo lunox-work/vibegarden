@@ -51,7 +51,7 @@ h1{min-width:0;font-family:Georgia,"Iowan Old Style",serif;font-weight:400;font-
 .toggles button[aria-expanded=true]{background:var(--ink);border-color:var(--ink);color:var(--on-ink)}
 @media(hover:hover){.toggles button[aria-expanded=false]:hover{background:var(--hover)}}
 /* Stage: the tree fills the window; panels float over it */
-.stage{--tree-motion:.64s;--tree-ease:cubic-bezier(.333333,0,.666667,1);position:absolute;z-index:3;inset:0;overflow:hidden;touch-action:none;cursor:grab;user-select:none;-webkit-user-select:none;transform-origin:top left;clip-path:inset(0);transition:transform var(--tree-motion) var(--tree-ease),clip-path var(--tree-motion) var(--tree-ease)}
+.stage{--tree-motion:.64s;--tree-ease:cubic-bezier(.333333,0,.666667,1);position:absolute;z-index:3;inset:0;overflow:hidden;touch-action:none;cursor:grab;user-select:none;-webkit-user-select:none;transform-origin:top left;clip-path:inset(0);transition:transform var(--tree-motion) var(--tree-ease),clip-path .22s var(--ease-out)}
 .app .stage.on-section{cursor:pointer}
 .app .stage.dragging{cursor:grabbing}
 /* The paper glow and grain sit on the app, not the stage, so they stay put
@@ -61,7 +61,9 @@ h1{min-width:0;font-family:Georgia,"Iowan Old Style",serif;font-weight:400;font-
 .app::after{opacity:.32;mix-blend-mode:multiply;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .45 0 0 0 0 .4 0 0 0 0 .3 0 0 0 .55 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E")}
 #tree{position:absolute;inset:0;width:100%;height:100%;display:block}
 /* The tree shrinks into its timeline button. The map fades in separately. */
-.app[data-mode=replay] .stage{transform:var(--tree-dock);clip-path:var(--tree-crop);pointer-events:none}
+/* The crop to the button's shape comes last on the way in and goes first on
+   the way out: interpolated with the scale, it would cut the tree mid-flight */
+.app[data-mode=replay] .stage{transform:var(--tree-dock);clip-path:var(--tree-crop);pointer-events:none;transition:transform var(--tree-motion) var(--tree-ease),clip-path .24s ease-in calc(var(--tree-motion) - .24s)}
 .app[data-mode=replay]::before,.app[data-mode=replay]::after{opacity:0;transition:opacity .22s ease}
 .points{transition:opacity .3s ease}
 .app[data-mode=replay] .points,.app[data-tree-moving] .points{opacity:0;visibility:hidden;transition:opacity .2s ease,visibility 0s linear .2s}
@@ -79,6 +81,8 @@ h1{min-width:0;font-family:Georgia,"Iowan Old Style",serif;font-weight:400;font-
 .panel.left{left:16px;width:var(--side);transform:translateX(-14px) scale(.985);transform-origin:left center}
 .panel.right{right:16px;width:var(--detail-w);transform:translateX(14px) scale(.985);transform-origin:right center}
 .panel.open{visibility:visible;opacity:1;transform:none;transition-delay:0s}
+/* Beside an open page, Details fades in once the page has begun to make room */
+@media(width > 680px){.app[data-mode=replay] .panel.right.open{transition:transform .4s var(--sheet) .05s,opacity .24s ease .08s,max-height var(--morph) var(--sheet),height .4s var(--sheet),visibility 0s}}
 .close{display:none}
 /* Replay: the main view while a node is open */
 .replay{position:absolute;z-index:2;top:var(--top-gap);left:var(--replay-left);right:var(--replay-right);bottom:calc(16px + var(--footer-h));display:grid;grid-template-rows:auto minmax(0,1fr) auto;gap:12px;opacity:0;visibility:hidden;transition:opacity .28s ease,visibility 0s linear .28s}
@@ -277,6 +281,32 @@ kbd{font:10px ui-monospace,Menlo,monospace;border:1px solid var(--line);border-b
 .line{margin:0;font-family:Georgia,"Iowan Old Style",serif;font-size:15px;line-height:1.35;color:var(--ink)}
 .line .sep{color:var(--muted)}
 .line .growing{color:var(--muted);font-style:italic}
+/* On the tree the chip over it says what the garden is doing */
+.app:not([data-mode=replay]) .line .growing,.app:not([data-mode=replay]) .line .growing + .sep{display:none}
+.growing-chip{position:absolute;z-index:4;left:50%;top:60px;translate:-50% 0;display:flex;align-items:center;gap:8px;max-width:min(440px,calc(100% - 24px));padding:6px 12px 8px 10px;border:1px solid var(--line);border-radius:999px;background:color-mix(in srgb,var(--panel) 92%,transparent);box-shadow:0 10px 26px -18px color-mix(in srgb,var(--shade) 60%,transparent);font:italic 13px/1.2 Georgia,serif;color:var(--muted);pointer-events:none;opacity:0;visibility:hidden;scale:.96;transition:opacity .3s ease,scale .3s var(--ease-out),visibility 0s linear .3s}
+.growing-chip.on{opacity:1;visibility:visible;scale:1;transition:opacity .3s ease,scale .3s var(--ease-out),visibility 0s}
+.app[data-mode=replay] .growing-chip{opacity:0;visibility:hidden}
+.growing-chip span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.growing-chip > i{flex:none;width:7px;height:7px;border-radius:50%;background:var(--accent);animation:growing-dot 1.4s ease-in-out infinite}
+@keyframes growing-dot{50%{opacity:.3;scale:.7}}
+.growing-chip .bar{position:absolute;left:14px;right:14px;bottom:3px;height:2px;border-radius:2px;background:color-mix(in srgb,var(--accent) 14%,transparent);overflow:hidden}
+.growing-chip .bar > b{display:block;height:100%;width:0;border-radius:2px;background:var(--accent);transition:width .45s var(--ease-out)}
+.growing-chip .bar.unknown > b{width:28%;animation:growing-bar 1.3s ease-in-out infinite}
+@keyframes growing-bar{from{translate:-100% 0}to{translate:360% 0}}
+@media(prefers-reduced-motion:reduce){.growing-chip > i,.growing-chip .bar.unknown > b{animation:none}}
+/* The page being pictured: its label shows, with a line under it and the
+   pass's progress (markTaking in points.js) */
+.pt.taking{z-index:2}
+.pt.taking .tag{opacity:1;transform:translateY(-50%)}
+.pt .taking-line{position:absolute;left:0;top:100%;margin-top:-2px;padding:4px 6px 5px;border-radius:6px;background:var(--paper-2);box-shadow:0 0 0 1px color-mix(in srgb,var(--line) 70%,transparent),0 6px 16px -12px color-mix(in srgb,var(--shade) 70%,transparent);animation:taking-in .35s var(--ease-out) both}
+.pt.left .taking-line,.pt:not(.left) .taking-line.flip{left:auto;right:0}
+.pt.left .taking-line.flip{left:0;right:auto}
+.pt .tl-words{display:flex;align-items:center;gap:5px;font:italic 11.5px/1 Georgia,serif;color:var(--muted)}
+.pt .tl-words > i{flex:none;width:6px;height:6px;border-radius:50%;background:var(--accent);-webkit-text-stroke:0;animation:growing-dot 1.4s ease-in-out infinite}
+.pt .taking-line .bar{display:block;height:2px;margin-top:5px;border-radius:2px;background:color-mix(in srgb,var(--accent) 16%,transparent);overflow:hidden}
+.pt .taking-line .bar > b{display:block;height:100%;width:0;border-radius:2px;background:var(--accent);transition:width .45s var(--ease-out)}
+@keyframes taking-in{from{opacity:0;translate:0 -3px}}
+@media(prefers-reduced-motion:reduce){.pt .taking-line,.pt .tl-words > i{animation:none}}
 .line .notice{color:var(--amber-ink)}
 .copy{display:inline-flex;align-items:center;gap:7px;border:1px solid var(--line);border-radius:999px;padding:6px 13px;font-size:12.5px;background:var(--panel);color:var(--ink);white-space:nowrap;transition:background-color .15s ease,transform .16s var(--ease-out),color .15s ease,border-color .15s ease}
 .copy:active{transform:scale(.96)}
@@ -448,9 +478,12 @@ kbd{font:10px ui-monospace,Menlo,monospace;border:1px solid var(--line);border-b
 @property --green-ink{syntax:"<color>";inherits:true;initial-value:#365d3a}
 @property --tube-a{syntax:"<color>";inherits:true;initial-value:#4d7092}
 @property --tube-b{syntax:"<color>";inherits:true;initial-value:#8a5c84}
-:root{color-scheme:light;--theme-ease:cubic-bezier(.5,0,.5,1);--chevron:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%2333402f' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");--paper:#ece6d8;--paper-2:#f4f0e6;--panel:#f6f2e8;--ink:#1f2a23;--muted:#5a645b;--line:#cfc8b6;--green:#3f6d4b;--accent:#4d55a7;--red:#a8604e;--red-ink:#94503f;--accent-soft:#aab3f2;--field:#fbf8f1;--moss:#33402f;--chip:#e4dfcf;--chip-hover:#dcd6c3;--chip-2:#e4e0cf;--glow:#f7f3e9;--shade:#1f2a23;--mark:#dce1fb;--on-ink:#f6f1e4;--on-ink-accent:#c9cefb;--on-ink-muted:#c9c6b8;--hover:#e8e4d6;--hover-2:#e9e5d7;--hover-3:#e6e2d4;--glide:#e2e3f1;--line-2:#e3dccb;--line-3:#eee7d7;--line-4:#e1dbcc;--rail:#d8d0bc;--tick:#b9b09a;--chrome:#f1ece0;--frame:#fdfbf6;--card:#ffffff;--broke-line:#e6c9bf;--broke-bg:#f7ebe5;--ink-2:#3c463e;--leaf:#4f7a4e;--pending:#e1e6d0;--pending-ink:#4d574e;--done-bg:#e4ecd9;--done-line:#b9cba8;--amber-ink:#805013;--green-ink:#365d3a;--tube-a:#4d7092;--tube-b:#8a5c84;transition:--paper .5s var(--theme-ease),--paper-2 .5s var(--theme-ease),--panel .5s var(--theme-ease),--ink .5s var(--theme-ease),--muted .5s var(--theme-ease),--line .5s var(--theme-ease),--green .5s var(--theme-ease),--accent .5s var(--theme-ease),--red .5s var(--theme-ease),--red-ink .5s var(--theme-ease),--accent-soft .5s var(--theme-ease),--field .5s var(--theme-ease),--moss .5s var(--theme-ease),--chip .5s var(--theme-ease),--chip-hover .5s var(--theme-ease),--chip-2 .5s var(--theme-ease),--glow .5s var(--theme-ease),--shade .5s var(--theme-ease),--mark .5s var(--theme-ease),--on-ink .5s var(--theme-ease),--on-ink-accent .5s var(--theme-ease),--on-ink-muted .5s var(--theme-ease),--hover .5s var(--theme-ease),--hover-2 .5s var(--theme-ease),--hover-3 .5s var(--theme-ease),--glide .5s var(--theme-ease),--line-2 .5s var(--theme-ease),--line-3 .5s var(--theme-ease),--line-4 .5s var(--theme-ease),--rail .5s var(--theme-ease),--tick .5s var(--theme-ease),--chrome .5s var(--theme-ease),--frame .5s var(--theme-ease),--card .5s var(--theme-ease),--broke-line .5s var(--theme-ease),--broke-bg .5s var(--theme-ease),--ink-2 .5s var(--theme-ease),--leaf .5s var(--theme-ease),--pending .5s var(--theme-ease),--pending-ink .5s var(--theme-ease),--done-bg .5s var(--theme-ease),--done-line .5s var(--theme-ease),--amber-ink .5s var(--theme-ease),--green-ink .5s var(--theme-ease),--tube-a .5s var(--theme-ease),--tube-b .5s var(--theme-ease)}
+:root{color-scheme:light;--theme-ease:cubic-bezier(.5,0,.5,1);--chevron:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%2333402f' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");--paper:#ece6d8;--paper-2:#f4f0e6;--panel:#f6f2e8;--ink:#1f2a23;--muted:#5a645b;--line:#cfc8b6;--green:#3f6d4b;--accent:#4d55a7;--red:#a8604e;--red-ink:#94503f;--accent-soft:#aab3f2;--field:#fbf8f1;--moss:#33402f;--chip:#e4dfcf;--chip-hover:#dcd6c3;--chip-2:#e4e0cf;--glow:#f7f3e9;--shade:#1f2a23;--mark:#dce1fb;--on-ink:#f6f1e4;--on-ink-accent:#c9cefb;--on-ink-muted:#c9c6b8;--hover:#e8e4d6;--hover-2:#e9e5d7;--hover-3:#e6e2d4;--glide:#e2e3f1;--line-2:#e3dccb;--line-3:#eee7d7;--line-4:#e1dbcc;--rail:#d8d0bc;--tick:#b9b09a;--chrome:#f1ece0;--frame:#fdfbf6;--card:#ffffff;--broke-line:#e6c9bf;--broke-bg:#f7ebe5;--ink-2:#3c463e;--leaf:#4f7a4e;--pending:#e1e6d0;--pending-ink:#4d574e;--done-bg:#e4ecd9;--done-line:#b9cba8;--amber-ink:#805013;--green-ink:#365d3a;--tube-a:#4d7092;--tube-b:#8a5c84;transition:--paper .5s var(--theme-ease),--paper-2 .5s var(--theme-ease),--panel .5s var(--theme-ease),--ink .01s linear .25s,--muted .01s linear .25s,--line .5s var(--theme-ease),--green .5s var(--theme-ease),--accent .5s var(--theme-ease),--red .5s var(--theme-ease),--red-ink .5s var(--theme-ease),--accent-soft .5s var(--theme-ease),--field .5s var(--theme-ease),--moss .5s var(--theme-ease),--chip .5s var(--theme-ease),--chip-hover .5s var(--theme-ease),--chip-2 .5s var(--theme-ease),--glow .5s var(--theme-ease),--shade .5s var(--theme-ease),--mark .5s var(--theme-ease),--on-ink .5s var(--theme-ease),--on-ink-accent .5s var(--theme-ease),--on-ink-muted .5s var(--theme-ease),--hover .5s var(--theme-ease),--hover-2 .5s var(--theme-ease),--hover-3 .5s var(--theme-ease),--glide .5s var(--theme-ease),--line-2 .5s var(--theme-ease),--line-3 .5s var(--theme-ease),--line-4 .5s var(--theme-ease),--rail .5s var(--theme-ease),--tick .5s var(--theme-ease),--chrome .5s var(--theme-ease),--frame .5s var(--theme-ease),--card .5s var(--theme-ease),--broke-line .5s var(--theme-ease),--broke-bg .5s var(--theme-ease),--ink-2 .01s linear .25s,--leaf .5s var(--theme-ease),--pending .5s var(--theme-ease),--pending-ink .5s var(--theme-ease),--done-bg .5s var(--theme-ease),--done-line .5s var(--theme-ease),--amber-ink .5s var(--theme-ease),--green-ink .5s var(--theme-ease),--tube-a .5s var(--theme-ease),--tube-b .5s var(--theme-ease)}
 :root[data-theme=night]{color-scheme:dark;--chevron:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%23c9d4c0' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");--paper:#111814;--paper-2:#161e19;--panel:#19221c;--ink:#e3e8de;--muted:#95a197;--line:#2e3a32;--green:#7fbf8e;--accent:#aab4ff;--red:#e0866f;--red-ink:#f09a84;--accent-soft:#b6bfff;--field:#1d2620;--moss:#c9d4c0;--chip:#29342c;--chip-hover:#33402f;--chip-2:#2b362e;--glow:#18221c;--shade:#000000;--mark:#41496e;--on-ink:#131a16;--on-ink-accent:#3f4890;--on-ink-muted:#4f5b52;--hover:#25302a;--hover-2:#24302a;--hover-3:#26312a;--glide:#323853;--line-2:#2c3830;--line-3:#27322b;--line-4:#2a352d;--rail:#3a463e;--tick:#6f7c71;--chrome:#151d18;--frame:#131a16;--card:#1b241e;--broke-line:#6b3a30;--broke-bg:#2c1c18;--ink-2:#c3ccc1;--leaf:#6fae6c;--pending:#3c4a3f;--pending-ink:#a9b3a8;--done-bg:#1f3324;--done-line:#3c5c43;--amber-ink:#e0a95a;--green-ink:#8fc79a;--tube-a:#8db0d2;--tube-b:#c99ac2}
 :root[data-theme=night] .find{--search-icon:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' fill='none' stroke='%2395a197' stroke-width='1.6' stroke-linecap='round'%3E%3Ccircle cx='6' cy='6' r='4.6'/%3E%3Cpath d='m9.6 9.6 3.2 3.2'/%3E%3C/svg%3E")}
+/* Text colours (--ink, --muted) switch in one step halfway through a switch
+   between day and night, while the paper and panels fade: faded together,
+   text and its ground meet in the same grey halfway, and labels vanish */
 /* The paper's grain lightens the night instead of darkening it */
 .app::after{transition:opacity .5s var(--theme-ease)}
 :root[data-theme=night] .app::after{mix-blend-mode:screen;opacity:.05}

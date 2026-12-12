@@ -17,8 +17,8 @@ const page = "export default function P() { return <main><h1>Page</h1></main>; }
 const APP = {
   ".git/HEAD": "ref: refs/heads/main\n",
   "package.json": JSON.stringify({ name: "frame-app", private: true, type: "module", dependencies: { "react-router-dom": "6" }, devDependencies: { vite: "6" } }),
-  "src/App.tsx": routes("/", "/pricing"),
-  "src/pages/P0.tsx": page, "src/pages/P1.tsx": page,
+  "src/App.tsx": routes("/", "/pricing", "/projects/:id"),
+  "src/pages/P0.tsx": page, "src/pages/P1.tsx": page, "src/pages/P2.tsx": page,
   // Sign-in code, so the garden draws Member too
   "src/auth.ts": "export { useSession } from \"./session\";\n",
 };
@@ -116,6 +116,16 @@ test("an open page shows the live app as its journey, at its size, and falls bac
   // The address bar follows the frame
   await guestFrame().click("#go");
   await tab.waitForFunction(() => document.getElementById("url").textContent.endsWith("/pricing"));
+
+  // A page with a parameter that was never opened has no address to show
+  // live: no frame, and nothing to point at or size
+  await tab.goto(`${proxy.address}/vibegarden/#open=${encodeURIComponent(idOf("guest", "/projects/:id"))}`);
+  await tab.reload();
+  await tab.waitForFunction(() => document.getElementById("replayTitle").textContent.length > 0);
+  await tab.waitForTimeout(600);
+  assert.equal(await tab.locator(".frame iframe").count(), 0);
+  assert.equal(await tab.isVisible("#pointAsk"), false);
+  assert.equal(await tab.isVisible("#sizes"), false);
 
   // Member: its saved sign-in, and the refreshed one written back
   await tab.goto(`${proxy.address}/vibegarden/#open=${encodeURIComponent(idOf("member", "/"))}`);

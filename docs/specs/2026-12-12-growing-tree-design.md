@@ -1,0 +1,38 @@
+# A tree that shows it is growing
+
+Status: built 12 December 2026 (unreleased).
+
+## Why
+
+While a live garden reads the code and takes its pictures, the only sign was a line in the footer. Each snapshot also redrew the tree: labels blinked, the Sitemap rows unfolded again, an open page and its live frame were drawn afresh, and a page's wood went from pale to dark at once. A person watching the garden grow saw flicker, not progress.
+
+## What it does
+
+- **A new snapshot changes the tree in place.** The same journey is refreshed, not switched to: each page keeps its label and its Sitemap row, the open page keeps its frame and Details (drawn again only when its own picture or words changed), and the tree moves into its new shape with its labels riding on it. A snapshot that changes no shape moves nothing.
+- **The page being pictured says so on its branch.** The browser takes one page at a time; that page's wood breathes in the accent colour, and its label shows (even where it rests hidden) with a line under it: a pulsing dot, "Taking its picture… 4 of 27" and a thin bar for the whole pass. The line sits on a paper backdrop over its neighbours rather than moving them, so the other labels stay still from one page to the next; it hangs the other way where it would leave the screen. The page stays named until the next one starts, so nothing blinks between them.
+- **Before there is a page to point at**, "Reading the code…" (and the moment before the first picture) shows in a small chip at the foot of the tree, its bar moving while there is no count. It stays through a gap of under 0.4 s. On the tree the footer no longer repeats the stage; beside an open page, where neither shows, the footer still says it.
+- **A picture coming in fills its branch.** The page's wood grows dark from its collar to its tip, over 0.9 s, instead of switching.
+
+## Fixed on the way
+
+The same pass smoothed what moved around the tree:
+
+- **The open page stays in the address** (`#open=<id>`, replaced, never pushed), so a reload opens it again; going to a page in another journey never clears it for a moment on the way.
+- **A page opened from the Sitemap drawer** waits for the drawer to close (0.2 s), so the page's view transition doesn't cut it in two.
+- **Back to the tree**, the tree's crop opens only at the end of its flight, not across it.
+- **Night mode**: text colours switch in one step halfway, so labels never fade into a ground of the same grey.
+- **Details** fades in once the page has made room for it.
+- **The live frame** fades in once the app's page has loaded (images too), not as soon as its scripts ran, so its own loading state doesn't flash; a page still loading after 2.5 s is shown as it is.
+- **A page with a parameter never opened** (`/projects/:id`) has no live address: no frame on a 404, and no Edit page or sizes.
+
+## Decisions
+
+- The snapshot carries `picturing: { page, done, total }` while a pass runs (`page` is the node id being pictured, or null between pages) and `null` after it. `takePictures` says which page it opens (`onTaking`).
+- The words are the live stages' own, and one more for the branch: "Taking its picture… 4 of 27" (the number is that page's place in the pass, fixed when it starts).
+- The glow and the fill are the tree's only motion for pictures: no label, no count on the branch.
+- Easing: moves use an in-out cubic. The circular in-out used before has a vertical tangent halfway, which read as a jump.
+
+## Built from
+
+- `src/pictures.mjs` (`onTaking`), `src/garden.mjs` (`picturing` on each snapshot), `src/host/core.mjs` (sent on the stream).
+- `src/viewer/live.js` (`refreshRole`, `setTaking`), `points.js` (`syncPoints`, `followPoints`), `outline.js` (rows kept), `reshape.js`, `draw-tree.js` (`statusFx`, the fill and the glow), `headline.js` (the chip), `points.js` (`markTaking`).

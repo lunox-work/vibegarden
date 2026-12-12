@@ -1,21 +1,33 @@
 // ---------- Outline: the Sitemap panel -------------------------------------------------------
-// Pages in journey order
+// Pages in journey order. A row is kept from one tree to the next, so only
+// a new page's row unfolds (viewer.css) and the list never blinks
 function renderOutline() {
   const ol = $("outline");
-  ol.textContent = "";
-  if (!model || model.empty) return;
+  if (!model || model.empty) { ol.textContent = ""; return; }
+  const had = new Map([...ol.children].map((li) => [li.firstChild?.dataset.id, li]));
+  const rows = [];
   (function walk(n, depth) {
-    const li = el("li"), b = el("button");
-    b.type = "button";
-    b.dataset.id = n.page.id;
+    let li = had.get(n.page.id);
+    had.delete(n.page.id);
+    if (!li) {
+      li = el("li");
+      const b = el("button");
+      b.type = "button";
+      b.dataset.id = n.page.id;
+      b.onclick = () => choose(n.page.id);
+      li.append(b);
+    }
+    const b = li.firstChild, words = `${n.page.status}\u0000${n.page.label}`;
     b.title = n.page.path;
     b.style.paddingLeft = 8 + depth * 12 + "px";
     b.style.setProperty("--tube-route", n.routeColor);
-    b.append(el("i", "dot " + n.page.status), el("span", null, n.page.label));
-    b.onclick = () => choose(n.page.id);
-    li.append(b); ol.append(li);
+    if (b.dataset.words !== words) { b.dataset.words = words; b.replaceChildren(el("i", "dot " + n.page.status), el("span", null, n.page.label)); }
+    rows.push(li);
     for (const k of n.kids) walk(k, depth + 1);
   })(model.root, 0);
+  for (const li of had.values()) li.remove();
+  // Moved only where the order changed: a row put back in would unfold again
+  rows.forEach((li, i) => { if (ol.children[i] !== li) ol.insertBefore(li, ol.children[i] ?? null); });
   syncOutline();
 }
 const hit = (node) => `${node.label} ${node.path}`.toLowerCase().includes(query);

@@ -37,6 +37,7 @@ function liveAddress(node) {
   if (node?.type !== "page") return null;
   if (!/[:*[]/.test(node.path)) return node.path;
   const url = node.evidence?.find((e) => e.kind === "browser" && e.url)?.url;
+  if (typeof url !== "string" || !url) return null;
   try { const u = new URL(url, location.href); return u.pathname + u.search; } catch { return null; }
 }
 // Whether the open journey can be shown live: { ok } or { why }
