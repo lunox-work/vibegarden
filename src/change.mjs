@@ -14,15 +14,15 @@ import { fingerprint } from "./history.mjs";
 import { physicalPath, withOutputLock } from "./output.mjs";
 import { contextOptions } from "./browser.mjs";
 import { CHANGE_ID, RECORDING_FILE } from "./pairs.mjs";
-import { isLocalUrl } from "./util.mjs";
+import { hasFile, isLocalUrl, listed } from "./util.mjs";
 import { publicFailure, roleLabel } from "./tests/plain.mjs";
 import { problemKey } from "./tests/run.mjs";
 import { startApp, startCopy, sweepCopies, resolveCommit } from "./copy.mjs";
 import { journeyRoles } from "./signin.mjs";
 
-export const BEFORE_USAGE = 'vibegarden before <test> [--name "FEATURE"] [--url http://localhost:PORT] [--seed TEXT] [--reset <command>] [--allow-writes] [--config roles.json] [--out DIR] [--app DIR] [--tests FILE] [--at REV [--start "<command with {port}>"] [--install "<command>"]]';
-export const AFTER_USAGE = "vibegarden after [--again] [--id CHANGE_ID] [--url http://localhost:PORT] [--reset <command>] [--allow-writes] [--config roles.json] [--out DIR]";
-export const MANIFEST_VERSION = 1;
+const BEFORE_USAGE = 'vibegarden before <test> [--name "FEATURE"] [--url http://localhost:PORT] [--seed TEXT] [--reset <command>] [--allow-writes] [--config roles.json] [--out DIR] [--app DIR] [--tests FILE] [--at REV [--start "<command with {port}>"] [--install "<command>"]]';
+const AFTER_USAGE = "vibegarden after [--again] [--id CHANGE_ID] [--url http://localhost:PORT] [--reset <command>] [--allow-writes] [--config roles.json] [--out DIR]";
+const MANIFEST_VERSION = 1;
 const FLAGS = {
   before: { "--name": "name", "--url": "url", "--out": "out", "--app": "app", "--tests": "tests", "--config": "config", "--reset": "reset", "--seed": "seed", "--at": "at", "--start": "start", "--install": "install" },
   after: { "--id": "id", "--url": "url", "--out": "out", "--config": "config", "--reset": "reset" },
@@ -75,7 +75,7 @@ export function changeId(name, random = randomBytes(2).toString("hex")) {
 
 // A clean git revision tells two versions of the app apart; a dirty one or
 // none does not
-export const reliable = (revision) => typeof revision === "string" && !!revision && !revision.endsWith("+dirty");
+const reliable = (revision) => typeof revision === "string" && !!revision && !revision.endsWith("+dirty");
 
 async function outFolder(opt, repo) {
   const out = await physicalPath(resolve(opt.out || defaultOut(opt.repo)));
@@ -105,7 +105,6 @@ async function locked(out, work, waitMs = 15000) {
     }
   }
 }
-const exists = (path) => stat(path).then((s) => s.size > 0, () => false);
 const relPath = (side, path) => (path ? posix.join(side, path) : null);
 
 // Runs the frozen test once into a staging folder and says whether the
@@ -126,11 +125,11 @@ async function recordSide({ pair, out, baseUrl, roles, reset, allowWrites, runne
     if (result.status === "not-run") incomplete.push(result.reason ?? "The test didn't run.");
     else if (!result.clip) incomplete.push(`No clip was recorded${result.clipError ? `: ${result.clipError}` : "."}`);
     else {
-      for (const part of ["video", "captions"]) if (!(await exists(join(stage, result.clip[part])))) incomplete.push(`The clip's ${part === "video" ? "video" : "captions"} file is missing.`);
+      for (const part of ["video", "captions"]) if (!(await hasFile(join(stage, result.clip[part])))) incomplete.push(`The clip's ${part === "video" ? "video" : "captions"} file is missing.`);
     }
     for (const [i, step] of result.steps.entries()) {
       if (!Number.isFinite(step.at)) continue;
-      if (!step.screenshot || !(await exists(join(stage, step.screenshot)))) incomplete.push(`No screenshot was saved for step ${i + 1}.`);
+      if (!step.screenshot || !(await hasFile(join(stage, step.screenshot)))) incomplete.push(`No screenshot was saved for step ${i + 1}.`);
     }
     const side = {
       revision, ...(fromCopy ? { fromCopy: true } : {}), seed: seed ?? null, at: new Date().toISOString(), ms, browser: info.browser ?? null,
@@ -160,7 +159,7 @@ export function newProblems(pair) {
   return { known: true, errors: fresh.filter((p) => p.kind !== "request"), requests: fresh.filter((p) => p.kind === "request") };
 }
 // POST /rest/v1/plans (500); a request with no answer has no status
-export const requestText = (p, { status = true } = {}) => `${p.method} ${p.path}${status && p.status ? ` (${p.status})` : ""}`;
+const requestText = (p, { status = true } = {}) => `${p.method} ${p.path}${status && p.status ? ` (${p.status})` : ""}`;
 
 // The staged side's paths, once it sits at <pair>/<name>/
 function placeSide(side, name) {
@@ -171,11 +170,11 @@ function placeSide(side, name) {
   };
 }
 
-// One file to open: the manifest plus every flat file's bytes, so a person
-// picks or drops one file instead of a folder's worth. Written beside the
-// folder by rename, so an interrupted write leaves the previous one readable
+// One file: the manifest plus every flat file's bytes, which a change's
+// address (/vibegarden/change/<id>) fetches whole. Written beside the folder
+// by rename, so an interrupted write leaves the previous one readable
 const MEDIA = { png: "image/png", webm: "video/webm", vtt: "text/vtt" };
-export const oneFileName = (id) => `${id}.vibegarden.json`;
+const oneFileName = (id) => `${id}.vibegarden.json`;
 async function writeOneFile(folder, manifest, path) {
   const files = {};
   for (const name of (await readdir(folder)).sort()) {
@@ -191,18 +190,16 @@ async function writeOneFile(folder, manifest, path) {
   }
   return (await stat(path)).size;
 }
-// 4.2 MB, 620 KB
-export const fileSize = (bytes) => (bytes >= 1e6 ? `${(bytes / 1e6).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1e3))} KB`);
 const sizeOf = (path) => stat(path).then((s) => s.size, () => null);
 
 // The portable copy a viewer opens: one manifest and flat, unique file
 // names, as a folder and as one file beside it. Nothing private goes in: no
 // absolute path, URL, session, raw error or command
-export async function writeEvidence(dir, pair) {
+async function writeEvidence(dir, pair) {
   const temp = join(dir, `.evidence-${randomBytes(3).toString("hex")}`);
   await mkdir(temp);
   const copy = async (from, name) => {
-    if (!from || !(await exists(join(dir, from)))) return null;
+    if (!from || !(await hasFile(join(dir, from)))) return null;
     await copyFile(join(dir, from), join(temp, name));
     return name;
   };
@@ -392,7 +389,7 @@ export async function finish(opt, { runner } = {}) {
   if (pair.after && !opt.again) {
     const result = finished(pair, revision);
     // A pair finished before the one file existed gets it now
-    if (!(await isDir(evidence)) || !(await exists(file))) await locked(out, () => writeEvidence(dir, pair));
+    if (!(await isDir(evidence)) || !(await hasFile(file))) await locked(out, () => writeEvidence(dir, pair));
     return { out, dir, evidence, file, bytes: await sizeOf(file), pair, repo, ...result };
   }
   if (reliable(revision) && revision === pair.before.revision) throw new Error(`The app is still at ${revision}, as when this change began. Make or pull the change, then run vibegarden after again.`);
@@ -422,9 +419,8 @@ export async function finish(opt, { runner } = {}) {
 const seconds = (ms) => `${(ms / 1000).toFixed(1)} s`;
 const RESULT = { passed: "Works", failed: "Broken", "not-run": "Pending" };
 const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
-const listed = (items) => `${items.slice(0, 3).join(", ")}${items.length > 3 ? ` and ${items.length - 3} more` : ""}`;
 // The After line's part about problems the page reported, or nothing
-export function problemsPart(news) {
+function problemsPart(news) {
   if (!news) return [];
   if (!news.known) return ["can't tell what's new: the before side is incomplete"];
   const parts = [];
@@ -442,9 +438,7 @@ export function sideLine(name, side, news = null) {
   return `${word}: ${RESULT[side.status]}${failure}${problems} · ${app} · recorded in ${seconds(side.ms)}`;
 }
 
-export const fileLine = (file, bytes) => `File: ${file} (${bytes == null ? "" : `${fileSize(bytes)}; `}choose it with Open a change in the garden, or drop it there)`;
-
-export function changeLines({ pair, file, bytes, repo, saved = false, note = null }, opt) {
+export function changeLines({ pair, repo, saved = false, note = null }, opt) {
   const t = pair.frozen.test;
   const lines = [`Change: ${pair.id} · ${pair.name}`, `Test: ${t.title} · ${roleLabel({ name: t.role })} · ${t.page}`];
   if (saved) lines.push("Already finished: these are the saved results.");
@@ -452,7 +446,6 @@ export function changeLines({ pair, file, bytes, repo, saved = false, note = nul
   if (pair.after || opt.action === "after") lines.push(sideLine("after", pair.after, newProblems(pair)));
   if (pair.drift) lines.push(pair.drift);
   if (note) lines.push(note);
-  lines.push(fileLine(file, bytes));
   if (!pair.after) lines.push(`Next: ${pair.before?.fromCopy ? "when your app shows the change," : "make the change, then"} run: vibegarden after`);
   return lines;
 }
@@ -508,49 +501,3 @@ export async function changeMain(argv, action, { runner, log = console.log, prog
   return result;
 }
 
-// ---------- The pages file: the last run's pages at each size, portable ----------------------
-// Written by every browser run, for a builder's preview, which can't read
-// the output folder: the pictures of every page the run opened, flat, with a
-// manifest mapping them to journeys and routes. A page the viewer's garden
-// doesn't have is said, not dropped
-export async function exportPages(opt) {
-  const out = await physicalPath(resolve(opt.out || defaultOut(opt.repo)));
-  let graph;
-  try { graph = JSON.parse(await readFile(join(out, "flow.json"), "utf8")); }
-  catch (error) { if (error.code === "ENOENT") throw new Error(`No saved run in ${out}. Run vibegarden test first.`); throw error; }
-  const stamp = (graph.run?.commit ?? graph.generatedAt ?? "run").replace(/[^a-z0-9]+/gi, "-").toLowerCase().replace(/^-|-$/g, "");
-  const id = `pages-${stamp}`;
-  // pages/evidence/ holds the flat pictures and manifest, pages/<id>.vibegarden.json
-  // the one file; the whole folder is staged and renamed into place
-  const dir = join(out, "pages"), temp = join(out, `.pages-${randomBytes(3).toString("hex")}`), flat = join(temp, "evidence");
-  await mkdir(flat, { recursive: true });
-  const pages = [];
-  try {
-    for (const node of graph.nodes.filter((n) => n.type === "page")) {
-      const ev = node.evidence?.find((e) => e.profiles);
-      if (!ev) continue;
-      const key = `${node.role}-${node.id.split(":").at(-1)}`.replace(/[^a-z0-9_.-]/gi, "-");
-      const profiles = {}, outcomes = { ...ev.outcomes };
-      for (const [name, shot] of Object.entries(ev.profiles)) {
-        if (!(await exists(join(out, shot)))) { outcomes[name] = { status: "failed", reason: "The picture is gone from the output folder" }; continue; }
-        const file = `${id}.${key}.${name}.png`;
-        await copyFile(join(out, shot), join(flat, file));
-        profiles[name] = file;
-      }
-      // The parts of each picture kept, for Point and ask in a builder's preview
-      const elements = Object.fromEntries(Object.keys(profiles).filter((name) => ev.elements?.[name]).map((name) => [name, ev.elements[name]]));
-      pages.push({ role: node.role, path: node.path, label: node.label, at: new URL(ev.url).pathname, profiles, outcomes, ...(Object.keys(elements).length ? { elements } : {}) });
-    }
-    const manifest = { vibegarden: "evidence", version: MANIFEST_VERSION, kind: "pages", id, name: `Pages at ${graph.run?.commit ?? "the last run"}`,
-      revision: graph.run?.commit ?? null, at: graph.generatedAt ?? null, capture: graph.capture ?? null, pages };
-    await writeFile(join(flat, oneFileName(id)), JSON.stringify(manifest, null, 2) + "\n");
-    await writeOneFile(flat, manifest, join(temp, oneFileName(id)));
-    await rm(dir, { recursive: true, force: true });
-    await rename(temp, dir);
-  } finally {
-    await rm(temp, { recursive: true, force: true });
-  }
-  const slots = pages.length * 3, captured = pages.reduce((n, p) => n + Object.keys(p.profiles).length, 0);
-  const file = join(dir, oneFileName(id));
-  return { dir, file, bytes: await sizeOf(file), pages, slots, captured };
-}

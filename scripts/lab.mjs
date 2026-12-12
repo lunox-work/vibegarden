@@ -20,7 +20,7 @@
 //
 // Everything lives in lab/ (ignored by git): lab.json (the address and the
 // pinned commit), upstream.git (a bare mirror), the clone, cached installs.
-import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, lstatSync, mkdirSync, readFileSync, renameSync, rmSync, symlinkSync, watch, watchFile, writeFileSync } from "node:fs";
 import { connect } from "node:net";
@@ -28,6 +28,7 @@ import { homedir } from "node:os";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { whoMade } from "../src/last-change.mjs";
+import { options } from "./args.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const LAB = join(root, "lab");
@@ -45,8 +46,7 @@ const LINKS = [[join(APP, "node_modules", "vibegarden"), root], [join(APP, "node
 
 const argv = process.argv.slice(2);
 const verb = argv[0] && !argv[0].startsWith("--") ? argv.shift() : "start";
-const opt = (name, fallback = null) => { const i = argv.indexOf(name); return i >= 0 && argv[i + 1] !== undefined ? argv[i + 1] : fallback; };
-const flag = (name) => argv.includes(name);
+const { opt, flag } = options(argv);
 
 function stop(message) { console.error(message); process.exit(1); }
 function git(args, { cwd = APP, quiet = true } = {}) {
@@ -316,7 +316,7 @@ async function start(config) {
 
   const backend = `http://127.0.0.1:${backendPort}`;
   run("stand-in backend", ["scripts/lab/backend.mjs", "--port", String(backendPort), "--seed", SEED, "--log", join(LAB, "backend.log")]);
-  const startApp = () => run("app", ["scripts/lab/serve.mjs", "--app", APP, "--port", String(appPort), "--backend", backend], { VIBEGARDEN_DEV: "1" });
+  const startApp = () => run("app", ["scripts/lab/serve.mjs", "--app", APP, "--port", String(appPort), "--backend", backend], { VIBEGARDEN_DEV: "1", VIBEGARDEN_LAB: LAB });
   let restarting = Promise.resolve();
   const restartApp = (why) => {
     restarting = restarting.then(async () => {
@@ -332,7 +332,7 @@ async function start(config) {
   startApp();
   for (let i = 0; i < 300 && !(await listening(appPort)); i++) await new Promise((r) => setTimeout(r, 50));
   const { garden, lines } = addresses(config);
-  console.log(`\n[lab] ${where(config)}\n${lines.map((l) => `[lab] ${l}`).join("\n")}\n[lab] Viewer edits reload the page; engine edits restart the app. Stop with Ctrl-C, or npm run lab -- stop.`);
+  console.log(`\n[lab] ${where(config)}\n${lines.map((l) => `[lab] ${l}`).join("\n")}\n[lab] Viewer edits reload the page; engine edits restart the app. Stop with Ctrl-C, or npm run lab -- stop.\n[lab] Dev panel: ${process.env.VIBEGARDEN_DEVTOOLS === "1" ? "on (Dev in the garden's footer, or Shift+D)" : "off. Turn it on with VIBEGARDEN_DEVTOOLS=1 npm run lab"}`);
   if (!flag("--no-open") && process.platform === "darwin") spawnSync("open", [garden]);
 
   // Engine edits: everything in src/ but the viewer, which reloads itself

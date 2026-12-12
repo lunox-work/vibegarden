@@ -10,7 +10,6 @@ import { spawn } from "node:child_process";
 import { pathToFileURL } from "node:url";
 import { launchBrowser } from "../src/browser.mjs";
 import { renderHtml } from "../src/render.mjs";
-import { exportPages } from "../src/change.mjs";
 
 // A bar that is green on wide screens and red under 600 px: a phone
 // picture that was only a shrunk desktop one would still be green
@@ -54,8 +53,7 @@ test("pages are captured at three sizes, each slot says how it went, and the vie
   child.stderr.on("data", (c) => { stderr += c; });
   child.stdout.on("data", (c) => { stdout += c; });
   assert.equal(await new Promise((r) => child.on("close", r)), 0, stderr);
-  // Every test run writes the pages file for a builder's preview, and says where
-  assert.match(stdout, /^Pages: .*[\\/]pages[\\/]pages-[a-z0-9-]+\.vibegarden\.json \(\d+(?:\.\d)? [KM]B; for a builder's preview, choose it with Open a change\)$/m);
+  assert.doesNotMatch(stdout, /^Pages: /m, "no pages file to point at");
   assert.match(stderr, /Opening pages at tablet and phone sizes \(4\)…/, "one entry per route: /items/:id once");
 
   const graph = JSON.parse(await readFile(join(out, "flow.json"), "utf8"));
@@ -146,35 +144,5 @@ test("pages are captured at three sizes, each slot says how it went, and the vie
   assert.equal(await view.locator("#sizes").isHidden(), true);
   assert.equal(await view.locator("#view .frame img").getAttribute("src"), home.screenshot);
 
-  // The pages file: the same pictures, portable, for a preview that can't
-  // read the output folder; opened into the report without them
-  const exported = await exportPages({ out });
-  assert.deepEqual([exported.pages.length, exported.captured, exported.slots], [4, 9, 12], "the tablet picture removed above is a gap now");
-  assert.deepEqual(exported.pages.find((p) => p.path === "/shy").outcomes.tablet, { status: "failed", reason: "The picture is gone from the output folder" });
-  const folder = join(out, "pages", "evidence"), names = await readdir(folder);
-  assert.equal(names.length, 10);
-  const manifestName = names.find((n) => n.endsWith(".vibegarden.json"));
-  const text = await readFile(join(folder, manifestName), "utf8");
-  assert.ok(!text.includes(out) && !text.includes("127.0.0.1"), "no absolute path or address");
-  assert.equal(JSON.parse(text).kind, "pages");
-  assert.deepEqual(Object.keys(JSON.parse(text).pages.find((p) => p.path === "/").elements), ["desktop", "tablet", "phone"]);
-  assert.deepEqual(Object.keys(JSON.parse(text).pages.find((p) => p.path === "/shy").elements), ["desktop"], "parts only for the pictures copied");
-  // The one file beside the folder carries the same pictures
-  const oneFile = join(out, "pages", manifestName);
-  const oneText = await readFile(oneFile, "utf8");
-  assert.equal(Object.keys(JSON.parse(oneText).files).length, 9);
-  assert.ok(!oneText.includes(out) && !oneText.includes("127.0.0.1"), "no absolute path or address in the one file");
-  assert.equal(exported.file, oneFile);
-  await view.locator('[data-filter="works"]').waitFor();
-  await view.locator("#evidenceFiles").setInputFiles([oneFile]);
-  await view.locator("#evidenceChanges .evidence-change").waitFor();
-  assert.match(await view.locator("#evidenceChanges .evidence-change").textContent(), /^Pages at /);
-  await pickPage(view, "Home");
-  await view.locator('#sizes button[data-size="phone"]').click();
-  assert.match(await view.locator("#view .frame img").getAttribute("src"), /^blob:/);
-  assert.match(await view.locator("#view .frame-note").textContent(), /^From the files you opened/);
-  // Point and ask works on pictures from a pages file, as in a builder's preview
-  await view.locator("#pointAsk").click();
-  assert.equal(await view.locator(".part-hit").count(), home.elements.phone.items.length);
   assert.deepEqual(errors, []);
 });

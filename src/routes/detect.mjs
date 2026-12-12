@@ -6,7 +6,7 @@ import { join, relative, resolve, sep } from "node:path";
 import { byCodeUnit } from "./files.mjs";
 
 // Adapter name → the dependencies that mean it applies
-export const FRAMEWORKS = [
+const FRAMEWORKS = [
   ["next", ["next"]],
   ["react-router-framework", ["@react-router/dev", "@remix-run/dev"]],
   ["tanstack", ["@tanstack/react-router", "@tanstack/solid-router"]],
@@ -20,7 +20,7 @@ async function packageJson(dir) {
   try { return JSON.parse(await readFile(join(dir, "package.json"), "utf8")); } catch { return null; }
 }
 
-export function frameworksOf(pkg) {
+function frameworksOf(pkg) {
   const deps = { ...pkg?.dependencies, ...pkg?.devDependencies, ...pkg?.peerDependencies };
   return FRAMEWORKS.filter(([, names]) => names.some((name) => Object.hasOwn(deps, name))).map(([name]) => name);
 }

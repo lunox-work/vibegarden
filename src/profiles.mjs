@@ -5,11 +5,10 @@
 // with no touch or mobile emulation, so a layout's own breakpoints decide
 // what shows. Each slot ends with an outcome, and an image is named only
 // once its file exists
-import { createHash } from "node:crypto";
-import { mkdir, stat } from "node:fs/promises";
+import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { contextOptions, launchBrowser } from "./browser.mjs";
-import { firstLine } from "./util.mjs";
+import { firstLine, hasFile, shortHash } from "./util.mjs";
 import { routeResolver } from "./graph.mjs";
 import { guardWrites } from "./tests/run.mjs";
 import { recordElements } from "./elements.mjs";
@@ -20,15 +19,13 @@ export const PROFILES = [
   { name: "phone", viewport: { width: 390, height: 844 } },
 ];
 const READY_MS = 5000;
-const hash = (value) => createHash("sha1").update(value).digest("hex").slice(0, 10);
-const exists = (path) => stat(path).then((s) => s.size > 0, () => false);
 const pathOf = (url) => new URL(url).pathname.replace(/\/+$/, "") || "/";
 
 // The pages to capture: one per journey and route, at the first concrete
 // address the crawl opened for it (/items/1 for /items/:id), so two runs
 // from the same data pick the same one. Interface states and sign-in gates
 // stay out: a tab or a dialog belongs to a test's replay
-export function captureTargets(run, routes = []) {
+function captureTargets(run, routes = []) {
   const routeFor = routeResolver(routes);
   const seen = new Set(), targets = [];
   for (const node of run.nodes) {
@@ -63,9 +60,9 @@ export async function captureOne(browser, { node, evidence }, profile, { out, ro
       if (!(await heading.waitFor({ state: "visible", timeout: READY_MS }).then(() => true, () => false))) missing.push(`“${node.label}” didn't show within ${READY_MS / 1000} s`);
     }
     if (missing.length) return { status: "timeout", reason: missing.join("; ") };
-    const shot = shotName?.(profile) ?? `shots/${role}-${hash(node.path)}-${profile.name}.png`.replace(/[^a-z0-9_./-]/gi, "-");
+    const shot = shotName?.(profile) ?? `shots/${role}-${shortHash(node.path)}-${profile.name}.png`.replace(/[^a-z0-9_./-]/gi, "-");
     await page.screenshot({ path: join(out, shot), animations: "disabled" });
-    if (!(await exists(join(out, shot)))) return { status: "failed", reason: "The screenshot wasn't saved" };
+    if (!(await hasFile(join(out, shot)))) return { status: "failed", reason: "The screenshot wasn't saved" };
     return { status: "captured", screenshot: shot, elements: await recordElements(page, root) };
   } catch (error) {
     return { status: "failed", reason: firstLine(error) };
@@ -82,7 +79,7 @@ export async function captureProfiles({ runs, routes = [], configured = [], out,
   for (const run of runs) {
     const storageState = configured.find((r) => r.name === run.role)?.storageState;
     for (const target of captureTargets(run, routes)) {
-      const desktop = target.evidence.screenshot && (await exists(join(out, target.evidence.screenshot)));
+      const desktop = target.evidence.screenshot && (await hasFile(join(out, target.evidence.screenshot)));
       target.evidence.profiles = desktop ? { desktop: target.evidence.screenshot } : {};
       target.evidence.outcomes = { desktop: desktop ? { status: "captured" } : { status: "failed", reason: "The crawl's screenshot wasn't saved" } };
       for (const profile of PROFILES.slice(1)) jobs.push({ target, profile, role: run.role, storageState });

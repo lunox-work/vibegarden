@@ -18,12 +18,11 @@ const stationEls = new Map(), hopEls = new Map();
 let tubeShown = null;
 const tubeSize = { w: 0, h: 0 };
 
-// Sizes by card width: a phone's card has no room for names
+// Sizes by card width: the medium card, or a phone's, which has no room
+// for names
 const tubeSizes = (w) => (w < 180
-  ? { names: false, maxIn: 2, maxOut: 3, gap: 4.4, r: 2.4, rHere: 4.8, rail: 3.7, outRail: 3.2, lane: 36, pad: 10, font: 0, top: 12, fan: 28, lift: 0, caps: false }
-  : w < 250
-    ? { names: true, maxIn: 2, maxOut: 3, gap: 4.9, r: 3.1, rHere: 5.8, rail: 4.1, outRail: 3.6, lane: 70, pad: 12, font: 10, top: 32, fan: 40, lift: 8, caps: false }
-    : { names: true, maxIn: 3, maxOut: 4, gap: 5.6, r: 3.5, rHere: 6.4, rail: 4.5, outRail: 4, lane: 84, pad: 14, font: 11, top: 52, fan: 60, lift: 12, caps: true });
+  ? { names: false, maxIn: 2, maxOut: 3, gap: 4.4, r: 2.4, rHere: 4.8, rail: 3.7, outRail: 3.2, lane: 36, pad: 10, font: 0, top: 12, fan: 28, lift: 0 }
+  : { names: true, maxIn: 2, maxOut: 3, gap: 4.9, r: 3.1, rHere: 5.8, rail: 4.1, outRail: 3.6, lane: 70, pad: 12, font: 10, top: 32, fan: 40, lift: 8 });
 
 // The pages the browser went from to this one: the tree's way first, then
 // the rest by how near the root they are. A page whose own way passes
@@ -102,20 +101,6 @@ function fitName(text, px, weight, max) {
   return s.length > 1 ? s.trimEnd() + "…" : "";
 }
 
-// A path too long for its room keeps its first and last parts:
-// /dashboard/…/runs/:runId
-function fitPath(path, px, max) {
-  tubeMeasure.font = `400 ${px}px ui-monospace,SFMono-Regular,Menlo,monospace`;
-  const fits = (s) => tubeMeasure.measureText(s).width <= max;
-  if (fits(path)) return path;
-  const segs = path.split("/").filter(Boolean);
-  for (let keep = segs.length - 2; keep >= 1; keep--) {
-    const s = `/${segs[0]}/…/${segs.slice(segs.length - keep).join("/")}`;
-    if (fits(s)) return s;
-  }
-  for (let keep = segs.length - 1; keep >= 1; keep--) { const s = `/…/${segs.slice(segs.length - keep).join("/")}`; if (fits(s)) return s; }
-  return fitName(path, px, 400, max);
-}
 // The batch of earlier stops shown while this page's map is open
 let wayPage = 0;
 
@@ -144,7 +129,7 @@ function tubeLayout(target, w, h) {
   // the outer ones stop a tier lower, so each name sits beside its line's
   // end, outwards, over the shorter lines, and never needs cutting. Every
   // page is shown while the ways in keep a readable row height
-  const tierH = S.font + 7, yTop = S.caps ? 36 : 14, rise = 10, edgeOut = S.r + 6;
+  const tierH = S.font + 7, yTop = 14, rise = 10, edgeOut = S.r + 6;
   const fanFoot = (k) => yTop + (Math.ceil(k / 2) - 1) * tierH + rise + S.lift + m;
   let outs = outsAll.slice(0, S.maxOut);
   if (S.names) {
@@ -188,7 +173,7 @@ function tubeLayout(target, w, h) {
   const pinNearest = !outs.length;
   if (rows > (pinNearest ? 2 : 1)) {
     const nearest = rows - 1;
-    const yNear = yT + Math.max(pinNearest ? step : 0, S.caps ? tight : S.names ? 16 : 12);
+    const yNear = yT + Math.max(pinNearest ? step : 0, S.names ? 16 : 12);
     const room = yRoot - yNear;
     const height = (v, gap) => v.slice(1).reduce((sum, b, j) => sum + gap(v[j], b), 0);
     const mid = vis.slice(1, -1).reverse();
@@ -317,7 +302,7 @@ function tubeLayout(target, w, h) {
       : st.shape === "end" ? { x: -bar / 2, y: -lw / 2, w: bar, h: lw, rx: lw / 2 }
       : { x: left ? -tick : 0, y: -lw / 2, w: tick, h: lw, rx: lw / 2 };
     st.edge = st.shape === "tick" ? tick + 4 : st.shape === "end" ? bar / 2 + 4 : st.half + r + 5;
-    st.name = ""; st.sub = "";
+    st.name = "";
     if (!S.names) continue;
     const label = st.page.label;
     if (st.kind === "next") { st.name = fitName(label, S.font, 400, st.room); continue; }
@@ -327,12 +312,10 @@ function tubeLayout(target, w, h) {
     const blocks = xsHere.filter((x) => (left ? x < start + 1 : x > start - 1)).map((x) => Math.abs(x - start) - 6);
     const room = Math.min(left ? start - 6 : w - 6 - start, ...blocks);
     st.name = fitName(label, px, bold ? 600 : 400, room);
-    if (bold && S.caps && st.page.path !== "/") st.sub = fitPath(st.page.path, S.font - 1.5, room);
   }
-  // Which way is which, in small capitals at the left edge
+  // What the card has no room to draw, counted in its corners
   const notes = [];
-  if (S.caps && outs.length) notes.push({ x: S.pad - 4, y: 14, anchor: "start", text: moreOut ? `Leads to · ${moreOut} more` : "Leads to", cls: "tube-cap" });
-  else if (S.names && moreOut) notes.push({ x: w - S.pad, y: yTop, anchor: "end", text: `${moreOut} more` });
+  if (S.names && moreOut) notes.push({ x: w - S.pad, y: yTop, anchor: "end", text: `${moreOut} more` });
   if (blocks.length) {
     tubeMeasure.font = `600 10px ${getComputedStyle(tubeSvg).fontFamily}`;
     for (const bl of blocks) {
@@ -346,8 +329,7 @@ function tubeLayout(target, w, h) {
   }
   if (routes.length && S.names) {
     const k = ins.length - routes.length;
-    if (S.caps) notes.push({ x: S.pad - 4, y: h - 12, anchor: "start", text: k ? `Ways in · ${k} more` : "Ways in", cls: "tube-cap" });
-    else if (k) notes.push({ x: S.pad - 4, y: h - 8, anchor: "start", text: `${k} more way${k === 1 ? "" : "s"} in` });
+    if (k) notes.push({ x: S.pad - 4, y: h - 8, anchor: "start", text: `${k} more way${k === 1 ? "" : "s"} in` });
   }
   return { stations: list, hops, notes, here, S };
 }
@@ -384,9 +366,9 @@ function renderTube() {
       g = svgEl("g", "tube-st");
       g.setAttribute("role", "button");
       g.setAttribute("tabindex", "0");
-      const inner = svgEl("g", "tube-st-in"), hit = svgEl("circle", "tube-hit"), dot = svgEl("rect", "tube-dot"), name = svgEl("text", "tube-name"), sub = svgEl("text", "tube-path"), tip = svgEl("title");
+      const inner = svgEl("g", "tube-st-in"), hit = svgEl("circle", "tube-hit"), dot = svgEl("rect", "tube-dot"), name = svgEl("text", "tube-name"), tip = svgEl("title");
       hit.setAttribute("r", 11);
-      inner.append(hit, dot, name, sub);
+      inner.append(hit, dot, name);
       g.append(tip, inner);
       const id = st.page.id;
       // A station opens that page's own map, even a page on this replay
@@ -405,16 +387,14 @@ function renderTube() {
     g.setAttribute("aria-label", st.kind === "here" ? `${st.page.label}, open` : `${st.page.label}: open its way`);
     g.firstChild.textContent = `${st.page.label} · ${st.page.path}`;
     g.style.transform = `translate(${st.x}px,${st.y}px)`;
-    const dot = g.querySelector(".tube-dot"), name = g.querySelector(".tube-name"), sub = g.querySelector(".tube-path");
+    const dot = g.querySelector(".tube-dot"), name = g.querySelector(".tube-name");
     const b = st.box;
     for (const [k, v] of [["x", b.x], ["y", b.y], ["width", b.w], ["height", b.h], ["rx", b.rx]]) dot.style[k] = `${v}px`;
     name.textContent = st.name;
-    sub.textContent = st.sub;
     if (st.side === "up") { name.setAttribute("x", 0); name.setAttribute("y", -st.r - 8); name.setAttribute("text-anchor", "middle"); }
     else {
       const e = st.side === "left" ? -st.edge : st.edge, anchor = st.side === "left" ? "end" : "start";
-      name.setAttribute("x", e); name.setAttribute("y", st.sub ? -6 : 0); name.setAttribute("text-anchor", anchor);
-      sub.setAttribute("x", e); sub.setAttribute("y", 8); sub.setAttribute("text-anchor", anchor);
+      name.setAttribute("x", e); name.setAttribute("y", 0); name.setAttribute("text-anchor", anchor);
     }
   }
   for (const [id, g] of stationEls) if (!liveSt.has(id) && !g.classList.contains("leave")) {
@@ -457,7 +437,7 @@ function renderTube() {
   const notes = $("tubeNotes");
   const focusDirection = document.activeElement?.closest?.(".tube-more")?.dataset.direction;
   notes.replaceChildren(...map.notes.map((nt) => {
-    const t = svgEl("text", nt.to == null ? nt.cls ?? "tube-note" : "tube-more");
+    const t = svgEl("text", nt.to == null ? "tube-note" : "tube-more");
     t.setAttribute("x", nt.x); t.setAttribute("y", nt.y); t.setAttribute("text-anchor", nt.anchor); t.textContent = nt.text;
     if (nt.to != null) {
       const showPage = () => { wayPage = nt.to; renderTube(); };
@@ -506,11 +486,8 @@ function placeHere(map = tubeMap) {
 const yahTag = tubeHere.querySelector(".tube-yah");
 function placeYouAreHere(st, map) {
   const text = yahTag.querySelector("text"), tag = yahTag.querySelector(".tag");
-  // A medium card, without captions, takes a smaller tag
-  const small = !map.S.caps;
-  yahTag.classList.toggle("small", small);
   const tw = map.S.names ? text.getBBox().width : 0;
-  const pw = tw + (small ? 9 : 12), hh = small ? 6.5 : 7.5, rr = 3, a = 3.5, off = st.half + st.r + 3;
+  const pw = tw + 9, hh = 6.5, rr = 3, a = 3.5, off = st.half + st.r + 3;
   const fitsLeft = st.x - off - a - pw >= 4, fitsRight = st.x + off + a + pw <= tubeSize.w - 4;
   const side = st.side === "left" ? (fitsRight ? 1 : fitsLeft ? -1 : 0) : fitsLeft ? -1 : fitsRight ? 1 : 0;
   yahTag.classList.toggle("off", !tw || !side);

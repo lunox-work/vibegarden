@@ -6,7 +6,7 @@ import { mkdtemp, mkdir, writeFile, chmod, readdir, readFile, realpath, rm } fro
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawn } from "node:child_process";
-import { HELP, TEST_USAGE, USAGE, carryHistory, pagesLine, parseArgs, resetRunner, runJson, shouldOpen, strictFailures, suitePaths, summaryLines, wantsLive } from "../src/cli.mjs";
+import { HELP, TEST_USAGE, USAGE, carryHistory, parseArgs, resetRunner, runJson, shouldOpen, strictFailures, suitePaths, summaryLines, wantsLive } from "../src/cli.mjs";
 
 test("arguments: the repo, value flags, switches and defaults", () => {
   const o = parseArgs(["app", "--url", "http://localhost:5175", "--max-pages", "5", "--allow-writes"], "test");
@@ -228,7 +228,7 @@ test("--json prints the run as data; the app's .vibegarden folder is only read",
   assert.equal(data.tree, join(await realpath(temp), "out", "index.html"));
   assert.equal(data.tests.problems, 1);
   assert.equal(data.run.full, false);
-  assert.equal(data.pages, null);
+  assert.equal("pages" in data, false);
   assert.deepEqual(await readdir(join(repo, ".vibegarden")), ["tests.generated.json"]);
   assert.equal(await readFile(join(repo, ".vibegarden", "tests.generated.json"), "utf8"), suite);
 });
@@ -253,17 +253,16 @@ test("a bare run goes live for a person at a terminal, or when --live asks", () 
   assert.equal(parseArgs(["--json", "--open"]).open, "always", "unless asked");
 });
 
-test("the JSON run and the pages line say what the summary says", () => {
+test("the JSON run says what the summary says", () => {
   const page = { id: "p", type: "page", role: "guest", path: "/items", label: "Items" };
   const t = (status, extra) => ({ type: "test", role: "guest", page: "p", path: "/items", test: `items.${status}`, label: "Saving works", status, ...extra });
   const graph = { roles: [{ name: "guest", label: "Visitor", status: "observed" }], testProblems: [], repoTests: { unplaced: [1, 2] },
     nodes: [page, t("passed", { flaky: true }), t("failed", { broken: { saw: "Couldn't find the “Save” button after 10 s" } }), t("missing")], run: { full: true }, changes: [{ kind: "broke" }] };
-  const data = runJson({ out: "/o", graph, stopped: [] }, { file: "/o/pages/pages-abc.vibegarden.json" });
+  const data = runJson({ out: "/o", graph, stopped: [] });
   assert.deepEqual(data.tests, { works: 1, broken: 1, pending: 1, unplaced: 2, problems: 0 });
   assert.deepEqual(data.broken, [{ id: "items.failed", test: "Saving works", name: "Saving works", page: "Items", path: "/items", journey: "Visitor", why: "Couldn't find the “Save” button after 10 s" }]);
   assert.deepEqual(data.failedOnce.map((x) => x.id), ["items.passed"]);
-  assert.deepEqual([data.pages, data.changes], ["/o/pages/pages-abc.vibegarden.json", [{ kind: "broke" }]]);
-  assert.equal(pagesLine({ file: "/o/pages/p.vibegarden.json", bytes: 1_200_000 }), "Pages: /o/pages/p.vibegarden.json (1.2 MB; for a builder's preview, choose it with Open a change)");
+  assert.deepEqual(data.changes, [{ kind: "broke" }]);
 });
 
 test("--open opens the tree from a pipe; --strict still never does", () => {

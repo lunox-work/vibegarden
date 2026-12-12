@@ -10,16 +10,16 @@
 // copy whose owner was killed
 import { execFile, execFileSync, spawn } from "node:child_process";
 import { promisify } from "node:util";
-import { createServer } from "node:net";
 import { rmSync } from "node:fs";
 import { copyFile, lstat, mkdir, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
+import { LOCKFILES } from "./suite-paths.mjs";
+import { alive, freePort } from "./util.mjs";
 
 const exec = promisify(execFile);
 const git = (repo, ...args) => exec("git", ["--no-optional-locks", "-C", repo, ...args], { maxBuffer: 64 * 1024 * 1024 });
-export const COPY_WAIT_MS = 60000;
+const COPY_WAIT_MS = 60000;
 const INSTALL_MS = 10 * 60000;
-const LOCKFILES = ["package-lock.json", "npm-shrinkwrap.json", "pnpm-lock.yaml", "yarn.lock", "bun.lock", "bun.lockb"];
 
 // <rev> → its commit, or the sentence saying there is none
 export async function resolveCommit(repo, rev) {
@@ -31,10 +31,6 @@ export async function resolveCommit(repo, rev) {
   throw new Error(`No commit ${rev} in this repository.`);
 }
 
-const alive = (pid) => {
-  if (!pid) return false;
-  try { process.kill(pid, 0); return true; } catch (error) { return error.code === "EPERM"; }
-};
 const killGroup = (pid, signal) => { try { process.kill(process.platform === "win32" ? pid : -pid, signal); } catch {} };
 
 async function removeCopy(repo, path) {
@@ -68,13 +64,6 @@ export async function sweepCopies(out) {
   }
   return removed;
 }
-
-const freePort = () => new Promise((resolve, reject) => {
-  const server = createServer();
-  server.unref();
-  server.on("error", reject);
-  server.listen(0, "127.0.0.1", () => { const { port } = server.address(); server.close(() => resolve(port)); });
-});
 
 // The app's environment files that git doesn't track (.env, .env.local, …),
 // at the same places in the copy. Never printed
@@ -120,7 +109,7 @@ async function install(command, cwd, short) {
 async function dependencies({ repo, path, appRel, installCommand, short }) {
   const folders = [...new Set([appRel || "", ""])];
   let differ = false;
-  for (const folder of folders) for (const lock of LOCKFILES) {
+  for (const folder of folders) for (const [lock] of LOCKFILES) {
     const [now, then] = await Promise.all([readOrNull(join(repo, folder, lock)), readOrNull(join(path, folder, lock))]);
     if ((now === null) !== (then === null) || (now && !now.equals(then))) differ = true;
   }

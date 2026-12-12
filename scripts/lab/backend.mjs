@@ -23,9 +23,10 @@ import { createHash } from "node:crypto";
 import { appendFileSync, readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { join } from "node:path";
+import { options } from "../args.mjs";
 
 const argv = process.argv.slice(2);
-const opt = (name, fallback = null) => { const i = argv.indexOf(name); return i >= 0 ? argv[i + 1] : fallback; };
+const { opt } = options(argv);
 const port = Number(opt("--port", "5241"));
 const seed = opt("--seed");
 const log = opt("--log");
@@ -129,8 +130,7 @@ function realtime(req, socket) {
 }
 
 createServer((req, res) => {
-  let body = "";
-  req.on("data", (b) => { body += b; });
+  req.resume(); // bodies are never read; drain them so "end" fires
   req.on("end", () => {
     const [status, data = null, headers = {}] = answer(req);
     logLine({ method: req.method, path: req.url, status });

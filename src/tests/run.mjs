@@ -9,7 +9,7 @@ import { mkdir, mkdtemp, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { captionFilter, captionValue, webVtt } from "../captions.mjs";
 import { contextOptions, launchBrowser } from "../browser.mjs";
-import { LOCAL_HOSTS, firstLine, isLocalUrl } from "../util.mjs";
+import { firstLine, isLocalUrl, LOCAL_HOSTS, quote } from "../util.mjs";
 import { CHECKS } from "./validate.mjs";
 import { NOT_RUN, patternThing, plainBlockedWrite, plainCheck, plainExpect, plainStepError, plainTimeLimit } from "./plain.mjs";
 
@@ -33,7 +33,6 @@ export function notRunReason(s, { baseUrl, roles = [], allowWrites = false }) {
 }
 
 // ---------- Plain words, for the replay caption and the report -------------------------------------
-const quote = (v) => `“${v}”`;
 const nameOf = (t) => t.name ?? t.label ?? t.text ?? t.placeholder ?? t.role;
 const describe = (t) => t.role ? (t.name ? `${t.role} ${quote(t.name)}` : t.role) : t.label ? `field ${quote(t.label)}` : t.text ? `text ${quote(t.text)}` : `field with placeholder ${quote(t.placeholder)}`;
 
@@ -189,7 +188,7 @@ async function prepare(context, s, { settings }, watch) {
 // a request cancelled by leaving the page is not the app's doing; Chromium's
 // own "Failed to load resource" console line repeats a request already
 // counted. Repeats fold into a count, and the list is capped
-export const PROBLEM_CAP = 20;
+const PROBLEM_CAP = 20;
 const LOCAL_ADDRESS = /\bhttps?:\/\/(?:localhost|127\.0\.0\.1|\[::1\]|0\.0\.0\.0)(?::\d+)?/g;
 // Two problems are the same when they differ only in numbers and local
 // addresses: ids, ports, line numbers
@@ -375,6 +374,17 @@ async function runOne(browser, s, { baseUrl, roles, stepMs, testMs, expectMs, pa
       page = await open({ ...options, recordVideo: { dir, size: options.viewport } });
       video = await page.video()?.path();
       if (!video) r.clipError = "The browser did not provide a recording.";
+      // A clip's clock starts at the first frame the browser hands the
+      // recorder. Left alone that is the app's first paint, however long the
+      // first page takes, and every step would be timed that much late
+      // against its clip. A picture taken now is that first frame, so the
+      // steps are timed from here. On a busy machine the recorder now and
+      // then isn't ready for it (1 in 80), so a second follows
+      else {
+        await page.screenshot().catch(() => {});
+        started = performance.now();
+        await page.screenshot().catch(() => {});
+      }
     } catch (error) {
       if (error.setup) throw error;
       r.clipError = firstLine(error);

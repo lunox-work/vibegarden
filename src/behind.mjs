@@ -23,9 +23,8 @@
 import ts from "typescript";
 import { resolveImport } from "./routes/imports.mjs";
 import { bracketSegment, isGroup } from "./routes/paths.mjs";
-import { isSource } from "./source-files.mjs";
+import { isSource, SOURCE } from "./source-files.mjs";
 
-const SCRIPT = /\.[cm]?[jt]sx?$/;
 // A template's ${...}: matches a parameter, never a fixed segment
 const HOLE = "\u0000";
 const segs = (path) => path.split("/").filter(Boolean);
@@ -36,7 +35,7 @@ const segs = (path) => path.split("/").filter(Boolean);
 function fileRoutes(files) {
   const out = [];
   for (const f of files) {
-    if (!SCRIPT.test(f) || !isSource(f)) continue;
+    if (!isSource(f)) continue;
     let m = /^(?:src\/)?app\/(.*?)\/?route\.[cm]?[jt]sx?$/.exec(f);
     if (m) {
       const parts = m[1].split("/").filter((p) => p && !isGroup(p) && !p.startsWith("@") && !p.startsWith("_"));
@@ -60,7 +59,7 @@ const VERBS = new Set(["get", "post", "put", "patch", "delete", "all", "head", "
 async function serverRoutes(ctx, files) {
   const out = [];
   for (const f of files) {
-    if (!SCRIPT.test(f) || !isSource(f)) continue;
+    if (!isSource(f)) continue;
     const text = await ctx.read(f);
     if (!text || !SERVER_LIB.test(text)) continue;
     const source = ts.createSourceFile(f, text, ts.ScriptTarget.Latest, true);
@@ -129,7 +128,7 @@ export async function backendParts(ctx, pageReach = new Set()) {
   const imports = new Map();
   async function importsOf(file) {
     if (!imports.has(file)) {
-      const text = SCRIPT.test(file) ? await ctx.read(file) : null;
+      const text = SOURCE.test(file) ? await ctx.read(file) : null;
       const targets = [];
       if (text) for (const { fileName } of ts.preProcessFile(text, true, true).importedFiles) {
         const target = resolveImport(file, fileName, has, ctx.aliases ?? []);
@@ -217,9 +216,9 @@ const RPC = /\.\s*rpc\s*(?:<[^>]*>)?\s*\(\s*["'`]([\w-]+)["'`]/g;
 const FUNCTION_URL = /\/functions\/v1\/([\w-]+)/;
 
 // The parts one file's code calls, as keys "kind:name"
-export async function callsIn(ctx, file, parts) {
+async function callsIn(ctx, file, parts) {
   const found = new Set();
-  if (!SCRIPT.test(file)) return found;
+  if (!SOURCE.test(file)) return found;
   const text = await ctx.read(file);
   if (!text) return found;
   const apis = parts.filter((p) => p.kind === "api"), byKey = new Set(parts.map((p) => `${p.kind}:${p.name}`));

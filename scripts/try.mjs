@@ -16,21 +16,22 @@
 // init wrote, on the dev server, and on the version that was installed. Only
 // the registry npx and init's npm install read from differs. The app's own
 // dev server runs against the lab's stand-in backend, never its hosted one.
-import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
-import { createServer } from "node:net";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { readPairs } from "../src/pairs.mjs";
+import { freePort } from "../src/util.mjs";
+import { options } from "./args.mjs";
 
 const VERDACCIO = "verdaccio@6.11.4"; // 7.x needs Node 24
 const PROMPT = "Make one small change a visitor can see on the home page, your pick, and show it to me before and after.";
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
 const argv = process.argv.slice(2);
-const flag = (name) => argv.includes(name);
+const { flag } = options(argv);
 const known = new Set(["--published", "--agent", "--open", "--help", "-h"]);
 const unknown = argv.filter((a) => !known.has(a));
 if (flag("--help") || flag("-h") || unknown.length) {
@@ -80,9 +81,6 @@ function background(cmd, args, { cwd, env }) {
   children.add(child);
   return { child, tail: () => tail };
 }
-const freePort = () => new Promise((done) => {
-  const server = createServer().listen(0, "127.0.0.1", () => { const { port } = server.address(); server.close(() => done(port)); });
-});
 async function waitFor(url, seconds, proc) {
   for (let i = 0; i < seconds * 4; i++) {
     if (proc?.child.exitCode != null) return false;

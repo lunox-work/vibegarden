@@ -1,22 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { mkdtemp, mkdir, writeFile, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { scanRepository } from "../src/scan.mjs";
 import { findTests } from "../src/found/index.mjs";
 import { pathOf } from "../src/found/place.mjs";
 import { buildGraph } from "../src/graph.mjs";
+import { tempFolder } from "./fixtures/folder.mjs";
 
-async function repo(t, files) {
-  const root = await mkdtemp(join(tmpdir(), "vibegarden-found-"));
-  t.after(() => rm(root, { recursive: true, force: true }));
-  for (const [path, content] of Object.entries(files)) {
-    await mkdir(join(root, path, ".."), { recursive: true });
-    await writeFile(join(root, path), typeof content === "string" ? content : JSON.stringify(content));
-  }
-  return root;
-}
+const repo = (t, files) => tempFolder(t, "found", files);
 const page = "export default function Page() { return null; }\n";
 // A small React Router app: four pages, a shared Button, a card only the
 // projects page uses, and a helper nothing renders

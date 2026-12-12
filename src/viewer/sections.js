@@ -125,8 +125,7 @@ function tube(path, s, t0, t1, start, end, shift = 0, scale = 1) {
   path.closePath();
 }
 
-// Pages can be picked from the wood whenever the tree is on show: the full
-// view, or the card, which is always a map of the whole tree
+// Pages can be picked from the wood once the tree has grown and has pages
 const sectionsLive = () => pointsShown && model && !model.empty;
 
 // The page whose stretch is under a screen point. What is hit is what is

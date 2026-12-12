@@ -1,19 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { mkdtemp, mkdir, writeFile, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { scanRepository } from "../src/scan.mjs";
+import { tempFolder } from "./fixtures/folder.mjs";
 
-async function repo(t, files) {
-  const root = await mkdtemp(join(tmpdir(), "vibegarden-scan-"));
-  t.after(() => rm(root, { recursive: true, force: true }));
-  for (const [path, content] of Object.entries(files)) {
-    await mkdir(join(root, path, ".."), { recursive: true });
-    await writeFile(join(root, path), content);
-  }
-  return root;
-}
+const repo = (t, files) => tempFolder(t, "scan", files);
 
 test("routes come from app code with file and line; test sources and endpoints are skipped", async (t) => {
   const root = await repo(t, {

@@ -3,11 +3,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { spawn } from "node:child_process";
-import { mkdtemp, mkdir, readFile, realpath, rm, utimes, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { readFile, utimes } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { appSourceFile, BATCH_MS, EDIT_REASON, editDecision, recordingCommand, runHook, STOP_ANSWER, stopAnswer, sourceFiles, startCommand, START_PLACEHOLDER, stopDecision, turnFile } from "../src/hooks.mjs";
+import { tempFolder } from "./fixtures/folder.mjs";
 
 const T0 = Date.parse("2026-12-10T03:00:00.000Z");
 const iso = (ms) => new Date(ms).toISOString();
@@ -120,15 +120,7 @@ test("bash: the recording commands are approved in their exact shapes, and nothi
 });
 
 // ---------- Reading the app --------------------------------------------------------------------
-async function folder(t, files = {}) {
-  const root = await realpath(await mkdtemp(join(tmpdir(), "vibegarden-hooks-")));
-  t.after(() => rm(root, { recursive: true, force: true }));
-  for (const [path, content] of Object.entries(files)) {
-    await mkdir(join(root, path, ".."), { recursive: true });
-    await writeFile(join(root, path), typeof content === "string" ? content : JSON.stringify(content));
-  }
-  return root;
-}
+const folder = (t, files) => tempFolder(t, "hooks", files);
 
 test("the app's source files and the command that starts a copy of it", async (t) => {
   const app = await folder(t, { "src/App.tsx": "", "src/a.test.ts": "", "node_modules/x/i.js": "", ".vibegarden/tests.generated.json": "{}", "dist/m.js": "", "README.md": "", "vite.config.ts": "" });
@@ -239,5 +231,5 @@ test("the hook loads no typescript and nothing heavy: node: modules and small lo
   await visit(SCRIPT);
   assert.deepEqual(outside, []);
   const names = [...seen].map((p) => p.slice(p.lastIndexOf("/src/") + 1 || p.lastIndexOf("/bin/") + 1)).sort();
-  assert.deepEqual(names, ["bin/hook.mjs", "src/hooks.mjs", "src/pairs.mjs", "src/source-files.mjs", "src/suite-paths.mjs"]);
+  assert.deepEqual(names, ["bin/hook.mjs", "src/hooks.mjs", "src/pairs.mjs", "src/source-files.mjs", "src/suite-paths.mjs", "src/util.mjs"]);
 });

@@ -3,7 +3,6 @@
 // 10 s", not "locator.click: Timeout 10000ms exceeded". The raw error is
 // kept beside the sentence for the agent. Also the names journeys are
 // shown by.
-// Spec: docs/specs/2026-12-06-recorded-leaves-and-history-design.md
 
 const quote = (v) => `“${v}”`;
 const cap = (s) => s[0].toUpperCase() + s.slice(1);
@@ -12,7 +11,7 @@ const ROLE_NOUN = { textbox: "field", searchbox: "search box", combobox: "dropdo
 const noun = (role) => ROLE_NOUN[role] ?? role;
 
 // "the “Save” button", "the “Email” field", "the text “Saved”"
-export function targetText(t) {
+function targetText(t) {
   if (!t) return "it";
   if (t.role) return t.name ? `the ${quote(t.name)} ${noun(t.role)}` : `the ${noun(t.role)}`;
   if (t.label) return `the ${quote(t.label)} field`;

@@ -1,6 +1,7 @@
 # The lab: a real app-builder app inside this checkout
 
-Status: built 2026-12-11 (uncommitted): `npm run lab` with reset, time travel, the linked newcomer path and the history index; `npm run try` runs on a temporary clone of the lab's mirror. Not yet done: one real agent session in the lab, and retiring the old test app (on the owner's word).
+Status: built 2026-12-11: `npm run lab` with reset, time travel, the linked newcomer path and the history index; `npm run try` runs on a temporary clone of the lab's mirror. Not yet done: one real agent session in the lab, and retiring the old test app (on the owner's word).
+Since then: the lab's garden has a Dev panel, on only with `VIBEGARDEN_DEVTOOLS=1` since 2026-12-12 (2026-12-11, `src/viewer/dev.js`, `src/host/dev-tools.mjs`): start from zero, restart, retake pictures, rebuild the history index and reset the lab from the page, with each stage's timing, the engine's log and an inspector. See [development](../development.md#the-lab).
 
 ## Why
 
@@ -61,7 +62,7 @@ On a public Lovable export: Vite 5, React Router, Supabase, 16 routes, no tests,
 - Checkouts under the running server: the garden went from 10 to 12 to 15 pages across four commits from three months, without a restart. A commit from before the last lockfile change rendered on the newer install.
 - A saved viewer file reloaded an open replay in 239 ms and came back to the same page.
 - The garden's own pictures from a clean output folder: 14 Visitor pages in about 20 s, all three sizes in about 31 s. Two clean passes gave 18 of 20 pictures byte for byte; the other two differ in bytes, not to the eye.
-- The hosted backend received nothing. The stand-in received only reads (and refused realtime, which the client retries: one console error per retry, to quiet in Phase 1).
+- The hosted backend received nothing. The stand-in received only reads (and refused realtime, which the client retried with one console error each time; the stand-in has accepted it since Phase 1).
 
 What the app showed about Vibegarden, to fix outside the lab: a page answering 500 was pictured as captured and kept; three pages that send a signed-out visitor to sign in were pictured before the redirect; a Signed-in journey is guessed for this Supabase app, which known-issues says doesn't happen.
 
@@ -90,12 +91,12 @@ On the pinned export: 284 steps in about 53 s; 265 replies, 5 hand edits, 4 visu
 
 - The app lives in an ignored folder with its address in an untracked file, not a submodule or a tracked address: this repository names no other project.
 - A read-only stand-in, not the hosted project, ever. A local Supabase from the app's own migrations comes after Vibegarden can hold a Supabase sign-in; it would give signed-in pages and each commit's schema, at the cost of Docker and slower resets.
-- The synthetic sample (`test/fixtures/sample-graph.mjs`) stays under the automated viewer tests: it holds states a real app can't give on demand (every result, a fold at 13 leaves, behaviours, a recorded clip). By-eye checks move to the lab.
+- The synthetic sample (`test/fixtures/sample-graph.mjs`) stays under the automated viewer tests: it holds states a real app can't give on demand (every result, a fold at 13 leaves, behaviours, a recorded clip). By-eye checks of a viewer change happen in both: in the lab for how it sits on a real app, on the sample preview (`npm run preview`) for those states.
 - What only the old test app had (cookie sign-in with roles, planted bugs, the app's own tests) is not ported. Real one-page fixes in the history stand in for planted bugs.
 
 ## Open
 
 - Signed-out only until Vibegarden can hold a Supabase session: 5 of 16 pages open for a visitor.
-- The stand-in ignores filters and saves nothing; seeds are fixed rows with fixed ids and dates.
+- The stand-in keeps only the `eq.` and `in.` filters and `limit`, and saves nothing; seeds are fixed rows with fixed ids and dates.
 - Map tiles, marker icons and web fonts come from public hosts; stub them in the recording browser if pictures drift.
 - The first commits of the history (the template, day-one fixes) are untried.

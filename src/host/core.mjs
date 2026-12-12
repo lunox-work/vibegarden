@@ -22,7 +22,7 @@
 import { createReadStream, unwatchFile, watch, watchFile } from "node:fs";
 import { readFile, realpath, stat } from "node:fs/promises";
 import { isIP } from "node:net";
-import { dirname, extname, join, relative, resolve, sep } from "node:path";
+import { extname, join, relative, resolve, sep } from "node:path";
 import { Readable, pipeline } from "node:stream";
 import { createGarden } from "../garden.mjs";
 import { renderHtml } from "../render.mjs";
@@ -31,7 +31,8 @@ import { createAgentActions } from "../agents/actions.mjs";
 import { agentResponse } from "./agent-http.mjs";
 import { CHANGE_ID } from "../pairs.mjs";
 import { status } from "../status.mjs";
-import { devMode, watchViewer } from "./dev.mjs";
+import { devMode, devToolsOn, watchViewer } from "./dev.mjs";
+import { createDevTools, DEV_HEADER } from "./dev-tools.mjs";
 
 export const BASE = "/vibegarden";
 export const PREVIEW_NOTICE = "Anyone with this preview link can see this garden.";
@@ -79,7 +80,9 @@ export function createHost({
   agentOptions = process.env.VIBEGARDEN_AGENTS === "1" ? {} : null, appUrl, preview = false,
 } = {}) {
   // Its own pictures only of an app on this machine: never in a builder's preview
-  garden ??= createGarden({ repo, app, out, appUrl, ...(preview ? { pictures: false } : {}) });
+  const working = devMode() && !preview;
+  const tooling = devToolsOn() && !preview;
+  garden ??= createGarden({ repo, app, out, appUrl, timings: tooling, ...(preview ? { pictures: false } : {}) });
   const agents = agentOptions && !preview ? createAgentActions({ repo, app, out, garden, appUrl, ...agentOptions }) : null;
   const started = garden.start();
   started.catch(() => {});
@@ -104,7 +107,8 @@ export function createHost({
   function firstGraph() {
     if (garden.graph) return Promise.resolve(garden.graph);
     let unsubscribe;
-    const first = new Promise((done) => { unsubscribe = garden.subscribe((snapshot) => done(snapshot.graph)); });
+    // A reset's first snapshot has no graph yet: wait for one that does
+    const first = new Promise((done) => { unsubscribe = garden.subscribe((snapshot) => { if (snapshot.graph) done(snapshot.graph); }); });
     return Promise.race([first, started]).finally(unsubscribe);
   }
 
@@ -121,8 +125,15 @@ export function createHost({
   })().catch(() => {}) : Promise.resolve();
   // Working on Vibegarden itself (dev.mjs): pages carry the viewer code's
   // fingerprint, and a save that changes it tells every open page
-  const dev = devMode() && !preview ? watchViewer((id) => { for (const s of streams) s.write(`data: ${JSON.stringify({ stage: garden.stage, notice, dev: id })}\n\n`); }) : null;
-  const eventOf = (s) => `data: ${JSON.stringify({ seq: s.seq, stage: s.stage, notice, graph: s.graph, ...(traffic ? { traffic } : {}), ...(dev ? { dev: dev.id } : {}) })}\n\n`;
+  const dev = working ? watchViewer((id) => { for (const s of streams) s.write(`data: ${JSON.stringify({ stage: garden.stage, notice, dev: id })}\n\n`); }) : null;
+  // And the Dev panel: its actions (dev-tools.mjs), with every snapshot
+  // carrying when each stage began and ended
+  // The token too: a restarted host (the lab after an engine edit) has a new
+  // one, and a page left open picks it up from the stream it reconnects to,
+  // which a page on another site can't read
+  const timings = () => (devTools ? { timeline: garden.timeline, tasks: devTools.tasks, log: garden.log, devToken: devTools.token } : {});
+  const devTools = tooling && out ? createDevTools({ garden, out, push: () => { for (const s of streams) s.write(`data: ${JSON.stringify({ stage: garden.stage, notice, ...timings() })}\n\n`); } }) : null;
+  const eventOf = (s) => `data: ${JSON.stringify({ seq: s.seq, stage: s.stage, notice, graph: s.graph, ...(traffic ? { traffic } : {}), ...(dev ? { dev: dev.id } : {}), ...timings() })}\n\n`;
 
   function route({ method, path, host, address }) {
     if (path !== BASE && !path.startsWith(BASE + "/")) return null;
@@ -131,6 +142,8 @@ export function createHost({
     if (agents && rest.replace(/\/$/, "") === "/agent" && method === "POST") return { type: "agent" };
     const callback = agents && method === "GET" && /^\/agent\/callback\/(lovable|replit)\/?$/.exec(rest);
     if (callback) return { type: "agent-callback", provider: callback[1] };
+    const devAction = devTools && /^\/dev\/([a-z]+)$/.exec(rest)?.[1];
+    if (devAction) return { type: "dev", action: devAction, method };
     if (method !== "GET" && method !== "HEAD") return { type: "not-allowed" };
     if (rest === "" || rest === "/" || rest === "/index.html") return { type: "page" };
     if (rest === "/events" || rest === "/events/") return { type: "events" };
@@ -152,7 +165,7 @@ export function createHost({
   }
 
   const page = async (change = null) => renderHtml((await Promise.all([firstGraph(), trafficReady]))[0], {
-    traffic, live: { events: `${BASE}/events`, media: `${BASE}/media/`, changes: `${BASE}/changes/`, status: `${BASE}/status.json`, ...(change ? { change } : {}), ...(agents ? { agents: { url: `${BASE}/agent`, token: agents.token } } : {}), ...(dev ? { dev: dev.id } : {}) },
+    traffic, live: { events: `${BASE}/events`, media: `${BASE}/media/`, changes: `${BASE}/changes/`, status: `${BASE}/status.json`, ...(change ? { change } : {}), ...(agents ? { agents: { url: `${BASE}/agent`, token: agents.token } } : {}), ...(dev ? { dev: dev.id } : {}), ...(devTools ? { devTools: { url: `${BASE}/dev/`, token: devTools.token, header: DEV_HEADER, lab: devTools.lab } } : {}) },
   });
   // Answers at once, even while the garden is still growing
   const statusBody = async () => JSON.stringify(await status({ graph: garden.graph, out, stage: garden.stage }));
@@ -183,6 +196,11 @@ export function createHost({
         search: url.search, header: (name) => req.headers[name], body: req.iterator({ destroyOnReturn: false }),
       }).then(({ status, type, body }) => send(status, type, body, agentHeaders),
         () => send(500, "text/plain; charset=utf-8", "Vibegarden couldn't handle the action.", agentHeaders));
+      return true;
+    }
+    if (decision.type === "dev") {
+      devTools.respond({ method: req.method, action: decision.action, header: (name) => req.headers[name] })
+        .then(({ status, body }) => send(status, "application/json; charset=utf-8", JSON.stringify(body)), (error) => send(500, "application/json; charset=utf-8", JSON.stringify({ ok: false, message: error.message })));
       return true;
     }
     if (decision.type === "page") { page(decision.change).then((html) => send(200, "text/html; charset=utf-8", html), () => send(TEXT.failed[0], "text/plain; charset=utf-8", TEXT.failed[1])); return true; }
@@ -229,6 +247,10 @@ export function createHost({
         search: url.search, header: (name) => request.headers.get(name), body: request.body,
       });
       return new Response(body, { status, headers: { ...headers(type), ...agentHeaders } });
+    }
+    if (decision.type === "dev") {
+      const { status, body } = await devTools.respond({ method: request.method, action: decision.action, header: (name) => request.headers.get(name) }).catch((error) => ({ status: 500, body: { ok: false, message: error.message } }));
+      return new Response(head ? null : JSON.stringify(body), { status, headers: headers("application/json; charset=utf-8") });
     }
     if (decision.type === "page") {
       try { return new Response(head ? null : await page(decision.change), { headers: headers("text/html; charset=utf-8") }); }

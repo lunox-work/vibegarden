@@ -22,11 +22,11 @@ Open problems found on real-app runs ([first run](runs/2026-12-05-first-real-run
 
 - **Creating test accounts.** The skill says "do not create accounts", but the first real run created two in a throwaway copy's local database to reach the signed-in journeys. Whether the skill may do this, and under what conditions (a local throwaway database only), is undecided.
 
-## Tests
+## Vibegarden's own tests
 
 - **`flow.test.mjs` failed once under load** on 2026-12-05, while two other browser tests and a dev server were running. It passed alone and in later full runs, and the failure output was not kept. If it happens again, keep the output: the explorer's short timeouts (1.5–2.5 s for link and control clicks) are the likely cause.
 - **The saved-clip browser check times out after replay.** After opening the flaky test, it finds the test's heading in a closed Details panel. Reproduced on the engine-only commit and after the live hosts were added.
-- **`change.test` "begin --at says plainly what stops it" times out under load.** Its 3 s limit missed in two full runs on 2026-12-11 with the lab running beside them; alone it passed 20 of 20. *Proposed:* a longer limit for the tests that start a copy.
+- **Two viewer checks that sample an animation halfway miss on a very busy machine.** "night mode … blends the tree and panels on a switch" (the trunk had already reached its night colour) and "a pending leaf is muted at rest …" (not yet at full strength on hover) each failed once on 2026-12-11, in full runs that took 230–250 s instead of the usual 100 s because other work was using the processor. Neither runs with reduced motion. *Proposed:* poll for the halfway state instead of sampling after a fixed wait.
 - **The replay map can fail the phone layout check.** At 390 px the pager and tree button sometimes measure as overlapping after resizing the replay. The check has passed on reruns of the engine-only commit.
 
 ## Last change
@@ -40,7 +40,6 @@ Open problems found on real-app runs ([first run](runs/2026-12-05-first-real-run
 
 ## Changes and sizes
 
-- **A change hasn't been opened in a real Lovable preview yet.** Open a change reads files in the browser, which works in a saved report, a live garden on localhost and a local preview-mode host. Lovable's embedded editor frame may restrict file pickers; the standalone preview link is the fallback to try. Record which worked when it is first tried.
 - **`--only` still crawls** (and so there is no quick way to try one newly written test that isn't the one a change records; an agent doing that on a test app waited 3 min 23 s for two Pricing tests). A filtered run opens every page (and now every page's sizes) before its few tests: 29 s for one Pricing test on a 29-page test app, against 1.5 s for `vibegarden before`. *Proposed:* let `--only` skip the crawl and the sizes when the selected tests name their pages, as begin does.
 - **A killed command leaves the output lock.** `.vibegarden-publish` stays behind when a run or a pair command is killed while publishing (a fraction of a second), and later runs refuse with "already being published". *Proposed:* write the process id into the lock and take over a lock whose process is gone.
 - **`before --at` records Visitor tests only.** A signed-in role's saved storage state belongs to the app's own origin, so the copy on another port wouldn't be signed in; begin stops with a sentence. *Proposed:* rewrite the saved origins to the copy's address and try it on a signed-in role in a test app. A copy also shares the app's local database and backend with the checkout, so a test that saves data would save it there too, as any begin does.

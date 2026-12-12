@@ -21,9 +21,10 @@ import { dirname, resolve } from "node:path";
 import { scanRepository } from "../../src/scan.mjs";
 import { pageFiles, whoMade } from "../../src/last-change.mjs";
 import { backendParts, pageParts } from "../../src/behind.mjs";
+import { options } from "../args.mjs";
 
 const argv = process.argv.slice(2);
-const opt = (name) => { const i = argv.indexOf(name); return i >= 0 ? argv[i + 1] : null; };
+const { opt } = options(argv);
 const mirror = resolve(opt("--mirror")), pin = opt("--pin"), tree = resolve(opt("--tree")), outFile = resolve(opt("--out"));
 const EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
 

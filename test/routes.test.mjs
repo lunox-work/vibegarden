@@ -1,22 +1,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { mkdtemp, mkdir, writeFile, rm, readdir } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { readdir } from "node:fs/promises";
 import { readRoutes } from "../src/routes/index.mjs";
 import { scanRepository } from "../src/scan.mjs";
 import { bracketSegment, routeMatcher } from "../src/routes/paths.mjs";
 import { parseJsonc, tsconfigAliases } from "../src/routes/imports.mjs";
+import { tempFolder } from "./fixtures/folder.mjs";
 
-async function repo(t, files) {
-  const root = await mkdtemp(join(tmpdir(), "vibegarden-routes-"));
-  t.after(() => rm(root, { recursive: true, force: true }));
-  for (const [path, content] of Object.entries(files)) {
-    await mkdir(join(root, path, ".."), { recursive: true });
-    await writeFile(join(root, path), typeof content === "string" ? content : JSON.stringify(content));
-  }
-  return root;
-}
+const repo = (t, files) => tempFolder(t, "routes", files);
 const pkg = (...deps) => ({ dependencies: Object.fromEntries(deps.map((d) => [d, "1.0.0"])) });
 const paths = (read) => read.routes.map((r) => r.path);
 const page = "export default function Page() { return null; }\n";

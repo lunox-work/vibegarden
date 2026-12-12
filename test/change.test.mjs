@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { begin, changeId, changeLines, changeMain, fileSize, finish, newProblems, parseChangeArgs, seeLine, sideLine } from "../src/change.mjs";
+import { begin, changeId, changeLines, changeMain, finish, newProblems, parseChangeArgs, seeLine, sideLine } from "../src/change.mjs";
 import { sweepMedia } from "../src/output.mjs";
 
 const exec = promisify(execFile);
@@ -108,7 +108,7 @@ test("begin freezes one test, records it, and exports evidence with nothing priv
   assert.equal(lines[1], "Test: Yearly billing shows yearly prices · Visitor · /pricing");
   assert.match(lines[2], /^Before: Works · app at [0-9a-f]+ · recorded in \d+\.\d s$/);
   assert.equal(lines.at(-1), "Next: make the change, then run: vibegarden after");
-  assert.equal(lines.at(-2), `File: ${join(result.dir, `${pair.id}.vibegarden.json`)} (${fileSize(result.bytes)}; choose it with Open a change in the garden, or drop it there)`);
+  assert.ok(!lines.some((l) => l.startsWith("File:")), "no file for a person to open");
 
   // One file beside the folder: the same manifest and every file's bytes
   assert.equal(result.file, join(out, "pairs", pair.id, `${pair.id}.vibegarden.json`));
@@ -124,8 +124,6 @@ test("begin freezes one test, records it, and exports evidence with nothing priv
   }
   assert.ok(!oneText.includes(out) && !oneText.includes(repo) && !oneText.includes("127.0.0.1") && !oneText.includes("storageState"), "no absolute path, URL or session in the one file");
   assert.equal(result.bytes, Buffer.byteLength(oneText));
-  assert.equal(fileSize(4_200_000), "4.2 MB");
-  assert.equal(fileSize(620_400), "620 KB");
   // A full run's sweep only reads shots/ and clips/
   assert.deepEqual(await sweepMedia(out), []);
   assert.equal(await read(join(result.dir, pair.before.clip.video)), "webm");
@@ -411,7 +409,9 @@ test("begin --at says plainly what stops it, and leaves nothing behind", async (
   assert.throws(() => parseChangeArgs(["a", "--start", "x"], "before"), /--start and --install go with --at/);
   await assert.rejects(at({ at: "8d637e" }), /^Error: No commit 8d637e in this repository\.$/);
   await assert.rejects(at({ start: `${JSON.stringify(process.execPath)} -e "console.log('port in use'); process.exit(3)"` }), new RegExp(`^Error: The copy at ${short} stopped before it answered \\(exit 3\\)\\. Its last lines:\\nport in use$`));
-  await assert.rejects(at({ start: `${JSON.stringify(process.execPath)} -e "console.log('still building'); setInterval(() => {}, 1000)"`, copyWaitMs: 3000 }), new RegExp(`^Error: The copy at ${short} didn't answer within 3 s\\. Its last lines:\\nstill building$`));
+  // The shell says the line itself: with the whole suite running, a new node
+  // process can take longer than the 3 s limit to print its first one
+  await assert.rejects(at({ start: `echo still building && ${JSON.stringify(process.execPath)} -e "setInterval(() => {}, 1000)"`, copyWaitMs: 3000 }), new RegExp(`^Error: The copy at ${short} didn't answer within 3 s\\. Its last lines:\\nstill building$`));
   // A different lockfile at the earlier commit needs --install
   await writeFile(join(repo, "package-lock.json"), '{"lockfileVersion":3,"packages":{}}');
   await git(repo, "commit", "-qam", "new dependency");

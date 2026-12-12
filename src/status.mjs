@@ -22,7 +22,7 @@ export function testCounts(graph) {
 const journeyOf = (graph, name) => graph?.roles?.find((r) => r.name === name)?.label ?? roleLabel({ name });
 const sideOf = (side) => side && { status: side.status ?? null, complete: side.complete !== false, at: side.at ?? null };
 
-export const STATUS_CHANGES = 20;
+const STATUS_CHANGES = 20;
 
 // graph: the garden's current graph, or null while it is still growing
 export async function status({ graph = null, out = null, stage = null, limit = STATUS_CHANGES } = {}) {

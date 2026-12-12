@@ -7,12 +7,12 @@ import { createServer, request as httpRequest } from "node:http";
 import { connect } from "node:net";
 import { join, resolve } from "node:path";
 import { appLocation, BASE, createHost, isLoopbackAddress, isLoopbackHost } from "./core.mjs";
-import { defaultOut } from "../suite-paths.mjs";
+import { defaultOut, VITE_CONFIGS } from "../suite-paths.mjs";
 
 const USUAL_PORTS = [5173, 3000, 4321, 8080, 8000, 5174];
 const HEALTH_MS = 2000;
 
-export function localTarget(value) {
+function localTarget(value) {
   const url = new URL(value);
   if (url.protocol !== "http:" || !isLoopbackHost(url.host) || url.username || url.password || url.pathname !== "/" || url.search || url.hash) {
     throw new Error("--url needs a local HTTP origin, for example http://localhost:5173");
@@ -36,7 +36,6 @@ export const servesGarden = (origin) => fetch(`${origin}${BASE}/`, { signal: Abo
 
 // The port the app's own setup names: server.port in vite.config, else
 // --port or -p in its dev script. Read as text, as init reads the port
-const VITE_CONFIGS = ["vite.config.ts", "vite.config.mts", "vite.config.js", "vite.config.mjs"];
 export async function configuredPort(dir) {
   const text = (name) => readFile(join(dir, name), "utf8").catch(() => "");
   for (const name of VITE_CONFIGS) {

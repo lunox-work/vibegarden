@@ -8,7 +8,7 @@
 // request (src/render.mjs), so the reload shows the edit; engine modules
 // are imported once, which is why the lab restarts the process for those.
 import { createHash } from "node:crypto";
-import { readdirSync, readFileSync, watch } from "node:fs";
+import { existsSync, readdirSync, readFileSync, watch } from "node:fs";
 
 const SRC = new URL("../", import.meta.url);
 const VIEWER = new URL("viewer/", SRC);
@@ -17,7 +17,14 @@ const SHARED = ["render.mjs", "tests/plain.mjs", "tests/rubric.mjs", "prompts.mj
 
 export const devMode = (env = process.env) => env.VIBEGARDEN_DEV === "1";
 
-export function viewerFingerprint() {
+// The Dev panel (src/host/dev-tools.mjs) is a second switch, off by default,
+// the lab included: VIBEGARDEN_DEVTOOLS=1, and only while this code runs from
+// a checkout of the repository. A published package carries no .git, so an
+// installed Vibegarden never offers it, whatever its environment says
+const CHECKOUT = new URL("../../.git", import.meta.url);
+export const devToolsOn = (env = process.env, checkout = existsSync(CHECKOUT)) => env.VIBEGARDEN_DEVTOOLS === "1" && checkout;
+
+function viewerFingerprint() {
   const hash = createHash("sha256");
   const files = readdirSync(VIEWER, { withFileTypes: true }).filter((d) => d.isFile()).map((d) => d.name).sort();
   for (const name of files) hash.update(`${name}\0`).update(readFileSync(new URL(name, VIEWER)));

@@ -2,23 +2,12 @@
 process.env.VIBEGARDEN_PICTURES ??= "0";
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { mkdtemp, mkdir, readdir, writeFile, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { readdir, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { createGarden, STAGES } from "../src/garden.mjs";
+import { putFiles, tempFolder } from "./fixtures/folder.mjs";
 
-async function repo(t, files) {
-  const root = await mkdtemp(join(tmpdir(), "vibegarden-garden-"));
-  t.after(() => rm(root, { recursive: true, force: true }));
-  await put(root, files);
-  return root;
-}
-async function put(root, files) {
-  for (const [path, content] of Object.entries(files)) {
-    await mkdir(join(root, path, ".."), { recursive: true });
-    await writeFile(join(root, path), typeof content === "string" ? content : JSON.stringify(content));
-  }
-}
+const repo = (t, files) => tempFolder(t, "garden", files);
 const page = "export default function Page() { return null; }\n";
 const routes = (...paths) => [
   'import { Routes, Route } from "react-router-dom";',
@@ -80,16 +69,16 @@ test("changes: a route, a test file and a report each bring one snapshot; other 
   g.subscribe((s) => seen.push(s));
   seen.length = 0;
 
-  await put(root, { "src/App.tsx": routes("/", "/projects", "/settings") });
+  await putFiles(root, { "src/App.tsx": routes("/", "/projects", "/settings") });
   await g.changed([join(root, "src/App.tsx")]);
   assert.deepEqual(pages(g.graph), ["/", "/projects", "/settings"]);
   assert.equal(seen.length, 1);
 
-  await put(root, { "e2e/settings.spec.ts": 'import { test } from "@playwright/test";\ntest("opens settings", async ({ page }) => { await page.goto("/settings"); });\n' });
+  await putFiles(root, { "e2e/settings.spec.ts": 'import { test } from "@playwright/test";\ntest("opens settings", async ({ page }) => { await page.goto("/settings"); });\n' });
   await g.changed(["e2e/settings.spec.ts"]);
   assert.deepEqual(leaves(g.graph).map((n) => `${n.path} ${n.status}`).sort(), ["/ not-run", "/settings not-run"]);
 
-  await put(root, { "test-results/results.json": report("failed") });
+  await putFiles(root, { "test-results/results.json": report("failed") });
   await g.changed(["test-results/results.json"]);
   assert.equal(leaves(g.graph).find((n) => n.path === "/").status, "failed");
   assert.equal(seen.length, 3);
@@ -105,7 +94,7 @@ test("changes during an update are merged into the next one", async (t) => {
   const seen = [];
   g.subscribe((s) => seen.push(s));
   seen.length = 0;
-  await put(root, { "src/App.tsx": routes("/", "/projects", "/settings") });
+  await putFiles(root, { "src/App.tsx": routes("/", "/projects", "/settings") });
   const first = g.changed(["src/App.tsx"]);
   g.changed(["src/pages/P2.tsx"]);
   g.changed(["test-results/results.json"]);
@@ -146,7 +135,7 @@ const suiteTest = (over = {}) => ({
 });
 async function lastRun(out, { test = suiteTest(), status = "passed", at = "2026-12-08T09:30:00.000Z" } = {}) {
   const { fingerprint } = await import("../src/history.mjs");
-  await put(out, {
+  await putFiles(out, {
     "flow.json": {
       generatedAt: at, baseUrl: "http://localhost:5173",
       nodes: [

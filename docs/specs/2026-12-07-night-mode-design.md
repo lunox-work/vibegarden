@@ -3,6 +3,8 @@
 Date: 2026-12-07
 Status: built 2026-12-07
 
+Since then: the accent is indigo by day and a pale indigo at night, not gold. The Traffic overlay and the tube map's route colours switch with the theme without blending.
+
 A second look for the viewer, the same garden at night, with a toggle that
 blends every colour from one to the other.
 

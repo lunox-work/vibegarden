@@ -14,9 +14,8 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fingerprint } from "./history.mjs";
 import { NOT_RUN } from "./tests/plain.mjs";
+import { shortDate } from "./util.mjs";
 
-const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-const shortDate = (iso) => { const d = new Date(iso); return `${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]}`; };
 // Why a bare `vibegarden` run is partial when it carried the last run over
 export const keptReason = (last) => `This run read the code and existing test reports, and kept what the browser saw in your last run on ${shortDate(last.at)}.`;
 const readJson = (path) => readFile(path, "utf8").then(JSON.parse, () => null);

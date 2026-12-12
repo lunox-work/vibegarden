@@ -14,8 +14,8 @@ import ts from "typescript";
 import { posix } from "node:path";
 import { resolveImport } from "../routes/imports.mjs";
 import { routeMatcher } from "../routes/paths.mjs";
+import { SOURCE } from "../source-files.mjs";
 
-const SOURCE = /\.[cm]?[jt]sx?$/;
 const HOOKS = new Set(["beforeEach", "beforeAll"]);
 
 // Top-level string constants, for goto(SIGN_IN) and `${BASE}/x`
@@ -91,7 +91,7 @@ function hookVisits(container, consts) {
   return undefined;
 }
 
-export function routeFinder(routes) {
+function routeFinder(routes) {
   const patterns = routes.filter((r) => r.path.includes(":")).sort((a, b) => Number(a.path.includes("*")) - Number(b.path.includes("*"))).map((r) => [r.path, routeMatcher(r.path)]);
   return (path) => routes.find((r) => r.path === path)?.path ?? patterns.find(([, re]) => re.test(path))?.[0] ?? null;
 }

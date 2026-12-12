@@ -222,6 +222,10 @@ test("Point and ask: hover names a part, a click pins a note, Wider part moves i
   await page.mouse.click(where.x, where.y);
   const card = page.locator(".note-card");
   assert.equal(await card.locator("strong").textContent(), "Note 1");
+  // By its part and inside the picture's frame: details.js has a placeCard
+  // too, so a same-named function here would be replaced and leave it unplaced
+  const cardBox = await card.boundingBox(), frameBox = await card.evaluate((n) => n.offsetParent.getBoundingClientRect().toJSON());
+  assert.ok(cardBox.y >= frameBox.y && cardBox.y + cardBox.height <= frameBox.y + frameBox.height && Math.abs(cardBox.x - where.x) < 120, `the note card sits by its part: ${JSON.stringify(cardBox)} in ${JSON.stringify(frameBox)}`);
   assert.equal(await card.locator(".note-part").textContent(), "PlanCard · Button “Choose Team”");
   assert.equal(await card.locator(".note-code").textContent(), "In the code: src/components/PlanCard.tsx, line 8");
   await page.waitForFunction(() => document.activeElement?.placeholder === "What should change here?", null, { timeout: 2000 });

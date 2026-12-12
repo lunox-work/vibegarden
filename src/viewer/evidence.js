@@ -1,10 +1,9 @@
-// ---------- Evidence: a change's before and after, opened from files -----------------------------
+// ---------- Evidence: a change's before and after, opened by its address ------------------------
 // `vibegarden before` and `after` write one file (the manifest with each
-// media file's bytes inside) and a folder (the manifest and flat media
-// files). Open a change reads what a person picks or drops, in this browser
-// only: nothing is uploaded and the host stays read-only. Only names the
-// manifest lists, with a safe name and bytes inside or a picked file behind
-// them, become object URLs. Evidence lives beside the graph, so a live
+// media file's bytes inside). A live garden opened at /vibegarden/change/<id>
+// fetches it from the host and reads it in this browser; nobody picks or
+// drops a file. Only names the manifest lists, with a safe name and bytes
+// inside, become object URLs. Evidence lives beside the graph, so a live
 // snapshot keeps it, and opening again replaces it and frees the old URLs
 const EVIDENCE_VERSION = 1;
 const SAFE_FILE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,200}\.(?:png|webm|vtt)$/;
@@ -29,31 +28,20 @@ let pairSide = "before";
 const evidenceNodeId = (m) => `test:${m.role}:${m.test?.id}`;
 const evidenceFor = (node) => node?.type === "test" ? evidence?.changes.findLast((c) => c.nodeId === node.id) ?? null : null;
 
-// The files a person picked or dropped → evidence, or the sentences saying
-// why not
+// A change's one file → evidence, or the sentences saying why not
 async function readEvidence(list) {
-  const files = new Map([...list].map((file) => [file.name, file]));
-  const manifests = [...files.values()].filter((file) => /\.json$/i.test(file.name));
-  const problems = [], urls = [], changes = [], pageSets = [];
-  if (!manifests.length) return { problems: ["Choose the file a change recorded, ending in .vibegarden.json."] };
+  const problems = [], urls = [], changes = [];
   const read = [];
-  for (const file of manifests) {
+  for (const file of list) {
     if (file.size > EVIDENCE_MAX_BYTES) { problems.push(`${file.name} is too large to open here.`); continue; }
     let m;
     try { m = JSON.parse(await file.text()); } catch { problems.push(`${file.name} isn't a change Vibegarden can read.`); continue; }
     if (m?.vibegarden !== "evidence") { problems.push(`${file.name} isn't a change Vibegarden can read.`); continue; }
     if (m.version !== EVIDENCE_VERSION) { problems.push(`${file.name} is a version ${m.version} change; this Vibegarden reads version ${EVIDENCE_VERSION}. Update Vibegarden to open it.`); continue; }
-    if (m.kind !== "change" && m.kind !== "pages") { problems.push(`${file.name} holds a recording this Vibegarden can't show yet.`); continue; }
+    if (m.kind !== "change") { problems.push(`${file.name} holds a recording this Vibegarden can't show yet.`); continue; }
     read.push({ file, m });
   }
-  // The same change picked as its one file and as its folder opens once,
-  // from the one file
-  const seen = new Set();
-  read.sort((a, b) => Number(!!b.m.files) - Number(!!a.m.files));
   for (const { file, m } of read) {
-    const key = `${m.kind}:${m.id}`;
-    if (seen.has(key)) continue;
-    seen.add(key);
     const inside = m.files && typeof m.files === "object" ? m.files : {};
     const missing = [], damaged = [];
     const url = (name) => {
@@ -64,7 +52,7 @@ async function readEvidence(list) {
         // The type comes from the safe name, never from the file
         try { blob = new Blob([fromBase64(inside[name]?.data)], { type: MEDIA_TYPE[name.split(".").at(-1)] }); }
         catch { damaged.push(name); return null; }
-      } else if (safe) blob = files.get(name) ?? null;
+      }
       if (!blob) { missing.push(String(name)); return null; }
       const href = URL.createObjectURL(blob);
       urls.push(href);
@@ -72,21 +60,8 @@ async function readEvidence(list) {
     };
     const missingSentence = () => [
       damaged.length ? `${file.name} is damaged: ${damaged.slice(0, 3).join(", ")}${damaged.length > 3 ? ", …" : ""} couldn't be read.` : "",
-      missing.length ? `${missing.length === 1 ? "1 file wasn't" : `${missing.length} files weren't`} chosen: ${missing.slice(0, 3).join(", ")}${missing.length > 3 ? ", …" : ""}.` : "",
+      missing.length ? `${file.name} is missing ${missing.slice(0, 3).join(", ")}${missing.length > 3 ? ", …" : ""}.` : "",
     ].filter(Boolean).join(" ");
-    if (m.kind === "pages") {
-      // Pictures of pages at each size, mapped to this garden's pages by
-      // journey and route
-      const list = (Array.isArray(m.pages) ? m.pages : []).map((p) => ({
-        role: String(p.role), path: String(p.path), label: String(p.label ?? p.path),
-        profiles: Object.fromEntries(Object.entries(p.profiles ?? {}).filter(([k]) => Object.hasOwn(SIZES, k)).map(([k, v]) => [k, url(v)]).filter(([, v]) => v)),
-        outcomes: p.outcomes ?? {},
-        elements: Object.fromEntries(Object.entries(p.elements ?? {}).filter(([k]) => Object.hasOwn(SIZES, k)).map(([k, v]) => [k, cleanElements(v)]).filter(([, v]) => v)),
-      }));
-      if (missing.length || damaged.length) problems.push(missingSentence());
-      pageSets.push({ manifest: m, name: String(m.name ?? m.id), revision: m.revision ?? null, pages: list });
-      continue;
-    }
     const side = (name, s) => {
       if (!s) return null;
       const video = s.clip ? url(s.clip.video) : null, poster = s.clip ? url(s.clip.poster) : null;
@@ -102,7 +77,7 @@ async function readEvidence(list) {
     if (missing.length || damaged.length) problems.push(missingSentence());
     changes.push(entry);
   }
-  return { changes, pages: pageSets, urls, problems };
+  return { changes, urls, problems };
 }
 
 function closeEvidence() {
@@ -118,21 +93,19 @@ function closeEvidence() {
 async function openEvidence(list, { side = "before" } = {}) {
   const read = await readEvidence(list);
   const note = [...read.problems];
-  if (read.changes?.length || read.pages?.length) {
+  if (read.changes?.length) {
     for (const href of evidence?.urls ?? []) URL.revokeObjectURL(href);
-    evidence = { changes: read.changes, pages: read.pages, urls: read.urls };
+    evidence = { changes: read.changes, urls: read.urls };
     for (const c of read.changes) if (!graph.nodes.some((n) => n.id === c.nodeId)) note.push(missingTestSentence(c));
-    const absent = read.pages.flatMap((set) => set.pages).filter((p) => !pageNodeFor(p));
-    if (absent.length) note.push(`This garden has no page ${absent.slice(0, 3).map((p) => `${p.path} for ${roleLabel({ name: p.role })}`).join(", ")}${absent.length > 3 ? ` and ${absent.length - 3} more` : ""}.`);
     treeNeedsPaint = true;
   } else for (const href of read.urls ?? []) URL.revokeObjectURL(href);
   $("evidenceNote").textContent = note.join(" ");
   renderEvidence();
   const first = read.changes?.find((c) => graph.nodes.some((n) => n.id === c.nodeId));
-  const replaced = !!(read.changes?.length || read.pages?.length);
+  const replaced = !!read.changes?.length;
   if (first) openChange(first, side);
   // The old files' addresses are gone: a replay showing one moves to what
-  // was picked now, or to this run
+  // was opened now, or to this run
   else if (replaced && replay?.worked?.imported) openReplayVersion(importedVersion(replay.target));
   else if (replaced && replay) renderReplay();
 }
@@ -152,18 +125,6 @@ function openChange(entry, side = "before") {
   else openTest(node);
 }
 
-// The graph's page for an imported picture set, by journey and route
-const pageNodeFor = (p) => graph.nodes.find((n) => n.type === "page" && n.role === p.role && n.path === p.path) ?? null;
-// Imported pictures of a page, shaped like its own browser evidence
-function importedPage(node) {
-  if (node?.type !== "page") return null;
-  for (const set of [...(evidence?.pages ?? [])].reverse()) {
-    const p = set.pages.find((x) => x.role === node.role && x.path === node.path);
-    if (p) return { kind: "browser", imported: true, revision: set.revision, screenshot: p.profiles.desktop ?? null, profiles: p.profiles, outcomes: p.outcomes, elements: p.elements };
-  }
-  return null;
-}
-
 // The version buildReplay plays for a test with evidence, or null for this run
 function importedVersion(node) {
   const entry = evidenceFor(node);
@@ -172,17 +133,10 @@ function importedVersion(node) {
   return entry[pairSide] ?? entry.before ?? entry.after;
 }
 
-// The footer: Open a change, then one button per change opened
+// The footer: one button per change opened
 function renderEvidence() {
   const list = $("evidenceChanges");
   list.textContent = "";
-  for (const set of evidence?.pages ?? []) {
-    const b = el("button", "evidence-change", set.name);
-    b.type = "button";
-    b.title = `${set.name}: pick a page to see it at each screen size`;
-    b.onclick = () => { const p = set.pages.map(pageNodeFor).find(Boolean); if (p) { if (p.role !== role) setRole(p.role); choose(p.id); } };
-    list.append(b);
-  }
   for (const entry of evidence?.changes ?? []) {
     const b = el("button", "evidence-change", entry.name);
     b.type = "button";
@@ -246,29 +200,6 @@ for (const b of $("replayPair").querySelectorAll("button[data-side]")) b.onclick
   const entry = evidenceFor(replay?.target);
   openReplayVersion(pairSide === "current" ? null : pairSide === "both" ? importedVersion(replay.target) : entry?.[pairSide] ?? null);
 };
-
-$("evidenceOpen").onclick = () => $("evidenceFiles").click();
-$("evidenceFiles").onchange = (e) => {
-  const files = e.target.files;
-  if (files?.length) openEvidence(files).finally(() => { e.target.value = ""; });
-};
-
-// Dropping the file on the garden opens it like the picker; the button stays
-// the keyboard's way in. Only a drag carrying files shows the drop state
-const dragsFiles = (e) => [...(e.dataTransfer?.types ?? [])].includes("Files");
-let dragDepth = 0;
-const showDrop = (on) => { $("evidenceDrop").hidden = !on; };
-addEventListener("dragenter", (e) => { if (!dragsFiles(e)) return; e.preventDefault(); dragDepth++; showDrop(true); });
-addEventListener("dragover", (e) => { if (!dragsFiles(e)) return; e.preventDefault(); e.dataTransfer.dropEffect = "copy"; });
-addEventListener("dragleave", (e) => { if (!dragsFiles(e)) return; dragDepth = Math.max(0, dragDepth - 1); if (!dragDepth) showDrop(false); });
-addEventListener("drop", (e) => {
-  if (!dragsFiles(e)) return;
-  e.preventDefault();
-  dragDepth = 0;
-  showDrop(false);
-  const files = e.dataTransfer.files;
-  if (files?.length) openEvidence(files);
-});
 
 // A change opened by its address (/vibegarden/change/<id> in a live garden):
 // its one file comes from the host and opens Side by side. A garden still

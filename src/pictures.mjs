@@ -18,8 +18,7 @@
 // Honest like the crawl: a page counts as opened only when the browser saw
 // it. A sign-in gate, the app's not-found screen or an HTTP error never
 // does; a page that moved the browser elsewhere is a redirect, as in a run.
-import { createHash } from "node:crypto";
-import { mkdir, readFile, rename, stat, unlink, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { contextOptions, launchBrowser } from "./browser.mjs";
 import { failureOf, notFoundProbe, snapshot, watchAnswers } from "./explore.mjs";
@@ -27,16 +26,13 @@ import { routeResolver } from "./graph.mjs";
 import { PROFILES, captureOne } from "./profiles.mjs";
 import { recordElements } from "./elements.mjs";
 import { guardWrites } from "./tests/run.mjs";
-import { firstLine } from "./util.mjs";
+import { firstLine, hasFile, shortHash, timeOf } from "./util.mjs";
 
 export const PICTURES_FILE = "pictures.json";
 export const PICTURES_STAGE = (done, total) => `Taking pictures of the pages… ${done} of ${total}`;
 export const SIZES_STAGE = (done, total) => `Taking pictures at tablet and phone sizes… ${done} of ${total}`;
 // A big app is pictured in parts: the rest on the next change or restart
-export const MAX_PICTURES = 60;
-const hash = (value) => createHash("sha1").update(value).digest("hex").slice(0, 10);
-const exists = (path) => stat(path).then((s) => s.isFile() && s.size > 0, () => false);
-const time = (iso) => { const t = Date.parse(iso ?? ""); return Number.isNaN(t) ? 0 : t; };
+const MAX_PICTURES = 60;
 export const pictureKey = (role, path) => `${role} ${path}`;
 const shotsOf = (p) => [...new Set(Object.values(p?.profiles ?? {}).concat(p?.screenshot ?? []))].filter(Boolean);
 
@@ -47,7 +43,7 @@ export async function readPictures(out) {
   if (data?.version !== 1 || !Array.isArray(data.pages)) return pictures;
   for (const p of data.pages) {
     if (!p?.role || !p.path || !p.at) continue;
-    if (p.status === "captured" && !(p.screenshot && (await exists(join(out, p.screenshot))))) continue;
+    if (p.status === "captured" && !(p.screenshot && (await hasFile(join(out, p.screenshot))))) continue;
     pictures.set(pictureKey(p.role, p.path), p);
   }
   return pictures;
@@ -62,11 +58,11 @@ export async function writePictures(out, pictures) {
 }
 
 // When a page's current picture, or the browser's last word on it, is from
-export function seenAt(page, picture, lastRunAt = null) {
+function seenAt(page, picture, lastRunAt = null) {
   const ran = page.status !== "source-only" || page.evidence?.some((e) => e.kind === "browser");
-  return Math.max(time(picture?.at), ran ? time(lastRunAt) : 0);
+  return Math.max(timeOf(picture?.at), ran ? timeOf(lastRunAt) : 0);
 }
-const changedAt = (page) => Math.max(time(page.lastChange?.at), time(page.behind?.at));
+const changedAt = (page) => Math.max(timeOf(page.lastChange?.at), timeOf(page.behind?.at));
 
 // The pages to picture now: per journey, in tree order, each with the
 // address to open (null for a pattern page no picture has an address for)
@@ -96,7 +92,7 @@ export function applyPictures(graph, pictures) {
     if (page.type !== "page") continue;
     const p = pictures.get(pictureKey(page.role, page.path));
     if (!p) continue;
-    if (seenAt(page, null, graph.lastRun?.at) >= time(p.at)) continue;
+    if (seenAt(page, null, graph.lastRun?.at) >= timeOf(p.at)) continue;
     const source = page.evidence.filter((e) => e.kind !== "browser");
     if (p.status === "captured") {
       const { url, screenshot, summary, profiles, outcomes, elements, at } = p;
@@ -135,7 +131,7 @@ export async function takePictures({ baseUrl, targets, out, root = null, setting
   const watch = { blocked: [], uncovered: new Set() };
   const guard = (context) => guardWrites(context, { reads: settings.reads ?? [], writeHosts: settings.writeHosts ?? [] }, watch);
   const stamp = Date.now().toString(36);
-  const fileFor = (role, path, size) => `shots/live-${role}-${hash(path)}-${stamp}-${size}.png`.replace(/[^a-z0-9_./-]/gi, "-");
+  const fileFor = (role, path, size) => `shots/live-${role}-${shortHash(path)}-${stamp}-${size}.png`.replace(/[^a-z0-9_./-]/gi, "-");
   const browser = await launch({ installs: false });
   const done = [];
   let count = 0, total = targets.filter((t) => t.url).length;
@@ -168,7 +164,7 @@ export async function takePictures({ baseUrl, targets, out, root = null, setting
             else {
               const shot = fileFor(role, target.path, "desktop");
               await page.screenshot({ path: join(out, shot), animations: "disabled" });
-              if (!(await exists(join(out, shot)))) throw new Error("The screenshot wasn't saved");
+              if (!(await hasFile(join(out, shot)))) throw new Error("The screenshot wasn't saved");
               const elements = await recordElements(page, root);
               entry = {
                 role, path: target.path, status: "captured", at, url: s.url, screenshot: shot, heading: s.heading || null, summary: s.text.slice(0, 180),

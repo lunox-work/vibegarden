@@ -2,6 +2,8 @@
 
 Status: file import and Traffic view implemented. Provider connections proposed.
 
+Since then: as built, an acquisition entry is counted only for an event that carries `entry: true` and a `source`; the manifest also needs `metric` and takes an optional `sample` (the README has the format). The acceptance fixtures named below were not written: `test/traffic.test.mjs` uses the two sample files and one inline fixture, at one width.
+
 Let a builder see how people reached their app, which pages they visited, and where they went next. The first release imports a file. A read-only PostHog connection comes next and uses the same path through the garden. See the [analytics setup plan](2026-12-08-analytics-setup-design.md) for apps that need tracking or help finding their data.
 
 ## What the data can show

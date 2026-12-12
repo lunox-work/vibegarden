@@ -42,7 +42,6 @@ function xsGeom(page) {
   return { page, info, leaves, behaviors, cx, cy, disc, bark, heart, spots, rings, step, hole };
 }
 const ringAt = (g, x, y) => { const d = Math.hypot(x - g.cx, y - g.cy); return d <= g.heart ? g.rings.find((r) => Math.abs(d - r.r) <= g.step / 2) ?? null : null; };
-const ringOf = (g, id) => g.rings.find((r) => r.id === id) ?? null;
 
 // What is lit: a ring lights the leaves that show it, a leaf the rings it
 // shows; everything else dims

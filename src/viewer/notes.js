@@ -35,12 +35,10 @@ const notesRequest = () => notesPrompt(promptCtx, readyNotes(), { at: graph.gene
 function partsFor(node) {
   const { shot } = sizedShot(node);
   if (!shot) return null;
-  const imported = importedPage(node);
-  const ev = imported ?? node.evidence?.find((e) => e.screenshot === shot || Object.values(e.profiles ?? {}).includes(shot));
-  const map = ev?.elements?.[screenSize] ?? null;
+  const ev = node.evidence?.find((e) => e.screenshot === shot || Object.values(e.profiles ?? {}).includes(shot));
   return {
-    shot, map: imported ? map : cleanElements(map), imported: !!imported,
-    why: imported ? "The file you opened has no parts for this picture." : "No parts were recorded for this picture. Run vibegarden test again to record them.",
+    shot, map: cleanElements(ev?.elements?.[screenSize] ?? null),
+    why: "No parts were recorded for this picture. Run vibegarden test again to record them.",
   };
 }
 
@@ -77,7 +75,7 @@ function attachParts(frame, img, node) {
     layer.hidden = !r;
     if (!r) return;
     Object.assign(layer.style, { left: `${r.x}px`, top: `${r.y}px`, width: `${r.w}px`, height: `${r.h}px` });
-    placeCard(view);
+    placeNoteCard(view);
   };
   if (img.complete) requestAnimationFrame(layout); else img.addEventListener("load", layout, { once: true });
   new ResizeObserver(layout).observe(frame);
@@ -89,7 +87,7 @@ const ancestorsOf = (map, index) => {
   for (let i = map.items[index]?.parent; Number.isInteger(i) && up.length < 4; i = map.items[i]?.parent) up.push(i);
   return up;
 };
-const notesHere = (view) => notes.filter((n) => n.node === view.node.id && n.size === screenSize && n.shot === (view.imported ? null : view.shot));
+const notesHere = (view) => notes.filter((n) => n.node === view.node.id && n.size === screenSize && n.shot === view.shot);
 
 function drawParts(view) {
   const { layer, map } = view;
@@ -139,7 +137,7 @@ function drawParts(view) {
   if (open && notesHere(view).includes(open)) {
     view.card = noteCard(view, open);
     view.frame.append(view.card);
-    placeCard(view);
+    placeNoteCard(view);
     // At once, so the first keys typed after the click land in the note; a
     // frame still being built takes it once it is on the page
     const card = view.card, focus = () => { if (card.isConnected) card.querySelector("textarea").focus({ preventScroll: true }); };
@@ -180,7 +178,7 @@ function addNote(view, index) {
   if (same) { openNote(same.id); return; }
   if (notes.length >= NOTE_LIMIT) { flashStrip(`A request takes up to ${NOTE_LIMIT} notes.`); return; }
   const id = Math.max(0, ...notes.map((n) => n.id)) + 1;
-  notes.push({ id, node: view.node.id, size: screenSize, part, index, text: "", shot: view.imported ? null : view.shot, label: view.node.label, path: view.node.path });
+  notes.push({ id, node: view.node.id, size: screenSize, part, index, text: "", shot: view.shot, label: view.node.label, path: view.node.path });
   noteOpen = id;
   saveNotes();
   drawParts(view);
@@ -258,14 +256,14 @@ function noteCard(view, note) {
 }
 // Under the part when there is room, else over it, inside the frame; a
 // phone's frame takes it along its foot
-function placeCard(view) {
+function placeNoteCard(view) {
   const card = view.card, note = notes.find((n) => n.id === noteOpen);
   if (!card || !note) return;
   const r = pictureRect(view.img);
   if (!r) return;
   const vp = view.map?.viewport ?? [view.img.naturalWidth, view.img.naturalHeight];
   const k = r.w / vp[0], fw = view.frame.clientWidth, fh = view.frame.clientHeight;
-  const [bx, by, bw, bh] = note.part.box.map((v) => v * k);
+  const [bx, by, , bh] = note.part.box.map((v) => v * k);
   const cw = Math.min(320, fw - 16);
   card.style.width = `${cw}px`;
   const ch = card.offsetHeight || 220;

@@ -39,6 +39,11 @@ export async function suitePaths(repo, out, tests = null, app = null) {
   };
 }
 
+// The names a Vite config goes by
+export const VITE_CONFIGS = ["vite.config.ts", "vite.config.mts", "vite.config.js", "vite.config.mjs"];
+// Each package manager's lockfile, in the order init prefers them
+export const LOCKFILES = [["pnpm-lock.yaml", "pnpm"], ["yarn.lock", "yarn"], ["bun.lock", "bun"], ["bun.lockb", "bun"], ["package-lock.json", "npm"], ["npm-shrinkwrap.json", "npm"]];
+
 // What runs a copy of the app on {port}, for `before --at`: Vite's or
 // Next's own command, else a placeholder the agent fills in. Here so the
 // change commands and the Claude Code hook share it

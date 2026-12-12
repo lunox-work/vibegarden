@@ -12,9 +12,10 @@
 import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
+import { options } from "../args.mjs";
 
 const argv = process.argv.slice(2);
-const opt = (name, fallback = null) => { const i = argv.indexOf(name); return i >= 0 ? argv[i + 1] : fallback; };
+const { opt } = options(argv);
 const app = resolve(opt("--app") ?? "");
 const port = Number(opt("--port", "5240"));
 const backend = opt("--backend", "http://127.0.0.1:5241");

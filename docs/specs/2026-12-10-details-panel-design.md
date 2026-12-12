@@ -2,6 +2,8 @@
 
 Status — Built 10 December 2026. Checked on the sample preview at 1440, 1000 and 390 px.
 
+Since then: the CLI's summary names tests by the same sentence (`shownTest`, the name the viewer gets through `SHARED_NAMES`); only `COVERAGE.md` and the prompts keep the names from the test files.
+
 ## Problem
 
 Details sat open beside every replay and spoke a tester's language: tests by the names written in test files, a **Behaviours** tab most people never opened, and an **Agent** tab of raw facts ("Page type: static", "Needs tests for: happy", "Code src/routes/pricing.tsx:12"). A vibecoder wants to watch the page, see whether it works, and hand anything technical to their coding agent.

@@ -1,7 +1,7 @@
 import { join } from "node:path";
 import { lastLines, optionalImport, optionalPackageDir, runQuietly } from "./optional.mjs";
+import { stderr } from "./util.mjs";
 
-const stderr = (line) => process.stderr.write(`${line}\n`);
 const noBrowser = (error) => /Executable doesn't exist/.test(String(error?.message));
 
 // Playwright's own Chromium, or installed Chrome when that is missing. With
