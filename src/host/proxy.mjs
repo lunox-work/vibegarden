@@ -5,6 +5,7 @@
 import { readFile, stat } from "node:fs/promises";
 import { createServer, request as httpRequest } from "node:http";
 import { connect } from "node:net";
+import { forwardUpgrade } from "./forward.mjs";
 import { join, resolve } from "node:path";
 import { appLocation, BASE, createHost, isLoopbackAddress, isLoopbackHost } from "./core.mjs";
 import { defaultOut, VITE_CONFIGS } from "../suite-paths.mjs";
@@ -94,24 +95,12 @@ export async function startProxy({ dir = process.cwd(), url = null, port = 5199,
     req.pipe(upstream);
   });
 
-  // Websockets (HMR): the upgrade request is written to the app as it came,
-  // then both sockets are piped together
+  // Websockets (HMR) go to the app as they came, with the app's own Host
   server.on("upgrade", (req, socket, head) => {
     if (host.route({ path: new URL(req.url, "http://localhost").pathname }) || !allowed(req)) { socket.destroy(); return; }
-    const upstream = connect({ host: targetHost, port: targetPort }, () => {
-      const lines = [`${req.method} ${req.url} HTTP/${req.httpVersion}`];
-      for (let i = 0; i < req.rawHeaders.length; i += 2) lines.push(`${req.rawHeaders[i]}: ${req.rawHeaders[i].toLowerCase() === "host" ? target.host : req.rawHeaders[i + 1]}`);
-      upstream.write(lines.join("\r\n") + "\r\n\r\n");
-      if (head?.length) upstream.write(head);
-      upstream.pipe(socket);
-      socket.pipe(upstream);
-    });
+    forwardUpgrade(req, socket, head, { host: targetHost, port: targetPort, header: (name, value) => (name === "host" ? target.host : value) });
     sockets.add(socket);
     socket.once("close", () => sockets.delete(socket));
-    // Either side hanging up, closing or failing closes both. An upgraded
-    // socket allows half-open connections, so a hang-up is only an "end"
-    const close = () => { upstream.destroy(); socket.destroy(); };
-    for (const side of [upstream, socket]) for (const event of ["end", "close", "error"]) side.on(event, close);
   });
 
   // The garden says when the app is down, and stops saying it when it's back

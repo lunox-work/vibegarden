@@ -1,0 +1,208 @@
+// The live frame's proxy: an open page in the garden shows the running app
+// in a frame, signed in as the journey picked under Who. Each journey has
+// its own host name under .localhost (guest.localhost:<port>,
+// member.localhost:<port>), so its cookies and storage are its own: never
+// the person's own sign-in at the app's address, and never another journey's.
+//
+// Every request goes to the app with the app's own Host (and Origin and
+// Referer), HMR websockets included, so a code change reloads the frame. A
+// redirect to the app's address comes back to the journey's, and a cookie's
+// Domain is dropped so it stays on the journey's host. A journey's saved
+// sign-in (vibegarden signin) is put in place on its first page: cookies by
+// Set-Cookie, localStorage by src/frame-seed.js, which goes first in every
+// page's <head>. The app refreshes its session in the frame, and the seed
+// script sends each change back here to be written into the saved sign-in,
+// so the frame and the pictures stay on one session.
+//
+// Only this machine: it listens on the loopback addresses alone, and answers
+// only a Host of <journey>.localhost:<its port> for a journey it knows, so a
+// page on another site that points its own name here gets nothing.
+// Spec: docs/specs/2026-12-12-live-frame-design.md
+import { readFile } from "node:fs/promises";
+import { createServer, request as httpRequest } from "node:http";
+import { forwardUpgrade, isLoopbackAddress } from "./forward.mjs";
+import { savedOrigin, savedRoles, updateSaved } from "../signin.mjs";
+
+export const SEED_PATH = "/__vibegarden/seed";
+export const SEED_COOKIE = "__vibegarden_seeded";
+export const VISITOR = "guest";
+const HOST = /^([a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?)\.localhost:(\d+)$/i;
+const LOOPBACK = new Set(["localhost", "127.0.0.1", "[::1]", "::1"]);
+const MAX_BODY = 256 * 1024;
+
+let seedSource = null;
+const seedScript = () => (seedSource ??= readFile(new URL("../frame-seed.js", import.meta.url), "utf8"));
+const attr = (text) => text.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+const readJson = (path) => readFile(path, "utf8").then(JSON.parse, () => null);
+
+// A saved cookie that belongs to the app's host name
+const cookieFits = (cookie, hostname) => {
+  const domain = String(cookie.domain ?? "").replace(/^\./, "");
+  return domain === hostname || (LOOPBACK.has(domain) && LOOPBACK.has(hostname));
+};
+// A saved cookie as a Set-Cookie line for the journey's host: host-only
+function setCookieOf(c) {
+  const parts = [`${c.name}=${c.value}`, `Path=${c.path || "/"}`];
+  if (c.expires > 0) parts.push(`Expires=${new Date(c.expires * 1000).toUTCString()}`);
+  if (c.httpOnly) parts.push("HttpOnly");
+  if (c.secure) parts.push("Secure");
+  if (c.sameSite) parts.push(`SameSite=${c.sameSite}`);
+  return parts.join("; ");
+}
+
+// What a journey's saved sign-in holds for the app at appOrigin, and
+// whether the frame can use it: a sign-in kept only in IndexedDB can't be
+// put in place before the app starts
+export async function frameSignin(file, appOrigin) {
+  const state = file ? await readJson(file) : null;
+  if (!state) return { usable: !file, cookies: [], storage: [] };
+  const hostname = new URL(appOrigin).hostname;
+  const cookies = (state.cookies ?? []).filter((c) => cookieFits(c, hostname));
+  const origin = savedOrigin(state, appOrigin);
+  const storage = (origin?.localStorage ?? []).map(({ name, value }) => ({ name, value }));
+  const usable = cookies.length > 0 || storage.length > 0 || !(origin?.indexedDB?.length);
+  return { usable, cookies, storage };
+}
+
+// target(): the app's origin, or null while it has none. sessions(): the
+// saved sign-ins, as savedRoles gives them
+export function createFrameProxy({ repo, target, sessions = () => savedRoles(repo), save = (name, origin, entries) => updateSaved(repo, name, origin, entries) } = {}) {
+  const parents = new Set();
+  const servers = [];
+  let port = null;
+
+  async function journeys() {
+    return [{ name: VISITOR, storageState: null }, ...(await sessions()).filter((s) => s.name !== VISITOR)];
+  }
+  // The journey a request is for, from its Host; null for anything else
+  async function journeyOf(req) {
+    if (!isLoopbackAddress(req.socket?.remoteAddress)) return null;
+    const match = HOST.exec(req.headers.host ?? "");
+    if (!match || Number(match[2]) !== port) return null;
+    return (await journeys()).find((j) => j.name === match[1].toLowerCase()) ?? null;
+  }
+
+  // The app's address in a header, wherever the frame's address stands
+  const toApp = (value, frameOrigin, app) => (typeof value === "string" && value.startsWith(frameOrigin) ? app.origin + value.slice(frameOrigin.length) : value);
+  // And the frame's in place of the app's, on any loopback name for its port
+  function toFrame(value, frameOrigin, app) {
+    if (typeof value !== "string") return value;
+    try {
+      const u = new URL(value);
+      if (LOOPBACK.has(u.hostname) && (u.port || "80") === (app.port || "80")) return frameOrigin + value.slice(u.origin.length);
+    } catch {}
+    return value;
+  }
+
+  async function seedBack(req, res, journey, app) {
+    const done = (status, text = "") => { res.writeHead(status, { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" }); res.end(text); };
+    if (req.method !== "POST") return done(405);
+    if (!journey.storageState) return done(404);
+    let size = 0;
+    const chunks = [];
+    for await (const chunk of req) { size += chunk.length; if (size > MAX_BODY) return done(413); chunks.push(chunk); }
+    let entries;
+    try { entries = JSON.parse(Buffer.concat(chunks).toString("utf8")).entries; } catch { return done(400); }
+    if (!Array.isArray(entries) || !entries.every((e) => e && typeof e.name === "string" && (e.value === null || typeof e.value === "string"))) return done(400);
+    try { await save(journey.name, app.origin, entries); } catch { return done(500); }
+    return done(204);
+  }
+
+  async function handle(req, res) {
+    const journey = await journeyOf(req);
+    if (!journey) { res.writeHead(421, { "content-type": "text/plain; charset=utf-8" }); res.end("Vibegarden's live frame answers only on this machine."); return; }
+    const appOrigin = await target();
+    if (!appOrigin) { res.writeHead(502, { "content-type": "text/plain; charset=utf-8" }); res.end("Your app isn't running."); return; }
+    const app = new URL(appOrigin);
+    const frameOrigin = `http://${req.headers.host}`;
+    const url = new URL(req.url, frameOrigin);
+    if (url.pathname === SEED_PATH) return seedBack(req, res, journey, app);
+
+    const headers = { ...req.headers, host: app.host, "accept-encoding": "identity" };
+    for (const name of ["origin", "referer"]) if (headers[name]) headers[name] = toApp(headers[name], frameOrigin, app);
+    const upstream = httpRequest({ host: app.hostname.replace(/^\[|\]$/g, ""), port: Number(app.port || 80), method: req.method, path: req.url, headers }, async (answer) => {
+      const out = { ...answer.headers };
+      if (out.location) out.location = toFrame(out.location, frameOrigin, app);
+      if (out["set-cookie"]) out["set-cookie"] = out["set-cookie"].map((line) => line.replace(/;\s*domain=[^;]*/gi, ""));
+      const html = req.method === "GET" && /^text\/html/i.test(out["content-type"] ?? "") && !out["content-encoding"];
+      if (!html) { res.writeHead(answer.statusCode ?? 502, answer.statusMessage, out); answer.pipe(res); return; }
+      try {
+        const chunks = [];
+        for await (const chunk of answer) chunks.push(chunk);
+        const signin = await frameSignin(journey.storageState, app.origin);
+        const seeded = new RegExp(`(?:^|;\\s*)${SEED_COOKIE}=1`).test(req.headers.cookie ?? "");
+        // Its saved cookies once, on the journey's first page
+        if (journey.storageState && !seeded) {
+          out["set-cookie"] = [...(out["set-cookie"] ?? []), ...signin.cookies.map(setCookieOf), `${SEED_COOKIE}=1; Path=/; SameSite=Lax`];
+        }
+        const config = { journey: journey.name, storage: journey.storageState ? signin.storage : [], post: journey.storageState ? SEED_PATH : null, parents: [...parents] };
+        const tag = `<script data-vibegarden="${attr(JSON.stringify(config))}">${await seedScript()}</script>`;
+        const page = Buffer.concat(chunks).toString("utf8");
+        const head = /<head(?:\s[^>]*)?>/i.exec(page);
+        const body = head ? page.slice(0, head.index + head[0].length) + tag + page.slice(head.index + head[0].length) : tag + page;
+        delete out["content-length"];
+        delete out["transfer-encoding"];
+        // The app's own policy would refuse the seed script, and a frame ancestor rule the garden
+        delete out["content-security-policy"];
+        delete out["x-frame-options"];
+        out["cache-control"] = "no-store";
+        res.writeHead(answer.statusCode ?? 200, answer.statusMessage, out);
+        res.end(body);
+      } catch {
+        if (!res.headersSent) res.writeHead(502);
+        res.end();
+      }
+    });
+    upstream.on("error", () => {
+      if (res.headersSent) { res.destroy(); return; }
+      res.writeHead(502, { "content-type": "text/plain; charset=utf-8" });
+      res.end("Your app isn't running.");
+    });
+    req.pipe(upstream);
+  }
+
+  async function upgrade(req, socket, head) {
+    const journey = await journeyOf(req).catch(() => null);
+    const appOrigin = journey && (await target());
+    if (!journey || !appOrigin) { socket.destroy(); return; }
+    const app = new URL(appOrigin), frameOrigin = `http://${req.headers.host}`;
+    forwardUpgrade(req, socket, head, {
+      host: app.hostname.replace(/^\[|\]$/g, ""), port: Number(app.port || 80),
+      header: (name, value) => (name === "host" ? app.host : name === "origin" ? toApp(value, frameOrigin, app) : value),
+    });
+  }
+
+  function serve() {
+    const server = createServer((req, res) => { handle(req, res).catch(() => { if (!res.headersSent) res.writeHead(500); res.end(); }); });
+    server.on("upgrade", (req, socket, head) => { upgrade(req, socket, head).catch(() => socket.destroy()); });
+    servers.push(server);
+    return server;
+  }
+  const listen = (server, host, at) => new Promise((done, fail) => { server.once("error", fail); server.listen(at, host, () => { server.off("error", fail); done(); }); });
+
+  let starting = null;
+  return {
+    // Listening on a free port, on 127.0.0.1 and, where it can, ::1 too
+    // (a browser may try either for a name under .localhost)
+    start() {
+      return (starting ??= (async () => {
+        const first = serve();
+        await listen(first, "127.0.0.1", 0);
+        port = first.address().port;
+        await listen(serve(), "::1", port).catch(() => { servers.pop(); });
+        return port;
+      })());
+    },
+    get port() { return port; },
+    // A garden page at this origin may hear from the frames
+    allowParent(origin) { parents.add(origin); },
+    // Each journey a frame can show, and whether its sign-in can be used
+    async journeys(appOrigin) {
+      return Promise.all((await journeys()).map(async (j) => ({ name: j.name, usable: (await frameSignin(j.storageState, appOrigin)).usable })));
+    },
+    close() {
+      for (const server of servers) { server.close(); server.closeAllConnections?.(); }
+      servers.length = 0;
+    },
+  };
+}

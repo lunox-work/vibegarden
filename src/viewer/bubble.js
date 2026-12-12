@@ -17,6 +17,8 @@
   const write = (area, key, value) => { try { window[area].setItem(key, value); } catch {} };
   if (read("localStorage", "vibegarden:bubble") !== "show" && (navigator.webdriver || window.Cypress)) return;
   if (read("sessionStorage", "vibegarden:bubble") === "hidden") return;
+  // Not inside the garden's own live frame of the app (src/frame-seed.js)
+  if (window.__vibegardenFrame) return;
   customElements.define("vibegarden-bubble", class extends HTMLElement {});
 
   const base = new URL(".", script.src);

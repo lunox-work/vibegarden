@@ -5,7 +5,7 @@
 // outside the output folder, and never copied into it.
 // Signed in means the app's session endpoint (default /api/auth/get-session,
 // override with --session-path) answers with a user id
-import { chmod, mkdir, readdir, readFile } from "node:fs/promises";
+import { chmod, mkdir, readdir, readFile, rename, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { optionalImport } from "./optional.mjs";
@@ -25,6 +25,40 @@ export async function savedRoles(repo) {
   const names = await readdir(dir).catch(() => []);
   return names.filter((file) => file.endsWith(".json") && NAME.test(file.slice(0, -5))).sort()
     .map((file) => ({ name: file.slice(0, -5), storageState: join(dir, file) }));
+}
+
+// The saved storage of a sign-in for the app at origin: the entry whose
+// origin is that one, else one on another loopback name with the same port
+// (a sign-in saved at localhost read by an app at 127.0.0.1)
+const LOOPBACK = new Set(["localhost", "127.0.0.1", "[::1]"]);
+export function savedOrigin(state, origin) {
+  const want = new URL(origin);
+  const same = (o) => { try { const u = new URL(o.origin); return u.port === want.port && LOOPBACK.has(u.hostname) && LOOPBACK.has(want.hostname); } catch { return false; } };
+  return state?.origins?.find((o) => o.origin === want.origin) ?? state?.origins?.find(same) ?? null;
+}
+
+// A live frame's sign-in, refreshed in the frame (src/host/frame.mjs), written
+// back so the frame and the pictures stay on one session: each entry
+// { name, value } sets that key of the app origin's localStorage, a null
+// value removes it. Nothing else in the file changes. Written whole, 0600,
+// through a temporary file, so a reader never sees half of it
+export async function updateSaved(repo, name, origin, entries) {
+  if (!NAME.test(name)) throw new Error(`${name} can't name a sign-in`);
+  const file = join(sessionsDir(repo), `${name}.json`);
+  const state = JSON.parse(await readFile(file, "utf8"));
+  const saved = savedOrigin(state, origin);
+  if (!saved) return false;
+  const storage = saved.localStorage ?? (saved.localStorage = []);
+  for (const { name: key, value } of entries) {
+    const at = storage.findIndex((e) => e.name === key);
+    if (value === null || value === undefined) { if (at >= 0) storage.splice(at, 1); }
+    else if (at >= 0) storage[at].value = String(value);
+    else storage.push({ name: String(key), value: String(value) });
+  }
+  const tmp = `${file}.${process.pid}.tmp`;
+  await writeFile(tmp, JSON.stringify(state, null, 2), { mode: 0o600 });
+  await rename(tmp, file);
+  return true;
 }
 
 // The journeys a garden draws: the role config's, then each saved sign-in

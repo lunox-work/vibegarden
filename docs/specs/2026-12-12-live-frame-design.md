@@ -1,6 +1,6 @@
 # A page opens as the live app, in a frame
 
-Status: designed 12 December 2026, not built.
+Status: built 12 December 2026 (unreleased).
 
 This is the first of three parts. The second drops the tablet and phone pictures, which the frame makes unnecessary, and keeps the desktop picture as the fallback. The third moves **Edit page** into the frame, so a person points at parts of the real page instead of a picture's saved map. Each gets its own spec once this one is built.
 
@@ -21,7 +21,7 @@ The picture stays underneath until the app in the frame has started, then the fr
 - **Sign-in seeding.** A journey's saved sign-in is the Playwright storage state in `~/.vibegarden/.sessions/<repo>/<name>.json`. On the journey's first page the proxy sets its cookies with `Set-Cookie`, and a small script (`src/frame-seed.js`) put first in the page's `<head>` copies its localStorage, where Supabase keeps its session, before the app's own code runs. It seeds once per frame host; after that the frame's storage is its own.
 - **One sign-in, kept in step.** Supabase rotates its refresh token on every refresh, and reusing an old one can revoke the whole session. A frame that refreshes would leave the saved file's token stale, and the next picture pass would revoke both. So `frame-seed.js` reports each change to a seeded key to `POST /__vibegarden/seed` on the frame's own host, and the proxy writes it into the session file (`updateSaved` in `src/signin.mjs`, atomically, that origin's entries only).
 - **Sign-ins it can't use.** A sign-in kept in IndexedDB (Firebase) can't be put in place before the app starts, so that journey shows its picture, with "Member's sign-in can't be used in a live frame, so this is its picture." A sign-in by redirect (OAuth) can't finish inside a frame; the frame uses the saved one and never signs in itself.
-- **Saves go through.** It is the person's own app, and Lovable apps usually point at their hosted Supabase even in development, so a click can change real data. The frame says so under it: "This is your app, live: what you do here saves." Nothing is blocked: a partial guard would only make forms look broken.
+- **Saves go through.** It is the person's own app, and Lovable apps usually point at their hosted Supabase even in development, so a click can change real data. The frame says so: "This is your app, live: what you do here saves.", over its foot for six seconds once the app has started (it would cover a phone layout's bottom bar for good), then as the **Live** marker's tooltip. Nothing is blocked: a partial guard would only make forms look broken.
 - **Which pages.** Any page with a concrete address, pending ones included. A pattern page (`/projects/:id`) uses the address its picture used; without one it keeps its empty frame.
 - **A view, not evidence.** The frame never changes a page's status, its Details or a count. A page found in the code and never opened can show live and still read Pending, since the browser that takes pictures never saw it. Nothing seen in the frame is stored.
 - **Sizes.** The frame is laid out at the size's width and the screen's height divided by the same scale, then shrunk with a CSS transform to fit the screen, as the picture is. The size icons show whenever the frame does. During this part, the tablet and phone pictures stay as they are for the fallback.

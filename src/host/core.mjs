@@ -19,7 +19,6 @@
 // the Web one (handleWeb, for the Next route) turn it into a response
 import { createReadStream, watch } from "node:fs";
 import { readFile, realpath, stat } from "node:fs/promises";
-import { isIP } from "node:net";
 import { extname, join, relative, sep } from "node:path";
 import { Readable, pipeline } from "node:stream";
 import { createGarden } from "../garden.mjs";
@@ -30,6 +29,7 @@ import { agentResponse } from "./agent-http.mjs";
 import { status } from "../status.mjs";
 import { devMode, devToolsOn, watchViewer } from "./dev.mjs";
 import { createDevTools, DEV_HEADER } from "./dev-tools.mjs";
+import { createFrameProxy } from "./frame.mjs";
 
 export const BASE = "/vibegarden";
 export const PREVIEW_NOTICE = "Anyone with this preview link can see this garden.";
@@ -37,14 +37,8 @@ const MEDIA = /^media\/(shots\/[\w.-]+)$/;
 const TYPES = { ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp" };
 const HEARTBEAT_MS = 25000;
 
-export function isLoopbackAddress(address) {
-  if (address === "::1") return true;
-  const ipv4 = address?.replace(/^::ffff:/i, "");
-  return isIP(ipv4 ?? "") === 4 && ipv4.startsWith("127.");
-}
-
-// The Host header can include a numeric port.
-export const isLoopbackHost = (host) => /^(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/i.test(host ?? "");
+import { isLoopbackAddress, isLoopbackHost } from "./forward.mjs";
+export { isLoopbackAddress, isLoopbackHost };
 
 async function openMedia(out, decision, range) {
   const root = await realpath(out);
@@ -123,6 +117,16 @@ export function createHost({
   // which a page on another site can't read
   const timings = () => (devTools ? { timeline: garden.timeline, tasks: devTools.tasks, devToken: devTools.token } : {});
   const devTools = tooling && out ? createDevTools({ garden, out, push: () => { for (const s of streams) s.write(`data: ${JSON.stringify({ stage: garden.stage, notice, ...timings() })}\n\n`); } }) : null;
+  // The live frame's proxy (frame.mjs), started the first time a page asks
+  // for it: never in a builder's preview, whose garden isn't on this machine
+  const frames = preview ? null : createFrameProxy({ repo, target: () => garden.appAddress?.() ?? null });
+  async function frameBody(origin) {
+    const app = await garden.appAddress?.();
+    if (!app) return JSON.stringify({ port: null });
+    const port = await frames.start();
+    frames.allowParent(origin);
+    return JSON.stringify({ port, journeys: await frames.journeys(app) });
+  }
   const eventOf = (s) => `data: ${JSON.stringify({ seq: s.seq, stage: s.stage, notice, graph: s.graph, ...(traffic ? { traffic } : {}), ...(dev ? { dev: dev.id } : {}), ...timings() })}\n\n`;
 
   function route({ method, path, host, address }) {
@@ -139,6 +143,7 @@ export function createHost({
     if (rest === "/events" || rest === "/events/") return { type: "events" };
     if (rest === "/status.json") return { type: "status" };
     if (rest === "/bubble.js") return { type: "bubble" };
+    if (rest === "/frame" && frames) return { type: "frame" };
     if (out) {
       let decoded;
       try { decoded = decodeURIComponent(rest.slice(1)); } catch { return { type: "missing" }; }
@@ -150,7 +155,7 @@ export function createHost({
   }
 
   const page = async () => renderHtml((await Promise.all([firstGraph(), trafficReady]))[0], {
-    traffic, live: { events: `${BASE}/events`, media: `${BASE}/media/`, ...(agents ? { agents: { url: `${BASE}/agent`, token: agents.token } } : {}), ...(dev ? { dev: dev.id } : {}), ...(devTools ? { devTools: { url: `${BASE}/dev/`, token: devTools.token, header: DEV_HEADER, lab: devTools.lab } } : {}) },
+    traffic, live: { events: `${BASE}/events`, media: `${BASE}/media/`, ...(frames ? { frame: `${BASE}/frame` } : {}), ...(agents ? { agents: { url: `${BASE}/agent`, token: agents.token } } : {}), ...(dev ? { dev: dev.id } : {}), ...(devTools ? { devTools: { url: `${BASE}/dev/`, token: devTools.token, header: DEV_HEADER, lab: devTools.lab } } : {}) },
   });
   // Answers at once, even while the garden is still growing
   const statusBody = async () => JSON.stringify(status({ graph: garden.graph, stage: garden.stage }));
@@ -190,6 +195,7 @@ export function createHost({
     }
     if (decision.type === "page") { page().then((html) => send(200, "text/html; charset=utf-8", html), () => send(TEXT.failed[0], "text/plain; charset=utf-8", TEXT.failed[1])); return true; }
     if (decision.type === "status") { statusBody().then((body) => send(200, "application/json; charset=utf-8", body), () => send(TEXT.failed[0], "text/plain; charset=utf-8", TEXT.failed[1])); return true; }
+    if (decision.type === "frame") { frameBody(`${req.socket?.encrypted ? "https" : "http"}://${req.headers.host}`).then((body) => send(200, "application/json; charset=utf-8", body), () => send(TEXT.failed[0], "text/plain; charset=utf-8", TEXT.failed[1])); return true; }
     if (decision.type === "bubble") { bubbleBody().then((body) => send(200, "text/javascript; charset=utf-8", body), () => send(404, "text/plain; charset=utf-8", TEXT.missing[1])); return true; }
     if (decision.type === "file") {
       openMedia(out, decision, req.headers.range).then(({ status, headers, path, options }) => {
@@ -242,6 +248,10 @@ export function createHost({
     }
     if (decision.type === "status") {
       try { return new Response(head ? null : await statusBody(), { headers: headers("application/json; charset=utf-8") }); }
+      catch { return text(TEXT.failed); }
+    }
+    if (decision.type === "frame") {
+      try { return new Response(head ? null : await frameBody(`${url.protocol}//${request.headers.get("host") ?? url.host}`), { headers: headers("application/json; charset=utf-8") }); }
       catch { return text(TEXT.failed); }
     }
     if (decision.type === "bubble") {
@@ -310,6 +320,7 @@ export function createHost({
       watcher?.close();
       for (const stream of streams) stream.close();
       agents?.close();
+      frames?.close();
       garden.close();
     },
   };

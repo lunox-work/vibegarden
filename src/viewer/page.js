@@ -25,11 +25,14 @@ let base = baseOf(graph);
 const urlOf = (path) => base + (path === "/" && base ? "" : path);
 function buildReplay(id) {
   const page = pageOfNode(model.byId.get(id));
+  liveFrameReset();
   return { target: page, steps: [{ node: page, page }], i: 0 };
 }
 const noteOf = (n) => n.status === "blocked" ? "Pending: the browser couldn’t get in." : n.status === "source-only" ? "Pending: found in the code, never opened." : "The browser opened this page but saved no picture.";
-// The page's frame: its picture with its parts over it (notes.js), or the note
-function frameFor(step) {
+// The page's frame: the live app over its picture (frame.js), or its
+// picture with its parts over it (notes.js), or the note
+const frameFor = (step) => withLiveFrame(pictureFrame(step), step.node);
+function pictureFrame(step) {
   const { node } = step;
   const f = el("div", `frame page ${node.status}`);
   const sized = sizedShot(node);
@@ -60,12 +63,14 @@ function renderReplay() {
   renderSnapshot();
 }
 function renderSnapshot() {
-  $("view").replaceChildren(frameFor(replay.steps[replay.i]));
+  const f = frameFor(replay.steps[replay.i]);
+  // A live frame kept at another size stays where it is: moving it reloads it
+  if (f !== $("view").firstElementChild) $("view").replaceChildren(f);
   markReplayStep();
 }
-// Desktop, Tablet and Phone over a page pictured at those sizes
+// Desktop, Tablet and Phone over a page pictured at those sizes, or live
 function markSizes(s) {
-  const show = hasSizes(s.node);
+  const show = hasSizes(s.node) || liveCan(s.node);
   $("sizes").hidden = !show;
   if (!show) return;
   for (const b of $("sizes").querySelectorAll("button")) b.setAttribute("aria-pressed", String(b.dataset.size === screenSize));
@@ -80,4 +85,5 @@ function markReplayStep() {
   markSizes(s);
   markPoint(s);
   $("url").textContent = urlOf(s.page.path) || s.page.path;
+  markLive();
 }

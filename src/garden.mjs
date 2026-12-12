@@ -364,6 +364,9 @@ export function createGarden({
       pictureUrl = String(url);
       if (started) started.then(() => schedulePictures(0), () => {});
     },
+    // Where the app answers, for the live frame (src/host/frame.mjs): only an
+    // address on this machine, else null
+    appAddress,
     reset,
     retakePictures,
     // When each stage began and ended (see newTimeline)

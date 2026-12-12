@@ -24,7 +24,7 @@
   },
   "scripts": {
     "test": "node --test test/*.test.mjs",
-    "test:unit": "node --test test/cli.test.mjs test/scan.test.mjs test/routes.test.mjs test/garden.test.mjs test/graph.test.mjs test/journeys.test.mjs test/skill.test.mjs test/install.test.mjs test/optional.test.mjs test/notes.test.mjs test/last-change.test.mjs",
+    "test:unit": "node --test test/cli.test.mjs test/scan.test.mjs test/routes.test.mjs test/garden.test.mjs test/graph.test.mjs test/journeys.test.mjs test/skill.test.mjs test/install.test.mjs test/optional.test.mjs test/notes.test.mjs test/last-change.test.mjs test/frame.test.mjs",
     "preview": "node scripts/preview.mjs",
     "install:local": "node scripts/install-local.mjs",
     "try": "node scripts/try.mjs",

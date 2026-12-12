@@ -1,0 +1,60 @@
+// Put first in every page of a live frame by src/host/frame.mjs, so it runs
+// before the app's own code. It runs in the app, not in the garden.
+//   - The journey's saved localStorage (where Supabase keeps its session) is
+//     put in place once, the first time this journey's frame opens
+//   - A change the app makes to one of those keys (a refreshed session) goes
+//     back to the frame proxy, which writes it into the saved sign-in
+//   - The garden hears that the app's page started, and each move to
+//     another address, through postMessage to its own origin alone
+(() => {
+  const me = document.currentScript;
+  let config;
+  try { config = JSON.parse(me.getAttribute("data-vibegarden")); } catch { return; }
+  me.remove();
+  // The app's pages carry the Vibegarden bubble; not inside the garden's frame
+  window.__vibegardenFrame = true;
+  const MARK = "__vibegarden_seeded";
+  const store = window.localStorage;
+  const keys = new Set((config.storage ?? []).map((e) => e.name));
+  if (config.post) {
+    try {
+      if (!store.getItem(MARK)) {
+        for (const { name, value } of config.storage) store.setItem(name, value);
+        store.setItem(MARK, "1");
+      }
+    } catch {}
+  }
+  if (config.post && keys.size) {
+    let pending = new Map(), timer = null;
+    const send = () => {
+      timer = null;
+      const entries = [...pending].map(([name, value]) => ({ name, value }));
+      pending = new Map();
+      fetch(config.post, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ entries }), keepalive: true }).catch(() => {});
+    };
+    const note = (name, value) => {
+      if (!keys.has(name)) return;
+      pending.set(name, value);
+      timer ??= setTimeout(send, 300);
+    };
+    const proto = Storage.prototype, set = proto.setItem, remove = proto.removeItem;
+    proto.setItem = function (name, value) { set.call(this, name, value); if (this === store) note(String(name), String(value)); };
+    proto.removeItem = function (name) { remove.call(this, name); if (this === store) note(String(name), null); };
+  }
+
+  if (window.parent === window) return;
+  const tell = (message) => { for (const origin of config.parents ?? []) { try { window.parent.postMessage({ vibegarden: "frame", ...message }, origin); } catch {} } };
+  const where = () => location.pathname + location.search + location.hash;
+  let last = null;
+  const moved = () => { const path = where(); if (path !== last) { last = path; tell({ type: "moved", path }); } };
+  for (const name of ["pushState", "replaceState"]) {
+    const original = history[name];
+    history[name] = function (...args) { const result = original.apply(this, args); moved(); return result; };
+  }
+  addEventListener("popstate", moved);
+  addEventListener("hashchange", moved);
+  // Started: the app's own scripts have run and drawn once
+  const started = () => requestAnimationFrame(() => requestAnimationFrame(() => { last = where(); tell({ type: "started", path: last }); }));
+  if (document.readyState === "loading") addEventListener("DOMContentLoaded", started, { once: true });
+  else started();
+})();
