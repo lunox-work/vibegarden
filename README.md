@@ -78,7 +78,7 @@ When the code behind a page changes (an API route it calls, a Supabase edge func
 
 ## Point at a part and ask
 
-Every page picture the live garden takes also records the parts on it: what each part is, where it is on the screen, and, when the app says so, where it is in the code. Open a page in the garden and press **Edit page** beside the **Desktop**, **Tablet** and **Phone** icons. Move over the picture to see each part named, click one, and write what should change there. **Wider part** picks the part around it, such as the whole card around a button. Add as many notes as you like, on one page or several, at any size.
+Open a page in the live garden and press **Edit page** beside the **Desktop**, **Tablet** and **Phone** icons. The app holds still, and Vibegarden reads the parts on screen: what each part is, where it is, and, when the app says so, where it is in the code. To note something further down, turn Edit page off, scroll, and turn it on again. Where the app isn't running, Edit page works the same over the page's picture, whose parts were read when it was taken. Move over the page to see each part named, click one, and write what should change there. **Wider part** picks the part around it, such as the whole card around a button. Add as many notes as you like, on one page or several, at any size.
 
 The notes strip under the address bar turns all of them into one request, numbered in the order you made them, with each part's page, its name, its file and line, and what should change:
 

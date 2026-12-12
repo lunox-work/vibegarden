@@ -217,7 +217,7 @@ test("Vite: the dev server serves /vibegarden and its stream, a route edit bring
   const html = await get(`${base}/vibegarden/`);
   assert.equal(html.status, 200);
   assert.match(html.body, /<base href="\/vibegarden\/media\/">/);
-  assert.match(html.body, /const LIVE = \{"events":"\/vibegarden\/events","media":"\/vibegarden\/media\/","frame":"\/vibegarden\/frame"\}/);
+  assert.match(html.body, /const LIVE = \{"events":"\/vibegarden\/events","media":"\/vibegarden\/media\/","frame":"\/vibegarden\/frame","parts":"\/vibegarden\/parts"\}/);
   assert.equal((await get(`${base}/vibegarden/`, { host: "evil.example" })).status, 403);
 
   const media = `${base}/vibegarden/media/shots`;

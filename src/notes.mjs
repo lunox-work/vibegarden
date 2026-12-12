@@ -109,7 +109,9 @@ export function cleanNote(note) {
   if (!part || !text || typeof note.node !== "string" || note.node.length > 400) return null;
   const size = PICTURE_SIZES.includes(note.size) ? note.size : "desktop";
   const shot = typeof note.shot === "string" && /^shots\/[\w.-]+\.png$/.test(note.shot) ? note.shot : null;
-  return { node: note.node, size, part, text, shot };
+  // Picked on the live page (src/viewer/frame.js): when, in place of a picture
+  const live = !shot && typeof note.live === "string" && note.live.length <= 40 && noteDate(note.live) ? new Date(note.live).toISOString() : null;
+  return { node: note.node, size, part, text, shot, ...(live ? { live } : {}) };
 }
 
 // What a request needs from the graph: who each journey is, a node by its
@@ -131,8 +133,11 @@ export function promptContext(graph) {
 // `c` is promptContext(graph); `at` when the garden was made
 export function notesPrompt(c, notes, { at = null } = {}) {
   const when = noteDate(at);
+  const pictured = `a picture taken ${when ? `on ${when}` : "earlier"}`;
+  const live = notes.filter((n) => n.live).map((n) => n.live).sort();
+  const picked = !live.length ? pictured : live.length === notes.length ? `the live page on ${noteDate(live.at(-1))}` : `${pictured} or on the live page`;
   const lines = [
-    `Make these changes to the app. Each note points at one part of a page, picked on a picture taken ${when ? `on ${when}` : "earlier"}. The code may have moved since: check each place before editing.`,
+    `Make these changes to the app. Each note points at one part of a page, picked on ${picked}. The code may have moved since: check each place before editing.`,
   ];
   notes.forEach((note, i) => {
     const page = c.node(note.node);

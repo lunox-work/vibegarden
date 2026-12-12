@@ -64,7 +64,7 @@ Journeys: Visitor · Member: Signed in, Owner
 
 ## Acting on a request from the garden
 
-In a garden with pictures, **Edit page** over a page's picture lets the user click parts and write what should change on each; **Copy request** gives one request to paste to you. When such a request reaches you ("Each note points at one part of a page…"), check each named file and line before editing: the pictures were taken earlier, and the code may have moved since.
+In a garden, **Edit page** over an open page (the running app in a live garden, or the page's picture) lets the user click parts and write what should change on each; **Copy request** gives one request to paste to you. When such a request reaches you ("Each note points at one part of a page…"), check each named file and line before editing: the notes were picked earlier, and the code may have moved since.
 
 ## Words
 
