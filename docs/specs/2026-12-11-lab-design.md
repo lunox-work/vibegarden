@@ -1,7 +1,7 @@
 # The lab: a real app-builder app inside this checkout
 
 Status: built 2026-12-11: `npm run lab` with reset, time travel, the linked newcomer path and the history index; `npm run try` runs on a temporary clone of the lab's mirror. Not yet done: one real agent session in the lab, and retiring the old test app (on the owner's word).
-Since then: the lab's garden has a Dev panel, on only with `VIBEGARDEN_DEVTOOLS=1` since 2026-12-12 (2026-12-11, `src/viewer/dev.js`, `src/host/dev-tools.mjs`): start from zero, restart, retake pictures, rebuild the history index and reset the lab from the page, with each stage's timing, the engine's log and an inspector. See [development](../development.md#the-lab).
+Since then: the lab's garden has a Dev panel, on only with `VIBEGARDEN_DEVTOOLS=1` since 2026-12-12, which `npm run lab` sets unless it is already set (2026-12-11, `src/viewer/dev.js`, `src/host/dev-tools.mjs`): start from zero, restart, retake pictures, rebuild the history index and reset the lab from the page, with each stage's timing, the engine's log and an inspector. See [development](../development.md#the-lab).
 
 ## Why
 
