@@ -11,7 +11,7 @@ Detail: [specs](docs/specs/), [architecture](docs/architecture.md), [known issue
 ## How to run the app
 
 ```
-npm run lab
+npm run lunox
 ```
 
 This will boot up vibegarden using sample repo at http://127.0.0.1:5240/vibegarden/
