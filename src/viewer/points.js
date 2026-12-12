@@ -21,7 +21,8 @@ function makePoint(id) {
   const b = document.createElement("button");
   b.dataset.id = id;
   b.className = "pt quiet";
-  // No dot: the page is its stretch of wood (sections.js). The button
+  // The page is its stretch of wood (sections.js); its stop is drawn on
+  // the canvas (routes.js), not a button. The button
   // carries the label and keyboard focus, and stays out of the pointer's
   // way except where its label shows
   b.addEventListener("click", (e) => { e.stopPropagation(); choose(id); });
@@ -151,10 +152,11 @@ function followPoints(m) {
     n.el.style.transform = `translate(${p.x}px,${p.y}px)`;
   }
 }
-// Where along its own stem a label may sit, best first: the middle, then
-// toward the tip, then toward the collar. Failing those, it stands a little
-// further out from the stem
-const LABEL_T = [0.5, 0.66, 0.34, 0.8];
+// Where along its own stem a label may sit, best first: level with its
+// stop at the stem's end, where its children leave (routes.js), then a
+// little way back down the stem. Failing those, it stands a little further
+// out from the stem
+const LABEL_T = [1, 0.86, 0.72, 0.58];
 const LABEL_PUSH = [0, 18, 36];
 // Clear space kept round a shown label, so neighbours never touch
 const LABEL_GAP = { x: 10, y: 6 };
@@ -185,7 +187,8 @@ function labelPass() {
     const w = n.tagW || 14 + n.page.label.length * 7, h = 21;
     n.spots = [];
     for (const push of LABEL_PUSH) for (const t of LABEL_T) {
-      const q = bez(n.segment, t), p = toScreen(q.x, q.y), o = Math.round(radAt(n.segment, t) * cam.k) + push;
+      // Clear of the stem's girth, or of an interchange pill (routes.js)
+      const q = bez(n.segment, t), p = toScreen(q.x, q.y), o = Math.round(Math.max(radAt(n.segment, t) * cam.k, pillReach(n))) + push;
       for (const left of [n.prefLeft, !n.prefLeft]) {
         // The tag starts 8 px past the stem's girth (see .pt .tag)
         const box = left ? { x0: p.x - o - 8 - w, x1: p.x - o - 8 } : { x0: p.x + o + 8, x1: p.x + o + 8 + w };
@@ -193,7 +196,7 @@ function labelPass() {
         const inArea = box.x0 > free.x0 && box.x1 < free.x1 && box.y0 > free.y0 && p.y < free.y1;
         const blocked = collars.some((c) => c.x > box.x0 - 6 && c.x < box.x1 + 6 && c.y > box.y0 - 4 && c.y < box.y1 + 4);
         const crossed = wood.reduce((s, v) => (v.n === n || !overlap(box, v) ? s : s + v.pts.filter((c) => c.x > box.x0 - c.r && c.x < box.x1 + c.r && c.y > box.y0 - c.r && c.y < box.y1 + c.r).length), 0);
-        n.spots.push({ p, o, left, box, inArea, ok: inArea && !blocked, cost: crossed * 4 + n.spots.length });
+        n.spots.push({ t, p, o, left, box, inArea, ok: inArea && !blocked, cost: crossed * 4 + n.spots.length });
       }
     }
     n.spots.sort((a, b) => a.cost - b.cost);
@@ -225,6 +228,8 @@ function labelPass() {
     const best = shown.get(n) ?? n.spots.map((s) => ({ s, c: covers(s) })).sort((a, b) => b.s.inArea - a.s.inArea || a.c - b.c || a.s.cost - b.s.cost)[0].s;
     const mid = toScreen(n.mid.x, n.mid.y);
     n.off = best.o;
+    // Where on the stem the label sits, for the tick from its stop (routes.js)
+    n.labelT = best.t;
     n.el.style.setProperty("--off", `${n.off}px`);
     n.el.style.setProperty("--lx", `${Math.round(best.p.x - mid.x)}px`);
     n.el.style.setProperty("--ly", `${Math.round(best.p.y - mid.y)}px`);

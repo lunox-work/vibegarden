@@ -37,7 +37,6 @@ function refreshRole({ from, camFrom, moved, growing, grew, rolesChanged }) {
   model = buildModel(role);
   reshapeFx = null;
   buildSections();
-  noteStatusChanges(old, model);
   if (rolesChanged) {
     renderJourneys();
     const rs = graph.roles.find((r) => r.name === role);

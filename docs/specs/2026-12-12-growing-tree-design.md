@@ -2,6 +2,8 @@
 
 Status: built 12 December 2026 (unreleased).
 
+Since then: the tree is solid wood for every page and comes into leaf as pages are opened ([leafy tree](2026-12-12-leafy-tree-design.md)): the glow on the page being pictured and its branch filling dark gave way to its leaves showing in outline and then growing in. Its label's line stays.
+
 ## Why
 
 While a live garden reads the code and takes its pictures, the only sign was a line in the footer. Each snapshot also redrew the tree: labels blinked, the Sitemap rows unfolded again, an open page and its live frame were drawn afresh, and a page's wood went from pale to dark at once. A person watching the garden grow saw flicker, not progress.

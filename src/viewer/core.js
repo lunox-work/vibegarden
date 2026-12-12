@@ -38,8 +38,8 @@ const GROW_MS = reduceMotion ? 0 : 1500;
 // An opened page is the normal case and says nothing at rest
 const PAGE_TEXT = { observed: "", "source-only": "Pending", blocked: "Pending" };
 const plural = (n, one, many = one + "s") => `${n} ${n === 1 ? one : many}`;
-const WOOD = { twig: [104, 112, 78], bark: [56, 70, 56], old: [33, 44, 37] };
-const DRY = [160, 146, 118];
+// Grey-brown bark: young wood paler, the trunk dark with age
+const WOOD = { twig: [128, 112, 90], bark: [92, 78, 63], old: [58, 49, 41] };
 
 const stage = $("stage"), canvas = $("tree"), ctx = canvas.getContext("2d");
 const pointsLayer = $("points");

@@ -1,20 +1,37 @@
 // ---------- Model: pages into a tree --------------------------------------------------------
-// The first stop keeps its branch colour. Other stops at a fork use the
-// next colours in the palette.
+// Lines: a page's first child carries on its line, in its colour; each
+// other child starts a new line. A new line takes a colour that its parent
+// and its siblings don't have, then the colour used least so far, then the
+// one after its last sibling's in the palette, so a big app spreads its
+// colours evenly and lines that leave the same page never share one, until
+// a page has more children than there are colours. Pages are coloured
+// level by level from Home, so no corner of the tree uses up the palette.
+// Home's own line is charcoal: every line starts from it
 function pageRouteColors(pages, root, parent) {
   const children = new Map(pages.map((page) => [page.id, []]));
   const pending = (page) => Number(page.status !== "observed");
   const ordered = [...pages].sort((a, b) => pending(a) - pending(b) || a.path.localeCompare(b.path));
   for (const page of ordered) children.get(parent.get(page.id)?.id)?.push(page);
-  const colors = new Map([[root.id, "var(--accent)"]]);
-  function colorBranch(page, offset) {
+  const colors = new Map([[root.id, HOME_COLOR]]);
+  const used = new Map(ROUTE_COLORS.map((c) => [c, 0]));
+  const queue = [root];
+  while (queue.length) {
+    const page = queue.shift(), own = colors.get(page.id);
+    const taken = new Set([own]);
+    let last = own === HOME_COLOR ? ROUTE_COLORS.length - 1 : ROUTE_COLORS.indexOf(own);
     children.get(page.id).forEach((child, i) => {
-      const index = (offset + i) % ROUTE_COLORS.length;
-      colors.set(child.id, ROUTE_COLORS[index]);
-      colorBranch(child, index);
+      let c = own;
+      if (i > 0 || page === root) {
+        const after = (x) => (ROUTE_COLORS.indexOf(x) - last - 1 + ROUTE_COLORS.length) % ROUTE_COLORS.length;
+        c = [...ROUTE_COLORS].sort((a, b) => taken.has(a) - taken.has(b) || used.get(a) - used.get(b) || after(a) - after(b))[0];
+        used.set(c, used.get(c) + 1);
+      }
+      taken.add(c);
+      last = ROUTE_COLORS.indexOf(c);
+      colors.set(child.id, c);
+      queue.push(child);
     });
   }
-  colorBranch(root, 0);
   return colors;
 }
 
@@ -69,15 +86,16 @@ function buildModel(roleName, shape = null) {
   for (const n of info.values()) n.kids.sort((a, b) => a.page.path.localeCompare(b.page.path));
   const R = info.get(root.id);
 
-  // Pipe model: a stem carries the pages above it; radius goes with the
-  // square root of what it carries
+  // Pipe model: a stem carries the pages above it; radius grows with what it
+  // carries, a little more gently than area alone, so the trunk stays sturdy
+  // without dwarfing the crown and a twig is never a wire
   if (shape) for (const n of info.values()) n.weight = shape.weight.get(n.page.id);
   else (function weigh(n) { n.weight = 1 + n.kids.reduce((s, k) => s + weigh(k), 0); return n.weight; })(R);
   // Forks split by real pages only; a page passing through follows them
   const splitW = (k) => (shape ? shape.split.get(k.page.id) : k.weight);
   const realKids = (k) => (shape ? k.kids.filter((c) => splitW(c) > 0) : k.kids);
-  const R0 = 2.5;
-  for (const n of info.values()) n.r = R0 * Math.sqrt(n.weight);
+  const R0 = 2.9, girthOf = (w) => R0 * w ** 0.42;
+  for (const n of info.values()) n.r = girthOf(n.weight);
 
   // Placement: a rounded crown. Every page without children reaches out to
   // the crown's edge, at the centre of its share of the fan. Inner pages sit
@@ -133,17 +151,22 @@ function buildModel(roleName, shape = null) {
   const wsum = (g) => g.reduce((s, k) => s + k.weight, 0);
   const limbs = [];
   // A stem from p, leaving between heading dir and its own way, arriving
-  // at q turned up towards the light by lift
-  const curve = (p, dir, q, lift, follow) => {
+  // at q turned up towards the light by lift. seed bends it a little its
+  // own way, as wood grows, instead of a smooth arc
+  const curve = (p, dir, q, lift, follow, seed) => {
     const len = Math.hypot(q.x - p.x, q.y - p.y), chord = unit(q.x - p.x, q.y - p.y);
     const head = unit(dir.x + chord.x * follow, dir.y + chord.y * follow);
-    const endDir = unit(chord.x, chord.y + lift * (1 - Math.abs(chord.y) * 0.5));
-    const c = { from: p, c1: { x: p.x + head.x * len * 0.4, y: p.y + head.y * len * 0.4 }, c2: { x: q.x - endDir.x * len * 0.3, y: q.y - endDir.y * len * 0.3 }, to: q, endDir };
+    const rise = unit(chord.x, chord.y + lift * (1 - Math.abs(chord.y) * 0.5));
+    const rnd = mulberry32(seed), b1 = (rnd() - 0.5) * 0.22, b2 = (rnd() - 0.5) * 0.18, nx = -chord.y, ny = chord.x;
+    const c1 = { x: p.x + head.x * len * 0.4 + nx * len * b1, y: p.y + head.y * len * 0.4 + ny * len * b1 };
+    const c2 = { x: q.x - rise.x * len * 0.3 + nx * len * b2, y: q.y - rise.y * len * 0.3 + ny * len * b2 };
+    // What grows on from q carries on the way the stem arrives
+    const c = { from: p, c1, c2, to: q, endDir: unit(q.x - c2.x, q.y - c2.y) };
     c.len = curveLen(c);
     return c;
   };
   function stem(k, p, dir, arc, via) {
-    const c = curve(p, dir, k.pos, realKids(k).length ? 0.28 : 0.5, 0.55);
+    const c = curve(p, dir, k.pos, realKids(k).length ? 0.28 : 0.5, 0.55, hash(k.page.id));
     Object.assign(k, { from: p, c1: c.c1, c2: c.c2, endDir: c.endDir, len: c.len, arc0: arc, arc1: arc + c.len, limbs: via });
     k.angle = Math.atan2(k.pos.x - p.x, k.pos.y - p.y);
     const g = fork(k, [...k.kids].sort((a, b) => a.theta - b.theta), k.pos, k.endDir, k.arc1, []);
@@ -172,8 +195,8 @@ function buildModel(roleName, shape = null) {
       const near = Math.min(...own.map((k) => Math.hypot(k.pos.x - p.x, k.pos.y - p.y)));
       const dm = Math.hypot(m.x - p.x, m.y - p.y) || 1, go = Math.min(dm * 0.42, near * 0.5);
       const q = { x: p.x + ((m.x - p.x) / dm) * go, y: p.y + ((m.y - p.y) / dm) * go };
-      const c = curve(p, dir, q, 0.15, 0.7);
-      const limb = { ...c, limb: true, pages: [], r0: R0 * Math.sqrt(w), arc0: arc, arc1: arc + c.len, next: [] };
+      const c = curve(p, dir, q, 0.15, 0.7, hash(own.map((k) => k.page.id).join()));
+      const limb = { ...c, limb: true, owner: n, pages: [], r0: girthOf(w), arc0: arc, arc1: arc + c.len, next: [] };
       limbs.push(limb);
       limb.r1 = fork(n, half, q, c.endDir, limb.arc1, [...via, limb]);
       girth = Math.max(girth, limb.r0);
@@ -194,7 +217,9 @@ function buildModel(roleName, shape = null) {
       node: n, from: n.from, c1: n.c1, c2: n.c2, to: n.pos, flare: isRoot ? 0.55 : 0,
       r0: isRoot ? n.r * 1.2 : n.r, r1: isRoot ? Math.min(n.r * 0.92, n.tipR) : n.tipR,
       arc0: n.arc0, arc1: n.arc1, len: n.arc1 - n.arc0, status: n.page.status,
-      live: n.page.status === "observed",
+      // Every stem is solid wood, whatever its page's status: the tree is
+      // the sitemap, and leaves (leaves.js) show which pages were opened
+      live: true,
       // Worked out when drawn, so a switch between day and night blends it
       girth: n.r / rMax,
       get colour() { return woodColour(this.girth, this.status); },
@@ -213,8 +238,8 @@ function buildModel(roleName, shape = null) {
     for (let i = 0; i + 1 < chain.length; i++) if (!chain[i].next.includes(chain[i + 1])) chain[i].next.push(chain[i + 1]);
   }
   for (const l of limbs) {
-    l.live = l.pages.some((n) => n.page.status === "observed");
-    l.status = l.live ? "observed" : "source-only";
+    l.live = true;
+    l.status = l.pages.some((n) => n.page.status === "observed") ? "observed" : "source-only";
     l.girth = l.r0 / rMax;
     Object.defineProperty(l, "colour", { get() { return woodColour(this.girth, this.status); } });
     l.len = l.arc1 - l.arc0;
@@ -238,13 +263,17 @@ function buildModel(roleName, shape = null) {
   const crossLinks = links.filter(({ a, b }) => info.get(b.id).parent !== a).map(({ a, b, action }) => ({ a: info.get(a.id), b: info.get(b.id), action }));
   const roots = makeRoots(R, rMax);
   let minX = Infinity, maxX = -Infinity, maxY = -Infinity;
-  for (const n of branches) { minX = Math.min(minX, n.pos.x - 40); maxX = Math.max(maxX, n.pos.x + 40); maxY = Math.max(maxY, n.pos.y + 36); }
-  return { empty: false, all, byId, pages, info, root: R, branches, segments, crossLinks, roots, maxArc, rMax, bounds: { minX, maxX, minY: -46, maxY } };
+  const m = { empty: false, all, byId, pages, info, root: R, branches, segments, crossLinks, roots, maxArc, rMax };
+  // Room round the tips for the leaves (leaves.js), which reach further on a
+  // bigger crown
+  const pad = 40 * Math.max(1, crownScale(m));
+  for (const n of branches) { minX = Math.min(minX, n.pos.x - pad); maxX = Math.max(maxX, n.pos.x + pad); maxY = Math.max(maxY, n.pos.y + pad * 0.9); }
+  m.bounds = { minX, maxX, minY: -46, maxY };
+  return m;
 }
 
 // Wood by girth, blended between day and night (theme.js)
-function woodColour(girth, status) {
-  if (status !== "observed") return `rgb(${mixRgb(DRY, DRY_NIGHT).join(",")})`;
+function woodColour(girth) {
   const g = clamp(girth, 0, 1);
   const [a, b, t] = g < 0.35 ? ["twig", "bark", g / 0.35] : ["bark", "old", (g - 0.35) / 0.65];
   const A = mixRgb(WOOD[a], WOOD_NIGHT[a]), B = mixRgb(WOOD[b], WOOD_NIGHT[b]);
