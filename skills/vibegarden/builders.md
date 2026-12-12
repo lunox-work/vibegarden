@@ -24,7 +24,7 @@ It installs vibegarden with the project's package manager, then edits the config
 
 **Without a shell** (Lovable, Bolt), make the edits yourself.
 
-1. In `package.json`, add `"vibegarden": "^0.5.0"` to `devDependencies`. The builder installs it.
+1. In `package.json`, add `"vibegarden": "^0.6.0"` to `devDependencies`. The builder installs it.
 2. **Vite** (`vite.config.ts`, `.js` or `.mjs`): add the import and the plugin, keeping everything else as it is.
 
    ```ts
