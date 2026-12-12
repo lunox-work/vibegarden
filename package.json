@@ -28,7 +28,8 @@
     "preview": "node scripts/preview.mjs",
     "install:local": "node scripts/install-local.mjs",
     "try": "node scripts/try.mjs",
-    "lab": "node scripts/lab.mjs"
+    "lab": "node scripts/lab.mjs",
+    "lunox": "node scripts/lunox.mjs"
   },
   "engines": {
     "node": ">=20"

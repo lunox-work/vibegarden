@@ -332,7 +332,7 @@ async function start(config) {
   startApp();
   for (let i = 0; i < 300 && !(await listening(appPort)); i++) await new Promise((r) => setTimeout(r, 50));
   const { garden, lines } = addresses(config);
-  console.log(`\n[lab] ${where(config)}\n${lines.map((l) => `[lab] ${l}`).join("\n")}\n[lab] Viewer edits reload the page; engine edits restart the app. Stop with Ctrl-C, or npm run lab -- stop.\n[lab] Dev panel: ${process.env.VIBEGARDEN_DEVTOOLS === "1" ? "on (Dev in the garden's footer, or Shift+D)" : "off. Turn it on with VIBEGARDEN_DEVTOOLS=1 npm run lab"}`);
+  console.log(`\n[lab] ${where(config)}\n${lines.map((l) => `[lab] ${l}`).join("\n")}\n[lab] Viewer edits reload the page; engine edits restart the app. Stop with Ctrl-C, or npm run lab -- stop.\n[lab] Dev panel: ${process.env.VIBEGARDEN_DEVTOOLS === "1" ? "on (Dev in the garden's footer, or Shift+D)" : "off. Turn it on with npm run lunox"}`);
   if (!flag("--no-open") && process.platform === "darwin") spawnSync("open", [garden]);
 
   // Engine edits: everything in src/ but the viewer, which reloads itself
