@@ -9,13 +9,13 @@ import { mkdtemp, mkdir, readFile, rm, stat, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createGarden } from "../src/garden.mjs";
-import { PICTURES_FILE, applyPictures, pictureKey, readPictures, takePictures, wantedPictures } from "../src/pictures.mjs";
+import { PICTURES_FILE, applyPictures, brokenOf, pictureKey, readPictures, takePictures, wantedPictures } from "../src/pictures.mjs";
 
 const at = (s) => new Date(Date.UTC(2026, 11, 10, 12, 0, s)).toISOString();
 const pageNode = (path, extra = {}) => ({ id: `route:guest:${path}`, type: "page", role: "guest", path, label: path, status: "source-only", reason: null, evidence: [{ kind: "source", file: "src/App.tsx" }], ...extra });
 const graphOf = (...nodes) => ({ roles: [{ name: "guest", kind: "account" }], nodes, edges: [] });
 const pics = (...entries) => new Map(entries.map((e) => [pictureKey(e.role ?? "guest", e.path), { role: "guest", ...e }]));
-const captured = (path, extra = {}) => ({ path, status: "captured", at: at(10), url: `http://localhost:5210${path}`, screenshot: `shots/live-guest-${path.length}-desktop.png`, heading: null, summary: "", profiles: {}, outcomes: {}, ...extra });
+const captured = (path, extra = {}) => ({ path, status: "captured", at: at(10), url: `http://localhost:5210${path}`, screenshot: `shots/live-guest-${path.length}-desktop.png`, heading: null, summary: "", profiles: {}, outcomes: {}, links: [], ...extra });
 
 test("a picture opens its page: observed, with the picture as its browser evidence", () => {
   const g = applyPictures(graphOf(pageNode("/"), pageNode("/pricing"), pageNode("/admin"), pageNode("/old"), pageNode("/gone"), pageNode("/new")), pics(
@@ -31,15 +31,93 @@ test("a picture opens its page: observed, with the picture as its browser eviden
   assert.equal(by["/"].label, "/", "Home keeps its name");
   assert.equal(by["/pricing"].label, "Plans", "named by the heading it showed");
   assert.deepEqual([by["/admin"].status, by["/admin"].reason], ["blocked", "Sign-in gate"]);
-  assert.deepEqual([by["/old"].status, by["/old"].reason, by["/old"].evidence.length], ["observed", "Redirects to /pricing", 1]);
+  assert.deepEqual([by["/old"].status, by["/old"].reason, by["/old"].evidence.length], ["blocked", "Went to /pricing instead", 1], "sent elsewhere: no picture, so pending");
   assert.deepEqual([by["/gone"].status, by["/gone"].reason], ["source-only", "Answered HTTP 404"]);
   assert.equal(by["/new"].status, "source-only", "no picture, still pending");
   assert.equal(g.baseUrl, "http://localhost:5210");
 });
 
+test("links between pictured pages are edges, and a page is reached by clicking from where a visit starts", () => {
+  const g = applyPictures(graphOf(
+    pageNode("/"), pageNode("/pricing"), pageNode("/settings"), pageNode("/settings/billing"), pageNode("/hidden"),
+    pageNode("/admin"), pageNode("/new"), pageNode("/projects/:id"),
+  ), pics(
+    captured("/", { links: ["/pricing", "/admin", "/new", "/projects/:id", "/nowhere"] }),
+    captured("/pricing", { links: ["/", "/settings/billing"] }),
+    captured("/settings", { links: ["/settings/billing"] }), // pictured, nothing links to it
+    captured("/settings/billing"),
+    captured("/hidden"),
+    { path: "/admin", status: "gate", at: at(10) },
+    captured("/projects/:id", { url: "http://localhost:5210/projects/3" }),
+  ));
+  const by = Object.fromEntries(g.nodes.map((n) => [n.path, n]));
+  const id = (path) => by[path].id;
+  assert.deepEqual(g.edges.filter((e) => e.from === id("/")).map((e) => by[Object.keys(by).find((k) => by[k].id === e.to)].path), ["/pricing", "/admin", "/new", "/projects/:id"], "a link to a route the app hasn't got is left out");
+  assert.ok(g.edges.every((e) => e.action === "link" && e.role === "guest" && e.status === "observed"));
+  assert.deepEqual(by["/"].reach, { from: null }, "a visit starts at Home");
+  assert.deepEqual(by["/pricing"].reach, { from: id("/") });
+  assert.deepEqual(by["/projects/:id"].reach, { from: id("/") });
+  assert.deepEqual(by["/settings/billing"].reach, { from: id("/pricing") }, "reached from another branch: its parent isn't reachable");
+  assert.equal(by["/settings"].reach, null, "pictured, but only by its address");
+  assert.equal(by["/hidden"].reach, null);
+  assert.equal(by["/admin"].reach, null, "linked, but the browser was stopped there");
+  assert.equal(by["/new"].reach, null, "linked, but never opened");
+});
+
+test("a page's tree parent is its way in when it links there; a visit starts where Home sends it", () => {
+  const g = applyPictures(graphOf(pageNode("/"), pageNode("/home"), pageNode("/docs"), pageNode("/docs/api"), pageNode("/blog")), pics(
+    { path: "/", status: "redirected", landed: "/home", at: at(10) },
+    captured("/home", { links: ["/blog", "/docs", "/docs/api"] }),
+    captured("/docs", { links: ["/docs/api"] }),
+    captured("/docs/api"),
+    captured("/blog", { links: ["/docs/api"] }),
+  ));
+  const by = Object.fromEntries(g.nodes.map((n) => [n.path, n]));
+  assert.equal(by["/"].reach, null);
+  assert.deepEqual(by["/home"].reach, { from: null });
+  assert.deepEqual(by["/docs/api"].reach, { from: by["/docs"].id }, "its parent on the tree links to it");
+});
+
+test("a picture kept before links were is taken again", () => {
+  const g = graphOf(pageNode("/"), pageNode("/gate"));
+  const old = captured("/");
+  delete old.links;
+  assert.deepEqual(wantedPictures(g, pics(old, { path: "/gate", status: "gate", at: at(10) })).map((t) => t.path), ["/"]);
+});
+
 test("a heading another page of the journey carries doesn't name a page", () => {
   const g = applyPictures(graphOf(pageNode("/a"), pageNode("/b"), pageNode("/c", { label: "Gather" })), pics(captured("/a", { heading: "Gather" }), captured("/b", { heading: "Gather" })));
   assert.deepEqual(g.nodes.map((n) => n.label), ["/a", "/b", "Gather"]);
+});
+
+test("a page the garden tried and couldn't open is broken, with why; a Visitor page someone signed in opened isn't", () => {
+  const member = (path, extra = {}) => pageNode(path, { id: `route:member:${path}`, role: "member", ...extra });
+  const g = applyPictures({ roles: [{ name: "guest", kind: "account" }, { name: "member", kind: "account" }], edges: [], nodes: [
+    pageNode("/"), pageNode("/admin"), pageNode("/profile"), pageNode("/settings"), pageNode("/home"), pageNode("/gone"), pageNode("/later"),
+    member("/admin"), member("/profile"),
+  ] }, pics(
+    captured("/"),
+    { path: "/admin", status: "redirected", landed: "/login", signin: true, at: at(1) },
+    { path: "/profile", status: "gate", at: at(1) },
+    // Kept before the browser looked for a password field: told by its address
+    { path: "/settings", status: "redirected", landed: "/auth/sign-in", at: at(1) },
+    { path: "/home", status: "redirected", landed: "/", at: at(1) },
+    { path: "/gone", status: "failed", reason: "Answered HTTP 404", at: at(1) },
+    { role: "member", ...captured("/admin") },
+    { role: "member", path: "/profile", status: "redirected", landed: "/", at: at(1) },
+  ));
+  const of = (role, path) => g.nodes.find((n) => n.role === role && n.path === path).broken;
+  assert.equal(of("guest", "/"), null);
+  assert.equal(of("guest", "/admin"), null, "a member opened it: nothing to mend for a visitor");
+  assert.deepEqual(of("guest", "/profile"), { why: "signin", reason: "Sign-in gate" });
+  assert.deepEqual(of("guest", "/settings"), { why: "signin", reason: "Went to /auth/sign-in instead" });
+  assert.deepEqual(of("guest", "/home"), { why: "away", reason: "Went to / instead" });
+  assert.deepEqual(of("guest", "/gone"), { why: "failed", reason: "Answered HTTP 404" });
+  assert.equal(of("guest", "/later"), null, "not tried yet");
+  assert.deepEqual(of("member", "/profile"), { why: "away", reason: "Went to / instead" });
+  // Worked out again with every application of the pictures
+  brokenOf(g, new Map());
+  assert.equal(of("guest", "/profile"), null);
 });
 
 test("wanted: pages with no picture, or whose code changed after their picture", () => {
@@ -66,7 +144,7 @@ function fakeBrowser(calls) {
     for (const [i, t] of targets.entries()) {
       const shot = `shots/live-${t.role}-${i}-desktop.png`;
       await writeFile(join(out, shot), "png");
-      onPicture({ role: t.role, path: t.path, status: "captured", at: new Date().toISOString(), url: `http://localhost${t.url}`, screenshot: shot, heading: null, summary: "", profiles: { desktop: shot }, outcomes: { desktop: { status: "captured" } } });
+      onPicture({ role: t.role, path: t.path, status: "captured", at: new Date().toISOString(), url: `http://localhost${t.url}`, screenshot: shot, heading: null, summary: "", profiles: { desktop: shot }, outcomes: { desktop: { status: "captured" } }, links: [] });
       onProgress(i + 1, targets.length, "pages");
     }
   };
@@ -174,6 +252,59 @@ test("an edited page is pictured again; the others keep theirs", async (t) => {
 
 // A small app: a home page linking to a record and About, a moved address,
 // a page behind a sign-in, one that's gone, and a beacon that tries to save
+test("a sign-in saved from the garden joins as a journey, and every page it couldn't open is taken again, first", async (t) => {
+  const { repo, out } = await fixture(t);
+  const url = await appServer(t);
+  const was = process.env.VIBEGARDEN_SESSIONS;
+  process.env.VIBEGARDEN_SESSIONS = join(out, "..", "sessions");
+  t.after(() => { if (was === undefined) delete process.env.VIBEGARDEN_SESSIONS; else process.env.VIBEGARDEN_SESSIONS = was; });
+  // A visitor is sent to sign in at /pricing; a member gets in
+  const calls = [], capture = fakeBrowser([]);
+  const takePictures = async (opts) => {
+    calls.push(opts.targets.map((t) => `${t.role} ${t.path}`));
+    const sent = opts.targets.filter((t) => t.role === "guest" && t.path === "/pricing");
+    for (const t of sent) opts.onPicture({ role: t.role, path: t.path, status: "redirected", landed: "/login", signin: true, at: new Date().toISOString() });
+    await capture({ ...opts, targets: opts.targets.filter((t) => !sent.includes(t)) });
+  };
+  const g = createGarden({ repo, out, appUrl: url, pictures: true, takePictures, throttleMs: 0 });
+  t.after(() => g.close());
+  await g.start();
+  await settle(g);
+  const page = (role, path) => g.graph.nodes.find((n) => n.type === "page" && n.role === role && n.path === path);
+  assert.deepEqual(page("guest", "/pricing").broken, { why: "signin", reason: "Went to /login instead" });
+  assert.equal(page("member", "/pricing"), undefined, "no Member journey before a sign-in");
+
+  // The garden's Sign in saved Member's sign-in
+  await mkdir(join(out, "..", "sessions", "app"), { recursive: true });
+  await writeFile(join(out, "..", "sessions", "app", "member.json"), JSON.stringify({ cookies: [], origins: [] }));
+  await g.signedIn();
+  for (let i = 0; i < 200 && calls.length < 2; i++) await new Promise((r) => setTimeout(r, 5));
+  await settle(g);
+  assert.deepEqual(calls[1], ["guest /pricing", "member /", "member /pricing"], "the broken page first, then the new journey's");
+  assert.equal(page("member", "/pricing").status, "observed");
+  assert.equal(page("guest", "/pricing").broken, null, "a member opened it: back on the tree for a visitor");
+
+  // Try again: the page alone, taken again
+  assert.equal(g.retakePages([pictureKey("member", "/pricing"), "member /nowhere"]), 1);
+  await settle(g);
+  assert.deepEqual(calls.at(-1), ["member /pricing"]);
+});
+
+test("in a real browser: a page that sends the browser to a sign-in form says so", { timeout: 60000 }, async (t) => {
+  const html = (body) => `<!doctype html><html><head><title>t</title></head><body>${body}</body></html>`;
+  const server = createServer((req, res) => {
+    if (req.url === "/profile") { res.writeHead(302, { location: "/login" }); res.end(); return; }
+    res.writeHead(200, { "content-type": "text/html" });
+    res.end(req.url === "/login" ? html('<h1>Sign in</h1><input type="email"><input type="password">') : html("<h1>Home</h1>"));
+  });
+  await new Promise((done) => server.listen(0, "127.0.0.1", done));
+  t.after(() => server.close());
+  const out = await mkdtemp(join(tmpdir(), "vibegarden-pictures-out-"));
+  t.after(() => rm(out, { recursive: true, force: true }));
+  const got = await takePictures({ baseUrl: `http://127.0.0.1:${server.address().port}`, targets: [{ role: "guest", path: "/profile", url: "/profile" }], out, routes: [{ path: "/profile" }, { path: "/login" }] });
+  assert.deepEqual(got.map((e) => [e.status, e.landed, e.signin]), [["redirected", "/login", true]]);
+});
+
 function smallApp(t) {
   const posts = [];
   const html = (body) => `<!doctype html><html><head><title>t</title></head><body>${body}</body></html>`;
@@ -209,7 +340,10 @@ test("in a real browser: each page at desktop size, a pattern page by a link, an
   assert.equal(last.get("/items/:id").url, `${url}/items/7`);
   assert.equal(last.get("/about").heading, "About us");
   assert.equal(last.get("/old").landed, "/about");
+  assert.equal(last.get("/old").signin, undefined, "sent to a page with no password field");
   assert.equal(last.get("/gone").reason, "Answered HTTP 404");
+  assert.deepEqual(last.get("/").links, ["/about", "/items/:id"], "each picture keeps the routes its page links to");
+  assert.deepEqual(last.get("/about").links, []);
   for (const p of ["/", "/about", "/items/:id"]) {
     const e = last.get(p);
     assert.deepEqual(Object.keys(e.profiles), ["desktop"], p);

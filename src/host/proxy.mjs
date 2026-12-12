@@ -2,11 +2,12 @@
 // with no plugin, a proxy on its own port in front of the running app. /vibegarden is the garden; every other request,
 // HMR websockets included, goes through to the app untouched. Nothing is
 // added to the repository.
-import { readFile, stat } from "node:fs/promises";
+import { readFile, realpath, stat } from "node:fs/promises";
 import { createServer, request as httpRequest } from "node:http";
 import { connect } from "node:net";
 import { forwardUpgrade } from "./forward.mjs";
-import { join, resolve } from "node:path";
+import { join, resolve, sep } from "node:path";
+import { listeners } from "./listeners.mjs";
 import { appLocation, BASE, createHost, isLoopbackAddress, isLoopbackHost } from "./core.mjs";
 import { defaultOut, VITE_CONFIGS } from "../suite-paths.mjs";
 
@@ -49,26 +50,62 @@ export async function configuredPort(dir) {
   return port ? Number(port) : null;
 }
 
-// The app's address: --url, else the port its setup names or the first usual
-// dev port that answers; when none answers, the named port, else Vite's
+// The app's address: --url, else the running dev server `runningApp` finds;
+// when none answers, the named port, else Vite's
 export async function findApp(url, dir = process.cwd()) {
   if (url) return localTarget(url);
   return (await runningApp(dir)) ?? new URL(`http://localhost:${(await configuredPort(dir)) ?? USUAL_PORTS[0]}`);
 }
 
-// The app's dev server when one answers, else null. A port the app's setup
-// names is the only one tried, so another app on a usual port is never taken
-// for it; a folder with no package.json has no dev server to look for
-export async function runningApp(dir = process.cwd()) {
+const within = (path, home) => path === home || path.startsWith(home.endsWith(sep) ? home : home + sep);
+// A garden's own proxy (a bare `vibegarden` kept live) works in the app's
+// folder too, and is never the app
+const isGarden = (command) => /(^|[\s/\\])vibegarden(\.mjs)?(\s|$)/.test(command ?? "");
+// A port a container forwards is owned by its runtime, whose folder says
+// nothing of the app
+const isContainer = (command) => /docker|vpnkit|colima|orbstack|podman|lima/i.test(command ?? "");
+
+// How well a port of the app's own process answers as the app: a page first,
+// then any answer (a live frame's port or an HMR socket answers 4xx), then
+// the port the setup names, the usual ports in order, the lowest
+async function rank(port, named) {
+  const answer = await fetch(`http://localhost:${port}/`, { redirect: "manual", signal: AbortSignal.timeout(HEALTH_MS) }).catch(() => null);
+  const page = answer && answer.status < 400 && /html/.test(answer.headers.get("content-type") ?? "");
+  await answer?.body?.cancel().catch(() => {});
+  const usual = USUAL_PORTS.indexOf(port);
+  return [page ? 0 : answer && answer.status < 400 ? 1 : 2, port === named ? 0 : 1, usual < 0 ? USUAL_PORTS.length : usual, port];
+}
+const before = (a, b) => { for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return a[i] - b[i]; return 0; };
+
+// The app's dev server when one answers, else null. First the server whose
+// process works in the app's folder, on whatever port it chose (the lab's
+// app runs on 5240 whatever its config says); then, where the processes
+// can't be read, the port the setup names, else the usual ones. A port whose
+// owner works in another folder is never taken for the app. A folder with
+// no package.json and no named port has no dev server to look for.
+// `opts.servers` stands in for `listeners()` in tests (null: unknown)
+export async function runningApp(dir = process.cwd(), opts = {}) {
   const named = await configuredPort(dir);
-  if (named) return (await answers("localhost", named)) ? new URL(`http://localhost:${named}`) : null;
-  if (!(await stat(join(dir, "package.json")).then(() => true, () => false))) return null;
-  for (const port of USUAL_PORTS) if (await answers("localhost", port)) return new URL(`http://localhost:${port}`);
+  if (!named && !(await stat(join(dir, "package.json")).then(() => true, () => false))) return null;
+  const servers = "servers" in opts ? opts.servers : await listeners();
+  const home = await realpath(resolve(dir)).catch(() => resolve(dir));
+  const own = (servers ?? []).filter((s) => s.cwd && within(s.cwd, home) && s.pid !== process.pid && !isGarden(s.command));
+  const ports = [...new Set(own.map((s) => s.port))];
+  if (ports.length) {
+    const ranked = await Promise.all(ports.map(async (port) => ({ port, rank: await rank(port, named) })));
+    ranked.sort((a, b) => before(a.rank, b.rank));
+    if (ranked[0].rank[0] < 2) return new URL(`http://localhost:${ranked[0].port}`);
+  }
+  const elsewhere = (port) => (servers ?? []).some((s) => s.port === port && (isGarden(s.command)
+    || (s.cwd && s.cwd !== "/" && !within(s.cwd, home) && !isContainer(s.command))));
+  for (const port of named ? [named] : USUAL_PORTS) {
+    if (!elsewhere(port) && await answers("localhost", port)) return new URL(`http://localhost:${port}`);
+  }
   return null;
 }
 
 const downText = (target) => `Your app isn't running at :${target.port || 80}`;
-const downPage = (target) => `<!doctype html><meta charset="utf-8"><title>App not running</title><body style="font:16px/1.5 Georgia,serif;margin:4rem auto;max-width:36rem;color:#2b3328;background:#f4efe3"><h1 style="font-weight:normal">${downText(target)}</h1><p>Vibegarden tried ${target.origin}. Start your dev server, then reload. The garden is still at <a href="${BASE}/">${BASE}/</a>.</p></body>`;
+const downPage = (target) => `<!doctype html><meta charset="utf-8"><title>App not running</title><body style="font:16px/1.5 system-ui,sans-serif;margin:4rem auto;max-width:36rem;color:#2b3328;background:#f4efe3"><h1 style="font-weight:normal">${downText(target)}</h1><p>Vibegarden tried ${target.origin}. Start your dev server, then reload. The garden is still at <a href="${BASE}/">${BASE}/</a>.</p></body>`;
 
 export async function startProxy({ dir = process.cwd(), url = null, port = 5199, out = null, say = () => {} } = {}) {
   const { repo, app } = await appLocation(dir);

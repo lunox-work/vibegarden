@@ -1,8 +1,10 @@
-// ---------- Leaves: a page the browser opened is in leaf ---------------------------------------
+// ---------- Leaves: a page with a picture is in leaf ---------------------------------------
 // Every page is solid wood: the tree is the sitemap. Fine twigs grow off
-// every page's branch; a page the browser opened is in leaf, its twigs
-// ending in rounded clumps of small leaves, and a pending page stays bare,
-// like a branch in winter. On a first visit the leaves come in once the wood
+// every page's branch; a page whose picture is saved is in leaf, its twigs
+// ending in rounded clumps of small leaves, each leaf on a sprig that fans
+// out from the end of its twig, and a pending page stays bare, like a
+// branch in winter: twigs, and no sprigs. A page's sprigs grow in with its
+// leaves, a clump's a moment ahead of its leaves, and go when they go. On a first visit the leaves come in once the wood
 // has grown, sweeping up from the trunk. While the garden is picturing a
 // page its leaves show as outlines, drawn in from its base, with a soft
 // light running through them from base to tip; when its picture comes in
@@ -23,6 +25,9 @@ const LINE_STEPS = 5;
 const SUN = { x: 0.55, y: 0.83 };
 // Greens, dark to light (theme.js: leaf0 … leaf6)
 const LEAF_TONES = 7;
+// Gravity: how far twigs bend down under their leaves, and how far each
+// leaf hangs on its stalk
+const TWIG_DROOP = 0.3, LEAF_HANG = 0.9;
 // Page id → { g: growth 0..1, o: outline 0..1, grow: the growStart it
 // belongs to, loadT0: when its picture began }
 const leafState = new Map();
@@ -32,13 +37,13 @@ let leafT = 0, leafHost = null;
 // the wood has grown, sweeping up from the trunk to the crown
 function leafTarget(n, now) {
   const p = n.page;
-  if (p.status !== "observed") return 0;
+  if (!pictured(p)) return 0;
   if (!GROW_MS) return 1;
   const at = growStart + GROW_MS + 150 + (n.arc0 / (model.maxArc || 1)) * 700 + (hash(p.id) % 180);
   return now >= at ? 1 : 0;
 }
 // A page waiting on its picture: outlines only
-const leafLoading = (p) => p.status !== "observed" && liveTaking?.page === p.id;
+const leafLoading = (p) => !pictured(p) && liveTaking?.page === p.id;
 
 const leafEase = (v, target, dt, up, down) => (reduceMotion ? target : v < target ? Math.min(target, v + dt / up) : Math.max(target, v - dt / down));
 
@@ -76,29 +81,34 @@ const turn = (d, a) => ({ x: d.x * Math.cos(a) - d.y * Math.sin(a), y: d.x * Mat
 
 // Fine twigs along one piece of wood, from t0 to t1 of it, each ending in a
 // clump of leaves. scale sizes the twigs: longer near the base of a page
-// without children, shorter on wood that carries on
-function twigsAlong(s, t0, t1, count, scale, rnd, F, twigs, clumps) {
+// without children, shorter on wood that carries on. Each twig, with its
+// side shoot and what grows on them, is one group: what moves together in
+// the air, about the twig's foot (sway.js)
+function twigsAlong(s, t0, t1, count, scale, rnd, F, twigs, clumps, groups) {
   let side = rnd() < 0.5 ? 1 : -1;
   for (let i = 0; i < count; i++) {
     const t = t0 + (t1 - t0) * ((i + 0.5 + (rnd() - 0.5) * 0.5) / count);
     side = rnd() < 0.85 ? -side : side;
     const p = bez(s, t), d = bezTan(s, t), r = radAt(s, t), nrm = { x: -d.y * side, y: d.x * side };
-    // Out at an angle, then turning up towards the light
+    // Out at an angle, turning up towards the light and then down a little
+    // under the weight of its leaves
     const a = side * (0.6 + rnd() * 0.45);
-    const out = turn(d, a), end = unitV(out.x, out.y + 0.55);
+    const out = turn(d, a), end = unitV(out.x, out.y + 0.55 - TWIG_DROOP);
     const len = (11 + rnd() * 10) * scale(t) * F;
     // From just inside the bark, so thick wood hides the twig's foot
     const from = { x: p.x + nrm.x * r * 0.8, y: p.y + nrm.y * r * 0.8 };
     const to = { x: from.x + (out.x * 0.55 + end.x * 0.45) * len, y: from.y + (out.y * 0.55 + end.y * 0.45) * len };
-    const twig = { from, c1: { x: from.x + out.x * len * 0.4, y: from.y + out.y * len * 0.4 }, c2: { x: to.x - end.x * len * 0.3, y: to.y - end.y * len * 0.3 }, to, r0: clamp(r * 0.42, 0.55, 1.5), r1: 0.3, len, at: s.arc0 + t * s.len };
+    const g = groups.length;
+    groups.push({ x: from.x, y: from.y, dx: to.x - from.x, dy: to.y - from.y });
+    const twig = { from, c1: { x: from.x + out.x * len * 0.4, y: from.y + out.y * len * 0.4 }, c2: { x: to.x - end.x * len * 0.3, y: to.y - end.y * len * 0.3 }, to, r0: clamp(r * 0.42, 0.55, 1.5), r1: 0.3, len, at: s.arc0 + t * s.len, g };
     twigs.push(twig);
-    clumps.push({ x: to.x + end.x * 4 * F, y: to.y + end.y * 4 * F, r: (13 + rnd() * 5) * F, dir: end, at: twig.at });
+    clumps.push({ x: to.x + end.x * 4 * F, y: to.y + end.y * 4 * F, r: (13 + rnd() * 5) * F, dir: end, at: twig.at, on: twig, span: 0.5, g });
     // Now and then a side shoot halfway out, with a clump of its own
     if (rnd() < 0.5) {
       const q = bez(twig, 0.5), qd = bezTan(twig, 0.5), o2 = turn(qd, -side * (0.55 + rnd() * 0.3)), e2 = unitV(o2.x, o2.y + 0.5), l2 = len * (0.45 + rnd() * 0.15);
       const to2 = { x: q.x + (o2.x * 0.6 + e2.x * 0.4) * l2, y: q.y + (o2.y * 0.6 + e2.y * 0.4) * l2 };
-      twigs.push({ from: q, c1: { x: q.x + o2.x * l2 * 0.45, y: q.y + o2.y * l2 * 0.45 }, c2: { x: to2.x - e2.x * l2 * 0.3, y: to2.y - e2.y * l2 * 0.3 }, to: to2, r0: twig.r0 * 0.6, r1: 0.25, len: l2, at: twig.at + len * 0.5 });
-      clumps.push({ x: to2.x + e2.x * 3 * F, y: to2.y + e2.y * 3 * F, r: (10 + rnd() * 4) * F, dir: e2, at: twig.at + len * 0.5 });
+      twigs.push({ from: q, c1: { x: q.x + o2.x * l2 * 0.45, y: q.y + o2.y * l2 * 0.45 }, c2: { x: to2.x - e2.x * l2 * 0.3, y: to2.y - e2.y * l2 * 0.3 }, to: to2, r0: twig.r0 * 0.6, r1: 0.25, len: l2, at: twig.at + len * 0.5, g });
+      clumps.push({ x: to2.x + e2.x * 3 * F, y: to2.y + e2.y * 3 * F, r: (10 + rnd() * 4) * F, dir: e2, at: twig.at + len * 0.5, on: twigs.at(-1), span: 0.5, g });
     }
   }
 }
@@ -108,15 +118,19 @@ function twigsAlong(s, t0, t1, count, scale, rnd, F, twigs, clumps) {
 // children share before they part, so the crown is in leaf inside as well
 // as at its rim; Home's also on the top of the trunk, where the crown
 // begins. twigs: stem-like curves with r0, r1 and at (the arc where the
-// wood reaches them). leaves: [x, y, ux, uy, len, tone, back, order]
+// wood reaches them). sprigs: the fine shoots the leaves sit on, each a
+// sliver from the end of a twig, bowed through c. leaves: [x, y, ux, uy,
+// len, tone, back, order, sprig, how far along it]. groups: a twig with
+// what grows on it, which turns in the air about the twig's foot; the last,
+// tip, is the clump on the page's own tip, whose sprigs grow from its wood
 function crownOf(n) {
   if (n.crown) return n.crown;
   const s = n.segment, id = n.page.id, rnd = mulberry32(hash(`${id}:crown`));
   const light = crownLight(model);
   const F = crownScale(model);
-  const twigs = [], clumps = [];
+  const twigs = [], clumps = [], groups = [], sprigs = [];
   const tipPage = !n.kids.length;
-  const along = (w, t0, t1, every, min, max, scale) => twigsAlong(w, t0, t1, clamp(Math.round((w.len * (t1 - t0)) / (every * F)), min, max), scale, rnd, F, twigs, clumps);
+  const along = (w, t0, t1, every, min, max, scale) => twigsAlong(w, t0, t1, clamp(Math.round((w.len * (t1 - t0)) / (every * F)), min, max), scale, rnd, F, twigs, clumps, groups);
   if (!n.parent) {
     // Home: the top of the trunk, where the crown begins
     along(s, 0.6, 0.97, 18, 2, 5, () => 0.9);
@@ -125,37 +139,92 @@ function crownOf(n) {
   for (const l of model.segments) if (l.limb && l.owner === n) along(l, 0.15, 0.95, 18, 1, 6, () => 0.85);
   // The page's own tip: the biggest clump on a page without children, a
   // smaller one where the children of another leave it
-  const d = bezTan(s, 1);
-  if (tipPage) clumps.push({ x: s.to.x + d.x * 7 * F, y: s.to.y + d.y * 7 * F, r: (18 + rnd() * 5) * F, dir: d, at: s.arc1 });
-  else clumps.push({ x: s.to.x, y: s.to.y + 5 * F, r: (14 + rnd() * 4) * F, dir: { x: 0, y: 1 }, at: s.arc1 });
+  const d = bezTan(s, 1), tipG = groups.length, span = Math.min(0.3, (12 * F) / Math.max(s.len, 1));
+  if (tipPage) clumps.push({ x: s.to.x + d.x * 7 * F, y: s.to.y + d.y * 7 * F, r: (18 + rnd() * 5) * F, dir: d, at: s.arc1, on: s, span, g: tipG });
+  else clumps.push({ x: s.to.x, y: s.to.y + 5 * F, r: (14 + rnd() * 4) * F, dir: { x: 0, y: 1 }, at: s.arc1, on: s, span: span * 0.5, g: tipG });
+  groups.push({ x: s.to.x, y: s.to.y, dx: clumps.at(-1).x - s.to.x, dy: clumps.at(-1).y - s.to.y, tip: true });
   // Clumps open in the order the wood reaches them, from the page's base
   const at0 = Math.min(...clumps.map((c) => c.at)), at1 = Math.max(...clumps.map((c) => c.at));
   for (const c of clumps) c.order = (c.at - at0) / (at1 - at0 || 1);
-  // Leaves in each clump: scattered through a rounded mass, pointing out
-  // from its middle, lit on the side that faces the sun and darker under
-  // and inside it; clumps on the crown's sunny side lighter overall
+  // Leaves in each clump: on sprigs that leave the last of its twig to
+  // either side in turn, the first out sideways and the last on past its
+  // end, like a spray. They reach through a rounded mass, the leaves set to
+  // either side of each sprig in turn and one at its tip, lit on the side
+  // that faces the sun and darker under and inside it; clumps on the
+  // crown's sunny side lighter overall
   const leaves = [];
   for (const c of clumps) {
     const count = Math.round((c.r / F) * 1.6 + rnd() * 5);
     const sunny = ((c.x - light.x) * SUN.x + (c.y - light.y) * SUN.y) / light.r;
-    for (let i = 0; i < count; i++) {
-      const a = rnd() * TAU, rr = Math.sqrt(rnd()) * c.r;
-      const ox = Math.cos(a) * rr, oy = Math.sin(a) * rr * 0.85;
-      const x = c.x + ox, y = c.y + oy;
-      const out = unitV(ox + c.dir.x * 2, oy + c.dir.y * 2 + 1.2);
-      const u = turn(out, (rnd() - 0.5) * 1.9);
-      const len = (7.6 + rnd() * 4) * F;
-      const facing = (ox * SUN.x + oy * SUN.y) / c.r;
-      const lightness = 0.47 + 0.36 * facing + 0.18 * clamp(sunny, -1, 1) + 0.12 * (rr / c.r) + (rnd() - 0.5) * 0.24;
-      // The shaded side of a clump sits behind the wood
-      const back = facing < -0.15 && rnd() < 0.75;
-      const tone = clamp(Math.round((back ? lightness - 0.18 : lightness) * (LEAF_TONES - 1)), 0, LEAF_TONES - 1);
-      leaves.push([x, y, u.x, u.y, len, tone, back, clamp(c.order, 0, 1) * 0.8 + rnd() * 0.2]);
+    const shoots = clamp(Math.round(count / 4.5), 3, 8), per = Math.max(3, Math.round(count / shoots));
+    const heading = Math.atan2(c.dir.y, c.dir.x);
+    let flank = rnd() < 0.5 ? 1 : -1;
+    for (let k = 0; k < shoots; k++) {
+      // A sprig: from the twig to a point near the clump's rim, bowed a
+      // little and arching over towards its tip
+      const along = shoots > 1 ? k / (shoots - 1) : 1, from = bez(c.on, 1 - c.span * (1 - along ** 0.7));
+      flank = -flank;
+      const a = heading + flank * (lerp(2.1, 0.2, along) + (rnd() - 0.5) * 0.5), reach = c.r * (0.72 + rnd() * 0.3);
+      const to = { x: c.x + Math.cos(a) * reach, y: c.y + Math.sin(a) * reach * 0.85 };
+      const len = Math.hypot(to.x - from.x, to.y - from.y) || 1, bow = (rnd() - 0.5) * 0.5;
+      const mid = { x: (from.x + to.x) / 2 - ((to.y - from.y) / len) * bow * len * 0.5, y: (from.y + to.y) / 2 + ((to.x - from.x) / len) * bow * len * 0.5 + len * 0.12 };
+      const sprig = { from, c: mid, to, r: 0.44, len, at: c.at, g: c.g, order: clamp(c.order, 0, 1) * 0.8 }, si = sprigs.length;
+      sprigs.push(sprig);
+      let side = rnd() < 0.5 ? 1 : -1;
+      for (let i = 0; i < per; i++) {
+        const tip = i === per - 1;
+        const t = tip ? 1 : 0.2 + 0.74 * Math.sqrt((i + 0.35 + rnd() * 0.5) / per);
+        const p = quadAt(sprig, t), q = quadAt(sprig, Math.max(0, t - 0.08)), fwd = unitV(p.x - q.x, p.y - q.y);
+        const ox = p.x - c.x, oy = p.y - c.y, rr = Math.min(c.r, Math.hypot(ox, oy));
+        side = -side;
+        // Out to one side of its sprig, then hanging: each blade swings
+        // down on its stalk, most on the clump's underside
+        const spun = turn(fwd, tip ? (rnd() - 0.5) * 0.7 : side * (0.5 + rnd() * 0.75)), hang = LEAF_HANG * (0.75 + 0.5 * (0.5 - oy / (2 * c.r)));
+        const u = unitV(spun.x, spun.y - hang);
+        const leafLen = (7.6 + rnd() * 4) * F;
+        const facing = (ox * SUN.x + oy * SUN.y) / c.r;
+        const lightness = 0.47 + 0.36 * facing + 0.18 * clamp(sunny, -1, 1) + 0.12 * (rr / c.r) + (rnd() - 0.5) * 0.24;
+        // The shaded side of a clump sits behind the wood
+        const back = facing < -0.15 && rnd() < 0.75;
+        const tone = clamp(Math.round((back ? lightness - 0.18 : lightness) * (LEAF_TONES - 1)), 0, LEAF_TONES - 1);
+        leaves.push([p.x, p.y, u.x, u.y, leafLen, tone, back, clamp(c.order, 0, 1) * 0.8 + rnd() * 0.2, si, t]);
+      }
     }
   }
-  const twigsGrown = Math.max(0, ...twigs.map((tw) => tw.at + tw.len * 1.5));
-  return (n.crown = { twigs, leaves, twigsGrown, full: null, twigPath: null });
+  const twigsGrown = Math.max(0, ...twigs.map((tw) => tw.at + tw.len * 1.5), ...sprigs.map((sp) => sp.at + sp.len * 1.5));
+  return (n.crown = { twigs, sprigs, leaves, groups, twigsGrown, full: null, twigPath: null });
 }
+
+// A point on a sprig, t of the way along
+const quadAt = (sp, t) => { const u = 1 - t; return { x: u * u * sp.from.x + 2 * u * t * sp.c.x + t * t * sp.to.x, y: u * u * sp.from.y + 2 * u * t * sp.c.y + t * t * sp.to.y }; };
+// A sprig as a sliver from its foot, bowed through c, to its tip: as wide
+// as r at its foot, half that at its tip, so the last leaf on it is seen
+// to hang from it
+function sprigPath(P, fx, fy, cx, cy, tx, ty, r) {
+  const d = unitV(cx - fx, cy - fy), e = unitV(tx - cx, ty - cy), h = r * 0.5, mx = (d.y + e.y) * r * 0.38, my = (d.x + e.x) * r * 0.38;
+  P.moveTo(fx - d.y * r, fy + d.x * r);
+  P.quadraticCurveTo(cx - mx, cy + my, tx - e.y * h, ty + e.x * h);
+  P.lineTo(tx + e.y * h, ty - e.x * h);
+  P.quadraticCurveTo(cx + mx, cy - my, fx + d.y * r, fy - d.x * r);
+  P.closePath();
+}
+// The same, grown to f of its length
+function sprigGrown(P, fx, fy, cx, cy, tx, ty, r, f) {
+  if (f >= 1) return sprigPath(P, fx, fy, cx, cy, tx, ty, r);
+  const u = 1 - f;
+  sprigPath(P, fx, fy, lerp(fx, cx, f), lerp(fy, cy, f), u * u * fx + 2 * u * f * cx + f * f * tx, u * u * fy + 2 * u * f * cy + f * f * ty, r);
+}
+// How far a sprig of page n has grown, 0 to 1: with its clump's leaves,
+// as their outlines come in a moment ahead of their green, or as they draw
+// in while the page is pictured
+function sprigGrowth(n, sp) {
+  const g = n.leafG ?? 0, o = n.leafO ?? 0;
+  const byLeaf = g > 0 ? clamp(((g - sp.order * 0.45) / 0.55 + 0.4) / 0.4, 0, 1) : 0;
+  const byLine = o > 0 ? clamp((o * 1.35 - sp.order) / 0.35, 0, 1) : 0;
+  return Math.max(byLeaf, byLine);
+}
+// A page's sprigs: all grown (1), none (0), or some growing (0.5)
+const sprigStage = (n) => ((n.leafG ?? 0) >= 1 || (n.leafO ?? 0) >= 1 ? 1 : (n.leafG ?? 0) <= 0 && (n.leafO ?? 0) <= 0 ? 0 : 0.5);
 
 // One leaf as a pointed blade from (x, y) along (ux, uy), fullest a third of
 // the way out
@@ -165,15 +234,17 @@ function leafPath(P, x, y, ux, uy, L) {
   P.bezierCurveTo(x + ux * L * 0.22 + vx * w, y + uy * L * 0.22 + vy * w, x + ux * L * 0.68 + vx * w * 0.75, y + uy * L * 0.68 + vy * w * 0.75, x + ux * L, y + uy * L);
   P.bezierCurveTo(x + ux * L * 0.68 - vx * w * 0.75, y + uy * L * 0.68 - vy * w * 0.75, x + ux * L * 0.22 - vx * w, y + uy * L * 0.22 - vy * w, x, y);
 }
-// A page's leaves as one path per green, for one layer, opened to g
-function leafPaths(leaves, back, g) {
-  const paths = Array.from({ length: LEAF_TONES }, () => null);
-  for (const [x, y, ux, uy, len, tone, b, order] of leaves) {
-    if (b !== back) continue;
-    const gi = g >= 1 ? 1 : clamp((g - order * 0.45) / 0.55, 0, 1);
+// A page's leaves as one path per green, for one layer, opened to g, added
+// to paths when given. pose, when the tree sways, says where each leaf is
+// this frame and which way it points (leafPose, sway.js)
+function leafPaths(leaves, back, g, pose = null, paths = Array.from({ length: LEAF_TONES }, () => null)) {
+  for (let i = 0; i < leaves.length; i++) {
+    const l = leaves[i];
+    if (l[6] !== back) continue;
+    const gi = g >= 1 ? 1 : clamp((g - l[7] * 0.45) / 0.55, 0, 1);
     if (gi <= 0) continue;
-    (paths[tone] ??= new Path2D());
-    leafPath(paths[tone], x, y, ux, uy, Math.max(len * leafOpen(gi), 0.01));
+    const at = pose ? pose(l, i) : l;
+    leafPath((paths[l[5]] ??= new Path2D()), at[0], at[1], at[2], at[3], Math.max(l[4] * leafOpen(gi), 0.01));
   }
   return paths;
 }
@@ -181,10 +252,11 @@ function leafPaths(leaves, back, g) {
 // LINE_STEPS strengths. Growing, each leaf's outline comes a little ahead of
 // its green and goes as the green fills it; waiting on a picture (o), they
 // draw in from the base and a band of light runs up through them
-function leafLines(leaves, back, g, o, phase) {
+function leafLines(leaves, back, g, o, phase, pose = null) {
   const steps = Array.from({ length: LINE_STEPS }, () => null);
   const band = phase * 1.5 - 0.25;
-  for (const [x, y, ux, uy, len, , b, order] of leaves) {
+  for (let i = 0; i < leaves.length; i++) {
+    const l = leaves[i], len = l[4], b = l[6], order = l[7];
     if (b !== back) continue;
     const u = (g - order * 0.45) / 0.55, gi = clamp(u, 0, 1);
     if (gi >= 1) continue;
@@ -199,7 +271,8 @@ function leafLines(leaves, back, g, o, phase) {
     const a = Math.max(ahead, wait) * (1 - gi);
     const k = Math.ceil(a * LINE_STEPS) - 1;
     if (k < 0) continue;
-    leafPath((steps[k] ??= new Path2D()), x, y, ux, uy, len * Math.max(size, ahead));
+    const at = pose ? pose(l, i) : l;
+    leafPath((steps[k] ??= new Path2D()), at[0], at[1], at[2], at[3], len * Math.max(size, ahead));
   }
   return steps;
 }
@@ -209,14 +282,14 @@ const leafOpen = (x) => { const c = 1.25, u = x - 1; return 1 + (c + 1) * u * u 
 // How visible a page's twigs and leaves are: they mute with its wood
 function crownAlpha(n) {
   const home = (leafHost ?? model).info.get(n.page.id);
-  return (query && !home?.match ? 0.3 : 1) * (1 - 0.7 * muteOf(home));
+  return (query && !home?.match ? 0.3 : 1) * (1 - 0.86 * muteOf(home));
 }
 
 // A tree at rest draws its grown pages from paths merged across pages, one
 // per green, kept until the pages in them change; a page growing, muted or
 // moving is drawn on its own
-function merged(slot, pages, build) {
-  const m = (model.crownMerge ??= {}), key = pages.map((n) => n.page.id).join("\n");
+function merged(slot, pages, build, mark = () => "") {
+  const m = (model.crownMerge ??= {}), key = pages.map((n) => n.page.id + mark(n)).join("\n");
   if (m[slot]?.key !== key) m[slot] = { key, paths: build(pages) };
   return m[slot].paths;
 }
@@ -233,7 +306,7 @@ function drawLeavesBehind(now, fr) {
   leafT = now;
   let moving = false;
   for (const n of model.branches) {
-    if (fr < n.arc1) { n.leafG = 0; continue; }
+    if (fr < n.arc1) { n.leafG = n.leafO = 0; continue; }
     const st = leafGrowth(n, now, dt);
     // Growing, or waiting on a picture with the light running through
     if ((st.g > 0 && st.g < 1) || (st.o > 0 && !(reduceMotion && st.o === 1))) moving = true;
@@ -246,51 +319,81 @@ function drawLeavesBehind(now, fr) {
   if (moving) treeNeedsPaint = true;
 }
 
-// Twigs, then the leaves in front of the wood
+// Twigs and sprigs, then the leaves in front of the wood
 function drawLeaves(fr) {
-  const still = [];
+  const still = [], moving = [];
   ctx.fillStyle = woodColour(0);
   for (const n of model.branches) {
     const c = crownOf(n);
-    if (!c.twigs.length) continue;
+    if (!c.twigs.length && !c.sprigs.length) continue;
     const a = crownAlpha(n);
     if (a <= 0.02) continue;
-    if (fr >= c.twigsGrown && a === 1) { still.push(n); continue; }
+    const grown = fr >= c.twigsGrown;
+    if (grown && a === 1 && sprigStage(n) !== 0.5) { (n.sway ? moving : still).push(n); continue; }
     ctx.globalAlpha = a;
-    ctx.fill(fr >= c.twigsGrown ? twigPath(c, Infinity) : twigPath(c, fr));
+    // Swaying, each twig turns about its foot, on wood that turns too, and
+    // each sprig bends with the leaves on it
+    if (grown && n.sway) ctx.fill(swayTwigs(new Path2D(), n));
+    else swayed(n, () => ctx.fill(twigPath(c, grown ? Infinity : fr, n)));
   }
   ctx.globalAlpha = 1;
-  const [all] = merged("twigs", still, (ps) => mergePaths(ps.map((n) => [twigPath(crownOf(n), Infinity)])));
+  const [all] = merged("twigs", still, (ps) => mergePaths(ps.map((n) => [twigPath(crownOf(n), Infinity, n)])), (n) => (sprigStage(n) ? "+" : ""));
   if (all) ctx.fill(all);
+  if (moving.length) { const p = new Path2D(); for (const n of moving) swayTwigs(p, n); ctx.fill(p); }
   drawLeafLayer(false);
 }
-// A page's twigs grown as far as the front fr has reached; the whole of
-// them is kept
-function twigPath(c, fr) {
-  if (fr === Infinity && c.twigPath) return c.twigPath;
+// A page's twigs grown as far as the front fr has reached, and its sprigs
+// as far as its leaves have (sprigGrowth); kept while its sprigs are all
+// grown or none
+function twigPath(c, fr, n) {
+  const sprigs = sprigStage(n), keep = fr === Infinity && sprigs !== 0.5;
+  if (keep && c.twigPath && c.twigSprigs === sprigs) return c.twigPath;
   const path = new Path2D();
   for (const tw of c.twigs) {
     const f = clamp((fr - tw.at) / (tw.len * 1.5), 0, 1);
     if (f > 0) stemPath(path, tw, f, 0.4 + 0.6 * f);
   }
-  if (fr === Infinity) c.twigPath = path;
+  if (sprigs) for (const sp of c.sprigs) {
+    const f = Math.min(clamp((fr - sp.at) / (sp.len * 1.5), 0, 1), sprigs === 1 ? 1 : sprigGrowth(n, sp));
+    if (f > 0) sprigGrown(path, sp.from.x, sp.from.y, sp.c.x, sp.c.y, sp.to.x, sp.to.y, sp.r, f);
+  }
+  if (keep) { c.twigPath = path; c.twigSprigs = sprigs; }
   return path;
 }
+// A page's grown twigs, a group at a time, for a tree that sways: its
+// sprigs are drawn where the air has bent them (swayTwigs, sway.js)
+function groupPaths(c) {
+  if (c.groupPaths) return c.groupPaths;
+  const paths = c.groups.map(() => new Path2D());
+  for (const tw of c.twigs) stemPath(paths[tw.g], tw, 1, 1);
+  return (c.groupPaths = paths);
+}
 
+// One layer of leaves. Pages in full leaf are filled together, a green at
+// a time, so the lit leaves of one page lie over the shaded leaves of the
+// next whether the tree is still or swaying; a page growing or muted is
+// drawn on its own, under them
 function drawLeafLayer(back) {
-  const still = [];
+  const still = [], moving = [];
   for (const n of model.branches) {
-    const g = n.leafG, o = n.leafO;
-    if (!(g > 0 || o > 0) || !crownOf(n).leaves.length) continue;
+    const g = n.leafG, o = n.leafO, c = crownOf(n);
+    if (!(g > 0 || o > 0) || !c.leaves.length) continue;
     const a = crownAlpha(n);
     if (a <= 0.02) continue;
-    if (g >= 1 && a === 1) { still.push(n); continue; }
+    if (g >= 1 && a === 1) { (n.sway ? moving : still).push(n); continue; }
+    // Swaying, every leaf is where the air has put it this frame
+    const pose = leafPose(n);
     ctx.globalAlpha = a;
-    if (g > 0) fillTones(g >= 1 ? fullLeaves(crownOf(n), back) : leafPaths(crownOf(n).leaves, back, g));
-    if (g < 1) strokeLines(leafLines(crownOf(n).leaves, back, g, o, n.leafPhase), a);
+    if (g > 0) fillTones(g >= 1 && !pose ? fullLeaves(c, back) : leafPaths(c.leaves, back, g, pose));
+    if (g < 1) strokeLines(leafLines(c.leaves, back, g, o, n.leafPhase, pose), a);
   }
   ctx.globalAlpha = 1;
   fillTones(merged(back ? "back" : "front", still, (ps) => mergePaths(ps.map((n) => fullLeaves(crownOf(n), back)))));
+  if (moving.length) {
+    const paths = Array.from({ length: LEAF_TONES }, () => null);
+    for (const n of moving) leafPaths(crownOf(n).leaves, back, 1, leafPose(n), paths);
+    fillTones(paths);
+  }
 }
 // Outlines as a hairline in a middle green, with the faintest wash inside
 function strokeLines(steps, a) {

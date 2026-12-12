@@ -19,7 +19,7 @@ const behindAge = (c, now = Date.now()) => now - Date.parse(c.at);
 // How strongly the vein shows: 1 in the first hour, 0.6 for the rest of
 // the day, then only when the page is hovered
 const behindStrength = (c, now = Date.now()) => (behindAge(c, now) < HOUR ? 1 : behindAge(c, now) < DAY ? 0.6 : 0);
-const veinOn = (n) => (n.page?.status === "observed" ? behindOf(n.page) : null);
+const veinOn = (n) => (pictured(n.page) ? behindOf(n.page) : null);
 // The page's own beat, so fresh veins don't pulse together
 const veinBeat = (n) => [...n.page.path].reduce((h, ch) => (h * 31 + ch.charCodeAt(0)) >>> 0, 7) % 5000;
 
@@ -86,7 +86,7 @@ function drawBehindVeins(now, fr, px) {
     const c = n.band && veinOn(n);
     if (!c) continue;
     const k = behindStrength(c, t) * smooth(0.6, 1, grownOf(n.segment, fr)) * (1 - 0.75 * muteOf(n)) * (1 - n.hov);
-    drawVein(ctx, n, c, k, now, px);
+    swayed(n, () => drawVein(ctx, n, c, k, now, px));
   }
 }
 // Hovered, inside the lifted section (g is drawing source-atop): an older

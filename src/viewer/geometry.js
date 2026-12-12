@@ -17,11 +17,12 @@ const curveLen = (s) => { let l = 0, p = s.from; for (let i = 1; i <= 24; i++) {
 // A tapered stem as a closed outline, grown to f of its length and to a
 // share of its girth as it goes, with a rounded tip. A strip
 // drawn along a stem (scale < 1) can ease in from nothing at its base, so
-// where stems overlap at a fork no strip starts with a hard edge
-function stemPath(path, s, f, widen, shift = 0, scale = 1, easeIn = false) {
+// where stems overlap at a fork no strip starts with a hard edge, or start
+// partway up, at t0
+function stemPath(path, s, f, widen, shift = 0, scale = 1, easeIn = false, t0 = 0) {
   const N = 24, left = [], right = [];
   for (let i = 0; i <= N; i++) {
-    const t = (i / N) * f;
+    const t = t0 + (i / N) * (f - t0);
     const p = bez(s, t), d = bezTan(s, t);
     // The shift follows the stem's girth where it is, so a lit strip
     // tapers with its stem and meets the next stem's strip at a fork

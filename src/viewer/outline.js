@@ -1,6 +1,7 @@
 // ---------- Outline: the Sitemap panel -------------------------------------------------------
 // Pages in journey order. A row is kept from one tree to the next, so only
-// a new page's row unfolds (viewer.css) and the list never blinks
+// a new page's row unfolds (viewer.css) and the list never blinks. Its dot
+// is in its line's colour, or muted ink for a page without a vein
 function renderOutline() {
   const ol = $("outline");
   if (!model || model.empty) { ol.textContent = ""; return; }
@@ -20,7 +21,8 @@ function renderOutline() {
     const b = li.firstChild, words = `${n.page.status}\u0000${n.page.label}`;
     b.title = n.page.path;
     b.style.paddingLeft = 8 + depth * 12 + "px";
-    b.style.setProperty("--tube-route", n.routeColor);
+    if (n.routeColor) b.style.setProperty("--tube-route", n.routeColor);
+    else b.style.removeProperty("--tube-route");
     if (b.dataset.words !== words) { b.dataset.words = words; b.replaceChildren(el("i", "dot " + n.page.status), el("span", null, n.page.label)); }
     rows.push(li);
     for (const k of n.kids) walk(k, depth + 1);
@@ -44,7 +46,9 @@ function syncOutline() {
     } else b.removeAttribute("aria-current");
   }
   const box = outline.parentElement;
-  if (cur) box.style.setProperty("--outline-route", model.info.get(page.id).routeColor);
+  const line = cur && model.info.get(page.id).routeColor;
+  if (line) box.style.setProperty("--outline-route", line);
+  else if (cur) box.style.removeProperty("--outline-route");
   glide(box, cur);
   if (cur && isOpen("pagesPanel")) {
     // Bring the row into view inside the panel only, never the page

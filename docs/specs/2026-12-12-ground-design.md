@@ -1,0 +1,93 @@
+# On the ground: pages to mend, and pages to plant
+
+Status: built 13 December 2026 (unreleased). Builds on [tree marks](2026-12-12-tree-marks-design.md). Replaces the first version of this spec, built 12 December, which floated these pages above the crown on a string.
+
+## Why
+
+Two kinds of page sat on the tree looking like the pages around them, though each needed something from the person:
+
+- **A page the garden tried and couldn't open** looked like a page not tried yet: a bare branch. On the lab's app the whole Admin branch and Profile sent the Visitor to `/login`. Nothing said these pages had a problem, what it was, or that one sign-in would fix them.
+- **A page no link leads to** was in leaf with no vein. That is usually a new feature the agent built but never linked from the app's navigation: it works, and no one can click their way to it.
+
+Each now leaves the tree and rests on the ground beneath it, with a card that says what puts it back.
+
+The first version floated broken branches above the crown on strings. It moved them away from their place, the sky took height so the crown shrank, and strings crossed. On the ground the crown keeps its size, the ground is wide where the screen is wide, and a fallen branch or a potted plant each says what it is.
+
+## What it does
+
+### Fallen: what the garden couldn't open
+
+In the open journey, a page the garden **tried and couldn't open** (`page.broken`):
+
+- **Couldn't get in**: a sign-in form at its address, or a redirect (`/admin` went to `/login`).
+- **Sent elsewhere**: a redirect to anywhere else.
+- **Picture failed**: an error, the app's not-found screen, a timeout, a picture that didn't save.
+
+A page not tried yet stays bare on the tree. A Visitor page that a signed-in journey opened is not broken: a visitor can't see Admin, and someone can, so nothing is wrong.
+
+- **One piece per branch.** The highest failed page breaks off with everything under it: Admin falls with its five pages, Profile alone. A child that did open goes with its parent and keeps its leaves.
+- **Lying in the grass.** The piece keeps the last stretch of its stem, turns to lie along the ground pointing away from the trunk, and flattens into a low band. Its foot is splintered. A ragged stub stays on the tree where it joined.
+- **Placed by side.** A piece lies on the side of the trunk it grew on, the lowest joint nearest the trunk, side by side outwards.
+- **Still.** Fallen wood doesn't sway.
+- **Labels and Details as before.** A fallen page's label is muted like any pending page; a click opens it, and Details says "Couldn't get in" or why the picture failed.
+
+### In a pot: what no link leads to
+
+In the open journey, a page **pictured, but that no pictured page links to** (`reach` is `null`), and that has no page under it a person can reach:
+
+- **One pot per branch.** The highest such page stands in a pot with every page under it. A branch with a reachable page under it stays on the tree, so a vein is never in a pot.
+- **In leaf, upright.** The page keeps its leaves, since it has a picture. Its stem stands up out of a slate pot, tall enough that its leaves clear the rim, and sways in the wind from its own foot.
+- **Beyond the fallen.** Pots stand past the fallen pieces, on whichever side has more room.
+- **Not when nothing is reached.** A journey with no page reached at all (pictures from before links were kept, or a Home that didn't open) pots nothing: the whole tree would otherwise stand in pots.
+
+### The card
+
+Hovering a page on the ground, or focusing its label, opens a **card** beside it. It replaces the hover picture for that page, and takes the pointer: it stays while the pointer moves onto it. Tab reaches the label, then the card's buttons.
+
+| Case | Card | What happens |
+|---|---|---|
+| Couldn't get in, as Visitor | **Sign in** | A Chrome window opens on this computer, on the page that failed. The person signs in themselves; the session is saved privately in `~/.vibegarden/.sessions/<app>/member.json`, as `vibegarden signin member` does |
+| Couldn't get in, as a signed-in user | **Sign in again**, and **Sign in as someone else** with a name (`admin` filled in) | The saved sign-in ran out, or the page needs another account. The same window, saved under that name |
+| Picture failed, or sent elsewhere | **Try again**, and **Ask an agent** where agents are on | Pictures that branch again now |
+| In a pot | "No link here yet", "Opens only by its address", **Ask an agent** where agents are on, else "No pictured page links here yet. Ask your agent for a page that does." | The agent's request: "Add a link to Changelog (/changelog) from the page where people would look for it." |
+
+- **The fallen card's buttons are in Details too**, under **Next:**, so a phone, which can't hover, has them. A potted page's Details already says **Reached** "Only by its address: no page links here" and has its own **Ask an agent**.
+- **While a sign-in waits** the card reads "Sign in in the Chrome window that just opened…" and a line of light runs along the grass under the fallen branch. Five minutes without a sign-in: "No signed-in local session was detected within five minutes", and the branch stays down.
+- **Then everything that failed runs again on its own.** Once a sign-in is saved, the garden pictures again every page of that journey and every broken page in every journey: picture, parts and links. **Try again** does the same for its branch.
+- **Back on the tree.** A page that now opens rises back to its stub and comes into leaf; one that still fails stays down, its card giving the new reason. A sign-in started from Visitor switches Who to the journey it saved. A potted page is planted on the tree, vein and all, once a picture pass sees a link to it.
+- **Where it can't run.** A saved garden file, or a garden in an app builder's preview, has no Chrome window to open: the card gives the command (`vibegarden signin member`) with **Copy**.
+
+### Knowing the person signed in
+
+`vibegarden signin` counted a sign-in only when `/api/auth/get-session` answered with a user. An app that keeps its session in the browser's storage (Supabase, which apps built in Lovable use) never answers there, so it waited five minutes and gave up. Both the command and the button now open the window on the page that failed (Home for the command) and count a sign-in when:
+
+- the window is back on the app with no sign-in form, and its cookies or storage changed and stayed so, or
+- the session endpoint answers with a user.
+
+With a page to aim for, the saved state is then checked once: a browser with it opens the page in the background, and only a page that opens counts. The command without a page also needs a sign-in form to have been seen first.
+
+## Decisions
+
+- **Tried and failed only, on the ground.** Laying every pending page down would put a first run's whole tree in the grass before a picture is taken.
+- **One piece per branch.** It keeps the sitemap's shape, and one card per piece.
+- **Unlinked pages in pots, not bare.** They have a picture, so they stay in leaf; the pot says they aren't planted in the app's navigation yet. "Leaves mean a picture" still holds on the ground.
+- **The engine decides, the viewer draws.** `applyPictures` sets `page.broken` (`null`, or `{ why: "signin" | "away" | "failed", reason }`) and `page.reach`, so the summary, a saved file and the live garden agree. Which pages leave the tree, and how they lie, is the viewer's (`buildModel`, `ground.js`).
+- **Still pending, still in leaf.** A fallen page is pending in the data and in words; a potted page is opened. Lying down or potted is a look, as leaves are.
+- **The person signs in, never the garden.** The picture browser still only looks. The sign-in window is the person's own, on the app at localhost, opened only when the garden on this computer asks.
+- **A button on the tree.** The leafy tree kept twigs and leaves free of buttons. The card is a page's, like its label.
+- **No red.** Stubs, splinters and the pot are bark and slate; a terracotta pot would read as red.
+
+## Built from
+
+- `src/pictures.mjs`: `broken` on each page, cleared for a Visitor page another journey opened.
+- `src/signin.mjs`: one `openSignin({ app, who, path })` for the command and the host, with the detection above.
+- `src/host/mend.mjs`, `src/host/core.mjs`: `POST /vibegarden/mend/signin` (`{ who, path }`) and `POST /vibegarden/mend/retry` (`{ role, paths }`), with a token, one sign-in at a time, never in preview; progress on the events stream as `mend`.
+- `src/garden.mjs`: saved sign-ins join as journeys; `retakePages(keys)`; after a sign-in, every broken page retaken.
+- `src/viewer/model.js`: which pages leave the tree (`n.off`: `"fallen"` or `"pot"`) and their own stems (`breakOff`, `n.lie`).
+- `src/viewer/ground.js`: laying them down (`settleGround`, `lieDown`, `snap`), the stub, splinters, pots and the waiting line. `sway.js`: fallen wood still, a cutting swaying from its own foot. `reshape.js`: a move carries a piece's foot. `theme.js`: the pot's slate.
+- `src/viewer/mend.js`: the card and its buttons, used by `details.js` too.
+- `test/fixtures/sample-graph.mjs`: a broken Admin-like branch, a failed picture, and Changelog with no link to it.
+
+## Words
+
+Added to the table in AGENTS.md first: **Sign in**, **Sign in again**, **Sign in as someone else**, **Try again**; "Sign in in the Chrome window that just opened…", "Signed in. Taking the pictures again…"; the card's aria label "<page>: couldn’t get in" or "<page>: no picture"; for a pot, "No link here yet", "Opens only by its address", the aria label "<page>: no link here yet", and the agent's request.

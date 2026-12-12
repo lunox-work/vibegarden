@@ -1,0 +1,234 @@
+// ---------- Mending a page on the ground ----------------------------------------------------------
+// A page the garden couldn't open lies fallen on the ground, and a page no
+// link leads to stands in a pot (ground.js). Hovering it, or focusing its
+// label, opens a card beside it: its name, why, and the button that puts it
+// back. Unlike the peek, the card takes the pointer and
+// the keyboard: it stays while the pointer is on it, and it sits right
+// after the label in the tab order. The same buttons are in Details, under
+// Next, for a screen nothing hovers on.
+//
+// - Sent to sign in: Sign in (a Visitor's page, as member), or Sign in again
+//   and Sign in as someone else (a signed-in journey's). The host opens a
+//   Chrome window on this machine, on the page (src/host/mend.mjs); the
+//   person signs in there, and the garden takes every page that failed
+//   again. Started from Visitor, Who moves to the journey it saved.
+// - Sent elsewhere, or no picture: Try again, and Ask an agent where
+//   agents are on.
+// - A saved file or a builder's preview has no window to open: the card
+//   gives the command, with Copy.
+// - In a pot (no link to it): Ask an agent, asking for a link to it, where
+//   agents are on; otherwise what to ask for. Details has its own Ask an
+//   agent and says how the page is reached, so this is the card's alone.
+// Spec: docs/specs/2026-12-12-ground-design.md
+const MEND_SHOW_MS = 160, MEND_HIDE_MS = 320;
+const MEND_WORDS = {
+  waiting: "Sign in in the Chrome window that just opened…",
+  done: "Signed in. Taking the pictures again…",
+  stillOut: "Signed in, but this account still can’t open it.",
+  noWindow: "Couldn’t open the sign-in window.",
+  retrying: "Taking its picture again…",
+};
+// The sign-in under way or last finished, from the host: { who, path,
+// state, opens, message }. mendFrom: the journey the person pressed Sign in
+// on, so Who can follow the sign-in once its pages come in
+let mendLive = null, mendFrom = null;
+const mendCard = el("div", "mend");
+mendCard.setAttribute("role", "group");
+// mendQuiet: a card closed with Escape stays closed while its page is
+// still the one hovered or focused
+let mendOn = null, mendTimer = 0, mendOver = false, mendQuiet = null;
+
+// A page in a pot: pictured, no link to it, and nothing to mend
+const potted = (n) => !!n && !n.page.broken && groundRootOf(n)?.lie.kind === "pot";
+// The page a card is for: a page that couldn't be opened, or one in a pot
+const mendable = (n) => ((n?.page?.broken || potted(n)) && mode === "tree" ? n : null);
+// Whether a sign-in is waiting for a page on fallen branch f
+function groundBusy(f) {
+  if (mendLive?.state !== "waiting") return false;
+  return offUnder(f).some((n) => n.page.path === mendLive.path);
+}
+
+async function mendCall(action, body) {
+  const m = LIVE?.mend;
+  if (!m) return { ok: false };
+  try {
+    const r = await fetch(m.url + action, { method: "POST", headers: { "content-type": "application/json", [m.header]: m.token }, body: JSON.stringify(body) });
+    const data = await r.json().catch(() => ({}));
+    return { ok: r.ok, ...data };
+  } catch { return { ok: false }; }
+}
+
+// The account a journey signs in as: its own name, or for a context
+// (owner, collaborator) the user it belongs to
+const mendWho = (r) => (r.name === "guest" ? "member" : signinName(r));
+
+// What mends page n, as an element: its buttons and a line saying how it
+// goes. One for the card, one for Details
+function mendActions(n) {
+  const page = n.page ?? n, b = page.broken;
+  if (!b) return null;
+  const box = el("div", "mend-do");
+  const say = el("p", "mend-say");
+  say.setAttribute("aria-live", "polite");
+  const r = graph.roles.find((x) => x.name === page.role) ?? { name: page.role };
+  const button = (label, onclick, cls = "") => { const x = el("button", "copy mend-b" + (cls ? " " + cls : ""), label); x.type = "button"; x.onclick = (e) => { e.stopPropagation(); onclick(x); }; return x; };
+  const signIn = async (who, from) => {
+    from.disabled = true;
+    mendFrom = page.role === "guest" ? role : null;
+    say.textContent = MEND_WORDS.waiting;
+    const answer = await mendCall("signin", { who, path: page.path });
+    from.disabled = false;
+    if (!answer.ok) { mendFrom = null; say.textContent = answer.message ?? MEND_WORDS.noWindow; }
+  };
+  if (b.why === "signin" && LIVE?.mend) {
+    const who = mendWho(r);
+    box.append(button(r.name === "guest" ? "Sign in" : "Sign in again", (x) => signIn(who, x), "primary"));
+    if (r.name !== "guest") {
+      const other = button("Sign in as someone else", () => {
+        other.hidden = true;
+        const form = el("form", "mend-other");
+        const name = el("input");
+        Object.assign(name, { value: who === "admin" ? "" : "admin", spellcheck: false, autocomplete: "off" });
+        name.setAttribute("aria-label", "Who signs in");
+        const go = el("button", "copy mend-b primary", "Sign in");
+        go.type = "submit";
+        form.onsubmit = (e) => { e.preventDefault(); const w = name.value.trim().toLowerCase(); if (w) signIn(w, go); };
+        form.append(name, go);
+        box.insertBefore(form, say);
+        name.focus();
+      });
+      box.append(other);
+    }
+  } else if (b.why === "signin") {
+    const command = `vibegarden signin ${mendWho(r)}`;
+    box.append(el("code", "mend-command", command), copyButton(() => command, "", "Copy"));
+  } else if (LIVE?.mend) {
+    box.append(button("Try again", async (x) => {
+      x.disabled = true;
+      say.textContent = MEND_WORDS.retrying;
+      // The page, and every page under it that couldn't be opened either
+      const node = model.info.get(page.id), paths = (node ? offUnder(node).map((k) => k.page) : [page]).filter((p) => p.broken).map((p) => p.path);
+      const answer = await mendCall("retry", { role: page.role, paths });
+      x.disabled = false;
+      if (!answer.ok) say.textContent = "";
+    }, "primary"));
+    const ask = agentButton(page);
+    if (ask) box.append(ask);
+  }
+  // A sign-in under way, or just finished, for this page
+  if (mendLive && mendLive.path === page.path) say.textContent = mendSaid(mendLive);
+  box.append(say);
+  return box;
+}
+function mendSaid(s) {
+  if (s.state === "waiting") return MEND_WORDS.waiting;
+  if (s.state === "failed") return s.message ?? MEND_WORDS.noWindow;
+  return s.opens === false ? MEND_WORDS.stillOut : MEND_WORDS.done;
+}
+
+function fillMend(n) {
+  const page = n.page, b = page.broken;
+  if (!b) return fillPot(n);
+  mendCard.setAttribute("aria-label", `${page.label}: ${b.why === "failed" ? "no picture" : "couldn’t get in"}`);
+  const head = el("p", "mend-head");
+  head.append(el("strong", null, page.label), el("span", "mend-why", b.why === "failed" ? "No picture" : "Couldn’t get in"));
+  const why = b.reason ? el("p", "mend-note", b.reason) : null;
+  mendCard.replaceChildren(...[head, why, mendActions(n)].filter(Boolean));
+}
+// A page in a pot: no page links to it, so a person can't click their way
+// there. An agent can add the link
+function fillPot(n) {
+  const page = n.page;
+  mendCard.setAttribute("aria-label", `${page.label}: no link here yet`);
+  const head = el("p", "mend-head");
+  head.append(el("strong", null, page.label), el("span", "mend-why", "No link here yet"));
+  const box = el("div", "mend-do");
+  const ask = agentButton(page, "Ask an agent", `Add a link to ${page.label} (${page.path}) from the page where people would look for it.`);
+  if (ask) { ask.classList.add("mend-b", "primary"); box.append(ask); }
+  else box.append(el("p", "mend-next", "No pictured page links here yet. Ask your agent for a page that does."));
+  mendCard.replaceChildren(head, el("p", "mend-note", "Opens only by its address"), box);
+}
+// Beside the label, on the side away from the stem, inside the free area
+function placeMend() {
+  const n = mendOn;
+  const anchor = n?.el?.firstChild;
+  if (!anchor?.isConnected) return;
+  const s = stage.getBoundingClientRect(), a = anchor.getBoundingClientRect();
+  const w = mendCard.offsetWidth, h = mendCard.offsetHeight;
+  let x = n.el.classList.contains("left") ? a.right - s.left - w : a.left - s.left;
+  let y = a.bottom - s.top + 6;
+  if (y + h > free.y1 - 8) y = a.top - s.top - 6 - h;
+  x = Math.max(free.x0 + 8, Math.min(x, free.x1 - 8 - w));
+  y = Math.max(free.y0 + 8, y);
+  mendCard.style.transform = `translate(${Math.round(x)}px,${Math.round(y)}px)`;
+}
+function showMend(n) {
+  clearTimeout(mendTimer);
+  if (n === mendOn) { placeMend(); return; }
+  mendTimer = setTimeout(() => {
+    mendOn = n;
+    fillMend(n);
+    // Right after its label, so Tab goes from the label to its buttons
+    n.el.after(mendCard);
+    mendCard.classList.add("on");
+    placeMend();
+    hidePeek();
+  }, mendOn ? 0 : MEND_SHOW_MS);
+}
+function hideMend(now = false) {
+  clearTimeout(mendTimer);
+  const go = () => {
+    if (!now && (mendOver || mendCard.contains(document.activeElement))) return;
+    mendOn = null;
+    mendOver = false;
+    mendCard.classList.remove("on");
+    mendCard.remove();
+  };
+  if (now) go(); else mendTimer = setTimeout(go, MEND_HIDE_MS);
+}
+// The pointer over a page's wood or label (sections.js), or keyboard focus
+// on its label (points.js)
+function mendHover(n) {
+  if (n && n === mendQuiet) return;
+  mendQuiet = null;
+  if (mendable(n)) showMend(n); else if (mendOn) hideMend();
+}
+// Focus leaving a label for anywhere but its card
+function mendBlur(id, to) { if (mendOn?.page.id === id && !mendCard.contains(to) && hotSec !== mendOn) hideMend(); }
+mendCard.addEventListener("pointerenter", () => { mendOver = true; clearTimeout(mendTimer); });
+mendCard.addEventListener("pointerleave", () => { mendOver = false; if (hotSec !== mendOn) hideMend(); });
+mendCard.addEventListener("focusout", (e) => { if (!mendCard.contains(e.relatedTarget) && e.relatedTarget !== mendOn?.el) hideMend(); });
+mendCard.addEventListener("keydown", (e) => {
+  if (e.key !== "Escape") return;
+  e.stopPropagation();
+  const back = mendOn;
+  mendQuiet = back;
+  hideMend(true);
+  back?.el?.focus();
+});
+// The card's own: a press on it never starts a drag of the tree
+for (const type of ["pointerdown", "click", "wheel", "dblclick"]) mendCard.addEventListener(type, (e) => e.stopPropagation());
+
+// A snapshot's word on the sign-in (live.js)
+function mendReceive(s) {
+  const was = mendLive;
+  mendLive = s && typeof s === "object" ? s : null;
+  if (JSON.stringify(was) === JSON.stringify(mendLive)) return;
+  treeNeedsPaint = true;
+  for (const say of document.querySelectorAll(".mend-say")) {
+    const page = say.closest(".mend") ? mendOn?.page : selectedPage();
+    if (page && mendLive?.path === page.path) say.textContent = mendSaid(mendLive);
+  }
+  if (mendLive?.state !== "done") return;
+  mendFollow();
+}
+// Started from Visitor: once the journey it saved is in the garden, Who
+// moves there, so the person watches its pages come into leaf
+function mendFollow() {
+  if (!mendFrom || mendLive?.state !== "done" || mendFrom !== role) return;
+  const to = mendLive.who;
+  if (!graph.roles.some((r) => r.name === to)) return;
+  mendFrom = null;
+  hideMend(true);
+  pickJourney(to);
+}

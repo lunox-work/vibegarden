@@ -51,8 +51,13 @@ const PALETTE = {
   collarLit: ["rgba(226,220,188,.3)", "rgba(190,210,225,.22)"],
   // The veil over the rest of the tree
   veil: ["rgba(236,230,216,.68)", "rgba(17,24,20,.7)"],
-  veilHover: ["rgba(236,230,216,.64)", "rgba(17,24,20,.66)"],
+  veilHover: ["rgba(236,230,216,.82)", "rgba(17,24,20,.84)"],
   paper: ["#ece6d8", "#111814"],
+  // The leader from a label to a page without a vein: muted ink
+  leader: ["rgba(51,64,47,.42)", "rgba(206,220,200,.38)"],
+  // A pot on the ground (ground.js): slate, never terracotta, which would
+  // read as red
+  pot: ["#5d6a5a", "#6f7d6b"], potRim: ["#707d6c", "#87947f"], soil: ["#4a3d30", "#2e2620"],
   liftShadow: ["rgba(31,42,35,.22)", "rgba(0,0,0,.5)"],
   // The cut face at a section's base
   faceDark: ["rgba(20,28,22,.18)", "rgba(0,0,0,.25)"],

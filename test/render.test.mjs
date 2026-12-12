@@ -78,6 +78,8 @@ test("rendered page inlines its viewer and escapes the data", () => {
   assert.match(html, /Sitemap of the app, drawn as a tree/);
   assert.equal((html.match(/<\/script>/g) || []).length, 3, "only the theme, data and viewer tags close");
   assert.ok(!html.includes("<script>alert(1)"));
+  assert.equal((html.match(/@font-face\{font-family:"Overpass";[^}]*src:url\(data:font\/woff2;base64,/g) || []).length, 2, "Overpass, upright and italic, inlined");
+  assert.doesNotMatch(html, /Georgia/, "one typeface");
 });
 
 // The viewer is joined from parts, and another session may be editing them:
@@ -292,7 +294,12 @@ test("a page is its stretch of wood: hovered, clicked and focused there", async 
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   const errors = [];
   page.on("pageerror", (e) => errors.push(e.message));
-  await page.setContent(renderHtml(sampleGraph(), { testHooks: true }));
+  // On the tree alone: pages on the ground would make a small window's
+  // fitted crown too small for the hit band below (their own test is
+  // "a page the garden couldn't open falls to the ground")
+  const grounded = sampleGraph();
+  for (const n of grounded.nodes) n.broken = null;
+  await page.setContent(renderHtml(grounded, { testHooks: true }));
   await page.waitForFunction(() => [...document.querySelectorAll(".pt")].every((b) => b.style.opacity === ""), null, { timeout: 5000 });
   // A point on a piece of wood, t of the way along it, in stage and page coordinates
   await page.evaluate(() => {
@@ -453,22 +460,153 @@ test("an empty journey says so instead of drawing", async (t) => {
   assert.deepEqual(errors, []);
 });
 
-test("each line has one colour: a page's line carries on into one child, and the lines leaving a page spread over the palette", async (t) => {
+test("each line has one colour: a page's line carries on into one child it links to, and the lines leaving a page spread over the palette", async (t) => {
   const { page, errors } = await newPage(t);
   await page.setContent(renderHtml(sampleGraph(), { testHooks: true }));
   await grown(page);
-  const pages = await page.evaluate(() => vibegardenTest.model.branches.map((n) => ({ path: n.page.path, root: n === vibegardenTest.model.root, own: n.routeColor, kids: n.kids.map((k) => k.routeColor) })));
-  const palette = 8;
-  for (const p of pages) {
+  const lines = () => page.evaluate(() => vibegardenTest.model.branches.map((n) => ({ path: n.page.path, root: n === vibegardenTest.model.root, own: n.routeColor, reached: n.reached, entry: n.entry, kids: n.kids.filter((k) => k.routeColor && !k.entry).map((k) => k.routeColor) })));
+  for (const p of await lines()) {
+    assert.equal(!!p.own, p.reached, `${p.path}: a line only where a person can click their way`);
     if (p.root) assert.equal(p.own, "var(--tube-home)", "Home's line is its own");
     if (!p.kids.length) continue;
     const carried = p.kids.filter((c) => c === p.own).length;
     assert.equal(carried, p.root ? 0 : 1, `${p.path}: its line carries on into exactly one child`);
-    const fresh = p.kids.filter((c) => c !== p.own), counts = new Map();
-    for (const c of fresh) counts.set(c, (counts.get(c) ?? 0) + 1);
-    assert.ok(Math.max(0, ...counts.values()) <= Math.ceil(fresh.length / palette), `${p.path}: new lines share a colour only once the palette is used up: ${fresh}`);
   }
-  assert.ok(pages.find((p) => p.root).kids.length > palette, "the sample has a page with more lines than colours");
+  // Home linking to more pages than there are colours
+  const many = sampleGraph({ roles: ["member"] });
+  const home = many.nodes.find((n) => n.path === "/");
+  const kids = Array.from({ length: 12 }, (_, i) => ({ ...home, id: `p:member:/k${i}`, path: `/k${i}`, label: `K${i}`, reach: { from: home.id } }));
+  const wide = { ...many, nodes: [home, ...kids], edges: kids.map((k) => ({ from: home.id, to: k.id, role: "member", status: "observed", action: "link" })) };
+  await page.setContent(renderHtml(wide, { testHooks: true }));
+  await grown(page);
+  const root = (await lines()).find((p) => p.root), palette = 8, counts = new Map();
+  for (const c of root.kids) counts.set(c, (counts.get(c) ?? 0) + 1);
+  assert.equal(root.kids.length, 12);
+  assert.ok(Math.max(...counts.values()) <= Math.ceil(root.kids.length / palette), `new lines share a colour only once the palette is used up: ${root.kids}`);
+  assert.deepEqual(errors, []);
+});
+
+// Spec: docs/specs/2026-12-12-tree-marks-design.md
+test("each mark means one thing: wood for a page in the code, leaves for a picture, a vein for a page a person can click to", async (t) => {
+  const { page, errors } = await newPage(t);
+  const graph = sampleGraph({ roles: ["member"] });
+  await page.setContent(renderHtml(graph, { testHooks: true }));
+  await grown(page);
+  const marks = await page.evaluate(() => Object.fromEntries(vibegardenTest.model.branches.map((n) => [n.page.path, { line: !!n.routeColor, entry: n.entry }])));
+  // Once the leaves have swept up the tree
+  await page.waitForFunction(() => vibegardenTest.model.pages.filter((p) => p.evidence.some((e) => e.screenshot)).every((p) => vibegardenTest.leafGrowth(p.id) === 1), null, { timeout: 8000 });
+  const leafy = (path) => page.evaluate((path) => vibegardenTest.leafGrowth(vibegardenTest.model.pages.find((p) => p.path === path).id), path);
+  for (const n of graph.nodes) {
+    const picture = n.evidence.some((e) => e.screenshot);
+    assert.equal(await leafy(n.path) === 1, picture, `${n.path}: in leaf exactly when its picture is saved`);
+    assert.equal(marks[n.path].line, !!n.reach, `${n.path}: a vein exactly when it is reached`);
+    if (n.reach) assert.ok(picture, `${n.path}: a vein implies leaves`);
+  }
+  assert.equal(marks["/changelog"].line, false, "pictured, but nothing links to it");
+  assert.equal(marks["/onboarding"].line, false, "a redirect has neither leaves nor a vein");
+  assert.equal(marks["/settings/notifications"].entry, true, "reached from Dashboard, not its parent Settings");
+  assert.equal(marks["/settings/security"].entry, false);
+  // Details says how a person gets there
+  await openPage(page, "Notifications");
+  const reached = () => page.locator("#detail .facts dt:text-is('Reached') + dd").textContent();
+  assert.equal(await reached(), "From Dashboard");
+  await pick(page, "Changelog");
+  await heading(page, "Changelog");
+  assert.equal(await reached(), "Only by its address: no page links here");
+  await pick(page, "Home");
+  await heading(page, "Home");
+  assert.equal(await reached(), "Where a visit starts");
+  await pick(page, "Onboarding");
+  await heading(page, "Onboarding");
+  assert.equal(await page.locator("#detail .facts dt:text-is('Reached')").count(), 0, "a page without a picture says nothing of reach");
+  assert.equal(await page.locator("#detail .facts dt:text-is('Note') + dd").textContent(), "Went to /dashboard instead");
+  assert.equal(await page.locator("#detail p.next").count(), 0, "no sign-in hint under a redirect");
+  assert.deepEqual(errors, []);
+});
+
+test("a page the garden couldn't open falls to the ground, a page no link leads to stands in a pot, each with a card", async (t) => {
+  const { page, errors } = await newPage(t);
+  const graph = sampleGraph({ roles: ["member"] });
+  await page.setContent(renderHtml(graph, { testHooks: true }));
+  await grown(page);
+  const ground = await page.evaluate(() => {
+    const m = vibegardenTest.model, under = (f) => { const q = [f]; for (let i = 0; i < q.length; i++) q.push(...q[i].kids); return q; };
+    const fallen = m.ground.filter((f) => f.lie.kind === "fallen"), pots = m.ground.filter((f) => f.lie.kind === "pot");
+    const down = fallen.flatMap(under), fork = m.root.pos.y;
+    return {
+      fallen: fallen.map((f) => f.page.path).sort(), down: down.map((n) => n.page.path).sort(), pots: pots.map((f) => f.page.path),
+      low: down.every((n) => n.pos.y < fork && n.from.y < fork), clear: down.every((n) => Math.abs(n.pos.x) > m.root.r * 2),
+      potted: pots.every((f) => Math.abs(f.lie.foot.y - m.potH) < 0.01 && f.pos.y > f.from.y), tied: m.ground.every((f) => f.lie.at && f.lie.foot === f.from),
+    };
+  });
+  assert.deepEqual(ground.fallen, ["/dashboard/billing", "/dashboard/projects/:id/runs/:run", "/legal/terms", "/onboarding"], "each branch that broke off, by its first page");
+  assert.deepEqual(ground.down, ["/dashboard/billing", "/dashboard/billing/invoices", "/dashboard/projects/:id/runs/:run", "/legal/terms", "/onboarding"], "with everything under it");
+  assert.ok(ground.low, "lying on the ground, below the crown");
+  assert.ok(ground.clear, "beside the trunk, not in it");
+  assert.deepEqual(ground.pots, ["/changelog"], "pictured, but nothing links to it");
+  assert.ok(ground.potted, "standing up out of its pot");
+  assert.ok(ground.tied, "each knows the page it left");
+
+  // The card: on keyboard focus, after the label in the tab order; a saved
+  // file gives the command to copy
+  await page.keyboard.press("Shift");
+  await page.locator('.pt[aria-label^="Billing,"]').focus();
+  const card = page.locator(".mend.on");
+  await card.waitFor({ timeout: 3000 });
+  assert.equal(await card.getAttribute("aria-label"), "Billing: couldn’t get in");
+  assert.equal(await card.locator(".mend-note").textContent(), "Sign-in gate");
+  assert.equal(await card.locator(".mend-command").textContent(), "vibegarden signin member");
+  await page.keyboard.press("Tab");
+  assert.ok(await page.evaluate(() => document.activeElement?.closest(".mend") !== null), "Tab goes from the label into its card");
+  await page.keyboard.press("Escape");
+  await page.waitForFunction(() => !document.querySelector(".mend.on"), null, { timeout: 2000 });
+  assert.equal(await page.evaluate(() => document.activeElement?.getAttribute("aria-label")?.split(",")[0]), "Billing", "Escape goes back to the label");
+  // A page that errored: no picture, and nothing to run from a saved file
+  await page.locator('.pt[aria-label^="Terms,"]').focus();
+  await card.waitFor({ timeout: 3000 });
+  assert.equal(await card.getAttribute("aria-label"), "Terms: no picture");
+  assert.equal(await card.locator("button").count(), 0);
+  // A page in a pot: no link to it; without agents, what to ask for
+  await page.locator('.pt[aria-label^="Changelog,"]').focus();
+  await page.waitForFunction(() => document.querySelector(".mend.on")?.getAttribute("aria-label") === "Changelog: no link here yet", null, { timeout: 3000 });
+  assert.equal(await card.locator(".mend-note").textContent(), "Opens only by its address");
+  assert.equal(await card.locator(".mend-next").textContent(), "No pictured page links here yet. Ask your agent for a page that does.");
+  assert.deepEqual(errors, []);
+});
+
+test("in a live garden, Sign in asks the host for a window, the grass under it shimmers while it waits, and Who follows the sign-in", async (t) => {
+  const { page, errors } = await newPage(t);
+  const asked = [];
+  await page.route("http://garden.test/vibegarden/mend/*", async (route) => {
+    // The page here is a set content, so its requests are cross-origin
+    const r = route.request(), cors = { "access-control-allow-origin": "*", "access-control-allow-headers": "content-type, x-vibegarden-mend" };
+    if (r.method() === "OPTIONS") return route.fulfill({ status: 204, headers: cors });
+    asked.push({ action: r.url().split("/").pop(), token: r.headers()["x-vibegarden-mend"], body: JSON.parse(r.postData()) });
+    await route.fulfill({ status: 202, contentType: "application/json", headers: cors, body: '{"ok":true}' });
+  });
+  const visitor = sampleGraph({ roles: ["guest"] });
+  await page.setContent(renderHtml(visitor, { testHooks: true, live: { mend: { url: "http://garden.test/vibegarden/mend/", token: "tok", header: "x-vibegarden-mend" } } }));
+  await grown(page);
+  await page.keyboard.press("Shift");
+  await page.locator('.pt[aria-label^="Billing,"]').focus();
+  const card = page.locator(".mend.on");
+  await card.waitFor({ timeout: 3000 });
+  await card.getByRole("button", { name: "Sign in", exact: true }).click();
+  await page.waitForFunction(() => document.querySelector(".mend .mend-say")?.textContent === "Sign in in the Chrome window that just opened…", null, { timeout: 2000 });
+  assert.deepEqual(asked, [{ action: "signin", token: "tok", body: { who: "member", path: "/dashboard/billing" } }]);
+  // The host says it is waiting: the grass under Billing shimmers
+  await page.evaluate(() => vibegardenTest.receive({ mend: { who: "member", path: "/dashboard/billing", state: "waiting", opens: null, message: null } }));
+  assert.ok(await page.evaluate(() => vibegardenTest.groundBusy("/dashboard/billing")), "the grass under it shimmers");
+  // Signed in: the Member journey comes in, and Who moves to it
+  await page.evaluate((g) => vibegardenTest.receive({ graph: g, mend: { who: "member", path: "/dashboard/billing", state: "done", opens: true, message: null } }), sampleGraph());
+  await page.waitForFunction(() => vibegardenTest.model.pages[0]?.role === "member", null, { timeout: 4000 });
+  assert.equal(await page.locator("#journey-user").inputValue(), "Member");
+  // Try again, for a page that errored: the page and every broken page under it
+  await page.locator('.pt[aria-label^="Terms,"]').focus();
+  await card.waitFor({ timeout: 3000 });
+  await card.getByRole("button", { name: "Try again" }).click();
+  for (let i = 0; i < 50 && asked.length < 2; i++) await page.waitForTimeout(20);
+  assert.deepEqual(asked[1], { action: "retry", token: "tok", body: { role: "member", paths: ["/legal/terms"] } });
   assert.deepEqual(errors, []);
 });
 
@@ -630,7 +768,7 @@ test("a page the browser opened comes into leaf after the wood grows; a pending 
   await page.evaluate((id) => vibegardenTest.receive({ stage: "Taking pictures of the pages… 1 of 2", picturing: { page: id, done: 1, total: 2 } }), id);
   await page.waitForFunction((id) => vibegardenTest.leafOutline(id) === 1, id, { timeout: 3000 });
   assert.equal(await growth("/pricing/enterprise"), 0, "outlines only while its picture is taken");
-  const next = { ...graph, nodes: graph.nodes.map((n) => (n.id === id ? { ...n, status: "observed" } : n)) };
+  const next = { ...graph, nodes: graph.nodes.map((n) => (n.id === id ? { ...n, status: "observed", evidence: [...n.evidence, { kind: "browser", url: "http://localhost:5175/pricing/enterprise", screenshot: "shots/member-pricing-enterprise.png" }] } : n)) };
   await page.evaluate((g) => vibegardenTest.receive({ stage: null, picturing: null, graph: g }), next);
   await page.waitForFunction((id) => vibegardenTest.leafGrowth(id) === 1 && vibegardenTest.leafOutline(id) === 0, id, { timeout: 4000 });
   assert.deepEqual(errors, []);
@@ -730,30 +868,32 @@ test("the code behind a page shows as a vein inside its wood for a day, in the p
   await writeFile(join(dir, "index.html"), renderHtml(graph, { testHooks: true }));
   await writeFile(join(dir, "plain.html"), renderHtml(sampleGraph(), { testHooks: true }));
   const { page, errors } = await newPage(t, { reducedMotion: "reduce" });
-  // How gold the wood is along a page's own stretch: red over blue, summed
-  // over a few pixels round its centre line
-  const gold = (label) => page.evaluate((label) => {
+  // The wood along a page's own stretch: a few pixels round its centre
+  // line, where its route's vein and the vein behind it run
+  const wood = (label) => page.evaluate((label) => {
     const n = vibegardenTest.model.branches.find((b) => b.page.label === label), s = n.segment, c = document.getElementById("tree"), k = c.width / c.clientWidth, g = c.getContext("2d");
-    let sum = 0;
+    const out = [];
     for (const t of [0.62, 0.7, 0.78]) {
       const u = 1 - t;
       const x = u ** 3 * s.from.x + 3 * u * u * t * s.c1.x + 3 * u * t * t * s.c2.x + t ** 3 * s.to.x, y = u ** 3 * s.from.y + 3 * u * u * t * s.c1.y + 3 * u * t * t * s.c2.y + t ** 3 * s.to.y;
       const q = vibegardenTest.toScreen(x, y), d = g.getImageData(Math.round(q.x * k) - 3, Math.round(q.y * k) - 3, 7, 7).data;
-      for (let i = 0; i < d.length; i += 4) sum += d[i] - d[i + 2];
+      for (let i = 0; i < d.length; i += 4) out.push(d[i], d[i + 1], d[i + 2]);
     }
-    return sum / 147;
+    return out;
   }, label);
   const LABELS = ["Sign up", "Settings", "Blog", "Billing", "Docs"];
   const measure = async (file) => {
     await page.goto(pathToFileURL(join(dir, file)).href);
     await grown(page);
     await page.waitForTimeout(300);
-    return Object.fromEntries(await Promise.all(LABELS.map(async (l) => [l, await gold(l)])));
+    return Object.fromEntries(await Promise.all(LABELS.map(async (l) => [l, await wood(l)])));
   };
   const plain = await measure("plain.html");
   await page.clock.install();
   const veined = await measure("index.html");
-  const more = (l) => veined[l] - plain[l];
+  // How far its pixels moved, on average per channel: the route's vein is the
+  // same in both, so this is the vein behind it alone
+  const more = (l) => veined[l].reduce((s, v, i) => s + Math.abs(v - plain[l][i]), 0) / veined[l].length;
   assert.ok(more("Sign up") > 6, `a change 38 minutes old shows its vein at rest (${more("Sign up")})`);
   assert.ok(more("Settings") > 6, `work not committed yet too (${more("Settings")})`);
   for (const [l, why] of [["Blog", "a change from yesterday stays off the tree at rest"], ["Billing", "a pending page keeps its dotted heart, with no vein"], ["Docs", "a page with nothing behind it"]]) {

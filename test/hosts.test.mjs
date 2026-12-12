@@ -7,6 +7,7 @@ import { createServer, request } from "node:http";
 import { dirname, join } from "node:path";
 import { createServer as createVite, build as viteBuild } from "vite";
 import { createHost, isLoopbackAddress, isLoopbackHost, PREVIEW_NOTICE } from "../src/host/core.mjs";
+import { MEND_HEADER } from "../src/host/mend.mjs";
 import vibegarden from "../src/host/vite.mjs";
 import { GET } from "../src/host/next.mjs";
 import * as NEXT_PREVIEW from "../src/host/next-preview.mjs";
@@ -192,6 +193,74 @@ test("preview mode: any host may read the garden, nothing may act on it, and the
   await stream.until((e) => !e.graph && e.notice === PREVIEW_NOTICE, 2000);
 });
 
+// A POST with a body and headers
+function post(url, body, headers = {}) {
+  return new Promise((done, fail) => {
+    const u = new URL(url);
+    const req = request({ method: "POST", host: u.hostname, port: u.port, path: u.pathname, headers }, (res) => {
+      let text = "";
+      res.setEncoding("utf8");
+      res.on("data", (c) => (text += c));
+      res.on("end", () => done({ status: res.statusCode, body: text ? JSON.parse(text) : null }));
+    });
+    req.on("error", fail);
+    req.end(typeof body === "string" ? body : JSON.stringify(body));
+  });
+}
+
+test("mending a fallen branch: Sign in opens one window at a time, with the page's token, then everything that failed runs again", async (t) => {
+  const root = await folder(t, APP);
+  const app = createServer((req, res) => res.end("ok"));
+  await new Promise((done) => app.listen(0, "127.0.0.1", done));
+  t.after(() => app.close());
+  // The person signs in once the test says so
+  const asked = [];
+  let signIn;
+  const openSignin = (opts) => { asked.push(opts); return new Promise((done) => { signIn = done; }); };
+  const host = createHost({ repo: root, out: join(root, "..", "out-mend"), appUrl: `http://127.0.0.1:${app.address().port}`, openSignin });
+  let signedIn = 0;
+  const realSignedIn = host.garden.signedIn;
+  host.garden.signedIn = async () => { signedIn++; return realSignedIn(); };
+  const server = createServer((req, res) => { if (!host.handleNode(req, res)) { res.writeHead(404); res.end(); } });
+  await new Promise((done) => server.listen(0, "127.0.0.1", done));
+  t.after(() => { host.close(); server.close(); });
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const page = (await get(`${base}/vibegarden/`)).body;
+  assert.match(page, new RegExp(host.mend.token), "the page carries the token");
+  const json = { "content-type": "application/json", [MEND_HEADER]: host.mend.token };
+  const at = `${base}/vibegarden/mend/signin`;
+
+  assert.equal((await post(at, { who: "member", path: "/admin" }, { "content-type": "application/json" })).status, 403, "no token");
+  assert.equal((await post(at, { who: "member", path: "/admin" }, { [MEND_HEADER]: host.mend.token, "content-type": "text/plain" })).status, 415, "not JSON");
+  assert.equal((await post(at, { who: "guest", path: "/admin" }, json)).status, 400, "a visitor has no sign-in");
+  assert.equal((await post(at, { who: "member", path: "https://evil.example/" }, json)).status, 400, "only a page of the app");
+  assert.equal((await get(at)).status, 405);
+
+  const stream = events(`${base}/vibegarden/events`);
+  t.after(() => stream.close());
+  assert.equal((await post(at, { who: "member", path: "/admin" }, json)).status, 202);
+  await stream.until((e) => e.mend?.state === "waiting" && e.mend.who === "member" && e.mend.path === "/admin");
+  assert.equal((await post(at, { who: "admin", path: "/admin" }, json)).status, 409, "one window at a time");
+  assert.equal(asked.length, 1);
+  assert.equal(asked[0].path, "/admin");
+  assert.equal(new URL(asked[0].app).port, String(app.address().port), "the window opens on the app");
+  signIn({ file: "member.json", opens: true });
+  await stream.until((e) => e.mend?.state === "done" && e.mend.opens === true);
+  await host.mend.running;
+  assert.equal(signedIn, 1, "then every page that failed runs again");
+
+  // Try again: a page of the garden, by its journey
+  const retry = `${base}/vibegarden/mend/retry`;
+  assert.equal((await post(retry, { role: "guest", paths: ["/pricing"] }, json)).status, 200);
+  assert.equal((await post(retry, { role: "guest", paths: ["/nowhere"] }, json)).status, 404);
+  assert.equal((await post(retry, { role: "guest", paths: "/pricing" }, json)).status, 400);
+
+  // A builder's preview has no window to open
+  const preview = createHost({ repo: root, out: join(root, "..", "out-mend-preview"), preview: true });
+  t.after(() => preview.close());
+  assert.equal(preview.route({ method: "POST", path: "/vibegarden/mend/signin", host: "abc.lovableproject.com", address: "10.0.0.7" }).type, "not-allowed");
+});
+
 // ---------- Vite ----------------------------------------------------------------------------------
 test("Vite: the dev server serves /vibegarden and its stream, a route edit brings a new snapshot, and a build has no trace of the plugin", async (t) => {
   // Registered before the folders, so the server closes before their cleanup removes a folder Vite still writes to
@@ -211,13 +280,14 @@ test("Vite: the dev server serves /vibegarden and its stream, a route edit bring
   assert.equal(bubbleScript.status, 200);
   assert.match(bubbleScript.headers["content-type"], /^text\/javascript/);
   assert.match(bubbleScript.body, /vibegarden-bubble/);
+  assert.match(bubbleScript.body, /const FONT = "data:font\/woff2;base64,/, "the bubble carries the garden's typeface");
   assert.equal((await get(`${base}/vibegarden/bubble.js`, { host: "evil.example" })).status, 403);
   const moved = await get(`${base}/vibegarden`);
   assert.equal(moved.status, 200);
   const html = await get(`${base}/vibegarden/`);
   assert.equal(html.status, 200);
   assert.match(html.body, /<base href="\/vibegarden\/media\/">/);
-  assert.match(html.body, /const LIVE = \{"events":"\/vibegarden\/events","media":"\/vibegarden\/media\/","frame":"\/vibegarden\/frame","parts":"\/vibegarden\/parts"\}/);
+  assert.match(html.body, /const LIVE = \{"events":"\/vibegarden\/events","media":"\/vibegarden\/media\/","frame":"\/vibegarden\/frame","parts":"\/vibegarden\/parts","mend":\{"url":"\/vibegarden\/mend\/","token":"[0-9a-f]{32}","header":"x-vibegarden-mend"\}\}/);
   assert.equal((await get(`${base}/vibegarden/`, { host: "evil.example" })).status, 403);
 
   const media = `${base}/vibegarden/media/shots`;

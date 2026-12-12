@@ -3,6 +3,7 @@
 // viewer script inlined. The viewer is written as ordered parts sharing one
 // scope (see src/viewer/core.js); they are joined here in PARTS order
 import { readFileSync } from "node:fs";
+import { fontCss } from "./font.mjs";
 
 const PARTS = [
   "core.js", // shared state, constants, helpers
@@ -12,9 +13,11 @@ const PARTS = [
   "sections.js", // a page as its stretch of wood: ownership, hit testing, collars, highlights
   "camera.js", // world and screen, fitting, flying
   "traffic.js", // traffic aggregates and their overlay
-  "draw-tree.js", // the frame loop: ground, shadow, roots, wood, links, selection
-  "leaves.js", // a page the browser opened in leaf: layout, growth, drawing
-  "routes.js", // route colours down the wood and a stop for each label: which branch leads where
+  "draw-tree.js", // the frame loop: ground, shadow, roots, wood, selection
+  "leaves.js", // a page with a picture in leaf: layout, growth, drawing
+  "ground.js", // pages fallen to the ground, and pages in pots
+  "routes.js", // veins down the wood of the pages a person can click to, with their stops
+  "sway.js", // gravity's partner: the tree at rest sways a little and its leaves flutter
   "reshape.js", // moving one tree into another when a live garden changes
   "points.js", // page points and their labels
   "when.js", // a page's last change, from git, in words that stay current
@@ -26,6 +29,7 @@ const PARTS = [
   "notes.js", // Point and ask: parts of a page picture, notes on them, the request
   "frame.js", // the live app in a frame over an open page's picture
   "agent-actions.js", // requests from a live page
+  "mend.js", // the card of a page on the ground: Sign in, Try again, Ask an agent
   "details.js", // the Details panel
   "panels.js", // panels, the free area, the tree and an open page
   "selection.js", // choosing a page, switching journeys
@@ -53,7 +57,7 @@ const asset = (name) => readFileSync(new URL(`./viewer/${name}`, import.meta.url
 const inline = (code) => code.replace(/<\/(script)/gi, "<\\/$1");
 
 // Tests reach the viewer's geometry through this; it is never in a real report
-const TEST_HOOKS = "window.vibegardenTest = { get model() { return model; }, get cam() { return cam; }, get selected() { return selected; }, get reshaping() { return !!reshapeFx; }, leafGrowth: (id) => leafState.get(id)?.g ?? 0, leafOutline: (id) => leafState.get(id)?.o ?? 0, sectionAt, toScreen, fitView, applyGraph, receive, setRole };";
+const TEST_HOOKS = "window.vibegardenTest = { get model() { return model; }, get cam() { return cam; }, get selected() { return selected; }, get reshaping() { return !!reshapeFx; }, leafGrowth: (id) => leafState.get(id)?.g ?? 0, leafOutline: (id) => leafState.get(id)?.o ?? 0, sectionAt, toScreen, fitView, applyGraph, receive, setRole, groundBusy: (path) => model.ground.some((f) => groundBusy(f) && offUnder(f).some((n) => n.page.path === path)) };";
 
 // live: { events: "/vibegarden/events" } in a page served by a host; a
 // saved file has none
@@ -66,7 +70,7 @@ export function renderHtml(graph, { testHooks = false, live = null, traffic = nu
   const slots = {
     name: esc(graph.name),
     base: live?.media ? `<base href="${esc(live.media)}">` : "",
-    style: asset("viewer.css"),
+    style: fontCss() + asset("viewer.css"),
     data: JSON.stringify(graph).replace(/</g, "\\u003c"),
     script: inline(viewerScript(testHooks, live, traffic)),
   };

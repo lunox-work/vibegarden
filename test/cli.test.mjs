@@ -199,19 +199,53 @@ test("the app is looked for first where its setup says it serves", async (t) => 
   assert.equal((await findApp("http://127.0.0.1:4000", dir)).port, "4000", "--url always wins");
 });
 
-test("the running app is the one on the port its setup names, never another app's", async (t) => {
+test("the running app is the server working in its folder, on any port, never another app's", async (t) => {
   const { runningApp } = await import("../src/host/proxy.mjs");
   const { createServer } = await import("node:http");
+  const { realpath } = await import("node:fs/promises");
   const dir = await mkdtemp(join(tmpdir(), "vibegarden-running-"));
-  const server = createServer((req, res) => res.end("ok"));
-  await new Promise((r) => server.listen(0, "localhost", r));
-  t.after(async () => { await new Promise((r) => server.close(r)); await rm(dir, { recursive: true, force: true }); });
-  assert.equal(await runningApp(dir), null, "no package.json, no app to look for");
-  const port = server.address().port;
-  await writeFile(join(dir, "package.json"), JSON.stringify({ scripts: { dev: `vite --port ${port}` } }));
-  assert.equal((await runningApp(dir)).port, String(port));
+  const listen = async (handler) => { const s = createServer(handler); await new Promise((r) => s.listen(0, "localhost", r)); return s; };
+  const page = await listen((req, res) => { res.setHeader("content-type", "text/html"); res.end("<!doctype html>"); });
+  const frame = await listen((req, res) => { res.statusCode = 421; res.end(); });
+  t.after(async () => { for (const s of [page, frame]) await new Promise((r) => s.close(r)); await rm(dir, { recursive: true, force: true }); });
+  const home = await realpath(dir);
+  const at = (s) => s.address().port;
+  assert.equal(await runningApp(dir, { servers: [] }), null, "no package.json, no app to look for");
   await writeFile(join(dir, "package.json"), JSON.stringify({ scripts: { dev: "vite --port 1" } }));
-  assert.equal(await runningApp(dir), null, "the named port is the only one tried");
+
+  const own = [{ pid: 1, port: at(frame), cwd: home, command: "node vite" }, { pid: 1, port: at(page), cwd: join(home, "web"), command: "node vite" }];
+  assert.equal((await runningApp(dir, { servers: own })).port, String(at(page)), "its own server, whatever port the setup names, and the port that answers with a page");
+  const garden = [{ pid: 2, port: at(page), cwd: home, command: "node /x/node_modules/.bin/vibegarden --live" }];
+  assert.equal(await runningApp(dir, { servers: garden }), null, "a live garden's own proxy is never the app");
+
+  await writeFile(join(dir, "package.json"), JSON.stringify({ scripts: { dev: `vite --port ${at(page)}` } }));
+  assert.equal((await runningApp(dir, { servers: null })).port, String(at(page)), "where processes can't be read, the named port");
+  const other = [{ pid: 3, port: at(page), cwd: "/elsewhere/other-app", command: "node vite" }];
+  assert.equal(await runningApp(dir, { servers: other }), null, "a port whose owner works in another folder is never taken");
+  const docker = [{ pid: 4, port: at(page), cwd: "/Applications/Docker.app", command: "com.docker.backend" }];
+  assert.equal((await runningApp(dir, { servers: docker })).port, String(at(page)), "a container's forwarded port says nothing against it");
+});
+
+test("a dev server started in the app's folder on an unnamed port is found from its process", async (t) => {
+  const { listeners } = await import("../src/host/listeners.mjs");
+  if (!(await listeners())) return t.skip("this machine doesn't say which process serves a port");
+  const { runningApp } = await import("../src/host/proxy.mjs");
+  const { spawn } = await import("node:child_process");
+  const dir = await mkdtemp(join(tmpdir(), "vibegarden-process-"));
+  await writeFile(join(dir, "package.json"), JSON.stringify({ scripts: { dev: "vite --port 1" } }));
+  const child = spawn(process.execPath, ["-e", 'const s=require("http").createServer((q,r)=>{r.setHeader("content-type","text/html");r.end("<p>")});s.listen(0,"localhost",()=>console.log(s.address().port))'], { cwd: dir });
+  t.after(async () => { child.kill(); await rm(dir, { recursive: true, force: true }); });
+  const port = await new Promise((done) => child.stdout.once("data", (d) => done(String(d).trim())));
+  assert.equal((await runningApp(dir)).port, port);
+});
+
+test("listening ports are read from lsof and ss, loopback and every interface only", async () => {
+  const { parseLsof, parseSs, parseCwds } = await import("../src/host/listeners.mjs");
+  assert.deepEqual(parseLsof("p42\nf12\nn127.0.0.1:5240\nf13\nn[::1]:5240\np7\nf3\nn192.168.1.4:22\nf4\nn*:3000\n"),
+    [{ pid: 42, port: 5240 }, { pid: 42, port: 5240 }, { pid: 7, port: 3000 }]);
+  assert.deepEqual(parseSs('LISTEN 0 511 127.0.0.1:5173 0.0.0.0:* users:(("node",pid=42,fd=20))\nLISTEN 0 4096 [::]:8080 [::]:*\nLISTEN 0 5 10.0.0.2:22 0.0.0.0:* users:(("sshd",pid=1,fd=3))\n'),
+    [{ pid: 42, port: 5173 }]);
+  assert.deepEqual([...parseCwds("p42\nfcwd\nn/home/me/app\np7\nfcwd\nn/\n")], [[42, "/home/me/app"], [7, "/"]]);
 });
 
 test("signin names a journey; every saved sign-in becomes one, and the role config wins", async (t) => {

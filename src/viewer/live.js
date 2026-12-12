@@ -127,6 +127,9 @@ function receive(snapshot) {
   else if (snapshot.graph && graphKey(snapshot.graph) !== liveKey) applyGraph(snapshot.graph);
   else if (stageChanged) renderHeadline();
   if (Object.hasOwn(snapshot, "traffic") && JSON.stringify(snapshot.traffic) !== JSON.stringify(trafficData)) setTraffic(snapshot.traffic);
+  // A sign-in from a page on the ground (mend.js)
+  if (Object.hasOwn(snapshot, "mend")) mendReceive(snapshot.mend);
+  else if (snapshot.graph) mendFollow();
 }
 
 // The stream reconnects by itself after a dropped connection. When the
