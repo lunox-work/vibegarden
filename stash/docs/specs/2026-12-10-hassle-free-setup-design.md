@@ -2,6 +2,8 @@
 
 Status: built 2026-12-10, released in 0.4.0. Checked with two real Claude Code sessions on a copy of a test app, run without allowing `npx vibegarden`: the fourth hook let `before --at HEAD` and `after` run with no prompt while every other command was still refused; the bubble showed both recording lines with a four-word name; the end-of-turn reminder sent as `additionalContext` continued the turn with no hook error, so decision 5 holds. `before` and `after` with no dev server running started the app, took about 5.5 s each and left nothing listening. The first-ever browser install at `init` was not timed: the checking machine already had Playwright and Chromium. Deviations from the plan: an app that names no port waits on Vite's 5173 or Next's 3000 (nothing answered there, or the run would have used that app); `init` without a terminal to open from prints "Your app is at <address>: …"; on a phone the bubble's link sits under the line.
 
+Since then: set aside on 2026-12-12 ([the stash](../../README.md)). What stayed in `src/init.mjs`: installing or updating the package before any edit, and getting the browser ready.
+
 Follows [bubble and hooks](2026-12-10-bubble-and-hooks-design.md). That round made setup one command. This round removes what still interrupts a person after it.
 
 ## Who this is for

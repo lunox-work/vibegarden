@@ -1,0 +1,47 @@
+diff --git a/src/viewer/search.js b/src/viewer/search.js
+index bb9bfb8..753137d 100644
+--- a/src/viewer/search.js
++++ b/src/viewer/search.js
+@@ -52,24 +52,22 @@ function applySearch() {
+   query = search.value.trim().toLowerCase();
+   if (!model || model.empty) { renderResults(); return; }
+   for (const n of model.branches) {
+-    n.match = !!query && (hit(n.page) || n.leaves.some(hit));
++    n.match = !!query && hit(n.page);
+     n.el.classList.toggle("match", n.match);
+     n.el.classList.toggle("dim", !!query && !n.match);
+   }
+   syncOutline();
+   renderResults();
+-  layoutLeaves();
+   labelPass();
+ }
+ 
+-// Search results: pages before tests, names that start with the query
+-// before names that merely contain it
++// Search results: pages, names that start with the query before names that
++// merely contain it
+ let hits = [], active = 0;
+ function renderResults() {
+   const ul = $("results");
+   ul.textContent = "";
+-  const rank = (n) => ["page", "test", "behavior"].indexOf(n.type);
+-  hits = query && model && !model.empty ? model.all.filter(hit).sort((a, b) => rank(a) - rank(b) || !a.label.toLowerCase().startsWith(query) - !b.label.toLowerCase().startsWith(query)).slice(0, 8) : [];
++  hits = query && model && !model.empty ? model.pages.filter(hit).sort((a, b) => !a.label.toLowerCase().startsWith(query) - !b.label.toLowerCase().startsWith(query)).slice(0, 8) : [];
+   active = 0;
+   const show = !!query && document.activeElement === search;
+   ul.hidden = !show;
+@@ -81,11 +79,10 @@ function renderResults() {
+     const li = el("li");
+     li.id = `result-${i}`;
+     li.setAttribute("role", "option");
+-    const shown = testName(n), label = el("span"), at = shown.toLowerCase().indexOf(query);
++    const shown = n.label, label = el("span"), at = shown.toLowerCase().indexOf(query);
+     if (at >= 0) label.append(shown.slice(0, at), el("mark", null, shown.slice(at, at + query.length)), shown.slice(at + query.length));
+     else label.textContent = shown;
+-    li.append(el("i", n.type === "test" ? "g " + n.status : n.type === "behavior" ? "g ring " + BEHAVIOR_RESULT[n.status] : "dot " + n.status), label,
+-      el("small", null, n.type === "test" ? pageOfNode(n).label : n.type === "behavior" ? `Behaviour · ${pageOfNode(n).label}` : n.path));
++    li.append(el("i", "dot " + n.status), label, el("small", null, n.path));
+     li.addEventListener("pointerdown", (e) => { e.preventDefault(); pick(i); });
+     ul.append(li);
+   });

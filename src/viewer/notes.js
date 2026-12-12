@@ -38,7 +38,7 @@ function partsFor(node) {
   const ev = node.evidence?.find((e) => e.screenshot === shot || Object.values(e.profiles ?? {}).includes(shot));
   return {
     shot, map: cleanElements(ev?.elements?.[screenSize] ?? null),
-    why: "No parts were recorded for this picture. Run vibegarden test again to record them.",
+    why: "No parts were recorded for this picture.",
   };
 }
 
@@ -277,7 +277,7 @@ function placeNoteCard(view) {
 // Point and ask over a page's picture
 const pointButton = $("pointAsk");
 function markPoint(step) {
-  const show = !!step && !clipView && !step.pair && !step.result && step.node.type === "page" && !!sizedShot(step.node).shot;
+  const show = !!step && step.node.type === "page" && !!sizedShot(step.node).shot;
   pointButton.hidden = !show;
   pointButton.setAttribute("aria-pressed", String(pointing && show));
   app.classList.toggle("pointing", pointing && show);
@@ -289,12 +289,11 @@ function markPoint(step) {
 const stripWanted = () => notes.length > 0 || (pointing && !pointButton.hidden && mode === "replay");
 function setPointing(on) {
   pointing = on;
-  if (on && playing()) setPlaying(false);
   if (!on) noteOpen = null;
-  if (replay && !clipView) renderSnapshot();
+  if (replay) renderSnapshot();
 }
 pointButton.onclick = () => setPointing(!pointing);
-// Esc leaves pointing before it leaves the replay
+// Esc leaves pointing before it leaves the open page
 addEventListener("keydown", (e) => {
   if (e.key !== "Escape" || !pointing || mode !== "replay" || /^(INPUT|SELECT|TEXTAREA)$/.test(document.activeElement?.tagName)) return;
   e.stopImmediatePropagation();

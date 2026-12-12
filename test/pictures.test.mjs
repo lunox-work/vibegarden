@@ -37,14 +37,6 @@ test("a picture opens its page: observed, with the picture as its browser eviden
   assert.equal(g.baseUrl, "http://localhost:5210");
 });
 
-test("a CLI run's picture wins until the page's own picture is newer", () => {
-  const ran = pageNode("/", { status: "observed", evidence: [{ kind: "source" }, { kind: "browser", screenshot: "shots/guest-1.png" }] });
-  const older = applyPictures({ ...graphOf(structuredClone(ran)), lastRun: { at: at(20) } }, pics(captured("/")));
-  assert.equal(older.nodes[0].evidence[1].screenshot, "shots/guest-1.png");
-  const newer = applyPictures({ ...graphOf(structuredClone(ran)), lastRun: { at: at(5) } }, pics(captured("/")));
-  assert.equal(newer.nodes[0].evidence[1].screenshot, "shots/live-guest-1-desktop.png");
-});
-
 test("a heading another page of the journey carries doesn't name a page", () => {
   const g = applyPictures(graphOf(pageNode("/a"), pageNode("/b"), pageNode("/c", { label: "Gather" })), pics(captured("/a", { heading: "Gather" }), captured("/b", { heading: "Gather" })));
   assert.deepEqual(g.nodes.map((n) => n.label), ["/a", "/b", "Gather"]);
@@ -232,4 +224,29 @@ test("in a real browser: each page at three sizes, a pattern page by a link, and
   assert.deepEqual(posts, [], "the writes guard dropped the beacon");
   const read = await readPictures(out);
   assert.equal(read.size, 0, "nothing kept until the garden writes it");
+});
+
+test("a save to a host in settings.writeHosts is never sent while a picture is taken; a read through POST is", { timeout: 120000 }, async (t) => {
+  // *.localhost reaches this server without DNS but isn't a local address to
+  // the guard, so it stands in for a hosted backend such as Supabase
+  const log = [];
+  const server = createServer((req, res) => {
+    const host = req.headers.host.split(":")[0], path = new URL(req.url, "http://x").pathname;
+    if (req.method !== "GET") { log.push(`${req.method} ${host} ${path}`); res.writeHead(200, { "access-control-allow-origin": "*" }); res.end("{}"); return; }
+    if (path !== "/") { res.writeHead(404, { "content-type": "text/html" }); res.end("<h1>Not found</h1>"); return; }
+    res.setHeader("content-type", "text/html");
+    res.end(`<!doctype html><title>Hosted</title><h1>Hosted</h1><script>
+      const send = (host, path) => fetch("http://" + host + ":" + location.port + path, { method: "POST", mode: "no-cors", body: "{}" }).catch(() => {});
+      send("api.localhost", "/rest/v1/views"); send("api.localhost", "/auth/v1/token"); send("other.localhost", "/rest/v1/notes");
+    </script>`);
+  });
+  await new Promise((done) => server.listen(0, "127.0.0.1", done));
+  t.after(() => server.close());
+  const out = await mkdtemp(join(tmpdir(), "vibegarden-pictures-hosted-"));
+  t.after(() => rm(out, { recursive: true, force: true }));
+  const got = await takePictures({ baseUrl: `http://127.0.0.1:${server.address().port}`, targets: [{ role: "guest", path: "/", url: "/" }], out, settings: { writeHosts: ["API.localhost"], reads: ["POST /auth/v1/token"] } });
+  assert.equal(got[0].status, "captured");
+  assert.ok(!log.includes("POST api.localhost /rest/v1/views"), `the listed host's save was dropped at every size (${log.join(", ")})`);
+  assert.ok(log.includes("POST api.localhost /auth/v1/token"), "a request named in settings.reads goes through");
+  assert.ok(log.includes("POST other.localhost /rest/v1/notes"), "a host the guard doesn't cover isn't stopped");
 });

@@ -10,12 +10,21 @@
 //                              application/vnd.pgrst.object+json) gets one
 //                              row, or 406 like PostgREST with none
 //   HEAD /rest/v1/<table>      the count, in Content-Range
+//   POST /rest/v1/rpc/<name>   a read-only function: rows from
+//                              <seed>/rpc/<name>.json, { args, page, rows }.
+//                              args maps an argument to the column it keeps
+//                              by (an array argument keeps rows whose value is
+//                              in it; against an array column, rows that
+//                              contain it); page names the limit and offset
+//                              arguments; count, a column set to the number
+//                              of rows kept. Other arguments are ignored. A
+//                              function with no file is refused
 //   /auth/v1/*                 signed out: no session, no user
 //   /realtime/v1/websocket     joins and heartbeats answered, nothing ever sent:
 //                              a refused socket is retried with a console
 //                              error each time, which would read as page errors
 //   anything else              refused with 403 and a JSON error: writes,
-//                              rpc, functions, storage
+//                              other functions, edge functions, storage
 // Other filters, ordering and embedded selects are ignored: a seed row
 // carries its embedded rows under the keys the app's selects name. Each
 // request is one line in --log, so a check can prove what a page asked for.
@@ -57,10 +66,34 @@ function filtered(all, params) {
   return limit > 0 ? kept.slice(0, limit) : kept;
 }
 
-function answer(req) {
+// A read-only Postgres function, from <seed>/rpc/<name>.json
+function rpc(name, args) {
+  if (!seed || !/^[a-z_][a-z0-9_]*$/.test(name)) return null;
+  let spec;
+  try { spec = JSON.parse(readFileSync(join(seed, "rpc", `${name}.json`), "utf8")); } catch { return null; }
+  let kept = Array.isArray(spec.rows) ? spec.rows : [];
+  for (const [arg, col] of Object.entries(spec.args ?? {})) {
+    const want = args?.[arg];
+    if (want == null) continue;
+    const wanted = Array.isArray(want) ? want.map(String) : [String(want)];
+    kept = kept.filter((row) => { const have = row[col]; return Array.isArray(have) ? have.some((v) => wanted.includes(String(v))) : wanted.includes(String(have)); });
+  }
+  const offset = Number(args?.[spec.page?.offset]) || 0, limit = Number(args?.[spec.page?.limit]) || kept.length;
+  const page = kept.slice(offset, offset + limit);
+  return spec.count ? page.map((row) => ({ ...row, [spec.count]: kept.length })) : page;
+}
+
+function answer(req, body) {
   const url = new URL(req.url, "http://lab");
   const path = url.pathname;
   if (req.method === "OPTIONS") return [204];
+  const fn = path.match(/^\/rest\/v1\/rpc\/([^/]+)$/);
+  if (fn && req.method === "POST") {
+    let args = {};
+    try { args = body ? JSON.parse(body) : {}; } catch {}
+    const out = rpc(fn[1], args);
+    if (out) return [200, out];
+  }
   const rest = path.match(/^\/rest\/v1\/([^/]+)$/);
   if (rest && (req.method === "GET" || req.method === "HEAD")) {
     const all = filtered(rows(rest[1]), url.searchParams);
@@ -130,9 +163,10 @@ function realtime(req, socket) {
 }
 
 createServer((req, res) => {
-  req.resume(); // bodies are never read; drain them so "end" fires
+  const chunks = [];
+  req.on("data", (c) => { if (chunks.length < 64) chunks.push(c); }); // a function's arguments; other bodies are only drained
   req.on("end", () => {
-    const [status, data = null, headers = {}] = answer(req);
+    const [status, data = null, headers = {}] = answer(req, Buffer.concat(chunks).toString("utf8"));
     logLine({ method: req.method, path: req.url, status });
     res.writeHead(status, { ...CORS, ...headers, ...(data == null ? {} : { "content-type": "application/json; charset=utf-8" }) });
     res.end(data == null || req.method === "HEAD" ? undefined : JSON.stringify(data));

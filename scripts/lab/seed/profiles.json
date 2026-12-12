@@ -1,20 +1,7 @@
 [
   {
-    "id": "00000000-0000-4000-8000-0000000000a1",
-    "username": "ada_plays",
-    "first_name": "Ada",
-    "last_name": "Park",
-    "profile_photo": null,
-    "overall_rating": 4.5,
-    "created_at": "2026-01-01T00:00:00Z"
-  },
-  {
-    "id": "00000000-0000-4000-8000-0000000000b2",
-    "username": "ben_runs",
-    "first_name": "Ben",
-    "last_name": "Ito",
-    "profile_photo": null,
-    "overall_rating": 4.5,
-    "created_at": "2026-01-01T00:00:00Z"
+    "id": "00000000-0000-4000-8000-000000000001",
+    "full_name": "संपादक",
+    "avatar_url": null
   }
 ]

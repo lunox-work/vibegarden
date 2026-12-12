@@ -2,6 +2,8 @@
 
 Status: built 2026-12-09, released in 0.3.0.
 
+Since then: on 2026-12-12 `test`, `before` and `after` were set aside with their flags ([the stash](../../stash/README.md)). The command is a bare `vibegarden` with `signin`, `init` and `traffic`; a bare run still hands over to the live garden, which now takes the pictures a test run used to.
+
 ## Why
 
 Trying Vibegarden from the README on a test app took two commands for one look (`npx vibegarden`, then `npx vibegarden dev` in another terminal), a `--url` the CLI could have found itself, a role config written by hand after `auth --out`, and five flags to record one change (`change begin … --role --test --name --url`). The live garden already grows the same tree as a source-only run (garden.mjs), so the two were never two steps. Nobody uses the CLI yet, so the old forms go without aliases.

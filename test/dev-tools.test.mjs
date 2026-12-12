@@ -54,15 +54,15 @@ const settle = async (g) => {
 };
 const ids = (tl) => tl.steps.map((s) => s.id);
 
-test("the garden's timeline: each stage timed, the tree and leaves as moments, then the pictures", async (t) => {
+test("the garden's timeline: each stage timed, the tree as a moment, then the pictures", async (t) => {
   const { repo, out } = await fixture(t);
   const g = createGarden({ repo, out, appUrl: await appServer(t), pictures: true, takePictures: fakeBrowser([]), throttleMs: 0 });
   t.after(() => g.close());
   await g.start();
   await settle(g);
   const tl = g.timeline;
-  for (const id of ["routes", "reports", "git", "suite", "tree", "discover", "place", "results", "leaves", "app", "browser", "desktop", "pictures-done"]) assert.ok(ids(tl).includes(id), `has ${id}`);
-  assert.ok(ids(tl).indexOf("tree") < ids(tl).indexOf("leaves") && ids(tl).indexOf("leaves") < ids(tl).indexOf("desktop"));
+  for (const id of ["saved-pictures", "routes", "git", "settings", "tree", "app", "browser", "desktop", "pictures-done"]) assert.ok(ids(tl).includes(id), `has ${id}`);
+  assert.ok(ids(tl).indexOf("routes") < ids(tl).indexOf("tree") && ids(tl).indexOf("tree") < ids(tl).indexOf("desktop"));
   for (const s of tl.steps) assert.ok(s.end !== null && s.end >= s.start, `${s.id} ended`);
   assert.equal(tl.steps.find((s) => s.id === "routes").detail, "2 pages · 3 files");
   assert.match(tl.steps.find((s) => s.id === "desktop").detail, /^2 of 2 · [\d.]+ s each · slowest \/\S* [\d.]+ s$/);

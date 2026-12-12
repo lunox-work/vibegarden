@@ -5,13 +5,13 @@
     "url": "https://github.com/lunox-work"
   },
   "metadata": {
-    "description": "Vibegarden: a web app's pages and tests as a tree, for Claude Code."
+    "description": "Vibegarden: a web app's pages as a tree, for Claude Code."
   },
   "plugins": [
     {
       "name": "vibegarden",
       "source": "./",
-      "description": "Draws a web app's pages as branches and its tests as leaves, from the code and its test reports, in seconds. Opens live at /vibegarden beside your dev server.",
+      "description": "Draws a web app's pages as the branches of a tree, from the code, in seconds, with a picture of each and when it last changed. Opens live at /vibegarden beside your dev server.",
       "category": "development"
     }
   ]

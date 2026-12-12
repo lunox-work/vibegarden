@@ -3,7 +3,9 @@
 Date: 2026-12-06
 Status: built 2026-12-06
 
-Since then: the accent this record calls gold is indigo (`src/viewer/theme.js`). The replay card is a tube map and takes no clicks on wood ([tube map card](2026-12-07-tube-map-card-design.md)). A click on a section opens the page with `choose(id)`; a folded cluster's click zooms in on its section, and a lone leaf shows a small picture on hover. Labels try four points along the stem and three distances before they give up (`src/viewer/points.js`).
+Since then: the accent this record calls gold is indigo (`src/viewer/theme.js`). The replay card is a tube map and takes no clicks on wood ([tube map card](../../stash/docs/specs/2026-12-07-tube-map-card-design.md)). A click on a section opens the page with `choose(id)`; a folded cluster's click zooms in on its section, and a lone leaf shows a small picture on hover. Labels try four points along the stem and three distances before they give up (`src/viewer/points.js`).
+
+Since then: on 2026-12-12 leaves, folded clusters, the replay and its card were set aside ([the stash](../../stash/README.md)). A section is still a page's stretch of wood; a click on it, or on its label, opens the page's picture, and nothing zooms in on a section.
 
 The model's geometry does not change; this is a viewer change.
 

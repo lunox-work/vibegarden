@@ -1,6 +1,6 @@
 // `vibegarden signin [who]`: opens a headed Chrome on the running app, waits
 // for the person to sign in, and saves the browser state (cookies, storage,
-// IndexedDB) as a journey every later run walks. The file holds session
+// IndexedDB) as a journey whose pages the garden then pictures too. The file holds session
 // credentials: it is written 0600 into ~/.vibegarden/.sessions/<repo>/,
 // outside the output folder, and never copied into it.
 // Signed in means the app's session endpoint (default /api/auth/get-session,
@@ -9,7 +9,7 @@ import { chmod, mkdir, readdir, readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { optionalImport } from "./optional.mjs";
-import { roleLabel } from "./tests/plain.mjs";
+import { roleLabel } from "./journeys.mjs";
 
 const SIGNIN_USAGE = "vibegarden signin [who] [--url http://localhost:PORT] [--session-path /api/auth/get-session]";
 const NAME = /^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$/;
@@ -27,7 +27,7 @@ export async function savedRoles(repo) {
     .map((file) => ({ name: file.slice(0, -5), storageState: join(dir, file) }));
 }
 
-// The journeys a command walks: the role config's, then each saved sign-in
+// The journeys a garden draws: the role config's, then each saved sign-in
 // the config doesn't name. A config role laid over a saved sign-in of the
 // same name keeps its session unless it names another file, so the config
 // can add a user, a label, startPaths and verifyText to a sign-in
@@ -88,7 +88,7 @@ export async function signin(argv, { dir = process.cwd(), log = console.log } = 
     await mkdir(sessionsDir(dir), { recursive: true, mode: 0o700 });
     await context.storageState({ path: file, indexedDB: true });
     await chmod(file, 0o600);
-    log(`Signed in: every run now walks ${roleLabel({ name: opt.who })}.`);
+    log(`Signed in: the garden now pictures ${roleLabel({ name: opt.who })} pages too.`);
     log(`Kept privately in ${file}`);
   } finally {
     await browser.close();

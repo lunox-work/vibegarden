@@ -1,8 +1,9 @@
 // Point and ask: parts of a page picture, and the one request a person's
-// notes on them make. Shared by the viewer (inlined by src/render.mjs, so it
-// imports nothing and touches no Node API) and the dev host's agent actions,
-// so the request reviewed is the request sent.
+// notes on them make. Shared by the viewer (inlined by src/render.mjs beside
+// journeys.mjs, so it imports nothing else and touches no Node API) and the
+// dev host's agent actions, so the request reviewed is the request sent.
 // Spec: docs/specs/2026-12-10-point-and-ask-design.md
+import { roleLabel } from "./journeys.mjs";
 
 export const PART_CAP = 120;
 export const NOTE_LIMIT = 12;
@@ -107,17 +108,31 @@ export function cleanNote(note) {
   const part = cleanPart(note.part), text = typeof note.text === "string" ? note.text.trim().slice(0, NOTE_TEXT) : "";
   if (!part || !text || typeof note.node !== "string" || note.node.length > 400) return null;
   const size = PICTURE_SIZES.includes(note.size) ? note.size : "desktop";
-  const shot = typeof note.shot === "string" && /^(?:shots|history\/clips)\/[\w.-]+\.png$/.test(note.shot) ? note.shot : null;
+  const shot = typeof note.shot === "string" && /^shots\/[\w.-]+\.png$/.test(note.shot) ? note.shot : null;
   return { node: note.node, size, part, text, shot };
+}
+
+// What a request needs from the graph: who each journey is, a node by its
+// id, and where the output folder is
+export function promptContext(graph) {
+  const byId = new Map(graph.nodes.map((n) => [n.id, n]));
+  const roles = new Map(graph.roles.map((r) => [r.name, r]));
+  const out = String(graph.out ?? "").replace(/\/+$/, "");
+  return {
+    who: (name) => { const r = roles.get(name); return r?.label ?? roleLabel(r ?? { name }); },
+    file: (rel) => (!rel ? null : /^\//.test(rel) || !out ? rel : `${out}/${rel}`),
+    many: graph.roles.length > 1,
+    node: (id) => byId.get(id),
+  };
 }
 
 // The request: every note in the order it was made, each with its page,
 // its part, where that is in the code and on the picture, and the change.
-// `c` is promptContext(graph) from prompts.mjs; `at` the run's time
+// `c` is promptContext(graph); `at` when the garden was made
 export function notesPrompt(c, notes, { at = null } = {}) {
   const when = noteDate(at);
   const lines = [
-    `Make these changes to the app. Each note points at one part of a page, picked on a picture from ${when ? `the run on ${when}` : "the last run"}. The code may have moved since: check each place before editing.`,
+    `Make these changes to the app. Each note points at one part of a page, picked on a picture taken ${when ? `on ${when}` : "earlier"}. The code may have moved since: check each place before editing.`,
   ];
   notes.forEach((note, i) => {
     const page = c.node(note.node);

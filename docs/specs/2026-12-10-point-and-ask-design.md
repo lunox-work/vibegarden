@@ -4,6 +4,8 @@ Status — Built 10 December 2026, released in 0.5.0. Verified in a real browser
 
 Since then: the button this record calls **Point and ask** reads **Edit page**. `vibegarden pages` is gone: every `vibegarden test` writes the pages file. The live garden's own pictures record parts too (`src/pictures.mjs`). On 12 December the pages file was removed with **Open a change**, so parts reach the garden only from the run's own pictures, never from a builder's preview.
 
+Since then: on 2026-12-12 the test run was set aside ([the stash](../../stash/README.md)), so parts come from the live garden's own pictures alone (`src/pictures.mjs`), and a picture without parts says "No parts were recorded for this picture."
+
 ## Problem
 
 Builders such as Lovable let a person click a part of their app's preview, type what should change and send it to the chat, alongside the chat itself. The garden already shows every page the browser opened, at three screen sizes, but only as pictures: nothing in a report says what is where on a picture, so a person can't point at a part of a page and ask for a change there. They describe it in words instead ("the second button on the pricing card"), and the agent has to guess which code that is.

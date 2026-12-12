@@ -3,7 +3,6 @@
 // viewer script inlined. The viewer is written as ordered parts sharing one
 // scope (see src/viewer/core.js); they are joined here in PARTS order
 import { readFileSync } from "node:fs";
-import { KINDS, RESULT_ORDER } from "./tests/rubric.mjs";
 
 const PARTS = [
   "core.js", // shared state, constants, helpers
@@ -14,38 +13,32 @@ const PARTS = [
   "camera.js", // world and screen, fitting, flying
   "traffic.js", // traffic aggregates and their overlay
   "draw-tree.js", // the frame loop: ground, shadow, roots, wood, links, selection
-  "leaves.js", // one leaf per test: layout, folding, buttons, drawing
-  "reshape.js", // moving one tree into another when the filter changes
+  "reshape.js", // moving one tree into another when a live garden changes
   "points.js", // page points and their labels
   "when.js", // a page's last change, from git, in words that stay current
   "behind.js", // the code behind a page (its backend), as a vein inside its wood
-  "peek.js", // a small picture of what a click opens, beside a hovered page or leaf
+  "peek.js", // a small picture of the page a click opens, beside its hovered wood
   "motion.js", // view-transition morph and sliding highlights
-  "prompts.js", // Copy for your agent: prompts, clipboard, the fallback box
-  "history.js", // change words and the previous recording
-  "evidence.js", // a change's before and after, opened by its address
-  "replay.js", // the replay: steps, frames, verdicts, play
-  "compare.js", // Side by side: a change's two pictures of one step, and Show what changed
+  "copy.js", // the copy button, the clipboard, the fallback box
+  "page.js", // an open page: its picture at each screen size
   "notes.js", // Point and ask: parts of a page picture, notes on them, the request
-  "tube.js", // the card in a replay: the open page on a tube map, its ways in and out
-  "agent-actions.js", // requests from a live page or leaf
+  "agent-actions.js", // requests from a live page
   "details.js", // the Details panel
-  "cross-section.js", // the open page end-on at the foot of Details: its tests and behaviours
-  "panels.js", // panels, the free area, tree and replay modes
-  "selection.js", // choosing a node, switching journeys
-  "outline.js", // the Sitemap panel outline and its filter
+  "panels.js", // panels, the free area, the tree and an open page
+  "selection.js", // choosing a page, switching journeys
+  "outline.js", // the Sitemap panel's outline
   "search.js", // search and its results
-  "headline.js", // the summary footer and its result lists
+  "headline.js", // the footer line, and opening a page from the address
   "live.js", // a live page: snapshots from the event stream, applyGraph
-  "dev.js", // working on Vibegarden (VIBEGARDEN_DEVTOOLS=1): reset, timings, log, inspect
+  "dev.js", // working on Vibegarden (VIBEGARDEN_DEVTOOLS=1): timings and resets
   "input.js", // pointer, wheel, buttons and keys
   "main.js", // start
 ];
 
 // Modules the CLI and the viewer share, inlined in their own scope so their
 // helpers never meet the viewer's; only these names come out
-const SHARED = ["tests/plain.mjs", "prompts.mjs", "notes.mjs"];
-const SHARED_NAMES = ["roleLabel", "roleUser", "shownTest", "roleState", "NOT_RUN_NEXT", "MISSING_NEXT", "journeyOrder", "publicFailure", "promptContext", "brokenPrompt", "pendingPrompt", "behaviorPrompt", "changedPrompt", "pendingListPrompt", "noTestsPrompt", "noTestsRequest", "NOTE_LIMIT", "NOTE_TEXT", "cleanElements", "cleanNote", "partLabel", "codePlace", "notesPrompt"];
+const SHARED = ["journeys.mjs", "notes.mjs"];
+const SHARED_NAMES = ["roleLabel", "roleUser", "roleState", "journeyOrder", "promptContext", "NOTE_LIMIT", "NOTE_TEXT", "cleanElements", "cleanNote", "partLabel", "codePlace", "notesPrompt"];
 function sharedScript() {
   const code = SHARED.map((f) => readFileSync(new URL(`./${f}`, import.meta.url), "utf8").replace(/^import .*$/gm, "").replace(/^export /gm, "")).join("\n");
   return `const { ${SHARED_NAMES.join(", ")} } = (() => {\n${code}\nreturn { ${SHARED_NAMES.join(", ")} };\n})();`;
@@ -57,12 +50,12 @@ const asset = (name) => readFileSync(new URL(`./viewer/${name}`, import.meta.url
 const inline = (code) => code.replace(/<\/(script)/gi, "<\\/$1");
 
 // Tests reach the viewer's geometry through this; it is never in a real report
-const TEST_HOOKS = "window.vibegardenTest = { get model() { return model; }, get cam() { return cam; }, get selected() { return selected; }, get reshaping() { return !!reshapeFx; }, get evidence() { return evidence; }, openEvidence, sectionAt, toScreen, fitView, applyGraph, receive, setRole };";
+const TEST_HOOKS = "window.vibegardenTest = { get model() { return model; }, get cam() { return cam; }, get selected() { return selected; }, get reshaping() { return !!reshapeFx; }, sectionAt, toScreen, fitView, applyGraph, receive, setRole };";
 
 // live: { events: "/vibegarden/events" } in a page served by a host; a
 // saved file has none
 function viewerScript(testHooks, live, traffic) {
-  const shared = `const KINDS = ${JSON.stringify(KINDS)};\nconst RESULTS = ${JSON.stringify(RESULT_ORDER)};\nconst LIVE = ${JSON.stringify(live ?? null)};\nconst TRAFFIC = ${JSON.stringify(traffic ?? null)};\n${sharedScript()}\n`;
+  const shared = `const LIVE = ${JSON.stringify(live ?? null)};\nconst TRAFFIC = ${JSON.stringify(traffic ?? null)};\n${sharedScript()}\n`;
   return `(() => {\n"use strict";\n${shared}\n${PARTS.map(asset).join("\n")}\n${testHooks ? TEST_HOOKS : ""}\n})();`;
 }
 

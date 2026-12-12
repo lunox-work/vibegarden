@@ -4,6 +4,8 @@ Status — Built 10 December 2026. Verified on throwaway git repositories (React
 
 Since then: tried on a Lovable export through the lab's history index, which runs `whoMade` over its commits ([the lab](2026-12-11-lab-design.md)). Bolt's bot is recognised as well, a commit carries `url` when the origin is a known host, and the log leaves merges out.
 
+Since then: on 2026-12-12 the Agent tab became a box at the foot of a page's Details ([the stash](../../stash/README.md)); **What changed** there lists the page's code change and the change behind it, and no test events.
+
 ## Problem
 
 A vibecoder asks an agent (Claude Code, Lovable, Cursor) for changes all day and loses track of what moved. The garden shows which pages work, but not which of them were touched a minute ago and which have sat still for weeks. The answer is already on disk, in git. Reading it costs no tokens and no network.

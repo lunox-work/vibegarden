@@ -11,7 +11,7 @@ Detail: [specs](docs/specs/), [architecture](docs/architecture.md), [known issue
 ## How to run the app
 
 ```
-npm run lunox
+npm run lab
 ```
 
 This will boot up vibegarden using sample repo at http://127.0.0.1:5240/vibegarden/
@@ -21,15 +21,6 @@ you'd need to first run:
 ```
 npm run lab -- --repo https://github.com/<owner>/<repo>.git
 ```
-
-to replace, run the following:
-
-```
-npm run lab -- stop
-rm -rf lab ~/.vibegarden/lovable-app
-npm run lab -- --repo https://github.com/<owner>/<repo>.git
-```
-
 
 ## Legend
 

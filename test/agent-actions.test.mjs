@@ -68,28 +68,23 @@ test("provider adapters change only the selected existing project and preserve B
   assert.deepEqual(calls, [["search_apps", { url: editor }], ["update_app_using_prompt", { replId: "repl-123", changeDescription: prompt }]]);
 });
 
-test("the live browser can send a reviewed request, read progress and rerun the same local check", async (t) => {
+test("the live browser can send a reviewed request about a page and read the agent's progress", async (t) => {
   const repo = await mkdtemp(join(tmpdir(), "vibegarden-agent-app-"));
   const out = await mkdtemp(join(tmpdir(), "vibegarden-agent-output-"));
   t.after(() => Promise.all([repo, out].map((dir) => rm(dir, { recursive: true, force: true }))));
-  await mkdir(join(repo, ".vibegarden"));
-  await writeFile(join(repo, ".vibegarden", "tests.json"), JSON.stringify({ tests: [{
-    id: "home.ready", page: "/", role: "guest", kind: "happy", title: "Greeting is ready", writes: false,
-    steps: [{ goto: "/" }], expect: [{ visible: { role: "heading", name: "Ready" } }],
-  }] }));
+  await mkdir(join(repo, "src"));
+  await writeFile(join(repo, "src", "routes.ts"), 'export const paths = { home: "/" };\n');
 
-  let fixed = false;
   const prompts = [];
   const host = createHost({ repo, out, agentOptions: {
     async run({ prompt, progress }) {
       prompts.push(prompt);
       progress("Editing the greeting.");
-      fixed = true;
       return { summary: "Updated the greeting.", diff: "+Ready" };
     },
   } });
   const server = createServer((req, res) => {
-    if (!host.handleNode(req, res)) res.writeHead(200, { "content-type": "text/html" }).end(`<h1>${fixed ? "Ready" : "Not ready yet"}</h1>`);
+    if (!host.handleNode(req, res)) res.writeHead(200, { "content-type": "text/html" }).end("<h1>Not ready yet</h1>");
   });
   await new Promise((done) => server.listen(0, "127.0.0.1", done));
   t.after(() => { host.close(); server.closeAllConnections(); server.close(); });
@@ -100,25 +95,21 @@ test("the live browser can send a reviewed request, read progress and rerun the 
   page.on("pageerror", (error) => errors.push(error.message));
   await page.goto(`http://127.0.0.1:${server.address().port}/vibegarden/`);
   await page.locator("#outline button").filter({ hasText: "Home" }).click();
-  // Details waits behind its button in a replay
+  // Details waits behind its button over an open page
   await page.locator("#detailsToggle").click();
-  await page.getByRole("button", { name: "Ask an agent" }).waitFor({ timeout: 5000 });
-  await page.locator('#detail .sc-row[data-id$=":home.ready"]').click({ timeout: 5000 });
-  await page.getByRole("button", { name: "Ask an agent" }).click();
+  await page.getByRole("button", { name: "Ask an agent" }).click({ timeout: 5000 });
   await page.getByLabel("What should change?").fill("Make the greeting ready.");
   await page.getByRole("button", { name: "Review request" }).click();
   const review = page.getByLabel("Request for the agent");
   await review.waitFor({ timeout: 5000 });
   const preview = await review.inputValue();
-  assert.match(preview, /Greeting is ready \(home.ready\)/);
-  assert.match(preview, /Make the greeting ready/);
+  assert.match(preview, /^Make the greeting ready\.\n\nPage: Home \(\/\)/);
+  assert.match(preview, /Journey: Visitor/);
+  assert.match(preview, /Source: src\/routes\.ts:1/);
   assert.deepEqual(prompts, []);
   await page.getByRole("button", { name: "Send to Claude Code" }).click();
   await page.getByText("Updated the greeting.").waitFor({ timeout: 5000 });
   assert.deepEqual(prompts, [preview]);
-  await page.getByText("The test works.", { exact: true }).waitFor({ timeout: 25000 });
-  assert.equal(host.garden.graph.nodes.find((node) => node.test === "home.ready")?.status, "passed");
-  await page.waitForFunction(() => document.querySelector("#nWorks")?.textContent === "1", null, { timeout: 5000 });
   await page.getByRole("button", { name: "New request" }).click();
   await page.getByRole("button", { name: "Review request" }).waitFor({ timeout: 5000 });
   assert.deepEqual(errors, []);

@@ -1,20 +1,20 @@
-// Pages captured at desktop, tablet and phone sizes, end to end: the CLI
+// Pages pictured at desktop, tablet and phone sizes, end to end: the garden
 // against a fixture app, the outcomes it records, and the viewer's sizes
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { mkdtemp, mkdir, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createServer } from "node:http";
-import { spawn } from "node:child_process";
 import { pathToFileURL } from "node:url";
 import { launchBrowser } from "../src/browser.mjs";
+import { createGarden } from "../src/garden.mjs";
 import { renderHtml } from "../src/render.mjs";
 
 // A bar that is green on wide screens and red under 600 px: a phone
 // picture that was only a shrunk desktop one would still be green
-// Home's menu, hidden on a phone, repeats its heading. The other pages only
-// link home, which keeps the crawl short
+// Home's menu, hidden on a phone, repeats its heading. Home links to one
+// item, which gives the /items/:id page an address to picture
 const NAV = '<a href="/">Home</a> <a href="/items/1">One</a> <a href="/items/2">Two</a> <a href="/narrow">Narrow</a> <a href="/shy">Shy</a>';
 const page = (title, body = "", extra = "") => `<!doctype html><meta charset="utf-8"><title>${title}</title>
 <style>body{margin:0;font:18px system-ui}.bar{height:60px;background:#0a0}.menu{display:none}
@@ -24,7 +24,7 @@ const page = (title, body = "", extra = "") => `<!doctype html><meta charset="ut
 
 const pngSize = (buf) => ({ width: buf.readUInt32BE(16), height: buf.readUInt32BE(20) });
 
-// Picks a page from the Sitemap, opening its drawer first in a replay
+// Picks a page from the Sitemap, opening its drawer first over an open page
 async function pickPage(page, label) {
   if (!(await page.locator("#pagesPanel.open").count())) await page.getByRole("button", { name: "Sitemap", exact: true }).click();
   await page.locator("#outline button", { hasText: label }).first().click();
@@ -48,25 +48,23 @@ test("pages are captured at three sizes, each slot says how it went, and the vie
   const repo = join(temp, "app"), out = join(temp, "out");
   await mkdir(join(repo, "src"), { recursive: true });
   await writeFile(join(repo, "src", "routes.ts"), 'export const paths = { home: "/", item: "/items/:id", narrow: "/narrow", shy: "/shy" };\n');
-  const child = spawn(process.execPath, [join(process.cwd(), "bin/vibegarden.mjs"), "test", repo, "--url", `http://127.0.0.1:${server.address().port}`, "--out", out, "--no-open"], { stdio: ["ignore", "pipe", "pipe"] });
-  let stderr = "", stdout = "";
-  child.stderr.on("data", (c) => { stderr += c; });
-  child.stdout.on("data", (c) => { stdout += c; });
-  assert.equal(await new Promise((r) => child.on("close", r)), 0, stderr);
-  assert.doesNotMatch(stdout, /^Pages: /m, "no pages file to point at");
-  assert.match(stderr, /Opening pages at tablet and phone sizes \(4\)…/, "one entry per route: /items/:id once");
+  const garden = createGarden({ repo, out, appUrl: `http://127.0.0.1:${server.address().port}`, pictures: true, throttleMs: 0 });
+  t.after(() => garden.close());
+  const stages = [];
+  garden.subscribe((snapshot) => stages.push(snapshot.stage));
+  await garden.start();
+  for (let i = 0; i < 200 && !garden.picturing; i++) await new Promise((r) => setTimeout(r, 5));
+  await garden.picturing;
+  assert.ok(stages.some((stage) => /^Taking pictures at tablet and phone sizes… \d of 4$/.test(stage ?? "")), "one entry per route: /items/:id once");
 
-  const graph = JSON.parse(await readFile(join(out, "flow.json"), "utf8"));
+  const graph = garden.graph;
   const pageAt = (path) => graph.nodes.find((n) => n.type === "page" && n.role === "guest" && n.path === path);
   const sized = (path) => pageAt(path).evidence.find((e) => e.profiles);
-  assert.deepEqual(graph.capture.profiles.map((p) => [p.name, p.viewport.width, p.viewport.height, p.deviceScaleFactor, p.touch, p.mobile]), [["desktop", 1280, 800, 1, false, false], ["tablet", 768, 1024, 1, false, false], ["phone", 390, 844, 1, false, false]]);
-  assert.match(graph.capture.browser, /^chromium \d+/);
-  assert.deepEqual([graph.capture.slots, graph.capture.captured], [12, 10]);
 
   const home = sized("/");
   assert.deepEqual(Object.keys(home.profiles), ["desktop", "tablet", "phone"]);
   assert.deepEqual(Object.values(home.outcomes).map((o) => o.status), ["captured", "captured", "captured"]);
-  assert.equal(home.profiles.desktop, home.screenshot, "desktop is the crawl's own picture");
+  assert.equal(home.profiles.desktop, home.screenshot, "desktop is the page's own picture");
   // Each picture carries its parts, measured at its own size: the phone's
   // menu shows there and its links don't
   assert.deepEqual(Object.keys(home.elements), ["desktop", "tablet", "phone"]);
@@ -87,9 +85,6 @@ test("pages are captured at three sizes, each slot says how it went, and the vie
   assert.equal(sized("/narrow").outcomes.tablet.status, "captured");
   assert.deepEqual(sized("/shy").outcomes.phone, { status: "timeout", reason: "“Shy” didn't show within 5 s" });
   assert.equal(sized("/shy").profiles.phone, undefined, "no picture is named without a file");
-  // The crawl's copy carries the same, for the agent
-  const crawl = JSON.parse(await readFile(join(out, "crawl.json"), "utf8"));
-  assert.equal(crawl.capture.captured, 10);
 
   const browser = await launchBrowser();
   t.after(() => browser.close());
@@ -97,6 +92,7 @@ test("pages are captured at three sizes, each slot says how it went, and the vie
   const errors = [];
   view.on("pageerror", (e) => errors.push(e.message));
   // The phone picture is a phone layout: its bar is red, the desktop's green
+  await writeFile(join(out, "index.html"), renderHtml(graph));
   await view.goto(pathToFileURL(join(out, "index.html")).href);
   const colour = async (file) => view.evaluate(async (src) => {
     const img = new Image(); img.src = src; await img.decode();
@@ -107,7 +103,7 @@ test("pages are captured at three sizes, each slot says how it went, and the vie
   assert.deepEqual(await colour(home.profiles.desktop), [0, 170, 0]);
   assert.deepEqual(await colour(home.profiles.phone), [221, 0, 0]);
 
-  // The viewer: Desktop, Tablet and Phone over a page's replay
+  // The viewer: Desktop, Tablet and Phone over an open page
   const hooks = join(out, "hooks.html");
   await writeFile(hooks, renderHtml(graph, { testHooks: true }));
   await view.goto(pathToFileURL(hooks).href);
@@ -133,9 +129,8 @@ test("pages are captured at three sizes, each slot says how it went, and the vie
   assert.equal(await fresh.locator("#view .noshot p").textContent(), "The tablet picture is missing.");
   await fresh.close();
 
-  // A report from before sizes opens as it did, with no sizes to pick
+  // A page pictured at one size only has no sizes to pick
   const legacy = structuredClone(graph);
-  delete legacy.capture;
   for (const n of legacy.nodes) for (const e of n.evidence ?? []) { delete e.profiles; delete e.outcomes; }
   await writeFile(join(out, "legacy.html"), renderHtml(legacy));
   await view.goto(pathToFileURL(join(out, "legacy.html")).href);

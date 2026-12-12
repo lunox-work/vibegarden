@@ -11,7 +11,7 @@
 // It changes nothing until the app can load vibegarden: a dev config that
 // imports a package it can't find stops the dev server (Vite fails its
 // restart). When the app doesn't have it, or has an older version than this
-// init (whose hooks it would point at), init says what it will do (install
+// init, init says what it will do (install
 // with the app's package manager, then the files it edits) and does it once
 // the person presses Enter, or straight away with --yes; from a script or an
 // agent without --yes it changes nothing. A copy linked from a checkout (npm
@@ -25,7 +25,7 @@ import { createInterface } from "node:readline";
 import { lastLines, runQuietly } from "./optional.mjs";
 import ts from "typescript";
 import { findApp } from "./routes/detect.mjs";
-import { appLocation, LOCKFILES, VITE_CONFIGS } from "./suite-paths.mjs";
+import { LOCKFILES, VITE_CONFIGS, appLocation } from "./suite-paths.mjs";
 import { exists } from "./util.mjs";
 
 const INIT_USAGE = "vibegarden init [<app folder>] [--yes] [--preview] [--no-open]";
@@ -43,126 +43,60 @@ export async function GET(${param}) {
 export const HEAD = GET;
 ${agent && !preview ? "export const POST = GET;\n" : ""}`;
 }
-// The note init leaves for coding agents, so every change to something a
-// person sees is recorded before and after without being asked. Between
-// markers, so a later init replaces it and nothing else in the file
-const NOTE_START = "<!-- vibegarden:start -->", NOTE_END = "<!-- vibegarden:end -->";
-export const AGENT_NOTE = `${NOTE_START}
-## Vibegarden: show every change before and after
-
-This app has a Vibegarden, its pages and tests as a tree, at \`/vibegarden\` on the dev server. Whenever you add, change or fix something a person sees in this app, record it before and after, without being asked:
-
-1. Before you edit, run \`npx vibegarden before <test id> --name "<the change in three to five words>"\`: the test in \`.vibegarden/tests.generated.json\` that walks what you are about to change. If none does, or the file isn't there yet, write it first (the format is in \`node_modules/vibegarden/skills/vibegarden/tests.md\`). A test of something that doesn't exist yet is right: its Before reads Broken.
-2. Make the change. Don't commit for this, and don't edit that test.
-3. When the change is done, run \`npx vibegarden after\`. If you then change the app again, run \`npx vibegarden after --again\`.
-4. End your reply with its Before and After lines and its \`See it:\` address, where the person watches the two side by side.
-
-Run these two commands as written, in the app's folder, with no other flags: Claude Code then runs them without asking the person each time. If the dev server isn't running, they start it for the recording and stop it again.
-
-Skip this for changes no page shows. The whole guide: \`node_modules/vibegarden/skills/vibegarden/SKILL.md\`.
-${NOTE_END}`;
-// The file with the note in it, or null when it is already there as written
-export function withAgentNote(text) {
-  if (text === null) return `${AGENT_NOTE}\n`;
-  const from = text.indexOf(NOTE_START), to = text.indexOf(NOTE_END);
-  const next = from >= 0 && to > from
-    ? text.slice(0, from) + AGENT_NOTE + text.slice(to + NOTE_END.length)
-    : `${text.replace(/\s*$/, "")}${text.trim() ? "\n\n" : ""}${AGENT_NOTE}\n`;
-  return next === text ? null : next;
-}
-// AGENTS.md gets the note. Claude Code reads CLAUDE.md instead: one that
-// imports AGENTS.md is left alone, another gets the note too, and a missing
-// one is written to point at AGENTS.md
-async function agentNoteWrites(dir, shown) {
-  const writes = [];
-  const agents = join(dir, "AGENTS.md"), claude = join(dir, "CLAUDE.md");
-  const agentsText = await optionalText(agents), claudeText = await optionalText(claude);
-  const agentsNext = withAgentNote(agentsText);
-  const lead = agentsText === null ? "Wrote a note for your coding agent in" : agentsText.includes(NOTE_START) ? "Updated the note for your coding agent in" : "Added a note for your coding agent to";
-  if (agentsNext) writes.push({ path: agents, text: agentsNext, said: `${lead} ${shown(agents)}: it records every change before and after` });
-  if (claudeText === null) writes.push({ path: claude, text: "@AGENTS.md\n", said: `Wrote ${shown(claude)}, which points Claude Code at AGENTS.md`, flag: "wx" });
-  else if (!/^@(?:\.\/)?AGENTS\.md\s*$/m.test(claudeText)) {
-    const claudeNext = withAgentNote(claudeText);
-    if (claudeNext) writes.push({ path: claude, text: claudeNext, said: `${claudeText.includes(NOTE_START) ? "Updated the same note in" : "Added the same note to"} ${shown(claude)}` });
-  }
-  return writes;
-}
-
-// The Claude Code hooks init writes into the repository's .claude/settings.json,
-// so the note above is kept, not just read (src/hooks.mjs decides). Ours are
-// known by the script they run: replaced where they stand on a later run, and
-// the person's own hooks and settings are never touched
-export const HOOK_MARK = "node_modules/vibegarden/bin/hook.mjs";
-// The fourth approves the recording commands, and only them, so the agent
-// records without the person being asked each time (recordingCommand). Its
-// `if` keeps Claude Code from running it for other commands; the hook still
-// checks the whole command, since `if` is best-effort
-const SETTINGS_HOOKS = [["UserPromptSubmit", "prompt", null, 10], ["PreToolUse", "edit", "Edit|Write|MultiEdit", 10], ["PreToolUse", "bash", "Bash", 10, "Bash(npx vibegarden *)"], ["Stop", "stop", null, 30]];
-const quoted = (text) => (/^[\w./-]+$/.test(text) ? text : JSON.stringify(text));
-// script: the hook's path from the repository root; app: the app's folder in it, or null
-// Each event's groups, in order: PreToolUse holds two
-export function claudeHooks(script = HOOK_MARK, app = null) {
-  const hooks = {};
-  for (const [event, name, matcher, timeout, only] of SETTINGS_HOOKS) (hooks[event] ??= []).push({
-    ...(matcher ? { matcher } : {}),
-    hooks: [{ type: "command", ...(only ? { if: only } : {}), command: `node "\${CLAUDE_PROJECT_DIR}/${script}" ${name}${app ? ` --app ${quoted(app)}` : ""}`, timeout }],
-  });
-  return hooks;
-}
-const isOurs = (group) => Array.isArray(group?.hooks) && group.hooks.length === 1 && String(group.hooks[0]?.command ?? "").includes(HOOK_MARK);
-// The settings file with our hooks in it: { text }, { unchanged }, or { reason } to leave it alone
-export function withClaudeHooks(text, { script = HOOK_MARK, app = null } = {}) {
-  let settings = {};
-  if (text !== null) {
-    try { settings = JSON.parse(text); } catch { return { reason: "it isn't plain JSON" }; }
-    if (!settings || typeof settings !== "object" || Array.isArray(settings)) return { reason: "it isn't plain JSON" };
-    const hooks = settings.hooks;
-    if (hooks !== undefined && (!hooks || typeof hooks !== "object" || Array.isArray(hooks) || Object.values(hooks).some((v) => !Array.isArray(v)))) return { reason: "its hooks aren't in the usual shape" };
-  }
-  const hooks = { ...settings.hooks };
-  // Ours go where the first of ours stood, so an older set is replaced in place
-  for (const [event, ours] of Object.entries(claudeHooks(script, app))) {
-    const groups = hooks[event] ?? [], at = groups.findIndex(isOurs);
-    const kept = groups.filter((g) => !isOurs(g));
-    kept.splice(at < 0 ? kept.length : groups.slice(0, at).filter((g) => !isOurs(g)).length, 0, ...ours);
-    hooks[event] = kept;
-  }
-  const indent = text?.match(/^[ \t]+(?=")/m)?.[0] ?? "  ";
-  const next = JSON.stringify({ ...settings, hooks }, null, indent) + (text === null || text.endsWith("\n") ? "\n" : "");
-  return next === text ? { unchanged: true } : { text: next };
-}
-// Where the installed package's hook is, from the repository root: in the
-// app's node_modules, or a workspace's above it
-async function hookScript(dir, repo) {
-  for (let at = dir; ; at = dirname(at)) {
-    if (await exists(join(at, "node_modules", "vibegarden", "package.json"))) return relative(repo, join(at, HOOK_MARK)).split(sep).join("/");
-    if (at === repo || dirname(at) === at) break;
-  }
-  return relative(repo, join(dir, HOOK_MARK)).split(sep).join("/");
-}
-// Prepared when written, after the install, so the hook's path is known
-async function hookWrites(dir, shown, say) {
-  const { repo } = await appLocation(dir);
-  const path = join(repo, ".claude", "settings.json");
-  const app = relative(repo, dir).split(sep).join("/") || null;
-  return [{
-    path,
-    prepare: async () => {
-      const text = await optionalText(path);
-      const edit = withClaudeHooks(text, { script: await hookScript(dir, repo), app });
-      if (edit.reason) { say(`Couldn't change ${shown(path)} safely: ${edit.reason}. Left it alone.`); return null; }
-      if (edit.unchanged) return null;
-      return { text: edit.text, said: text?.includes(HOOK_MARK) ? `Updated the Claude Code hooks in ${shown(path)}` : `Added Claude Code hooks to ${shown(path)}: they hold your agent to recording every change, and let it record without asking you each time` };
-    },
-  }];
-}
-
 const pluginCall = (preview) => (preview ? "vibegarden({ preview: true })" : "vibegarden()");
 const NEXT_CONFIGS = ["next.config.js", "next.config.mjs", "next.config.ts"];
 const optionalText = (path) => readFile(path, "utf8").catch((error) => {
   if (error.code === "ENOENT") return null;
   throw error;
 });
+
+// What Vibegarden 0.5.0's init wrote for before and after, set aside on
+// 2026-12-12: a marked note in AGENTS.md (and CLAUDE.md when it stood
+// alone) and four Claude Code hooks running bin/hook.mjs. A later init
+// takes out exactly those, so the agent isn't sent to commands that are
+// refused; the person's own words, hooks and settings stay as they are, and
+// no file is removed
+const NOTE_START = "<!-- vibegarden:start -->", NOTE_END = "<!-- vibegarden:end -->";
+export const HOOK_MARK = "node_modules/vibegarden/bin/hook.mjs";
+// The file without the note, or null when it has none
+export function withoutAgentNote(text) {
+  const from = text?.indexOf(NOTE_START) ?? -1, to = text?.indexOf(NOTE_END) ?? -1;
+  if (from < 0 || to < from) return null;
+  const before = text.slice(0, from).replace(/\s*$/, ""), after = text.slice(to + NOTE_END.length).replace(/^\s*/, "");
+  return [before, after].filter(Boolean).join("\n\n") + (before || after ? "\n" : "");
+}
+const isOldHook = (group) => Array.isArray(group?.hooks) && group.hooks.length === 1 && String(group.hooks[0]?.command ?? "").includes(HOOK_MARK);
+// The settings file without the old hooks: { text }, { unchanged }, or { reason } to leave it alone
+export function withoutOldHooks(text) {
+  if (text === null || !text.includes(HOOK_MARK)) return { unchanged: true };
+  let settings;
+  try { settings = JSON.parse(text); } catch { return { reason: "it isn't plain JSON" }; }
+  const hooks = settings?.hooks;
+  if (!hooks || typeof hooks !== "object" || Array.isArray(hooks) || Object.values(hooks).some((v) => !Array.isArray(v))) return { reason: "its hooks aren't in the usual shape" };
+  const kept = {};
+  for (const [event, groups] of Object.entries(hooks)) {
+    const left = groups.filter((g) => !isOldHook(g));
+    if (left.length || !groups.length) kept[event] = left;
+  }
+  const next = { ...settings };
+  if (Object.keys(kept).length) next.hooks = kept; else delete next.hooks;
+  const indent = text.match(/^[ \t]+(?=")/m)?.[0] ?? "  ";
+  const out = JSON.stringify(next, null, indent) + (text.endsWith("\n") ? "\n" : "");
+  return out === text ? { unchanged: true } : { text: out };
+}
+async function retiredWrites(dir, shown, say) {
+  const writes = [];
+  for (const name of ["AGENTS.md", "CLAUDE.md"]) {
+    const path = join(dir, name), next = withoutAgentNote(await optionalText(path));
+    if (next !== null) writes.push({ path, text: next, said: `Took the old Vibegarden note out of ${shown(path)}: recording every change before and after is set aside for now` });
+  }
+  const { repo } = await appLocation(dir);
+  const settings = join(repo, ".claude", "settings.json"), edit = withoutOldHooks(await optionalText(settings));
+  if (edit.reason) say(`Couldn't take the old Vibegarden hooks out of ${shown(settings)} safely: ${edit.reason}. Left it alone.`);
+  else if (edit.text) writes.push({ path: settings, text: edit.text, said: `Took the old Vibegarden hooks out of ${shown(settings)}` });
+  return writes;
+}
+
 
 async function configName(dir, names) {
   for (const name of names) if (await exists(join(dir, name))) return name;
@@ -329,8 +263,8 @@ function vitePort(text) {
   return Number(text.match(/server\s*:\s*\{[^}]*?\bport\s*:\s*(\d+)/)?.[1] ?? 5173);
 }
 
-// The recording browser, once: Playwright and Chromium install here, at
-// setup, instead of in the middle of the agent's first change
+// The browser the garden pictures pages with, once: Playwright and Chromium
+// install here, at setup. A live garden never installs them itself
 async function readyBrowser({ say }) {
   const { launchBrowser } = await import("./browser.mjs");
   const browser = await launchBrowser({ say });
@@ -349,7 +283,7 @@ const firstSentence = (error) => {
   return /[.!?]$/.test(text) ? text : `${text}.`;
 };
 
-// browser: gets the recording browser ready; open: opens an address, true
+// browser: gets the picture browser ready; open: opens an address, true
 // when it did; running: the app's dev server when one answers
 export async function init(argv, { say = console.log, cwd = process.cwd(), run = runQuietly, ask = interactive() ? pressEnter : null, browser = readyBrowser, open = openApp, running = null } = {}) {
   if (argv.includes("--help") || argv.includes("-h")) { say(INIT_USAGE); return { changed: [] }; }
@@ -416,13 +350,11 @@ export async function init(argv, { say = console.log, cwd = process.cwd(), run =
     return { changed: [] };
   }
 
-  // A builder's agent can't run commands, so its note is the skill's
-  // (builders.md), and it has no hooks
-  if (!preview) writes.push(...await agentNoteWrites(dir, shown), ...await hookWrites(dir, shown, say));
+  writes.push(...await retiredWrites(dir, shown, say));
 
-  // Missing, or older than this init: the note, the hooks and the plugin it
-  // writes need this version in the app (an older copy has no bin/hook.mjs).
-  // A copy linked from a checkout is the person's own and is left as it is
+  // Missing, or older than this init: the plugin it writes needs this
+  // version in the app. A copy linked from a checkout is the person's own
+  // and is left as it is
   let has = vibegardenIn(dir);
   const own = await ownVersion();
   const older = has === "installed" ? installedVersion(dir) : null;
@@ -475,9 +407,9 @@ export async function init(argv, { say = console.log, cwd = process.cwd(), run =
     return { changed: done, address: null };
   }
   // Last, so stopping it here leaves a complete setup; a failure never fails
-  // init, and the first recording tries again
+  // init, and the garden draws its pages without pictures until it is there
   try { await browser({ say }); }
-  catch (error) { say(`Couldn't get the browser ready: ${firstSentence(error)} The first recording will try again.`); }
+  catch (error) { say(`Couldn't get the browser ready: ${firstSentence(error)} The garden has no pictures until it is: run vibegarden init again to try once more.`); }
   if (deps.next) say("Start Next.js on loopback with next dev --hostname 127.0.0.1.");
   else {
     // The bubble is on the app's own pages: open them when the app runs
@@ -488,6 +420,5 @@ export async function init(argv, { say = console.log, cwd = process.cwd(), run =
     else say("Start your dev server: the Vibegarden bubble is in the bottom right corner of your app.");
   }
   say(`Open ${address} while your dev server runs.`);
-  say("Then ask your coding agent for a change: it ends with a See it address that shows the change before and after.");
   return { changed: done, address };
 }

@@ -1,0 +1,94 @@
+diff --git a/src/viewer/agent-actions.js b/src/viewer/agent-actions.js
+index dcf1710..ecf9d34 100644
+--- a/src/viewer/agent-actions.js
++++ b/src/viewer/agent-actions.js
+@@ -1,4 +1,4 @@
+-// The live garden gives the selected page or leaf to the dev host. The
++// The live garden gives the selected page to the dev host. The
+ // browser reviews the host's exact prompt before sending a request.
+ const agentProviders = { claude: "Claude Code", lovable: "Lovable", replit: "Replit", bolt: "Bolt" };
+ const agentJobs = new Map();
+@@ -45,7 +45,7 @@ function agentLink(label) {
+   return link;
+ }
+ 
+-// `node` is a page or test, or { notes, label, path } from the notes strip
++// `node` is a page, or { notes, label, path } from the notes strip
+ function openAgent(node, from, request) {
+   const forNotes = Array.isArray(node.notes), jobKey = forNotes ? "notes" : node.id;
+   const dialog = el("dialog", "agent-dialog");
+@@ -75,7 +75,6 @@ function openAgent(node, from, request) {
+   desired.maxLength = 4000;
+   desired.required = !forNotes;
+   if (request) desired.value = request;
+-  else if (node.status === "failed") desired.value = "Fix the app so this test passes.";
+   const field = (label, control) => {
+     const wrap = el("label", "agent-field");
+     wrap.append(el("span", null, label), control);
+@@ -109,13 +108,10 @@ function openAgent(node, from, request) {
+   const changes = el("pre", "agent-output");
+   diff.append(el("summary", null, "View changes"), changes);
+   diff.hidden = true;
+-  const verifyButton = el("button", "copy", "Run this test");
+-  verifyButton.type = "button";
+-  verifyButton.hidden = true;
+   const again = el("button", "copy", "New request");
+   again.type = "button";
+   again.hidden = true;
+-  dialog.append(heading, subject, form, status, preview, output, diff, verifyButton, again);
++  dialog.append(heading, subject, form, status, preview, output, diff, again);
+ 
+   let draft = null, jobId = lastAgentJob(jobKey), polling = null, authPolling = null, authAttempts = 0;
+   const usesAccount = () => provider.value === "lovable" || provider.value === "replit";
+@@ -181,8 +177,7 @@ function openAgent(node, from, request) {
+         editor.hidden = false;
+       }
+       const confirmation = result.target ? `Review the request for ${result.target}.` : "Review the request before sending.";
+-      setStatus(selected === "bolt" ? "Copy the request and open the project in Bolt."
+-        : result.canVerify ? `${confirmation} Vibegarden will rerun this test after the edit.` : confirmation);
++      setStatus(selected === "bolt" ? "Copy the request and open the project in Bolt." : confirmation);
+     } catch (error) { setStatus(error.message); }
+     finally { review.disabled = false; }
+   };
+@@ -200,16 +195,12 @@ function openAgent(node, from, request) {
+       project.href = job.editor;
+       project.classList.add("agent-result-link");
+       project.hidden = false;
+-      dialog.insertBefore(project, verifyButton);
++      dialog.insertBefore(project, again);
+     }
+-    const check = job.verification;
+     const states = { running: "Agent is working…", finished: "Agent finished.", failed: "Agent couldn't finish.", submitted: "Request sent. Follow the update in the project." };
+-    const results = { running: "Running this test…", passed: "The test works.", failed: "The test is still broken.", "not-run": "The test didn’t run." };
+-    setStatus(check ? [results[check.status], check.reason].filter(Boolean).join(" ") : states[job.status]);
+-    verifyButton.hidden = !job.canVerify || job.status !== "finished";
+-    verifyButton.disabled = check?.status === "running";
+-    again.hidden = running || check?.status === "running";
+-    if (!running && check?.status !== "running") clearInterval(polling);
++    setStatus(states[job.status]);
++    again.hidden = running;
++    if (!running) clearInterval(polling);
+   }
+ 
+   async function refresh() {
+@@ -251,19 +242,12 @@ function openAgent(node, from, request) {
+     rememberAgentJob(jobKey, null);
+     jobId = null;
+     form.hidden = false;
+-    output.hidden = diff.hidden = verifyButton.hidden = again.hidden = true;
++    output.hidden = diff.hidden = again.hidden = true;
+     dialog.querySelector(".agent-result-link")?.remove();
+     setStatus("");
+     configure();
+     desired.focus();
+   };
+-  verifyButton.onclick = async () => {
+-    verifyButton.disabled = true;
+-    setStatus("Running this test…");
+-    try { report(await agentCall("verify", { id: jobId })); }
+-    catch (error) { setStatus(error.message); verifyButton.disabled = false; }
+-  };
+-
+   dialog.addEventListener("close", () => {
+     clearInterval(polling);
+     clearInterval(authPolling);

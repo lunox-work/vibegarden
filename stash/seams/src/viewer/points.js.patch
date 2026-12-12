@@ -1,0 +1,64 @@
+diff --git a/src/viewer/points.js b/src/viewer/points.js
+index 7440f55..2db1942 100644
+--- a/src/viewer/points.js
++++ b/src/viewer/points.js
+@@ -2,7 +2,6 @@
+ let pointsShown = false;
+ function buildPoints() {
+   pointsLayer.textContent = "";
+-  behaviorOpen = null;
+   pointsShown = false;
+   pointsLayer.classList.remove("shown");
+   if (!model || model.empty) return;
+@@ -10,7 +9,7 @@ function buildPoints() {
+     const b = document.createElement("button");
+     b.className = "pt quiet " + n.page.status;
+     b.dataset.id = n.page.id;
+-    b.setAttribute("aria-label", [n.page.label, n.page.path, n.page.status === "observed" ? null : `Pending, ${PAGE_SENTENCE[n.page.status].toLowerCase()}`, n.leaves.length ? countText(n.leaves, { sep: ", " }) : "no tests"].filter(Boolean).join(", "));
++    b.setAttribute("aria-label", [n.page.label, n.page.path, n.page.status === "observed" ? null : `Pending, ${PAGE_SENTENCE[n.page.status].toLowerCase()}`].filter(Boolean).join(", "));
+     b.style.opacity = "0";
+     // No dot: the page is its stretch of wood (sections.js). The button
+     // carries the label and keyboard focus, and stays out of the pointer's
+@@ -50,7 +49,6 @@ function positionPoints() {
+     // Labels lean away from the branch they hang off
+     n.prefLeft = n.pos.x < (n.parent ? model.info.get(n.parent.id).pos.x : 0) - 1;
+   }
+-  layoutLeaves();
+   labelPass();
+   // The peek follows its label as the camera moves
+   if (peekWant) placePeek();
+@@ -64,8 +62,8 @@ const LABEL_PUSH = [0, 18, 36];
+ const LABEL_GAP = { x: 10, y: 6 };
+ // Labels go where they fit: the selected page and matches first, then the
+ // pages nearest the trunk, then the heaviest. Each tries both sides at a few
+-// points along its own stem, and takes the spot that covers no other label,
+-// badge or collar, and the fewest leaves and least of other pages' wood. A
++// points along its own stem, and takes the spot that covers no other label
++// or collar, and the least of other pages' wood. A
+ // label left out gets one repair: the single shown label in its way moves
+ // to another spot if that lets both show. A selected page or a match always
+ // shows; the rest show on hover, parked where they overlap the shown labels
+@@ -79,10 +77,6 @@ function labelPass() {
+     const pts = n.segment.samples.filter((_, i) => i % 2 === 0).map((s) => ({ ...toScreen(s.x, s.y), r: s.r * cam.k }));
+     return { n, pts, x0: Math.min(...pts.map((c) => c.x - c.r)), x1: Math.max(...pts.map((c) => c.x + c.r)), y0: Math.min(...pts.map((c) => c.y - c.r)), y1: Math.max(...pts.map((c) => c.y + c.r)) };
+   });
+-  // A cluster's count badges are obstacles too: a label never covers them
+-  const badges = model.items.filter((u) => u.cluster).map((u) => { const c = toScreen(u.cx, u.cy); return { x0: c.x - 15, x1: c.x + 22 + (u.badgeW ?? 60), y0: c.y - 16, y1: c.y + 15 }; });
+-  // A lone leaf is a button: a shown label over it would take its clicks
+-  const leaves = model.items.filter((u) => !u.cluster).map((u) => { const c = toScreen(u.cx, u.cy); return { x0: c.x - 12, x1: c.x + 12, y0: c.y - 12, y1: c.y + 12 }; });
+   const overlap = (a, b) => Math.max(0, Math.min(a.x1, b.x1) - Math.max(a.x0, b.x0)) * Math.max(0, Math.min(a.y1, b.y1) - Math.max(a.y0, b.y0));
+   const near = (a, b) => overlap({ x0: a.x0 - LABEL_GAP.x, x1: a.x1 + LABEL_GAP.x, y0: a.y0 - LABEL_GAP.y, y1: a.y1 + LABEL_GAP.y }, b);
+   const order = [...model.branches].sort((a, b) => (b.page === sel) - (a.page === sel) || (query ? (b.match ? 1 : 0) - (a.match ? 1 : 0) : 0) || a.depth - b.depth || b.weight - a.weight);
+@@ -99,10 +93,9 @@ function labelPass() {
+         const box = left ? { x0: p.x - o - 8 - w, x1: p.x - o - 8 } : { x0: p.x + o + 8, x1: p.x + o + 8 + w };
+         box.y0 = p.y - h / 2; box.y1 = p.y + h / 2;
+         const inArea = box.x0 > free.x0 && box.x1 < free.x1 && box.y0 > free.y0 && p.y < free.y1;
+-        const blocked = badges.some((b) => near(box, b)) || collars.some((c) => c.x > box.x0 - 6 && c.x < box.x1 + 6 && c.y > box.y0 - 4 && c.y < box.y1 + 4);
++        const blocked = collars.some((c) => c.x > box.x0 - 6 && c.x < box.x1 + 6 && c.y > box.y0 - 4 && c.y < box.y1 + 4);
+         const crossed = wood.reduce((s, v) => (v.n === n || !overlap(box, v) ? s : s + v.pts.filter((c) => c.x > box.x0 - c.r && c.x < box.x1 + c.r && c.y > box.y0 - c.r && c.y < box.y1 + c.r).length), 0);
+-        const onLeaf = leaves.filter((b) => overlap(box, b) > 0).length;
+-        n.spots.push({ p, o, left, box, inArea, ok: inArea && !blocked, cost: (crossed + onLeaf * 3) * 4 + n.spots.length });
++        n.spots.push({ p, o, left, box, inArea, ok: inArea && !blocked, cost: crossed * 4 + n.spots.length });
+       }
+     }
+     n.spots.sort((a, b) => a.cost - b.cost);

@@ -1,7 +1,7 @@
 {
   "name": "vibegarden",
   "version": "0.5.0",
-  "description": "Grow an evidence-backed garden of a web app's pages and tests from its repository",
+  "description": "Draw a web app's pages as a tree from its repository, with a picture of each and when it last changed",
   "type": "module",
   "bin": {
     "vibegarden": "bin/vibegarden.mjs"
@@ -24,12 +24,11 @@
   },
   "scripts": {
     "test": "node --test test/*.test.mjs",
-    "test:unit": "node --test test/cli.test.mjs test/scan.test.mjs test/routes.test.mjs test/found.test.mjs test/garden.test.mjs test/graph.test.mjs test/tests.test.mjs test/plain.test.mjs test/prompts.test.mjs test/captions.test.mjs test/history.test.mjs test/output.test.mjs test/change.test.mjs test/skill.test.mjs test/install.test.mjs test/optional.test.mjs test/notes.test.mjs test/hooks.test.mjs test/last-change.test.mjs",
+    "test:unit": "node --test test/cli.test.mjs test/scan.test.mjs test/routes.test.mjs test/garden.test.mjs test/graph.test.mjs test/journeys.test.mjs test/skill.test.mjs test/install.test.mjs test/optional.test.mjs test/notes.test.mjs test/last-change.test.mjs",
     "preview": "node scripts/preview.mjs",
     "install:local": "node scripts/install-local.mjs",
     "try": "node scripts/try.mjs",
-    "lab": "node scripts/lab.mjs",
-    "lunox": "node scripts/lunox.mjs"
+    "lab": "node scripts/lab.mjs"
   },
   "engines": {
     "node": ">=20"
@@ -51,8 +50,8 @@
     "url": "git+https://github.com/lunox-work/vibegarden.git"
   },
   "keywords": [
-    "testing",
-    "playwright",
+    "sitemap",
+    "git",
     "vite",
     "nextjs",
     "agent-skills",

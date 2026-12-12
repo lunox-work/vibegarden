@@ -1,7 +1,8 @@
 # The lab: a real app-builder app inside this checkout
 
 Status: built 2026-12-11: `npm run lab` with reset, time travel, the linked newcomer path and the history index; `npm run try` runs on a temporary clone of the lab's mirror. Not yet done: one real agent session in the lab, and retiring the old test app (on the owner's word).
-Since then: the lab's garden has a Dev panel, on only with `VIBEGARDEN_DEVTOOLS=1` since 2026-12-12, which `npm run lab` sets unless it is already set (2026-12-11, `src/viewer/dev.js`, `src/host/dev-tools.mjs`): start from zero, restart, retake pictures, rebuild the history index and reset the lab from the page, with each stage's timing, the engine's log and an inspector. See [development](../development.md#the-lab).
+Since then: the lab's garden has a Dev panel, on only with `VIBEGARDEN_DEVTOOLS=1` since 2026-12-12, which `npm run lab` always sets (2026-12-11, `src/viewer/dev.js`, `src/host/dev-tools.mjs`): start from zero, restart, retake pictures, rebuild the history index and reset the lab from the page, with each stage's timing (the log and inspector it had at first were dropped on 2026-12-12: timings only). See [development](../development.md#the-lab).
+Since then: on 2026-12-12 the lab moved to another public Lovable export, chosen for tests of its own: a Hindi job-news site with a shop and a studio, Vite, React Router and Supabase, 29 routes with dynamic and nested admin pages, a Playwright suite with its own mock backend, 132 commits, 60 first-parent steps (17 replies, 42 outside the builder, 1 revert). The stand-in answers read-only functions too (`seed/rpc/<name>.json`). Phase 0 and the history numbers below are from the first app (a sports app); it is kept, with its seed, in `lab/previous/sports`.
 
 ## Why
 
@@ -30,7 +31,7 @@ lab/                     ignored by git, rebuilt by npm run lab
 
 **Nothing is written into the app in the daily loop.** `serve.mjs` imports Vite from the app's own `node_modules` and calls `createServer({ root, plugins: [vibegarden()] })`, so the app's config, plugins and Vite version are its own, and only the plugin is this checkout's (by relative import). The working tree stays clean, so any commit can be checked out under the running server. It must change into the app's folder first: Tailwind finds its config from the working folder.
 
-**No request reaches the app's hosted backend.** Vite gives process env priority over `.env`, so `serve.mjs` sets `VITE_SUPABASE_URL` and the key to the stand-in. The stand-in (`backend.mjs`) answers what a signed-out page asks: table reads from seed files (`scripts/lab/seed/`: three games and their two hosts, fixed ids and dates; `eq.`/`in.` filters and `limit` are honoured), a single-row read like PostgREST (406 with no row), auth as signed out. Writes, functions and storage are refused; realtime accepts joins and heartbeats and sends nothing. Each request is logged, so a check can prove what a page asked for. Pages still load fonts, map tiles and marker icons from their public hosts.
+**No request reaches the app's hosted backend.** Vite gives process env priority over `.env`, so `serve.mjs` sets `VITE_SUPABASE_URL` and the key to the stand-in. The stand-in (`backend.mjs`) answers what a signed-out page asks: table reads from seed files (`scripts/lab/seed/`: made-up rows with fixed ids and dates; `eq.`/`in.` filters and `limit` are honoured), a single-row read like PostgREST (406 with no row), read-only functions from `scripts/lab/seed/rpc/<name>.json` (rows, the arguments that filter them and the paging arguments), auth as signed out. Writes, other functions and storage are refused; realtime accepts joins and heartbeats and sends nothing. Each request is logged, so a check can prove what a page asked for. Pages still load fonts, map tiles and marker icons from their public hosts.
 
 **Two speeds of reload.**
 - *Viewer* (`src/viewer/*`, and the modules `render.mjs` inlines): with `VIBEGARDEN_DEV=1` (set by the lab, never in a builder's preview) the host puts a fingerprint of that code in every live page and every snapshot, and watches `src/viewer/`. A page drawn from older code keeps its place in the tab (journey, open page or section, replay, Details, camera) and reloads, then goes back there. `render.mjs` reads the viewer from disk on every request, so the reload shows the edit. `bubble.js` is read fresh in dev mode.
@@ -96,7 +97,7 @@ On the pinned export: 284 steps in about 53 s; 265 replies, 5 hand edits, 4 visu
 
 ## Open
 
-- Signed-out only until Vibegarden can hold a Supabase session: 5 of 16 pages open for a visitor.
+- Signed-out only until Vibegarden can hold a Supabase session (on the first app, 5 of 16 pages opened for a visitor).
 - The stand-in keeps only the `eq.` and `in.` filters and `limit`, and saves nothing; seeds are fixed rows with fixed ids and dates.
 - Map tiles, marker icons and web fonts come from public hosts; stub them in the recording browser if pictures drift.
 - The first commits of the history (the template, day-one fixes) are untried.

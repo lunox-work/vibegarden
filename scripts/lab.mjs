@@ -2,8 +2,10 @@
 // git history, from this checkout. Design: docs/specs/2026-12-11-lab-design.md
 //
 //   npm run lab [-- --no-open]          start: the stand-in backend and the app with this
-//                                       checkout's Vibegarden; edits reload by themselves
-//   npm run lab -- --repo <address>     the first time: which repository to fetch
+//                                       checkout's Vibegarden; edits reload by themselves.
+//                                       A lab already running is stopped first
+//   npm run lab -- --repo <address>     which repository to fetch: the first time, or to replace the
+//                                       app (stops a running lab, removes lab/ and the app's output)
 //   npm run lab -- reset [--keep]       the app back to the pin, Vibegarden's output for it removed;
 //                       [--deps]        also reinstall the app's packages
 //                       [--runtime]     also remove the Playwright Vibegarden installed, as on a new machine
@@ -29,6 +31,10 @@ import { dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { whoMade } from "../src/last-change.mjs";
 import { options } from "./args.mjs";
+
+// Only the person working on Vibegarden runs the lab: its garden always has
+// the Dev panel (src/host/dev-tools.mjs), and the processes it starts inherit this
+process.env.VIBEGARDEN_DEVTOOLS = "1";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const LAB = join(root, "lab");
@@ -171,15 +177,33 @@ function waitForPackages() {
 
 // ---- the verbs
 
-if (verb === "stop") {
-  if (!supervised()) { console.log("The lab isn't running."); process.exit(0); }
+function stopLab() {
+  if (!supervised()) return false;
   const pid = Number(readFileSync(SUPERVISOR, "utf8"));
   process.kill(pid, "SIGTERM");
   const nap = new Int32Array(new SharedArrayBuffer(4));
   for (let i = 0; i < 40 && alive(SUPERVISOR); i++) Atomics.wait(nap, 0, 0, 250);
   if (alive(SUPERVISOR)) stop(`The lab (process ${pid}) didn't stop within 10 s.`);
   console.log("Stopped the lab.");
+  return true;
+}
+
+if (verb === "stop") {
+  if (!stopLab()) console.log("The lab isn't running.");
   process.exit(0);
+}
+
+// --repo names the lab's app, so with a lab already here it starts over: the
+// running lab stopped, lab/ and Vibegarden's output for the app removed (saved
+// sign-ins stay), then fetched and started as on a first run
+if (verb === "start" && opt("--repo") && existsSync(LAB)) {
+  stopLab();
+  const output = join(homedir(), ".vibegarden", APP_NAME);
+  for (const path of [LAB, output]) {
+    if (!existsSync(path)) continue;
+    console.log(`Removing ${path.startsWith(root) ? relative(root, path) : path.replace(homedir(), "~")}`);
+    rmSync(path, { recursive: true, force: true });
+  }
 }
 
 const config = readConfig();
@@ -279,15 +303,16 @@ function reset(config) {
 // ---- start: the supervisor
 
 async function start(config) {
-  if (supervised()) {
-    const { garden, lines } = addresses(config);
-    console.log(`The lab is already running.\n${where(config)}\n${lines.join("\n")}\nStop it with npm run lab -- stop, or Ctrl-C where it runs.`);
-    if (!flag("--no-open") && process.platform === "darwin") spawnSync("open", [garden]);
-    return;
+  const { appPort, backendPort } = config;
+  // A lab already running stops, so this one starts with this checkout's
+  // settings (the Dev panel among them); its app and backend let go of their
+  // ports a moment after it exits
+  if (stopLab()) {
+    const busy = async () => (await listening(appPort)) || (await listening(backendPort));
+    for (let i = 0; i < 40 && (await busy()); i++) await new Promise((r) => setTimeout(r, 250));
   }
   ensureApp(config, { install: true });
   writeFileSync(SUPERVISOR, String(process.pid));
-  const { appPort, backendPort } = config;
   for (const port of [appPort, backendPort]) if (await listening(port)) stop(`Port ${port} is busy. Is the lab already running? Change the ports in lab/lab.json otherwise.`);
   const children = new Map();
   const run = (name, args, env = {}) => {
@@ -332,7 +357,7 @@ async function start(config) {
   startApp();
   for (let i = 0; i < 300 && !(await listening(appPort)); i++) await new Promise((r) => setTimeout(r, 50));
   const { garden, lines } = addresses(config);
-  console.log(`\n[lab] ${where(config)}\n${lines.map((l) => `[lab] ${l}`).join("\n")}\n[lab] Viewer edits reload the page; engine edits restart the app. Stop with Ctrl-C, or npm run lab -- stop.\n[lab] Dev panel: ${process.env.VIBEGARDEN_DEVTOOLS === "1" ? "on (Dev in the garden's footer, or Shift+D)" : "off. Turn it on with npm run lunox"}`);
+  console.log(`\n[lab] ${where(config)}\n${lines.map((l) => `[lab] ${l}`).join("\n")}\n[lab] Viewer edits reload the page; engine edits restart the app. Stop with Ctrl-C, or npm run lab -- stop.\n[lab] Dev panel: Dev in the garden's footer, or Shift+D`);
   if (!flag("--no-open") && process.platform === "darwin") spawnSync("open", [garden]);
 
   // Engine edits: everything in src/ but the viewer, which reloads itself
@@ -377,10 +402,8 @@ async function labInit(config) {
   const check = (ok, text, why = "") => { results.push(ok); console.log(`${ok ? "✓" : "✗"} ${text}${ok || !why ? "" : `: ${why}`}`); };
   check(!/"vibegarden":/.test(read("package.json")), "package.json is left alone for a linked copy");
   check(/from\s+["']vibegarden\/vite["']/.test(read("vite.config.ts")), "vite.config.ts has the plugin");
-  check(read("AGENTS.md").includes("<!-- vibegarden:start -->"), "AGENTS.md has the agent note");
-  const hooks = (read(".claude/settings.json").match(/node_modules\/vibegarden\/bin\/hook\.mjs/g) ?? []).length;
-  check(hooks === 4, "Claude Code has the four hooks", `found ${hooks}`);
-  check(existsSync(join(APP, "node_modules", "vibegarden", "bin", "hook.mjs")), "the hook script the hooks point at exists");
+  // The agent note and the Claude Code hooks are set aside (stash/README.md): init writes neither
+  check(!read("AGENTS.md").includes("<!-- vibegarden:start -->") && !/vibegarden/.test(read(".claude/settings.json")), "AGENTS.md and .claude/settings.json are left alone");
   const npx = spawnSync("npx", ["--no-install", "vibegarden", "--help"], { cwd: APP, env, encoding: "utf8" });
   check(npx.status === 0 && /Vibegarden/.test(npx.stdout), "npx vibegarden runs this checkout", (npx.stderr || "").trim().split("\n").at(-1));
 
@@ -398,6 +421,6 @@ async function labInit(config) {
     check((await get("/vibegarden/status.json")).status === 200, "the bubble's status answers");
   } else console.log("(Start npm run lab to check the garden, the bubble and its status too.)");
   const failed = results.filter((ok) => !ok).length;
-  console.log(failed ? `\n${failed} of ${results.length} checks failed.` : `\nAll ${results.length} checks passed. The app is set up as a newcomer's would be: start Claude Code in lab/${APP_NAME} and ask for a change.`);
+  console.log(failed ? `\n${failed} of ${results.length} checks failed.` : `\nAll ${results.length} checks passed. The app is set up as a newcomer's would be: its garden is at /vibegarden/ while it runs.`);
   process.exit(failed ? 1 : 0);
 }

@@ -1,0 +1,11 @@
+diff --git a/src/viewer/main.js b/src/viewer/main.js
+index 7ebf586..fd1702a 100644
+--- a/src/viewer/main.js
++++ b/src/viewer/main.js
+@@ -12,6 +12,5 @@ setupTraffic();
+ requestAnimationFrame(frame);
+ setupDev();
+ connectLive();
+-openLinkedChange();
+ openFromHash();
+ devRestore();

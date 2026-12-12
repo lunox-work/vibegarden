@@ -59,9 +59,8 @@ export async function outputState(out) {
   const { files, bytes } = await measure(out);
   return {
     out: out.replace(homedir(), "~"), exists: existsSync(out), files, bytes, size: size(bytes),
-    pictures: await count("shots", (f) => f.startsWith("live-")), runShots: await count("shots", (f) => !f.startsWith("live-")),
-    clips: await count("clips"), changes: await count("pairs", (f) => !f.startsWith(".")),
-    picturesFile: has(PICTURES_FILE), lastRun: has("flow.json"), history: has(join("history", "history.json")),
+    pictures: await count("shots", (f) => f.startsWith("live-")),
+    picturesFile: has(PICTURES_FILE), savedGarden: has("flow.json"),
   };
 }
 

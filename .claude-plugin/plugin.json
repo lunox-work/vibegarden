@@ -1,7 +1,7 @@
 {
   "name": "vibegarden",
   "version": "0.5.0",
-  "description": "Draws a web app's pages as branches and its tests as leaves, from the code and its test reports, in seconds. Opens live at /vibegarden beside your dev server.",
+  "description": "Draws a web app's pages as the branches of a tree, from the code, in seconds, with a picture of each and when it last changed. Opens live at /vibegarden beside your dev server.",
   "author": {
     "name": "lunox-work",
     "url": "https://github.com/lunox-work"
@@ -10,11 +10,10 @@
   "repository": "https://github.com/lunox-work/vibegarden",
   "license": "Apache-2.0",
   "keywords": [
-    "testing",
-    "playwright",
+    "sitemap",
+    "git",
     "vite",
     "nextjs",
-    "coverage",
     "vibecoding"
   ]
 }

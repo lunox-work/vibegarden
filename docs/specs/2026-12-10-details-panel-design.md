@@ -4,6 +4,8 @@ Status — Built 10 December 2026. Checked on the sample preview at 1440, 1000 a
 
 Since then: the CLI's summary names tests by the same sentence (`shownTest`, the name the viewer gets through `SHARED_NAMES`); only `COVERAGE.md` and the prompts keep the names from the test files.
 
+Since then: on 2026-12-12 tests, behaviours and the end-on view were set aside ([the stash](../../stash/README.md)). Details shows a page alone, without tabs: its name, whether the browser opened it, what to do next, its last change, and one box for the agent (**Address**, **Where it is in the code**, **What changed**).
+
 ## Problem
 
 Details sat open beside every replay and spoke a tester's language: tests by the names written in test files, a **Behaviours** tab most people never opened, and an **Agent** tab of raw facts ("Page type: static", "Needs tests for: happy", "Code src/routes/pricing.tsx:12"). A vibecoder wants to watch the page, see whether it works, and hand anything technical to their coding agent.

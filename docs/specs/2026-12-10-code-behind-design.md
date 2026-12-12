@@ -2,6 +2,8 @@
 
 Status — Built 10 December 2026. Verified on throwaway git repositories (a Vite app on Supabase with an Express server beside it, and a Next.js app with route handlers), and on the sample preview at 1440, 1000 and 390 px, day and night. Not yet tried on a real app with a backend: no such test app is checked out on the machine this was built on, and the local apps tried (three monorepos with guessed pages, one marketing site) have no backend in the app's folder.
 
+Since then: on 2026-12-12 Details lost its tabs ([the stash](../../stash/README.md)); the change behind a page is on **What changed** in the box for the agent at the foot of a page's Details.
+
 ## Problem
 
 An agent changes an API route, an edge function or a table, and the page that uses it looks untouched: its own files didn't change, so its **Last change** says nothing. The vibecoder only learns of the change when a test breaks. Backend changes need showing, in the same words and marks as a page's own change, without a second tree to learn.

@@ -12,6 +12,5 @@ setupTraffic();
 requestAnimationFrame(frame);
 setupDev();
 connectLive();
-openLinkedChange();
 openFromHash();
 devRestore();

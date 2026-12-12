@@ -1,0 +1,107 @@
+[
+  {
+    "id": "00000000-0000-4000-9200-000000000001",
+    "kind": "product",
+    "category": "mobiles",
+    "title": "5G स्मार्टफोन 128GB",
+    "price": 15999,
+    "mrp": 18999,
+    "features": [
+      "5000mAh बैटरी",
+      "50MP कैमरा"
+    ],
+    "image_url": "/placeholder.svg",
+    "image_path": null,
+    "sort_order": 10,
+    "is_active": true,
+    "created_at": "2026-11-01T10:00:00+05:30"
+  },
+  {
+    "id": "00000000-0000-4000-9200-000000000002",
+    "kind": "product",
+    "category": "mobiles",
+    "title": "4G फ़ीचर फ़ोन",
+    "price": 1499,
+    "mrp": null,
+    "features": [
+      "डुअल सिम"
+    ],
+    "image_url": "/placeholder.svg",
+    "image_path": null,
+    "sort_order": 20,
+    "is_active": true,
+    "created_at": "2026-11-01T10:00:00+05:30"
+  },
+  {
+    "id": "00000000-0000-4000-9200-000000000003",
+    "kind": "product",
+    "category": "accessories",
+    "title": "वायरलेस ईयरबड्स",
+    "price": 1299,
+    "mrp": 1999,
+    "features": [
+      "30 घंटे बैटरी"
+    ],
+    "image_url": "/placeholder.svg",
+    "image_path": null,
+    "sort_order": 30,
+    "is_active": true,
+    "created_at": "2026-11-01T10:00:00+05:30"
+  },
+  {
+    "id": "00000000-0000-4000-9200-000000000004",
+    "kind": "product",
+    "category": "accessories",
+    "title": "फ़ास्ट चार्जर 33W",
+    "price": null,
+    "mrp": null,
+    "features": [],
+    "image_url": "/placeholder.svg",
+    "image_path": null,
+    "sort_order": 40,
+    "is_active": true,
+    "created_at": "2026-11-01T10:00:00+05:30"
+  },
+  {
+    "id": "00000000-0000-4000-9200-000000000005",
+    "kind": "studio_photo",
+    "category": "weddings",
+    "title": "शादी की तस्वीरें",
+    "price": null,
+    "mrp": null,
+    "features": [],
+    "image_url": "/placeholder.svg",
+    "image_path": null,
+    "sort_order": 50,
+    "is_active": true,
+    "created_at": "2026-11-01T10:00:00+05:30"
+  },
+  {
+    "id": "00000000-0000-4000-9200-000000000006",
+    "kind": "studio_photo",
+    "category": "portraits",
+    "title": "फैमिली पोर्ट्रेट",
+    "price": null,
+    "mrp": null,
+    "features": [],
+    "image_url": "/placeholder.svg",
+    "image_path": null,
+    "sort_order": 60,
+    "is_active": true,
+    "created_at": "2026-11-01T10:00:00+05:30"
+  },
+  {
+    "id": "00000000-0000-4000-9200-000000000007",
+    "kind": "studio_photo",
+    "category": "pre-wedding",
+    "title": "प्री-वेडिंग शूट",
+    "price": null,
+    "mrp": null,
+    "features": [],
+    "image_url": "/placeholder.svg",
+    "image_path": null,
+    "sort_order": 70,
+    "is_active": true,
+    "created_at": "2026-11-01T10:00:00+05:30"
+  }
+]

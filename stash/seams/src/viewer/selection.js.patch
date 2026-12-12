@@ -1,0 +1,147 @@
+diff --git a/src/viewer/selection.js b/src/viewer/selection.js
+index 203737e..60016ee 100644
+--- a/src/viewer/selection.js
++++ b/src/viewer/selection.js
+@@ -1,95 +1,20 @@
+ // ---------- Selection -------------------------------------------------------------------------
+-// Choosing a node replays the way to it. A node already on the current
+-// replay is a moment in it: the replay jumps there instead of starting over.
+-// `fresh` always starts the page's own replay (a station on the card's map)
+-function choose(id, { during = null, step = null, fresh = false } = {}) {
+-  // The tree owns its enter animation. Page changes inside replay still
+-  // use the frame and Details view transitions.
++// Choosing a page opens it: its picture in the main view, Details beside it
++function choose(id, { during = null } = {}) {
++  // The tree owns its enter animation. Moving between open pages uses the
++  // frame and Details view transitions.
+   const transition = mode === "tree" ? (run) => run() : morph;
+-  if (model?.byId.get(id)?.type === "behavior") { transition(() => { during?.(); showBehavior(id); }); return; }
+-  // Move the cursor now: a second key press before the morph runs steps
+-  // on from here, not from where the replay was drawn
+-  const at = fresh ? -1 : step ?? (replay && !replay.worked ? replay.steps.findIndex((s) => s.node.id === id) : -1);
+-  if (at >= 0) replay.i = at;
+-  transition(() => { during?.(); go(id, at, fresh); });
++  transition(() => { during?.(); go(id); });
+ }
+-// A page's wood or label replays the way to it at once. A folded cluster
+-// zooms in on its section instead: its page is chosen, its leaves open,
+-// Details shows it, and the rest of the tree stays where it is. Clicking
+-// the section then replays the way to it; a leaf replays its test. Leaving
+-// that replay comes back to the section it was opened from. `focused` is
+-// the page zoomed in on, only ever set on the tree
+-let focused = null, backToSection = false;
+-function pickSection(id) {
+-  if (mode !== "tree" || focused === id) choose(id);
+-  else focusSection(id);
+-}
+-function setFocus(id) {
+-  focused = id;
+-  app.toggleAttribute("data-focus", !!id);
+-  // Its glint and its way up from the ground start as it opens
+-  const n = id && model?.info.get(id);
+-  if (n && n !== hotSec && !(n.hov >= 0.3)) n.hovT0 = n.trailT0 = performance.now();
+-  if (!hotSec) muteFor(restSection());
+-  // Zoomed in, the only ways on are that section, its leaves and the
+-  // ground: the other pages' buttons leave Tab as they leave the pointer
+-  if (model && !model.empty) for (const b of model.branches) if (b.el) b.el.tabIndex = id && b.page.id !== id ? -1 : 0;
+-  if (model?.items && model.leafEls) syncLeafButtons();
+-}
+-function focusSection(id, { fly = true } = {}) {
+-  if (!model || model.empty || model.byId.get(id)?.type !== "page") return;
+-  setFocus(id);
+-  behaviorOpen = null;
+-  replay = buildReplay(id);
+-  renderSteps();
+-  select(id);
+-  // Details sits beside the section; a Sitemap drawer would cover it
+-  if (medium() && isOpen("pagesPanel")) setPanel("pagesPanel", false);
+-  setPanel("detailPanel", true);
+-  measureFree();
+-  renderDetail();
+-  userMovedCamera = false;
+-  if (fly) flyTo(focusView);
+-  else { camAnim = null; Object.assign(cam, focusView()); positionPoints(); }
+-}
+-// Back to the whole tree with nothing chosen
+-function unfocus({ fly = true } = {}) {
+-  if (!focused) return;
+-  setFocus(null);
+-  behaviorOpen = null;
+-  replay = null;
+-  setPanel("detailPanel", false);
+-  if (selected) select(null);
+-  renderDetail();
+-  measureFree();
+-  userMovedCamera = false;
+-  if (fly) flyTo(fitView);
+-}
+-// Opens a page's own view in Details: on a section zoomed in on, that is
+-// just its Details again; anywhere else it is the page's replay
+-function openPage(id) {
+-  if (mode === "tree" && focused === id) { behaviorOpen = null; renderDetail(); }
+-  else choose(id);
+-}
+-function go(id, at = -1, fresh = false) {
++function go(id) {
+   if (!model || model.empty || !model.byId.has(id)) return;
+-  // A replay started from a zoomed-in section goes back to a section
+-  if (mode === "tree") { backToSection = !!focused; setFocus(null); }
+-  if (fresh) at = -1;
+-  else if (at < 0 || replay?.steps[at]?.node.id !== id) at = replay && !replay.worked ? replay.steps.findIndex((s) => s.node.id === id) : -1;
+-  if (at < 0) { replay = buildReplay(id); renderSteps(); } else replay.i = at;
+-  behaviorOpen = null;
+-  const pageBefore = selectedPage();
++  replay = buildReplay(id);
+   select(id);
+-  // The tree button frames the open page's section: a move to another
+-  // page in the replay moves the frame with it
+-  if (mode === "replay" && backToSection && selectedPage() !== pageBefore) flyTo(placeTreeDock());
+   setMode("replay");
+-  // In a replay the Sitemap is a drawer at every width: it closes
++  // Beside an open page the Sitemap is a drawer at every width: it closes
+   if (isOpen("pagesPanel")) { setPanel("pagesPanel", false); measureFree(); }
+   renderReplay();
+   renderDetail();
+-  followTube();
+ }
+ function select(id) {
+   const prevPage = selectedPage();
+@@ -108,8 +33,6 @@ function select(id) {
+     // A page just chosen brightens for a moment
+     if (on && page !== prevPage && !reduceMotion) secFlash = { n, t0: performance.now() };
+   }
+-  // The selected page opens its folded leaves
+-  layoutLeaves();
+   syncOutline();
+   labelPass();
+ }
+@@ -165,20 +88,13 @@ function renderJourneys() {
+ 
+ function setRole(name) {
+   role = name;
+-  model = buildModel(role, keepOf(filter));
++  model = buildModel(role);
+   reshapeFx = null;
+-  clearTube({ now: true });
+   buildSections();
+   selected = null; selFx = null; replay = null;
+-  setFocus(null); backToSection = false;
+   if (mode === "tree" && isOpen("detailPanel")) { setPanel("detailPanel", false); measureFree(); }
+   hotSec = null; focusSec = null; secFlash = null; muteA = 0; lit.clear(); muteStyle.textContent = "";
+   stage.classList.remove("on-section"); delete stage.dataset.section;
+-  // The filter's counts are the whole journey's, whatever it shows
+-  const leaves = graph.nodes.filter((n) => n.role === role && n.type === "test");
+-  $("nWorks").textContent = leaves.filter((n) => n.status === "passed").length;
+-  $("nFailing").textContent = leaves.filter((n) => n.status === "failed").length;
+-  $("nGaps").textContent = leaves.filter((n) => n.status === "missing" || n.status === "not-run").length;
+   const rs = graph.roles.find((r) => r.name === role);
+   $("stageNote").textContent = rs?.reason ? `${rs.reason}.` : "";
+   renderJourneys();
+@@ -188,7 +104,6 @@ function setRole(name) {
+   renderOutline();
+   applySearch();
+   renderDetail();
+-  $("steps").textContent = "";
+   userMovedCamera = false;
+   camAnim = null;
+   Object.assign(cam, fitView());

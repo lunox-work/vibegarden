@@ -1,0 +1,70 @@
+diff --git a/src/viewer/live.js b/src/viewer/live.js
+index 46aeecd..52e6ed1 100644
+--- a/src/viewer/live.js
++++ b/src/viewer/live.js
+@@ -1,8 +1,7 @@
+ // ---------- Live: a garden that grows while you watch ---------------------------------------------
+ // In a live page (/vibegarden in the app's dev server) snapshots arrive on
+ // an event stream, each the whole graph. applyGraph moves the tree on screen
+-// into the new one the way a filter change does (reshape.js): a new page
+-// grows out of its parent, a new leaf unfolds on its branch. What is
++// into the new one (reshape.js): a new page grows out of its parent. What is
+ // selected stays when it is still there. The camera keeps fitting the tree
+ // until the user pans or zooms, and then stays where they put it. A saved
+ // file has no stream and never changes
+@@ -10,8 +9,8 @@ const graphKey = (g) => JSON.stringify({ ...g, generatedAt: null });
+ let liveKey = graphKey(graph);
+ 
+ function applyGraph(next) {
+-  const from = reshapeFx?.last ?? model, keepFrom = reshapeFx?.last ? reshapeFx.keep : keepOf(filter), camFrom = { ...cam };
+-  const moved = userMovedCamera, was = selected, replaying = mode === "replay", wasFocused = focused, back = backToSection;
++  const from = reshapeFx?.last ?? model, camFrom = { ...cam };
++  const moved = userMovedCamera, was = selected, replaying = mode === "replay";
+   // A tree still growing in keeps growing, with the new pages in it
+   const growing = !reshapeFx && performance.now() - growStart < GROW_MS, grew = growStart;
+   graph = next;
+@@ -21,14 +20,13 @@ function applyGraph(next) {
+   base = baseOf(graph);
+   if (!graph.roles.some((r) => r.name === role)) role = openingJourney();
+   setRole(role);
+-  if (was && model.byId?.has(was)) { if (replaying) { go(was); backToSection = back; } else if (wasFocused) focusSection(wasFocused, { fly: false }); else select(was); }
++  if (was && model.byId?.has(was)) { if (replaying) go(was); else select(was); }
+   if (moved) { userMovedCamera = true; camAnim = null; Object.assign(cam, camFrom); }
+   if (growing) growStart = grew;
+-  else startReshape(from, keepFrom, keepOf(filter), camFrom);
++  else startReshape(from, camFrom);
+   positionPoints();
+   renderHeadline();
+   if (trafficOn) renderTraffic();
+-  retryLinkedChange();
+   retryHashOpen();
+ }
+ 
+@@ -56,7 +54,7 @@ function connectLive() {
+   (function open() {
+     const stream = new EventSource(LIVE.events);
+     stream.onopen = () => { wait = 1000; };
+-    stream.onmessage = (e) => { if (LIVE.devTools) devSeen(e.data); try { receive(JSON.parse(e.data)); } catch {} };
++    stream.onmessage = (e) => { try { receive(JSON.parse(e.data)); } catch {} };
+     stream.onerror = () => {
+       if (stream.readyState !== EventSource.CLOSED) return;
+       setTimeout(open, wait);
+@@ -73,7 +71,7 @@ let devReloading = false;
+ function devReload() {
+   if (devReloading) return;
+   devReloading = true;
+-  const place = { role, selected, focused, replaying: mode === "replay", details: isOpen("detailPanel"), cam: userMovedCamera ? { x: cam.x, y: cam.y, k: cam.k } : null };
++  const place = { role, selected, replaying: mode === "replay", details: isOpen("detailPanel"), cam: userMovedCamera ? { x: cam.x, y: cam.y, k: cam.k } : null };
+   try { sessionStorage.setItem(DEV_PLACE, JSON.stringify(place)); } catch {}
+   location.reload();
+ }
+@@ -85,8 +83,7 @@ function devRestore() {
+   if (place.role && place.role !== role && graph.roles.some((r) => r.name === place.role)) setRole(place.role);
+   const has = (id) => id && model?.byId?.has(id);
+   if (place.replaying && has(place.selected)) go(place.selected);
+-  else if (has(place.focused)) focusSection(place.focused, { fly: false });
+   else if (has(place.selected)) select(place.selected);
+-  if (!place.replaying && !place.focused && place.details) setPanel("detailPanel", true);
++  if (!place.replaying && place.details) setPanel("detailPanel", true);
+   if (place.cam) { userMovedCamera = true; camAnim = null; Object.assign(cam, place.cam); positionPoints(); }
+ }
