@@ -17,7 +17,7 @@ import { loadSettings } from "./settings.mjs";
 import { defaultOut, suitePaths } from "./suite-paths.mjs";
 import { readChanges } from "./last-change.mjs";
 import { savedRoles } from "./signin.mjs";
-import { PICTURES_STAGE, SIZES_STAGE, applyPictures, dropShots, pictureKey, readPictures, takePictures as takePicturesInBrowser, wantedPictures, writePictures } from "./pictures.mjs";
+import { PICTURES_STAGE, applyPictures, dropShots, pictureKey, readPictures, takePictures as takePicturesInBrowser, wantedPictures, writePictures } from "./pictures.mjs";
 import { isLocalUrl } from "./util.mjs";
 
 export const STAGES = { code: "Reading the code…" };
@@ -195,9 +195,9 @@ export function createGarden({
       asking.done();
       log(`pictures: ${targets.length} pages at ${baseUrl}: ${targets.map((t) => `${t.role} ${t.url ?? `${t.path} (no address yet)`}`).join(", ")}`);
       let writing = Promise.resolve();
-      // Each picture's time, from the one before it (or the phase's start)
-      let phase = null, lap = 0;
-      const laps = { pages: [], sizes: [] };
+      // Each picture's time, from the one before it (or the pass's start)
+      let lap = null;
+      const laps = [];
       const lapsText = (list, done, total) => {
         if (!list.length) return `${done} of ${total}`;
         const sum = list.reduce((a, l) => a + l.ms, 0), slow = list.reduce((a, l) => (l.ms > a.ms ? l : a));
@@ -205,23 +205,21 @@ export function createGarden({
       };
       const launching = step(tl, "browser", "Starting the browser");
       open.push(launching);
-      let desktop = null, sizes = null;
+      let desktop = null;
       await takePictures({
         baseUrl, targets, out, root: scan?.app ? [repo, join(repo, scan.app)] : repo, settings, sessions, routes: scan?.routes ?? [],
         stopped: gone,
         onProgress: (done, total, kind) => {
           if (gone()) return;
-          if (kind === "pages" && !desktop) { launching.done(); desktop = step(tl, "desktop", "Pictures at desktop size", { detail: `0 of ${total}` }); open.push(desktop); phase = "pages"; lap = performance.now(); }
-          else if (kind === "sizes" && !sizes) { desktop?.done(lapsText(laps.pages, laps.pages.length, laps.pages.length)); sizes = step(tl, "sizes", "Pictures at tablet and phone sizes", { detail: `0 of ${total}` }); open.push(sizes); phase = "sizes"; lap = performance.now(); }
-          else (kind === "sizes" ? sizes : desktop)?.update(lapsText(laps[kind], done, total));
-          pictureStage = done < total ? (kind === "sizes" ? SIZES_STAGE : PICTURES_STAGE)(done, total) : null;
+          if (!desktop) { launching.done(); desktop = step(tl, "desktop", "Pictures at desktop size", { detail: `0 of ${total}` }); open.push(desktop); lap = performance.now(); }
+          else desktop.update(lapsText(laps, done, total));
+          pictureStage = done < total ? PICTURES_STAGE(done, total) : null;
           publish();
         },
         onPicture: (entry) => {
           if (gone()) return;
-          if (phase) { const now = performance.now(); laps[phase].push({ path: entry.path, ms: now - lap }); lap = now; }
-          if (phase === "pages") log(`picture ${entry.role} ${entry.path}: ${entry.status}${entry.reason ? ` (${entry.reason})` : entry.landed ? ` to ${entry.landed}` : ""}`, entry.status === "failed" ? "warn" : "info");
-          else if (phase === "sizes") { const missed = Object.entries(entry.outcomes ?? {}).filter(([, o]) => o.status !== "captured"); if (missed.length) log(`picture ${entry.role} ${entry.path}: ${missed.map(([size, o]) => `${size} ${o.status}${o.reason ? ` (${o.reason})` : ""}`).join(", ")}`, "warn"); }
+          if (lap !== null) { const now = performance.now(); laps.push({ path: entry.path, ms: now - lap }); lap = now; }
+          log(`picture ${entry.role} ${entry.path}: ${entry.status}${entry.reason ? ` (${entry.reason})` : entry.landed ? ` to ${entry.landed}` : ""}`, entry.status === "failed" ? "warn" : "info");
           const key = pictureKey(entry.role, entry.path), before = pictures.get(key);
           pictures.set(key, { ...entry, profiles: entry.profiles && { ...entry.profiles }, outcomes: entry.outcomes && { ...entry.outcomes } });
           build();
@@ -230,8 +228,7 @@ export function createGarden({
           writing = writing.then(() => (gone() ? null : writePictures(out, kept))).then(() => before && before.screenshot !== entry.screenshot ? dropShots(out, before, entry) : null).catch((error) => log(`pictures: couldn't save: ${error.message}`, "error"));
         },
       });
-      desktop?.done(lapsText(laps.pages, laps.pages.length, laps.pages.length));
-      sizes?.done(lapsText(laps.sizes, laps.sizes.length, laps.sizes.length));
+      desktop?.done(lapsText(laps, laps.length, laps.length));
       await writing;
       if (!gone()) step(tl, "pictures-done", "Pictures done", { mark: true });
     })().catch((error) => {

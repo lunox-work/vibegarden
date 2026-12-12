@@ -3,8 +3,8 @@
 // background opens each page once and saves its picture, and every picture
 // goes into the tree as it arrives (garden.mjs publishes a snapshot each).
 //
-// Only looking: each page is opened, waited on and pictured at desktop,
-// then at tablet and phone. Nothing is clicked, and the writes guard
+// Only looking: each page is opened, waited on and pictured at desktop
+// (tablet and phone are the live frame's). Nothing is clicked, and the writes guard
 // (guard.mjs) drops anything that would save. Visitor pages, plus the pages of each
 // account journey with a saved sign-in (vibegarden signin). A pattern page
 // (/projects/:id) is opened at the first address a pictured page links to.
@@ -23,14 +23,12 @@ import { join } from "node:path";
 import { contextOptions, launchBrowser } from "./browser.mjs";
 import { failureOf, notFoundProbe, snapshot, watchAnswers } from "./screen.mjs";
 import { routeResolver } from "./graph.mjs";
-import { PROFILES, captureOne } from "./profiles.mjs";
 import { recordElements } from "./elements.mjs";
 import { guardWrites } from "./guard.mjs";
 import { firstLine, hasFile, shortHash, timeOf } from "./util.mjs";
 
 export const PICTURES_FILE = "pictures.json";
 export const PICTURES_STAGE = (done, total) => `Taking pictures of the pages… ${done} of ${total}`;
-export const SIZES_STAGE = (done, total) => `Taking pictures at tablet and phone sizes… ${done} of ${total}`;
 // A big app is pictured in parts: the rest on the next change or restart
 const MAX_PICTURES = 60;
 export const pictureKey = (role, path) => `${role} ${path}`;
@@ -111,11 +109,11 @@ export function applyPictures(graph, pictures) {
   return graph;
 }
 
-// Opens each target and calls onPicture(entry) as each one is done: first
-// every page at desktop, then each captured one at tablet and phone. Stops
-// between pages once stopped() says so. onProgress(done, total, phase)
-// counts the pages with an address (a pattern page joins when a link gives
-// it one), then "sizes". Returns the entries
+// Opens each target at desktop size and calls onPicture(entry) as each one
+// is done; tablet and phone are the live frame's (src/viewer/frame.js).
+// Stops between pages once stopped() says so. onProgress(done, total,
+// "pages") counts the pages with an address (a pattern page joins when a
+// link gives it one). Returns the entries
 export async function takePictures({ baseUrl, targets, out, root = null, settings = {}, sessions = {}, routes = [], onPicture = () => {}, onProgress = () => {}, stopped = () => false, launch = launchBrowser }) {
   if (!targets.length) return [];
   await mkdir(join(out, "shots"), { recursive: true });
@@ -184,24 +182,6 @@ export async function takePictures({ baseUrl, targets, out, root = null, setting
       } finally {
         await context.close().catch(() => {});
       }
-    }
-    // Tablet and phone, one page at a time, each entry updated once both are in
-    const sized = done.filter((e) => e.status === "captured");
-    let sizedCount = 0;
-    if (sized.length) onProgress(0, sized.length, "sizes");
-    for (const entry of sized) {
-      if (stopped()) break;
-      const node = { path: new URL(entry.url).pathname.replace(/\/+$/, "") || "/", label: entry.heading };
-      for (const profile of PROFILES.slice(1)) {
-        const result = await captureOne(browser, { node, evidence: { url: entry.url } }, profile, {
-          out, root, role: entry.role, storageState: sessions[entry.role] ?? null, settings, watch, shotName: (p) => fileFor(entry.role, entry.path, p.name),
-        });
-        if (result.screenshot) entry.profiles[profile.name] = result.screenshot;
-        if (result.elements) (entry.elements ??= {})[profile.name] = result.elements;
-        entry.outcomes[profile.name] = result.screenshot ? { status: "captured" } : { status: result.status, reason: result.reason };
-      }
-      onPicture(entry);
-      onProgress(++sizedCount, sized.length, "sizes");
     }
   } finally {
     await browser.close().catch(() => {});
