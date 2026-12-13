@@ -44,6 +44,9 @@ function pictureFrame(step) {
     empty.append(el("p", null, note));
     const next = sized.note ? null : nextLine(node);
     if (next) empty.append(next);
+    // The sign-in or Try again it names, as buttons in a live garden (mend.js)
+    const mend = sized.note ? null : mendActions(node);
+    if (mend) empty.append(mend);
     return [empty];
   };
   if (sized.shot) {

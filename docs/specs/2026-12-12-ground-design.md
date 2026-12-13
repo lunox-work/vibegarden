@@ -56,6 +56,7 @@ Hovering a page on the ground, or focusing its label, opens a **card** beside it
 - **Then everything that failed runs again on its own.** Once a sign-in is saved, the garden pictures again every page of that journey and every broken page in every journey: picture, parts and links. **Try again** does the same for its branch.
 - **Back on the tree.** A page that now opens rises back to its stub and comes into leaf; one that still fails stays down, its card giving the new reason. A sign-in started from Visitor switches Who to the journey it saved. A potted page is planted on the tree, vein and all, once a picture pass sees a link to it.
 - **Where it can't run.** A saved garden file, or a garden in an app builder's preview, has no Chrome window to open: the card gives the command (`vibegarden signin member`) with **Copy**.
+- **No command the garden can run itself.** Wherever the site would name `vibegarden signin`, a live garden has the button instead: a signed-in journey's page not opened yet, because no sign-in is saved for it, has **Sign in** under its **Next:** line in Details and in its empty frame, and the line reads "Sign in once: the garden then pictures this journey's pages."; a page sent back to sign in reads "Ask your agent which account can open it, or sign in again." over **Sign in again**. A fallen page's buttons are in its empty frame too. "Start your dev server…" stays words: without the dev server the garden isn't live to press a button in.
 
 ### Knowing the person signed in
 
