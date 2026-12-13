@@ -25,8 +25,9 @@ function offUnder(n) {
   return out;
 }
 
-// The pot's height for a crown this size, in the tree's own units
-const potHeight = (crown) => clamp(crown * 0.12, 18, 46);
+// The pot's height for a crown this size, in the tree's own units: a small
+// seedling pot, a sprout in it
+const potHeight = (crown) => clamp(crown * 0.085, 13, 32);
 
 // Lays each piece that left the tree (n.lie, set by buildModel) on the
 // ground: fallen ones turned to lie along it, pointing away from the trunk
@@ -50,8 +51,8 @@ function settleGround(info, R, limbs, crown) {
       const F = f.from, dy = potH - F.y;
       for (const p of u.pts) p.y += dy;
     } else lieDown(u);
-    // A pot keeps room for its cutting's leaves either side
-    const xs = u.pts.map((p) => p.x), w = Math.max(potH * 0.8, crown * 0.16);
+    // A pot keeps room for its sprout's leaves either side
+    const xs = u.pts.map((p) => p.x), w = Math.max(potH * 1.2, clamp(crown * 0.15, 30, 68));
     u.minX = Math.min(...xs, pot ? f.from.x - w : Infinity);
     u.maxX = Math.max(...xs, pot ? f.from.x + w : -Infinity);
     return u;
@@ -101,8 +102,8 @@ function lieDown(u) {
 function snap(f, crown, upright) {
   const d = unitV(f.pos.x - f.from.x, f.pos.y - f.from.y);
   const up = upright ? unitV(d.x * 0.2, 1) : unitV(d.x * 0.55, d.y * 0.55 + 0.85);
-  // A cutting stands tall enough that its leaves clear its pot
-  const len = upright ? clamp(crown * 0.34, 50, 130) : Math.min(Math.hypot(f.pos.x - f.from.x, f.pos.y - f.from.y), clamp(crown * 0.18, 34, 64));
+  // A sprout stands about half as tall again as its pot
+  const len = upright ? clamp(crown * 0.15, 24, 56) : Math.min(Math.hypot(f.pos.x - f.from.x, f.pos.y - f.from.y), clamp(crown * 0.18, 34, 64));
   const from = { x: f.pos.x - up.x * len, y: f.pos.y - up.y * len }, side = (hash(f.page.id) % 2 ? 1 : -1) * len * 0.12;
   f.lie.foot = f.from = from;
   f.c1 = { x: from.x + up.x * len * 0.35 - up.y * side, y: from.y + up.y * len * 0.35 + up.x * side };

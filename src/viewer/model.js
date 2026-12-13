@@ -114,6 +114,8 @@ function buildModel(roleName, shape = null) {
   const realKids = (k) => (shape ? k.kids.filter((c) => splitW(c) > 0) : k.kids);
   const R0 = 2.9, girthOf = (w) => R0 * w ** 0.42;
   for (const n of info.values()) n.r = girthOf(n.weight);
+  // A sprout in a pot (ground.js) is a slender shoot, not wood
+  (function shoot(n, potted) { if (potted) n.r *= 0.65; for (const k of n.kids) shoot(k, potted || k.off === "pot"); })(R, false);
 
   // Placement: a rounded crown. Every page without children reaches out to
   // the crown's edge, at the centre of its share of the fan. Inner pages sit
