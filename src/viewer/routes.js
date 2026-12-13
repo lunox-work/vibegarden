@@ -142,7 +142,7 @@ function drawStops(vf, px) {
     const p = s.to, colour = n.routeColor ? routeStyle(n.routeColor) : col("nodeMuted");
     const held = n === hotSec || n === focusSec || n.page === selectedPage();
     const R = (held ? r * 1.3 : r) * px;
-    ctx.globalAlpha = nodeAlpha(n) * come;
+    ctx.globalAlpha = nodeAlpha(n) * come * (n.fade ?? 1);
     ctx.fillStyle = col("paper"); ctx.beginPath(); ctx.arc(p.x, p.y, R + NODE_RIM * px, 0, Math.PI * 2); ctx.fill();
     if (n.page.status === "observed") { ctx.fillStyle = colour; ctx.beginPath(); ctx.arc(p.x, p.y, R, 0, Math.PI * 2); ctx.fill(); }
     else {

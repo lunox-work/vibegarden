@@ -1,10 +1,13 @@
 // ---------- Drawing ---------------------------------------------------------------------------
 let growStart = performance.now();
 let treeNeedsPaint = true;
+// The time of the frame last drawn: moves start there (moveStart, camera.js)
+let frameNow = 0;
 function front(now) { return GROW_MS ? easeOutCubic(clamp((now - growStart) / GROW_MS, 0, 1)) * model.maxArc * 1.04 : Infinity; }
 const grownOf = (s, fr) => clamp((fr - s.arc0) / s.len, 0, 1);
 
 function frame(now) {
+  frameNow = now;
   // A switch between day and night moves the palette on
   const themeChanged = themeTick(now);
   // Resize the canvas before drawing if the viewport changed this frame.
@@ -27,9 +30,17 @@ function frame(now) {
     cam.k = Math.exp(lerp(Math.log(fk), Math.log(to.k), e));
     if (t >= 1) camAnim = null;
   }
-  if (mode === "tree" && !treeMoving && (cameraMoving || treeLanded)) positionPoints();
-  if (mode === "tree") placeGrowing();
-  renderBorrowed();
+  // Labels ride with their nodes while the camera moves, laid out once for
+  // where it lands and again when it has, so none flickers or changes side
+  // on the way. A pan or zoom moves them once a frame (pointsFollow)
+  if (mode === "tree" && !treeMoving) {
+    if (camAnim) {
+      if (!camAnim.laid) { camAnim.laid = true; labelsAt(camGoal(camAnim)); }
+      positionPoints({ decide: false });
+    } else if (cameraMoving || treeLanded) positionPoints();
+    else if (pointsMoved) positionPoints({ decide: false });
+  }
+  pointsMoved = false;
   if (mode === "tree" || treeNeedsPaint || cameraMoving || themeChanged || !pointsShown || reshapeFx || (!reduceMotion && selFx)) {
     treeNeedsPaint = false;
     draw(now);
@@ -51,13 +62,18 @@ function draw(now) {
   // own; everything else (points, buttons, input) stays on the real one
   const shown = model;
   leafHost = shown;
-  // The sway moves on the real tree (sway.js), before a reshape's frame
-  swayStep(now);
+  const drawn = reshapeFx && (!inGarden || !gardenView) ? reshapeFrame(now) ?? shown : shown;
+  // The sway moves on the tree as it is drawn (sway.js), a reshape's frame
+  // too, so a move never stills the air at a stroke; labels ride with it
+  model = drawn;
+  try { swayStep(now); } finally { model = shown; }
+  if (drawn !== shown) followPoints(drawn);
   if (!inGarden || !gardenView) {
     const t0 = performance.now();
-    if (reshapeFx) model = reshapeFrame(now) ?? shown;
+    model = drawn;
     try { drawTree(now, { ground: !inGarden, roots: !inGarden }); } finally { model = shown; }
-    swayCostNote(performance.now() - t0);
+    // A reshape's frames are dearer than the tree at rest: they don't count
+    if (drawn === shown) swayCostNote(performance.now() - t0);
   }
   if (!reshapeFx && front(now) >= model.maxArc && !pointsShown) showPoints();
 }

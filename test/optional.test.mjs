@@ -3,8 +3,8 @@ import { test } from "node:test";
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { OPTIONAL, isMissing, optionalImport, packageOf } from "../src/optional.mjs";
-import { launchBrowser } from "../src/browser.mjs";
+import { OPTIONAL, isMissing, optionalImport, packageOf, runQuietly, stillInstalling, whyStopped, windowsQuote } from "../src/optional.mjs";
+import { launchBrowser, runInstaller, shellOnly } from "../src/browser.mjs";
 
 // Runtime folder for this file; optionalImport reads it on every call
 const runtime = await realpath(await mkdtemp(join(tmpdir(), "vibegarden-runtime-")));
@@ -96,4 +96,44 @@ test("the browser: Playwright's Chromium, else Chrome, else Chromium installed o
 
   launches = [missing, new Error("browserType.launch: Chromium distribution 'chrome' is not found")];
   await assert.rejects(launchBrowser({ installChromium: async () => ({ code: 1, tail: "no space left" }), say: () => {} }), /Couldn't install Chromium: the installer exited with 1\.\n {2}no space left/);
+});
+
+test("a long install says it is still going, and one past its time is stopped", async () => {
+  const still = [];
+  const quick = await runQuietly(process.execPath, ["-e", "setTimeout(() => console.log('done'), 120)"], { still: (s) => still.push(s), everyMs: 40 });
+  assert.equal(quick.code, 0);
+  assert.match(quick.tail, /done/);
+  assert.ok(still.length >= 1, "a line while it runs");
+  const stuck = await runQuietly(process.execPath, ["-e", "setTimeout(() => {}, 10000)"], { timeoutMs: 100 });
+  assert.equal(stuck.timedOut, true);
+  assert.equal(stuck.code, null);
+  assert.equal(whyStopped(stuck, "npm"), "npm took longer than 5 minutes");
+  assert.equal(whyStopped({ code: 1 }, "npm"), "npm exited with 1");
+  assert.equal(whyStopped({ code: null }, "npm"), "npm couldn't start");
+  assert.equal(stillInstalling(20), "Still installing… 20 s");
+  // cmd.exe reads ^ as its own: a range goes in quotes on Windows
+  assert.equal(windowsQuote("vibegarden@^0.6.0"), '"vibegarden@^0.6.0"');
+  assert.equal(windowsQuote("--save-dev"), "--save-dev");
+});
+
+test("Chromium: only its headless shell where Playwright has one, else, or when that fails, the whole of it", async () => {
+  assert.equal(shellOnly("1.49.0"), true);
+  assert.equal(shellOnly("1.57.2"), true);
+  assert.equal(shellOnly("1.48.2"), false);
+  assert.equal(shellOnly(null), false);
+  const dir = await mkdtemp(join(tmpdir(), "vibegarden-pw-"));
+  try {
+    const runs = [];
+    const run = (answers) => async (command, args) => { runs.push(args.slice(1).join(" ")); return answers.shift(); };
+    await writeFile(join(dir, "package.json"), JSON.stringify({ version: "1.57.0" }));
+    assert.equal((await runInstaller({ dir, run: run([{ code: 0, tail: "" }]) })).code, 0);
+    assert.deepEqual(runs, ["install --only-shell chromium"]);
+    runs.length = 0;
+    await runInstaller({ dir, run: run([{ code: 1, tail: "" }, { code: 0, tail: "" }]) });
+    assert.deepEqual(runs, ["install --only-shell chromium", "install chromium"]);
+    runs.length = 0;
+    await writeFile(join(dir, "package.json"), JSON.stringify({ version: "1.45.0" }));
+    await runInstaller({ dir, run: run([{ code: 0, tail: "" }]) });
+    assert.deepEqual(runs, ["install chromium"]);
+  } finally { await rm(dir, { recursive: true, force: true }); }
 });

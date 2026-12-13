@@ -30,7 +30,7 @@
 import { mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { contextOptions, launchBrowser } from "./browser.mjs";
-import { failureOf, notFoundProbe, snapshot, watchAnswers } from "./screen.mjs";
+import { DEV_ERROR, failureOf, notFoundProbe, snapshot, watchAnswers } from "./screen.mjs";
 import { routeResolver } from "./graph.mjs";
 import { recordElements } from "./elements.mjs";
 import { dropRenewals, guardWrites } from "./guard.mjs";
@@ -65,16 +65,29 @@ export async function writePictures(out, pictures) {
   await mkdir(out, { recursive: true });
   const file = join(out, PICTURES_FILE), tmp = `${file}.${process.pid}.tmp`;
   const pages = [...pictures.values()].sort((a, b) => a.role.localeCompare(b.role) || a.path.localeCompare(b.path));
-  await writeFile(tmp, `${JSON.stringify({ version: 1, pages }, null, 2)}\n`);
+  // Written after each picture, so kept small: no indentation
+  await writeFile(tmp, `${JSON.stringify({ version: 1, pages })}\n`);
   await rename(tmp, file);
 }
 
 const changedAt = (page) => Math.max(timeOf(page.lastChange?.at), timeOf(page.behind?.at));
 
+// A picture that failed for what may pass (the browser couldn't load the
+// page, or the app answered HTTP 5xx: a dev server restarting, Vite
+// optimising its dependencies on a first visit) is tried again by itself,
+// a pass at a time, up to RETRY_TRIES in all; the page falls to the ground
+// only after that, for the person's Try again
+export const RETRY_TRIES = 3;
+export const retryable = (p) => p?.status === "failed" && p.retry === true && (p.tries ?? 1) < RETRY_TRIES;
+
 // The pages to picture now: per journey, in tree order, each with the
 // address to open (null for a pattern page no picture has an address for);
 // at most max a journey, since the journeys are pictured side by side
-export function wantedPictures(graph, pictures, { roles = ["guest"], max = MAX_PICTURES } = {}) {
+// again: keys (pictureKey) wanted whatever their picture, as the pages that
+// failed are after a change to the code, which may have fixed them
+// sessionAt: when each journey's sign-in was saved (ms), so a page stopped
+// at sign-in before it is wanted again
+export function wantedPictures(graph, pictures, { roles = ["guest"], max = MAX_PICTURES, again = null, sessionAt = {} } = {}) {
   if (!graph) return [];
   const all = [];
   for (const role of roles) {
@@ -85,7 +98,8 @@ export function wantedPictures(graph, pictures, { roles = ["guest"], max = MAX_P
       const seen = timeOf(picture?.at);
       // A picture kept before links were, pictured again once for them
       const linksKept = picture?.status !== "captured" || Array.isArray(picture.links);
-      if (seen && seen >= changedAt(page) && linksKept) continue;
+      const signedInSince = role !== "guest" && stoppedAtSignin(picture) && (sessionAt[role] ?? 0) > seen;
+      if (seen && seen >= changedAt(page) && linksKept && !retryable(picture) && !signedInSince && !again?.has(pictureKey(role, page.path))) continue;
       const known = picture?.url ?? page.evidence?.find((e) => e.kind === "browser" && e.url)?.url ?? null;
       targets.push({ role, path: page.path, url: page.path.includes(":") ? (known ? new URL(known).pathname : null) : page.path, label: page.label });
     }
@@ -169,16 +183,18 @@ export const needsSignin = (role) => role?.signin === "none" || role?.signin ===
 
 // The journey this browser's own sign-in would go to, and the pages it is
 // judged by: the first signed-in user in the journeys' order, when it has
-// no sign-in or already holds a copy of the browser's (one the person made
-// in a window of its own is theirs, and other accounts ask). The pages are
-// those a visitor is stopped at, nearest Home first, a few; with none
-// there is nothing to tell a signed-in browser from a visitor's, so null.
-// Never a pattern page, which has no address to open
+// no sign-in, already holds a copy of the browser's, or its own ran out
+// (one the person made in a window of its own is theirs while it gets in,
+// and other accounts ask). The pages are those a visitor is stopped at,
+// nearest Home first, a few, never the sign-in page itself, which a
+// signed-in browser is sent away from; with none there is nothing to tell
+// a signed-in browser from a visitor's, so null. Never a pattern page,
+// which has no address to open
 export function borrowAim(graph, pictures) {
   const first = (graph?.roles ?? []).find((r) => r.kind !== "context" && r.name !== "guest");
-  if (!first || !(first.signin === "none" || first.borrowed)) return null;
+  if (!first || !(first.signin === "none" || first.signin === "out" || first.borrowed)) return null;
   const deep = (path) => path.split("/").filter(Boolean).length;
-  const paths = [...(pictures?.values() ?? [])].filter((p) => p.role === "guest" && stoppedAtSignin(p) && !/[:*[]/.test(p.path)).map((p) => p.path).sort((a, b) => deep(a) - deep(b) || (a < b ? -1 : 1));
+  const paths = [...(pictures?.values() ?? [])].filter((p) => p.role === "guest" && stoppedAtSignin(p) && !/[:*[]/.test(p.path) && !SIGNIN_PATH.test(p.path)).map((p) => p.path).sort((a, b) => deep(a) - deep(b) || (a < b ? -1 : 1));
   return paths.length ? { who: first.name, paths: paths.slice(0, 4) } : null;
 }
 
@@ -202,7 +218,8 @@ export function brokenOf(graph, pictures) {
     const p = pictures?.get(pictureKey(page.role, page.path));
     let broken = null;
     if (stoppedAtSignin(p)) broken = page.role === "guest" || waiting.has(page.role) ? null : { why: "signin", reason: page.reason };
-    else if (p?.status === "failed") broken = { why: "failed", reason: page.reason };
+    // One that will be tried again by itself stays pending on the tree
+    else if (p?.status === "failed" && !retryable(p)) broken = { why: "failed", reason: page.reason };
     if (broken && page.role === "guest" && opened.has(page.path)) broken = null;
     page.broken = broken;
   }
@@ -299,12 +316,15 @@ export async function takePictures({ baseUrl, targets, out, root = null, setting
   // the pattern pages still waiting for one
   async function picture(role, target, page, answered, notFound, found) {
     const at = new Date().toISOString();
+    // The address it was opened at, kept on a failure too: a pattern page
+    // has it only from a link, and is tried again at it
+    const opened = { url: new URL(target.url, baseUrl).href };
     try {
       await page.goto(new URL(target.url, baseUrl).href, { waitUntil: "domcontentloaded", timeout: 15000 });
       await page.waitForLoadState("networkidle", { timeout: 2000 }).catch(() => {});
       const s = await snapshot(page);
-      const failed = failureOf(s, answered.get(s.path), notFound);
-      if (failed) return { role, path: target.path, status: "failed", reason: failed, at };
+      const failed = failureOf(s, answered.get(s.path), await notFound);
+      if (failed) return { role, path: target.path, status: "failed", reason: failed, ...opened, ...(/^Answered HTTP 5/.test(failed) || failed === DEV_ERROR ? { retry: true } : {}), at };
       if (s.gate) return { role, path: target.path, status: "gate", at };
       // Sent elsewhere: to sign in when a password field or a gate stands
       // where it landed
@@ -334,7 +354,9 @@ export async function takePictures({ baseUrl, targets, out, root = null, setting
       entry.links = [...links].sort();
       return entry;
     } catch (error) {
-      return { role, path: target.path, status: "failed", reason: firstLine(error), at };
+      // A page that didn't load (a timeout, a refused connection, a tab
+      // closed under it) may load next time
+      return { role, path: target.path, status: "failed", reason: firstLine(error), ...opened, retry: true, at };
     }
   }
 
@@ -342,9 +364,12 @@ export async function takePictures({ baseUrl, targets, out, root = null, setting
   // pages open at once
   async function journey(role) {
     const storageState = sessions[role] ?? null;
+    // The saved sign-in as this journey began with it, so a renewal is
+    // only written over that one, never over one saved meanwhile
+    const savedText = typeof storageState === "string" && !borrowed.includes(role) ? await readFile(storageState, "utf8").catch(() => null) : null;
     const context = await browser.newContext({ ...(storageState ? { storageState } : {}), ...contextOptions(settings) });
     const idle = [], workers = new Set();
-    let failure = null;
+    let failure = null, allIn = true;
     const tab = async () => idle.pop() ?? (async () => { const page = await context.newPage(); return { page, answered: watchAnswers(page, baseUrl) }; })();
     try {
       await guard(context);
@@ -356,10 +381,13 @@ export async function takePictures({ baseUrl, targets, out, root = null, setting
       const pending = new Map(mine.filter((t) => !t.url).map((t) => [t.path, t]));
       const queue = mine.filter((t) => t.url);
       if (!queue.length) return;
-      // What the app's not-found screen looks like, once a journey
-      await slot();
-      let notFound;
-      try { const first = await tab(); notFound = await notFoundProbe(first.page, baseUrl); idle.push(first); } finally { freeSlot(); }
+      // What the app's not-found screen looks like, once a journey, looked
+      // at beside its first pages: a page waits for it only once it has
+      // loaded and needs it
+      const notFound = (async () => {
+        await slot();
+        try { const first = await tab(); const probe = await notFoundProbe(first.page, baseUrl); idle.push(first); return probe; } finally { freeSlot(); }
+      })().catch(() => null);
       const found = (route, path) => {
         const waiting = pending.get(route);
         if (!waiting) return;
@@ -382,6 +410,7 @@ export async function takePictures({ baseUrl, targets, out, root = null, setting
             t = await tab();
             onTaking({ role, path: target.path, tab: id });
             const entry = await picture(role, target, t.page, t.answered, notFound, found);
+            if (entry.status !== "captured") allIn = false;
             done.push(entry);
             onPicture(entry);
             onProgress(++count, total, "pages");
@@ -400,7 +429,13 @@ export async function takePictures({ baseUrl, targets, out, root = null, setting
       }
       fill();
       while (workers.size) await Promise.race(workers);
+      await notFound;
       if (failure) throw failure;
+      // A sign-in the person made in a window of its own, renewed by the
+      // app while its pages were pictured: saved as renewed, since a
+      // refresh token is often good once. Only when every page got in, so
+      // a signed-out state is never kept in place of a good one
+      if (savedText && allIn && !stopped()) await keepRenewed(storageState, context, savedText);
     } finally {
       await context.close().catch(() => {});
     }
@@ -415,6 +450,28 @@ export async function takePictures({ baseUrl, targets, out, root = null, setting
     await browser.close().catch(() => {});
   }
   return done;
+}
+
+// The state a context holds now, written over the saved file it began with
+// (savedText) when it differs (0600, whole, under a temporary name). Only
+// a renewal: the file is still the one the pass began with, and every
+// cookie and stored key it held is still there with a value (a sign-out
+// takes them away; a renewal changes them)
+async function keepRenewed(file, context, savedText) {
+  try {
+    const now = await context.storageState({ indexedDB: true });
+    const before = await readFile(file, "utf8");
+    if (before !== savedText) return;
+    const was = JSON.parse(before);
+    const has = (list, name) => list?.some((e) => e.name === name && e.value);
+    if (!(was.cookies ?? []).every((c) => has(now.cookies, c.name))) return;
+    for (const o of was.origins ?? []) if (!(o.localStorage ?? []).every((e) => has(now.origins?.find((x) => x.origin === o.origin)?.localStorage, e.name))) return;
+    const text = JSON.stringify(now, null, 2);
+    if (JSON.stringify(was) === JSON.stringify(now)) return;
+    const tmp = `${file}.${process.pid}.tmp`;
+    await writeFile(tmp, text, { mode: 0o600 });
+    await rename(tmp, file);
+  } catch { /* kept as it was */ }
 }
 
 // The files an entry no longer needs once another replaced it

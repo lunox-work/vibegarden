@@ -13,14 +13,33 @@ function normalizedPath(url, base) {
   return u.pathname.replace(/\/+$/, "") || "/";
 }
 
+// What the screen shows, read in the page in one go: each locator read
+// waited out its own timeout when there was nothing to find (no dialog, no
+// heading), a quarter to half a second a picture
+function readScreen() {
+  const shown = (e) => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0 && getComputedStyle(e).visibility !== "hidden"; };
+  const body = document.body;
+  return {
+    text: body ? body.innerText.slice(0, 1200) : "",
+    heading: document.querySelector("h1,h2,[role=heading]")?.innerText ?? "",
+    dialog: [...document.querySelectorAll("[role=dialog]")].find(shown)?.innerText ?? "",
+    selected: [...document.querySelectorAll('[role="tab"][aria-selected="true"]')].map((e) => e.textContent ?? ""),
+    // Vite's own error over the page: the app didn't build, whatever it answered
+    overlay: !!document.querySelector("vite-error-overlay"),
+  };
+}
 export async function snapshot(page) {
+  // A page moving on (a sign-in redirect) between two reads is read again
+  // once it has landed
+  let seen = await page.evaluate(readScreen).catch(() => null);
+  if (!seen) {
+    await page.waitForLoadState("domcontentloaded", { timeout: 5000 }).catch(() => {});
+    seen = await page.evaluate(readScreen).catch(() => ({ text: "", heading: "", dialog: "", selected: [], overlay: false }));
+  }
   const url = page.url();
-  const text = compact((await page.locator("body").innerText({ timeout: 5000 }).catch(() => "")).slice(0, 1200));
-  const heading = compact(await page.locator("h1,h2,[role=heading]").first().innerText({ timeout: 250 }).catch(() => ""));
-  const dialog = compact(await page.locator("[role=dialog]:visible").first().innerText({ timeout: 250 }).catch(() => ""));
-  const selected = await page.locator('[role="tab"][aria-selected="true"]').allTextContents().catch(() => []);
+  const text = compact(seen.text), heading = compact(seen.heading), dialog = compact(seen.dialog), selected = seen.selected.map(compact);
   const gate = SIGN_IN_GATE.test(text);
-  return { url, path: new URL(url).pathname.replace(/\/+$/, "") || "/", heading, text, dialog, selected: selected.map(compact), gate, key: shortHash([heading, dialog, selected.join("|"), text.slice(0, 500)].join("|"), 12) };
+  return { url, path: new URL(url).pathname.replace(/\/+$/, "") || "/", heading, text, dialog, selected, gate, overlay: !!seen.overlay, key: shortHash([heading, dialog, selected.join("|"), text.slice(0, 500)].join("|"), 12) };
 }
 
 // The last HTTP status each address answered with. A server's error page
@@ -50,8 +69,10 @@ export async function notFoundProbe(page, baseUrl) {
 }
 
 // Why a screen doesn't count as its page opened, or null when it does
+export const DEV_ERROR = "Showed an error from the dev server";
 export function failureOf(s, status, notFound) {
   if (status >= 400) return `Answered HTTP ${status}`;
+  if (s.overlay) return DEV_ERROR;
   // Same screen, or the same not-found heading when a dev overlay or
   // badge changes the rest of the text
   const same = notFound && (s.key === notFound.key || (notFound.heading && s.heading === notFound.heading && NOT_FOUND.test(`${s.heading} ${s.text.slice(0, 300)}`)));

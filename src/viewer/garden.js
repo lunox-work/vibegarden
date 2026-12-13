@@ -38,8 +38,12 @@ const isoAt = (u, v) => ({ x: u - v, y: -(u + v) * ISO });
 // The four sides of a cell, as row and column steps to its neighbour
 const SIDES = { back: [-1, 0], right: [0, 1], front: [1, 0], left: [0, -1] };
 
+// What a journey's tree is built from (buildModel): its own pages and links,
+// and whether it stands in a garden. A tree whose key is the same is kept
+const treeKey = (name) => JSON.stringify([graph.roles.length > 1, graph.nodes.filter((n) => n.role === name && n.type === "page"), (graph.edges ?? []).filter((e) => e.role === name)]);
 // Cells and places, from every journey's model. The anchored tree's is
-// `model` itself; the others' are kept while the graph is the same one
+// `model` itself; the others' are kept while their own pages are the same,
+// and move into their new shape when they change (reshape.js)
 function layoutGarden() {
   if (graph.roles.length < 2) {
     garden = null;
@@ -47,15 +51,28 @@ function layoutGarden() {
     renderSigns();
     return;
   }
-  const kept = garden?.graph === graph ? garden.models : new Map();
+  const kept = garden?.models ?? new Map(), now = moveStart();
   const models = new Map(), plots = [];
   for (const r of journeyOrder(graph.roles)) {
     const user = journeyUser(r);
     let plot = plots.find((p) => p.user === user);
     if (!plot) plots.push((plot = { user, trees: [], cells: [] }));
-    const m = r.name === role ? model : kept.get(r.name) ?? buildModel(r.name);
+    const before = garden?.trees.find((t) => t.role === r.name);
+    let m = r.name === role ? model : null, fx = null;
+    if (!m) {
+      const key = treeKey(r.name), old = kept.get(r.name);
+      if (old?.key === key) { m = old; fx = before?.fx ?? null; }
+      else {
+        m = buildModel(r.name);
+        m.key = key;
+        // A tree in view that changed moves into its new shape, from the
+        // frame on screen if it was already moving
+        const from = before?.fx?.last ?? old;
+        if (from && !from.empty && !m.empty && RESHAPE_MS) fx = reshapeOf(r.name, from, m, now, before?.fx ?? null);
+      }
+    }
     models.set(r.name, m);
-    plot.trees.push({ role: r.name, user, state: journeyState(r), label: r.label ?? roleLabel(r), blocked: r.status === "blocked", model: m, span: m.empty ? EMPTY_SPAN : m.bounds, plot, alpha: 1 });
+    plot.trees.push({ role: r.name, user, state: journeyState(r), label: r.label ?? roleLabel(r), blocked: r.status === "blocked", model: m, fx, span: m.empty ? EMPTY_SPAN : m.bounds, plot, alpha: 1 });
   }
   // One user's trees one after another, laid on the grid back and forth
   // along its rows, so each is next to the one before it: a user's cells
@@ -72,7 +89,10 @@ function layoutGarden() {
   // clear of the other's foot and sign
   const reach = Math.max(...trees.map((t) => Math.max(-t.span.minX, t.span.maxX)));
   const tall = Math.max(...trees.map((t) => t.span.maxY - (t.model.low ?? 0)));
-  const L = Math.max(reach * 1.45 + 60, tall * 1.22), T = L * 0.06;
+  // The cells only ever grow while the same journeys stand in them, so a
+  // tree that shrinks never pulls the whole garden in after it
+  const same = garden && garden.trees.length === trees.length && garden.trees.every((t, i) => t.role === trees[i].role);
+  const L = Math.max(reach * 1.45 + 60, tall * 1.22, same ? garden.cell : 0), T = L * 0.06;
   trees.forEach((t, i) => {
     const r = Math.floor(i / cols), c = r % 2 ? cols - 1 - (i % cols) : i % cols;
     const cell = { r, c, tree: t, user: t.user };
@@ -225,7 +245,7 @@ function leaveTree() {
 function withTree(t, now, fn) {
   const m = model, cx = cam.x, cy = cam.y, host = leafHost;
   const anchored = t.role === role, d = relOf(t);
-  model = anchored ? (reshapeFx ? reshapeFrame(now) ?? m : m) : t.model;
+  model = anchored ? (reshapeFx ? reshapeFrame(now) ?? m : m) : t.fx ? blendFrame(t.fx, now) ?? ((t.fx = null), t.model) : t.model;
   leafHost = anchored ? m : t.model;
   cam.x = cx - d.x; cam.y = cy - d.y;
   ctx.setTransform(DPR, 0, 0, DPR, 0, 0);

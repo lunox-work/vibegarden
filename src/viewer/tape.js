@@ -32,21 +32,47 @@ function tapeBounds(b) {
   const g = tapeSize();
   return { minX: Math.min(b.minX, g.left.x - g.h), maxX: Math.max(b.maxX, g.right.x + g.h), minY: Math.min(b.minY, g.front.y - g.h * 0.6), maxY: b.maxY };
 }
+// How strongly each journey's tape shows: it fades in when a journey comes
+// to need a sign-in and out when one gets in, rather than coming and going
+// at a stroke. A tree seen for the first time has it as it is
+const tapeFade = new Map();
+function tapeAlpha() {
+  if (!model || model.empty) return 0;
+  const on = taped(model.role) ? 1 : 0, now = performance.now();
+  let f = tapeFade.get(model.role);
+  if (!f) tapeFade.set(model.role, (f = { a: on, t: now }));
+  const dt = Math.min(now - f.t, 100);
+  f.t = now;
+  f.a = reduceMotion ? on : on > f.a ? Math.min(on, f.a + dt / 340) : Math.max(on, f.a - dt / 260);
+  if (f.a !== on) treeNeedsPaint = true;
+  return f.a;
+}
+// Runs draw at the tape's strength, if it shows at all
+function withTapeAlpha(draw) {
+  const a = tapeAlpha();
+  if (a <= 0) return;
+  if (a >= 1) { draw(); return; }
+  ctx.save();
+  ctx.globalAlpha *= a;
+  try { draw(); } finally { ctx.restore(); }
+}
 function drawTapeBehind(px) {
-  if (!tapeShown()) return;
-  const g = tapeSize();
-  tapeStake(g.back, g, px);
-  tapeRun(g.left, g.back, g, px, true);
-  tapeRun(g.back, g.right, g, px, true);
+  withTapeAlpha(() => {
+    const g = tapeSize();
+    tapeStake(g.back, g, px);
+    tapeRun(g.left, g.back, g, px, true);
+    tapeRun(g.back, g.right, g, px, true);
+  });
 }
 function drawTapeFront(px) {
-  if (!tapeShown()) return;
-  const g = tapeSize();
-  tapeStake(g.left, g, px);
-  tapeStake(g.right, g, px);
-  tapeRun(g.left, g.front, g, px, false);
-  tapeRun(g.front, g.right, g, px, false);
-  tapeStake(g.front, g, px);
+  withTapeAlpha(() => {
+    const g = tapeSize();
+    tapeStake(g.left, g, px);
+    tapeStake(g.right, g, px);
+    tapeRun(g.left, g.front, g, px, false);
+    tapeRun(g.front, g.right, g, px, false);
+    tapeStake(g.front, g, px);
+  });
 }
 // A slim post, its lit side to the right, with a little shade at its foot
 function tapeStake(p, g, px) {
@@ -109,7 +135,7 @@ function tapeAims(name) {
 // The Chrome window, for a whole journey: opened on the first page its
 // sign-in is judged by, and said under the journey's button
 async function tapeWindow(name) {
-  const say = tapesBox.querySelector(`.tape[data-role="${name}"] .tape-say`);
+  const say = tapesBox.querySelector(`.tape:not(.going)[data-role="${name}"] .tape-say`);
   if (say) mendTell(say, MEND_WORDS.waiting, true);
   const [path, ...paths] = tapeAims(name);
   const answer = await mendCall("signin", { who: name, path, paths });
@@ -120,17 +146,25 @@ async function tapeWindow(name) {
 const tapeUses = (name) => !!LIVE?.take && graph.borrowing === "off" && borrowRole()?.name === name;
 function renderTapes() {
   const trees = garden ? garden.trees.filter((t) => taped(t.role)) : [];
-  const key = JSON.stringify(trees.map((t) => [t.role, t.user, t.label, graph.roles.find((r) => r.name === t.role)?.signin, !!LIVE?.mend, tapeUses(t.role)]));
+  const keyOf = (t) => JSON.stringify([t.role, t.user, t.label, graph.roles.find((r) => r.name === t.role)?.signin, !!LIVE?.mend, tapeUses(t.role)]);
+  const key = JSON.stringify(trees.map(keyOf));
   // Behind the tape the open tree's labels take no pointer and no focus
   pointsLayer.inert = taped(role);
   app.toggleAttribute("data-taped", taped(role));
   if (tapesBox.dataset.key !== key) {
     tapesBox.dataset.key = key;
-    tapesBox.replaceChildren();
+    // Each journey's button is built again only when its own words change,
+    // without coming in again; one no longer needed fades out
+    const had = new Map([...tapesBox.querySelectorAll(":scope > .tape:not(.going)")].map((b) => [b.dataset.role, b]));
     for (const t of trees) {
+      const was = had.get(t.role);
+      had.delete(t.role);
+      if (was?.dataset.key === keyOf(t)) continue;
       const r = graph.roles.find((x) => x.name === t.role);
       const box = el("div", "tape");
       box.dataset.role = t.role;
+      box.dataset.key = keyOf(t);
+      if (was) box.classList.add("kept");
       box.setAttribute("role", "group");
       box.setAttribute("aria-label", `${t.label}: needs a sign-in`);
       const ask = el("div", "tape-ask");
@@ -174,7 +208,15 @@ function renderTapes() {
       // The ask's own: a press on it never pans the garden or flies into a tree
       for (const type of ["pointerdown", "click", "dblclick"]) ask.addEventListener(type, (e) => e.stopPropagation());
       box.append(ask);
-      tapesBox.append(box);
+      // In the old one's place: a box moved in the page would come in again
+      const focused = was?.contains(document.activeElement);
+      if (was) was.replaceWith(box); else tapesBox.append(box);
+      if (focused) box.querySelector("button")?.focus();
+    }
+    for (const gone of had.values()) {
+      gone.classList.add("going");
+      gone.inert = true;
+      setTimeout(() => gone.remove(), reduceMotion ? 0 : 260);
     }
     tapeHeard();
   }

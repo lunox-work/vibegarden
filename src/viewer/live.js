@@ -26,8 +26,12 @@ function applyGraph(next) {
   // joined, needing a sign-in): out to the whole garden, where the viewer
   // would have opened, unless the person is busy in the tree
   if (alone && garden && mode === "tree" && !selected && !moved) leaveTree();
-  // The other trees may have grown: the whole garden still fits
-  if (gardenView && mode === "tree" && !userMovedCamera && !camAnim && !reshapeFx) { Object.assign(cam, gardenFit()); positionPoints(); }
+  // The other trees may have grown: the camera glides to where the whole
+  // garden fits, carrying on from any move under way
+  if (gardenView && mode === "tree" && !userMovedCamera && !reshapeFx) {
+    const goal = gardenFit(), now = camAnim ? camGoal(camAnim) : cam;
+    if (Math.abs(goal.x - now.x) * goal.k > 0.5 || Math.abs(goal.y - now.y) * goal.k > 0.5 || Math.abs(Math.log(goal.k / now.k)) > 1e-3) flyTo(goal, 700);
+  }
   renderHeadline();
   if (trafficOn) renderTraffic();
   retryHashOpen();
@@ -40,8 +44,18 @@ function applyGraph(next) {
 // Sitemap its rows, an open page its frame and Details, and the camera its
 // place when the user put it there. Only what changed is redrawn
 const pageKey = (n) => (n ? JSON.stringify(n) : "");
-function refreshRole({ from, camFrom, moved, growing, grew, rolesChanged }) {
-  const old = model, openKey = pageKey(replay?.target), running = reshapeFx;
+function refreshRole(how) {
+  const running = reshapeFx;
+  try { refreshTree(how, running); }
+  finally {
+    // New labels come in once the tree lands (syncPoints), with any that a
+    // move cut short was still holding back
+    if (running?.then && !reshapeFx) requestAnimationFrame(running.then);
+    showFresh();
+  }
+}
+function refreshTree({ from, camFrom, moved, growing, grew, rolesChanged }, running) {
+  const old = model, openKey = pageKey(replay?.target), camWas = camAnim;
   // The garden is laid out again round the new tree; the camera keeps the
   // open tree where it was on screen as its place in the garden moves
   const at0 = anchorAt();
@@ -88,7 +102,8 @@ function refreshRole({ from, camFrom, moved, growing, grew, rolesChanged }) {
   }
   const flying = !!camAnim && performance.now() < treeMotionEnd;
   if (first) { growStart = performance.now(); camAnim = null; Object.assign(cam, treeView()); positionPoints(); return; }
-  if (growing) { growStart = grew; if (!moved && !flying) { camAnim = null; Object.assign(cam, treeView()); } positionPoints(); return; }
+  // Still growing: the camera glides on to fit the bigger tree
+  if (growing) { growStart = grew; if (!moved && !flying) flyTo(treeView(), 600); positionPoints({ decide: !camAnim }); return; }
   // The same shape (a picture or a status changed): nothing moves, and a
   // move already under way carries on to the same place
   if (sameShape(old, model)) {
@@ -101,8 +116,9 @@ function refreshRole({ from, camFrom, moved, growing, grew, rolesChanged }) {
   // where they are on screen now
   if (moved) { camAnim = null; Object.assign(cam, camFrom); }
   else if (!flying) { camAnim = null; Object.assign(cam, treeView()); }
-  startReshape(from, camFrom);
-  positionPoints();
+  startReshape(from, camFrom, running, moved ? null : camWas);
+  // Labels are laid out for where the move lands (draw-tree.js)
+  positionPoints({ decide: !camAnim });
 }
 // Two trees with every page in the same place at the same girth
 function sameShape(a, b) {
@@ -116,7 +132,7 @@ function sameShape(a, b) {
 
 // The picture pass under way, from a snapshot: drawn on the tree (the pages
 // being pictured, every journey's and every branch's at once, show their
-// leaves in outline and their labels say so) and in the chip over it
+// leaves in outline and their labels say so)
 function setTaking(p) {
   const was = liveTaking;
   if (!p || typeof p !== "object") liveTaking = null;
@@ -132,12 +148,14 @@ function setTaking(p) {
   }
   treeNeedsPaint = true;
   markTaking();
-  renderGrowing();
 }
 
 // One snapshot: the stage line always; the tree only when the graph changed
 function receive(snapshot) {
   if (LIVE?.dev && snapshot.dev && snapshot.dev !== LIVE.dev) { devReload(); return; }
+  // A restarted dev server has new tokens: Sign in, this browser's sign-in
+  // and the agent keep working on this page without a reload
+  for (const [name, token] of Object.entries(snapshot.tokens ?? {})) if (LIVE?.[name] && typeof token === "string") LIVE[name].token = token;
   devReceive(snapshot);
   const stageChanged = (snapshot.stage ?? null) !== liveStage || (snapshot.notice ?? null) !== liveNotice;
   liveStage = snapshot.stage ?? null;

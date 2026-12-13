@@ -57,7 +57,7 @@ function openSheet(name) {
   for (const type of ["pointerdown", "click", "dblclick", "wheel"]) box.addEventListener(type, (e) => e.stopPropagation());
   box.addEventListener("keydown", (e) => { if (e.key === "Escape") { e.stopPropagation(); closeSheet(); } });
   app.append(box);
-  sheet = { who: name, path, box, body, frame, say, tab: null, busy: false, was: document.activeElement, timer: setInterval(sheetLook, 1200) };
+  sheet = { who: name, path, box, body, frame, say, tab: null, busy: false, was: document.activeElement, kept: sheetKept(), timer: setInterval(sheetLook, 1200) };
   frame.addEventListener("load", sheetLook);
   close.focus();
 }
@@ -93,18 +93,32 @@ async function sheetLook() {
   s.busy = true;
   const answer = await borrowOffer({ use: true });
   s.busy = false;
-  if (sheet === s && answer?.took) closeSheet({ done: true });
+  if (sheet !== s) return;
+  if (answer?.took) { closeSheet({ done: true }); return; }
+  // Signed in here since the sheet opened, judged, and still kept out:
+  // said, so the sheet isn't a wait for nothing (said nothing before the
+  // person has done anything, or while there is nothing to judge it by)
+  if (answer?.ok && answer.who && sheetKept() !== s.kept) mendTell(s.say, MEND_WORDS.stillOut);
 }
+// The session the browser holds for the app here, to tell a sign-in made
+// in the sheet from what was there when it opened (not the app's other
+// keys, which its sign-in page may write as it loads)
+const sheetKept = () => sessionKept();
 // The frame can't show this sign-in: a tab of this browser can, opened by
-// the person's own press
+// the person's own press. A garden on another port than the app's (the
+// proxy's) can't read what such a sign-in brings back to the app's own
+// port, so there it is the separate window
+const sheetElsewhere = () => !!TAKE?.appPort && TAKE.appPort !== (location.port || (location.protocol === "https:" ? "443" : "80"));
 function sheetAway() {
   const s = sheet;
   if (!s?.frame) return;
   s.frame.remove();
   s.frame = null;
-  const note = el("div", "sheet-away"), go = el("button", "copy mend-b primary", SHEET_WORDS.tab);
+  const elsewhere = sheetElsewhere();
+  const note = el("div", "sheet-away"), go = el("button", "copy mend-b primary", elsewhere ? SHEET_WORDS.window : SHEET_WORDS.tab);
   go.type = "button";
   go.addEventListener("click", () => {
+    if (elsewhere) { const who = s.who; closeSheet(); tapeWindow(who); return; }
     if (s.tab && !s.tab.closed) { try { s.tab.focus(); } catch {} return; }
     s.tab = window.open(location.origin + s.path, "_blank");
     if (s.tab) mendTell(s.say, SHEET_WORDS.tabbed, true);

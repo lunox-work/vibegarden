@@ -45,7 +45,7 @@ stage.addEventListener("pointermove", (e) => {
     cam.x = pinch.anchor.x - (mid.x - W / 2) / cam.k;
     cam.y = pinch.anchor.y + (mid.y - H / 2) / cam.k;
     settleOnFit(pinch.k0);
-    positionPoints();
+    pointsFollow();
     return;
   }
   if (!drag) return;
@@ -53,7 +53,7 @@ stage.addEventListener("pointermove", (e) => {
   if (!drag.moved && Math.hypot(dx, dy) < 3) return;
   drag.moved = true; stage.classList.add("dragging"); camAnim = null; userMovedCamera = true;
   cam.x = drag.cx - dx / cam.k; cam.y = drag.cy + dy / cam.k;
-  positionPoints();
+  pointsFollow();
 });
 const endDrag = (e) => {
   pointers.delete(e.pointerId);
@@ -95,7 +95,7 @@ stage.addEventListener("wheel", (e) => {
   camAnim = null; userMovedCamera = true;
   const r = stage.getBoundingClientRect();
   zoomAt(e.clientX - r.left, e.clientY - r.top, cam.k * Math.exp(-e.deltaY * 0.0015));
-  positionPoints();
+  pointsFollow();
 }, { passive: false });
 // Back out to the whole tree, or the whole garden in its view
 function fitTree() {

@@ -35,6 +35,7 @@ const frameFor = (step) => withLiveFrame(pictureFrame(step), step.node);
 function pictureFrame(step) {
   const { node } = step;
   const f = el("div", `frame page ${node.status}`);
+  f.dataset.node = node.id;
   const sized = sizedShot(node);
   if (screenSize !== "desktop") f.classList.add(`size-${screenSize}`);
   const sketch = (missing = false) => {
@@ -69,10 +70,31 @@ function renderSnapshot() {
   const step = replay.steps[replay.i];
   // A page with no other size to show opens at desktop
   if (screenSize !== "desktop" && !hasSizes(step.node) && !liveCan(step.node)) screenSize = "desktop";
-  const f = frameFor(step);
+  const f = frameFor(step), was = $("view").firstElementChild;
   // A live frame kept at another size stays where it is: moving it reloads it
-  if (f !== $("view").firstElementChild) $("view").replaceChildren(f);
+  if (f !== was) showFrame(f, was);
   markReplayStep();
+}
+// A new picture of the page on screen (a live garden took it again) waits
+// for its image to be ready, the old one showing until then, so the page
+// never flashes blank. Anything else is shown at once
+function showFrame(f, was) {
+  clearTimeout(showFrame.wait);
+  const turn = (showFrame.turn = {});
+  const img = f.querySelector(":scope > img"), old = was?.querySelector?.(":scope > img");
+  const same = !!was && was.dataset.node === f.dataset.node && was.className === f.className;
+  if (!img || !old || !same || img.complete || old.getAttribute("src") === img.getAttribute("src") || typeof img.decode !== "function") {
+    $("view").replaceChildren(f);
+    return;
+  }
+  const swap = () => {
+    if (showFrame.turn !== turn) return;
+    clearTimeout(showFrame.wait);
+    if ($("view").firstElementChild === was) $("view").replaceChildren(f);
+  };
+  img.decode().then(swap, swap);
+  // Never longer than a moment
+  showFrame.wait = setTimeout(swap, 1500);
 }
 // Desktop, Tablet and Phone over a page pictured at those sizes, or live
 function markSizes(s) {

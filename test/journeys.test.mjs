@@ -63,6 +63,7 @@ test("a screen counts as its page opened unless the server refused it or the app
   const notFound = screen({ path: "/__nope", heading: "Page not found", text: "Page not found Go home", key: "nf1" });
   assert.equal(failureOf(screen(), 200, notFound), null);
   assert.equal(failureOf(screen(), 500, null), "Answered HTTP 500");
+  assert.equal(failureOf({ ...screen(), overlay: true }, 200, null), "Showed an error from the dev server", "Vite's error over the page");
   assert.equal(failureOf(screen({ key: "nf1" }), 200, notFound), "Showed the app's not-found page");
   assert.equal(failureOf(screen({ heading: "Page not found", text: "Page not found Go home [dev badge]", key: "nf2" }), 200, notFound), "Showed the app's not-found page", "the same heading under a dev overlay");
   assert.equal(failureOf(screen({ path: "/404", key: "nf1" }), 200, notFound), null, "a route named for the not-found page keeps it");

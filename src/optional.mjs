@@ -41,25 +41,55 @@ async function runtimeLoader(dir) {
   return import(pathToFileURL(file).href);
 }
 
-// Runs a command and resolves with its exit code and the end of its output
-export function runQuietly(command, args, { cwd } = {}) {
+// How long an install may run before it is stopped, and how often a
+// long one says it is still going
+export const INSTALL_TIMEOUT_MS = 5 * 60_000;
+export const STILL_EVERY_MS = 10_000;
+export const stillInstalling = (seconds) => `Still installing… ${seconds} s`;
+
+// Runs a command and resolves with its exit code and the end of its output.
+// One still running after timeoutMs is stopped and resolves with timedOut
+// (null: never stopped);
+// still(seconds) is called every STILL_EVERY_MS while it runs
+export function runQuietly(command, args, { cwd, timeoutMs = INSTALL_TIMEOUT_MS, still = null, everyMs = STILL_EVERY_MS } = {}) {
   return new Promise((done) => {
-    let tail = "";
+    let tail = "", timedOut = false, finished = false;
     const keep = (chunk) => { tail = (tail + chunk).slice(-4000); };
-    // Windows finds npm.cmd, pnpm.cmd and the like only through a shell
+    // Windows finds npm.cmd, pnpm.cmd and the like only through a shell, which
+    // reads ^ and other characters as its own: each argument goes in quotes
     const shell = process.platform === "win32" && !/[\\/]/.test(command);
-    const child = spawn(command, args, { cwd, stdio: ["ignore", "pipe", "pipe"], shell });
+    const child = spawn(command, shell ? args.map(windowsQuote) : args, { cwd, stdio: ["ignore", "pipe", "pipe"], shell });
+    const started = Date.now();
+    const ticking = still ? setInterval(() => still(Math.round((Date.now() - started) / 1000)), everyMs) : null;
+    const timer = timeoutMs == null ? null : setTimeout(() => { timedOut = true; child.kill(); }, timeoutMs);
+    const finish = (result) => {
+      if (finished) return;
+      finished = true;
+      clearInterval(ticking);
+      clearTimeout(timer);
+      done(timedOut ? { ...result, code: null, timedOut: true } : result);
+    };
     child.stdout.on("data", keep);
     child.stderr.on("data", keep);
-    child.on("error", (error) => done({ code: null, tail: error.message }));
-    child.on("close", (code) => done({ code, tail }));
+    child.on("error", (error) => finish({ code: null, tail: error.message }));
+    child.on("close", (code) => finish({ code, tail }));
   });
+}
+// An argument cmd.exe passes on as it is: in double quotes when it holds
+// anything but plain letters, digits and - . / : = @ _
+export const windowsQuote = (arg) => (/^[\w\-.\/:=@]+$/.test(arg) ? arg : `"${arg.replace(/"/g, '""')}"`);
+
+// Why a command run with runQuietly didn't finish: "npm exited with 1",
+// "npm couldn't start", "npm took longer than 5 minutes"
+export function whyStopped({ code, timedOut }, name) {
+  if (timedOut) return `${name} took longer than ${Math.round(INSTALL_TIMEOUT_MS / 60_000)} minutes`;
+  return code === null ? `${name} couldn't start` : `${name} exited with ${code}`;
 }
 
 export const lastLines = (text, n = 5) => text.trim().split("\n").slice(-n).map((line) => `  ${line}`).join("\n");
 
-async function npmInstall(dir, spec) {
-  return runQuietly("npm", ["install", "--no-audit", "--no-fund", "--loglevel=error", spec], { cwd: dir });
+async function npmInstall(dir, spec, { still = null } = {}) {
+  return runQuietly("npm", ["install", "--no-audit", "--no-fund", "--loglevel=error", spec], { cwd: dir, still });
 }
 
 const from = new Map(); // package → "own" or the runtime folder it loaded from
@@ -82,9 +112,10 @@ export async function optionalImport(specifier, { say = stderr, install = npmIns
     if (!installing.has(dir + name)) {
       installing.set(dir + name, (async () => {
         say(`Installing ${wanted.label} ${wanted.why} (once)…`);
-        const { code, tail } = await install(dir, `${name}@${wanted.range}`);
+        const result = await install(dir, `${name}@${wanted.range}`, { still: (seconds) => say(stillInstalling(seconds)) });
+        const { code, tail = "" } = result;
         if (code !== 0) {
-          const why = code === null ? "npm couldn't start" : `npm exited with ${code}`;
+          const why = whyStopped(result, "npm");
           throw new Error(`Couldn't install ${wanted.label}: ${why}. Install ${name} next to vibegarden and run it again.${tail.trim() ? `\n${lastLines(tail)}` : ""}`);
         }
       })().finally(() => installing.delete(dir + name)));

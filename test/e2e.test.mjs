@@ -20,6 +20,7 @@ import { promisify } from "node:util";
 import { launchBrowser } from "../src/browser.mjs";
 import { startProxy } from "../src/host/proxy.mjs";
 import { openSignin } from "../src/signin.mjs";
+import { TAKE_HEADER } from "../src/host/take.mjs";
 import { tempFolder } from "./fixtures/folder.mjs";
 import { E2E_PAGES, E2E_PASSWORD, serveE2eApp, typeSignin, writeE2eApp } from "./fixtures/e2e-app.mjs";
 
@@ -114,7 +115,7 @@ test("a whole run: the command, the live garden's trees, and a sign-in from the 
   assert.deepEqual(errors, []);
 });
 
-test("a browser already signed in to the app: the garden takes its sign-in with no click, says so, and lets go of it when asked", { timeout: 240000 }, async (t) => {
+test("a browser already signed in to the app: the garden takes its sign-in with no click and no words, and lets go of it when asked", { timeout: 240000 }, async (t) => {
   const root = await tempFolder(t, "e2e-app");
   const out = await tempFolder(t, "e2e-out");
   const sessions = await tempFolder(t, "e2e-sessions");
@@ -151,15 +152,16 @@ test("a browser already signed in to the app: the garden takes its sign-in with 
   assert.deepEqual(windows, [], "no window, no button");
   assert.deepEqual((await readdir(join(sessions, basename(root)))).sort(), ["member.borrowed", "member.json"]);
   assert.equal((await stat(join(sessions, basename(root), "member.json"))).mode & 0o777, 0o600, "kept as privately as any sign-in");
-  await page.waitForFunction(() => !document.querySelector(".tape") && document.getElementById("borrowed").classList.contains("on"), null, { timeout: 15000 });
-  assert.equal(await page.locator("#borrowed span").textContent(), "Using this browser’s sign-in for Member’s pages.");
+  await page.waitForFunction(() => !document.querySelector(".tape"), null, { timeout: 15000 });
 
-  // Don't use it: the copy goes and the tape asks, with this browser's sign-in one press away
-  await page.locator("#borrowed").getByRole("button", { name: "Don’t use it" }).click();
+  // Taking turned off (the host's drop, which the garden no longer offers
+  // a button for): the copy goes and the tape asks, with this browser's
+  // sign-in one press away
+  const dropped = await fetch(`${proxy.address}/vibegarden/signin/drop`, { method: "POST", headers: { "content-type": "application/json", [TAKE_HEADER]: proxy.host.take.token }, body: JSON.stringify({ who: "member" }) });
+  assert.equal(dropped.status, 200);
   await until("the copy dropped", async () => role().signin === "none" && !(await readdir(join(sessions, basename(root)))).includes("member.json"));
   const tape = page.locator('.tape[data-role="member"]');
   await tape.locator(".tape-go").waitFor({ timeout: 15000 });
-  assert.equal(await page.evaluate(() => document.getElementById("borrowed").classList.contains("on")), false);
   await page.reload();
   await tape.locator(".tape-go").waitFor({ timeout: 15000 });
   await page.waitForTimeout(1500);
@@ -211,6 +213,6 @@ test("signing in without leaving the garden: the tape's Sign in opens the app's 
   assert.equal(member.get("/dashboard").broken, null);
   assert.deepEqual(windows, [], "no window");
   assert.equal(page.context().pages().length, 1, "and no tab");
-  await page.waitForFunction(() => !document.querySelector(".tape") && document.getElementById("borrowed").classList.contains("on"), null, { timeout: 15000 });
+  await page.waitForFunction(() => !document.querySelector(".tape"), null, { timeout: 15000 });
   assert.deepEqual(errors, []);
 });

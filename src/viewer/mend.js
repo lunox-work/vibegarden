@@ -136,6 +136,9 @@ function mendActions(n) {
   }
   // A sign-in under way, or just finished, for this page
   if (mendLive && mendLive.path === page.path) mendTell(say, mendSaid(mendLive), mendLive.state === "waiting");
+  // Nothing to do here (a saved file's page with no picture): no block,
+  // so the card ends with its note rather than a rule over nothing
+  if (!box.children.length && !say.textContent) return null;
   box.append(say);
   return box;
 }
@@ -175,7 +178,11 @@ function placeMend() {
   const n = mendOn;
   const anchor = n?.el?.firstChild;
   if (!anchor?.isConnected) return;
-  const s = stage.getBoundingClientRect(), a = anchor.getBoundingClientRect();
+  const s = stage.getBoundingClientRect(), r = anchor.getBoundingClientRect();
+  // The label with the line under it (its status and address), which
+  // hangs below the label's own box
+  const more = anchor.querySelector(".more");
+  const a = { left: r.left, right: r.right, top: r.top, bottom: Math.max(r.bottom, more ? more.getBoundingClientRect().bottom + 3 : r.bottom) };
   const w = mendCard.offsetWidth, h = mendCard.offsetHeight, left = n.el.classList.contains("left");
   // A potted page's card stands beside its label, away from its stem and
   // clear of the pot below, where there is room

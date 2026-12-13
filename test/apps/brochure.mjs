@@ -1,6 +1,7 @@
 // 1. A brochure site in Astro: a handful of pages from src/pages, a blog
 // with a post page by its slug, a press page nothing links to, and the
-// site's own 404 page. No sign-in: one journey, the Visitor's.
+// site's own 404 page, which is not a page of the tree. No sign-in: one
+// journey, the Visitor's.
 import { serveSite, writeApp } from "./site.mjs";
 
 const routes = [
@@ -35,7 +36,7 @@ export default {
     guest: {
       opened: ["/", "/about", "/blog", "/blog/:slug", "/contact", "/pricing"],
       pending: [],
-      fallen: { "/404": "failed" },
+      fallen: {},
       pot: ["/press"],
     },
   },

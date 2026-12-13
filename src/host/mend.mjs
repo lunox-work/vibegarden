@@ -36,6 +36,9 @@ export function createMend({ repo, garden, push = () => {}, openSignin = openSig
   const token = randomBytes(16).toString("hex");
   let state = null, running = null;
   const set = (next) => { state = next; push(); };
+  // A garden grown again from nothing (the Dev panel's start from zero)
+  // starts with nothing said about a sign-in that was over before it
+  garden.subscribe?.((s) => { if (!s.graph && state && state.state !== "waiting") set(null); });
 
   const pageOfApp = (path) => typeof path === "string" && path.startsWith("/") && !path.startsWith("//") && path.length <= 2048;
   async function signin({ who, path, paths = [] }) {
@@ -45,7 +48,7 @@ export function createMend({ repo, garden, push = () => {}, openSignin = openSig
     const app = await garden.appAddress?.();
     if (!app) return { status: 409, body: { ok: false, message: NOT_RUNNING } };
     set({ who, path, state: "waiting", opens: null, message: null });
-    running = openSignin({ repo, app, who, path, also: paths })
+    running = openSignin({ repo, app, who, path, also: paths, settings: garden.state?.settings ?? null })
       .then(async ({ opens }) => {
         set({ who, path, state: "done", opens, message: null });
         await garden.signedIn?.();

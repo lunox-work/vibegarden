@@ -120,6 +120,9 @@ function setRole(name, { keep = false } = {}) {
   if (name !== role) forgetTree(role);
   role = name;
   model = buildModel(role);
+  // Grown afresh, the garden is laid out afresh: its cells as big as its
+  // trees need now, not as big as they once were (layoutGarden)
+  if (!keep && garden) garden.cell = 0;
   layoutGarden();
   reshapeFx = null;
   buildSections();
@@ -130,7 +133,8 @@ function setRole(name, { keep = false } = {}) {
   const rs = graph.roles.find((r) => r.name === role);
   $("stageNote").textContent = rs?.reason ? `${rs.reason}.` : "";
   renderJourneys();
-  if (!keep) growStart = performance.now();
+  // A tree grown afresh grows, garden and all: no tree there is moving
+  if (!keep) { growStart = performance.now(); for (const t of garden?.trees ?? []) t.fx = null; }
   buildPoints();
   setMode("tree");
   renderOutline();

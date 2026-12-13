@@ -73,7 +73,9 @@ async function writeWhole(path, text) {
   await rename(tmp, path);
 }
 
-export async function run(opt, { progress = progressLine() } = {}) {
+// keep: the garden stays open, to go live with (returned as garden); its
+// pictures wait for appUrl() to name the app
+export async function run(opt, { progress = progressLine(), keep = false, appUrl = null } = {}) {
   const repo = await realpath(resolve(opt.repo)), name = basename(resolve(opt.repo));
   const out = await physicalPath(resolve(opt.out || defaultOut(opt.repo)));
   const fromRepo = relative(repo, out);
@@ -82,15 +84,22 @@ export async function run(opt, { progress = progressLine() } = {}) {
   const configured = await journeyRoles(opt.repo, opt.config);
 
   // The engine a live garden starts from: the same pages, with the pictures
-  // a live garden already took of them. This run opens no browser
-  const garden = createGarden({ repo, app: opt.app, out, name, configRoles: configured,
+  // a live garden already took of them. This run opens no browser; a kept
+  // garden is the live one, so the code is read once and --config holds
+  const live = keep ? { appUrl, timings: (await import("./host/dev.mjs")).devToolsOn() } : {};
+  const garden = createGarden({ repo, app: opt.app, out, name, configRoles: configured, ...live,
     onStage: (text) => { if (Object.values(STAGES).includes(text)) progress.say(text); } });
-  const graph = await garden.start();
-  garden.close();
-  await mkdir(out, { recursive: true });
-  await writeWhole(join(out, "flow.json"), JSON.stringify(graph, null, 2) + "\n");
-  await writeWhole(join(out, "index.html"), renderHtml(graph));
-  return { out, graph };
+  try {
+    const graph = await garden.start();
+    await mkdir(out, { recursive: true });
+    await writeWhole(join(out, "flow.json"), JSON.stringify(graph, null, 2) + "\n");
+    await writeWhole(join(out, "index.html"), renderHtml(graph));
+    if (!keep) garden.close();
+    return keep ? { out, graph, garden } : { out, graph };
+  } catch (error) {
+    garden.close();
+    throw error;
+  }
 }
 
 // Journeys grouped by who, as the viewer's picker shows them:
@@ -142,14 +151,34 @@ export function runJson({ out, graph }) {
   };
 }
 
+// The picture browser, readied by the person's own command as init readies
+// it: Playwright and Chromium install here, once, and the garden that found
+// none takes its pictures when they are there. A failure is said and the
+// garden goes on without pictures
+export function readyPictures(garden, { launch = null, say = (line) => process.stderr.write(line + "\n") } = {}) {
+  return (async () => {
+    launch ??= (await import("./browser.mjs")).launchBrowser;
+    const browser = await launch({ say });
+    await browser.close();
+    garden.browserReady?.();
+  })().catch((error) => {
+    const first = String(error?.message ?? error).split("\n")[0].trim();
+    say(`Couldn't get the browser ready: ${/[.!?]$/.test(first) ? first : `${first}.`} The garden has no pictures until it is: stop it and run vibegarden again to try once more.`);
+  });
+}
+
 // The live garden in front of the running app, until stopped. A port that
-// already serves a garden is opened, not fought over
-async function goLive(opt, dir, out) {
-  const { startProxy, servesGarden } = await import("./host/proxy.mjs");
+// already serves a garden is opened, not fought over. live: the run's garden
+// and the holder its appUrl reads
+async function goLive(opt, dir, { out, garden }, live, app) {
+  const { startProxy, servesGarden, findApp } = await import("./host/proxy.mjs");
+  const target = app ?? await findApp(null, dir);
+  live.origin = target.origin;
   let proxy;
   try {
-    proxy = await startProxy({ dir, url: null, port: opt.port, out, say: (line) => console.log(line) });
+    proxy = await startProxy({ dir, url: target.origin, port: opt.port, out, garden, say: (line) => console.log(line) });
   } catch (error) {
+    garden.close();
     if (error.code !== "EADDRINUSE") throw error;
     const address = `http://localhost:${opt.port}/vibegarden/`;
     if (!(await servesGarden(`http://localhost:${opt.port}`))) throw new Error(`Port ${opt.port} is busy. Choose another with --port.`);
@@ -157,6 +186,9 @@ async function goLive(opt, dir, out) {
     if (shouldOpen(opt)) openFile(address);
     return;
   }
+  // Its pictures start now that the app's address is known
+  garden.appAt?.(target.origin);
+  if (process.env.VIBEGARDEN_PICTURES !== "0") readyPictures(garden);
   console.log("Stop it with Ctrl-C.");
   if (shouldOpen(opt)) openFile(`${proxy.address}/vibegarden/`);
   const stop = () => proxy.close().then(() => process.exit(0));
@@ -170,12 +202,24 @@ async function tree(argv) {
   if (opt.help) { console.log(HELP); return; }
   if (opt.version) { console.log(JSON.parse(await readFile(new URL("../package.json", import.meta.url), "utf8")).version); return; }
   const dir = opt.app ? join(resolve(opt.repo), opt.app) : resolve(opt.repo);
-  const result = await run(opt);
+  const goingLive = wantsLive(opt), live = { origin: null };
+  const result = await run(opt, { keep: goingLive, appUrl: () => live.origin });
   if (opt.json) console.log(JSON.stringify(runJson(result), null, 2));
   else for (const line of summaryLines(result)) console.log(line);
-  if (wantsLive(opt)) {
-    const { runningApp } = await import("./host/proxy.mjs");
-    if (opt.live || await runningApp(dir)) return goLive(opt, dir, result.out);
+  if (goingLive) {
+    const { runningApp, servesGarden } = await import("./host/proxy.mjs");
+    const app = await runningApp(dir);
+    // The app's own dev server serves the garden already (after init): that
+    // one is opened, and no second garden pictures the same pages
+    if (app && await servesGarden(app.origin)) {
+      result.garden.close();
+      const address = `${app.origin}/vibegarden/`;
+      console.log(`Live garden: ${address} (already open)`);
+      if (shouldOpen(opt)) openFile(address);
+      return;
+    }
+    if (opt.live || app) return goLive(opt, dir, result, live, app);
+    result.garden.close();
     console.log("Start your dev server and run vibegarden again to keep this tree live at /vibegarden.");
   }
   if (shouldOpen(opt)) openFile(join(result.out, "index.html"));

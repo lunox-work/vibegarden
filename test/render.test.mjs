@@ -737,7 +737,7 @@ test("an account's area is in its own journey's tree alone: Admin's pages aren't
   assert.deepEqual(errors, []);
 });
 
-test("this browser's own sign-in is handed over with no click for a journey that needs one, said with a way out, and turned back on from the tape", async (t) => {
+test("this browser's own sign-in is handed over with no click for a journey that needs one, with no words, and turned back on from the tape", async (t) => {
   const { page, errors } = await newPage(t);
   const live = { mend: { url: "/vibegarden/mend/", token: "tok", header: "x-vibegarden-mend" }, take: { url: "/vibegarden/signin/", token: "tk", header: "x-vibegarden-take" } };
   const waiting = sampleGraph({ needs: { member: "none" } });
@@ -770,18 +770,14 @@ test("this browser's own sign-in is handed over with no click for a journey that
   await page.waitForTimeout(600);
   assert.equal(asked.length, 2);
 
-  // It got in: the journey says whose sign-in it is, with the way out
+  // It got in: the tape goes, and nothing more is said
   const got = sampleGraph();
   Object.assign(got.roles.find((r) => r.name === "member"), { signin: "ok", borrowed: true });
   await page.evaluate((g) => vibegardenTest.receive({ graph: g }), got);
-  const chip = page.locator("#borrowed");
-  await page.waitForFunction(() => document.getElementById("borrowed").classList.contains("on"), null, { timeout: 3000 });
-  assert.equal(await chip.locator("span").textContent(), "Using this browser’s sign-in for Member’s pages.");
-  assert.equal(await page.locator(".tape").count(), 0);
-  await page.evaluate(() => vibegardenTest.enterTree("guest"));
-  await page.waitForFunction(() => !document.getElementById("borrowed").classList.contains("on"), null, { timeout: 4000 });
+  await page.waitForFunction(() => !document.querySelector(".tape"), null, { timeout: 3000 });
+  assert.equal(await page.getByText("this browser’s sign-in", { exact: false }).count(), 0, "no line about it");
   await page.evaluate(() => vibegardenTest.enterTree("member"));
-  await page.waitForFunction(() => document.getElementById("borrowed").classList.contains("on"), null, { timeout: 4000 });
+  assert.equal(await page.getByText("this browser’s sign-in", { exact: false }).count(), 0, "nor in its tree");
   // The copy ran out with no tab to renew it: the app, out of sight at its
   // own address, renews its own, once
   const ranOut = sampleGraph();
@@ -789,27 +785,23 @@ test("this browser's own sign-in is handed over with no click for a journey that
   await page.evaluate((g) => vibegardenTest.receive({ graph: g }), ranOut);
   await page.waitForFunction(() => document.querySelectorAll("iframe[hidden][sandbox]").length === 1, null, { timeout: 3000 });
   assert.deepEqual(await page.evaluate(() => { const f = document.querySelector("iframe[hidden][sandbox]"); return [f.src, f.getAttribute("sandbox")]; }), ["http://garden.test/", "allow-scripts allow-same-origin"]);
-  assert.equal(await page.evaluate(() => document.getElementById("borrowed").classList.contains("on")), false, "the tape says it meanwhile");
   assert.equal(await page.locator(".tape .tape-why").textContent(), "Member’s sign-in ran out.");
   await page.evaluate((g) => vibegardenTest.receive({ graph: g }), got);
-  await page.waitForFunction(() => document.getElementById("borrowed").classList.contains("on"), null, { timeout: 4000 });
+  await page.waitForFunction(() => !document.querySelector(".tape"), null, { timeout: 4000 });
   const before = asked.length;
-  await chip.getByRole("button", { name: "Don’t use it" }).click();
-  await until(before + 1);
-  assert.deepEqual(asked.at(-1), { action: "drop", token: "tk", type: "application/json", body: { who: "member" } });
 
-  // Dropped: the tape is back, and nothing is handed over until the person says so
+  // Taking turned off (an earlier "Don’t use it"): the tape is back, and
+  // nothing is handed over until the person says so
   const off = sampleGraph({ needs: { member: "none" } });
   off.borrowing = "off";
   await page.evaluate((g) => vibegardenTest.receive({ graph: g }), off);
   await page.locator(".tape .tape-use").waitFor({ timeout: 3000 });
-  assert.equal(await page.evaluate(() => document.getElementById("borrowed").classList.contains("on")), false);
   await page.evaluate(() => { localStorage.setItem("sb-app-auth-token", "t3"); dispatchEvent(new StorageEvent("storage", { key: "sb-app-auth-token", storageArea: localStorage })); });
   await page.waitForTimeout(600);
-  assert.equal(asked.length, before + 1, "nothing taken while it is off");
+  assert.equal(asked.length, before, "nothing taken while it is off");
   assert.equal(await page.locator(".tape .tape-use").textContent(), "Use this browser’s sign-in");
   await page.locator(".tape .tape-use").click();
-  await until(before + 2);
+  await until(before + 1);
   assert.deepEqual(asked.at(-1).body, { storage: { "sb-app-auth-token": "t3" }, seen: ["seen"], use: true, again: true });
   await page.waitForFunction(() => document.querySelector(".tape .tape-say")?.textContent === "This browser’s sign-in doesn’t open Member’s pages.", null, { timeout: 2000 });
   assert.deepEqual(errors, []);
@@ -818,7 +810,6 @@ test("this browser's own sign-in is handed over with no click for a journey that
   const saved = await newPage(t);
   await saved.page.setContent(renderHtml(got, { testHooks: true }));
   await grown(saved.page, { garden: true });
-  assert.equal(await saved.page.evaluate(() => document.getElementById("borrowed").classList.contains("on")), false);
   assert.equal(await saved.page.evaluate(() => vibegardenTest.borrowOffer()), null);
 });
 
@@ -937,6 +928,8 @@ test("a journey that needs a sign-in is taped: one Sign in for its whole tree, n
   await page.locator('.tape[data-role="member"] .tape-go').click();
   await page.waitForFunction(() => document.querySelector(".tape .tape-say")?.textContent === "Sign in in the Chrome window that just opened…", null, { timeout: 2000 });
   // The window opens on a page a visitor is kept out of, and the sign-in is judged by a few of them
+  // (the words come before the request reaches the host)
+  for (let i = 0; i < 50 && !asked.length; i++) await page.waitForTimeout(20);
   assert.deepEqual(asked, [{ action: "signin", token: "tok", body: { who: "member", path: "/onboarding", paths: ["/dashboard", "/settings", "/dashboard/projects"] } }]);
   assert.equal(await page.evaluate(() => vibegardenTest.gardenView), true, "the button doesn't fly into the tree");
   await page.evaluate(() => vibegardenTest.receive({ mend: { who: "member", path: "/onboarding", state: "failed", opens: null, message: "No signed-in local session was detected within five minutes" } }));
@@ -1209,16 +1202,16 @@ test("a live garden grows into each snapshot in place: a new page, the open page
 
   // The page being pictured says so under its label, over its neighbours:
   // no other label moves. Its number stays while its own picture comes in.
-  // A page outside this journey leaves it to the chip at the foot of the tree
+  // A page outside this journey leaves it to the footer, and nothing floats
+  // over the tree
   const pid = await page.evaluate(() => vibegardenTest.model.pages[1].id);
   const places = () => page.evaluate((id) => [...document.querySelectorAll(".pt")].filter((b) => b.dataset.id !== id).map((b) => [b.dataset.id, b.classList.contains("quiet"), b.style.getPropertyValue("--lx"), b.style.getPropertyValue("--ly")].join(" ")).join("\n"), pid);
-  const chipOn = () => page.evaluate(() => document.getElementById("growing").classList.contains("on"));
+  const stageShown = () => page.locator("#headLine .growing").evaluate((n) => getComputedStyle(n).display !== "none").catch(() => false);
   const resting = await places();
   await page.evaluate((id) => vibegardenTest.receive({ stage: "Taking pictures of the pages… 3 of 13", picturing: { page: id, done: 3, total: 13 } }), pid);
   const line = page.locator(`.pt.taking[data-id="${pid}"] .taking-line`);
   assert.equal(await line.textContent(), "Taking its picture… 4 of 13");
   assert.equal(await page.locator(`.pt[data-id="${pid}"] .tag`).evaluate((t) => getComputedStyle(t).opacity !== "0" || t.getAnimations().length > 0), true, "its label shows");
-  await page.waitForFunction(() => !document.getElementById("growing").classList.contains("on"));
   assert.equal(await places(), resting, "no other label moves");
   await page.evaluate((id) => vibegardenTest.receive({ stage: "Taking pictures of the pages… 4 of 13", picturing: { page: id, done: 4, total: 13 } }), pid);
   assert.equal(await line.textContent(), "Taking its picture… 4 of 13");
@@ -1230,16 +1223,17 @@ test("a live garden grows into each snapshot in place: a new page, the open page
   assert.equal(await line.textContent(), "Taking its picture… 4 of 13");
   assert.equal(await page.locator(`.pt.taking[data-id="${pid2}"] .taking-line`).textContent(), "Taking its picture… 5 of 13");
   assert.equal(await page.locator(".pt.taking").count(), 2);
-  assert.equal(await chipOn(), false, "the branches say it, not the chip");
   await page.evaluate((id2) => vibegardenTest.receive({ stage: "Taking pictures of the pages… 5 of 13", picturing: { page: id2, pages: [id2], done: 5, total: 13 } }), pid2);
   assert.deepEqual(await page.locator(".pt.taking").evaluateAll((els) => els.map((e) => e.dataset.id)), [pid2], "a page whose picture came in lets go");
   await page.evaluate(() => vibegardenTest.receive({ stage: "Taking pictures of the pages… 5 of 13", picturing: { page: "p:guest:/elsewhere", done: 5, total: 13 } }));
   assert.equal(await page.locator(".pt.taking").count(), 0);
-  assert.equal(await chipOn(), true);
-  assert.equal(await page.locator("#growing span").textContent(), "Taking pictures of the pages… 5 of 13");
+  assert.equal(await stageShown(), true, "the footer says it on the tree too");
+  assert.equal(await page.locator("#headLine").textContent(), "Taking pictures of the pages… 5 of 13 · 28 pages");
+  assert.equal(await page.locator("#growing, #borrowed, .growing-chip").count(), 0, "no chip over the tree");
   await page.evaluate(() => vibegardenTest.receive({ stage: null, picturing: null }));
-  await page.waitForFunction(() => !document.getElementById("growing").classList.contains("on"));
-  assert.equal(await page.locator(".taking-line").count(), 0);
+  assert.equal(await stageShown(), false);
+  // Its line fades out, then goes
+  await page.waitForFunction(() => !document.querySelector(".taking-line"), null, { timeout: 2000 });
 
   // The same graph again changes nothing
   const model = await page.evaluate(() => { window.modelBefore = vibegardenTest.model; return true; });

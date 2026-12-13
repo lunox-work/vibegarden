@@ -15,14 +15,19 @@
 // reads them again after the garden's Sign in button saved one, and takes
 // again every page the garden couldn't open (retakePages): the Sign in and
 // Try again of a fallen branch (docs/specs/2026-12-12-ground-design.md).
+// A sign-in saved or removed anywhere else (a terminal, a lab reset) is
+// seen within a second and does the same, so nothing waits on a click.
+// A picture that failed for what may pass is tried again by itself, and
+// every failed page once more after a change to the code.
+import { readdir as listDir, stat } from "node:fs/promises";
 import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { scanRepository } from "./scan.mjs";
 import { buildGraph } from "./graph.mjs";
 import { loadSettings } from "./settings.mjs";
 import { defaultOut, suitePaths } from "./suite-paths.mjs";
 import { readChanges } from "./last-change.mjs";
-import { borrowOff, savedRoles } from "./signin.mjs";
-import { PICTURES_STAGE, applyPictures, borrowAim, dropShots, pictureKey, readPictures, stoppedAtSignin, takePictures as takePicturesInBrowser, wantedPictures, writePictures } from "./pictures.mjs";
+import { borrowOff, savedRoles, sessionsDir } from "./signin.mjs";
+import { PICTURES_STAGE, applyPictures, borrowAim, dropShots, pictureKey, readPictures, retryable, stoppedAtSignin, takePictures as takePicturesInBrowser, wantedPictures, writePictures } from "./pictures.mjs";
 import { isLocalUrl } from "./util.mjs";
 
 export const STAGES = { code: "Reading the code…" };
@@ -38,6 +43,9 @@ const SETTINGS_FILE = /(?:^|\/)\.(?:vibegarden|flow-tree)\/[^/]+\.json$/;
 // moment to pick the change up; an app not answering is asked again later
 export const PICTURE_DELAY_MS = 1000;
 export const PICTURE_RETRY_MS = 15000;
+// How often the saved sign-ins are looked at for one saved or removed
+// outside the garden
+export const SESSIONS_POLL_MS = 1000;
 const debug = (...values) => { if (process.env.VIBEGARDEN_DEBUG === "1") console.error("[vibegarden]", ...values); };
 const answers = (url) => fetch(url, { method: "GET", redirect: "manual", signal: AbortSignal.timeout(3000) }).then(() => true, () => false);
 const seconds = (ms) => `${(ms / 1000).toFixed(ms < 10000 ? 2 : 1)} s`;
@@ -68,7 +76,7 @@ export const timelineView = (tl) => ({ run: tl.run, kind: tl.kind, fresh: tl.fre
 export function createGarden({
   repo, app = null, out = defaultOut(repo), name = basename(repo), configRoles = [], readdir, onStage = () => {}, throttleMs = SNAPSHOT_MS,
   appUrl = null, pictures: takeOwnPictures = process.env.VIBEGARDEN_PICTURES !== "0", takePictures = takePicturesInBrowser, pictureDelayMs = PICTURE_DELAY_MS, pictureRetryMs = PICTURE_RETRY_MS,
-  timings = false,
+  sessionsPollMs = SESSIONS_POLL_MS, timings = false,
 } = {}) {
   repo = resolve(repo);
   let scan = null, paths = null, settings = {}, settingProblems = [], changes = null;
@@ -91,6 +99,9 @@ export function createGarden({
   }
   // Pictures asked for again, taken first in the next pass
   const first = new Set();
+  // Pages that failed, wanted again after a change to the code, which may
+  // have fixed them
+  const stale = new Set();
   let graph = null, stage = null, seq = 0, started = null, closed = false;
   // A reset ends the work under way: a picture pass of an older generation
   // stops between pages and its results are dropped
@@ -201,11 +212,50 @@ export function createGarden({
     build();
     step(tl, "tree", "Tree drawn (pages)", { mark: true });
     setStage(null);
+    watchSessions();
     schedulePictures(0);
     return graph;
   }
 
+  // ---- Sign-ins saved outside the garden ----
+  // vibegarden signin in a terminal, a lab reset, a sign-in removed by hand:
+  // picked up within a second, as one the garden's own Sign in saved is.
+  // What the folder holds, by name and time, is all that is compared
+  let sessionsTimer = null, sessionsSeen = null, sessionsLooking = false, signinEpoch = 0;
+  async function sessionsPrint() {
+    const dir = sessionsDir(repo);
+    // A sign-in being written or checked (.tmp, .check) isn't one yet
+    const names = (await listDir(dir).catch(() => [])).filter((n) => !/\.(?:tmp|check)$/.test(n)).sort();
+    const times = await Promise.all(names.map((n) => stat(join(dir, n)).then((s) => s.mtimeMs, () => 0)));
+    return names.map((n, i) => `${n}@${times[i]}`).join("|");
+  }
+  async function lookAtSessions() {
+    if (sessionsLooking || closed) return;
+    sessionsLooking = true;
+    try {
+      const print = await sessionsPrint();
+      if (print === sessionsSeen) return;
+      const first = sessionsSeen === null;
+      sessionsSeen = print;
+      if (first || !graph) return;
+      const saved = await savedRoles(repo).catch(() => []);
+      const named = !sameSet(new Set(saved.map((s) => s.name)), signedInAs) || !sameSet(borrowedOf(saved), borrowedAs) || (await borrowOff(repo).catch(() => false)) !== borrowingOff;
+      // The same names, written again: it matters while a sign-in is wanted
+      const wanted = graph.roles.some((r) => r.signin === "out") || graph.nodes.some((p) => p.type === "page" && p.broken?.why === "signin");
+      if (!named && !wanted) return;
+      log("sign-ins changed on disk");
+      await signedIn();
+    } finally { sessionsLooking = false; }
+  }
+  function watchSessions() {
+    if (sessionsTimer || closed || !out || !takeOwnPictures) return;
+    sessionsPrint().then((print) => { sessionsSeen ??= print; }, () => {});
+    sessionsTimer = setInterval(() => { lookAtSessions().catch(() => {}); }, sessionsPollMs);
+    sessionsTimer.unref?.();
+  }
+
   // ---- The garden's own pictures ----
+  const stillTrying = (p) => retryable(p) && !!p.url && (p.role === "guest" || signedInAs.has(p.role)) && !!graph?.nodes.some((n) => n.type === "page" && n.role === p.role && n.path === p.path);
   function schedulePictures(delay) {
     if (closed || !out || !takeOwnPictures || noBrowser) return;
     clearTimeout(pictureTimer);
@@ -231,7 +281,13 @@ export function createGarden({
       // A sign-in saved or removed since the tree was drawn (vibegarden signin in a terminal)
       if (savedNow.length !== signedInAs.size || savedNow.some((r) => !signedInAs.has(r.name)) || !sameSet(borrowedOf(savedNow), borrowedAs)) { signedInAs = new Set(savedNow.map((r) => r.name)); borrowedAs = borrowedOf(savedNow); build(); publish(); }
       const sessions = Object.fromEntries(savedNow.filter((r) => accounts.has(r.name) && r.name !== "guest").map((r) => [r.name, r.storageState]));
-      const wanted = wantedPictures(graph, pictures, { roles: ["guest", ...Object.keys(sessions)].filter((r) => accounts.has(r) || r === "guest") });
+      // When each sign-in was saved: a page stopped at sign-in before it
+      // (a sign-in saved while the garden was down) is wanted again
+      const sessionAt = Object.fromEntries(await Promise.all(Object.entries(sessions).map(async ([who, file]) => [who, await stat(file).then((s) => s.mtimeMs, () => 0)])));
+      // A sign-in saved during this pass ends it: what is left is taken in
+      // the next pass, with the new sign-in
+      const epoch = signinEpoch, outdated = () => epoch !== signinEpoch;
+      const wanted = wantedPictures(graph, pictures, { roles: ["guest", ...Object.keys(sessions)].filter((r) => accounts.has(r) || r === "guest"), again: stale, sessionAt });
       const asked = (t) => Number(!first.has(pictureKey(t.role, t.path)));
       const targets = wanted.sort((a, b) => asked(a) - asked(b));
       first.clear();
@@ -239,8 +295,10 @@ export function createGarden({
       const asking = step(tl, "app", "Waiting for the app to answer", { detail: baseUrl });
       if (!(await answers(baseUrl))) { asking.done(`not answering at ${baseUrl}: trying again in ${seconds(pictureRetryMs)}`); log(`pictures: the app isn't answering at ${baseUrl}`, "warn"); schedulePictures(pictureRetryMs); return; }
       asking.done();
+      stale.clear();
       log(`pictures: ${targets.length} pages at ${baseUrl}: ${targets.map((t) => `${t.role} ${t.url ?? `${t.path} (no address yet)`}`).join(", ")}`);
-      let writing = Promise.resolve();
+      let writing = Promise.resolve(), writeWaiting = false;
+      const drops = [];
       // Each picture's time, from the one before it (or the pass's start)
       let lap = null;
       const laps = [];
@@ -259,7 +317,7 @@ export function createGarden({
       const takingNow = (done, total) => ({ page: [...inFlight.values()].at(-1) ?? null, pages: [...inFlight.values()], done, total });
       await takePictures({
         baseUrl, targets, out, root: scan?.app ? [repo, join(repo, scan.app)] : repo, settings, sessions, borrowed: [...borrowedAs], routes: scan?.routes ?? [],
-        stopped: gone,
+        stopped: () => gone() || outdated(),
         onTaking: ({ role, path, tab = role }) => {
           if (gone()) return;
           const page = path == null ? null : graph?.nodes.find((n) => n.type === "page" && n.role === role && n.path === path)?.id ?? null;
@@ -280,6 +338,8 @@ export function createGarden({
         },
         onPicture: (entry) => {
           if (gone()) return;
+          // Taken with a sign-in that has since been replaced
+          if (outdated() && entry.role !== "guest") return;
           if (lap !== null) { const now = performance.now(); laps.push({ path: entry.path, ms: now - lap }); lap = now; }
           log(`picture ${entry.role} ${entry.path}: ${entry.status}${entry.reason ? ` (${entry.reason})` : entry.landed ? ` to ${entry.landed}` : ""}`, entry.status === "failed" ? "warn" : "info");
           const key = pictureKey(entry.role, entry.path), before = pictures.get(key);
@@ -287,11 +347,23 @@ export function createGarden({
           // its sign-in ran out (signinOf)
           if (entry.status === "captured") openedOnce.add(key);
           const opened = stoppedAtSignin(entry) && openedOnce.has(key) ? { opened: true } : {};
-          pictures.set(key, { ...entry, ...opened, profiles: entry.profiles && { ...entry.profiles }, outcomes: entry.outcomes && { ...entry.outcomes } });
+          // A failure that may pass: counted, so it is tried a few times only
+          const tries = entry.status === "failed" && entry.retry ? { tries: (before?.status === "failed" && before.retry ? before.tries ?? 1 : 0) + 1 } : {};
+          pictures.set(key, { ...entry, ...opened, ...tries, profiles: entry.profiles && { ...entry.profiles }, outcomes: entry.outcomes && { ...entry.outcomes } });
           build();
           publish();
-          const kept = new Map(pictures);
-          writing = writing.then(() => (gone() ? null : writePictures(out, kept))).then(() => before && before.screenshot !== entry.screenshot ? dropShots(out, before, entry) : null).catch((error) => log(`pictures: couldn't save: ${error.message}`, "error"));
+          // Saved as one write for every picture that came in meanwhile,
+          // then the files the replaced pictures no longer need go
+          if (before && before.screenshot !== entry.screenshot) drops.push([before, entry]);
+          if (!writeWaiting) {
+            writeWaiting = true;
+            writing = writing.then(async () => {
+              writeWaiting = false;
+              if (gone()) return;
+              await writePictures(out, new Map(pictures));
+              for (const [was, now] of drops.splice(0)) await dropShots(out, was, now);
+            }).catch((error) => log(`pictures: couldn't save: ${error.message}`, "error"));
+          }
         },
       });
       desktop?.done(lapsText(laps, laps.length, laps.length));
@@ -307,6 +379,11 @@ export function createGarden({
       picturing = null;
       if (pictureStage || taking) { pictureStage = null; taking = null; publish(); }
       if (again) { again = false; schedulePictures(0); }
+      // Pages that failed for what may pass: another pass in a moment, for
+      // a page still in the tree, of a journey the garden pictures, with an
+      // address to open (else nothing would try it, and the passes would
+      // never end)
+      else if (gen === generation && [...pictures.values()].some(stillTrying)) schedulePictures(pictureRetryMs);
     });
     return picturing;
   }
@@ -341,7 +418,11 @@ export function createGarden({
         const what = [work.code && "code", work.settings && "browser settings"].filter(Boolean).join(", ");
         const update = step(tl, "update", `Changed: ${what}`);
         log(`changed: ${what}`);
-        if (work.code) await readCode();
+        if (work.code) {
+          await readCode();
+          // The change may have fixed a page that failed
+          for (const [key, p] of pictures) if (p.status === "failed") stale.add(key);
+        }
         await readSettings();
         // A reset meanwhile grows its own garden
         if (gen !== generation) { update.done("dropped: a reset began"); break; }
@@ -388,6 +469,7 @@ export function createGarden({
     settingProblems = [];
     pictures = new Map();
     openedOnce.clear();
+    stale.clear();
     pictureStage = null;
     noBrowser = false;
     started = start(tl);
@@ -437,7 +519,11 @@ export function createGarden({
   // page the garden couldn't open, in every journey, is taken again
   async function signedIn() {
     if (closed) return;
+    signinEpoch++;
     await started;
+    // What the sign-ins folder holds now is seen: the poll doesn't take the
+    // same sign-in for another
+    if (sessionsTimer) sessionsSeen = await sessionsPrint().catch(() => sessionsSeen);
     await readJourneys();
     build();
     // And every page of a signed-in user's journey that was stopped at sign-in
@@ -471,6 +557,14 @@ export function createGarden({
     borrowAim: () => (graph && !closed ? borrowAim(graph, pictures) : null),
     reset,
     retakePictures,
+    // The picture browser was made ready after the garden began (the
+    // person's own command installed it): a garden that found none takes
+    // its pictures now
+    browserReady() {
+      if (closed || !noBrowser) return;
+      noBrowser = false;
+      if (started) started.then(() => schedulePictures(0), () => {});
+    },
     // When each stage began and ended (see newTimeline)
     get timeline() { return timelineView(timeline); },
     get log() { return logLines.slice(); },
@@ -479,6 +573,6 @@ export function createGarden({
     get graph() { return graph; },
     get stage() { return shownStage(); },
     get state() { return { scan, settings, paths, lastChanges: changes?.pages, behindChanges: changes?.behind }; },
-    close() { closed = true; clearTimeout(timer); clearTimeout(pictureTimer); timer = null; subscribers.clear(); },
+    close() { closed = true; clearTimeout(timer); clearTimeout(pictureTimer); clearInterval(sessionsTimer); timer = null; subscribers.clear(); },
   };
 }

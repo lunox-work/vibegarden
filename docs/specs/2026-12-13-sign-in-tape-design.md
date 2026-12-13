@@ -2,6 +2,8 @@
 
 Status: built 13 December 2026 (unreleased), but for three parts under "Left for later": the tape, a journey's `signin`, a visitor's gated pages on the tree, a gate making the journey; this browser's own sign-in taken with no click, said with a way out, never renewed by the garden; and the app's own sign-in over the garden from the tape's **Sign in**, a tab that closes itself where that can't be shown, the Chrome window behind **Use a separate window**, and `vibegarden signin` through the default browser. Not built: the bubble's part (handing a renewed sign-in over, and the trip in the same tab there and back) and a second account's two buttons. Changes [on the ground](2026-12-12-ground-design.md) (who is asked to sign in, and where), [the live frame](2026-12-12-live-frame-design.md) (a borrowed sign-in is never renewed there), [the garden](2026-12-13-garden-design.md) and [tree marks](2026-12-12-tree-marks-design.md) (one new mark, the tape).
 
+Since then (14 December): the chip that said this browser's sign-in was in use, with **Don’t use it**, is gone. A sign-in taken from this browser is said nowhere on the garden: the tape goes and the pages come into leaf. `signin/drop` stays in the host, with no button on the garden; **Use this browser’s sign-in** still shows on the tape for an app where taking was turned off before. `VIBEGARDEN_BORROW=0` turns taking off.
+
 ## Why
 
 A tree without leaves because no one signed in is the most common thing a first garden shows. Three things make it worse than it need be:

@@ -1,7 +1,9 @@
 // `vibegarden init`: puts /vibegarden in the app's dev server. It finds the
 // app and its framework, adds the devDependency, and adds the plugin to
 // vite.config.* or writes the Next route file. It edits a config only when
-// the change is one import and one entry in a plugins array it can read;
+// the change is one import and one entry in a plugins array it can read (or
+// a plugins array of its own where there is none), and writes a vite.config
+// only for an app Vite serves from its own index.html with no config;
 // otherwise it changes nothing at all, prints the lines to add and exits 0.
 // Run again, it changes nothing.
 //
@@ -22,7 +24,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { delimiter, dirname, join, relative, resolve, sep } from "node:path";
 import { createInterface } from "node:readline";
-import { lastLines, runQuietly } from "./optional.mjs";
+import { lastLines, runQuietly, stillInstalling, whyStopped } from "./optional.mjs";
 import ts from "typescript";
 import { findApp } from "./routes/detect.mjs";
 import { LOCKFILES, VITE_CONFIGS, appLocation } from "./suite-paths.mjs";
@@ -224,6 +226,20 @@ export function withVitePlugin(text, file, { preview = false } = {}) {
   config = returned(config);
   if (!config || !ts.isObjectLiteralExpression(config) || config.properties.some(ts.isSpreadAssignment)) return { reason: "its exported config isn't a plain object" };
   const properties = propertiesOf(config, "plugins");
+  const withImport = (next) => {
+    const after = imports.length ? imports.at(-1).end : 0;
+    return after ? next.slice(0, after) + "\n" + IMPORT_LINE + next.slice(after) : IMPORT_LINE + "\n" + next;
+  };
+  // No plugins yet: a list of its own, first in the object, laid out as
+  // the object's first property is
+  if (!properties.length) {
+    const open = config.getStart(source) + 1, first = config.properties[0];
+    const entry = `plugins: [${pluginCall(preview)}]`;
+    if (!first) return { text: withImport(text.slice(0, open) + ` ${entry} ` + text.slice(config.end - 1)) };
+    const between = text.slice(open, first.getStart(source)), line = between.lastIndexOf("\n");
+    const insert = line >= 0 ? `\n${between.slice(line + 1)}${entry},` : ` ${entry},`;
+    return { text: withImport(text.slice(0, open) + insert + text.slice(open)) };
+  }
   if (properties.length !== 1 || !ts.isPropertyAssignment(properties[0])) return { reason: "it needs one plugins list" };
   let list = unwrap(properties[0].initializer);
   // [react(), mode === "development" && tagger()].filter(Boolean): the list is before .filter
@@ -232,18 +248,29 @@ export function withVitePlugin(text, file, { preview = false } = {}) {
   const last = list.elements.at(-1);
   const at = last ? last.end : list.getStart(source) + 1;
   const entry = (last ? ", " : "") + pluginCall(preview);
-  let next = text.slice(0, at) + entry + text.slice(at);
-  const after = imports.length ? imports.at(-1).end : 0;
-  next = after ? next.slice(0, after) + "\n" + IMPORT_LINE + next.slice(after) : IMPORT_LINE + "\n" + next;
-  return { text: next };
+  return { text: withImport(text.slice(0, at) + entry + text.slice(at)) };
 }
 
-// Next bundles dependencies in route handlers unless the config opts out.
-function withNextExternal(text, file) {
+// Next bundles dependencies in route handlers unless the config opts out:
+// serverExternalPackages, which Next 14 and older call
+// experimental.serverComponentsExternalPackages
+export function withNextExternal(text, file, { legacy = false } = {}) {
   const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true);
-  const config = unwrap(exportedConfig(source));
+  let config = unwrap(exportedConfig(source));
   if (source.parseDiagnostics.length || !config || !ts.isObjectLiteralExpression(config) || config.properties.some(ts.isSpreadAssignment)) return null;
-  const external = propertiesOf(config, "serverExternalPackages");
+  if (legacy) {
+    const experimental = propertiesOf(config, "experimental");
+    if (experimental.length > 1) return null;
+    if (!experimental.length) {
+      const at = config.getStart(source) + 1;
+      return text.slice(0, at) + '\n  experimental: { serverComponentsExternalPackages: ["vibegarden"] },' + text.slice(at);
+    }
+    const inner = ts.isPropertyAssignment(experimental[0]) ? unwrap(experimental[0].initializer) : null;
+    if (!inner || !ts.isObjectLiteralExpression(inner) || inner.properties.some(ts.isSpreadAssignment)) return null;
+    config = inner;
+  }
+  const key = legacy ? "serverComponentsExternalPackages" : "serverExternalPackages";
+  const external = propertiesOf(config, key);
   if (external.length > 1) return null;
   if (external.length) {
     const property = external[0];
@@ -255,16 +282,33 @@ function withNextExternal(text, file) {
     return text.slice(0, at) + (last ? ', "vibegarden"' : '"vibegarden"') + text.slice(at);
   }
   const at = config.getStart(source) + 1;
-  return text.slice(0, at) + '\n  serverExternalPackages: ["vibegarden"],' + text.slice(at);
+  return text.slice(0, at) + (legacy ? ` ${key}: ["vibegarden"],` : `\n  ${key}: ["vibegarden"],`) + text.slice(at);
+}
+// The major version of Next the app has: the installed one, else its range
+function nextMajor(dir, range) {
+  try {
+    const found = createRequire(join(dir, "package.json")).resolve("next/package.json");
+    return Number.parseInt(JSON.parse(readFileSync(found, "utf8")).version, 10);
+  } catch {
+    return Number.parseInt(String(range ?? "").match(/\d+/)?.[0] ?? "", 10);
+  }
+}
+// Yarn Plug'n'Play keeps no node_modules: the app's own .pnp.cjs, or one
+// above it in a workspace, is the only sign a package is there
+function plugAndPlay(dir) {
+  for (let at = dir; ; at = dirname(at)) {
+    if (existsSync(join(at, ".pnp.cjs"))) return true;
+    if (dirname(at) === at || existsSync(join(at, ".git"))) return false;
+  }
 }
 
-// The port a Vite config names (server: { port: 5190 }), else Vite's own
-function vitePort(text) {
-  return Number(text.match(/server\s*:\s*\{[^}]*?\bport\s*:\s*(\d+)/)?.[1] ?? 5173);
-}
+// The Vite config init writes for an app that has none: the vanilla
+// template's index.html at the root, served by Vite with no config
+const viteConfig = (preview) => `import { defineConfig } from "vite";\n${IMPORT_LINE}\n\nexport default defineConfig({\n  plugins: [${pluginCall(preview)}],\n});\n`;
 
 // The browser the garden pictures pages with, once: Playwright and Chromium
-// install here, at setup. A live garden never installs them itself
+// install here, at setup, as a bare vibegarden at a terminal does. A garden
+// in the app's dev server never installs them itself
 async function readyBrowser({ say }) {
   const { launchBrowser } = await import("./browser.mjs");
   const browser = await launchBrowser({ say });
@@ -283,9 +327,20 @@ const firstSentence = (error) => {
   return /[.!?]$/.test(text) ? text : `${text}.`;
 };
 
+// Waits a little for the app's dev server to serve the garden: a changed
+// dev config restarts it. True once it does
+async function gardenAnswers(origin, { ms = 10000 } = {}) {
+  const { servesGarden } = await import("./host/proxy.mjs");
+  for (const until = Date.now() + ms; Date.now() < until; await new Promise((done) => setTimeout(done, 300))) {
+    if (await servesGarden(origin)) return true;
+  }
+  return false;
+}
+
 // browser: gets the picture browser ready; open: opens an address, true
-// when it did; running: the app's dev server when one answers
-export async function init(argv, { say = console.log, cwd = process.cwd(), run = runQuietly, ask = interactive() ? pressEnter : null, browser = readyBrowser, open = openApp, running = null } = {}) {
+// when it did; running: the app's dev server when one answers; serves:
+// waits for that server to serve the garden
+export async function init(argv, { say = console.log, cwd = process.cwd(), run = runQuietly, ask = interactive() ? pressEnter : null, browser = readyBrowser, open = openApp, running = null, serves = gardenAnswers } = {}) {
   if (argv.includes("--help") || argv.includes("-h")) { say(INIT_USAGE); return { changed: [] }; }
   const preview = argv.includes("--preview");
   const yes = argv.includes("--yes") || argv.includes("-y");
@@ -302,7 +357,6 @@ export async function init(argv, { say = console.log, cwd = process.cwd(), run =
   const pkg = JSON.parse(pkgText);
   const deps = { ...pkg.dependencies, ...pkg.devDependencies };
   const writes = [], done = [];
-  let address = null;
 
   if (deps.next) {
     const appDir = (await exists(join(dir, "app"))) ? "app" : (await exists(join(dir, "src", "app"))) ? "src/app" : null;
@@ -324,27 +378,34 @@ export async function init(argv, { say = console.log, cwd = process.cwd(), run =
     const name = await configName(dir, NEXT_CONFIGS);
     const config = join(dir, name ?? "next.config.mjs");
     const text = name ? await readFile(config, "utf8") : null;
-    const next = text === null ? 'export default { serverExternalPackages: ["vibegarden"] };\n' : withNextExternal(text, name);
+    const legacy = nextMajor(dir, deps.next) < 15;
+    const next = text === null
+      ? (legacy ? 'export default { experimental: { serverComponentsExternalPackages: ["vibegarden"] } };\n' : 'export default { serverExternalPackages: ["vibegarden"] };\n')
+      : withNextExternal(text, name, { legacy });
     if (next === null) {
-      say(`Couldn't change ${shown(config)} safely. Changed nothing. Add "vibegarden" to serverExternalPackages, then run init again.`);
+      say(`Couldn't change ${shown(config)} safely. Changed nothing. Add "vibegarden" to ${legacy ? "experimental.serverComponentsExternalPackages" : "serverExternalPackages"}, then run init again.`);
       return { changed: [] };
     }
     if (next !== text) writes.unshift({ path: config, text: next, said: `Set up ${shown(config)} for Vibegarden`, flag: name ? "w" : "wx" });
-    address = "http://localhost:3000/vibegarden";
   } else if (deps.vite || await configName(dir, VITE_CONFIGS)) {
     const name = await configName(dir, VITE_CONFIGS);
-    if (!name) {
+    if (!name && await exists(join(dir, "index.html"))) {
+      // Vite's vanilla template runs with no config: init writes one, as an
+      // ES module (.mjs unless the package is one already)
+      const file = pkg.type === "module" ? "vite.config.js" : "vite.config.mjs", path = join(dir, file);
+      writes.push({ path, text: viteConfig(preview), said: `Wrote ${shown(path)}`, flag: "wx" });
+    } else if (!name) {
       say([`${shown(dir)} has no vite.config file. Create one with these lines, then run this again:`, "", `  ${IMPORT_LINE}`, `  export default { plugins: [${pluginCall(preview)}] };`].join("\n"));
       return { changed: [] };
+    } else {
+      const path = join(dir, name), text = await readFile(path, "utf8");
+      const edit = withVitePlugin(text, name, { preview });
+      if (edit.reason) {
+        say([`Couldn't change ${shown(path)} safely: ${edit.reason}. Changed nothing. Add these two lines yourself:`, "", `  ${IMPORT_LINE}`, `  ${pluginCall(preview)}   (inside plugins: [ … ])`].join("\n"));
+        return { changed: [] };
+      }
+      if (edit.text) writes.push({ path, text: edit.text, said: edit.switched ? `Set the Vibegarden plugin in ${shown(path)} for ${preview ? "your builder's preview" : "this machine only"}` : `Added the Vibegarden plugin to ${shown(path)}` });
     }
-    const path = join(dir, name), text = await readFile(path, "utf8");
-    const edit = withVitePlugin(text, name, { preview });
-    if (edit.reason) {
-      say([`Couldn't change ${shown(path)} safely: ${edit.reason}. Changed nothing. Add these two lines yourself:`, "", `  ${IMPORT_LINE}`, `  ${pluginCall(preview)}   (inside plugins: [ … ])`].join("\n"));
-      return { changed: [] };
-    }
-    if (edit.text) writes.push({ path, text: edit.text, said: edit.switched ? `Set the Vibegarden plugin in ${shown(path)} for ${preview ? "your builder's preview" : "this machine only"}` : `Added the Vibegarden plugin to ${shown(path)}` });
-    address = `http://localhost:${vitePort(text)}/vibegarden/`;
   } else {
     say(`No Vite or Next.js in ${shown(dir)}, so there is no dev server to add /vibegarden to. Run \`vibegarden\` beside your dev server instead: it keeps the garden live.`);
     return { changed: [] };
@@ -355,10 +416,17 @@ export async function init(argv, { say = console.log, cwd = process.cwd(), run =
   // Missing, or older than this init: the plugin it writes needs this
   // version in the app. A copy linked from a checkout is the person's own
   // and is left as it is
-  let has = vibegardenIn(dir);
+  const pnp = plugAndPlay(dir);
+  let has = vibegardenIn(dir) ?? (pnp && deps.vibegarden ? "installed" : null);
   const own = await ownVersion();
   const older = has === "installed" ? installedVersion(dir) : null;
   const outdated = !!older && olderVersion(older, own);
+  // The picture browser gets ready alongside the install and before the
+  // writes: a dev server restarted by its changed config finds it there.
+  // Never before the person agreed, never for a builder's preview, and a
+  // failure never fails init
+  let browserReady = null;
+  const readyBrowserNow = () => { if (!preview) browserReady ??= browser({ say }).then(() => null, (error) => error); };
   if (!has || outdated) {
     const command = installCommand(await packageManager(dir), own), line = command.join(" ");
     const names = writes.map((w) => shown(w.path));
@@ -371,22 +439,34 @@ export async function init(argv, { say = console.log, cwd = process.cwd(), run =
         `Run vibegarden init --yes to go ahead, or run ${line} yourself and then vibegarden init.`].join("\n"));
       return { changed: [], missing: !has, outdated };
     }
+    readyBrowserNow();
     say(`${outdated ? "Updating" : "Installing"} vibegarden with ${command[0]}…`);
-    let { code, tail } = await run(command[0], command.slice(1), { cwd: dir });
+    const still = (seconds) => say(stillInstalling(seconds));
+    // The app's own install is never stopped half way: a killed npm can
+    // leave node_modules half written. Its progress lines still show
+    let result = await run(command[0], command.slice(1), { cwd: dir, still, timeoutMs: null });
     // App builders install with bun, which doesn't hold packages to their peer
     // ranges; npm stops on the app's own disagreements (vibegarden has no peers)
-    if (code !== 0 && command[0] === "npm" && /ERESOLVE|eresolve-report/.test(tail)) {
+    if (result.code !== 0 && command[0] === "npm" && /ERESOLVE|eresolve-report/.test(result.tail ?? "")) {
       say("npm stopped on a conflict between the app's own packages. Trying again with --legacy-peer-deps, which leaves their versions as they are…");
-      ({ code, tail } = await run("npm", [...command.slice(1, -1), "--legacy-peer-deps", command.at(-1)], { cwd: dir }));
+      result = await run("npm", [...command.slice(1, -1), "--legacy-peer-deps", command.at(-1)], { cwd: dir, still, timeoutMs: null });
     }
-    if (code !== 0) throw new Error(`${line} ${code === null ? "couldn't start" : `exited with ${code}`}. Changed nothing else.${tail.trim() ? `\n${lastLines(tail)}` : ""}`);
-    has = vibegardenIn(dir);
-    if (!has) throw new Error(`${line} finished, but ${shown(dir)} still can't load vibegarden. Changed nothing else.`);
+    const tail = result.tail ?? "";
+    if (result.code !== 0) {
+      // The browser, if it is still getting ready, finishes first: nothing is left running
+      await browserReady;
+      throw new Error(`${whyStopped(result, line)}. Changed nothing else.${tail.trim() ? `\n${lastLines(tail)}` : ""}`);
+    }
+    has = vibegardenIn(dir) ?? (pnp ? "installed" : null);
+    if (!has) { await browserReady; throw new Error(`${line} finished, but ${shown(dir)} still can't load vibegarden. Changed nothing else.`); }
     const now = has === "installed" ? installedVersion(dir) : null;
-    if (now && olderVersion(now, own)) throw new Error(`${line} finished, but ${shown(dir)} still has vibegarden ${now}. Changed nothing else.`);
+    if (now && olderVersion(now, own)) { await browserReady; throw new Error(`${line} finished, but ${shown(dir)} still has vibegarden ${now}. Changed nothing else.`); }
     done.push(pkgPath);
     say(outdated ? `Updated vibegarden in ${shown(dir)} to ${now ?? own}` : `Installed vibegarden in ${shown(dir)}`);
   }
+  readyBrowserNow();
+  const failed = await browserReady;
+  if (failed) say(`Couldn't get the browser ready: ${firstSentence(failed)} The garden has no pictures until it is: run vibegarden init again to try once more.`);
   // The package manager may have written the devDependency itself
   const pkgNext = has === "installed" ? withDevDependency(await readFile(pkgPath, "utf8"), own) : null;
   if (pkgNext) writes.unshift({ path: pkgPath, text: pkgNext, said: `Added vibegarden to devDependencies in ${shown(pkgPath)}` });
@@ -406,18 +486,30 @@ export async function init(argv, { say = console.log, cwd = process.cwd(), run =
     say("Restart the dev server, then open /vibegarden in your builder's preview. Anyone with the preview link can see it.");
     return { changed: done, address: null };
   }
-  // Last, so stopping it here leaves a complete setup; a failure never fails
-  // init, and the garden draws its pages without pictures until it is there
-  try { await browser({ say }); }
-  catch (error) { say(`Couldn't get the browser ready: ${firstSentence(error)} The garden has no pictures until it is: run vibegarden init again to try once more.`); }
+  // The garden's address: where the app's dev server runs now, else the
+  // port its setup names, else the framework's own
+  const proxy = await import("./host/proxy.mjs");
+  running ??= proxy.runningApp;
+  const served = await running(dir);
+  const path = deps.next ? "/vibegarden" : "/vibegarden/";
+  const address = served ? new URL(path, served).href : `http://localhost:${(await proxy.configuredPort(dir)) ?? (deps.next ? 3000 : 5173)}${path}`;
+  // Opens an address once the restarted dev server serves the garden
+  const opened = async (url) => {
+    if (!served || noOpen) return false;
+    await serves(served.origin);
+    return open(url);
+  };
   if (deps.next) say("Start Next.js on loopback with next dev --hostname 127.0.0.1.");
-  else {
-    // The bubble is on the app's own pages: open them when the app runs
-    running ??= (await import("./host/proxy.mjs")).runningApp;
-    const app = await running(dir);
-    if (app && !noOpen && await open(app.href)) say("Opened your app: the Vibegarden bubble is in its bottom right corner.");
-    else if (app) say(`Your app is at ${app.href}: the Vibegarden bubble is in its bottom right corner.`);
+  else if (await exists(join(dir, "index.html"))) {
+    // The bubble is on the app's own pages, which Vite serves from index.html
+    if (await opened(served?.href)) say("Opened your app: the Vibegarden bubble is in its bottom right corner.");
+    else if (served) say(`Your app is at ${served.href}: the Vibegarden bubble is in its bottom right corner.`);
     else say("Start your dev server: the Vibegarden bubble is in the bottom right corner of your app.");
+  } else if (await opened(address)) {
+    // A framework that renders its pages on the server (SvelteKit, React
+    // Router, Nuxt) has no bubble: the garden itself is opened
+    say(`Opened the garden: ${address}`);
+    return { changed: done, address };
   }
   say(`Open ${address} while your dev server runs.`);
   return { changed: done, address };
