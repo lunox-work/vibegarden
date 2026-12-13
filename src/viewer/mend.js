@@ -48,6 +48,13 @@ function groundBusy(f) {
   return offUnder(f).some((n) => n.page.path === mendLive.path);
 }
 
+// The line under the buttons: what is happening. While a sign-in waits it
+// carries a soft beat (viewer.css), so the card is plainly still working
+function mendTell(say, text, waiting = false) {
+  say.textContent = text;
+  say.classList.toggle("waiting", waiting && !!text);
+}
+
 async function mendCall(action, body) {
   const m = LIVE?.mend;
   if (!m) return { ok: false };
@@ -81,10 +88,10 @@ function mendActions(n) {
   const signIn = async (who, from) => {
     from.disabled = true;
     mendFrom = page.role === "guest" ? role : null;
-    say.textContent = MEND_WORDS.waiting;
+    mendTell(say, MEND_WORDS.waiting, true);
     const answer = await mendCall("signin", { who, path: page.path });
     from.disabled = false;
-    if (!answer.ok) { mendFrom = null; say.textContent = answer.message ?? MEND_WORDS.noWindow; }
+    if (!answer.ok) { mendFrom = null; mendTell(say, answer.message ?? MEND_WORDS.noWindow); }
   };
   if (first || (b.why === "signin" && LIVE?.mend)) {
     const who = mendWho(r);
@@ -102,27 +109,31 @@ function mendActions(n) {
         form.append(name, go);
         box.insertBefore(form, say);
         name.focus();
-      });
+      }, "quiet");
       box.append(other);
     }
   } else if (b.why === "signin") {
     const command = `vibegarden signin ${mendWho(r)}`;
-    box.append(el("code", "mend-command", command), copyButton(() => command, "", "Copy"));
+    const line = el("div", "mend-line");
+    const code = el("code", "mend-command", command);
+    code.title = command;
+    line.append(code, copyButton(() => command, "mend-copy", "Copy"));
+    box.append(line);
   } else if (LIVE?.mend) {
     box.append(button("Try again", async (x) => {
       x.disabled = true;
-      say.textContent = MEND_WORDS.retrying;
+      mendTell(say, MEND_WORDS.retrying, true);
       // The page, and every page under it that couldn't be opened either
       const node = model.info.get(page.id), paths = (node ? offUnder(node).map((k) => k.page) : [page]).filter((p) => p.broken).map((p) => p.path);
       const answer = await mendCall("retry", { role: page.role, paths });
       x.disabled = false;
-      if (!answer.ok) say.textContent = "";
+      if (!answer.ok) mendTell(say, "");
     }, "primary"));
     const ask = agentButton(page);
-    if (ask) box.append(ask);
+    if (ask) { ask.classList.add("mend-b"); box.append(ask); }
   }
   // A sign-in under way, or just finished, for this page
-  if (mendLive && mendLive.path === page.path) say.textContent = mendSaid(mendLive);
+  if (mendLive && mendLive.path === page.path) mendTell(say, mendSaid(mendLive), mendLive.state === "waiting");
   box.append(say);
   return box;
 }
@@ -137,7 +148,7 @@ function fillMend(n) {
   if (!b) return fillPot(n);
   mendCard.setAttribute("aria-label", `${page.label}: ${b.why === "failed" ? "no picture" : "couldn’t get in"}`);
   const head = el("p", "mend-head");
-  head.append(el("strong", null, page.label), el("span", "mend-why", b.why === "failed" ? "No picture" : "Couldn’t get in"));
+  head.append(el("span", "mend-why", b.why === "failed" ? "No picture" : "Couldn’t get in"), el("strong", null, page.label));
   const why = b.reason ? el("p", "mend-note", b.reason) : null;
   mendCard.replaceChildren(...[head, why, mendActions(n)].filter(Boolean));
 }
@@ -146,26 +157,47 @@ function fillMend(n) {
 function fillPot(n) {
   const page = n.page;
   mendCard.setAttribute("aria-label", `${page.label}: no link here yet`);
-  const head = el("p", "mend-head");
-  head.append(el("strong", null, page.label), el("span", "mend-why", "No link here yet"));
+  const head = el("p", "mend-head pot");
+  head.append(el("span", "mend-why", "No link here yet"), el("strong", null, page.label));
   const box = el("div", "mend-do");
   const ask = agentButton(page, "Ask an agent", `Add a link to ${page.label} (${page.path}) from the page where people would look for it.`);
   if (ask) { ask.classList.add("mend-b", "primary"); box.append(ask); }
   else box.append(el("p", "mend-next", "No pictured page links here yet. Ask your agent for a page that does."));
   mendCard.replaceChildren(head, el("p", "mend-note", "Opens only by its address"), box);
 }
-// Beside the label, on the side away from the stem, inside the free area
+// Beside the label, on the side away from the stem, inside the free area.
+// A fallen page's card hangs below the grass, clear of the wood lying
+// there, so the whole branch stays in view; with no room below, it goes
+// above the label
 function placeMend() {
   const n = mendOn;
   const anchor = n?.el?.firstChild;
   if (!anchor?.isConnected) return;
   const s = stage.getBoundingClientRect(), a = anchor.getBoundingClientRect();
-  const w = mendCard.offsetWidth, h = mendCard.offsetHeight;
-  let x = n.el.classList.contains("left") ? a.right - s.left - w : a.left - s.left;
-  let y = a.bottom - s.top + 6;
-  if (y + h > free.y1 - 8) y = a.top - s.top - 6 - h;
+  const w = mendCard.offsetWidth, h = mendCard.offsetHeight, left = n.el.classList.contains("left");
+  // A potted page's card stands beside its label, away from its stem and
+  // clear of the pot below, where there is room
+  if (potted(n)) {
+    const x = left ? a.left - s.left - 12 - w : a.right - s.left + 12;
+    if (x >= free.x0 + 8 && x + w <= free.x1 - 8) {
+      const y = clamp(a.top - s.top - 10, free.y0 + 8, free.y1 - 8 - h);
+      mendCard.classList.remove("above");
+      mendCard.classList.toggle("beside-left", left);
+      mendCard.style.transform = `translate(${Math.round(x)}px,${Math.round(y)}px)`;
+      return;
+    }
+  }
+  mendCard.classList.remove("beside-left");
+  let x = left ? a.right - s.left - w : a.left - s.left;
+  const below = a.bottom - s.top + 6;
+  let y = groundRootOf(n)?.lie.kind === "fallen" ? Math.max(below + 2, toScreen(0, 0).y + 14) : below + 2;
+  // Short of room, it slides up towards the label before it jumps above it
+  y = Math.max(below, Math.min(y, free.y1 - 8 - h));
+  const above = y + h > free.y1 - 8;
+  if (above) y = a.top - s.top - 8 - h;
   x = Math.max(free.x0 + 8, Math.min(x, free.x1 - 8 - w));
   y = Math.max(free.y0 + 8, y);
+  mendCard.classList.toggle("above", above);
   mendCard.style.transform = `translate(${Math.round(x)}px,${Math.round(y)}px)`;
 }
 function showMend(n) {
@@ -223,7 +255,7 @@ function mendReceive(s) {
   treeNeedsPaint = true;
   for (const say of document.querySelectorAll(".mend-say")) {
     const page = say.closest(".mend") ? mendOn?.page : selectedPage();
-    if (page && mendLive?.path === page.path) say.textContent = mendSaid(mendLive);
+    if (page && mendLive?.path === page.path) mendTell(say, mendSaid(mendLive), mendLive.state === "waiting");
   }
   if (mendLive?.state !== "done") return;
   mendFollow();

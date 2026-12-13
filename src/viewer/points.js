@@ -134,8 +134,10 @@ function positionPoints() {
     // along the stem from there (labelPass)
     const p = toScreen(n.mid.x, n.mid.y);
     n.el.style.transform = `translate(${p.x}px,${p.y}px)`;
-    // Labels lean away from the branch they hang off
-    n.prefLeft = n.pos.x < (n.parent ? model.info.get(n.parent.id).pos.x : 0) - 1;
+    // Labels lean away from the branch they hang off; on the ground, away
+    // from the trunk
+    const lying = groundRootOf(n)?.lie.kind === "fallen";
+    n.prefLeft = lying ? n.pos.x < n.from.x : n.pos.x < (n.parent ? model.info.get(n.parent.id).pos.x : 0) - 1;
   }
   labelPass();
   // The peek follows its label as the camera moves
@@ -193,6 +195,9 @@ function labelPass() {
     if (!n.tagW) n.tagW = n.el.firstChild.offsetWidth;
     const w = n.tagW || 14 + n.page.label.length * 7, h = 21;
     n.spots = [];
+    // On a fallen branch the stem lies flat, so a label back down it draws
+    // its tick along the wood: it keeps to the stem's end where it can
+    const along = groundRootOf(n)?.lie.kind === "fallen" ? 20 : 0;
     for (const push of LABEL_PUSH) for (const t of LABEL_T) {
       // Clear of the stem's girth, or of an interchange pill (routes.js)
       const q = bez(n.segment, t), p = toScreen(q.x, q.y), o = Math.round(Math.max(radAt(n.segment, t) * cam.k, pillReach(n))) + push;
@@ -203,7 +208,7 @@ function labelPass() {
         const inArea = box.x0 > free.x0 && box.x1 < free.x1 && box.y0 > free.y0 && p.y < free.y1;
         const blocked = collars.some((c) => c.x > box.x0 - 6 && c.x < box.x1 + 6 && c.y > box.y0 - 4 && c.y < box.y1 + 4);
         const crossed = wood.reduce((s, v) => (v.n === n || !overlap(box, v) ? s : s + v.pts.filter((c) => c.x > box.x0 - c.r && c.x < box.x1 + c.r && c.y > box.y0 - c.r && c.y < box.y1 + c.r).length), 0);
-        n.spots.push({ t, p, o, left, box, inArea, ok: inArea && !blocked, cost: crossed * 4 + n.spots.length });
+        n.spots.push({ t, p, o, left, box, inArea, ok: inArea && !blocked, cost: crossed * 4 + n.spots.length + along * (1 - t) });
       }
     }
     n.spots.sort((a, b) => a.cost - b.cost);

@@ -143,6 +143,8 @@ function crownOf(n) {
   if (tipPage) clumps.push({ x: s.to.x + d.x * 7 * F, y: s.to.y + d.y * 7 * F, r: (18 + rnd() * 5) * F, dir: d, at: s.arc1, on: s, span, g: tipG });
   else clumps.push({ x: s.to.x, y: s.to.y + 5 * F, r: (14 + rnd() * 4) * F, dir: { x: 0, y: 1 }, at: s.arc1, on: s, span: span * 0.5, g: tipG });
   groups.push({ x: s.to.x, y: s.to.y, dx: clumps.at(-1).x - s.to.x, dy: clumps.at(-1).y - s.to.y, tip: true });
+  // On a fallen branch they lie in the grass, not up in the air (ground.js)
+  if (groundRootOf(n)?.lie.kind === "fallen") lieInGrass(twigs, clumps, groups);
   // Clumps open in the order the wood reaches them, from the page's base
   const at0 = Math.min(...clumps.map((c) => c.at)), at1 = Math.max(...clumps.map((c) => c.at));
   for (const c of clumps) c.order = (c.at - at0) / (at1 - at0 || 1);
