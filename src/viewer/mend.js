@@ -62,11 +62,17 @@ async function mendCall(action, body) {
 // (owner, collaborator) the user it belongs to
 const mendWho = (r) => (r.name === "guest" ? "member" : signinName(r));
 
+// A signed-in journey's page never opened: no sign-in is saved for it yet,
+// so the garden hasn't tried it. In a live garden its first sign-in is a
+// button where the command would be
+const firstSignin = (page) => !page.broken && page.status === "source-only" && !page.reason && page.role !== "guest";
+
 // What mends page n, as an element: its buttons and a line saying how it
-// goes. One for the card, one for Details
+// goes. For the card, Details and an open page's empty frame
 function mendActions(n) {
   const page = n.page ?? n, b = page.broken;
-  if (!b) return null;
+  const first = !b && !!LIVE?.mend && firstSignin(page);
+  if (!b && !first) return null;
   const box = el("div", "mend-do");
   const say = el("p", "mend-say");
   say.setAttribute("aria-live", "polite");
@@ -80,10 +86,10 @@ function mendActions(n) {
     from.disabled = false;
     if (!answer.ok) { mendFrom = null; say.textContent = answer.message ?? MEND_WORDS.noWindow; }
   };
-  if (b.why === "signin" && LIVE?.mend) {
+  if (first || (b.why === "signin" && LIVE?.mend)) {
     const who = mendWho(r);
-    box.append(button(r.name === "guest" ? "Sign in" : "Sign in again", (x) => signIn(who, x), "primary"));
-    if (r.name !== "guest") {
+    box.append(button(first || r.name === "guest" ? "Sign in" : "Sign in again", (x) => signIn(who, x), "primary"));
+    if (!first && r.name !== "guest") {
       const other = button("Sign in as someone else", () => {
         other.hidden = true;
         const form = el("form", "mend-other");

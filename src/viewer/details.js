@@ -139,7 +139,9 @@ const PAGE_SENTENCE = { observed: "Opened in the browser", "source-only": "Found
 // is saved (src/pictures.mjs); a page with a :part in its address is opened
 // at the first address a pictured page links to
 const signinName = (r) => (r.kind === "context" ? String(r.user ?? "member").toLowerCase() : r.name);
-const SIGNIN_NEXT = (name) => `Sign in once with vibegarden signin ${name}: the garden then pictures this journey's pages.`;
+// In a live garden the sign-in is a button beside the line (mend.js), so
+// the line names no command
+const SIGNIN_NEXT = (name) => (LIVE?.mend ? "Sign in once: the garden then pictures this journey's pages." : `Sign in once with vibegarden signin ${name}: the garden then pictures this journey's pages.`);
 function nextStep(node) {
   const r = graph.roles.find((x) => x.name === node.role) ?? { name: node.role };
   // Sent to another page: Note, below, says where
@@ -155,7 +157,7 @@ function nextStep(node) {
   if (r.name === "guest") return graph.roles.length > 1 ? "Visitors are sent to sign in here. Choose a signed-in user under Who to see it." : SIGNIN_NEXT("member");
   // A signed-in journey sent to sign in: the page needs another account,
   // or the saved sign-in has run out
-  return `Ask your agent which account can open it, or sign in again with vibegarden signin ${signinName(r)}.`;
+  return LIVE?.mend ? "Ask your agent which account can open it, or sign in again." : `Ask your agent which account can open it, or sign in again with vibegarden signin ${signinName(r)}.`;
 }
 function nextLine(node, cls = "next") {
   const text = nextStep(node);
@@ -181,7 +183,7 @@ function renderPage(wrap, node) {
   wrap.append(el("p", "reason", PAGE_SENTENCE[node.status] ?? node.status));
   const next = nextLine(node);
   if (next) wrap.append(next);
-  // A page the garden couldn't open: what mends it (mend.js)
+  // What mends it, or signs in for it (mend.js)
   const mend = mendActions(node);
   if (mend) wrap.append(mend);
   const when = whenBlock(node);

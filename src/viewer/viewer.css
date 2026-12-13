@@ -748,6 +748,7 @@ kbd{font:10px ui-monospace,Menlo,monospace;border:1px solid var(--line);border-b
 .mend-note{margin:0 0 9px;font:12px/1.35 var(--sans);color:var(--muted)}
 .mend-do{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:8px}
 .mend .mend-do{margin-top:0}
+.noshot .mend-do{justify-content:center;margin-top:0}
 .mend-b::before{display:none}
 .mend-b:disabled{opacity:.55}
 .mend-other{display:flex;gap:6px;flex-basis:100%}

@@ -574,7 +574,7 @@ test("a page the garden couldn't open falls to the ground, a page no link leads 
   assert.deepEqual(errors, []);
 });
 
-test("in a live garden, Sign in asks the host for a window, the grass under it shimmers while it waits, and Who follows the sign-in", async (t) => {
+test("in a live garden, Sign in asks the host for a window, the grass under it shimmers while it waits, Who follows the sign-in, and a journey not signed in yet has the button too", async (t) => {
   const { page, errors } = await newPage(t);
   const asked = [];
   await page.route("http://garden.test/vibegarden/mend/*", async (route) => {
@@ -607,6 +607,17 @@ test("in a live garden, Sign in asks the host for a window, the grass under it s
   await card.getByRole("button", { name: "Try again" }).click();
   for (let i = 0; i < 50 && asked.length < 2; i++) await page.waitForTimeout(20);
   assert.deepEqual(asked[1], { action: "retry", token: "tok", body: { role: "member", paths: ["/legal/terms"] } });
+  // A page the journey never opened: Next names no command, and Sign in is
+  // a button beside it, in Details and in the page's empty frame
+  await page.keyboard.press("Escape");
+  await pick(page, "Enterprise");
+  await showDetails(page);
+  await page.waitForFunction(() => document.querySelector("#detail .next")?.textContent === "Next: Sign in once: the garden then pictures this journey's pages.", null, { timeout: 3000 });
+  assert.equal(await page.locator("#view .noshot .mend-do button").textContent(), "Sign in");
+  await page.locator("#detail .mend-do").getByRole("button", { name: "Sign in", exact: true }).click();
+  for (let i = 0; i < 50 && asked.length < 3; i++) await page.waitForTimeout(20);
+  assert.deepEqual(asked[2], { action: "signin", token: "tok", body: { who: "member", path: "/pricing/enterprise" } });
+  await page.waitForFunction(() => document.querySelector("#detail .mend-say")?.textContent === "Sign in in the Chrome window that just opened…", null, { timeout: 2000 });
   assert.deepEqual(errors, []);
 });
 
