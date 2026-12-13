@@ -9,8 +9,9 @@ import { isAbsolute, join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { PART_CAP, cleanElements } from "./notes.mjs";
 
-// Runs in the page. Self-contained: Playwright sends its source text
-function collectParts(cap) {
+// Runs in the page. Self-contained: Playwright sends its source text, and
+// the live frame's proxy puts it in each page it serves (src/host/frame.mjs)
+export function collectParts(cap) {
   const vw = innerWidth, vh = innerHeight;
   const CONTROL = new Set(["a", "button", "input", "select", "textarea", "summary", "label"]);
   const CONTROL_ROLE = /^(?:button|link|tab|checkbox|radio|switch|menuitem|option|textbox|searchbox|combobox|slider)$/;
@@ -182,26 +183,30 @@ export function codePath(file, root) {
 }
 
 // Where a React 19 stack frame points, in the module's own source: the dev
-// server's module carries an inline source map. One fetch per module a run
+// server's module carries an inline source map. One fetch per module a run.
+// get(url) gives the module's text, or null; it decides which addresses
+// may be read
 const sourceMaps = new Map();
-async function mapperFor(page, url) {
+async function mapperFor(get, url) {
   if (!sourceMaps.has(url)) {
     if (sourceMaps.size > 400) sourceMaps.clear();
     sourceMaps.set(url, (async () => {
-      const response = await page.context().request.get(url, { timeout: 5000 });
-      if (!response.ok()) return null;
-      const m = /\/\/# sourceMappingURL=data:application\/json;(?:charset=[\w-]+;)?base64,([A-Za-z0-9+/=]+)\s*$/.exec(await response.text());
+      const text = await get(url);
+      const m = text && /\/\/# sourceMappingURL=data:application\/json;(?:charset=[\w-]+;)?base64,([A-Za-z0-9+/=]+)\s*$/.exec(text);
       return m ? new SourceMap(JSON.parse(Buffer.from(m[1], "base64").toString("utf8"))) : null;
     })().catch(() => null));
   }
-  return sourceMaps.get(url);
+  const map = await sourceMaps.get(url);
+  // A module that couldn't be read is asked again next time
+  if (!map) sourceMaps.delete(url);
+  return map;
 }
-async function mapStackSources(page, raw) {
+async function mapStackSources(get, raw) {
   for (const place of (raw?.items ?? []).flatMap((item) => [item, item.use]).filter(Boolean)) {
     if (!place.url) continue;
     const { url, line, col } = place;
     delete place.url; delete place.col; delete place.line;
-    const map = await mapperFor(page, url);
+    const map = await mapperFor(get, url);
     const entry = map?.findEntry(line - 1, col - 1);
     if (!entry?.originalSource) continue;
     const source = new URL(entry.originalSource, url);
@@ -235,8 +240,15 @@ export function tidyElements(raw, root) {
 // failure here never costs the picture
 export async function recordElements(page, root) {
   try {
-    return tidyElements(await mapStackSources(page, await page.evaluate(collectParts, PART_CAP)), root);
+    const get = async (url) => { const r = await page.context().request.get(url, { timeout: 5000 }); return r.ok() ? r.text() : null; };
+    return await resolveParts(await page.evaluate(collectParts, PART_CAP), root, get);
   } catch {
     return null;
   }
+}
+
+// Parts collected elsewhere (the live frame), placed in the code: get(url)
+// reads a module, as for mapStackSources
+export async function resolveParts(raw, root, get) {
+  return tidyElements(await mapStackSources(get, raw), root);
 }

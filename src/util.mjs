@@ -1,6 +1,7 @@
 // Small helpers shared by the CLI and its modules
 import { createHash } from "node:crypto";
-import { stat } from "node:fs/promises";
+import { realpath, stat } from "node:fs/promises";
+import { basename, dirname, join } from "node:path";
 import { createServer } from "node:net";
 
 // The only hosts the CLI will point a browser at, or let a test write to
@@ -19,6 +20,16 @@ export const stderr = (line) => process.stderr.write(`${line}\n`);
 export const exists = (path) => stat(path).then(() => true, () => false);
 // Whether a file was written with something in it: a screenshot, a clip, a record
 export const hasFile = (path) => stat(path).then((s) => s.isFile() && s.size > 0, () => false);
+
+// A path with its links resolved, as far up as it exists (macOS's /var is
+// a link to /private/var), so two spellings of one folder compare equal
+export async function physicalPath(path) {
+  try { return await realpath(path); }
+  catch (error) {
+    if (error.code !== "ENOENT" || dirname(path) === path) throw error;
+    return join(await physicalPath(dirname(path)), basename(path));
+  }
+}
 
 // A short, stable name for a value, for file names
 export const shortHash = (value, length = 10) => createHash("sha1").update(value).digest("hex").slice(0, length);

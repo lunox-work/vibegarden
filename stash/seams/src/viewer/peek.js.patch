@@ -1,0 +1,77 @@
+diff --git a/src/viewer/peek.js b/src/viewer/peek.js
+index cda2cca..0d1bab6 100644
+--- a/src/viewer/peek.js
++++ b/src/viewer/peek.js
+@@ -1,9 +1,7 @@
+ // ---------- Peek: a glimpse of what a click opens ------------------------------------------------
+ // Hovering a page's wood (or its label) on the tree shows a small picture
+ // of that page beside its label, and under it when the page's code last
+-// changed (when.js); hovering a lone leaf says it is a test, how it did and
+-// what it checks, over the test's last picture (the frame its replay ends
+-// on) when there is one. It is a hint and nothing more: no pointer
++// changed (when.js). It is a hint and nothing more: no pointer
+ // events, hidden from screen readers (the buttons carry their own labels;
+ // Details says when), only for a pointer that hovers, and only once the
+ // picture has loaded. A page with a change and no picture shows the change
+@@ -16,28 +14,17 @@ const peekImg = el("img");
+ peekImg.alt = "";
+ peekImg.decoding = "async";
+ const peekWhen = el("div", "peek-when");
+-const peekTag = el("div", "peek-tag");
+-peekEl.append(peekTag, peekImg, peekWhen);
++peekEl.append(peekImg, peekWhen);
+ stage.append(peekEl);
+ const peekReady = new Map(); // src → Promise<boolean>: whether it loaded
+-let peekLeafUnit = null, peekWant = null, peekTimer = 0;
++let peekWant = null, peekTimer = 0;
+ 
+-// The picture a click on this page leads to, at the size the replay will show
++// The picture a click on this page leads to, at the size the open page will show
+ const pagePeekShot = (page) => (page.status === "observed" ? sizedShot(page).shot ?? shotOf(page) : null);
+-// A test's replay ends on its last picture
+-const testPeekShot = (test) => test.clip?.poster ?? (test.steps ?? []).map((s) => s.screenshot).filter(Boolean).at(-1) ?? null;
+ 
+-function peekLeaf(unit) {
+-  peekLeafUnit = unit;
+-  updatePeek();
+-}
+-// What the pointer is over now: a lone leaf wins over its page's wood
++// What the pointer is over now
+ function peekTarget() {
+   if (mode !== "tree" || drag?.moved || pinch) return null;
+-  if (peekLeafUnit && !peekLeafUnit.cluster) {
+-    const leaf = peekLeafUnit.leaves[0];
+-    return { key: "leaf:" + peekLeafUnit.key, src: testPeekShot(leaf), leaf, anchor: () => model.leafEls.get(peekLeafUnit?.key), side: null };
+-  }
+   const n = hotSec;
+   if (!n) return null;
+   const src = pagePeekShot(n.page), change = lastChangeOf(n.page) ?? behindOf(n.page);
+@@ -63,27 +50,16 @@ function updatePeek() {
+     const ok = want.src ? await loadPeek(want.src) : false;
+     if (peekWant !== want) return;
+     const dated = peekWhenFill(peekWhen, want.page) | peekBehindFill(peekWhen, want.page);
+-    peekTagFill(want.leaf);
+-    if (!ok && !dated && !want.leaf) { peekEl.classList.remove("on"); return; }
++    if (!ok && !dated) { peekEl.classList.remove("on"); return; }
+     if (ok) peekImg.src = want.src;
+     else peekImg.removeAttribute("src");
+     peekEl.classList.toggle("bare", !ok);
+     peekEl.classList.toggle("dated", dated);
+-    peekEl.classList.toggle("leafy", Boolean(want.leaf));
+     placePeek();
+     peekEl.classList.add("on");
+   }, wait);
+ }
+-// "Test · Works", then what it checks in a sentence
+-function peekTagFill(leaf) {
+-  peekTag.textContent = "";
+-  if (!leaf) return;
+-  const kind = el("span", "peek-kind");
+-  kind.append(el("i", "g " + leaf.status), "Test", el("span", "status " + leaf.status, "· " + RESULT_TEXT[leaf.status]));
+-  peekTag.append(kind, el("span", "peek-what", testName(leaf)));
+-}
+ function hidePeek() {
+-  peekLeafUnit = null;
+   peekWant = null;
+   clearTimeout(peekTimer);
+   peekEl.classList.remove("on");

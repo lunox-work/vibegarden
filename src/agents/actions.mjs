@@ -1,50 +1,23 @@
 import { randomUUID } from "node:crypto";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { PROVIDER_NAMES, providerTarget, runProvider } from "./providers.mjs";
-import { promptContext } from "../prompts.mjs";
-import { NOTE_LIMIT, cleanNote, notesPrompt } from "../notes.mjs";
+import { NOTE_LIMIT, cleanNote, notesPrompt, promptContext } from "../notes.mjs";
 
 const recent = 20;
 const short = (value, max = 8000) => typeof value === "string" ? value.slice(0, max) : "";
 const remote = (provider) => provider === "lovable" || provider === "replit";
-const savedMedia = /^((history\/)?clips|shots)\/[\w.-]+$/;
 
-async function taskPrompt({ garden, node, request, out, provider }) {
-  const page = node.type === "page" ? node : garden.graph.nodes.find((item) => item.id === node.page);
+function taskPrompt({ garden, node, request }) {
   const role = garden.graph.roles.find((item) => item.name === node.role);
-  const references = new Set([...(page?.evidence ?? []), ...(node.evidence ?? [])]
-    .filter((item) => item.file).map((item) => `${item.file}:${item.line ?? 1}`));
+  const references = new Set((node.evidence ?? []).filter((item) => item.file).map((item) => `${item.file}:${item.line ?? 1}`));
   const lines = [
     request,
     "",
-    `Page: ${page?.label ?? node.label} (${node.path ?? page?.path})`,
+    `Page: ${node.label} (${node.path})`,
     ...(garden.graph.source?.app ? [`App folder: ${garden.graph.source.app}`] : []),
     ...(role?.label ? [`Journey: ${role.label}`] : []),
     ...(references.size ? [`Source: ${[...references].slice(0, 12).join(", ")}`] : []),
+    "Make the requested change in the selected project. Keep the work in development for review.",
   ];
-  if (node.type === "test") {
-    let example = node;
-    if (out && provider === "claude") {
-      const previous = await readFile(join(out, "flow.json"), "utf8").then(JSON.parse, () => null).catch(() => null);
-      const current = garden.graph.source;
-      if (previous?.source?.root === current?.root && previous?.source?.app === current?.app) {
-        example = previous.nodes?.find((item) => item.id === node.id && item.path === node.path) ?? node;
-      }
-    }
-    lines.push(`Test: ${node.fullTitle ?? node.label} (${node.test ?? node.id})`);
-    if (example.broken?.saw) lines.push(`What we saw: ${example.broken.saw}`);
-    if (example.expect?.length) lines.push("What we checked:", ...example.expect.slice(0, 20).map((item) => `- ${item.text}`));
-    if (example.steps?.length) lines.push("Steps:", ...example.steps.slice(0, 20).map((item) => `- ${item.text}`));
-    if (provider === "claude" && out) {
-      for (const [name, file] of [["Clip", example.clip?.video], ["Screenshot", example.steps?.map((step) => step.screenshot).filter(Boolean).at(-1)]]) {
-        if (savedMedia.test(file ?? "")) lines.push(`${name} from the saved report: ${join(out, file)}`);
-      }
-    }
-    lines.push("Preserve the existing test and what it checks.");
-  }
-  lines.push("Make the requested change in the selected project. Keep the work in development for review.");
   return short(lines.join("\n"), 14000);
 }
 
@@ -65,14 +38,7 @@ function notesTask({ garden, notes, out, provider }) {
   return { prompt: short(lines.join("\n"), 14000), nodeId: clean[0].node };
 }
 
-function testFor(garden, node) {
-  if (node.type !== "test" || node.role !== "guest" || !["user", "generated"].includes(node.source)) return null;
-  const suite = garden.state.testSet;
-  const test = suite?.tests?.find((entry) => entry.id === node.test && entry.role === node.role && !entry.writes);
-  return test ? structuredClone({ test, settings: suite.settings ?? {} }) : null;
-}
-
-export function createAgentActions({ garden, repo, app, out, run = runProvider, connect, verify, appUrl }) {
+export function createAgentActions({ garden, repo, app, out, run = runProvider, connect }) {
   const token = randomUUID();
   const sessions = new Map();
   const jobs = new Map();
@@ -99,8 +65,8 @@ export function createAgentActions({ garden, repo, app, out, run = runProvider, 
   }
 
   function view(job) {
-    const { origin, check, nodeId, ...result } = job;
-    return { ...result, canVerify: !!check };
+    const { origin, nodeId, ...result } = job;
+    return result;
   }
 
   async function finishJob(job, draft, connection) {
@@ -113,47 +79,12 @@ export function createAgentActions({ garden, repo, app, out, run = runProvider, 
       job.diff = short(result.diff, 30000);
       job.editor = result.editor;
       job.status = result.submitted ? "submitted" : "finished";
-      if (job.status === "finished" && job.check) {
-        const checked = await recheck(job, job.origin, true);
-        if (checked.error) job.verification = { status: "not-run", reason: checked.error };
-      }
     } catch (error) {
       job.status = "failed";
       job.summary = short(error.message) || "The agent couldn't finish.";
     } finally {
       active = null;
     }
-  }
-
-  async function recheck(job, origin, holdActive = false) {
-    const { check } = job;
-    const url = appUrl?.() ?? origin;
-    const current = garden.graph.nodes.find((node) => node.id === job.nodeId);
-    if (!current || JSON.stringify(testFor(garden, current)) !== JSON.stringify(check)) {
-      return { error: "This test changed since the request. Start a new request to check its current definition." };
-    }
-    job.verification = { status: "running" };
-    active = job.id;
-    let temp;
-    try {
-      temp = await mkdtemp(join(tmpdir(), "vibegarden-check-"));
-      const runTests = verify ?? (await import("../tests/run.mjs")).runTests;
-      const [result] = await runTests({ baseUrl: url, tests: [check.test], settings: check.settings, out: temp, retry: false });
-      const { status, reason } = result;
-      const fresh = garden.graph.nodes.find((node) => node.id === job.nodeId);
-      if (!fresh || JSON.stringify(testFor(garden, fresh)) !== JSON.stringify(check)) {
-        job.verification = { status: "not-run", reason: "The test changed during verification." };
-      } else {
-        job.verification = { status, reason: short(reason ?? result.broken?.saw, 1200) };
-        if (status === "passed" || status === "failed") await garden.act("record-check", { check, result });
-      }
-    } catch {
-      job.verification = { status: "not-run", reason: "Couldn't run this test against the local app." };
-    } finally {
-      if (temp) await rm(temp, { recursive: true, force: true }).catch(() => {});
-      if (!holdActive) active = null;
-    }
-    return view(job);
   }
 
   async function execute(input, origin) {
@@ -165,23 +96,19 @@ export function createAgentActions({ garden, repo, app, out, run = runProvider, 
       const task = notesTask({ garden, notes: input.notes, out, provider });
       if (task.error) return task;
       const target = providerTarget(provider, short(input.target, 500).trim());
-      const draft = { id: randomUUID(), provider, target, origin, nodeId: task.nodeId, check: null, prompt: task.prompt, expires: Date.now() + 15 * 60 * 1000 };
+      const draft = { id: randomUUID(), provider, target, origin, nodeId: task.nodeId, prompt: task.prompt, expires: Date.now() + 15 * 60 * 1000 };
       save(pending, draft.id, draft);
-      return { id: draft.id, target, prompt: draft.prompt, canVerify: false };
+      return { id: draft.id, target, prompt: draft.prompt };
     }
     if (action === "prepare") {
       if (!Object.hasOwn(PROVIDER_NAMES, provider)) return { error: "Choose an agent." };
       const request = short(input.request, 4000).trim();
       const node = garden.graph?.nodes.find((item) => item.id === input.node);
-      if (!request || !node || !["page", "test"].includes(node.type)) return { error: "Choose a page or test and describe the change." };
+      if (!request || node?.type !== "page") return { error: "Choose a page and describe the change." };
       const target = providerTarget(provider, short(input.target, 500).trim());
-      const draft = {
-        id: randomUUID(), provider, target, origin, nodeId: node.id,
-        check: provider === "claude" ? testFor(garden, node) : null,
-        prompt: await taskPrompt({ garden, node, request, out, provider }), expires: Date.now() + 15 * 60 * 1000,
-      };
+      const draft = { id: randomUUID(), provider, target, origin, nodeId: node.id, prompt: taskPrompt({ garden, node, request }), expires: Date.now() + 15 * 60 * 1000 };
       save(pending, draft.id, draft);
-      return { id: draft.id, target, prompt: draft.prompt, canVerify: !!draft.check };
+      return { id: draft.id, target, prompt: draft.prompt };
     }
     if (action === "start") {
       const existing = jobs.get(id);
@@ -193,17 +120,12 @@ export function createAgentActions({ garden, repo, app, out, run = runProvider, 
         connection = await session(draft.provider, origin);
         if (!connection.connected) return { error: `Connect ${PROVIDER_NAMES[draft.provider]} first.` };
       }
-      if (active) return { error: "Another agent or test is still running in this garden." };
+      if (active) return { error: "Another agent is still running in this garden." };
       if (pending.get(id) !== draft) return jobs.has(id) ? view(jobs.get(id)) : { error: "Review a new request." };
       const node = garden.graph?.nodes.find((item) => item.id === draft.nodeId);
-      if (!node || (draft.check && JSON.stringify(testFor(garden, node)) !== JSON.stringify(draft.check))) {
-        return { error: "That page or test changed. Review a new request." };
-      }
+      if (!node) return { error: "That page changed. Review a new request." };
       pending.delete(id);
-      const job = {
-        id, origin, provider: draft.provider, nodeId: node.id, status: "running",
-        check: draft.check,
-      };
+      const job = { id, origin, provider: draft.provider, nodeId: node.id, status: "running" };
       active = job.id;
       save(jobs, id, job);
       void finishJob(job, draft, connection);
@@ -212,7 +134,6 @@ export function createAgentActions({ garden, repo, app, out, run = runProvider, 
     const job = jobs.get(id);
     if (!job || job.origin !== origin) return { error: "This request isn't in the current garden session." };
     if (action === "status") return view(job);
-    if (action === "verify" && job.status === "finished" && job.check && !active) return recheck(job, origin);
     return { error: "This action isn't available for the current request." };
   }
 

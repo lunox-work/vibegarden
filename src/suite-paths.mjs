@@ -1,18 +1,14 @@
 // Where an app's files are: its suite in the app, its output outside it
-import { readdir, stat } from "node:fs/promises";
+import { stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, join, relative, resolve } from "node:path";
 
 export const defaultOut = (repo) => join(homedir(), ".vibegarden", basename(resolve(repo)));
-// Output written under the old name: its history moves over once, by copy,
-// the first time a run writes to the new folder. Archived clips are named
-// relative to the output folder, so the whole history folder goes together
-export const oldOut = (repo) => join(homedir(), ".flow-tree", basename(resolve(repo)));
-
-// The suite: the agent's file and the user's. Both live in the app's
+// The app's own Vibegarden files: the agent's and the user's, whose
+// `settings` the garden reads (src/settings.mjs). Both live in the app's
 // .vibegarden folder when it has one, so they are reviewed and versioned with
-// the app; the agent edits them there and the CLI only reads them. An app
-// without one falls back to the agent's file in the output folder
+// the app. An app without one falls back to the agent's file in the output
+// folder
 export const isFile = (path) => stat(path).then((s) => s.isFile(), () => false);
 // Suites written under older names keep working: the .flow-tree folder
 // when the app has no .vibegarden folder, and the scenario file names when
@@ -43,17 +39,6 @@ export async function suitePaths(repo, out, tests = null, app = null) {
 export const VITE_CONFIGS = ["vite.config.ts", "vite.config.mts", "vite.config.js", "vite.config.mjs"];
 // Each package manager's lockfile, in the order init prefers them
 export const LOCKFILES = [["pnpm-lock.yaml", "pnpm"], ["yarn.lock", "yarn"], ["bun.lock", "bun"], ["bun.lockb", "bun"], ["package-lock.json", "npm"], ["npm-shrinkwrap.json", "npm"]];
-
-// What runs a copy of the app on {port}, for `before --at`: Vite's or
-// Next's own command, else a placeholder the agent fills in. Here so the
-// change commands and the Claude Code hook share it
-export const START_PLACEHOLDER = "<the app's dev command, with {port} where the port goes>";
-export async function startCommand(app) {
-  const names = await readdir(app).catch(() => []);
-  if (names.some((n) => /^vite\.config\.[cm]?[jt]s$/.test(n))) return "npx vite --port {port} --strictPort";
-  if (names.some((n) => /^next\.config\.[cm]?[jt]s$/.test(n))) return "npx next dev -p {port}";
-  return START_PLACEHOLDER;
-}
 
 // The repository an app folder is in: the nearest folder above it with
 // .git, else the folder itself. The garden reads the app inside it, so a

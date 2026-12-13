@@ -1,0 +1,58 @@
+diff --git a/src/viewer/outline.js b/src/viewer/outline.js
+index 1bc56aa..f224bc2 100644
+--- a/src/viewer/outline.js
++++ b/src/viewer/outline.js
+@@ -1,8 +1,5 @@
+-// ---------- Outline: the Pages panel ---------------------------------------------------------
+-// Pages in journey order. Each page's tests and behaviours are in Details.
+-const FILTERS = ["works", "failing", "gaps"];
+-const filterFor = (test) => test.status === "passed" ? "works" : test.status === "failed" ? "failing" : "gaps";
+-let filter = new Set(FILTERS);
++// ---------- Outline: the Sitemap panel -------------------------------------------------------
++// Pages in journey order
+ function renderOutline() {
+   const ol = $("outline");
+   ol.textContent = "";
+@@ -21,17 +18,14 @@ function renderOutline() {
+   })(model.root, 0);
+   syncOutline();
+ }
+-const hit = (node) => `${node.label} ${node.type === "test" ? testName(node) : ""} ${node.path} ${node.kind ?? ""} ${node.customLabel ?? ""}`.toLowerCase().includes(query);
+-// With every result on, keep even pages that have no tests.
+-const keepOf = (enabled) => enabled.size === FILTERS.length ? null : (test) => enabled.has(filterFor(test));
++const hit = (node) => `${node.label} ${node.path}`.toLowerCase().includes(query);
+ function syncOutline() {
+   if (!model || model.empty) return;
+   const outline = $("outline"), page = selectedPage();
+-  const filtered = filter.size < FILTERS.length;
+   let cur = null;
+   for (const li of outline.children) {
+     const b = li.firstChild, n = model.info.get(b.dataset.id);
+-    li.hidden = (!!query && !(hit(n.page) || n.leaves.some(hit))) || (filtered && !n.leaves.length && !n.kids.length);
++    li.hidden = !!query && !hit(n.page);
+     if (n.page === page) {
+       b.setAttribute("aria-current", "page");
+       if (!li.hidden) cur = b;
+@@ -46,22 +40,3 @@ function syncOutline() {
+     if (top < box.scrollTop + 8 || bottom > box.scrollTop + box.clientHeight - 8) box.scrollTo({ top: top - box.clientHeight / 3, behavior: reduceMotion ? "auto" : "smooth" });
+   }
+ }
+-function markFilter(next) {
+-  filter = next;
+-  for (const b of document.querySelectorAll("[data-filter]")) b.setAttribute("aria-pressed", String(next.has(b.dataset.filter)));
+-}
+-// The filter rebuilds the tree with only the tests it wants (see buildModel)
+-// and moves the old tree into the new one (reshape.js). What was open stays
+-// open when it is still there. A change mid-move starts from the frame on screen.
+-function toggleFilter(result) {
+-  const from = reshapeFx?.last ?? model, keepFrom = reshapeFx?.last ? reshapeFx.keep : keepOf(filter), camFrom = { ...cam };
+-  const next = new Set(filter);
+-  if (next.has(result)) next.delete(result);
+-  else next.add(result);
+-  markFilter(next);
+-  const was = selected, replaying = mode === "replay", wasFocused = focused, back = backToSection;
+-  // No view-transition morph: the outline is current at once
+-  setRole(role);
+-  if (was && model.byId?.has(was)) { if (replaying) { go(was); backToSection = back; } else if (wasFocused) focusSection(wasFocused, { fly: false }); else select(was); }
+-  startReshape(from, keepFrom, keepOf(next), camFrom);
+-}

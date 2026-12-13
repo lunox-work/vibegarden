@@ -5,10 +5,8 @@ function front(now) { return GROW_MS ? easeOutCubic(clamp((now - growStart) / GR
 const grownOf = (s, fr) => clamp((fr - s.arc0) / s.len, 0, 1);
 
 function frame(now) {
-  // A switch between day and night moves the palette on; the end-on view
-  // in Details only draws on demand, so it is drawn along with it
+  // A switch between day and night moves the palette on
   const themeChanged = themeTick(now);
-  if (themeChanged && xsPage) drawXs(now);
   // Resize the canvas before drawing if the viewport changed this frame.
   if (stage.clientWidth !== Math.round(W) || stage.clientHeight !== Math.round(H)) resize();
   const treeMoving = now < treeMotionEnd;
@@ -21,7 +19,7 @@ function frame(now) {
   const cameraMoving = !!camAnim;
   if (camAnim) {
     const t = clamp((now - camAnim.t0) / camAnim.dur, 0, 1);
-    const e = (camAnim.ease ?? easeInOutCirc)(t);
+    const e = (camAnim.ease ?? easeInOutCubic)(t);
     const to = typeof camAnim.to === "function" ? camAnim.to() : camAnim.to;
     // Scale the starting view if the viewport changes during the flight.
     const fk = camAnim.from.k * Math.sqrt((W / camAnim.W0) * (H / camAnim.H0));
@@ -30,6 +28,7 @@ function frame(now) {
     if (t >= 1) camAnim = null;
   }
   if (mode === "tree" && !treeMoving && (cameraMoving || treeLanded)) positionPoints();
+  if (mode === "tree") placeGrowing();
   if (mode === "tree" || treeNeedsPaint || cameraMoving || themeChanged || !pointsShown || reshapeFx || (!reduceMotion && selFx)) {
     treeNeedsPaint = false;
     draw(now);
@@ -44,9 +43,14 @@ function draw(now) {
   // While the tree moves into a new shape, each frame draws a model of its
   // own; everything else (points, buttons, input) stays on the real one
   const shown = model;
+  leafHost = shown;
+  // The sway moves on the real tree (sway.js), before a reshape's frame
+  swayStep(now);
+  const t0 = performance.now();
   if (reshapeFx) model = reshapeFrame(now) ?? shown;
   try { drawTree(now); } finally { model = shown; }
-  if (!reshapeFx && front(now) >= model.maxArc && !pointsShown) { showPoints(); pulseAt = now; }
+  swayCostNote(performance.now() - t0);
+  if (!reshapeFx && front(now) >= model.maxArc && !pointsShown) showPoints();
 }
 function drawTree(now) {
   const fr = front(now);
@@ -56,15 +60,21 @@ function drawTree(now) {
   ctx.setTransform(cam.k * DPR, 0, 0, -cam.k * DPR, (W / 2 - cam.x * cam.k) * DPR, (H / 2 + cam.y * cam.k) * DPR);
   const px = 1 / cam.k;
   drawRoots(fr, px);
+  drawGroundUnder(now, fr, px);
+  drawLeavesBehind(now, fr);
   drawWood(fr, px);
+  drawGroundOver(fr, px);
   drawCollars(fr, px);
+  drawLeaves(fr);
+  // The veins grow in last, behind the wood and the leaves (routes.js)
+  const vf = Math.min(fr, veinFront(now));
+  drawRoutes(vf, px);
   drawBehindVeins(now, fr, px);
   drawSections(now, px);
   drawHover(now, px);
-  drawCrossLinks(fr, px);
   drawTraffic(fr, px);
-  drawLeaves(now, fr, px);
   drawSelection(px);
+  drawStops(vf, px);
 }
 
 function drawGround(gy) {
@@ -140,46 +150,21 @@ function drawWood(fr, px) {
   // Light from the upper right: a lit strip along one flank of each stem.
   // The strips are filled together once all the wood is down, so where a
   // stem carries on from another their light runs on as one, with no band
-  const lit = new Path2D(), litDry = new Path2D();
+  const lit = new Path2D();
   for (const s of model.segments) {
     const f = grownOf(s, fr);
     if (f <= 0) continue;
     const widen = 0.35 + 0.65 * smooth(0, 1, f);
-    const p = new Path2D();
+    const p = new Path2D(), n = swayPage(s);
     stemPath(p, s, f, widen);
     ctx.fillStyle = woodFill(s);
-    ctx.globalAlpha = s.live ? 1 : 0.85;
-    ctx.fill(p);
-    if (s.r0 * cam.k > 2.2) stemPath(s.live ? lit : litDry, s, f, widen, 0.38, 0.42, true);
-    // Legible when labels are hidden: a pending page, whether the
-    // browser never got there or was stopped at a sign-in, has a dotted heart
-    if (s.status !== "observed" && !s.limb) {
-      ctx.save();
-      ctx.setLineDash([0.01, 3.4 * px]); ctx.lineCap = "round";
-      ctx.strokeStyle = col("heartDots"); ctx.lineWidth = Math.max(1.3 * px, s.r1 * 0.38);
-      ctx.beginPath(); partCurve(ctx, s, f); ctx.stroke();
-      ctx.restore();
+    swayed(n, () => ctx.fill(p));
+    if (s.r0 * cam.k > 2.2) {
+      if (!n?.sway) stemPath(lit, s, f, widen, 0.38, 0.42, true);
+      else { const q = new Path2D(); stemPath(q, s, f, widen, 0.38, 0.42, true); swayAdd(lit, q, n); }
     }
   }
-  ctx.globalAlpha = 1;
   ctx.fillStyle = col("litLive"); ctx.fill(lit);
-  ctx.fillStyle = col("litDry"); ctx.fill(litDry);
-}
-
-// Links between pages that are not parent and child: drawn only for the
-// open page, so the whole tree is never laced with faint dashes nobody
-// can read
-function drawCrossLinks(fr, px) {
-  const sel = selectedPage();
-  if (fr < model.maxArc || !sel) return;
-  ctx.setLineDash([4 * px, 5 * px]); ctx.lineCap = "round";
-  ctx.strokeStyle = col("accent", 0.85); ctx.lineWidth = 1.6 * px;
-  for (const l of model.crossLinks) {
-    if (l.a.page !== sel && l.b.page !== sel) continue;
-    const mx = (l.a.pos.x + l.b.pos.x) / 2, my = Math.max(l.a.pos.y, l.b.pos.y) + 40 + Math.abs(l.a.pos.x - l.b.pos.x) * 0.18;
-    ctx.beginPath(); ctx.moveTo(l.a.pos.x, l.a.pos.y); ctx.quadraticCurveTo(mx, my, l.b.pos.x, l.b.pos.y); ctx.stroke();
-  }
-  ctx.setLineDash([]);
 }
 
 function strokeSelection(g, now, width) {

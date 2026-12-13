@@ -7,9 +7,9 @@ import { mkdtemp, mkdir, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { cleanElements, cleanNote, cleanPart, codePlace, notesPrompt, partLabel, partName, PART_CAP } from "../src/notes.mjs";
+import { cleanElements, cleanNote, cleanPart, codePlace, notesPrompt, partLabel, partName, PART_CAP, promptContext } from "../src/notes.mjs";
 import { codePath, tidyElements } from "../src/elements.mjs";
-import { promptContext } from "../src/prompts.mjs";
+
 import { createAgentActions } from "../src/agents/actions.mjs";
 import { sampleGraph } from "./fixtures/sample-graph.mjs";
 
@@ -126,7 +126,7 @@ function noted() {
   ];
   return { graph, notes };
 }
-const REQUEST = `Make these changes to the app. Each note points at one part of a page, picked on a picture from the run on 8 Dec. The code may have moved since: check each place before editing.
+const REQUEST = `Make these changes to the app. Each note points at one part of a page, picked on a picture taken on 8 Dec. The code may have moved since: check each place before editing.
 
 1. Pricing (/pricing) · Member · Signed in, desktop
    The part: PlanCard › Button “Choose Team”
@@ -149,10 +149,26 @@ const REQUEST = `Make these changes to the app. Each note points at one part of 
 test("notes make one request: each page, its part, where it is in the code and on the picture, and the change", () => {
   const { graph, notes } = noted();
   assert.equal(notesPrompt(promptContext(graph), notes.map(cleanNote), { at: graph.generatedAt }), REQUEST);
-  assert.match(notesPrompt(promptContext(graph), notes.map(cleanNote)), /from the last run\./);
+  assert.match(notesPrompt(promptContext(graph), notes.map(cleanNote)), /picture taken earlier\./);
   assert.equal(cleanNote({ ...notes[0], text: "  " }), null, "a note says what should change");
   assert.equal(cleanNote({ ...notes[0], shot: "../../etc/passwd" }).shot, null);
   assert.equal(cleanNote({ ...notes[0], size: "watch" }).size, "desktop");
+});
+
+test("a note picked on the live page says so, names no picture, and keeps when it was picked", () => {
+  const { graph, notes } = noted();
+  const c = promptContext(graph);
+  const live = { ...notes[0], shot: null, live: "2026-12-12T10:30:00.000Z" };
+  assert.equal(cleanNote(live).live, "2026-12-12T10:30:00.000Z");
+  assert.equal(cleanNote({ ...live, live: "soon" }).live, undefined, "a time that isn't one is dropped");
+  assert.equal("live" in cleanNote(notes[0]), false);
+  const alone = notesPrompt(c, [cleanNote(live), cleanNote({ ...live, live: "2026-12-11T08:00:00.000Z" })], { at: graph.generatedAt });
+  assert.match(alone, /^Make these changes to the app\. Each note points at one part of a page, picked on the live page on 12 Dec\. The code may have moved since/);
+  assert.doesNotMatch(alone, /Picture:/);
+  const mixed = notesPrompt(c, [cleanNote(notes[0]), cleanNote(live)], { at: graph.generatedAt });
+  assert.match(mixed, /picked on a picture taken on 8 Dec or on the live page\./);
+  assert.equal(mixed.match(/Picture:/g).length, 1, "only the picture's note names it");
+  assert.match(notesPrompt(c, [cleanNote(notes[0]), cleanNote(live)]), /picked on a picture taken earlier or on the live page\./);
 });
 
 test("the host builds the same request from notes, names pictures only for a local agent, and refuses notes it can't place", async () => {
@@ -161,7 +177,6 @@ test("the host builds the same request from notes, names pictures only for a loc
   const actions = createAgentActions({ garden, repo: "/repo", out: "/home/me/.vibegarden/sample-app", run: async () => ({ summary: "ok" }) });
   const origin = "http://localhost:5173";
   const local = await actions.execute({ action: "prepare", provider: "claude", notes }, origin);
-  assert.equal(local.canVerify, false);
   assert.ok(local.prompt.startsWith(REQUEST), local.prompt);
   assert.match(local.prompt, /Keep the work in development for review\.$/);
   const hosted = await actions.execute({ action: "prepare", provider: "lovable", target: "https://lovable.dev/projects/abc-123", notes }, origin);
@@ -171,9 +186,8 @@ test("the host builds the same request from notes, names pictures only for a loc
   assert.match((await actions.execute({ action: "prepare", provider: "claude", notes: [] }, origin)).error, /between 1 and 12/);
   assert.match((await actions.execute({ action: "prepare", provider: "claude", notes: Array(13).fill(notes[0]) }, origin)).error, /between 1 and 12/);
   assert.match((await actions.execute({ action: "prepare", provider: "claude", notes: [{ ...notes[0], text: "" }] }, origin)).error, /isn't in this garden|Pin it again/);
-  // A reviewed notes request starts like any other and never reruns a test
+  // A reviewed notes request starts like any other
   const started = await actions.execute({ action: "start", id: local.id }, origin);
   assert.equal(started.status, "running");
-  assert.equal(started.canVerify, false);
   actions.close();
 });

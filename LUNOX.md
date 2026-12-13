@@ -22,15 +22,6 @@ you'd need to first run:
 npm run lab -- --repo https://github.com/<owner>/<repo>.git
 ```
 
-to replace, run the following:
-
-```
-npm run lab -- stop
-rm -rf lab ~/.vibegarden/lovable-app
-npm run lab -- --repo https://github.com/<owner>/<repo>.git
-```
-
-
 ## Legend
 
 How things are generated:

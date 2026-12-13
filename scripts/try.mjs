@@ -6,9 +6,9 @@
 //                               one-off version and served by a local npm registry
 //                               (Verdaccio) for the length of the try
 //   npm run try -- --published  what is on npm now, after a release
-//   npm run try -- --agent      also one real Claude Code session with the bubble's
-//                               prompt, checked for a recorded change (costs tokens)
 //   npm run try -- --open       leave the app running at the end and open it
+// (--agent, one real Claude Code session checked for a change recorded before
+// and after, is set aside with that feature: stash/README.md)
 //
 // Both modes run the same steps on a throwaway clone of the lab's app (npm
 // run lab, once, fetches it), outside this folder so no package resolves from
@@ -22,20 +22,18 @@ import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { readPairs } from "../src/pairs.mjs";
 import { freePort } from "../src/util.mjs";
 import { options } from "./args.mjs";
 
 const VERDACCIO = "verdaccio@6.11.4"; // 7.x needs Node 24
-const PROMPT = "Make one small change a visitor can see on the home page, your pick, and show it to me before and after.";
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
 const argv = process.argv.slice(2);
 const { flag } = options(argv);
-const known = new Set(["--published", "--agent", "--open", "--help", "-h"]);
+const known = new Set(["--published", "--open", "--help", "-h"]);
 const unknown = argv.filter((a) => !known.has(a));
 if (flag("--help") || flag("-h") || unknown.length) {
-  console.log("Usage: npm run try [-- --published] [-- --agent] [-- --open]");
+  console.log("Usage: npm run try [-- --published] [-- --open]");
   process.exit(unknown.length ? 1 : 0);
 }
 const published = flag("--published");
@@ -174,10 +172,7 @@ const installed = (() => { try { return JSON.parse(readText("node_modules/vibega
 check(installed === source.version, `installed vibegarden ${source.version}`, installed ? `got ${installed}` : "not installed");
 check(/"vibegarden":\s*"\^/.test(readText("package.json")), "package.json has vibegarden as a devDependency");
 check(readText("vite.config.ts").includes("vibegarden"), "vite.config.ts has the plugin");
-check(readText("AGENTS.md").includes("<!-- vibegarden:start -->"), "AGENTS.md has the agent note");
-const hooks = (readText(".claude/settings.json").match(/node_modules\/vibegarden\/bin\/hook\.mjs/g) ?? []).length;
-check(hooks === 4, "Claude Code has the four hooks", `found ${hooks}`);
-check(existsSync(join(app, "node_modules/vibegarden/bin/hook.mjs")), "the hook script the hooks point at exists");
+check(!readText("AGENTS.md").includes("<!-- vibegarden:start -->") && !/vibegarden/.test(readText(".claude/settings.json")), "AGENTS.md and .claude/settings.json are left alone");
 
 step("Starting the app's own dev server, against the lab's stand-in backend");
 const [appPort, backendPort] = [await freePort(), await freePort()];
@@ -199,21 +194,10 @@ if (up) {
   check(status.status === 200, "the bubble's status answers", `status ${status.status}`);
 }
 
-if (flag("--agent") && up) {
-  step("One Claude Code session with the bubble's prompt (this takes a few minutes)");
-  console.log(`> ${PROMPT}`);
-  const out = spawnSync("claude", ["-p", PROMPT, "--permission-mode", "acceptEdits"], { cwd: app, env: { ...cleanEnv, ...standIn }, encoding: "utf8", timeout: 15 * 60_000 });
-  const reply = `${out.stdout ?? ""}`.trim();
-  console.log(reply.split("\n").slice(-8).join("\n"));
-  const finished = (await readPairs(output)).some((pair) => pair.after);
-  check(/See it: http/.test(reply), "the agent ended with a See it address", out.error ? String(out.error) : "not in its reply");
-  check(finished, "a change was recorded before and after");
-}
-
 const failed = results.filter((r) => !r.ok).length;
 console.log(`\n${failed ? `${failed} of ${results.length} checks failed` : `All ${results.length} checks passed`} for vibegarden ${source.version}${published ? " from npm" : " from this checkout"}.`);
 if (flag("--open") && up && !failed) {
-  console.log(`The app is running at ${APP}: open it in a private window to see the bubble greet you. Stop with Ctrl-C.`);
+  console.log(`The app is running at ${APP}: the bubble is in its bottom right corner. Stop with Ctrl-C.`);
   if (registry) kill(registry); // the app no longer needs it
   keepApp = true;
   spawnSync("open", [APP]);
