@@ -1,4 +1,4 @@
 interface:
   display_name: "Vibegarden"
-  short_description: "See a web app's pages and tests as a tree"
-  default_prompt: "Use $vibegarden to show this app's pages and tests as a tree, and open it."
+  short_description: "See a web app's pages as a tree"
+  default_prompt: "Use $vibegarden to show this app's pages as a tree, and open it."

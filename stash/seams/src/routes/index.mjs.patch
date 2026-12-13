@@ -1,0 +1,13 @@
+diff --git a/src/routes/index.mjs b/src/routes/index.mjs
+index a769ea5..3e33533 100644
+--- a/src/routes/index.mjs
++++ b/src/routes/index.mjs
+@@ -11,7 +11,7 @@ import { reactRouterFramework, routerCode, tanstack } from "./code-routers.mjs";
+ 
+ const ADAPTERS = [next, reactRouterFramework, tanstack, sveltekit, nuxt, astro, routerCode];
+ 
+-// Shown in COVERAGE.md
++// Framework names in words, for a person or an agent reading flow.json
+ export const FRAMEWORK_NAMES = {
+   next: "Next.js", "react-router-framework": "React Router routes", tanstack: "TanStack Router",
+   sveltekit: "SvelteKit", nuxt: "Nuxt", astro: "Astro", "router-code": "router code",

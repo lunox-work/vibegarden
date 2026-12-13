@@ -1,0 +1,204 @@
+// ---------- The live frame -----------------------------------------------------------------------
+// In a live garden whose app answers, an open page shows the running app in
+// a frame, signed in as the open journey (src/host/frame.mjs gives each its
+// own host name), laid out at the picked screen size. The page's picture
+// stays underneath until the app's page says it started, and stays alone
+// when it never does. A view, not evidence: the frame never changes a
+// status, a count or Details. Edit page holds the frame still under a layer
+// and reads the parts on screen from the app (frame-seed.js), placed in the
+// code by the host; while it can't, Edit page keeps to the picture.
+// Spec: docs/specs/2026-12-12-live-frame-design.md,
+// docs/specs/2026-12-12-live-edit-page-design.md
+const FRAME_WIDTHS = { tablet: 768, phone: 390 };
+const FRAME_WAIT_MS = 5000;
+const FRAME_ASK_MS = 10000;
+const PARTS_WAIT_MS = 3000;
+const SAVES_LINE = "This is your app, live: what you do here saves.";
+const liveFrame = { info: null, asking: null, at: 0, key: null, wrap: null, iframe: null, origin: null, timer: null, fresh: false, node: null, parts: null, shown: null, view: null, failed: null, asks: 0 };
+
+// What the host says: the frame proxy's port (null while the app has no
+// address) and each journey it can show. Asked again now and then, and
+// whenever it said no; an answer that changes redraws the open page
+function askFrame() {
+  if (!LIVE?.frame) return null;
+  const recent = liveFrame.info?.port && performance.now() - liveFrame.at < FRAME_ASK_MS;
+  if (!recent && !liveFrame.asking) {
+    liveFrame.asking = fetch(LIVE.frame, { cache: "no-store" }).then((r) => (r.ok ? r.json() : null)).catch(() => null).then((info) => {
+      const before = JSON.stringify(liveFrame.info);
+      Object.assign(liveFrame, { info, asking: null, at: performance.now() });
+      if (JSON.stringify(info) !== before && replay && mode === "replay") renderSnapshot();
+    });
+  }
+  return liveFrame.info;
+}
+// Where the page is: its own path, or for a pattern page the address its
+// picture used; none for a pattern page never opened
+function liveAddress(node) {
+  if (node?.type !== "page") return null;
+  if (!/[:*[]/.test(node.path)) return node.path;
+  const url = node.evidence?.find((e) => e.kind === "browser" && e.url)?.url;
+  if (typeof url !== "string" || !url) return null;
+  try { const u = new URL(url, location.href); return u.pathname + u.search; } catch { return null; }
+}
+// Whether the open journey can be shown live: { ok } or { why }
+function liveJourney() {
+  const info = askFrame();
+  if (!info?.port) return null;
+  const j = info.journeys?.find((x) => x.name === role);
+  if (!j) return null;
+  if (!j.usable) return { why: `${roleUser(graph.roles.find((r) => r.name === role) ?? { name: role })}'s sign-in can't be used in a live frame, so this is its picture.` };
+  return { ok: true, port: info.port };
+}
+const frameKey = (port, address) => `http://${role}.localhost:${port}${address}`;
+// Not while Edit page is on over a frame that wouldn't give its parts
+function liveCan(node) {
+  const address = liveAddress(node), journey = address ? liveJourney() : null;
+  return !!journey?.ok && !(pointing && liveFrame.failed === frameKey(journey.port, address));
+}
+// Opening a page again starts its frame from its own address
+function liveFrameReset() { liveFrame.fresh = true; liveFrame.failed = null; }
+// Edit page turned off: the next turn asks the frame again
+function liveFrameRelease() { liveFrame.failed = null; liveFrame.parts = null; }
+
+// The frame over the picture frame f, or f alone (with why the journey
+// can't be shown, when that is the reason)
+function withLiveFrame(f, node) {
+  const address = liveAddress(node), journey = address ? liveJourney() : null;
+  if (journey?.why) f.append(el("p", "frame-note", journey.why));
+  if (!journey?.ok || !liveCan(node)) return f;
+  const origin = `http://${role}.localhost:${journey.port}`;
+  const key = frameKey(journey.port, address);
+  liveFrame.node = node;
+  // The same page at another size keeps its frame: moving an iframe reloads it
+  if (!liveFrame.fresh && liveFrame.key === key && liveFrame.wrap?.isConnected && !liveFrame.wrap.classList.contains("live-gone")) {
+    sizeLiveFrame();
+    return liveFrame.wrap;
+  }
+  clearTimeout(liveFrame.timer);
+  liveFrame.fresh = false;
+  const layer = el("div", "live");
+  const iframe = el("iframe");
+  Object.assign(iframe, { title: `${node.label}, live`, src: key });
+  iframe.setAttribute("allow", "clipboard-write");
+  layer.append(iframe, el("p", "live-note", SAVES_LINE));
+  f.append(layer);
+  f.classList.add("live-wait");
+  Object.assign(liveFrame, { key, wrap: f, iframe, origin, parts: null, shown: null });
+  // Never heard from: the picture stays, and the frame goes
+  liveFrame.timer = setTimeout(() => {
+    if (liveFrame.iframe !== iframe || f.classList.contains("live-on")) return;
+    layer.remove();
+    f.classList.remove("live-wait");
+    f.classList.add("live-gone");
+    markLive();
+  }, FRAME_WAIT_MS);
+  new ResizeObserver(sizeLiveFrame).observe(layer);
+  requestAnimationFrame(sizeLiveFrame);
+  return f;
+}
+// Laid out at the room there is, never wider and never shrunk, so the app's
+// own breakpoints decide what a narrow window shows: Desktop fills the frame,
+// Tablet and Phone keep their width while it fits and fill the frame when not
+function sizeLiveFrame() {
+  const { wrap, iframe } = liveFrame;
+  if (!wrap?.isConnected || !iframe) return;
+  const layer = iframe.parentElement, w = layer.clientWidth, h = layer.clientHeight;
+  if (!w || !h) return;
+  const width = Math.min(FRAME_WIDTHS[screenSize] ?? w, w);
+  Object.assign(iframe.style, { width: `${width}px`, height: `${h}px`, transform: "translateX(-50%)" });
+  layer.dataset.size = screenSize;
+  holdLiveFrame();
+}
+
+// Edit page over the live page. The app is held still (no pointer, no
+// keys) under a layer, and the parts on screen are asked of the frame
+// once for each place, size and address it shows; a frame that doesn't
+// answer in time gives way to the picture
+function holdLiveFrame() {
+  const { wrap, iframe, node } = liveFrame;
+  if (!wrap?.isConnected || !iframe) return;
+  const layer = iframe.parentElement;
+  const on = pointing && mode === "replay" && wrap.classList.contains("live-on");
+  iframe.inert = on;
+  iframe.style.pointerEvents = on ? "none" : "";
+  layer.classList.toggle("held", on);
+  if (!on) {
+    liveFrame.shown = null;
+    for (const x of layer.querySelectorAll(".parts, .note-card")) x.remove();
+    return;
+  }
+  const at = `${liveFrame.key}|${$("url").textContent}|${iframe.style.width}|${iframe.style.height}`;
+  const p = liveFrame.parts;
+  if (p?.at === at) {
+    if (!p.map) return;
+    // Shown already: it is the view notes.js draws on again, not the
+    // picture frame drawn under it a moment ago
+    if (liveFrame.shown === p && liveFrame.view?.layer.isConnected) {
+      partsView = liveFrame.view;
+      drawParts(partsView);
+      return;
+    }
+    liveFrame.shown = p;
+    for (const x of layer.querySelectorAll(".parts, .note-card")) x.remove();
+    showLiveParts(layer, node, p.map);
+    return;
+  }
+  for (const x of layer.querySelectorAll(".parts, .note-card")) x.remove();
+  liveFrame.shown = null;
+  const ask = { at, id: ++liveFrame.asks, map: null };
+  liveFrame.parts = ask;
+  try { iframe.contentWindow.postMessage({ vibegarden: "garden", type: "parts", id: ask.id }, liveFrame.origin); } catch {}
+  setTimeout(() => {
+    if (liveFrame.parts !== ask || ask.answered || !pointing) return;
+    liveFrame.failed = liveFrame.key;
+    if (replay && mode === "replay") renderSnapshot();
+  }, PARTS_WAIT_MS);
+}
+// The frame's parts, placed in the code by the host; unplaced when it can't
+async function placeLiveParts(ask, raw) {
+  ask.answered = true;
+  let map = null;
+  try {
+    const r = await fetch(LIVE.parts, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ raw }) });
+    if (r.ok) map = (await r.json()).elements;
+  } catch {}
+  ask.map = map ?? cleanElements(raw) ?? { viewport: raw?.viewport ?? [1, 1], items: [] };
+  if (liveFrame.parts === ask) holdLiveFrame();
+}
+// The live page's view for notes.js: over the frame as it is laid out
+function showLiveParts(layer, node, map) {
+  const iframe = liveFrame.iframe;
+  liveFrame.view = {
+    node, frame: layer, layer: el("div", "parts"), shot: null, live: true, map, why: "", hover: null,
+    rect: () => {
+      const w = iframe.offsetWidth, h = iframe.offsetHeight;
+      return w && h ? { x: (layer.clientWidth - w) / 2, y: 0, w, h } : null;
+    },
+    vp: () => [iframe.offsetWidth || 1, iframe.offsetHeight || 1],
+  };
+  mountParts(liveFrame.view);
+  requestAnimationFrame(() => liveFrame.view?.layout());
+}
+// The Live marker in the address bar, while the frame shows
+function markLive() {
+  const on = !!liveFrame.wrap?.isConnected && liveFrame.wrap.classList.contains("live-on");
+  $("liveMark").hidden = !on;
+}
+addEventListener("message", (e) => {
+  const { iframe, wrap, origin } = liveFrame;
+  if (!iframe || e.origin !== origin || e.source !== iframe.contentWindow || e.data?.vibegarden !== "frame") return;
+  if (e.data.type === "parts") {
+    const ask = liveFrame.parts;
+    if (ask && ask.id === e.data.id && !ask.answered) placeLiveParts(ask, e.data.raw ?? null);
+    return;
+  }
+  if (typeof e.data.path === "string" && wrap?.isConnected) $("url").textContent = urlOf(e.data.path) || e.data.path;
+  if (e.data.type === "started" && wrap) {
+    clearTimeout(liveFrame.timer);
+    wrap.classList.remove("live-wait");
+    wrap.classList.add("live-on");
+    markLive();
+    if (replay && mode === "replay") markPoint(replay.steps[replay.i]);
+  }
+  holdLiveFrame();
+});

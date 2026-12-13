@@ -1,0 +1,24 @@
+diff --git a/test/point.test.mjs b/test/point.test.mjs
+index ffb5105..c8ddf65 100644
+--- a/test/point.test.mjs
++++ b/test/point.test.mjs
+@@ -11,8 +11,8 @@ import { pathToFileURL } from "node:url";
+ import { launchBrowser } from "../src/browser.mjs";
+ import { recordElements } from "../src/elements.mjs";
+ import { renderHtml } from "../src/render.mjs";
+-import { promptContext } from "../src/prompts.mjs";
+-import { cleanNote, notesPrompt, partLabel, PART_CAP } from "../src/notes.mjs";
++
++import { cleanNote, notesPrompt, partLabel, PART_CAP, promptContext } from "../src/notes.mjs";
+ import { sampleGraph } from "./fixtures/sample-graph.mjs";
+ 
+ // A source map with one mapping, from a generated line and column to an
+@@ -288,7 +288,7 @@ test("Point and ask: hover names a part, a click pins a note, Wider part moves i
+   await page.keyboard.press("Escape");
+   await point.click();
+   await page.locator('#sizes [data-size="phone"]').click();
+-  assert.equal(await page.locator(".parts-note").textContent(), "No parts were recorded for this picture. Run vibegarden test again to record them.");
++  assert.equal(await page.locator(".parts-note").textContent(), "No parts were recorded for this picture.");
+   assert.equal(await page.locator(".note-pin").count(), 0, "a note belongs to the picture it was made on");
+   await page.locator('#sizes [data-size="desktop"]').click();
+   assert.equal(await page.locator(".note-pin").count(), 2);

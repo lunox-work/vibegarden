@@ -1,8 +1,7 @@
 // ---------- Live: a garden that grows while you watch ---------------------------------------------
 // In a live page (/vibegarden in the app's dev server) snapshots arrive on
 // an event stream, each the whole graph. applyGraph moves the tree on screen
-// into the new one the way a filter change does (reshape.js): a new page
-// grows out of its parent, a new leaf unfolds on its branch. What is
+// into the new one (reshape.js): a new page grows out of its parent. What is
 // selected stays when it is still there. The camera keeps fitting the tree
 // until the user pans or zooms, and then stays where they put it. A saved
 // file has no stream and never changes
@@ -10,26 +9,107 @@ const graphKey = (g) => JSON.stringify({ ...g, generatedAt: null });
 let liveKey = graphKey(graph);
 
 function applyGraph(next) {
-  const from = reshapeFx?.last ?? model, keepFrom = reshapeFx?.last ? reshapeFx.keep : keepOf(filter), camFrom = { ...cam };
-  const moved = userMovedCamera, was = selected, replaying = mode === "replay", wasFocused = focused, back = backToSection;
+  const from = reshapeFx?.last ?? model, camFrom = { ...cam };
+  const moved = userMovedCamera;
   // A tree still growing in keeps growing, with the new pages in it
   const growing = !reshapeFx && performance.now() - growStart < GROW_MS, grew = growStart;
+  const rolesBefore = JSON.stringify(graph.roles);
   graph = next;
   liveKey = graphKey(next);
   deriveHeadline();
   promptCtx = promptContext(graph);
   base = baseOf(graph);
-  if (!graph.roles.some((r) => r.name === role)) role = openingJourney();
-  setRole(role);
-  if (was && model.byId?.has(was)) { if (replaying) { go(was); backToSection = back; } else if (wasFocused) focusSection(wasFocused, { fly: false }); else select(was); }
-  if (moved) { userMovedCamera = true; camAnim = null; Object.assign(cam, camFrom); }
-  if (growing) growStart = grew;
-  else startReshape(from, keepFrom, keepOf(filter), camFrom);
-  positionPoints();
+  // The journey on screen gone: start over on another, as a switch would
+  if (!graph.roles.some((r) => r.name === role)) setRole(openingJourney());
+  else refreshRole({ from, camFrom, moved, growing, grew, rolesChanged: JSON.stringify(graph.roles) !== rolesBefore });
   renderHeadline();
   if (trafficOn) renderTraffic();
-  retryLinkedChange();
   retryHashOpen();
+}
+
+// The same journey, newer: the tree moves into its new shape while
+// everything around it stays as it is. Labels keep their buttons, the
+// Sitemap its rows, an open page its frame and Details, and the camera its
+// place when the user put it there. Only what changed is redrawn
+const pageKey = (n) => (n ? JSON.stringify(n) : "");
+function refreshRole({ from, camFrom, moved, growing, grew, rolesChanged }) {
+  const old = model, openKey = pageKey(replay?.target), running = reshapeFx;
+  model = buildModel(role);
+  reshapeFx = null;
+  buildSections();
+  if (rolesChanged) {
+    renderJourneys();
+    const rs = graph.roles.find((r) => r.name === role);
+    $("stageNote").textContent = rs?.reason ? `${rs.reason}.` : "";
+  }
+  // Nothing drawn before: this tree grows from the ground
+  const first = !old || old.empty;
+  if (first) buildPoints(); else syncPoints(old);
+  // Hover and focus move to the same pages in the new tree; the trail and
+  // a flash belonged to the old one
+  const again = (n) => (n ? model.info.get(n.page.id) ?? null : null);
+  hotSec = again(hotSec); focusSec = again(focusSec); secFlash = null; selFx = null;
+  if (selected && !model.byId.has(selected)) selected = null;
+  renderOutline();
+  if (mode === "replay") {
+    const page = replay && model.byId.get(replay.target.id);
+    if (!page) { replay = null; setMode("tree"); renderDetail(); }
+    else {
+      replay = { ...replay, target: page, steps: [{ node: page, page }], i: 0 };
+      // Its own picture or words changed: drawn again, in the same frame
+      if (pageKey(page) !== openKey) { renderSnapshot(); renderDetail({ fade: false }); }
+      else markReplayStep();
+    }
+  }
+  if (selected) select(selected);
+  applySearch();
+  if (mode === "replay") {
+    // The tree rests inside the home button: it refits there at once
+    camAnim = null;
+    Object.assign(cam, placeTreeDock());
+    positionPoints();
+    treeNeedsPaint = true;
+    return;
+  }
+  const flying = !!camAnim && performance.now() < treeMotionEnd;
+  if (first) { growStart = performance.now(); camAnim = null; Object.assign(cam, fitView()); positionPoints(); return; }
+  if (growing) { growStart = grew; if (!moved && !flying) { camAnim = null; Object.assign(cam, fitView()); } positionPoints(); return; }
+  // The same shape (a picture or a status changed): nothing moves, and a
+  // move already under way carries on to the same place
+  if (sameShape(old, model)) {
+    if (running) { reshapeFx = running; running.to = model; }
+    positionPoints();
+    treeNeedsPaint = true;
+    return;
+  }
+  // A new shape: the tree and the camera move into it together, from
+  // where they are on screen now
+  if (moved) { camAnim = null; Object.assign(cam, camFrom); }
+  else if (!flying) { camAnim = null; Object.assign(cam, fitView()); }
+  startReshape(from, camFrom);
+  positionPoints();
+}
+// Two trees with every page in the same place at the same girth
+function sameShape(a, b) {
+  if (!a || !b || a.empty || b.empty || a.info.size !== b.info.size) return false;
+  for (const [id, n] of b.info) {
+    const m = a.info.get(id);
+    if (!m || Math.abs(m.pos.x - n.pos.x) > 0.01 || Math.abs(m.pos.y - n.pos.y) > 0.01 || Math.abs(m.weight - n.weight) > 1e-6) return false;
+  }
+  return true;
+}
+
+// The picture pass under way, from a snapshot: drawn on the tree (the page
+// being pictured glows) and in the chip over it
+function setTaking(p) {
+  const was = liveTaking;
+  liveTaking = p && typeof p === "object" ? { page: typeof p.page === "string" ? p.page : null, done: Number(p.done) || 0, total: Number(p.total) || 0 } : null;
+  // Which picture this is, counted when the page starts: it stays while the
+  // page's own picture comes in and the count moves on
+  if (liveTaking) liveTaking.no = was && was.page === liveTaking.page && was.no ? was.no : Math.min(liveTaking.done + 1, liveTaking.total || 1);
+  treeNeedsPaint = true;
+  markTaking();
+  renderGrowing();
 }
 
 // One snapshot: the stage line always; the tree only when the graph changed
@@ -39,12 +119,17 @@ function receive(snapshot) {
   const stageChanged = (snapshot.stage ?? null) !== liveStage || (snapshot.notice ?? null) !== liveNotice;
   liveStage = snapshot.stage ?? null;
   liveNotice = snapshot.notice ?? null;
+  // Stage-only messages say nothing of the picture pass: it stays as it was
+  if (Object.hasOwn(snapshot, "picturing")) setTaking(snapshot.picturing);
   // After a reset in the Dev panel (dev.js) the new run's first graph is
   // drawn fresh, growing from the ground
   if (snapshot.graph && devWantsGraph()) devFreshGraph(snapshot.graph);
   else if (snapshot.graph && graphKey(snapshot.graph) !== liveKey) applyGraph(snapshot.graph);
   else if (stageChanged) renderHeadline();
   if (Object.hasOwn(snapshot, "traffic") && JSON.stringify(snapshot.traffic) !== JSON.stringify(trafficData)) setTraffic(snapshot.traffic);
+  // A sign-in from a page on the ground (mend.js)
+  if (Object.hasOwn(snapshot, "mend")) mendReceive(snapshot.mend);
+  else if (snapshot.graph) mendFollow();
 }
 
 // The stream reconnects by itself after a dropped connection. When the
@@ -56,7 +141,7 @@ function connectLive() {
   (function open() {
     const stream = new EventSource(LIVE.events);
     stream.onopen = () => { wait = 1000; };
-    stream.onmessage = (e) => { if (LIVE.devTools) devSeen(e.data); try { receive(JSON.parse(e.data)); } catch {} };
+    stream.onmessage = (e) => { try { receive(JSON.parse(e.data)); } catch {} };
     stream.onerror = () => {
       if (stream.readyState !== EventSource.CLOSED) return;
       setTimeout(open, wait);
@@ -73,7 +158,7 @@ let devReloading = false;
 function devReload() {
   if (devReloading) return;
   devReloading = true;
-  const place = { role, selected, focused, replaying: mode === "replay", details: isOpen("detailPanel"), cam: userMovedCamera ? { x: cam.x, y: cam.y, k: cam.k } : null };
+  const place = { role, selected, replaying: mode === "replay", details: isOpen("detailPanel"), cam: userMovedCamera ? { x: cam.x, y: cam.y, k: cam.k } : null };
   try { sessionStorage.setItem(DEV_PLACE, JSON.stringify(place)); } catch {}
   location.reload();
 }
@@ -85,8 +170,7 @@ function devRestore() {
   if (place.role && place.role !== role && graph.roles.some((r) => r.name === place.role)) setRole(place.role);
   const has = (id) => id && model?.byId?.has(id);
   if (place.replaying && has(place.selected)) go(place.selected);
-  else if (has(place.focused)) focusSection(place.focused, { fly: false });
   else if (has(place.selected)) select(place.selected);
-  if (!place.replaying && !place.focused && place.details) setPanel("detailPanel", true);
+  if (!place.replaying && place.details) setPanel("detailPanel", true);
   if (place.cam) { userMovedCamera = true; camAnim = null; Object.assign(cam, place.cam); positionPoints(); }
 }

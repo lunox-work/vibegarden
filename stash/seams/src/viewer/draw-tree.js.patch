@@ -1,0 +1,33 @@
+diff --git a/src/viewer/draw-tree.js b/src/viewer/draw-tree.js
+index a261bec..6821b6e 100644
+--- a/src/viewer/draw-tree.js
++++ b/src/viewer/draw-tree.js
+@@ -5,10 +5,8 @@ function front(now) { return GROW_MS ? easeOutCubic(clamp((now - growStart) / GR
+ const grownOf = (s, fr) => clamp((fr - s.arc0) / s.len, 0, 1);
+ 
+ function frame(now) {
+-  // A switch between day and night moves the palette on; the end-on view
+-  // in Details only draws on demand, so it is drawn along with it
++  // A switch between day and night moves the palette on
+   const themeChanged = themeTick(now);
+-  if (themeChanged && xsPage) drawXs(now);
+   // Resize the canvas before drawing if the viewport changed this frame.
+   if (stage.clientWidth !== Math.round(W) || stage.clientHeight !== Math.round(H)) resize();
+   const treeMoving = now < treeMotionEnd;
+@@ -46,7 +44,7 @@ function draw(now) {
+   const shown = model;
+   if (reshapeFx) model = reshapeFrame(now) ?? shown;
+   try { drawTree(now); } finally { model = shown; }
+-  if (!reshapeFx && front(now) >= model.maxArc && !pointsShown) { showPoints(); pulseAt = now; }
++  if (!reshapeFx && front(now) >= model.maxArc && !pointsShown) showPoints();
+ }
+ function drawTree(now) {
+   const fr = front(now);
+@@ -63,7 +61,6 @@ function drawTree(now) {
+   drawHover(now, px);
+   drawCrossLinks(fr, px);
+   drawTraffic(fr, px);
+-  drawLeaves(now, fr, px);
+   drawSelection(px);
+ }
+ 

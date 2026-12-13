@@ -1,7 +1,7 @@
 import { open, realpath } from "node:fs/promises";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { createGarden } from "../garden.mjs";
-import { physicalPath } from "../output.mjs";
+import { physicalPath } from "../util.mjs";
 import { renderHtml } from "../render.mjs";
 import { scanRepository } from "../scan.mjs";
 import { defaultOut } from "../suite-paths.mjs";

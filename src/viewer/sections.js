@@ -1,7 +1,8 @@
 // ---------- Sections: a page is its stretch of wood --------------------------------------------
 // A page owns its own stem and the limbs its crown divides by on the way to
 // its children's stems, so every piece of wood belongs to exactly one page.
-// That stretch is what is hovered, clicked and selected; there is no dot.
+// That stretch is what is hovered, clicked and selected. Its stop (a dot
+// on its route's line, routes.js) is only a mark: it is never hit.
 // The page under the pointer, the page with keyboard focus, and a short
 // brightening of a page just chosen
 let hotSec = null, focusSec = null, secFlash = null;
@@ -10,8 +11,8 @@ let hotSec = null, focusSec = null, secFlash = null;
 // from one stretch to the next crossfades instead of switching
 let muteA = 0, muteT = 0;
 const lit = new Set();
-// Labels and cluster badges of other pages mute with the wood, by a rule
-// written for the hovered page
+// Labels of other pages mute with the wood, by a rule written for the
+// hovered page
 const muteStyle = document.head.appendChild(document.createElement("style"));
 // Within this many screen pixels of its bark a stretch is still hit, so a
 // thin branch is as easy to find as a thick one
@@ -76,15 +77,13 @@ function buildSections() {
     // Round: shaded across like a cylinder, dark down its far flank and lit
     // down its near one, each blurred to the stem's girth, with a narrower
     // sheen where the light catches. [shape, colour, blur as a share of girth]
-    // Pale dry wood takes it lighter, or it goes muddy
-    const live = n.segment.live;
     n.shade = [
-      [shape("round", -0.75, 0.5), live ? "shadeDark" : "shadeDarkDry", 0.5],
-      [shape("round", 0.4, 0.38), live ? "shadeLit" : "shadeLitDry", 0.45],
-      [shape("round", 0.44, 0.1), live ? "sheen" : "sheenDry", 0.14],
+      [shape("round", -0.75, 0.5), "shadeDark", 0.5],
+      [shape("round", 0.4, 0.38), "shadeLit", 0.45],
+      [shape("round", 0.44, 0.1), "sheen", 0.14],
     ];
     // Its bark and the cambium under it (palette names, see theme.js)
-    n.layers = live ? ["cambium", "barkLayer"] : ["cambiumDry", "barkDry"];
+    n.layers = ["cambium", "barkLayer"];
     // The seams where the section meets the wood either side of it
     n.ends = [...(n.collar ? [n.collar] : []), ...n.kids.filter((k) => k.collar).map((k) => k.collar)];
     // The glint runs from the base out to the farthest wood; the rim light
@@ -187,17 +186,15 @@ function setHotSection(n) {
   if (n && n.hov < 0.3) n.trailT0 = performance.now();
   stage.classList.toggle("on-section", !!n);
   if (n) stage.dataset.section = n.page.id; else delete stage.dataset.section;
-  muteFor(n ?? restSection());
+  muteFor(n);
   updatePeek();
+  mendHover(n);
 }
-// A section zoomed in on stays lit as if hovered while nothing else is,
-// so the rest of the tree stays under its veil
-const restSection = () => (mode === "tree" && focused && model && !model.empty ? model.info.get(focused) ?? null : null);
 function muteFor(n) {
   const id = n && CSS.escape(n.page.id);
-  muteStyle.textContent = n ? `#points .pt:not(.quiet):not([data-id="${id}"]) .tag,#points .leaf.cluster:not([data-page="${id}"]){opacity:.38}` : "";
+  muteStyle.textContent = n ? `#points .pt:not(.quiet):not([data-id="${id}"]) .tag{opacity:.3}` : "";
 }
-// How much a leaf or a piece of wood of page n is muted right now
+// How much a piece of wood of page n is muted right now
 const muteOf = (n) => muteA * (1 - (n?.hov ?? 0));
 
 // Collars: where a page's own stem leaves the wood it grows from, a thin
@@ -210,6 +207,7 @@ function drawCollars(fr, px) {
     if (!c || c.r * cam.k < 1.4 || grownOf(s, fr) < c.t) continue;
     const a = Math.atan2(c.d.y, c.d.x), r = c.r;
     ctx.save();
+    if (n.sway) ctx.transform(...n.sway);
     ctx.translate(c.p.x, c.p.y); ctx.rotate(a);
     // The seam bows towards the tip, a ring seen round a round stem: a
     // shadow line with a lit one just below it
@@ -219,7 +217,7 @@ function drawCollars(fr, px) {
     };
     ctx.lineCap = "round";
     ring(px * 0.6, col("collarShadow"));
-    ring(-px * 0.6, col(s.live ? "collarLit" : "collarLitDry"));
+    ring(-px * 0.6, col("collarLit"));
     ctx.restore();
   }
 }
@@ -278,7 +276,7 @@ function easeTo(v, target, dt, tin, tout) {
 // darken), and the hovered section is drawn again above it, round, with a
 // shine round its sides
 function drawHover(now, px) {
-  const hot = sectionsLive() ? hotSec ?? restSection() : null;
+  const hot = sectionsLive() ? hotSec : null;
   const dt = Math.min(now - (muteT || now), 100); muteT = now;
   if (hot) lit.add(hot);
   for (const n of lit) {
@@ -371,19 +369,11 @@ function fadeAtSeams(g, n, k, pad) {
 // under it showing just inside its edge, and its cut face at its base
 function drawLift(n, now, px) {
   const g = prepEdge(), k = cam.k;
-  // Dry wood is drawn a little see-through at rest; over paper, it looks the same
-  if (!n.segment.live) { g.fillStyle = col("paper"); g.fill(n.lift); g.globalAlpha = 0.85; }
   for (const q of n.pieces) { g.fillStyle = q.plain ? q.plain.colour : woodFill(q.s); g.fill(q.path); }
   g.globalAlpha = 1;
   // Everything after lands only on the wood just laid
   g.globalCompositeOperation = "source-atop";
   const s = n.segment;
-  // A page not tested yet keeps its dotted heart
-  if (s.status !== "observed") {
-    g.setLineDash([0.01, 3.4 * px]); g.lineCap = "round";
-    g.strokeStyle = col("heartDots"); g.lineWidth = Math.max(1.3 * px, s.r1 * 0.38);
-    g.beginPath(); partCurve(g, s, 1); g.stroke(); g.setLineDash([]);
-  }
   const girth = n.midR * k * DPR;
   if (girth > 2.5 * DPR) for (const [p, c, b] of n.shade) softFill(g, p, col(c), Math.max(1, girth * b));
   // The inner layers just inside its edge: the pale cambium, then the bark
