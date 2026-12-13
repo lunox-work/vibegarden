@@ -34,6 +34,25 @@ test("journeys are guessed from names in the code, never from words people read"
   assert.deepEqual(roles.find((r) => r.name === "owner").evidence, [{ file: "src/article.ts", line: 2, kind: "ownership-code" }]);
 });
 
+test("a name that only holds an owner (a shop's owner, a picture's) is not ownership: a bare owner counts when compared with someone", async (t) => {
+  // A small business's site: who owns the shop, said on About and Contact
+  const shop = await repo(t, {
+    "src/auth.ts": "export const session = authClient.useSession();\n",
+    "src/business.ts": 'export const BUSINESS = { name: "Mitra", owner: "Tarun", owners: ["Tarun"] };\n',
+    "src/About.tsx": 'import { BUSINESS } from "./business";\nexport const About = () => <p>{BUSINESS.owner} runs it</p>;\nexport const Hero = ({ photo = "owner" }) => <img alt={photo} />;\n',
+    "src/team.ts": "type Props = { owner?: string; collaborators?: string[] };\nexport const team = (p: Props) => p.collaborators?.length;\n",
+  });
+  assert.deepEqual((await scanRepository(shop)).roles.map((r) => r.name), ["guest", "member"]);
+  // A bare owner or collaborators compared with the person is ownership
+  const records = await repo(t, {
+    "src/doc.ts": "export const mine = (doc, user) => doc.owner === user.id;\nexport const shared = (doc, user) => doc.collaborators.some((c) => c === user.id);\n",
+    "src/note.ts": "export const canSee = (note, me) => me.id == note.owner.id;\n",
+  });
+  const roles = (await scanRepository(records)).roles;
+  assert.deepEqual(roles.map((r) => r.name), ["guest", "owner", "collaborator"]);
+  assert.deepEqual(roles.find((r) => r.name === "owner").evidence, [{ file: "src/doc.ts", line: 1, kind: "ownership-code" }, { file: "src/note.ts", line: 1, kind: "ownership-code" }]);
+});
+
 test("TanStack file routes drop layout and group folders from the address", async (t) => {
   const root = await repo(t, {
     "src/routes/_authenticated/route.tsx": "export const Route = createFileRoute('/_authenticated')({ component: Layout });\n",
@@ -47,4 +66,15 @@ test("TanStack file routes drop layout and group folders from the address", asyn
   const scan = await scanRepository(root);
   assert.deepEqual(scan.routes.map((r) => r.path), ["/", "/settings/account", "/sign-in", "/users", "/users/:userId"]);
   assert.deepEqual(scan.routes.find((r) => r.path === "/sign-in").evidence, [{ file: "src/routes/(auth)/sign-in.tsx", line: 1, kind: "file-route" }]);
+});
+
+test("an area of the app named for an account (/admin) makes that account a journey, after the other accounts", async (t) => {
+  const root = await repo(t, {
+    "src/auth.ts": "export const session = authClient.useSession();\n",
+    "src/routes.ts": 'export const paths = ["/admin", "/admin/posts", "/staff/rota", "/administrators", "/about"];\n',
+    "src/article.ts": "export const mine = (a, u) => a.ownerId === u.id;\n",
+  });
+  const roles = (await scanRepository(root)).roles;
+  assert.deepEqual(roles.map((r) => [r.name, r.kind]), [["guest", "account"], ["member", "account"], ["admin", "account"], ["staff", "account"], ["owner", "context"]]);
+  assert.deepEqual(roles.find((r) => r.name === "admin").evidence, [{ file: "src/routes.ts", line: 1, kind: "account-area" }]);
 });

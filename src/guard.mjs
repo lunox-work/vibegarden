@@ -45,3 +45,24 @@ export async function guardWrites(context, { reads = [], writeHosts = [], local 
     uncovered.add(hostOf(url));
   });
 }
+
+// A request that would renew a session: an OAuth refresh grant, in the
+// address (Supabase) or the body (Auth0, Firebase)
+export function isRenewal(method, url, body = "") {
+  if (method !== "POST") return false;
+  if (/[?&]grant_type=refresh_token\b/.test(url)) return true;
+  return typeof body === "string" && (/(?:^|&)grant_type=refresh_token\b/.test(body) || /"grant_type"\s*:\s*"refresh_token"/.test(body));
+}
+// A sign-in copied from the person's own browser is theirs to renew: two
+// clients renewing one session can end it for both. A context holding a
+// copy drops every renewal, so the session is never rotated from under the
+// person. dropped collects them; quiet marks them as the guard's own
+export async function dropRenewals(context, { dropped = [], quiet = new WeakSet() } = {}) {
+  await context.route(() => true, (route) => {
+    const request = route.request();
+    if (!isRenewal(request.method(), request.url(), request.postData() ?? "")) return route.fallback();
+    dropped.push(new URL(request.url()).host);
+    quiet.add(request);
+    return route.abort("blockedbyclient");
+  });
+}

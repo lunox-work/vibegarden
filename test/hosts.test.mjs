@@ -8,6 +8,11 @@ import { dirname, join } from "node:path";
 import { createServer as createVite, build as viteBuild } from "vite";
 import { createHost, isLoopbackAddress, isLoopbackHost, PREVIEW_NOTICE } from "../src/host/core.mjs";
 import { MEND_HEADER } from "../src/host/mend.mjs";
+import { TAKE_HEADER } from "../src/host/take.mjs";
+import { createGarden } from "../src/garden.mjs";
+import { savedRoles, SIGNIN_CLOSED } from "../src/signin.mjs";
+import { rm, stat } from "node:fs/promises";
+import { basename } from "node:path";
 import vibegarden from "../src/host/vite.mjs";
 import { GET } from "../src/host/next.mjs";
 import * as NEXT_PREVIEW from "../src/host/next-preview.mjs";
@@ -215,8 +220,8 @@ test("mending a fallen branch: Sign in opens one window at a time, with the page
   t.after(() => app.close());
   // The person signs in once the test says so
   const asked = [];
-  let signIn;
-  const openSignin = (opts) => { asked.push(opts); return new Promise((done) => { signIn = done; }); };
+  let signIn, fails = null;
+  const openSignin = (opts) => { asked.push(opts); return fails ? Promise.reject(new Error(fails)) : new Promise((done) => { signIn = done; }); };
   const host = createHost({ repo: root, out: join(root, "..", "out-mend"), appUrl: `http://127.0.0.1:${app.address().port}`, openSignin });
   let signedIn = 0;
   const realSignedIn = host.garden.signedIn;
@@ -234,20 +239,35 @@ test("mending a fallen branch: Sign in opens one window at a time, with the page
   assert.equal((await post(at, { who: "member", path: "/admin" }, { [MEND_HEADER]: host.mend.token, "content-type": "text/plain" })).status, 415, "not JSON");
   assert.equal((await post(at, { who: "guest", path: "/admin" }, json)).status, 400, "a visitor has no sign-in");
   assert.equal((await post(at, { who: "member", path: "https://evil.example/" }, json)).status, 400, "only a page of the app");
+  assert.equal((await post(at, { who: "member", path: "/admin", paths: ["//evil.example/"] }, json)).status, 400, "and only pages of the app to judge it by");
+  assert.equal((await post(at, { who: "member", path: "/admin", paths: "/account" }, json)).status, 400);
   assert.equal((await get(at)).status, 405);
 
   const stream = events(`${base}/vibegarden/events`);
   t.after(() => stream.close());
-  assert.equal((await post(at, { who: "member", path: "/admin" }, json)).status, 202);
+  assert.equal((await post(at, { who: "member", path: "/admin", paths: ["/account"] }, json)).status, 202);
   await stream.until((e) => e.mend?.state === "waiting" && e.mend.who === "member" && e.mend.path === "/admin");
   assert.equal((await post(at, { who: "admin", path: "/admin" }, json)).status, 409, "one window at a time");
   assert.equal(asked.length, 1);
   assert.equal(asked[0].path, "/admin");
+  assert.deepEqual(asked[0].also, ["/account"], "a whole journey's sign-in may be judged by a few pages");
   assert.equal(new URL(asked[0].app).port, String(app.address().port), "the window opens on the app");
   signIn({ file: "member.json", opens: true });
   await stream.until((e) => e.mend?.state === "done" && e.mend.opens === true);
   await host.mend.running;
   assert.equal(signedIn, 1, "then every page that failed runs again");
+
+  // A window that fails says only what a person can read: a browser's own
+  // error is said by the page as "Couldn’t open the sign-in window."
+  fails = "page.goto: Target page, context or browser has been closed";
+  assert.equal((await post(at, { who: "admin", path: "/admin" }, json)).status, 202);
+  await stream.until((e) => e.mend?.state === "failed" && e.mend.who === "admin" && e.mend.message === null);
+  await host.mend.running;
+  fails = SIGNIN_CLOSED;
+  assert.equal((await post(at, { who: "admin", path: "/admin" }, json)).status, 202);
+  await stream.until((e) => e.mend?.state === "failed" && e.mend.message === SIGNIN_CLOSED);
+  await host.mend.running;
+  fails = null;
 
   // Try again: a page of the garden, by its journey
   const retry = `${base}/vibegarden/mend/retry`;
@@ -259,6 +279,136 @@ test("mending a fallen branch: Sign in opens one window at a time, with the page
   const preview = createHost({ repo: root, out: join(root, "..", "out-mend-preview"), preview: true });
   t.after(() => preview.close());
   assert.equal(preview.route({ method: "POST", path: "/vibegarden/mend/signin", host: "abc.lovableproject.com", address: "10.0.0.7" }).type, "not-allowed");
+});
+
+test("this browser's sign-in: handed over by the garden's page, kept only when it gets in, for the first signed-in user, and dropped on request", async (t) => {
+  const root = await folder(t, { ...APP, "src/App.tsx": routes("/", "/pricing", "/dashboard"), "src/pages/P2.tsx": page });
+  const app = createServer((req, res) => res.end("ok"));
+  await new Promise((done) => app.listen(0, "127.0.0.1", done));
+  t.after(() => app.close());
+  const sessions = join(root, "..", "sessions-take");
+  const was = process.env.VIBEGARDEN_SESSIONS;
+  process.env.VIBEGARDEN_SESSIONS = sessions;
+  t.after(() => { if (was === undefined) delete process.env.VIBEGARDEN_SESSIONS; else process.env.VIBEGARDEN_SESSIONS = was; });
+  const appUrl = `http://127.0.0.1:${app.address().port}`, kept = join(sessions, basename(root));
+  // A visitor is sent to sign in at /dashboard; whoever holds a sign-in gets in
+  const passes = [];
+  const takePictures = async (opts) => {
+    passes.push({ targets: opts.targets.map((x) => `${x.role} ${x.path}`), borrowed: opts.borrowed });
+    for (const x of opts.targets) {
+      const at = new Date().toISOString();
+      if (x.role === "guest" && x.path === "/dashboard") opts.onPicture({ role: x.role, path: x.path, status: "redirected", landed: "/login", signin: true, at });
+      else opts.onPicture({ role: x.role, path: x.path, status: "captured", at, screenshot: `shots/${x.role}${x.path.replace(/\W/g, "-")}.png`, profiles: {}, outcomes: {}, links: [] });
+    }
+  };
+  const out = join(root, "..", "out-take");
+  const garden = createGarden({ repo: root, out, appUrl, pictures: true, takePictures, throttleMs: 0 });
+  // What the check browser was given, and what it says
+  const checked = [];
+  let getsIn = false;
+  const signinOpens = async (state, hrefs) => { checked.push({ state, hrefs }); return getsIn; };
+  const host = createHost({ repo: root, out, garden, signinOpens });
+  const server = createServer((req, res) => { if (!host.handleNode(req, res)) { res.writeHead(404); res.end(); } });
+  await new Promise((done) => server.listen(0, "127.0.0.1", done));
+  t.after(() => { host.close(); server.close(); });
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const html = (await get(`${base}/vibegarden/`)).body;
+  assert.match(html, new RegExp(host.take.token), "the page carries the token");
+  const settle = async () => { for (let i = 0; i < 400 && (garden.picturing || !garden.graph); i++) { await garden.picturing; await new Promise((r) => setTimeout(r, 5)); } };
+  await garden.start();
+  await settle();
+  const journey = (name) => garden.graph.roles.find((r) => r.name === name);
+  assert.equal(journey("member")?.signin, "none", "a visitor was stopped at sign-in: Member needs one");
+
+  const at = `${base}/vibegarden/signin/take`;
+  const json = { "content-type": "application/json", [TAKE_HEADER]: host.take.token };
+  const mine = { ...json, cookie: "session=abc; theme=dark; __vibegarden_seeded=1" };
+  const body = { storage: { "sb-app-auth-token": "{\"access_token\":\"a\"}", "vibegarden:theme": "night" }, seen: ["theme"] };
+  assert.equal((await post(at, body, { "content-type": "application/json", cookie: mine.cookie })).status, 403, "no token");
+  assert.equal((await post(at, body, { ...mine, "content-type": "text/plain" })).status, 415, "not JSON");
+  assert.equal((await post(at, body, { ...mine, origin: "https://evil.example" })).status, 403, "only from the garden's own page");
+  assert.equal((await post(at, { storage: ["x"] }, mine)).status, 400);
+  assert.equal((await post(at, { storage: { a: 1 } }, mine)).status, 400);
+  assert.equal((await get(at)).status, 405);
+  assert.equal(checked.length, 0, "nothing was opened for a request that was refused");
+
+  // One that doesn't get in is thrown away, and the same isn't tried twice
+  let answer = await post(at, body, mine);
+  assert.deepEqual(answer.body, { ok: true, took: false, who: "member" });
+  assert.equal(checked.length, 1);
+  assert.deepEqual(checked[0].hrefs, [`${appUrl}/dashboard`], "judged by a page a visitor is stopped at");
+  assert.deepEqual(checked[0].state.cookies.map((c) => [c.name, c.value, c.httpOnly, c.domain]), [["session", "abc", true, "127.0.0.1"], ["theme", "dark", false, "127.0.0.1"]], "the app's cookies, HttpOnly where the page couldn't read them, and none of the garden's");
+  assert.deepEqual(checked[0].state.origins, [{ origin: appUrl, localStorage: [{ name: "sb-app-auth-token", value: "{\"access_token\":\"a\"}" }] }], "under the app's own origin, without the garden's own keys");
+  assert.deepEqual(await savedRoles(root), [], "nothing saved");
+  await post(at, body, mine);
+  assert.equal(checked.length, 1, "the same sign-in isn't checked twice");
+  assert.equal((await post(at, { storage: {}, seen: [] }, json)).body.took, false, "a browser holding nothing has nothing to hand over");
+  assert.equal(checked.length, 1);
+
+  // One that gets in is Member's, saved privately, and pictured
+  getsIn = true;
+  answer = await post(at, { ...body, storage: { ...body.storage, "sb-app-auth-token": "{\"access_token\":\"b\"}" } }, { ...mine, origin: base });
+  assert.deepEqual(answer.body, { ok: true, took: true, who: "member" });
+  assert.deepEqual((await savedRoles(root)).map((r) => [r.name, r.borrowed]), [["member", true]]);
+  assert.equal((await stat(join(kept, "member.json"))).mode & 0o777, 0o600, "private to this user");
+  assert.ok(!JSON.stringify(answer.body).includes("access_token"), "nothing of it comes back");
+  for (let i = 0; i < 200 && passes.length < 2; i++) await new Promise((r) => setTimeout(r, 5));
+  await settle();
+  assert.equal(journey("member").signin, "ok");
+  assert.equal(journey("member").borrowed, true, "said on the journey");
+  assert.deepEqual(passes.at(-1).borrowed, ["member"], "the picture browser is told the sign-in isn't its own to renew");
+  assert.ok(passes.at(-1).targets.includes("member /dashboard"));
+  // The same again: nothing to do
+  answer = await post(at, { ...body, storage: { ...body.storage, "sb-app-auth-token": "{\"access_token\":\"b\"}" } }, mine);
+  assert.deepEqual(answer.body, { ok: true, took: true, who: "member", same: true });
+  assert.equal(checked.length, 2);
+  // Renewed in the person's browser: the new copy follows
+  answer = await post(at, { ...body, storage: { "sb-app-auth-token": "{\"access_token\":\"c\"}" } }, mine);
+  assert.equal(answer.body.took, true);
+  assert.equal(checked.length, 3);
+  assert.match(await readFile(join(kept, "member.json"), "utf8"), /access_token\\":\\"c/);
+
+  // Don't use it: the copy goes, and no other is taken until the person says so
+  const drop = `${base}/vibegarden/signin/drop`;
+  assert.equal((await post(drop, { who: "member" }, { "content-type": "application/json" })).status, 403);
+  assert.equal((await post(drop, { who: "../member" }, json)).status, 400);
+  assert.equal((await post(drop, { who: "member" }, json)).status, 200);
+  assert.deepEqual(await savedRoles(root), []);
+  assert.equal(journey("member").signin, "none");
+  assert.equal(garden.graph.borrowing, "off");
+  assert.deepEqual((await post(at, body, mine)).body, { ok: true, took: false, off: true });
+  assert.equal((await post(drop, { who: "member" }, json)).status, 404, "nothing borrowed to drop");
+  // Use this browser's sign-in: taking is on again
+  getsIn = false;
+  assert.equal((await post(at, { ...body, use: true }, mine)).body.took, false, "refused before, and the same: not opened again");
+  assert.equal(checked.length, 3);
+  assert.equal((await post(at, { ...body, use: true, again: true }, mine)).body.took, false);
+  assert.equal(checked.length, 4, "asked again, it is tried once more");
+  assert.equal(garden.graph.borrowing, "off", "one that doesn't get in turns nothing back on");
+  getsIn = true;
+  answer = await post(at, { ...body, use: true, again: true }, mine);
+  assert.equal(answer.body.took, true);
+  assert.equal(garden.graph.borrowing, undefined);
+  assert.equal(journey("member").borrowed, true);
+
+  // A sign-in the person made in a window of its own is theirs: nothing is taken over it
+  await writeFile(join(kept, "member.json"), JSON.stringify({ cookies: [], origins: [] }));
+  await rm(join(kept, "member.borrowed"));
+  await garden.signedIn();
+  const before = checked.length;
+  assert.equal((await post(at, { storage: { fresh: "1" }, seen: [] }, mine)).body.took, false);
+  assert.equal(checked.length, before);
+
+  // Never in a builder's preview, and not with VIBEGARDEN_BORROW=0
+  const preview = createHost({ repo: root, out: join(root, "..", "out-take-preview"), preview: true });
+  t.after(() => preview.close());
+  assert.equal(preview.take, null);
+  assert.equal(preview.route({ method: "POST", path: "/vibegarden/signin/take", host: "abc.lovableproject.com", address: "10.0.0.7" }).type, "not-allowed");
+  process.env.VIBEGARDEN_BORROW = "0";
+  const off = createHost({ repo: root, out: join(root, "..", "out-take-off") });
+  delete process.env.VIBEGARDEN_BORROW;
+  t.after(() => off.close());
+  assert.equal(off.take, null);
 });
 
 // ---------- Vite ----------------------------------------------------------------------------------
@@ -287,7 +437,7 @@ test("Vite: the dev server serves /vibegarden and its stream, a route edit bring
   const html = await get(`${base}/vibegarden/`);
   assert.equal(html.status, 200);
   assert.match(html.body, /<base href="\/vibegarden\/media\/">/);
-  assert.match(html.body, /const LIVE = \{"events":"\/vibegarden\/events","media":"\/vibegarden\/media\/","frame":"\/vibegarden\/frame","parts":"\/vibegarden\/parts","mend":\{"url":"\/vibegarden\/mend\/","token":"[0-9a-f]{32}","header":"x-vibegarden-mend"\}\}/);
+  assert.match(html.body, /const LIVE = \{"events":"\/vibegarden\/events","media":"\/vibegarden\/media\/","frame":"\/vibegarden\/frame","parts":"\/vibegarden\/parts","mend":\{"url":"\/vibegarden\/mend\/","token":"[0-9a-f]{32}","header":"x-vibegarden-mend"\},"take":\{"url":"\/vibegarden\/signin\/","token":"[0-9a-f]{32}","header":"x-vibegarden-take"\}\}/);
   assert.equal((await get(`${base}/vibegarden/`, { host: "evil.example" })).status, 403);
 
   const media = `${base}/vibegarden/media/shots`;

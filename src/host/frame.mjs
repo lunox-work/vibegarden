@@ -12,13 +12,17 @@
 // Set-Cookie, localStorage by src/frame-seed.js, which goes first in every
 // page's <head>. The app refreshes its session in the frame, and the seed
 // script sends each change back here to be written into the saved sign-in,
-// so the frame and the pictures stay on one session.
+// so the frame and the pictures stay on one session. A sign-in copied from
+// the person's own browser (src/host/take.mjs) is theirs to renew: its frame
+// drops every renewal, writes nothing back, and is seeded again whenever
+// the copy changes.
 //
 // Only this machine: it listens on the loopback addresses alone, and answers
 // only a Host of <journey>.localhost:<its port> for a journey it knows, so a
 // page on another site that points its own name here gets nothing.
 // Spec: docs/specs/2026-12-12-live-frame-design.md
 import { readFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
 import { createServer, request as httpRequest } from "node:http";
 import { forwardUpgrade, isLoopbackAddress } from "./forward.mjs";
 import { savedOrigin, savedRoles, updateSaved } from "../signin.mjs";
@@ -99,7 +103,7 @@ export function createFrameProxy({ repo, target, sessions = () => savedRoles(rep
   async function seedBack(req, res, journey, app) {
     const done = (status, text = "") => { res.writeHead(status, { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" }); res.end(text); };
     if (req.method !== "POST") return done(405);
-    if (!journey.storageState) return done(404);
+    if (!journey.storageState || journey.borrowed) return done(404);
     let size = 0;
     const chunks = [];
     for await (const chunk of req) { size += chunk.length; if (size > MAX_BODY) return done(413); chunks.push(chunk); }
@@ -132,12 +136,14 @@ export function createFrameProxy({ repo, target, sessions = () => savedRoles(rep
         const chunks = [];
         for await (const chunk of answer) chunks.push(chunk);
         const signin = await frameSignin(journey.storageState, app.origin);
-        const seeded = new RegExp(`(?:^|;\\s*)${SEED_COOKIE}=1`).test(req.headers.cookie ?? "");
+        // A borrowed copy is put in place again each time it changes
+        const stamp = journey.borrowed ? createHash("sha256").update(JSON.stringify([signin.cookies.map((c) => [c.name, c.value]), signin.storage])).digest("hex").slice(0, 12) : "1";
+        const seeded = new RegExp(`(?:^|;\\s*)${SEED_COOKIE}=${stamp}(?:;|$)`).test(req.headers.cookie ?? "");
         // Its saved cookies once, on the journey's first page
         if (journey.storageState && !seeded) {
-          out["set-cookie"] = [...(out["set-cookie"] ?? []), ...signin.cookies.map(setCookieOf), `${SEED_COOKIE}=1; Path=/; SameSite=Lax`];
+          out["set-cookie"] = [...(out["set-cookie"] ?? []), ...signin.cookies.map(setCookieOf), `${SEED_COOKIE}=${stamp}; Path=/; SameSite=Lax`];
         }
-        const config = { journey: journey.name, storage: journey.storageState ? signin.storage : [], post: journey.storageState ? SEED_PATH : null, parents: [...parents], cap: PART_CAP };
+        const config = { journey: journey.name, storage: journey.storageState ? signin.storage : [], seed: journey.storageState ? stamp : null, post: journey.storageState && !journey.borrowed ? SEED_PATH : null, ...(journey.borrowed ? { renew: false } : {}), parents: [...parents], cap: PART_CAP };
         // The parts collector the picture browser runs, for Edit page
         const tag = `<script data-vibegarden="${attr(JSON.stringify(config))}">(() => { const collectParts = ${collectParts.toString()};\n${await seedScript()}\n})();</script>`;
         const page = Buffer.concat(chunks).toString("utf8");

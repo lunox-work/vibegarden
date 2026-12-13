@@ -38,6 +38,8 @@ stage.addEventListener("pointermove", (e) => {
   pointers.set(e.pointerId, local(e));
   if (pinch && pointers.size === 2) {
     const { d, mid } = pair();
+    // Pinched out well past a whole tree: the whole garden, as the wheel
+    if (garden && !gardenView && (pinch.k0 * d) / pinch.d0 < fitView().k * 0.8) { pinch = null; leaveTree(); return; }
     camAnim = null; userMovedCamera = true;
     cam.k = clampZoom((pinch.k0 * d) / pinch.d0);
     cam.x = pinch.anchor.x - (mid.x - W / 2) / cam.k;
@@ -60,14 +62,15 @@ const endDrag = (e) => {
 };
 stage.addEventListener("pointerup", endDrag);
 stage.addEventListener("pointercancel", endDrag);
-// Zooming out stops where the whole tree fits; zooming in, at 4
-const clampZoom = (k) => { const min = fitView().k; return clamp(k, min, Math.max(4, min)); };
+// Zooming out stops where the whole tree fits (the whole garden in its
+// view); zooming in, at 4
+const clampZoom = (k) => { const min = treeView().k; return clamp(k, min, Math.max(4, min)); };
 // On the way out the camera drifts back over the tree, so the last step
 // out lands on the fitted view wherever the zoom started: it moves the
 // share of the way to the fitted centre that the zoom, in log steps from
 // k0, has gone towards the fit zoom
 function settleOnFit(k0) {
-  const fit = fitView();
+  const fit = treeView();
   if (cam.k >= k0 || k0 <= fit.k) return;
   const f = clamp(Math.log(k0 / cam.k) / Math.log(k0 / fit.k), 0, 1);
   if (f >= 1) { Object.assign(cam, fit); userMovedCamera = false; return; }
@@ -85,32 +88,51 @@ function zoomAt(sx, sy, k) {
 stage.addEventListener("wheel", (e) => {
   if (mode === "replay") return;
   e.preventDefault();
+  // Out past a whole tree is the whole garden; the wheel waits while the
+  // camera flies there
+  if (performance.now() < gardenFlight) return;
+  if (garden && !gardenView && e.deltaY > 0 && cam.k <= fitView().k * 1.001) { leaveTree(); return; }
   camAnim = null; userMovedCamera = true;
   const r = stage.getBoundingClientRect();
   zoomAt(e.clientX - r.left, e.clientY - r.top, cam.k * Math.exp(-e.deltaY * 0.0015));
   positionPoints();
 }, { passive: false });
-// Back out to the whole tree
+// Back out to the whole tree, or the whole garden in its view
 function fitTree() {
   userMovedCamera = false;
-  flyTo(fitView);
+  flyTo(treeView);
 }
 stage.addEventListener("dblclick", (e) => { if (mode === "tree" && !e.target.closest(".pt") && !sectionHit(local(e).x, local(e).y)) fitTree(); });
-// Pages are found on the wood. Hovering a stretch lights it and shows its
-// label, as does hovering a shown label. A press and release that moves
-// under 3 px opens the page, as its label does. Anything more was a pan.
-// Buttons sit over the wood and take their own clicks
+// Pages are found by their nodes, the circles at the ends of their stems.
+// Hovering a node lights its page and shows its label, as does hovering a
+// shown label. A press and release that moves under 3 px opens the page, as
+// its label does. Anything more was a pan, wherever it started. Buttons sit
+// over the canvas and take their own clicks
 const sectionUnder = (e) => {
-  if (mode !== "tree") return null;
+  if (mode !== "tree" || gardenView) return null;
   const on = e.target.closest(".pt");
   if (on) return sectionsLive() ? model.info.get(on.dataset.id) ?? null : null;
   if (e.target.closest("button")) return null;
   const p = local(e);
   return sectionHit(p.x, p.y);
 };
-const sectionHit = (x, y) => sectionAt(x, y, hotSec);
-stage.addEventListener("pointermove", (e) => { if (e.pointerType !== "touch") setHotSection(drag?.moved || pinch ? null : sectionUnder(e)); });
+// Behind the tape of a journey that needs a sign-in, no node takes a pointer (tape.js)
+const sectionHit = (x, y) => (gardenView || taped(role) ? null : nodeAt(x, y, hotSec));
+// On the way from a page's label to its card, the card's page stays lit
+// (mend.js)
+stage.addEventListener("pointermove", (e) => { if (e.pointerType !== "touch") setHotSection(drag?.moved || pinch ? null : mode === "tree" && mendPath(e.clientX, e.clientY) ? mendOn : sectionUnder(e)); });
 stage.addEventListener("pointerleave", () => setHotSection(null));
+// In a garden a pointer finds trees: any in its view, a neighbour of the
+// open one in the tree view (garden.js)
+stage.addEventListener("pointermove", (e) => {
+  if (!garden || e.pointerType === "touch") return;
+  if (e.target.closest(".sign")) return;
+  const p = local(e);
+  let t = drag?.moved || pinch ? null : treeAt(p.x, p.y);
+  if (!gardenView && (t?.role === role || hotSec)) t = null;
+  setGardenHot(t);
+});
+stage.addEventListener("pointerleave", () => setGardenHot(null));
 let press = null;
 stage.addEventListener("pointerdown", (e) => { press = pointers.size > 1 ? { cancel: true } : { x: e.clientX, y: e.clientY }; });
 stage.addEventListener("pointerup", (e) => {
@@ -119,7 +141,10 @@ stage.addEventListener("pointerup", (e) => {
   if (mode !== "tree" || !p || p.cancel || Math.hypot(e.clientX - p.x, e.clientY - p.y) >= 3 || e.target.closest("button")) return;
   // A click opens what is lit, if a pointer that hovers has lit it
   const r = stage.getBoundingClientRect(), n = sectionHit(e.clientX - r.left, e.clientY - r.top);
-  if (n) { setHotSection(null); choose(n.page.id); }
+  if (n) { setHotSection(null); choose(n.page.id); return; }
+  // In a garden, a click on a tree flies into it
+  const t = treeAt(e.clientX - r.left, e.clientY - r.top);
+  if (t && (gardenView || t.role !== role)) { setGardenHot(null); enterTree(t.role); }
 });
 stage.addEventListener("pointercancel", () => { press = null; });
 $("back").onclick = $("home").onclick = () => setMode("tree");
@@ -137,6 +162,9 @@ addEventListener("keydown", (e) => {
   if (e.key === "/") { e.preventDefault(); openSearch(); }
   else if (e.key === "Escape") {
     const sheet = narrow() ? PANELS.find(isOpen) : (medium() || mode === "replay") && isOpen("pagesPanel") ? "pagesPanel" : null;
-    if (sheet) openPanel(sheet, false); else if (mode === "replay") setMode("tree");
-  } else if (mode === "tree" && e.key === "f") fitTree();
+    if (sheet) openPanel(sheet, false);
+    else if (mode === "replay") setMode("tree");
+    // From a tree out to the whole garden
+    else if (garden && !gardenView) leaveTree();
+  } else if (mode === "tree" && e.key === "f") { if (garden) leaveTree(); else fitTree(); }
 });

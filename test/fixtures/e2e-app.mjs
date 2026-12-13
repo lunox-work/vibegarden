@@ -3,7 +3,7 @@
 // and a server that answers its pages as plain HTML. This repository
 // carries no other project's code, so the test makes its own.
 // - Home links to Pricing, Blog and Log in; Pricing links to Blog
-// - /admin and /admin/users send a visitor without a session to /login
+// - /dashboard and /dashboard/team send a visitor without a session to /login
 // - /login is a form with an email and a password; posting it sets the
 //   session cookie and goes back where the browser was going
 // - /changelog opens, and nothing links to it
@@ -17,8 +17,8 @@ export const E2E_PAGES = {
   "/": { title: "Home", links: ["/pricing", "/blog", "/login"] },
   "/pricing": { title: "Pricing", links: ["/blog"] },
   "/blog": { title: "Blog", links: ["/"] },
-  "/admin": { title: "Admin", links: ["/admin/users"], signedIn: true },
-  "/admin/users": { title: "Users", links: ["/admin"], signedIn: true },
+  "/dashboard": { title: "Dashboard", links: ["/dashboard/team"], signedIn: true },
+  "/dashboard/team": { title: "Team", links: ["/dashboard"], signedIn: true },
   "/changelog": { title: "Changelog", links: ["/"] },
   "/broken": { title: "Broken", links: [] },
   "/login": { title: "Log in", links: ["/"] },

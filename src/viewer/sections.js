@@ -1,8 +1,9 @@
 // ---------- Sections: a page is its stretch of wood --------------------------------------------
 // A page owns its own stem and the limbs its crown divides by on the way to
 // its children's stems, so every piece of wood belongs to exactly one page.
-// That stretch is what is hovered, clicked and selected. Its stop (a dot
-// on its route's line, routes.js) is only a mark: it is never hit.
+// That stretch is what lights up when the page is hovered, focused or
+// selected. What a pointer finds is the page's node, the one circle at the
+// end of its stem (routes.js), or its label (points.js): never the wood.
 // The page under the pointer, the page with keyboard focus, and a short
 // brightening of a page just chosen
 let hotSec = null, focusSec = null, secFlash = null;
@@ -14,12 +15,12 @@ const lit = new Set();
 // Labels of other pages mute with the wood, by a rule written for the
 // hovered page
 const muteStyle = document.head.appendChild(document.createElement("style"));
-// Within this many screen pixels of its bark a stretch is still hit, so a
-// thin branch is as easy to find as a thick one
-const SEC_BAND = 32;
-// The stretch already lit stays lit until another is this many screen
-// pixels nearer, so a pointer moving along a boundary does not flicker
-const SEC_KEEP = 5;
+// Within this many screen pixels of its centre a node is under the pointer,
+// a target the size of a fingertip whatever the circle's own size
+const NODE_HIT = 14;
+// The node already lit stays lit until another is this many screen pixels
+// nearer, so a pointer between two does not flicker
+const NODE_KEEP = 4;
 // How far a section's end seam, and the cut face at its base, bow towards
 // the tip, as a share of its girth: a ring round a round stem seen a little
 // from below, as the collars are
@@ -43,7 +44,9 @@ function buildSections() {
     n.midR = radAt(n.segment, 0.5);
     n.collar = null;
     n.hov = 0;
-    if (n.parent) {
+    // A piece on the ground (ground.js) left its parent's wood: its stem
+    // starts at its snapped foot, all its own, with no collar
+    if (n.parent && !n.lie) {
       // The collar sits where the page's own stem comes out of the wood it
       // leaves: its parent's tip, or the last limb on its way
       const from = n.limbs.at(-1) ?? model.info.get(n.parent.id).segment;
@@ -66,9 +69,6 @@ function buildSections() {
       return p;
     };
     for (const q of pieces) { q.path = new Path2D(); tube(q.path, q.s, q.t0, q.t1, q.base ? "out" : q === pieces[0] ? "flat" : "round", q.cut ? "out" : "round"); }
-    // What is hit is what is drawn: each piece's centre line with its girth,
-    // ending flat at a seam, where the next page's wood begins
-    for (const q of pieces) q.hit = Array.from({ length: 25 }, (_, i) => { const t = lerp(q.t0, q.t1, i / 24), p = bez(q.s, t); return { x: p.x, y: p.y, r: radAt(q.s, t) }; });
     n.pieces = pieces;
     // At rest both ends follow the collars, bowed towards the tip. Hovered,
     // its base shows its cut face, so the shape takes in the whole oval there
@@ -127,52 +127,23 @@ function tube(path, s, t0, t1, start, end, shift = 0, scale = 1) {
 // Pages can be picked from the wood once the tree has grown and has pages
 const sectionsLive = () => pointsShown && model && !model.empty;
 
-// The page whose stretch is under a screen point. What is hit is what is
-// drawn, collar to collar: a seam is a flat end, so just past a page's
-// collar ring the wood is the next page's. Inside wood, the page whose
-// centre line is nearest wins (a limb's base inside its parent's tip).
-// Off the wood, the page whose bark is nearest wins, up to SEC_BAND pixels
-// away, so a thick trunk does not crowd out the thin branch beside it.
-// Given the page lit now, it keeps it anywhere inside its wood, since it is
-// drawn on top while lit. Elsewhere it keeps it while the pointer is in the
-// same kind of place and no more than SEC_KEEP pixels nearer the other;
-// crossing a drawn edge or seam switches at once
-function sectionAt(sx, sy, prefer = null) {
+// The page whose node is under a screen point: the nearest within NODE_HIT
+// pixels of its centre, where the node is drawn this frame. Given the page
+// lit now, it keeps it while its node is still in reach and no more than
+// NODE_KEEP pixels further than the nearest
+function nodeAt(sx, sy, prefer = null) {
   if (!sectionsLive()) return null;
-  const P = toWorld(sx, sy), k = cam.k;
-  // Per page, [0, distance to its centre line] inside its wood, or
-  // [1, gap to its wood] outside it, in screen pixels: lower wins
-  const score = new Map();
-  const put = (n, sc) => { const was = score.get(n); if (!was || sc[0] < was[0] || (sc[0] === was[0] && sc[1] < was[1])) score.set(n, sc); };
-  for (const n of model.branches) for (const q of n.pieces) {
-    const S = q.hit, last = S.length - 1;
-    // Past a seam: the gap to the flat end of the piece
-    const past = (a, b) => {
-      const vx = b.x - a.x, vy = b.y - a.y, l = Math.hypot(vx, vy) || 1;
-      const along = -((P.x - a.x) * vx + (P.y - a.y) * vy) / l;
-      if (along < 0) return false;
-      const lat = Math.abs((P.x - a.x) * vy - (P.y - a.y) * vx) / l;
-      put(n, [1, Math.hypot(along, Math.max(0, lat - a.r)) * k]);
-      return true;
-    };
-    if (q.base && past(S[0], S[1])) continue;
-    if (q.cut && past(S[last], S[last - 1])) continue;
-    for (let i = 1; i <= last; i++) {
-      const a = S[i - 1], b = S[i], vx = b.x - a.x, vy = b.y - a.y, l2 = vx * vx + vy * vy || 1;
-      const u = clamp(((P.x - a.x) * vx + (P.y - a.y) * vy) / l2, 0, 1);
-      const d = Math.hypot(P.x - (a.x + vx * u), P.y - (a.y + vy * u)), r = lerp(a.r, b.r, u);
-      put(n, d <= r ? [0, d * k] : [1, (d - r) * k]);
-    }
-  }
-  let best = null, bs = null;
-  for (const [n, sc] of score) if (!bs || sc[0] < bs[0] || (sc[0] === bs[0] && sc[1] < bs[1])) { best = n; bs = sc; }
-  if (!best || (bs[0] === 1 && bs[1] > SEC_BAND)) return null;
-  const ps = prefer && prefer !== best ? score.get(prefer) : null;
-  // The lit page is drawn above the rest of the tree, so where its wood
-  // overlaps another page's, it is the one under the pointer
-  if (ps && ps[0] === 0) return prefer;
-  if (ps && ps[0] === bs[0] && ps[1] <= bs[1] + SEC_KEEP) return prefer;
-  return best;
+  const dist = (n) => { const q = nodeOnScreen(n); return Math.hypot(q.x - sx, q.y - sy); };
+  let best = null, bd = Infinity;
+  for (const n of model.branches) { const d = dist(n); if (d < bd) { best = n; bd = d; } }
+  if (prefer && prefer !== best) { const d = dist(prefer); if (d <= NODE_HIT && d <= bd + NODE_KEEP) return prefer; }
+  return bd <= NODE_HIT ? best : null;
+}
+// Where a page's node is on the screen this frame: the end of its stem,
+// moved as the wind has moved it (sway.js)
+function nodeOnScreen(n) {
+  const p = n.segment.to, q = n.sway ? swayAt(n.sway, p) : p;
+  return toScreen(q.x, q.y);
 }
 
 function setHotSection(n) {
@@ -190,9 +161,11 @@ function setHotSection(n) {
   updatePeek();
   mendHover(n);
 }
+// While a page is hovered the other labels go, so its own stands alone;
+// the page being pictured keeps its label and its line (points.js)
 function muteFor(n) {
   const id = n && CSS.escape(n.page.id);
-  muteStyle.textContent = n ? `#points .pt:not(.quiet):not([data-id="${id}"]) .tag{opacity:.3}` : "";
+  muteStyle.textContent = n ? `#points .pt:not([data-id="${id}"]):not(.taking) .tag{opacity:0;pointer-events:none}` : "";
 }
 // How much a piece of wood of page n is muted right now
 const muteOf = (n) => muteA * (1 - (n?.hov ?? 0));

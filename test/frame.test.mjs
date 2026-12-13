@@ -54,10 +54,10 @@ async function sessions(t, state) {
   return { dir, file };
 }
 
-async function proxyFor(t, app, { file = null, saved = [] } = {}) {
+async function proxyFor(t, app, { file = null, saved = [], borrowed = false } = {}) {
   const frames = createFrameProxy({
     target: async () => app.origin,
-    sessions: async () => (file ? [{ name: "member", storageState: file }] : []),
+    sessions: async () => (file ? [{ name: "member", storageState: file, ...(borrowed ? { borrowed: true } : {}) }] : []),
     save: async (name, origin, entries) => { saved.push({ name, origin, entries }); },
   });
   const port = await frames.start();
@@ -86,7 +86,7 @@ test("a journey's host goes to the app with the app's own Host, and its pages ca
   assert.equal(app.seen.at(-1).origin, app.origin, "and its own Origin");
   assert.match(page.text, /^<!doctype html><html><head><script data-vibegarden="[^"]*">/);
   const config = JSON.parse(/data-vibegarden="([^"]*)"/.exec(page.text)[1].replace(/&quot;/g, '"').replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&"));
-  assert.deepEqual(config, { journey: "guest", storage: [], post: null, parents: ["http://localhost:5173"], cap: PART_CAP });
+  assert.deepEqual(config, { journey: "guest", storage: [], seed: null, post: null, parents: ["http://localhost:5173"], cap: PART_CAP });
   assert.match(page.text, /const collectParts = function collectParts\(cap\)/, "the parts collector, for Edit page");
   assert.equal(page.headers["content-security-policy"], undefined);
   assert.equal(page.headers["x-frame-options"], undefined);
@@ -127,6 +127,33 @@ test("a saved sign-in is put in place on the journey's first page only", async (
   assert.equal(config.post, SEED_PATH);
   const again = await ask(port, host, "/", { headers: { cookie: `${SEED_COOKIE}=1` } });
   assert.equal(again.headers["set-cookie"], undefined);
+});
+
+test("a sign-in copied from the person's browser is put in place again when it changes, never renews and writes nothing back", async (t) => {
+  const app = await appServer(t);
+  const { file } = await sessions(t, memberState(app.port));
+  const saved = [];
+  const { port } = await proxyFor(t, app, { file, saved, borrowed: true });
+  const host = `member.localhost:${port}`;
+  const configOf = (answer) => JSON.parse(/data-vibegarden="([^"]*)"/.exec(answer.text)[1].replace(/&quot;/g, '"').replace(/&amp;/g, "&"));
+  const first = await ask(port, host);
+  const config = configOf(first);
+  assert.match(config.seed, /^[0-9a-f]{12}$/, "the copy's own mark");
+  assert.equal(config.renew, false, "the person's browser renews it, never the frame");
+  assert.equal(config.post, null, "and nothing the frame does is written back");
+  assert.deepEqual(first.headers["set-cookie"], ["session=abc; Path=/; HttpOnly; SameSite=Lax", `${SEED_COOKIE}=${config.seed}; Path=/; SameSite=Lax`]);
+  assert.equal((await ask(port, host, "/", { headers: { cookie: `${SEED_COOKIE}=${config.seed}` } })).headers["set-cookie"], undefined, "once for this copy");
+  assert.equal((await ask(port, host, SEED_PATH, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ entries: [{ name: "sb-app-auth-token", value: "x" }] }) })).status, 404);
+  assert.equal(saved.length, 0);
+  // Renewed in the person's browser, and handed over again
+  const next = memberState(app.port);
+  next.origins[0].localStorage[0].value = "{\"access_token\":\"t2\"}";
+  await writeFile(file, JSON.stringify(next));
+  const again = await ask(port, host, "/", { headers: { cookie: `${SEED_COOKIE}=${config.seed}` } });
+  const config2 = configOf(again);
+  assert.notEqual(config2.seed, config.seed);
+  assert.deepEqual(again.headers["set-cookie"], ["session=abc; Path=/; HttpOnly; SameSite=Lax", `${SEED_COOKIE}=${config2.seed}; Path=/; SameSite=Lax`], "the new copy is put in place");
+  assert.deepEqual(config2.storage, [{ name: "sb-app-auth-token", value: "{\"access_token\":\"t2\"}" }]);
 });
 
 test("a refreshed sign-in goes back to the saved one, and nothing else does", async (t) => {

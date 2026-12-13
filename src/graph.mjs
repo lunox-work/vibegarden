@@ -3,7 +3,7 @@
 // (pictures.mjs) mark the ones a browser opened. The viewer picks a display
 // tree from the pages' paths
 import { createHash } from "node:crypto";
-import { roleLabel, roleState, roleUser } from "./journeys.mjs";
+import { areaOf, roleLabel, roleState, roleUser } from "./journeys.mjs";
 import { routeMatcher } from "./routes/paths.mjs";
 
 const idFor = (role, path) => `route:${role}:${createHash("sha1").update(path).digest("hex").slice(0, 12)}`;
@@ -40,8 +40,14 @@ export function buildGraph({ repoName, scan, configRoles = [], out = null, lastC
     return { name, kind, user: roleUser(named), state: roleState(named), label: roleLabel(named), status: "source-only", reason: null };
   });
   const nodes = [];
+  // A page in an area for one account (/admin) is in that account's
+  // journey alone: no other journey's tree has it, and so no browser opens
+  // it as anyone else
+  const accounts = new Set(roles.filter((r) => r.kind === "account").map((r) => r.name));
   for (const role of roles) {
     for (const route of scan.routes) {
+      const area = areaOf(route.path);
+      if (area && accounts.has(area) && area !== role.name) continue;
       const lastChange = lastChanges?.get(route.path), behind = behindChanges?.get(route.path);
       nodes.push({ id: idFor(role.name, route.path), role: role.name, type: "page", path: route.path, label: title(route.path), status: "source-only", evidence: route.evidence.map((e) => ({ ...e, kind: "source" })), reason: null, ...(lastChange ? { lastChange } : {}), ...(behind ? { behind } : {}) });
     }

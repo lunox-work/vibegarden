@@ -53,12 +53,35 @@ const PALETTE = {
   veil: ["rgba(236,230,216,.68)", "rgba(17,24,20,.7)"],
   veilHover: ["rgba(236,230,216,.82)", "rgba(17,24,20,.84)"],
   paper: ["#ece6d8", "#111814"],
-  // The leader from a label to a page without a vein: muted ink
-  leader: ["rgba(51,64,47,.42)", "rgba(206,220,200,.38)"],
+  // A node (routes.js) of a page without a vein, in muted ink (--muted),
+  // and the ring round the page in hand, in ink
+  nodeMuted: ["#5a645b", "#95a197"],
+  nodeHeld: ["rgba(31,42,35,.9)", "rgba(232,238,226,.9)"],
   // A pot on the ground (ground.js): slate, never terracotta, which would
   // read as red
   pot: ["#5d6a5a", "#6f7d6b"], potRim: ["#707d6c", "#87947f"], soil: ["#4a3d30", "#2e2620"],
   potShade: ["#46514a", "#4e594c"], potLit: ["#86917f", "#929e8c"],
+  // The garden's ground (fence.js), lit from the right: fences in weathered
+  // wood, the face in shade, the lit face, a post's cap and a rail's top
+  // edge, and the line under a rail; flagstones a shade off the paper, with
+  // the edge they show; never green, which is the leaves'
+  fence: ["#8a7055", "#6f6456"], fenceLit: ["#b49770", "#94866f"], fenceTop: ["#dbc6a2", "#b7a98f"], fenceEdge: ["rgba(62,44,26,.5)", "rgba(0,0,0,.5)"],
+  // Tape round a journey that needs a sign-in (tape.js): ochre and ink,
+  // never green or red; the runs behind the tree in its shade
+  tape: ["#e2ab2c", "#c9982c"], tapeShade: ["#c08f22", "#a47b22"], tapeInk: ["#1f2a23", "#10160f"],
+  // The garden's platform, a raised slab of turf: a lawn on top, lighter at
+  // the back, with soft patches of light and shade, short blades all over
+  // and tufts of longer ones in four greens, softer and yellower than the
+  // leaves'; soil on the sides, the one facing right lit, the one facing
+  // left in shade, darker low down, the turf's edge hanging over it; a pale
+  // lip round its edge. Grass is the one green off the tree, and only on
+  // this ground
+  bedTop: ["#a2b670", "#2c3d26"], bedBack: ["#b8c98a", "#34482d"], bedSideLit: ["#a88a62", "#2b241b"], bedSide: ["#8c7150", "#221c15"],
+  bedDeep: ["rgba(58,38,18,.2)", "rgba(0,0,0,.3)"], turfLit: ["#8ea65c", "#27371f"], turf: ["#728a48", "#1d2a19"],
+  bedLip: ["rgba(236,244,206,.75)", "rgba(190,214,170,.18)"], lawnDark: ["#7f9a55", "#22321e"], lawnLit: ["#c7d796", "#3d5334"],
+  grass0: ["#6f8c45", "#2f4a2a"], grass1: ["#86a352", "#3d5a33"], grass2: ["#9dba62", "#4b6a3d"], grass3: ["#b6cc7a", "#5c7c48"],
+  stone: ["#e4dccb", "#565e57"], stoneSide: ["#aba18b", "#353c37"], stoneLit: ["rgba(252,248,238,.55)", "rgba(130,144,132,.3)"],
+  stoneEdge: ["rgba(90,78,60,.35)", "rgba(190,204,188,.16)"],
   liftShadow: ["rgba(31,42,35,.22)", "rgba(0,0,0,.5)"],
   // The cut face at a section's base
   faceDark: ["rgba(20,28,22,.18)", "rgba(0,0,0,.25)"],

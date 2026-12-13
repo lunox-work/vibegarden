@@ -12,14 +12,23 @@
 // didn't have, twice in a row. Opened on a page the garden couldn't get
 // into, a sign-in counts only once a browser with the saved state opens
 // that page. Spec: docs/specs/2026-12-12-ground-design.md
-import { chmod, mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+//
+// A sign-in can also be this browser's own, handed over by the garden's
+// page with no click (src/host/take.mjs): a copy of what the app keeps at
+// its address, saved the same way with a mark beside it (<who>.borrowed).
+// The person's browser owns that session and renews it; nothing here ever
+// does (dropRenewals in src/guard.mjs).
+// Spec: docs/specs/2026-12-13-sign-in-tape-design.md
+import { createHash } from "node:crypto";
+import { chmod, mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { optionalImport } from "./optional.mjs";
 import { roleLabel } from "./journeys.mjs";
 import { snapshot } from "./screen.mjs";
+import { dropRenewals } from "./guard.mjs";
 
-const SIGNIN_USAGE = "vibegarden signin [who] [--url http://localhost:PORT] [--session-path /api/auth/get-session]";
+const SIGNIN_USAGE = "vibegarden signin [who] [--window] [--url http://localhost:PORT] [--session-path /api/auth/get-session]";
 const NAME = /^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$/;
 
 // The dot keeps it apart from output folders, which are ~/.vibegarden/<repo>
@@ -27,12 +36,72 @@ export const sessionsDir = (repo) => process.env.VIBEGARDEN_SESSIONS
   ? join(resolve(process.env.VIBEGARDEN_SESSIONS), basename(resolve(repo)))
   : join(homedir(), ".vibegarden", ".sessions", basename(resolve(repo)));
 
-// Every sign-in saved for this app, as roles: { name, storageState }
+// Every sign-in saved for this app, as roles: { name, storageState }, and
+// borrowed: true for one taken from the person's own browser
 export async function savedRoles(repo) {
   const dir = sessionsDir(repo);
   const names = await readdir(dir).catch(() => []);
   return names.filter((file) => file.endsWith(".json") && NAME.test(file.slice(0, -5))).sort()
-    .map((file) => ({ name: file.slice(0, -5), storageState: join(dir, file) }));
+    .map((file) => ({ name: file.slice(0, -5), storageState: join(dir, file), ...(names.includes(`${file.slice(0, -5)}${BORROWED}`) ? { borrowed: true } : {}) }));
+}
+
+// ---- This browser's sign-in ----
+const BORROWED = ".borrowed", NO_BORROW = ".no-borrow";
+// What the person's browser holds for the app, as a saved sign-in under the
+// app's own origin. cookie is the request's Cookie header (HttpOnly ones
+// too, without their attributes); seen names those the page's own script
+// can read, so the rest are HttpOnly; storage is the origin's localStorage
+export function borrowedState({ app, cookie = "", seen = [], storage = {} }) {
+  const at = new URL(app), visible = new Set(seen);
+  const cookies = [];
+  for (const part of String(cookie).split(/;\s*/)) {
+    const eq = part.indexOf("=");
+    if (eq <= 0) continue;
+    const name = part.slice(0, eq).trim(), value = part.slice(eq + 1);
+    if (!name || name.startsWith("__vibegarden") || cookies.some((c) => c.name === name)) continue;
+    cookies.push({ name, value, domain: at.hostname.replace(/^\[|\]$/g, ""), path: "/", expires: -1, httpOnly: !visible.has(name), secure: /^__(?:Secure|Host)-/.test(name), sameSite: "Lax" });
+  }
+  const localStorage = Object.entries(storage).filter(([name, value]) => typeof value === "string" && !name.startsWith("vibegarden") && !name.startsWith("__vibegarden")).map(([name, value]) => ({ name, value }));
+  return { cookies, origins: localStorage.length ? [{ origin: at.origin, localStorage }] : [] };
+}
+// The same sign-in, whatever order its parts came in: the app's cookies and
+// the app origin's localStorage
+export function signinPrint(state, app) {
+  const hostname = new URL(app).hostname.replace(/^\[|\]$/g, "");
+  const fits = (c) => { const d = String(c.domain ?? "").replace(/^\./, ""); return d === hostname || (LOOPBACK.has(d) && LOOPBACK.has(hostname)); };
+  const cookies = (state?.cookies ?? []).filter(fits).map((c) => `${c.name}=${c.value}`).sort();
+  const storage = (savedOrigin(state, app)?.localStorage ?? []).map((e) => [e.name, e.value]).sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
+  return createHash("sha256").update(JSON.stringify([cookies, storage])).digest("hex");
+}
+export async function savedPrint(repo, who, app) {
+  try { return signinPrint(JSON.parse(await readFile(join(sessionsDir(repo), `${who}.json`), "utf8")), app); } catch { return null; }
+}
+// Written whole, 0600, through a temporary file, with its mark beside it
+export async function saveBorrowed(repo, who, state) {
+  if (!NAME.test(who) || who === "guest") throw new Error(`${who} can't name a sign-in`);
+  const dir = sessionsDir(repo), file = join(dir, `${who}.json`), tmp = `${file}.${process.pid}.tmp`;
+  await mkdir(dir, { recursive: true, mode: 0o700 });
+  await writeFile(tmp, JSON.stringify(state, null, 2), { mode: 0o600 });
+  await rename(tmp, file);
+  await writeFile(join(dir, `${who}${BORROWED}`), `${new Date().toISOString()}\n`, { mode: 0o600 });
+  return file;
+}
+// Only a borrowed one goes: a sign-in the person made in its own window stays
+export async function dropBorrowed(repo, who) {
+  if (!NAME.test(who)) return false;
+  const dir = sessionsDir(repo), mark = join(dir, `${who}${BORROWED}`);
+  if (!(await stat(mark).then(() => true, () => false))) return false;
+  await rm(join(dir, `${who}.json`), { force: true });
+  await rm(mark, { force: true });
+  return true;
+}
+// "Don't use it": the garden takes no sign-in from the browser for this app
+export const borrowOff = (repo) => stat(join(sessionsDir(repo), NO_BORROW)).then(() => true, () => false);
+export async function setBorrowOff(repo, off) {
+  const dir = sessionsDir(repo), file = join(dir, NO_BORROW);
+  if (!off) { await rm(file, { force: true }); return; }
+  await mkdir(dir, { recursive: true, mode: 0o700 });
+  await writeFile(file, "", { mode: 0o600 });
 }
 
 // The saved storage of a sign-in for the app at origin: the entry whose
@@ -82,10 +151,11 @@ export async function journeyRoles(repo, configPath = null) {
 }
 
 export function parseSigninArgs(argv) {
-  const opt = { who: null, url: null, sessionPath: "/api/auth/get-session", help: false };
+  const opt = { who: null, url: null, sessionPath: "/api/auth/get-session", help: false, window: false };
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (arg === "--help" || arg === "-h") opt.help = true;
+    else if (arg === "--window") opt.window = true;
     else if (arg === "--url" || arg === "--session-path") {
       const value = argv[++i];
       if (!value || value.startsWith("--")) throw new Error(`${arg} needs a value`);
@@ -98,13 +168,37 @@ export function parseSigninArgs(argv) {
   return opt;
 }
 
-export async function signin(argv, { dir = process.cwd(), log = console.log } = {}) {
+// The garden at the app's own address, when its page can take this
+// journey's sign-in from the browser it is opened in (status.json's
+// `signin`): its address there, with the journey to sign in, else null
+async function gardenFor(target, who) {
+  try {
+    const answer = await fetch(new URL("/vibegarden/status.json", target.href), { signal: AbortSignal.timeout(3000) });
+    const said = answer.ok ? await answer.json() : null;
+    return said?.signin === who ? new URL(`/vibegarden/#signin=${who}`, target.href).href : null;
+  } catch { return null; }
+}
+
+// open(address) opens the person's default browser; openWindow is the
+// Chrome window (openSignin), for tests
+export async function signin(argv, { dir = process.cwd(), log = console.log, open = null, openWindow = openSignin } = {}) {
   const opt = parseSigninArgs(argv);
   if (opt.help) { log(SIGNIN_USAGE); return; }
   const { findApp, runningApp } = await import("./host/proxy.mjs");
   const target = opt.url ? await findApp(opt.url, dir) : await runningApp(dir);
   if (!target) throw new Error("Your app isn't running. Start your dev server, or pass --url.");
-  const { file } = await openSignin({ repo: dir, app: target.href, who: opt.who, sessionPath: opt.sessionPath,
+  // The person's own browser, where they may be signed in already: the
+  // garden there takes it with no click, or asks in its sheet. A garden
+  // that can't (another account, no garden at the app's address) and
+  // --window get the Chrome window
+  const garden = opt.window ? null : await gardenFor(target, opt.who);
+  if (garden) {
+    open ??= (await import("./cli.mjs")).openFile;
+    open(garden);
+    log("Opened the garden in your browser to sign in.");
+    return;
+  }
+  const { file } = await openWindow({ repo: dir, app: target.href, who: opt.who, sessionPath: opt.sessionPath,
     onWaiting: () => log("Sign in using the opened browser window. Waiting up to five minutes for a local app session.") });
   log(`Signed in: the garden now pictures ${roleLabel({ name: opt.who })} pages too.`);
   log(`Kept privately in ${file}`);
@@ -112,6 +206,8 @@ export async function signin(argv, { dir = process.cwd(), log = console.log } = 
 
 export const SIGNIN_WAIT_MS = 5 * 60_000;
 export const SIGNIN_NONE = "No signed-in local session was detected within five minutes";
+// The person closed the window (or its Chrome) before a sign-in was seen
+export const SIGNIN_CLOSED = "The sign-in window was closed before a sign-in.";
 const POLL_MS = 1000;
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 const pathOf = (url) => { try { const u = new URL(url); return u.pathname.replace(/\/+$/, "") || "/"; } catch { return null; } };
@@ -131,18 +227,27 @@ async function windowState(page, context, origin) {
   return { onApp, form, kept, path: pathOf(url) };
 }
 
-// Whether a browser holding the saved state opens the address: it lands on
-// it, and no sign-in form or gate stands there
-async function opensWith(chromium, stateFile, href) {
+// Whether a browser holding the saved state (a file, or the state itself)
+// opens one of the addresses: it lands on it, and no sign-in form or gate
+// stands there. The first that opens is enough. renewals: false for a
+// borrowed sign-in, which this browser must never renew
+export async function opensWith(chromium, stateFile, hrefs, { renewals = true } = {}) {
   const browser = await chromium.launch();
   try {
     const context = await browser.newContext({ storageState: stateFile });
+    if (!renewals) await dropRenewals(context);
     const page = await context.newPage();
-    await page.goto(href, { waitUntil: "domcontentloaded", timeout: 15000 });
-    await page.waitForLoadState("networkidle", { timeout: 3000 }).catch(() => {});
-    const s = await snapshot(page);
-    const form = await page.locator("input[type=password]:visible").count().then((n) => n > 0, () => false);
-    return s.path === pathOf(href) && !s.gate && !form;
+    for (const href of hrefs) {
+      const opened = await (async () => {
+        await page.goto(href, { waitUntil: "domcontentloaded", timeout: 15000 });
+        await page.waitForLoadState("networkidle", { timeout: 3000 }).catch(() => {});
+        const s = await snapshot(page);
+        const form = await page.locator("input[type=password]:visible").count().then((n) => n > 0, () => false);
+        return s.path === pathOf(href) && !s.gate && !form;
+      })().catch(() => false);
+      if (opened) return true;
+    }
+    return false;
   } finally {
     await browser.close();
   }
@@ -150,22 +255,26 @@ async function opensWith(chromium, stateFile, href) {
 
 // Opens a headed Chrome on path at app (an address on this machine), waits
 // for the person to sign in, and saves the state as who's sign-in. Returns
-// { file, opens }: opens is whether a browser with it opened path, null
-// when no path was asked for. Throws SIGNIN_NONE when no sign-in came within
-// the wait or the window was closed first. onWaiting() once the window shows;
+// { file, opens }: opens is whether a browser with it opened path, or one
+// of also (other pages a visitor is kept out of: a whole journey's sign-in
+// has no one page to be judged by), null when no path was asked for.
+// Throws SIGNIN_NONE when no sign-in came within
+// the wait, SIGNIN_CLOSED when the window was closed first. onWaiting() once the window shows;
 // onPage(page) hands the window to a test, which signs in for the person
-export async function openSignin({ repo, app, who = "member", path = null, sessionPath = "/api/auth/get-session", waitMs = SIGNIN_WAIT_MS, headless = false, onWaiting = () => {}, onPage = null, chromium = null } = {}) {
+export async function openSignin({ repo, app, who = "member", path = null, also = [], sessionPath = "/api/auth/get-session", waitMs = SIGNIN_WAIT_MS, headless = false, onWaiting = () => {}, onPage = null, chromium = null } = {}) {
   if (!NAME.test(who) || who === "guest") throw new Error(`${who} can't name a sign-in: use lowercase letters, digits and dashes, like member or admin`);
   chromium ??= (await optionalImport("playwright")).chromium;
   const origin = new URL(app).origin;
   const href = new URL(path ?? "/", app).href;
+  const hrefs = [href, ...(path ? also : []).map((p) => new URL(p, app).href)];
   const dir = sessionsDir(repo), file = join(dir, `${who}.json`);
   const browser = await chromium.launch(headless ? {} : { channel: "chrome", headless: false });
   const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
   const page = await context.newPage();
   const tmp = `${file}.${process.pid}.check`;
+  const gone = () => page.isClosed() || !browser.isConnected();
   try {
-    await page.goto(href);
+    await page.goto(href).catch((error) => { throw gone() ? new Error(SIGNIN_CLOSED) : error; });
     await page.waitForLoadState("networkidle", { timeout: 3000 }).catch(() => {});
     onWaiting();
     onPage?.(page);
@@ -174,7 +283,7 @@ export async function openSignin({ repo, app, who = "member", path = null, sessi
     // A sign-in seen and saved, though path didn't open with it: kept, and
     // said, when the wait ends
     let signedIn = false, steady = null, tried = null, sawForm = !!first?.form;
-    while (Date.now() < deadline && !page.isClosed()) {
+    while (Date.now() < deadline && !gone()) {
       let session = false;
       try {
         session = await page.evaluate(async (p) => {
@@ -184,7 +293,8 @@ export async function openSignin({ repo, app, who = "member", path = null, sessi
           return Boolean(value?.user?.id);
         }, sessionPath);
       } catch { /* OAuth has navigated away; retry when it returns */ }
-      const now = await windowState(page, context, origin);
+      const now = await windowState(page, context, origin).catch(() => null);
+      if (gone()) break;
       if (now?.form) sawForm = true;
       // Back on the app, no form, holding something it didn't: the same
       // twice. Without a page to check it by, only after a form was seen
@@ -201,16 +311,19 @@ export async function openSignin({ repo, app, who = "member", path = null, sessi
         if (tried !== now?.kept) {
           tried = now?.kept ?? null;
           signedIn = true;
-          if (await opensWith(chromium, tmp, href).catch(() => false)) {
+          if (await opensWith(chromium, tmp, hrefs).catch(() => false)) {
             await rename(tmp, file);
+            await rm(join(dir, `${who}${BORROWED}`), { force: true });
             return { file, opens: true };
           }
         }
       }
       await sleep(POLL_MS);
     }
-    if (!signedIn) throw new Error(SIGNIN_NONE);
+    if (!signedIn) throw new Error(gone() ? SIGNIN_CLOSED : SIGNIN_NONE);
     await rename(tmp, file);
+    // The person's own sign-in now, not this browser's copy
+    await rm(join(dir, `${who}${BORROWED}`), { force: true });
     return { file, opens: path ? false : null };
   } finally {
     await rm(tmp, { force: true }).catch(() => {});

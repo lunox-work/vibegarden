@@ -7,7 +7,7 @@
 // gives, overshoots and settles at its own pace, so no two move in step.
 // Three sizes of thing move, each carried by the one before:
 // - a page's wood (its own stem and the limbs its children share), with its
-//   line, stop and label, turns about the foot of its stem: thick wood a
+//   line, node and label, turns about the foot of its stem: thick wood a
 //   little and slowly, thin wood more and quicker, the trunk barely;
 // - each twig, with what grows on it, turns about its own foot, further and
 //   quicker than the wood it grows from, and shakes while a gust is on it:
@@ -50,7 +50,7 @@ let gustSize = 200, gustSpeed = 100;
 let windW = 0, windV = 0;
 
 function swayWanted() {
-  return !reduceMotion && !swayOff && mode === "tree" && pointsShown && !reshapeFx && !camAnim && !hotSec && !lit.size && !focusSec && !secFlash && !query && !selectedPage() && !trafficOn && front(performance.now()) >= model.maxArc && veinFront(performance.now()) === Infinity;
+  return !reduceMotion && !swayOff && mode === "tree" && !gardenView && pointsShown && !reshapeFx && !camAnim && !hotSec && !lit.size && !focusSec && !secFlash && !query && !selectedPage() && !trafficOn && front(performance.now()) >= model.maxArc && veinFront(performance.now()) === Infinity;
 }
 
 // Smooth noise, 0 to 1, the same at the same place: what the air is made of
@@ -246,17 +246,13 @@ function swayTwigs(into, n) {
   return into;
 }
 
-// Labels ride with their page's wood, by how far the spot they sit at has
-// moved
+// Labels ride with their page's node
 function swayLabelsMove() {
   if (!pointsShown) return;
   for (const n of model.branches) {
-    if (!n.el || !n.mid) continue;
-    let p = toScreen(n.mid.x, n.mid.y);
-    if (n.sway) {
-      const q = bez(n.segment, n.labelT ?? 0.5), m = swayAt(n.sway, q), a = toScreen(q.x, q.y), b = toScreen(m.x, m.y);
-      p = { x: p.x + b.x - a.x, y: p.y + b.y - a.y };
-    }
+    if (!n.el || !n.segment) continue;
+    // On its node, where the air has put it
+    const p = nodeOnScreen(n);
     n.el.style.transform = `translate(${p.x}px,${p.y}px)`;
   }
 }

@@ -6,6 +6,7 @@
 //   /vibegarden/status.json   how many pages, or the stage while it grows, for the bubble
 //   /vibegarden/bubble.js   the bubble the Vite plugin puts on the app's pages
 //   /vibegarden/mend/…  a fallen branch mended: Sign in, Try again (mend.mjs)
+//   /vibegarden/signin/… this browser's own sign-in, taken with no click (take.mjs)
 //
 // Dev only, and only to this machine: a request is answered when it comes
 // from a loopback address with a Host of localhost, 127.0.0.1 or [::1], so
@@ -33,6 +34,7 @@ import { devMode, devToolsOn, watchViewer } from "./dev.mjs";
 import { createDevTools, DEV_HEADER } from "./dev-tools.mjs";
 import { createFrameProxy } from "./frame.mjs";
 import { createMend, MEND_HEADER } from "./mend.mjs";
+import { createTake, TAKE_HEADER, TAKE_MAX } from "./take.mjs";
 import { resolveParts } from "../elements.mjs";
 
 export const BASE = "/vibegarden";
@@ -71,7 +73,7 @@ const NOISE = /(?:^|[\\/])(?:node_modules|\.git|\.next|dist|build|\.turbo|\.cach
 
 export function createHost({
   repo, app = null, out, garden = null, batchMs = 50,
-  agentOptions = process.env.VIBEGARDEN_AGENTS === "1" ? {} : null, appUrl, preview = false, openSignin = undefined,
+  agentOptions = process.env.VIBEGARDEN_AGENTS === "1" ? {} : null, appUrl, preview = false, openSignin = undefined, signinOpens = undefined,
 } = {}) {
   // Its own pictures only of an app on this machine: never in a builder's preview
   const working = devMode() && !preview;
@@ -156,6 +158,9 @@ export function createHost({
   // A fallen branch mended from the garden (mend.mjs): never in a
   // builder's preview, which has no window to open on this machine
   const mend = preview ? null : createMend({ repo, garden, openSignin, push: () => { for (const s of streams) s.write(`data: ${JSON.stringify({ stage: garden.stage, notice, mend: mend.state })}\n\n`); } });
+  // This browser's own sign-in (take.mjs): never in a builder's preview,
+  // whose visitors aren't the person at this machine
+  const take = preview || process.env.VIBEGARDEN_BORROW === "0" ? null : createTake({ repo, garden, opens: signinOpens });
   const eventOf = (s) => `data: ${JSON.stringify({ seq: s.seq, stage: s.stage, notice, graph: s.graph, picturing: s.picturing ?? null, ...(traffic ? { traffic } : {}), ...(dev ? { dev: dev.id } : {}), ...(mend?.state ? { mend: mend.state } : {}), ...timings() })}\n\n`;
 
   function route({ method, path, host, address }) {
@@ -170,6 +175,8 @@ export function createHost({
     if (rest === "/parts" && frames) return method === "POST" ? { type: "parts" } : { type: "not-allowed" };
     const mendAction = mend && /^\/mend\/(signin|retry)$/.exec(rest)?.[1];
     if (mendAction) return { type: "mend", action: mendAction, method };
+    const takeAction = take && /^\/signin\/(take|drop)$/.exec(rest)?.[1];
+    if (takeAction) return { type: "take", action: takeAction, method };
     if (method !== "GET" && method !== "HEAD") return { type: "not-allowed" };
     if (rest === "" || rest === "/" || rest === "/index.html") return { type: "page" };
     if (rest === "/events" || rest === "/events/") return { type: "events" };
@@ -187,10 +194,10 @@ export function createHost({
   }
 
   const page = async () => renderHtml((await Promise.all([firstGraph(), trafficReady]))[0], {
-    traffic, live: { events: `${BASE}/events`, media: `${BASE}/media/`, ...(frames ? { frame: `${BASE}/frame`, parts: `${BASE}/parts` } : {}), ...(agents ? { agents: { url: `${BASE}/agent`, token: agents.token } } : {}), ...(mend ? { mend: { url: `${BASE}/mend/`, token: mend.token, header: MEND_HEADER } } : {}), ...(dev ? { dev: dev.id } : {}), ...(devTools ? { devTools: { url: `${BASE}/dev/`, token: devTools.token, header: DEV_HEADER, lab: devTools.lab } } : {}) },
+    traffic, live: { events: `${BASE}/events`, media: `${BASE}/media/`, ...(frames ? { frame: `${BASE}/frame`, parts: `${BASE}/parts` } : {}), ...(agents ? { agents: { url: `${BASE}/agent`, token: agents.token } } : {}), ...(mend ? { mend: { url: `${BASE}/mend/`, token: mend.token, header: MEND_HEADER } } : {}), ...(take ? { take: { url: `${BASE}/signin/`, token: take.token, header: TAKE_HEADER } } : {}), ...(dev ? { dev: dev.id } : {}), ...(devTools ? { devTools: { url: `${BASE}/dev/`, token: devTools.token, header: DEV_HEADER, lab: devTools.lab } } : {}) },
   });
   // Answers at once, even while the garden is still growing
-  const statusBody = async () => JSON.stringify(status({ graph: garden.graph, stage: garden.stage }));
+  const statusBody = async () => JSON.stringify(status({ graph: garden.graph, stage: garden.stage, signin: take ? garden.borrowAim?.()?.who ?? null : null }));
   const readBubble = () => readFile(new URL("../viewer/bubble.js", import.meta.url), "utf8").then((code) => code.replace("__VIBEGARDEN_FONT__", fontUrl()));
   const bubbleBody = () => (dev ? readBubble() : (bubbleScript ??= readBubble()));
   let bubbleScript = null;
@@ -232,6 +239,15 @@ export function createHost({
         const chunks = [];
         for await (const chunk of req) { size += chunk.length; if (size > MEND_MAX) return { status: 413, body: { ok: false } }; chunks.push(chunk); }
         return mend.respond({ method: req.method, action: decision.action, header: (name) => req.headers[name], text: Buffer.concat(chunks).toString("utf8") });
+      })().then(({ status, body }) => send(status, "application/json; charset=utf-8", JSON.stringify(body)), () => send(500, "application/json; charset=utf-8", JSON.stringify({ ok: false })));
+      return true;
+    }
+    if (decision.type === "take") {
+      (async () => {
+        let size = 0;
+        const chunks = [];
+        for await (const chunk of req) { size += chunk.length; if (size > TAKE_MAX) return { status: 413, body: { ok: false } }; chunks.push(chunk); }
+        return take.respond({ method: req.method, action: decision.action, header: (name) => req.headers[name], origin: `${req.socket?.encrypted ? "https" : "http"}://${req.headers.host}`, text: Buffer.concat(chunks).toString("utf8") });
       })().then(({ status, body }) => send(status, "application/json; charset=utf-8", JSON.stringify(body)), () => send(500, "application/json; charset=utf-8", JSON.stringify({ ok: false })));
       return true;
     }
@@ -296,6 +312,11 @@ export function createHost({
     if (decision.type === "mend") {
       const text = await request.text().catch(() => "");
       const { status, body } = text.length > MEND_MAX ? { status: 413, body: { ok: false } } : await mend.respond({ method: request.method, action: decision.action, header: (name) => request.headers.get(name), text }).catch(() => ({ status: 500, body: { ok: false } }));
+      return new Response(JSON.stringify(body), { status, headers: headers("application/json; charset=utf-8") });
+    }
+    if (decision.type === "take") {
+      const text = await request.text().catch(() => "");
+      const { status, body } = text.length > TAKE_MAX ? { status: 413, body: { ok: false } } : await take.respond({ method: request.method, action: decision.action, header: (name) => request.headers.get(name), origin: `${url.protocol}//${request.headers.get("host") ?? url.host}`, text }).catch(() => ({ status: 500, body: { ok: false } }));
       return new Response(JSON.stringify(body), { status, headers: headers("application/json; charset=utf-8") });
     }
     if (decision.type === "page") {
@@ -364,7 +385,7 @@ export function createHost({
   }
 
   return {
-    garden, route, handleNode, handleWeb, changed, watchFolder, mend,
+    garden, route, handleNode, handleWeb, changed, watchFolder, mend, take,
     // A line every open page shows in its footer ("Your app isn't running at :5173")
     setNotice(text) {
       text = text ?? (preview ? PREVIEW_NOTICE : null);
