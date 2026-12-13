@@ -7,6 +7,7 @@ import { mkdtemp, mkdir, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createServer } from "node:http";
+import { existsSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { launchBrowser } from "../src/browser.mjs";
 import { recordElements } from "../src/elements.mjs";
@@ -296,6 +297,56 @@ test("Point and ask: hover names a part, a click pins a note, Wider part moves i
   await page.getByRole("button", { name: "Clear notes" }).click();
   assert.equal(await page.locator(".note-pin").count(), 0);
   assert.equal(await page.evaluate(() => localStorage.getItem("vibegarden:sample-app:notes")), null);
+  assert.deepEqual(errors, []);
+});
+
+test("in a live garden a picture's parts are a file beside it, fetched once Edit page opens", async (t) => {
+  const { out, graph, node, desktop, browser } = await gardenWithPicture(t);
+  // As a live garden sends it: the parts named, not carried
+  const ev = node.evidence.find((e) => e.kind === "browser");
+  await writeFile(join(out, "shots/member-pricing.parts.json"), JSON.stringify(desktop));
+  delete ev.elements;
+  ev.parts = { desktop: "shots/member-pricing.parts.json" };
+  const html = renderHtml(graph, { testHooks: true, live: { media: "/vibegarden/media/" } });
+  assert.ok(!html.includes("Choose Team"), "the page carries no parts");
+  const origin = await serve(t, { "/vibegarden/": ["text/html", html] });
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  t.after(() => page.close());
+  const errors = [], asked = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  await page.route("**/vibegarden/media/shots/*", (route) => {
+    const file = new URL(route.request().url()).pathname.replace(/^.*\/shots\//, "shots/");
+    if (file.endsWith(".parts.json")) asked.push(file);
+    return existsSync(join(out, file)) ? route.fulfill({ path: join(out, file) }) : route.fulfill({ status: 404, body: "Not found." });
+  });
+  await page.goto(origin + "/vibegarden/");
+  await openPricing(page);
+  assert.deepEqual(asked, [], "nothing fetched until Edit page");
+  await page.locator("#pointAsk").click();
+  const team = desktop.items.find((p) => p.name === "Choose Team");
+  await page.waitForFunction(() => document.querySelectorAll(".part-hit").length > 0, null, { timeout: 3000 });
+  assert.deepEqual(asked, ["shots/member-pricing.parts.json"]);
+  assert.equal(await page.locator(".parts-note").count(), 0, "parts on the way are not said to be missing");
+  const where = await at(page, middle(team));
+  await page.mouse.move(where.x, where.y);
+  assert.equal(await page.locator(".part-tag").textContent(), "PlanCard · Button “Choose Team”");
+  await page.mouse.click(where.x, where.y);
+  const card = page.locator(".note-card");
+  assert.equal(await card.locator(".note-code").textContent(), "In the code: src/components/PlanCard.tsx, line 8");
+  assert.deepEqual((await card.locator(".note-wider .chip").allTextContents()).slice(0, 1), ["PlanCard · Section “Team”"]);
+  await card.locator("textarea").fill("Say Start free trial");
+  await card.getByRole("button", { name: "Done" }).click();
+  // Off and on again: fetched once
+  await page.keyboard.press("Escape");
+  await page.locator("#pointAsk").click();
+  await page.waitForFunction(() => document.querySelectorAll(".part-hit").length > 0, null, { timeout: 3000 });
+  assert.equal(asked.length, 1);
+  // A file that can't be fetched is a picture without parts
+  ev.parts = { desktop: "shots/gone.parts.json" };
+  await page.evaluate((g) => window.vibegardenTest.applyGraph(g), graph);
+  await page.locator('#sizes [data-size="phone"]').click();
+  await page.locator('#sizes [data-size="desktop"]').click();
+  await page.waitForFunction(() => document.querySelector(".parts-note")?.textContent === "No parts were recorded for this picture.", null, { timeout: 3000 });
   assert.deepEqual(errors, []);
 });
 

@@ -30,7 +30,7 @@
 import { mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { contextOptions, launchBrowser } from "./browser.mjs";
-import { DEV_ERROR, failureOf, notFoundProbe, snapshot, watchAnswers } from "./screen.mjs";
+import { DEV_ERROR, failureOf, notFoundProbe, snapshot, watchAnswers, watchQuiet } from "./screen.mjs";
 import { routeResolver } from "./graph.mjs";
 import { recordElements } from "./elements.mjs";
 import { dropRenewals, guardWrites } from "./guard.mjs";
@@ -46,7 +46,13 @@ const MAX_PICTURES = 60;
 // asked for more than this
 const PAGES_AT_ONCE = 4;
 export const pictureKey = (role, path) => `${role} ${path}`;
-const shotsOf = (p) => [...new Set(Object.values(p?.profiles ?? {}).concat(p?.screenshot ?? []))].filter(Boolean);
+// Pictures are JPEG at a quality that reads as PNG did, at a fraction of
+// its size; older PNG pictures still show
+const JPEG_QUALITY = 80;
+// A picture's parts (for Edit page) are a file beside it, fetched when a
+// page's point mode opens, so the live snapshots never carry them
+export const partsFileOf = (shot) => shot.replace(/\.(?:png|jpe?g)$/i, "") + ".parts.json";
+const shotsOf = (p) => [...new Set(Object.values(p?.profiles ?? {}).concat(p?.screenshot ?? [], Object.values(p?.parts ?? {})))].filter(Boolean);
 
 // What pictures.json holds, without entries whose picture file is gone
 export async function readPictures(out) {
@@ -56,9 +62,48 @@ export async function readPictures(out) {
   for (const p of data.pages) {
     if (!p?.role || !p.path || !p.at) continue;
     if (p.status === "captured" && !(p.screenshot && (await hasFile(join(out, p.screenshot))))) continue;
+    // Parts kept inside pictures.json before they had files of their own
+    // move out to them, so no snapshot carries them; pictures.json drops
+    // them at its next write
+    if (p.elements && typeof p.elements === "object") await moveParts(out, p);
     pictures.set(pictureKey(p.role, p.path), p);
   }
   return pictures;
+}
+async function moveParts(out, p) {
+  const parts = { ...(p.parts ?? {}) }, left = {};
+  for (const [size, map] of Object.entries(p.elements)) {
+    const shot = p.profiles?.[size] ?? (size === "desktop" ? p.screenshot : null);
+    if (!map || !shot || !/^shots\/live-[\w.-]+\.(?:png|jpe?g)$/i.test(shot)) { left[size] = map; continue; }
+    // One that can't be written stays inside, as it was
+    try { await writeFile(join(out, partsFileOf(shot)), JSON.stringify(map)); parts[size] = partsFileOf(shot); } catch { left[size] = map; }
+  }
+  if (Object.keys(left).length === Object.keys(p.elements).length) return false;
+  if (Object.keys(left).length) p.elements = left; else delete p.elements;
+  p.parts = parts;
+  return true;
+}
+
+// The graph with each picture's parts read back in from their files, for a
+// saved file (index.html, flow.json), which has no host to fetch them
+// from: a copy, so a live garden's own graph stays without them
+export async function withParts(graph, out) {
+  if (!graph || !out) return graph;
+  const copy = structuredClone(graph);
+  for (const page of copy.nodes ?? []) {
+    for (const ev of page.evidence ?? []) {
+      if (!ev.parts) continue;
+      const elements = { ...(ev.elements ?? {}) };
+      for (const [size, file] of Object.entries(ev.parts)) {
+        if (!/^shots\/[\w.-]+\.parts\.json$/.test(file)) continue;
+        const map = await readFile(join(out, file), "utf8").then(JSON.parse, () => null);
+        if (map) elements[size] = map;
+      }
+      delete ev.parts;
+      if (Object.keys(elements).length) ev.elements = elements;
+    }
+  }
+  return copy;
 }
 
 export async function writePictures(out, pictures) {
@@ -120,8 +165,10 @@ export function applyPictures(graph, pictures, { saved = null, borrowed = null }
     if (!p) continue;
     const source = page.evidence.filter((e) => e.kind !== "browser");
     if (p.status === "captured") {
-      const { url, screenshot, summary, profiles, outcomes, elements, at } = p;
-      Object.assign(page, { status: "observed", reason: null, evidence: [...source, { kind: "browser", url, screenshot, summary, ...(profiles ? { profiles } : {}), ...(outcomes ? { outcomes } : {}), ...(elements ? { elements } : {}), at, live: true }] });
+      // parts: the files its parts are in, per size; elements, parts an
+      // older pictures.json kept inside that couldn't move out
+      const { url, screenshot, summary, profiles, outcomes, parts, elements, at } = p;
+      Object.assign(page, { status: "observed", reason: null, evidence: [...source, { kind: "browser", url, screenshot, summary, ...(profiles ? { profiles } : {}), ...(outcomes ? { outcomes } : {}), ...(parts ? { parts } : {}), ...(elements ? { elements } : {}), at, live: true }] });
       // Named by its heading; a pattern page keeps the
       // name its path gives, since one record's title would name them all
       if (p.heading && page.path !== "/" && !page.path.includes(":")) named.push([page, p.heading]);
@@ -182,20 +229,34 @@ export function signinOf(graph, pictures, saved = null, borrowed = null) {
 export const needsSignin = (role) => role?.signin === "none" || role?.signin === "out";
 
 // The journey this browser's own sign-in would go to, and the pages it is
-// judged by: the first signed-in user in the journeys' order, when it has
-// no sign-in, already holds a copy of the browser's, or its own ran out
-// (one the person made in a window of its own is theirs while it gets in,
-// and other accounts ask). The pages are those a visitor is stopped at,
-// nearest Home first, a few, never the sign-in page itself, which a
-// signed-in browser is sent away from; with none there is nothing to tell
-// a signed-in browser from a visitor's, so null. Never a pattern page,
-// which has no address to open
-export function borrowAim(graph, pictures) {
-  const first = (graph?.roles ?? []).find((r) => r.kind !== "context" && r.name !== "guest");
-  if (!first || !(first.signin === "none" || first.signin === "out" || first.borrowed)) return null;
+// judged by. With no who: the first signed-in user in the journeys' order,
+// when it has no sign-in, already holds a copy of the browser's, or its own
+// ran out (one the person made in a window of its own is theirs while it
+// gets in, and other accounts ask). Its pages are those a visitor is
+// stopped at, nearest Home first, a few, never the sign-in page itself,
+// which a signed-in browser is sent away from; with none there is nothing
+// to tell a signed-in browser from a visitor's, so null. With who, another
+// signed-in user (Admin), asked for on its tape: its own pages that were
+// stopped at sign-in, then its area's (pages not on the first user's
+// tree), then the rest of its own. Never a pattern page, which has no
+// address to open. Spec: docs/specs/2026-12-14-fewer-clicks-design.md
+export function borrowAim(graph, pictures, who = null) {
+  const accounts = (graph?.roles ?? []).filter((r) => r.kind !== "context" && r.name !== "guest");
+  const first = accounts[0], role = who ? accounts.find((r) => r.name === who) : first;
+  if (!role || !(role.signin === "none" || role.signin === "out" || role.borrowed)) return null;
   const deep = (path) => path.split("/").filter(Boolean).length;
-  const paths = [...(pictures?.values() ?? [])].filter((p) => p.role === "guest" && stoppedAtSignin(p) && !/[:*[]/.test(p.path) && !SIGNIN_PATH.test(p.path)).map((p) => p.path).sort((a, b) => deep(a) - deep(b) || (a < b ? -1 : 1));
-  return paths.length ? { who: first.name, paths: paths.slice(0, 4) } : null;
+  const byDepth = (a, b) => deep(a) - deep(b) || (a < b ? -1 : 1);
+  const open = (path) => !/[:*[]/.test(path) && !SIGNIN_PATH.test(path);
+  const all = [...(pictures?.values() ?? [])];
+  let paths;
+  if (role === first) paths = all.filter((p) => p.role === "guest" && stoppedAtSignin(p) && open(p.path)).map((p) => p.path).sort(byDepth);
+  else {
+    const pagesOf = (name) => (graph.nodes ?? []).filter((n) => n.type === "page" && n.role === name).map((n) => n.path);
+    const firsts = new Set(pagesOf(first.name)), own = pagesOf(role.name).filter(open).sort(byDepth);
+    const stopped = all.filter((p) => p.role === role.name && stoppedAtSignin(p) && open(p.path)).map((p) => p.path).sort(byDepth);
+    paths = [...new Set([...stopped, ...own.filter((p) => !firsts.has(p)), ...own])];
+  }
+  return paths.length ? { who: role.name, paths: paths.slice(0, 4) } : null;
 }
 
 // Each page the garden tried and couldn't open: broken, { why, reason },
@@ -300,7 +361,7 @@ export async function takePictures({ baseUrl, targets, out, root = null, setting
   const watch = { blocked: [], uncovered: new Set() };
   const guard = (context) => guardWrites(context, { reads: settings.reads ?? [], writeHosts: settings.writeHosts ?? [] }, watch);
   const stamp = Date.now().toString(36);
-  const fileFor = (role, path, size) => `shots/live-${role}-${shortHash(path)}-${stamp}-${size}.png`.replace(/[^a-z0-9_./-]/gi, "-");
+  const fileFor = (role, path, size) => `shots/live-${role}-${shortHash(path)}-${stamp}-${size}.jpg`.replace(/[^a-z0-9_./-]/gi, "-");
   const browser = await launch({ installs: false });
   const done = [];
   let count = 0, total = targets.filter((t) => t.url).length, tabs = 0;
@@ -314,14 +375,14 @@ export async function takePictures({ baseUrl, targets, out, root = null, setting
 
   // One page in one tab: what it showed, and the addresses its links give
   // the pattern pages still waiting for one
-  async function picture(role, target, page, answered, notFound, found) {
+  async function picture(role, target, page, answered, quiet, notFound, found) {
     const at = new Date().toISOString();
     // The address it was opened at, kept on a failure too: a pattern page
     // has it only from a link, and is tried again at it
     const opened = { url: new URL(target.url, baseUrl).href };
     try {
       await page.goto(new URL(target.url, baseUrl).href, { waitUntil: "domcontentloaded", timeout: 15000 });
-      await page.waitForLoadState("networkidle", { timeout: 2000 }).catch(() => {});
+      await quiet.settle();
       const s = await snapshot(page);
       const failed = failureOf(s, answered.get(s.path), await notFound);
       if (failed) return { role, path: target.path, status: "failed", reason: failed, ...opened, ...(/^Answered HTTP 5/.test(failed) || failed === DEV_ERROR ? { retry: true } : {}), at };
@@ -333,12 +394,14 @@ export async function takePictures({ baseUrl, targets, out, root = null, setting
         return { role, path: target.path, status: "redirected", landed: s.path, ...(signin ? { signin: true } : {}), at };
       }
       const shot = fileFor(role, target.path, "desktop");
-      await page.screenshot({ path: join(out, shot), animations: "disabled" });
+      await page.screenshot({ path: join(out, shot), type: "jpeg", quality: JPEG_QUALITY, animations: "disabled" });
       if (!(await hasFile(join(out, shot)))) throw new Error("The screenshot wasn't saved");
       const elements = await recordElements(page, root);
+      const parts = elements ? partsFileOf(shot) : null;
+      if (parts) await writeFile(join(out, parts), JSON.stringify(elements));
       const entry = {
         role, path: target.path, status: "captured", at, url: s.url, screenshot: shot, heading: s.heading || null, summary: s.text.slice(0, 180),
-        profiles: { desktop: shot }, outcomes: { desktop: { status: "captured" } }, ...(elements ? { elements: { desktop: elements } } : {}),
+        profiles: { desktop: shot }, outcomes: { desktop: { status: "captured" } }, ...(parts ? { parts: { desktop: parts } } : {}),
       };
       // The routes it links to
       const hrefs = await page.locator("a[href]").evaluateAll((els) => els.map((a) => a.href)).catch(() => []);
@@ -370,7 +433,7 @@ export async function takePictures({ baseUrl, targets, out, root = null, setting
     const context = await browser.newContext({ ...(storageState ? { storageState } : {}), ...contextOptions(settings) });
     const idle = [], workers = new Set();
     let failure = null, allIn = true;
-    const tab = async () => idle.pop() ?? (async () => { const page = await context.newPage(); return { page, answered: watchAnswers(page, baseUrl) }; })();
+    const tab = async () => idle.pop() ?? (async () => { const page = await context.newPage(); return { page, answered: watchAnswers(page, baseUrl), quiet: watchQuiet(page) }; })();
     try {
       await guard(context);
       // A copy of the person's own sign-in: theirs to renew, never ours
@@ -386,7 +449,7 @@ export async function takePictures({ baseUrl, targets, out, root = null, setting
       // loaded and needs it
       const notFound = (async () => {
         await slot();
-        try { const first = await tab(); const probe = await notFoundProbe(first.page, baseUrl); idle.push(first); return probe; } finally { freeSlot(); }
+        try { const first = await tab(); const probe = await notFoundProbe(first.page, baseUrl, first.quiet); idle.push(first); return probe; } finally { freeSlot(); }
       })().catch(() => null);
       const found = (route, path) => {
         const waiting = pending.get(route);
@@ -407,9 +470,11 @@ export async function takePictures({ baseUrl, targets, out, root = null, setting
           let t = null;
           try {
             if (stopped()) break;
-            t = await tab();
+            // Said once it has its slot, before its tab is ready: a tab
+            // still opening never lets a quicker page's end come first
             onTaking({ role, path: target.path, tab: id });
-            const entry = await picture(role, target, t.page, t.answered, notFound, found);
+            t = await tab();
+            const entry = await picture(role, target, t.page, t.answered, t.quiet, notFound, found);
             if (entry.status !== "captured") allIn = false;
             done.push(entry);
             onPicture(entry);

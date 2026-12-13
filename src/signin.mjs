@@ -4,6 +4,9 @@
 // garden then pictures too. The file holds session credentials: it is
 // written 0600 into ~/.vibegarden/.sessions/<repo>/, outside the output
 // folder, and never copied into it. The person signs in; nothing here clicks.
+// The window keeps a Chrome profile of its own per app, 0700, in
+// ~/.vibegarden/.sessions/.chrome/<repo>/, with the app's own cookies and
+// storage cleared each time it opens (signinBrowser).
 //
 // Signed in means the app's session endpoint (default /api/auth/get-session,
 // override with --session-path) answers with a user id, or, for an app that
@@ -35,9 +38,12 @@ const SIGNIN_USAGE = "vibegarden signin [who] [--window] [--url http://localhost
 const NAME = /^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$/;
 
 // The dot keeps it apart from output folders, which are ~/.vibegarden/<repo>
-export const sessionsDir = (repo) => process.env.VIBEGARDEN_SESSIONS
-  ? join(resolve(process.env.VIBEGARDEN_SESSIONS), basename(resolve(repo)))
-  : join(homedir(), ".vibegarden", ".sessions", basename(resolve(repo)));
+const sessionsRoot = () => process.env.VIBEGARDEN_SESSIONS ? resolve(process.env.VIBEGARDEN_SESSIONS) : join(homedir(), ".vibegarden", ".sessions");
+export const sessionsDir = (repo) => join(sessionsRoot(), basename(resolve(repo)));
+// The Chrome window's own profile for this app: beside the saved sign-ins,
+// never in the folder the garden reads them from (sessionsPrint in
+// src/garden.mjs), so nothing Chrome writes there is taken for a sign-in
+export const profileDir = (repo) => join(sessionsRoot(), ".chrome", basename(resolve(repo)));
 
 // Every sign-in saved for this app, as roles: { name, storageState }, and
 // borrowed: true for one taken from the person's own browser
@@ -211,6 +217,8 @@ export const SIGNIN_WAIT_MS = 5 * 60_000;
 export const SIGNIN_NONE = "No signed-in local session was detected within five minutes";
 // The person closed the window (or its Chrome) before a sign-in was seen
 export const SIGNIN_CLOSED = "The sign-in window was closed before a sign-in.";
+// The garden's Cancel closed it: never said, the line is cleared
+export const SIGNIN_CANCELLED = "cancelled";
 const POLL_MS = 1000;
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 const pathOf = (url) => { try { const u = new URL(url); return u.pathname.replace(/\/+$/, "") || "/"; } catch { return null; } };
@@ -259,16 +267,61 @@ export async function opensWith(chromium, stateFile, hrefs, { renewals = true, s
   }
 }
 
+// The window's browser: Chrome with this app's own profile (profileDir),
+// so a sign-in provider remembered there (Google, GitHub) is one click the
+// next time. The app's own cookies (every one for its host: a cookie at
+// localhost is the same at every port) and its origin's storage are
+// cleared before the first page opens, so the sign-in saved is always the
+// one the person makes now, never a stale one or another account's. A
+// profile in use by another window, or one that can't be cleared, gives
+// way to a plain browser of its own, as before. Returns { context, page,
+// close, closed }
+async function signinBrowser(chromium, { repo, origin, headless }) {
+  const options = { viewport: { width: 1280, height: 800 }, ...(headless ? {} : { channel: "chrome", headless: false }) };
+  const ended = (context, browser = null) => {
+    let gone = false;
+    context.on("close", () => { gone = true; });
+    browser?.on("disconnected", () => { gone = true; });
+    return { context, close: () => (browser ?? context).close(), closed: () => gone };
+  };
+  let context = null;
+  try {
+    const dir = profileDir(repo);
+    await mkdir(dir, { recursive: true, mode: 0o700 });
+    await chmod(dir, 0o700);
+    context = await chromium.launchPersistentContext(dir, options);
+    const host = new URL(origin).hostname.replace(/^\[|\]$/g, "");
+    const own = (c) => { const d = String(c.domain ?? "").replace(/^\./, ""); return d === host || (LOOPBACK.has(d) && LOOPBACK.has(host)); };
+    const cookies = (await context.cookies()).filter(own);
+    for (const domain of new Set(cookies.map((c) => c.domain))) await context.clearCookies({ domain });
+    const page = context.pages()[0] ?? await context.newPage();
+    const cdp = await context.newCDPSession(page);
+    await cdp.send("Storage.clearDataForOrigin", { origin, storageTypes: "all" });
+    await cdp.detach().catch(() => {});
+    if ((await context.cookies()).some(own)) throw new Error("the app's cookies stayed");
+    return { ...ended(context), page };
+  } catch {
+    await context?.close().catch(() => {});
+    const { channel, headless: shown, ...rest } = options;
+    const browser = await chromium.launch(headless ? {} : { channel, headless: shown });
+    const plain = await browser.newContext(rest);
+    return { ...ended(plain, browser), page: await plain.newPage() };
+  }
+}
+
 // Opens a headed Chrome on path at app (an address on this machine), waits
 // for the person to sign in, and saves the state as who's sign-in. Returns
 // { file, opens }: opens is whether a browser with it opened path, or one
 // of also (other pages a visitor is kept out of: a whole journey's sign-in
 // has no one page to be judged by), null when no path was asked for.
 // Throws SIGNIN_NONE when no sign-in came within
-// the wait, SIGNIN_CLOSED when the window was closed first. onWaiting() once the window shows;
+// the wait, SIGNIN_CLOSED when the window was closed first, SIGNIN_CANCELLED
+// when signal aborted (the garden's Cancel), which closes the window. The
+// window comes to the front once it opens. onWaiting() once the window shows;
 // onPage(page) hands the window to a test, which signs in for the person
-export async function openSignin({ repo, app, who = "member", path = null, also = [], sessionPath = "/api/auth/get-session", waitMs = SIGNIN_WAIT_MS, headless = false, onWaiting = () => {}, onPage = null, chromium = null, settings = null } = {}) {
+export async function openSignin({ repo, app, who = "member", path = null, also = [], sessionPath = "/api/auth/get-session", waitMs = SIGNIN_WAIT_MS, headless = false, onWaiting = () => {}, onPage = null, chromium = null, settings = null, signal = null } = {}) {
   if (!NAME.test(who) || who === "guest") throw new Error(`${who} can't name a sign-in: use lowercase letters, digits and dashes, like member or admin`);
+  if (signal?.aborted) throw new Error(SIGNIN_CANCELLED);
   chromium ??= (await optionalImport("playwright")).chromium;
   // The app's own settings, as the pictures use them: a read it names
   // (POST /graphql) gets through the check's writes guard
@@ -277,13 +330,18 @@ export async function openSignin({ repo, app, who = "member", path = null, also 
   const href = new URL(path ?? "/", app).href;
   const hrefs = [href, ...(path ? also : []).map((p) => new URL(p, app).href)];
   const dir = sessionsDir(repo), file = join(dir, `${who}.json`);
-  const browser = await chromium.launch(headless ? {} : { channel: "chrome", headless: false });
-  const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
-  const page = await context.newPage();
+  const { context, page, close, closed } = await signinBrowser(chromium, { repo, origin, headless });
   const tmp = `${file}.${process.pid}.check`;
-  const gone = () => page.isClosed() || !browser.isConnected();
+  const gone = () => page.isClosed() || closed();
+  // Cancel: the window closes, and the wait ends as a closed window's does
+  const cancel = () => { close().catch(() => {}); };
+  signal?.addEventListener("abort", cancel, { once: true });
+  const ending = (error) => (signal?.aborted ? new Error(SIGNIN_CANCELLED) : error);
   try {
+    if (signal?.aborted) throw new Error(SIGNIN_CANCELLED);
+    await page.bringToFront().catch(() => {});
     await page.goto(href).catch((error) => { throw gone() ? new Error(SIGNIN_CLOSED) : error; });
+    await page.bringToFront().catch(() => {});
     await page.waitForLoadState("networkidle", { timeout: 3000 }).catch(() => {});
     onWaiting();
     onPage?.(page);
@@ -292,7 +350,7 @@ export async function openSignin({ repo, app, who = "member", path = null, also 
     // A sign-in seen and saved, though path didn't open with it: kept, and
     // said, when the wait ends
     let signedIn = false, steady = null, tried = null, sawForm = !!first?.form;
-    while (Date.now() < deadline && !gone()) {
+    while (Date.now() < deadline && !gone() && !signal?.aborted) {
       let session = false;
       try {
         session = await page.evaluate(async (p) => {
@@ -320,7 +378,7 @@ export async function openSignin({ repo, app, who = "member", path = null, also 
         if (tried !== now?.kept) {
           tried = now?.kept ?? null;
           signedIn = true;
-          if (await opensWith(chromium, tmp, hrefs, { settings }).catch(() => false)) {
+          if (await opensWith(chromium, tmp, hrefs, { settings }).catch(() => false) && !signal?.aborted) {
             await rename(tmp, file);
             await rm(join(dir, `${who}${BORROWED}`), { force: true });
             return { file, opens: true };
@@ -329,13 +387,18 @@ export async function openSignin({ repo, app, who = "member", path = null, also 
       }
       await sleep(POLL_MS);
     }
+    // Cancelled: nothing is kept, even a sign-in already seen
+    if (signal?.aborted) throw new Error(SIGNIN_CANCELLED);
     if (!signedIn) throw new Error(gone() ? SIGNIN_CLOSED : SIGNIN_NONE);
     await rename(tmp, file);
     // The person's own sign-in now, not this browser's copy
     await rm(join(dir, `${who}${BORROWED}`), { force: true });
     return { file, opens: path ? false : null };
+  } catch (error) {
+    throw ending(error);
   } finally {
+    signal?.removeEventListener("abort", cancel);
     await rm(tmp, { force: true }).catch(() => {});
-    await browser.close().catch(() => {});
+    await close().catch(() => {});
   }
 }

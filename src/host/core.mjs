@@ -2,10 +2,10 @@
 //
 //   /vibegarden/         the viewer, live (renderHtml with an event stream)
 //   /vibegarden/events   the snapshots, as server-sent events
-//   /vibegarden/media/… the pages' pictures from the output folder
+//   /vibegarden/media/… the pages' pictures from the output folder, and their parts
 //   /vibegarden/status.json   how many pages, or the stage while it grows, for the bubble
 //   /vibegarden/bubble.js   the bubble the Vite plugin puts on the app's pages
-//   /vibegarden/mend/…  a fallen branch mended: Sign in, Try again (mend.mjs)
+//   /vibegarden/mend/…  a fallen branch mended: Sign in, Cancel, Try again (mend.mjs)
 //   /vibegarden/signin/… this browser's own sign-in, taken with no click (take.mjs)
 //
 // Dev only, and only to this machine: a request is answered when it comes
@@ -35,12 +35,17 @@ import { createDevTools, DEV_HEADER } from "./dev-tools.mjs";
 import { createFrameProxy } from "./frame.mjs";
 import { createMend, MEND_HEADER } from "./mend.mjs";
 import { createTake, TAKE_HEADER, TAKE_MAX } from "./take.mjs";
+import { borrowOff } from "../signin.mjs";
 import { resolveParts } from "../elements.mjs";
 
 export const BASE = "/vibegarden";
 export const PREVIEW_NOTICE = "Anyone with this preview link can see this garden.";
 const MEDIA = /^media\/(shots\/[\w.-]+)$/;
 const TYPES = { ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp" };
+// A picture's parts, beside it (partsFileOf in src/pictures.mjs): fetched
+// when a page's Edit page opens, never carried by a snapshot
+const PARTS_FILE = /\.parts\.json$/;
+const typeOf = (file) => (PARTS_FILE.test(file) ? "application/json; charset=utf-8" : TYPES[extname(file).toLowerCase()]);
 const HEARTBEAT_MS = 25000;
 
 import { isLoopbackAddress, isLoopbackHost } from "./forward.mjs";
@@ -200,7 +205,7 @@ export function createHost({
     const devAction = devTools && /^\/dev\/([a-z]+)$/.exec(rest)?.[1];
     if (devAction) return { type: "dev", action: devAction, method };
     if (rest === "/parts" && frames) return method === "POST" ? { type: "parts" } : { type: "not-allowed" };
-    const mendAction = mend && /^\/mend\/(signin|retry)$/.exec(rest)?.[1];
+    const mendAction = mend && /^\/mend\/(signin|retry|cancel)$/.exec(rest)?.[1];
     if (mendAction) return { type: "mend", action: mendAction, method };
     const takeAction = take && /^\/signin\/(take|drop)$/.exec(rest)?.[1];
     if (takeAction) return { type: "take", action: takeAction, method };
@@ -214,7 +219,7 @@ export function createHost({
       let decoded;
       try { decoded = decodeURIComponent(rest.slice(1)); } catch { return { type: "missing" }; }
       const file = MEDIA.exec(decoded)?.[1];
-      const contentType = file && TYPES[extname(file).toLowerCase()];
+      const contentType = file && typeOf(file);
       if (contentType) return { type: "file", file, contentType };
     }
     return { type: "missing" };
@@ -231,7 +236,15 @@ export function createHost({
     traffic, live: { events: `${BASE}/events`, media: `${BASE}/media/`, ...(frames ? { frame: `${BASE}/frame`, parts: `${BASE}/parts` } : {}), ...(agents ? { agents: { url: `${BASE}/agent`, token: agents.token } } : {}), ...(mend ? { mend: { url: `${BASE}/mend/`, token: mend.token, header: MEND_HEADER } } : {}), ...(take ? { take: { url: `${BASE}/signin/`, token: take.token, header: TAKE_HEADER, appPort: await appPort() } } : {}), ...(dev ? { dev: dev.id } : {}), ...(devTools ? { devTools: { url: `${BASE}/dev/`, token: devTools.token, header: DEV_HEADER, lab: devTools.lab } } : {}) },
   });
   // Answers at once, even while the garden is still growing
-  const statusBody = async () => JSON.stringify(status({ graph: garden.graph, stage: garden.stage, signin: take ? garden.borrowAim?.()?.who ?? null : null }));
+  // While a sign-in is wanted, where the bubble hands this browser's over:
+  // for the first signed-in user, and for another that holds a copy
+  // already (take.mjs), unless the person said not to use it
+  const statusBody = async () => {
+    const aim = take ? garden.borrowAim?.() : null;
+    const also = take ? (garden.graph?.roles ?? []).filter((r) => r.borrowed && r.name !== aim?.who && garden.borrowAim?.(r.name)).map((r) => r.name) : [];
+    const offer = (aim || also.length) && !(await borrowOff(repo).catch(() => false)) ? { url: `${BASE}/signin/`, header: TAKE_HEADER, token: take.token, ...(also.length ? { also } : {}) } : null;
+    return JSON.stringify(status({ graph: garden.graph, stage: garden.stage, signin: aim?.who ?? null, take: offer }));
+  };
   const readBubble = () => readFile(new URL("../viewer/bubble.js", import.meta.url), "utf8").then((code) => code.replace("__VIBEGARDEN_FONT__", fontUrl()));
   const bubbleBody = () => (dev ? readBubble() : (bubbleScript ??= readBubble()));
   let bubbleScript = null;

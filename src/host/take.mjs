@@ -13,13 +13,18 @@
 //                                  sheet), so it is tried though taking is
 //                                  off, and one that gets in turns taking
 //                                  back on. again: one refused before is
-//                                  tried once more
+//                                  tried once more. who: another signed-in
+//                                  user than the first (Admin), with use,
+//                                  or once it holds a copy already; left
+//                                  out, the first signed-in user
 //   POST /vibegarden/signin/drop   { who }: "Don't use it": the copy goes,
 //                                  and no other is taken for this app
 //
-// The host decides whose it is and what it is judged by (borrowAim in
-// src/pictures.mjs): the first signed-in user, by pages a visitor is
-// stopped at. Only one that gets in counts: a browser holding the copy
+// The host decides what it is judged by (borrowAim in src/pictures.mjs):
+// the first signed-in user by pages a visitor is stopped at, another by its
+// own pages. It is handed over by the garden's page (src/viewer/borrow.js)
+// and by the bubble on the app's own pages (src/viewer/bubble.js), which
+// reads the token from status.json. Only one that gets in counts: a browser holding the copy
 // must open one of those pages (opensWith in src/signin.mjs), with every
 // renewal dropped, since the session is the person's browser's to renew.
 // One that doesn't is thrown away, and its print remembered so the same is
@@ -51,12 +56,16 @@ export function createTake({ repo, garden, opens = opensInBrowser } = {}) {
   let checking = null;
   const no = (extra = {}) => ({ status: 200, body: { ok: true, took: false, ...extra } });
 
-  async function take({ storage = {}, seen = [], use = false, again = false }, { cookie = "" }) {
+  async function take({ storage = {}, seen = [], use = false, again = false, who = null }, { cookie = "" }) {
+    if (who !== null && (typeof who !== "string" || !NAME.test(who))) return { status: 400, body: { ok: false } };
     if (!storage || typeof storage !== "object" || Array.isArray(storage) || !Array.isArray(seen)) return { status: 400, body: { ok: false } };
     const entries = Object.entries(storage);
     if (entries.length > MAX_KEYS || !entries.every(([, v]) => typeof v === "string") || seen.length > MAX_KEYS || !seen.every((n) => typeof n === "string")) return { status: 400, body: { ok: false } };
     if (use !== true && await borrowOff(repo)) return no({ off: true });
-    const aim = garden.borrowAim?.();
+    // Another user than the first: asked for by name, or already a copy
+    const roles = garden.graph?.roles ?? [], first = roles.find((r) => r.kind !== "context" && r.name !== "guest")?.name;
+    if (who && who !== first && use !== true && !roles.find((r) => r.name === who)?.borrowed) return no();
+    const aim = garden.borrowAim?.(who);
     const app = aim && await garden.appAddress?.();
     if (!app) return no();
     const state = borrowedState({ app, cookie, seen, storage });

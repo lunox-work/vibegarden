@@ -55,14 +55,56 @@ export function watchAnswers(page, baseUrl) {
   return answered;
 }
 
+// When a page that has loaded has gone quiet: no request in flight and
+// nothing changed in its document for quietMs, or maxMs at most. A
+// connection kept open (an event stream, a websocket) never counts, so
+// an app that keeps one is pictured once it has drawn rather than after
+// the whole limit, as the browser's own "network idle" made it.
+// One a tab, watching every page it opens: settle() after each goto
+export const QUIET_MS = 300, SETTLE_MS = 2000;
+const OPEN_KINDS = new Set(["eventsource", "websocket"]);
+// In the page: when its document last changed (installed on the first
+// call, which counts as a change)
+function lastChange() {
+  const key = Symbol.for("vibegarden:changed");
+  if (!(key in window)) {
+    window[key] = Date.now();
+    new MutationObserver(() => { window[key] = Date.now(); }).observe(document, { subtree: true, childList: true, attributes: true, characterData: true });
+  }
+  return window[key];
+}
+export function watchQuiet(page) {
+  const open = new Set();
+  let last = Date.now();
+  page.on("request", (r) => { if (!OPEN_KINDS.has(r.resourceType())) { open.add(r); last = Date.now(); } });
+  const end = (r) => { if (open.delete(r)) last = Date.now(); };
+  // An event stream fetched (a chat's answer, live updates) is a
+  // connection kept open too, once it answers
+  page.on("response", (response) => { if (/^text\/event-stream\b/i.test(response.headers()["content-type"] ?? "")) end(response.request()); });
+  page.on("requestfinished", end);
+  page.on("requestfailed", end);
+  return {
+    async settle({ quietMs = QUIET_MS, maxMs = SETTLE_MS } = {}) {
+      const until = Date.now() + maxMs;
+      while (Date.now() < until) {
+        // A page moving on between two looks changed
+        const changed = await page.evaluate(lastChange).catch(() => Date.now());
+        if (!open.size && Date.now() - Math.max(changed, last) >= quietMs) return true;
+        await new Promise((done) => setTimeout(done, 50));
+      }
+      return false;
+    },
+  };
+}
+
 // Single-page apps answer every address with 200 and draw their own
 // not-found screen. An address nobody declared shows what that screen
 // looks like; a route showing the same screen was not opened either.
 // Routes named for the not-found page itself keep it
-export async function notFoundProbe(page, baseUrl) {
+export async function notFoundProbe(page, baseUrl, quiet = watchQuiet(page)) {
   try {
     await page.goto(new URL(`/__vibegarden-no-such-page-${Date.now().toString(36)}`, baseUrl).href, { waitUntil: "domcontentloaded", timeout: 15000 });
-    await page.waitForLoadState("networkidle", { timeout: 2000 }).catch(() => {});
+    await quiet.settle();
     const probe = await snapshot(page);
     return NOT_FOUND.test(`${probe.heading} ${probe.text.slice(0, 300)}`) ? probe : null;
   } catch { return null; /* no probe: only HTTP errors count */ }

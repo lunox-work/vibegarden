@@ -3,8 +3,10 @@
 // origin: what the app keeps for its session here (its localStorage, its
 // cookies) is this page's to read. With a journey that needs a sign-in, the
 // page hands it to the host with no click (src/host/take.mjs), which keeps
-// it only when it gets in. The first signed-in user's journey alone, taken
-// with no words.
+// it only when it gets in. The first signed-in user's journey, taken with
+// no words; another signed-in user's (Admin) when the person asks on its
+// tape, after which its copy follows the browser's as the first's does.
+// The bubble on the app's own pages hands it over too (bubble.js).
 //
 // The browser stays the one that renews the session. When the app changes
 // what it keeps (signed in, renewed, in any tab of this origin) the new
@@ -20,6 +22,13 @@ const BORROW_WORDS = {
 const borrowRole = () => graph.roles.find((r) => r.kind !== "context" && r.name !== "guest") ?? null;
 // One with no sign-in, one whose own ran out, or the copy it holds
 const borrowWanted = (r) => !!r && (r.signin === "none" || r.signin === "out" || r.borrowed === true);
+// Every journey a change here goes to with no click: the first signed-in
+// user's, and each other that holds a copy the person asked for (who)
+const borrowTargets = () => {
+  const first = borrowRole();
+  return [...(borrowWanted(first) ? [null] : []), ...graph.roles.filter((r) => r !== first && r.kind !== "context" && r.name !== "guest" && r.borrowed === true).map((r) => r.name)];
+};
+function borrowAll() { for (const who of borrowTargets()) borrowOffer({ who }); }
 // What the app keeps here: its localStorage (never the garden's own keys),
 // and the names of the cookies a script can read, so the host knows the
 // rest are HttpOnly
@@ -57,24 +66,32 @@ async function takeCall(action, body) {
 }
 // One at a time; a change meanwhile is handed over after it. use: the
 // person asked for it (the tape's second button, the sign-in sheet), so it
-// is tried though taking is off; again: though it was refused before
-let borrowBusy = false, borrowQueued = null, borrowAt = 0;
+// is tried though taking is off; again: though it was refused before; who:
+// another signed-in user than the first, by name
+let borrowBusy = false, borrowAt = 0;
+const borrowQueued = new Map();
 // The offer under way, for whoever needs its answer (sheetFromHash)
 let borrowAsking = null;
-async function borrowOffer({ use = false, again = false } = {}) {
+async function borrowOffer({ use = false, again = false, who = null } = {}) {
   if (!TAKE) return null;
-  if (!use && (graph.borrowing === "off" || !borrowWanted(borrowRole()))) return null;
-  // Queued with the strongest ask made meanwhile
-  if (borrowBusy) { borrowQueued = { use: use || !!borrowQueued?.use, again: again || !!borrowQueued?.again }; return null; }
+  const r = who ? graph.roles.find((x) => x.name === who) : borrowRole();
+  if (!use && (graph.borrowing === "off" || !borrowWanted(r) || (who && r !== borrowRole() && !r.borrowed))) return null;
+  // Queued, one for each journey, with the strongest ask made meanwhile
+  if (borrowBusy) {
+    const q = borrowQueued.get(who);
+    borrowQueued.set(who, { use: use || !!q?.use, again: again || !!q?.again, who });
+    return null;
+  }
   borrowBusy = true;
   borrowAt = Date.now();
-  borrowAsking = takeCall("take", { ...borrowKept(), ...(use ? { use: true } : {}), ...(again ? { again: true } : {}) });
+  borrowAsking = takeCall("take", { ...borrowKept(), ...(use ? { use: true } : {}), ...(again ? { again: true } : {}), ...(who && r !== borrowRole() ? { who } : {}) });
   const answer = await borrowAsking;
   borrowAsking = null;
   borrowBusy = false;
-  if (borrowQueued || answer.busy) {
-    const next = borrowQueued ?? { use, again };
-    borrowQueued = null;
+  if (answer.busy && !borrowQueued.has(who)) borrowQueued.set(who, { use, again, who });
+  if (borrowQueued.size) {
+    const [key, next] = borrowQueued.entries().next().value;
+    borrowQueued.delete(key);
     setTimeout(() => borrowOffer(next), answer.busy ? 2500 : 0);
   }
   return answer;
@@ -93,7 +110,7 @@ function borrowRenew() {
   frame.setAttribute("sandbox", "allow-scripts allow-same-origin");
   frame.src = location.origin + "/";
   document.body.append(frame);
-  borrowRenewing = setTimeout(() => { frame.remove(); borrowRenewing = null; borrowOffer(); }, 9000);
+  borrowRenewing = setTimeout(() => { frame.remove(); borrowRenewing = null; borrowAll(); }, 9000);
 }
 // Whenever the journey's sign-in changes on the graph: handed over when one
 // is wanted, renewed when the copy ran out
@@ -105,13 +122,14 @@ let borrowKey = null;
 const borrowStops = (r) => (r?.signin === "none" || r?.signin === "out" ? graph.nodes.filter((n) => n.type === "page" && n.role === "guest" && n.status === "blocked").length : 0);
 function borrowWatch() {
   if (!TAKE) return;
-  const r = borrowRole(), key = JSON.stringify([r?.name, r?.signin, !!r?.borrowed, graph.borrowing ?? null, borrowStops(r)]);
+  const r = borrowRole(), others = graph.roles.filter((x) => x !== r && x.borrowed === true);
+  const key = JSON.stringify([r?.name, r?.signin, !!r?.borrowed, graph.borrowing ?? null, borrowStops(r), others.map((x) => [x.name, x.signin])]);
   if (key !== borrowKey) {
     borrowKey = key;
-    const out = !!r?.borrowed && r.signin === "out";
+    const out = [r, ...others].some((x) => !!x?.borrowed && x.signin === "out");
     if (out && !borrowRanOut && graph.borrowing !== "off") borrowRenew();
     borrowRanOut = out;
-    borrowOffer();
+    borrowAll();
   }
   sheetWatch();
 }
@@ -125,10 +143,10 @@ if (TAKE) {
   addEventListener("storage", (e) => {
     if (e.storageArea !== localStorage || (e.key ?? "").startsWith("vibegarden") || !sessionLike(e)) return;
     clearTimeout(heard);
-    heard = setTimeout(borrowOffer, 400);
+    heard = setTimeout(borrowAll, 400);
   });
   // Back on this tab: a cookie may have changed with nothing to hear
-  const back = () => { if (document.visibilityState === "visible" && Date.now() - borrowAt > 15000) borrowOffer(); };
+  const back = () => { if (document.visibilityState === "visible" && Date.now() - borrowAt > 15000) borrowAll(); };
   document.addEventListener("visibilitychange", back);
   addEventListener("focus", back);
 }

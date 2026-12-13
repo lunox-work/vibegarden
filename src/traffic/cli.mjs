@@ -3,6 +3,7 @@ import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { createGarden } from "../garden.mjs";
 import { physicalPath } from "../util.mjs";
 import { renderHtml } from "../render.mjs";
+import { withParts } from "../pictures.mjs";
 import { scanRepository } from "../scan.mjs";
 import { defaultOut } from "../suite-paths.mjs";
 import { publishTrafficFile, trafficPath } from "./cache.mjs";
@@ -66,7 +67,7 @@ export async function importTraffic(argv, say = console.log, { dir = process.cwd
     if (unmatched || ambiguous || otherDomain) say(`${unmatched} unmatched paths · ${ambiguous} ambiguous paths · ${otherDomain} from other domains`);
     if (options.preview) {
       const preview = join(out, "traffic.html");
-      await publishTrafficFile(preview, renderHtml(garden.graph, { traffic }));
+      await publishTrafficFile(preview, renderHtml(await withParts(garden.graph, out), { traffic }));
       say(`Traffic preview: ${preview}`);
     }
     return traffic;

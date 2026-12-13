@@ -13,24 +13,23 @@
 // It changes nothing until the app can load vibegarden: a dev config that
 // imports a package it can't find stops the dev server (Vite fails its
 // restart). When the app doesn't have it, or has an older version than this
-// init, init says what it will do (install
-// with the app's package manager, then the files it edits) and does it once
-// the person presses Enter, or straight away with --yes; from a script or an
-// agent without --yes it changes nothing. A copy linked from a checkout (npm
+// init, init says what it will do (install with the app's package manager,
+// then the files it edits) and does it: running init is the go-ahead, at a
+// terminal or not. --yes is still accepted, and changes nothing. A copy
+// linked from a checkout (npm
 // link, file:) is not added to package.json, where an unpublished version
 // would break the next install
 import { existsSync, readFileSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { delimiter, dirname, join, relative, resolve, sep } from "node:path";
-import { createInterface } from "node:readline";
 import { lastLines, runQuietly, stillInstalling, whyStopped } from "./optional.mjs";
 import ts from "typescript";
 import { findApp } from "./routes/detect.mjs";
 import { LOCKFILES, VITE_CONFIGS, appLocation } from "./suite-paths.mjs";
 import { exists } from "./util.mjs";
 
-const INIT_USAGE = "vibegarden init [<app folder>] [--yes] [--preview] [--no-open]";
+const INIT_USAGE = "vibegarden init [<app folder>] [--preview] [--no-open]";
 const IMPORT_LINE = 'import vibegarden from "vibegarden/vite";';
 function nextRoute(ext, { agent = true, preview = false } = {}) {
   const param = ext === "ts" ? "request: Request" : "request";
@@ -154,17 +153,6 @@ export function installCommand(manager, version) {
   const spec = `vibegarden@^${version}`;
   return { npm: ["npm", "install", "--save-dev", spec], pnpm: ["pnpm", "add", "--save-dev", spec], yarn: ["yarn", "add", "--dev", spec], bun: ["bun", "add", "--dev", spec] }[manager];
 }
-
-// Enter goes ahead; closing the input (Ctrl-D) doesn't. Ctrl-C stops init
-function pressEnter(prompt) {
-  const lines = createInterface({ input: process.stdin, output: process.stdout });
-  return new Promise((done) => {
-    let answered = false;
-    lines.question(prompt, () => { answered = true; lines.close(); done(true); });
-    lines.on("close", () => { if (!answered) done(false); });
-  });
-}
-const interactive = () => !!(process.stdin.isTTY && process.stdout.isTTY);
 
 async function ownVersion() {
   return JSON.parse(await readFile(new URL("../package.json", import.meta.url), "utf8")).version;
@@ -340,11 +328,11 @@ async function gardenAnswers(origin, { ms = 10000 } = {}) {
 // browser: gets the picture browser ready; open: opens an address, true
 // when it did; running: the app's dev server when one answers; serves:
 // waits for that server to serve the garden
-export async function init(argv, { say = console.log, cwd = process.cwd(), run = runQuietly, ask = interactive() ? pressEnter : null, browser = readyBrowser, open = openApp, running = null, serves = gardenAnswers } = {}) {
+export async function init(argv, { say = console.log, cwd = process.cwd(), run = runQuietly, browser = readyBrowser, open = openApp, running = null, serves = gardenAnswers } = {}) {
   if (argv.includes("--help") || argv.includes("-h")) { say(INIT_USAGE); return { changed: [] }; }
   const preview = argv.includes("--preview");
-  const yes = argv.includes("--yes") || argv.includes("-y");
   const noOpen = argv.includes("--no-open");
+  // --yes and -y were the go-ahead when init asked for one: still accepted
   const args = argv.filter((a) => !["--preview", "--yes", "-y", "--no-open"].includes(a));
   const extra = args.find((a, i) => a.startsWith("-") || i > 0);
   if (extra) throw new Error(`unknown argument ${extra}\nusage: ${INIT_USAGE}`);
@@ -423,8 +411,7 @@ export async function init(argv, { say = console.log, cwd = process.cwd(), run =
   const outdated = !!older && olderVersion(older, own);
   // The picture browser gets ready alongside the install and before the
   // writes: a dev server restarted by its changed config finds it there.
-  // Never before the person agreed, never for a builder's preview, and a
-  // failure never fails init
+  // Never for a builder's preview, and a failure never fails init
   let browserReady = null;
   const readyBrowserNow = () => { if (!preview) browserReady ??= browser({ say }).then(() => null, (error) => error); };
   if (!has || outdated) {
@@ -434,11 +421,6 @@ export async function init(argv, { say = console.log, cwd = process.cwd(), run =
     say(outdated
       ? `${shown(dir)} has vibegarden ${older}. To update it, init will run ${line}${files ? `, then change ${files}` : ""}.`
       : `To put /vibegarden in ${shown(dir)}, init will run ${line}${files ? `, then change ${files}` : ""}.`);
-    if (!yes && !(ask && await ask("Press Enter to go ahead, or Ctrl-C to stop. "))) {
-      say([outdated ? `Changed nothing: what init writes needs vibegarden ${own} in the app.` : `Changed nothing: a config that imports vibegarden before it is installed would stop your dev server.`,
-        `Run vibegarden init --yes to go ahead, or run ${line} yourself and then vibegarden init.`].join("\n"));
-      return { changed: [], missing: !has, outdated };
-    }
     readyBrowserNow();
     say(`${outdated ? "Updating" : "Installing"} vibegarden with ${command[0]}…`);
     const still = (seconds) => say(stillInstalling(seconds));

@@ -49,10 +49,28 @@ function groundBusy(f) {
 }
 
 // The line under the buttons: what is happening. While a sign-in waits it
-// carries a soft beat (viewer.css), so the card is plainly still working
+// carries a soft beat (viewer.css), so the card is plainly still working.
+// While the Chrome window waits, Cancel sits beside it and closes the window
 function mendTell(say, text, waiting = false) {
   say.textContent = text;
   say.classList.toggle("waiting", waiting && !!text);
+  const was = say.nextElementSibling?.classList.contains("mend-cancel") ? say.nextElementSibling : null;
+  const want = waiting && text === MEND_WORDS.waiting && !!LIVE?.mend;
+  if (!want) { was?.remove(); return; }
+  if (was) return;
+  const cancel = el("button", "copy mend-b quiet mend-cancel", "Cancel");
+  cancel.type = "button";
+  cancel.onclick = async (e) => {
+    e.stopPropagation();
+    // Focus goes back to the box's first button, not to the page
+    const held = document.activeElement === cancel;
+    cancel.disabled = true;
+    const answer = await mendCall("cancel", {});
+    if (!answer.ok) { cancel.disabled = false; return; }
+    mendTell(say, "");
+    if (held) say.parentElement?.querySelector("button:not(:disabled)")?.focus();
+  };
+  say.after(cancel);
 }
 
 async function mendCall(action, body) {
@@ -135,11 +153,13 @@ function mendActions(n) {
     if (ask) { ask.classList.add("mend-b"); box.append(ask); }
   }
   // A sign-in under way, or just finished, for this page
-  if (mendLive && mendLive.path === page.path) mendTell(say, mendSaid(mendLive), mendLive.state === "waiting");
+  const live = !!mendLive && mendLive.path === page.path;
   // Nothing to do here (a saved file's page with no picture): no block,
   // so the card ends with its note rather than a rule over nothing
-  if (!box.children.length && !say.textContent) return null;
+  if (!box.children.length && !live) return null;
   box.append(say);
+  // Once the line is in the block, so Cancel can sit beside it
+  if (live) mendTell(say, mendSaid(mendLive), mendLive.state === "waiting");
   return box;
 }
 function mendSaid(s) {
@@ -277,5 +297,7 @@ function mendReceive(s) {
   for (const say of document.querySelectorAll(".mend-say")) {
     const page = say.closest(".mend") ? mendOn?.page : selectedPage();
     if (page && mendLive?.path === page.path) mendTell(say, mendSaid(mendLive), mendLive.state === "waiting");
+    // A sign-in that ended with nothing to say (Cancel) clears its line
+    else if (page && !mendLive && was?.path === page.path) mendTell(say, "");
   }
 }

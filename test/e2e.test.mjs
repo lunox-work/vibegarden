@@ -77,6 +77,13 @@ test("a whole run: the command, the live garden's trees, and a sign-in from the 
   assert.equal(garden.graph.roles.find((r) => r.name === "member")?.signin, "none", "someone signs in to this app: Member's journey needs a sign-in");
   assert.equal(guest.get("/broken").broken?.why, "failed", "Broken has no picture: it falls");
   assert.ok(pictured(guest.get("/changelog")) && !guest.get("/changelog").reach && !guest.get("/changelog").broken, "Changelog opens, but nothing links to it: a pot");
+  // Each picture a JPEG, its parts a file beside it that the snapshots never carry
+  const home = guest.get("/").evidence.find((e) => e.screenshot);
+  assert.match(home.screenshot, /^shots\/live-guest-.*\.jpg$/);
+  assert.ok(!JSON.stringify(garden.graph).includes('"elements"'), "no page's parts in the live graph");
+  const parts = await fetch(`${proxy.address}/vibegarden/media/${home.parts.desktop}`);
+  assert.equal(parts.headers.get("content-type"), "application/json; charset=utf-8");
+  assert.ok((await parts.json()).items.length > 0, "Home's parts, fetched when Edit page opens");
 
   // The garden in a browser: the pages, and tape round Member's tree with Sign in
   const browser = await launchBrowser();

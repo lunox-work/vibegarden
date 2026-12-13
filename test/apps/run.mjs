@@ -21,7 +21,7 @@ import { launchBrowser } from "../../src/browser.mjs";
 import { startProxy } from "../../src/host/proxy.mjs";
 import { renderHtml } from "../../src/render.mjs";
 import { openSignin } from "../../src/signin.mjs";
-import { PICTURES_FILE, retryable } from "../../src/pictures.mjs";
+import { PICTURES_FILE, retryable, withParts } from "../../src/pictures.mjs";
 import { roleLabel, roleUser } from "../../src/journeys.mjs";
 import { tempFolder } from "../fixtures/folder.mjs";
 import { typeSignin } from "./site.mjs";
@@ -318,7 +318,7 @@ export async function runApp(t, app) {
     for (const name of Object.keys(app.expected)) if (!report.journeys[name]) rule(`${roleLabel({ name })}: pages as expected`, false, "no such journey in the garden");
 
     // A saved garden to look at, beside its pictures
-    await writeFile(join(out, "garden.html"), renderHtml(graph));
+    await writeFile(join(out, "garden.html"), renderHtml(await withParts(graph, out)));
   } catch (error) {
     rule("The run finishes", false, String(error?.message ?? error).split("\n")[0]);
   } finally {

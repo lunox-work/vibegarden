@@ -7,6 +7,7 @@ import { spawn } from "node:child_process";
 import { createGarden, STAGES } from "./garden.mjs";
 import { defaultOut } from "./suite-paths.mjs";
 import { renderHtml } from "./render.mjs";
+import { withParts } from "./pictures.mjs";
 import { physicalPath } from "./util.mjs";
 import { journeyOrder, roleState, roleUser } from "./journeys.mjs";
 import { journeyRoles } from "./signin.mjs";
@@ -92,8 +93,10 @@ export async function run(opt, { progress = progressLine(), keep = false, appUrl
   try {
     const graph = await garden.start();
     await mkdir(out, { recursive: true });
-    await writeWhole(join(out, "flow.json"), JSON.stringify(graph, null, 2) + "\n");
-    await writeWhole(join(out, "index.html"), renderHtml(graph));
+    // A saved file carries each picture's parts, which a live garden fetches
+    const saved = await withParts(graph, out);
+    await writeWhole(join(out, "flow.json"), JSON.stringify(saved, null, 2) + "\n");
+    await writeWhole(join(out, "index.html"), renderHtml(saved));
     if (!keep) garden.close();
     return keep ? { out, graph, garden } : { out, graph };
   } catch (error) {

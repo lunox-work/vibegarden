@@ -854,6 +854,9 @@ kbd{font:10px ui-monospace,Menlo,monospace;border:1px solid var(--line);border-b
 .mend-say.waiting{color:var(--ink-2)}
 .mend-say.waiting::before{content:"";flex:none;width:6px;height:6px;margin-top:5px;border-radius:50%;background:var(--accent);animation:mend-beat 1.4s ease-in-out infinite}
 @keyframes mend-beat{0%,100%{opacity:.35;scale:.8}50%{opacity:1;scale:1}}
+/* Cancel, under the line while the Chrome window waits: it closes the window */
+.copy.mend-b.mend-cancel{padding-block:3px;font-size:12px}
+.tape-ask .copy.mend-b.mend-cancel{margin-inline:0;margin-top:-2px}
 /* In Details and an open page's empty frame: Next, or the Note when there is
    no Next, with what mends it, in one block (details.js, page.js) */
 .mend-block{margin:14px 0 16px;padding:10px 12px 12px;border:1px solid var(--line-2);border-radius:8px;background:color-mix(in srgb,var(--card) 50%,transparent)}
