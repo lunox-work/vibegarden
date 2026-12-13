@@ -204,7 +204,7 @@ test("the running app is the server working in its folder, on any port, never an
   const { createServer } = await import("node:http");
   const { realpath } = await import("node:fs/promises");
   const dir = await mkdtemp(join(tmpdir(), "vibegarden-running-"));
-  const listen = async (handler) => { const s = createServer(handler); await new Promise((r) => s.listen(0, "localhost", r)); return s; };
+  const listen = async (handler) => { const s = createServer(handler); await new Promise((r) => s.listen(0, "127.0.0.1", r)); return s; };
   const page = await listen((req, res) => { res.setHeader("content-type", "text/html"); res.end("<!doctype html>"); });
   const frame = await listen((req, res) => { res.statusCode = 421; res.end(); });
   t.after(async () => { for (const s of [page, frame]) await new Promise((r) => s.close(r)); await rm(dir, { recursive: true, force: true }); });
@@ -233,7 +233,7 @@ test("a dev server started in the app's folder on an unnamed port is found from 
   const { spawn } = await import("node:child_process");
   const dir = await mkdtemp(join(tmpdir(), "vibegarden-process-"));
   await writeFile(join(dir, "package.json"), JSON.stringify({ scripts: { dev: "vite --port 1" } }));
-  const child = spawn(process.execPath, ["-e", 'const s=require("http").createServer((q,r)=>{r.setHeader("content-type","text/html");r.end("<p>")});s.listen(0,"localhost",()=>console.log(s.address().port))'], { cwd: dir });
+  const child = spawn(process.execPath, ["-e", 'const s=require("http").createServer((q,r)=>{r.setHeader("content-type","text/html");r.end("<p>")});s.listen(0,"127.0.0.1",()=>console.log(s.address().port))'], { cwd: dir });
   t.after(async () => { child.kill(); await rm(dir, { recursive: true, force: true }); });
   const port = await new Promise((done) => child.stdout.once("data", (d) => done(String(d).trim())));
   assert.equal((await runningApp(dir)).port, port);

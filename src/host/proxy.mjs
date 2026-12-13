@@ -107,12 +107,14 @@ export async function runningApp(dir = process.cwd(), opts = {}) {
 const downText = (target) => `Your app isn't running at :${target.port || 80}`;
 const downPage = (target) => `<!doctype html><meta charset="utf-8"><title>App not running</title><body style="font:16px/1.5 system-ui,sans-serif;margin:4rem auto;max-width:36rem;color:#2b3328;background:#f4efe3"><h1 style="font-weight:normal">${downText(target)}</h1><p>Vibegarden tried ${target.origin}. Start your dev server, then reload. The garden is still at <a href="${BASE}/">${BASE}/</a>.</p></body>`;
 
-export async function startProxy({ dir = process.cwd(), url = null, port = 5199, out = null, say = () => {} } = {}) {
+// openSignin: how a sign-in window opens (src/signin.mjs); a test passes its
+// own, which types where a person would
+export async function startProxy({ dir = process.cwd(), url = null, port = 5199, out = null, say = () => {}, openSignin = undefined } = {}) {
   const { repo, app } = await appLocation(dir);
   const target = await findApp(url, app ? join(repo, app) : resolve(dir));
   const targetPort = Number(target.port || 80);
   if (targetPort === port) throw new Error("Choose a proxy port different from your app's port.");
-  const host = createHost({ repo, app, out: out ?? defaultOut(repo), appUrl: () => target.origin });
+  const host = createHost({ repo, app, out: out ?? defaultOut(repo), appUrl: () => target.origin, openSignin });
   const targetHost = target.hostname.replace(/^\[|\]$/g, "");
   const sockets = new Set();
   const allowed = (req) => isLoopbackAddress(req.socket.remoteAddress) && isLoopbackHost(req.headers.host);
