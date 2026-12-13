@@ -251,7 +251,9 @@ for (const type of ["pointerdown", "click", "wheel", "dblclick"]) mendCard.addEv
 function mendReceive(s) {
   const was = mendLive;
   mendLive = s && typeof s === "object" ? s : null;
-  if (JSON.stringify(was) === JSON.stringify(mendLive)) return;
+  // The same word again comes with each new graph: the journey a sign-in
+  // saved may be in this one, so Who may follow it now
+  if (JSON.stringify(was) === JSON.stringify(mendLive)) { mendFollow(); return; }
   treeNeedsPaint = true;
   for (const say of document.querySelectorAll(".mend-say")) {
     const page = say.closest(".mend") ? mendOn?.page : selectedPage();
