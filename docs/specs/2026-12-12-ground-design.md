@@ -36,7 +36,7 @@ A page not tried yet stays bare on the tree. A Visitor page that a signed-in jou
 In the open journey, a page **pictured, but that no pictured page links to** (`reach` is `null`), and that has no page under it a person can reach:
 
 - **One pot per branch.** The highest such page stands in a pot with every page under it. A branch with a reachable page under it stays on the tree, so a vein is never in a pot.
-- **In leaf, upright.** The page keeps its leaves, since it has a picture. Its stem stands up out of a slate pot, tall enough that its leaves clear the rim, and sways in the wind from its own foot. The pot is shaded as the tree is, lit from the right, with a rolled rim and soil inside.
+- **A sprout in a small pot.** The page keeps its leaves, since it has a picture, but as a seedling: a slender shoot about half as tall again as its slate pot, with a full clump of leaves at its tip and a short shoot or two near the top. It sways in the wind from its own foot. The pot is shaded as the tree is, lit from the right, with a rolled rim and soil inside.
 - **Beyond the fallen.** Pots stand past the fallen pieces, on whichever side has more room.
 - **Not when nothing is reached.** A journey with no page reached at all (pictures from before links were kept, or a Home that didn't open) pots nothing: the whole tree would otherwise stand in pots.
 
