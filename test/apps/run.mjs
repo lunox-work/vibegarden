@@ -12,6 +12,7 @@
 // Spec: docs/specs/2026-12-13-apps-ci-design.md
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { mkdir, rm, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -20,6 +21,7 @@ import { launchBrowser } from "../../src/browser.mjs";
 import { startProxy } from "../../src/host/proxy.mjs";
 import { renderHtml } from "../../src/render.mjs";
 import { openSignin } from "../../src/signin.mjs";
+import { PICTURES_FILE, retryable } from "../../src/pictures.mjs";
 import { roleLabel, roleUser } from "../../src/journeys.mjs";
 import { tempFolder } from "../fixtures/folder.mjs";
 import { typeSignin } from "./site.mjs";
@@ -143,6 +145,15 @@ function differences(want, got) {
 
 // Starts the app and its live garden: through the proxy a bare
 // `vibegarden` keeps live, or inside the app's own Vite dev server
+// Takes the garden's copy of a sign-in away from its own page, with the
+// token the page carries: the garden has no button for it
+function dropBorrowed(page, who) {
+  return page.evaluate(async (who) => {
+    const live = JSON.parse(/const LIVE = (.*);$/m.exec([...document.scripts].map((s) => s.textContent).join("\n"))[1]);
+    await fetch(live.take.url + "drop", { method: "POST", headers: { "content-type": "application/json", [live.take.header]: live.take.token }, body: JSON.stringify({ who }) });
+  }, who);
+}
+
 async function startGarden(t, app, root, out, hook) {
   if (app.host === "vite") {
     const { createServer } = await import("vite");
@@ -241,11 +252,12 @@ export async function runApp(t, app) {
         graph = await until(`${name}'s pictures from the browser's own sign-in`, settled(watch, (g) => journey(g)?.borrowed === true && pagesOf(g, who).some((p) => p.path === path && p.status === "observed")), pass + 30000).catch(() => watch.state.graph);
         if (rule(`${name}'s sign-in is taken from the browser with no click`, journey(graph)?.borrowed === true && journey(graph).signin === "ok", journey(graph) ? `signin ${journey(graph).signin}` : `no ${name} journey`)) taken.add(who);
         rule(`${path} is pictured as ${name}`, !!shotOf(pagesOf(graph, who).find((p) => p.path === path) ?? {}));
-        // The other way in: the person says not to use it, and a browser
-        // that isn't signed in signs in from the tape, in the app's own
-        // sign-in over the garden (src/viewer/sheet.js). No window opens
+        // The other way in: taking is turned off (the host's drop, as the
+        // page would ask it), and a browser that isn't signed in signs in
+        // from the tape, in the app's own sign-in over the garden
+        // (src/viewer/sheet.js). No window opens
         if (app.sheets && taken.has(who)) {
-          await mine.locator("#borrowed .borrowed-stop").click();
+          await dropBorrowed(mine, who);
           await until(`${name}'s tape back`, () => (journey(watch.state.graph ?? {})?.signin === "none" ? true : null), 30000).catch(() => {});
           await own.close().catch(() => {});
           const fresh = await browser.newContext({ viewport: { width: 1440, height: 900 } });
@@ -275,7 +287,10 @@ export async function runApp(t, app) {
       graph = await until(`${name}'s pictures`, settled(watch, (g) => pagesOf(g, who).some((p) => p.path === path && p.status === "observed")), pass).catch(() => watch.state.graph);
       rule(`${path} is pictured as ${name}`, !!shotOf(pagesOf(graph, who).find((p) => p.path === path) ?? {}));
     }
-    graph = await until("the garden to settle", settled(watch, () => true), 60000).catch(() => watch.state.graph);
+    // Settled once no picture waits for another try (a page that failed for
+    // what may pass is tried three times, 15 s apart, before it falls)
+    const tryingAgain = () => { try { return JSON.parse(readFileSync(join(out, PICTURES_FILE), "utf8")).pages.some(retryable); } catch { return false; } };
+    graph = await until("the garden to settle", settled(watch, () => !tryingAgain()), 120000).catch(() => watch.state.graph);
     rule("No errors in the garden's page", !errors.length, errors.join("; ") || null);
 
     // Every picture is there to see

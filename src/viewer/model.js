@@ -57,7 +57,8 @@ const SAG = 0.07;
 // names side by side where pages spread across it would crowd them
 const TALL = 1.3;
 function buildModel(roleName, shape = null) {
-  const all = graph.nodes.filter((n) => n.role === roleName && n.type === "page");
+  // In a move, the pages gone from the tree draw back into it (reshape.js)
+  const all = [...graph.nodes.filter((n) => n.role === roleName && n.type === "page"), ...(shape?.extra ?? [])];
   const byId = new Map(all.map((n) => [n.id, n]));
   const pages = all;
   if (!pages.length) return { empty: true, role: roleName, all, pages: [], branches: [], segments: [] };
@@ -78,17 +79,21 @@ function buildModel(roleName, shape = null) {
     if (seen.has(p.id)) continue;
     const segs = p.path.split("/").filter(Boolean);
     let host = root;
-    for (let i = segs.length - 1; i >= 1; i--) { const c = pageByPath.get("/" + segs.slice(0, i).join("/")); if (c && c !== p) { host = c; break; } }
+    for (let i = segs.length - 1; i >= 1; i--) { const c = pageByPath.get("/" + segs.slice(0, i).join("/")); if (c && c !== p && (!c.ghost || p.ghost)) { host = c; break; } }
     if (host === p) host = root;
     parent.set(p.id, host); seen.add(p.id);
   }
 
-  const colors = pageRouteColors(pages, root, parent, linked);
+  // A page drawing back out of the tree keeps its colour and moves no one else's
+  const colors = pageRouteColors(shape?.extra.length ? pages.filter((p) => !p.ghost) : pages, root, parent, linked);
+  for (const p of shape?.extra ?? []) colors.set(p.id, shape.color.get(p.id) ?? null);
   // entry: reachable, but not through its parent on the tree, so its line
   // comes in near the foot of its own stem
   const entryOf = (p) => { const par = parent.get(p.id); return reachable(p) && !!par && !(reachable(par) && linked(par, p)); };
   const info = new Map(pages.map((p) => [p.id, { page: p, routeColor: colors.get(p.id), reached: reachable(p), entry: entryOf(p), kids: [], parent: parent.get(p.id) ?? null }]));
   for (const p of pages) { const par = parent.get(p.id); if (par) info.get(par.id).kids.push(info.get(p.id)); }
+  // In a move, how far a page coming or going has come: its node fades with it
+  for (const [id, f] of shape?.fade ?? []) if (info.has(id)) info.get(id).fade = f;
   for (const n of info.values()) n.kids.sort((a, b) => a.page.path.localeCompare(b.page.path));
   const R = info.get(root.id);
   // Pages that leave the tree for the ground (ground.js): a page the garden

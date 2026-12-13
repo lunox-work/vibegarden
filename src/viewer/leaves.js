@@ -37,7 +37,8 @@ let leafT = 0, leafNow = -1, leafDt = 16, leafHost = null;
 // the wood has grown, sweeping up from the trunk to the crown
 function leafTarget(n, now) {
   const p = n.page;
-  if (!pictured(p)) return 0;
+  // A page drawing back out of the tree in a move drops its leaves (reshape.js)
+  if (!pictured(p) || p.ghost) return 0;
   if (!GROW_MS) return 1;
   const at = growStart + GROW_MS + 150 + (n.arc0 / (model.maxArc || 1)) * 700 + (hash(p.id) % 180);
   return now >= at ? 1 : 0;
@@ -51,8 +52,10 @@ const leafEase = (v, target, dt, up, down) => (reduceMotion ? target : v < targe
 function leafGrowth(n, now, dt) {
   const id = n.page.id;
   let st = leafState.get(id);
-  // A tree grown afresh (a first visit, another journey) starts bare
-  if (!st || st.grow !== growStart) { st = { g: 0, o: 0, grow: growStart, loadT0: null }; leafState.set(id, st); }
+  // A tree grown afresh (a first visit, another journey) starts bare. A tree
+  // moving into a new shape (growStart -Infinity, reshape.js) is no new
+  // growth: its pages keep their leaves, and only new ones grow in
+  if (!st || (st.grow !== growStart && growStart !== -Infinity)) { st = { g: 0, o: 0, grow: growStart, loadT0: null }; leafState.set(id, st); }
   const loading = leafLoading(n.page);
   if (loading) st.loadT0 ??= now;
   st.g = leafEase(st.g, leafTarget(n, now), dt, LEAF_UP_MS, LEAF_DOWN_MS);
@@ -65,10 +68,13 @@ function leafGrowth(n, now, dt) {
 // far they reach from it
 function crownLight(m) {
   if (m.crownLight) return m.crownLight;
-  const tips = m.branches.filter((n) => n.parent);
-  if (!tips.length) return (m.crownLight = { x: 0, y: m.root.pos.y, r: 1 });
-  const x = tips.reduce((s, n) => s + n.pos.x, 0) / tips.length, y = tips.reduce((s, n) => s + n.pos.y, 0) / tips.length;
-  const r = Math.max(1, ...tips.map((n) => Math.hypot(n.pos.x - x, n.pos.y - y)));
+  // A page coming or going in a move (n.fade, reshape.js) counts as far as
+  // it has come, so the crown's light and size move smoothly with it
+  const tips = m.branches.filter((n) => n.parent && (n.fade ?? 1) > 0), w = (n) => n.fade ?? 1;
+  const sum = tips.reduce((s, n) => s + w(n), 0);
+  if (!sum) return (m.crownLight = { x: 0, y: m.root.pos.y, r: 1 });
+  const x = tips.reduce((s, n) => s + n.pos.x * w(n), 0) / sum, y = tips.reduce((s, n) => s + n.pos.y * w(n), 0) / sum;
+  const r = Math.max(1, ...tips.map((n) => Math.hypot(n.pos.x - x, n.pos.y - y) * w(n)));
   return (m.crownLight = { x, y, r });
 }
 
@@ -132,7 +138,8 @@ function crownOf(n) {
   const sprout = groundRootOf(n)?.lie.kind === "pot";
   const F = crownScale(model) * (sprout ? 0.85 : 1);
   const twigs = [], clumps = [], groups = [], sprigs = [];
-  const tipPage = !n.kids.length;
+  // A child coming or going in a move counts from halfway, as forks do
+  const tipPage = !n.kids.some((k) => (k.fade ?? 1) >= 0.5);
   const along = (w, t0, t1, every, min, max, scale) => twigsAlong(w, t0, t1, clamp(Math.round((w.len * (t1 - t0)) / (every * F)), min, max), scale, rnd, F, twigs, clumps, groups);
   if (!n.parent) {
     // Home: the top of the trunk, where the crown begins
@@ -230,7 +237,8 @@ function crownFill(m) {
     for (let i = 0; i <= k; i++) { const t = t0 + ((1 - t0) * i) / k, p = bez(w, t); into.push({ x: p.x, y: p.y, n, w, t }); }
   };
   for (const n of m.branches) {
-    if (onGround(n) || !n.segment) continue;
+    // A page coming or going in a move counts from halfway, as forks do
+    if (onGround(n) || !n.segment || (n.fade ?? 1) < 0.5) continue;
     if (!pictured(n.page)) { sample(n.segment, 0.1, n, bare); continue; }
     sample(n.segment, n.parent ? 0.25 : 0.6, n, leafy);
     for (const l of m.segments) if (l.limb && l.owner === n) sample(l, 0.15, n, leafy);
@@ -418,7 +426,8 @@ const leafOpen = (x) => { const c = 1.25, u = x - 1; return 1 + (c + 1) * u * u 
 // How visible a page's twigs and leaves are: they mute with its wood
 function crownAlpha(n) {
   const home = (leafHost ?? model).info.get(n.page.id);
-  return (query && !home?.match ? 0.3 : 1) * (1 - 0.86 * muteOf(home));
+  // A page coming or going in a move (n.fade, reshape.js) fades with it
+  return (query && !home?.match ? 0.3 : 1) * (1 - 0.86 * muteOf(home)) * (n.fade ?? 1);
 }
 
 // A tree at rest draws its grown pages from paths merged across pages, one

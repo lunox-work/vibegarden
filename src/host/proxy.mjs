@@ -36,13 +36,30 @@ export const answers = (host, port) => new Promise((done) => {
 export const servesGarden = (origin) => fetch(`${origin}${BASE}/`, { signal: AbortSignal.timeout(3000) })
   .then(async (answer) => answer.ok && /Vibegarden<\/title>/.test(await answer.text()), () => false);
 
+// server.port in a Vite config's text, or null: the port of the server
+// block itself, read past the blocks inside it (proxy: { … }, hmr: { … })
+export function serverPort(text) {
+  for (const found of text.matchAll(/\bserver\s*:\s*\{/g)) {
+    let depth = 1, own = "";
+    for (let i = found.index + found[0].length; i < text.length && depth; i++) {
+      const c = text[i];
+      if (c === "{") depth++;
+      else if (c === "}") depth--;
+      else if (depth === 1) own += c;
+    }
+    const port = own.match(/\bport\s*:\s*(\d+)/)?.[1];
+    if (port) return Number(port);
+  }
+  return null;
+}
+
 // The port the app's own setup names: server.port in vite.config, else
-// --port or -p in its dev script. Read as text, as init reads the port
+// --port or -p in its dev script. Read as text
 export async function configuredPort(dir) {
   const text = (name) => readFile(join(dir, name), "utf8").catch(() => "");
   for (const name of VITE_CONFIGS) {
-    const port = (await text(name)).match(/server\s*:\s*\{[^}]*?\bport\s*:\s*(\d+)/)?.[1];
-    if (port) return Number(port);
+    const port = serverPort(await text(name));
+    if (port) return port;
   }
   let scripts = {};
   try { scripts = JSON.parse(await text("package.json")).scripts ?? {}; } catch {}
@@ -108,13 +125,15 @@ const downText = (target) => `Your app isn't running at :${target.port || 80}`;
 const downPage = (target) => `<!doctype html><meta charset="utf-8"><title>App not running</title><body style="font:16px/1.5 system-ui,sans-serif;margin:4rem auto;max-width:36rem;color:#2b3328;background:#f4efe3"><h1 style="font-weight:normal">${downText(target)}</h1><p>Vibegarden tried ${target.origin}. Start your dev server, then reload. The garden is still at <a href="${BASE}/">${BASE}/</a>.</p></body>`;
 
 // openSignin: how a sign-in window opens (src/signin.mjs); a test passes its
-// own, which types where a person would
-export async function startProxy({ dir = process.cwd(), url = null, port = 5199, out = null, say = () => {}, openSignin = undefined } = {}) {
+// own, which types where a person would. garden: one already reading the
+// app (the command's own, with its --config journeys), which the host keeps
+// and closes; its appUrl should name the target
+export async function startProxy({ dir = process.cwd(), url = null, port = 5199, out = null, say = () => {}, openSignin = undefined, garden = null } = {}) {
   const { repo, app } = await appLocation(dir);
   const target = await findApp(url, app ? join(repo, app) : resolve(dir));
   const targetPort = Number(target.port || 80);
   if (targetPort === port) throw new Error("Choose a proxy port different from your app's port.");
-  const host = createHost({ repo, app, out: out ?? defaultOut(repo), appUrl: () => target.origin, openSignin });
+  const host = createHost({ repo, app, out: out ?? defaultOut(repo), appUrl: () => target.origin, openSignin, ...(garden ? { garden } : {}) });
   const targetHost = target.hostname.replace(/^\[|\]$/g, "");
   const sockets = new Set();
   const allowed = (req) => isLoopbackAddress(req.socket.remoteAddress) && isLoopbackHost(req.headers.host);

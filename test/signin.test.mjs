@@ -143,9 +143,15 @@ test("a sign-in copied from the person's browser gets in, and the browser holdin
   assert.equal(await opensWith(chromium, state, [`${origin}/dashboard`], { renewals: false }), true, "it opens the page");
   assert.deepEqual(renewals, [], "and the app's renewal never left the browser");
   assert.equal(await opensWith(chromium, borrowedState({ app: origin, storage: {} }), [`${origin}/dashboard`], { renewals: false }), false, "a browser that isn't signed in doesn't get in");
-  // A sign-in of the garden's own renews as the app asks
-  assert.equal(await opensWith(chromium, state, [`${origin}/dashboard`]), true);
+  // A sign-in of the garden's own renews as the app asks: here its own
+  // server's renewal, which the writes guard lets through only as a read
+  // the settings name
+  assert.equal(await opensWith(chromium, state, [`${origin}/dashboard`], { settings: { reads: ["POST /auth/v1/token"] } }), true);
   assert.deepEqual(renewals, ["POST"]);
+  // The check sits behind the writes guard: without that setting the
+  // local POST never leaves the browser
+  assert.equal(await opensWith(chromium, state, [`${origin}/dashboard`]), true);
+  assert.deepEqual(renewals, ["POST"], "a local write is dropped by the guard");
 });
 
 test("a borrowed sign-in is saved privately with its mark, and only a borrowed one is dropped", async (t) => {

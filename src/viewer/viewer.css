@@ -45,7 +45,7 @@ h1{min-width:0;font-family:var(--sans);font-weight:400;font-size:24px;line-heigh
 .results [aria-selected=true]{background:var(--chip-2)}
 .results .none{padding:10px;color:var(--muted);font-size:13px}
 .results mark{background:var(--mark);color:inherit;border-radius:2px}
-.toggles{display:none;gap:4px;position:absolute;z-index:4;left:16px;top:16px}
+.toggles{display:none;gap:4px;position:absolute;z-index:4;left:16px;top:16px;height:36px;align-items:center}
 .toggles button{border:1px solid var(--line);background:var(--panel);box-shadow:0 8px 20px -14px color-mix(in srgb,var(--shade) 60%,transparent);border-radius:999px;padding:6px 13px;font-size:12.5px;transition:background-color .15s ease,color .15s ease,transform .16s var(--ease-out)}
 .toggles button:active{transform:scale(.96)}
 .toggles button[aria-expanded=true]{background:var(--ink);border-color:var(--ink);color:var(--on-ink)}
@@ -77,6 +77,11 @@ h1{min-width:0;font-family:var(--sans);font-weight:400;font-size:24px;line-heigh
 .tape{position:absolute;left:0;top:0;width:0;height:0;animation:tape-in .34s var(--ease-out) both}
 .tape[hidden]{display:none}
 @keyframes tape-in{from{opacity:0;scale:.96}}
+/* A button built again for new words stays put; one no longer needed fades
+   out (renderTapes) */
+.tape.kept{animation:none}
+.tape.going{animation:tape-out .24s ease both;pointer-events:none}
+@keyframes tape-out{to{opacity:0;scale:.98}}
 .tape-ask{position:absolute;left:0;top:0;translate:-50% -50%;box-sizing:border-box;display:flex;flex-direction:column;align-items:center;gap:6px;width:max-content;max-width:min(264px,calc(100vw - 32px));padding:11px 16px 10px;text-align:center;background:var(--paper-2);border:1px solid var(--line);border-radius:12px;box-shadow:0 1px 0 color-mix(in srgb,var(--card) 60%,transparent) inset,0 2px 6px -3px color-mix(in srgb,var(--shade) 22%,transparent),0 18px 40px -20px color-mix(in srgb,var(--shade) 55%,transparent);pointer-events:auto}
 .tape-go{padding:7px 18px;font-size:13px}
 .tape-why,.tape-say{margin:0;font:12px/1.4 var(--sans);color:var(--muted);text-wrap:balance}
@@ -116,7 +121,7 @@ h1{min-width:0;font-family:var(--sans);font-weight:400;font-size:24px;line-heigh
 @media(prefers-reduced-motion:reduce){.sheet{animation:none}.sheet-say.waiting::before{animation:none}}
 /* Behind the tape the open tree's labels step back */
 .app[data-taped]:not([data-view=garden]) .points{opacity:.55}
-@media(prefers-reduced-motion:reduce){.tape{animation:none}.tape-say.waiting::before{animation:none}}
+@media(prefers-reduced-motion:reduce){.tape,.tape.going{animation:none}.tape-say.waiting::before{animation:none}}
 .journeys .garden-out{justify-self:start;margin:4px 0 0 38px;padding:4px 10px;font-size:12.5px;border:0;border-radius:999px;background:var(--chip);color:var(--ink);transition:background-color .15s ease}
 .journeys .garden-out[aria-pressed=true]{background:var(--mark)}
 @media(hover:hover){.journeys .garden-out:hover{background-color:var(--chip-hover)}}
@@ -178,7 +183,7 @@ h1{min-width:0;font-family:var(--sans);font-weight:400;font-size:24px;line-heigh
 .view{position:relative;flex:1;min-height:0;overflow:hidden}
 .frame{position:absolute;inset:0;background:var(--frame)}
 .app[data-mode=replay] .frame{view-transition-name:vt-frame}
-.frame :is(img,video){display:block;width:100%;height:100%;object-fit:contain;object-position:top center;background:#fff}
+.frame :is(img,video){display:block;width:100%;height:100%;object-fit:contain;object-position:top center;background:transparent;filter:drop-shadow(0 0 .6px var(--line)) drop-shadow(0 8px 18px color-mix(in srgb,var(--shade) 16%,transparent))}
 .noshot{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;padding:24px 24px 72px;text-align:center}
 .noshot code{font:12px ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--muted)}
 .noshot h3{margin:0;font-family:var(--sans);font-weight:400;font-size:clamp(26px,3.4vw,40px);line-height:1.05;letter-spacing:-.015em}
@@ -271,6 +276,9 @@ kbd{font:10px ui-monospace,Menlo,monospace;border:1px solid var(--line);border-b
 .pt.selected .tag{opacity:1;background:var(--ink);color:var(--on-ink);text-shadow:none;-webkit-text-stroke:0;padding:4px 8px;box-shadow:0 6px 14px -8px color-mix(in srgb,var(--shade) 66.7%,transparent)}
 .pt.selected .tag .more{margin-top:4px}
 .pt.hot .tag,.pt:focus-visible .tag{opacity:1;transform:translateY(-50%)}
+/* A label in view changing sides fades out, moves over and fades back in
+   (sideOf in points.js), never jumping across its node */
+.points .pt.turning .tag{opacity:0;transition-duration:.12s}
 .pt:focus-visible{outline:none}
 /* Peek (peek.js): the page or test picture a click leads to, small, beside
    the hovered label. A print on the paper, never in the pointer's way */
@@ -365,26 +373,7 @@ kbd{font:10px ui-monospace,Menlo,monospace;border:1px solid var(--line);border-b
 .line{margin:0;font-family:var(--sans);font-size:15px;line-height:1.35;color:var(--ink)}
 .line .sep{color:var(--muted)}
 .line .growing{color:var(--muted);font-style:italic}
-/* On the tree the chip over it says what the garden is doing */
-.app:not([data-mode=replay]) .line .growing,.app:not([data-mode=replay]) .line .growing + .sep{display:none}
-.growing-chip{position:absolute;z-index:4;left:50%;top:60px;translate:-50% 0;display:flex;align-items:center;gap:8px;max-width:min(440px,calc(100% - 24px));padding:6px 12px 8px 10px;border:1px solid var(--line);border-radius:999px;background:color-mix(in srgb,var(--panel) 92%,transparent);box-shadow:0 10px 26px -18px color-mix(in srgb,var(--shade) 60%,transparent);font:italic 13px/1.2 var(--sans);color:var(--muted);pointer-events:none;opacity:0;visibility:hidden;scale:.96;transition:opacity .3s ease,scale .3s var(--ease-out),visibility 0s linear .3s}
-.growing-chip.on{opacity:1;visibility:visible;scale:1;transition:opacity .3s ease,scale .3s var(--ease-out),visibility 0s}
-/* This browser's own sign-in is in use (borrow.js): said at the foot of the
-   stage, with the way out beside it */
-.borrowed-chip{position:absolute;z-index:4;left:50%;top:auto;translate:-50% 0;display:flex;align-items:center;gap:10px;width:max-content;max-width:min(520px,calc(100% - 24px));padding:5px 6px 5px 14px;border:1px solid var(--line);border-radius:999px;background:color-mix(in srgb,var(--panel) 92%,transparent);box-shadow:0 10px 26px -18px color-mix(in srgb,var(--shade) 60%,transparent);font:12.5px/1.3 var(--sans);color:var(--muted);opacity:0;visibility:hidden;transition:opacity .3s ease,visibility 0s linear .3s}
-.borrowed-chip.on{opacity:1;visibility:visible;transition:opacity .3s ease,visibility 0s}
-.borrowed-chip span{min-width:0;text-wrap:balance}
-.borrowed-chip .borrowed-stop{flex:none;padding:4px 11px;font-size:12px;white-space:nowrap}
-@media(max-width:520px){.borrowed-chip{border-radius:14px;padding:7px 8px 7px 12px}}
-.app[data-mode=replay] .growing-chip{opacity:0;visibility:hidden}
-.growing-chip span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.growing-chip > i{flex:none;width:7px;height:7px;border-radius:50%;background:var(--accent);animation:growing-dot 1.4s ease-in-out infinite}
 @keyframes growing-dot{50%{opacity:.3;scale:.7}}
-.growing-chip .bar{position:absolute;left:14px;right:14px;bottom:3px;height:2px;border-radius:2px;background:color-mix(in srgb,var(--accent) 14%,transparent);overflow:hidden}
-.growing-chip .bar > b{display:block;height:100%;width:0;border-radius:2px;background:var(--accent);transition:width .45s var(--ease-out)}
-.growing-chip .bar.unknown > b{width:28%;animation:growing-bar 1.3s ease-in-out infinite}
-@keyframes growing-bar{from{translate:-100% 0}to{translate:360% 0}}
-@media(prefers-reduced-motion:reduce){.growing-chip > i,.growing-chip .bar.unknown > b{animation:none}}
 /* The page being pictured: its label shows, with a line under it and the
    pass's progress (markTaking in points.js) */
 .pt.taking{z-index:2}
@@ -397,6 +386,8 @@ kbd{font:10px ui-monospace,Menlo,monospace;border:1px solid var(--line);border-b
 .pt .taking-line .bar{display:block;height:2px;margin-top:5px;border-radius:2px;background:color-mix(in srgb,var(--accent) 16%,transparent);overflow:hidden}
 .pt .taking-line .bar > b{display:block;height:100%;width:0;border-radius:2px;background:var(--accent);transition:width .45s var(--ease-out)}
 @keyframes taking-in{from{opacity:0;translate:0 -3px}}
+/* And fades out before it goes (unmarkTaking) */
+.pt .taking-line.going{animation:none;opacity:0;translate:0 -3px;transition:opacity .2s ease,translate .2s var(--ease-out)}
 @media(prefers-reduced-motion:reduce){.pt .taking-line,.pt .tl-words > i{animation:none}}
 .line .notice{color:var(--amber-ink)}
 .copy{display:inline-flex;align-items:center;gap:7px;border:1px solid var(--line);border-radius:999px;padding:6px 13px;font-size:12.5px;background:var(--panel);color:var(--ink);white-space:nowrap;transition:background-color .15s ease,transform .16s var(--ease-out),color .15s ease,border-color .15s ease}

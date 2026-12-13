@@ -104,23 +104,31 @@ function drawPlatform() {
   });
   // Each patch a round pool laid flat on the ground, kept off the
   // platform's edge, and cut where it would reach past a corner
-  ctx.save();
-  ctx.clip(top);
-  for (const cell of garden.grid.flat()) {
-    if (!cell) continue;
-    const { r, c } = cell, rnd = mulberry32(hash(`lawn:${r}:${c}`)), has = (dr, dc) => !!garden.grid[r + dr]?.[c + dc];
-    for (let i = 0; i < 4; i++) {
+  // Laid out once per layout; their gradients made again only when the
+  // palette moves (a switch between day and night)
+  garden.pools ??= garden.grid.flat().filter(Boolean).flatMap(({ r, c }) => {
+    const rnd = mulberry32(hash(`lawn:${r}:${c}`)), has = (dr, dc) => !!garden.grid[r + dr]?.[c + dc];
+    return Array.from({ length: 4 }, (_, i) => {
       const rad = L * (0.17 + rnd() * 0.15), in0 = rad * Math.SQRT1_2, tone = i % 2 ? "lawnLit" : "lawnDark";
       const u = clamp((c + rnd()) * L, c * L + (has(0, -1) ? 0 : in0), (c + 1) * L - (has(0, 1) ? 0 : in0));
       const v = clamp((r + rnd()) * L, r * L + (has(-1, 0) ? 0 : in0), (r + 1) * L - (has(1, 0) ? 0 : in0));
-      const q = isoAt(u, v);
-      const pool = ctx.createRadialGradient(q.x, q.y, 0, q.x, q.y, rad);
-      pool.addColorStop(0, col(tone, 0.34)); pool.addColorStop(0.5, col(tone, 0.16)); pool.addColorStop(1, col(tone, 0));
-      ctx.save(); ctx.translate(q.x, q.y); ctx.scale(1, ISO); ctx.translate(-q.x, -q.y);
-      ctx.fillStyle = pool;
-      ctx.beginPath(); ctx.arc(q.x, q.y, rad, 0, TAU); ctx.fill();
-      ctx.restore();
+      return { q: isoAt(u, v), rad, tone };
+    });
+  });
+  if (garden.poolsK !== nightK) {
+    garden.poolsK = nightK;
+    for (const p of garden.pools) {
+      p.fill = ctx.createRadialGradient(p.q.x, p.q.y, 0, p.q.x, p.q.y, p.rad);
+      p.fill.addColorStop(0, col(p.tone, 0.34)); p.fill.addColorStop(0.5, col(p.tone, 0.16)); p.fill.addColorStop(1, col(p.tone, 0));
     }
+  }
+  ctx.save();
+  ctx.clip(top);
+  for (const { q, rad, fill } of garden.pools) {
+    ctx.save(); ctx.translate(q.x, q.y); ctx.scale(1, ISO); ctx.translate(-q.x, -q.y);
+    ctx.fillStyle = fill;
+    ctx.beginPath(); ctx.arc(q.x, q.y, rad, 0, TAU); ctx.fill();
+    ctx.restore();
   }
   ctx.restore();
   ctx.strokeStyle = col("bedLip"); ctx.lineWidth = 1.2 * px; ctx.lineJoin = "round";

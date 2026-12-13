@@ -21,15 +21,46 @@ function fitView() {
 const treeView = () => (gardenView ? gardenFit() : fitView());
 // The camera that puts world point w at screen point (sx, sy) at zoom k
 const centreAt = (w, sx, sy, k) => ({ x: w.x - (sx - W / 2) / k, y: w.y + (sy - H / 2) / k, k });
+// An ease that leaves at speed s (1 is a steady pace the whole way, 0 from
+// rest) and arrives at rest: a move that takes over from one under way
+// starts as fast as that one was going, so nothing stops dead on the way
+const easeFrom = (s) => {
+  s = clamp(s, 0, 3);
+  return (t) => s * t + (3 - 2 * s) * t * t + (s - 2) * t * t * t;
+};
+// How fast a move under way (t0, dur, ease) is going now, as the speed of
+// a move over dur ms that carries on from here to about the same place
+function carrySpeed(fx, now, dur) {
+  if (!fx) return 0;
+  const ease = fx.ease ?? easeInOutCubic, t = clamp((now - fx.t0) / fx.dur, 0, 1);
+  if (t >= 1) return 0;
+  const h = 1 / 240, a = Math.max(0, t - h), b = Math.min(1, t + h);
+  const speed = (ease(b) - ease(a)) / (b - a), left = 1 - ease(t);
+  return left > 1e-3 ? (speed * dur) / (fx.dur * left) : 0;
+}
+// A move over dur ms that takes over from the move `was` under way at now:
+// its ease and its time. Faster than an ease can leave at, it takes less
+// time, so it still leaves as fast as the other was going
+function carryOn(was, now, dur, ease = easeInOutCubic) {
+  if (!was) return { ease, dur };
+  const s = carrySpeed(was, now, dur);
+  return s > 3 ? { ease: easeFrom(3), dur: (dur * 3) / s } : { ease: easeFrom(s), dur };
+}
+// When a move starts: at the frame last drawn, whose pose it starts from,
+// so its first frame moves as far as any other (frameNow, draw-tree.js)
+const moveStart = () => { const now = performance.now(); return now - frameNow < 60 ? frameNow : now; };
+// Where a camera move is going
+const camGoal = (anim) => (typeof anim.to === "function" ? anim.to() : anim.to);
 // Moves the camera over a time scaled by how far it goes: a longer way takes
 // longer, never under a third of a second
 // A target may be a function: it is asked again every frame, so the camera
-// can follow a frame that is itself changing size
+// can follow a frame that is itself changing size. A flight under way hands
+// its speed on to the next, so a change of mind never stops dead
 function flyTo(target, fixedDur, ease = easeInOutCubic) {
   const goal = typeof target === "function" ? target() : target;
   if (reduceMotion) { Object.assign(cam, goal); positionPoints(); return; }
-  const from = { ...cam };
+  const from = { ...cam }, now = moveStart();
   const dist = Math.hypot((goal.x - from.x) * from.k, (goal.y - from.y) * from.k) + Math.abs(Math.log(goal.k / from.k)) * 400;
-  const dur = fixedDur ?? clamp(dist * 1.1, 340, 900);
-  camAnim = { from, to: target, t0: performance.now(), dur, ease, W0: W, H0: H };
+  const way = carryOn(ease === easeInOutCubic ? camAnim : null, now, fixedDur ?? clamp(dist * 1.1, 340, 900), ease);
+  camAnim = { from, to: target, t0: now, dur: way.dur, ease: way.ease, W0: W, H0: H };
 }

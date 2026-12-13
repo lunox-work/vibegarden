@@ -42,14 +42,19 @@ function fillPoint(n) {
   if (b.dataset.words === words) return;
   b.dataset.words = words;
   // The name, and under it, off the label's box so the name never moves,
-  // its status and address: shown on hover, focus or selection
-  const tag = document.createElement("span"); tag.className = "tag";
-  tag.append(p.label);
-  const more = el("span", "more");
+  // its status and address: shown on hover, focus or selection. Rewritten
+  // in place, so a line under it (markTaking) stays as it is
+  let tag = b.firstChild;
+  if (!tag) {
+    tag = el("span", "tag");
+    tag.append(document.createTextNode(""), el("span", "more"));
+    b.append(tag);
+  }
+  tag.firstChild.textContent = p.label;
+  const more = tag.querySelector(":scope > .more");
+  more.replaceChildren();
   if (PAGE_TEXT[p.status]) more.append(el("em", "st " + p.status, PAGE_TEXT[p.status]), el("span", "sep", "·"));
   more.append(el("small", null, p.path));
-  tag.append(more);
-  b.replaceChildren(tag);
   n.tagW = 0;
 }
 // A new snapshot of the same journey: each page keeps its button, label and
@@ -74,14 +79,26 @@ function syncPoints(old) {
     b.style.pointerEvents = "none";
     setTimeout(() => b.remove(), reduceMotion ? 0 : 260);
   }
-  if (!pointsShown) return;
-  // Shown with the tree: after its move, or at once when it doesn't move
+  if (!pointsShown || !fresh.length) return;
+  // Shown with the tree once it has moved, or at once when it doesn't move:
+  // showFresh decides, once the move (if any) has started
   const show = () => fresh.forEach((n, i) => {
     if (!n.el.isConnected) return;
     n.el.style.transition = reduceMotion ? "none" : `opacity .4s ease ${Math.min(i * 30, 300)}ms`;
     n.el.style.opacity = "";
   });
-  if (reshapeFx) reshapeFx.then = show; else requestAnimationFrame(show);
+  const before = freshShow;
+  freshShow = before ? () => { before(); show(); } : show;
+}
+// New labels from syncPoints come in when the move under way lands
+let freshShow = null;
+function showFresh() {
+  const show = freshShow;
+  freshShow = null;
+  if (!show) return;
+  if (!reshapeFx) { requestAnimationFrame(show); return; }
+  const then = reshapeFx.then;
+  reshapeFx.then = then ? () => { then(); show(); } : show;
 }
 function showPoints() {
   pointsShown = true;
@@ -98,24 +115,34 @@ function showPoints() {
 // stay still while page after page is pictured. Every journey and every
 // branch is pictured at once, so the shown tree marks each of its own pages
 // under way; a pass with none of them, or a tree not shown yet, leaves it
-// to the chip
+// to the footer
 const takingShown = new Map();
 function unmarkTaking(n) {
   n.el?.classList.remove("taking");
-  n.el?.querySelector(".taking-line")?.remove();
+  // Its line fades out, then goes
+  const line = n.el?.querySelector(".taking-line:not(.going)");
+  if (line) {
+    line.classList.add("going");
+    line._gone = setTimeout(() => line.remove(), reduceMotion ? 0 : 240);
+  }
   n.tagW = 0;
 }
 function markTaking() {
   const p = liveTaking, shown = pointsShown && model && !model.empty;
   const now = new Map(shown ? (p?.pages ?? []).filter((id) => model.info.has(id)).map((id) => [id, model.info.get(id)]) : []);
-  const changed = now.size !== takingShown.size || [...now.keys()].some((id) => !takingShown.has(id));
   for (const [id, n] of takingShown) if (now.get(id) !== n) unmarkTaking(n);
   takingShown.clear();
   for (const [id, n] of now) {
     takingShown.set(id, n);
     if (!n.el) continue;
     let line = n.el.querySelector(".taking-line");
-    // fillPoint rewrites a tag whose words changed, and the line with it
+    // One on its way out comes back
+    if (line?.classList.contains("going")) {
+      clearTimeout(line._gone);
+      line.classList.remove("going");
+      n.el.classList.add("taking");
+      n.tagW = 0;
+    }
     if (!line) {
       line = el("span", "taking-line");
       const words = el("span", "tl-words");
@@ -130,14 +157,16 @@ function markTaking() {
     const words = line.querySelector(".tl-words span");
     if (words.textContent !== text) words.textContent = text;
     line.querySelector(".bar > b").style.width = p.total ? `${Math.max(4, Math.round((p.done / p.total) * 100))}%` : "4%";
-    // A line that would leave the free area hangs the other way
-    line.classList.remove("flip");
-    const r = line.getBoundingClientRect();
-    if (r.left < free.x0 + 4 || r.right > free.x1 - 4) line.classList.add("flip");
+    // A line that would leave the free area hangs the other way: worked out
+    // from where it would hang unflipped, so it only moves when that changes
+    const t = n.el.firstChild.getBoundingClientRect(), w = line.offsetWidth, left = n.el.classList.contains("left");
+    const x0 = left ? t.right - w : t.left;
+    line.classList.toggle("flip", x0 < free.x0 + 4 || x0 + w > free.x1 - 4);
   }
-  if (changed) renderGrowing();
 }
-function positionPoints() {
+// decide: false only moves the labels with their nodes, keeping where each
+// sits and whether it shows, for a move that lays them out where it lands
+function positionPoints({ decide = true } = {}) {
   positionSigns();
   if (!model || model.empty) return;
   for (const n of model.branches) {
@@ -150,9 +179,25 @@ function positionPoints() {
     const lying = groundRootOf(n)?.lie.kind === "fallen";
     n.prefLeft = lying ? n.pos.x < n.from.x : n.pos.x < (n.parent ? model.info.get(n.parent.id).pos.x : 0) - 1;
   }
-  labelPass();
-  // The peek follows its label as the camera moves
+  if (decide) labelPass();
+  // The peek and a page's card follow their label as the camera moves
   if (peekWant) placePeek();
+  if (mendOn) placeMend();
+}
+// The labels laid out for camera pose `pose` (where a move lands), then put
+// back on their nodes where the camera is now
+function labelsAt(pose) {
+  const was = { x: cam.x, y: cam.y, k: cam.k };
+  Object.assign(cam, { x: pose.x, y: pose.y, k: pose.k });
+  try { positionPoints(); } finally { Object.assign(cam, was); }
+}
+// A pan, pinch or zoom: the labels move with the tree once a frame (frame(),
+// draw-tree.js), and are laid out again once it has rested a moment
+let pointsMoved = false, pointsRest = 0;
+function pointsFollow() {
+  pointsMoved = true;
+  clearTimeout(pointsRest);
+  pointsRest = setTimeout(() => { pointsRest = 0; if (!camAnim) positionPoints(); }, 140);
 }
 // While the tree moves into its new shape, each label rides on its page's
 // node in the frame drawn (m), keeping the side labelPass chose for the
@@ -161,15 +206,43 @@ function followPoints(m) {
   for (const n of model.branches) {
     const f = m.info.get(n.page.id);
     if (!f?.segment) continue;
-    const p = toScreen(f.segment.to.x, f.segment.to.y);
+    // Where the air has put it, too (sway.js)
+    const p = nodeOnScreen(f);
     n.el.style.transform = `translate(${p.x}px,${p.y}px)`;
   }
+  if (mendOn) placeMend();
 }
 // Every label sits in the same place against its node: level with it, its
 // box starting LABEL_OFF pixels from the node's centre (.pt .tag in
 // viewer.css), to the right or to the left. Nothing ties a label to its
 // node but that: no leader
 const LABEL_OFF = 10;
+// What a label in view pays to change sides (a spot's cost: 4 for each
+// sample of wood it covers, 3 for not being the side it leans to)
+const SIDE_KEEP = 7;
+// A label in view changes sides out of sight: it fades, moves over and comes
+// back, never jumping across its node in plain view
+const SIDE_FADE_MS = 130;
+// Labels a person can see: the tree's own, not the garden's view or an open page
+const labelsInView = () => pointsShown && mode === "tree" && !gardenView;
+function sideOf(b, left) {
+  // Only a side someone saw is kept
+  b._side = labelsInView() ? left : undefined;
+  if (b.classList.contains("left") === left) {
+    if (b._turn) { clearTimeout(b._turn); b._turn = 0; b.classList.remove("turning"); }
+    return;
+  }
+  const seen = labelsInView() && !reduceMotion && !b.classList.contains("quiet") && b.style.opacity === "";
+  if (!seen) {
+    if (b._turn) { clearTimeout(b._turn); b._turn = 0; b.classList.remove("turning"); }
+    b.classList.toggle("left", left);
+    return;
+  }
+  b._to = left;
+  if (b._turn) return;
+  b.classList.add("turning");
+  b._turn = setTimeout(() => { b._turn = 0; b.classList.toggle("left", b._to); b.classList.remove("turning"); }, SIDE_FADE_MS);
+}
 // Clear space kept round a shown label, so neighbours never touch
 const LABEL_GAP = { x: 10, y: 6 };
 // Labels go where they fit: the selected page and matches first, then the
@@ -207,13 +280,15 @@ function labelPass() {
     const w = n.tagW || 14 + n.page.label.length * 7, h = 21;
     n.spots = [];
     const p = toScreen(n.segment.to.x, n.segment.to.y), o = LABEL_OFF;
+    // A label in view keeps its side unless the other is clearly better
+    const side = labelsInView() && n.el._side !== undefined && !n.el.classList.contains("quiet") ? n.el._side : null;
     for (const left of [n.prefLeft, !n.prefLeft]) {
       const box = left ? { x0: p.x - o - w, x1: p.x - o } : { x0: p.x + o, x1: p.x + o + w };
       box.y0 = p.y - h / 2; box.y1 = p.y + h / 2;
       const inArea = box.x0 > free.x0 && box.x1 < free.x1 && box.y0 > free.y0 && p.y < free.y1;
       const blocked = nodes.some((c) => c.n !== n && c.x > box.x0 - nr && c.x < box.x1 + nr && c.y > box.y0 - nr && c.y < box.y1 + nr);
       const crossed = wood.reduce((s, v) => (v.n === n || !overlap(box, v) ? s : s + v.pts.filter((c) => c.x > box.x0 - c.r && c.x < box.x1 + c.r && c.y > box.y0 - c.r && c.y < box.y1 + c.r).length), 0);
-      n.spots.push({ left, box, inArea, ok: inArea && !blocked, cost: crossed * 4 + n.spots.length * 3 });
+      n.spots.push({ left, box, inArea, ok: inArea && !blocked, cost: crossed * 4 + n.spots.length * 3 + (side !== null && left !== side ? SIDE_KEEP : 0) });
     }
     n.spots.sort((a, b) => a.cost - b.cost);
   }
@@ -242,7 +317,7 @@ function labelPass() {
     // A label that doesn't show waits where it will cover the least on hover
     const covers = (s) => [...shown.values()].reduce((sum, t) => sum + overlap(s.box, t.box), 0);
     const best = shown.get(n) ?? n.spots.map((s) => ({ s, c: covers(s) })).sort((a, b) => b.s.inArea - a.s.inArea || a.c - b.c || a.s.cost - b.s.cost)[0].s;
-    n.el.classList.toggle("left", best.left);
+    sideOf(n.el, best.left);
     n.el.classList.toggle("quiet", !shown.has(n));
   }
   // Once every label is in place, so its line is measured where it is

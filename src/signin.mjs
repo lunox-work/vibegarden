@@ -26,7 +26,10 @@ import { basename, join, resolve } from "node:path";
 import { optionalImport } from "./optional.mjs";
 import { roleLabel } from "./journeys.mjs";
 import { snapshot } from "./screen.mjs";
-import { dropRenewals } from "./guard.mjs";
+import { dropRenewals, guardWrites } from "./guard.mjs";
+import { contextOptions } from "./browser.mjs";
+import { loadSettings } from "./settings.mjs";
+import { defaultOut, suitePaths } from "./suite-paths.mjs";
 
 const SIGNIN_USAGE = "vibegarden signin [who] [--window] [--url http://localhost:PORT] [--session-path /api/auth/get-session]";
 const NAME = /^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$/;
@@ -230,11 +233,14 @@ async function windowState(page, context, origin) {
 // Whether a browser holding the saved state (a file, or the state itself)
 // opens one of the addresses: it lands on it, and no sign-in form or gate
 // stands there. The first that opens is enough. renewals: false for a
-// borrowed sign-in, which this browser must never renew
-export async function opensWith(chromium, stateFile, hrefs, { renewals = true } = {}) {
+// borrowed sign-in, which this browser must never renew. Like every
+// browser that opens the app's pages, it sits behind the writes guard with
+// the app's settings, and is pinned as a picture's browser is
+export async function opensWith(chromium, stateFile, hrefs, { renewals = true, settings = {} } = {}) {
   const browser = await chromium.launch();
   try {
-    const context = await browser.newContext({ storageState: stateFile });
+    const context = await browser.newContext({ storageState: stateFile, ...contextOptions(settings) });
+    await guardWrites(context, { reads: settings.reads ?? [], writeHosts: settings.writeHosts ?? [] }, { blocked: [] });
     if (!renewals) await dropRenewals(context);
     const page = await context.newPage();
     for (const href of hrefs) {
@@ -261,9 +267,12 @@ export async function opensWith(chromium, stateFile, hrefs, { renewals = true } 
 // Throws SIGNIN_NONE when no sign-in came within
 // the wait, SIGNIN_CLOSED when the window was closed first. onWaiting() once the window shows;
 // onPage(page) hands the window to a test, which signs in for the person
-export async function openSignin({ repo, app, who = "member", path = null, also = [], sessionPath = "/api/auth/get-session", waitMs = SIGNIN_WAIT_MS, headless = false, onWaiting = () => {}, onPage = null, chromium = null } = {}) {
+export async function openSignin({ repo, app, who = "member", path = null, also = [], sessionPath = "/api/auth/get-session", waitMs = SIGNIN_WAIT_MS, headless = false, onWaiting = () => {}, onPage = null, chromium = null, settings = null } = {}) {
   if (!NAME.test(who) || who === "guest") throw new Error(`${who} can't name a sign-in: use lowercase letters, digits and dashes, like member or admin`);
   chromium ??= (await optionalImport("playwright")).chromium;
+  // The app's own settings, as the pictures use them: a read it names
+  // (POST /graphql) gets through the check's writes guard
+  settings ??= await suitePaths(repo, defaultOut(repo)).then(loadSettings).then((r) => r.settings, () => ({}));
   const origin = new URL(app).origin;
   const href = new URL(path ?? "/", app).href;
   const hrefs = [href, ...(path ? also : []).map((p) => new URL(p, app).href)];
@@ -311,7 +320,7 @@ export async function openSignin({ repo, app, who = "member", path = null, also 
         if (tried !== now?.kept) {
           tried = now?.kept ?? null;
           signedIn = true;
-          if (await opensWith(chromium, tmp, hrefs).catch(() => false)) {
+          if (await opensWith(chromium, tmp, hrefs, { settings }).catch(() => false)) {
             await rename(tmp, file);
             await rm(join(dir, `${who}${BORROWED}`), { force: true });
             return { file, opens: true };
