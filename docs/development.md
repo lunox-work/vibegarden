@@ -58,10 +58,17 @@ Without `--published` the checkout is packed under a one-off version (`0.5.1-try
 ```sh
 npm test            # everything, including real-browser tests (about 70 s)
 npm run test:unit   # CLI, scan, routes, engine, graph, journeys and last change (a few seconds)
+node --test test/e2e.test.mjs   # a whole run on a small app, sign-in included (about 25 s)
 npm run preview     # the sample graph as out/preview/sample.html, for checking by eye the states a real app can't give
 ```
 
 Test files that need a throwaway folder of files make it with `tempFolder` from `test/fixtures/folder.mjs`.
+
+`test/e2e.test.mjs` runs the path a person takes, on a small app it writes and serves itself (`test/fixtures/e2e-app.mjs`): `vibegarden --json`, then the live garden through `startProxy`, its pictures, the tree as the Visitor sees it (pages in leaf, Admin fallen for want of a sign-in, a page with no picture fallen, a page no link leads to in a pot), Admin's card in a browser, and **Sign in** from it. The sign-in window is the real one, headless, and the test types the email and password where a person would; then the pictures are taken again, Who moves to Member and Admin is back on the tree. Sign-ins and output go to throwaway folders. A change to the scan, the pictures, sign-in, the host or the card that breaks a person's path fails here ([spec](specs/2026-12-13-e2e-ci-design.md)).
+
+CI (`.github/workflows/ci.yml`) runs `npm test` on Ubuntu with Node 22 on every pull request and every push to `main`, with Playwright's Chromium and its system libraries. To try a Linux run before pushing, run the suite in a `node:22-bookworm` container after `npm ci` and `npx playwright install --with-deps chromium`.
+
+Git checks before CI does. `npm install` in a checkout points git at `.githooks/` (`scripts/hooks.mjs`, the `prepare` script): a commit runs `npm run test:unit` first and a push runs `npm test`, and either stops if a check fails, with the output in `.git/vibegarden-pre-commit.log` or `.git/vibegarden-pre-push.log`. They test the working tree, so changes left out of a commit are tested too. A clone made before the hooks came turns them on with `npm install` or `node scripts/hooks.mjs`.
 
 `VIBEGARDEN_PICTURES=0` stops the live garden taking its own pictures; test files that start hosts set it, and `test/pictures.test.mjs` covers the pictures.
 
