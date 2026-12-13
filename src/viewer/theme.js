@@ -58,6 +58,7 @@ const PALETTE = {
   // A pot on the ground (ground.js): slate, never terracotta, which would
   // read as red
   pot: ["#5d6a5a", "#6f7d6b"], potRim: ["#707d6c", "#87947f"], soil: ["#4a3d30", "#2e2620"],
+  potShade: ["#46514a", "#4e594c"], potLit: ["#86917f", "#929e8c"],
   liftShadow: ["rgba(31,42,35,.22)", "rgba(0,0,0,.5)"],
   // The cut face at a section's base
   faceDark: ["rgba(20,28,22,.18)", "rgba(0,0,0,.25)"],

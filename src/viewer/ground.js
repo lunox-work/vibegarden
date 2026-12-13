@@ -26,7 +26,7 @@ function offUnder(n) {
 }
 
 // The pot's height for a crown this size, in the tree's own units
-const potHeight = (crown) => clamp(crown * 0.1, 16, 40);
+const potHeight = (crown) => clamp(crown * 0.12, 18, 46);
 
 // Lays each piece that left the tree (n.lie, set by buildModel) on the
 // ground: fallen ones turned to lie along it, pointing away from the trunk
@@ -116,32 +116,71 @@ function snap(f, crown, upright) {
   for (const n of offUnder(f).slice(1)) { n.arc0 += shift; n.arc1 += shift; for (const l of n.limbs) if (!l.shifted) { l.arc0 += shift; l.arc1 += shift; l.shifted = true; } }
 }
 
+// A fallen page's twigs (leaves.js, crownOf) pressed down into the grass:
+// each squashed towards its own foot, so they splay along the ground beside
+// the wood instead of standing up off it like thorns, and none below it
+function lieInGrass(twigs, clumps, groups) {
+  const done = new Set(), press = (p, g) => {
+    if (done.has(p)) return;
+    done.add(p);
+    p.y = Math.max(0.6, g.y + (p.y - g.y) * 0.28);
+  };
+  for (const tw of twigs) for (const p of [tw.from, tw.c1, tw.c2, tw.to]) press(p, groups[tw.g]);
+  for (const c of clumps) { press(c, groups[c.g]); c.dir = unitV(c.dir.x, c.dir.y * 0.28); }
+  for (const g of groups) g.dy *= 0.28;
+}
+
 // The page's piece on the ground, or null for a page on the tree
 function groundRootOf(n) {
   for (let k = n; k; k = k.parent ? model.info.get(k.parent.id) : null) if (k.lie) return k;
   return null;
 }
 
-// Under the wood: while a sign-in waits for a fallen branch, a line of
-// light runs along the grass beneath it
+// Under the wood: a soft shadow on the grass under each fallen piece, so it
+// rests on the ground rather than floating over it; and while a sign-in
+// waits for one, a line of light along the grass beneath it, with a brighter
+// stretch running outwards from the trunk (still, with reduced motion)
 function drawGroundUnder(now, fr, px) {
   if (!model.ground?.length) return;
   ctx.save();
-  ctx.lineCap = "round";
   for (const f of model.ground) {
-    if (f.lie.kind !== "fallen" || !groundBusy(f)) continue;
+    if (f.lie.kind !== "fallen") continue;
     const g = grownOf(f.segment, fr);
     if (!g) continue;
-    const xs = offUnder(f).flatMap((n) => [n.pos.x, n.from.x]), y = -2 * px;
-    ctx.globalAlpha = smooth(0, 1, g);
-    ctx.strokeStyle = col("accent");
-    ctx.lineWidth = 1.6 * px;
-    if (!reduceMotion) { ctx.setLineDash([5 * px, 5 * px]); ctx.lineDashOffset = (-now / 40) * px; }
-    ctx.beginPath();
-    ctx.moveTo(Math.min(...xs), y);
-    ctx.lineTo(Math.max(...xs), y);
-    ctx.stroke();
+    const a = smooth(0, 1, g), xs = offUnder(f).flatMap((n) => [n.pos.x, n.from.x]), x0 = Math.min(...xs), x1 = Math.max(...xs);
+    groundPool((x0 + x1) / 2, (x1 - x0) / 2 + f.r * 3, Math.max(f.r * 1.6, 4 * px), 0.16 * a);
+    if (!groundBusy(f)) continue;
+    const y = -3 * px;
+    ctx.globalAlpha = a;
+    ctx.lineCap = "round";
+    ctx.strokeStyle = col("accent", reduceMotion ? 0.7 : 0.32);
+    ctx.lineWidth = 1.4 * px;
+    ctx.beginPath(); ctx.moveTo(x0, y); ctx.lineTo(x1, y); ctx.stroke();
+    if (reduceMotion) continue;
+    // The brighter stretch: a fifth of the line, crossing it every 1.6 s
+    const w = x1 - x0, run = (now % 1600) / 1600, out = f.pos.x >= 0 ? 1 : -1;
+    const head = out > 0 ? x0 + run * w * 1.4 : x1 - run * w * 1.4, tail = head - out * w * 0.28;
+    const glow = ctx.createLinearGradient(tail, 0, head, 0);
+    glow.addColorStop(0, col("accent", 0)); glow.addColorStop(0.8, col("accent", 0.95)); glow.addColorStop(1, col("accent", 0));
+    ctx.save();
+    ctx.beginPath(); ctx.rect(x0 - 2 * px, y - 4 * px, w + 4 * px, 8 * px); ctx.clip();
+    ctx.strokeStyle = glow;
+    ctx.lineWidth = 2.2 * px;
+    ctx.beginPath(); ctx.moveTo(tail, y); ctx.lineTo(head, y); ctx.stroke();
+    ctx.restore();
   }
+  ctx.restore();
+}
+// A soft pool of shade on the ground, centred at x, fading to nothing at
+// its rim, in the tree's units
+function groundPool(x, rx, ry, a) {
+  if (a <= 0 || rx <= 0) return;
+  ctx.save();
+  ctx.translate(x, 0); ctx.scale(1, ry / rx);
+  const pool = ctx.createRadialGradient(0, 0, 0, 0, 0, rx);
+  for (const [t, k] of [[0, 1], [0.35, 0.7], [0.7, 0.22], [1, 0]]) pool.addColorStop(t, col("groundShadow", a * k));
+  ctx.fillStyle = pool;
+  ctx.beginPath(); ctx.arc(0, 0, rx, 0, TAU); ctx.fill();
   ctx.restore();
 }
 
@@ -158,8 +197,9 @@ function groundRagged(path, p, d, r, out, seed) {
 }
 const stubLen = (f) => Math.max(f.r * 2.4, 6);
 
-// After the wood: a fallen branch's stub on the tree and splinters at its
-// foot; a pot round each cutting's foot
+// After the wood: a fallen branch's stub on the tree and the snapped end at
+// its foot, each bark round a pale, splintered core, as wood breaks; a pot
+// round each cutting's foot
 function drawGroundOver(fr, px) {
   if (!model.ground?.length) return;
   for (const f of model.ground) {
@@ -169,53 +209,74 @@ function drawGroundOver(fr, px) {
     if (f.lie.kind === "pot") { drawPot(f); continue; }
     const at = f.lie.at, d = f.lie.dir, r = Math.max(f.r * 0.85, px * 1.2), len = stubLen(f);
     // The stub: a short tapered stump out of the wood it grew from
-    const stub = new Path2D(), nx = -d.y, ny = d.x, end = { x: at.pos.x + d.x * len, y: at.pos.y + d.y * len };
+    const stub = new Path2D(), core = new Path2D(), nx = -d.y, ny = d.x, end = { x: at.pos.x + d.x * len, y: at.pos.y + d.y * len };
     stub.moveTo(at.pos.x + nx * r, at.pos.y + ny * r);
     stub.lineTo(end.x + nx * r * 0.8, end.y + ny * r * 0.8);
     stub.lineTo(end.x - nx * r * 0.8, end.y - ny * r * 0.8);
     stub.lineTo(at.pos.x - nx * r, at.pos.y - ny * r);
     stub.closePath();
-    groundRagged(stub, end, d, r * 0.8, r * 1.3, hash(f.page.id + ":stub"));
-    ctx.fillStyle = woodColour(f.r / model.rMax);
-    swayed(at, () => ctx.fill(stub));
-    // The splinters: the branch's foot, snapped, pointing back down its way
-    const foot = f.lie.foot, t = bezTan(f.segment, 0), back = { x: -t.x, y: -t.y };
-    const sp = new Path2D();
-    groundRagged(sp, foot, back, radAt(f.segment, 0) * (0.35 + 0.65 * g), f.r * 1.6, hash(f.page.id + ":foot"));
+    groundRagged(stub, end, d, r * 0.8, r * 0.7, hash(f.page.id + ":stub"));
+    groundRagged(core, end, d, r * 0.5, r * 0.95, hash(f.page.id + ":stub-core"));
+    swayed(at, () => {
+      ctx.fillStyle = woodColour(f.r / model.rMax);
+      ctx.fill(stub);
+      ctx.fillStyle = col("faceWood1");
+      ctx.fill(core);
+    });
+    // The snapped foot of the branch, pointing back the way it grew
+    const foot = f.lie.foot, t = bezTan(f.segment, 0), back = { x: -t.x, y: -t.y }, fr0 = radAt(f.segment, 0) * (0.35 + 0.65 * g);
+    const bark = new Path2D(), pale = new Path2D();
+    groundRagged(bark, foot, back, fr0, f.r * 0.75, hash(f.page.id + ":foot"));
+    groundRagged(pale, foot, back, fr0 * 0.55, f.r * 1.05, hash(f.page.id + ":foot-core"));
     ctx.fillStyle = woodFill(f.segment);
-    ctx.fill(sp);
+    ctx.fill(bark);
+    ctx.fillStyle = col("faceWood1");
+    ctx.fill(pale);
   }
   ctx.globalAlpha = 1;
 }
 
-// A slate pot, its rim at the cutting's foot and its base on the ground.
-// Lifting out of it to be planted, the cutting leaves the pot fading where
-// it stood
+// A slate pot, its rim at the cutting's foot and its base on the ground:
+// a body that tapers with a slight swell, shaded from the left with the sun
+// on the right, under a rolled rim, with soil showing inside. Lifting out of
+// it to be planted, the cutting leaves the pot fading where it stood
 function drawPot(f) {
   const h = model.potH, F = f.lie.foot, base = F.y - h, a = ctx.globalAlpha * clamp(1 - Math.abs(base) / h, 0, 1);
   if (a <= 0) return;
-  const top = h * 0.62, bottom = h * 0.46, rim = h * 0.22, lip = h * 0.7;
+  const rim = h * 0.2, lip = h * 0.64, top = h * 0.57, bottom = h * 0.42, rimY = F.y - rim, mid = (rimY + base) / 2, swell = h * 0.035;
   ctx.save();
   ctx.globalAlpha = a;
-  ctx.fillStyle = col("groundShadow", 0.12);
+  groundPool(F.x + h * 0.08, lip * 1.35, h * 0.11, 0.22);
+  const across = (stops) => {
+    const gr = ctx.createLinearGradient(F.x - lip, 0, F.x + lip, 0);
+    for (const [t, c] of stops) gr.addColorStop(t, col(c));
+    return gr;
+  };
+  // The body
+  ctx.fillStyle = across([[0, "potShade"], [0.5, "pot"], [0.8, "potLit"], [1, "pot"]]);
   ctx.beginPath();
-  ctx.ellipse(F.x, base, lip * 1.15, h * 0.12, 0, 0, TAU);
-  ctx.fill();
-  ctx.fillStyle = col("pot");
-  ctx.beginPath();
-  ctx.moveTo(F.x - top, F.y - rim);
-  ctx.lineTo(F.x + top, F.y - rim);
+  ctx.moveTo(F.x - top, rimY);
+  ctx.quadraticCurveTo(F.x - (top + bottom) / 2 - swell, mid, F.x - bottom, base);
   ctx.lineTo(F.x + bottom, base);
-  ctx.lineTo(F.x - bottom, base);
+  ctx.quadraticCurveTo(F.x + (top + bottom) / 2 + swell, mid, F.x + top, rimY);
   ctx.closePath();
   ctx.fill();
-  ctx.fillStyle = col("potRim");
+  // The rim's shadow on the body
+  ctx.fillStyle = col("groundShadow", 0.16);
+  ctx.fillRect(F.x - top, rimY - h * 0.07, top * 2, h * 0.07);
+  // The rim, and the light along its top edge
+  ctx.fillStyle = across([[0, "potShade"], [0.45, "potRim"], [0.8, "potLit"], [1, "potRim"]]);
   ctx.beginPath();
-  ctx.roundRect(F.x - lip, F.y - rim, lip * 2, rim, rim * 0.25);
+  ctx.roundRect(F.x - lip, rimY, lip * 2, rim, rim * 0.4);
   ctx.fill();
+  ctx.fillStyle = col("potLit", 0.7);
+  ctx.beginPath();
+  ctx.roundRect(F.x - lip + rim * 0.3, F.y - rim * 0.22, lip * 2 - rim * 0.6, rim * 0.16, rim * 0.08);
+  ctx.fill();
+  // The soil inside
   ctx.fillStyle = col("soil");
   ctx.beginPath();
-  ctx.ellipse(F.x, F.y, lip * 0.86, rim * 0.32, 0, 0, TAU);
+  ctx.ellipse(F.x, F.y - rim * 0.02, lip * 0.84, rim * 0.3, 0, 0, TAU);
   ctx.fill();
   ctx.restore();
 }

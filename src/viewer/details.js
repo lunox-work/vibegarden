@@ -167,6 +167,20 @@ function nextLine(node, cls = "next") {
   return p;
 }
 
+// The Note as a line over a page's buttons, for a page that went elsewhere
+function noteLine(node) {
+  if (!node.reason) return null;
+  const p = el("p", "mend-lead");
+  p.append(el("strong", null, "Note: "), node.reason);
+  return p;
+}
+function mendBlock(lead, mend) {
+  const box = el("div", "mend-block");
+  if (lead) box.append(lead);
+  box.append(mend);
+  return box;
+}
+
 // How a person gets to a pictured page: from the page that links to it,
 // where a visit starts, or only by its address (src/pictures.mjs, reach)
 function reachedText(node) {
@@ -181,11 +195,11 @@ function renderPage(wrap, node) {
   const pending = node.status !== "observed";
   head(wrap, node.label, pending ? "missing" : "observed", pending ? "Pending" : null);
   wrap.append(el("p", "reason", PAGE_SENTENCE[node.status] ?? node.status));
-  const next = nextLine(node);
-  if (next) wrap.append(next);
-  // What mends it, or signs in for it (mend.js)
-  const mend = mendActions(node);
-  if (mend) wrap.append(mend);
+  // What mends it, or signs in for it (mend.js), in one block with the line
+  // that says why: Next, or the Note when Next has nothing to add
+  const next = nextLine(node), mend = mendActions(node);
+  if (mend) wrap.append(mendBlock(next ?? noteLine(node), mend));
+  else if (next) wrap.append(next);
   const when = whenBlock(node);
   if (when) wrap.append(when);
   wrap.append(trafficPage(node));

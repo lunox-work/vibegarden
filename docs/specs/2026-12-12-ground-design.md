@@ -26,23 +26,25 @@ In the open journey, a page the garden **tried and couldn't open** (`page.broken
 A page not tried yet stays bare on the tree. A Visitor page that a signed-in journey opened is not broken: a visitor can't see Admin, and someone can, so nothing is wrong.
 
 - **One piece per branch.** The highest failed page breaks off with everything under it: Admin falls with its five pages, Profile alone. A child that did open goes with its parent and keeps its leaves.
-- **Lying in the grass.** The piece keeps the last stretch of its stem, turns to lie along the ground pointing away from the trunk, and flattens into a low band. Its foot is splintered. A ragged stub stays on the tree where it joined.
+- **Lying in the grass.** The piece keeps the last stretch of its stem, turns to lie along the ground pointing away from the trunk, and flattens into a low band, its twigs pressed down into the grass rather than standing up off it, with a soft shadow under it. Its foot is snapped: bark round a pale, splintered core, as broken wood shows. A short stub stays on the tree where it joined, snapped the same way.
 - **Placed by side.** A piece lies on the side of the trunk it grew on, the lowest joint nearest the trunk, side by side outwards.
 - **Still.** Fallen wood doesn't sway.
-- **Labels and Details as before.** A fallen page's label is muted like any pending page; a click opens it, and Details says "Couldn't get in" or why the picture failed.
+- **Labels and Details as before.** A fallen page's label is muted like any pending page, and sits at the end of its stem where it can, so its tick never runs along the wood; a click opens it, and Details says "Couldn't get in" or why the picture failed.
 
 ### In a pot: what no link leads to
 
 In the open journey, a page **pictured, but that no pictured page links to** (`reach` is `null`), and that has no page under it a person can reach:
 
 - **One pot per branch.** The highest such page stands in a pot with every page under it. A branch with a reachable page under it stays on the tree, so a vein is never in a pot.
-- **In leaf, upright.** The page keeps its leaves, since it has a picture. Its stem stands up out of a slate pot, tall enough that its leaves clear the rim, and sways in the wind from its own foot.
+- **In leaf, upright.** The page keeps its leaves, since it has a picture. Its stem stands up out of a slate pot, tall enough that its leaves clear the rim, and sways in the wind from its own foot. The pot is shaded as the tree is, lit from the right, with a rolled rim and soil inside.
 - **Beyond the fallen.** Pots stand past the fallen pieces, on whichever side has more room.
 - **Not when nothing is reached.** A journey with no page reached at all (pictures from before links were kept, or a Home that didn't open) pots nothing: the whole tree would otherwise stand in pots.
 
 ### The card
 
 Hovering a page on the ground, or focusing its label, opens a **card** beside it. It replaces the hover picture for that page, and takes the pointer: it stays while the pointer moves onto it. Tab reaches the label, then the card's buttons.
+
+The card reads top to bottom: why, in small capitals beside a hollow ring (a filled dot for a pot, whose page has a picture), over the page's name; the note; then, under a hairline, what mends it: one dark button that leads, anything else quieter beside it (**Sign in as someone else** a text button in the accent, **Ask an agent** outlined), and in a saved file the command in a code well with **Copy** at its end. A fallen page's card hangs below the grass, so the branch it is about stays in view; a potted page's stands beside its label, clear of the pot, where there is room. Either goes above the label when the screen has no room below.
 
 | Case | Card | What happens |
 |---|---|---|
@@ -51,8 +53,8 @@ Hovering a page on the ground, or focusing its label, opens a **card** beside it
 | Picture failed, or sent elsewhere | **Try again**, and **Ask an agent** where agents are on | Pictures that branch again now |
 | In a pot | "No link here yet", "Opens only by its address", **Ask an agent** where agents are on, else "No pictured page links here yet. Ask your agent for a page that does." | The agent's request: "Add a link to Changelog (/changelog) from the page where people would look for it." |
 
-- **The fallen card's buttons are in Details too**, under **Next:**, so a phone, which can't hover, has them. A potted page's Details already says **Reached** "Only by its address: no page links here" and has its own **Ask an agent**.
-- **While a sign-in waits** the card reads "Sign in in the Chrome window that just opened…" and a line of light runs along the grass under the fallen branch. Five minutes without a sign-in: "No signed-in local session was detected within five minutes", and the branch stays down.
+- **The fallen card's buttons are in Details too**, in one block with the **Next:** line, or with the Note ("Note: Went to /login instead") when Next has nothing to add, so a phone, which can't hover, has them and the button never stands alone. A potted page's Details already says **Reached** "Only by its address: no page links here" and has its own **Ask an agent**.
+- **While a sign-in waits** the card reads "Sign in in the Chrome window that just opened…" beside a softly beating dot in the accent, and a faint line of light lies along the grass under the fallen branch, a brighter stretch running along it outwards (still, with reduced motion). Five minutes without a sign-in: "No signed-in local session was detected within five minutes", and the branch stays down.
 - **Then everything that failed runs again on its own.** Once a sign-in is saved, the garden pictures again every page of that journey and every broken page in every journey: picture, parts and links. **Try again** does the same for its branch.
 - **Back on the tree.** A page that now opens rises back to its stub and comes into leaf; one that still fails stays down, its card giving the new reason. A sign-in started from Visitor switches Who to the journey it saved. A potted page is planted on the tree, vein and all, once a picture pass sees a link to it.
 - **Where it can't run.** A saved garden file, or a garden in an app builder's preview, has no Chrome window to open: the card gives the command (`vibegarden signin member`) with **Copy**.
@@ -91,4 +93,4 @@ With a page to aim for, the saved state is then checked once: a browser with it 
 
 ## Words
 
-Added to the table in AGENTS.md first: **Sign in**, **Sign in again**, **Sign in as someone else**, **Try again**; "Sign in in the Chrome window that just opened…", "Signed in. Taking the pictures again…"; the card's aria label "<page>: couldn’t get in" or "<page>: no picture"; for a pot, "No link here yet", "Opens only by its address", the aria label "<page>: no link here yet", and the agent's request.
+Added to the table in AGENTS.md first: **Sign in**, **Sign in again**, **Sign in as someone else**, **Try again**; "Sign in in the Chrome window that just opened…", "Signed in. Taking the pictures again…"; the card's aria label "<page>: couldn’t get in" or "<page>: no picture"; in Details, the Note over a button as "Note: Went to /login instead"; for a pot, "No link here yet", "Opens only by its address", the aria label "<page>: no link here yet", and the agent's request.
