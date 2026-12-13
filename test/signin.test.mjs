@@ -8,7 +8,7 @@ import { createServer } from "node:http";
 import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { borrowedState, dropBorrowed, opensWith, openSignin, parseSigninArgs, saveBorrowed, savedRoles, signin, SIGNIN_CLOSED, SIGNIN_NONE } from "../src/signin.mjs";
+import { borrowedState, dropBorrowed, opensWith, openSignin, parseSigninArgs, profileDir, saveBorrowed, savedRoles, signin, SIGNIN_CANCELLED, SIGNIN_CLOSED, SIGNIN_NONE } from "../src/signin.mjs";
 import { isRenewal } from "../src/guard.mjs";
 import { launchBrowser } from "../src/browser.mjs";
 import { createFrameProxy } from "../src/host/frame.mjs";
@@ -102,6 +102,59 @@ test("the command, with no page to check, counts a form gone and storage kept", 
   // The command opens Home: the person goes to sign in from there
   const result = await openSignin({ repo, app, who: "member", headless: true, waitMs: 20000, onPage: async (page) => { await page.goto(`${app}/login`); await signsInAs("member")(page); } });
   assert.equal(result.opens, null);
+});
+
+test("the garden's Cancel closes the waiting window, and nothing is saved", async (t) => {
+  const { repo, app, sessions } = await setup(t);
+  const stop = new AbortController();
+  let window = null;
+  const started = Date.now();
+  await assert.rejects(openSignin({ repo, app, who: "member", path: "/admin", headless: true, waitMs: 20000, signal: stop.signal, onPage: (page) => { window = page; setTimeout(() => stop.abort(), 300); } }), { message: SIGNIN_CANCELLED });
+  assert.ok(Date.now() - started < 10000, "the wait ends at once");
+  assert.equal(window.isClosed(), true, "the window is closed");
+  await assert.rejects(stat(join(sessions, "member.json")), { code: "ENOENT" });
+});
+
+test("the window keeps a profile of its own beside the sign-ins, and opens with the app's own sign-in cleared", async (t) => {
+  const { repo, app, sessions } = await setup(t);
+  const year = Math.floor(Date.now() / 1000) + 365 * 24 * 3600;
+  // The first sign-in leaves a provider's cookie in the profile, and the
+  // app's own cookie (at localhost, which every loopback port shares)
+  await openSignin({ repo, app, who: "member", path: "/admin", also: ["/"], headless: true, waitMs: 20000, onPage: async (page) => {
+    await page.context().addCookies([
+      { name: "provider", value: "remembered", domain: "provider.example", path: "/", expires: year },
+      { name: "sid", value: "member", domain: "localhost", path: "/", expires: year },
+      { name: "sid2", value: "member", domain: "127.0.0.1", path: "/", expires: year },
+    ]);
+    await signsInAs("member")(page);
+  } });
+  const profile = profileDir(repo);
+  assert.equal(profile, join(sessions, "..", ".chrome", "my-app"));
+  assert.equal((await stat(profile)).mode & 0o777, 0o700, "kept privately");
+  assert.deepEqual((await savedRoles(repo)).map((r) => r.name), ["member"], "and never taken for a sign-in");
+  // The next window: the provider is remembered, the app's sign-in isn't
+  let seen = null;
+  const result = await openSignin({ repo, app, who: "admin", path: "/admin", headless: true, waitMs: 20000, onPage: async (page) => {
+    const cookies = await page.context().cookies();
+    seen = { token: await page.evaluate((k) => localStorage.getItem(k), TOKEN), names: cookies.map((c) => c.name).sort() };
+    await signsInAs("admin")(page);
+  } });
+  assert.deepEqual(seen, { token: null, names: ["provider"] });
+  assert.equal(result.opens, true);
+  const state = JSON.parse(await readFile(result.file, "utf8"));
+  assert.equal(state.origins.find((o) => o.origin === app)?.localStorage.find((e) => e.name === TOKEN)?.value, "admin", "the sign-in made now, never the last one");
+});
+
+test("a profile in use by another window gives way to a window without it", async (t) => {
+  const { repo, app } = await setup(t);
+  const { chromium } = await import("playwright");
+  // As Chrome answers while another window holds the profile (the
+  // bundled headless shell shares a profile without a word)
+  let tried = 0;
+  const busy = { launch: (options) => chromium.launch(options), launchPersistentContext: async () => { tried++; throw new Error("browserType.launchPersistentContext: Failed to create a ProcessSingleton for your profile directory."); } };
+  const result = await openSignin({ repo, app, who: "admin", path: "/admin", headless: true, waitMs: 20000, chromium: busy, onPage: signsInAs("admin") });
+  assert.equal(tried, 1);
+  assert.equal(result.opens, true);
 });
 
 // ---------- This browser's own sign-in ---------------------------------------------------------

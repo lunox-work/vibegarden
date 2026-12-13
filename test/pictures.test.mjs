@@ -9,7 +9,7 @@ import { mkdtemp, mkdir, readFile, rm, stat, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createGarden } from "../src/garden.mjs";
-import { PICTURES_FILE, applyPictures, borrowAim, brokenOf, pictureKey, readPictures, takePictures, wantedPictures } from "../src/pictures.mjs";
+import { PICTURES_FILE, applyPictures, borrowAim, brokenOf, dropShots, pictureKey, readPictures, takePictures, wantedPictures, withParts } from "../src/pictures.mjs";
 
 const at = (s) => new Date(Date.UTC(2026, 11, 10, 12, 0, s)).toISOString();
 const pageNode = (path, extra = {}) => ({ id: `route:guest:${path}`, type: "page", role: "guest", path, label: path, status: "source-only", reason: null, evidence: [{ kind: "source", file: "src/App.tsx" }], ...extra });
@@ -110,6 +110,22 @@ test("this browser's sign-in goes to the first signed-in user while it has none,
   assert.deepEqual(borrowAim(graph("ok", { borrowed: true }), p), { who: "member", paths: ["/dashboard"] });
   assert.equal(borrowAim(graph("ok"), p), null, "one made in a window of its own that gets in is the person's");
   assert.equal(borrowAim(graph("none"), new Map([[pictureKey("guest", "/auth"), { role: "guest", path: "/auth", status: "gate", at: at(10) }]])), null, "the sign-in page alone judges nothing");
+});
+
+test("another signed-in user takes this browser's sign-in by name, judged by its own pages: stopped ones, then its area's, then the rest, never a pattern or the sign-in page", () => {
+  const page = (role, path) => ({ type: "page", role, path });
+  const graph = (signin, extra = {}) => ({
+    roles: [{ name: "guest", kind: "account" }, { name: "member", kind: "account", signin: "ok" }, { name: "owner", kind: "context", user: "member" }, { name: "admin", kind: "account", signin, ...extra }],
+    nodes: [page("member", "/"), page("member", "/dashboard"), ...["/", "/dashboard", "/login", "/admin/users", "/admin", "/admin/:id"].map((p) => page("admin", p))],
+    edges: [],
+  });
+  assert.deepEqual(borrowAim(graph("none"), new Map(), "admin"), { who: "admin", paths: ["/admin", "/admin/users", "/", "/dashboard"] });
+  const stopped = new Map([[pictureKey("admin", "/dashboard"), { role: "admin", path: "/dashboard", status: "redirected", landed: "/login", at: at(10) }]]);
+  assert.deepEqual(borrowAim(graph("out"), stopped, "admin").paths, ["/dashboard", "/admin", "/admin/users", "/"], "its own pages stopped at sign-in first");
+  assert.equal(borrowAim(graph("ok"), new Map(), "admin"), null, "one made in a window of its own is the person's");
+  assert.equal(borrowAim(graph("none"), new Map(), "owner"), null, "a state of a user has no sign-in of its own");
+  assert.equal(borrowAim(graph("none"), new Map(), "nobody"), null);
+  assert.equal(borrowAim(graph("none"), new Map()), null, "with no who, the first signed-in user's, as before");
 });
 
 test("a pattern page that failed for what may pass is tried again at the address a link gave it", () => {
@@ -590,9 +606,14 @@ test("in a real browser: each page at desktop size, a pattern page by a link, an
     const e = last.get(p);
     assert.deepEqual(Object.keys(e.profiles), ["desktop"], p);
     for (const shot of Object.values(e.profiles)) {
-      assert.match(shot, /^shots\/live-guest-/);
-      assert.ok((await stat(join(out, shot))).size > 0, shot);
+      assert.match(shot, /^shots\/live-guest-.*\.jpg$/, "a JPEG");
+      const bytes = await readFile(join(out, shot));
+      assert.deepEqual([...bytes.subarray(0, 3)], [0xff, 0xd8, 0xff], `${shot} is a JPEG inside too`);
     }
+    // Its parts are a file beside it, never inside the entry
+    assert.equal(e.elements, undefined, p);
+    assert.equal(e.parts.desktop, e.screenshot.replace(/\.jpg$/, ".parts.json"), p);
+    assert.ok(Array.isArray(JSON.parse(await readFile(join(out, e.parts.desktop), "utf8")).items), p);
   }
   assert.equal(got.length, paths.length, "each page once");
   assert.deepEqual(posts, [], "the writes guard dropped the beacon");
@@ -623,4 +644,65 @@ test("a save to a host in settings.writeHosts is never sent while a picture is t
   assert.ok(!log.includes("POST api.localhost /rest/v1/views"), `the listed host's save was dropped at every size (${log.join(", ")})`);
   assert.ok(log.includes("POST api.localhost /auth/v1/token"), "a request named in settings.reads goes through");
   assert.ok(log.includes("POST other.localhost /rest/v1/notes"), "a host the guard doesn't cover isn't stopped");
+});
+
+test("in a real browser: a page is pictured once it is quiet, waiting for what it still loads but not for a connection it keeps open", { timeout: 120000 }, async (t) => {
+  const html = (body) => `<!doctype html><html><head><title>t</title></head><body>${body}</body></html>`;
+  const streams = new Set();
+  const server = createServer((req, res) => {
+    // Kept open: an event stream, by EventSource and by fetch
+    if (req.url === "/live" || req.url === "/answer") { res.writeHead(200, { "content-type": "text/event-stream" }); res.write("data: hi\n\n"); streams.add(res); return; }
+    if (req.url === "/api/slow") { setTimeout(() => { res.writeHead(200, { "content-type": "application/json" }); res.end(JSON.stringify({ text: "Loaded late" })); }, 700); return; }
+    res.writeHead(200, { "content-type": "text/html" });
+    if (req.url === "/streaming") res.end(html('<h1>Streaming</h1><script>new EventSource("/live"); fetch("/answer").then((r) => r.body.getReader().read());</script>'));
+    else if (req.url === "/slow") res.end(html('<h1>Slow</h1><p id="p">Loading</p><script>fetch("/api/slow").then((r) => r.json()).then((d) => { document.getElementById("p").textContent = d.text; });</script>'));
+    else res.end(html("<h1>Home</h1>"));
+  });
+  await new Promise((done) => server.listen(0, "127.0.0.1", done));
+  t.after(() => { for (const s of streams) s.destroy(); server.close(); });
+  const out = await mkdtemp(join(tmpdir(), "vibegarden-pictures-quiet-"));
+  t.after(() => rm(out, { recursive: true, force: true }));
+  const took = {}, began = {};
+  const got = await takePictures({
+    baseUrl: `http://127.0.0.1:${server.address().port}`, out, routes: [{ path: "/streaming" }, { path: "/slow" }], pagesAtOnce: 1,
+    targets: [{ role: "guest", path: "/streaming", url: "/streaming" }, { role: "guest", path: "/slow", url: "/slow" }],
+    onTaking: ({ path }) => { if (path) began[path] = Date.now(); }, onPicture: (e) => { took[e.path] = Date.now() - began[e.path]; },
+  });
+  const by = Object.fromEntries(got.map((e) => [e.path, e]));
+  assert.equal(by["/streaming"].status, "captured");
+  assert.ok(took["/streaming"] < 1700, `the open connections don't hold the picture to the 2 s limit (${took["/streaming"]} ms)`);
+  assert.match(by["/slow"].summary, /Loaded late/, "a request still loading is waited for");
+});
+
+test("parts kept inside an older pictures.json move to files of their own, and a saved file reads them back in", async (t) => {
+  const out = await mkdtemp(join(tmpdir(), "vibegarden-pictures-parts-"));
+  t.after(() => rm(out, { recursive: true, force: true }));
+  await mkdir(join(out, "shots"));
+  const map = { viewport: [1280, 800], items: [{ box: [0, 0, 10, 10], kind: "Button", name: "Go" }] };
+  await writeFile(join(out, "shots/live-guest-1-a-desktop.png"), "png");
+  await writeFile(join(out, "shots/old-home.png"), "png");
+  await writeFile(join(out, PICTURES_FILE), JSON.stringify({ version: 1, pages: [
+    captured("/", { screenshot: "shots/live-guest-1-a-desktop.png", profiles: { desktop: "shots/live-guest-1-a-desktop.png" }, elements: { desktop: map } }),
+    captured("/old", { screenshot: "shots/old-home.png", profiles: { desktop: "shots/old-home.png" }, elements: { desktop: map } }),
+  ].map((p) => ({ role: "guest", ...p })) }));
+  const read = await readPictures(out);
+  const home = read.get(pictureKey("guest", "/"));
+  assert.equal(home.elements, undefined, "out of the entry");
+  assert.deepEqual(home.parts, { desktop: "shots/live-guest-1-a-desktop.parts.json" });
+  assert.deepEqual(JSON.parse(await readFile(join(out, home.parts.desktop), "utf8")), map);
+  assert.deepEqual(read.get(pictureKey("guest", "/old")).elements, { desktop: map }, "a picture that isn't the garden's own keeps its parts inside");
+
+  // The live graph names the file; a saved one carries the parts, in a copy
+  const graph = applyPictures(graphOf(pageNode("/"), pageNode("/old")), read);
+  const ev = (g, path) => g.nodes.find((n) => n.path === path).evidence.find((e) => e.kind === "browser");
+  assert.deepEqual([ev(graph, "/").parts, ev(graph, "/").elements], [{ desktop: "shots/live-guest-1-a-desktop.parts.json" }, undefined]);
+  const saved = await withParts(graph, out);
+  assert.deepEqual([ev(saved, "/").parts, ev(saved, "/").elements], [undefined, { desktop: map }]);
+  assert.deepEqual(ev(saved, "/old").elements, { desktop: map });
+  assert.equal(ev(graph, "/").elements, undefined, "the live graph is left as it was");
+
+  // A picture taken again takes its parts file with it
+  await dropShots(out, home, { ...home, screenshot: "shots/live-guest-1-b-desktop.jpg", profiles: { desktop: "shots/live-guest-1-b-desktop.jpg" }, parts: {} });
+  await assert.rejects(stat(join(out, "shots/live-guest-1-a-desktop.parts.json")));
+  await assert.rejects(stat(join(out, "shots/live-guest-1-a-desktop.png")));
 });

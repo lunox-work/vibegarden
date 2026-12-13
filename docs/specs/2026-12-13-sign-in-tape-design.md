@@ -4,6 +4,8 @@ Status: built 13 December 2026 (unreleased), but for three parts under "Left for
 
 Since then (14 December): the chip that said this browser's sign-in was in use, with **Don’t use it**, is gone. A sign-in taken from this browser is said nowhere on the garden: the tape goes and the pages come into leaf. `signin/drop` stays in the host, with no button on the garden; **Use this browser’s sign-in** still shows on the tape for an app where taking was turned off before. `VIBEGARDEN_BORROW=0` turns taking off.
 
+Since then (14 December, [fewer clicks](2026-12-14-fewer-clicks-design.md)): the bubble on the app's pages hands this browser's sign-in over too, with the token from `status.json`, so a renewed sign-in is followed with only the app's tab open and none is needed to open the garden first. A second account's tape has **Sign in** (the window, which is "as someone else") and **Use this browser’s sign-in**, judged by that account's own pages; once taken, its copy follows the browser's as the first's does. The trip in the same tab through the bubble is still not built.
+
 ## Why
 
 A tree without leaves because no one signed in is the most common thing a first garden shows. Three things make it worse than it need be:

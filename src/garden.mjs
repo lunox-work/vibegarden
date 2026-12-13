@@ -23,6 +23,7 @@ import { readdir as listDir, stat } from "node:fs/promises";
 import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { scanRepository } from "./scan.mjs";
 import { buildGraph } from "./graph.mjs";
+import { areaOf } from "./journeys.mjs";
 import { loadSettings } from "./settings.mjs";
 import { defaultOut, suitePaths } from "./suite-paths.mjs";
 import { readChanges } from "./last-change.mjs";
@@ -172,7 +173,9 @@ export function createGarden({
     let fresh = drawn(journeys);
     // A visitor stopped at sign-in is a signed-in user seen by the browser:
     // with none found in the code or saved, Member joins, needing a sign-in
-    const someone = fresh.roles.some((r) => r.kind === "account" && r.name !== "guest");
+    // An area's account (Admin) isn't one: a visitor is stopped outside it
+    const areas = new Set((scan?.routes ?? []).map((r) => areaOf(r.path)).filter(Boolean));
+    const someone = fresh.roles.some((r) => r.kind === "account" && r.name !== "guest" && !areas.has(r.name));
     if (!someone && [...pictures.values()].some((p) => p.role === "guest" && stoppedAtSignin(p))) fresh = drawn([...journeys, { name: "member" }]);
     graph = applyPictures(fresh, pictures, { saved: signedInAs, borrowed: borrowedAs });
     if (borrowingOff) graph.borrowing = "off";
@@ -554,7 +557,7 @@ export function createGarden({
     appAddress,
     // The journey this browser's own sign-in would go to and the pages it
     // is judged by ({ who, paths }), or null (borrowAim in pictures.mjs)
-    borrowAim: () => (graph && !closed ? borrowAim(graph, pictures) : null),
+    borrowAim: (who = null) => (graph && !closed ? borrowAim(graph, pictures, who) : null),
     reset,
     retakePictures,
     // The picture browser was made ready after the garden began (the

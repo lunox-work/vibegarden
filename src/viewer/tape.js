@@ -142,8 +142,16 @@ async function tapeWindow(name) {
   if (!answer.ok && say) mendTell(say, answer.message ?? MEND_WORDS.noWindow);
   return answer;
 }
-// Whether a journey's tape offers this browser's sign-in by name
-const tapeUses = (name) => !!LIVE?.take && graph.borrowing === "off" && borrowRole()?.name === name;
+// Whether a journey's tape offers this browser's sign-in by name: the
+// first signed-in user's once the person said not to use it (it is taken
+// with no click otherwise), any other signed-in user's always, since the
+// garden can't tell whose the browser's is
+const tapeUses = (name) => {
+  if (!LIVE?.take) return false;
+  if (borrowRole()?.name === name) return graph.borrowing === "off";
+  const r = graph.roles.find((x) => x.name === name);
+  return !!r && r.kind !== "context" && r.name !== "guest";
+};
 function renderTapes() {
   const trees = garden ? garden.trees.filter((t) => taped(t.role)) : [];
   const keyOf = (t) => JSON.stringify([t.role, t.user, t.label, graph.roles.find((r) => r.name === t.role)?.signin, !!LIVE?.mend, tapeUses(t.role)]);
@@ -190,7 +198,7 @@ function renderTapes() {
           use.addEventListener("click", async (e) => {
             e.stopPropagation();
             use.disabled = true;
-            const answer = await borrowOffer({ use: true, again: true });
+            const answer = await borrowOffer({ use: true, again: true, who: t.role });
             use.disabled = false;
             if (!answer?.took) mendTell(say, BORROW_WORDS.refused(t.user));
           });
