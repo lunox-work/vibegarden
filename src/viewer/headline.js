@@ -64,11 +64,11 @@ renderHeadline();
 // open page the footer says it
 function renderGrowing() {
   // Looked up here: renderHeadline runs before this part has finished
-  const growingChip = $("growing"), on = !!liveStage && !takingShown;
+  const growingChip = $("growing"), on = !!liveStage && !takingShown.size;
   // It goes only after a moment without a stage, so the gap between
   // reading the code and the first picture doesn't blink it
   clearTimeout(renderGrowing.off);
-  if (!on) { renderGrowing.off = setTimeout(() => growingChip.classList.remove("on"), takingShown ? 0 : 400); return; }
+  if (!on) { renderGrowing.off = setTimeout(() => growingChip.classList.remove("on"), takingShown.size ? 0 : 400); return; }
   growingChip.classList.add("on");
   growingChip.querySelector("span").textContent = liveStage;
   const p = liveTaking, bar = growingChip.querySelector(".bar");
@@ -83,7 +83,7 @@ function placeGrowing() {
   if (!growingChip.classList.contains("on")) return;
   const g = toScreen(0, 0), half = growingChip.offsetWidth / 2 + 8;
   const x = clamp(g.x, free.x0 + half, Math.max(free.x0 + half, free.x1 - half));
-  const y = clamp(g.y + 18, free.y0 + 8, Math.max(free.y0 + 8, free.y1 - growingChip.offsetHeight - 8));
+  const y = clamp(g.y + 18, free.y0 + 8, Math.max(free.y0 + 8, free.y1 - growingChip.offsetHeight - 8 - borrowedRoom()));
   growingChip.style.left = `${Math.round(x)}px`;
   growingChip.style.top = `${Math.round(y)}px`;
 }

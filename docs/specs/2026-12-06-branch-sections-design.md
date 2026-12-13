@@ -7,6 +7,8 @@ Since then: the accent this record calls gold is indigo (`src/viewer/theme.js`).
 
 Since then: on 2026-12-12 leaves, folded clusters, the replay and its card were set aside ([the stash](../../stash/README.md)). A section is still a page's stretch of wood; a click on it, or on its label, opens the page's picture, and nothing zooms in on a section.
 
+Since then: on 2026-12-13 the hover and the click moved off the wood onto a node at the end of each page's stem, with a 14 px target round it; the section still lights as below when its node is hovered ([nodes](2026-12-13-tree-nodes-design.md)).
+
 The model's geometry does not change; this is a viewer change.
 
 ## Why

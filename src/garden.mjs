@@ -21,8 +21,8 @@ import { buildGraph } from "./graph.mjs";
 import { loadSettings } from "./settings.mjs";
 import { defaultOut, suitePaths } from "./suite-paths.mjs";
 import { readChanges } from "./last-change.mjs";
-import { savedRoles } from "./signin.mjs";
-import { PICTURES_STAGE, applyPictures, dropShots, pictureKey, readPictures, takePictures as takePicturesInBrowser, wantedPictures, writePictures } from "./pictures.mjs";
+import { borrowOff, savedRoles } from "./signin.mjs";
+import { PICTURES_STAGE, applyPictures, borrowAim, dropShots, pictureKey, readPictures, stoppedAtSignin, takePictures as takePicturesInBrowser, wantedPictures, writePictures } from "./pictures.mjs";
 import { isLocalUrl } from "./util.mjs";
 
 export const STAGES = { code: "Reading the code…" };
@@ -74,8 +74,19 @@ export function createGarden({
   let scan = null, paths = null, settings = {}, settingProblems = [], changes = null;
   // The role config's journeys, then each saved sign-in it doesn't name
   let journeys = configRoles;
+  // The names with a saved sign-in: a signed-in user's journey without one
+  // needs it (signinOf in src/pictures.mjs)
+  let signedInAs = new Set();
+  // Those whose sign-in is a copy of the person's own browser's, and
+  // whether the person said not to take it (src/host/take.mjs)
+  let borrowedAs = new Set(), borrowingOff = false;
+  const borrowedOf = (saved) => new Set(saved.filter((s) => s.borrowed).map((s) => s.name));
+  const sameSet = (a, b) => a.size === b.size && [...a].every((x) => b.has(x));
   async function readJourneys() {
     const saved = await savedRoles(repo).catch(() => []);
+    signedInAs = new Set(saved.map((s) => s.name));
+    borrowedAs = borrowedOf(saved);
+    borrowingOff = await borrowOff(repo).catch(() => false);
     journeys = [...configRoles, ...saved.filter((s) => !configRoles.some((c) => c.name === s.name)).map(({ name }) => ({ name }))];
   }
   // Pictures asked for again, taken first in the next pass
@@ -111,8 +122,13 @@ export function createGarden({
   // The garden's own pictures: what each page showed, the pass under way,
   // and its progress line, shown in the footer once the stages are done
   let pictures = new Map(), picturing = null, again = false, pictureTimer = null, pictureStage = null, pictureUrl = null, noBrowser = false;
-  // The pass under way, for the tree: the page being pictured (its node id)
-  // and the count, or null between passes
+  // The pages a journey opened at some time, by pictureKey: kept apart from
+  // the pictures, since a page taken again loses its entry first
+  const openedOnce = new Set();
+  const noteOpened = () => { for (const [key, p] of pictures) if (p.status === "captured" || p.opened) openedOnce.add(key); };
+  // The pass under way, for the tree: the pages being pictured now, every
+  // journey's and every branch's at once (pages, their node ids; page, the
+  // latest of them), and the count, or null between passes
   let taking = null;
 
   const shownStage = () => stage ?? pictureStage;
@@ -141,7 +157,14 @@ export function createGarden({
 
   // The pages from the code, with the pictures the garden has of them
   function build() {
-    graph = applyPictures(buildGraph({ repoName: name, scan, configRoles: journeys, out, lastChanges: changes?.pages, behindChanges: changes?.behind }), pictures);
+    const drawn = (roles) => buildGraph({ repoName: name, scan, configRoles: roles, out, lastChanges: changes?.pages, behindChanges: changes?.behind });
+    let fresh = drawn(journeys);
+    // A visitor stopped at sign-in is a signed-in user seen by the browser:
+    // with none found in the code or saved, Member joins, needing a sign-in
+    const someone = fresh.roles.some((r) => r.kind === "account" && r.name !== "guest");
+    if (!someone && [...pictures.values()].some((p) => p.role === "guest" && stoppedAtSignin(p))) fresh = drawn([...journeys, { name: "member" }]);
+    graph = applyPictures(fresh, pictures, { saved: signedInAs, borrowed: borrowedAs });
+    if (borrowingOff) graph.borrowing = "off";
     // A setting that was left out is said, not only logged: a bad writeHosts
     // would otherwise let the picture browser save without anyone knowing
     if (settingProblems.length) graph.settingProblems = [...settingProblems];
@@ -173,7 +196,7 @@ export function createGarden({
     await readJourneys();
     // The settings are in the app's folder, which reading the code finds
     await readSettings(tl);
-    if (saved) pictures = await saved;
+    if (saved) { pictures = await saved; noteOpened(); }
     if (gen !== generation) return graph;
     build();
     step(tl, "tree", "Tree drawn (pages)", { mark: true });
@@ -204,7 +227,10 @@ export function createGarden({
       const baseUrl = await appAddress();
       if (!baseUrl) return;
       const accounts = new Set(graph.roles.filter((r) => r.kind !== "context").map((r) => r.name));
-      const sessions = Object.fromEntries((await savedRoles(repo)).filter((r) => accounts.has(r.name) && r.name !== "guest").map((r) => [r.name, r.storageState]));
+      const savedNow = await savedRoles(repo);
+      // A sign-in saved or removed since the tree was drawn (vibegarden signin in a terminal)
+      if (savedNow.length !== signedInAs.size || savedNow.some((r) => !signedInAs.has(r.name)) || !sameSet(borrowedOf(savedNow), borrowedAs)) { signedInAs = new Set(savedNow.map((r) => r.name)); borrowedAs = borrowedOf(savedNow); build(); publish(); }
+      const sessions = Object.fromEntries(savedNow.filter((r) => accounts.has(r.name) && r.name !== "guest").map((r) => [r.name, r.storageState]));
       const wanted = wantedPictures(graph, pictures, { roles: ["guest", ...Object.keys(sessions)].filter((r) => accounts.has(r) || r === "guest") });
       const asked = (t) => Number(!first.has(pictureKey(t.role, t.path)));
       const targets = wanted.sort((a, b) => asked(a) - asked(b));
@@ -226,20 +252,27 @@ export function createGarden({
       const launching = step(tl, "browser", "Starting the browser");
       open.push(launching);
       let desktop = null;
+      // The page in progress in each tab, every journey's; it stays named
+      // until that tab's next one starts, so the tree doesn't blink between
+      // them
+      const inFlight = new Map();
+      const takingNow = (done, total) => ({ page: [...inFlight.values()].at(-1) ?? null, pages: [...inFlight.values()], done, total });
       await takePictures({
-        baseUrl, targets, out, root: scan?.app ? [repo, join(repo, scan.app)] : repo, settings, sessions, routes: scan?.routes ?? [],
+        baseUrl, targets, out, root: scan?.app ? [repo, join(repo, scan.app)] : repo, settings, sessions, borrowed: [...borrowedAs], routes: scan?.routes ?? [],
         stopped: gone,
-        onTaking: ({ role, path }) => {
+        onTaking: ({ role, path, tab = role }) => {
           if (gone()) return;
-          const page = graph?.nodes.find((n) => n.type === "page" && n.role === role && n.path === path)?.id ?? null;
-          taking = { page, done: taking?.done ?? 0, total: taking?.total ?? 0 };
+          const page = path == null ? null : graph?.nodes.find((n) => n.type === "page" && n.role === role && n.path === path)?.id ?? null;
+          // Moved to the end, so page names the latest to start
+          inFlight.delete(tab);
+          if (page) inFlight.set(tab, page);
+          if (!taking && path == null) return;
+          taking = takingNow(taking?.done ?? 0, taking?.total ?? 0);
           publish();
         },
         onProgress: (done, total, kind) => {
           if (gone()) return;
-          // The page just pictured stays named until the next one starts,
-          // so the tree doesn't blink between them
-          taking = done < total ? { page: taking?.page ?? null, done, total } : null;
+          taking = done < total ? takingNow(done, total) : null;
           if (!desktop) { launching.done(); desktop = step(tl, "desktop", "Pictures at desktop size", { detail: `0 of ${total}` }); open.push(desktop); lap = performance.now(); }
           else desktop.update(lapsText(laps, done, total));
           pictureStage = done < total ? PICTURES_STAGE(done, total) : null;
@@ -250,7 +283,11 @@ export function createGarden({
           if (lap !== null) { const now = performance.now(); laps.push({ path: entry.path, ms: now - lap }); lap = now; }
           log(`picture ${entry.role} ${entry.path}: ${entry.status}${entry.reason ? ` (${entry.reason})` : entry.landed ? ` to ${entry.landed}` : ""}`, entry.status === "failed" ? "warn" : "info");
           const key = pictureKey(entry.role, entry.path), before = pictures.get(key);
-          pictures.set(key, { ...entry, profiles: entry.profiles && { ...entry.profiles }, outcomes: entry.outcomes && { ...entry.outcomes } });
+          // A page this journey opened once and is stopped at sign-in now:
+          // its sign-in ran out (signinOf)
+          if (entry.status === "captured") openedOnce.add(key);
+          const opened = stoppedAtSignin(entry) && openedOnce.has(key) ? { opened: true } : {};
+          pictures.set(key, { ...entry, ...opened, profiles: entry.profiles && { ...entry.profiles }, outcomes: entry.outcomes && { ...entry.outcomes } });
           build();
           publish();
           const kept = new Map(pictures);
@@ -350,6 +387,7 @@ export function createGarden({
     settings = {};
     settingProblems = [];
     pictures = new Map();
+    openedOnce.clear();
     pictureStage = null;
     noBrowser = false;
     started = start(tl);
@@ -368,6 +406,7 @@ export function createGarden({
     await settle(tl);
     if (clean) await clean((id, label, opts) => step(tl, id, label, opts));
     pictures = new Map();
+    openedOnce.clear();
     pictureStage = null;
     noBrowser = false;
     build();
@@ -401,7 +440,8 @@ export function createGarden({
     await started;
     await readJourneys();
     build();
-    const broken = graph.nodes.filter((p) => p.type === "page" && p.broken).map((p) => pictureKey(p.role, p.path));
+    // And every page of a signed-in user's journey that was stopped at sign-in
+    const broken = graph.nodes.filter((p) => p.type === "page" && (p.broken || (p.role !== "guest" && stoppedAtSignin(pictures.get(pictureKey(p.role, p.path)))))).map((p) => pictureKey(p.role, p.path));
     log(`signed in: ${graph.roles.map((r) => r.name).join(", ")}`);
     if (!retakePages(broken)) { publish(); schedulePictures(0); }
   }
@@ -426,6 +466,9 @@ export function createGarden({
     // Where the app answers, for the live frame (src/host/frame.mjs): only an
     // address on this machine, else null
     appAddress,
+    // The journey this browser's own sign-in would go to and the pages it
+    // is judged by ({ who, paths }), or null (borrowAim in pictures.mjs)
+    borrowAim: () => (graph && !closed ? borrowAim(graph, pictures) : null),
     reset,
     retakePictures,
     // When each stage began and ended (see newTimeline)

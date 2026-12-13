@@ -340,7 +340,8 @@ async function start(config) {
   process.on("exit", stopAll);
 
   const backend = `http://127.0.0.1:${backendPort}`;
-  run("stand-in backend", ["scripts/lab/backend.mjs", "--port", String(backendPort), "--seed", SEED, "--log", join(LAB, "backend.log")]);
+  const startBackend = () => run("stand-in backend", ["scripts/lab/backend.mjs", "--port", String(backendPort), "--seed", SEED, "--log", join(LAB, "backend.log")]);
+  startBackend();
   const startApp = () => run("app", ["scripts/lab/serve.mjs", "--app", APP, "--port", String(appPort), "--backend", backend], { VIBEGARDEN_DEV: "1", VIBEGARDEN_LAB: LAB });
   let restarting = Promise.resolve();
   const restartApp = (why) => {
@@ -368,6 +369,18 @@ async function start(config) {
     changed.add(name);
     clearTimeout(timer);
     timer = setTimeout(() => { const names = [...changed]; changed = new Set(); restartApp(`src/${names.slice(0, 2).join(", src/")}${names.length > 2 ? ` and ${names.length - 2} more` : ""} changed`); }, 150);
+  });
+  // An edit to the stand-in restarts it (its seed is read on each request)
+  const standIn = join(root, "scripts", "lab", "backend.mjs");
+  let backendTimer = null;
+  watchFile(standIn, { interval: 250 }, (now, before) => {
+    if (now.mtimeMs === before.mtimeMs) return;
+    clearTimeout(backendTimer);
+    backendTimer = setTimeout(async () => {
+      console.log("[lab] scripts/lab/backend.mjs changed: restarting the stand-in backend…");
+      await kill("stand-in backend");
+      startBackend();
+    }, 150);
   });
   // Another lab command moved or reset the app
   if (!existsSync(RESTART)) touchRestart();

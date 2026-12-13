@@ -11,6 +11,7 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const file = join(root, "out", "preview", "sample.html");
 await mkdir(dirname(file), { recursive: true });
 // A few pages carry a change to the code behind them, so the veins show
-const graph = withBackendChanges(await picturedSampleGraph(dirname(file)));
+// Admin has no sign-in yet and Staff's ran out: each tree is taped
+const graph = withBackendChanges(await picturedSampleGraph(dirname(file), { roles: ["member", "guest", "admin", "staff"], needs: { admin: "none", staff: "out" } }));
 await writeFile(file, renderHtml(graph));
 console.log(`Preview: ${file}`);

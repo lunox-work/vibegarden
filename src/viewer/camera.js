@@ -6,16 +6,19 @@ function fitView() {
   const fw = free.x1 - free.x0, fh = free.y1 - free.y0;
   // A phone hides most labels anyway, so the crown gets the width instead
   const narrow = fw < 520;
-  const b = model.bounds, padTop = 34, padSide = narrow ? 10 : 36, padBottom = 30;
-  const k = clamp(Math.min((fw - padSide * 2) / (b.maxX - b.minX + (narrow ? 30 : 160)), (fh - padTop - padBottom) / (b.maxY - b.minY)), 0.25, 2.2);
+  // Room either side for the labels beside the outermost nodes, in screen
+  // pixels since labels don't scale with the tree
+  const b = tapeBounds(model.bounds), padTop = 34, padSide = narrow ? 10 : 36 + 70, padBottom = 30;
+  const k = clamp(Math.min((fw - padSide * 2) / (b.maxX - b.minX + (narrow ? 30 : 0)), (fh - padTop - padBottom) / (b.maxY - b.minY)), 0.25, 2.2);
   // Stand the tree on the ground near the foot of the free area, roots
   // included; on a tall, narrow screen lift it towards the middle so the
   // spare height is not all sky
   const slack = Math.max(0, fh - padTop - padBottom - (b.maxY - b.minY) * k);
   return centreAt({ x: (b.minX + b.maxX) / 2, y: b.minY }, (free.x0 + free.x1) / 2, free.y1 - padBottom - slack * 0.4, k);
 }
-// Where the tree rests: the whole tree
-const treeView = () => fitView();
+// Where the tree rests: the whole tree, or in the garden view the whole
+// garden (garden.js)
+const treeView = () => (gardenView ? gardenFit() : fitView());
 // The camera that puts world point w at screen point (sx, sy) at zoom k
 const centreAt = (w, sx, sy, k) => ({ x: w.x - (sx - W / 2) / k, y: w.y + (sy - H / 2) / k, k });
 // Moves the camera over a time scaled by how far it goes: a longer way takes

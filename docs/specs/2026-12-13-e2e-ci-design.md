@@ -1,6 +1,7 @@
 # A whole run, end to end, in continuous integration
 
 Status: built 13 December 2026 (unreleased).
+Since then: a visitor sent to sign in is the app as built, so Dashboard and Team stay on Visitor's tree, pending; Member joins as a journey that needs a sign-in, its tree taped, and the test signs in from the tape's **Sign in**, through **Use a separate window**, then goes into Member's tree, where Dashboard is opened. Two more runs sign in with no window: a browser already signed in to the app, and one typing into the app's own sign-in over the garden ([sign-in tape](2026-12-13-sign-in-tape-design.md), 2026-12-13).
 
 ## Why
 
@@ -12,9 +13,9 @@ The suite tests each part on its own: the scan, the graph, the pictures with a f
 
 `test/fixtures/e2e-app.mjs` writes a small app into a throwaway folder and serves it. This repository carries no other project's code, so the app is made by the test:
 
-- `src/App.tsx` routes with React Router: Home, Pricing, Blog, Admin, Admin users, Changelog, Broken and Log in. It is committed to git, so each page has a last change.
+- `src/App.tsx` routes with React Router: Home, Pricing, Blog, Dashboard, Team, Changelog, Broken and Log in. It is committed to git, so each page has a last change.
 - A Node server answers each route with plain HTML. Home links to Pricing, Blog and Log in; Pricing links to Blog.
-- `/admin` and `/admin/users` send a visitor without a session cookie to `/login?redirect=…`.
+- `/dashboard` and `/dashboard/team` send a visitor without a session cookie to `/login?redirect=…`.
 - `/login` is a form with an email and a password field. Posting it sets the session cookie and sends the browser back where it was going.
 - `/changelog` opens, and no page links to it.
 - `/broken` answers HTTP 500.
@@ -25,11 +26,11 @@ The suite tests each part on its own: the scan, the graph, the pictures with a f
 2. **The live garden**: the same proxy a bare `vibegarden` keeps live (`startProxy`), on the app. Sign-ins and output go to throwaway folders (`VIBEGARDEN_SESSIONS`, `out`).
 3. **The tree**, once the pictures are taken, as the Visitor:
    - Home, Pricing, Blog and Log in are opened, and reached by links.
-   - Admin, with Admin users, couldn't get in: it went to `/login`, so it falls, why `signin`.
+   - Dashboard, with Team, couldn't get in: it went to `/login`, so it falls, why `signin`.
    - Broken has no picture: it falls, why `failed`.
    - Changelog is pictured but nothing links to it: it stands in a pot.
-4. **The garden in a browser**: the page lists the pages; focusing Admin's label opens its card with **Sign in**.
-5. **Sign in**: pressing it asks the host for the sign-in window. The real window opens, headless, on `/admin`; the test types the email and password where a person would. The garden sees the sign-in, checks that `/admin` opens with it, saves it readable only by its owner, takes the pictures again, and Who moves to Member, where Admin and Admin users are opened and back on the tree.
+4. **The garden in a browser**: the page lists the pages; focusing Dashboard's label opens its card with **Sign in**.
+5. **Sign in**: pressing it asks the host for the sign-in window. The real window opens, headless, on `/dashboard`; the test types the email and password where a person would. The garden sees the sign-in, checks that `/dashboard` opens with it, saves it readable only by its owner, takes the pictures again, and Who moves to Member, where Dashboard and Team are opened and back on the tree.
 
 ### Continuous integration
 

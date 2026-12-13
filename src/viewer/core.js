@@ -16,8 +16,9 @@
 let graph = JSON.parse(document.getElementById("data").textContent);
 // In a live page, what the garden is doing while it grows ("Reading the code…")
 let liveStage = null;
-// The picture pass under way: { page, done, total } (page: the node id the
-// browser has open), or null
+// The picture pass under way: { pages, done, total, nos } (pages: the node
+// ids the browser has open, in every journey and branch at once; nos: each
+// one's number in the pass), or null
 let liveTaking = null;
 // And what its host wants said, such as the app not running
 let liveNotice = null;
@@ -41,7 +42,10 @@ const plural = (n, one, many = one + "s") => `${n} ${n === 1 ? one : many}`;
 // Grey-brown bark: young wood paler, the trunk dark with age
 const WOOD = { twig: [128, 112, 90], bark: [92, 78, 63], old: [58, 49, 41] };
 
-const stage = $("stage"), canvas = $("tree"), ctx = canvas.getContext("2d");
+const stage = $("stage"), canvas = $("tree");
+// What every part draws on: the stage's canvas, or for a moment a layer of
+// the garden's (garden.js) that is laid over it faded
+let ctx = canvas.getContext("2d");
 const pointsLayer = $("points");
 let W = 0, H = 0, DPR = 1;
 // The journey the viewer opens on: the one chosen last time, while it is

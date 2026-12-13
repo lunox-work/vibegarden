@@ -53,6 +53,73 @@ h1{min-width:0;font-family:var(--sans);font-weight:400;font-size:24px;line-heigh
 /* Stage: the tree fills the window; panels float over it */
 .stage{--tree-motion:.64s;--tree-ease:cubic-bezier(.333333,0,.666667,1);position:absolute;z-index:3;inset:0;overflow:hidden;touch-action:none;cursor:grab;user-select:none;-webkit-user-select:none;transform-origin:top left;clip-path:inset(0);transition:transform var(--tree-motion) var(--tree-ease),clip-path .22s var(--ease-out)}
 .app .stage.on-section{cursor:pointer}
+.app .stage.on-tree{cursor:pointer}
+/* The garden view (garden.js): every tree at once, no page labels; signs
+   name each plot's user and each tree's state, and a tree's sign flies in */
+.app[data-view=garden] .points{opacity:0;visibility:hidden;transition:opacity .2s ease,visibility 0s linear .2s}
+.signs{position:absolute;inset:0;z-index:2;pointer-events:none;transition:opacity .3s ease}
+.app:not([data-view=garden]) .signs,.app[data-mode=replay] .signs,.app[data-tree-moving] .signs{opacity:0;visibility:hidden;transition:opacity .2s ease,visibility 0s linear .2s}
+.sign{position:absolute;left:0;top:0;white-space:nowrap;font-family:var(--sans);line-height:1}
+.sign.tree{pointer-events:auto;display:flex;flex-direction:column;align-items:center;gap:3px;border:0;padding:2px 4px;border-radius:4px;background:transparent;cursor:pointer}
+.sign-who{padding:4px 9px 3px;border-radius:3px;font-size:10px;font-weight:600;letter-spacing:.14em;text-transform:uppercase;color:var(--on-ink);background:color-mix(in srgb,var(--ink-2) 78%,#7d6b57);box-shadow:0 1px 0 color-mix(in srgb,var(--ink) 30%,transparent);transition:background-color .2s ease}
+.sign-state{font-size:12.5px;color:var(--muted);-webkit-text-stroke:3.5px var(--paper-2);paint-order:stroke fill;text-shadow:0 0 6px var(--paper-2);transition:color .2s ease}
+.sign.tree.blocked .sign-state{text-decoration:underline dashed color-mix(in srgb,var(--moss) 40%,transparent);text-underline-offset:3px}
+.sign.tree:is(.hot,:focus-visible) .sign-state{color:var(--ink)}
+.sign.tree:is(.hot,:focus-visible) .sign-who{background:var(--ink)}
+/* Tape round a journey that needs a sign-in (tape.js): the tape itself is
+   on the canvas, on the ground round the tree; over the tree, one Sign in.
+   The box takes no pointer, so the garden still pans and a tree is still
+   flown into; the ask does. --w is the tree's width on screen */
+:root{--tape:#e2ab2c;--tape-ink:#1f2a23}
+:root[data-theme=night]{--tape:#c9982c;--tape-ink:#10160f}
+.tapes{position:absolute;inset:0;z-index:3;overflow:hidden;pointer-events:none;transition:opacity .3s ease}
+.app[data-mode=replay] .tapes,.app[data-tree-moving] .tapes{opacity:0;visibility:hidden;transition:opacity .2s ease,visibility 0s linear .2s}
+.tape{position:absolute;left:0;top:0;width:0;height:0;animation:tape-in .34s var(--ease-out) both}
+.tape[hidden]{display:none}
+@keyframes tape-in{from{opacity:0;scale:.96}}
+.tape-ask{position:absolute;left:0;top:0;translate:-50% -50%;box-sizing:border-box;display:flex;flex-direction:column;align-items:center;gap:6px;width:max-content;max-width:min(264px,calc(100vw - 32px));padding:11px 16px 10px;text-align:center;background:var(--paper-2);border:1px solid var(--line);border-radius:12px;box-shadow:0 1px 0 color-mix(in srgb,var(--card) 60%,transparent) inset,0 2px 6px -3px color-mix(in srgb,var(--shade) 22%,transparent),0 18px 40px -20px color-mix(in srgb,var(--shade) 55%,transparent);pointer-events:auto}
+.tape-go{padding:7px 18px;font-size:13px}
+.tape-why,.tape-say{margin:0;font:12px/1.4 var(--sans);color:var(--muted);text-wrap:balance}
+.tape-say{color:var(--ink-2)}
+.tape-say:empty{display:none}
+.tape-say.waiting::before{content:"";display:inline-block;width:6px;height:6px;margin-right:6px;border-radius:50%;background:var(--accent);vertical-align:1px;animation:growing-dot 1.4s ease-in-out infinite}
+.tape-ask .mend-line{width:100%;box-sizing:border-box}
+/* A tree drawn small: in the garden's view the ask is the button alone,
+   and what it says while a sign-in waits (none on a phone's garden, where
+   it would cover a tree's sign). Without a host there is no button: the
+   tape on the ground says it, and the command is inside the tree */
+.tape.tiny .tape-ask{display:none}
+.app[data-view=garden] .tape.small .tape-ask{padding:5px 7px;border-radius:999px;gap:4px}
+.app[data-view=garden] .tape.small .tape-ask:has(.tape-say:not(:empty)){border-radius:12px;padding:7px 9px}
+.app[data-view=garden] .tape.small .tape-ask:has(.mend-line){display:none}
+.app[data-view=garden] .tape.small .tape-why,.app[data-view=garden] .tape.small .tape-use{display:none}
+.app[data-view=garden] .tape.small .tape-go{padding:5px 14px;font-size:12.5px}
+.tape-use{padding:5px 12px;font-size:12.5px}
+/* The sign-in sheet (sheet.js): the app's own sign-in page in a frame over
+   the garden, with the separate window as the quiet way out */
+.sheet{position:absolute;z-index:40;left:50%;top:50%;translate:-50% -50%;display:flex;flex-direction:column;width:min(460px,calc(100% - 24px));height:min(640px,calc(100% - 88px));overflow:hidden;background:var(--paper-2);border:1px solid var(--line);border-radius:16px;box-shadow:0 2px 6px -3px color-mix(in srgb,var(--shade) 30%,transparent),0 30px 70px -28px color-mix(in srgb,var(--shade) 70%,transparent);animation:sheet-in .28s var(--ease-out) both}
+@keyframes sheet-in{from{opacity:0;translate:-50% calc(-50% + 10px)}}
+.sheet-head{display:flex;align-items:flex-start;gap:12px;padding:14px 12px 12px 18px;border-bottom:1px solid var(--line)}
+.sheet-words{flex:1;min-width:0}
+.sheet .close{display:block;margin:-2px 0 0}
+.sheet-words h2{margin:0;font:600 15px/1.3 var(--sans);color:var(--ink)}
+.sheet-words p{margin:3px 0 0;font:12.5px/1.4 var(--sans);color:var(--muted)}
+.sheet-body{flex:1;min-height:0;display:flex;background:#fff}
+.sheet-frame{flex:1;width:100%;min-height:0;border:0;background:#fff}
+.sheet-away{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:24px;text-align:center;background:var(--paper-2)}
+.sheet-away p{margin:0;font:13.5px/1.45 var(--sans);color:var(--ink-2);text-wrap:balance}
+.sheet-foot{display:flex;align-items:center;justify-content:flex-end;gap:12px;padding:9px 12px 9px 18px;border-top:1px solid var(--line)}
+.sheet-say{flex:1;min-width:0;margin:0;font:12px/1.4 var(--sans);color:var(--ink-2)}
+.sheet-say.waiting::before{content:"";display:inline-block;width:6px;height:6px;margin-right:6px;border-radius:50%;background:var(--accent);vertical-align:1px;animation:growing-dot 1.4s ease-in-out infinite}
+.sheet-window{padding:5px 12px;font-size:12.5px}
+@media(max-width:520px){.sheet{width:calc(100% - 12px);height:calc(100% - 72px);border-radius:14px}}
+@media(prefers-reduced-motion:reduce){.sheet{animation:none}.sheet-say.waiting::before{animation:none}}
+/* Behind the tape the open tree's labels step back */
+.app[data-taped]:not([data-view=garden]) .points{opacity:.55}
+@media(prefers-reduced-motion:reduce){.tape{animation:none}.tape-say.waiting::before{animation:none}}
+.journeys .garden-out{justify-self:start;margin:4px 0 0 38px;padding:4px 10px;font-size:12.5px;border:0;border-radius:999px;background:var(--chip);color:var(--ink);transition:background-color .15s ease}
+.journeys .garden-out[aria-pressed=true]{background:var(--mark)}
+@media(hover:hover){.journeys .garden-out:hover{background-color:var(--chip-hover)}}
 .app .stage.dragging{cursor:grabbing}
 /* The paper glow and grain sit on the app, not the stage, so they stay put
    while the tree shrinks into its button and grows back */
@@ -171,33 +238,38 @@ kbd{font:10px ui-monospace,Menlo,monospace;border:1px solid var(--line);border-b
 .points{position:absolute;inset:0;z-index:2;pointer-events:none}
 /* What the three words mean: all three at rest, the one pointed at in full.
    Two lines held, so the outline under it doesn't jump */
-/* A page is its stretch of wood, drawn and hit on the canvas. Its button
-   sits at the middle of its stem, holds the label and keyboard focus, and
-   lets the pointer through except where its label shows. The label may
-   slide along the stem to a clearer spot (--lx, --ly from labelPass) */
-.pt{position:absolute;z-index:1;left:0;top:0;width:30px;height:30px;margin:-15px 0 0 -15px;border:0;padding:0;background:transparent;pointer-events:none;border-radius:50%;--off:0px;--lx:0px;--ly:0px}
-.pt .tag{position:absolute;left:calc(var(--off) + 23px + var(--lx));top:calc(50% + var(--ly));transform:translateY(-50%);white-space:nowrap;font-family:var(--sans);font-size:13px;line-height:1;color:var(--ink);padding:4px 5px;border-radius:4px;background:transparent;-webkit-text-stroke:3.5px var(--paper-2);paint-order:stroke fill;text-shadow:0 0 6px var(--paper-2),0 0 12px var(--paper-2);opacity:1;transition:opacity .22s ease,transform .18s var(--ease-out),background-color .25s ease,color .25s ease;pointer-events:none}
+/* A page is its node, drawn and hit on the canvas. Its button
+   sits on its node, holds the label and keyboard focus, and lets the
+   pointer through except where its label shows. The label sits level with
+   the node, its box 10px from the node's centre, right or left (LABEL_OFF
+   in points.js) */
+.pt{position:absolute;z-index:1;left:0;top:0;width:30px;height:30px;margin:-15px 0 0 -15px;border:0;padding:0;background:transparent;pointer-events:none;border-radius:50%}
+.pt .tag{position:absolute;left:calc(50% + 10px);top:50%;transform:translateY(-50%);white-space:nowrap;font-family:var(--sans);font-size:13px;line-height:1;color:var(--ink);padding:4px 5px;border-radius:4px;background:transparent;-webkit-text-stroke:3.5px var(--paper-2);paint-order:stroke fill;text-shadow:0 0 6px var(--paper-2),0 0 12px var(--paper-2);opacity:1;transition:opacity .22s ease,transform .18s var(--ease-out),background-color .25s ease,color .25s ease;pointer-events:none}
 /* A pending page is a bare branch, its label a little muted */
 .pt:is(.source-only,.blocked) .tag{color:color-mix(in srgb,var(--ink) 62%,var(--muted))}
-.pt .tag .st{margin-left:6px;font:italic 11.5px/1 var(--sans);text-transform:lowercase}
-/* Page status shows only on hover, focus or selection: the wood already
-   says it (a dotted heart on a pending page), and a tag on every page is noise */
-.pt .tag .st{opacity:0;margin-left:0;font-size:0;transition:opacity .18s ease}
-.pt.selected .tag .st,.pt.hot .tag .st,.pt:focus-visible .tag .st{opacity:1;margin-left:6px;font-size:11.5px}
-.pt .tag .st.observed{color:var(--muted)}.pt .tag .st.source-only,.pt .tag .st.blocked{color:var(--muted)}
-.pt.selected .tag .st{color:var(--on-ink-accent)}
-.pt .tag small{display:none;margin-top:3px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:9.5px;color:var(--muted)}
-.pt.left .tag{left:auto;right:calc(var(--off) + 23px - var(--lx))}
+/* Page status and address show only on hover, focus or selection, on a
+   line under the name and outside its box, so the name never moves: the
+   wood already says the status, and a tag on every page is noise */
+.pt .tag .more{position:absolute;left:5px;top:100%;margin-top:1px;display:flex;align-items:baseline;white-space:nowrap;color:var(--muted);-webkit-text-stroke:3px var(--paper-2);paint-order:stroke fill;text-shadow:0 0 6px var(--paper-2);opacity:0;transform:translateY(-3px);transition:opacity .18s ease,transform .18s var(--ease-out);pointer-events:none}
+.pt.left .tag .more{left:auto;right:5px}
+.pt .tag .st{font:italic 11.5px/1 var(--sans);text-transform:lowercase}
+.pt .tag .sep{margin:0 5px;font-size:11px}
+.pt .tag small{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:9.5px}
+.pt.selected .tag .more,.pt.hot .tag .more,.pt:focus-visible .tag .more{opacity:1;transform:none}
+.pt.selected .tag .more{left:8px}.pt.selected.left .tag .more{left:auto;right:8px}
+.pt.left .tag{left:auto;right:calc(50% + 10px)}
 .pt:not(.quiet) .tag{pointer-events:auto;cursor:pointer}
 .pt.quiet .tag{opacity:0;transform:translateY(-50%) translateX(-4px)}
 .pt.left.quiet .tag{transform:translateY(-50%) translateX(4px)}
 .pt.dim{opacity:.28}
 .pt.selected{z-index:2}
-/* A hovered or focused label grows a status and a path line: it paints over
-   the other labels */
+/* A hovered or focused label paints over the others; while it is hovered
+   they are gone (muteFor in sections.js) */
 .pt.hot,.pt:focus-visible{z-index:2}
-.pt.selected .tag{opacity:1;background:var(--ink);color:var(--on-ink);text-shadow:none;-webkit-text-stroke:0;padding:4px 8px;box-shadow:0 6px 14px -8px color-mix(in srgb,var(--shade) 66.7%,transparent)}.pt.selected .tag small,.pt.hot .tag small,.pt:focus-visible .tag small{display:block}
-.pt.selected .tag small{color:var(--on-ink-muted)}
+/* Its wider padding moves the name out a little, so the pill clears the
+   ring round its node */
+.pt.selected .tag{opacity:1;background:var(--ink);color:var(--on-ink);text-shadow:none;-webkit-text-stroke:0;padding:4px 8px;box-shadow:0 6px 14px -8px color-mix(in srgb,var(--shade) 66.7%,transparent)}
+.pt.selected .tag .more{margin-top:4px}
 .pt.hot .tag,.pt:focus-visible .tag{opacity:1;transform:translateY(-50%)}
 .pt:focus-visible{outline:none}
 /* Peek (peek.js): the page or test picture a click leads to, small, beside
@@ -297,6 +369,13 @@ kbd{font:10px ui-monospace,Menlo,monospace;border:1px solid var(--line);border-b
 .app:not([data-mode=replay]) .line .growing,.app:not([data-mode=replay]) .line .growing + .sep{display:none}
 .growing-chip{position:absolute;z-index:4;left:50%;top:60px;translate:-50% 0;display:flex;align-items:center;gap:8px;max-width:min(440px,calc(100% - 24px));padding:6px 12px 8px 10px;border:1px solid var(--line);border-radius:999px;background:color-mix(in srgb,var(--panel) 92%,transparent);box-shadow:0 10px 26px -18px color-mix(in srgb,var(--shade) 60%,transparent);font:italic 13px/1.2 var(--sans);color:var(--muted);pointer-events:none;opacity:0;visibility:hidden;scale:.96;transition:opacity .3s ease,scale .3s var(--ease-out),visibility 0s linear .3s}
 .growing-chip.on{opacity:1;visibility:visible;scale:1;transition:opacity .3s ease,scale .3s var(--ease-out),visibility 0s}
+/* This browser's own sign-in is in use (borrow.js): said at the foot of the
+   stage, with the way out beside it */
+.borrowed-chip{position:absolute;z-index:4;left:50%;top:auto;translate:-50% 0;display:flex;align-items:center;gap:10px;width:max-content;max-width:min(520px,calc(100% - 24px));padding:5px 6px 5px 14px;border:1px solid var(--line);border-radius:999px;background:color-mix(in srgb,var(--panel) 92%,transparent);box-shadow:0 10px 26px -18px color-mix(in srgb,var(--shade) 60%,transparent);font:12.5px/1.3 var(--sans);color:var(--muted);opacity:0;visibility:hidden;transition:opacity .3s ease,visibility 0s linear .3s}
+.borrowed-chip.on{opacity:1;visibility:visible;transition:opacity .3s ease,visibility 0s}
+.borrowed-chip span{min-width:0;text-wrap:balance}
+.borrowed-chip .borrowed-stop{flex:none;padding:4px 11px;font-size:12px;white-space:nowrap}
+@media(max-width:520px){.borrowed-chip{border-radius:14px;padding:7px 8px 7px 12px}}
 .app[data-mode=replay] .growing-chip{opacity:0;visibility:hidden}
 .growing-chip span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .growing-chip > i{flex:none;width:7px;height:7px;border-radius:50%;background:var(--accent);animation:growing-dot 1.4s ease-in-out infinite}

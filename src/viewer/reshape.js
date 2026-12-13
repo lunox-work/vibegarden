@@ -42,7 +42,7 @@ function reshapeFrame(now) {
   const e = easeInOutCubic(t), early = e < 0.5;
   // A piece on the ground (ground.js): its foot goes down from where it
   // joined, or rises back there
-  const shape = { pos: new Map(), weight: new Map(), theta: new Map(), split: new Map(), foot: new Map(), off: new Map() };
+  const shape = { pos: new Map(), weight: new Map(), theta: new Map(), split: new Map(), foot: new Map(), off: new Map(), rest: new Map() };
   for (const id of fx.to.info.keys()) {
     const a = fx.from.info.get(id), b = fx.to.info.get(id);
     const pa = a ? a.pos : anchorIn(fx.from, id), pb = b.pos;
@@ -54,6 +54,8 @@ function reshapeFrame(now) {
       const fa = a ? (a.lie ? a.lie.foot : a.from) : anchorIn(fx.from, id), fb = b.lie ? b.lie.foot : b.from;
       shape.foot.set(id, { x: lerp(fa.x, fb.x, e), y: lerp(fa.y, fb.y, e) });
       shape.off.set(id, (b.lie ?? a.lie).kind);
+      // Where it rests on a garden's lawn, so its pot fades from there
+      shape.rest.set(id, (b.lie ?? a.lie).rest);
     }
   }
   const m = buildModel(role, shape);

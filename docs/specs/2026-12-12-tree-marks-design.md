@@ -1,6 +1,9 @@
 # Each mark on the tree means one thing
 
 Status: built 12 December 2026 (unreleased).
+Since then: a page without a vein has a node too, in muted ink at the end of its stem, filled once opened and hollow while pending, as its Sitemap dot is, and no leader; the hollow entry ring is gone, its vein still starting a short way up its stem ([nodes](2026-12-13-tree-nodes-design.md), 2026-12-13).
+Since then: with more than one journey the viewer opens on a garden of every journey's tree; between trees, outside any tree, a fence marks another user and stepping stones another state of the same user, and nothing else; in the garden's view of every tree at once no tree draws its nodes ([garden](2026-12-13-garden-design.md), 2026-12-13).
+Since then: one mark is a journey's, not a page's: tape round the tree of a signed-in user's journey that has no sign-in that gets in. It means that and nothing else ([sign-in tape](2026-12-13-sign-in-tape-design.md), 2026-12-13).
 
 ## Why
 

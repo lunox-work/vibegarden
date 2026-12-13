@@ -7,13 +7,14 @@
 // after the label in the tab order. The same buttons are in Details, under
 // Next, for a screen nothing hovers on.
 //
-// - Sent to sign in: Sign in (a Visitor's page, as member), or Sign in again
-//   and Sign in as someone else (a signed-in journey's). The host opens a
+// - Sent to sign in, in a signed-in journey whose sign-in gets into the
+//   rest: Sign in again and Sign in as someone else. The host opens a
 //   Chrome window on this machine, on the page (src/host/mend.mjs); the
 //   person signs in there, and the garden takes every page that failed
-//   again. Started from Visitor, Who moves to the journey it saved.
-// - Sent elsewhere, or no picture: Try again, and Ask an agent where
-//   agents are on.
+//   again. A visitor sent to sign in is the app as built, and a journey
+//   with no sign-in that gets in is asked once, round its tree (tape.js):
+//   neither has a card.
+// - No picture: Try again, and Ask an agent where agents are on.
 // - A saved file or a builder's preview has no window to open: the card
 //   gives the command, with Copy.
 // - In a pot (no link to it): Ask an agent, asking for a link to it, where
@@ -29,9 +30,8 @@ const MEND_WORDS = {
   retrying: "Taking its picture again…",
 };
 // The sign-in under way or last finished, from the host: { who, path,
-// state, opens, message }. mendFrom: the journey the person pressed Sign in
-// on, so Who can follow the sign-in once its pages come in
-let mendLive = null, mendFrom = null;
+// state, opens, message }
+let mendLive = null;
 const mendCard = el("div", "mend");
 mendCard.setAttribute("role", "group");
 // mendQuiet: a card closed with Escape stays closed while its page is
@@ -67,12 +67,13 @@ async function mendCall(action, body) {
 
 // The account a journey signs in as: its own name, or for a context
 // (owner, collaborator) the user it belongs to
-const mendWho = (r) => (r.name === "guest" ? "member" : signinName(r));
+const mendWho = (r) => signinName(r);
 
 // A signed-in journey's page never opened: no sign-in is saved for it yet,
 // so the garden hasn't tried it. In a live garden its first sign-in is a
-// button where the command would be
-const firstSignin = (page) => !page.broken && page.status === "source-only" && !page.reason && page.role !== "guest";
+// button where the command would be. So is a pending page of a journey
+// whose sign-in ran out (tape.js): the journey's trouble, not the page's
+const firstSignin = (page) => !page.broken && page.role !== "guest" && ((page.status === "source-only" && !page.reason) || (page.status !== "observed" && taped(page.role)));
 
 // What mends page n, as an element: its buttons and a line saying how it
 // goes. For the card, Details and an open page's empty frame
@@ -86,17 +87,18 @@ function mendActions(n) {
   const r = graph.roles.find((x) => x.name === page.role) ?? { name: page.role };
   const button = (label, onclick, cls = "") => { const x = el("button", "copy mend-b" + (cls ? " " + cls : ""), label); x.type = "button"; x.onclick = (e) => { e.stopPropagation(); onclick(x); }; return x; };
   const signIn = async (who, from) => {
+    // A journey that needs a sign-in signs in in the garden where it can (sheet.js)
+    if (first && sheetFor(who)) { openSheet(who); return; }
     from.disabled = true;
-    mendFrom = page.role === "guest" ? role : null;
     mendTell(say, MEND_WORDS.waiting, true);
     const answer = await mendCall("signin", { who, path: page.path });
     from.disabled = false;
-    if (!answer.ok) { mendFrom = null; mendTell(say, answer.message ?? MEND_WORDS.noWindow); }
+    if (!answer.ok) mendTell(say, answer.message ?? MEND_WORDS.noWindow);
   };
   if (first || (b.why === "signin" && LIVE?.mend)) {
     const who = mendWho(r);
-    box.append(button(first || r.name === "guest" ? "Sign in" : "Sign in again", (x) => signIn(who, x), "primary"));
-    if (!first && r.name !== "guest") {
+    box.append(button(first ? "Sign in" : "Sign in again", (x) => signIn(who, x), "primary"));
+    if (!first) {
       const other = button("Sign in as someone else", () => {
         other.hidden = true;
         const form = el("form", "mend-other");
@@ -231,6 +233,17 @@ function mendHover(n) {
   mendQuiet = null;
   if (mendable(n)) showMend(n); else if (mendOn) hideMend();
 }
+// Whether the pointer at client (x, y) is on its way to the open card: in
+// the box that holds both its label and the card. A fallen page's card
+// hangs below the grass, so the way there crosses other wood (the trunk,
+// other fallen pages): that wood neither lights nor takes the card, and
+// the card stays for the pointer to reach its buttons (input.js)
+function mendPath(x, y) {
+  const a = mendOn?.el?.firstChild;
+  if (!a?.isConnected || !mendCard.isConnected || !mendCard.classList.contains("on")) return false;
+  const r = a.getBoundingClientRect(), c = mendCard.getBoundingClientRect(), pad = 10;
+  return x >= Math.min(r.left, c.left) - pad && x <= Math.max(r.right, c.right) + pad && y >= Math.min(r.top, c.top) - pad && y <= Math.max(r.bottom, c.bottom) + pad;
+}
 // Focus leaving a label for anywhere but its card
 function mendBlur(id, to) { if (mendOn?.page.id === id && !mendCard.contains(to) && hotSec !== mendOn) hideMend(); }
 mendCard.addEventListener("pointerenter", () => { mendOver = true; clearTimeout(mendTimer); });
@@ -251,24 +264,11 @@ for (const type of ["pointerdown", "click", "wheel", "dblclick"]) mendCard.addEv
 function mendReceive(s) {
   const was = mendLive;
   mendLive = s && typeof s === "object" ? s : null;
-  // The same word again comes with each new graph: the journey a sign-in
-  // saved may be in this one, so Who may follow it now
-  if (JSON.stringify(was) === JSON.stringify(mendLive)) { mendFollow(); return; }
+  if (JSON.stringify(was) === JSON.stringify(mendLive)) return;
   treeNeedsPaint = true;
+  tapeHeard();
   for (const say of document.querySelectorAll(".mend-say")) {
     const page = say.closest(".mend") ? mendOn?.page : selectedPage();
     if (page && mendLive?.path === page.path) mendTell(say, mendSaid(mendLive), mendLive.state === "waiting");
   }
-  if (mendLive?.state !== "done") return;
-  mendFollow();
-}
-// Started from Visitor: once the journey it saved is in the garden, Who
-// moves there, so the person watches its pages come into leaf
-function mendFollow() {
-  if (!mendFrom || mendLive?.state !== "done" || mendFrom !== role) return;
-  const to = mendLive.who;
-  if (!graph.roles.some((r) => r.name === to)) return;
-  mendFrom = null;
-  hideMend(true);
-  pickJourney(to);
 }

@@ -37,9 +37,10 @@ const pricing = `<!doctype html><html lang="en"><meta charset="utf-8">
   annual.__reactFiber$sample = { tag: 5, stateNode: annual, return: button, _debugOwner: button, _debugSource: { fileName: "src/components/ui/button.tsx", lineNumber: 46 } };
 </script></html>`;
 
-// out: the folder the page that shows this graph is written to
-export async function picturedSampleGraph(out) {
-  const graph = sampleGraph();
+// out: the folder the page that shows this graph is written to; options
+// are sampleGraph's
+export async function picturedSampleGraph(out, options = {}) {
+  const graph = sampleGraph(options);
   const server = createServer((req, res) => { res.setHeader("content-type", "text/html; charset=utf-8"); res.end(pricing); });
   await new Promise((resolve, reject) => server.listen(0, "127.0.0.1", resolve).once("error", reject));
   await mkdir(join(out, "shots"), { recursive: true });

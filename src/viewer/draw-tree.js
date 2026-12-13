@@ -29,6 +29,7 @@ function frame(now) {
   }
   if (mode === "tree" && !treeMoving && (cameraMoving || treeLanded)) positionPoints();
   if (mode === "tree") placeGrowing();
+  renderBorrowed();
   if (mode === "tree" || treeNeedsPaint || cameraMoving || themeChanged || !pointsShown || reshapeFx || (!reduceMotion && selFx)) {
     treeNeedsPaint = false;
     draw(now);
@@ -39,27 +40,40 @@ function frame(now) {
 function draw(now) {
   ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
   ctx.clearRect(0, 0, W, H);
-  if (!model || model.empty) return;
+  // A stage with no size (a page going away) has nothing to draw on
+  if (!model || !canvas.width || !canvas.height) return;
+  // With more than one journey the garden draws every tree, the open one's
+  // neighbours faded, and in its own view the open one too (garden.js)
+  const inGarden = gardenShown();
+  if (inGarden) drawGarden(now);
+  if (model.empty) return;
   // While the tree moves into a new shape, each frame draws a model of its
   // own; everything else (points, buttons, input) stays on the real one
   const shown = model;
   leafHost = shown;
   // The sway moves on the real tree (sway.js), before a reshape's frame
   swayStep(now);
-  const t0 = performance.now();
-  if (reshapeFx) model = reshapeFrame(now) ?? shown;
-  try { drawTree(now); } finally { model = shown; }
-  swayCostNote(performance.now() - t0);
+  if (!inGarden || !gardenView) {
+    const t0 = performance.now();
+    if (reshapeFx) model = reshapeFrame(now) ?? shown;
+    try { drawTree(now, { ground: !inGarden, roots: !inGarden }); } finally { model = shown; }
+    swayCostNote(performance.now() - t0);
+  }
   if (!reshapeFx && front(now) >= model.maxArc && !pointsShown) showPoints();
 }
-function drawTree(now) {
+// One tree. Quiet, it is one of the garden's: its wood and leaves, without
+// the route veins, nodes or anything a pointer or a selection puts on it. In
+// the garden the ground is seen from above, so no roots show under it
+function drawTree(now, { quiet = false, ground = true, roots = true } = {}) {
   const fr = front(now);
-  drawGround(toScreen(0, 0).y);
+  if (ground) drawGround(toScreen(0, 0).y);
   drawShadow(fr);
   // World transform: y up, units in world space
   ctx.setTransform(cam.k * DPR, 0, 0, -cam.k * DPR, (W / 2 - cam.x * cam.k) * DPR, (H / 2 + cam.y * cam.k) * DPR);
   const px = 1 / cam.k;
-  drawRoots(fr, px);
+  // Tape round a journey that needs a sign-in (tape.js): its far side first
+  drawTapeBehind(px);
+  if (roots) drawRoots(fr, px);
   drawGroundUnder(now, fr, px);
   drawLeavesBehind(now, fr);
   drawWood(fr, px);
@@ -68,13 +82,16 @@ function drawTree(now) {
   drawLeaves(fr);
   // The veins grow in last, behind the wood and the leaves (routes.js)
   const vf = Math.min(fr, veinFront(now));
-  drawRoutes(vf, px);
+  if (!quiet) drawRoutes(vf, px);
   drawBehindVeins(now, fr, px);
-  drawSections(now, px);
-  drawHover(now, px);
-  drawTraffic(fr, px);
-  drawSelection(px);
-  drawStops(vf, px);
+  if (!quiet) {
+    drawSections(now, px);
+    drawHover(now, px);
+    drawTraffic(fr, px);
+    drawSelection(px);
+  }
+  if (!quiet) drawStops(vf, px);
+  drawTapeFront(px);
 }
 
 function drawGround(gy) {
@@ -104,8 +121,11 @@ function drawShadow(fr) {
     ctx.fillStyle = pool; ctx.beginPath(); ctx.arc(0, 0, rx, 0, TAU); ctx.fill();
     ctx.restore();
   };
+  // In the garden the ground is seen from above (garden.js): a shadow on it
+  // is round, not a sliver
+  const flat = gardenShown() ? ISO * 0.8 : 0.05;
   const crown = (b.maxX - b.minX) * 0.4 * cam.k * (0.4 + 0.6 * g);
-  soft((b.minX + b.maxX) / 2 - (b.maxX - b.minX) * 0.05, crown, Math.max(5, crown * 0.05), 0.09);
+  soft((b.minX + b.maxX) / 2 - (b.maxX - b.minX) * 0.05, crown, Math.max(5, crown * flat), 0.09);
   const foot = model.rMax * 1.86 * 2.6 * cam.k;
   soft(-model.rMax * 0.4, foot, Math.max(3, foot * 0.14), 0.2);
 }
@@ -210,9 +230,9 @@ function drawHoverTrails(now, px) {
   const sel = selectedPage();
   for (const n of lit) {
     if (n.page === sel || !n.hov) continue;
-    const chain = chainOf(n.page), tip = chain[chain.length - 1];
+    const chain = chainOf(n.page), tip = chain[chain.length - 1], base = chainStart(chain);
     const age = now - (n.trailT0 ?? 0), t = reduceMotion ? 1 : clamp(age / TRAIL_MS, 0, 1);
-    const reach = tip.arc1 * easeOutCubic(t);
+    const reach = base + (tip.arc1 - base) * easeOutCubic(t);
     const pts = chainPoints(chain, reach, 4 * px);
     if (pts.length < 2) continue;
     // Where the way goes into the face: its centre, on the stem's centre line
@@ -228,7 +248,7 @@ function drawHoverTrails(now, px) {
     ctx.save();
     ctx.globalAlpha = n.hov;
     // Out of the ground and into the face, the strands draw together
-    const strandOff = [-1, 1].map((side) => (p) => side * 4.4 * px * smooth(0, 46 * px, p.d) * smooth(0, 22 * px, enter - p.d));
+    const strandOff = [-1, 1].map((side) => (p) => side * 4.4 * px * smooth(0, 46 * px, p.d - base) * smooth(0, 22 * px, enter - p.d));
     ctx.lineCap = "round"; ctx.lineJoin = "round";
     ctx.strokeStyle = col("trail", 0.2); ctx.lineWidth = 0.7 * px;
     for (const off of strandOff) ctx.stroke(polyline(outside, off));
@@ -242,9 +262,9 @@ function drawHoverTrails(now, px) {
     // One comet per beat, from the ground into the node, at a steady speed
     let arrived = -1, flare = 0;
     if (!reduceMotion && t >= 1) {
-      const tail = COMET_TAIL * px, travel = ((reach + tail) / px / COMET_SPEED) * 1000;
+      const run = reach - base, tail = COMET_TAIL * px, travel = ((run + tail) / px / COMET_SPEED) * 1000;
       const beat = (age - TRAIL_MS) % (travel + COMET_REST);
-      const head = (beat / travel) * (reach + tail);
+      const head = base + (beat / travel) * (run + tail);
       if (beat < travel) {
         comet(outside, head, tail, null, col("flowGlow"), 4.5 * px, 0.35);
         comet(outside, head, tail, null, col("flowCore"), 1.4 * px, 0.95);
@@ -253,7 +273,7 @@ function drawHoverTrails(now, px) {
         const past = (head - enter) / px;
         if (past >= 0 && past < 60) flare = (1 - past / 60) ** 2;
       }
-      arrived = beat - (reach / (reach + tail)) * travel;
+      arrived = beat - (run / (run + tail)) * travel;
     }
     if (reach > face) drawEntry(outside[outside.length - 1], flare, px);
     drawNode(pts[pts.length - 1], age - TRAIL_MS, arrived, px);

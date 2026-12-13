@@ -90,11 +90,11 @@ test("a heading another page of the journey carries doesn't name a page", () => 
   assert.deepEqual(g.nodes.map((n) => n.label), ["/a", "/b", "Gather"]);
 });
 
-test("a page the garden tried and couldn't open is broken, with why; a Visitor page someone signed in opened isn't", () => {
+test("a page the garden tried and couldn't open is broken, with why; never a Visitor's page for want of a sign-in", () => {
   const member = (path, extra = {}) => pageNode(path, { id: `route:member:${path}`, role: "member", ...extra });
   const g = applyPictures({ roles: [{ name: "guest", kind: "account" }, { name: "member", kind: "account" }], edges: [], nodes: [
-    pageNode("/"), pageNode("/admin"), pageNode("/profile"), pageNode("/settings"), pageNode("/home"), pageNode("/gone"), pageNode("/later"),
-    member("/admin"), member("/profile"),
+    pageNode("/"), pageNode("/admin"), pageNode("/profile"), pageNode("/settings"), pageNode("/home"), pageNode("/gone"), pageNode("/later"), pageNode("/down"),
+    member("/admin"), member("/profile"), member("/billing"), member("/down"),
   ] }, pics(
     captured("/"),
     { path: "/admin", status: "redirected", landed: "/login", signin: true, at: at(1) },
@@ -103,21 +103,58 @@ test("a page the garden tried and couldn't open is broken, with why; a Visitor p
     { path: "/settings", status: "redirected", landed: "/auth/sign-in", at: at(1) },
     { path: "/home", status: "redirected", landed: "/", at: at(1) },
     { path: "/gone", status: "failed", reason: "Answered HTTP 404", at: at(1) },
+    { path: "/down", status: "failed", reason: "Answered HTTP 500", at: at(1) },
     { role: "member", ...captured("/admin") },
     { role: "member", path: "/profile", status: "redirected", landed: "/", at: at(1) },
+    { role: "member", path: "/billing", status: "gate", at: at(1) },
+    { role: "member", ...captured("/down") },
   ));
   const of = (role, path) => g.nodes.find((n) => n.role === role && n.path === path).broken;
   assert.equal(of("guest", "/"), null);
-  assert.equal(of("guest", "/admin"), null, "a member opened it: nothing to mend for a visitor");
-  assert.deepEqual(of("guest", "/profile"), { why: "signin", reason: "Sign-in gate" });
-  assert.deepEqual(of("guest", "/settings"), { why: "signin", reason: "Went to /auth/sign-in instead" });
-  assert.deepEqual(of("guest", "/home"), { why: "away", reason: "Went to / instead" });
+  assert.equal(of("guest", "/admin"), null, "a visitor is sent to sign in: the app as built");
+  assert.equal(of("guest", "/profile"), null, "a gate for a visitor is the app as built");
+  assert.equal(of("guest", "/settings"), null);
+  assert.equal(of("guest", "/home"), null, "a redirect elsewhere is the app working: it stays on the tree");
   assert.deepEqual(of("guest", "/gone"), { why: "failed", reason: "Answered HTTP 404" });
+  assert.equal(of("guest", "/down"), null, "a member opened it: nothing to mend for a visitor");
   assert.equal(of("guest", "/later"), null, "not tried yet");
-  assert.deepEqual(of("member", "/profile"), { why: "away", reason: "Went to / instead" });
+  assert.equal(of("member", "/profile"), null);
+  assert.equal(g.roles[1].signin, "ok", "Member's sign-in got into /admin");
+  assert.deepEqual(of("member", "/billing"), { why: "signin", reason: "Sign-in gate" }, "this account gets into the rest and not into this page");
   // Worked out again with every application of the pictures
   brokenOf(g, new Map());
-  assert.equal(of("guest", "/profile"), null);
+  assert.equal(of("guest", "/gone"), null);
+});
+
+test("a signed-in user's journey says whether it has a sign-in: none, one that ran out, or one that gets in", () => {
+  const member = (path) => pageNode(path, { id: `route:member:${path}`, role: "member" });
+  const graph = () => ({ roles: [{ name: "guest", kind: "account" }, { name: "member", kind: "account" }, { name: "admin", kind: "account" }, { name: "owner", kind: "context" }], edges: [], nodes: [
+    pageNode("/"), pageNode("/account"), pageNode("/billing"), member("/"), member("/account"), member("/billing"),
+    pageNode("/admin", { id: "route:admin:/admin", role: "admin" }),
+  ] });
+  const signin = (g) => Object.fromEntries(g.roles.map((r) => [r.name, r.signin]));
+  const broken = (g, path) => g.nodes.find((n) => n.role === "member" && n.path === path).broken ?? null;
+  const visitor = [captured("/"), { path: "/account", status: "gate", at: at(1) }, { path: "/billing", status: "redirected", landed: "/login", signin: true, at: at(1) }];
+  const m = (entry) => ({ role: "member", ...entry });
+
+  // Visitor has no sign-in to have, and a state of a user isn't pictured, so neither says
+  assert.deepEqual(signin(applyPictures(graph(), new Map(), { saved: new Set() })), { guest: undefined, member: "none", admin: "none", owner: undefined });
+  assert.deepEqual(signin(applyPictures(graph(), pics(...visitor), { saved: new Set(["member"]) })), { guest: undefined, member: "ok", admin: "none", owner: undefined }, "saved, not tried yet");
+
+  const in1 = applyPictures(graph(), pics(...visitor, m(captured("/")), m(captured("/account")), m({ path: "/billing", status: "gate", at: at(2) })), { saved: new Set(["member"]) });
+  assert.equal(signin(in1).member, "ok", "it opened a page a visitor couldn't");
+  assert.deepEqual(broken(in1, "/billing"), { why: "signin", reason: "Sign-in gate" });
+
+  const out1 = applyPictures(graph(), pics(...visitor, m(captured("/")), m({ path: "/account", status: "gate", at: at(2) })), { saved: new Set(["member"]) });
+  assert.equal(signin(out1).member, "out", "stopped at sign-in, and it opened nothing a visitor couldn't");
+  assert.equal(broken(out1, "/account"), null, "the journey's trouble, not the page's: it stays on the tree");
+
+  const out2 = applyPictures(graph(), pics(...visitor, m(captured("/account")), m({ path: "/billing", status: "gate", opened: true, at: at(2) })), { saved: new Set(["member"]) });
+  assert.equal(signin(out2).member, "out", "a page it opened before is stopped at sign-in now");
+  assert.equal(broken(out2, "/billing"), null);
+
+  // Without the saved names, a journey with a picture had a sign-in
+  assert.deepEqual(signin(applyPictures(graph(), pics(...visitor, m(captured("/account"))))), { guest: undefined, member: "ok", admin: "none", owner: undefined });
 });
 
 test("wanted: pages with no picture, or whose code changed after their picture", () => {
@@ -133,6 +170,9 @@ test("wanted: pages with no picture, or whose code changed after their picture",
   const wanted = wantedPictures(g, pics(captured("/fresh"), captured("/stale"), captured("/behind"), captured("/projects/:id", { url: "http://localhost:5210/projects/3", lastChange: null, at: at(1) })));
   assert.deepEqual(wanted.map((t) => [t.path, t.url]), [["/", "/"], ["/stale", "/stale"], ["/behind", "/behind"], ["/items/:id", null]]);
   assert.equal(wantedPictures(g, new Map(), { max: 2 }).length, 2);
+  // The journeys are pictured side by side: the cap is each journey's, so a
+  // big Visitor tree never leaves Member's without pictures
+  assert.deepEqual(wantedPictures(g, new Map(), { roles: ["guest", "member"], max: 2 }).map((t) => `${t.role} ${t.path}`), ["guest /", "guest /fresh", "member /m"]);
 });
 
 // A stand-in browser: every target captured, each with a small file
@@ -252,27 +292,33 @@ test("an edited page is pictured again; the others keep theirs", async (t) => {
 
 // A small app: a home page linking to a record and About, a moved address,
 // a page behind a sign-in, one that's gone, and a beacon that tries to save
-test("a sign-in saved from the garden joins as a journey, and every page it couldn't open is taken again, first", async (t) => {
+test("a visitor stopped at sign-in makes Member a journey that needs one; a saved sign-in pictures it, and one that runs out is said", async (t) => {
   const { repo, out } = await fixture(t);
   const url = await appServer(t);
   const was = process.env.VIBEGARDEN_SESSIONS;
   process.env.VIBEGARDEN_SESSIONS = join(out, "..", "sessions");
   t.after(() => { if (was === undefined) delete process.env.VIBEGARDEN_SESSIONS; else process.env.VIBEGARDEN_SESSIONS = was; });
-  // A visitor is sent to sign in at /pricing; a member gets in
+  // A visitor is sent to sign in at /pricing; a member gets in, until the sign-in runs out
   const calls = [], capture = fakeBrowser([]);
+  let ranOut = false;
   const takePictures = async (opts) => {
     calls.push(opts.targets.map((t) => `${t.role} ${t.path}`));
-    const sent = opts.targets.filter((t) => t.role === "guest" && t.path === "/pricing");
+    const sent = opts.targets.filter((t) => t.path === "/pricing" && (t.role === "guest" || ranOut));
     for (const t of sent) opts.onPicture({ role: t.role, path: t.path, status: "redirected", landed: "/login", signin: true, at: new Date().toISOString() });
     await capture({ ...opts, targets: opts.targets.filter((t) => !sent.includes(t)) });
   };
   const g = createGarden({ repo, out, appUrl: url, pictures: true, takePictures, throttleMs: 0 });
   t.after(() => g.close());
   await g.start();
+  assert.deepEqual(g.graph.roles.map((r) => r.name), ["guest"], "no sign-in in the code, and none seen yet");
   await settle(g);
   const page = (role, path) => g.graph.nodes.find((n) => n.type === "page" && n.role === role && n.path === path);
-  assert.deepEqual(page("guest", "/pricing").broken, { why: "signin", reason: "Went to /login instead" });
-  assert.equal(page("member", "/pricing"), undefined, "no Member journey before a sign-in");
+  const journey = (name) => g.graph.roles.find((r) => r.name === name);
+  assert.equal(page("guest", "/pricing").status, "blocked");
+  assert.equal(page("guest", "/pricing").broken, null, "the app as built for a visitor: it stays on the tree");
+  assert.equal(journey("member")?.signin, "none", "a visitor was sent to sign in, so someone signs in");
+  assert.equal(page("member", "/pricing").status, "source-only");
+  assert.deepEqual(calls, [["guest /", "guest /pricing"]], "nothing is opened as Member without a sign-in");
 
   // The garden's Sign in saved Member's sign-in
   await mkdir(join(out, "..", "sessions", "app"), { recursive: true });
@@ -280,9 +326,24 @@ test("a sign-in saved from the garden joins as a journey, and every page it coul
   await g.signedIn();
   for (let i = 0; i < 200 && calls.length < 2; i++) await new Promise((r) => setTimeout(r, 5));
   await settle(g);
-  assert.deepEqual(calls[1], ["guest /pricing", "member /", "member /pricing"], "the broken page first, then the new journey's");
+  assert.deepEqual(calls[1], ["member /", "member /pricing"]);
   assert.equal(page("member", "/pricing").status, "observed");
-  assert.equal(page("guest", "/pricing").broken, null, "a member opened it: back on the tree for a visitor");
+  assert.equal(journey("member").signin, "ok");
+
+  // The sign-in ran out: the page it opened before is stopped at sign-in
+  ranOut = true;
+  assert.equal(g.retakePages([pictureKey("member", "/pricing")]), 1);
+  await settle(g);
+  assert.equal(journey("member").signin, "out");
+  assert.equal(page("member", "/pricing").broken, null, "the journey's trouble: nothing falls");
+  assert.equal(JSON.parse(await readFile(join(out, PICTURES_FILE), "utf8")).pages.find((p) => p.role === "member" && p.path === "/pricing").opened, true, "kept for the next start");
+
+  // Signed in again: what was stopped at sign-in is taken again
+  ranOut = false;
+  await g.signedIn();
+  await settle(g);
+  assert.deepEqual(calls.at(-1), ["member /pricing"]);
+  assert.equal(journey("member").signin, "ok");
 
   // Try again: the page alone, taken again
   assert.equal(g.retakePages([pictureKey("member", "/pricing"), "member /nowhere"]), 1);
@@ -325,6 +386,53 @@ function smallApp(t) {
   return new Promise((done) => server.listen(0, "127.0.0.1", () => done({ url: `http://127.0.0.1:${server.address().port}`, posts })));
 }
 
+// A small app whose pages answer slowly, counting how many are asked for at once
+async function slowApp(t, slow = {}) {
+  const html = (body) => `<!doctype html><html><head><title>t</title></head><body>${body}</body></html>`;
+  const seen = { now: 0, most: 0 };
+  const server = createServer((req, res) => {
+    const send = (body) => { res.writeHead(200, { "content-type": "text/html" }); res.end(html(body)); };
+    const wait = slow[req.url];
+    if (wait == null && req.url !== "/") { res.writeHead(404, { "content-type": "text/html" }); res.end(html("<h1>Not found</h1>")); return; }
+    seen.most = Math.max(seen.most, ++seen.now);
+    setTimeout(() => { seen.now--; send(`<h1>${req.url}</h1>`); }, wait ?? 0);
+  });
+  await new Promise((done) => server.listen(0, "127.0.0.1", done));
+  t.after(() => server.close());
+  const out = await mkdtemp(join(tmpdir(), "vibegarden-pictures-out-"));
+  t.after(() => rm(out, { recursive: true, force: true }));
+  return { url: `http://127.0.0.1:${server.address().port}`, out, seen };
+}
+
+test("in a real browser: the journeys are pictured side by side, each in its own context", { timeout: 120000 }, async (t) => {
+  const { url, out } = await slowApp(t, { "/slow": 2500, "/fast": 0 });
+  const targets = [{ role: "guest", path: "/slow", url: "/slow" }, { role: "member", path: "/", url: "/" }, { role: "member", path: "/fast", url: "/fast" }];
+  const got = [], taking = [], progress = [];
+  await takePictures({
+    baseUrl: url, targets, out, routes: [{ path: "/" }, { path: "/slow" }, { path: "/fast" }],
+    onPicture: (e) => got.push(`${e.role} ${e.path} ${e.status}`), onTaking: ({ role, path }) => taking.push(`${role} ${path}`), onProgress: (...p) => progress.push(p.join(" ")),
+  });
+  assert.deepEqual(got.slice(0, 2).sort(), ["member / captured", "member /fast captured"], "Member's tree grows while Visitor's slow page is still loading");
+  assert.equal(got[2], "guest /slow captured");
+  assert.deepEqual(taking.slice(0, 3).sort(), ["guest /slow", "member /", "member /fast"], "both journeys, and both of Member's pages, start at once");
+  assert.ok(taking.includes("member null") && taking.includes("guest null"), "each tab says when it is done");
+  assert.deepEqual(progress, ["0 3 pages", "1 3 pages", "2 3 pages", "3 3 pages"], "one count across the journeys");
+});
+
+test("in a real browser: a journey's branches are pictured at once, never more pages than the pass allows", { timeout: 120000 }, async (t) => {
+  const slow = { "/a": 800, "/b": 800, "/c": 800, "/d": 800, "/e": 800, "/f": 800 };
+  const paths = Object.keys(slow);
+  const targets = paths.map((path) => ({ role: "guest", path, url: path }));
+  const routes = paths.map((path) => ({ path }));
+  const wide = await slowApp(t, slow);
+  const got = await takePictures({ baseUrl: wide.url, targets, out: wide.out, routes, pagesAtOnce: 3 });
+  assert.deepEqual(got.map((e) => e.status), paths.map(() => "captured"));
+  assert.equal(wide.seen.most, 3, "three pages asked for at once, and no more");
+  const narrow = await slowApp(t, slow);
+  await takePictures({ baseUrl: narrow.url, targets: targets.slice(0, 3), out: narrow.out, routes, pagesAtOnce: 1 });
+  assert.equal(narrow.seen.most, 1, "one at a time when the pass allows one");
+});
+
 test("in a real browser: each page at desktop size, a pattern page by a link, and nothing counted that wasn't seen", { timeout: 120000 }, async (t) => {
   const { url, posts } = await smallApp(t);
   const out = await mkdtemp(join(tmpdir(), "vibegarden-pictures-out-"));
@@ -333,8 +441,11 @@ test("in a real browser: each page at desktop size, a pattern page by a link, an
   const targets = paths.map((path) => ({ role: "guest", path, url: path.includes(":") ? null : path }));
   const got = [], progress = [];
   await takePictures({ baseUrl: url, targets, out, routes: paths.map((path) => ({ path })), onPicture: (e) => got.push(structuredClone(e)), onProgress: (...p) => progress.push(p.join(" ")) });
-  // The pattern page joins the count once Home's link gives it an address
-  assert.deepEqual(progress, ["0 5 pages", "1 6 pages", "2 6 pages", "3 6 pages", "4 6 pages", "5 6 pages", "6 6 pages"], "one pass, at desktop: tablet and phone are the live frame's");
+  // The pattern page joins the count once Home's link gives it an address;
+  // the pages are pictured side by side, so the count moves in any order
+  assert.equal(progress[0], "0 5 pages");
+  assert.equal(progress.at(-1), "6 6 pages", "one pass, at desktop: tablet and phone are the live frame's");
+  assert.deepEqual(progress.slice(1).map((p) => Number(p.split(" ")[0])), [1, 2, 3, 4, 5, 6]);
   const last = new Map(got.map((e) => [e.path, e]));
   assert.deepEqual(paths.map((p) => last.get(p)?.status), ["captured", "captured", "captured", "redirected", "gate", "failed"]);
   assert.equal(last.get("/items/:id").url, `${url}/items/7`);
