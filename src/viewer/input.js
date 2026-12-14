@@ -41,8 +41,9 @@ stage.addEventListener("pointermove", (e) => {
   pointers.set(e.pointerId, local(e));
   if (pinch && pointers.size === 2) {
     const { d, mid } = pair();
-    // Pinched out well past a whole tree: everyone round it, as the wheel
-    if (garden && !gardenView && (pinch.k0 * d) / pinch.d0 < fitView().k * 0.8) { pinch = null; leaveTree(); return; }
+    // Pinched out well past a whole tree: everyone round it, as the wheel;
+    // past a sapling up close, back to the tree
+    if ((garden || model?.sapling) && !gardenView && (pinch.k0 * d) / pinch.d0 < fitView().k * 0.8) { pinch = null; leaveView(); return; }
     camAnim = null; userMovedCamera = true;
     cam.k = clampZoom((pinch.k0 * d) / pinch.d0);
     cam.x = pinch.anchor.x - (mid.x - W / 2) / cam.k;
@@ -94,13 +95,16 @@ stage.addEventListener("wheel", (e) => {
   // Everyone's view doesn't zoom either way: a click on someone is the way
   // in. Out past a whole tree is everyone round it; the wheel waits while
   // the camera flies there
-  if (gardenView || performance.now() < gardenFlight) return;
-  if (garden && !gardenView && e.deltaY > 0 && cam.k <= fitView().k * 1.001) { leaveTree(); return; }
+  if (gardenView || performance.now() < gardenFlight || saplingFx) return;
+  if ((garden || model?.sapling) && !gardenView && e.deltaY > 0 && cam.k <= fitView().k * 1.001) { leaveView(); return; }
   camAnim = null; userMovedCamera = true;
   const r = stage.getBoundingClientRect();
   zoomAt(e.clientX - r.left, e.clientY - r.top, cam.k * Math.exp(-e.deltaY * 0.0015));
   pointsFollow();
 }, { passive: false });
+// Out one step: from a sapling up close back to the tree (sapling.js),
+// from a person's view to everyone round it
+function leaveView() { if (model?.sapling) closeSapling(); else leaveTree(); }
 // Back out to the whole tree, or the whole garden in its view
 function fitTree() {
   userMovedCamera = false;
@@ -120,8 +124,17 @@ const sectionUnder = (e) => {
   const p = local(e);
   return sectionHit(p.x, p.y);
 };
-// Behind the tape of a journey that needs a sign-in, no node takes a pointer (tape.js)
-const sectionHit = (x, y) => (gardenView || taped(role) ? null : nodeAt(x, y, hotSec));
+// Behind the tape of a journey that needs a sign-in, no node takes a pointer
+// (tape.js). A sapling takes it anywhere on its young tree: its first page
+// lights, and a click brings it up close (sapling.js). Nothing does while
+// a sapling comes or goes
+const sectionHit = (x, y) => (gardenView || taped(role) || saplingFx ? null : nodeAt(x, y, hotSec) ?? saplingHit(x, y));
+// A page chosen on the tree: open, or, on a sapling by the trunk, the
+// sapling up close
+function pickPage(n) {
+  const f = !model.sapling && saplingOf(n);
+  if (f) openSapling(f); else choose(n.page.id);
+}
 // On the way from a page's label to its card, the card's page stays lit
 // (mend.js)
 stage.addEventListener("pointermove", (e) => { if (e.pointerType !== "touch") setHotSection(drag?.moved || pinch ? null : mode === "tree" && mendPath(e.clientX, e.clientY) ? mendOn : sectionUnder(e)); });
@@ -137,6 +150,14 @@ stage.addEventListener("pointermove", (e) => {
   setGardenHot(t);
 });
 stage.addEventListener("pointerleave", () => setGardenHot(null));
+// Up close to a sapling, the tree behind it comes forward a little under
+// the pointer: a click there goes back to it
+stage.addEventListener("pointermove", (e) => {
+  if (e.pointerType === "touch") return;
+  const p = local(e);
+  setBackOver(!drag?.moved && !pinch && !hotSec && backAt(p.x, p.y));
+});
+stage.addEventListener("pointerleave", () => setBackOver(false));
 let press = null;
 stage.addEventListener("pointerdown", (e) => { press = pointers.size > 1 ? { cancel: true } : { x: e.clientX, y: e.clientY }; });
 stage.addEventListener("pointerup", (e) => {
@@ -145,7 +166,8 @@ stage.addEventListener("pointerup", (e) => {
   if (mode !== "tree" || !p || p.cancel || Math.hypot(e.clientX - p.x, e.clientY - p.y) >= 3 || e.target.closest("button")) return;
   // A click opens what is lit, if a pointer that hovers has lit it
   const r = stage.getBoundingClientRect(), n = sectionHit(e.clientX - r.left, e.clientY - r.top);
-  if (n) { setHotSection(null); choose(n.page.id); return; }
+  if (n) { setHotSection(null); pickPage(n); return; }
+  if (backAt(e.clientX - r.left, e.clientY - r.top)) { setBackOver(false); closeSapling(); return; }
   // Round the one tree, a click on a person goes into their view, or asks
   // for their sign-in; in everyone's view, a click on the tree goes into
   // the view of the person in front
@@ -172,7 +194,9 @@ addEventListener("keydown", (e) => {
     const sheet = narrow() ? PANELS.find(isOpen) : null;
     if (sheet) openPanel(sheet, false);
     else if (mode === "replay") { noteAddress(true); setMode("tree"); }
-    // From a person's view out to everyone round the tree
+    // From a sapling up close back to the tree; from a person's view out
+    // to everyone round it
+    else if (model?.sapling) closeSapling();
     else if (garden && !gardenView) leaveTree();
-  } else if (mode === "tree" && e.key === "f") { if (garden) leaveTree(); else fitTree(); }
+  } else if (mode === "tree" && e.key === "f") { if (model?.sapling) closeSapling(); else if (garden) leaveTree(); else fitTree(); }
 });

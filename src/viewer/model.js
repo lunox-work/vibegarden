@@ -6,13 +6,13 @@
 const pictured = (p) => p?.status === "observed" && !!p.evidence?.some((e) => e.screenshot);
 const reachable = (p) => !!p?.reach && pictured(p);
 // A page pictured before any page that links to it has no reach until that
-// page's picture comes in. So while a picture pass runs, a page goes into a
-// pot only if it is in one already: branches don't go into pots and get
+// page's picture comes in. So while a picture pass runs, a page grows as a
+// sapling only if it is one already: branches don't leave the tree and get
 // planted again as the pictures come in. Once the pass is over, every page
-// no link leads to goes into its pot (receive in live.js builds again)
-function potNow(roleName, id) {
+// no link leads to grows as its sapling (receive in live.js builds again)
+function saplingNow(roleName, id) {
   if (!liveTaking) return true;
-  return model?.role === roleName && model.info?.get(id)?.off === "pot";
+  return treeModel()?.role === roleName && treeModel().info?.get(id)?.off === "sapling";
 }
 
 // ---------- One tree, a view for each person ---------------------------------------------------
@@ -35,34 +35,44 @@ function viewPages(roleName) {
 }
 // What leaves the one tree for the ground, the same in every view, so the
 // tree keeps one shape: fallen when every journey that has the page
-// couldn't open it, in a pot when no journey that has it can click their
+// couldn't open it, a sapling when no journey that has it can click their
 // way there. A page one person couldn't open stays on the tree in their
 // view, pending, and its card still asks (mend.js). While a picture pass
-// runs, a page goes into a pot only if it is in one already (potNow)
+// runs, a page grows as a sapling only if it is one already (saplingNow)
 function sharedOff() {
   const by = new Map();
   for (const n of graph.nodes) if (n.type === "page") { if (!by.has(n.role)) by.set(n.role, new Map()); by.get(n.role).set(n.path, n); }
   const anyReached = new Map([...by].map(([r, m]) => [r, [...m.values()].some(reachable)]));
   const reachUnder = (m, path) => { const pre = path.endsWith("/") ? path : path + "/"; for (const [p, n] of m) if (p !== path && p.startsWith(pre) && reachable(n)) return true; return false; };
-  const potted = liveTaking ? new Set([...(model?.info?.values() ?? [])].filter((x) => x.off === "pot").map((x) => x.page.path)) : null;
+  const young = liveTaking ? new Set([...(treeModel()?.info?.values() ?? [])].filter((x) => x.off === "sapling").map((x) => x.page.path)) : null;
   // Only a journey that tried the page has a say: one that never opened it,
   // or that needs a sign-in for every page, neither holds it up nor lets
-  // it fall nor pots it. A pot needs a picture, and no journey that tried
-  // the page without one (a visitor sent to sign in)
+  // it fall nor makes it a sapling. A sapling needs a picture, and no
+  // journey that tried the page without one (a visitor sent to sign in)
   return (path) => {
-    let tried = 0, fallen = true, shot = 0, pot = true;
+    let tried = 0, fallen = true, shot = 0, sprout = true;
     for (const [r, m] of by) {
       const n = m.get(path);
       if (!n || taped(r) || (!n.broken && n.status === "source-only")) continue;
       tried++;
       if (!n.broken) fallen = false;
       if (pictured(n)) shot++;
-      if (!(pictured(n) && anyReached.get(r) && !reachable(n) && !reachUnder(m, path))) pot = false;
+      if (!(pictured(n) && anyReached.get(r) && !reachable(n) && !reachUnder(m, path))) sprout = false;
     }
     if (tried && fallen) return "fallen";
-    return shot && pot && (!potted || potted.has(path)) ? "pot" : null;
+    return shot && sprout && (!young || young.has(path)) ? "sapling" : null;
   };
 }
+// A page with no node, label or pointer of its own: one out of this person's
+// reach, and on the tree, a page on a sapling past its first, which stands
+// for the whole sapling until it is up close (sapling.js)
+const hushed = (n) => !!n.page.absent || (!model.sapling && !!n.parent && !n.lie && !!saplingOf(n));
+// Among many saplings on the tree (SAPLING_QUIET), each one's first page has
+// no node and no label at rest: they would stand in a crowd at the trunk's
+// foot. Its young tree is the button, and its label comes with the pointer
+// or the keyboard
+const quietSapling = (n) => !!model.crowd && !model.sapling && n.lie?.kind === "sapling";
+
 // The little turns that make a branch its own come from its path, so every
 // view of the one tree turns them the same way
 const seedOf = (p) => hash(p.path);
@@ -117,14 +127,36 @@ const SAG = 0.07;
 // its node (points.js), so pages spread up the crown have room for their
 // names side by side where pages spread across it would crowd them
 const TALL = 1.3;
+// The tree to draw for a journey: its whole tree, or, while a sapling is
+// seen up close (sapling.js), that sapling grown as a tree of its own, the
+// whole tree kept on it as `main`
 function buildModel(roleName, shape = null) {
+  const near = saplingAt?.role === roleName ? saplingAt : null;
+  if (!near) return buildTree(roleName, shape);
+  // A frame of a move while up close: the sapling's pages alone
+  if (shape) return buildTree(roleName, shape, near);
+  const main = buildTree(roleName), f = main.info?.get(near.id);
+  // Planted on the tree since, or gone: the whole tree again
+  if (!f?.lie || f.lie.kind !== "sapling") { saplingAt = null; return main; }
+  const S = f.lie.tree;
+  near.ids = new Set(S.info.keys());
+  S.main = main;
+  return S;
+}
+// The whole tree, whichever is drawn
+const treeModel = () => model?.main ?? model;
+
+// only: a sapling's pages alone ({ id, ids }), grown as a young tree of
+// their own with its first page as the trunk: nothing on its ground, no
+// placard (sapling.js)
+function buildTree(roleName, shape = null, only = null) {
   // In a move, the pages gone from the tree draw back into it (reshape.js)
-  const all = [...viewPages(roleName), ...(shape?.extra ?? [])];
+  const all = [...viewPages(roleName).filter((p) => !only || only.ids.has(p.id)), ...(shape?.extra ?? [])];
   const byId = new Map(all.map((n) => [n.id, n]));
   const pages = all;
   if (!pages.length) return { empty: true, role: roleName, all, pages: [], branches: [], segments: [] };
   const pageByPath = new Map(pages.map((p) => [p.path, p]));
-  const root = pageByPath.get("/") ?? [...pages].sort((a, b) => a.path.length - b.path.length || a.path.localeCompare(b.path))[0];
+  const root = (only && byId.get(only.id)) || pageByPath.get("/") || [...pages].sort((a, b) => a.path.length - b.path.length || a.path.localeCompare(b.path))[0];
   const pageOf = (id) => byId.get(id) ?? null;
 
   // Links the browser saw between pages of this journey (src/pictures.mjs).
@@ -159,19 +191,20 @@ function buildModel(roleName, shape = null) {
   const R = info.get(root.id);
   // Pages that leave the tree for the ground (ground.js): a page the garden
   // tried and couldn't open falls with everything under it; a page pictured
-  // but with no link to it stands in a pot with what is under it, unless a
-  // page under it can be reached. Home never leaves: it is the trunk. A
-  // journey with no page reached at all (pictures from before links were
-  // kept) pots nothing. In a move between trees, the pieces whose foot the
-  // move carries
-  const anyReached = pages.some(reachable), shared = !shape && oneTree() ? sharedOff() : null;
+  // but with no link to it grows by the trunk as a sapling with what is
+  // under it, unless a page under it can be reached. Home never leaves: it
+  // is the trunk. A journey with no page reached at all (pictures from
+  // before links were kept) grows no saplings. In a move between trees, the
+  // pieces whose foot the move carries. A sapling grown as a tree of its
+  // own has nothing on its ground
+  const anyReached = pages.some(reachable), shared = !shape && !only && oneTree() ? sharedOff() : null;
   (function reachBelow(n) { n.reachBelow = n.kids.reduce((s, k) => reachBelow(k) || s, false); return n.reachBelow || reachable(n.page); })(R);
   (function leave(n, up) {
-    n.off = up || n === R ? null
+    n.off = up || n === R || only ? null
       : shape ? shape.off.get(n.page.id) ?? null
       : shared ? shared(n.page.path)
       : n.page.broken ? "fallen"
-      : anyReached && pictured(n.page) && !reachable(n.page) && !n.reachBelow && potNow(roleName, n.page.id) ? "pot" : null;
+      : anyReached && pictured(n.page) && !reachable(n.page) && !n.reachBelow && saplingNow(roleName, n.page.id) ? "sapling" : null;
     for (const k of n.kids) leave(k, up || !!n.off);
   })(R, false);
 
@@ -189,8 +222,6 @@ function buildModel(roleName, shape = null) {
   const realKids = (k) => (shape ? k.kids.filter((c) => splitW(c) > 0) : k.kids);
   const R0 = 2.9, girthOf = (w) => R0 * w ** 0.42;
   for (const n of info.values()) n.r = girthOf(n.weight);
-  // A sprout in a pot (ground.js) is a slender shoot, not wood
-  (function shoot(n, potted) { if (potted) n.r *= 0.65; for (const k of n.kids) shoot(k, potted || k.off === "pot"); })(R, false);
 
   // Placement: a rounded crown. Every page without children reaches out to
   // the crown's edge, at the centre of its share of the fan. Inner pages sit
@@ -291,6 +322,10 @@ function buildModel(roleName, shape = null) {
       // dir: the way it left the wood, for the stub left behind (in a move,
       // the way its page's wood carries on)
       f.lie = { kind: f.off, foot: f.from, at: n, dir: shape ? n.endDir : unitV(f.c1.x - f.from.x, f.c1.y - f.from.y), rest: shape?.rest.get(f.page.id) };
+      // A sapling is its own young tree, drawn small (ground.js): in a
+      // move, the one it is on its way to or from, at the foot the move has
+      const young = f.off === "sapling" && shape?.saplings?.get(f.page.id);
+      if (young) plantSapling(f, young.tree, young.scale, foot, limbs, info);
     }
   }
   // Returns the girth of the wood that leaves p for this group
@@ -326,8 +361,10 @@ function buildModel(roleName, shape = null) {
   }
   R.tipR = fork(R, [...R.kids].filter((c) => !c.off).sort((a, b) => a.theta - b.theta), R.pos, R.endDir, R.arc1, []) || R.r * 0.42;
   breakOff(R);
-  // Then down onto the ground beneath the crown
-  const ground = shape ? [...info.values()].filter((n) => n.lie) : settleGround(info, R, limbs, crown);
+  // Then down onto the ground beneath the crown, a sapling grown as a tree
+  // of its own first so it can be planted small
+  if (!shape) for (const n of info.values()) if (n.off === "sapling") n.young = buildTree(roleName, null, { id: n.page.id, ids: new Set(offUnder(n).map((k) => k.page.id)) });
+  const ground = shape ? [...info.values()].filter((n) => n.lie) : settleGround(info, R, limbs, crown, roleName);
 
   const branches = [...info.values()];
   const maxArc = Math.max(...branches.map((n) => n.arc1));
@@ -336,7 +373,8 @@ function buildModel(roleName, shape = null) {
   // Segments: one curve per page, from its parent's wood to it, and one per
   // limb
   const pageSegs = branches.map((n) => {
-    const isRoot = n === R;
+    // A sapling's first page is the trunk of its own young tree
+    const isRoot = n === R || !!n.sapRoot;
     return {
       node: n, from: n.from, c1: n.c1, c2: n.c2, to: n.pos, flare: isRoot ? 0.55 : 0,
       r0: isRoot ? n.r * 1.2 : n.r, r1: isRoot ? Math.min(n.r * 0.92, n.tipR) : n.tipR,
@@ -387,19 +425,25 @@ function buildModel(roleName, shape = null) {
     R.segment.grad = { x0: 0, y0: 0, x1: 0, y1: R.pos.y, stops: [[0, R.segment], [0.45, R.segment], [1, leader]] };
   }
 
-  const roots = makeRoots(R, rMax);
+  const roots = makeRoots(R, rMax, only ? root.path : "");
   let minX = Infinity, maxX = -Infinity, maxY = -Infinity;
-  const m = { empty: false, role: roleName, all, byId, pages, info, root: R, branches, segments, roots, maxArc, rMax, ground, potH: potHeight(crown) };
+  const m = { empty: false, role: roleName, all, byId, pages, info, root: R, branches, segments, roots, maxArc, rMax, ground, sapling: only ? { id: root.id } : null, crowd: ground.filter((f) => f.lie.kind === "sapling").length > SAPLING_QUIET };
   // Room round the tips for the leaves (leaves.js), which reach further on a
   // bigger crown
   const pad = 40 * Math.max(1, crownScale(m));
-  for (const n of branches) { minX = Math.min(minX, n.pos.x - pad); maxX = Math.max(maxX, n.pos.x + pad); maxY = Math.max(maxY, n.pos.y + pad * 0.9); }
+  // A sapling by the trunk keeps its own young tree's room, drawn small
+  // (ground.js), never the main crown's
+  for (const n of branches) {
+    const box = groundRootOf(n, info)?.lie.box;
+    if (box) { minX = Math.min(minX, box.x0); maxX = Math.max(maxX, box.x1); maxY = Math.max(maxY, box.y1); continue; }
+    minX = Math.min(minX, n.pos.x - pad); maxX = Math.max(maxX, n.pos.x + pad); maxY = Math.max(maxY, n.pos.y + pad * 0.9);
+  }
   // How far towards the viewer the pieces on a garden's lawn come (ground.js)
   m.low = Math.min(0, ...ground.flatMap((f) => offUnder(f).flatMap((n) => [n.pos.y, n.from.y])), ...ground.map((f) => f.lie.rest?.y ?? 0));
   m.bounds = { minX, maxX, minY: Math.min(-46, m.low - pad * 0.6), maxY };
   // One tree alone has its name on a placard on the horizon beside it; a
-  // garden's stands on its lawn (placard.js)
-  if (!oneTree()) placePlacard(m);
+  // garden's stands on its lawn (placard.js). A sapling up close has none
+  if (!oneTree() && !only) placePlacard(m);
   return m;
 }
 
@@ -435,8 +479,8 @@ function woodFill(s) {
 // than dig. Side roots leave a main root partway along, thinner, and start
 // growing once it has reached them (start, a share of the roots' growth)
 const ROOT_DEPTH = 40;
-function makeRoots(R, rMax) {
-  const rnd = mulberry32(hash(String(graph.name) + ":roots"));
+function makeRoots(R, rMax, seed = "") {
+  const rnd = mulberry32(hash(String(graph.name) + ":roots" + seed));
   const out = [];
   const foot = rMax * 1.2 * 1.55;
   const grow = (x, y, a, len, r0, start, depth) => {

@@ -76,7 +76,10 @@ function placePlacard(m) {
   const count = { 1: 0, [-1]: 0 };
   for (const f of m.ground) count[(f.lie.rest?.x ?? f.from.x) >= 0 ? 1 : -1]++;
   const side = count[1] <= count[-1] ? 1 : -1, inner = m.rMax * 2.2 + GROUND_GAP;
-  const y = count[side] ? -(s.lift + s.bh + h * 0.08) : 0;
+  let y = count[side] ? -(s.lift + s.bh + h * 0.08) : 0;
+  // Saplings in rows in front of the horizon (ground.js): under them
+  const front = m.ground.filter((f) => f.lie.kind === "sapling" && f.lie.box.y0 < 0).map((f) => f.lie.box.y0);
+  if (front.length) y = Math.min(y, Math.min(...front) - (s.lift + s.bh) - h * 0.14);
   m.placard = { side, inner, y };
   const outer = (inner + s.bw + 12) * side;
   if (side > 0) m.bounds.maxX = Math.max(m.bounds.maxX, outer);
@@ -141,7 +144,7 @@ const placardDepth = () => placardAt().y;
 // stands past the ring by the lawn's rim. Worked out again only when the
 // tree, the people or the screen change, never while the camera moves
 function placardSpot() {
-  const g = garden, m = model, s = placardShape(g.h);
+  const g = garden, m = treeModel(), s = placardShape(g.h);
   if (!s) return ringAt(PLACARD_TURN, g.R);
   const k = gardenFit().k, kv = m && !m.empty ? fitView().k : k;
   const key = `${g.people.map((p) => p.goal.toFixed(3)).join()}|${Math.round(Math.log2(k) * 4)}|${Math.round(Math.log2(kv) * 4)}|${s.bw.toFixed(1)}|${g.R.toFixed(1)}|${m?.empty ? "" : `${m.rMax.toFixed(1)}:${m.root.pos.y.toFixed(1)}:${m.ground.map((f) => `${f.page.path}@${(f.lie.rest?.x ?? 0).toFixed(1)},${(f.lie.rest?.y ?? 0).toFixed(1)}`).join()}:${m.branches.length}`}`;
@@ -164,13 +167,13 @@ function placardSpot() {
     keep.push(box(-m.rMax * 1.9, m.rMax * 1.9, -m.rMax * 0.8, m.root.pos.y));
     const leaf = 40 * Math.max(1, crownScale(m));
     for (const n of m.branches) if (!lying.has(n.page.id)) keep.push(box(n.pos.x - leaf, n.pos.x + leaf, n.pos.y - leaf * 0.9, n.pos.y + leaf));
-    // What lies on the ground, a pot with its sprout's leaves, and the label
-    // beside each page there, on whichever side it sits
+    // What lies on the ground, a sapling with its young crown, and the
+    // label beside each page there, on whichever side it sits
     for (const f of m.ground) {
       const nodes = offUnder(f), pts = nodes.flatMap((n) => [n.pos, n.from]);
-      const xs = pts.map((q) => q.x), ys = pts.map((q) => q.y), pot = f.lie.kind === "pot";
-      const wide = pot ? m.potH * 1.3 : h * 0.08, base = pot ? (f.lie.rest?.y ?? f.from.y - m.potH) : Math.min(...ys);
-      keep.push(box(Math.min(...xs) - wide, Math.max(...xs) + wide, base - h * 0.06, Math.max(...ys) + (pot ? leaf * 0.8 : h * 0.08)));
+      const xs = pts.map((q) => q.x), ys = pts.map((q) => q.y), b = f.lie.kind === "sapling" ? f.lie.box : null;
+      if (b) keep.push(box(b.x0, b.x1, b.y0 - h * 0.06, b.y1));
+      else keep.push(box(Math.min(...xs) - h * 0.08, Math.max(...xs) + h * 0.08, Math.min(...ys) - h * 0.06, Math.max(...ys) + h * 0.08));
       for (const n of nodes) {
         const lw = (String(n.page.label ?? "").length * 7.5 + 26) / kv, lh = 11 / kv;
         keep.push(box(n.pos.x - lw, n.pos.x + lw, n.pos.y - lh, n.pos.y + lh));

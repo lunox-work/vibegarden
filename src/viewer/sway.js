@@ -177,7 +177,7 @@ function swayStep(now) {
   // P: the map of the wood this page grows from, A: how far that has
   // turned in all, push: how hard it is speeding up. A piece on the ground
   // (ground.js) grows from nothing that moves: a fallen one lies still, a
-  // cutting in a pot moves from its own foot
+  // sapling moves from its own foot
   (function turn(n, P, A, push, still) {
     const amp = still ? 0 : ampAll;
     const s = n.swayS ?? swayWood(n);
