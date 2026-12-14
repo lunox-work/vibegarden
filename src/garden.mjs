@@ -19,7 +19,9 @@
 // seen within a second and does the same, so nothing waits on a click.
 // A picture that failed for what may pass is tried again by itself, and
 // every failed page once more after a change to the code.
+import { execFile } from "node:child_process";
 import { readdir as listDir, stat } from "node:fs/promises";
+import { promisify } from "node:util";
 import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { scanRepository } from "./scan.mjs";
 import { buildGraph } from "./graph.mjs";
@@ -30,6 +32,9 @@ import { readChanges } from "./last-change.mjs";
 import { borrowOff, savedRoles, sessionsDir } from "./signin.mjs";
 import { PICTURES_STAGE, applyPictures, borrowAim, dropShots, pictureKey, readPictures, retryable, stoppedAtSignin, takePictures as takePicturesInBrowser, wantedPictures, writePictures } from "./pictures.mjs";
 import { isLocalUrl } from "./util.mjs";
+import { syncArchive } from "./archive.mjs";
+import { buildChanges, changesForGraph, writeChanges } from "./changes.mjs";
+import { promptsPrint } from "./transcripts.mjs";
 
 export const STAGES = { code: "Reading the code…" };
 export const SNAPSHOT_MS = 250;
@@ -47,6 +52,10 @@ export const PICTURE_RETRY_MS = 15000;
 // How often the saved sign-ins are looked at for one saved or removed
 // outside the garden
 export const SESSIONS_POLL_MS = 1000;
+// How often git's HEAD and Claude Code's sessions are looked at for a new
+// commit or prompt, which changes the history (src/changes.mjs)
+export const HISTORY_POLL_MS = 5000;
+const run = promisify(execFile);
 const debug = (...values) => { if (process.env.VIBEGARDEN_DEBUG === "1") console.error("[vibegarden]", ...values); };
 const answers = (url) => fetch(url, { method: "GET", redirect: "manual", signal: AbortSignal.timeout(3000) }).then(() => true, () => false);
 const seconds = (ms) => `${(ms / 1000).toFixed(ms < 10000 ? 2 : 1)} s`;
@@ -78,6 +87,9 @@ export function createGarden({
   repo, app = null, out = defaultOut(repo), name = basename(repo), configRoles = [], readdir, onStage = () => {}, throttleMs = SNAPSHOT_MS,
   appUrl = null, pictures: takeOwnPictures = process.env.VIBEGARDEN_PICTURES !== "0", takePictures = takePicturesInBrowser, pictureDelayMs = PICTURE_DELAY_MS, pictureRetryMs = PICTURE_RETRY_MS,
   sessionsPollMs = SESSIONS_POLL_MS, timings = false,
+  // The history of changes, kept in the output folder; prompts: read Claude
+  // Code's transcripts for it (never in a builder's preview)
+  history: keepHistory = true, prompts: readTranscripts = process.env.VIBEGARDEN_PROMPTS !== "0", historyPollMs = HISTORY_POLL_MS,
 } = {}) {
   repo = resolve(repo);
   let scan = null, paths = null, settings = {}, settingProblems = [], changes = null;
@@ -182,6 +194,7 @@ export function createGarden({
     // A setting that was left out is said, not only logged: a bad writeHosts
     // would otherwise let the picture browser save without anyone knowing
     if (settingProblems.length) graph.settingProblems = [...settingProblems];
+    if (history?.changes.length) graph.changes = changesForGraph(history);
   }
   // What the picture browser runs with: a bad value is dropped, logged, and
   // carried on the graph for the summary and the footer
@@ -217,7 +230,64 @@ export function createGarden({
     setStage(null);
     watchSessions();
     schedulePictures(0);
+    readHistory(tl);
+    watchHistory();
     return graph;
+  }
+
+  // ---- The history of changes ----
+  // Built after the tree is drawn, so it never holds the tree up: Claude
+  // Code's sessions copied into the output folder's changes/ (archive.mjs),
+  // then the history from that copy and git (changes.mjs), on the graph.
+  // Built again after a change to the code, a commit or a new prompt; one
+  // build at a time, the last asked for always run
+  let history = null, historyRun = null, historyAgain = false, historyTimer = null, historySeen = null;
+  const historyDir = () => (out ? join(out, "changes") : null);
+  function readHistory(tl = null) {
+    if (!keepHistory || !historyDir() || closed) return historyRun ?? Promise.resolve(history);
+    if (historyRun) { historyAgain = true; return historyRun; }
+    historyRun = (async () => {
+      try {
+        do {
+          historyAgain = false;
+          const gen = generation, dir = historyDir();
+          const built = await timed(tl, "history", "Reading the history of changes", async () => {
+            if (readTranscripts) await syncArchive(repo, dir).catch((error) => log(`history: ${error.message}`, "warn"));
+            return buildChanges({ app: repo, scan, dir });
+          }, (h) => `${h.changes.length} changes`);
+          if (gen !== generation || closed) break;
+          await writeChanges(dir, built).catch(() => {});
+          // Only a history the graph shows differently goes out
+          const same = JSON.stringify(changesForGraph(built)) === JSON.stringify(changesForGraph(history));
+          history = built;
+          if (!same && graph) { build(); publish(); }
+          tl = null;
+        } while (historyAgain && !closed);
+      } catch (error) {
+        log(`history: ${error.message}`, "warn");
+      } finally { historyRun = null; }
+      return history;
+    })();
+    return historyRun;
+  }
+  // A commit moves git's HEAD log; a prompt writes its session's transcript
+  let gitDir = null;
+  async function historyPrint() {
+    gitDir ??= await run("git", ["-C", repo, "rev-parse", "--absolute-git-dir"]).then(({ stdout }) => stdout.trim(), () => "");
+    const head = gitDir ? await stat(join(gitDir, "logs", "HEAD")).then((s) => `${s.mtimeMs}:${s.size}`, () => "") : "";
+    return `${head}#${readTranscripts ? await promptsPrint(repo) : ""}`;
+  }
+  function watchHistory() {
+    if (historyTimer || closed || !keepHistory || !historyDir()) return;
+    historyPrint().then((print) => { historySeen ??= print; }, () => {});
+    historyTimer = setInterval(async () => {
+      const print = await historyPrint().catch(() => historySeen);
+      if (print === historySeen) return;
+      historySeen = print;
+      log("history: a commit or a prompt");
+      readHistory();
+    }, historyPollMs);
+    historyTimer.unref?.();
   }
 
   // ---- Sign-ins saved outside the garden ----
@@ -432,7 +502,7 @@ export function createGarden({
         build();
         update.done("garden read again");
         publish();
-        if (work.code) schedulePictures(pictureDelayMs);
+        if (work.code) { schedulePictures(pictureDelayMs); readHistory(); }
       }
       return graph;
     } finally {
@@ -442,14 +512,17 @@ export function createGarden({
 
   // Ends the work under way: the picture pass stops between pages, a file
   // update finishes. Timed on tl when there was something to wait for
-  async function settle(tl) {
+  // history: wait for the history being built too, before the output folder
+  // is cleared (a reset); a picture retake leaves it alone
+  async function settle(tl, { history: wait = false } = {}) {
     clearTimeout(pictureTimer);
     pictureTimer = null;
     queued = null;
     again = false;
-    if (!picturing && !running) return;
-    const waiting = step(tl, "stop", "Stopping the work under way", { detail: [picturing && "a picture pass", running && "a file update"].filter(Boolean).join(", ") });
-    await Promise.allSettled([picturing, running]);
+    const building = wait ? historyRun : null;
+    if (!picturing && !running && !building) return;
+    const waiting = step(tl, "stop", "Stopping the work under way", { detail: [picturing && "a picture pass", running && "a file update", building && "the history"].filter(Boolean).join(", ") });
+    await Promise.allSettled([picturing, running, building]);
     waiting.done();
   }
 
@@ -465,9 +538,9 @@ export function createGarden({
     graph = null;
     stage = STAGES.code;
     const tl = timeline = newTimeline(kind);
-    await settle(tl);
+    await settle(tl, { history: true });
     if (clean) await clean((id, label, opts) => step(tl, id, label, opts));
-    scan = paths = changes = graph = null;
+    scan = paths = changes = graph = history = null;
     settings = {};
     settingProblems = [];
     pictures = new Map();
@@ -576,6 +649,10 @@ export function createGarden({
     get graph() { return graph; },
     get stage() { return shownStage(); },
     get state() { return { scan, settings, paths, lastChanges: changes?.pages, behindChanges: changes?.behind }; },
-    close() { closed = true; clearTimeout(timer); clearTimeout(pictureTimer); clearInterval(sessionsTimer); timer = null; subscribers.clear(); },
+    // The history of changes as last built, and the build under way, for the
+    // CLI's saved file and for tests
+    get history() { return history; },
+    historyDone: () => historyRun ?? Promise.resolve(history),
+    close() { closed = true; clearTimeout(timer); clearTimeout(pictureTimer); clearInterval(sessionsTimer); clearInterval(historyTimer); timer = null; subscribers.clear(); },
   };
 }

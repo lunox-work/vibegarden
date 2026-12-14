@@ -41,6 +41,7 @@ const PARTS = [
   "panels.js", // panels, the free area, the tree and an open page
   "selection.js", // choosing a page, switching journeys
   "search.js", // search and its results
+  "changes.js", // the app's history down the left of the tree: changes, their prompts and pages
   "headline.js", // the footer line
   "live.js", // a live page: snapshots from the event stream, applyGraph
   "dev.js", // working on Vibegarden (VIBEGARDEN_DEVTOOLS=1): timings and resets
@@ -63,7 +64,7 @@ const asset = (name) => readFileSync(new URL(`./viewer/${name}`, import.meta.url
 const inline = (code) => code.replace(/<\/(script)/gi, "<\\/$1");
 
 // Tests reach the viewer's geometry through this; it is never in a real report
-const TEST_HOOKS = "window.vibegardenTest = { get model() { return model; }, get cam() { return cam; }, get role() { return role; }, get selected() { return selected; }, get reshaping() { return !!reshapeFx; }, leafGrowth: (id) => leafState.get(id)?.g ?? 0, leafOutline: (id) => leafState.get(id)?.o ?? 0, nodeAt, nodeOnScreen, chainOf, toScreen, fitView, applyGraph, receive, setRole, get garden() { return garden; }, get gardenView() { return gardenView; }, personAt, enterTree, leaveTree, choosePerson, findOf, taped, tapeAims, borrowOffer, borrowKept, borrowWatch, openSheet, closeSheet, sheetLook, get sheet() { return sheet; }, groundBusy: (path) => model.ground.some((f) => groundBusy(f) && offUnder(f).some((n) => n.page.path === path)) };";
+const TEST_HOOKS = "window.vibegardenTest = { get model() { return model; }, get cam() { return cam; }, get role() { return role; }, get selected() { return selected; }, get reshaping() { return !!reshapeFx; }, get free() { return free; }, leafGrowth: (id) => leafState.get(id)?.g ?? 0, leafOutline: (id) => leafState.get(id)?.o ?? 0, nodeAt, nodeOnScreen, chainOf, toScreen, fitView, applyGraph, receive, setRole, get garden() { return garden; }, get gardenView() { return gardenView; }, personAt, enterTree, leaveTree, choosePerson, findOf, taped, tapeAims, borrowOffer, borrowKept, borrowWatch, openSheet, closeSheet, sheetLook, get sheet() { return sheet; }, groundBusy: (path) => model.ground.some((f) => groundBusy(f) && offUnder(f).some((n) => n.page.path === path)) };";
 
 // live: { events: "/vibegarden/events" } in a page served by a host; a
 // saved file has none

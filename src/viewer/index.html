@@ -20,7 +20,11 @@
 <div class="signs" id="signs"></div>
 <div class="tapes" id="tapes"></div>
 </main>
-<nav class="toggles" aria-label="Panels"><button type="button" data-panel="detailPanel" aria-controls="detailPanel" aria-expanded="false">Details</button><div class="trail" id="trail" role="navigation" aria-label="Where you are" inert></div></nav>
+<nav class="toggles" aria-label="Panels"><button type="button" id="changesToggle" data-panel="changesPanel" aria-controls="changesPanel" aria-expanded="false" title="Show or hide changes" hidden>Changes</button><button type="button" data-panel="detailPanel" aria-controls="detailPanel" aria-expanded="false">Details</button><div class="trail" id="trail" role="navigation" aria-label="Where you are" inert></div></nav>
+<aside class="panel left" id="changesPanel" aria-label="Changes">
+<div class="panel-head"><h2 class="changes-title">Changes</h2><button type="button" class="close" data-close="changesPanel" aria-label="Close changes">×</button></div>
+<div class="panel-body"><ol class="changes" id="changesList"></ol></div>
+</aside>
 <aside class="panel right" id="detailPanel" aria-label="Details">
 <button type="button" class="close" data-close="detailPanel" aria-label="Close details">×</button>
 <div class="panel-body" id="detail" aria-live="polite"></div>

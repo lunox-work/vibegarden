@@ -16,6 +16,7 @@ If your dev server is running, the tree stays live at `http://localhost:5199/vib
 
 - **Pages are branches.** Click one to open it: while your app runs, the page itself, live, as the user you picked, at desktop, tablet and phone sizes; otherwise its picture.
 - **Each page says when it last changed**, and who changed it: Claude Code, Lovable, or whoever committed it. When the code behind a page changes (an API route it calls, a table it reads), the page says that too.
+- **Every change is listed with the prompts that made it**, down the left of the tree: open one for the pages it changed.
 - **Point at a part of a page and say what should change.** Vibegarden turns your notes into one request for your coding agent.
 
 > Vibegarden used to draw tests as leaves, replay them, and record every change before and after. That work is set aside while the focus is on an app's history of changes; it is kept whole in [stash/](stash/README.md). `vibegarden test`, `before` and `after` are not commands for now.
@@ -81,6 +82,12 @@ A page the garden tried and couldn't open (it got an error, or a signed-in user 
 Hovering a page on the tree shows when its code last changed beside its picture ("Changed 5 min ago", by Claude Code, Lovable or whoever committed it, or "Not committed yet"), and Details repeats it with the commit's message and the file. The times come from the repository's git history, read when the garden starts; a file only one page uses counts for that page, a shared one for none.
 
 When the code behind a page changes (an API route it calls, a Supabase edge function, a table it reads), a thin vein of warm light runs inside that page's branch for a day, and the hover card and Details say "Code behind it changed 12 min ago", what the page uses, and the file.
+
+## Changes
+
+Down the left of the tree, **Changes** lists every change made to the app, newest first: what it was, when, the lines added and removed, and how many prompts made it. A change is one reply of Claude Code's that edited the app (from your prompt to your next), or a commit where there is none to explain it (one built in Lovable, a hand edit, an edit made through the shell). Click a change for the prompts behind it, who made it and the pages it changed; click a page there for its files the change touched and the code behind it that changed, and **Open the page** to see it.
+
+The prompts come from Claude Code's sessions on this computer (`~/.claude/projects/`). Claude Code deletes old sessions after a month, so Vibegarden keeps its own copy of what it uses in the output folder (`changes/`), and the history is built again the same way every time from that copy and git. Prompts never leave your computer, and a builder's preview reads none. `VIBEGARDEN_PROMPTS=0` turns reading them off; the commits are still listed.
 
 ## Point at a part and ask
 

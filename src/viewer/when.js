@@ -83,7 +83,7 @@ setInterval(() => {
   const now = Date.now();
   for (const text of document.querySelectorAll(".ago[data-at]")) {
     const c = { at: text.dataset.at };
-    text.textContent = text.dataset.lead ? `${text.dataset.lead} ${agoText(c.at, now)}` : changedText(c, now);
+    text.textContent = text.dataset.bare != null ? agoText(c.at, now) : text.dataset.lead ? `${text.dataset.lead} ${agoText(c.at, now)}` : changedText(c, now);
     if (text.parentElement) text.parentElement.dataset.fresh = changeFresh(c, now);
   }
 }, 30e3);

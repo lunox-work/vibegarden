@@ -91,7 +91,10 @@ export async function run(opt, { progress = progressLine(), keep = false, appUrl
   const garden = createGarden({ repo, app: opt.app, out, name, configRoles: configured, ...live,
     onStage: (text) => { if (Object.values(STAGES).includes(text)) progress.say(text); } });
   try {
-    const graph = await garden.start();
+    await garden.start();
+    // The saved file carries the history of changes, built after the tree
+    await garden.historyDone();
+    const graph = garden.graph;
     await mkdir(out, { recursive: true });
     // A saved file carries each picture's parts, which a live garden fetches
     const saved = await withParts(graph, out);

@@ -163,16 +163,17 @@ function renderTrail() {
   const trail = $("trail");
   trail.classList.toggle("on", inTree);
   trail.inert = !inTree;
-  // On a phone the dock holds Details beside an open page and the trail in
-  // a tree; with neither it isn't there (viewer.css)
-  app.toggleAttribute("data-dock", open || inTree);
+  // On a phone the dock holds Details beside an open page, and the trail
+  // and Changes in a tree; with none of them it isn't there (viewer.css)
+  app.toggleAttribute("data-dock", open || inTree || !$("changesToggle").hidden);
   placeLead();
 }
 // The search field keeps clear of the trail beside Sitemap (viewer.css,
 // --lead), moving over as it comes and goes
 function placeLead() {
-  const trail = $("trail"), on = trail.classList.contains("on");
-  const lead = on ? Math.ceil(trail.getBoundingClientRect().right - app.getBoundingClientRect().left) + 14 : 0;
+  const trail = $("trail"), on = trail.classList.contains("on"), changes = $("changesToggle");
+  const edge = on ? trail : !changes.hidden ? changes : null;
+  const lead = edge ? Math.ceil(edge.getBoundingClientRect().right - app.getBoundingClientRect().left) + 14 : 0;
   const was = app.style.getPropertyValue("--lead");
   if (was === `${lead}px`) return;
   app.style.setProperty("--lead", `${lead}px`);

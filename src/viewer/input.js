@@ -157,7 +157,7 @@ stage.addEventListener("pointercancel", () => { press = null; });
 // The docked tree beside an open page goes back to it, as the trail does
 $("back").onclick = toTree;
 
-const togglePanel = (id, on) => (id === "detailPanel" ? openDetails(on) : openPanel(id, on));
+const togglePanel = (id, on) => (id === "detailPanel" ? openDetails(on) : id === "changesPanel" ? openChanges(on) : openPanel(id, on));
 for (const b of document.querySelectorAll("[data-panel]")) b.onclick = () => togglePanel(b.dataset.panel, !isOpen(b.dataset.panel));
 for (const b of document.querySelectorAll("[data-close]")) b.onclick = () => togglePanel(b.dataset.close, false);
 $("detailsToggle").onclick = () => openDetails(!isOpen("detailPanel"));

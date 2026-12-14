@@ -156,6 +156,45 @@ select,input{border:1px solid var(--line);background:var(--field);padding:7px 10
    short panel, not a tall empty box */
 .panel{position:absolute;z-index:5;top:16px;bottom:auto;max-height:calc(100% - var(--footer-h) - 32px);display:flex;flex-direction:column;background:var(--panel);border:1px solid var(--line);border-radius:9px;box-shadow:0 18px 40px -26px color-mix(in srgb,var(--shade) 50.2%,transparent);visibility:hidden;opacity:0;transition:transform .4s var(--sheet),opacity .22s ease,max-height var(--morph) var(--sheet),height .4s var(--sheet),visibility 0s linear .4s}
 .panel.right{right:16px;width:var(--detail-w);transform:translateX(14px) scale(.985);transform-origin:right center}
+/* Changes: the app's history down the left of the tree, under the row of
+   buttons at the top left (changes.js) */
+.panel.left{left:16px;top:64px;width:var(--side);height:calc(100% - var(--footer-h) - 80px);max-height:none;transform:translateX(-14px) scale(.985);transform-origin:left center}
+.app[data-mode=replay] .panel.left{visibility:hidden;opacity:0}
+.panel.left .panel-head{align-items:center;padding:10px 8px 9px 16px}
+.panel.left .close{display:block;margin:0}
+.changes-title{margin:0;font-size:14px;font-weight:600}
+.changes{list-style:none;margin:0;padding:0}
+.change{border-radius:8px}
+.change + .change{margin-top:1px}
+.change.open{background:var(--paper-2)}
+.change-head{display:flex;flex-direction:column;gap:3px;width:100%;padding:8px 10px;border:0;border-radius:8px;background:transparent;text-align:left}
+@media(hover:hover){.change-head:hover{background:var(--hover)}}
+.change-label{font-size:13px;line-height:1.35;color:var(--ink);display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;overflow-wrap:anywhere}
+.change-meta{display:block;font-size:11.5px;color:var(--muted);font-variant-numeric:tabular-nums}
+.change-meta > .when-dot{display:inline-block;vertical-align:.1em;margin-right:6px}
+.change-lines{font-variant-numeric:tabular-nums;color:var(--muted)}
+.change-body{padding:2px 10px 10px}
+.change-prompts{list-style:none;margin:0 0 8px;padding:0;display:grid;gap:8px}
+.change-prompt{border-left:2px solid var(--line);padding-left:9px}
+.change-prompt > .ago{display:block;font-size:11px;color:var(--muted);margin-bottom:1px}
+.prompt-words{margin:0;font-size:12.5px;line-height:1.45;white-space:pre-wrap;overflow-wrap:anywhere;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:6;overflow:hidden}
+.prompt-words.full{display:block}
+.prompt-all{border:0;background:transparent;padding:2px 0;font-size:12px;color:var(--accent);text-decoration:underline;text-underline-offset:2px}
+.change-who{margin:0 0 6px;font-size:11.5px;color:var(--muted)}
+.change-eyebrow{margin:10px 0 4px;text-transform:none}
+.change-pages{list-style:none;margin:0;padding:0;display:grid;gap:1px}
+.change-page-head{display:flex;align-items:baseline;gap:8px;width:100%;padding:5px 8px;border:0;border-radius:6px;background:transparent;text-align:left;font-size:12.5px}
+.change-page-head small{color:var(--muted);font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.change-page-name{flex:none;max-width:60%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+@media(hover:hover){.change-page-head:hover{background:var(--hover)}}
+.change-page.open > .change-page-head{background:var(--panel)}
+.change-page-body{padding:0 8px 8px}
+.change-files{list-style:none;margin:0;padding:0;display:grid;gap:3px;font-size:11.5px}
+.change-files li{display:flex;justify-content:space-between;gap:8px}
+.change-files code{min-width:0;overflow-wrap:anywhere}
+.change-files .change-lines{flex:none}
+.change-page-body .behind-uses{margin:0 0 3px}
+.change-open{margin-top:8px}
 .panel.open{visibility:visible;opacity:1;transform:none;transition-delay:0s}
 /* Beside an open page, Details fades in once the page has begun to make room */
 @media(width > 680px){.app[data-mode=replay] .panel.right.open{transition:transform .4s var(--sheet) .05s,opacity .24s ease .08s,max-height var(--morph) var(--sheet),height .4s var(--sheet),visibility 0s}}
@@ -490,7 +529,7 @@ kbd{font:10px ui-monospace,Menlo,monospace;border:1px solid var(--line);border-b
   .replay-head{padding-left:0}
   .close{display:block}
   .panel.right > .close{position:absolute;z-index:2;top:14px;right:12px;width:32px;height:32px;margin:0;background:var(--panel)}
-  .panel,.panel.right{left:0;right:0;top:auto;bottom:calc(var(--dock) + var(--footer-h));width:auto;max-height:none;height:min(56dvh,calc(100dvh - var(--footer-h) - 190px));border-radius:14px 14px 0 0;border-bottom:0;transform:translateY(24px);transform-origin:center bottom}
+  .panel,.panel.right,.panel.left{left:0;right:0;top:auto;bottom:calc(var(--dock) + var(--footer-h));width:auto;max-height:none;height:min(56dvh,calc(100dvh - var(--footer-h) - 190px));border-radius:14px 14px 0 0;border-bottom:0;transform:translateY(24px);transform-origin:center bottom}
   .panel.open{transform:none}
   .app[data-mode=replay] .panel{z-index:6}
   .replay{bottom:calc(var(--dock) + var(--footer-h) + 10px);gap:8px}

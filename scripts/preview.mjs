@@ -4,14 +4,15 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { renderHtml } from "../src/render.mjs";
-import { withBackendChanges } from "../test/fixtures/sample-graph.mjs";
+import { withBackendChanges, withChanges } from "../test/fixtures/sample-graph.mjs";
 import { picturedSampleGraph } from "../test/fixtures/sample-pictures.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const file = join(root, "out", "preview", "sample.html");
 await mkdir(dirname(file), { recursive: true });
 // A few pages carry a change to the code behind them, so the veins show
-// Admin has no sign-in yet and Staff's ran out: each tree is taped
-const graph = withBackendChanges(await picturedSampleGraph(dirname(file), { roles: ["member", "guest", "admin", "staff"], needs: { admin: "none", staff: "out" } }));
+// Admin has no sign-in yet and Staff's ran out: each tree is taped. The
+// app's history fills the list of changes down the left
+const graph = withChanges(withBackendChanges(await picturedSampleGraph(dirname(file), { roles: ["member", "guest", "admin", "staff"], needs: { admin: "none", staff: "out" } })));
 await writeFile(file, renderHtml(graph));
 console.log(`Preview: ${file}`);

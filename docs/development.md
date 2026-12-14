@@ -35,6 +35,7 @@ npm run lab -- step [n]           # forward n commits, back with a negative n
 npm run lab -- play --from 1 --to 30 --pace 1   # walk the history on a timer
 npm run lab -- init               # the newcomer setup from this checkout, linked, with try's checks
 npm run lab -- history [--accept] # the history index, checked byte for byte against its expected answer
+npm run lab -- changes [--accept] # the changes of the pin and each recorded Claude Code session, rebuilt from nothing and checked the same way
 ```
 
 The app is on `http://127.0.0.1:5240` and its garden at `/vibegarden/`. A stand-in on `:5241` answers the app's backend reads and read-only functions from `lab/seed/`; the app's hosted backend is never called. It signs in a made-up user, so the garden's **Sign in** can be tried: in the window it opens, any email with any password, or Continue with Google (as `member@lab.local`); `admin@lab.local` is an admin. Until then only Visitor pages open. An edit to `scripts/lab/backend.mjs` restarts the stand-in. An edit under `src/viewer/` reloads the open garden in place; an edit anywhere else in `src/` restarts the app in about a second. Only the running lab installs packages, once per lockfile; `at`, `step` and `reset` wait for it. `reset` discards the clone's changes and lists them; `--keep` stashes them first. `reset --deps` (lab stopped) reinstalls, `--runtime` also clears `~/.vibegarden/.runtime`.

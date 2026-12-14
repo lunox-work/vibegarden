@@ -8,6 +8,16 @@ Open problems found on real-app runs ([first run](runs/2026-12-05-first-real-run
 
 - **No Signed-in journey from the code for Supabase sign-in.** The scan's sign-in evidence is session hooks (`useSession`, `authClient`, `signInWithGoogle`), so an app that signs in with `supabase.auth` gets no Signed-in journey from the code. A live garden adds Member once its browser sees a visitor sent to sign in ([sign-in tape](specs/2026-12-13-sign-in-tape-design.md)), so the gap is a static run before any picture, and an app none of whose pages turns a visitor away. *Proposed:* count `supabase.auth`, `signInWithPassword`, `onAuthStateChange` and protected-route components as sign-in evidence.
 
+## History of changes
+
+- **Edits made through the shell aren't seen turn by turn.** Claude Code records hunks and backups for its own edit tools only, so a turn that edited with `sed` or a heredoc shows only in the next commit, which then stands as the change and takes the turns' prompts. On this repository, whose sessions edit mostly through the shell, every step is a commit change. *Proposed:* none in the transcript; a hook that notes the working tree's state at each prompt would see them.
+- **A session started in a parent folder is missed.** Prompts are read from the project folder of the folder Claude Code started in; a session started above the app that later works inside it is in its parent's folder. *Proposed:* also read the parent folders' project folders, keeping prompts whose `cwd` is inside the app.
+- **A prompt with no `origin` counts, even when an agent wrote it.** Claude Code marks the person's own prompts `origin.kind: "human"`; a headless `claude -p` (Vibegarden's own Send to Claude Code among them) and an older Claude Code mark none, and nor do agent-written prompts of some orchestrations. *Proposed:* tell them apart by `promptSource` once its values are known.
+- **Pages come from today's scan.** A change's pages are matched with the current routes, so a page since renamed or removed names no page, and a layout file shared by every page (a footer) names none. *Proposed:* the scan at each change's own commit, as the lab's history index does, cached by commit.
+- **Work not committed that no turn explains isn't a change.** A hand edit not yet committed shows nowhere until its commit. *Proposed:* a "not committed yet" change from `git diff HEAD` for files no turn explains.
+- A branch merged by hand is labelled by its merge commit's subject ("Merge branch 'feat/…'"); only a pull request merged on GitHub has a title to use. The commits it folds aren't listed under it.
+- The list of changes is opened or closed by width when the garden loads (open on a wide screen); resizing across a width doesn't open or close it again.
+
 ## Auth
 
 - **`vibegarden signin` can't save a localStorage session.** It waits for a cookie session endpoint to answer with a user id. Supabase and Firebase keep the session in localStorage and answer that endpoint with nothing, so it times out. A test app has to sign in through its own form in a script instead. *Proposed:* also treat a new `*-auth-token` localStorage entry, or a `--signed-in-text` seen on the page, as signed in.

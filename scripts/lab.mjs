@@ -19,6 +19,9 @@
 //   npm run lab -- history [--accept]   the history index (scripts/lab/history.mjs) for the pin,
 //                                       checked against lab/history/<pin>.expected.json; --accept
 //                                       makes this run the expected answer
+//   npm run lab -- changes [--accept]   the changes (src/changes.mjs) of the pin and of each recorded
+//                                       Claude Code session (lab/sessions/<name>/), rebuilt from
+//                                       nothing and checked against lab/changes/<pin>.expected.json
 //
 // Everything lives in lab/ (ignored by git): lab.json (the address and the
 // pinned commit), upstream.git (a bare mirror), the clone, cached installs.
@@ -260,6 +263,25 @@ if (verb === "where") {
   else {
     const diff = spawnSync("git", ["diff", "--no-index", "--stat", "--", expected, now], { encoding: "utf8" });
     stop(`Differs from the expected answer:\n${diff.stdout.trim()}\nSee it with: git diff --no-index ${relative(root, expected)} ${relative(root, now)}\nIf the change is right, run npm run lab -- history --accept.`);
+  }
+} else if (verb === "changes") {
+  ensureApp(config, { install: false });
+  const short = config.pin.slice(0, 7), dir = join(LAB, "changes");
+  const now = join(dir, `${short}.json`), expected = join(dir, `${short}.expected.json`);
+  const t0 = Date.now();
+  console.log(`Building the changes of ${short} and its recorded sessions (git, transcripts and checkpoints only)…`);
+  const out = spawnSync(process.execPath, [join(root, "scripts", "lab", "changes.mjs"), "--mirror", MIRROR, "--pin", config.pin, "--sessions", join(LAB, "sessions"), "--work", join(LAB, "changes-work"), "--out", now], { stdio: "inherit" });
+  if (out.status !== 0) stop(`The changes build exited with ${out.status}.`);
+  const text = readFileSync(now, "utf8"), recordings = Object.entries(JSON.parse(text).recordings);
+  for (const [name, { changes }] of recordings) console.log(`  ${name}: ${changes.length} changes, ${changes.filter((c) => c.kind === "turn").length} of them turns, ${changes.filter((c) => c.prompts.length).length} with prompts`);
+  console.log(`${recordings.length} recording${recordings.length === 1 ? "" : "s"} in ${((Date.now() - t0) / 1000).toFixed(0)} s: ${relative(root, now)}`);
+  if (flag("--accept") || !existsSync(expected)) {
+    writeFileSync(expected, text);
+    console.log(`That is now the expected answer: ${relative(root, expected)}`);
+  } else if (readFileSync(expected, "utf8") === text) console.log("Matches the expected answer.");
+  else {
+    const diff = spawnSync("git", ["diff", "--no-index", "--stat", "--", expected, now], { encoding: "utf8" });
+    stop(`Differs from the expected answer:\n${diff.stdout.trim()}\nSee it with: git diff --no-index ${relative(root, expected)} ${relative(root, now)}\nIf the change is right, run npm run lab -- changes --accept.`);
   }
 } else if (verb === "init") {
   await labInit(config);

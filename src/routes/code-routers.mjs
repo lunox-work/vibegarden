@@ -11,10 +11,33 @@ import { GENERATED, SOURCE } from "../source-files.mjs";
 const TEST_FILE = /\.(?:test|spec|stories|e2e|cy)\.[cm]?[jt]sx?$|(?:^|\/)(?:__tests__|__mocks__|e2e|cypress|tests?)\//;
 const sources = (files) => files.filter((f) => SOURCE.test(f) && !TEST_FILE.test(f) && !GENERATED.test(f) && !f.endsWith(".d.ts"));
 
-// Local names a file imports, with the module each comes from
+// The module a lazy component loads: lazy(() => import("./page")),
+// React.lazy, and an import(...).then(...) inside one
+function lazyModule(init) {
+  if (!init || !ts.isCallExpression(init)) return null;
+  const callee = init.expression;
+  const name = ts.isIdentifier(callee) ? callee.text : ts.isPropertyAccessExpression(callee) ? callee.name.text : "";
+  if (name !== "lazy" || !init.arguments[0]) return null;
+  let found = null;
+  (function visit(n) {
+    if (!found && ts.isCallExpression(n) && n.expression.kind === ts.SyntaxKind.ImportKeyword && text(n.arguments[0])) found = text(n.arguments[0]);
+    else ts.forEachChild(n, visit);
+  })(init.arguments[0]);
+  return found;
+}
+
+// Local names a file imports, with the module each comes from, lazy
+// components among them (const About = lazy(() => import("./About")))
 function importsOf(source) {
   const names = new Map();
   for (const statement of source.statements) {
+    if (ts.isVariableStatement(statement)) {
+      for (const d of statement.declarationList.declarations) {
+        const from = ts.isIdentifier(d.name) ? lazyModule(d.initializer) : null;
+        if (from) names.set(d.name.text, from);
+      }
+      continue;
+    }
     if (!ts.isImportDeclaration(statement) || !statement.importClause) continue;
     const from = statement.moduleSpecifier.text, clause = statement.importClause;
     if (clause.name) names.set(clause.name.text, from);

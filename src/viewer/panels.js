@@ -1,7 +1,8 @@
 // ---------- Panels and modes ------------------------------------------------------------------
 // Details holds the open page, beside it, or a sheet on a phone. The tree
-// itself is the sitemap: every page on it is a button, and search finds them
-const PANELS = ["detailPanel"];
+// itself is the sitemap: every page on it is a button, and search finds them.
+// Changes, the app's history, is down the left of the tree (changes.js)
+const PANELS = ["detailPanel", "changesPanel"];
 const narrow = () => innerWidth <= 680, medium = () => innerWidth <= 1100;
 const isOpen = (id) => $(id).classList.contains("open");
 function openPanel(id, on = true) {
@@ -27,7 +28,8 @@ function setPanel(id, on) {
   if (id === "detailPanel") { $("detailsToggle").setAttribute("aria-expanded", String(on)); app.toggleAttribute("data-details", on); }
 }
 // The free area is where the tree may be framed, in the coordinates of the
-// full-size stage: under the search, over the footer, and left of Details.
+// full-size stage: under the search, over the footer, right of Changes and
+// left of Details.
 function measureFree() {
   const AW = app.clientWidth, AH = app.clientHeight, find = $("find");
   free = { x0: 0, x1: AW, y0: find.offsetTop + find.offsetHeight + 6, y1: $("summary").offsetTop };
@@ -36,6 +38,7 @@ function measureFree() {
     if (open) free.y1 = open.offsetTop;
   } else {
     if (mode === "tree" && isOpen("detailPanel")) free.x1 = $("detailPanel").offsetLeft;
+    if (mode === "tree" && isOpen("changesPanel")) { const p = $("changesPanel"); free.x0 = p.offsetLeft + p.offsetWidth; }
   }
   stage.style.setProperty("--pb", `${AH - free.y1}px`);
 }
@@ -78,6 +81,7 @@ function setMode(next) {
   // Details waits behind its button until asked for; on a phone the open
   // page fills the screen and Details waits in the dock
   } else setPanel("detailPanel", detailsWanted && !narrow());
+  showChanges({ fly: false });
   measureFree();
   userMovedCamera = false;
   // A Bézier with x handles at 1/3 and 2/3 is smoothstep, the stage's easing.

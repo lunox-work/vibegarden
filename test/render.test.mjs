@@ -12,7 +12,7 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { launchBrowser as launch } from "../src/browser.mjs";
 import { renderHtml } from "../src/render.mjs";
-import { sampleGraph, withBackendChanges } from "./fixtures/sample-graph.mjs";
+import { sampleGraph, withBackendChanges, withChanges } from "./fixtures/sample-graph.mjs";
 
 // ---------- Helpers -----------------------------------------------------------------------------
 const pagesOf = (graph, role) => graph.nodes.filter((n) => n.type === "page" && (!role || n.role === role));
@@ -1700,4 +1700,92 @@ test("hovering a page on the tree shows a small picture of what a click opens", 
   assert.equal(await peek.evaluate((e) => e.classList.contains("on")), false, "no picture over the open page");
   assert.equal(await page.locator("#view .frame img").getAttribute("src"), pricing.shot);
   assert.deepEqual(errors, []);
+});
+
+// ---------- Changes -----------------------------------------------------------------------------
+test("the history of changes: a list down the left of the tree, a change opening to its prompts and pages, a page to what it did there", async (t) => {
+  const { page, errors } = await newPage(t, { reducedMotion: "reduce" });
+  await page.setContent(renderHtml(withChanges(sampleGraph()), { testHooks: true }));
+  await grown(page);
+  // Open on a wide screen, the tree framed in the room right of it
+  await page.waitForFunction(() => document.getElementById("changesPanel").classList.contains("open"), null, { timeout: 3000 });
+  assert.equal(await page.locator("#changesToggle").isVisible(), true);
+  const right = await page.locator("#changesPanel").evaluate((p) => p.getBoundingClientRect().right);
+  assert.ok((await page.evaluate(() => vibegardenTest.free.x0)) >= right - 1, "the camera frames the tree beside the list");
+  const heads = page.locator(".change-head");
+  assert.equal(await heads.count(), 8);
+  assert.equal(await heads.first().locator(".change-label").innerText(), "Show yearly prices on the pricing page, with the saving in a badge");
+  const shown = await heads.first().locator(".change-meta").evaluate((m) => { const c = m.cloneNode(true); c.querySelectorAll(".sr").forEach((x) => x.remove()); return c.textContent.replace(/\u00a0/g, " "); });
+  assert.equal(shown, "4 min ago · +109 −12 · 1 prompt");
+  assert.equal(await heads.first().locator(".sr").innerText(), "109 lines added, 12 removed");
+
+  // A change opens to its prompts, who made it and its pages
+  await heads.nth(1).click();
+  assert.equal(await heads.nth(1).getAttribute("aria-expanded"), "true");
+  const body = page.locator(".change.open .change-body");
+  assert.equal(await body.locator(".change-prompt").count(), 3);
+  await body.locator(".prompt-all").waitFor({ timeout: 2000 });
+  assert.equal(await body.locator(".prompt-all").count(), 1, "only the long prompt is cut");
+  await body.locator(".prompt-all").click();
+  assert.match(await body.locator(".prompt-words").first().innerText(), /TypeError: Cannot read properties/);
+  assert.equal(await body.locator(".change-who").innerText(), "by Claude Code · commit 5f0e2b9");
+  assert.deepEqual(await body.locator(".change-page-name").allInnerTexts(), ["Sign up", "Verify email"]);
+  // One change open at a time
+  await heads.nth(2).click();
+  assert.equal(await heads.nth(1).getAttribute("aria-expanded"), "false");
+  await heads.nth(1).click();
+
+  // A page under it: what the change did on the page and behind it
+  await body.locator(".change-page-head").first().click();
+  const part = body.locator(".change-page-body");
+  const said = (await part.innerText()).replace(/\n+/g, "\n");
+  assert.match(said, /On the page\nsrc\/routes\/signup\.tsx\n\+112 −64\n112 lines added, 64 removed\n/);
+  assert.match(said, /Code behind it\nThis page uses the send-magic-link function\.\nOpen the page$/);
+  // A change no page holds says where in the code
+  await heads.nth(6).click();
+  assert.equal(await page.locator(".change.open .when-file").innerText(), "In the code: package.json and 1 more file");
+  await heads.nth(1).click();
+  await page.locator(".change.open .change-page-head").first().click();
+
+  // Open the page: the list steps aside, and comes back with the tree
+  await page.locator(".change-open").click();
+  await modeIs(page, "replay");
+  await page.waitForFunction(() => document.querySelector("#replayTitle").textContent === "Sign up", null, { timeout: 3000 });
+  assert.equal(await page.locator("#changesPanel").evaluate((p) => p.classList.contains("open")), false);
+  assert.equal(await page.locator("#changesToggle").isVisible(), false);
+  await page.keyboard.press("Escape");
+  await modeIs(page, "tree");
+  await page.waitForFunction(() => document.getElementById("changesPanel").classList.contains("open"), null, { timeout: 3000 });
+  assert.equal(await page.locator(".change.open .change-page.open .change-page-name").innerText(), "Sign up", "the list as it was left");
+
+  // Closed, it stays closed when the history grows
+  await page.locator('[data-close="changesPanel"]').click();
+  assert.equal(await page.locator("#changesToggle").getAttribute("aria-expanded"), "false");
+  await page.evaluate(() => {
+    const g = JSON.parse(document.getElementById("data").textContent);
+    const c = g.changes[0];
+    vibegardenTest.applyGraph({ ...g, changes: [{ ...c, id: "turn:new", label: "Make the badge say Save 20%", at: new Date().toISOString() }, ...g.changes] });
+  });
+  await page.waitForFunction(() => document.querySelector(".change-label")?.textContent === "Make the badge say Save 20%", null, { timeout: 3000 });
+  assert.equal(await page.locator("#changesPanel").evaluate((p) => p.classList.contains("open")), false);
+  assert.deepEqual(errors, []);
+});
+
+test("the history of changes: no list without one, and a sheet behind its button on a phone", async (t) => {
+  const { page, errors } = await newPage(t, { reducedMotion: "reduce" });
+  await page.setContent(renderHtml(sampleGraph(), { testHooks: true }));
+  await grown(page);
+  assert.equal(await page.locator("#changesToggle").isVisible(), false);
+  assert.equal(await page.locator("#changesPanel").evaluate((p) => p.classList.contains("open")), false);
+
+  const phone = await newPage(t, { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, reducedMotion: "reduce" });
+  await phone.page.setContent(renderHtml(withChanges(sampleGraph()), { testHooks: true }));
+  await grown(phone.page, { garden: true });
+  assert.equal(await phone.page.locator("#changesPanel").evaluate((p) => p.classList.contains("open")), false, "closed until asked for");
+  assert.equal(await phone.page.locator(".app").evaluate((a) => a.hasAttribute("data-dock")), true, "its button is in the dock");
+  await phone.page.locator("#changesToggle").click();
+  await phone.page.waitForFunction(() => document.getElementById("changesPanel").classList.contains("open"), null, { timeout: 3000 });
+  await phone.page.keyboard.press("Escape");
+  await phone.page.waitForFunction(() => !document.getElementById("changesPanel").classList.contains("open"), null, { timeout: 3000 });
+  assert.deepEqual([...errors, ...phone.errors], []);
 });
