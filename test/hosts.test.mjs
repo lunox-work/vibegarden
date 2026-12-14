@@ -333,6 +333,8 @@ test("this browser's sign-in: handed over by the garden's page, kept only when i
   assert.match(html, new RegExp(host.take.token), "the page carries the token");
   const settle = async () => { for (let i = 0; i < 400 && (garden.picturing || !garden.graph); i++) { await garden.picturing; await new Promise((r) => setTimeout(r, 5)); } };
   await garden.start();
+  // start() only queues the first pass: wait for it to begin, or settle sees nothing running
+  for (let i = 0; i < 400 && !garden.picturing; i++) await new Promise((r) => setTimeout(r, 5));
   await settle();
   const journey = (name) => garden.graph.roles.find((r) => r.name === name);
   assert.equal(journey("member")?.signin, "none", "a visitor was stopped at sign-in: Member needs one");
@@ -457,6 +459,8 @@ test("this browser's sign-in for another user, by name and only when asked; stat
   const base = `http://127.0.0.1:${server.address().port}`;
   const settle = async () => { for (let i = 0; i < 400 && (garden.picturing || !garden.graph); i++) { await garden.picturing; await new Promise((r) => setTimeout(r, 5)); } };
   await garden.start();
+  // start() only queues the first pass: wait for it to begin, or settle sees nothing running
+  for (let i = 0; i < 400 && !garden.picturing; i++) await new Promise((r) => setTimeout(r, 5));
   await settle();
   const journey = (name) => garden.graph.roles.find((r) => r.name === name);
   assert.equal(journey("admin")?.signin, "none", "the /admin area is Admin's journey, with no sign-in");
