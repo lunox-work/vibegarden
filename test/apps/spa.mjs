@@ -68,19 +68,19 @@ export default {
       opened: ["/", "/auth", "/blog", "/blog/:slug", "/features", "/pricing"],
       pending: ["/dashboard", "/old-pricing", "/projects/:id", "/settings"],
       fallen: {},
-      pot: [],
+      sapling: [],
     },
     member: {
       opened: ["/", "/blog", "/blog/:slug", "/dashboard", "/features", "/pricing", "/projects/:id", "/settings"],
       pending: ["/auth", "/old-pricing"],
       fallen: {},
-      pot: [],
+      sapling: [],
     },
     admin: {
       opened: ["/", "/admin", "/admin/users", "/blog", "/blog/:slug", "/dashboard", "/features", "/pricing", "/projects/:id", "/settings"],
       pending: ["/auth", "/old-pricing"],
       fallen: {},
-      pot: [],
+      sapling: [],
     },
   },
 };

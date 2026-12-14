@@ -1,6 +1,6 @@
 // The five apps' run (test/apps) as one Markdown report: a table of every
 // app and journey, then each app's rules and the pages that ended pending,
-// fallen to the ground or in a pot, with why. CI appends it to the job's
+// fallen to the ground or growing as a sapling, with why. CI appends it to the job's
 // summary; locally it prints.
 //
 //   node scripts/apps-report.mjs [folder]     (out/apps by default)
@@ -31,11 +31,11 @@ if (!reports.length) {
   const passed = reports.filter((r) => r.rules.every((x) => x.ok)).length;
   const absent = ORDER.filter((name) => !reports.some((r) => r.name === name));
   lines.push(`${passed} of ${reports.length} apps pass every rule.${absent.length ? ` No report for ${absent.join(", ")}: not run, or the run stopped before it.` : ""}`, "");
-  lines.push("| App | Journey | Opened | Pending | Fallen | In a pot | As expected |", "|---|---|---:|---:|---:|---:|:---:|");
+  lines.push("| App | Journey | Opened | Pending | Fallen | Saplings | As expected |", "|---|---|---:|---:|---:|---:|:---:|");
   for (const r of reports) {
     const journeys = Object.values(r.journeys);
     if (!journeys.length) lines.push(`| **${r.title}** | – | | | | | ✗ |`);
-    journeys.forEach((j, i) => lines.push(`| ${i ? "" : `**${r.title}**`} | ${j.label} | ${j.opened.length} | ${j.pending.length} | ${Object.keys(j.fallen).length} | ${j.pot.length} | ${j.as === "expected" ? "✓" : "✗"} |`));
+    journeys.forEach((j, i) => lines.push(`| ${i ? "" : `**${r.title}**`} | ${j.label} | ${j.opened.length} | ${j.pending.length} | ${Object.keys(j.fallen).length} | ${j.sapling.length} | ${j.as === "expected" ? "✓" : "✗"} |`));
   }
   for (const r of reports) {
     lines.push("", `### ${r.title}`, "", `${r.stack}. ${r.pages} pages, garden ${r.host === "vite" ? "inside the Vite dev server" : "through the proxy"}, ${r.seconds} s.`, "");
@@ -45,7 +45,7 @@ if (!reports.length) {
       lines.push(`- Opened: ${list(j.opened)}`);
       lines.push(`- Pending: ${j.pendingWhy.length ? j.pendingWhy.map((p) => `${code(p.path)} (${p.why})`).join(", ") : "–"}`);
       lines.push(`- Fallen: ${j.fallenWhy.length ? j.fallenWhy.map((p) => `${code(p.path)} (${p.why === "under" ? "under a fallen page" : `${p.why}${p.reason ? `: ${p.reason}` : ""}`})`).join(", ") : "–"}`);
-      lines.push(`- In a pot: ${list(j.pot)}`);
+      lines.push(`- Saplings: ${list(j.sapling)}`);
       if (j.differences.length) lines.push(`- **Not as expected:** ${j.differences.join("; ")}`);
     }
   }

@@ -138,10 +138,9 @@ function crownOf(n) {
   // one tree
   const s = n.segment, id = n.page.id, rnd = mulberry32(hash(`${n.page.path}:crown`));
   const light = crownLight(model);
-  // A page in a pot (ground.js) is a sprout: a full clump at its tip and a
-  // short shoot or two near the top, none lower down
-  const sprout = groundRootOf(n)?.lie.kind === "pot";
-  const F = crownScale(model) * (sprout ? 0.85 : 1);
+  // A sapling's pages (ground.js) have theirs from its young tree, drawn
+  // small, so up close it is the same tree (plantSapling)
+  const F = crownScale(model);
   const twigs = [], clumps = [], groups = [], sprigs = [];
   // A child coming or going in a move counts from halfway, as forks do
   const tipPage = !n.kids.some((k) => (k.fade ?? 1) >= 0.5);
@@ -149,15 +148,13 @@ function crownOf(n) {
   if (!n.parent) {
     // Home: the top of the trunk, where the crown begins
     along(s, 0.6, 0.97, 18, 2, 5, () => 0.9);
-  } else if (sprout) along(s, 0.55, 0.9, 30, 1, 2, () => 0.55);
-  else if (tipPage) along(s, 0.25, 0.93, 15, 2, 8, (t) => 1.05 - 0.35 * t);
+  } else if (tipPage) along(s, 0.25, 0.93, 15, 2, 8, (t) => 1.05 - 0.35 * t);
   else along(s, 0.35, 0.93, 17, 2, 6, () => 0.8);
-  if (!sprout) for (const l of model.segments) if (l.limb && l.owner === n) along(l, 0.15, 0.95, 18, 1, 6, () => 0.85);
+  for (const l of model.segments) if (l.limb && l.owner === n) along(l, 0.15, 0.95, 18, 1, 6, () => 0.85);
   // The page's own tip: the biggest clump on a page without children, a
   // smaller one where the children of another leave it
   const d = bezTan(s, 1), tipG = groups.length, span = Math.min(0.3, (12 * F) / Math.max(s.len, 1));
-  if (sprout) clumps.push({ x: s.to.x + d.x * 4 * F, y: s.to.y + d.y * 4 * F, r: (14 + rnd() * 3) * F, dir: d, at: s.arc1, on: s, span, g: tipG, few: true });
-  else if (tipPage) clumps.push({ x: s.to.x + d.x * 7 * F, y: s.to.y + d.y * 7 * F, r: (18 + rnd() * 5) * F, dir: d, at: s.arc1, on: s, span, g: tipG });
+  if (tipPage) clumps.push({ x: s.to.x + d.x * 7 * F, y: s.to.y + d.y * 7 * F, r: (18 + rnd() * 5) * F, dir: d, at: s.arc1, on: s, span, g: tipG });
   else clumps.push({ x: s.to.x, y: s.to.y + 5 * F, r: (14 + rnd() * 4) * F, dir: { x: 0, y: 1 }, at: s.arc1, on: s, span: span * 0.5, g: tipG });
   groups.push({ x: s.to.x, y: s.to.y, dx: clumps.at(-1).x - s.to.x, dy: clumps.at(-1).y - s.to.y, tip: true });
   fillShoots(crownFill(model).get(id), F, twigs, clumps, groups);
@@ -175,7 +172,7 @@ function crownOf(n) {
   // crown's sunny side lighter overall
   const leaves = [];
   for (const c of clumps) {
-    const count = c.few ? 14 + Math.floor(rnd() * 4) : Math.round((c.r / F) * 1.6 + rnd() * 5);
+    const count = Math.round((c.r / F) * 1.6 + rnd() * 5);
     const sunny = ((c.x - light.x) * SUN.x + (c.y - light.y) * SUN.y) / light.r;
     const shoots = clamp(Math.round(count / 4.5), 3, 8), per = Math.max(3, Math.round(count / shoots));
     const heading = Math.atan2(c.dir.y, c.dir.x);

@@ -73,7 +73,7 @@ function groundReach(m) {
   let reach = 0;
   for (const f of m?.ground ?? []) {
     const rest = f.lie.rest;
-    if (f.lie.kind === "pot") { if (rest) reach = Math.max(reach, Math.hypot(rest.x, rest.y / ISO) + m.potH * 1.4); continue; }
+    if (f.lie.kind === "sapling") { if (rest) reach = Math.max(reach, Math.hypot(rest.x, rest.y / ISO) + (f.lie.box.x1 - f.lie.box.x0) * 0.5); continue; }
     for (const k of offUnder(f)) for (const q of [k.pos, k.from]) reach = Math.max(reach, Math.hypot(q.x, q.y / ISO));
   }
   return reach;
@@ -92,8 +92,9 @@ function layoutGarden() {
   const now = moveStart(), users = gardenUsers(), old = garden?.people ?? [], fresh0 = !garden;
   const open = graph.roles.find((r) => r.name === role);
   if (open) lastState.set(journeyUser(open), role);
-  const h = personHeight(model), reach = groundReach(model);
-  const b = model.empty ? { minX: -130, maxX: 130, maxY: 220 } : model.bounds;
+  // Round the whole tree, even while a sapling is seen up close
+  const m = treeModel(), h = personHeight(m), reach = groundReach(m);
+  const b = m.empty ? { minX: -130, maxX: 130, maxY: 220 } : m.bounds;
   const crown = Math.max(-b.minX, b.maxX);
   // The ring is clear of the crown's foot and of whatever lies round it; it
   // only grows while the same people stand on it, so a tree that shrinks
@@ -191,7 +192,7 @@ function stepLens(now) {
 // the people in front)
 function gardenBox() {
   if (!garden) return model && !model.empty ? treeBox() : null;
-  const g = garden, top = model && !model.empty ? model.bounds.maxY : g.h * 4;
+  const m = treeModel(), g = garden, top = m && !m.empty ? m.bounds.maxY : g.h * 4;
   const b = { minX: -g.lawnR, maxX: g.lawnR, minY: -g.lawnR * ISO - g.thick - 4, maxY: Math.max(top, g.R * ISO + g.h * 1.4) };
   return { b, top: 34, side: free.x1 - free.x0 < 520 ? 8 : 30, bottom: 44 };
 }
@@ -205,7 +206,8 @@ function gardenFit() {
 // In a person's view the tree is fitted with the person looking at it, who
 // stands at the foot of the frame, where the lens has gone round to
 function personBounds(b) {
-  if (!garden) return b;
+  // Up close to a sapling, the person waits by the tree behind it
+  if (!garden || model?.sapling) return b;
   const g = garden, at = flatAt(g.skew ?? 0, g.R);
   return { minX: Math.min(b.minX, at.x - g.h * 0.4), maxX: Math.max(b.maxX, at.x + g.h * 0.4), minY: Math.min(b.minY, at.y - g.h * 0.16), maxY: b.maxY };
 }
@@ -213,7 +215,7 @@ function personBounds(b) {
 // The person under a screen point: the nearest one whose figure is there,
 // since a nearer one is drawn over those behind
 function personAt(sx, sy) {
-  if (!garden || mode !== "tree" || peopleK < 0.5) return null;
+  if (!garden || mode !== "tree" || peopleK < 0.5 || model?.sapling || saplingFx) return null;
   const h = garden.h;
   for (const p of [...garden.people].sort((a, b) => ringAt(a.a, a.r ?? garden.R).y - ringAt(b.a, b.r ?? garden.R).y)) {
     const at = ringAt(p.a, p.r ?? garden.R), lo = toScreen(at.x - h * 0.26, at.y - h * 0.06), hi = toScreen(at.x + h * 0.26, at.y + h * (p.locked ? 1.3 : 1.05));
@@ -224,7 +226,7 @@ function personAt(sx, sy) {
 // Whether a screen point is on the tree (its crown and trunk), for a click
 // into the view of the person in front
 function onTree(sx, sy) {
-  if (!model || model.empty) return false;
+  if (!model || model.empty || model.sapling) return false;
   const b = model.bounds, lo = toScreen(b.minX, 0), hi = toScreen(b.maxX, b.maxY);
   return sx >= lo.x && sx <= hi.x && sy >= hi.y && sy <= lo.y;
 }
@@ -274,6 +276,8 @@ function enterTree(name) {
 // Out to everyone round the tree, from wherever the lens is
 function leaveTree() {
   if (!garden) return;
+  // Up close to a sapling: back to the tree first, then out
+  if (model?.sapling || saplingFx) { closeSapling({ then: leaveTree }); return; }
   noteAddress(true);
   setGardenView(true);
   userMovedCamera = false;
@@ -372,7 +376,7 @@ function lawnOf() {
   // the lens is, so only where each one stands turns
   const flecks = [], tufts = [];
   const onPath = (r) => Math.abs(r - g.R) < g.h * 0.3;
-  const trunk = (r) => r < (model?.rMax ?? 10) * 3.2;
+  const trunk = (r) => r < (treeModel()?.rMax ?? 10) * 3.2;
   const fleck = (gx, gz) => {
     const hh = L * (0.006 + rnd() * 0.006), lean = (rnd() - 0.5) * hh, k = rnd() < 0.55 ? 0 : 1;
     flecks.push({ gx, gz, hh, lean, k, two: rnd() < 0.5 });
@@ -505,7 +509,9 @@ function drawGardenBack(now) {
   for (const p of peopleBy(now, true)) drawPerson(p, now, { lock: false });
   ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
 }
-function drawGardenFront(now) {
+// signs: false for the tree drawn behind a sapling up close (sapling.js),
+// whose planks stay where they are
+function drawGardenFront(now, { signs = true } = {}) {
   // The placard among the people in front, by how near each stands
   let placed = false;
   const placardAt = placardDepth();
@@ -517,7 +523,7 @@ function drawGardenFront(now) {
   // A padlock over someone behind the trunk is never lost in the crown
   for (const p of peopleBy(now, true)) drawPerson(p, now, { lockOnly: true });
   ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
-  positionSigns();
+  if (signs) positionSigns();
 }
 // The people behind the trunk or in front of it, the furthest first
 function peopleBy(now, behind) {

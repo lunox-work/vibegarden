@@ -66,22 +66,22 @@ export default {
       opened: ["/", "/changelog", "/changelog/:version", "/features", "/features/automations", "/features/reports", "/pricing", "/sign-in", "/sign-up"],
       pending: ["/app", "/app/inbox", "/app/inbox/:threadId", "/app/reports", "/invite", "/settings", "/settings/billing", "/settings/billing/invoices/:invoiceId", "/settings/profile", "/status"],
       fallen: { "/legacy": "failed" },
-      pot: ["/labs", "/labs/experiments"],
+      sapling: ["/labs", "/labs/experiments"],
     },
     member: {
       // A visitor sent to sign in at /invite holds it up on the one tree
       opened: ["/", "/app", "/app/inbox", "/app/inbox/:threadId", "/app/reports", "/changelog", "/changelog/:version", "/features", "/features/automations", "/features/reports", "/invite", "/pricing", "/settings", "/settings/billing", "/settings/billing/invoices/:invoiceId", "/settings/profile", "/sign-in", "/sign-up"],
       pending: ["/status"],
       fallen: { "/legacy": "failed" },
-      pot: ["/labs", "/labs/experiments"],
+      sapling: ["/labs", "/labs/experiments"],
     },
     staff: {
       opened: [],
       pending: ["/", "/app", "/app/inbox", "/app/inbox/:threadId", "/app/reports", "/changelog", "/changelog/:version", "/features", "/features/automations", "/features/reports", "/invite", "/pricing", "/settings", "/settings/billing", "/settings/billing/invoices/:invoiceId", "/settings/profile", "/sign-in", "/sign-up", "/staff", "/staff/queue", "/status"],
-      // On the one tree its ground is everyone's: what fell or stands in a
-      // pot in the journeys that tried it lies there in Staff's view too
+      // On the one tree its ground is everyone's: what fell or grows as a
+      // sapling in the journeys that tried it lies there in Staff's view too
       fallen: { "/legacy": "under" },
-      pot: ["/labs", "/labs/experiments"],
+      sapling: ["/labs", "/labs/experiments"],
     },
   },
 };

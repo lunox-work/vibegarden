@@ -14,7 +14,8 @@ function fitView() {
   if (!model || model.empty) return { x: 0, y: 0, k: 1 };
   const fw = free.x1 - free.x0, fh = free.y1 - free.y0;
   const { b, top: padTop, side: padSide, bottom: padBottom, wide } = treeBox();
-  const k = clamp(Math.min((fw - padSide * 2) / (b.maxX - b.minX + wide), (fh - padTop - padBottom) / (b.maxY - b.minY)), 0.25, 2.2);
+  // A sapling up close (sapling.js) is a small tree: it may come nearer
+  const k = clamp(Math.min((fw - padSide * 2) / (b.maxX - b.minX + wide), (fh - padTop - padBottom) / (b.maxY - b.minY)), 0.25, model.sapling ? 3 : 2.2);
   // Stand the tree on the ground near the foot of the free area, roots
   // included; on a tall, narrow screen lift it towards the middle so the
   // spare height is not all sky
@@ -26,7 +27,7 @@ function fitView() {
 const treeView = () => (gardenView ? gardenFit() : fitView());
 // Where the tree rests while a live garden grows, from camera `at`, where it
 // rests now: it stays there while all of it is in view and it fills the
-// view fairly, so pages coming in, falling or going into pots don't zoom
+// view fairly, so pages coming in, falling or leaving as saplings don't zoom
 // the view in and out at every picture. It moves out when the tree no
 // longer fits, and in only once the tree has shrunk well inside the view
 function restView(at) {
@@ -77,7 +78,7 @@ const camGoal = (anim) => (typeof anim.to === "function" ? anim.to() : anim.to);
 // its speed on to the next, so a change of mind never stops dead
 function flyTo(target, fixedDur, ease = easeInOutCubic) {
   const goal = typeof target === "function" ? target() : target;
-  if (reduceMotion) { Object.assign(cam, goal); positionPoints(); return; }
+  if (reduceMotion || fixedDur === 0) { camAnim = null; Object.assign(cam, goal); positionPoints(); return; }
   const from = { ...cam }, now = moveStart();
   const dist = Math.hypot((goal.x - from.x) * from.k, (goal.y - from.y) * from.k) + Math.abs(Math.log(goal.k / from.k)) * 400;
   const way = carryOn(ease === easeInOutCubic ? camAnim : null, now, fixedDur ?? clamp(dist * 1.1, 340, 900), ease);

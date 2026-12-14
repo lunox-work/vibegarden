@@ -51,7 +51,7 @@ export default {
       opened: ["/", "/blog", "/blog/:slug", "/docs/:slug*", "/pricing", "/sign-in"],
       pending: ["/account", "/invite", "/projects", "/projects/:id", "/projects/:id/settings"],
       fallen: {},
-      pot: [],
+      sapling: [],
     },
     member: {
       // No link leads to /invite, but a visitor sent to sign in there holds it
@@ -59,19 +59,19 @@ export default {
       opened: ["/", "/account", "/blog", "/blog/:slug", "/docs/:slug*", "/invite", "/pricing", "/projects", "/projects/:id", "/projects/:id/settings"],
       pending: ["/sign-in"],
       fallen: {},
-      pot: [],
+      sapling: [],
     },
     owner: {
       opened: [],
       pending: ["/", "/account", "/blog", "/blog/:slug", "/docs/:slug*", "/invite", "/pricing", "/projects", "/projects/:id", "/projects/:id/settings", "/sign-in"],
       fallen: {},
-      pot: [],
+      sapling: [],
     },
     collaborator: {
       opened: [],
       pending: ["/", "/account", "/blog", "/blog/:slug", "/docs/:slug*", "/invite", "/pricing", "/projects", "/projects/:id", "/projects/:id/settings", "/sign-in"],
       fallen: {},
-      pot: [],
+      sapling: [],
     },
   },
 };

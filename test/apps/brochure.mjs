@@ -37,7 +37,7 @@ export default {
       opened: ["/", "/about", "/blog", "/blog/:slug", "/contact", "/pricing"],
       pending: [],
       fallen: {},
-      pot: ["/press"],
+      sapling: ["/press"],
     },
   },
 };

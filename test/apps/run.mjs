@@ -3,7 +3,7 @@
 // the pictures, each sign-in through the same request the garden's Sign in
 // button sends (the window headless, typed into as a person would), and
 // then each journey's pages sorted by what the tree draws: opened, pending,
-// fallen to the ground, or in a pot. The sorting is read from the viewer's
+// fallen to the ground, or growing as a sapling by the trunk. The sorting is read from the viewer's
 // own model, so the report says what a person sees.
 //
 // Every check is a rule in the app's report (report.json in its folder under
@@ -83,7 +83,7 @@ const settled = (watch, ready) => () => {
 };
 
 // Each journey's pages as the tree draws them, read from the viewer's
-// model: on the ground (fallen, or in a pot, with everything under it), or
+// model: on the ground (fallen, or a sapling, with everything under it), or
 // on the tree, opened or pending
 async function sortPages(browser, graph) {
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, reducedMotion: "reduce" });
@@ -122,18 +122,18 @@ function outcomeOf(pages, graph) {
       opened: by((p) => p.place === "tree" && p.opened).map((p) => p.path),
       pending: pending.map((p) => p.path),
       fallen: Object.fromEntries(fallen.map((p) => [p.path, p.why ?? "under"])),
-      pot: by((p) => p.place === "pot").map((p) => p.path),
+      sapling: by((p) => p.place === "sapling").map((p) => p.path),
     },
     pending: pending.map((p) => ({ path: p.path, why: p.for ? `For ${nameOf(p.for)} only` : p.reason ?? "Found in the code, never opened" })),
     fallen: fallen.map((p) => ({ path: p.path, why: p.why ?? "under", reason: p.reason })),
   };
 }
 
-const sortedOutcome = (o) => ({ opened: [...o.opened].sort(), pending: [...o.pending].sort(), fallen: Object.fromEntries(Object.entries(o.fallen).sort()), pot: [...o.pot].sort() });
+const sortedOutcome = (o) => ({ opened: [...o.opened].sort(), pending: [...o.pending].sort(), fallen: Object.fromEntries(Object.entries(o.fallen).sort()), sapling: [...o.sapling].sort() });
 // What differs between two outcomes, in words
 function differences(want, got) {
   const lines = [];
-  for (const key of ["opened", "pending", "pot"]) {
+  for (const key of ["opened", "pending", "sapling"]) {
     const missing = want[key].filter((p) => !got[key].includes(p)), extra = got[key].filter((p) => !want[key].includes(p));
     if (missing.length) lines.push(`${key}: expected ${missing.join(", ")}`);
     if (extra.length) lines.push(`${key}: also ${extra.join(", ")}`);
@@ -222,7 +222,11 @@ export async function runApp(t, app) {
     const errors = [];
     page.on("pageerror", (e) => errors.push(e.message));
     await page.goto(`${garden}/`);
-    const labels = await page.waitForFunction((n) => document.querySelectorAll(".pt:not([hidden])").length === n && document.querySelectorAll(".pt:not([hidden])").length, pagesOf(graph, "guest").length, { timeout: 30000 }).then((h) => h.jsonValue(), () => null);
+    // A page's button, whether its label shows on the tree or, for a page
+    // on a sapling past its first, once the sapling is up close; a page only
+    // another journey has is pale wood with none
+    const own = '.pt:not([data-id^="absent:"])';
+    const labels = await page.waitForFunction(([n, own]) => document.querySelectorAll(own).length === n && document.querySelectorAll(own).length, [pagesOf(graph, "guest").length, own], { timeout: 30000 }).then((h) => h.jsonValue(), () => null);
     const drawn = await page.evaluate(() => {
       const c = document.getElementById("tree");
       if (!c?.width || !c?.height) return 0;
@@ -231,7 +235,7 @@ export async function runApp(t, app) {
       for (let i = 3; i < data.length; i += 64) if (data[i]) ink++;
       return ink;
     }).catch(() => 0);
-    rule("The tree is drawn, a label for every page", labels && drawn > 100, labels ? null : `labels ${await page.locator(".pt:not([hidden])").count()} of ${pagesOf(graph, "guest").length}`);
+    rule("The tree is drawn, a label for every page", labels && drawn > 100, labels ? null : `labels ${await page.locator(own).count()} of ${pagesOf(graph, "guest").length}`);
 
     // Each sign-in, as the card's Sign in button sends it
     const html = await (await fetch(`${garden}/`)).text();
