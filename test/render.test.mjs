@@ -215,7 +215,7 @@ test("with more than one journey the viewer opens on one tree with a person roun
   const ring = await page.evaluate(() => {
     const g = vibegardenTest.garden, T = vibegardenTest;
     const gaps = g.people.map((p, i) => { const q = g.people[(i + 1) % g.people.length]; return ((q.a - p.a) % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI); });
-    return { people: g.people.map((p) => [p.user, p.roles, p.locked]), even: gaps.every((d) => Math.abs(d - gaps[0]) < 1e-6), front: g.people.reduce((a, b) => (Math.cos(b.a) > Math.cos(a.a) ? b : a)).roles.includes(T.role) };
+    return { people: g.people.map((p) => [p.user, p.roles, p.locked]), even: gaps.every((d) => Math.abs(d - gaps[0]) < 1e-6), front: g.people.reduce((a, b) => (Math.cos(b.a - T.lensA) > Math.cos(a.a - T.lensA) ? b : a)).roles.includes(T.role) };
   });
   assert.deepEqual(ring, { people: [["Visitor", ["guest"], false], ["Member", ["member", "owner"], false]], even: true, front: true });
   // Each person's plank names them over their state
@@ -246,7 +246,7 @@ test("with more than one journey the viewer opens on one tree with a person roun
   assert.equal(await page.locator("#trail .crumb-state").getAttribute("aria-label"), "State");
   assert.equal(await page.locator("#tree").getAttribute("aria-label"), "Sitemap of the app, drawn as a tree: each page on it is a button");
   assert.equal(await hint.evaluate((h) => h.classList.contains("on")), false, "the line goes once someone is chosen");
-  assert.equal(await page.locator(".sign.person").first().evaluate((b) => getComputedStyle(b).visibility), "hidden", "planks show in everyone's view alone");
+  assert.equal(await page.locator(".sign.person").first().evaluate((b) => getComputedStyle(b).visibility), "hidden", "in a person's view a plank shows only under the pointer");
   // The same tree in every view: each path ends where it ends in the others
   const tips = () => page.evaluate(() => Object.fromEntries(vibegardenTest.model.branches.map((b) => [b.page.path, [Math.round(b.segment.to.x * 10), Math.round(b.segment.to.y * 10), !!b.page.absent]])));
   const member = await tips();
@@ -264,12 +264,38 @@ test("with more than one journey the viewer opens on one tree with a person roun
   await page.locator("#trail").getByRole("button", { name: "Everyone" }).click();
   await page.waitForFunction(() => document.querySelector(".app").dataset.view === "garden", null, { timeout: 3000 });
   assert.equal(await hint.evaluate((h) => h.classList.contains("on")), false, "and doesn't come back");
-  // A click on a person goes into their view, after the ring turns them to the front
-  const visitor = await page.evaluate(() => { const T = vibegardenTest, g = T.garden, p = g.people.find((q) => q.user === "Visitor"), s = T.toScreen(Math.sin(p.a) * p.r, -Math.cos(p.a) * p.r * 0.5 + g.h * 0.5), r = document.getElementById("stage").getBoundingClientRect(); return { x: s.x + r.left, y: s.y + r.top, hit: T.personAt(s.x, s.y)?.user }; });
+  // A click on a person goes into their view: the people stay where they
+  // stand, and the lens goes round until it is behind them
+  const personPoint = (user) => page.evaluate((u) => { const T = vibegardenTest, g = T.garden, p = g.people.find((q) => q.user === u), at = T.ringAt(p.a, p.r), s = T.toScreen(at.x, at.y + g.h * 0.5), r = document.getElementById("stage").getBoundingClientRect(); return { x: s.x + r.left, y: s.y + r.top, hit: T.personAt(s.x, s.y)?.user }; }, user);
+  const places = () => page.evaluate(() => vibegardenTest.garden.people.map((p) => [p.user, p.a.toFixed(4)]));
+  const standing = await places();
+  const visitor = await personPoint("Visitor");
   assert.equal(visitor.hit, "Visitor");
+  // Under the pointer their plank says what a click does
+  await page.mouse.move(visitor.x, visitor.y);
+  const go = page.locator('.sign.person[data-user="Visitor"] .sign-go');
+  assert.equal(await go.textContent(), "Click to see the app as Visitor");
+  await page.waitForFunction(() => getComputedStyle(document.querySelector('.sign.person[data-user="Visitor"] .sign-go')).opacity === "1", null, { timeout: 2000 });
+  const lensFrom = await page.evaluate(() => vibegardenTest.lensA);
   await page.mouse.click(visitor.x, visitor.y);
   await page.waitForFunction(() => document.querySelector(".app").dataset.view === "tree" && vibegardenTest.role === "guest", null, { timeout: 3000 });
-  await page.waitForFunction(() => { const g = vibegardenTest.garden; return g.people.every((p) => !p.tw) && Math.cos(g.people.find((p) => p.user === "Visitor").a) > 0.9; }, null, { timeout: 3000 });
+  await page.waitForFunction(() => { const T = vibegardenTest, g = T.garden; return !T.lensTurning && Math.cos(g.people.find((p) => p.user === "Visitor").a - T.lensA) > 0.9; }, null, { timeout: 3000 });
+  assert.notEqual(await page.evaluate(() => vibegardenTest.lensA), lensFrom, "the lens went round");
+  assert.deepEqual(await places(), standing, "and no one moved");
+  // In their view, a pointer on someone else shows that person's plank;
+  // on the person whose view it is, their plank with nothing to click
+  // The camera went in over the same time as the lens went round
+  await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+  const member2 = await personPoint("Member");
+  assert.equal(member2.hit, "Member");
+  await page.mouse.move(member2.x, member2.y);
+  await page.waitForFunction(() => getComputedStyle(document.querySelector('.sign.person[data-user="Member"]')).visibility === "visible", null, { timeout: 2000 });
+  assert.equal(await page.locator('.sign.person[data-user="Visitor"]').evaluate((b) => getComputedStyle(b).visibility), "hidden");
+  const self = await personPoint("Visitor");
+  await page.mouse.move(self.x, self.y);
+  await page.waitForFunction(() => getComputedStyle(document.querySelector('.sign.person[data-user="Visitor"]')).visibility === "visible", null, { timeout: 2000 });
+  assert.equal(await page.locator('.sign.person[data-user="Visitor"] .sign-go').evaluate((e) => getComputedStyle(e).opacity), "0", "no click line for the one whose view it is");
+  await page.mouse.move(2, 2);
   const guest = await tips();
   assert.deepEqual(Object.keys(guest).sort(), Object.keys(member).sort(), "every page of every journey is on the tree");
   assert.deepEqual(Object.entries(guest).filter(([p, [x, y]]) => member[p][0] !== x || member[p][1] !== y), [], "in the same place");
