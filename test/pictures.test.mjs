@@ -270,7 +270,8 @@ async function appServer(t) {
 }
 async function fixture(t) {
   const root = await mkdtemp(join(tmpdir(), "vibegarden-pictures-"));
-  t.after(() => rm(root, { recursive: true, force: true }));
+  // A garden still writing as the test ends: removed once it stops
+  t.after(() => rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }));
   const files = {
     "package.json": JSON.stringify({ dependencies: { "react-router-dom": "6", vite: "5" } }),
     "src/App.tsx": 'import { Routes, Route } from "react-router-dom";\nimport A from "./pages/A";\nimport B from "./pages/B";\nexport const App = () => (<Routes>\n  <Route path="/" element={<A />} />\n  <Route path="/pricing" element={<B />} />\n</Routes>);\n',

@@ -743,6 +743,7 @@ export function createGarden({
     // CLI's saved file and for tests
     get history() { return history; },
     historyDone: () => historyRun ?? Promise.resolve(history),
-    close() { closed = true; clearTimeout(timer); clearTimeout(pictureTimer); clearInterval(sessionsTimer); clearInterval(historyTimer); timer = null; subscribers.clear(); },
+    // Settles once a history build under way has stopped writing to out
+    close() { closed = true; clearTimeout(timer); clearTimeout(pictureTimer); clearInterval(sessionsTimer); clearInterval(historyTimer); timer = null; subscribers.clear(); return Promise.resolve(historyRun).then(() => {}); },
   };
 }
