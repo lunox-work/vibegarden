@@ -39,8 +39,9 @@ const isoAt = (u, v) => ({ x: u - v, y: -(u + v) * ISO });
 const SIDES = { back: [-1, 0], right: [0, 1], front: [1, 0], left: [0, -1] };
 
 // What a journey's tree is built from (buildModel): its own pages and links,
-// and whether it stands in a garden. A tree whose key is the same is kept
-const treeKey = (name) => JSON.stringify([graph.roles.length > 1, graph.nodes.filter((n) => n.role === name && n.type === "page"), (graph.edges ?? []).filter((e) => e.role === name)]);
+// whether it stands in a garden, and whether a picture pass holds its pots
+// back (potNow in model.js). A tree whose key is the same is kept
+const treeKey = (name) => JSON.stringify([graph.roles.length > 1, !!liveTaking, graph.nodes.filter((n) => n.role === name && n.type === "page"), (graph.edges ?? []).filter((e) => e.role === name)]);
 // Cells and places, from every journey's model. The anchored tree's is
 // `model` itself; the others' are kept while their own pages are the same,
 // and move into their new shape when they change (reshape.js)
@@ -171,12 +172,17 @@ const forgetTree = (name) => garden?.models.delete(name);
 
 // The whole garden, in the free area: as fitView does for one tree, with
 // no room kept for labels but some under the ground for the plots' names
+// What the whole garden's view frames: the garden in the anchored tree's
+// units, and the room kept round it in screen pixels
+function gardenBox() {
+  if (!garden) return model && !model.empty ? treeBox() : null;
+  const a = anchorAt(), g = garden.bounds;
+  return { b: { minX: g.minX - a.x, maxX: g.maxX - a.x, minY: g.minY - a.y, maxY: g.maxY - a.y }, top: 34, side: free.x1 - free.x0 < 520 ? 8 : 36, bottom: 40 };
+}
 function gardenFit() {
   if (!garden) return fitView();
-  const fw = free.x1 - free.x0, fh = free.y1 - free.y0, narrow = fw < 520;
-  const a = anchorAt(), g = garden.bounds;
-  const b = { minX: g.minX - a.x, maxX: g.maxX - a.x, minY: g.minY - a.y, maxY: g.maxY - a.y };
-  const padTop = 34, padSide = narrow ? 8 : 36, padBottom = 40;
+  const fw = free.x1 - free.x0, fh = free.y1 - free.y0;
+  const { b, top: padTop, side: padSide, bottom: padBottom } = gardenBox();
   const k = clamp(Math.min((fw - padSide * 2) / (b.maxX - b.minX), (fh - padTop - padBottom) / (b.maxY - b.minY)), 0.04, 2.2);
   return centreAt({ x: (b.minX + b.maxX) / 2, y: (b.minY + b.maxY) / 2 }, (free.x0 + free.x1) / 2, (free.y0 + padTop + free.y1 - padBottom) / 2, k);
 }

@@ -1,15 +1,20 @@
 // ---------- Camera ----------------------------------------------------------------------------
 const toScreen = (x, y) => ({ x: (x - cam.x) * cam.k + W / 2, y: (cam.y - y) * cam.k + H / 2 });
 const toWorld = (sx, sy) => ({ x: (sx - W / 2) / cam.k + cam.x, y: cam.y - (sy - H / 2) / cam.k });
+// What the whole tree's view frames: the tree in world units, and the room
+// kept round it in screen pixels
+function treeBox() {
+  // A phone hides most labels anyway, so the crown gets the width instead
+  const narrow = free.x1 - free.x0 < 520;
+  // Room either side for the labels beside the outermost nodes, in screen
+  // pixels since labels don't scale with the tree
+  return { b: tapeBounds(model.bounds), top: 34, side: narrow ? 10 : 36 + 70, bottom: 30, wide: narrow ? 30 : 0 };
+}
 function fitView() {
   if (!model || model.empty) return { x: 0, y: 0, k: 1 };
   const fw = free.x1 - free.x0, fh = free.y1 - free.y0;
-  // A phone hides most labels anyway, so the crown gets the width instead
-  const narrow = fw < 520;
-  // Room either side for the labels beside the outermost nodes, in screen
-  // pixels since labels don't scale with the tree
-  const b = tapeBounds(model.bounds), padTop = 34, padSide = narrow ? 10 : 36 + 70, padBottom = 30;
-  const k = clamp(Math.min((fw - padSide * 2) / (b.maxX - b.minX + (narrow ? 30 : 0)), (fh - padTop - padBottom) / (b.maxY - b.minY)), 0.25, 2.2);
+  const { b, top: padTop, side: padSide, bottom: padBottom, wide } = treeBox();
+  const k = clamp(Math.min((fw - padSide * 2) / (b.maxX - b.minX + wide), (fh - padTop - padBottom) / (b.maxY - b.minY)), 0.25, 2.2);
   // Stand the tree on the ground near the foot of the free area, roots
   // included; on a tall, narrow screen lift it towards the middle so the
   // spare height is not all sky
@@ -19,6 +24,20 @@ function fitView() {
 // Where the tree rests: the whole tree, or in the garden view the whole
 // garden (garden.js)
 const treeView = () => (gardenView ? gardenFit() : fitView());
+// Where the tree rests while a live garden grows, from camera `at`, where it
+// rests now: it stays there while all of it is in view and it fills the
+// view fairly, so pages coming in, falling or going into pots don't zoom
+// the view in and out at every picture. It moves out when the tree no
+// longer fits, and in only once the tree has shrunk well inside the view
+function restView(at) {
+  const goal = treeView();
+  if (!at || goal.k > at.k * 1.3) return goal;
+  const box = gardenView ? gardenBox() : model && !model.empty ? treeBox() : null;
+  if (!box) return goal;
+  const { b, top, side, bottom } = box, sx = (x) => (x - at.x) * at.k + W / 2, sy = (y) => (at.y - y) * at.k + H / 2, slack = 2;
+  const shows = sx(b.minX) >= free.x0 + side - slack && sx(b.maxX) <= free.x1 - side + slack && sy(b.maxY) >= free.y0 + top - slack && sy(b.minY) <= free.y1 - bottom + slack;
+  return shows ? { x: at.x, y: at.y, k: at.k } : goal;
+}
 // The camera that puts world point w at screen point (sx, sy) at zoom k
 const centreAt = (w, sx, sy, k) => ({ x: w.x - (sx - W / 2) / k, y: w.y + (sy - H / 2) / k, k });
 // An ease that leaves at speed s (1 is a steady pace the whole way, 0 from

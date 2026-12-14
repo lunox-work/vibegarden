@@ -1200,40 +1200,22 @@ test("a live garden grows into each snapshot in place: a new page, the open page
   assert.deepEqual(await page.evaluate(() => ({ ...vibegardenTest.cam })), before, "after the user zooms, the camera stays where they put it");
   assert.ok((await pagesNow()).includes(gone));
 
-  // The page being pictured says so under its label, over its neighbours:
-  // no other label moves. Its number stays while its own picture comes in.
-  // A page outside this journey leaves it to the footer, and nothing floats
-  // over the tree
+  // The pages being pictured say so with their leaves in outline alone: no
+  // line under a label, no label moves or shows for it, and the footer says
+  // how far the pass has got. Nothing floats over the tree
   const pid = await page.evaluate(() => vibegardenTest.model.pages[1].id);
-  const places = () => page.evaluate((id) => [...document.querySelectorAll(".pt")].filter((b) => b.dataset.id !== id).map((b) => [b.dataset.id, b.classList.contains("quiet"), b.style.getPropertyValue("--lx"), b.style.getPropertyValue("--ly")].join(" ")).join("\n"), pid);
+  const pid2 = await page.evaluate(() => vibegardenTest.model.pages[2].id);
+  const places = () => page.evaluate(() => [...document.querySelectorAll(".pt")].map((b) => [b.dataset.id, b.classList.contains("quiet"), b.style.getPropertyValue("--lx"), b.style.getPropertyValue("--ly")].join(" ")).join("\n"));
   const stageShown = () => page.locator("#headLine .growing").evaluate((n) => getComputedStyle(n).display !== "none").catch(() => false);
   const resting = await places();
-  await page.evaluate((id) => vibegardenTest.receive({ stage: "Taking pictures of the pages… 3 of 13", picturing: { page: id, done: 3, total: 13 } }), pid);
-  const line = page.locator(`.pt.taking[data-id="${pid}"] .taking-line`);
-  assert.equal(await line.textContent(), "Taking its picture… 4 of 13");
-  assert.equal(await page.locator(`.pt[data-id="${pid}"] .tag`).evaluate((t) => getComputedStyle(t).opacity !== "0" || t.getAnimations().length > 0), true, "its label shows");
-  assert.equal(await places(), resting, "no other label moves");
-  await page.evaluate((id) => vibegardenTest.receive({ stage: "Taking pictures of the pages… 4 of 13", picturing: { page: id, done: 4, total: 13 } }), pid);
-  assert.equal(await line.textContent(), "Taking its picture… 4 of 13");
-  // Every journey and branch is pictured at once: the shown tree marks each
-  // of its own pages under way, even when another journey's started last,
-  // and each keeps its number; pages that start together take the next ones
-  const pid2 = await page.evaluate(() => vibegardenTest.model.pages[2].id);
   await page.evaluate(([id, id2]) => vibegardenTest.receive({ stage: "Taking pictures of the pages… 4 of 13", picturing: { page: "p:member:/other", pages: [id, id2, "p:member:/other"], done: 4, total: 13 } }), [pid, pid2]);
-  assert.equal(await line.textContent(), "Taking its picture… 4 of 13");
-  assert.equal(await page.locator(`.pt.taking[data-id="${pid2}"] .taking-line`).textContent(), "Taking its picture… 5 of 13");
-  assert.equal(await page.locator(".pt.taking").count(), 2);
-  await page.evaluate((id2) => vibegardenTest.receive({ stage: "Taking pictures of the pages… 5 of 13", picturing: { page: id2, pages: [id2], done: 5, total: 13 } }), pid2);
-  assert.deepEqual(await page.locator(".pt.taking").evaluateAll((els) => els.map((e) => e.dataset.id)), [pid2], "a page whose picture came in lets go");
-  await page.evaluate(() => vibegardenTest.receive({ stage: "Taking pictures of the pages… 5 of 13", picturing: { page: "p:guest:/elsewhere", done: 5, total: 13 } }));
-  assert.equal(await page.locator(".pt.taking").count(), 0);
-  assert.equal(await stageShown(), true, "the footer says it on the tree too");
-  assert.equal(await page.locator("#headLine").textContent(), "Taking pictures of the pages… 5 of 13 · 28 pages");
+  assert.equal(await page.locator(".taking-line, .pt.taking").count(), 0, "no line under a label");
+  assert.equal(await places(), resting, "no label moves");
+  assert.equal(await stageShown(), true, "the footer says it on the tree");
+  assert.equal(await page.locator("#headLine").textContent(), "Taking pictures of the pages… 4 of 13 · 28 pages");
   assert.equal(await page.locator("#growing, #borrowed, .growing-chip").count(), 0, "no chip over the tree");
   await page.evaluate(() => vibegardenTest.receive({ stage: null, picturing: null }));
   assert.equal(await stageShown(), false);
-  // Its line fades out, then goes
-  await page.waitForFunction(() => !document.querySelector(".taking-line"), null, { timeout: 2000 });
 
   // The same graph again changes nothing
   const model = await page.evaluate(() => { window.modelBefore = vibegardenTest.model; return true; });

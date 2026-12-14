@@ -2,9 +2,10 @@
 // In a live page (/vibegarden in the app's dev server) snapshots arrive on
 // an event stream, each the whole graph. applyGraph moves the tree on screen
 // into the new one (reshape.js): a new page grows out of its parent. What is
-// selected stays when it is still there. The camera keeps fitting the tree
-// until the user pans or zooms, and then stays where they put it. A saved
-// file has no stream and never changes
+// selected stays when it is still there. The camera keeps the whole tree in
+// view until the user pans or zooms, moving only when it must (restView in
+// camera.js), and then stays where they put it. A saved file has no stream
+// and never changes
 const graphKey = (g) => JSON.stringify({ ...g, generatedAt: null });
 let liveKey = graphKey(graph);
 
@@ -29,7 +30,7 @@ function applyGraph(next) {
   // The other trees may have grown: the camera glides to where the whole
   // garden fits, carrying on from any move under way
   if (gardenView && mode === "tree" && !userMovedCamera && !reshapeFx) {
-    const goal = gardenFit(), now = camAnim ? camGoal(camAnim) : cam;
+    const now = camAnim ? camGoal(camAnim) : cam, goal = restView(now);
     if (Math.abs(goal.x - now.x) * goal.k > 0.5 || Math.abs(goal.y - now.y) * goal.k > 0.5 || Math.abs(Math.log(goal.k / now.k)) > 1e-3) flyTo(goal, 700);
   }
   renderHeadline();
@@ -102,8 +103,17 @@ function refreshTree({ from, camFrom, moved, growing, grew, rolesChanged }, runn
   }
   const flying = !!camAnim && performance.now() < treeMotionEnd;
   if (first) { growStart = performance.now(); camAnim = null; Object.assign(cam, treeView()); positionPoints(); return; }
-  // Still growing: the camera glides on to fit the bigger tree
-  if (growing) { growStart = grew; if (!moved && !flying) flyTo(treeView(), 600); positionPoints({ decide: !camAnim }); return; }
+  // Still growing: the camera glides on to fit the bigger tree, if it no
+  // longer fits where the camera is going
+  if (growing) {
+    growStart = grew;
+    if (!moved && !flying) {
+      const at = camAnim ? camGoal(camAnim) : cam, goal = restView(at);
+      if (goal.k !== at.k || goal.x !== at.x || goal.y !== at.y) flyTo(goal, 600);
+    }
+    positionPoints({ decide: !camAnim });
+    return;
+  }
   // The same shape (a picture or a status changed): nothing moves, and a
   // move already under way carries on to the same place
   if (sameShape(old, model)) {
@@ -115,7 +125,7 @@ function refreshTree({ from, camFrom, moved, growing, grew, rolesChanged }, runn
   // A new shape: the tree and the camera move into it together, from
   // where they are on screen now
   if (moved) { camAnim = null; Object.assign(cam, camFrom); }
-  else if (!flying) { camAnim = null; Object.assign(cam, treeView()); }
+  else if (!flying) { const at = camWas ? camGoal(camWas) : camFrom; camAnim = null; Object.assign(cam, restView(at)); }
   startReshape(from, camFrom, running, moved ? null : camWas);
   // Labels are laid out for where the move lands (draw-tree.js)
   positionPoints({ decide: !camAnim });
@@ -130,24 +140,16 @@ function sameShape(a, b) {
   return true;
 }
 
-// The picture pass under way, from a snapshot: drawn on the tree (the pages
-// being pictured, every journey's and every branch's at once, show their
-// leaves in outline and their labels say so)
+// The picture pass under way, from a snapshot: drawn on the tree, where the
+// pages being pictured, every journey's and every branch's at once, show
+// their leaves in outline; the footer says how far the pass has got
 function setTaking(p) {
-  const was = liveTaking;
   if (!p || typeof p !== "object") liveTaking = null;
   else {
     const ids = Array.isArray(p.pages) ? p.pages : [p.page];
-    liveTaking = { pages: [...new Set(ids.filter((id) => typeof id === "string"))], done: Number(p.done) || 0, total: Number(p.total) || 0, nos: new Map() };
-    // Which picture each is, counted when its page starts: it stays while
-    // the page's own picture comes in and the count moves on. Pages that
-    // start together take the next numbers in turn
-    let next = liveTaking.done + 1;
-    for (const id of liveTaking.pages) { const no = was?.nos.get(id); if (no) next = Math.max(next, no + 1); }
-    for (const id of liveTaking.pages) liveTaking.nos.set(id, was?.nos.get(id) ?? Math.min(next++, liveTaking.total || 1));
+    liveTaking = { pages: [...new Set(ids.filter((id) => typeof id === "string"))], done: Number(p.done) || 0, total: Number(p.total) || 0 };
   }
   treeNeedsPaint = true;
-  markTaking();
 }
 
 // One snapshot: the stage line always; the tree only when the graph changed
@@ -161,11 +163,15 @@ function receive(snapshot) {
   liveStage = snapshot.stage ?? null;
   liveNotice = snapshot.notice ?? null;
   // Stage-only messages say nothing of the picture pass: it stays as it was
+  const passing = !!liveTaking;
   if (Object.hasOwn(snapshot, "picturing")) setTaking(snapshot.picturing);
   // After a reset in the Dev panel (dev.js) the new run's first graph is
   // drawn fresh, growing from the ground
   if (snapshot.graph && devWantsGraph()) devFreshGraph(snapshot.graph);
   else if (snapshot.graph && graphKey(snapshot.graph) !== liveKey) applyGraph(snapshot.graph);
+  // The pass is over: the pages no link leads to go into their pots, held
+  // back while it ran (potNow in model.js)
+  else if (passing && !liveTaking) applyGraph(graph);
   else if (stageChanged) renderHeadline();
   if (Object.hasOwn(snapshot, "traffic") && JSON.stringify(snapshot.traffic) !== JSON.stringify(trafficData)) setTraffic(snapshot.traffic);
   // A sign-in from a page on the ground (mend.js)
