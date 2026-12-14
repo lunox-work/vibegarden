@@ -397,6 +397,9 @@ function buildModel(roleName, shape = null) {
   // How far towards the viewer the pieces on a garden's lawn come (ground.js)
   m.low = Math.min(0, ...ground.flatMap((f) => offUnder(f).flatMap((n) => [n.pos.y, n.from.y])), ...ground.map((f) => f.lie.rest?.y ?? 0));
   m.bounds = { minX, maxX, minY: Math.min(-46, m.low - pad * 0.6), maxY };
+  // One tree alone has its name on a placard on the horizon beside it; a
+  // garden's stands on its lawn (placard.js)
+  if (!oneTree()) placePlacard(m);
   return m;
 }
 

@@ -779,6 +779,42 @@ test("in a garden the pieces on the ground are round the trunk, to its sides and
   assert.deepEqual([...errors, ...alone.errors], []);
 });
 
+test("the app's name and icon stand on a placard beside the trunk, clear of the people, their planks and the labels on the ground", async (t) => {
+  // The placard's board on the screen, and whether two boxes meet
+  const board = () => {
+    const T = vibegardenTest, g = T.garden, m = T.model, k = T.cam.k;
+    const s = T.placardShape(g ? g.h : Math.min(86, Math.max(40, m.root.pos.y * 0.9)));
+    let foot, inside = null;
+    if (g) { const at = T.placardSpot(); foot = T.toScreen(at.x, at.y); inside = Math.hypot(at.x, at.y / 0.5) < g.R; }
+    else foot = T.toScreen(m.placard.side * (m.placard.inner + s.bw / 2), m.placard.y);
+    return { x0: foot.x - (s.bw / 2) * k, x1: foot.x + (s.bw / 2) * k, y0: foot.y - (s.lift + s.bh) * k, y1: foot.y, text: s.text, icon: !!T.placardIcon, inside };
+  };
+  const meets = (a, b) => a.x0 < b.right && b.left < a.x1 && a.y0 < b.bottom && b.top < a.y1;
+  for (const viewport of [{ width: 1440, height: 900 }, { width: 375, height: 812 }]) {
+    const { page, errors } = await newPage(t, { viewport, reducedMotion: "reduce" });
+    await page.setContent(renderHtml(sampleGraph({ roles: ["member", "guest", "admin", "staff"] }), { testHooks: true }));
+    await grown(page, { garden: true });
+    await page.waitForFunction(() => vibegardenTest.placardIcon, null, { timeout: 3000 });
+    const b = await page.evaluate(board), planks = await page.$$eval(".sign.person", (els) => els.map((e) => e.getBoundingClientRect().toJSON()));
+    assert.equal(b.text, "sample-app", "the app's name, as the Sitemap's heading gives it");
+    assert.ok(b.icon, "its icon, read from the code");
+    assert.equal(planks.length, 4);
+    assert.ok(planks.every((r) => !meets(b, r)), `clear of every plank at ${viewport.width} px`);
+    assert.ok(b.inside, `beside the trunk, inside the ring, at ${viewport.width} px`);
+    assert.deepEqual(errors, []);
+  }
+  // One tree alone: beside the trunk, framed, and under no page's label
+  const alone = await newPage(t, { reducedMotion: "reduce" });
+  await alone.page.setContent(renderHtml(sampleGraph({ roles: ["member"] }), { testHooks: true }));
+  await grown(alone.page);
+  const one = await alone.page.evaluate(() => ({ placard: vibegardenTest.model.placard, b: vibegardenTest.model.bounds }));
+  assert.ok(one.placard && one.placard.inner > 0, "it stands beside the trunk");
+  assert.ok(one.placard.side > 0 ? one.b.maxX > one.placard.inner : one.b.minX < -one.placard.inner, "the tree's bounds take it in");
+  const b = await alone.page.evaluate(board), labels = await alone.page.$$eval(".pt", (els) => els.filter((e) => e.style.opacity !== "0").map((e) => e.getBoundingClientRect().toJSON()));
+  assert.ok(labels.length && labels.every((r) => !meets(b, r)), "under no page's label");
+  assert.deepEqual(alone.errors, []);
+});
+
 test("an account's area is in its own journey's tree alone: Admin's pages aren't on Member's tree", async (t) => {
   const { page, errors } = await newPage(t);
   const base = sampleGraph({ roles: ["member", "admin"] });
