@@ -9,31 +9,6 @@ function deriveHeadline() {
 }
 deriveHeadline();
 
-// /vibegarden/#open=<node id> opens that page. A live page may not have the
-// node until a later snapshot brings it, so the id waits for applyGraph
-// (live.js); an id the graph never has changes nothing
-let hashTarget = null;
-function openFromHash() {
-  const m = /^#open=(.+)$/.exec(location.hash);
-  if (!m) return;
-  try { hashTarget = decodeURIComponent(m[1]); } catch { return; }
-  retryHashOpen();
-}
-function retryHashOpen() {
-  const n = hashTarget && graph.nodes.find((x) => x.id === hashTarget);
-  if (!n) return;
-  hashTarget = null;
-  if (n.role && n.role !== role) setRole(n.role);
-  choose(n.id);
-}
-addEventListener("hashchange", openFromHash);
-// The open page stays in the address, so a reload opens it again. Replaced,
-// not pushed: Back leaves the garden as it always did
-function keepAddress(id) {
-  const want = id ? `#open=${encodeURIComponent(id)}` : "";
-  if (location.hash === want || (!want && !location.hash)) return;
-  try { history.replaceState(history.state, "", location.pathname + location.search + want); } catch {}
-}
 function renderHeadline() {
   const line = $("headLine");
   line.textContent = "";

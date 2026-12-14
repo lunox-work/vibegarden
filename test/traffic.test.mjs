@@ -106,7 +106,9 @@ test("a live garden picks up a public import and exposes the counts by keyboard"
   await links.locator("summary").click();
   await links.getByText("51 requests", { exact: true }).waitFor({ timeout: 3000 });
   await links.getByText("32 requests", { exact: true }).waitFor({ timeout: 3000 });
-  await page.locator("#outline button").filter({ hasText: "Malaysia" }).click();
+  // A page is opened from search
+  await page.locator("#search").fill("Malaysia");
+  await page.locator("#results li").filter({ hasText: "Malaysia" }).first().dispatchEvent("pointerdown");
   // A page's counts are in Details, which waits behind its button in a replay
   await page.locator("#detailsToggle").click();
   await page.locator("#trafficPage").getByText("6,898 requests").waitFor({ timeout: 3000 });

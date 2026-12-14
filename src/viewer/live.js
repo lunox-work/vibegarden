@@ -62,11 +62,7 @@ function refreshTree({ from, camFrom, moved, growing, grew, rolesChanged }, runn
   layoutGarden();
   reshapeFx = null;
   buildSections();
-  if (rolesChanged) {
-    renderJourneys();
-    const rs = graph.roles.find((r) => r.name === role);
-    $("stageNote").textContent = rs?.reason ? `${rs.reason}.` : "";
-  }
+  if (rolesChanged) renderTrail();
   // Nothing drawn before: this tree grows from the ground
   const first = !old || old.empty;
   if (first) buildPoints(); else syncPoints(old);
@@ -75,7 +71,6 @@ function refreshTree({ from, camFrom, moved, growing, grew, rolesChanged }, runn
   const again = (n) => (n ? model.info.get(n.page.id) ?? null : null);
   hotSec = again(hotSec); focusSec = again(focusSec); secFlash = null; selFx = null;
   if (selected && !model.byId.has(selected)) selected = null;
-  renderOutline();
   if (mode === "replay") {
     const page = replay && model.byId.get(replay.target.id);
     if (!page) { replay = null; setMode("tree"); renderDetail(); }
