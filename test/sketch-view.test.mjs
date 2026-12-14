@@ -1,0 +1,60 @@
+// A sketch in the viewer: a pending page of a journey that needs a sign-in
+// opens on its sketch, under the line that says what it is, and stays
+// pending everywhere else: no leaves on the tree, Pending in Details.
+// Spec: docs/specs/2026-12-14-sketch-without-signin-design.md
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
+import { launchBrowser } from "../src/browser.mjs";
+import { renderHtml } from "../src/render.mjs";
+import { sampleGraph } from "./fixtures/sample-graph.mjs";
+
+// A 1 × 1 PNG
+const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64");
+const LINE = "A sketch made without a sign-in: the page as built, with none of your data.";
+
+test("a page with a sketch opens on it, said for what it is, and stays pending", { timeout: 60000 }, async (t) => {
+  const out = await mkdtemp(join(tmpdir(), "vibegarden-sketch-view-"));
+  t.after(() => rm(out, { recursive: true, force: true }));
+  const graph = sampleGraph({ roles: ["guest", "member", "admin"], needs: { admin: "none" } });
+  const node = (id) => graph.nodes.find((n) => n.id === id);
+  assert.equal(graph.roles.find((r) => r.name === "admin").signin, "none");
+  node("p:admin:/dashboard").sketch = { screenshot: "shots/sketch-admin-dashboard.png", at: "2026-12-14T10:00:00.000Z", heading: "Dashboard" };
+  await mkdir(join(out, "shots"), { recursive: true });
+  await writeFile(join(out, "shots/sketch-admin-dashboard.png"), PNG);
+  const file = join(out, "index.html");
+  await writeFile(file, renderHtml(graph, { testHooks: true }));
+
+  const browser = await launchBrowser();
+  t.after(() => browser.close());
+  const view = await browser.newPage({ viewport: { width: 1440, height: 900 }, reducedMotion: "reduce" });
+  const errors = [];
+  view.on("pageerror", (e) => errors.push(e.message));
+
+  await view.goto(`${pathToFileURL(file).href}#open=${encodeURIComponent("p:admin:/dashboard")}`);
+  await view.locator("#view .frame.sketched img").waitFor();
+  assert.equal(await view.locator("#view .frame .sketch-note p").textContent(), LINE);
+  assert.equal(await view.locator("#view .frame.sketched img").getAttribute("alt"), "Sketch of Admin’s Dashboard");
+  assert.equal(await view.locator("#view .frame.sketched img").getAttribute("src"), "shots/sketch-admin-dashboard.png");
+  assert.ok(await view.locator("#view .frame").evaluate((f) => f.classList.contains("source-only")), "the page is still pending");
+
+  // Details: Pending, then the line
+  await view.locator("#detailsToggle").click();
+  const details = view.locator("#detailPanel");
+  await details.getByText(LINE).waitFor();
+  assert.ok((await details.innerText()).indexOf("Pending") < (await details.innerText()).indexOf(LINE));
+
+  // Another of Admin's pages has no sketch: its note, as before
+  await view.goto(`${pathToFileURL(file).href}#open=${encodeURIComponent("p:admin:/settings")}`);
+  await view.locator("#view .noshot").waitFor();
+  assert.equal(await view.locator("#view .frame.sketched").count(), 0);
+
+  // No leaves for a sketch: leaves are a page observed with a browser
+  // picture (pictured, src/viewer/model.js), and a sketch is neither
+  const page = await view.evaluate(() => { const n = window.vibegardenTest.model.byId.get("p:admin:/dashboard"); return n && { status: n.status, browser: (n.evidence ?? []).some((e) => e.kind === "browser") }; });
+  assert.deepEqual(page, { status: "source-only", browser: false });
+  assert.deepEqual(errors, []);
+});
