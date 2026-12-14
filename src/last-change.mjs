@@ -10,12 +10,12 @@
 // Any failure means no times, never a failed run.
 import { spawn, execFile } from "node:child_process";
 import { stat } from "node:fs/promises";
-import { join } from "node:path";
+import { isAbsolute, join } from "node:path";
 import { promisify } from "node:util";
 import ts from "typescript";
 import { resolveImport } from "./routes/imports.mjs";
 import { backendParts, pageParts } from "./behind.mjs";
-import { SOURCE } from "./source-files.mjs";
+import { SOURCE, isSource } from "./source-files.mjs";
 
 const exec = promisify(execFile);
 const MAX_COMMITS = 5000, TIMEOUT_MS = 3000;
@@ -49,15 +49,38 @@ export function commitUrl(remote, commit) {
   return `https://${m[1]}/${m[2]}/${COMMIT_PATH[m[1]]}/${commit}`;
 }
 
+// The origin remote's address. A clone of a mirror on this machine (a path,
+// or file://) gives the mirror's own origin, one step, so its commits still
+// link to where the repository lives
+export async function originOf(dir, timeoutMs = TIMEOUT_MS) {
+  const get = (at) => exec("git", [...GIT, "-C", at, "remote", "get-url", "origin"], { timeout: timeoutMs }).then(({ stdout }) => stdout.trim(), () => null);
+  const url = await get(dir);
+  const local = url && (url.startsWith("file://") ? url.slice("file://".length) : isAbsolute(url) ? url : null);
+  return (local && (await get(local))) || url;
+}
+
 // The files each route owns, as paths relative to the app folder. The map's
 // `reached` is every file any page reaches, its own or shared
-export async function pageFiles(ctx, routes, prefix = "") {
+// A component file's script: a Svelte or Vue file's <script> blocks, an
+// Astro file's frontmatter (and its <script> blocks); a script file whole
+const COMPONENT = /\.(?:svelte|vue|astro)$/;
+function scriptOf(file, text) {
+  if (!text || !COMPONENT.test(file)) return text;
+  const parts = [...text.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/gi)].map((m) => m[1]);
+  if (file.endsWith(".astro")) { const front = /^\s*---\r?\n([\s\S]*?)\r?\n---/.exec(text)?.[1]; if (front) parts.unshift(front); }
+  return parts.join("\n");
+}
+
+// The files a file imports that are in the app, resolved, cached per ctx
+const importCache = new WeakMap();
+function importsReader(ctx) {
+  if (importCache.has(ctx)) return importCache.get(ctx);
   const fileSet = new Set(ctx.files);
   const has = (f) => fileSet.has(f);
   const imports = new Map();
   async function importsOf(file) {
     if (!imports.has(file)) {
-      const text = SOURCE.test(file) ? await ctx.read(file) : null;
+      const text = SOURCE.test(file) || COMPONENT.test(file) ? scriptOf(file, await ctx.read(file)) : null;
       const targets = [];
       if (text) for (const { fileName } of ts.preProcessFile(text, true, true).importedFiles) {
         const target = resolveImport(file, fileName, has, ctx.aliases ?? []);
@@ -67,11 +90,20 @@ export async function pageFiles(ctx, routes, prefix = "") {
     }
     return imports.get(file);
   }
+  const reader = { has, importsOf };
+  importCache.set(ctx, reader);
+  return reader;
+}
+
+export async function pageFiles(ctx, routes, prefix = "") {
+  const { has, importsOf } = importsReader(ctx);
   const strip = (f) => (prefix && f.startsWith(prefix) ? f.slice(prefix.length) : f);
   const reach = new Map(), reachedBy = new Map();
   for (const route of routes) {
     const own = (route.files ?? []).map(strip).filter(has);
-    const seen = new Set(own), queue = [...own];
+    // Its layouts show round it, so what they reach is on the page too
+    const round = (route.layouts ?? []).map(strip).filter(has);
+    const seen = new Set([...own, ...round]), queue = [...seen];
     while (queue.length) for (const next of await importsOf(queue.shift())) if (!seen.has(next)) { seen.add(next); queue.push(next); }
     reach.set(route.path, { own, seen });
     for (const f of seen) reachedBy.set(f, (reachedBy.get(f) ?? 0) + 1);
@@ -83,7 +115,117 @@ export async function pageFiles(ctx, routes, prefix = "") {
     if (files.size) owned.set(path, [...files]);
   }
   owned.reached = new Set(reachedBy.keys());
+  // What each page reaches, its own files (own) and every file on it (seen)
+  owned.reach = new Map([...reach].map(([path, { own, seen }]) => [path, { own, seen }]));
   return owned;
+}
+
+// Layouts by their framework's name. Each is over the pages below its
+// folder: Next.js layout and template files (under app/, src/app/), the
+// pages router's _app and _document, React Router's and Remix's app/root,
+// TanStack's routes/__root, SvelteKit's +layout. Nuxt's app.vue and
+// layouts/ are over every page
+const LAYOUT = /(?:^|\/)(?:(?:src\/)?app\/(?:.*\/)?(?:layout|template)|(?:src\/)?pages\/_(?:app|document)|app\/root|routes\/__root)\.[cm]?[jt]sx?$|(?:^|\/)\+layout(?:\.server)?\.(?:svelte|[jt]s)$/;
+const EVERY_PAGE_LAYOUT = /^(?:app\.vue|layouts\/[^/]+\.vue)$/;
+// Style config every page shows
+const STYLE_CONFIG = /^(?:tailwind|postcss)\.config\.[cm]?[jt]s$/;
+
+// The code each page shows but doesn't own, for its pictures alone: what
+// it reaches that another page reaches too (a card on two pages); the
+// app's frame, the files that import a page's own file (App.tsx, main.tsx)
+// and the module scripts a Vite app's index.html loads,
+// with what they import that no page reaches (a layout, its header, the
+// global CSS); its layouts by name with what they import that no page
+// reaches; and the style config. Never a backend part's file (that is
+// the code behind). owned: pageFiles' map; parts: backendParts'.
+// Route path → [files], app-relative
+export async function sharedFiles(ctx, owned, parts = []) {
+  const { importsOf } = importsReader(ctx);
+  const reach = owned.reach ?? new Map();
+  const ownedFiles = new Set([...owned.values()].flat()), partFiles = new Set(parts.flatMap((p) => p.files ?? []));
+  const pageOwn = new Set([...reach.values()].flatMap((r) => r.own));
+  const reached = owned.reached ?? new Set();
+  const sources = ctx.files.filter((f) => isSource(f) || COMPONENT.test(f));
+  // Who imports each file
+  const importers = new Map();
+  for (const file of sources) for (const target of await importsOf(file)) {
+    if (!importers.has(target)) importers.set(target, []);
+    importers.get(target).push(file);
+  }
+  // The files reached from some starting files, not through a page's
+  const below = async (start) => {
+    const seen = new Set(start), queue = [...start];
+    while (queue.length) for (const next of await importsOf(queue.shift())) if (!seen.has(next) && !pageOwn.has(next)) { seen.add(next); queue.push(next); }
+    return seen;
+  };
+  const notPages = (files) => [...files].filter((f) => !ownedFiles.has(f) && !partFiles.has(f) && !reached.has(f));
+  // The app's frame: every file that imports a page's own file, at any depth
+  const above = new Set(), queue = [...pageOwn];
+  while (queue.length) for (const from of importers.get(queue.shift()) ?? []) if (!above.has(from) && !pageOwn.has(from)) { above.add(from); queue.push(from); }
+  const frame = new Set([...[...above].filter((f) => !ownedFiles.has(f) && !partFiles.has(f)), ...notPages(await below(above))]);
+  for (const f of ctx.files) if (STYLE_CONFIG.test(f)) frame.add(f);
+  // A Vite app's entry: the module scripts its index.html loads run on
+  // every page, whether or not they import a page (a router by hand)
+  const page = [...ctx.files].filter((f) => /(?:^|\/)index\.html$/.test(f)).sort((a, b) => a.length - b.length)[0];
+  if (page) {
+    const base = page.slice(0, page.lastIndexOf("/") + 1);
+    const html = await Promise.resolve(ctx.read(page)).catch(() => "") ?? "";
+    const entries = [...html.matchAll(/<script\b[^>]*\btype=["']module["'][^>]*\bsrc=["']\/?([^"'?#]+)["']/gi)].map((m) => base + m[1]).filter((f) => ctx.files.has?.(f) ?? [...ctx.files].includes(f));
+    for (const f of [...entries.filter((f) => !ownedFiles.has(f)), ...notPages(await below(entries))]) frame.add(f);
+  }
+  // Each layout, over the pages whose own files are below its folder
+  const layouts = [];
+  for (const file of ctx.files) if ((LAYOUT.test(file) || EVERY_PAGE_LAYOUT.test(file)) && !ownedFiles.has(file) && !partFiles.has(file)) {
+    const folder = EVERY_PAGE_LAYOUT.test(file) ? "" : file.slice(0, file.lastIndexOf("/") + 1);
+    layouts.push({ folder, files: [file, ...notPages(await below([file]))] });
+  }
+  const shared = new Map();
+  for (const [path, files] of owned) {
+    const { own = [], seen = new Set() } = reach.get(path) ?? {};
+    const mine = new Set(files);
+    const list = new Set(frame);
+    for (const f of seen) if (!mine.has(f) && !partFiles.has(f)) list.add(f);
+    for (const layout of layouts) if (own.some((f) => f.startsWith(layout.folder))) for (const f of layout.files) list.add(f);
+    for (const f of mine) list.delete(f);
+    if (list.size) shared.set(path, [...list].sort());
+  }
+  return shared;
+}
+
+// What moves the browser from code: a router's navigate, push or replace,
+// React Router's <Navigate>, a redirect, SvelteKit's goto, Nuxt's
+// navigateTo, and location set or replaced. Leaning to a wait: a router
+// held (useNavigate, useRouter, whatever its name) and any mention of
+// pushState or replaceState, which a hand-made router reaches by a name
+// it builds, count too
+const REDIRECT = /\bnavigate\s*\(|<Navigate\b|\bredirect\s*\(|\buse(?:Navigate|Router)\s*\(|\b(?:push|replace)State\b|\b(?:router|history)\.(?:push|replace)\s*\(|\blocation\.(?:assign|replace)\s*\(|\b(?:window|document)\.location\s*=(?!=)|\blocation\.href\s*=(?!=)|\bgoto\s*\(|\bnavigateTo\s*\(/;
+
+// The pages none of whose code can move the browser by itself: not their
+// own, not what they reach, not the app's frame or their layouts
+// (sharedFiles). Such a page needs no wait for a redirect before its
+// picture. Route paths; empty on any failure, so every page waits
+export async function redirectFree(scan) {
+  const free = new Set();
+  const ctx = scan?.ctx;
+  if (!ctx) return free;
+  try {
+    const prefix = scan.app ? `${scan.app}/` : "";
+    const owned = await pageFiles(ctx, scan.routes, prefix);
+    const shared = await sharedFiles(ctx, owned, []);
+    const moves = new Map();
+    const movesIn = async (file) => {
+      if (!moves.has(file)) moves.set(file, REDIRECT.test(scriptOf(file, await ctx.read(file)) ?? ""));
+      return moves.get(file);
+    };
+    for (const route of scan.routes) {
+      const files = new Set([...(owned.reach?.get(route.path)?.seen ?? []), ...(shared.get(route.path) ?? [])]);
+      if (!files.size) continue;
+      let any = false;
+      for (const f of files) if (await movesIn(f)) { any = true; break; }
+      if (!any) free.add(route.path);
+    }
+  } catch { return new Set(); }
+  return free;
 }
 
 // Commits newest first, each with the files it touched among `paths`.
@@ -141,23 +283,26 @@ export async function readLastChanges(scan, options) {
 // Both dates for each page: `pages`, route path → lastChange, the newest
 // change to the page's own files; `behind`, route path → the newest change
 // to the backend parts its own files call (src/behind.mjs), with `through`
-// naming the part. Empty maps outside git or on any failure
+// naming the part; `shared`, route path → the newest change to the code the
+// page shows but doesn't own (sharedFiles), for its pictures alone. Empty
+// maps outside git or on any failure
 export async function readChanges(scan, { timeoutMs = TIMEOUT_MS } = {}) {
-  const pages = new Map(), behind = new Map();
+  const pages = new Map(), behind = new Map(), shared = new Map();
   const ctx = scan?.ctx;
-  if (!ctx) return { pages, behind };
+  if (!ctx) return { pages, behind, shared };
   const deadline = Date.now() + timeoutMs;
   try {
     const dir = ctx.root, prefix = scan.app ? `${scan.app}/` : "";
     const [{ stdout: repoPrefix }, owned, remote] = await Promise.all([
       exec("git", [...GIT, "-C", dir, "rev-parse", "--show-prefix"], { timeout: timeoutMs }),
       pageFiles(ctx, scan.routes, prefix),
-      exec("git", [...GIT, "-C", dir, "remote", "get-url", "origin"], { timeout: timeoutMs }).then(({ stdout }) => stdout.trim(), () => null),
+      originOf(dir, timeoutMs),
     ]);
     const parts = await backendParts(ctx, owned.reached);
     const calls = await pageParts(ctx, owned, parts);
-    const all = [...new Set([...owned.values(), ...parts.map((p) => p.files)].flat())].sort();
-    if (!all.length) return { pages, behind };
+    const sharedOf = await sharedFiles(ctx, owned, parts);
+    const all = [...new Set([...owned.values(), ...parts.map((p) => p.files), ...sharedOf.values()].flat())].sort();
+    if (!all.length) return { pages, behind, shared };
     const dirty = await uncommittedFiles(dir, repoPrefix.trim(), Math.max(1, deadline - Date.now()));
     const fileTimes = new Map();
     await Promise.all(all.filter((f) => dirty.has(f)).map(async (f) => {
@@ -194,8 +339,12 @@ export async function readChanges(scan, { timeoutMs = TIMEOUT_MS } = {}) {
       }
       if (best) behind.set(path, best);
     }
+    for (const [path, files] of sharedOf) {
+      const change = newest(files);
+      if (change) shared.set(path, { at: change.at, file: change.file });
+    }
   } catch {
-    return { pages: new Map(), behind: new Map() };
+    return { pages: new Map(), behind: new Map(), shared: new Map() };
   }
-  return { pages, behind };
+  return { pages, behind, shared };
 }

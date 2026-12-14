@@ -15,7 +15,8 @@ export async function putFiles(root, files) {
 
 export async function tempFolder(t, name, files = {}) {
   const root = await realpath(await mkdtemp(join(tmpdir(), `vibegarden-${name}-`)));
-  t.after(() => rm(root, { recursive: true, force: true }));
+  // A garden still writing as the test ends: removed once it stops
+  t.after(() => rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }));
   await putFiles(root, files);
   return root;
 }

@@ -1,7 +1,8 @@
 // The live garden a bare `vibegarden` keeps open at a terminal: for an app
-// with no plugin, a proxy on its own port in front of the running app. /vibegarden is the garden; every other request,
-// HMR websockets included, goes through to the app untouched. Nothing is
-// added to the repository.
+// with no plugin, a proxy on its own port in front of the running app.
+// /vibegarden is the garden; every other request, HMR websockets included,
+// goes through to the app, its pages with the bubble's script line added
+// (inject.mjs). Nothing is added to the repository.
 import { readFile, realpath, stat } from "node:fs/promises";
 import { createServer, request as httpRequest } from "node:http";
 import { connect } from "node:net";
@@ -9,7 +10,8 @@ import { forwardUpgrade } from "./forward.mjs";
 import { join, resolve, sep } from "node:path";
 import { listeners } from "./listeners.mjs";
 import { appLocation, BASE, createHost, isLoopbackAddress, isLoopbackHost } from "./core.mjs";
-import { defaultOut, VITE_CONFIGS } from "../suite-paths.mjs";
+import { outFor, VITE_CONFIGS } from "../suite-paths.mjs";
+import { injectBubble } from "./inject.mjs";
 
 const USUAL_PORTS = [5173, 3000, 4321, 8080, 8000, 5174];
 const HEALTH_MS = 2000;
@@ -133,7 +135,7 @@ export async function startProxy({ dir = process.cwd(), url = null, port = 5199,
   const target = await findApp(url, app ? join(repo, app) : resolve(dir));
   const targetPort = Number(target.port || 80);
   if (targetPort === port) throw new Error("Choose a proxy port different from your app's port.");
-  const host = createHost({ repo, app, out: out ?? defaultOut(repo), appUrl: () => target.origin, openSignin, ...(garden ? { garden } : {}) });
+  const host = createHost({ repo, app, out: out ?? await outFor(dir), appUrl: () => target.origin, openSignin, ...(garden ? { garden } : {}) });
   const targetHost = target.hostname.replace(/^\[|\]$/g, "");
   const sockets = new Set();
   const allowed = (req) => isLoopbackAddress(req.socket.remoteAddress) && isLoopbackHost(req.headers.host);
@@ -141,7 +143,10 @@ export async function startProxy({ dir = process.cwd(), url = null, port = 5199,
   const server = createServer((req, res) => {
     if (host.handleNode(req, res)) return;
     if (!allowed(req)) { res.writeHead(403); res.end(); return; }
-    const upstream = httpRequest({ host: targetHost, port: targetPort, method: req.method, path: req.url, headers: { ...req.headers, host: target.host } }, (answer) => {
+    // A page gets the bubble, asked of the app uncompressed so it can be
+    const headers = { ...req.headers, host: target.host };
+    if (injectBubble(req, res)) delete headers["accept-encoding"];
+    const upstream = httpRequest({ host: targetHost, port: targetPort, method: req.method, path: req.url, headers }, (answer) => {
       res.writeHead(answer.statusCode ?? 502, answer.statusMessage, answer.headers);
       answer.pipe(res);
     });

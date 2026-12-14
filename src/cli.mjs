@@ -5,7 +5,7 @@ import { readFile, mkdir, realpath, rename, writeFile } from "node:fs/promises";
 import { basename, resolve, join, relative, isAbsolute, sep } from "node:path";
 import { spawn } from "node:child_process";
 import { createGarden, STAGES } from "./garden.mjs";
-import { defaultOut } from "./suite-paths.mjs";
+import { outFor } from "./suite-paths.mjs";
 import { renderHtml } from "./render.mjs";
 import { withParts } from "./pictures.mjs";
 import { physicalPath } from "./util.mjs";
@@ -74,11 +74,16 @@ async function writeWhole(path, text) {
   await rename(tmp, path);
 }
 
+// The output folder (outFor): named as the live hosts name theirs, so an
+// app below a monorepo's root (apps/web) lays the pictures its own dev
+// server took over its tree
+export { outFor };
+
 // keep: the garden stays open, to go live with (returned as garden); its
 // pictures wait for appUrl() to name the app
 export async function run(opt, { progress = progressLine(), keep = false, appUrl = null } = {}) {
   const repo = await realpath(resolve(opt.repo)), name = basename(resolve(opt.repo));
-  const out = await physicalPath(resolve(opt.out || defaultOut(opt.repo)));
+  const out = await physicalPath(resolve(opt.out || await outFor(opt.repo, opt.app)));
   const fromRepo = relative(repo, out);
   if (!fromRepo || (!isAbsolute(fromRepo) && fromRepo !== ".." && !fromRepo.startsWith(`..${sep}`))) throw new Error("output must be outside the scanned repository");
   // The role config's journeys, then every saved sign-in
@@ -91,7 +96,10 @@ export async function run(opt, { progress = progressLine(), keep = false, appUrl
   const garden = createGarden({ repo, app: opt.app, out, name, configRoles: configured, ...live,
     onStage: (text) => { if (Object.values(STAGES).includes(text)) progress.say(text); } });
   try {
-    const graph = await garden.start();
+    await garden.start();
+    // The saved file carries the history of changes, built after the tree
+    await garden.historyDone();
+    const graph = garden.graph;
     await mkdir(out, { recursive: true });
     // A saved file carries each picture's parts, which a live garden fetches
     const saved = await withParts(graph, out);

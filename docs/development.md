@@ -35,6 +35,8 @@ npm run lab -- step [n]           # forward n commits, back with a negative n
 npm run lab -- play --from 1 --to 30 --pace 1   # walk the history on a timer
 npm run lab -- init               # the newcomer setup from this checkout, linked, with try's checks
 npm run lab -- history [--accept] # the history index, checked byte for byte against its expected answer
+npm run lab -- changes [--accept] # the changes of the pin and each recorded Claude Code session, rebuilt from nothing and checked the same way
+npm run lab -- session [name]     # the app where a recorded Claude Code session left it, its prompts in the garden's Changes (from lab/claude/, read through VIBEGARDEN_CLAUDE_HOMES); reset or at goes back
 ```
 
 The app is on `http://127.0.0.1:5240` and its garden at `/vibegarden/`. A stand-in on `:5241` answers the app's backend reads and read-only functions from `lab/seed/`; the app's hosted backend is never called. It signs in a made-up user, so the garden's **Sign in** can be tried: in the window it opens, any email with any password, or Continue with Google (as `member@lab.local`); `admin@lab.local` is an admin. Until then only Visitor pages open. An edit to `scripts/lab/backend.mjs` restarts the stand-in. An edit under `src/viewer/` reloads the open garden in place; an edit anywhere else in `src/` restarts the app in about a second. Only the running lab installs packages, once per lockfile; `at`, `step` and `reset` wait for it. `reset` discards the clone's changes and lists them; `--keep` stashes them first. `reset --deps` (lab stopped) reinstalls, `--runtime` also clears `~/.vibegarden/.runtime`.
@@ -64,6 +66,8 @@ npm run preview     # the sample graph as out/preview/sample.html, for checking 
 ```
 
 Test files that need a throwaway folder of files make it with `tempFolder` from `test/fixtures/folder.mjs`.
+
+`npm test` fails any test that runs over three minutes, so a wait that never ends shows up as that test failing rather than a run that never finishes. `test/render.test.mjs`, by far the longest file, runs four of its tests at once (each has its own browser); more starve each other's animations past their waits. A check that something is gone uses `page.evaluate` or `.count()`: a locator's `evaluate` waits Playwright's 30 seconds for an element that isn't there.
 
 `test/e2e.test.mjs` runs the path a person takes, on a small app it writes and serves itself (`test/fixtures/e2e-app.mjs`): `vibegarden --json`, then the live garden through `startProxy`, its pictures, the tree as the Visitor sees it (pages in leaf, Dashboard fallen for want of a sign-in, a page with no picture fallen, a page no link leads to growing as a sapling), Member greyed out under a padlock, and **Sign in** from it, through **Use a separate window**. The sign-in window is the real one, headless, and the test types the email and password where a person would; then the pictures are taken again and Dashboard is opened on Member's tree. Two more runs sign in without it: a browser already signed in to the app, whose sign-in the garden takes with no click, and one that isn't, typing into the app's own sign-in over the garden. Sign-ins and output go to throwaway folders. A change to the scan, the pictures, sign-in, the host or the card that breaks a person's path fails here ([spec](specs/2026-12-13-e2e-ci-design.md)).
 

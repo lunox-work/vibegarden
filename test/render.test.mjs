@@ -4,7 +4,7 @@
 // leaves, the replay player, the end-on view and the tube map are set aside
 // in stash/test/render.test.mjs)
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { describe, test } from "node:test";
 import { mkdtemp, mkdir, writeFile, rm } from "node:fs/promises";
 import zlib from "node:zlib";
 import { tmpdir } from "node:os";
@@ -12,7 +12,7 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { launchBrowser as launch } from "../src/browser.mjs";
 import { renderHtml } from "../src/render.mjs";
-import { sampleGraph, withBackendChanges } from "./fixtures/sample-graph.mjs";
+import { sampleGraph, withBackendChanges, withChanges } from "./fixtures/sample-graph.mjs";
 
 // ---------- Helpers -----------------------------------------------------------------------------
 const pagesOf = (graph, role) => graph.nodes.filter((n) => n.type === "page" && (!role || n.role === role));
@@ -102,6 +102,11 @@ const nodeOf = (page, label) => page.evaluate((label) => {
   const p = vibegardenTest.nodeOnScreen(n), r = document.getElementById("stage").getBoundingClientRect();
   return { x: p.x + r.left, y: p.y + r.top, id: n.page.id, shot: n.page.evidence.find((e) => e.screenshot)?.screenshot ?? null };
 }, label);
+
+// Each test has a browser and folders of its own, so a few run at once: the
+// file is the suite's longest by far. More at once starve each other's
+// animations past their waits. The tests below stay at the file's margin
+describe("the viewer", { concurrency: 4 }, () => {
 
 // ---------- The page ----------------------------------------------------------------------------
 test("rendered page inlines its viewer and escapes the data", () => {
@@ -201,7 +206,7 @@ test("the tree draws; a page opens from the tree and search; journeys switch", a
 });
 
 // Spec: docs/specs/2026-12-14-one-tree-design.md
-test("with more than one journey the viewer opens on one tree with a person round it for each user: a plank into each view, the same tree in every view, Esc back out", async (t) => {
+test("with more than one journey the viewer opens on one tree with a person round it for each user: a plank into each view, their own tree in each, Esc back out", async (t) => {
   const graph = sampleGraph({ roles: ["guest", "member", "owner"] });
   // A page only Member's journeys have, to be out of Visitor's reach
   graph.nodes = graph.nodes.filter((n) => !(n.role === "guest" && n.path === "/dashboard/team"));
@@ -247,7 +252,7 @@ test("with more than one journey the viewer opens on one tree with a person roun
   assert.equal(await page.locator("#tree").getAttribute("aria-label"), "Sitemap of the app, drawn as a tree: each page on it is a button");
   assert.equal(await hint.evaluate((h) => h.classList.contains("on")), false, "the line goes once someone is chosen");
   assert.equal(await page.locator(".sign.person").first().evaluate((b) => getComputedStyle(b).visibility), "hidden", "in a person's view a plank shows only under the pointer");
-  // The same tree in every view: each path ends where it ends in the others
+  // In a person's view the tree is their own: their pages alone
   const tips = () => page.evaluate(() => Object.fromEntries(vibegardenTest.model.branches.map((b) => [b.page.path, [Math.round(b.segment.to.x * 10), Math.round(b.segment.to.y * 10), !!b.page.absent]])));
   const member = await tips();
   // The state's choice goes into that state's view
@@ -297,10 +302,19 @@ test("with more than one journey the viewer opens on one tree with a person roun
   assert.equal(await page.locator('.sign.person[data-user="Visitor"] .sign-go').evaluate((e) => getComputedStyle(e).opacity), "0", "no click line for the one whose view it is");
   await page.mouse.move(2, 2);
   const guest = await tips();
-  assert.deepEqual(Object.keys(guest).sort(), Object.keys(member).sort(), "every page of every journey is on the tree");
-  assert.deepEqual(Object.entries(guest).filter(([p, [x, y]]) => member[p][0] !== x || member[p][1] !== y), [], "in the same place");
-  assert.deepEqual(Object.entries(guest).filter(([, v]) => v[2]).map(([p]) => p), ["/dashboard/team"], "out of Visitor's reach: Team alone");
-  assert.equal(await page.locator('.pt[aria-label^="Team,"]').evaluate((b) => b.hidden), true, "with no label");
+  const own = (role) => graph.nodes.filter((n) => n.type === "page" && n.role === role).map((n) => n.path).sort();
+  assert.deepEqual(Object.keys(guest).sort(), own("guest"), "Visitor's tree has Visitor's pages alone");
+  assert.deepEqual(Object.keys(member).sort(), own("member"));
+  assert.ok(Object.entries(guest).some(([p, [x, y]]) => member[p][0] !== x || member[p][1] !== y), "a shape of their own");
+  // Round the tree it is one tree again: every page of every journey, what
+  // the front one doesn't have out of its reach
+  await page.keyboard.press("Escape");
+  await page.waitForFunction(() => document.querySelector(".app").dataset.view === "garden", null, { timeout: 3000 });
+  const everyone = await tips();
+  assert.deepEqual(Object.keys(everyone).sort(), [...new Set([...own("guest"), ...own("member")])].sort());
+  assert.deepEqual(Object.entries(everyone).filter(([, v]) => v[2]).map(([p]) => p), ["/dashboard/team"], "out of Visitor's reach: Team alone");
+  await pickJourney(page, graph, "guest");
+  await page.waitForFunction(() => document.querySelector(".app").dataset.view === "tree", null, { timeout: 3000 });
   await fillSearch(page, "team");
   assert.equal(await page.locator("#results [role=option]").filter({ hasText: /^Team/ }).count(), 0, "nor found by search");
   await fillSearch(page, "");
@@ -1196,6 +1210,28 @@ test("the app's name and icon stand on a placard beside the trunk, clear of the 
   assert.deepEqual(alone.errors, []);
 });
 
+// Spec: docs/specs/2026-12-14-own-shapes-design.md
+test("each person's own tree keeps the whole tree's branches in the same order across, so a change of view never swings one to the other side", async (t) => {
+  const base = sampleGraph({ roles: ["guest", "member"] });
+  // Visitor lacks most of the dashboard, so its branches weigh otherwise
+  const graph = { ...base, nodes: base.nodes.filter((n) => !(n.role === "guest" && n.path.startsWith("/dashboard/"))) };
+  const { page, errors } = await newPage(t, { reducedMotion: "reduce" });
+  await page.setContent(renderHtml(graph, { testHooks: true }));
+  await grown(page, { garden: true });
+  // The pages under Home, left to right across the tree
+  const across = () => page.evaluate(() => [...vibegardenTest.model.info.values()].filter((n) => n.depth === 1 && !n.off).sort((x, y) => x.theta - y.theta).map((n) => n.page.path));
+  const whole = await across();
+  for (const name of ["guest", "member"]) {
+    await page.evaluate((r) => vibegardenTest.enterTree(r), name);
+    await page.waitForFunction((r) => vibegardenTest.role === r && !vibegardenTest.model.whole, name, { timeout: 3000 });
+    const own = await across();
+    const both = own.filter((x) => whole.includes(x));
+    assert.ok(both.length > 4, name);
+    assert.deepEqual(both, whole.filter((x) => both.includes(x)), `${name}'s branches in the whole tree's order`);
+  }
+  assert.deepEqual(errors, []);
+});
+
 test("an account's area is in its own journey's tree alone: Admin's pages aren't on Member's tree", async (t) => {
   const { page, errors } = await newPage(t);
   const base = sampleGraph({ roles: ["member", "admin"] });
@@ -1203,11 +1239,11 @@ test("an account's area is in its own journey's tree alone: Admin's pages aren't
   const graph = { ...base, nodes: base.nodes.filter((n) => !(n.role === "member" && n.path === "/dashboard/team/roles")) };
   await page.setContent(renderHtml(graph, { testHooks: true }));
   await grown(page);
-  // One tree for both: on Member's view Roles is wood out of reach, with no label
+  // Member's own tree hasn't Roles at all
   const labels = () => page.evaluate(() => vibegardenTest.model.branches.filter((b) => !b.page.absent).map((b) => b.page.path));
   assert.equal(await page.evaluate(() => vibegardenTest.model.root.page.role), "member");
   assert.ok(!(await labels()).includes("/dashboard/team/roles"), "not on Member's tree");
-  assert.equal(await page.locator('.pt[aria-label^="Roles,"]').evaluate((b) => b.hidden), true, "no label for it");
+  assert.equal(await page.locator('.pt[aria-label^="Roles,"]').count(), 0, "no label for it");
   await fillSearch(page, "roles");
   assert.equal(await page.locator("#results [role=option]").filter({ hasText: "Roles" }).count(), 0, "nor in its search");
   await fillSearch(page, "");
@@ -1688,7 +1724,7 @@ test("a live garden grows into each snapshot in place: a new page, the open page
   const pid = await page.evaluate(() => vibegardenTest.model.pages[1].id);
   const pid2 = await page.evaluate(() => vibegardenTest.model.pages[2].id);
   const places = () => page.evaluate(() => [...document.querySelectorAll(".pt")].map((b) => [b.dataset.id, b.classList.contains("quiet"), b.style.getPropertyValue("--lx"), b.style.getPropertyValue("--ly")].join(" ")).join("\n"));
-  const stageShown = () => page.locator("#headLine .growing").evaluate((n) => getComputedStyle(n).display !== "none").catch(() => false);
+  const stageShown = () => page.evaluate(() => { const n = document.querySelector("#headLine .growing"); return !!n && getComputedStyle(n).display !== "none"; });
   const resting = await places();
   await page.evaluate(([id, id2]) => vibegardenTest.receive({ stage: "Taking pictures of the pages… 4 of 13", picturing: { page: "p:member:/other", pages: [id, id2, "p:member:/other"], done: 4, total: 13 } }), [pid, pid2]);
   assert.equal(await page.locator(".taking-line, .pt.taking").count(), 0, "no line under a label");
@@ -1933,3 +1969,136 @@ test("hovering a page on the tree shows a small picture of what a click opens", 
   assert.equal(await page.locator("#view .frame img").getAttribute("src"), pricing.shot);
   assert.deepEqual(errors, []);
 });
+
+// ---------- Changes -----------------------------------------------------------------------------
+test("the history of changes: a chat of every prompt down the left of the tree, saying if it changed the code, opening to its pages, a page to what it did there", async (t) => {
+  const { page, errors } = await newPage(t, { reducedMotion: "reduce" });
+  await page.setContent(renderHtml(withChanges(sampleGraph()), { testHooks: true }));
+  await grown(page);
+  // Open on a wide screen, the tree framed in the room right of it
+  await page.waitForFunction(() => document.getElementById("changesPanel").classList.contains("open"), null, { timeout: 3000 });
+  assert.equal(await page.locator("#changesToggle").isVisible(), true);
+  const right = await page.locator("#changesPanel").evaluate((p) => p.getBoundingClientRect().right);
+  assert.ok((await page.evaluate(() => vibegardenTest.free.x0)) >= right - 1, "the camera frames the tree beside the list");
+  // As a chat: the oldest at the top, the newest at the foot, in view
+  const heads = page.locator(".change-head");
+  assert.equal(await heads.count(), 11);
+  const row = (words) => page.locator(".change").filter({ has: page.locator(".change-label", { hasText: words }) });
+  const head = (words) => row(words).locator(".change-head");
+  const meta = (words) => head(words).locator(".change-meta").evaluate((m) => { const c = m.cloneNode(true); c.querySelectorAll(".sr").forEach((x) => x.remove()); return c.textContent.replace(/ /g, " "); });
+  // A commit that changed no page is left out: the dependency bump
+  assert.equal(await row("Bump the dependencies").count(), 0);
+  assert.equal(await heads.first().locator(".change-label").innerText(), "Show reading time on posts");
+  assert.equal(await heads.last().locator(".change-label").innerText(), "Show yearly prices on the pricing page, with the saving in a badge. Monthly stays the default.");
+  await page.waitForFunction(() => { const s = document.getElementById("changesList").parentElement; return s.scrollHeight - s.scrollTop - s.clientHeight < 2; }, null, { timeout: 3000 });
+  // A prompt: the person's words, then the agent's mark and the pages its
+  // reply changed, as a piece of wood and their count
+  const yearly = head("Show yearly prices");
+  assert.equal(await yearly.locator(".change-mark svg").count(), 1);
+  assert.equal(await yearly.locator(".change-mark").getAttribute("title"), "Claude Code");
+  assert.equal(await yearly.locator(".change-mark .sr").textContent(), "Claude Code: ");
+  assert.equal(await meta("Show yearly prices"), "3 min ago · 1");
+  assert.equal(await yearly.locator(".change-wood").getAttribute("title"), "1 page");
+  assert.equal(await yearly.locator(".change-wood .sr").textContent(), " page");
+  assert.equal(await meta("Let people sign up"), "1 hour ago · 2");
+  assert.equal(await head("Let people sign up").locator(".change-wood").getAttribute("title"), "2 pages");
+  assert.equal(await page.locator(".change-lines").count(), 0, "no lines of code in the list");
+  // A question changed no page: its bubble alone, muted, opening to its
+  // words; so does a prompt that changed code no page shows
+  assert.equal(await head("Where does the pricing page").locator(".change-meta").count(), 0);
+  assert.equal(await head("Where does the pricing page").locator(".sr").textContent(), ". No pages changed");
+  assert.equal(await row("Where does the pricing page").evaluate((li) => li.classList.contains("quiet")), true);
+  assert.equal(await head("Log each failed sign-in").locator(".change-meta").count(), 0);
+  assert.equal(await row("Log each failed sign-in").evaluate((li) => li.classList.contains("quiet")), true);
+  await head("Where does the pricing page").click();
+  assert.equal(await head("Where does the pricing page").getAttribute("aria-expanded"), "true");
+  assert.equal(await page.locator(".change.open .change-body").count(), 0);
+  // Not committed yet
+  await yearly.click();
+  assert.equal(await head("Where does the pricing page").getAttribute("aria-expanded"), "false", "one open at a time");
+  assert.equal(await page.locator(".change.open .change-who").innerText(), "Not committed yet");
+
+  // A long prompt shows three lines, and all of it once opened, with its
+  // commit and the pages it changed
+  const words = head("Let people sign up").locator(".prompt-words");
+  assert.ok(await words.evaluate((w) => w.scrollHeight > w.clientHeight + 2), "cut at rest");
+  await head("Let people sign up").click();
+  assert.ok(await words.evaluate((w) => w.scrollHeight <= w.clientHeight + 2), "whole when open");
+  const body = page.locator(".change.open .change-body");
+  assert.equal(await body.locator(".change-who").innerText(), "by Claude Code · commit 5f0e2b9");
+  assert.deepEqual(await body.locator(".change-page-name").allInnerTexts(), ["Sign up", "Verify email"]);
+
+  // A page under it: what the prompt did on the page and behind it
+  await body.locator(".change-page-head").first().click();
+  const part = body.locator(".change-page-body");
+  const said = (await part.innerText()).replace(/\n+/g, "\n");
+  assert.match(said, /On the page\nsrc\/routes\/signup\.tsx\n\+111 −63\n111 lines added, 63 removed\n/);
+  assert.match(said, /Code behind it\nThis page uses the send-magic-link function\.\nOpen the page$/);
+  // A commit no prompt made: its subject over GitHub's mark, and a link to it
+  const archive = head("Add an archive button");
+  assert.equal(await archive.locator(".change-mark").getAttribute("title"), "GitHub");
+  await archive.click();
+  assert.equal(await page.locator(".change.open .change-who").innerText(), "by Lovable · commit c2e8a4f");
+  assert.equal(await page.locator(".change.open .change-see").getAttribute("href"), "https://github.com/sam/app/commit/c2e8a4f6b0d3e9c5a1f7b3d0e6c2a8f4b1d7e3c9");
+  await head("Log each failed sign-in").click();
+  assert.equal(await page.locator(".change.open .change-body").count(), 0, "no pages to open to");
+
+  // The box for the next prompt: it takes words, and Send says it is coming soon
+  await page.locator("#changesPrompt").fill("Make the badge green");
+  assert.equal(await page.locator(".compose-send").getAttribute("aria-disabled"), "true");
+  await page.locator("#changesPrompt").press("Enter");
+  assert.equal(await page.locator("#changesPrompt").inputValue(), "Make the badge green", "nothing is sent");
+  assert.equal(await page.locator(".compose-soon").evaluate((s) => s.classList.contains("said")), true);
+  assert.equal(await page.locator(".compose-soon").innerText(), "Coming soon");
+  // Typing in it moves nothing on the tree: f is a letter there
+  await page.locator("#changesPrompt").press("f");
+  assert.equal(await page.locator("#changesPrompt").inputValue(), "Make the badge greenf");
+
+  await head("Let people sign up").click();
+  await page.locator(".change.open .change-page-head").first().click();
+
+  // Open the page: the list steps aside, and comes back with the tree
+  await page.locator(".change-open").click();
+  await modeIs(page, "replay");
+  await page.waitForFunction(() => document.querySelector("#replayTitle").textContent === "Sign up", null, { timeout: 3000 });
+  assert.equal(await page.locator("#changesPanel").evaluate((p) => p.classList.contains("open")), false);
+  assert.equal(await page.locator("#changesToggle").isVisible(), false);
+  await page.keyboard.press("Escape");
+  await modeIs(page, "tree");
+  await page.waitForFunction(() => document.getElementById("changesPanel").classList.contains("open"), null, { timeout: 3000 });
+  assert.equal(await page.locator(".change.open .change-page.open .change-page-name").innerText(), "Sign up", "the list as it was left");
+
+  // Closed, it stays closed when the history grows
+  await page.locator('[data-close="changesPanel"]').click();
+  assert.equal(await page.locator("#changesToggle").getAttribute("aria-expanded"), "false");
+  await page.evaluate(() => {
+    const g = JSON.parse(document.getElementById("data").textContent);
+    const c = g.changes[0];
+    vibegardenTest.applyGraph({ ...g, changes: [{ ...c, id: "prompt:new", text: "Make the badge say Save 20%", at: new Date().toISOString() }, ...g.changes] });
+  });
+  // A new prompt comes in at the foot
+  await page.waitForFunction(() => [...document.querySelectorAll(".change-label")].at(-1)?.textContent === "Make the badge say Save 20%", null, { timeout: 3000 });
+  assert.equal(await page.locator("#changesPanel").evaluate((p) => p.classList.contains("open")), false);
+  assert.deepEqual(errors, []);
+});
+
+test("the history of changes: no list without one, and a sheet behind its button on a phone", async (t) => {
+  const { page, errors } = await newPage(t, { reducedMotion: "reduce" });
+  await page.setContent(renderHtml(sampleGraph(), { testHooks: true }));
+  await grown(page);
+  assert.equal(await page.locator("#changesToggle").isVisible(), false);
+  assert.equal(await page.locator("#changesPanel").evaluate((p) => p.classList.contains("open")), false);
+
+  const phone = await newPage(t, { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, reducedMotion: "reduce" });
+  await phone.page.setContent(renderHtml(withChanges(sampleGraph()), { testHooks: true }));
+  await grown(phone.page, { garden: true });
+  assert.equal(await phone.page.locator("#changesPanel").evaluate((p) => p.classList.contains("open")), false, "closed until asked for");
+  assert.equal(await phone.page.locator(".app").evaluate((a) => a.hasAttribute("data-dock")), true, "its button is in the dock");
+  await phone.page.locator("#changesToggle").click();
+  await phone.page.waitForFunction(() => document.getElementById("changesPanel").classList.contains("open"), null, { timeout: 3000 });
+  await phone.page.keyboard.press("Escape");
+  await phone.page.waitForFunction(() => !document.getElementById("changesPanel").classList.contains("open"), null, { timeout: 3000 });
+  assert.deepEqual([...errors, ...phone.errors], []);
+});
+
+}); // the viewer

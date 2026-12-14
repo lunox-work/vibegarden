@@ -1,6 +1,7 @@
 // `vibegarden init`: puts /vibegarden in the app's dev server. It finds the
 // app and its framework, adds the devDependency, and adds the plugin to
-// vite.config.* or writes the Next route file. It edits a config only when
+// vite.config.* or writes the Next route file and puts the bubble in the
+// Next root layout (withNextBubble). It edits a config only when
 // the change is one import and one entry in a plugins array it can read (or
 // a plugins array of its own where there is none), and writes a vite.config
 // only for an app Vite serves from its own index.html with no config;
@@ -20,7 +21,7 @@
 // link, file:) is not added to package.json, where an unpublished version
 // would break the next install
 import { existsSync, readFileSync } from "node:fs";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { delimiter, dirname, join, relative, resolve, sep } from "node:path";
 import { lastLines, runQuietly, stillInstalling, whyStopped } from "./optional.mjs";
@@ -239,6 +240,64 @@ export function withVitePlugin(text, file, { preview = false } = {}) {
   return { text: withImport(text.slice(0, at) + entry + text.slice(at)) };
 }
 
+// The bubble on a Next app's pages: two lines in the root layout, a
+// next/script element loaded only in development (a build leaves it out)
+// and its import. Returns { text } (null when the layout has it already)
+// or { reason } when the layout can't be changed safely: no single
+// </body>, or something else already named Script
+export const NEXT_BUBBLE_IMPORT = 'import Script from "next/script";';
+export const nextBubbleElement = (name = "Script") => `{process.env.NODE_ENV === "development" && <${name} src="/vibegarden/bubble.js" strategy="afterInteractive" />}`;
+// The pages router's _document takes a plain script (next/script there
+// runs before the page only), so it needs no import
+export const DOCUMENT_BUBBLE = '{process.env.NODE_ENV === "development" && <script src="/vibegarden/bubble.js" defer />}';
+// A _document for a pages folder that has none: Next's own, with the bubble
+export const nextDocument = () => `import { Html, Head, Main, NextScript } from "next/document";
+
+export default function Document() {
+  return (
+    <Html>
+      <Head />
+      <body>
+        <Main />
+        <NextScript />
+        ${DOCUMENT_BUBBLE}
+      </body>
+    </Html>
+  );
+}
+`;
+// document: the pages router's _document, which takes DOCUMENT_BUBBLE
+export function withNextBubble(text, { document = false } = {}) {
+  if (text.includes("/vibegarden/bubble.js")) return { text: null };
+  const bodies = text.split("</body>").length - 1;
+  if (bodies !== 1) return { reason: bodies ? "it has more than one </body>" : "it has no </body>" };
+  if (document) {
+    const out = text.replace(/^([ \t]*)<\/body>/m, (whole, indent) => `${indent}  ${DOCUMENT_BUBBLE}\n${whole}`);
+    return { text: out === text ? text.replace("</body>", `${DOCUMENT_BUBBLE}</body>`) : out };
+  }
+  const imported = /^import\s+(\w+)\s+from\s+["']next\/script["'];?[ \t]*$/m.exec(text)?.[1];
+  if (!imported && /\bScript\b/.test(text)) return { reason: "it already has something named Script" };
+  const name = imported ?? "Script";
+  // The element before </body>: on a line of its own when </body> is
+  let out = text.replace(/^([ \t]*)<\/body>/m, (whole, indent) => `${indent}  ${nextBubbleElement(name)}\n${whole}`);
+  if (out === text) out = text.replace("</body>", `${nextBubbleElement(name)}</body>`);
+  if (imported) return { text: out };
+  // The import after the last import statement, else after a directive
+  // ("use client") or at the top
+  const lines = out.split("\n");
+  let at = -1;
+  for (let i = 0; i < lines.length; i++) {
+    if (!/^import\b/.test(lines[i])) continue;
+    let end = i;
+    while (end < lines.length - 1 && !/["'];?\s*$/.test(lines[end])) end++;
+    at = end;
+    i = end;
+  }
+  if (at < 0) at = /^\s*["']use [a-z]+["'];?\s*$/.test(lines[0] ?? "") ? 0 : -1;
+  lines.splice(at + 1, 0, NEXT_BUBBLE_IMPORT);
+  return { text: lines.join("\n") };
+}
+
 // Next bundles dependencies in route handlers unless the config opts out:
 // serverExternalPackages, which Next 14 and older call
 // experimental.serverComponentsExternalPackages
@@ -375,6 +434,39 @@ export async function init(argv, { say = console.log, cwd = process.cwd(), run =
       return { changed: [] };
     }
     if (next !== text) writes.unshift({ path: config, text: next, said: `Set up ${shown(config)} for Vibegarden`, flag: name ? "w" : "wx" });
+    // The bubble, in the root layout: one that can't be changed safely is
+    // left alone, with the two lines to add, and the rest goes on
+    for (const file of ["layout.tsx", "layout.jsx", "layout.js", "layout.ts"]) {
+      const layout = join(dir, appDir, file), text = await optionalText(layout);
+      if (text === null) continue;
+      const edit = withNextBubble(text);
+      if (edit.reason) say([`Couldn't add the bubble to ${shown(layout)} safely: ${edit.reason}. Add these two lines yourself:`, "", `  ${NEXT_BUBBLE_IMPORT}`, `  ${nextBubbleElement()}   (just before </body>)`].join("\n"));
+      else if (edit.text) writes.push({ path: layout, text: edit.text, said: `Added the Vibegarden bubble to ${shown(layout)}` });
+      break;
+    }
+    // Pages in a pages folder beside it: the bubble in its _document, a
+    // _document of Next's own written where there is none
+    const pagesDir = (await exists(join(dir, "pages"))) ? "pages" : (await exists(join(dir, "src", "pages"))) ? "src/pages" : null;
+    const pageFiles = pagesDir ? (await readdir(join(dir, pagesDir)).catch(() => [])).filter((f) => /\.[jt]sx?$/.test(f) && !/^_(?:app|document)\./.test(f)) : [];
+    if (pagesDir && (pageFiles.length || (await exists(join(dir, pagesDir, "_app.tsx"))) || (await exists(join(dir, pagesDir, "_app.js"))))) {
+      let found = false;
+      for (const file of ["_document.tsx", "_document.jsx", "_document.js", "_document.ts"]) {
+        const document = join(dir, pagesDir, file), text = await optionalText(document);
+        if (text === null) continue;
+        found = true;
+        const edit = withNextBubble(text, { document: true });
+        if (edit.reason) say([`Couldn't add the bubble to ${shown(document)} safely: ${edit.reason}. Add this line yourself, just before </body>:`, "", `  ${DOCUMENT_BUBBLE}`].join("\n"));
+        else if (edit.text) writes.push({ path: document, text: edit.text, said: `Added the Vibegarden bubble to ${shown(document)}` });
+        break;
+      }
+      if (!found) {
+        const document = join(dir, pagesDir, `_document.${ext === "ts" ? "tsx" : "js"}`);
+        writes.push({ path: document, text: nextDocument(), said: `Wrote ${shown(document)} with the Vibegarden bubble`, flag: "wx" });
+      }
+    }
+  } else if (deps.nuxt) {
+    say(`Nuxt serves ${shown(dir)}'s pages itself, so /vibegarden can't go in its dev server. Run \`vibegarden\` beside your dev server instead: it keeps the garden live, with the bubble on your app's pages.`);
+    return { changed: [] };
   } else if (deps.vite || await configName(dir, VITE_CONFIGS)) {
     const name = await configName(dir, VITE_CONFIGS);
     if (!name && await exists(join(dir, "index.html"))) {
@@ -489,7 +581,7 @@ export async function init(argv, { say = console.log, cwd = process.cwd(), run =
     else say("Start your dev server: the Vibegarden bubble is in the bottom right corner of your app.");
   } else if (await opened(address)) {
     // A framework that renders its pages on the server (SvelteKit, React
-    // Router, Nuxt) has no bubble: the garden itself is opened
+    // Router, Nuxt) has no index.html of its own: the garden is opened
     say(`Opened the garden: ${address}`);
     return { changed: done, address };
   }

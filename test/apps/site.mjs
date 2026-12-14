@@ -103,11 +103,12 @@ export async function serveSite(t, { routes, signin, away = null, session = null
 // A single-page app's files for Vite: index.html and src/main.js, which
 // draws each route in the browser. The session is kept in localStorage under
 // a Supabase-like key; a visitor at a signed-in page is moved to the sign-in
-// page with history.replaceState, as a client router does. An address no
+// page with history.replaceState, as a client router does (a `late` route
+// draws first and sends it 400 ms later). An address no
 // route matches shows the app's own not-found screen, with HTTP 200.
 // site: { routes, signin, away }
 export function spaFiles({ routes, signin, away = null }) {
-  const table = routes.map(({ path, title, links = [], need = null, redirect = null }) => ({ path, title, links, need, redirect, re: path.includes(":") ? routeMatcher(path).source : null }));
+  const table = routes.map(({ path, title, links = [], need = null, redirect = null, late = false }) => ({ path, title, links, need, redirect, late, re: path.includes(":") ? routeMatcher(path).source : null }));
   const main = `// The app in the browser: a route table and a small client router
 const ROUTES = ${JSON.stringify(table)};
 const SIGNIN = ${JSON.stringify(signin)}, AWAY = ${JSON.stringify(away)};
@@ -135,6 +136,13 @@ function draw() {
       localStorage.setItem(KEY, JSON.stringify({ access_token: "local", user: { id: email, email, role: /^admin/i.test(email) ? "admin" : "member" } }));
       go(new URLSearchParams(location.search).get("redirect") || AWAY || "/", true);
     });
+    return;
+  }
+  // A page that checks the session only once it has drawn (late), as an
+  // effect after the first render does: drawn, then sent to sign in
+  if (route.need && !user && route.late) {
+    root.innerHTML = '<h1>' + esc(route.title) + '</h1>';
+    setTimeout(() => { if (!session()?.user && (location.pathname.replace(/\\/+$/, "") || "/") === path) go(SIGNIN + "?redirect=" + encodeURIComponent(path), true); }, 400);
     return;
   }
   if (route.need && !user) return go(SIGNIN + "?redirect=" + encodeURIComponent(path), true);

@@ -112,3 +112,27 @@ test("snapshots go out at most every 250 ms, and the last always goes; a late su
   assert.equal(late.length, 1);
   assert.equal(late[0].graph, g.graph);
 });
+
+test("the history of changes: built after the tree, on the graph, kept in the output folder", async (t) => {
+  const { execFileSync } = await import("node:child_process");
+  const { readFile } = await import("node:fs/promises");
+  const root = await repo(t, APP);
+  const git = (...args) => execFileSync("git", ["-C", root, ...args], { env: { ...process.env, GIT_AUTHOR_NAME: "Sam", GIT_AUTHOR_EMAIL: "sam@example.invalid", GIT_COMMITTER_NAME: "Sam", GIT_COMMITTER_EMAIL: "sam@example.invalid" } });
+  git("init", "-q", "-b", "main");
+  git("add", "-A");
+  git("commit", "-qm", "Start the app");
+  await putFiles(root, { "src/pages/P1.tsx": "export default function Projects() { return <h1>Projects</h1>; }\n" });
+  git("commit", "-qam", "Name the projects page");
+  const out = join(root, "..", "out-history");
+  const g = garden(t, root, { out, prompts: false });
+  const first = await g.start();
+  assert.equal(first.changes, undefined, "the tree never waits for the history");
+  await g.historyDone();
+  const changes = g.graph.changes;
+  assert.deepEqual(changes.map((c) => c.label), ["Name the projects page", "Start the app"]);
+  assert.deepEqual(changes[0].pages, ["/projects"]);
+  assert.deepEqual(changes[0].byPage, { "/projects": { files: ["src/pages/P1.tsx"] } });
+  assert.ok(changes.every((c) => !("recipe" in c)), "recipes stay in changes.json");
+  const kept = JSON.parse(await readFile(join(out, "changes", "changes.json"), "utf8"));
+  assert.equal(kept.changes[0].recipe.commit.length, 40);
+});

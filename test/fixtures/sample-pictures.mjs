@@ -37,19 +37,40 @@ const pricing = `<!doctype html><html lang="en"><meta charset="utf-8">
   annual.__reactFiber$sample = { tag: 5, stateNode: annual, return: button, _debugOwner: button, _debugSource: { fileName: "src/components/ui/button.tsx", lineNumber: 46 } };
 </script></html>`;
 
+// A signed-in page as a sketch shows it: the app's own layout, with the
+// stand-in's made-up user and none of anyone's data
+const dashboard = `<!doctype html><html lang="en"><meta charset="utf-8">
+<title>Dashboard</title>
+<style>
+  * { box-sizing: border-box }
+  body { margin: 0; min-height: 100vh; color: #18251c; background: #f1f3ea; font: 18px system-ui, sans-serif }
+  header { display: flex; justify-content: space-between; align-items: center; padding: 18px 48px; background: #18251c; color: #f1f3ea }
+  main { padding: 40px 48px; display: grid; gap: 22px; max-width: 1100px }
+  h1 { font: 48px Georgia, serif; margin: 0 }
+  .cards { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px }
+  .card { padding: 22px; border: 1px solid #c4cfbf; border-radius: 18px; background: #fffdf7; min-height: 120px }
+  .card b { display: block; font-size: 40px; margin-top: 10px }
+  .empty { padding: 40px; border: 1px dashed #c4cfbf; border-radius: 18px; text-align: center; color: #5b6b5e }
+</style>
+<header><strong>Studio</strong><span>someone@example.test</span></header>
+<main><h1>Dashboard</h1>
+  <div class="cards"><div class="card">Projects<b>0</b></div><div class="card">Seats<b>0</b></div><div class="card">Invoices<b>0</b></div></div>
+  <div class="empty">No projects yet. <u>Create your first project</u></div>
+</main></html>`;
+
 // out: the folder the page that shows this graph is written to; options
 // are sampleGraph's
 export async function picturedSampleGraph(out, options = {}) {
   const graph = sampleGraph(options);
-  const server = createServer((req, res) => { res.setHeader("content-type", "text/html; charset=utf-8"); res.end(pricing); });
+  const server = createServer((req, res) => { res.setHeader("content-type", "text/html; charset=utf-8"); res.end(req.url === "/dashboard" ? dashboard : pricing); });
   await new Promise((resolve, reject) => server.listen(0, "127.0.0.1", resolve).once("error", reject));
   await mkdir(join(out, "shots"), { recursive: true });
   const browser = await launchBrowser();
   try {
-    const shoot = async (width, height, shot) => {
+    const shoot = async (width, height, shot, path = "/pricing") => {
       const context = await browser.newContext({ viewport: { width, height } });
       const page = await context.newPage();
-      await page.goto(`http://127.0.0.1:${server.address().port}/pricing`);
+      await page.goto(`http://127.0.0.1:${server.address().port}${path}`);
       await page.screenshot({ path: join(out, shot) });
       const parts = await recordElements(page, null);
       await context.close();
@@ -63,6 +84,12 @@ export async function picturedSampleGraph(out, options = {}) {
       outcomes: { desktop: { status: "captured" }, tablet: { status: "timeout", reason: "Not taken for the sample" }, phone: { status: "captured" } },
       elements: { desktop, phone },
     });
+    // Admin has no sign-in yet: its Dashboard has a sketch
+    const admin = graph.nodes.find((n) => n.id === "p:admin:/dashboard");
+    if (admin && graph.roles.find((r) => r.name === "admin")?.signin === "none") {
+      await shoot(1280, 800, "shots/sketch-admin-dashboard.png", "/dashboard");
+      admin.sketch = { screenshot: "shots/sketch-admin-dashboard.png", at: new Date(Date.now() - 4 * 60e3).toISOString(), heading: "Dashboard" };
+    }
   } finally {
     await browser.close();
     await new Promise((resolve) => server.close(resolve));

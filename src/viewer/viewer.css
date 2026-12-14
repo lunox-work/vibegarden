@@ -167,6 +167,77 @@ select,input{border:1px solid var(--line);background:var(--field);padding:7px 10
    short panel, not a tall empty box */
 .panel{position:absolute;z-index:5;top:16px;bottom:auto;max-height:calc(100% - var(--footer-h) - 32px);display:flex;flex-direction:column;background:var(--panel);border:1px solid var(--line);border-radius:9px;box-shadow:0 18px 40px -26px color-mix(in srgb,var(--shade) 50.2%,transparent);visibility:hidden;opacity:0;transition:transform .4s var(--sheet),opacity .22s ease,max-height var(--morph) var(--sheet),height .4s var(--sheet),visibility 0s linear .4s}
 .panel.right{right:16px;width:var(--detail-w);transform:translateX(14px) scale(.985);transform-origin:right center}
+/* Changes: the app's history down the left of the tree, under the row of
+   buttons at the top left (changes.js) */
+.panel.left{left:16px;top:64px;width:clamp(var(--side),32vw,420px);height:calc(100% - var(--footer-h) - 80px);max-height:none;transform:translateX(-14px) scale(.985);transform-origin:left center}
+.app[data-mode=replay] .panel.left{visibility:hidden;opacity:0}
+.panel.left .panel-head{align-items:center;padding:10px 8px 9px 16px}
+.panel.left .close{display:block;margin:0}
+.changes-title{margin:0;font-size:14px;font-weight:600}
+.changes{list-style:none;margin:0;padding:8px 4px 6px;display:grid;gap:16px}
+.change-head{display:flex;flex-direction:column;gap:5px;width:100%;padding:4px 6px;border:0;border-radius:10px;background:transparent;text-align:left}
+.change-label{font-size:13px;line-height:1.4;color:var(--ink);display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;overflow-wrap:anywhere}
+/* A prompt is the person's bubble, at the right; a commit its label, plain */
+.change.prompt > .change-head{padding:0}
+.change.prompt .prompt-words{align-self:flex-end;max-width:86%;padding:8px 12px;border-radius:14px 14px 4px 14px;background:var(--chip);white-space:pre-wrap;-webkit-line-clamp:3;transition:background-color .15s ease}
+.change.prompt.quiet .prompt-words{background:var(--chip-2);color:var(--muted)}
+.change.open .prompt-words{display:block;overflow:visible}
+.change:not(.prompt) .change-label{color:var(--ink-2)}
+@media(hover:hover){
+  .change.prompt > .change-head:hover .prompt-words{background:var(--chip-hover)}
+  .change:not(.prompt) > .change-head:hover{background:var(--hover)}
+}
+/* Under it the reply: the agent's mark, or the commit's host's, and what changed */
+.change-meta{display:block;font-size:11.5px;color:var(--muted);font-variant-numeric:tabular-nums}
+.change-meta > .mid{margin-right:.2em}
+.change-meta > .when-dot{display:inline-block;margin-right:6px}
+.change-mark{position:relative;display:inline-block;vertical-align:-4px;width:16px;height:16px;margin-right:8px;color:var(--ink)}
+.change-mark svg{display:block;width:16px;height:16px}
+.change.prompt .change-meta{padding-left:2px}
+.change-lines{font-variant-numeric:tabular-nums;color:var(--muted)}
+/* The pages it changed: a cut log in the tree's own wood (its bark, and the
+   cut face, rings and pith a section's base shows), and the count */
+.change-wood{display:inline-flex;align-items:center;gap:4px;vertical-align:-3px;color:var(--ink-2)}
+.change-wood-mark{display:block;width:22px;height:16px}
+.change-wood-mark svg{display:block;width:22px;height:16px;overflow:visible}
+.log-bark{fill:rgb(92,78,63)}
+.log-grain{fill:none;stroke:rgb(58,49,41);stroke-width:.9;stroke-linecap:round}
+.log-face{fill:#eadfc4;stroke:rgb(128,112,90);stroke-width:.9}
+.log-ring{fill:none;stroke:rgba(150,112,62,.55);stroke-width:.8}
+.log-pith{fill:rgba(122,88,48,.75)}
+:root[data-theme=night] .log-bark{fill:rgb(138,124,108)}
+:root[data-theme=night] .log-grain{stroke:rgb(112,100,88)}
+:root[data-theme=night] .log-face{fill:#bcb196;stroke:rgb(168,152,132)}
+:root[data-theme=night] .log-ring{stroke:rgba(110,82,46,.6)}
+:root[data-theme=night] .log-pith{fill:rgba(100,72,40,.7)}
+.change-body{padding:6px 6px 4px 26px}
+.change.prompt > .change-body{padding-left:26px}
+.change-see{display:inline-block;margin:0 0 6px;font-size:12px;color:var(--accent);text-underline-offset:2px}
+/* The box for the next prompt; Send is blocked and says it is coming soon */
+.compose{flex:none;margin:0 8px 8px;padding:8px 8px 6px 12px;border:1px solid var(--line);border-radius:12px;background:var(--field)}
+.compose:focus-within{border-color:var(--accent)}
+.compose textarea{display:block;width:100%;max-height:140px;padding:2px 0;border:0;outline:none;resize:none;background:transparent;color:var(--ink);font:inherit;font-size:13px;line-height:1.45}
+.compose textarea::placeholder{color:var(--muted)}
+.compose-foot{display:flex;align-items:center;justify-content:flex-end;gap:10px;margin-top:4px}
+.compose-soon{font-size:11.5px;color:var(--muted)}
+.compose-soon.said{animation:soon-said .9s ease}
+@keyframes soon-said{25%{color:var(--accent)}}
+.compose-send{padding:5px 13px;border:0;border-radius:999px;background:var(--chip);color:var(--muted);font-size:12.5px;cursor:not-allowed}
+.change-who{margin:0 0 6px;font-size:11.5px;color:var(--muted)}
+.change-eyebrow{margin:10px 0 4px;text-transform:none}
+.change-pages{list-style:none;margin:0;padding:0;display:grid;gap:1px}
+.change-page-head{display:flex;align-items:baseline;gap:8px;width:100%;padding:5px 8px;border:0;border-radius:6px;background:transparent;text-align:left;font-size:12.5px}
+.change-page-head small{color:var(--muted);font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.change-page-name{flex:none;max-width:60%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+@media(hover:hover){.change-page-head:hover{background:var(--hover)}}
+.change-page.open > .change-page-head{background:var(--panel)}
+.change-page-body{padding:0 8px 8px}
+.change-files{list-style:none;margin:0;padding:0;display:grid;gap:3px;font-size:11.5px}
+.change-files li{display:flex;justify-content:space-between;gap:8px}
+.change-files code{min-width:0;overflow-wrap:anywhere}
+.change-files .change-lines{flex:none}
+.change-page-body .behind-uses{margin:0 0 3px}
+.change-open{margin-top:8px}
 .panel.open{visibility:visible;opacity:1;transform:none;transition-delay:0s}
 /* Beside an open page, Details fades in once the page has begun to make room */
 @media(width > 680px){.app[data-mode=replay] .panel.right.open{transition:transform .4s var(--sheet) .05s,opacity .24s ease .08s,max-height var(--morph) var(--sheet),height .4s var(--sheet),visibility 0s}}
@@ -217,6 +288,13 @@ button.crumb:active{transform:scale(.97)}
 .noshot h3{margin:0;font-family:var(--sans);font-weight:400;font-size:clamp(26px,3.4vw,40px);line-height:1.05;letter-spacing:-.015em}
 .noshot p{max-width:36ch;margin:0;color:var(--muted);font-size:13px;line-height:1.5}
 .frame.blocked .noshot h3,.frame.source-only .noshot h3{color:var(--muted)}
+/* A sketch (page.js): the line over it, and the picture under it, a
+   little faded, so it never reads as a page the browser saw */
+.frame.sketched{display:flex;flex-direction:column}
+.frame.sketched img{flex:1;min-height:0;height:auto;opacity:.82}
+.sketch-note{display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:6px 12px;padding:10px 16px;text-align:center}
+.sketch-note p{margin:0;max-width:60ch;color:var(--muted);font-size:13px;line-height:1.45}
+.sketch-note .mend-do{margin:0}
 .frame-note{position:absolute;right:14px;top:12px;margin:0;font-size:11px;color:var(--muted);background:var(--chrome);border:1px solid var(--line-2);border-radius:999px;padding:3px 10px}
 .view{container-type:inline-size}
 /* The live app over a page's picture (frame.js): laid out at the size's
@@ -501,7 +579,7 @@ kbd{font:10px ui-monospace,Menlo,monospace;border:1px solid var(--line);border-b
   .replay-head{padding-left:0}
   .close{display:block}
   .panel.right > .close{position:absolute;z-index:2;top:14px;right:12px;width:32px;height:32px;margin:0;background:var(--panel)}
-  .panel,.panel.right{left:0;right:0;top:auto;bottom:calc(var(--dock) + var(--footer-h));width:auto;max-height:none;height:min(56dvh,calc(100dvh - var(--footer-h) - 190px));border-radius:14px 14px 0 0;border-bottom:0;transform:translateY(24px);transform-origin:center bottom}
+  .panel,.panel.right,.panel.left{left:0;right:0;top:auto;bottom:calc(var(--dock) + var(--footer-h));width:auto;max-height:none;height:min(56dvh,calc(100dvh - var(--footer-h) - 190px));border-radius:14px 14px 0 0;border-bottom:0;transform:translateY(24px);transform-origin:center bottom}
   .panel.open{transform:none}
   .app[data-mode=replay] .panel{z-index:6}
   .replay{bottom:calc(var(--dock) + var(--footer-h) + 10px);gap:8px}

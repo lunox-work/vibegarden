@@ -7,6 +7,7 @@
 //   /vibegarden/bubble.js   the bubble the Vite plugin puts on the app's pages
 //   /vibegarden/mend/…  a fallen branch mended: Sign in, Cancel, Try again (mend.mjs)
 //   /vibegarden/signin/… this browser's own sign-in, taken with no click (take.mjs)
+//   /vibegarden/seen    a page the person opened, from the bubble (seen.mjs)
 //
 // Dev only, and only to this machine: a request is answered when it comes
 // from a loopback address with a Host of localhost, 127.0.0.1 or [::1], so
@@ -35,6 +36,7 @@ import { createDevTools, DEV_HEADER } from "./dev-tools.mjs";
 import { createFrameProxy } from "./frame.mjs";
 import { createMend, MEND_HEADER } from "./mend.mjs";
 import { createTake, TAKE_HEADER, TAKE_MAX } from "./take.mjs";
+import { createSeen, SEEN_HEADER, SEEN_MAX } from "./seen.mjs";
 import { borrowOff } from "../signin.mjs";
 import { resolveParts } from "../elements.mjs";
 
@@ -86,7 +88,7 @@ export function createHost({
   // Its own pictures only of an app on this machine: never in a builder's preview
   const working = devMode() && !preview;
   const tooling = devToolsOn() && !preview;
-  garden ??= createGarden({ repo, app, out, appUrl, timings: tooling, ...(preview ? { pictures: false } : {}) });
+  garden ??= createGarden({ repo, app, out, appUrl, timings: tooling, ...(preview ? { pictures: false, prompts: false } : {}) });
   const agents = agentOptions && !preview ? createAgentActions({ repo, app, out, garden, ...agentOptions }) : null;
   const started = garden.start();
   started.catch(() => {});
@@ -169,6 +171,9 @@ export function createHost({
   // This browser's own sign-in (take.mjs): never in a builder's preview,
   // whose visitors aren't the person at this machine
   const take = preview || process.env.VIBEGARDEN_BORROW === "0" ? null : createTake({ repo, garden, opens: signinOpens });
+  // The pages the person opens, from the bubble (seen.mjs): never in a
+  // builder's preview either
+  const seen = preview ? null : createSeen({ garden });
   // The page's tokens ride on every snapshot too: a dev server restarted
   // under an open page has new ones, and the page picks them up from the
   // stream it reconnects to (which a page on another site can't read), so
@@ -209,6 +214,7 @@ export function createHost({
     if (mendAction) return { type: "mend", action: mendAction, method };
     const takeAction = take && /^\/signin\/(take|drop)$/.exec(rest)?.[1];
     if (takeAction) return { type: "take", action: takeAction, method };
+    if (seen && rest === "/seen") return method === "POST" ? { type: "seen" } : { type: "not-allowed" };
     if (method !== "GET" && method !== "HEAD") return { type: "not-allowed" };
     if (rest === "" || rest === "/" || rest === "/index.html") return { type: "page" };
     if (rest === "/events" || rest === "/events/") return { type: "events" };
@@ -243,7 +249,7 @@ export function createHost({
     const aim = take ? garden.borrowAim?.() : null;
     const also = take ? (garden.graph?.roles ?? []).filter((r) => r.borrowed && r.name !== aim?.who && garden.borrowAim?.(r.name)).map((r) => r.name) : [];
     const offer = (aim || also.length) && !(await borrowOff(repo).catch(() => false)) ? { url: `${BASE}/signin/`, header: TAKE_HEADER, token: take.token, ...(also.length ? { also } : {}) } : null;
-    return JSON.stringify(status({ graph: garden.graph, stage: garden.stage, signin: aim?.who ?? null, take: offer }));
+    return JSON.stringify(status({ graph: garden.graph, stage: garden.stage, signin: aim?.who ?? null, take: offer, seen: seen ? { url: `${BASE}/seen`, header: SEEN_HEADER, token: seen.token } : null }));
   };
   const readBubble = () => readFile(new URL("../viewer/bubble.js", import.meta.url), "utf8").then((code) => code.replace("__VIBEGARDEN_FONT__", fontUrl()));
   const bubbleBody = () => (dev ? readBubble() : (bubbleScript ??= readBubble()));
@@ -295,6 +301,15 @@ export function createHost({
         const chunks = [];
         for await (const chunk of req) { size += chunk.length; if (size > TAKE_MAX) return { status: 413, body: { ok: false } }; chunks.push(chunk); }
         return take.respond({ method: req.method, action: decision.action, header: (name) => req.headers[name], origin: `${req.socket?.encrypted ? "https" : "http"}://${req.headers.host}`, text: Buffer.concat(chunks).toString("utf8") });
+      })().then(({ status, body }) => send(status, "application/json; charset=utf-8", JSON.stringify(body)), () => send(500, "application/json; charset=utf-8", JSON.stringify({ ok: false })));
+      return true;
+    }
+    if (decision.type === "seen") {
+      (async () => {
+        let size = 0;
+        const chunks = [];
+        for await (const chunk of req) { size += chunk.length; if (size > SEEN_MAX) return { status: 413, body: { ok: false } }; chunks.push(chunk); }
+        return seen.respond({ method: req.method, header: (name) => req.headers[name], origin: `${req.socket?.encrypted ? "https" : "http"}://${req.headers.host}`, text: Buffer.concat(chunks).toString("utf8") });
       })().then(({ status, body }) => send(status, "application/json; charset=utf-8", JSON.stringify(body)), () => send(500, "application/json; charset=utf-8", JSON.stringify({ ok: false })));
       return true;
     }
@@ -367,6 +382,11 @@ export function createHost({
       const { status, body } = text.length > TAKE_MAX ? { status: 413, body: { ok: false } } : await take.respond({ method: request.method, action: decision.action, header: (name) => request.headers.get(name), origin: `${url.protocol}//${request.headers.get("host") ?? url.host}`, text }).catch(() => ({ status: 500, body: { ok: false } }));
       return new Response(JSON.stringify(body), { status, headers: headers("application/json; charset=utf-8") });
     }
+    if (decision.type === "seen") {
+      const text = await request.text().catch(() => "");
+      const { status, body } = text.length > SEEN_MAX ? { status: 413, body: { ok: false } } : await seen.respond({ method: request.method, header: (name) => request.headers.get(name), origin: `${url.protocol}//${request.headers.get("host") ?? url.host}`, text }).catch(() => ({ status: 500, body: { ok: false } }));
+      return new Response(JSON.stringify(body), { status, headers: headers("application/json; charset=utf-8") });
+    }
     if (decision.type === "page") {
       try { return new Response(head ? null : await page(), { headers: headers("text/html; charset=utf-8") }); }
       catch { return text(TEXT.failed); }
@@ -434,7 +454,7 @@ export function createHost({
   }
 
   return {
-    garden, route, handleNode, handleWeb, changed, watchFolder, mend, take,
+    garden, route, handleNode, handleWeb, changed, watchFolder, mend, take, seen,
     // A line every open page shows in its footer ("Your app isn't running at :5173")
     setNotice(text) {
       text = text ?? (preview ? PREVIEW_NOTICE : null);

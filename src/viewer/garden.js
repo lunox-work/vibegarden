@@ -16,8 +16,8 @@ let gardenView = false;
 // The person a pointer is over, and when the camera's flight out ends
 let gardenHot = null, gardenFlight = 0;
 let gardenCanvas = null;
-// A view changing: the last view's tree drawn over the new one, fading,
-// while the new one's leaves grow in
+// Another journey in front of everyone: the last view's tree drawn over the
+// new one, fading, while the new one's leaves grow in
 let povFx = null;
 // The person last asked to sign in: once they get in, their view opens
 let gardenAsked = null;
@@ -89,12 +89,14 @@ function layoutGarden() {
     renderSigns();
     return;
   }
+  // The people and the lawn are sized by the whole tree, whichever shows,
+  // even while a sapling is seen up close
+  const shown = treeModel(), tree = shown.whole ? shown : buildTree(role, null, null, true);
   const now = moveStart(), users = gardenUsers(), old = garden?.people ?? [], fresh0 = !garden;
   const open = graph.roles.find((r) => r.name === role);
   if (open) lastState.set(journeyUser(open), role);
-  // Round the whole tree, even while a sapling is seen up close
-  const m = treeModel(), h = personHeight(m), reach = groundReach(m);
-  const b = m.empty ? { minX: -130, maxX: 130, maxY: 220 } : m.bounds;
+  const h = personHeight(tree), reach = groundReach(tree);
+  const b = tree.empty ? { minX: -130, maxX: 130, maxY: 220 } : tree.bounds;
   const crown = Math.max(-b.minX, b.maxX);
   // The ring is clear of the crown's foot and of whatever lies round it; it
   // only grows while the same people stand on it, so a tree that shrinks
@@ -241,7 +243,8 @@ function setGardenHot(p) {
   treeNeedsPaint = true;
 }
 
-function setGardenView(on) {
+// keep: the caller builds the tree for the new view itself (enterTree)
+function setGardenView(on, { keep = false } = {}) {
   on = on && !!garden;
   app.dataset.view = on ? "garden" : "tree";
   canvas.setAttribute("aria-label", on ? GARDEN_LABEL : TREE_LABEL);
@@ -255,6 +258,16 @@ function setGardenView(on) {
     hidePeek();
     if (selected) select(null);
   }
+  // Everyone sees the whole tree, a person their own: move into it
+  if (!keep && garden && model && model.whole !== on) {
+    const from = onScreen(), old = model;
+    model = buildModel(role);
+    buildSections();
+    syncPoints(old);
+    hotSec = null; focusSec = null; secFlash = null; selFx = null;
+    changeShape(from);
+    positionPoints({ decide: !camAnim });
+  }
   renderTrail();
   positionTapes();
   noteAddress();
@@ -267,8 +280,11 @@ function enterTree(name) {
   meet();
   noteAddress(true);
   keepJourney(name);
-  if (name !== role) setRole(name, { keep: true });
-  setGardenView(false);
+  if (name !== role) {
+    const from = onScreen();
+    setGardenView(false, { keep: true });
+    setRole(name, { keep: true, from });
+  } else setGardenView(false);
   userMovedCamera = false;
   const left = lensTw ? lensTw.t0 + lensTw.dur - moveStart() : 0;
   flyTo(fitView, left > 200 ? left : undefined);
@@ -296,9 +312,9 @@ function choosePerson(p) {
   askSignin(p.role);
 }
 
-// ---------- A view changing ---------------------------------------------------------------------
-// The tree keeps its shape: the last view is drawn over the new one on a
-// layer, fading, while the new view's leaves grow in from their bases
+// ---------- Another journey in front of everyone -------------------------------------------------
+// The whole tree keeps its shape: the last view is drawn over the new one on
+// a layer, fading, while the new view's leaves grow in from their bases
 function startPov(from) {
   if (!POV_MS || !from || from.empty) { povFx = null; return; }
   povFx = { from, t0: performance.now() };
@@ -414,7 +430,7 @@ function lensProject(gx, gz) {
 // The grass's paths for where the lens is: made again only when it has
 // moved, so a lawn at rest costs nothing to keep
 function lawnGrass(lawn) {
-  if (lawn.grassA === lensA) return lawn;
+  if (lawn.fleckPaths && lawn.grassA === lensA) return lawn;
   lawn.grassA = lensA;
   const blades = [new Path2D(), new Path2D(), new Path2D(), new Path2D()], flecks = [new Path2D(), new Path2D()], shade = new Path2D();
   for (const f of lawn.flecks) {
