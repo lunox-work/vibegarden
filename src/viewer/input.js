@@ -29,7 +29,8 @@ stage.addEventListener("pointerdown", (e) => {
   stage.setPointerCapture(e.pointerId);
   if (pointers.size === 2) {
     const { d, mid } = pair();
-    pinch = { d0: d, k0: cam.k, anchor: toWorld(mid.x, mid.y) };
+    // The garden view doesn't zoom: a click on a tree is the way in
+    if (!gardenView) pinch = { d0: d, k0: cam.k, anchor: toWorld(mid.x, mid.y) };
     drag = null;
   } else if (pointers.size === 1) drag = { x: e.clientX, y: e.clientY, cx: cam.x, cy: cam.y, moved: false };
 });
@@ -88,9 +89,10 @@ function zoomAt(sx, sy, k) {
 stage.addEventListener("wheel", (e) => {
   if (mode === "replay") return;
   e.preventDefault();
-  // Out past a whole tree is the whole garden; the wheel waits while the
-  // camera flies there
-  if (performance.now() < gardenFlight) return;
+  // The garden view doesn't zoom either way: a click on a tree is the way
+  // in. Out past a whole tree is the whole garden; the wheel waits while
+  // the camera flies there
+  if (gardenView || performance.now() < gardenFlight) return;
   if (garden && !gardenView && e.deltaY > 0 && cam.k <= fitView().k * 1.001) { leaveTree(); return; }
   camAnim = null; userMovedCamera = true;
   const r = stage.getBoundingClientRect();
@@ -147,7 +149,8 @@ stage.addEventListener("pointerup", (e) => {
   if (t && (gardenView || t.role !== role)) { setGardenHot(null); enterTree(t.role); }
 });
 stage.addEventListener("pointercancel", () => { press = null; });
-$("back").onclick = $("home").onclick = () => setMode("tree");
+// The docked tree beside an open page goes back to it, as the trail does
+$("back").onclick = toTree;
 
 const togglePanel = (id, on) => (id === "detailPanel" ? openDetails(on) : openPanel(id, on));
 for (const b of document.querySelectorAll("[data-panel]")) b.onclick = () => togglePanel(b.dataset.panel, !isOpen(b.dataset.panel));
@@ -161,9 +164,9 @@ addEventListener("keydown", (e) => {
   if (e.metaKey || e.ctrlKey || e.altKey || typing) return;
   if (e.key === "/") { e.preventDefault(); openSearch(); }
   else if (e.key === "Escape") {
-    const sheet = narrow() ? PANELS.find(isOpen) : (medium() || mode === "replay") && isOpen("pagesPanel") ? "pagesPanel" : null;
+    const sheet = narrow() ? PANELS.find(isOpen) : null;
     if (sheet) openPanel(sheet, false);
-    else if (mode === "replay") setMode("tree");
+    else if (mode === "replay") { noteAddress(true); setMode("tree"); }
     // From a tree out to the whole garden
     else if (garden && !gardenView) leaveTree();
   } else if (mode === "tree" && e.key === "f") { if (garden) leaveTree(); else fitTree(); }

@@ -118,7 +118,7 @@ test("a whole run: the command, the live garden's trees, and a sign-in from the 
   // The tape goes, and on Member's tree Dashboard is opened
   await page.waitForFunction(() => !document.querySelector(".tape"), null, { timeout: 15000 });
   await page.locator('.sign.tree[data-role="member"]').click();
-  await page.waitForFunction(() => { const label = document.querySelector('.pt[aria-label^="Dashboard,"]')?.getAttribute("aria-label"); return document.querySelector("#journey-user")?.value === "Member" && !!label && !label.includes("Pending"); }, null, { timeout: 15000 });
+  await page.waitForFunction(() => { const label = document.querySelector('.pt[aria-label^="Dashboard,"]')?.getAttribute("aria-label"); return !!document.querySelector("#trail .here")?.textContent.startsWith("Member") && !!label && !label.includes("Pending"); }, null, { timeout: 15000 });
   assert.deepEqual(errors, []);
 });
 

@@ -84,11 +84,19 @@ function syncPoints(old) {
   // showFresh decides, once the move (if any) has started
   const show = () => fresh.forEach((n, i) => {
     if (!n.el.isConnected) return;
-    n.el.style.transition = reduceMotion ? "none" : `opacity .4s ease ${Math.min(i * 30, 300)}ms`;
-    n.el.style.opacity = "";
+    fadeInLabel(n.el, Math.min(i * 30, 300));
   });
   const before = freshShow;
   freshShow = before ? () => { before(); show(); } : show;
+}
+// A label's first fade in, one after another. Once in, it eases as every
+// label does (.pt in viewer.css), with no delay left over, so a search
+// doesn't wait on it
+function fadeInLabel(b, delay) {
+  b.style.transition = reduceMotion ? "none" : `opacity .4s ease ${delay}ms`;
+  b.style.opacity = "";
+  const k = (b.fadeIn = (b.fadeIn ?? 0) + 1);
+  setTimeout(() => { if (b.fadeIn === k && b.style.opacity === "") b.style.transition = ""; }, reduceMotion ? 0 : delay + 460);
 }
 // New labels from syncPoints come in when the move under way lands
 let freshShow = null;
@@ -103,10 +111,7 @@ function showFresh() {
 function showPoints() {
   pointsShown = true;
   pointsLayer.classList.add("shown");
-  model.branches.forEach((n, i) => {
-    n.el.style.transition = reduceMotion ? "none" : `opacity .4s ease ${Math.min(i * 18, 400)}ms`;
-    n.el.style.opacity = "";
-  });
+  model.branches.forEach((n, i) => fadeInLabel(n.el, Math.min(i * 18, 400)));
   labelPass();
 }
 // decide: false only moves the labels with their nodes, keeping where each

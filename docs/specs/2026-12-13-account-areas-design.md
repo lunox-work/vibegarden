@@ -4,6 +4,8 @@ Status: built 13 December 2026 (unreleased). Changes [On the ground](2026-12-12-
 
 Since then (14 December): an area's account is listed after the app's own accounts, and doesn't count as one when a visitor stopped at sign-in brings Member in. Before, an app with `/admin` and no sign-in code the scan knew had Admin alone, and this browser's sign-in went to Admin, judged by a member's pages.
 
+Since then (14 December 2026): there is no Sitemap panel. The tree is the sitemap, its pages buttons and found by search, and a journey is picked by its tree in the garden and named in the trail of where you are.
+
 ## Why
 
 In the lab's app, signed in as a plain member, `/admin` doesn't send the browser to sign in: the app shows its own "you aren't an admin" screen at that address. The garden took that screen for the page, pictured it, and, since nothing a member sees links to `/admin`, stood the whole Admin branch in a pot on Member's tree. The pot's card then offered to ask an agent for a link to the admin area for members. That's the wrong advice, and Who had no Admin to choose. Admin appeared there only once someone saved a sign-in named `admin`, which nothing on the tree offered.

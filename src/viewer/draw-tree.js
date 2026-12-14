@@ -10,6 +10,8 @@ function frame(now) {
   frameNow = now;
   // A switch between day and night moves the palette on
   const themeChanged = themeTick(now);
+  // What a search finds eases in and out (finds.js)
+  searchTick(now);
   // Resize the canvas before drawing if the viewport changed this frame.
   if (stage.clientWidth !== Math.round(W) || stage.clientHeight !== Math.round(H)) resize();
   const treeMoving = now < treeMotionEnd;
@@ -81,8 +83,9 @@ function draw(now) {
 // One tree. Quiet, it is one of the garden's: its wood and leaves, without
 // the route veins, nodes or anything a pointer or a selection puts on it. In
 // the garden the ground is seen from above, so no roots show under it
-function drawTree(now, { quiet = false, ground = true, roots = true } = {}) {
+function drawTree(now, { quiet = false, ground = true, roots = true, found = false } = {}) {
   const fr = front(now);
+  findStep(now);
   if (ground) drawGround(toScreen(0, 0).y);
   drawShadow(fr);
   // World transform: y up, units in world space
@@ -108,6 +111,12 @@ function drawTree(now, { quiet = false, ground = true, roots = true } = {}) {
     drawSelection(px);
   }
   if (!quiet) drawStops(vf, px);
+  // In the garden's view, the way up to each page search finds, in every
+  // tree, so a search shows where its pages stand in the whole garden
+  if (quiet && found) {
+    const ways = foundWays(), clock = findClock(ways, px);
+    for (const n of ways) { const s = findOf(n.page); drawWay(n, s.a, s.t0, now, px, clock); }
+  }
   drawTapeFront(px);
 }
 
@@ -241,61 +250,79 @@ function strokeTrail(g, path, width, a = 1) {
 // top. Now and then a comet of light with a soft tail glides up it, catching
 // two hairline strands that fan out from the ground and meet again in the
 // face; the centre flares as it passes, and the node ripples once as it
-// lands. The open page has its own
+// lands. A page search finds shows its way the same, from when it was
+// found, and fades with the rest while another page is hovered. The open
+// page has its own
 const TRAIL_MS = 420, COMET_TAIL = 120, COMET_SPEED = 340, COMET_REST = 900, RIPPLE_MS = 900;
 function drawHoverTrails(now, px) {
-  const sel = selectedPage();
-  for (const n of lit) {
-    if (n.page === sel || !n.hov) continue;
-    const chain = chainOf(n.page), tip = chain[chain.length - 1], base = chainStart(chain);
-    const age = now - (n.trailT0 ?? 0), t = reduceMotion ? 1 : clamp(age / TRAIL_MS, 0, 1);
-    const reach = base + (tip.arc1 - base) * easeOutCubic(t);
-    const pts = chainPoints(chain, reach, 4 * px);
-    if (pts.length < 2) continue;
-    // Where the way goes into the face: its centre, on the stem's centre line
-    const face = n.collar ? n.segment.arc0 + n.collar.t * n.segment.len : Infinity;
-    const enter = Math.min(face, reach);
-    let outside = pts, inside = [];
-    if (reach > face) {
-      // Split at the face's own centre, not the nearest sample past it
-      const c = n.collar, mid = { x: c.p.x, y: c.p.y, nx: -c.d.y, ny: c.d.x, d: face };
-      outside = [...pts.filter((p) => p.d < face), mid];
-      inside = [mid, ...pts.filter((p) => p.d > face)];
-    }
-    ctx.save();
-    ctx.globalAlpha = n.hov;
-    // Out of the ground and into the face, the strands draw together
-    const strandOff = [-1, 1].map((side) => (p) => side * 4.4 * px * smooth(0, 46 * px, p.d - base) * smooth(0, 22 * px, enter - p.d));
-    ctx.lineCap = "round"; ctx.lineJoin = "round";
-    ctx.strokeStyle = col("trail", 0.2); ctx.lineWidth = 0.7 * px;
-    for (const off of strandOff) ctx.stroke(polyline(outside, off));
-    strokeChain(ctx, chain, enter, 2 * px);
-    // A page with code behind it keeps its inside for the vein (behind.js)
-    if (veinOn(n)) inside = [];
-    if (inside.length > 1) {
-      ctx.strokeStyle = col("trail", 0.4); ctx.lineWidth = 1.2 * px;
-      ctx.stroke(polyline(inside));
-    }
-    // One comet per beat, from the ground into the node, at a steady speed
-    let arrived = -1, flare = 0;
-    if (!reduceMotion && t >= 1) {
-      const run = reach - base, tail = COMET_TAIL * px, travel = ((run + tail) / px / COMET_SPEED) * 1000;
-      const beat = (age - TRAIL_MS) % (travel + COMET_REST);
-      const head = base + (beat / travel) * (run + tail);
-      if (beat < travel) {
-        comet(outside, head, tail, null, col("flowGlow"), 4.5 * px, 0.35);
-        comet(outside, head, tail, null, col("flowCore"), 1.4 * px, 0.95);
-        comet(inside, head, tail, null, col("flowCore"), 1 * px, 0.45);
-        for (const off of strandOff) comet(outside, head - 18 * px, tail * 0.7, off, col("flowStrand"), 0.9 * px, 0.6);
-        const past = (head - enter) / px;
-        if (past >= 0 && past < 60) flare = (1 - past / 60) ** 2;
-      }
-      arrived = beat - (run / (run + tail)) * travel;
-    }
-    if (reach > face) drawEntry(outside[outside.length - 1], flare, px);
-    drawNode(pts[pts.length - 1], age - TRAIL_MS, arrived, px);
-    ctx.restore();
+  const sel = selectedPage(), ways = foundWays(), clock = findClock(ways, px);
+  for (const n of new Set([...ways, ...lit])) {
+    const s = findOf(n.page), hov = n.hov ?? 0;
+    // A hovered page grows its own way; one the search found keeps the
+    // search's, on the search's beat
+    const found = s && s.a > hov;
+    const a = Math.max(hov, s ? s.a * (1 - 0.7 * muteOf(n)) : 0);
+    if (n.page === sel || !a) continue;
+    if (found) drawWay(n, a, s.t0, now, px, clock);
+    else drawWay(n, a, n.trailT0, now, px);
   }
+}
+// One page's way up from the ground, at strength a, growing in from t0.
+// Its comets keep its own beat, or the clock's ({ t0, period }) when ways
+// share one (finds.js)
+function drawWay(n, a, t0, now, px, clock = null) {
+  const chain = chainOf(n.page), tip = chain[chain.length - 1], base = chainStart(chain);
+  const age = now - (t0 ?? 0), t = reduceMotion ? 1 : clamp(age / TRAIL_MS, 0, 1);
+  const reach = base + (tip.arc1 - base) * easeOutCubic(t);
+  const pts = chainPoints(chain, reach, 4 * px);
+  if (pts.length < 2) return;
+  // Where the way goes into the face: its centre, on the stem's centre line
+  const face = n.collar ? n.segment.arc0 + n.collar.t * n.segment.len : Infinity;
+  const enter = Math.min(face, reach);
+  let outside = pts, inside = [];
+  if (reach > face) {
+    // Split at the face's own centre, not the nearest sample past it
+    const c = n.collar, mid = { x: c.p.x, y: c.p.y, nx: -c.d.y, ny: c.d.x, d: face };
+    outside = [...pts.filter((p) => p.d < face), mid];
+    inside = [mid, ...pts.filter((p) => p.d > face)];
+  }
+  ctx.save();
+  ctx.globalAlpha = a;
+  // Out of the ground and into the face, the strands draw together
+  const strandOff = [-1, 1].map((side) => (p) => side * 4.4 * px * smooth(0, 46 * px, p.d - base) * smooth(0, 22 * px, enter - p.d));
+  ctx.lineCap = "round"; ctx.lineJoin = "round";
+  ctx.strokeStyle = col("trail", 0.2); ctx.lineWidth = 0.7 * px;
+  for (const off of strandOff) ctx.stroke(polyline(outside, off));
+  strokeChain(ctx, chain, enter, 2 * px);
+  // A page with code behind it keeps its inside for the vein (behind.js)
+  if (veinOn(n)) inside = [];
+  if (inside.length > 1) {
+    ctx.strokeStyle = col("trail", 0.4); ctx.lineWidth = 1.2 * px;
+    ctx.stroke(polyline(inside));
+  }
+  // One comet per beat, from the ground into the node, at a steady speed
+  let arrived = -1, flare = 0;
+  if (!reduceMotion && t >= 1) {
+    const run = reach - base, tail = COMET_TAIL * px, travel = ((run + tail) / px / COMET_SPEED) * 1000;
+    const c0 = clock ? clock.t0 : t0 + TRAIL_MS, period = clock ? clock.period : travel + COMET_REST;
+    const beat = (((now - c0) % period) + period) % period;
+    // On a shared beat, a way still growing when the beat began waits for
+    // the next: no comet appears halfway up
+    const ready = now - beat >= (t0 ?? 0) + TRAIL_MS - 1;
+    const head = base + (beat / travel) * (run + tail);
+    if (ready && beat < travel) {
+      comet(outside, head, tail, null, col("flowGlow"), 4.5 * px, 0.35);
+      comet(outside, head, tail, null, col("flowCore"), 1.4 * px, 0.95);
+      comet(inside, head, tail, null, col("flowCore"), 1 * px, 0.45);
+      for (const off of strandOff) comet(outside, head - 18 * px, tail * 0.7, off, col("flowStrand"), 0.9 * px, 0.6);
+      const past = (head - enter) / px;
+      if (past >= 0 && past < 60) flare = (1 - past / 60) ** 2;
+    }
+    if (ready) arrived = beat - (run / (run + tail)) * travel;
+  }
+  if (reach > face) drawEntry(outside[outside.length - 1], flare, px);
+  drawNode(pts[pts.length - 1], age - TRAIL_MS, arrived, px);
+  ctx.restore();
 }
 // The centre of the cut face, where the way goes in: a point of light that
 // flares as a comet passes into the wood

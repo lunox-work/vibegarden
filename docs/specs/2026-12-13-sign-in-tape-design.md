@@ -6,6 +6,8 @@ Since then (14 December): the chip that said this browser's sign-in was in use, 
 
 Since then (14 December, [fewer clicks](2026-12-14-fewer-clicks-design.md)): the bubble on the app's pages hands this browser's sign-in over too, with the token from `status.json`, so a renewed sign-in is followed with only the app's tab open and none is needed to open the garden first. A second account's tape has **Sign in** (the window, which is "as someone else") and **Use this browser’s sign-in**, judged by that account's own pages; once taken, its copy follows the browser's as the first's does. The trip in the same tab through the bubble is still not built.
 
+Since then (14 December 2026): there is no Sitemap panel. The tree is the sitemap, its pages buttons and found by search, and a journey is picked by its tree in the garden and named in the trail of where you are. Behind the tape, search still opens every page.
+
 ## Why
 
 A tree without leaves because no one signed in is the most common thing a first garden shows. Three things make it worse than it need be:

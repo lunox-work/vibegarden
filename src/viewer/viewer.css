@@ -9,21 +9,6 @@ button:focus-visible,input:focus-visible,select:focus-visible,summary:focus-visi
 .app{position:fixed;inset:0;overflow:hidden;--footer-h:0px;--replay-left:calc(var(--side) + 32px);--replay-right:calc(var(--detail-w) + 32px);--top-gap:16px}
 .eyebrow{font-size:12px;font-weight:500;color:var(--muted)}
 select,input{border:1px solid var(--line);background:var(--field);padding:7px 10px;border-radius:5px;font-size:13px}
-/* The app's name heads the Sitemap panel, with journeys and result toggles. */
-.sitemap-eyebrow{margin:0 0 3px;font-size:10px;font-weight:600;letter-spacing:.14em;text-transform:uppercase;color:var(--muted);opacity:.8}
-.panel-head.home{position:relative;z-index:2;display:flex;flex-direction:column;align-items:stretch;gap:0;padding:20px 14px 14px 20px}
-.who{display:flex;align-items:center;justify-content:space-between;gap:8px}
-h1{min-width:0;font-family:var(--sans);font-weight:400;font-size:24px;line-height:1.15;letter-spacing:-.01em;margin:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.journeys{display:flex;flex-direction:column;gap:4px;margin:12px 0 0}
-.journeys:empty{display:none}
-.journey-row{display:grid;grid-template-columns:38px minmax(0,1fr);align-items:center}
-.journey-axis{font-size:11px;color:var(--muted);opacity:.75}
-.journey-only{padding:4px 9px;font-size:12.5px;color:var(--ink)}
-.journey-only.blocked{text-decoration:underline dashed color-mix(in srgb,var(--moss) 40%,transparent);text-underline-offset:3px}
-.journey-pick{appearance:none;-webkit-appearance:none;justify-self:start;max-width:100%;padding:4px 26px 4px 9px;font-size:12.5px;border:0;border-radius:999px;background:var(--chip) var(--chevron) no-repeat right 10px center;color:var(--ink);cursor:pointer;text-overflow:ellipsis;transition:background-color .15s ease}
-@media(hover:hover){.journey-pick:hover{background-color:var(--chip-hover)}}
-#stageNote{margin:8px 0 0;font-size:12px;line-height:1.45;color:var(--muted)}
-#stageNote:empty{display:none}
 .find{position:absolute;z-index:6;top:var(--top-gap);inset-inline:10px;height:36px;pointer-events:none;--search-icon:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' fill='none' stroke='%236b756c' stroke-width='1.6' stroke-linecap='round'%3E%3Ccircle cx='6' cy='6' r='4.6'/%3E%3Cpath d='m9.6 9.6 3.2 3.2'/%3E%3C/svg%3E")}
 .search-box{position:absolute;left:50%;width:min(420px,100%);height:100%;translate:-50% 0;border-radius:8px;background:var(--panel);pointer-events:auto;transition:left .3s var(--sheet),width .3s var(--sheet),translate .3s var(--sheet)}
 .search-trigger,.find input{height:36px;border:1px solid var(--line);border-radius:8px;background:var(--panel) var(--search-icon) no-repeat}
@@ -34,8 +19,6 @@ h1{min-width:0;font-family:var(--sans);font-weight:400;font-size:24px;line-heigh
 .app[data-mode=replay] .find{inset-inline:var(--replay-left) var(--replay-right)}
 .app[data-mode=replay] .search-box{left:100%;translate:-100% 0;width:36px}
 .app[data-mode=replay][data-search-open] .search-box{width:100%}
-/* On the tree the search sits over the tree, which is framed right of the directory */
-@media(width > 1100px){.app[data-mode=tree]:has(#pagesPanel.open) .find{left:calc(var(--side) + 26px)}}
 .results{position:absolute;top:calc(100% + 6px);left:0;width:100%;max-height:min(380px,calc(100dvh - var(--dock) - var(--footer-h) - 72px));overflow:auto;margin:0;padding:4px;list-style:none;background:var(--paper-2);border:1px solid var(--line);border-radius:7px;box-shadow:0 14px 34px -16px color-mix(in srgb,var(--shade) 40%,transparent);transform-origin:top center;transition:opacity .16s ease,transform .2s var(--ease-out),display .2s allow-discrete}
 .results[hidden]{display:none;opacity:0;transform:translateY(-4px) scale(.98)}
 @starting-style{.results:not([hidden]){opacity:0;transform:translateY(-4px) scale(.98)}}
@@ -122,9 +105,6 @@ h1{min-width:0;font-family:var(--sans);font-weight:400;font-size:24px;line-heigh
 /* Behind the tape the open tree's labels step back */
 .app[data-taped]:not([data-view=garden]) .points{opacity:.55}
 @media(prefers-reduced-motion:reduce){.tape,.tape.going{animation:none}.tape-say.waiting::before{animation:none}}
-.journeys .garden-out{justify-self:start;margin:4px 0 0 38px;padding:4px 10px;font-size:12.5px;border:0;border-radius:999px;background:var(--chip);color:var(--ink);transition:background-color .15s ease}
-.journeys .garden-out[aria-pressed=true]{background:var(--mark)}
-@media(hover:hover){.journeys .garden-out:hover{background-color:var(--chip-hover)}}
 .app .stage.dragging{cursor:grabbing}
 /* The paper glow and grain sit on the app, not the stage, so they stay put
    while the tree shrinks into its button and grows back */
@@ -160,7 +140,6 @@ h1{min-width:0;font-family:var(--sans);font-weight:400;font-size:24px;line-heigh
 /* Panels are as tall as what they hold, up to the window: a short list is a
    short panel, not a tall empty box */
 .panel{position:absolute;z-index:5;top:16px;bottom:auto;max-height:calc(100% - var(--footer-h) - 32px);display:flex;flex-direction:column;background:var(--panel);border:1px solid var(--line);border-radius:9px;box-shadow:0 18px 40px -26px color-mix(in srgb,var(--shade) 50.2%,transparent);visibility:hidden;opacity:0;transition:transform .4s var(--sheet),opacity .22s ease,max-height var(--morph) var(--sheet),height .4s var(--sheet),visibility 0s linear .4s}
-.panel.left{left:16px;width:var(--side);transform:translateX(-14px) scale(.985);transform-origin:left center}
 .panel.right{right:16px;width:var(--detail-w);transform:translateX(14px) scale(.985);transform-origin:right center}
 .panel.open{visibility:visible;opacity:1;transform:none;transition-delay:0s}
 /* Beside an open page, Details fades in once the page has begun to make room */
@@ -177,6 +156,25 @@ h1{min-width:0;font-family:var(--sans);font-weight:400;font-size:24px;line-heigh
 .where .home:active{transform:scale(.94)}
 @media(hover:hover){.where .home:hover{background:var(--hover)}}
 #replayTitle{font-family:var(--sans);font-size:17px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+/* Where you are: the whole garden, the journey, the open page. A place you
+   can go back to is a quiet button; where you are is ink */
+.where-trail{display:contents}
+.crumb{flex:0 1 auto;min-width:0;border:0;background:transparent;color:var(--muted);font-family:var(--sans);font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding:6px 8px;margin:0 -4px;border-radius:7px;transition:background-color .15s ease,color .15s ease}
+button.crumb{cursor:pointer}
+button.crumb:active{transform:scale(.97)}
+@media(hover:hover){button.crumb:hover{background:var(--hover);color:var(--ink)}}
+.crumb.here{color:var(--ink);font-weight:500}
+.sep{flex:none;width:12px;height:12px;fill:none;stroke:var(--muted);stroke-width:1.4;stroke-linecap:round;stroke-linejoin:round;opacity:.7}
+.crumb .mid{margin:0 .28em 0 .12em}
+.where .crumb{max-width:240px}
+/* Inside a tree, beside Sitemap: one pill, the way out first */
+.trail{display:flex;align-items:center;gap:6px;min-width:0;height:36px;padding:0 10px 0 4px;border:1px solid var(--line);border-radius:999px;background:var(--panel);box-shadow:0 8px 20px -14px color-mix(in srgb,var(--shade) 60%,transparent);opacity:0;transform:translateX(-8px);visibility:hidden;transition:opacity .22s ease,transform .26s var(--ease-out),visibility 0s linear .26s}
+.trail.on{opacity:1;transform:none;visibility:visible;transition:opacity .26s ease .08s,transform .32s var(--ease-out) .08s,visibility 0s}
+.trail .crumb{font-size:12.5px;padding:5px 9px;margin:0;border:0;border-radius:999px;background:transparent;box-shadow:none}
+.trail .crumb.up{display:flex;align-items:center;gap:5px;color:var(--ink)}
+.trail .crumb.up svg{flex:none;width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+.trail .crumb.here{max-width:220px;padding-left:2px}
+.app.lead-moving .find{transition:left .32s var(--sheet),right .32s var(--sheet)}
 .screen{position:relative;margin:0;min-height:0;display:flex;flex-direction:column;background:var(--field);border:1px solid var(--line);border-radius:10px;overflow:hidden;box-shadow:0 26px 50px -36px color-mix(in srgb,var(--shade) 66.7%,transparent)}
 .chrome{display:flex;align-items:center;gap:6px;padding:9px 12px;border-bottom:1px solid var(--line-2);background:var(--chrome)}
 .url{flex:1;min-width:0;font:12px ui-monospace,Menlo,monospace;color:var(--muted);background:var(--field);border:1px solid var(--line-2);border-radius:999px;padding:3px 12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -224,20 +222,12 @@ h1{min-width:0;font-family:var(--sans);font-weight:400;font-size:24px;line-heigh
 .panel-body{position:relative;flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;padding:6px 8px 10px}
 .close{flex:none;border:0;background:transparent;width:28px;height:28px;margin:-4px 0;border-radius:50%;font-size:20px;line-height:1;color:var(--muted);transition:background-color .15s ease}
 @media(hover:hover){.close:hover{background:var(--hover-3);color:var(--ink)}}
-.outline{position:relative;z-index:1;list-style:none;padding:0;margin:0}
-.outline li{overflow:hidden;height:auto;transition:height .28s var(--sheet),opacity .22s ease,display .28s allow-discrete}
-.outline li[hidden]{display:none;height:0;opacity:0}
-@starting-style{.outline li:not([hidden]){height:0;opacity:0}}
 .glide{position:absolute;left:0;top:0;z-index:0;pointer-events:none;border-radius:4px;background:var(--glide);opacity:0;transition:transform .34s var(--sheet),width .34s var(--sheet),height .34s var(--sheet),opacity .2s ease}
 .glide.x{top:auto;bottom:-1px;height:2px;border-radius:2px;background:var(--ink)}
-.panel.left .glide.y{background:color-mix(in srgb,var(--outline-route,var(--accent)) 14%,var(--panel))}
-.outline button{display:flex;align-items:center;gap:9px;text-align:left;width:100%;border:0;background:transparent;padding:6px 8px;font-size:13px;border-radius:4px;transition:background-color .15s ease}
-.outline button span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-@media(hover:hover){.outline button:hover{background:var(--hover-2)}}
 .dot{width:7px;height:7px;flex:none;border-radius:50%;background:var(--ink-2)}
 .dot.source-only,.dot.blocked{background:transparent;box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--moss) 53.3%,transparent)}
-.outline .dot{background:var(--tube-route,var(--muted))}
-.outline .dot:is(.source-only,.blocked){background:transparent;box-shadow:inset 0 0 0 1px var(--tube-route,var(--muted))}
+.results .dot{background:var(--tube-route,var(--muted))}
+.results .dot:is(.source-only,.blocked){background:transparent;box-shadow:inset 0 0 0 1px var(--tube-route,var(--muted))}
 kbd{font:10px ui-monospace,Menlo,monospace;border:1px solid var(--line);border-bottom-width:2px;border-radius:3px;padding:0 4px;margin-right:2px;background:var(--field)}
 /* Points: the pages, over the canvas */
 .points{position:absolute;inset:0;z-index:2;pointer-events:none}
@@ -248,7 +238,9 @@ kbd{font:10px ui-monospace,Menlo,monospace;border:1px solid var(--line);border-b
    pointer through except where its label shows. The label sits level with
    the node, its box 10px from the node's centre, right or left (LABEL_OFF
    in points.js) */
-.pt{position:absolute;z-index:1;left:0;top:0;width:30px;height:30px;margin:-15px 0 0 -15px;border:0;padding:0;background:transparent;pointer-events:none;border-radius:50%}
+/* A label steps back and forward with a search as the wood does, eased */
+.pt{position:absolute;z-index:1;left:0;top:0;width:30px;height:30px;margin:-15px 0 0 -15px;border:0;padding:0;background:transparent;pointer-events:none;border-radius:50%;transition:opacity .2s ease}
+@media(prefers-reduced-motion:reduce){.pt{transition:none}}
 .pt .tag{position:absolute;left:calc(50% + 10px);top:50%;transform:translateY(-50%);white-space:nowrap;font-family:var(--sans);font-size:13px;line-height:1;color:var(--ink);padding:4px 5px;border-radius:4px;background:transparent;-webkit-text-stroke:3.5px var(--paper-2);paint-order:stroke fill;text-shadow:0 0 6px var(--paper-2),0 0 12px var(--paper-2);opacity:1;transition:opacity .22s ease,transform .18s var(--ease-out),background-color .25s ease,color .25s ease;pointer-events:none}
 /* A pending page is a bare branch, its label a little muted */
 .pt:is(.source-only,.blocked) .tag{color:color-mix(in srgb,var(--ink) 62%,var(--muted))}
@@ -440,27 +432,25 @@ kbd{font:10px ui-monospace,Menlo,monospace;border:1px solid var(--line);border-b
   :root{--detail-w:300px}
   .toggles{display:flex}
   .toggles [data-panel=detailPanel]{display:none}
-  .panel.left .close{display:block}
-  .panel.left{box-shadow:0 24px 60px -20px color-mix(in srgb,var(--shade) 60%,transparent)}
   .app{--replay-left:16px}
-  .replay-head{padding-left:96px}
 }
-/* An open page folds the Sitemap into a drawer, as a medium screen does,
-   so the page takes the width */
+/* Wide: the Sitemap is a drawer too, as on a medium screen, closed until
+   its button opens it, so the tree and an open page take the width */
 @media(width > 1100px){
   .app{--replay-left:16px}
-  .replay-head{padding-left:96px}
+  .toggles{display:flex}
   .toggles [data-panel=detailPanel]{display:none}
-  .app[data-mode=replay] .toggles{display:flex}
-  .app[data-mode=replay] .panel.left .close{display:block}
-  .app[data-mode=replay] .panel.left{box-shadow:0 24px 60px -20px color-mix(in srgb,var(--shade) 60%,transparent)}
-  .app[data-mode=replay] .find{left:110px}
-  .app[data-mode=replay]:has(#pagesPanel.open) .find{left:calc(var(--side) + 32px)}
 }
-@media(680px < width <= 1100px){
+@media(width > 680px){
   .find{inset-inline:110px}
   .app[data-mode=replay] .find{left:110px}
-  .app:has(#pagesPanel.open) .find{left:calc(var(--side) + 32px)}
+  /* Inside a tree the search keeps clear of the trail beside Sitemap: as
+     centred as it can be, and at least 320px wide */
+  /* The buttons float: the bar between them, as wide as a trail fading
+     out, never takes a click meant for the page head under it */
+  .toggles{pointer-events:none}
+  .toggles > :is(button,.trail.on){pointer-events:auto}
+  .app[data-mode=tree] .find{left:max(110px,var(--lead,0px));right:max(110px,min(var(--lead,0px),calc(100% - var(--lead,0px) - 320px)))}
 }
 /* Narrow: panels become sheets over a dock */
 @media(max-width:680px){
@@ -470,11 +460,18 @@ kbd{font:10px ui-monospace,Menlo,monospace;border:1px solid var(--line);border-b
   .line{font-size:13px}
   .toggles{position:fixed;z-index:7;left:0;right:0;top:auto;bottom:0;height:var(--dock);padding:0 12px;align-items:center;gap:6px;background:color-mix(in srgb,var(--paper-2) 94.9%,transparent);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);border-top:1px solid var(--line)}
   .toggles button{padding:8px 14px;font-size:13px;box-shadow:none}
+  .app[data-mode=replay] .toggles [data-panel=detailPanel]{display:block}
+  /* With nothing in it (the garden's view, one journey's tree) the dock isn't there */
+  .app:not([data-dock]){--dock:0px}
+  .app:not([data-dock]) .toggles{display:none}
+  .toggles .trail{height:38px;box-shadow:none;background:transparent;border-color:transparent;padding-left:0}
+  .toggles .trail .crumb{font-size:13px;padding:8px 10px}
+  .toggles .trail .crumb.up{border:1px solid var(--line);background:var(--panel);padding:7px 12px}
+  .where .crumb{max-width:34vw;font-size:13px}
   .replay-head{padding-left:0}
-  .app[data-mode=replay] .toggles [data-panel=detailPanel],.app[data-focus] .toggles [data-panel=detailPanel]{display:block}
-  .close,.panel.left .close{display:block}
+  .close{display:block}
   .panel.right > .close{position:absolute;z-index:2;top:14px;right:12px;width:32px;height:32px;margin:0;background:var(--panel)}
-  .panel,.panel.left,.panel.right,.app[data-mode=replay] .panel.left{left:0;right:0;top:auto;bottom:calc(var(--dock) + var(--footer-h));width:auto;max-height:none;height:min(56dvh,calc(100dvh - var(--footer-h) - 190px));border-radius:14px 14px 0 0;border-bottom:0;transform:translateY(24px);transform-origin:center bottom}
+  .panel,.panel.right{left:0;right:0;top:auto;bottom:calc(var(--dock) + var(--footer-h));width:auto;max-height:none;height:min(56dvh,calc(100dvh - var(--footer-h) - 190px));border-radius:14px 14px 0 0;border-bottom:0;transform:translateY(24px);transform-origin:center bottom}
   .panel.open{transform:none}
   .app[data-mode=replay] .panel{z-index:6}
   .replay{bottom:calc(var(--dock) + var(--footer-h) + 10px);gap:8px}
