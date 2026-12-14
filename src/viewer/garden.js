@@ -44,6 +44,9 @@ function gardenUsers() {
   }
   return users;
 }
+// The state each user was last seen in this visit, so their person goes
+// back to it (personRole)
+const lastState = new Map();
 const gardenPerson = (name) => garden?.people.find((p) => p.roles.includes(name)) ?? null;
 // The person whose view is open: the one standing in front
 const frontPerson = () => gardenPerson(role) ?? garden?.people[0] ?? null;
@@ -80,6 +83,8 @@ function layoutGarden() {
     return;
   }
   const now = moveStart(), users = gardenUsers(), old = garden?.people ?? [];
+  const open = graph.roles.find((r) => r.name === role);
+  if (open) lastState.set(journeyUser(open), role);
   const h = personHeight(model), reach = groundReach(model);
   const b = model.empty ? { minX: -130, maxX: 130, maxY: 220 } : model.bounds;
   const crown = Math.max(-b.minX, b.maxX);
@@ -213,14 +218,16 @@ function setGardenView(on) {
     hidePeek();
     if (selected) select(null);
   }
-  renderJourneys();
+  renderTrail();
   positionTapes();
+  noteAddress();
   treeNeedsPaint = true;
 }
 // Into the tree as one person sees it: they walk round to the front as the
 // tree changes to their view, and the camera goes in as they arrive
 function enterTree(name) {
   meet();
+  noteAddress(true);
   keepJourney(name);
   if (name !== role) setRole(name, { keep: true });
   setGardenView(false);
@@ -235,6 +242,7 @@ function enterTree(name) {
 // Out to everyone round the tree
 function leaveTree() {
   if (!garden) return;
+  noteAddress(true);
   clearTimeout(enterTree.later);
   setGardenView(true);
   userMovedCamera = false;

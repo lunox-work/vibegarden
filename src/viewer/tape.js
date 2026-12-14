@@ -7,7 +7,7 @@
 // stands greyed out with a padlock (people.js), and a small Sign in stands
 // over the padlock; inside that journey's view the ask stands over the
 // tree, with what it needs said under it. Behind it the canvas takes no
-// pointer and the labels no focus (input.js); the Sitemap panel still
+// pointer and the labels no focus (input.js); search still
 // opens every page.
 const needsSignin = (r) => r?.signin === "none" || r?.signin === "out";
 function taped(name) { return needsSignin(graph.roles.find((r) => r.name === name)); }

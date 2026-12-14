@@ -2,6 +2,7 @@
 
 Status: built 13 December 2026 (unreleased). Changes [routes on the tree](2026-12-12-tree-routes-design.md) (stops, interchanges, leaders, entry rings), [tree marks](2026-12-12-tree-marks-design.md) (stops for reachable pages only) and [branch sections](2026-12-06-branch-sections-design.md) (what is hovered and clicked).
 Since then: in the view of everyone round the one tree, the tree draws no nodes; in a person's view they are as here ([one tree](2026-12-14-one-tree-design.md), 2026-12-14).
+Since then (14 December 2026): there is no Sitemap panel. The tree is the sitemap, its pages buttons and found by search, and a journey is picked by its person round the tree and named in the trail of where you are. A search result's dot now says what the Sitemap's did: filled or a ring, in its line's colour.
 
 ## Why
 
