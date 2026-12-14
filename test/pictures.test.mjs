@@ -825,3 +825,36 @@ test("parts kept inside an older pictures.json move to files of their own, and a
   await assert.rejects(stat(join(out, "shots/live-guest-1-a-desktop.parts.json")));
   await assert.rejects(stat(join(out, "shots/live-guest-1-a-desktop.png")));
 });
+
+test("addresses guessed from the code: tried in turn, one that opens the page is kept, one that doesn't leaves no trace", async (t) => {
+  const { addressesInCode } = await import("../src/code-addresses.mjs");
+  const { repo, out } = await fixture(t);
+  await writeFile(join(repo, "src/App.tsx"), 'import { Routes, Route, Link } from "react-router-dom";\nimport A from "./pages/A";\nimport B from "./pages/B";\nexport const App = () => (<Routes>\n  <Route path="/" element={<A />} />\n  <Route path="/events/:id" element={<B />} />\n  <Route path="/blog/:slug" element={<B />} />\n</Routes>);\n');
+  await writeFile(join(repo, "src/pages/A.tsx"), 'const demo = ["/events/gone", "/events/42", "/events/7", "/events/8", "/api/events/1", "/events/9.png"];\nexport default function A() { return null; }\n');
+  await mkdir(join(repo, "content", "blog"), { recursive: true });
+  await writeFile(join(repo, "content", "blog", "hello-world.md"), "# Hello\n");
+  await writeFile(join(repo, "content", "blog", "index.md"), "# Blog\n");
+  const { scanRepository } = await import("../src/scan.mjs");
+  const found = await addressesInCode(await scanRepository(repo));
+  assert.deepEqual(found.get("/events/:id"), ["/events/gone", "/events/42", "/events/7"], "the first three spelled in the code");
+  assert.deepEqual(found.get("/blog/:slug"), ["/blog/hello-world"], "a content file in the route's folder");
+
+  // /events/gone isn't there: the app's not-found page
+  const calls = [], fake = fakeBrowser([]);
+  const takePictures = async (o) => {
+    calls.push(o.targets.filter((x) => x.url).map((x) => `${x.url}${x.guess ? " (guess)" : ""}`));
+    const gone = o.targets.filter((x) => x.url === "/events/gone");
+    for (const x of gone) o.onPicture({ role: x.role, path: x.path, status: "failed", reason: "Showed the app's not-found page", url: "http://localhost/events/gone", at: new Date().toISOString() });
+    await fake({ ...o, targets: o.targets.filter((x) => x.url && !gone.includes(x)) });
+  };
+  const g = createGarden({ repo, out, appUrl: await appServer(t), pictures: true, takePictures, throttleMs: 0, pictureDelayMs: 0 });
+  t.after(() => g.close());
+  await g.start();
+  for (let i = 0; i < 400 && calls.length < 2; i++) await new Promise((r) => setTimeout(r, 5));
+  await settle(g);
+  assert.deepEqual(calls, [["/", "/blog/hello-world (guess)", "/events/gone (guess)"], ["/events/42 (guess)"]]);
+  const page = (path) => g.graph.nodes.find((n) => n.type === "page" && n.path === path);
+  assert.equal(page("/events/:id").status, "observed", "the guess that opened it");
+  assert.equal(page("/events/:id").broken ?? null, null, "the one that didn't left nothing behind");
+  assert.ok(!JSON.parse(await readFile(join(out, PICTURES_FILE), "utf8")).pages.some((p) => /gone/.test(p.url ?? "")));
+});

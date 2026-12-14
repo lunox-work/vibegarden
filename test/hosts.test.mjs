@@ -20,7 +20,7 @@ import * as NEXT_PREVIEW from "../src/host/next-preview.mjs";
 import { startProxy } from "../src/host/proxy.mjs";
 import { BUBBLE_TAG, injectBubble, withBubble } from "../src/host/inject.mjs";
 import { gzipSync } from "node:zlib";
-import { init as realInit, installCommand, NEXT_BUBBLE_IMPORT, nextBubbleElement, olderVersion, packageManager, vibegardenIn, withNextBubble, withNextExternal, withVitePlugin } from "../src/init.mjs";
+import { init as realInit, installCommand, DOCUMENT_BUBBLE, NEXT_BUBBLE_IMPORT, nextBubbleElement, nextDocument, olderVersion, packageManager, vibegardenIn, withNextBubble, withNextExternal, withVitePlugin } from "../src/init.mjs";
 import { fileURLToPath } from "node:url";
 import { tempFolder } from "./fixtures/folder.mjs";
 
@@ -937,6 +937,45 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
   assert.equal(await readFile(join(leftAlone, "app/layout.js"), "utf8"), odd);
   assert.match(said.join("\n"), /Couldn't add the bubble to app\/layout\.js safely: it has no <\/body>\. Add these two lines yourself:/);
   assert.ok(result.changed.some((f) => f.endsWith("route.js")), "the rest of the setup goes on");
+});
+
+test("init puts the bubble on a pages folder beside the app folder: in its _document, or a _document of Next's own; Nuxt is pointed at a bare vibegarden", async (t) => {
+  const doc = `import { Html, Head, Main, NextScript } from "next/document";
+export default function Document() {
+  return (
+    <Html lang="en">
+      <Head />
+      <body>
+        <Main />
+        <NextScript />
+      </body>
+    </Html>
+  );
+}
+`;
+  const base = { ...INSTALLED, "package.json": { name: "mixed", dependencies: { next: "15" } }, "tsconfig.json": {}, "app/page.tsx": page, "app/layout.tsx": "export default ({ children }) => <html><body>{children}</body></html>;\n", "pages/legacy.tsx": page };
+  const withDoc = await folder(t, { ...base, "pages/_document.tsx": doc });
+  const said = [];
+  await init([], { cwd: withDoc, say: (l) => said.push(l) });
+  assert.equal(await readFile(join(withDoc, "pages/_document.tsx"), "utf8"), doc.replace("        <NextScript />\n", `        <NextScript />\n        ${DOCUMENT_BUBBLE}\n`));
+  assert.ok(said.includes("Added the Vibegarden bubble to pages/_document.tsx"), said.join("\n"));
+  assert.deepEqual((await init([], { cwd: withDoc, say: () => {} })).changed, [], "a second run changes nothing");
+
+  const without = await folder(t, base);
+  said.length = 0;
+  await init([], { cwd: without, say: (l) => said.push(l) });
+  assert.equal(await readFile(join(without, "pages/_document.tsx"), "utf8"), nextDocument());
+  assert.ok(said.includes("Wrote pages/_document.tsx with the Vibegarden bubble"), said.join("\n"));
+
+  // Only API routes in pages: no pages to put it on
+  const api = await folder(t, { ...Object.fromEntries(Object.entries(base).filter(([name]) => name !== "pages/legacy.tsx")), "pages/api/hello.ts": "export default () => {};\n" });
+  await init([], { cwd: api, say: () => {} });
+  assert.equal(await stat(join(api, "pages/_document.tsx")).then(() => true, () => false), false);
+
+  const nuxt = await folder(t, { "package.json": { name: "nx", dependencies: { nuxt: "3" }, devDependencies: { vite: "6" } } });
+  said.length = 0;
+  assert.deepEqual((await init([], { cwd: nuxt, say: (l) => said.push(l) })).changed, []);
+  assert.match(said.join("\n"), /Nuxt serves .*'s pages itself, so \/vibegarden can't go in its dev server\. Run `vibegarden` beside your dev server instead: it keeps the garden live, with the bubble on your app's pages\./);
 });
 
 test("init writes a vite.config for Vite's vanilla template; Next 14 gets its own key; Yarn Plug'n'Play counts as installed", async (t) => {

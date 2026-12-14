@@ -10,7 +10,7 @@ import { forwardUpgrade } from "./forward.mjs";
 import { join, resolve, sep } from "node:path";
 import { listeners } from "./listeners.mjs";
 import { appLocation, BASE, createHost, isLoopbackAddress, isLoopbackHost } from "./core.mjs";
-import { defaultOut, VITE_CONFIGS } from "../suite-paths.mjs";
+import { outFor, VITE_CONFIGS } from "../suite-paths.mjs";
 import { injectBubble } from "./inject.mjs";
 
 const USUAL_PORTS = [5173, 3000, 4321, 8080, 8000, 5174];
@@ -135,7 +135,7 @@ export async function startProxy({ dir = process.cwd(), url = null, port = 5199,
   const target = await findApp(url, app ? join(repo, app) : resolve(dir));
   const targetPort = Number(target.port || 80);
   if (targetPort === port) throw new Error("Choose a proxy port different from your app's port.");
-  const host = createHost({ repo, app, out: out ?? defaultOut(repo), appUrl: () => target.origin, openSignin, ...(garden ? { garden } : {}) });
+  const host = createHost({ repo, app, out: out ?? await outFor(dir), appUrl: () => target.origin, openSignin, ...(garden ? { garden } : {}) });
   const targetHost = target.hostname.replace(/^\[|\]$/g, "");
   const sockets = new Set();
   const allowed = (req) => isLoopbackAddress(req.socket.remoteAddress) && isLoopbackHost(req.headers.host);

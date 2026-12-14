@@ -35,14 +35,13 @@ Open problems found on real-app runs ([first run](runs/2026-12-05-first-real-run
 
 ## Pictures
 
-- **Shared code in Svelte, Vue and Astro files isn't followed.** A change to code a page shows but doesn't own retakes its picture (`sharedFiles` in `src/last-change.mjs`), but imports are read from script files only, so a component a `.svelte` or `.vue` page imports dates nothing; their layouts by name (`+layout.svelte`, `app.vue`, `layouts/`) still do.
-- **A pattern page nobody links to or opens stays pending.** `/events/:id` gets an address from a link in any journey's pictures, or from the person opening one in their own browser with the bubble on the page. One that neither ever reaches has no address to open. Context journeys (owner, collaborator) are listed and never pictured: nothing opens a page as an owner since the crawl was set aside, and which account owns which record would be a guess.
-- **Every page waits 800 ms from its load before its picture.** A session checked after the first render sends a visitor away a moment later, so the garden watches for that; a page that goes quiet sooner waits the rest. *Proposed:* end the wait at once on a page whose code has no client-side redirect.
+- **Context journeys aren't pictured.** Owner and Collaborator are listed and stay pending: nothing opens a page as an owner since the crawl was set aside, and which account owns which record would be a guess.
+- **A pattern page with no address anywhere stays pending.** `/events/:id` gets one from a link in any journey's pictures, from the person opening one with the bubble on the page, or from an address spelled in the code or a content file (`src/code-addresses.mjs`, three tried at most). An app whose records live only in its database, with none linked, opened or spelled, has none to open.
+- **A page whose code can redirect waits 800 ms from its load before its picture.** Any `navigate(`, `<Navigate`, `redirect(`, `useNavigate(`, `useRouter(`, `router.push`, `pushState`, `replaceState`, `goto(` or `location.assign` in its own code, what it reaches, the app's frame or its layouts counts (`redirectFree`), so an app with a sign-in guard in `App.tsx` waits on every page. A page with none waits not at all.
 
 ## Bubble
 
-- **No bubble on Next's pages router, or on Nuxt in its own dev server.** `init` puts the bubble in an App Router root layout; `pages/_app` gets nothing, and Nuxt serves its pages outside Vite's middleware. Behind a bare `vibegarden` both have it, since the proxy puts it on every page.
-- **Two apps in one monorepo share an output folder.** The CLI and the hosts name it after the repository, so `apps/web` and `apps/admin` write their pictures to the same `~/.vibegarden/<repo>`.
+- **Two apps in one monorepo share their saved sign-ins.** Their pictures are apart (`~/.vibegarden/<repo>-apps-web`), but sign-ins are kept per repository (`~/.vibegarden/.sessions/<repo>`), as a browser shares a localhost's cookies across ports: a `member` saved for one app is tried on the other.
 
 ## Live frame
 

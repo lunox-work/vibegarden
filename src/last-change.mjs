@@ -51,6 +51,16 @@ export function commitUrl(remote, commit) {
 
 // The files each route owns, as paths relative to the app folder. The map's
 // `reached` is every file any page reaches, its own or shared
+// A component file's script: a Svelte or Vue file's <script> blocks, an
+// Astro file's frontmatter (and its <script> blocks); a script file whole
+const COMPONENT = /\.(?:svelte|vue|astro)$/;
+function scriptOf(file, text) {
+  if (!text || !COMPONENT.test(file)) return text;
+  const parts = [...text.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/gi)].map((m) => m[1]);
+  if (file.endsWith(".astro")) { const front = /^\s*---\r?\n([\s\S]*?)\r?\n---/.exec(text)?.[1]; if (front) parts.unshift(front); }
+  return parts.join("\n");
+}
+
 // The files a file imports that are in the app, resolved, cached per ctx
 const importCache = new WeakMap();
 function importsReader(ctx) {
@@ -60,7 +70,7 @@ function importsReader(ctx) {
   const imports = new Map();
   async function importsOf(file) {
     if (!imports.has(file)) {
-      const text = SOURCE.test(file) ? await ctx.read(file) : null;
+      const text = SOURCE.test(file) || COMPONENT.test(file) ? scriptOf(file, await ctx.read(file)) : null;
       const targets = [];
       if (text) for (const { fileName } of ts.preProcessFile(text, true, true).importedFiles) {
         const target = resolveImport(file, fileName, has, ctx.aliases ?? []);
@@ -122,7 +132,7 @@ export async function sharedFiles(ctx, owned, parts = []) {
   const ownedFiles = new Set([...owned.values()].flat()), partFiles = new Set(parts.flatMap((p) => p.files ?? []));
   const pageOwn = new Set([...reach.values()].flatMap((r) => r.own));
   const reached = owned.reached ?? new Set();
-  const sources = ctx.files.filter(isSource);
+  const sources = ctx.files.filter((f) => isSource(f) || COMPONENT.test(f));
   // Who imports each file
   const importers = new Map();
   for (const file of sources) for (const target of await importsOf(file)) {
@@ -158,6 +168,42 @@ export async function sharedFiles(ctx, owned, parts = []) {
     if (list.size) shared.set(path, [...list].sort());
   }
   return shared;
+}
+
+// What moves the browser from code: a router's navigate, push or replace,
+// React Router's <Navigate>, a redirect, SvelteKit's goto, Nuxt's
+// navigateTo, and location set or replaced. Leaning to a wait: a router
+// held (useNavigate, useRouter, whatever its name) and any mention of
+// pushState or replaceState, which a hand-made router reaches by a name
+// it builds, count too
+const REDIRECT = /\bnavigate\s*\(|<Navigate\b|\bredirect\s*\(|\buse(?:Navigate|Router)\s*\(|\b(?:push|replace)State\b|\b(?:router|history)\.(?:push|replace)\s*\(|\blocation\.(?:assign|replace)\s*\(|\b(?:window|document)\.location\s*=(?!=)|\blocation\.href\s*=(?!=)|\bgoto\s*\(|\bnavigateTo\s*\(/;
+
+// The pages none of whose code can move the browser by itself: not their
+// own, not what they reach, not the app's frame or their layouts
+// (sharedFiles). Such a page needs no wait for a redirect before its
+// picture. Route paths; empty on any failure, so every page waits
+export async function redirectFree(scan) {
+  const free = new Set();
+  const ctx = scan?.ctx;
+  if (!ctx) return free;
+  try {
+    const prefix = scan.app ? `${scan.app}/` : "";
+    const owned = await pageFiles(ctx, scan.routes, prefix);
+    const shared = await sharedFiles(ctx, owned, []);
+    const moves = new Map();
+    const movesIn = async (file) => {
+      if (!moves.has(file)) moves.set(file, REDIRECT.test(scriptOf(file, await ctx.read(file)) ?? ""));
+      return moves.get(file);
+    };
+    for (const route of scan.routes) {
+      const files = new Set([...(owned.reach?.get(route.path)?.seen ?? []), ...(shared.get(route.path) ?? [])]);
+      if (!files.size) continue;
+      let any = false;
+      for (const f of files) if (await movesIn(f)) { any = true; break; }
+      if (!any) free.add(route.path);
+    }
+  } catch { return new Set(); }
+  return free;
 }
 
 // Commits newest first, each with the files it touched among `paths`.

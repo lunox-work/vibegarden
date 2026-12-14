@@ -314,14 +314,22 @@ test("a run kept for the live garden keeps its garden open, with the --config jo
   assert.equal(plain.garden, undefined);
 });
 
-test("output folder: named after the repository, from an app below its root too, as the live hosts name it", async () => {
+test("output folder: named after the repository, and the app's place in it below the root, as the live hosts name it", async () => {
   const repo = await mkdtemp(join(tmpdir(), "vg-mono-"));
   await mkdir(join(repo, ".git"));
-  await mkdir(join(repo, "apps", "web"), { recursive: true });
-  assert.equal(await outFor(join(repo, "apps", "web")), defaultOut(repo));
-  assert.equal(await outFor(repo), defaultOut(repo));
-  // Outside git: the folder itself
+  await writeFile(join(repo, "package.json"), JSON.stringify({ private: true, workspaces: ["apps/*"] }));
+  for (const name of ["admin", "web"]) {
+    await mkdir(join(repo, "apps", name), { recursive: true });
+    await writeFile(join(repo, "apps", name, "package.json"), JSON.stringify({ dependencies: { "react-router-dom": "6" } }));
+  }
+  assert.equal(await outFor(join(repo, "apps", "web")), defaultOut(repo, "apps/web"));
+  assert.equal(await outFor(join(repo, "apps", "admin")), defaultOut(repo, "apps/admin"), "two apps, two folders");
+  assert.equal(await outFor(repo), defaultOut(repo, "apps/admin"), "the root reads its first web workspace, and names its folder so");
+  assert.equal(await outFor(repo, "apps/web"), defaultOut(repo, "apps/web"), "--app");
+  assert.match(defaultOut(repo, "apps/web"), /vg-mono-[^/]+-apps-web$/);
+  // An app at the root, and one outside git: the folder's own name
   const plain = await mkdtemp(join(tmpdir(), "vg-plain-"));
+  await writeFile(join(plain, "package.json"), JSON.stringify({ devDependencies: { vite: "6" } }));
   assert.equal(await outFor(plain), defaultOut(plain));
   await rm(repo, { recursive: true, force: true });
   await rm(plain, { recursive: true, force: true });

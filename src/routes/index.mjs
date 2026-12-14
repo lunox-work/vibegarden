@@ -22,6 +22,14 @@ export async function readRoutes(repo, { app = null, readdir } = {}) {
   const files = await walk(found.dir, readdir ? { readdir } : {});
   const ctx = appContext(found.dir, files);
   ctx.aliases = await tsconfigAliases(ctx.read);
+  // The aliases a framework sets in a config it generates, which the app's
+  // own tsconfig only extends: SvelteKit's $lib, Nuxt's ~ and @ (its source
+  // at the root, or in app/ from Nuxt 4)
+  const framed = [];
+  if (found.frameworks.includes("sveltekit")) framed.push({ prefix: "$lib", exact: true, targets: ["src/lib"] }, { prefix: "$lib/", exact: false, targets: ["src/lib/"] });
+  if (found.frameworks.includes("nuxt")) for (const prefix of ["~/", "@/"]) framed.push({ prefix, exact: false, targets: ["app/", ""] });
+  for (const alias of framed) if (!ctx.aliases.some((a) => a.prefix === alias.prefix)) ctx.aliases.push(alias);
+  ctx.aliases.sort((a, b) => b.prefix.length - a.prefix.length);
   const prefix = found.rel ? `${found.rel}/` : "";
   const byPath = new Map();
   const used = [];

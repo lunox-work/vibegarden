@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { promisify } from "node:util";
 import { scanRepository } from "../src/scan.mjs";
-import { readLastChanges, readChanges, whoMade, commitUrl } from "../src/last-change.mjs";
+import { readLastChanges, readChanges, redirectFree, whoMade, commitUrl } from "../src/last-change.mjs";
 import { createGarden } from "../src/garden.mjs";
 
 const exec = promisify(execFile);
@@ -292,4 +292,44 @@ test("a Next.js layout dates the pages below its folder", async (t) => {
   ({ shared } = await readChanges(await scanRepository(app.root)));
   assert.equal(shared.get("/").file, "app/nav.tsx", "the root layout's nav is over every page");
   assert.equal(shared.get("/dashboard").file, "app/nav.tsx");
+});
+
+test("a Svelte, Vue or Astro page's imports are followed: shared code they show dates their pictures", async (t) => {
+  const app = await gitApp(t, {
+    "package.json": JSON.stringify({ name: "kit", devDependencies: { "@sveltejs/kit": "2", svelte: "5", vite: "6" } }),
+    "src/routes/+page.svelte": `<script>\n  import Card from "$lib/Card.svelte";\n</script>\n<Card />\n`,
+    "src/routes/about/+page.svelte": `<script lang="ts">\n  import Card from "../../lib/Card.svelte";\n  import { title } from "$lib/title";\n</script>\n<h1>{title}</h1><Card />\n`,
+    "src/lib/Card.svelte": "<div>card</div>\n",
+    "src/lib/title.ts": "export const title = 'About';\n",
+  });
+  await app.commit("Pages", "2026-11-01T10:00:00Z");
+  await app.append("src/lib/Card.svelte", "<!-- rounder -->\n");
+  await app.commit("A rounder card", "2026-12-01T10:00:00Z");
+  await app.append("src/lib/title.ts", "// about us\n");
+  await app.commit("About us", "2026-12-02T10:00:00Z");
+  const { pages, shared } = await readChanges(await scanRepository(app.root));
+  assert.equal(shared.get("/").file, "src/lib/Card.svelte", "the card both pages import");
+  assert.equal(shared.get("/about").file, "src/lib/Card.svelte");
+  assert.equal(pages.get("/about").file, "src/lib/title.ts", "a file only About imports is About's own");
+  assert.equal(pages.get("/").at, "2026-11-01T10:00:00.000Z");
+});
+
+test("a page none of whose code can move the browser needs no wait for a redirect", async (t) => {
+  const app = await gitApp(t, {
+    ...ROUTER_APP,
+    "src/pages/Home.tsx": `import { Button } from "../components/Button";\nimport { useLocation } from "react-router-dom";\nexport default function Home() { const location = useLocation(); return <Button />; }\n`,
+    "src/pages/Pricing.tsx": `import { useNavigate } from "react-router-dom";\nexport default function Pricing() { const navigate = useNavigate(); if (!session) navigate("/auth"); return null; }\n`,
+  });
+  await app.commit("Pages", "2026-11-01T10:00:00Z");
+  assert.deepEqual([...await redirectFree(await scanRepository(app.root))], ["/"], "a location read is no redirect");
+  // A hand-made router that reaches the history by a name it builds
+  await app.write("src/pages/Home.tsx", `export default function Home() { const go = (to, r) => history[r ? "replaceState" : "pushState"](null, "", to); setTimeout(() => go("/auth", true), 400); return null; }\n`);
+  assert.deepEqual([...await redirectFree(await scanRepository(app.root))], [], "pushState or replaceState, however reached");
+  await app.write("src/pages/Home.tsx", `import { useRouter } from "next/navigation";\nexport default function Home() { const r = useRouter(); r.push("/auth"); return null; }\n`);
+  assert.deepEqual([...await redirectFree(await scanRepository(app.root))], [], "a router held under any name");
+  await app.write("src/pages/Home.tsx", `export default function Home() { return null; }\n`);
+  assert.deepEqual([...await redirectFree(await scanRepository(app.root))], ["/"]);
+  // A guard in the app's frame: every page may be sent away
+  await app.write("src/App.tsx", ROUTER_APP["src/App.tsx"].replace("export default", `const Guard = () => <Navigate to="/auth" />;\nexport default`));
+  assert.deepEqual([...await redirectFree(await scanRepository(app.root))], []);
 });

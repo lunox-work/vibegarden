@@ -15,7 +15,7 @@
 // vibegarden({ bubble: false }) leaves it out. openSignin is how
 // a sign-in window opens (src/signin.mjs): a test passes its own, headless
 import { appLocation, BASE, createHost } from "./core.mjs";
-import { defaultOut } from "../suite-paths.mjs";
+import { outFor } from "../suite-paths.mjs";
 import { injectBubble } from "./inject.mjs";
 
 export default function vibegarden({ out = null, preview = false, bubble = true, openSignin = undefined } = {}) {
@@ -25,7 +25,7 @@ export default function vibegarden({ out = null, preview = false, bubble = true,
     apply: "serve",
     async configureServer(server) {
       const { repo, app } = await appLocation(server.config.root);
-      host = createHost({ repo, app, out: out ?? defaultOut(repo), preview: preview === true, openSignin });
+      host = createHost({ repo, app, out: out ?? await outFor(server.config.root), preview: preview === true, openSignin });
       server.middlewares.use((req, res, next) => {
         if (host.handleNode(req, res)) return;
         if (bubble !== false) injectBubble(req, res);

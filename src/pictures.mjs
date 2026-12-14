@@ -48,7 +48,9 @@ const PAGES_AT_ONCE = 4;
 export const pictureKey = (role, path) => `${role} ${path}`;
 // An app that checks its session once it has rendered sends a visitor to
 // sign in a moment after the page went quiet: a page is watched this long
-// from its load before its picture, the wait ending when it moves
+// from its load before its picture, the wait ending when it moves. A
+// target with wait: false (no code of its can redirect: redirectFree in
+// last-change.mjs) isn't
 export const REDIRECT_WAIT_MS = 800;
 // Pictures are JPEG at a quality that reads as PNG did, at a fraction of
 // its size; older PNG pictures still show
@@ -141,7 +143,10 @@ export const retryable = (p) => p?.status === "failed" && p.retry === true && (p
 // again, after the pages wanted for their own code
 // addresses: route path → an address for a pattern page, from the person's
 // own browsing (the bubble), used when no picture has one
-export function wantedPictures(graph, pictures, { roles = ["guest"], max = MAX_PICTURES, again = null, sessionAt = {}, shared = null, addresses = null } = {}) {
+// guesses: route path → addresses in the code (addressesInCode), tried
+// last, each once a journey (tried: pictureKey → the addresses tried); a
+// target from one carries guess: true
+export function wantedPictures(graph, pictures, { roles = ["guest"], max = MAX_PICTURES, again = null, sessionAt = {}, shared = null, addresses = null, guesses = null, tried = null } = {}) {
   if (!graph) return [];
   const all = [];
   // An address for a pattern page: where a picture of it was taken, its
@@ -169,7 +174,8 @@ export function wantedPictures(graph, pictures, { roles = ["guest"], max = MAX_P
       const url = !page.path.includes(":") ? page.path
         : pathOf(picture?.status === "captured" ? picture.url : null) ?? pathOf(capturedUrl.get(page.path)) ?? addresses?.get(page.path)
           ?? pathOf(picture?.url ?? page.evidence?.find((e) => e.kind === "browser" && e.url)?.url ?? anyUrl.get(page.path)) ?? null;
-      (own ? targets : later).push({ role, path: page.path, url, label: page.label });
+      const guess = url ? null : guesses?.get(page.path)?.find((g) => !tried?.get(pictureKey(role, page.path))?.has(g)) ?? null;
+      (own ? targets : later).push({ role, path: page.path, url: url ?? guess, label: page.label, ...(guess ? { guess: true } : {}) });
     }
     all.push(...[...targets, ...later].slice(0, max));
   }
@@ -427,7 +433,7 @@ export async function takePictures({ baseUrl, targets, out, root = null, setting
       await quiet.settle();
       // Still here a moment after it loaded? A session checked after the
       // first render may send it on yet
-      if (await movesBefore(page, loadedAt + REDIRECT_WAIT_MS)) await quiet.settle();
+      if (target.wait !== false && await movesBefore(page, loadedAt + REDIRECT_WAIT_MS)) await quiet.settle();
       const s = await snapshot(page);
       const failed = failureOf(s, answered.get(s.path), await notFound);
       if (failed) return { role, path: target.path, status: "failed", reason: failed, ...opened, ...(/^Answered HTTP 5/.test(failed) || failed === DEV_ERROR ? { retry: true } : {}), at };

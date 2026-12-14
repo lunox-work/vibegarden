@@ -1,6 +1,6 @@
 # Pictures that keep up, and the bubble on every dev server
 
-Status: built 14 December 2026 (unreleased): all five parts. A link from another journey gives its address in the next pass, which starts at once, not in the pass under way.
+Status: built 14 December 2026 (unreleased): all ten parts. A link from another journey gives its address in the next pass, which starts at once, not in the pass under way.
 
 The aim: a live garden's pictures follow what the person sees in their app, and the bubble is on the app's pages whichever dev server serves them. It closes the picture and bubble gaps in [known issues](../known-issues.md): shared code that retakes no page, pattern pages pictured only by a link, a picture taken before a sign-in redirect, a bubble on Vite alone, and a monorepo's two output folders. Owner and Collaborator journeys stay unpictured: picturing them would rest on a guess about who owns a record.
 
@@ -65,11 +65,31 @@ The bubble's script is one line, `<script src="/vibegarden/bubble.js" defer></sc
 
 A bare `vibegarden` in `apps/web` named its output after the app's folder (`~/.vibegarden/web`), the hosts after the repository's (`~/.vibegarden/<repo>`). The CLI now takes the repository's (`appLocation`), as the hosts and saved sign-ins do, so it lays the dev server's pictures over its tree. `--out` still wins.
 
+## 6. Svelte, Vue and Astro imports
+
+Imports were read from script files only. A `.svelte` or `.vue` file's `<script>` blocks and an Astro file's frontmatter are read too, so what such a page imports is its own or shared code as for any page. SvelteKit's `$lib` and Nuxt's `~/` and `@/`, which the framework sets in a config it generates, resolve without the app's tsconfig naming them.
+
+## 7. Addresses guessed from the code
+
+A pattern page that no link, no browsing and no earlier picture gave an address gets up to three guesses (`addressesInCode`, `src/code-addresses.mjs`): quoted paths in the app's code that fit the pattern (`"/events/42"`), then content files in the route's folder (`content/blog/hello.md`, `src/content/blog/`, and a blog's `posts/` or `_posts/`, for `/blog/:slug`). One guess a pass, each once a journey. A guess that opens the page is a picture like any other, observed. One that doesn't is dropped: no failure, nothing on the ground, the page pending as before, and one more pass tries the next.
+
+## 8. No wait where nothing can redirect
+
+The 800 ms wait (part 2) is skipped for a page none of whose code can move the browser (`redirectFree`): its own files, what they reach, the app's frame and its layouts (part 1), with no `navigate(`, `<Navigate`, `redirect(`, `useNavigate(` or `useRouter(` (a router held, under any name), `pushState` or `replaceState` mentioned at all, `router.push` or `replace`, `history.push` or `replace`, `location.assign` or `replace`, `location.href =`, `goto(` or `navigateTo(`. The check after the picture still runs on every page.
+
+## 9. A pages folder beside the app folder, and Nuxt
+
+A Next app with an `app/` folder and pages in `pages/` gets a plain deferred script in `pages/_document` too, behind the same `NODE_ENV` check (next/script there runs before the page only). Where there is no `_document`, `init` writes Next's own with the line in it. A pages folder holding only `api/` gets nothing. Nuxt serves its pages itself: `init` changes nothing and says to run a bare `vibegarden`, whose proxy carries the bubble; it no longer asks for a `vite.config`.
+
+## 10. An output folder per app
+
+Two apps in one monorepo shared an output folder. An app below the root now has its own, `~/.vibegarden/<repo>-<its path with dashes>` (`shop-apps-web`), the app as the scan picks it, so the CLI and a host started at the root or in the app agree (`outFor` in `src/suite-paths.mjs`). Saved sign-ins stay per repository: a browser shares a localhost's cookies across ports. A monorepo app's pictures are taken again once, in the new folder.
+
 ## Words
 
 | Where | Words |
 |---|---|
-| init's edits | "Added the Vibegarden bubble to app/layout.tsx"; a layout it can't change safely: "Couldn't add the bubble to app/layout.tsx safely: <reason>. Add these two lines yourself:" and the two lines |
+| init's edits | "Added the Vibegarden bubble to app/layout.tsx" (and "to pages/_document.tsx"), "Wrote pages/_document.tsx with the Vibegarden bubble"; a layout it can't change safely: "Couldn't add the bubble to app/layout.tsx safely: <reason>. Add these two lines yourself:" and the two lines (for a _document, "Add this line yourself, just before </body>:"); Nuxt: "Nuxt serves <app>'s pages itself, so /vibegarden can't go in its dev server. Run `vibegarden` beside your dev server instead: it keeps the garden live, with the bubble on your app's pages." |
 
 Nothing new on the garden: pages come into leaf, or stay pending with the reasons they have.
 

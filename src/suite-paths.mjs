@@ -1,9 +1,22 @@
 // Where an app's files are: its suite in the app, its output outside it
 import { stat } from "node:fs/promises";
 import { homedir } from "node:os";
-import { basename, dirname, join, relative, resolve } from "node:path";
+import { basename, dirname, join, relative, resolve, sep } from "node:path";
 
-export const defaultOut = (repo) => join(homedir(), ".vibegarden", basename(resolve(repo)));
+// The output folder: named after the repository, and for an app below its
+// root after the app's place in it too (shop-apps-web), so two apps in one
+// monorepo keep their pictures apart
+export const defaultOut = (repo, app = null) => join(homedir(), ".vibegarden", basename(resolve(repo)) + (app ? `-${app.split(/[\\/]+/).filter(Boolean).join("-")}` : ""));
+// The output folder of the app a folder holds, as the scan picks it (a
+// monorepo's root reads its first web workspace): the CLI and every live
+// host name it so, whichever folder they start in
+export async function outFor(folder, app = null) {
+  const { repo } = await appLocation(folder);
+  const { findApp } = await import("./routes/detect.mjs");
+  const found = await findApp(resolve(folder), app).catch(() => ({ dir: resolve(folder) }));
+  const rel = relative(repo, found.dir).split(sep).join("/");
+  return defaultOut(repo, rel && !rel.startsWith("..") ? rel : null);
+}
 // The app's own Vibegarden files: the agent's and the user's, whose
 // `settings` the garden reads (src/settings.mjs). Both live in the app's
 // .vibegarden folder when it has one, so they are reviewed and versioned with
@@ -41,8 +54,7 @@ export const VITE_CONFIGS = ["vite.config.ts", "vite.config.mts", "vite.config.j
 export const LOCKFILES = [["pnpm-lock.yaml", "pnpm"], ["yarn.lock", "yarn"], ["bun.lock", "bun"], ["bun.lockb", "bun"], ["package-lock.json", "npm"], ["npm-shrinkwrap.json", "npm"]];
 
 // The repository an app folder is in: the nearest folder above it with
-// .git, else the folder itself. The garden reads the app inside it, so a
-// monorepo's output is named after the repository, as the CLI's is
+// .git, else the folder itself. The garden reads the app inside it
 export async function appLocation(dir) {
   const app = resolve(dir);
   for (let at = app; ; at = dirname(at)) {

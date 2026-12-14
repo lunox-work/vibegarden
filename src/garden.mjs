@@ -26,7 +26,8 @@ import { buildGraph, routeResolver } from "./graph.mjs";
 import { areaOf } from "./journeys.mjs";
 import { loadSettings } from "./settings.mjs";
 import { defaultOut, suitePaths } from "./suite-paths.mjs";
-import { readChanges } from "./last-change.mjs";
+import { readChanges, redirectFree } from "./last-change.mjs";
+import { addressesInCode } from "./code-addresses.mjs";
 import { readIcon } from "./icon.mjs";
 import { borrowOff, savedRoles, sessionsDir } from "./signin.mjs";
 import { PICTURES_STAGE, applyPictures, borrowAim, dropShots, pictureKey, readPictures, retryable, stoppedAtSignin, takePictures as takePicturesInBrowser, wantedPictures, writePictures } from "./pictures.mjs";
@@ -82,12 +83,18 @@ export function timelineStep(tl, id, label, { detail = null, mark = false, onCha
 export const timelineView = (tl) => ({ run: tl.run, kind: tl.kind, fresh: tl.fresh, at: tl.at, now: performance.now() - tl.t0, steps: tl.steps.map((s) => ({ ...s })) });
 
 export function createGarden({
-  repo, app = null, out = defaultOut(repo), name = basename(repo), configRoles = [], readdir, onStage = () => {}, throttleMs = SNAPSHOT_MS,
+  repo, app = null, out = defaultOut(repo, app), name = basename(repo), configRoles = [], readdir, onStage = () => {}, throttleMs = SNAPSHOT_MS,
   appUrl = null, pictures: takeOwnPictures = process.env.VIBEGARDEN_PICTURES !== "0", takePictures = takePicturesInBrowser, pictureDelayMs = PICTURE_DELAY_MS, pictureRetryMs = PICTURE_RETRY_MS,
   sessionsPollMs = SESSIONS_POLL_MS, timings = false,
 } = {}) {
   repo = resolve(repo);
   let scan = null, paths = null, settings = {}, settingProblems = [], changes = null, icon = null;
+  // The pages whose code can't redirect: no wait before their picture
+  let stillPages = new Set();
+  // Addresses for pattern pages in the code, and those tried as guesses
+  // that didn't open the page (pictureKey → addresses)
+  let codeGuesses = new Map();
+  const guessesTried = new Map();
   // The role config's journeys, then each saved sign-in it doesn't name
   let journeys = configRoles;
   // The names with a saved sign-in: a signed-in user's journey without one
@@ -210,6 +217,8 @@ export function createGarden({
   async function readCode(tl = null) {
     scan = await timed(tl, "routes", "Reading the routes", () => scanRepository(repo, { app, readdir }), (s) => `${s.routes.length} pages · ${s.filesScanned} files`);
     icon = await readIcon(scan.app ? join(repo, scan.app) : repo).catch(() => null);
+    stillPages = await redirectFree(scan);
+    codeGuesses = await addressesInCode(scan);
     changes = await timed(tl, "git", "Reading git history (last change, code behind)", () => readChanges(scan), (c) => `${c?.pages?.size ?? 0} pages dated · ${c?.behind?.size ?? 0} with code behind · ${c?.shared?.size ?? 0} with shared code`);
   }
 
@@ -304,15 +313,16 @@ export function createGarden({
       // A sign-in saved during this pass ends it: what is left is taken in
       // the next pass, with the new sign-in
       const epoch = signinEpoch, outdated = () => epoch !== signinEpoch;
-      const wanted = wantedPictures(graph, pictures, { roles: ["guest", ...Object.keys(sessions)].filter((r) => accounts.has(r) || r === "guest"), again: stale, sessionAt, shared: changes?.shared, addresses });
+      const wanted = wantedPictures(graph, pictures, { roles: ["guest", ...Object.keys(sessions)].filter((r) => accounts.has(r) || r === "guest"), again: stale, sessionAt, shared: changes?.shared, addresses, guesses: codeGuesses, tried: guessesTried });
       const asked = (t) => Number(!first.has(pictureKey(t.role, t.path)));
-      const targets = wanted.sort((a, b) => asked(a) - asked(b));
+      const targets = wanted.sort((a, b) => asked(a) - asked(b)).map((t) => ({ ...t, wait: !stillPages.has(t.path) }));
       first.clear();
       if (!targets.some((t) => t.url)) { step(tl, "pictures-none", "Pictures: every page has a current one", { mark: true }); return; }
       const asking = step(tl, "app", "Waiting for the app to answer", { detail: baseUrl });
       if (!(await answers(baseUrl))) { asking.done(`not answering at ${baseUrl}: trying again in ${seconds(pictureRetryMs)}`); log(`pictures: the app isn't answering at ${baseUrl}`, "warn"); schedulePictures(pictureRetryMs); return; }
       asking.done();
       stale.clear();
+      const guessing = new Map(targets.filter((t) => t.guess).map((t) => [pictureKey(t.role, t.path), t.url]));
       log(`pictures: ${targets.length} pages at ${baseUrl}: ${targets.map((t) => `${t.role} ${t.url ?? `${t.path} (no address yet)`}`).join(", ")}`);
       let writing = Promise.resolve(), writeWaiting = false;
       const drops = [];
@@ -360,6 +370,15 @@ export function createGarden({
           if (lap !== null) { const now = performance.now(); laps.push({ path: entry.path, ms: now - lap }); lap = now; }
           log(`picture ${entry.role} ${entry.path}: ${entry.status}${entry.reason ? ` (${entry.reason})` : entry.landed ? ` to ${entry.landed}` : ""}`, entry.status === "failed" ? "warn" : "info");
           const key = pictureKey(entry.role, entry.path), before = pictures.get(key);
+          // An address guessed from the code that didn't open the page:
+          // no trace, and the next guess in a later pass
+          const guessed = guessing.get(key);
+          if (guessed && entry.status !== "captured") {
+            if (!guessesTried.has(key)) guessesTried.set(key, new Set());
+            guessesTried.get(key).add(guessed);
+            log(`guess ${guessed} for ${entry.role} ${entry.path} didn't open it`);
+            return;
+          }
           // A page this journey opened once and is stopped at sign-in now:
           // its sign-in ran out (signinOf)
           if (entry.status === "captured") openedOnce.add(key);
@@ -388,6 +407,8 @@ export function createGarden({
       // page in a journey that had none: one more pass takes it there
       const gotAddress = targets.some((t) => !t.url && !pictures.has(pictureKey(t.role, t.path)) && [...pictures.values()].some((p) => p.path === t.path && p.status === "captured" && p.url));
       if (gotAddress && !gone()) { log("pictures: a pattern page has an address from another journey"); again = true; }
+      // A guess that didn't open its page: the next one, while any are left
+      else if (!gone() && [...guessing.keys()].some((key) => !pictures.has(key))) again = true;
       await writing;
       if (!gone()) step(tl, "pictures-done", "Pictures done", { mark: true });
     })().catch((error) => {
@@ -490,6 +511,7 @@ export function createGarden({
     settingProblems = [];
     pictures = new Map();
     addresses = new Map();
+    guessesTried.clear();
     openedOnce.clear();
     stale.clear();
     pictureStage = null;
