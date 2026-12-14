@@ -430,7 +430,7 @@ function lensProject(gx, gz) {
 // The grass's paths for where the lens is: made again only when it has
 // moved, so a lawn at rest costs nothing to keep
 function lawnGrass(lawn) {
-  if (lawn.grassA === lensA) return lawn;
+  if (lawn.fleckPaths && lawn.grassA === lensA) return lawn;
   lawn.grassA = lensA;
   const blades = [new Path2D(), new Path2D(), new Path2D(), new Path2D()], flecks = [new Path2D(), new Path2D()], shade = new Path2D();
   for (const f of lawn.flecks) {

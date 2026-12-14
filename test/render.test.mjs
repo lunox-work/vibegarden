@@ -384,8 +384,6 @@ test("#open=<node id> opens that page, in its own journey, from a saved file and
   await writeFile(file, renderHtml(graph));
   const url = pathToFileURL(file).href;
   const { page, errors } = await newPage(t);
-  await page.addInitScript(() => { const was = CanvasRenderingContext2D.prototype.stroke; CanvasRenderingContext2D.prototype.stroke = function (...a) { try { return was.apply(this, a); } catch (e) { console.log("DBG " + typeof a[0] + " " + String(a[0]) + " " + new Error().stack); throw e; } }; });
-  page.on("console", (m) => { if (m.text().startsWith("DBG")) process.stderr.write(m.text() + "\n"); });
   // A page in a journey the viewer doesn't open on
   await page.goto(`${url}#open=${encodeURIComponent("p:guest:/pricing")}`);
   await modeIs(page, "replay");
