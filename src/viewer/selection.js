@@ -20,6 +20,9 @@ function choose(id, { during = null } = {}) {
 const DRAWER_OUT_MS = 200;
 function go(id) {
   if (!model || model.empty || !model.byId.has(id)) return;
+  // An open page belongs to its tree: back from it is that tree, not the
+  // whole garden
+  setGardenView(false);
   replay = buildReplay(id);
   select(id);
   setMode("replay");
@@ -37,7 +40,7 @@ function select(id) {
   if (page !== prevPage && page) {
     const oldChain = prevPage ? chainOf(prevPage) : [], chain = chainOf(page);
     const shared = chain.filter((n) => oldChain.includes(n)).pop();
-    const fromArc = shared ? shared.arc1 : 0, tip = chain[chain.length - 1];
+    const fromArc = shared ? shared.arc1 : chainStart(chain), tip = chain[chain.length - 1];
     selFx = { t0: performance.now(), from: fromArc, dur: clamp((tip.arc1 - fromArc) * 2.4, 280, 720), old: oldChain.filter((n) => !chain.includes(n)) };
   } else if (!page) selFx = null;
   for (const n of model.branches) {
@@ -59,7 +62,8 @@ function select(id) {
 // A role's label is the joined name, so it never stands in for the state
 const journeyUser = (r) => r.user ?? roleUser({ name: r.name, kind: r.kind }), journeyState = (r) => r.state ?? roleState({ name: r.name, kind: r.kind });
 const lastState = new Map();
-const pickJourney = (name) => { keepJourney(name); if (name !== role) morph(() => setRole(name)); };
+// In a garden, picking one flies into its tree (garden.js)
+const pickJourney = (name) => { keepJourney(name); if (garden) enterTree(name); else if (name !== role) morph(() => setRole(name)); };
 function renderJourneys() {
   const box = $("role"), current = graph.roles.find((r) => r.name === role);
   const axis = box.contains(document.activeElement) ? document.activeElement.closest("[data-axis]")?.dataset.axis : null;
@@ -96,12 +100,30 @@ function renderJourneys() {
     row("user", "Who", userChoices, who, (u) => pickJourney(lastState.get(u) ?? theirs(u)[0].name)),
     row("state", "State", stateChoices, role, pickJourney),
   );
+  // Out to every journey's tree at once
+  if (garden) {
+    const out = el("button", "garden-out", "Whole garden");
+    out.type = "button";
+    out.title = "See every journey's tree";
+    out.setAttribute("aria-pressed", String(gardenView));
+    out.onclick = () => { if (mode === "replay") setMode("tree"); leaveTree(); };
+    box.append(out);
+  }
   if (axis) (box.querySelector(`[data-axis="${axis}"] select`) ?? box.querySelector("select"))?.focus();
 }
 
-function setRole(name) {
+// keep: a move within the garden (enterTree). The trees there have grown
+// already, so this one doesn't grow again, and the camera stays where it is
+// on screen, only counted from the new tree's place
+function setRole(name, { keep = false } = {}) {
+  const at0 = anchorAt();
+  if (name !== role) forgetTree(role);
   role = name;
   model = buildModel(role);
+  // Grown afresh, the garden is laid out afresh: its cells as big as its
+  // trees need now, not as big as they once were (layoutGarden)
+  if (!keep && garden) garden.cell = 0;
+  layoutGarden();
   reshapeFx = null;
   buildSections();
   selected = null; selFx = null; replay = null;
@@ -111,7 +133,8 @@ function setRole(name) {
   const rs = graph.roles.find((r) => r.name === role);
   $("stageNote").textContent = rs?.reason ? `${rs.reason}.` : "";
   renderJourneys();
-  growStart = performance.now();
+  // A tree grown afresh grows, garden and all: no tree there is moving
+  if (!keep) { growStart = performance.now(); for (const t of garden?.trees ?? []) t.fx = null; }
   buildPoints();
   setMode("tree");
   renderOutline();
@@ -119,6 +142,7 @@ function setRole(name) {
   renderDetail();
   userMovedCamera = false;
   camAnim = null;
-  Object.assign(cam, fitView());
+  if (keep) { const at1 = anchorAt(); cam.x += at0.x - at1.x; cam.y += at0.y - at1.y; }
+  else Object.assign(cam, treeView());
   positionPoints();
 }

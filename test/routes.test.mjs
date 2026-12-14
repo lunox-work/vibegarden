@@ -160,7 +160,7 @@ test("SvelteKit, Nuxt and Astro read their page files", async (t) => {
   assert.deepEqual(paths(await readRoutes(svelte)), ["/", "/blog/:rest*", "/projects/:id"]);
   const nuxt = await repo(t, { "package.json": pkg("nuxt"), "pages/index.vue": "", "pages/users/[id].vue": "", "pages/(admin)/audit.vue": "" });
   assert.deepEqual(paths(await readRoutes(nuxt)), ["/", "/audit", "/users/:id"]);
-  const astro = await repo(t, { "package.json": pkg("astro"), "src/pages/index.astro": "", "src/pages/blog/[...slug].md": "", "src/pages/rss.xml.ts": "", "src/pages/_draft.astro": "" });
+  const astro = await repo(t, { "package.json": pkg("astro"), "src/pages/index.astro": "", "src/pages/blog/[...slug].md": "", "src/pages/rss.xml.ts": "", "src/pages/_draft.astro": "", "src/pages/404.astro": "", "src/pages/500.md": "" });
   assert.deepEqual(paths(await readRoutes(astro)), ["/", "/blog/:slug*"]);
 });
 

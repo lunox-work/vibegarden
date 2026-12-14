@@ -108,7 +108,7 @@ export function cleanNote(note) {
   const part = cleanPart(note.part), text = typeof note.text === "string" ? note.text.trim().slice(0, NOTE_TEXT) : "";
   if (!part || !text || typeof note.node !== "string" || note.node.length > 400) return null;
   const size = PICTURE_SIZES.includes(note.size) ? note.size : "desktop";
-  const shot = typeof note.shot === "string" && /^shots\/[\w.-]+\.png$/.test(note.shot) ? note.shot : null;
+  const shot = typeof note.shot === "string" && /^shots\/[\w.-]+\.(?:png|jpe?g)$/.test(note.shot) ? note.shot : null;
   // Picked on the live page (src/viewer/frame.js): when, in place of a picture
   const live = !shot && typeof note.live === "string" && note.live.length <= 40 && noteDate(note.live) ? new Date(note.live).toISOString() : null;
   return { node: note.node, size, part, text, shot, ...(live ? { live } : {}) };

@@ -2,10 +2,11 @@
 //
 //   /vibegarden/         the viewer, live (renderHtml with an event stream)
 //   /vibegarden/events   the snapshots, as server-sent events
-//   /vibegarden/media/… the pages' pictures from the output folder
+//   /vibegarden/media/… the pages' pictures from the output folder, and their parts
 //   /vibegarden/status.json   how many pages, or the stage while it grows, for the bubble
 //   /vibegarden/bubble.js   the bubble the Vite plugin puts on the app's pages
-//   /vibegarden/mend/…  a fallen branch mended: Sign in, Try again (mend.mjs)
+//   /vibegarden/mend/…  a fallen branch mended: Sign in, Cancel, Try again (mend.mjs)
+//   /vibegarden/signin/… this browser's own sign-in, taken with no click (take.mjs)
 //
 // Dev only, and only to this machine: a request is answered when it comes
 // from a loopback address with a Host of localhost, 127.0.0.1 or [::1], so
@@ -33,12 +34,18 @@ import { devMode, devToolsOn, watchViewer } from "./dev.mjs";
 import { createDevTools, DEV_HEADER } from "./dev-tools.mjs";
 import { createFrameProxy } from "./frame.mjs";
 import { createMend, MEND_HEADER } from "./mend.mjs";
+import { createTake, TAKE_HEADER, TAKE_MAX } from "./take.mjs";
+import { borrowOff } from "../signin.mjs";
 import { resolveParts } from "../elements.mjs";
 
 export const BASE = "/vibegarden";
 export const PREVIEW_NOTICE = "Anyone with this preview link can see this garden.";
 const MEDIA = /^media\/(shots\/[\w.-]+)$/;
 const TYPES = { ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp" };
+// A picture's parts, beside it (partsFileOf in src/pictures.mjs): fetched
+// when a page's Edit page opens, never carried by a snapshot
+const PARTS_FILE = /\.parts\.json$/;
+const typeOf = (file) => (PARTS_FILE.test(file) ? "application/json; charset=utf-8" : TYPES[extname(file).toLowerCase()]);
 const HEARTBEAT_MS = 25000;
 
 import { isLoopbackAddress, isLoopbackHost } from "./forward.mjs";
@@ -51,7 +58,10 @@ async function openMedia(out, decision, range) {
   const file = await stat(path);
   if (!file.isFile()) throw new Error("Not a file");
   const { size } = file;
-  const headers = { "content-type": decision.contentType, "content-length": size, "cache-control": "no-store", "accept-ranges": "bytes" };
+  // A live picture's name carries its pass, so it never changes: kept by
+  // the browser, and a tree opened again loads none of them twice
+  const kept = /^shots\/live-[^/]+$/.test(decision.file);
+  const headers = { "content-type": decision.contentType, "content-length": size, "cache-control": kept ? "private, max-age=31536000, immutable" : "no-store", "accept-ranges": "bytes" };
   const match = /^bytes=(\d*)-(\d*)$/.exec(range ?? "");
   if (!match || (!match[1] && !match[2])) return { status: 200, headers, path };
   const start = match[1] ? Number(match[1]) : Math.max(0, size - Number(match[2]));
@@ -71,7 +81,7 @@ const NOISE = /(?:^|[\\/])(?:node_modules|\.git|\.next|dist|build|\.turbo|\.cach
 
 export function createHost({
   repo, app = null, out, garden = null, batchMs = 50,
-  agentOptions = process.env.VIBEGARDEN_AGENTS === "1" ? {} : null, appUrl, preview = false, openSignin = undefined,
+  agentOptions = process.env.VIBEGARDEN_AGENTS === "1" ? {} : null, appUrl, preview = false, openSignin = undefined, signinOpens = undefined,
 } = {}) {
   // Its own pictures only of an app on this machine: never in a builder's preview
   const working = devMode() && !preview;
@@ -156,7 +166,34 @@ export function createHost({
   // A fallen branch mended from the garden (mend.mjs): never in a
   // builder's preview, which has no window to open on this machine
   const mend = preview ? null : createMend({ repo, garden, openSignin, push: () => { for (const s of streams) s.write(`data: ${JSON.stringify({ stage: garden.stage, notice, mend: mend.state })}\n\n`); } });
-  const eventOf = (s) => `data: ${JSON.stringify({ seq: s.seq, stage: s.stage, notice, graph: s.graph, picturing: s.picturing ?? null, ...(traffic ? { traffic } : {}), ...(dev ? { dev: dev.id } : {}), ...(mend?.state ? { mend: mend.state } : {}), ...timings() })}\n\n`;
+  // This browser's own sign-in (take.mjs): never in a builder's preview,
+  // whose visitors aren't the person at this machine
+  const take = preview || process.env.VIBEGARDEN_BORROW === "0" ? null : createTake({ repo, garden, opens: signinOpens });
+  // The page's tokens ride on every snapshot too: a dev server restarted
+  // under an open page has new ones, and the page picks them up from the
+  // stream it reconnects to (which a page on another site can't read), so
+  // its Sign in and this browser's sign-in keep working without a reload
+  const tokens = () => {
+    const t = { ...(take ? { take: take.token } : {}), ...(mend ? { mend: mend.token } : {}), ...(agents ? { agents: agents.token } : {}) };
+    return Object.keys(t).length ? { tokens: t } : {};
+  };
+  // The graph is the bulk of a snapshot, and most snapshots in a picture
+  // pass only move the page being pictured: it is written out once per
+  // graph, and sent on a stream only when that stream doesn't have it yet
+  // (the viewer keeps its tree through a snapshot without one)
+  const graphText = new WeakMap();
+  const textOf = (graph) => {
+    if (!graph) return "null";
+    let text = graphText.get(graph);
+    if (text === undefined) graphText.set(graph, (text = JSON.stringify(graph)));
+    return text;
+  };
+  const eventOf = (s, sent = null) => {
+    const rest = JSON.stringify({ seq: s.seq, stage: s.stage, notice, picturing: s.picturing ?? null, ...(traffic ? { traffic } : {}), ...(dev ? { dev: dev.id } : {}), ...(mend?.state ? { mend: mend.state } : {}), ...tokens(), ...timings() });
+    if (sent && sent.has && sent.graph === s.graph) return `data: ${rest}\n\n`;
+    if (sent) { sent.has = true; sent.graph = s.graph; }
+    return `data: {"graph":${textOf(s.graph)},${rest.slice(1)}\n\n`;
+  };
 
   function route({ method, path, host, address }) {
     if (path !== BASE && !path.startsWith(BASE + "/")) return null;
@@ -168,8 +205,10 @@ export function createHost({
     const devAction = devTools && /^\/dev\/([a-z]+)$/.exec(rest)?.[1];
     if (devAction) return { type: "dev", action: devAction, method };
     if (rest === "/parts" && frames) return method === "POST" ? { type: "parts" } : { type: "not-allowed" };
-    const mendAction = mend && /^\/mend\/(signin|retry)$/.exec(rest)?.[1];
+    const mendAction = mend && /^\/mend\/(signin|retry|cancel)$/.exec(rest)?.[1];
     if (mendAction) return { type: "mend", action: mendAction, method };
+    const takeAction = take && /^\/signin\/(take|drop)$/.exec(rest)?.[1];
+    if (takeAction) return { type: "take", action: takeAction, method };
     if (method !== "GET" && method !== "HEAD") return { type: "not-allowed" };
     if (rest === "" || rest === "/" || rest === "/index.html") return { type: "page" };
     if (rest === "/events" || rest === "/events/") return { type: "events" };
@@ -180,17 +219,32 @@ export function createHost({
       let decoded;
       try { decoded = decodeURIComponent(rest.slice(1)); } catch { return { type: "missing" }; }
       const file = MEDIA.exec(decoded)?.[1];
-      const contentType = file && TYPES[extname(file).toLowerCase()];
+      const contentType = file && typeOf(file);
       if (contentType) return { type: "file", file, contentType };
     }
     return { type: "missing" };
   }
 
+  // The port the app itself answers on: a garden on another (the proxy's)
+  // can't read what a sign-in that leaves the app brings back there
+  const appPort = async () => {
+    const at = await Promise.resolve(garden.appAddress?.()).catch(() => null);
+    if (!at) return null;
+    try { const u = new URL(at); return u.port || (u.protocol === "https:" ? "443" : "80"); } catch { return null; }
+  };
   const page = async () => renderHtml((await Promise.all([firstGraph(), trafficReady]))[0], {
-    traffic, live: { events: `${BASE}/events`, media: `${BASE}/media/`, ...(frames ? { frame: `${BASE}/frame`, parts: `${BASE}/parts` } : {}), ...(agents ? { agents: { url: `${BASE}/agent`, token: agents.token } } : {}), ...(mend ? { mend: { url: `${BASE}/mend/`, token: mend.token, header: MEND_HEADER } } : {}), ...(dev ? { dev: dev.id } : {}), ...(devTools ? { devTools: { url: `${BASE}/dev/`, token: devTools.token, header: DEV_HEADER, lab: devTools.lab } } : {}) },
+    traffic, live: { events: `${BASE}/events`, media: `${BASE}/media/`, ...(frames ? { frame: `${BASE}/frame`, parts: `${BASE}/parts` } : {}), ...(agents ? { agents: { url: `${BASE}/agent`, token: agents.token } } : {}), ...(mend ? { mend: { url: `${BASE}/mend/`, token: mend.token, header: MEND_HEADER } } : {}), ...(take ? { take: { url: `${BASE}/signin/`, token: take.token, header: TAKE_HEADER, appPort: await appPort() } } : {}), ...(dev ? { dev: dev.id } : {}), ...(devTools ? { devTools: { url: `${BASE}/dev/`, token: devTools.token, header: DEV_HEADER, lab: devTools.lab } } : {}) },
   });
   // Answers at once, even while the garden is still growing
-  const statusBody = async () => JSON.stringify(status({ graph: garden.graph, stage: garden.stage }));
+  // While a sign-in is wanted, where the bubble hands this browser's over:
+  // for the first signed-in user, and for another that holds a copy
+  // already (take.mjs), unless the person said not to use it
+  const statusBody = async () => {
+    const aim = take ? garden.borrowAim?.() : null;
+    const also = take ? (garden.graph?.roles ?? []).filter((r) => r.borrowed && r.name !== aim?.who && garden.borrowAim?.(r.name)).map((r) => r.name) : [];
+    const offer = (aim || also.length) && !(await borrowOff(repo).catch(() => false)) ? { url: `${BASE}/signin/`, header: TAKE_HEADER, token: take.token, ...(also.length ? { also } : {}) } : null;
+    return JSON.stringify(status({ graph: garden.graph, stage: garden.stage, signin: aim?.who ?? null, take: offer }));
+  };
   const readBubble = () => readFile(new URL("../viewer/bubble.js", import.meta.url), "utf8").then((code) => code.replace("__VIBEGARDEN_FONT__", fontUrl()));
   const bubbleBody = () => (dev ? readBubble() : (bubbleScript ??= readBubble()));
   let bubbleScript = null;
@@ -235,6 +289,15 @@ export function createHost({
       })().then(({ status, body }) => send(status, "application/json; charset=utf-8", JSON.stringify(body)), () => send(500, "application/json; charset=utf-8", JSON.stringify({ ok: false })));
       return true;
     }
+    if (decision.type === "take") {
+      (async () => {
+        let size = 0;
+        const chunks = [];
+        for await (const chunk of req) { size += chunk.length; if (size > TAKE_MAX) return { status: 413, body: { ok: false } }; chunks.push(chunk); }
+        return take.respond({ method: req.method, action: decision.action, header: (name) => req.headers[name], origin: `${req.socket?.encrypted ? "https" : "http"}://${req.headers.host}`, text: Buffer.concat(chunks).toString("utf8") });
+      })().then(({ status, body }) => send(status, "application/json; charset=utf-8", JSON.stringify(body)), () => send(500, "application/json; charset=utf-8", JSON.stringify({ ok: false })));
+      return true;
+    }
     if (decision.type === "page") { page().then((html) => send(200, "text/html; charset=utf-8", html), () => send(TEXT.failed[0], "text/plain; charset=utf-8", TEXT.failed[1])); return true; }
     if (decision.type === "status") { statusBody().then((body) => send(200, "application/json; charset=utf-8", body), () => send(TEXT.failed[0], "text/plain; charset=utf-8", TEXT.failed[1])); return true; }
     if (decision.type === "parts") {
@@ -261,7 +324,8 @@ export function createHost({
     if (req.method === "HEAD") { send(200, type); return true; }
     res.writeHead(200, { "content-type": type, "cache-control": "no-store", connection: "keep-alive", "x-accel-buffering": "no" });
     res.write("retry: 2000\n\n");
-    const off = garden.subscribe((snapshot) => res.write(eventOf(snapshot)));
+    const sent = {};
+    const off = garden.subscribe((snapshot) => res.write(eventOf(snapshot, sent)));
     const beat = setInterval(() => res.write(": still here\n\n"), HEARTBEAT_MS);
     const stream = {
       write: (text) => res.write(text),
@@ -296,6 +360,11 @@ export function createHost({
     if (decision.type === "mend") {
       const text = await request.text().catch(() => "");
       const { status, body } = text.length > MEND_MAX ? { status: 413, body: { ok: false } } : await mend.respond({ method: request.method, action: decision.action, header: (name) => request.headers.get(name), text }).catch(() => ({ status: 500, body: { ok: false } }));
+      return new Response(JSON.stringify(body), { status, headers: headers("application/json; charset=utf-8") });
+    }
+    if (decision.type === "take") {
+      const text = await request.text().catch(() => "");
+      const { status, body } = text.length > TAKE_MAX ? { status: 413, body: { ok: false } } : await take.respond({ method: request.method, action: decision.action, header: (name) => request.headers.get(name), origin: `${url.protocol}//${request.headers.get("host") ?? url.host}`, text }).catch(() => ({ status: 500, body: { ok: false } }));
       return new Response(JSON.stringify(body), { status, headers: headers("application/json; charset=utf-8") });
     }
     if (decision.type === "page") {
@@ -334,7 +403,8 @@ export function createHost({
       start(controller) {
         const write = (text) => controller.enqueue(encoder.encode(text));
         write("retry: 2000\n\n");
-        const off = garden.subscribe((snapshot) => write(eventOf(snapshot)));
+        const sent = {};
+        const off = garden.subscribe((snapshot) => write(eventOf(snapshot, sent)));
         const beat = setInterval(() => write(": still here\n\n"), HEARTBEAT_MS);
         const close = () => { cleanup(); controller.close(); };
         const stream = { write, close };
@@ -364,7 +434,7 @@ export function createHost({
   }
 
   return {
-    garden, route, handleNode, handleWeb, changed, watchFolder, mend,
+    garden, route, handleNode, handleWeb, changed, watchFolder, mend, take,
     // A line every open page shows in its footer ("Your app isn't running at :5173")
     setNotice(text) {
       text = text ?? (preview ? PREVIEW_NOTICE : null);

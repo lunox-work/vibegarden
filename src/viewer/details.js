@@ -144,6 +144,8 @@ const signinName = (r) => (r.kind === "context" ? String(r.user ?? "member").toL
 const SIGNIN_NEXT = (name) => (LIVE?.mend ? "Sign in once: the garden then pictures this journey's pages." : `Sign in once with vibegarden signin ${name}: the garden then pictures this journey's pages.`);
 function nextStep(node) {
   const r = graph.roles.find((x) => x.name === node.role) ?? { name: node.role };
+  // A journey that needs a sign-in: every pending page of it waits for that
+  if (node.status !== "observed" && needsSignin(r)) return SIGNIN_NEXT(signinName(r));
   // Sent to another page: Note, below, says where
   if (node.status === "blocked" && node.reason && node.reason !== "Sign-in gate") return null;
   if (node.status === "source-only") {

@@ -1,5 +1,8 @@
 // ---------- Point and ask -------------------------------------------------------------------------
-// A page picture carries a map of its parts (evidence.elements, per size).
+// A page picture carries a map of its parts (evidence.elements, per size):
+// inside a saved file, and in a live garden a file beside the picture
+// (evidence.parts), fetched when Edit page opens over it, so no snapshot
+// carries every page's parts.
 // Pressing Point and ask makes the picture pickable: the smallest part under
 // the pointer is outlined and named, a click pins it with a numbered note,
 // and the notes strip turns every note into one request, copied or handed
@@ -34,15 +37,39 @@ const notePlace = (n) => notes.indexOf(n) + 1;
 const readyNotes = () => notes.map((n) => cleanNote(n)).filter(Boolean);
 const notesRequest = () => notesPrompt(promptCtx, readyNotes(), { at: graph.generatedAt });
 
-// The picture a page frame shows at the chosen size, and its parts
+// The picture a page frame shows at the chosen size, and its parts: those
+// it carries, or those fetched from their file (pending until they are)
+const partsFetched = new Map();
 function partsFor(node) {
   const { shot } = sizedShot(node);
   if (!shot) return null;
   const ev = node.evidence?.find((e) => e.screenshot === shot || Object.values(e.profiles ?? {}).includes(shot));
+  const inside = ev?.elements?.[screenSize] ?? null, file = ev?.parts?.[screenSize];
+  const fetched = !inside && LIVE && typeof file === "string" && /^shots\/[\w.-]+\.parts\.json$/.test(file) ? file : null;
   return {
-    shot, map: cleanElements(ev?.elements?.[screenSize] ?? null),
+    shot, map: cleanElements(inside ?? (fetched ? partsFetched.get(fetched)?.map ?? null : null)),
+    pending: fetched && !partsFetched.get(fetched)?.done ? fetched : null,
     why: "No parts were recorded for this picture.",
   };
+}
+// A picture's parts from their file, once a session: relative to the
+// page's base, the garden's media. The view takes them if it still shows
+function fetchParts(view) {
+  const file = view.pending;
+  let got = partsFetched.get(file);
+  if (!got) {
+    got = { done: false, map: null };
+    got.ready = fetch(file).then((r) => (r.ok ? r.json() : null)).catch(() => null).then((raw) => { got.map = cleanElements(raw); got.done = true; });
+    partsFetched.set(file, got);
+  }
+  got.ready.then(() => {
+    if (partsView !== view || !view.layer.isConnected) return;
+    view.pending = null;
+    view.map = got.map;
+    if (pointing && !view.map) view.frame.append(el("p", "frame-note parts-note", view.why));
+    drawParts(view);
+    view.layout();
+  });
 }
 
 // Where the picture is drawn inside its frame: object-fit contain, pinned
@@ -89,8 +116,10 @@ function attachParts(frame, img, node) {
   const found = partsFor(node);
   if (!found) return;
   const view = { node, frame, layer: el("div", "parts"), ...found, hover: null, rect: () => pictureRect(img), vp: () => [img.naturalWidth || 1, img.naturalHeight || 1] };
-  if (pointing && !found.map) frame.append(el("p", "frame-note parts-note", found.why));
+  if (pointing && !found.map && !found.pending) frame.append(el("p", "frame-note parts-note", found.why));
   mountParts(view);
+  // Fetched for Edit page, or for a note's Wider part
+  if (found.pending && (pointing || notesHere(view).length)) fetchParts(view);
   if (img.complete) requestAnimationFrame(view.layout); else img.addEventListener("load", view.layout, { once: true });
 }
 

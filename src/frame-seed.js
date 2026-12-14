@@ -4,6 +4,10 @@
 //     put in place once, the first time this journey's frame opens
 //   - A change the app makes to one of those keys (a refreshed session) goes
 //     back to the frame proxy, which writes it into the saved sign-in
+//   - A sign-in copied from the person's own browser is put in place again
+//     whenever the copy changes, sends nothing back, and never renews: a
+//     request that would (a refresh grant) fails here as if offline, so the
+//     person's own session is never rotated from under them
 //   - The garden hears that the app's page started, and each move to
 //     another address, through postMessage to its own origin alone
 //   - Asked by the garden, it answers with the parts on screen (Edit page)
@@ -17,13 +21,31 @@
   const MARK = "__vibegarden_seeded";
   const store = window.localStorage;
   const keys = new Set((config.storage ?? []).map((e) => e.name));
-  if (config.post) {
+  if (config.seed) {
     try {
-      if (!store.getItem(MARK)) {
+      const had = store.getItem(MARK);
+      if (config.seed === "1" ? !had : had !== config.seed) {
         for (const { name, value } of config.storage) store.setItem(name, value);
-        store.setItem(MARK, "1");
+        store.setItem(MARK, config.seed);
       }
     } catch {}
+  }
+  if (config.renew === false) {
+    const renewal = (url, body) => /[?&]grant_type=refresh_token\b/.test(String(url)) || (typeof body === "string" && (/(?:^|&)grant_type=refresh_token\b/.test(body) || /"grant_type"\s*:\s*"refresh_token"/.test(body)));
+    const fetched = window.fetch;
+    window.fetch = function (input, init) {
+      const url = typeof input === "string" ? input : input?.url ?? String(input);
+      const method = String(init?.method ?? input?.method ?? "GET").toUpperCase();
+      if (method === "POST" && renewal(url, init?.body)) return Promise.reject(new TypeError("Failed to fetch"));
+      return fetched.apply(this, arguments);
+    };
+    const xhr = XMLHttpRequest.prototype, open = xhr.open, send = xhr.send, asked = new WeakMap();
+    xhr.open = function (method, url) { asked.set(this, { method: String(method).toUpperCase(), url }); return open.apply(this, arguments); };
+    xhr.send = function (body) {
+      const a = asked.get(this);
+      if (a?.method === "POST" && renewal(a.url, body)) { setTimeout(() => this.dispatchEvent(new ProgressEvent("error"))); return undefined; }
+      return send.apply(this, arguments);
+    };
   }
   if (config.post && keys.size) {
     let pending = new Map(), timer = null;

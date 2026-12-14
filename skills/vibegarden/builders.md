@@ -17,7 +17,7 @@ Tell the user what will change, then wait for a yes:
 **With a shell** (Replit, Emergent):
 
 ```sh
-npx vibegarden init --preview --yes
+npx -y vibegarden@latest init --preview
 ```
 
 It installs vibegarden with the project's package manager, then edits the config. Follow what init prints. It changes nothing when it can't edit the config safely and prints the lines to add instead.

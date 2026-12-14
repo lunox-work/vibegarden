@@ -8,6 +8,8 @@ Since then: the third part is built ([Edit page on the live page](2026-12-12-liv
 
 Since then: the frame is no longer shrunk to fit. It is laid out at the room there is, never wider: Desktop fills the frame, and Tablet and Phone keep their width while it fits and fill the frame when not, so a narrow window shows the app's own narrow layout instead of its desktop one made small.
 
+Since then: a journey whose sign-in is a copy of the person's own browser's ([sign-in tape](2026-12-13-sign-in-tape-design.md)) is seeded again whenever the copy changes, writes nothing back, and never renews: `frame-seed.js` fails a refresh grant as if offline, so the person's session is theirs alone to renew.
+
 This is the first of three parts. The second drops the tablet and phone pictures, which the frame makes unnecessary, and keeps the desktop picture as the fallback. The third moves **Edit page** into the frame, so a person points at parts of the real page instead of a picture's saved map. Each gets its own spec once this one is built.
 
 ## Why

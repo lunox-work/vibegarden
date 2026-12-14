@@ -272,3 +272,44 @@ test("signin names a journey; every saved sign-in becomes one, and the role conf
   await writeFile(config, JSON.stringify({ roles: [{ name: "admin", user: "Editor" }] }));
   assert.deepEqual((await journeyRoles(repo, config))[0], { name: "admin", user: "Editor", storageState: join(temp, "shop", "admin.json") }, "a config role keeps the saved sign-in it names");
 });
+
+test("going live readies the picture browser, and a garden that found none takes its pictures then", async () => {
+  const { readyPictures } = await import("../src/cli.mjs");
+  const said = [], ready = [];
+  const garden = { browserReady: () => ready.push("ready") };
+  let closed = 0;
+  await readyPictures(garden, { say: (l) => said.push(l), launch: async ({ say }) => { say("Installing Chromium for the browser run (once)…"); return { close: async () => { closed++; } }; } });
+  assert.deepEqual(ready, ["ready"]);
+  assert.equal(closed, 1, "the browser it launched to check is closed");
+  assert.deepEqual(said, ["Installing Chromium for the browser run (once)…"]);
+  said.length = 0;
+  await readyPictures(garden, { say: (l) => said.push(l), launch: async () => { throw new Error("Couldn't install Chromium: the installer exited with 1.\n  no space"); } });
+  assert.deepEqual(ready, ["ready"], "not ready after a failure");
+  assert.deepEqual(said, ["Couldn't get the browser ready: Couldn't install Chromium: the installer exited with 1. The garden has no pictures until it is: stop it and run vibegarden again to try once more."]);
+});
+
+test("server.port is read past the blocks inside server", async () => {
+  const { serverPort } = await import("../src/host/proxy.mjs");
+  assert.equal(serverPort('export default { server: { proxy: { "/api": { target: "http://localhost:8787" } }, port: 5190 } };'), 5190);
+  assert.equal(serverPort("server: { hmr: { port: 24678 } }"), null, "a port inside another block isn't the server's");
+  assert.equal(serverPort("preview: { port: 4173 }"), null);
+});
+
+test("a run kept for the live garden keeps its garden open, with the --config journeys", async (t) => {
+  const { run } = await import("../src/cli.mjs");
+  const root = await realpath(await mkdtemp(join(tmpdir(), "vibegarden-keep-")));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const app = join(root, "app");
+  await mkdir(join(app, "src"), { recursive: true });
+  await writeFile(join(app, "package.json"), JSON.stringify({ name: "keep", dependencies: { "react-router-dom": "6" } }));
+  await writeFile(join(app, "src", "App.tsx"), 'import { Routes, Route } from "react-router-dom";\nexport const App = () => (<Routes><Route path="/" element={null} /></Routes>);\n');
+  await writeFile(join(root, "roles.json"), JSON.stringify({ roles: [{ name: "owner", kind: "context" }] }));
+  const opt = parseArgs([app, "--out", join(root, "out"), "--config", join(root, "roles.json")]);
+  const silent = { say() {} };
+  const kept = await run(opt, { progress: silent, keep: true, appUrl: () => null });
+  t.after(() => kept.garden.close());
+  assert.ok(kept.garden.graph, "the garden is the one that read the code");
+  assert.ok(kept.garden.graph.roles.some((r) => r.name === "owner"), "with the journeys of --config");
+  const plain = await run(opt, { progress: silent });
+  assert.equal(plain.garden, undefined);
+});

@@ -7,7 +7,7 @@
 // gives, overshoots and settles at its own pace, so no two move in step.
 // Three sizes of thing move, each carried by the one before:
 // - a page's wood (its own stem and the limbs its children share), with its
-//   line, stop and label, turns about the foot of its stem: thick wood a
+//   line, node and label, turns about the foot of its stem: thick wood a
 //   little and slowly, thin wood more and quicker, the trunk barely;
 // - each twig, with what grows on it, turns about its own foot, further and
 //   quicker than the wood it grows from, and shakes while a gust is on it:
@@ -43,6 +43,10 @@ const WHIP = 0.8;
 // Frames slower than this on average while swaying turn it off for the tree
 const SWAY_BUDGET_MS = 12;
 let swayAmp = 0, swayT = 0, swayModel = null, swayOff = false, swayCost = 0, swayLabels = false, swayTop = 1, swayNow = 0;
+// Every page's springs, by page id: a new model of the same tree (a live
+// snapshot, each frame of a reshape) carries on from where the air had its
+// wood and twigs, rather than snapping them back to rest
+const swayMem = new Map();
 // The size of a gust and how fast the air moves, in the tree's own units
 let gustSize = 200, gustSpeed = 100;
 // What windAt found: how hard the air blows from the left (next to nothing
@@ -50,7 +54,7 @@ let gustSize = 200, gustSpeed = 100;
 let windW = 0, windV = 0;
 
 function swayWanted() {
-  return !reduceMotion && !swayOff && mode === "tree" && pointsShown && !reshapeFx && !camAnim && !hotSec && !lit.size && !focusSec && !secFlash && !query && !selectedPage() && !trafficOn && front(performance.now()) >= model.maxArc && veinFront(performance.now()) === Infinity;
+  return !reduceMotion && !swayOff && mode === "tree" && !gardenView && pointsShown && !reshapeFx && !camAnim && !hotSec && !lit.size && !focusSec && !secFlash && !query && !selectedPage() && !trafficOn && front(performance.now()) >= model.maxArc && veinFront(performance.now()) === Infinity;
 }
 
 // Smooth noise, 0 to 1, the same at the same place: what the air is made of
@@ -106,17 +110,24 @@ const swayAt = (M, p) => ({ x: M[0] * p.x + M[2] * p.y + M[4], y: M[1] * p.x + M
 function swayWood(n) {
   const rnd = mulberry32(hash(`${n.page.id}:air`)), s = n.segment;
   const d = unitV(s.to.x - s.from.x, s.to.y - s.from.y);
-  if (!n.parent) return (n.swayS = { th: 0, v: 0, dx: 0, dy: 1, give: GIVE_HOME, w0: TAU / 4.2, z: 0.5, jx: rnd() * 90, rnd });
-  const thin = clamp(1.25 - n.r / model.root.r, 0.25, 1), period = lerp(3.4, 1.5, (thin - 0.25) / 0.75) * (0.82 + 0.36 * rnd());
-  // Wood high in the crown is out in the wind; wood low inside it is sheltered
-  const open = 0.7 + 0.5 * clamp(n.pos.y / swayTop, 0, 1);
-  return (n.swayS = { th: 0, v: 0, dx: d.x, dy: d.y, give: GIVE_STEM * thin * open, thin, w0: TAU / period, z: 0.24 + 0.16 * rnd() + 0.12 * (1 - thin), jx: rnd() * 90, rnd });
+  const was = swayMem.get(n.page.id), th = was?.s.th ?? 0, v = was?.s.v ?? 0;
+  let st;
+  if (!n.parent) st = { th, v, dx: 0, dy: 1, give: GIVE_HOME, w0: TAU / 4.2, z: 0.5, jx: rnd() * 90, rnd };
+  else {
+    const thin = clamp(1.25 - n.r / model.root.r, 0.25, 1), period = lerp(3.4, 1.5, (thin - 0.25) / 0.75) * (0.82 + 0.36 * rnd());
+    // Wood high in the crown is out in the wind; wood low inside it is sheltered
+    const open = 0.7 + 0.5 * clamp(n.pos.y / swayTop, 0, 1);
+    st = { th, v, dx: d.x, dy: d.y, give: GIVE_STEM * thin * open, thin, w0: TAU / period, z: 0.24 + 0.16 * rnd() + 0.12 * (1 - thin), jx: rnd() * 90, rnd };
+  }
+  swayMem.set(n.page.id, { s: st, groups: was?.groups ?? null });
+  return (n.swayS = st);
 }
-// The same for a twig: a longer one gives more and swings slower
-function swayTwig(g, rnd) {
+// The same for a twig: a longer one gives more and swings slower. It
+// carries on from the twig in its place on the tree before (was)
+function swayTwig(g, rnd, was) {
   const len = Math.hypot(g.dx, g.dy) || 1, long = clamp(len / (22 * crownScale(model)), 0.3, 1.3);
   g.ux = g.dx / len; g.uy = g.dy / len;
-  g.th = g.v = 0;
+  g.th = was?.th ?? 0; g.v = was?.v ?? 0;
   g.give = GIVE_TWIG * (0.45 + 0.6 * long) * (0.8 + 0.4 * rnd());
   g.w0 = TAU / ((0.6 + 0.55 * long) * (0.85 + 0.3 * rnd()));
   g.z = 0.2 + 0.14 * rnd();
@@ -131,7 +142,9 @@ function swayStep(now) {
   const dt = swayT ? Math.min(now - swayT, 100) : 16;
   swayT = now;
   if (model !== swayModel) {
-    swayModel = model; swayOff = false; swayCost = 0;
+    // A reshape's frame is the same tree on its way: what it cost stays
+    if (!model.frame) { swayOff = false; swayCost = 0; }
+    swayModel = model;
     swayTop = Math.max(1, ...model.branches.map((n) => n.pos.y));
     const span = Math.max(120, model.bounds.maxX - model.bounds.minX);
     gustSize = span * GUST_SHARE; gustSpeed = span / GUST_CROSS_S;
@@ -141,9 +154,9 @@ function swayStep(now) {
   // touched tree is still within a moment
   swayAmp = reduceMotion ? 0 : want ? swayAmp + (1 - swayAmp) * (1 - Math.exp(-dt / SWAY_IN_MS)) : Math.max(0, swayAmp - dt / SWAY_OUT_MS);
   if (swayAmp < 0.003) swayAmp = 0;
-  // A flight or a new shape moves everything anyway: stop at once, so the
-  // labels are never placed twice
-  if (reshapeFx || camAnim) swayAmp = 0;
+  // A flight or a new shape stills it too, over a moment (swayWanted): the
+  // labels ride on the swayed nodes all the while (swayLabelsMove,
+  // followPoints), so they are never placed twice
   if (!swayAmp) {
     if (model.swaying) {
       // Everything comes to rest where it grew, and starts from there
@@ -178,9 +191,11 @@ function swayStep(now) {
     n.swayDM = null;
     n.swayA = A + a;
     const c = crownOf(n), leafy = n.leafG > 0 ? 1 : 0.5;
+    const mem = swayMem.get(n.page.id), before = mem && mem.groups !== c.groups ? mem.groups : null;
+    if (mem) mem.groups = c.groups;
     for (let k = 0; k < c.groups.length; k++) {
       const g = c.groups[k];
-      if (!g.set) swayTwig(g, s.rnd);
+      if (!g.set) swayTwig(g, s.rnd, before?.[k]);
       windAt(g.x, g.y, t);
       g.w = windW; g.lift = windV;
       // The tip's sprigs grow from the page's wood: nothing turns under them
@@ -246,17 +261,13 @@ function swayTwigs(into, n) {
   return into;
 }
 
-// Labels ride with their page's wood, by how far the spot they sit at has
-// moved
+// Labels ride with their page's node
 function swayLabelsMove() {
   if (!pointsShown) return;
   for (const n of model.branches) {
-    if (!n.el || !n.mid) continue;
-    let p = toScreen(n.mid.x, n.mid.y);
-    if (n.sway) {
-      const q = bez(n.segment, n.labelT ?? 0.5), m = swayAt(n.sway, q), a = toScreen(q.x, q.y), b = toScreen(m.x, m.y);
-      p = { x: p.x + b.x - a.x, y: p.y + b.y - a.y };
-    }
+    if (!n.el || !n.segment) continue;
+    // On its node, where the air has put it
+    const p = nodeOnScreen(n);
     n.el.style.transform = `translate(${p.x}px,${p.y}px)`;
   }
 }

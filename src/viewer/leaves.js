@@ -31,19 +31,20 @@ const TWIG_DROOP = 0.3, LEAF_HANG = 0.9;
 // Page id → { g: growth 0..1, o: outline 0..1, grow: the growStart it
 // belongs to, loadT0: when its picture began }
 const leafState = new Map();
-let leafT = 0, leafHost = null;
+let leafT = 0, leafNow = -1, leafDt = 16, leafHost = null;
 
 // What a page's leaves are growing towards now: an opened page in full once
 // the wood has grown, sweeping up from the trunk to the crown
 function leafTarget(n, now) {
   const p = n.page;
-  if (!pictured(p)) return 0;
+  // A page drawing back out of the tree in a move drops its leaves (reshape.js)
+  if (!pictured(p) || p.ghost) return 0;
   if (!GROW_MS) return 1;
   const at = growStart + GROW_MS + 150 + (n.arc0 / (model.maxArc || 1)) * 700 + (hash(p.id) % 180);
   return now >= at ? 1 : 0;
 }
 // A page waiting on its picture: outlines only
-const leafLoading = (p) => !pictured(p) && liveTaking?.page === p.id;
+const leafLoading = (p) => !pictured(p) && !!liveTaking?.pages.includes(p.id);
 
 const leafEase = (v, target, dt, up, down) => (reduceMotion ? target : v < target ? Math.min(target, v + dt / up) : Math.max(target, v - dt / down));
 
@@ -51,8 +52,10 @@ const leafEase = (v, target, dt, up, down) => (reduceMotion ? target : v < targe
 function leafGrowth(n, now, dt) {
   const id = n.page.id;
   let st = leafState.get(id);
-  // A tree grown afresh (a first visit, another journey) starts bare
-  if (!st || st.grow !== growStart) { st = { g: 0, o: 0, grow: growStart, loadT0: null }; leafState.set(id, st); }
+  // A tree grown afresh (a first visit, another journey) starts bare. A tree
+  // moving into a new shape (growStart -Infinity, reshape.js) is no new
+  // growth: its pages keep their leaves, and only new ones grow in
+  if (!st || (st.grow !== growStart && growStart !== -Infinity)) { st = { g: 0, o: 0, grow: growStart, loadT0: null }; leafState.set(id, st); }
   const loading = leafLoading(n.page);
   if (loading) st.loadT0 ??= now;
   st.g = leafEase(st.g, leafTarget(n, now), dt, LEAF_UP_MS, LEAF_DOWN_MS);
@@ -65,10 +68,13 @@ function leafGrowth(n, now, dt) {
 // far they reach from it
 function crownLight(m) {
   if (m.crownLight) return m.crownLight;
-  const tips = m.branches.filter((n) => n.parent);
-  if (!tips.length) return (m.crownLight = { x: 0, y: m.root.pos.y, r: 1 });
-  const x = tips.reduce((s, n) => s + n.pos.x, 0) / tips.length, y = tips.reduce((s, n) => s + n.pos.y, 0) / tips.length;
-  const r = Math.max(1, ...tips.map((n) => Math.hypot(n.pos.x - x, n.pos.y - y)));
+  // A page coming or going in a move (n.fade, reshape.js) counts as far as
+  // it has come, so the crown's light and size move smoothly with it
+  const tips = m.branches.filter((n) => n.parent && (n.fade ?? 1) > 0), w = (n) => n.fade ?? 1;
+  const sum = tips.reduce((s, n) => s + w(n), 0);
+  if (!sum) return (m.crownLight = { x: 0, y: m.root.pos.y, r: 1 });
+  const x = tips.reduce((s, n) => s + n.pos.x * w(n), 0) / sum, y = tips.reduce((s, n) => s + n.pos.y * w(n), 0) / sum;
+  const r = Math.max(1, ...tips.map((n) => Math.hypot(n.pos.x - x, n.pos.y - y) * w(n)));
   return (m.crownLight = { x, y, r });
 }
 
@@ -132,7 +138,8 @@ function crownOf(n) {
   const sprout = groundRootOf(n)?.lie.kind === "pot";
   const F = crownScale(model) * (sprout ? 0.85 : 1);
   const twigs = [], clumps = [], groups = [], sprigs = [];
-  const tipPage = !n.kids.length;
+  // A child coming or going in a move counts from halfway, as forks do
+  const tipPage = !n.kids.some((k) => (k.fade ?? 1) >= 0.5);
   const along = (w, t0, t1, every, min, max, scale) => twigsAlong(w, t0, t1, clamp(Math.round((w.len * (t1 - t0)) / (every * F)), min, max), scale, rnd, F, twigs, clumps, groups);
   if (!n.parent) {
     // Home: the top of the trunk, where the crown begins
@@ -148,8 +155,10 @@ function crownOf(n) {
   else if (tipPage) clumps.push({ x: s.to.x + d.x * 7 * F, y: s.to.y + d.y * 7 * F, r: (18 + rnd() * 5) * F, dir: d, at: s.arc1, on: s, span, g: tipG });
   else clumps.push({ x: s.to.x, y: s.to.y + 5 * F, r: (14 + rnd() * 4) * F, dir: { x: 0, y: 1 }, at: s.arc1, on: s, span: span * 0.5, g: tipG });
   groups.push({ x: s.to.x, y: s.to.y, dx: clumps.at(-1).x - s.to.x, dy: clumps.at(-1).y - s.to.y, tip: true });
+  fillShoots(crownFill(model).get(id), F, twigs, clumps, groups);
   // On a fallen branch they lie in the grass, not up in the air (ground.js)
-  if (groundRootOf(n)?.lie.kind === "fallen") lieInGrass(twigs, clumps, groups);
+  const lying = groundRootOf(n)?.lie;
+  if (lying?.kind === "fallen") lieInGrass(twigs, clumps, groups, lying.rest ? -Infinity : undefined);
   // Clumps open in the order the wood reaches them, from the page's base
   const at0 = Math.min(...clumps.map((c) => c.at)), at1 = Math.max(...clumps.map((c) => c.at));
   for (const c of clumps) c.order = (c.at - at0) / (at1 - at0 || 1);
@@ -190,7 +199,7 @@ function crownOf(n) {
         const u = unitV(spun.x, spun.y - hang);
         const leafLen = (7.6 + rnd() * 4) * F;
         const facing = (ox * SUN.x + oy * SUN.y) / c.r;
-        const lightness = 0.47 + 0.36 * facing + 0.18 * clamp(sunny, -1, 1) + 0.12 * (rr / c.r) + (rnd() - 0.5) * 0.24;
+        const lightness = 0.47 + 0.36 * facing + 0.18 * clamp(sunny, -1, 1) + 0.12 * (rr / c.r) + (rnd() - 0.5) * 0.24 - (c.inner ? 0.07 : 0);
         // The shaded side of a clump sits behind the wood
         const back = facing < -0.15 && rnd() < 0.75;
         const tone = clamp(Math.round((back ? lightness - 0.18 : lightness) * (LEAF_TONES - 1)), 0, LEAF_TONES - 1);
@@ -200,6 +209,134 @@ function crownOf(n) {
   }
   const twigsGrown = Math.max(0, ...twigs.map((tw) => tw.at + tw.len * 1.5), ...sprigs.map((sp) => sp.at + sp.len * 1.5));
   return (n.crown = { twigs, sprigs, leaves, groups, twigsGrown, full: null, twigPath: null });
+}
+
+// ---------- Filling the crown -------------------------------------------------------------------
+// Where two limbs part wide, the middle of the crown between them would
+// stand bare, with no page's twigs near it. Inner shoots grow into that gap
+// from the nearest wood in leaf, each ending in a clump, and on from one
+// another where the gap is wider than one shoot can reach, until the crown
+// is in leaf inside its outline (the hull of the wood in leaf). They are
+// that page's leaves, on its own wood, so they come and go with its
+// picture; they keep off a pending page's stem, which stays a bare branch
+// you can see. In tree units, times crownScale: how far apart the spots
+// tried are, how near a clump must be for a spot to count as in leaf, how
+// far one shoot reaches, and how far shoots keep from bare stems
+const FILL_STEP = 22, FILL_COVER = 30, FILL_REACH = 52, FILL_BARE = 13;
+
+// Page id → its inner shoots, worked out once for the tree: each { from,
+// to, at, len, parent }, parent the index of the shoot in the same list it
+// grows from, or -1 for one that grows from the page's wood
+function crownFill(m) {
+  if (m.crownFill) return m.crownFill;
+  const out = (m.crownFill = new Map());
+  const onGround = (n) => { for (let k = n; k; k = k.parent ? m.info.get(k.parent.id) : null) if (k.lie) return true; return false; };
+  const F = crownScale(m), leafy = [], bare = [], hullPts = [];
+  const sample = (w, t0, n, into) => {
+    const k = Math.max(2, Math.ceil((w.len * (1 - t0)) / (8 * F)));
+    for (let i = 0; i <= k; i++) { const t = t0 + ((1 - t0) * i) / k, p = bez(w, t); into.push({ x: p.x, y: p.y, n, w, t }); }
+  };
+  for (const n of m.branches) {
+    // A page coming or going in a move counts from halfway, as forks do
+    if (onGround(n) || !n.segment || (n.fade ?? 1) < 0.5) continue;
+    if (!pictured(n.page)) { sample(n.segment, 0.1, n, bare); continue; }
+    sample(n.segment, n.parent ? 0.25 : 0.6, n, leafy);
+    for (const l of m.segments) if (l.limb && l.owner === n) sample(l, 0.15, n, leafy);
+    // A page's tip clump reaches past its node
+    if (!n.kids.length) hullPts.push({ x: n.pos.x + n.endDir.x * 16 * F, y: n.pos.y + n.endDir.y * 16 * F });
+  }
+  if (leafy.length < 3) return out;
+  const hull = convexHull([...hullPts, ...leafy]);
+  if (hull.length < 3) return out;
+  const xs = hull.map((p) => p.x), ys = hull.map((p) => p.y), step = FILL_STEP * F;
+  const rnd = mulberry32(hash(`${m.role}:fill`));
+  // Points in cells a shoot's reach wide, so finding the nearest looks only
+  // at the cells round a spot: anything further is out of reach anyway
+  const cell = FILL_REACH * F, key = (x, y) => `${Math.floor(x / cell)},${Math.floor(y / cell)}`;
+  const addTo = (g, a) => { const k = key(a.x, a.y); (g.get(k) ?? g.set(k, []).get(k)).push(a); };
+  const index = (list) => { const g = new Map(); for (const a of list) addTo(g, a); return g; };
+  const near = (g, x, y) => {
+    let best = null, d = Infinity;
+    const cx = Math.floor(x / cell), cy = Math.floor(y / cell);
+    for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) for (const a of g.get(`${cx + i},${cy + j}`) ?? []) { const e = Math.hypot(a.x - x, a.y - y); if (e < d) { d = e; best = a; } }
+    return [best, d];
+  };
+  const leafyAt = index(leafy), bareAt = index(bare), tipsAt = new Map();
+  let spots = [];
+  for (let y = Math.min(...ys) + step / 2; y < Math.max(...ys); y += step) {
+    for (let x = Math.min(...xs) + step / 2; x < Math.max(...xs); x += step) {
+      const p = { x: x + (rnd() - 0.5) * step * 0.6, y: y + (rnd() - 0.5) * step * 0.6 };
+      if (!insideHull(hull, p, step * 0.35)) continue;
+      const [, d] = near(leafyAt, p.x, p.y);
+      if (d < FILL_COVER * F || near(bareAt, p.x, p.y)[1] < FILL_BARE * F) continue;
+      spots.push({ ...p, d });
+    }
+  }
+  // Nearest the wood first, so the shoots grow outwards into the gap
+  spots.sort((a, b) => a.d - b.d);
+  for (let grew = true; grew && spots.length; ) {
+    grew = false;
+    spots = spots.filter((p) => {
+      const [w, dw] = near(leafyAt, p.x, p.y), [s, ds] = near(tipsAt, p.x, p.y);
+      const d = Math.min(dw, ds);
+      if (d < FILL_COVER * F) return false;
+      if (d > FILL_REACH * F) return true;
+      const from = ds < dw ? s : w, n = from.n, list = out.get(n.page.id) ?? [];
+      out.set(n.page.id, list);
+      const shoot = ds < dw
+        ? { from: { x: s.x, y: s.y }, to: { x: p.x, y: p.y }, at: s.at, parent: s.i }
+        : { from: { x: w.x, y: w.y }, to: { x: p.x, y: p.y }, at: w.w.arc0 + w.t * w.w.len, parent: -1, r: radAt(w.w, w.t) };
+      shoot.len = Math.hypot(p.x - shoot.from.x, p.y - shoot.from.y);
+      list.push(shoot);
+      const i = list.length - 1, mid = { x: (shoot.from.x + p.x) / 2, y: (shoot.from.y + p.y) / 2 };
+      addTo(tipsAt, { x: p.x, y: p.y, n, i, at: shoot.at + shoot.len });
+      addTo(tipsAt, { ...mid, n, i, at: shoot.at + shoot.len / 2 });
+      grew = true;
+      return false;
+    });
+  }
+  return out;
+}
+
+// The convex hull of points, anticlockwise
+function convexHull(points) {
+  const ps = [...points].sort((a, b) => a.x - b.x || a.y - b.y);
+  const cross = (o, a, b) => (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x);
+  const half = (list) => { const h = []; for (const p of list) { while (h.length >= 2 && cross(h.at(-2), h.at(-1), p) <= 0) h.pop(); h.push(p); } h.pop(); return h; };
+  return [...half(ps), ...half(ps.reverse())];
+}
+// Whether p lies inside an anticlockwise hull, at least `inset` in from its edges
+function insideHull(hull, p, inset = 0) {
+  for (let i = 0; i < hull.length; i++) {
+    const a = hull[i], b = hull[(i + 1) % hull.length], l = Math.hypot(b.x - a.x, b.y - a.y) || 1;
+    if (((b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x)) / l < inset) return false;
+  }
+  return true;
+}
+
+// A page's inner shoots (crownFill) as twigs, each ending in a clump a
+// little darker than those at the crown's rim, as the inside of a crown is.
+// A shoot that grows from another moves with it in the air
+function fillShoots(shoots, F, twigs, clumps, groups) {
+  if (!shoots?.length) return;
+  const made = [];
+  for (const sh of shoots) {
+    const up = sh.parent < 0, parent = up ? null : made[sh.parent];
+    const d = unitV(sh.to.x - sh.from.x, sh.to.y - sh.from.y), L = sh.len;
+    // Bowed a little up towards the light, as a shoot grows
+    const bow = (d.x >= 0 ? 1 : -1) * L * 0.12;
+    const g = up ? groups.push({ x: sh.from.x, y: sh.from.y, dx: sh.to.x - sh.from.x, dy: sh.to.y - sh.from.y }) - 1 : parent.g;
+    const twig = {
+      from: sh.from, to: sh.to,
+      c1: { x: sh.from.x + d.x * L * 0.35 - d.y * bow, y: sh.from.y + d.y * L * 0.35 + Math.abs(d.x) * L * 0.1 },
+      c2: { x: sh.to.x - d.x * L * 0.3, y: sh.to.y - d.y * L * 0.3 + L * 0.05 },
+      r0: up ? clamp((sh.r ?? 2) * 0.45, 0.8, 1.7) : parent.r0 * 0.7, r1: 0.3, len: L, at: sh.at, g,
+    };
+    twigs.push(twig);
+    made.push(twig);
+    const dir = unitV(d.x, d.y + 0.35);
+    clumps.push({ x: sh.to.x + dir.x * 3 * F, y: sh.to.y + dir.y * 3 * F, r: (14 + (hash(`${sh.to.x}:${sh.to.y}`) % 50) / 10) * F, dir, at: sh.at + L, on: twig, span: 0.5, g, inner: true });
+  }
 }
 
 // A point on a sprig, t of the way along
@@ -289,7 +426,8 @@ const leafOpen = (x) => { const c = 1.25, u = x - 1; return 1 + (c + 1) * u * u 
 // How visible a page's twigs and leaves are: they mute with its wood
 function crownAlpha(n) {
   const home = (leafHost ?? model).info.get(n.page.id);
-  return (query && !home?.match ? 0.3 : 1) * (1 - 0.86 * muteOf(home));
+  // A page coming or going in a move (n.fade, reshape.js) fades with it
+  return (query && !home?.match ? 0.3 : 1) * (1 - 0.86 * muteOf(home)) * (n.fade ?? 1);
 }
 
 // A tree at rest draws its grown pages from paths merged across pages, one
@@ -309,8 +447,9 @@ function mergePaths(list) {
 // The shaded leaves behind the wood. It also moves every page's growth on,
 // once a frame, for drawLeaves after the wood
 function drawLeavesBehind(now, fr) {
-  const dt = leafT ? Math.min(now - leafT, 100) : 16;
-  leafT = now;
+  // Once a frame, however many trees the garden draws in it (garden.js)
+  if (now !== leafNow) { leafDt = leafT ? Math.min(now - leafT, 100) : 16; leafT = leafNow = now; }
+  const dt = leafDt;
   let moving = false;
   for (const n of model.branches) {
     if (fr < n.arc1) { n.leafG = n.leafO = 0; continue; }

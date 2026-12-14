@@ -9,18 +9,19 @@
 // apply: "serve", so a build never runs it. The dev server's watcher passes
 // file events to the garden; its own address gets one more line. The app's
 // pages get the bubble (src/viewer/bubble.js), a way into the garden from
-// every page; vibegarden({ bubble: false }) leaves it out
+// every page; vibegarden({ bubble: false }) leaves it out. openSignin is how
+// a sign-in window opens (src/signin.mjs): a test passes its own, headless
 import { appLocation, BASE, createHost } from "./core.mjs";
 import { defaultOut } from "../suite-paths.mjs";
 
-export default function vibegarden({ out = null, preview = false, bubble = true } = {}) {
+export default function vibegarden({ out = null, preview = false, bubble = true, openSignin = undefined } = {}) {
   let host = null;
   return {
     name: "vibegarden",
     apply: "serve",
     async configureServer(server) {
       const { repo, app } = await appLocation(server.config.root);
-      host = createHost({ repo, app, out: out ?? defaultOut(repo), preview: preview === true });
+      host = createHost({ repo, app, out: out ?? defaultOut(repo), preview: preview === true, openSignin });
       server.middlewares.use((req, res, next) => { if (!host.handleNode(req, res)) next(); });
       server.watcher.on("all", (event, file) => host.changed(file));
       server.httpServer?.once("close", () => host.close());

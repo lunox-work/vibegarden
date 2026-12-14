@@ -7,6 +7,15 @@
 // other, and sets every piece of text with textContent. It draws nothing in
 // a browser driven by automation (the garden's own pictures, the app's
 // Playwright or Cypress tests), so it is never in a picture.
+//
+// It also hands this browser's sign-in to the garden, with no click and no
+// words, as the garden's own page does (src/viewer/borrow.js): the person
+// is signed in here, on the app's own pages, often before the garden is
+// ever opened. status.json says when a sign-in is wanted and where to hand
+// it (src/host/take.mjs), and the host keeps it only when it gets in. Even
+// with the bubble hidden in the tab; never in a driven browser, in the
+// garden's live frame, or in a frame of any kind.
+// Spec: docs/specs/2026-12-14-fewer-clicks-design.md
 // (The changes recorded before and after, the broken tests and the first
 // prompt to try are set aside with the rest: stash/README.md)
 (() => {
@@ -15,13 +24,14 @@
   if (!script || !window.customElements || customElements.get("vibegarden-bubble")) return;
   const read = (area, key) => { try { return window[area].getItem(key); } catch { return null; } };
   const write = (area, key, value) => { try { window[area].setItem(key, value); } catch {} };
-  if (read("localStorage", "vibegarden:bubble") !== "show" && (navigator.webdriver || window.Cypress)) return;
-  if (read("sessionStorage", "vibegarden:bubble") === "hidden") return;
   // Not inside the garden's own live frame of the app (src/frame-seed.js)
   if (window.__vibegardenFrame) return;
-  customElements.define("vibegarden-bubble", class extends HTMLElement {});
-
   const base = new URL(".", script.src);
+  const driven = read("localStorage", "vibegarden:bubble") !== "show" && (navigator.webdriver || window.Cypress);
+  if (!driven && window.top === window && !window.__vibegardenHands) { window.__vibegardenHands = true; handOver(base); }
+  if (driven) return;
+  if (read("sessionStorage", "vibegarden:bubble") === "hidden") return;
+  customElements.define("vibegarden-bubble", class extends HTMLElement {});
   // The garden's typeface (src/font.mjs): the host puts its data in place of
   // the marker. Added to the page's fonts under a name of the garden's own,
   // so the app's styles never pick it up; a shadow root can't declare one
@@ -107,4 +117,76 @@ h2{margin:0 6px 2px;font-weight:400;font-size:19px;line-height:1.2}
   const mount = () => { document.body.append(host); refresh(); };
   if (document.body) mount();
   else addEventListener("DOMContentLoaded", mount, { once: true });
+
+  // This browser's sign-in, handed to the garden. What a sign-in is made of
+  // is read as the garden's page reads it (borrowKept, sessionNamed in
+  // borrow.js): this script runs on the app's pages, apart from the viewer
+  function handOver(base) {
+    const SESSION_NAME = /auth|session|token|sign|login|user|account|cred|jwt|sb-|supabase|firebase|clerk/i;
+    const NOT_SESSION = /verifier|nonce|(?:^|[-_.])state$/i;
+    const SESSION_VALUE = /^ey[\w-]+\.[\w-]+\.|"(?:access|refresh|id)_token"/;
+    const named = (name, value = "") => !NOT_SESSION.test(name) && (SESSION_NAME.test(name) || SESSION_VALUE.test(value));
+    const kept = () => {
+      const storage = {};
+      let seen = [];
+      try {
+        for (let i = 0; i < localStorage.length; i++) {
+          const name = localStorage.key(i), value = localStorage.getItem(name);
+          if (!name.startsWith("vibegarden") && typeof value === "string" && value.length <= 65536) storage[name] = value;
+        }
+      } catch {}
+      try { seen = [...new Set(document.cookie.split(/;\s*/).map((c) => c.split("=")[0]).filter(Boolean))].slice(0, 200); } catch {}
+      return { storage, seen };
+    };
+    // The part of it a sign-in is made of: when it changes, in this tab or
+    // another, the garden hears of it
+    const print = () => { const { storage, seen } = kept(); return JSON.stringify([Object.entries(storage).filter(([k, v]) => named(k, v)).sort(), seen.filter((n) => named(n)).sort()]); };
+    let busy = false, queued = false, waits = 0, waiting = null, at = 0, last = print();
+    async function offer(take, who) {
+      try {
+        const r = await fetch(new URL(take.url + "take", location.origin), { method: "POST", headers: { "content-type": "application/json", [take.header]: take.token }, body: JSON.stringify({ ...kept(), ...(who ? { who } : {}) }) });
+        return r.status === 409 ? "busy" : r.ok;
+      } catch { return false; }
+    }
+    // Asks the garden whether it wants a sign-in, and hands this one over.
+    // While it has nothing to judge one by yet (still growing, Visitor's
+    // pictures not in), it asks again a little later, a while at most
+    async function ask() {
+      if (document.visibilityState !== "visible") return;
+      if (busy) { queued = true; return; }
+      busy = true;
+      at = Date.now();
+      clearTimeout(waiting);
+      let take = null, busyThere = false;
+      try {
+        const r = await fetch(new URL("status.json", base), { cache: "no-store" });
+        take = r.ok ? (await r.json())?.take ?? null : null;
+      } catch {}
+      if (take) {
+        waits = 0;
+        for (const who of [null, ...(take.also ?? [])]) if ((await offer(take, who)) === "busy") busyThere = true;
+      }
+      busy = false;
+      if (queued) { queued = false; ask(); }
+      else if (busyThere) waiting = setTimeout(ask, 2500);
+      else if (!take && waits++ < 30) waiting = setTimeout(ask, 4000);
+    }
+    // Signed in, out or renewed: here (no event for a tab's own writes,
+    // so it is looked at every few seconds) or in another tab
+    setInterval(() => {
+      if (document.visibilityState !== "visible") return;
+      const now = print();
+      if (now !== last) { last = now; ask(); }
+    }, 2000);
+    addEventListener("storage", (e) => {
+      if (e.storageArea !== localStorage || (e.key ?? "").startsWith("vibegarden")) return;
+      if (e.key !== null && !named(e.key, e.newValue ?? "")) return;
+      last = print();
+      clearTimeout(waiting);
+      waiting = setTimeout(ask, 400);
+    });
+    // Back on this tab: a cookie may have changed with nothing to hear
+    document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && Date.now() - at > 15000) ask(); });
+    ask();
+  }
 })();

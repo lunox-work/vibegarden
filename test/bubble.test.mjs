@@ -120,3 +120,80 @@ test("the bubble's panel says the stage while the garden grows, one page as one,
   const box = await panel.boundingBox();
   assert.ok(box.x <= 12 && box.width >= 360, `panel ${JSON.stringify(box)}`);
 });
+
+test("the bubble hands this browser's sign-in to the garden while one is wanted: on load, on a sign-in in this tab, for another user that holds a copy; never driven, framed, or for a change that isn't a sign-in", async (t) => {
+  const { createServer } = await import("node:http");
+  const { readFile } = await import("node:fs/promises");
+  const script = await readFile(new URL("../src/viewer/bubble.js", import.meta.url), "utf8");
+  let wanted = true;
+  const took = [];
+  const server = createServer(async (req, res) => {
+    const send = (type, body) => { res.writeHead(200, { "content-type": type, "cache-control": "no-store" }); res.end(body); };
+    if (req.url === "/vibegarden/bubble.js") return send("text/javascript", script);
+    if (req.url === "/vibegarden/status.json") return send("application/json", JSON.stringify({ pages: 3, ...(wanted ? { signin: "member", take: { url: "/vibegarden/signin/", header: "x-vibegarden-take", token: "tok", also: ["admin"] } } : {}) }));
+    if (req.url === "/vibegarden/signin/take" && req.method === "POST") {
+      let text = "";
+      for await (const chunk of req) text += chunk;
+      took.push({ token: req.headers["x-vibegarden-take"], cookie: req.headers.cookie ?? "", ...JSON.parse(text) });
+      return send("application/json", JSON.stringify({ ok: true, took: false }));
+    }
+    if (req.url === "/framed") return send("text/html", '<!doctype html><body><iframe src="/"></iframe></body>');
+    send("text/html", '<!doctype html><body><p>the app</p><script src="/vibegarden/bubble.js" defer></script></body>');
+  });
+  await new Promise((done) => server.listen(0, "127.0.0.1", done));
+  t.after(() => server.close());
+  const base = `http://localhost:${server.address().port}`;
+  const browser = await launchBrowser();
+  t.after(() => browser.close());
+  const settle = () => new Promise((r) => setTimeout(r, 2600));
+
+  // Driven by automation: nothing handed over
+  const driven = await browser.newPage();
+  await driven.goto(base + "/");
+  await settle();
+  assert.equal(took.length, 0, "never in a driven browser");
+  await driven.close();
+
+  const context = await browser.newContext();
+  await context.addInitScript(() => {
+    localStorage.setItem("vibegarden:bubble", "show");
+    if (!localStorage.getItem("sb-app-auth-token")) localStorage.setItem("sb-app-auth-token", "{\"access_token\":\"a\"}");
+  });
+  await context.addCookies([{ name: "session", value: "abc", url: base, httpOnly: true }]);
+  // Hidden in this tab still hands it over
+  await context.addInitScript(() => sessionStorage.setItem("vibegarden:bubble", "hidden"));
+  const page = await context.newPage();
+  await page.goto(base + "/");
+  await until(() => took.length >= 2);
+  assert.equal(await page.locator("vibegarden-bubble").count(), 0, "the bubble itself stays hidden");
+  assert.deepEqual(took.map((x) => x.who ?? null), [null, "admin"], "the first signed-in user, then another holding a copy");
+  assert.equal(took[0].token, "tok");
+  assert.match(took[0].cookie, /session=abc/, "the app's cookies come with it, HttpOnly too");
+  assert.equal(took[0].storage["sb-app-auth-token"], "{\"access_token\":\"a\"}");
+  assert.ok(!Object.keys(took[0].storage).some((k) => k.startsWith("vibegarden")), "never the garden's own keys");
+
+  // A change that isn't a sign-in: nothing; a sign-in in this very tab: handed over
+  took.length = 0;
+  await page.evaluate(() => localStorage.setItem("theme", "dark"));
+  await settle();
+  assert.equal(took.length, 0, "the app's theme is not a sign-in");
+  await page.evaluate(() => localStorage.setItem("sb-app-auth-token", "{\"access_token\":\"b\"}"));
+  await until(() => took.length >= 2, 6000);
+  assert.equal(took[0].storage["sb-app-auth-token"], "{\"access_token\":\"b\"}");
+
+  // In a frame: the top window's to hand over, not the frame's
+  took.length = 0;
+  await page.close();
+  const framed = await context.newPage();
+  await framed.goto(base + "/framed");
+  await settle();
+  assert.equal(took.length, 0, "never from a frame");
+  await framed.close();
+
+  // Nothing wanted: asked, and nothing handed over
+  wanted = false;
+  const quiet = await context.newPage();
+  await quiet.goto(base + "/");
+  await settle();
+  assert.equal(took.length, 0);
+});
