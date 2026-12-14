@@ -4,7 +4,7 @@
 // leaves, the replay player, the end-on view and the tube map are set aside
 // in stash/test/render.test.mjs)
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { describe, test } from "node:test";
 import { mkdtemp, mkdir, writeFile, rm } from "node:fs/promises";
 import zlib from "node:zlib";
 import { tmpdir } from "node:os";
@@ -102,6 +102,11 @@ const nodeOf = (page, label) => page.evaluate((label) => {
   const p = vibegardenTest.nodeOnScreen(n), r = document.getElementById("stage").getBoundingClientRect();
   return { x: p.x + r.left, y: p.y + r.top, id: n.page.id, shot: n.page.evidence.find((e) => e.screenshot)?.screenshot ?? null };
 }, label);
+
+// Each test has a browser and folders of its own, so a few run at once: the
+// file is the suite's longest by far. More at once starve each other's
+// animations past their waits. The tests below stay at the file's margin
+describe("the viewer", { concurrency: 4 }, () => {
 
 // ---------- The page ----------------------------------------------------------------------------
 test("rendered page inlines its viewer and escapes the data", () => {
@@ -1721,7 +1726,7 @@ test("a live garden grows into each snapshot in place: a new page, the open page
   const pid = await page.evaluate(() => vibegardenTest.model.pages[1].id);
   const pid2 = await page.evaluate(() => vibegardenTest.model.pages[2].id);
   const places = () => page.evaluate(() => [...document.querySelectorAll(".pt")].map((b) => [b.dataset.id, b.classList.contains("quiet"), b.style.getPropertyValue("--lx"), b.style.getPropertyValue("--ly")].join(" ")).join("\n"));
-  const stageShown = () => page.locator("#headLine .growing").evaluate((n) => getComputedStyle(n).display !== "none").catch(() => false);
+  const stageShown = () => page.evaluate(() => { const n = document.querySelector("#headLine .growing"); return !!n && getComputedStyle(n).display !== "none"; });
   const resting = await places();
   await page.evaluate(([id, id2]) => vibegardenTest.receive({ stage: "Taking pictures of the pages… 4 of 13", picturing: { page: "p:member:/other", pages: [id, id2, "p:member:/other"], done: 4, total: 13 } }), [pid, pid2]);
   assert.equal(await page.locator(".taking-line, .pt.taking").count(), 0, "no line under a label");
@@ -2097,3 +2102,5 @@ test("the history of changes: no list without one, and a sheet behind its button
   await phone.page.waitForFunction(() => !document.getElementById("changesPanel").classList.contains("open"), null, { timeout: 3000 });
   assert.deepEqual([...errors, ...phone.errors], []);
 });
+
+}); // the viewer
