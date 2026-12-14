@@ -54,10 +54,12 @@ export default {
       pot: [],
     },
     member: {
-      opened: ["/", "/account", "/blog", "/blog/:slug", "/docs/:slug*", "/pricing", "/projects", "/projects/:id", "/projects/:id/settings"],
+      // No link leads to /invite, but a visitor sent to sign in there holds it
+      // up on the one tree: in leaf, without a vein
+      opened: ["/", "/account", "/blog", "/blog/:slug", "/docs/:slug*", "/invite", "/pricing", "/projects", "/projects/:id", "/projects/:id/settings"],
       pending: ["/sign-in"],
       fallen: {},
-      pot: ["/invite"],
+      pot: [],
     },
     owner: {
       opened: [],

@@ -131,7 +131,12 @@ function twigsAlong(s, t0, t1, count, scale, rnd, F, twigs, clumps, groups) {
 // tip, is the clump on the page's own tip, whose sprigs grow from its wood
 function crownOf(n) {
   if (n.crown) return n.crown;
-  const s = n.segment, id = n.page.id, rnd = mulberry32(hash(`${id}:crown`));
+  // Wood out of the person's reach (model.js) grows no twigs: it is the
+  // shape alone
+  if (n.page.absent) return (n.crown = { twigs: [], sprigs: [], leaves: [], groups: [], twigsGrown: 0, full: null, twigPath: null });
+  // Seeded by the path, so a page's twigs are the same in every view of the
+  // one tree
+  const s = n.segment, id = n.page.id, rnd = mulberry32(hash(`${n.page.path}:crown`));
   const light = crownLight(model);
   // A page in a pot (ground.js) is a sprout: a full clump at its tip and a
   // short shoot or two near the top, none lower down

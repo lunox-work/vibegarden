@@ -8,6 +8,9 @@ function renderOutline() {
   const had = new Map([...ol.children].map((li) => [li.firstChild?.dataset.id, li]));
   const rows = [];
   (function walk(n, depth) {
+    // A page out of this person's reach (model.js) has no row; what hangs
+    // from it and is theirs keeps its place under its parent
+    if (n.page.absent) { for (const k of n.kids) walk(k, depth); return; }
     let li = had.get(n.page.id);
     had.delete(n.page.id);
     if (!li) {
