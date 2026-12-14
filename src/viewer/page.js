@@ -28,6 +28,11 @@ function buildReplay(id) {
   liveFrameReset();
   return { target: page, steps: [{ node: page, page }], i: 0 };
 }
+// A sketch: the page drawn by the garden's own browser with the app's
+// sign-in answered by Vibegarden (src/stand-in.mjs). A guess, never what
+// the browser saw: the page stays pending, and its frame says so over it
+const SKETCH_LINE = "A sketch made without a sign-in: the page as built, with none of your data.";
+const sketchOf = (n) => (n?.type === "page" && n.status !== "observed" && n.sketch?.screenshot ? n.sketch : null);
 const noteOf = (n) => n.status === "blocked" ? "Pending: the browser couldn’t get in." : n.status === "source-only" ? "Pending: found in the code, never opened." : "The browser opened this page but saved no picture.";
 // The page's frame: the live app over its picture (frame.js), or its
 // picture with its parts over it (notes.js), or the note
@@ -38,7 +43,7 @@ function pictureFrame(step) {
   f.dataset.node = node.id;
   const sized = sizedShot(node);
   if (screenSize !== "desktop") f.classList.add(`size-${screenSize}`);
-  const sketch = (missing = false) => {
+  const noShot = (missing = false) => {
     const empty = el("div", "noshot");
     empty.append(el("code", null, node.path), el("h3", null, node.label));
     const note = sized.note ?? (missing && hasSizes(node) && screenSize !== "desktop" ? `The ${SIZES[screenSize].toLowerCase()} picture is missing.` : null) ?? noteOf(node);
@@ -54,12 +59,28 @@ function pictureFrame(step) {
     // A picture that has gone missing falls back to the note
     const img = el("img");
     img.alt = `Picture of ${node.label}`;
-    img.onerror = () => img.replaceWith(...sketch(true));
+    img.onerror = () => img.replaceWith(...noShot(true));
     img.src = sized.shot;
     f.append(img);
     attachParts(f, img, node);
-  } else f.append(...sketch());
+  } else if (screenSize === "desktop" && sketchOf(node)) f.append(...sketchFrame(f, node, noShot));
+  else f.append(...noShot());
   return f;
+}
+// A pending page's sketch, under its line and the sign-in that would show
+// it for real; no parts, so Edit page has nothing to point at
+function sketchFrame(f, node, noShot) {
+  f.classList.add("sketched");
+  const note = el("div", "sketch-note");
+  note.append(el("p", null, SKETCH_LINE));
+  const mend = mendActions(node);
+  if (mend) note.append(mend);
+  const img = el("img");
+  const r = graph.roles.find((x) => x.name === node.role) ?? { name: node.role };
+  img.alt = `Sketch of ${journeyUser(r)}’s ${node.label}`;
+  img.onerror = () => { note.remove(); img.replaceWith(...noShot(true)); };
+  img.src = node.sketch.screenshot;
+  return [note, img];
 }
 function renderReplay() {
   if (!replay) return;

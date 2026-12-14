@@ -32,7 +32,7 @@ import { readChanges, redirectFree } from "./last-change.mjs";
 import { addressesInCode } from "./code-addresses.mjs";
 import { readIcon } from "./icon.mjs";
 import { borrowOff, savedRoles, sessionsDir } from "./signin.mjs";
-import { PICTURES_STAGE, applyPictures, borrowAim, dropShots, pictureKey, readPictures, retryable, stoppedAtSignin, takePictures as takePicturesInBrowser, wantedPictures, writePictures } from "./pictures.mjs";
+import { PICTURES_STAGE, applyPictures, borrowAim, dropShots, keyOf, pictureKey, readPictures, retryable, sketchKey, stoppedAtSignin, takePictures as takePicturesInBrowser, wantedPictures, wantedSketches, writePictures } from "./pictures.mjs";
 import { isLocalUrl } from "./util.mjs";
 import { syncArchive } from "./archive.mjs";
 import { buildChanges, changesForGraph, writeChanges } from "./changes.mjs";
@@ -93,7 +93,7 @@ export const timelineView = (tl) => ({ run: tl.run, kind: tl.kind, fresh: tl.fre
 
 export function createGarden({
   repo, app = null, out = defaultOut(repo, app), name = basename(repo), configRoles = [], readdir, onStage = () => {}, throttleMs = SNAPSHOT_MS,
-  appUrl = null, pictures: takeOwnPictures = process.env.VIBEGARDEN_PICTURES !== "0", takePictures = takePicturesInBrowser, pictureDelayMs = PICTURE_DELAY_MS, pictureRetryMs = PICTURE_RETRY_MS,
+  appUrl = null, pictures: takeOwnPictures = process.env.VIBEGARDEN_PICTURES !== "0", sketches: sketching = process.env.VIBEGARDEN_SKETCH !== "0", takePictures = takePicturesInBrowser, pictureDelayMs = PICTURE_DELAY_MS, pictureRetryMs = PICTURE_RETRY_MS,
   sessionsPollMs = SESSIONS_POLL_MS, timings = false,
   // The history of changes, kept in the output folder; prompts: read Claude
   // Code's transcripts for it (never in a builder's preview)
@@ -369,6 +369,11 @@ export function createGarden({
     const gen = generation, tl = timeline, gone = () => closed || gen !== generation;
     // The steps of this pass still open when it ends, closed with why
     const open = [];
+    // The sketches this pass tried: a journey that comes to need a sign-in
+    // during it (Member, once a visitor is sent to sign in) is sketched in
+    // one more pass, and a page just tried never makes another
+    const sketchTried = new Set();
+    const moreSketches = () => !!scan?.standIn && sketching && !!graph && wantedSketches(graph, pictures).some((t) => t.url && !sketchTried.has(sketchKey(t.role, t.path)));
     picturing = (async () => {
       const baseUrl = await appAddress();
       if (!baseUrl) return;
@@ -385,7 +390,11 @@ export function createGarden({
       const epoch = signinEpoch, outdated = () => epoch !== signinEpoch;
       const wanted = wantedPictures(graph, pictures, { roles: ["guest", ...Object.keys(sessions)].filter((r) => accounts.has(r) || r === "guest"), again: stale, sessionAt, shared: changes?.shared, addresses, guesses: codeGuesses, tried: guessesTried });
       const asked = (t) => Number(!first.has(pictureKey(t.role, t.path)));
-      const targets = wanted.sort((a, b) => asked(a) - asked(b)).map((t) => ({ ...t, wait: !stillPages.has(t.path) }));
+      // Sketches of the pages of a journey that needs a sign-in, after
+      // every real picture (src/stand-in.mjs)
+      const sketches = scan?.standIn && sketching ? wantedSketches(graph, pictures) : [];
+      const targets = [...wanted.sort((a, b) => asked(a) - asked(b)).map((t) => ({ ...t, wait: !stillPages.has(t.path) })), ...sketches];
+      for (const t of sketches) sketchTried.add(sketchKey(t.role, t.path));
       first.clear();
       if (!targets.some((t) => t.url)) { step(tl, "pictures-none", "Pictures: every page has a current one", { mark: true }); return; }
       const asking = step(tl, "app", "Waiting for the app to answer", { detail: baseUrl });
@@ -414,6 +423,7 @@ export function createGarden({
       const takingNow = (done, total) => ({ page: [...inFlight.values()].at(-1) ?? null, pages: [...inFlight.values()], done, total });
       await takePictures({
         baseUrl, targets, out, root: scan?.app ? [repo, join(repo, scan.app)] : repo, settings, sessions, borrowed: [...borrowedAs], routes: scan?.routes ?? [],
+        standIn: sketches.length ? scan.standIn : null, journeys: graph.roles.map((r) => r.name),
         stopped: () => gone() || outdated(),
         onTaking: ({ role, path, tab = role }) => {
           if (gone()) return;
@@ -439,7 +449,7 @@ export function createGarden({
           if (outdated() && entry.role !== "guest") return;
           if (lap !== null) { const now = performance.now(); laps.push({ path: entry.path, ms: now - lap }); lap = now; }
           log(`picture ${entry.role} ${entry.path}: ${entry.status}${entry.reason ? ` (${entry.reason})` : entry.landed ? ` to ${entry.landed}` : ""}`, entry.status === "failed" ? "warn" : "info");
-          const key = pictureKey(entry.role, entry.path), before = pictures.get(key);
+          const key = keyOf(entry), before = pictures.get(key);
           // An address guessed from the code that didn't open the page:
           // no trace, and the next guess in a later pass
           const guessed = guessing.get(key);
@@ -456,6 +466,9 @@ export function createGarden({
           // A failure that may pass: counted, so it is tried a few times only
           const tries = entry.status === "failed" && entry.retry ? { tries: (before?.status === "failed" && before.retry ? before.tries ?? 1 : 0) + 1 } : {};
           pictures.set(key, { ...entry, ...opened, ...tries, profiles: entry.profiles && { ...entry.profiles }, outcomes: entry.outcomes && { ...entry.outcomes } });
+          // The page pictured for real: its sketch goes, with its file
+          const sketched = entry.status === "captured" ? pictures.get(sketchKey(entry.role, entry.path)) : null;
+          if (sketched) { pictures.delete(sketchKey(entry.role, entry.path)); drops.push([sketched, null]); }
           build();
           publish();
           // Saved as one write for every picture that came in meanwhile,
@@ -496,6 +509,7 @@ export function createGarden({
       // address to open (else nothing would try it, and the passes would
       // never end)
       else if (gen === generation && [...pictures.values()].some(stillTrying)) schedulePictures(pictureRetryMs);
+      else if (gen === generation && moreSketches()) schedulePictures(0);
     });
     return picturing;
   }

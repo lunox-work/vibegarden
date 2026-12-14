@@ -197,6 +197,8 @@ function renderPage(wrap, node) {
   const pending = node.status !== "observed";
   head(wrap, node.label, pending ? "missing" : "observed", pending ? "Pending" : null);
   wrap.append(el("p", "reason", PAGE_SENTENCE[node.status] ?? node.status));
+  // A sketch to look at meanwhile (page.js), said for what it is
+  if (sketchOf(node)) wrap.append(el("p", "reason sketch-line", SKETCH_LINE));
   // What mends it, or signs in for it (mend.js), in one block with the line
   // that says why: Next, or the Note when Next has nothing to add
   const next = nextLine(node), mend = mendActions(node);
