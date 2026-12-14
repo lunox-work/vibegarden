@@ -80,6 +80,7 @@ function draw(now) {
   // A view changing: the last view fading over the new one
   if (povFx) drawPov(now);
   if (inGarden) drawGardenFront(now);
+  else drawPlacardAlone(now);
   if (!reshapeFx && front(now) >= model.maxArc && !pointsShown) showPoints();
 }
 // One tree. Quiet, as everyone round it sees it: its wood and leaves,

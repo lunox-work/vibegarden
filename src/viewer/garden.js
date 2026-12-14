@@ -82,7 +82,7 @@ function layoutGarden() {
     renderSigns();
     return;
   }
-  const now = moveStart(), users = gardenUsers(), old = garden?.people ?? [];
+  const now = moveStart(), users = gardenUsers(), old = garden?.people ?? [], fresh0 = !garden;
   const open = graph.roles.find((r) => r.name === role);
   if (open) lastState.set(journeyUser(open), role);
   const h = personHeight(model), reach = groundReach(model);
@@ -125,11 +125,15 @@ function layoutGarden() {
   const skew = people.length % 2 ? 0 : -Math.min(step * 0.22, 0.32);
   for (const p of people) {
     const goal = wrapAngle((p.slot - front.slot) * step + skew);
+    p.goal = goal;
     if (p.a == null) p.a = goal;
     else turnPerson(p, goal, now);
   }
   const fresh = !garden;
-  garden = { people, step, skew, h, R, near, lawnR, thick: clamp(lawnR * 0.045, 9, 26), lawn: garden?.lawnR === lawnR ? garden.lawn : null };
+  // The app's name on its placard beside the trunk, rising with the first
+  // people; it keeps its place, and works out a new one, in placard.js
+  const placard = garden?.placard ?? { born: fresh0 ? growStart + GROW_MS * 0.55 : now };
+  garden = { people, step, skew, h, R, near, lawnR, placard, thick: clamp(lawnR * 0.045, 9, 26), lawn: garden?.lawnR === lawnR ? garden.lawn : null };
   if (gardenHot) gardenHot = garden.people.find((p) => p.user === gardenHot.user) ?? null;
   // A first garden: people rise out of the lawn one after another as the
   // wood reaches the crown; one who joins later rises at once
@@ -444,7 +448,14 @@ function drawGardenBack(now) {
   ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
 }
 function drawGardenFront(now) {
-  for (const p of peopleBy(now, false)) drawPerson(p, now);
+  // The placard among the people in front, by how near each stands
+  let placed = false;
+  const placardAt = placardDepth();
+  for (const p of peopleBy(now, false)) {
+    if (!placed && ringAt(p.a, p.r ?? garden.R).y < placardAt) { drawPlacardInGarden(now); placed = true; }
+    drawPerson(p, now);
+  }
+  if (!placed) drawPlacardInGarden(now);
   // A padlock over someone behind the trunk is never lost in the crown
   for (const p of peopleBy(now, true)) drawPerson(p, now, { lockOnly: true });
   ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
