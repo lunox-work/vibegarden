@@ -28,7 +28,8 @@ function frame(now) {
     const fk = camAnim.from.k * Math.sqrt((W / camAnim.W0) * (H / camAnim.H0));
     cam.x = lerp(camAnim.from.x, to.x, e); cam.y = lerp(camAnim.from.y, to.y, e);
     cam.k = Math.exp(lerp(Math.log(fk), Math.log(to.k), e));
-    if (t >= 1) camAnim = null;
+    // A move lands exactly where it was going, with no rounding left over
+    if (t >= 1) { camAnim = null; cam.x = to.x; cam.y = to.y; cam.k = to.k; }
   }
   // Labels ride with their nodes while the camera moves, laid out once for
   // where it lands and again when it has, so none flickers or changes side
