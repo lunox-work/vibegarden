@@ -1,0 +1,147 @@
+// Vibegarden's own copy of what made the app: the person's prompts to
+// Claude Code, each turn's hunks, and the content of every file Claude
+// Code's checkpoints backed up, so the history can be built again after
+// Claude Code deletes its transcripts. Design:
+// docs/specs/2026-12-14-changes-design.md
+//
+//   <dir>/sessions/<session>.json   prompts and turns, contents by git hash
+//   <dir>/blobs/<git hash>          a file's content
+//
+// A session's file only grows: a prompt Claude Code no longer has is kept as
+// it was copied. A prompt it still has is copied again, since its turn may
+// have gone on. Only files inside the app that git doesn't ignore are kept.
+// Writes are whole files, renamed into place, and only when they change.
+import { createHash } from "node:crypto";
+import { execFile } from "node:child_process";
+import { mkdir, readFile, readdir, rename, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { claudeHomes, readPrompts } from "./transcripts.mjs";
+
+export const ARCHIVE_VERSION = 1;
+const byText = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
+
+// A content's name as git names a blob
+export function blobHash(bytes) {
+  const data = Buffer.isBuffer(bytes) ? bytes : Buffer.from(bytes, "utf8");
+  return createHash("sha1").update(`blob ${data.length}\0`).update(data).digest("hex");
+}
+
+// JSON with every object's keys in order: the same data, the same bytes
+export function stableJson(value) {
+  const sort = (v) => Array.isArray(v) ? v.map(sort)
+    : v && typeof v === "object" ? Object.fromEntries(Object.keys(v).sort(byText).map((k) => [k, sort(v[k])])) : v;
+  return `${JSON.stringify(sort(value), null, 1)}\n`;
+}
+
+async function writeIfChanged(file, text) {
+  const old = await readFile(file, "utf8").catch(() => null);
+  if (old === text) return false;
+  const temp = `${file}.${process.pid}.tmp`;
+  await writeFile(temp, text);
+  await rename(temp, file);
+  return true;
+}
+
+// Which of these app paths git ignores (check-ignore refuses
+// --literal-pathspecs). Outside git, none
+async function ignored(dir, paths) {
+  if (!paths.length) return new Set();
+  const out = await new Promise((done) => {
+    const child = execFile("git", ["-c", "core.quotePath=false", "--no-optional-locks", "-C", dir, "check-ignore", "--stdin", "-z"], { maxBuffer: 32 * 1024 * 1024 }, (error, stdout) => done(stdout ?? ""));
+    child.stdin.on("error", () => {});
+    child.stdin.end(`${paths.join("\0")}\0`);
+  });
+  return new Set(out.split("\0").filter(Boolean));
+}
+
+export async function readSessionFile(dir, session) {
+  return JSON.parse(await readFile(join(dir, "sessions", `${session}.json`), "utf8"));
+}
+
+export async function readArchive(dir) {
+  const names = (await readdir(join(dir, "sessions")).catch(() => [])).filter((n) => n.endsWith(".json")).sort(byText);
+  const sessions = [];
+  for (const name of names) {
+    const data = await readSessionFile(dir, name.slice(0, -5)).catch(() => null);
+    if (data?.version === ARCHIVE_VERSION) sessions.push(data);
+  }
+  return sessions;
+}
+
+export const readBlob = (dir, hash) => readFile(join(dir, "blobs", hash), "utf8");
+
+// app: the app's folder; dir: the archive's folder (<out>/changes). Copies
+// what Claude Code has now for this app into the archive. Returns how many
+// sessions and blobs it wrote. Never throws: a failure copies less
+export async function syncArchive(app, dir, { home = claudeHomes() } = {}) {
+  const written = { sessions: 0, blobs: 0 };
+  if (process.env.VIBEGARDEN_PROMPTS === "0") return written;
+  try {
+    const { prompts, homeOf } = await readPrompts(app, { home });
+    const first = [home].flat()[0];
+    if (!prompts.length) return written;
+    await mkdir(join(dir, "sessions"), { recursive: true });
+    await mkdir(join(dir, "blobs"), { recursive: true });
+    const paths = new Set();
+    for (const p of prompts) {
+      for (const c of p.changes) paths.add(c.path);
+      for (const f of Object.keys(p.snapshot)) paths.add(f);
+      for (const f of Object.keys(p.deltas)) paths.add(f);
+    }
+    const skip = await ignored(app, [...paths].sort(byText));
+    const keep = (path) => !skip.has(path);
+
+    const blob = async (bytes) => {
+      const hash = blobHash(bytes);
+      const file = join(dir, "blobs", hash);
+      if (await readFile(file).then(() => true, () => false)) return hash;
+      const temp = `${file}.${process.pid}.tmp`;
+      await writeFile(temp, bytes);
+      await rename(temp, file);
+      written.blobs++;
+      return hash;
+    };
+    // A checkpoint's backup, by its name, as a blob hash; null for a file
+    // that wasn't there; undefined when Claude Code no longer has it
+    const backup = async (session, name) => {
+      if (name == null) return null;
+      const bytes = await readFile(join(homeOf.get(session) ?? first, "file-history", session, name)).catch(() => undefined);
+      return bytes === undefined ? undefined : blob(bytes);
+    };
+    const files = async (session, map) => {
+      const out = {};
+      for (const [path, name] of Object.entries(map)) {
+        if (!keep(path)) continue;
+        const hash = await backup(session, name);
+        if (hash !== undefined) out[path] = hash;
+      }
+      return out;
+    };
+
+    const bySession = new Map();
+    for (const p of prompts) (bySession.get(p.session) ?? bySession.set(p.session, []).get(p.session)).push(p);
+    for (const [session, list] of [...bySession].sort(([a], [b]) => byText(a, b))) {
+      const old = await readSessionFile(dir, session).catch(() => null);
+      const kept = new Map((old?.version === ARCHIVE_VERSION ? old.prompts : []).map((p) => [p.id, p]));
+      for (const p of list) {
+        const changes = [];
+        for (const c of p.changes) {
+          if (!keep(c.path)) continue;
+          changes.push({ path: c.path, at: c.at, hunks: c.hunks, ...(c.content != null ? { content: await blob(c.content) } : {}) });
+        }
+        const before = kept.get(p.id);
+        const snapshot = { ...(before?.snapshot ?? {}), ...(await files(session, p.snapshot)) };
+        const deltas = { ...(before?.deltas ?? {}), ...(await files(session, p.deltas)) };
+        kept.set(p.id, {
+          id: p.id, at: p.at, branch: p.branch, cwd: p.cwd, text: p.text, images: p.images, shell: p.shell,
+          edits: p.edits.filter(keep), changes, commands: p.commands, snapshot, deltas,
+        });
+      }
+      const all = [...kept.values()].sort((a, b) => byText(a.at, b.at) || byText(a.id, b.id));
+      if (await writeIfChanged(join(dir, "sessions", `${session}.json`), stableJson({ version: ARCHIVE_VERSION, session, prompts: all }))) written.sessions++;
+    }
+  } catch {
+    // A partial copy is still a copy
+  }
+  return written;
+}

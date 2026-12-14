@@ -93,6 +93,32 @@ test("React Router: <Route> trees with layouts, index and relative children, rou
   const files = Object.fromEntries(read.routes.map((r) => [r.path, r.files]));
   assert.deepEqual(files, { "/": ["src/pages/Home.tsx"], "/admin": ["src/pages/Users.tsx"], "/admin/audit": ["src/pages/Audit.tsx"], "/projects": ["src/pages/Projects.tsx"], "/projects/:id": ["src/pages/Project.tsx"] });
   assert.deepEqual(read.routes.find((r) => r.path === "/projects/:id").evidence, [{ file: "src/App.tsx", line: 12, kind: "router-code" }]);
+  // What shows round a page: the layouts it sits inside, outermost first
+  const layouts = Object.fromEntries(read.routes.map((r) => [r.path, r.layouts ?? []]));
+  assert.deepEqual(layouts, { "/": [], "/admin": [], "/admin/audit": ["src/pages/Users.tsx"], "/projects": ["src/components/Layout.tsx"], "/projects/:id": ["src/components/Layout.tsx", "src/pages/Projects.tsx"] });
+});
+
+test("React Router: a page loaded lazily in a const is its route's file", async (t) => {
+  const root = await repo(t, {
+    "package.json": pkg("react-router-dom", "react", "vite"),
+    "src/App.tsx": [
+      'import { lazy } from "react";',
+      'import * as React from "react";',
+      'import { Routes, Route } from "react-router-dom";',
+      'const About = lazy(() => import("./pages/About"));',
+      'const Contact = React.lazy(() => import("./pages/Contact").then((m) => ({ default: m.Contact })));',
+      "const notLazy = load(() => import(\"./pages/Other\"));",
+      "export const App = () => (",
+      "  <Routes>",
+      '    <Route path="about" element={<About />} />',
+      '    <Route path="contact" element={<Contact />} />',
+      "  </Routes>",
+      ");",
+    ].join("\n"),
+    "src/pages/About.tsx": page, "src/pages/Contact.tsx": page, "src/pages/Other.tsx": page,
+  });
+  const files = Object.fromEntries((await readRoutes(root)).routes.map((r) => [r.path, r.files]));
+  assert.deepEqual(files, { "/about": ["src/pages/About.tsx"], "/contact": ["src/pages/Contact.tsx"] });
 });
 
 test("Vue Router: route records with children and lazy components; not-found patterns are skipped", async (t) => {
@@ -136,6 +162,7 @@ test("React Router framework mode: routes.ts with layout, prefix and index, plus
   assert.deepEqual(paths(read), ["/", "/about", "/admin", "/blog/:slug", "/projects/:id"], "api.items has no default export: an endpoint");
   assert.deepEqual(read.routes.find((r) => r.path === "/projects/:id").files, ["app/pages/project.tsx"]);
   assert.deepEqual(read.routes.find((r) => r.path === "/projects/:id").evidence, [{ file: "app/routes.ts", line: 6, kind: "route-config" }]);
+  assert.deepEqual(read.routes.find((r) => r.path === "/projects/:id").layouts, ["app/pages/shell.tsx"]);
 });
 
 test("Remix flat routes: _index, pathless layouts, opting out of nesting, folders and splats", async (t) => {

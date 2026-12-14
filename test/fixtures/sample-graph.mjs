@@ -110,6 +110,67 @@ export function withBackendChanges(graph) {
   return { ...graph, nodes };
 }
 
+// The app's history as the garden puts it on the graph (src/changes.mjs,
+// changesForGraph), newest first, as minutes before the graph is made:
+// prompts typed to Claude Code, a question and a "commit this" that changed
+// nothing, one that changed code no page shows, one not committed yet, one
+// long; then commits no prompt made, one built in Lovable, and one no page
+// holds; the repository on GitHub
+const at = (minutes) => new Date(Date.now() - minutes * 60e3).toISOString();
+const files = (...rows) => rows.map(([path, added, removed]) => ({ path, added, removed }));
+const sum = (rows, k) => rows.reduce((n, r) => n + r[k], 0);
+const meaning = ({ pages = [], pagesBehind = [], byPage = {}, parts = [] }) => ({ pages, shared: [], parts, pagesBehind, byPage });
+function prompt({ id, minutes, text, rows = [], landed = [], uncommitted, ...m }) {
+  const f = files(...rows);
+  return {
+    id: `prompt:${id}`, kind: "prompt", at: at(minutes), text, agent: "claude-code", added: sum(f, "added"), removed: sum(f, "removed"), files: f,
+    ...(f.length ? { landed, ...(uncommitted ? { uncommitted } : {}), ...meaning(m) } : {}),
+  };
+}
+function commit({ id, minutes, label, by, rows, ...m }) {
+  const f = files(...rows);
+  return { id: `commit:${id}`, kind: "commit", at: at(minutes), label, labelFrom: "subject", added: sum(f, "added"), removed: sum(f, "removed"), files: f, by, subject: label, url: `https://github.com/sam/app/commit/${id}`, ...meaning(m) };
+}
+const LONG_PROMPT = [
+  "Let people sign up with a magic link instead of a password.",
+  "The sign up page asks for an email only, sends the link with the send-magic-link function, and the verify page says to check the inbox, with a button to send it again after thirty seconds.",
+  "Keep the existing password sign in working for people who already have one, and don't change the log in page.",
+  "Here is the error I saw when I tried it on my phone:",
+  "TypeError: Cannot read properties of undefined (reading 'email')\n    at SignUp (src/routes/signup.tsx:41:22)\n    at renderWithHooks (react-dom.development.js:16305:18)",
+].join("\n\n");
+const MAGIC = "5f0e2b9c41d7a3e8b6c0f2a9d4e1b7c3a8f5e0d2";
+export function withChanges(graph) {
+  return { ...graph, changes: [
+    prompt({ id: "a1c4e7f0", minutes: 3, text: "Show yearly prices on the pricing page, with the saving in a badge. Monthly stays the default.", uncommitted: true,
+      rows: [["src/routes/pricing.tsx", 48, 12], ["src/components/PriceToggle.tsx", 61, 0]],
+      pages: ["/pricing"], byPage: { "/pricing": { files: ["src/components/PriceToggle.tsx", "src/routes/pricing.tsx"] } } }),
+    prompt({ id: "b7d2f9a3", minutes: 8, text: "Where does the pricing page get its prices from? Don't change anything." }),
+    prompt({ id: "c9e1a4b6", minutes: 93, text: "Commit this" }),
+    prompt({ id: "d2f8b5c1", minutes: 95, text: "ok, and make the button say Send link", landed: [MAGIC],
+      rows: [["src/routes/signup.tsx", 1, 1]], pages: ["/signup"], byPage: { "/signup": { files: ["src/routes/signup.tsx"] } } }),
+    prompt({ id: "e5a3c8d0", minutes: 117, text: LONG_PROMPT, landed: [MAGIC],
+      rows: [["src/routes/signup.tsx", 111, 63], ["src/routes/signup/verify.tsx", 37, 5], ["supabase/functions/send-magic-link/index.ts", 58, 0]],
+      pages: ["/signup", "/signup/verify"], pagesBehind: ["/signup"], parts: [{ kind: "function", name: "send-magic-link" }],
+      byPage: { "/signup": { files: ["src/routes/signup.tsx"], parts: [{ kind: "function", name: "send-magic-link" }] }, "/signup/verify": { files: ["src/routes/signup/verify.tsx"] } } }),
+    prompt({ id: "a6c0e3f8", minutes: 60 * 5, text: "Log each failed sign-in in the audit table.", landed: ["d4b8f2a6c0e5b9d3f7a1c5e9b3d7f1a5c9e3b7d0"],
+      rows: [["supabase/migrations/20261214_audit.sql", 12, 0]] }),
+    prompt({ id: "f1b6d4e9", minutes: 60 * 9, text: "The empty state card on the dashboard sits too close to the header. Give it room.", landed: ["9d3b7a1e05c2f8d4a6b0e3c9f1a7d5b2e8c4f0a6"],
+      rows: [["src/routes/dashboard.tsx", 6, 9], ["src/components/EmptyState.tsx", 3, 3]], pages: ["/dashboard"], byPage: { "/dashboard": { files: ["src/routes/dashboard.tsx"] } } }),
+    commit({ id: "c2e8a4f6b0d3e9c5a1f7b3d0e6c2a8f4b1d7e3c9", minutes: 60 * 26, label: "Add an archive button to projects", by: "Lovable",
+      rows: [["src/routes/dashboard/projects/:id.tsx", 41, 3], ["supabase/migrations/20261213_archive.sql", 9, 0]],
+      pages: ["/dashboard/projects/:id"], pagesBehind: ["/dashboard/projects", "/dashboard/projects/:id"], parts: [{ kind: "table", name: "projects" }],
+      byPage: { "/dashboard/projects/:id": { files: ["src/routes/dashboard/projects/:id.tsx"], parts: [{ kind: "table", name: "projects" }] }, "/dashboard/projects": { parts: [{ kind: "table", name: "projects" }] } } }),
+    commit({ id: "e4a0c6f2d8b5e1a7c3f9d6b2e8a4c0f7d3b9e5a1", minutes: 60 * 24 * 4, label: "Group the profile fields", by: "Cursor",
+      rows: [["src/routes/settings.tsx", 22, 30]], pages: ["/settings"], byPage: { "/settings": { files: ["src/routes/settings.tsx"] } } }),
+    commit({ id: "f6c2e8a4b1d7f3c9e5a2d8b4f0c6e3a9d5b1f7c4", minutes: 60 * 24 * 16, label: "Tighten the hero copy", by: "Sam Lee",
+      rows: [["src/routes/index.tsx", 4, 7]], pages: ["/"], byPage: { "/": { files: ["src/routes/index.tsx"] } } }),
+    commit({ id: "a8e4c0f6d2b9e5a1c7f3d0b6e2a8c4f1d7b3e9a5", minutes: 60 * 24 * 20, label: "Bump the dependencies", by: "Sam Lee",
+      rows: [["package.json", 9, 9], ["package-lock.json", 412, 388]] }),
+    commit({ id: "b0f6d2a8e5c1f7b3d9a6e2c8f4b0d7a3e9c5f1b8", minutes: 60 * 24 * 70, label: "Show reading time on posts", by: "Sam Lee",
+      rows: [["src/routes/blog/:slug.tsx", 14, 2]], pages: ["/blog/:slug"], byPage: { "/blog/:slug": { files: ["src/routes/blog/:slug.tsx"] } } }),
+  ] };
+}
+
 export function sampleGraph({ roles = ["member", "guest"], needs = {} } = {}) {
   const nodes = [];
   for (const role of roles) {

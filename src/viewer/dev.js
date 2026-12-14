@@ -12,7 +12,7 @@
 // its words are a developer's and stay out of the Words people see table.
 const DEV_KEYS = { open: "vibegarden:dev-panel" };
 const DEV_ACTIONS = [
-  { id: "zero", icon: "sprout", label: "start from zero", wipes: true, what: "Remove ~/.vibegarden/<app> (pictures and the saved garden; sign-ins stay), then grow the garden from the code as on a first run" },
+  { id: "zero", icon: "sprout", label: "start from zero", wipes: true, what: "Remove ~/.vibegarden/<app> (pictures, the history of changes and its copy of the prompts, the saved garden; sign-ins stay), then grow the garden and its history from the code, git and the prompts as on a first run" },
   { id: "restart", icon: "restart", label: "restart", what: "Grow it again from the code, keeping what it saved: a dev server restart" },
   { id: "pictures", icon: "camera", label: "retake pictures", what: "Remove the garden's own pictures and take every page again at all three sizes; the tree stays" },
   { id: "history", icon: "history", label: "rebuild history", lab: true, what: "The lab's history index from nothing: its second clone and its answer removed, every commit read again" },
@@ -70,7 +70,7 @@ function devReceive(snapshot) {
   if (!LIVE?.devTools || !snapshot.timeline) return;
   if (snapshot.devToken) LIVE.devTools.token = snapshot.devToken; // a restarted host has a new one
   const tl = snapshot.timeline;
-  if (dev.run && tl.run !== dev.run && tl.fresh) { dev.waiting = true; stage.classList.add("dev-blank"); }
+  if (dev.run && tl.run !== dev.run && tl.fresh) { dev.waiting = true; stage.classList.add("dev-blank"); clearChanges(); }
   Object.assign(dev, { run: tl.run, timeline: tl, tasks: snapshot.tasks ?? null, got: performance.now() });
   // The closed bubble shows a run under way with a dot
   dev.ui?.button.classList.toggle("running", devRunning(dev.timeline) || devRunning(dev.tasks));
@@ -88,6 +88,7 @@ function devFreshGraph(next) {
   base = baseOf(graph);
   setRole(graph.roles.some((r) => r.name === role) ? role : openingJourney());
   renderHeadline();
+  renderChanges();
   if (trafficOn) renderTraffic();
   // As any new graph does: this browser's sign-in, wanted again
   borrowWatch();

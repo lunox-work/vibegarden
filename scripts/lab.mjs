@@ -19,6 +19,13 @@
 //   npm run lab -- history [--accept]   the history index (scripts/lab/history.mjs) for the pin,
 //                                       checked against lab/history/<pin>.expected.json; --accept
 //                                       makes this run the expected answer
+//   npm run lab -- changes [--accept]   the changes (src/changes.mjs) of the pin and of each recorded
+//                                       Claude Code session (lab/sessions/<name>/), rebuilt from
+//                                       nothing and checked against lab/changes/<pin>.expected.json
+//   npm run lab -- session [name]       the app where a recorded Claude Code session left it (its
+//                                       commits, what it left uncommitted), and the session's
+//                                       prompts in its garden's Changes; reset or at goes back.
+//                                       No name lists them
 //
 // Everything lives in lab/ (ignored by git): lab.json (the address and the
 // pinned commit), upstream.git (a bare mirror), the clone, cached installs.
@@ -30,6 +37,7 @@ import { homedir } from "node:os";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { whoMade } from "../src/last-change.mjs";
+import { recordingApp, recordingHome, recordingMeta, recordingsIn } from "./lab/recordings.mjs";
 import { options } from "./args.mjs";
 
 // Only the person working on Vibegarden runs the lab: its garden always has
@@ -47,6 +55,11 @@ const RESTART = join(LAB, "restart"); // any command touches it; a running lab r
 const SUPERVISOR = join(LAB, "supervisor.pid"); // a running npm run lab: the only one that installs
 const INSTALLING = join(LAB, "installing.pid");
 const SEED = join(LAB, "seed");
+// A recorded session put on the app (npm run lab -- session) is a Claude
+// home of the lab's own, read beside the person's: their ~/.claude is never
+// written. The processes the lab starts inherit this
+const CLAUDE = join(LAB, "claude");
+process.env.VIBEGARDEN_CLAUDE_HOMES = CLAUDE;
 // What lab init links: the package and its command (see linkCheckout)
 const LINKS = [[join(APP, "node_modules", "vibegarden"), root], [join(APP, "node_modules", ".bin", "vibegarden"), join(root, "bin", "vibegarden.mjs")]];
 
@@ -159,6 +172,8 @@ function moveTo(sha) {
   const dirty = git(["status", "--porcelain"]);
   if (dirty) stop(`The lab app has changes:\n${dirty}\nRun npm run lab -- reset (or reset --keep to stash them) first.`);
   git(["checkout", "--quiet", "--detach", sha]);
+  // A recorded session's prompts belong to where it left the app
+  rmSync(CLAUDE, { recursive: true, force: true });
   if (lockHash() === installedHash()) return;
   if (!supervised()) { ensureInstall(); return; }
   touchRestart();
@@ -261,6 +276,41 @@ if (verb === "where") {
     const diff = spawnSync("git", ["diff", "--no-index", "--stat", "--", expected, now], { encoding: "utf8" });
     stop(`Differs from the expected answer:\n${diff.stdout.trim()}\nSee it with: git diff --no-index ${relative(root, expected)} ${relative(root, now)}\nIf the change is right, run npm run lab -- history --accept.`);
   }
+} else if (verb === "changes") {
+  ensureApp(config, { install: false });
+  const short = config.pin.slice(0, 7), dir = join(LAB, "changes");
+  const now = join(dir, `${short}.json`), expected = join(dir, `${short}.expected.json`);
+  const t0 = Date.now();
+  console.log(`Building the changes of ${short} and its recorded sessions (git, transcripts and checkpoints only)…`);
+  const out = spawnSync(process.execPath, [join(root, "scripts", "lab", "changes.mjs"), "--mirror", MIRROR, "--pin", config.pin, "--sessions", join(LAB, "sessions"), "--work", join(LAB, "changes-work"), "--out", now], { stdio: "inherit" });
+  if (out.status !== 0) stop(`The changes build exited with ${out.status}.`);
+  const text = readFileSync(now, "utf8"), recordings = Object.entries(JSON.parse(text).recordings);
+  for (const [name, { changes }] of recordings) { const prompts = changes.filter((c) => c.kind === "prompt"); console.log(`  ${name}: ${prompts.length} prompts, ${prompts.filter((c) => c.files.length).length} of them changed the code; ${changes.length - prompts.length} commits for what no prompt made`); }
+  console.log(`${recordings.length} recording${recordings.length === 1 ? "" : "s"} in ${((Date.now() - t0) / 1000).toFixed(0)} s: ${relative(root, now)}`);
+  if (flag("--accept") || !existsSync(expected)) {
+    writeFileSync(expected, text);
+    console.log(`That is now the expected answer: ${relative(root, expected)}`);
+  } else if (readFileSync(expected, "utf8") === text) console.log("Matches the expected answer.");
+  else {
+    const diff = spawnSync("git", ["diff", "--no-index", "--stat", "--", expected, now], { encoding: "utf8" });
+    stop(`Differs from the expected answer:\n${diff.stdout.trim()}\nSee it with: git diff --no-index ${relative(root, expected)} ${relative(root, now)}\nIf the change is right, run npm run lab -- changes --accept.`);
+  }
+} else if (verb === "session") {
+  ensureApp(config);
+  const dir = join(LAB, "sessions"), names = recordingsIn(dir), name = argv[0];
+  if (!name) { console.log(names.length ? `Recorded sessions: ${names.join(", ")}` : "No recorded sessions in lab/sessions/."); process.exit(0); }
+  if (!names.includes(name)) stop(`No recorded session ${name}. Recorded: ${names.join(", ") || "none"}.`);
+  const recording = join(dir, name), meta = recordingMeta(recording);
+  if (meta.pin !== config.pin) stop(`${name} was recorded at ${meta.pin.slice(0, 7)}, not the pin ${config.pin.slice(0, 7)}.`);
+  const dirty = git(["status", "--porcelain"]);
+  if (dirty) stop(`The lab app has changes:\n${dirty}\nRun npm run lab -- reset (or reset --keep to stash them) first.`);
+  recordingApp(APP, recording, meta, config.pin, (args, cwd) => git(args, { cwd }));
+  recordingHome(CLAUDE, recording, meta, APP);
+  if (lockHash() !== installedHash()) { if (!supervised()) ensureInstall(); else { touchRestart(); waitForPackages(); } }
+  console.log(`The lab app is where the recorded session ${name} left it: ${where(config)}`);
+  const left = git(["status", "--porcelain"]);
+  if (left) console.log(`Left uncommitted:\n${left}`);
+  console.log(supervised() ? "Its prompts are in the garden's Changes within a few seconds." : "Start the lab (npm run lab) to see its prompts in the garden's Changes.");
 } else if (verb === "init") {
   await labInit(config);
 } else if (verb === "start") {
@@ -274,6 +324,7 @@ function reset(config) {
   const outside = [
     [join(home, ".vibegarden", APP_NAME), "Vibegarden's output (pictures, recordings, changes)"],
     [join(home, ".vibegarden", ".sessions", APP_NAME), "Vibegarden's saved sign-ins"],
+    [CLAUDE, "the recorded session put on the app"],
   ];
   if (flag("--runtime")) outside.push([process.env.VIBEGARDEN_RUNTIME || join(home, ".vibegarden", ".runtime"), "Playwright and the MCP client Vibegarden installed"]);
   if (flag("--deps")) {

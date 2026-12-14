@@ -10,7 +10,7 @@
 // Any failure means no times, never a failed run.
 import { spawn, execFile } from "node:child_process";
 import { stat } from "node:fs/promises";
-import { join } from "node:path";
+import { isAbsolute, join } from "node:path";
 import { promisify } from "node:util";
 import ts from "typescript";
 import { resolveImport } from "./routes/imports.mjs";
@@ -47,6 +47,16 @@ export function commitUrl(remote, commit) {
   const m = r.match(/^(?:ssh:\/\/)?git@([^:/]+)[:/](.+?)(?:\.git)?\/?$/) ?? r.match(/^https?:\/\/(?:[^@/]+@)?([^/:]+)\/(.+?)(?:\.git)?\/?$/);
   if (!m || !COMMIT_PATH[m[1]] || !/^[\w.-]+(\/[\w.-]+)+$/.test(m[2]) || !/^[0-9a-f]{4,40}$/.test(commit ?? "")) return null;
   return `https://${m[1]}/${m[2]}/${COMMIT_PATH[m[1]]}/${commit}`;
+}
+
+// The origin remote's address. A clone of a mirror on this machine (a path,
+// or file://) gives the mirror's own origin, one step, so its commits still
+// link to where the repository lives
+export async function originOf(dir, timeoutMs = TIMEOUT_MS) {
+  const get = (at) => exec("git", [...GIT, "-C", at, "remote", "get-url", "origin"], { timeout: timeoutMs }).then(({ stdout }) => stdout.trim(), () => null);
+  const url = await get(dir);
+  const local = url && (url.startsWith("file://") ? url.slice("file://".length) : isAbsolute(url) ? url : null);
+  return (local && (await get(local))) || url;
 }
 
 // The files each route owns, as paths relative to the app folder. The map's
@@ -91,7 +101,9 @@ export async function pageFiles(ctx, routes, prefix = "") {
   const reach = new Map(), reachedBy = new Map();
   for (const route of routes) {
     const own = (route.files ?? []).map(strip).filter(has);
-    const seen = new Set(own), queue = [...own];
+    // Its layouts show round it, so what they reach is on the page too
+    const round = (route.layouts ?? []).map(strip).filter(has);
+    const seen = new Set([...own, ...round]), queue = [...seen];
     while (queue.length) for (const next of await importsOf(queue.shift())) if (!seen.has(next)) { seen.add(next); queue.push(next); }
     reach.set(route.path, { own, seen });
     for (const f of seen) reachedBy.set(f, (reachedBy.get(f) ?? 0) + 1);
@@ -103,7 +115,7 @@ export async function pageFiles(ctx, routes, prefix = "") {
     if (files.size) owned.set(path, [...files]);
   }
   owned.reached = new Set(reachedBy.keys());
-  // What each page reaches, its own files and the rest (sharedFiles)
+  // What each page reaches, its own files (own) and every file on it (seen)
   owned.reach = new Map([...reach].map(([path, { own, seen }]) => [path, { own, seen }]));
   return owned;
 }
@@ -274,7 +286,7 @@ export async function readChanges(scan, { timeoutMs = TIMEOUT_MS } = {}) {
     const [{ stdout: repoPrefix }, owned, remote] = await Promise.all([
       exec("git", [...GIT, "-C", dir, "rev-parse", "--show-prefix"], { timeout: timeoutMs }),
       pageFiles(ctx, scan.routes, prefix),
-      exec("git", [...GIT, "-C", dir, "remote", "get-url", "origin"], { timeout: timeoutMs }).then(({ stdout }) => stdout.trim(), () => null),
+      originOf(dir, timeoutMs),
     ]);
     const parts = await backendParts(ctx, owned.reached);
     const calls = await pageParts(ctx, owned, parts);

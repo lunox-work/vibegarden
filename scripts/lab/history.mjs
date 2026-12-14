@@ -21,6 +21,7 @@ import { dirname, resolve } from "node:path";
 import { scanRepository } from "../../src/scan.mjs";
 import { pageFiles, whoMade } from "../../src/last-change.mjs";
 import { backendParts, pageParts } from "../../src/behind.mjs";
+import { labelOf } from "../../src/changes.mjs";
 import { options } from "../args.mjs";
 
 const argv = process.argv.slice(2);
@@ -39,8 +40,6 @@ const byText = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 if (!existsSync(tree)) git(["clone", "--quiet", "--no-checkout", mirror, tree], dirname(tree));
 const list = lines(git(["rev-list", "--first-parent", "--reverse", pin]));
 
-// Subjects that say nothing about what changed
-const SAYS_NOTHING = /^(changes|preceding changes|work in progress|approve tool use|code edited in lovable code editor|update plan|save plan in lovable)$/i;
 function commitOf(sha) {
   const [author, email, date, ...rest] = git(["log", "-1", "--format=%an%n%ae%n%aI%n%B", sha]).split("\n");
   const message = rest.join("\n").trim();
@@ -87,11 +86,7 @@ for (let i = 0; i < list.length; i++) {
   const pagesBehind = [...calls].filter(([, used]) => used.some((p) => changedKeys.has(`${p.kind}:${p.name}`))).map(([path]) => path).sort(byText);
   const backend = [...new Set(files.flatMap((f) => BACKEND.filter(([re]) => re.test(f)).map(([, kind]) => kind)))].sort(byText);
 
-  const label = !SAYS_NOTHING.test(voice.subject) ? voice.subject
-    : pages.length ? `Changed ${pages.slice(0, 3).join(", ")}${pages.length > 3 ? ` and ${pages.length - 3} more` : ""}`
-    : partsChanged.length ? `Changed ${partsChanged.slice(0, 2).map((p) => `${p.kind} ${p.name}`).join(", ")}`
-    : files.length ? `Changed ${files[0]}${files.length > 1 ? ` and ${files.length - 1} more` : ""}`
-    : "No files changed";
+  const label = labelOf({ subject: voice.subject, pages, parts: partsChanged, files });
   steps.push({
     n: i + 1, sha, date: main.date, who: voice.who, kind: kindOf(voice, files), label, subject: voice.subject, body: voice.body,
     folded: folded.length > 1 ? folded.map((c) => ({ sha: c.sha, who: c.who, subject: c.subject })) : undefined,

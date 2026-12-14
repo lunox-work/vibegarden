@@ -88,7 +88,7 @@ export function createHost({
   // Its own pictures only of an app on this machine: never in a builder's preview
   const working = devMode() && !preview;
   const tooling = devToolsOn() && !preview;
-  garden ??= createGarden({ repo, app, out, appUrl, timings: tooling, ...(preview ? { pictures: false } : {}) });
+  garden ??= createGarden({ repo, app, out, appUrl, timings: tooling, ...(preview ? { pictures: false, prompts: false } : {}) });
   const agents = agentOptions && !preview ? createAgentActions({ repo, app, out, garden, ...agentOptions }) : null;
   const started = garden.start();
   started.catch(() => {});

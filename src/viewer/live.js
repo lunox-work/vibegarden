@@ -18,6 +18,7 @@ function applyGraph(next) {
   graph = next;
   liveKey = graphKey(next);
   deriveHeadline();
+  renderChanges();
   promptCtx = promptContext(graph);
   base = baseOf(graph);
   // The journey on screen gone: start over on another, as a switch would

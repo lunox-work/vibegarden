@@ -48,9 +48,11 @@ async function fixture(t) {
   // The output folder sits directly in a stand-in for ~/.vibegarden
   return { root, repo: join(root, "app"), out: join(root, "home", "app") };
 }
+// Nothing running: the picture pass, and the history built after the tree
 const settle = async (g) => {
   for (let i = 0; i < 200 && !g.picturing; i++) await new Promise((r) => setTimeout(r, 5));
   await g.picturing;
+  await g.historyDone();
 };
 const ids = (tl) => tl.steps.map((s) => s.id);
 
