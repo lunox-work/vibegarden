@@ -126,14 +126,14 @@ const sectionHit = (x, y) => (gardenView || taped(role) ? null : nodeAt(x, y, ho
 // (mend.js)
 stage.addEventListener("pointermove", (e) => { if (e.pointerType !== "touch") setHotSection(drag?.moved || pinch ? null : mode === "tree" && mendPath(e.clientX, e.clientY) ? mendOn : sectionUnder(e)); });
 stage.addEventListener("pointerleave", () => setHotSection(null));
-// Round the one tree a pointer finds people: anyone in everyone's view,
-// one of the others in a person's view (garden.js)
+// Round the one tree a pointer finds people, in everyone's view and in a
+// person's, where their plank shows while the pointer is on them (garden.js)
 stage.addEventListener("pointermove", (e) => {
   if (!garden || e.pointerType === "touch") return;
   if (e.target.closest(".sign")) return;
   const p = local(e);
   let t = drag?.moved || pinch ? null : personAt(p.x, p.y);
-  if (!gardenView && (t === frontPerson() || hotSec)) t = null;
+  if (!gardenView && hotSec) t = null;
   setGardenHot(t);
 });
 stage.addEventListener("pointerleave", () => setGardenHot(null));

@@ -4,8 +4,9 @@
 // stylised figure without a face, in their own coat, lit from the right,
 // with a soft shadow on the lawn to the left. The one in front has their
 // back to the viewer and looks at the tree; the others stand round it,
-// turned towards it. They breathe, walk round the ring with a bob in their
-// step, lift and wave under the pointer, and rise out of the lawn when the
+// turned towards it, and as the lens goes round they are seen from the side
+// it is on. They breathe, walk round the ring with a bob in their step when
+// their place on it changes, lift and wave under the pointer, and rise out of the lawn when the
 // garden first grows. A user who can't be seen yet (every journey needs a
 // sign-in) stands greyed out with a padlock over their head; when a sign-in
 // gets in, colour fills them from the feet up and the padlock springs off.
@@ -25,14 +26,15 @@ const rgbCss = (c, a = 1) => `rgba(${Math.round(c[0])},${Math.round(c[1])},${Mat
 const toneOf = (c, k) => c.slice(0, 3).map((v) => (k >= 0 ? lerp(v, 255, k) : lerp(v, 0, -k)));
 const easeOutBack = (t) => { const c = 1.6; return 1 + (c + 1) * (t - 1) ** 3 + c * (t - 1) ** 2; };
 
-// Moves every person on, once a frame: round the ring, in and out, and
-// their hover, wave, strength and colour easing towards where they are going
+// Moves the lens and every person on, once a frame: the lens round the
+// tree, a person to a new place on the ring, and their hover, wave,
+// strength and colour easing towards where they are going
 function stepPeople(now) {
   const dt = stepPeople.t ? clamp(now - stepPeople.t, 0, 100) : 16;
   stepPeople.t = now;
   const front = frontPerson(), g = garden;
   if (gardenHot) beckonQuiet = now;
-  let busy = false;
+  let busy = stepLens(now);
   const ease = (v, goal, ms) => (reduceMotion ? goal : v + (goal - v) * Math.min(1, dt / ms));
   const kGoal = mode === "tree" ? 1 : 0;
   peopleK = Math.abs(peopleK - kGoal) < 0.004 ? kGoal : ease(peopleK, kGoal, kGoal ? 150 : 90);
@@ -45,8 +47,8 @@ function stepPeople(now) {
       p.a = a;
       if (t >= 1) { p.a = wrapAngle(p.tw.from + p.tw.delta); p.tw = null; }
     }
-    // In a person's view they stand near the tree; everyone else on the ring
-    const rGoal = !gardenView && p === front ? g.near : g.R;
+    // Everyone stands on the ring, which moves out only as the tree grows
+    const rGoal = g.R;
     if (p.r == null) p.r = rGoal;
     const r = Math.abs(rGoal - p.r) < 0.2 ? rGoal : reduceMotion ? rGoal : p.r + (rGoal - p.r) * Math.min(1, dt / 300);
     moved += Math.abs(r - p.r);
@@ -54,8 +56,8 @@ function stepPeople(now) {
     p.walk += moved;
     // A stride comes in while walking and settles once still
     p.stride = ease(p.stride, moved > 0.05 * (dt / 16) ? 1 : 0, moved ? 120 : 220);
-    const hot = gardenHot === p;
-    p.hov = ease(p.hov, hot ? 1 : 0, 150);
+    const hot = gardenHot === p, lifts = hot && !hereOnly(p);
+    p.hov = ease(p.hov, lifts ? 1 : 0, 150);
     // The invitation (beckonOf): a turn to the viewer, and a wave
     p.bk = beckonOf(p, now);
     const env = beckonEnv(p.bk);
@@ -68,7 +70,7 @@ function stepPeople(now) {
     // Greying over a quarter second; an unlock fills in its own way
     if (!p.unlockT0) p.grey = ease(p.grey, p.locked ? 1 : 0, 250);
     else if (now - p.unlockT0 > UNLOCK_MS) { p.unlockT0 = null; p.grey = 0; }
-    if (p.tw || Math.abs(rGoal - p.r) > 0.2 || p.stride > 0.01 || Math.abs(p.hov - (hot ? 1 : 0)) > 0.01 || Math.abs(p.alpha - aGoal) > 0.01 || p.wave > 0.01 || p.look > 0.01 || p.bk >= 0 || (p.lockT0 && now - p.lockT0 < LOCK_MS) || p.unlockT0 || (p.shakeT0 && now - p.shakeT0 < SHAKE_MS) || now - p.born < RISE_MS) busy = true;
+    if (p.tw || Math.abs(rGoal - p.r) > 0.2 || p.stride > 0.01 || Math.abs(p.hov - (lifts ? 1 : 0)) > 0.01 || Math.abs(p.alpha - aGoal) > 0.01 || p.wave > 0.01 || p.look > 0.01 || p.bk >= 0 || (p.lockT0 && now - p.lockT0 < LOCK_MS) || p.unlockT0 || (p.shakeT0 && now - p.shakeT0 < SHAKE_MS) || now - p.born < RISE_MS) busy = true;
   }
   if (busy) treeNeedsPaint = true;
 }
@@ -89,8 +91,9 @@ function drawPerson(p, now, { lock = true, lockOnly = false } = {}) {
   // The tree is at the ring's centre: `back` 1 for one seen from behind, -1
   // from the front; `side` above 0 for one standing to the right, who looks
   // left, towards it
-  // Turned towards the viewer a moment while beckoning
-  const lk = p.look ?? 0, back = lerp(Math.cos(p.a), -1, lk), side = Math.sin(p.a) * (1 - lk);
+  // Turned towards the viewer a moment while beckoning. Seen from where the
+  // lens is: from behind once it has gone round behind them
+  const lk = p.look ?? 0, rel = p.a - (lensA ?? 0), back = lerp(Math.cos(rel), -1, lk), side = Math.sin(rel) * (1 - lk);
   const t = now / 1000, seed = p.seed % 1000;
   const breathe = reduceMotion ? 0 : Math.sin(t * (TAU / (3.9 + (seed % 7) * 0.12)) + seed) * 0.009 * h;
   const bob = p.stride * Math.abs(Math.sin((p.walk / (h * 0.36)) * Math.PI)) * 0.045 * h;
@@ -289,7 +292,7 @@ function drawBeckons(now) {
   for (const p of g.people) {
     const glow = Math.max(p.hov * (gardenView ? 1 : 0.6), beckonEnv(p.bk));
     if (glow < 0.01 && p.bk < 0) continue;
-    const r = p.r ?? g.R, P = { x: Math.sin(p.a) * r, y: -Math.cos(p.a) * r };
+    const r = p.r ?? g.R, rel = p.a - (lensA ?? 0), P = { x: Math.sin(rel) * r, y: -Math.cos(rel) * r };
     ctx.save();
     ctx.globalAlpha *= p.alpha * peopleK;
     ctx.scale(1, ISO);
@@ -330,11 +333,12 @@ function drawBeckons(now) {
 }
 // The line under the lawn that says what a click does, until someone is
 // chosen; under the lowest plank where one reaches below the lawn
+const COARSE = matchMedia("(pointer: coarse)").matches;
 const gardenHint = (() => {
   const p = el("p", "garden-hint");
   p.setAttribute("aria-hidden", "true");
   p.innerHTML = '<svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path d="M4 2.5v10l2.6-2.4 1.8 4 1.7-.8-1.8-3.9H12z" fill="currentColor"/></svg>';
-  p.append(document.createTextNode(matchMedia("(pointer: coarse)").matches ? "Tap someone to see the app as they see it" : "Click someone to see the app as they see it"));
+  p.append(document.createTextNode(COARSE ? "Tap someone to see the app as they see it" : "Click someone to see the app as they see it"));
   stage.append(p);
   return p;
 })();
@@ -357,8 +361,11 @@ function roundRect(x, y, w, h, r) {
 
 // ---------- Planks --------------------------------------------------------------------------------
 // Under each person, their user on a plank over their state: a button into
-// their view, or, for one who needs a sign-in, into the sign-in. Built again
-// only when the people change, so a snapshot keeps focus
+// their view, or, for one who needs a sign-in, into the sign-in; under the
+// pointer, a line under it says what a click does. Round everyone every
+// plank shows; in a person's view only the plank of someone the pointer is
+// over (viewer.css). Built again only when the people change, so a
+// snapshot keeps focus
 function renderSigns() {
   const box = $("signs");
   const key = garden ? JSON.stringify(garden.people.map((p) => [p.user, p.role, p.state, p.label, p.locked, p.blocked])) : "";
@@ -369,6 +376,7 @@ function renderSigns() {
     for (const p of garden?.people ?? []) {
       const b = el("button", `sign person${p.locked ? " locked" : ""}${p.blocked ? " blocked" : ""}`);
       b.append(el("span", "sign-who", p.user), el("span", "sign-state", p.locked ? "Sign in" : p.blocked ? `${p.state} (couldn’t get in)` : p.state));
+      if (!p.locked) b.append(el("span", "sign-go", `${COARSE ? "Tap" : "Click"} to see the app as ${p.user}`));
       b.type = "button";
       b.dataset.role = p.role;
       b.dataset.user = p.user;
@@ -395,6 +403,8 @@ function positionSigns() {
   for (const s of $("signs").children) {
     const p = garden.people.find((q) => q.user === s.dataset.user);
     if (!p) continue;
+    // The person whose view is open: a click on them changes nothing
+    s.classList.toggle("here", hereOnly(p));
     const at = ringAt(p.a, p.r ?? garden.R), q = toScreen(at.x, at.y - garden.h * 0.04);
     s.style.transform = `translate(${q.x.toFixed(1)}px,${(q.y + 4).toFixed(1)}px) translateX(-50%)`;
     // A plank near the middle, where the line goes, keeps it below
