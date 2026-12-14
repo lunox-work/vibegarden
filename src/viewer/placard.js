@@ -136,28 +136,27 @@ const placardDepth = () => placardAt().y;
 // of every piece on the ground and the label beside each of its pages (in
 // a person's view), and of everyone on the ring and the plank under them
 // as the garden is seen whole on this screen (a plank keeps its size in
-// pixels, so on a phone it covers more of the lawn), and of the person in
-// front where they walk in to in their view. Nothing that near clear, it
-// stands past the ring by the lawn's rim. Worked out again only when the
-// tree, the people or the screen change, never while the camera moves
+// pixels, so on a phone it covers more of the lawn). Nothing that near
+// clear, it stands past the ring by the lawn's rim. It faces the lens, as
+// the tree does, so its place is in front as the lens sees it, not a spot
+// on the lawn. Worked out again only when the tree, the people or the
+// screen change, never while the camera moves
 function placardSpot() {
   const g = garden, m = model, s = placardShape(g.h);
-  if (!s) return ringAt(PLACARD_TURN, g.R);
+  if (!s) return flatAt(PLACARD_TURN, g.R);
   const k = gardenFit().k, kv = m && !m.empty ? fitView().k : k;
   const key = `${g.people.map((p) => p.goal.toFixed(3)).join()}|${Math.round(Math.log2(k) * 4)}|${Math.round(Math.log2(kv) * 4)}|${s.bw.toFixed(1)}|${g.R.toFixed(1)}|${m?.empty ? "" : `${m.rMax.toFixed(1)}:${m.root.pos.y.toFixed(1)}:${m.ground.map((f) => `${f.page.path}@${(f.lie.rest?.x ?? 0).toFixed(1)},${(f.lie.rest?.y ?? 0).toFixed(1)}`).join()}:${m.branches.length}`}`;
   if (g.placard.key === key) return g.placard.at;
   const h = g.h, L = g.lawnR, pw = PLANK_W / k, ph = PLANK_H / k, gap = h * 0.1;
   const box = (x0, x1, y0, y1) => ({ x0, x1, y0, y1 });
   const keep = [];
-  // Everyone on the ring, with their plank, and the one in front where
-  // they walk in to
+  // Everyone on the ring, with their plank, where they stand once the lens
+  // is round
   for (const p of g.people) {
-    const at = ringAt(p.goal, g.R);
+    const at = flatAt(p.goal, g.R);
     keep.push(box(at.x - pw / 2, at.x + pw / 2, at.y - ph, at.y));
     keep.push(box(at.x - h * 0.3, at.x + h * 0.3, at.y - h * 0.06, at.y + h * (p.locked ? 1.3 : 1.05)));
   }
-  const inAt = ringAt(g.skew ?? 0, g.near);
-  keep.push(box(inAt.x - h * 0.32, inAt.x + h * 0.32, inAt.y - h * 0.1, inAt.y + h * 1.1));
   if (m && !m.empty) {
     const lying = new Set(m.ground.flatMap((f) => offUnder(f).map((n) => n.page.id)));
     // The trunk, and the leaves round every page still on the tree
@@ -185,7 +184,7 @@ function placardSpot() {
   const r0 = (m && !m.empty ? m.rMax * 2.2 : 0) + h * 0.3, r1 = g.R - h * 0.45;
   for (let r = r0; r <= r1; r += h * 0.12) {
     for (let a = -1.25; a <= 1.2501; a += 0.05) {
-      const at = ringAt(a, r);
+      const at = flatAt(a, r);
       if (!onLawn(at) || clearOf(boardAt(at)) < gap) continue;
       const cost = r + Math.abs(a - PLACARD_TURN) * h * 0.9;
       if (!best || cost < best.cost) best = { at, cost };
@@ -196,14 +195,14 @@ function placardSpot() {
   if (!best) {
     const r = g.R + h * PLACARD_OUT;
     for (let a = -1.3; a <= 1.3001; a += 0.05) {
-      const at = ringAt(a, r);
+      const at = flatAt(a, r);
       if (!onLawn(at)) continue;
       const cost = -Math.min(clearOf(boardAt(at)), h * 0.3) * 100 + Math.abs(a - PLACARD_TURN);
       if (!best || cost < best.cost) best = { at, cost };
     }
   }
   g.placard.key = key;
-  g.placard.at = best?.at ?? ringAt(PLACARD_TURN, g.R + h * PLACARD_OUT);
+  g.placard.at = best?.at ?? flatAt(PLACARD_TURN, g.R + h * PLACARD_OUT);
   return g.placard.at;
 }
 
