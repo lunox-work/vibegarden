@@ -96,6 +96,9 @@ const BEHIND = [
   ["/blog", 60 * 30, "Sam Lee", "Cache the post list for a minute", "server/posts.ts", "api", "/api/posts"],
   ["/dashboard/billing", 50, "Claude Code", "Charge seats monthly", "supabase/functions/billing/index.ts", "function", "billing"],
 ];
+// A small drawing for the sample app's icon: a blue tile with a white S
+const SAMPLE_ICON = `data:image/svg+xml;base64,${Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" rx="8" fill="#3d5fa8"/><path d="M21 11.2c-1-1.6-2.9-2.4-5-2.4-3 0-5 1.6-5 3.9 0 5 10.2 3 10.2 7.6 0 2.2-2.1 3.9-5.3 3.9-2.3 0-4.3-1-5.4-2.7" fill="none" stroke="#fff" stroke-width="2.6" stroke-linecap="round"/></svg>').toString("base64")}`;
+
 export function withBackendChanges(graph) {
   const nodes = graph.nodes.map((n) => {
     const row = n.type === "page" && BEHIND.find(([p]) => p === n.path);
@@ -129,6 +132,8 @@ export function sampleGraph({ roles = ["member", "guest"], needs = {} } = {}) {
     source: { root: "sample-app", webRoot: "src", filesScanned: 120 }, baseUrl: "http://localhost:5175/",
     roles: roles.map((name) => ({ name, kind: "account", user: roleUser({ name }), state: roleState({ name }), label: roleLabel({ name }), status: "observed", reason: name === "guest" ? "Signed-in pages are gated" : null })),
     nodes, edges: [],
+    // The app's icon, as src/icon.mjs reads it from the code, for the placard
+    icon: SAMPLE_ICON,
   };
   // Links and reach as the engine works them out from pictures
   const pictures = new Map(nodes.filter((n) => n.status === "observed").map((n) => [pictureKey(n.role, n.path), { role: n.role, path: n.path, status: "captured", links: LINKS[n.path] ?? [] }]));
