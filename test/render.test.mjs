@@ -334,21 +334,23 @@ test("search shows the way up from the ground to each page it finds, in the open
     }
     return out;
   });
+  // Worked out as each tree is drawn: given a few frames, on a slow machine too
+  const settle = async (want, pick = (f) => f) => {
+    for (let i = 0; i < 40 && JSON.stringify(pick(await found())) !== JSON.stringify(want); i++) await page.waitForTimeout(50);
+    assert.deepEqual(pick(await found()), want);
+  };
   await fillSearch(page, "pric");
-  await page.waitForTimeout(100);
   const want = ["/pricing", "/pricing/enterprise"];
-  assert.deepEqual(await found(), { guest: want, member: want, owner: want });
+  await settle({ guest: want, member: want, owner: want });
   // Inside a tree, its own found pages show theirs
   await page.locator("#search").fill("");
   await page.evaluate(() => vibegardenTest.enterTree("member"));
   await page.waitForFunction(() => !vibegardenTest.gardenView, null, { timeout: 3000 });
   await fillSearch(page, "enterprise");
-  await page.waitForTimeout(100);
-  assert.deepEqual((await found()).member, ["/pricing/enterprise"]);
+  await settle(["/pricing/enterprise"], (f) => f.member);
   // An empty field takes every way away
   await page.locator("#search").fill("");
-  await page.waitForTimeout(100);
-  assert.deepEqual((await found()).member, []);
+  await settle([], (f) => f.member);
   assert.deepEqual(errors, []);
 });
 
