@@ -12,8 +12,8 @@
 // and stands in the garden's view as it does inside the tree. The button
 // is an element over the tree: in the garden's view on every
 // taped tree, inside a tree on the open one alone. Behind the tape the
-// canvas takes no pointer and the labels no focus (input.js); the Sitemap
-// panel still opens every page.
+// canvas takes no pointer and the labels no focus (input.js); search still
+// opens every page.
 const needsSignin = (r) => r?.signin === "none" || r?.signin === "out";
 function taped(name) { return needsSignin(graph.roles.find((r) => r.name === name)); }
 // The cordon, in the tree's own units from its foot: a square on the

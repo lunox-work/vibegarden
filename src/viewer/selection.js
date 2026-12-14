@@ -4,20 +4,8 @@ function choose(id, { during = null } = {}) {
   // The tree owns its enter animation. Moving between open pages uses the
   // frame and Details view transitions.
   const transition = mode === "tree" ? (run) => run() : morph;
-  // From the Sitemap drawer over an open page, the drawer leaves first: a
-  // view transition's pictures are drawn over everything, and would cut
-  // the closing drawer in two
-  if (mode === "replay" && canMorph && isOpen("pagesPanel")) {
-    setPanel("pagesPanel", false);
-    measureFree();
-    clearTimeout(choose.later);
-    choose.later = setTimeout(() => transition(() => { during?.(); go(id); }), DRAWER_OUT_MS);
-    return;
-  }
   transition(() => { during?.(); go(id); });
 }
-// How long the drawer takes to fade (.panel's opacity in viewer.css)
-const DRAWER_OUT_MS = 200;
 function go(id) {
   if (!model || model.empty || !model.byId.has(id)) return;
   // An open page belongs to its tree: back from it is that tree, not the
@@ -26,9 +14,7 @@ function go(id) {
   replay = buildReplay(id);
   select(id);
   setMode("replay");
-  keepAddress(id);
-  // Beside an open page the Sitemap is a drawer at every width: it closes
-  if (isOpen("pagesPanel")) { setPanel("pagesPanel", false); measureFree(); }
+  noteAddress(true);
   renderReplay();
   renderDetail();
 }
@@ -49,69 +35,16 @@ function select(id) {
     // A page just chosen brightens for a moment
     if (on && page !== prevPage && !reduceMotion) secFlash = { n, t0: performance.now() };
   }
-  syncOutline();
   labelPass();
 }
 
-// Switching journeys rebuilds the model and starts over on the full tree
-// Journeys are chosen with two dropdowns under the app's name: who is using
-// the app (Visitor, Member, …), then the state they are in (Signed out,
-// Signed in, Owner, …), offering only the states that person has. A row with
-// one choice reads as plain text; with one journey neither row shows. Moving
-// to another person returns to the state they were last in this visit
-// A role's label is the joined name, so it never stands in for the state
+// A journey is named by who is using the app (Visitor, Member, …) and the
+// state they are in (Signed out, Signed in, Owner, …). A role's label is the
+// joined name, so it never stands in for the state. In a garden a journey is
+// chosen by its tree; the trail says which one is open
 const journeyUser = (r) => r.user ?? roleUser({ name: r.name, kind: r.kind }), journeyState = (r) => r.state ?? roleState({ name: r.name, kind: r.kind });
-const lastState = new Map();
-// In a garden, picking one flies into its tree (garden.js)
-const pickJourney = (name) => { keepJourney(name); if (garden) enterTree(name); else if (name !== role) morph(() => setRole(name)); };
-function renderJourneys() {
-  const box = $("role"), current = graph.roles.find((r) => r.name === role);
-  const axis = box.contains(document.activeElement) ? document.activeElement.closest("[data-axis]")?.dataset.axis : null;
-  box.replaceChildren();
-  if (graph.roles.length < 2 || !current) return;
-  const who = journeyUser(current);
-  lastState.set(who, role);
-  // A blocked choice says so in its own text, since an option can't be styled
-  const named = (text, blocked) => (blocked ? `${text} (couldn’t get in)` : text);
-  // [value, text, blocked] choices; the current one is `value`
-  const row = (name, label, choices, value, onpick) => {
-    const r = el("div", "journey-row"); r.dataset.axis = name;
-    const id = `journey-${name}`, lab = el("label", "journey-axis", label);
-    if (choices.length < 2) {
-      const [, text, blocked] = choices[0];
-      const t = el("span", `journey-only${blocked ? " blocked" : ""}`, text);
-      if (blocked) t.title = "Pending: couldn’t get in";
-      t.id = id; r.append(lab, t);
-      return r;
-    }
-    lab.htmlFor = id;
-    const pick = el("select", "journey-pick"); pick.id = id;
-    for (const [v, text, blocked] of choices) { const o = el("option", null, named(text, blocked)); o.value = v; pick.append(o); }
-    pick.value = value;
-    pick.onchange = () => onpick(pick.value);
-    r.append(lab, pick);
-    return r;
-  };
-  const users = [...new Set(graph.roles.map(journeyUser))];
-  const theirs = (u) => graph.roles.filter((r) => journeyUser(r) === u);
-  const userChoices = users.map((u) => [u, u, theirs(u).every((r) => r.status === "blocked")]);
-  const stateChoices = journeyOrder(theirs(who)).map((r) => [r.name, journeyState(r), r.status === "blocked"]);
-  box.append(
-    row("user", "Who", userChoices, who, (u) => pickJourney(lastState.get(u) ?? theirs(u)[0].name)),
-    row("state", "State", stateChoices, role, pickJourney),
-  );
-  // Out to every journey's tree at once
-  if (garden) {
-    const out = el("button", "garden-out", "Whole garden");
-    out.type = "button";
-    out.title = "See every journey's tree";
-    out.setAttribute("aria-pressed", String(gardenView));
-    out.onclick = () => { if (mode === "replay") setMode("tree"); leaveTree(); };
-    box.append(out);
-  }
-  if (axis) (box.querySelector(`[data-axis="${axis}"] select`) ?? box.querySelector("select"))?.focus();
-}
 
+// Switching journeys rebuilds the model and starts over on the full tree.
 // keep: a move within the garden (enterTree). The trees there have grown
 // already, so this one doesn't grow again, and the camera stays where it is
 // on screen, only counted from the new tree's place
@@ -130,14 +63,12 @@ function setRole(name, { keep = false } = {}) {
   if (mode === "tree" && isOpen("detailPanel")) { setPanel("detailPanel", false); measureFree(); }
   hotSec = null; focusSec = null; secFlash = null; muteA = 0; lit.clear(); muteStyle.textContent = "";
   stage.classList.remove("on-section"); delete stage.dataset.section;
-  const rs = graph.roles.find((r) => r.name === role);
-  $("stageNote").textContent = rs?.reason ? `${rs.reason}.` : "";
-  renderJourneys();
+  renderTrail();
   // A tree grown afresh grows, garden and all: no tree there is moving
   if (!keep) { growStart = performance.now(); for (const t of garden?.trees ?? []) t.fx = null; }
   buildPoints();
   setMode("tree");
-  renderOutline();
+  noteAddress();
   applySearch();
   renderDetail();
   userMovedCamera = false;
@@ -146,3 +77,95 @@ function setRole(name, { keep = false } = {}) {
   else Object.assign(cam, treeView());
   positionPoints();
 }
+
+// ---------- Where you are --------------------------------------------------------------------
+// One trail of places: the whole garden, a journey's tree, an open page.
+// Every place but the last is a button back to it, so the way out is always
+// on screen, never only behind Esc or the Sitemap drawer. Inside a tree it
+// sits beside Sitemap (in the dock on a phone); over an open page it is the
+// page's heading. In the garden's view there is nowhere further out, and
+// with one journey there is no garden, so on its tree there is no trail and
+// beside an open page the house goes back to the tree
+const HOUSE = '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3.2 9.2 10 3.4l6.8 5.8M5.2 7.6v8.6h3.6v-4.6h2.4v4.6h3.6V7.6"/></svg>';
+const CHEVRON = '<svg class="sep" viewBox="0 0 12 12" aria-hidden="true"><path d="m4.6 2.6 3.4 3.4-3.4 3.4"/></svg>';
+// A journey the browser couldn't get into says so, as its sign does
+function journeyName(name) {
+  const r = graph.roles.find((x) => x.name === name);
+  return r ? `${journeyUser(r)} · ${journeyState(r)}${r.status === "blocked" ? " (couldn’t get in)" : ""}` : "";
+}
+// Why it couldn't, on hover
+const journeyWhy = (name) => { const r = graph.roles.find((x) => x.name === name); return r?.reason ? `${r.reason}.` : ""; };
+// The journey's name in a crumb, its dot spaced evenly: this typeface sets
+// "·" tight against the word after it
+function journeyWords(box, name) {
+  const [who, state] = name.split(" · ");
+  box.replaceChildren(who ?? "");
+  if (state) box.append(el("span", "mid", " · "), state);
+  return box;
+}
+// Out to the whole garden, from a tree or an open page
+function toGarden() { noteAddress(true); if (mode === "replay") setMode("tree"); leaveTree(); }
+// Back to the open page's tree
+function toTree() { noteAddress(true); setMode("tree"); }
+const crumbButton = (cls, html, onclick, title) => {
+  const b = el("button", cls);
+  b.type = "button"; b.innerHTML = html; b.onclick = onclick;
+  if (title) b.title = title;
+  return b;
+};
+let trailKey = "";
+function renderTrail() {
+  const open = mode === "replay", inTree = !!garden && !gardenView && !open;
+  const name = journeyName(role), why = journeyWhy(role), key = `${!!garden}|${open}|${inTree}|${name}|${why}`;
+  if (key !== trailKey) {
+    trailKey = key;
+    // Over an open page: the house, then the journey, then the page's name
+    // (#replayTitle). With no garden the house is the way back to the tree
+    const where = $("whereTrail");
+    if (garden) {
+      const house = crumbButton("home", HOUSE, toGarden, "See every journey's tree");
+      house.setAttribute("aria-label", "Whole garden");
+      const back = crumbButton("crumb", "", toTree, "Back to the sitemap");
+      back.id = "home"; journeyWords(back, name);
+      where.replaceChildren(house, back);
+      where.insertAdjacentHTML("beforeend", CHEVRON);
+    } else {
+      const house = crumbButton("home", HOUSE, toTree, "Back to the sitemap");
+      house.id = "home"; house.setAttribute("aria-label", "Back to the sitemap");
+      where.replaceChildren(house);
+    }
+    // Inside a tree: the garden, then the journey, which is where you are.
+    // It keeps its words while it fades out, so it never empties first
+    if (inTree) {
+      const trail = $("trail"), out = crumbButton("crumb up", `${HOUSE}<span>Whole garden</span>`, toGarden, "See every journey's tree");
+      const here = journeyWords(el("span", "crumb here"), name);
+      if (why) here.title = why;
+      here.setAttribute("aria-current", "page");
+      trail.replaceChildren(out);
+      trail.insertAdjacentHTML("beforeend", CHEVRON);
+      trail.append(here);
+    }
+  }
+  const trail = $("trail");
+  trail.classList.toggle("on", inTree);
+  trail.inert = !inTree;
+  // On a phone the dock holds Details beside an open page and the trail in
+  // a tree; with neither it isn't there (viewer.css)
+  app.toggleAttribute("data-dock", open || inTree);
+  placeLead();
+}
+// The search field keeps clear of the trail beside Sitemap (viewer.css,
+// --lead), moving over as it comes and goes
+function placeLead() {
+  const trail = $("trail"), on = trail.classList.contains("on");
+  const lead = on ? Math.ceil(trail.getBoundingClientRect().right - app.getBoundingClientRect().left) + 14 : 0;
+  const was = app.style.getPropertyValue("--lead");
+  if (was === `${lead}px`) return;
+  app.style.setProperty("--lead", `${lead}px`);
+  if (was && mode === "tree") {
+    app.classList.add("lead-moving");
+    clearTimeout(placeLead.t);
+    placeLead.t = setTimeout(() => app.classList.remove("lead-moving"), 380);
+  }
+}
+new ResizeObserver(placeLead).observe($("trail"));

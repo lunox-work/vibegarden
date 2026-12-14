@@ -48,6 +48,8 @@ search.addEventListener("keydown", (e) => {
   }
 });
 
+// A page the query finds, by its name or its address
+const hit = (node) => `${node.label} ${node.path}`.toLowerCase().includes(query);
 function applySearch() {
   query = search.value.trim().toLowerCase();
   if (!model || model.empty) { renderResults(); return; }
@@ -56,7 +58,6 @@ function applySearch() {
     n.el.classList.toggle("match", n.match);
     n.el.classList.toggle("dim", !!query && !n.match);
   }
-  syncOutline();
   renderResults();
   labelPass();
 }
@@ -86,7 +87,11 @@ function renderResults() {
     const shown = n.label, label = el("span"), at = shown.toLowerCase().indexOf(query);
     if (at >= 0) label.append(shown.slice(0, at), el("mark", null, shown.slice(at, at + query.length)), shown.slice(at + query.length));
     else label.textContent = shown;
-    li.append(el("i", "dot " + n.status), label, el("small", null, n.path));
+    // Its dot says what its node on the tree says: filled once opened, a
+    // ring while pending, in its line's colour when a person can click to it
+    const dot = el("i", "dot " + n.status), line = model.info.get(n.id)?.routeColor;
+    if (line) dot.style.setProperty("--tube-route", line);
+    li.append(dot, label, el("small", null, n.path));
     li.addEventListener("pointerdown", (e) => { e.preventDefault(); pick(i); });
     ul.append(li);
   });
