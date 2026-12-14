@@ -57,10 +57,9 @@ const PALETTE = {
   // and the ring round the page in hand, in ink
   nodeMuted: ["#5a645b", "#95a197"],
   nodeHeld: ["rgba(31,42,35,.9)", "rgba(232,238,226,.9)"],
-  // A pot on the ground (ground.js): slate, never terracotta, which would
-  // read as red
-  pot: ["#5d6a5a", "#6f7d6b"], potRim: ["#707d6c", "#87947f"], soil: ["#4a3d30", "#2e2620"],
-  potShade: ["#46514a", "#4e594c"], potLit: ["#86917f", "#929e8c"],
+  // The earth a sapling comes up out of (ground.js), the side facing the
+  // sun a little lit: brown earth, never terracotta, which would read as red
+  soil: ["#5a4a39", "#2e2620"], soilLit: ["#7d6649", "#3f3427"],
   // The light the people beckon with (people.js): warm and pale on the
   // lawn, never green or red
   beckon: ["rgba(255,247,222,1)", "rgba(255,224,160,1)"],

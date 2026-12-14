@@ -1,6 +1,6 @@
 // ---------- Mending a page on the ground ----------------------------------------------------------
 // A page the garden couldn't open lies fallen on the ground, and a page no
-// link leads to stands in a pot (ground.js). Hovering it, or focusing its
+// link leads to grows as a sapling by the trunk (ground.js). Hovering it, or focusing its
 // label, opens a card beside it: its name, why, and the button that puts it
 // back. Unlike the peek, the card takes the pointer and
 // the keyboard: it stays while the pointer is on it, and it sits right
@@ -17,7 +17,7 @@
 // - No picture: Try again, and Ask an agent where agents are on.
 // - A saved file or a builder's preview has no window to open: the card
 //   gives the command, with Copy.
-// - In a pot (no link to it): Ask an agent, asking for a link to it, where
+// - On a sapling (no link to it): Ask an agent, asking for a link to it, where
 //   agents are on; otherwise what to ask for. Details has its own Ask an
 //   agent and says how the page is reached, so this is the card's alone.
 // Spec: docs/specs/2026-12-12-ground-design.md
@@ -38,10 +38,11 @@ mendCard.setAttribute("role", "group");
 // still the one hovered or focused
 let mendOn = null, mendTimer = 0, mendOver = false, mendQuiet = null;
 
-// A page in a pot: pictured, no link to it, and nothing to mend
-const potted = (n) => !!n && !n.page.broken && groundRootOf(n)?.lie.kind === "pot";
-// The page a card is for: a page that couldn't be opened, or one in a pot
-const mendable = (n) => ((n?.page?.broken || potted(n)) && mode === "tree" ? n : null);
+// A page on a sapling (ground.js): pictured, no link to it, and nothing to
+// mend; up close (sapling.js) every page of the young tree
+const onSapling = (n) => !!n && !n.page.broken && (model?.sapling ? !reachable(n.page) && !n.page.absent : !!saplingOf(n));
+// The page a card is for: a page that couldn't be opened, or one on a sapling
+const mendable = (n) => ((n?.page?.broken || onSapling(n)) && mode === "tree" ? n : null);
 // Whether a sign-in is waiting for a page on fallen branch f
 function groundBusy(f) {
   if (mendLive?.state !== "waiting") return false;
@@ -170,19 +171,19 @@ function mendSaid(s) {
 
 function fillMend(n) {
   const page = n.page, b = page.broken;
-  if (!b) return fillPot(n);
+  if (!b) return fillSapling(n);
   mendCard.setAttribute("aria-label", `${page.label}: ${b.why === "failed" ? "no picture" : "couldn’t get in"}`);
   const head = el("p", "mend-head");
   head.append(el("span", "mend-why", b.why === "failed" ? "No picture" : "Couldn’t get in"), el("strong", null, page.label));
   const why = b.reason ? el("p", "mend-note", b.reason) : null;
   mendCard.replaceChildren(...[head, why, mendActions(n)].filter(Boolean));
 }
-// A page in a pot: no page links to it, so a person can't click their way
+// A page on a sapling: no page links to it, so a person can't click their way
 // there. An agent can add the link
-function fillPot(n) {
+function fillSapling(n) {
   const page = n.page;
   mendCard.setAttribute("aria-label", `${page.label}: no link here yet`);
-  const head = el("p", "mend-head pot");
+  const head = el("p", "mend-head sapling");
   head.append(el("span", "mend-why", "No link here yet"), el("strong", null, page.label));
   const box = el("div", "mend-do");
   const ask = agentButton(page, "Ask an agent", `Add a link to ${page.label} (${page.path}) from the page where people would look for it.`);
@@ -204,9 +205,9 @@ function placeMend() {
   const more = anchor.querySelector(".more");
   const a = { left: r.left, right: r.right, top: r.top, bottom: Math.max(r.bottom, more ? more.getBoundingClientRect().bottom + 3 : r.bottom) };
   const w = mendCard.offsetWidth, h = mendCard.offsetHeight, left = n.el.classList.contains("left");
-  // A potted page's card stands beside its label, away from its stem and
-  // clear of the pot below, where there is room
-  if (potted(n)) {
+  // A sapling's card stands beside its label, away from its stem and clear
+  // of the young tree below, where there is room
+  if (onSapling(n)) {
     const x = left ? a.left - s.left - 12 - w : a.right - s.left + 12;
     if (x >= free.x0 + 8 && x + w <= free.x1 - 8) {
       const y = clamp(a.top - s.top - 10, free.y0 + 8, free.y1 - 8 - h);

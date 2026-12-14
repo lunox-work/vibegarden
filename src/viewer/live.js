@@ -59,12 +59,16 @@ function refreshTree({ from, camFrom, moved, growing, grew, rolesChanged }, runn
   const old = model, openKey = pageKey(replay?.target), camWas = camAnim;
   // The people are laid out again round the new tree, keeping their places
   model = buildModel(role);
+  // A sapling seen up close that is planted on the tree meanwhile: the
+  // whole tree again, at once (sapling.js)
+  const lost = !!old?.sapling && !model.sapling;
+  if (lost) { saplingFx = null; saplingBack = null; delete app.dataset.sapling; canvas.setAttribute("aria-label", TREE_LABEL); }
   layoutGarden();
   reshapeFx = null;
   buildSections();
-  if (rolesChanged) renderTrail();
+  if (rolesChanged || lost) renderTrail();
   // Nothing drawn before: this tree grows from the ground
-  const first = !old || old.empty;
+  const first = !old || old.empty || lost;
   if (first) buildPoints(); else syncPoints(old);
   // Hover and focus move to the same pages in the new tree; the trail and
   // a flash belonged to the old one
@@ -92,7 +96,10 @@ function refreshTree({ from, camFrom, moved, growing, grew, rolesChanged }, runn
     return;
   }
   const flying = !!camAnim && performance.now() < treeMotionEnd;
-  if (first) { growStart = performance.now(); camAnim = null; Object.assign(cam, treeView()); positionPoints(); return; }
+  if (first) { if (!lost) growStart = performance.now(); camAnim = null; Object.assign(cam, treeView()); positionPoints(); return; }
+  // A sapling on its way up close or back: the camera carries on, and the
+  // tree takes its new shape where it lands
+  if (saplingFx) { positionPoints({ decide: false }); treeNeedsPaint = true; return; }
   // Still growing: the camera glides on to fit the bigger tree, if it no
   // longer fits where the camera is going
   if (growing) {
@@ -159,8 +166,8 @@ function receive(snapshot) {
   // drawn fresh, growing from the ground
   if (snapshot.graph && devWantsGraph()) devFreshGraph(snapshot.graph);
   else if (snapshot.graph && graphKey(snapshot.graph) !== liveKey) applyGraph(snapshot.graph);
-  // The pass is over: the pages no link leads to go into their pots, held
-  // back while it ran (potNow in model.js)
+  // The pass is over: the pages no link leads to grow as saplings, held
+  // back while it ran (saplingNow in model.js)
   else if (passing && !liveTaking) applyGraph(graph);
   else if (stageChanged) renderHeadline();
   if (Object.hasOwn(snapshot, "traffic") && JSON.stringify(snapshot.traffic) !== JSON.stringify(trafficData)) setTraffic(snapshot.traffic);

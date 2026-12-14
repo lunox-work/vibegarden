@@ -76,7 +76,7 @@ test("a whole run: the command, the live garden's trees, and a sign-in from the 
   assert.deepEqual([guest.get("/dashboard/team").status, guest.get("/dashboard/team").broken], ["blocked", null], "and Team with it");
   assert.equal(garden.graph.roles.find((r) => r.name === "member")?.signin, "none", "someone signs in to this app: Member's journey needs a sign-in");
   assert.equal(guest.get("/broken").broken?.why, "failed", "Broken has no picture: it falls");
-  assert.ok(pictured(guest.get("/changelog")) && !guest.get("/changelog").reach && !guest.get("/changelog").broken, "Changelog opens, but nothing links to it: a pot");
+  assert.ok(pictured(guest.get("/changelog")) && !guest.get("/changelog").reach && !guest.get("/changelog").broken, "Changelog opens, but nothing links to it: a sapling");
   // Each picture a JPEG, its parts a file beside it that the snapshots never carry
   const home = guest.get("/").evidence.find((e) => e.screenshot);
   assert.match(home.screenshot, /^shots\/live-guest-.*\.jpg$/);

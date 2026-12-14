@@ -7,6 +7,8 @@ function choose(id, { during = null } = {}) {
   transition(() => { during?.(); go(id); });
 }
 function go(id) {
+  // A page off the sapling up close: back on the whole tree to open it
+  if (model?.sapling && !model.byId.has(id) && model.main.byId.has(id)) { dropSapling(); buildSections(); buildPoints(); renderTrail(); }
   if (!model || model.empty || !model.byId.has(id)) return;
   // An open page belongs to a person's view: back from it is that view,
   // not everyone round the tree
@@ -50,6 +52,8 @@ const journeyUser = (r) => r.user ?? roleUser({ name: r.name, kind: r.kind }), j
 // camera stays where it is: the last view fades over the new one while the
 // new one's leaves grow in (startPov, garden.js)
 function setRole(name, { keep = false } = {}) {
+  // Another journey is seen on the whole tree, never up close to a sapling
+  dropSapling();
   const was = name !== role ? model : null;
   role = name;
   model = buildModel(role);
@@ -119,8 +123,8 @@ function trailStates() {
   return cur ? journeyOrder(graph.roles.filter((r) => journeyUser(r) === journeyUser(cur))) : [];
 }
 function renderTrail() {
-  const open = mode === "replay", inTree = !!garden && !gardenView && !open;
-  const name = journeyName(role), why = journeyWhy(role), states = trailStates(), key = `${!!garden}|${open}|${inTree}|${name}|${why}|${states.map((r) => r.name)}`;
+  const open = mode === "replay", near = !open && !!model?.sapling ? model.root.page : null, inTree = ((!!garden && !gardenView) || !!near) && !open;
+  const name = journeyName(role), why = journeyWhy(role), states = trailStates(), key = `${!!garden}|${open}|${inTree}|${name}|${why}|${states.map((r) => r.name)}|${near?.id ?? ""}|${near?.label ?? ""}`;
   if (key !== trailKey) {
     trailKey = key;
     // Over an open page: the house, then the journey, then the page's name
@@ -140,7 +144,25 @@ function renderTrail() {
     }
     // In a person's view: everyone, then the journey, which is where you are.
     // It keeps its words while it fades out, so it never empties first
-    if (inTree) {
+    // Up close to a sapling: then the journey, a way back to the tree, or
+    // with one journey the house; then the sapling's first page
+    if (inTree && near) {
+      const trail = $("trail"), parts = [];
+      if (garden) {
+        parts.push(crumbButton("crumb up", `${HOUSE}<span>Everyone</span>`, toGarden, "See everyone round the tree"));
+        const back = journeyWords(crumbButton("crumb up", "", () => closeSapling(), "Back to the sitemap"), name);
+        parts.push(back);
+      } else {
+        const house = crumbButton("crumb up", HOUSE, () => closeSapling(), "Back to the sitemap");
+        house.setAttribute("aria-label", "Back to the sitemap");
+        parts.push(house);
+      }
+      const here = el("span", "crumb here", near.label);
+      here.setAttribute("aria-current", "page");
+      trail.replaceChildren();
+      for (const p of parts) { trail.append(p); trail.insertAdjacentHTML("beforeend", CHEVRON); }
+      trail.append(here);
+    } else if (inTree) {
       const trail = $("trail"), out = crumbButton("crumb up", `${HOUSE}<span>Everyone</span>`, toGarden, "See everyone round the tree");
       const here = journeyWords(el("span", "crumb here"), name);
       if (why) here.title = why;

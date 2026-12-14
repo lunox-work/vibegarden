@@ -135,7 +135,7 @@ function nodeAt(sx, sy, prefer = null) {
   if (!sectionsLive()) return null;
   const dist = (n) => { const q = nodeOnScreen(n); return Math.hypot(q.x - sx, q.y - sy); };
   let best = null, bd = Infinity;
-  for (const n of model.branches) { if (n.page.absent) continue; const d = dist(n); if (d < bd) { best = n; bd = d; } }
+  for (const n of model.branches) { if (hushed(n) || quietSapling(n)) continue; const d = dist(n); if (d < bd) { best = n; bd = d; } }
   if (prefer && prefer !== best) { const d = dist(prefer); if (d <= NODE_HIT && d <= bd + NODE_KEEP) return prefer; }
   return bd <= NODE_HIT ? best : null;
 }
@@ -261,7 +261,9 @@ function drawHover(now, px) {
     n.hov = easeTo(n.hov, n === hot ? 1 : 0, dt, 110, 200);
     if (!n.hov && n !== hot) lit.delete(n);
   }
-  muteA = easeTo(muteA, hot ? 1 : 0, dt, 110, 260);
+  // A sapling by the trunk (ground.js) is hovered as a whole: nothing else
+  // goes under the veil, and the grass under it glows instead
+  muteA = easeTo(muteA, hot && (model.sapling || !saplingOf(hot)) ? 1 : 0, dt, 110, 260);
   if (muteA) {
     const g = prepEdge();
     g.fillStyle = col("veilHover"); g.fill(model.allWood);

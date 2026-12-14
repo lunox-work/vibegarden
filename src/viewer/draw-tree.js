@@ -44,6 +44,8 @@ function frame(now) {
     else if (pointsMoved) positionPoints({ decide: false });
   }
   pointsMoved = false;
+  // A sapling's move in or out has landed (sapling.js)
+  saplingTick(now);
   if (mode === "tree" || treeNeedsPaint || cameraMoving || themeChanged || !pointsShown || reshapeFx || (!reduceMotion && selFx)) {
     treeNeedsPaint = false;
     draw(now);
@@ -56,9 +58,13 @@ function draw(now) {
   ctx.clearRect(0, 0, W, H);
   // A stage with no size (a page going away) has nothing to draw on
   if (!model || !canvas.width || !canvas.height) return;
+  // Up close to a sapling, the whole tree stands behind its young tree
+  // (sapling.js), which stands on a ground of its own
+  const near = model.sapling ? model : null;
+  if (near) drawSaplingBack(now);
   // With more than one journey the one tree stands on its lawn, the people
   // behind the trunk drawn before it and those in front after (garden.js)
-  const inGarden = gardenShown();
+  const inGarden = gardenShown() && !near;
   if (inGarden) drawGardenBack(now);
   if (model.empty) { if (inGarden) drawGardenFront(now); return; }
   // While the tree moves into a new shape, each frame draws a model of its
@@ -74,28 +80,32 @@ function draw(now) {
   const t0 = performance.now();
   model = drawn;
   // Round the tree, everyone sees it quietly: no labels, nodes or veins
-  try { drawTree(now, { quiet: inGarden && gardenView, ground: !inGarden, roots: !inGarden, found: inGarden && gardenView }); } finally { model = shown; }
+  // A sapling's own ground comes in as it comes up close
+  try { drawTree(now, { quiet: inGarden && gardenView, ground: !inGarden, roots: !inGarden, found: inGarden && gardenView, groundA: near ? saplingE(now) : 1 }); } finally { model = shown; }
   // A reshape's frames are dearer than the tree at rest: they don't count
   if (drawn === shown) swayCostNote(performance.now() - t0);
   // A view changing: the last view fading over the new one
   if (povFx) drawPov(now);
   if (inGarden) drawGardenFront(now);
-  else drawPlacardAlone(now);
-  if (!reshapeFx && front(now) >= model.maxArc && !pointsShown) showPoints();
+  else if (!near) drawPlacardAlone(now);
+  // Labels come in once the view has landed
+  if (!reshapeFx && !saplingFx && front(now) >= model.maxArc && !pointsShown) showPoints();
 }
 // One tree. Quiet, as everyone round it sees it: its wood and leaves,
 // without the route veins, nodes or anything a pointer or a selection puts
 // on it. On the garden's lawn the ground is seen from above, so no roots
 // show under it
-function drawTree(now, { quiet = false, ground = true, roots = true, shadow = true, found = false } = {}) {
+function drawTree(now, { quiet = false, ground = true, roots = true, shadow = true, found = false, groundA = 1 } = {}) {
   const fr = front(now);
   findStep(now);
+  ctx.globalAlpha = groundA;
   if (ground) drawGround(toScreen(0, 0).y);
   if (shadow) drawShadow(fr);
   // World transform: y up, units in world space
   ctx.setTransform(cam.k * DPR, 0, 0, -cam.k * DPR, (W / 2 - cam.x * cam.k) * DPR, (H / 2 + cam.y * cam.k) * DPR);
   const px = 1 / cam.k;
   if (roots) drawRoots(fr, px);
+  ctx.globalAlpha = 1;
   drawGroundUnder(now, fr, px);
   drawLeavesBehind(now, fr);
   drawWood(fr, px);
@@ -150,7 +160,7 @@ function drawShadow(fr) {
   };
   // In the garden the ground is seen from above (garden.js): a shadow on it
   // is round, not a sliver
-  const flat = gardenShown() ? ISO * 0.8 : 0.05;
+  const flat = gardenShown() && !model.sapling ? ISO * 0.8 : 0.05;
   const crown = (b.maxX - b.minX) * 0.4 * cam.k * (0.4 + 0.6 * g);
   soft((b.minX + b.maxX) / 2 - (b.maxX - b.minX) * 0.05, crown, Math.max(5, crown * flat), 0.09);
   const foot = model.rMax * 1.86 * 2.6 * cam.k;

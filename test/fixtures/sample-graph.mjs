@@ -3,7 +3,7 @@
 // their code last changed and the links between pictured pages, so the
 // drawing is exercised the way a real multi-page app would exercise it:
 // pages a person can click to (veins), pictured pages nothing links to
-// (Changelog, which stands in a pot), a page reached from another branch (Notifications, linked
+// (Changelog, which grows as a sapling by the trunk), a page reached from another branch (Notifications, linked
 // from Dashboard, not Settings) and a page that redirects (Onboarding).
 // Pages the garden tried and couldn't open fall to the ground: Billing with
 // Invoices and Run detail (sign-in gates a member meets), Onboarding (sent

@@ -24,13 +24,13 @@ export default {
       opened: ["/", "/blog", "/login", "/pricing"],
       pending: ["/dashboard", "/dashboard/team"],
       fallen: { "/broken": "failed" },
-      pot: ["/changelog"],
+      sapling: ["/changelog"],
     },
     member: {
       opened: ["/", "/blog", "/dashboard", "/dashboard/team", "/login", "/pricing"],
       pending: [],
       fallen: { "/broken": "failed" },
-      pot: ["/changelog"],
+      sapling: ["/changelog"],
     },
   },
 };
