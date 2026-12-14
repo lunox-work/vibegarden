@@ -1,6 +1,7 @@
 # One tree, a person for each view of it
 
 Status: built 14 December 2026 (unreleased). Replaces the garden of 13 December (every journey's tree in a grid of fenced cells; in git history), whose lasting decisions are now in [architecture](../architecture.md#decisions). Changes [sign-in tape](2026-12-13-sign-in-tape-design.md): no cordon round a tree; a person who needs a sign-in is locked.
+Since then (14 December): choosing someone no longer turns the ring or walks them in. The people stay where they stand and the lens goes round the tree to stand behind them, going in as it goes round, in one move; the lawn turns under it with the people on it, while the tree, its ground and the placard face the lens. In a person's view a pointer on anyone shows their plank, and an unlocked plank under the pointer says "Click to see the app as Visitor" (not for the person whose view is open). The points below that this changes are updated.
 
 ## Why
 
@@ -8,7 +9,7 @@ The garden drew a tree for each journey. In a real app those trees are nearly th
 
 ## What it does
 
-With two journeys or more the viewer opens on **one tree** on a round lawn, with **a person standing round it for each user**: Visitor, Member, Admin. Each person is a point of view. Clicking one turns the ring until they stand in front of the tree, facing it, and the camera goes in over their shoulder to the tree as they see it. With one journey there is no lawn and no people, and nothing changes.
+With two journeys or more the viewer opens on **one tree** on a round lawn, with **a person standing round it for each user**: Visitor, Member, Admin. Each person is a point of view. Clicking one takes the lens round the tree until it stands behind them, and in over their shoulder to the tree as they see it; no one moves. With one journey there is no lawn and no people, and nothing changes.
 
 ### One tree
 
@@ -30,24 +31,24 @@ With two journeys or more the viewer opens on **one tree** on a round lawn, with
 `gardenView` keeps its meaning: everyone, or one person's view.
 
 - **Everyone** fits the lawn, the tree and the people. The tree is drawn quietly in the view of the person in front: no labels, no nodes, no route veins, no pointer on the wood. It sways. Hovering a person lifts them a little, the others step back, and an unlocked one waves; a click on the tree enters the view of the person in front.
-- **One person's view** is today's tree, labels, nodes, hover, cards and sway, fitted with the person who is looking: they walk in towards the tree, to just outside what lies on the ground in front of it, and stand there with their back to the viewer at the foot of the frame. The others stay on the ring, faded. The lawn stays under the tree; there are no roots.
+- **One person's view** is today's tree, labels, nodes, hover, cards and sway, fitted with the person who is looking, standing where they stood on the ring with their back to the lens at the foot of the frame. The others stay on the ring, faded; a pointer on any of them shows their plank. The lawn stays under the tree; there are no roots.
 
 ### Getting about
 
 - **Esc** goes from an open page to the tree (as today), then from one person's view out to everyone.
 - **f** goes out to everyone from a person's view. So does a wheel turned outwards once the tree is whole on screen, or a pinch well past it. Everyone's view itself doesn't zoom: a wheel or a pinch there does nothing, and a click on someone is the way in.
 - **The trail of where you are**, top left (in the dock on a phone): in a person's view, **Everyone** with the house (tooltip "See everyone round the tree"), then the journey, "Member · Signed in", its state a small choice when the user has more than one, the only way to Owner or Collaborator now that there is no Who and State; over an open page, the house to everyone, the journey back to its view, then the page.
-- **The address**: everyone is the address with no hash, a person's view `#tree=<journey>`, an open page `#open=<node id>`. Each move is a step in the browser's history, so Back and Forward turn the ring and go in and out, and a copied address opens that view.
-- **Search** in everyone's view shows, on the one tree, the way up from the ground to each page it finds; `#open=` and a search result turn the ring and go into that page's view first.
+- **The address**: everyone is the address with no hash, a person's view `#tree=<journey>`, an open page `#open=<node id>`. Each move is a step in the browser's history, so Back and Forward take the lens round and go in and out, and a copied address opens that view.
+- **Search** in everyone's view shows, on the one tree, the way up from the ground to each page it finds; `#open=` and a search result take the lens round and go into that page's view first.
 - **Opening:** everyone, with the person chosen last time (`localStorage`) in front.
 
 ### Animation
 
 - **First draw:** the tree grows as it always has; each person rises out of the lawn with a slight overshoot, one after another, as the wood reaches the crown.
 - **An invitation, until someone is chosen:** once everyone has risen, each person in turn round the ring, from the one in front, has a ring of light open on the lawn under them, two rings one after the other; an unlocked one turns to the viewer and waves, a locked one's padlock bobs and catches the light. It plays again every eleven seconds, starting three and a half seconds after the pointer was last on someone. Under the lawn, below any plank near the middle, a line in muted italics with a small pointer says "Click someone to see the app as they see it" ("Tap someone…" on a touch screen). Choosing anyone (a click, a plank, Who or State, a page from the Sitemap) ends it for good in this browser (`localStorage` `vibegarden:met`). Under reduced motion only the line shows.
-- **Under the pointer:** the person lifts and waves and the others step back (as below), the grass under them glows, and a band of warm light runs across the lawn from their feet to the tree's foot: what they look at. An unlocked plank's tooltip says "See the app as Visitor".
+- **Under the pointer:** the person lifts and waves and the others step back (as below), the grass under them glows, and a band of warm light runs across the lawn from their feet to the tree's foot: what they look at. An unlocked plank's tooltip says "See the app as Visitor", and a line in italics under it says "Click to see the app as Visitor" ("Tap…" on a touch screen).
 - **At rest:** every person breathes, a slow rise and fall of a hundredth of their height, each at their own pace; heads turn now and then.
-- **Choosing:** the ring turns the short way round, about a second, eased at both ends; people walk along it with a small bob in their step and their shadows go with them. The tree's view changes as the turn begins, and the camera goes in as it ends.
+- **Choosing:** the lens goes round the tree the short way, 0.7 s to 1.3 s by how far, eased at both ends, and goes in over the same time and ease, so it reads as one move of one camera; a turn that takes over from one under way leaves at its speed. The lawn's grass and pools of light turn with it, and the people are seen from the side the lens is on; no one walks. The tree's view changes as the turn begins. People walk along the ring only when their places change (a user joins or goes).
 - **A page opening and closing:** as before, the tree docks into the round button beside the open page and grows back out of it; its lawn goes with it, so the button shows the tree on its grass, while the people sink into the lawn and fade in about a tenth of a second, and rise back out of it as the tree returns. Their planks and the line under the lawn fade with the tree's motion.
 - **Coming to need a sign-in** (a sign-in that ran out): the colour drains from the person and the padlock drops onto them from above with a small bounce, where the tape used to fade in round the tree.
 - **Out:** the camera goes out, the person in front walks back to the ring, and the others come back to full strength.
