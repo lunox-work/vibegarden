@@ -5,7 +5,7 @@ import { physicalPath } from "../util.mjs";
 import { renderHtml } from "../render.mjs";
 import { withParts } from "../pictures.mjs";
 import { scanRepository } from "../scan.mjs";
-import { defaultOut } from "../suite-paths.mjs";
+import { outFor } from "../suite-paths.mjs";
 import { publishTrafficFile, trafficPath } from "./cache.mjs";
 import { summarizeTraffic } from "./import.mjs";
 
@@ -46,7 +46,7 @@ export async function importTraffic(argv, say = console.log, { dir = process.cwd
   if (argv.includes("--help") || argv.includes("-h")) { say(USAGE); return; }
   const options = { ...optionsOf(argv), repo: dir };
   const repo = await realpath(resolve(options.repo));
-  const out = await physicalPath(resolve(options.out ?? defaultOut(options.repo)));
+  const out = await physicalPath(resolve(options.out ?? await outFor(options.repo)));
   const inside = relative(repo, out);
   if (!inside || (!isAbsolute(inside) && inside !== ".." && !inside.startsWith(`..${sep}`))) {
     throw new Error("output must be outside the scanned repository");

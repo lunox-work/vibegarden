@@ -5,11 +5,13 @@
 // journey whose sign-in the garden's own page can take (its name alone);
 // and, while a sign-in is wanted, take: where the bubble hands this
 // browser's sign-in over, with the same token the garden's page holds
-// (src/host/take.mjs). A page on another site can't read this file: it is
-// sent with no CORS header, and only to a Host of this machine
+// (src/host/take.mjs); and seen: where the bubble says which page the
+// person opened (src/host/seen.mjs). A page on another site can't read
+// this file: it is sent with no CORS header, and only to a Host of this
+// machine
 const pagesOf = (graph) => new Set((graph?.nodes ?? []).filter((n) => n.type === "page").map((n) => n.path)).size;
 
 // graph: the garden's current graph, or null while it is still growing
-export function status({ graph = null, stage = null, signin = null, take = null } = {}) {
-  return { pages: pagesOf(graph), ...(graph ? {} : { stage }), ...(signin ? { signin } : {}), ...(take ? { take } : {}) };
+export function status({ graph = null, stage = null, signin = null, take = null, seen = null } = {}) {
+  return { pages: pagesOf(graph), ...(graph ? {} : { stage }), ...(signin ? { signin } : {}), ...(take ? { take } : {}), ...(seen ? { seen } : {}) };
 }

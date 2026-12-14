@@ -46,6 +46,12 @@ const MAX_PICTURES = 60;
 // asked for more than this
 const PAGES_AT_ONCE = 4;
 export const pictureKey = (role, path) => `${role} ${path}`;
+// An app that checks its session once it has rendered sends a visitor to
+// sign in a moment after the page went quiet: a page is watched this long
+// from its load before its picture, the wait ending when it moves. A
+// target with wait: false (no code of its can redirect: redirectFree in
+// last-change.mjs) isn't
+export const REDIRECT_WAIT_MS = 800;
 // Pictures are JPEG at a quality that reads as PNG did, at a fraction of
 // its size; older PNG pictures still show
 const JPEG_QUALITY = 80;
@@ -132,11 +138,29 @@ export const retryable = (p) => p?.status === "failed" && p.retry === true && (p
 // failed are after a change to the code, which may have fixed them
 // sessionAt: when each journey's sign-in was saved (ms), so a page stopped
 // at sign-in before it is wanted again
-export function wantedPictures(graph, pictures, { roles = ["guest"], max = MAX_PICTURES, again = null, sessionAt = {} } = {}) {
+// shared: route path → the newest change to the code the page shows but
+// doesn't own (readChanges' shared): a picture older than it is wanted
+// again, after the pages wanted for their own code
+// addresses: route path → an address for a pattern page, from the person's
+// own browsing (the bubble), used when no picture has one
+// guesses: route path → addresses in the code (addressesInCode), tried
+// last, each once a journey (tried: pictureKey → the addresses tried); a
+// target from one carries guess: true
+export function wantedPictures(graph, pictures, { roles = ["guest"], max = MAX_PICTURES, again = null, sessionAt = {}, shared = null, addresses = null, guesses = null, tried = null } = {}) {
   if (!graph) return [];
   const all = [];
+  // An address for a pattern page: where a picture of it was taken, its
+  // own journey's first, then any journey's; then the person's own
+  // browsing; then where one failed, which may be a record since removed
+  const capturedUrl = new Map(), anyUrl = new Map();
+  for (const p of pictures.values()) {
+    if (!p?.url) continue;
+    if (p.status === "captured" && !capturedUrl.has(p.path)) capturedUrl.set(p.path, p.url);
+    if (!anyUrl.has(p.path)) anyUrl.set(p.path, p.url);
+  }
+  const pathOf = (url) => (url ? new URL(url).pathname : null);
   for (const role of roles) {
-    const targets = [];
+    const targets = [], later = [];
     for (const page of graph.nodes) {
       if (page.type !== "page" || page.role !== role) continue;
       const picture = pictures.get(pictureKey(role, page.path));
@@ -144,11 +168,16 @@ export function wantedPictures(graph, pictures, { roles = ["guest"], max = MAX_P
       // A picture kept before links were, pictured again once for them
       const linksKept = picture?.status !== "captured" || Array.isArray(picture.links);
       const signedInSince = role !== "guest" && stoppedAtSignin(picture) && (sessionAt[role] ?? 0) > seen;
-      if (seen && seen >= changedAt(page) && linksKept && !retryable(picture) && !signedInSince && !again?.has(pictureKey(role, page.path))) continue;
-      const known = picture?.url ?? page.evidence?.find((e) => e.kind === "browser" && e.url)?.url ?? null;
-      targets.push({ role, path: page.path, url: page.path.includes(":") ? (known ? new URL(known).pathname : null) : page.path, label: page.label });
+      const own = !seen || seen < changedAt(page) || !linksKept || retryable(picture) || signedInSince || again?.has(pictureKey(role, page.path));
+      const forShared = !own && seen < timeOf(shared?.get(page.path)?.at);
+      if (!own && !forShared) continue;
+      const url = !page.path.includes(":") ? page.path
+        : pathOf(picture?.status === "captured" ? picture.url : null) ?? pathOf(capturedUrl.get(page.path)) ?? addresses?.get(page.path)
+          ?? pathOf(picture?.url ?? page.evidence?.find((e) => e.kind === "browser" && e.url)?.url ?? anyUrl.get(page.path)) ?? null;
+      const guess = url ? null : guesses?.get(page.path)?.find((g) => !tried?.get(pictureKey(role, page.path))?.has(g)) ?? null;
+      (own ? targets : later).push({ role, path: page.path, url: url ?? guess, label: page.label, ...(guess ? { guess: true } : {}) });
     }
-    all.push(...targets.slice(0, max));
+    all.push(...[...targets, ...later].slice(0, max));
   }
   return all;
 }
@@ -354,6 +383,17 @@ export function reachOf(graph, pictures) {
 // { role, path: null, tab } once that tab is done. onProgress(done, total,
 // "pages") counts the pages with an address across every journey (a pattern
 // page joins when a link gives it one). Returns the entries
+// A URL's path as a route is matched: no trailing slash
+const pathOf = (url) => { try { return new URL(url).pathname.replace(/\/+$/, "") || "/"; } catch { return url; } };
+// Whether a page moves to another path before `until` (ms), history moves
+// too; false at once when the time has passed
+async function movesBefore(page, until) {
+  const left = until - Date.now();
+  if (left <= 0) return false;
+  const from = pathOf(page.url());
+  return page.waitForURL((u) => (u.pathname.replace(/\/+$/, "") || "/") !== from, { timeout: left, waitUntil: "commit" }).then(() => true, () => false);
+}
+
 export async function takePictures({ baseUrl, targets, out, root = null, settings = {}, sessions = {}, borrowed = [], routes = [], onPicture = () => {}, onProgress = () => {}, onTaking = () => {}, stopped = () => false, launch = launchBrowser, pagesAtOnce = PAGES_AT_ONCE }) {
   if (!targets.length) return [];
   await mkdir(join(out, "shots"), { recursive: true });
@@ -380,24 +420,30 @@ export async function takePictures({ baseUrl, targets, out, root = null, setting
     // The address it was opened at, kept on a failure too: a pattern page
     // has it only from a link, and is tried again at it
     const opened = { url: new URL(target.url, baseUrl).href };
+    // Sent elsewhere: to sign in when a password field or a gate stands
+    // where it landed
+    const redirected = async (s) => {
+      const signin = s.gate || await page.locator("input[type=password]:visible").count().then((n) => n > 0, () => false);
+      return { role, path: target.path, status: "redirected", landed: s.path, ...(signin ? { signin: true } : {}), at };
+    };
+    let shot = null, parts = null;
     try {
       await page.goto(new URL(target.url, baseUrl).href, { waitUntil: "domcontentloaded", timeout: 15000 });
+      const loadedAt = Date.now();
       await quiet.settle();
+      // Still here a moment after it loaded? A session checked after the
+      // first render may send it on yet
+      if (target.wait !== false && await movesBefore(page, loadedAt + REDIRECT_WAIT_MS)) await quiet.settle();
       const s = await snapshot(page);
       const failed = failureOf(s, answered.get(s.path), await notFound);
       if (failed) return { role, path: target.path, status: "failed", reason: failed, ...opened, ...(/^Answered HTTP 5/.test(failed) || failed === DEV_ERROR ? { retry: true } : {}), at };
       if (s.gate) return { role, path: target.path, status: "gate", at };
-      // Sent elsewhere: to sign in when a password field or a gate stands
-      // where it landed
-      if (routeFor(s.path) !== target.path) {
-        const signin = s.gate || await page.locator("input[type=password]:visible").count().then((n) => n > 0, () => false);
-        return { role, path: target.path, status: "redirected", landed: s.path, ...(signin ? { signin: true } : {}), at };
-      }
-      const shot = fileFor(role, target.path, "desktop");
+      if (routeFor(s.path) !== target.path) return await redirected(s);
+      shot = fileFor(role, target.path, "desktop");
       await page.screenshot({ path: join(out, shot), type: "jpeg", quality: JPEG_QUALITY, animations: "disabled" });
       if (!(await hasFile(join(out, shot)))) throw new Error("The screenshot wasn't saved");
       const elements = await recordElements(page, root);
-      const parts = elements ? partsFileOf(shot) : null;
+      parts = elements ? partsFileOf(shot) : null;
       if (parts) await writeFile(join(out, parts), JSON.stringify(elements));
       const entry = {
         role, path: target.path, status: "captured", at, url: s.url, screenshot: shot, heading: s.heading || null, summary: s.text.slice(0, 180),
@@ -415,6 +461,16 @@ export async function takePictures({ baseUrl, targets, out, root = null, setting
         found(route, path);
       }
       entry.links = [...links].sort();
+      // It left while its picture was taken: what it showed was the
+      // moment before, so it counts as sent where it went
+      if (routeFor(pathOf(page.url())) !== target.path) {
+        await quiet.settle();
+        const later = await snapshot(page);
+        if (routeFor(later.path) !== target.path) {
+          await Promise.all([shot, parts].filter(Boolean).map((f) => unlink(join(out, f)).catch(() => {})));
+          return later.gate ? { role, path: target.path, status: "gate", at } : await redirected(later);
+        }
+      }
       return entry;
     } catch (error) {
       // A page that didn't load (a timeout, a refused connection, a tab
