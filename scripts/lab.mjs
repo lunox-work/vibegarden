@@ -285,7 +285,7 @@ if (verb === "where") {
   const out = spawnSync(process.execPath, [join(root, "scripts", "lab", "changes.mjs"), "--mirror", MIRROR, "--pin", config.pin, "--sessions", join(LAB, "sessions"), "--work", join(LAB, "changes-work"), "--out", now], { stdio: "inherit" });
   if (out.status !== 0) stop(`The changes build exited with ${out.status}.`);
   const text = readFileSync(now, "utf8"), recordings = Object.entries(JSON.parse(text).recordings);
-  for (const [name, { changes }] of recordings) console.log(`  ${name}: ${changes.length} changes, ${changes.filter((c) => c.kind === "turn").length} of them turns, ${changes.filter((c) => c.prompts.length).length} with prompts`);
+  for (const [name, { changes }] of recordings) { const prompts = changes.filter((c) => c.kind === "prompt"); console.log(`  ${name}: ${prompts.length} prompts, ${prompts.filter((c) => c.files.length).length} of them changed the code; ${changes.length - prompts.length} commits for what no prompt made`); }
   console.log(`${recordings.length} recording${recordings.length === 1 ? "" : "s"} in ${((Date.now() - t0) / 1000).toFixed(0)} s: ${relative(root, now)}`);
   if (flag("--accept") || !existsSync(expected)) {
     writeFileSync(expected, text);

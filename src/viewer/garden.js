@@ -14,8 +14,8 @@ let gardenView = false;
 // The person a pointer is over, and when the camera's flight out ends
 let gardenHot = null, gardenFlight = 0;
 let gardenCanvas = null;
-// A view changing: the last view's tree drawn over the new one, fading,
-// while the new one's leaves grow in
+// Another journey in front of everyone: the last view's tree drawn over the
+// new one, fading, while the new one's leaves grow in
 let povFx = null;
 // The person last asked to sign in: once they get in, their view opens
 let gardenAsked = null;
@@ -82,11 +82,13 @@ function layoutGarden() {
     renderSigns();
     return;
   }
+  // The people and the lawn are sized by the whole tree, whichever shows
+  const tree = model.whole ? model : buildModel(role, null, true);
   const now = moveStart(), users = gardenUsers(), old = garden?.people ?? [];
   const open = graph.roles.find((r) => r.name === role);
   if (open) lastState.set(journeyUser(open), role);
-  const h = personHeight(model), reach = groundReach(model);
-  const b = model.empty ? { minX: -130, maxX: 130, maxY: 220 } : model.bounds;
+  const h = personHeight(tree), reach = groundReach(tree);
+  const b = tree.empty ? { minX: -130, maxX: 130, maxY: 220 } : tree.bounds;
   const crown = Math.max(-b.minX, b.maxX);
   // The ring is clear of the crown's foot and of whatever lies round it; it
   // only grows while the same people stand on it, so a tree that shrinks
@@ -204,7 +206,8 @@ function setGardenHot(p) {
   treeNeedsPaint = true;
 }
 
-function setGardenView(on) {
+// keep: the caller builds the tree for the new view itself (enterTree)
+function setGardenView(on, { keep = false } = {}) {
   on = on && !!garden;
   app.dataset.view = on ? "garden" : "tree";
   canvas.setAttribute("aria-label", on ? GARDEN_LABEL : TREE_LABEL);
@@ -218,6 +221,16 @@ function setGardenView(on) {
     hidePeek();
     if (selected) select(null);
   }
+  // Everyone sees the whole tree, a person their own: move into it
+  if (!keep && garden && model && model.whole !== on) {
+    const from = onScreen(), old = model;
+    model = buildModel(role);
+    buildSections();
+    syncPoints(old);
+    hotSec = null; focusSec = null; secFlash = null; selFx = null;
+    changeShape(from);
+    positionPoints({ decide: !camAnim });
+  }
   renderTrail();
   positionTapes();
   noteAddress();
@@ -229,8 +242,11 @@ function enterTree(name) {
   meet();
   noteAddress(true);
   keepJourney(name);
-  if (name !== role) setRole(name, { keep: true });
-  setGardenView(false);
+  if (name !== role) {
+    const from = onScreen();
+    setGardenView(false, { keep: true });
+    setRole(name, { keep: true, from });
+  } else setGardenView(false);
   userMovedCamera = false;
   clearTimeout(enterTree.later);
   const wait = Math.max(0, turnEnds() - 380 - performance.now());
@@ -261,9 +277,9 @@ function choosePerson(p) {
   askSignin(p.role);
 }
 
-// ---------- A view changing ---------------------------------------------------------------------
-// The tree keeps its shape: the last view is drawn over the new one on a
-// layer, fading, while the new view's leaves grow in from their bases
+// ---------- Another journey in front of everyone -------------------------------------------------
+// The whole tree keeps its shape: the last view is drawn over the new one on
+// a layer, fading, while the new view's leaves grow in from their bases
 function startPov(from) {
   if (!POV_MS || !from || from.empty) { povFx = null; return; }
   povFx = { from, t0: performance.now() };

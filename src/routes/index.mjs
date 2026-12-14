@@ -34,6 +34,8 @@ export async function readRoutes(repo, { app = null, readdir } = {}) {
       const evidence = { file: prefix + r.file, line: r.line, kind: r.kind };
       if (!entry.evidence.some((e) => e.file === evidence.file && e.line === evidence.line)) entry.evidence.push(evidence);
       if (r.component && !entry.files.includes(prefix + r.component)) entry.files.push(prefix + r.component);
+      // What shows round the page: its layouts' files, reached, not its own
+      for (const l of r.layouts ?? []) if (!(entry.layouts ??= []).includes(prefix + l) && !entry.files.includes(prefix + l)) entry.layouts.push(prefix + l);
       byPath.set(r.path, entry);
     }
   }

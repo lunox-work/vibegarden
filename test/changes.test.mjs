@@ -7,7 +7,8 @@ import { join, dirname } from "node:path";
 import { promisify } from "node:util";
 import { scanRepository } from "../src/scan.mjs";
 import { blobHash, stableJson } from "../src/archive.mjs";
-import { buildChanges, writeChanges, labelOf, promptLabel } from "../src/changes.mjs";
+import { buildChanges, writeChanges, labelOf, changesForGraph, PROMPT_SHOWN } from "../src/changes.mjs";
+import { originOf } from "../src/last-change.mjs";
 
 const exec = promisify(execFile);
 
@@ -38,7 +39,7 @@ import About from "./pages/About";
 export default function App() { return <Routes><Route path="/" element={<Home />} /><Route path="/about" element={<About />} /></Routes>; }
 `;
 
-test("a history of turns and commits: explained commits give way to their turns, others take them", async (t) => {
+test("a history of prompts and commits: every prompt with what it changed, a commit for what no prompt made", async (t) => {
   const { app, dir, git, write, commit, blob, session } = await setup(t);
   await write("package.json", JSON.stringify({ name: "app", dependencies: { react: "^18.0.0", "react-router-dom": "^6.0.0" } }));
   await write("src/App.tsx", APP);
@@ -85,25 +86,36 @@ test("a history of turns and commits: explained commits give way to their turns,
   await session("s2", [prompt("q1", "2026-12-01T11:00:00.000Z", "What does this app do?")]);
 
   const history = await buildChanges({ app, scan: await scanRepository(app), dir });
-  const short = history.changes.map((c) => [c.id, c.label, c.labelFrom, c.prompts.map((p) => p.id), c.commit ?? null, `+${c.added} -${c.removed}`]);
+  const short = history.changes.map((c) => [c.id, c.kind === "prompt" ? c.text : c.label, c.files.map((f) => f.path), c.landed ?? null, `+${c.added} -${c.removed}`]);
   assert.deepEqual(short, [
-    ["turn:p7", "Add a contact line to the home page", "prompt", ["p7"], null, "+1 -0"],
-    [`commit:${m}`, "Merge branch 'feature'", "subject", [], null, "+1 -0"],
-    [`commit:${c3}`, "Use sed to change more to most in the about page", "prompt", ["p6"], null, "+1 -1"],
-    [`commit:${c2}`, "Home greeting", "subject", ["p5"], null, "+1 -1"],
-    ["turn:p3", "Add a FAQ to the about page", "prompt", ["p3", "p4"], c1, "+1 -0"],
-    ["turn:p2", "Add a FAQ to the about page", "prompt", ["p1", "p2"], c1, "+1 -0"],
-    [`commit:${c0}`, "Start", "subject", [], null, "+7 -0"],
+    ["prompt:q1", "What does this app do?", [], null, "+0 -0"],
+    ["prompt:p7", "Add a contact line to the home page", ["src/pages/Home.tsx"], [], "+1 -0"],
+    [`commit:${m}`, "Merge branch 'feature'", ["src/pages/Extra.tsx"], null, "+1 -0"],
+    // The sed it ran: the file its command names, in the commit after it
+    ["prompt:p6", "Use sed to change more to most in the about page", ["src/pages/About.tsx"], [c3], "+1 -1"],
+    // The person's "!" on top is in the same file: the prompt's
+    ["prompt:p5", "Make the home page say hello", ["src/pages/Home.tsx"], [c2], "+1 -1"],
+    ["prompt:p4", "Commit this please", [], null, "+0 -0"],
+    ["prompt:p3", "ok continue", ["src/pages/About.tsx"], [c1], "+1 -0"],
+    ["prompt:p2", "Add a FAQ to the about page. Keep it short.", ["src/pages/About.tsx"], [c1], "+1 -0"],
+    ["prompt:p1", "Which page is the about page?", [], null, "+0 -0"],
+    [`commit:${c0}`, "Start", ["package.json", "src/App.tsx", "src/pages/About.tsx", "src/pages/Home.tsx"], null, "+7 -0"],
   ]);
   const by = Object.fromEntries(history.changes.map((c) => [c.id, c]));
-  assert.deepEqual(by["turn:p2"].pages, ["/about"]);
-  // What is on the page: its own files this change touched
-  assert.deepEqual(by["turn:p2"].byPage, { "/about": { files: ["src/pages/About.tsx"] } });
+  assert.equal(by["prompt:p7"].uncommitted, true);
+  assert.equal(by["prompt:p2"].uncommitted, undefined);
+  assert.equal(by["prompt:p1"].agent, "claude-code");
+  assert.deepEqual(by["prompt:p2"].pages, ["/about"]);
+  // What is on the page: its own files this prompt touched
+  assert.deepEqual(by["prompt:p2"].byPage, { "/about": { files: ["src/pages/About.tsx"] } });
+  assert.equal(by["prompt:p1"].pages, undefined, "a question changed no page");
   assert.deepEqual(by[`commit:${m}`].commits, [f1, m]);
-  assert.deepEqual(by[`commit:${c2}`].recipe, { commit: c2 });
+  assert.deepEqual(by[`commit:${c0}`].recipe, { commit: c0 });
+  assert.deepEqual(by["prompt:p6"].recipe, { commit: c3 });
   // A turn's code: the commit it started from and what it left
-  assert.deepEqual(by["turn:p3"].recipe, { base: c0, files: { "src/pages/About.tsx": about.v2 } });
-  assert.deepEqual(by["turn:p7"].recipe, { base: m, files: { "src/pages/Home.tsx": blobHash("hello!\ncontact\n") } });
+  assert.deepEqual(by["prompt:p3"].recipe, { base: c0, files: { "src/pages/About.tsx": about.v2 } });
+  assert.deepEqual(by["prompt:p7"].recipe, { base: m, files: { "src/pages/Home.tsx": blobHash("hello!\ncontact\n") } });
+  assert.equal(by["prompt:p1"].recipe, undefined);
 
   // Built again: the same bytes
   assert.equal(await writeChanges(dir, history), true);
@@ -117,27 +129,15 @@ test("a turn whose start no commit or earlier turn holds says it can't be rebuil
   await session("s1", [prompt("p1", "2026-12-01T10:00:00.000Z", "Change the first line of a.txt to two", { edits: ["a.txt"],
     deltas: { "a.txt": await blob("edited by hand first\n") }, changes: [edit("a.txt", "2026-12-01T10:01:00.000Z", 1, 1, 1, ["-edited by hand first", "+two"])] })]);
   const [change] = (await buildChanges({ app, scan: null, dir })).changes;
-  assert.equal(change.id, "turn:p1");
+  assert.equal(change.id, "prompt:p1");
   assert.deepEqual(change.recipe, { cannot: "It started from code no commit holds" });
 });
 
-test("a short reply with no change before it takes the ask folded into its change", async (t) => {
-  const { app, dir, write, commit, blob, session } = await setup(t);
-  await write("a.txt", "one\n");
-  await commit("Start", "2026-12-01T09:00:00Z");
-  await session("s1", [
-    prompt("p1", "2026-12-01T10:00:00.000Z", "Plan how to make the footer darker and bolder"),
-    prompt("p2", "2026-12-01T10:05:00.000Z", "continue", { edits: ["a.txt"], deltas: { "a.txt": await blob("one\n") },
-      changes: [edit("a.txt", "2026-12-01T10:06:00.000Z", 1, 1, 1, ["-one", "+two"])] }),
-  ]);
-  const [change] = (await buildChanges({ app, scan: null, dir })).changes;
-  assert.deepEqual([change.label, change.prompts.map((p) => p.id)], ["Plan how to make the footer darker and bolder", ["p1", "p2"]]);
-});
-
-test("labels: a prompt's first sentence, a leading ok dropped, cut on a word; what changed when nothing says it", () => {
-  assert.equal(promptLabel("ok, also add one about fees"), "Also add one about fees");
-  assert.equal(promptLabel("Make the hero friendlier. Then check mobile."), "Make the hero friendlier");
-  assert.equal(promptLabel(`yes ${"word ".repeat(30)}`), `${"Word word word word word word word word word word word word word word word word".slice(0, 80)}…`);
+test("a commit's label: its subject, else what it changed; a long prompt cut on the graph", () => {
+  const long = "x".repeat(PROMPT_SHOWN + 50);
+  const [shown] = changesForGraph({ changes: [{ id: "prompt:p", kind: "prompt", text: long, recipe: { commit: "a" } }] });
+  assert.equal(shown.text, `${"x".repeat(PROMPT_SHOWN)}…`);
+  assert.equal("recipe" in shown, false);
   assert.equal(labelOf({ subject: "Changes", pages: ["/a", "/b", "/c", "/d"] }), "Changed /a, /b, /c and 1 more");
   assert.equal(labelOf({ subject: "Changes", parts: [{ kind: "table", name: "plans" }] }), "Changed table plans");
   assert.equal(labelOf({ subject: "Add pricing" }), "Add pricing");
@@ -146,7 +146,7 @@ test("labels: a prompt's first sentence, a leading ok dropped, cut on a word; wh
 test("outside git: no changes, never an error", async (t) => {
   const base = await mkdtemp(join(tmpdir(), "vibegarden-changes-nogit-"));
   t.after(() => rm(base, { recursive: true, force: true }));
-  assert.deepEqual(await buildChanges({ app: base, scan: null, dir: join(base, "changes") }), { version: 1, changes: [] });
+  assert.deepEqual(await buildChanges({ app: base, scan: null, dir: join(base, "changes") }), { version: 2, changes: [] });
 });
 
 test("a pull request merged on GitHub is labelled by its title, a branch merged by hand by its subject", async (t) => {
@@ -166,4 +166,43 @@ test("a pull request merged on GitHub is labelled by its title, a branch merged 
     ["Add a FAQ to the about page", "Merge pull request #7 from sam/faq"],
     ["Start", "Start"],
   ]);
+});
+
+test("a commit links to where the repository lives: its origin, or a local mirror's own origin", async (t) => {
+  const { app, dir, git, write, commit } = await setup(t);
+  await write("README.md", "hello\n");
+  const c0 = await commit("Start", "2026-12-01T10:00:00Z");
+  assert.equal((await buildChanges({ app, scan: null, dir })).changes[0].url, undefined, "no origin, no link");
+  // A clone of a mirror on this machine, the mirror cloned from GitHub
+  const mirror = join(dirname(app), "mirror.git");
+  await exec("git", ["clone", "-q", "--bare", app, mirror]);
+  await exec("git", ["-C", mirror, "remote", "set-url", "origin", "git@github.com:sam/app.git"]);
+  await git(["remote", "add", "origin", mirror]);
+  assert.equal(await originOf(app), "git@github.com:sam/app.git");
+  assert.equal((await buildChanges({ app, scan: null, dir })).changes[0].url, `https://github.com/sam/app/commit/${c0}`);
+});
+
+test("a part every page shows round it, in their layout, changes every page under it; a helper they share changes none", async (t) => {
+  const { app, dir, write, commit } = await setup(t);
+  await write("package.json", JSON.stringify({ name: "app", dependencies: { react: "^18.0.0", "react-router-dom": "^6.0.0" } }));
+  await write("src/App.tsx", `import { Routes, Route } from "react-router-dom";
+import Shell from "./components/Shell";
+import Home from "./pages/Home";
+import About from "./pages/About";
+import Login from "./pages/Login";
+export default function App() { return <Routes><Route element={<Shell />}><Route path="/" element={<Home />} /><Route path="/about" element={<About />} /></Route><Route path="/login" element={<Login />} /></Routes>; }
+`);
+  await write("src/components/Shell.tsx", `import Header from "./Header";\nexport default function Shell() { return <><Header /></>; }\n`);
+  await write("src/components/Header.tsx", "import { stamp } from \"../lib/format\";\nexport default function Header() { return <nav>{stamp()}</nav>; }\n");
+  await write("src/lib/format.ts", "export const stamp = () => \"\";\n");
+  for (const name of ["Home", "About", "Login"]) await write(`src/pages/${name}.tsx`, `export default function ${name}() { return null; }\n`);
+  await commit("Start", "2026-12-01T09:00:00Z");
+  await write("src/components/Header.tsx", "import { stamp } from \"../lib/format\";\nexport default function Header() { return <nav className=\"on\">{stamp()}</nav>; }\n");
+  await commit("Light the header link", "2026-12-01T10:00:00Z");
+  await write("src/lib/format.ts", "export const stamp = () => \"\";\nexport const unused = 1;\n");
+  await commit("Add a helper", "2026-12-01T11:00:00Z");
+  const [helper, header] = (await buildChanges({ app, scan: await scanRepository(app), dir })).changes;
+  assert.deepEqual(header.pages, ["/", "/about"], "the sign-in page has no header");
+  assert.deepEqual(header.byPage["/about"], { files: ["src/components/Header.tsx"] });
+  assert.deepEqual(helper.pages, [], "a shared helper draws nothing itself");
 });

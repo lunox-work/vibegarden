@@ -1,5 +1,6 @@
 // ---------- Reshape: one tree into another ------------------------------------------------------
-// A live garden's new snapshot moves the tree into its new shape instead of
+// A view changing (another person's tree, or the whole one) and a live
+// garden's new snapshot both move the tree. A live garden's new snapshot moves the tree into its new shape instead of
 // growing it again. A page in both trees slides to its new place and girth;
 // one only in the new tree grows out of the page it hangs from, and one only
 // in the old tree draws back into it, its leaves falling as it goes. The
@@ -36,6 +37,25 @@ function startReshape(from, camFrom, running = null, camWas = null) {
   if (now - growStart < GROW_MS) growStart = -Infinity;
 }
 
+// The tree on screen now, to move from
+const onScreen = () => reshapeFx?.last ?? model;
+
+// Tree `from` with its pages under the ids tree `to` knows them by: two
+// journeys have their own id for the same path
+function sameIds(from, to) {
+  if (!from || from.empty || !to || to.empty) return from;
+  const id = new Map(to.all.map((p) => [p.path, p.id])), of = (p) => id.get(p.path) ?? p.id;
+  return { ...from, info: new Map([...from.info.values()].map((n) => [of(n.page), { ...n, page: { ...n.page, id: of(n.page) }, parent: n.parent ? { ...n.parent, id: of(n.parent) } : null }])) };
+}
+
+// Move from tree `from` into the model now in place: another view of the
+// app. A tree still growing in just carries on as the new one
+function changeShape(from) {
+  povFx = null;
+  if (performance.now() - growStart < GROW_MS) { reshapeFx = null; return; }
+  startReshape(sameIds(from, model), { ...cam });
+}
+
 // Where a page not in tree m sits there: at the nearest page above it that
 // is, looking up through tree t
 function anchorIn(m, t, id) {
@@ -51,7 +71,7 @@ function blendFrame(fx, now) {
   const e = fx.ease(t), early = e < 0.5;
   // A piece on the ground (ground.js): its foot goes down from where it
   // joined, or rises back there
-  const shape = { pos: new Map(), weight: new Map(), theta: new Map(), split: new Map(), foot: new Map(), off: new Map(), rest: new Map(), extra: [], color: new Map(), fade: new Map() };
+  const shape = { mix: { from: fx.from.salt, to: fx.to.salt, e }, pos: new Map(), weight: new Map(), theta: new Map(), split: new Map(), foot: new Map(), off: new Map(), rest: new Map(), extra: [], color: new Map(), fade: new Map() };
   for (const id of fx.to.info.keys()) {
     const a = fx.from.info.get(id), b = fx.to.info.get(id);
     const pa = a ? a.pos : anchorIn(fx.from, fx.to, id), pb = b.pos;
@@ -87,7 +107,7 @@ function blendFrame(fx, now) {
       shape.rest.set(id, a.lie.rest);
     }
   }
-  const m = buildModel(fx.name, shape);
+  const m = buildModel(fx.name, shape, fx.to.whole);
   m.frame = true;
   fx.last = m;
   return m;

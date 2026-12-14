@@ -15,16 +15,18 @@ function potNow(roleName, id) {
   return model?.role === roleName && model.info?.get(id)?.off === "pot";
 }
 
-// ---------- One tree, a view for each person ---------------------------------------------------
-// Spec: docs/specs/2026-12-14-one-tree-design.md
-// With more than one journey the tree is every journey's pages by path,
-// and each person's view of it is that one shape with their own pages on
-// it. A path only other journeys have stands in as out of their reach:
-// pale wood, no node, label, leaves or vein, never hit (absent)
+// ---------- One tree, and each person's own -----------------------------------------------------
+// Specs: docs/specs/2026-12-14-one-tree-design.md, ...-own-shapes-design.md
+// With more than one journey, everyone round the tree sees one tree (whole):
+// every journey's pages by path. A path the front journey doesn't have
+// stands in as out of its reach: pale wood, no node, label, leaves or vein,
+// never hit (absent). In a person's view the tree takes their own shape:
+// their pages alone, bent their own way, and the view changes by moving
+// one into the other (reshape.js)
 const oneTree = () => graph.roles.length > 1;
-function viewPages(roleName) {
+function viewPages(roleName, whole) {
   const own = graph.nodes.filter((n) => n.role === roleName && n.type === "page");
-  if (!oneTree()) return own;
+  if (!whole) return own;
   const have = new Set(own.map((p) => p.path)), out = [...own];
   for (const n of graph.nodes) {
     if (n.type !== "page" || have.has(n.path)) continue;
@@ -33,8 +35,8 @@ function viewPages(roleName) {
   }
   return out;
 }
-// What leaves the one tree for the ground, the same in every view, so the
-// tree keeps one shape: fallen when every journey that has the page
+// What leaves the whole tree for the ground, the same whoever is in front,
+// so it keeps one shape (a person's own tree goes by their pages alone): fallen when every journey that has the page
 // couldn't open it, in a pot when no journey that has it can click their
 // way there. A page one person couldn't open stays on the tree in their
 // view, pending, and its card still asks (mend.js). While a picture pass
@@ -63,9 +65,14 @@ function sharedOff() {
     return shot && pot && (!potted || potted.has(path)) ? "pot" : null;
   };
 }
-// The little turns that make a branch its own come from its path, so every
-// view of the one tree turns them the same way
-const seedOf = (p) => hash(p.path);
+// The little turns that make a branch its own come from its path, and in a
+// person's own tree from their journey too (salt). In a move between two
+// trees they turn gradually from one's into the other's (mix)
+function turnsOf(mix, key) {
+  const at = (salt) => { const rnd = mulberry32(hash(salt + key)); return [rnd(), rnd(), rnd(), rnd()]; };
+  const a = at(mix.from), b = mix.from === mix.to ? a : at(mix.to);
+  return a.map((v, i) => lerp(v, b[i], mix.e));
+}
 
 // Lines, for reachable pages only: a page without a vein has no colour.
 // A page's first child it links to carries on its line, in its colour; each
@@ -117,9 +124,24 @@ const SAG = 0.07;
 // its node (points.js), so pages spread up the crown have room for their
 // names side by side where pages spread across it would crowd them
 const TALL = 1.3;
-function buildModel(roleName, shape = null) {
+// Where each page stands across the whole tree, left to right (its angle
+// in the crown's fan), by path: a person's own tree orders its forks by it
+const wholeSideCache = new WeakMap();
+function wholeSides() {
+  let s = wholeSideCache.get(graph);
+  if (!s) {
+    const m = buildModel(graph.roles[0].name, null, true);
+    s = new Map(m.empty ? [] : [...m.info.values()].map((n) => [n.page.path, n.theta]));
+    wholeSideCache.set(graph, s);
+  }
+  return s;
+}
+function buildModel(roleName, shape = null, whole = oneTree() && gardenView) {
+  const salt = oneTree() && !whole ? `${roleName}:` : "";
+  const side = salt && !shape ? wholeSides() : null;
+  const mix = shape?.mix ?? { from: salt, to: salt, e: 1 };
   // In a move, the pages gone from the tree draw back into it (reshape.js)
-  const all = [...viewPages(roleName), ...(shape?.extra ?? [])];
+  const all = [...viewPages(roleName, whole), ...(shape?.extra ?? [])];
   const byId = new Map(all.map((n) => [n.id, n]));
   const pages = all;
   if (!pages.length) return { empty: true, role: roleName, all, pages: [], branches: [], segments: [] };
@@ -164,7 +186,7 @@ function buildModel(roleName, shape = null) {
   // journey with no page reached at all (pictures from before links were
   // kept) pots nothing. In a move between trees, the pieces whose foot the
   // move carries
-  const anyReached = pages.some(reachable), shared = !shape && oneTree() ? sharedOff() : null;
+  const anyReached = pages.some(reachable), shared = !shape && whole ? sharedOff() : null;
   (function reachBelow(n) { n.reachBelow = n.kids.reduce((s, k) => reachBelow(k) || s, false); return n.reachBelow || reachable(n.page); })(R);
   (function leave(n, up) {
     n.off = up || n === R ? null
@@ -214,8 +236,11 @@ function buildModel(roleName, shape = null) {
   if (shape) (function place(n) { for (const k of n.kids) { k.depth = n.depth + 1; k.theta = shape.theta.get(k.page.id); k.pos = shape.pos.get(k.page.id); place(k); } })(R);
   else (function place(n, a0, a1) {
     if (!n.kids.length) return;
-    const ordered = [];
+    let ordered = [];
     [...n.kids].sort((a, b) => b.weight - a.weight || a.page.path.localeCompare(b.page.path)).forEach((k, i) => (i % 2 ? ordered.push(k) : ordered.unshift(k)));
+    // A person's own tree keeps the whole tree's order, left to right, so a
+    // change of view never swings a branch across to the other side
+    if (side && ordered.every((k) => side.has(k.page.path))) ordered.sort((a, b) => side.get(a.page.path) - side.get(b.page.path));
     const sum = ordered.reduce((s, k) => s + (k.off ? 0 : k.span), 0);
     let cursor = a0;
     for (const k of ordered) {
@@ -226,12 +251,12 @@ function buildModel(roleName, shape = null) {
       const own = k.off ? ((a1 - a0) * k.span) / (sum + k.span) : share;
       const theta = cursor + share / 2;
       cursor += share;
-      const rnd = mulberry32(seedOf(k.page));
+      const [reachRnd, thetaRnd] = turnsOf({ from: salt, to: salt, e: 1 }, k.page.path);
       k.depth = n.depth + 1; k.theta = theta; k.up = (n.up ?? 0) + need(k);
       // A tip reaches the crown's edge, or past it when its parent is already
       // near there
-      const reach = k.reach = onTree(k).length ? 0.2 + 0.8 * (k.up / (k.up + k.down)) ** 0.9 : Math.max(0.9 + rnd() * 0.12, (n.reach ?? 0) + 0.07 * need(k));
-      const t = theta + (rnd() - 0.5) * Math.min(share, 0.12);
+      const reach = k.reach = onTree(k).length ? 0.2 + 0.8 * (k.up / (k.up + k.down)) ** 0.9 : Math.max(0.9 + reachRnd * 0.12, (n.reach ?? 0) + 0.07 * need(k));
+      const t = theta + (thetaRnd - 0.5) * Math.min(share, 0.12);
       // Gravity: the crown's far reach sags a little at its sides, more the
       // further out it reaches, so the crown is a dome with weight in it
       const sag = SAG * crown * Math.sin(t) ** 2 * reach ** 2;
@@ -253,17 +278,17 @@ function buildModel(roleName, shape = null) {
   const wsum = (g) => g.reduce((s, k) => s + k.weight, 0);
   const limbs = [];
   // A stem from p, leaving between heading dir and its own way, arriving
-  // at q turned up towards the light by lift. seed bends it a little its
+  // at q turned up towards the light by lift. key bends it a little its
   // own way, as wood grows, instead of a smooth arc
   // Gravity (droop): a stem reaching sideways bends under its own weight,
   // leaving a little higher than its chord and arriving lower, so it arches
   // over; an upright one barely does
-  const curve = (p, dir, q, lift, follow, seed, droop = 0) => {
+  const curve = (p, dir, q, lift, follow, key, droop = 0) => {
     const len = Math.hypot(q.x - p.x, q.y - p.y), chord = unit(q.x - p.x, q.y - p.y);
     const bend = droop * Math.abs(chord.x);
     const head = unit(dir.x + chord.x * follow, dir.y + chord.y * follow + bend * 0.6);
     const rise = unit(chord.x, chord.y + lift * (1 - Math.abs(chord.y) * 0.5) - bend);
-    const rnd = mulberry32(seed), b1 = (rnd() - 0.5) * 0.22, b2 = (rnd() - 0.5) * 0.18, nx = -chord.y, ny = chord.x;
+    const [r1, r2] = turnsOf(mix, key).slice(2), b1 = (r1 - 0.5) * 0.22, b2 = (r2 - 0.5) * 0.18, nx = -chord.y, ny = chord.x;
     const c1 = { x: p.x + head.x * len * 0.4 + nx * len * b1, y: p.y + head.y * len * 0.4 + ny * len * b1 };
     const c2 = { x: q.x - rise.x * len * 0.3 + nx * len * b2, y: q.y - rise.y * len * 0.3 + ny * len * b2 };
     // What grows on from q carries on the way the stem arrives
@@ -274,7 +299,7 @@ function buildModel(roleName, shape = null) {
   function stem(k, p, dir, arc, via) {
     // Thin wood bends more than thick; a page with no children most
     const thin = clamp(1.2 - k.r / R.r, 0.2, 1);
-    const c = curve(p, dir, k.pos, realKids(k).length ? 0.28 : 0.5, 0.55, seedOf(k.page), (realKids(k).length ? 0.35 : 0.8) * thin);
+    const c = curve(p, dir, k.pos, realKids(k).length ? 0.28 : 0.5, 0.55, k.page.path, (realKids(k).length ? 0.35 : 0.8) * thin);
     Object.assign(k, { from: p, c1: c.c1, c2: c.c2, endDir: c.endDir, len: c.len, arc0: arc, arc1: arc + c.len, limbs: via });
     k.angle = Math.atan2(k.pos.x - p.x, k.pos.y - p.y);
     const g = fork(k, [...k.kids].filter((c) => !c.off).sort((a, b) => a.theta - b.theta), k.pos, k.endDir, k.arc1, []);
@@ -316,7 +341,7 @@ function buildModel(roleName, shape = null) {
       const near = Math.min(...own.map((k) => Math.hypot(k.pos.x - p.x, k.pos.y - p.y)));
       const dm = Math.hypot(m.x - p.x, m.y - p.y) || 1, go = Math.min(dm * 0.42, near * 0.5);
       const q = { x: p.x + ((m.x - p.x) / dm) * go, y: p.y + ((m.y - p.y) / dm) * go };
-      const c = curve(p, dir, q, 0.15, 0.7, hash(own.map((k) => k.page.path).join()), 0.12);
+      const c = curve(p, dir, q, 0.15, 0.7, own.map((k) => k.page.path).join(), 0.12);
       const limb = { ...c, limb: true, owner: n, pages: [], r0: girthOf(w), arc0: arc, arc1: arc + c.len, next: [] };
       limbs.push(limb);
       limb.r1 = fork(n, half, q, c.endDir, limb.arc1, [...via, limb]);
@@ -389,7 +414,7 @@ function buildModel(roleName, shape = null) {
 
   const roots = makeRoots(R, rMax);
   let minX = Infinity, maxX = -Infinity, maxY = -Infinity;
-  const m = { empty: false, role: roleName, all, byId, pages, info, root: R, branches, segments, roots, maxArc, rMax, ground, potH: potHeight(crown) };
+  const m = { empty: false, role: roleName, whole, salt, all, byId, pages, info, root: R, branches, segments, roots, maxArc, rMax, ground, potH: potHeight(crown) };
   // Room round the tips for the leaves (leaves.js), which reach further on a
   // bigger crown
   const pad = 40 * Math.max(1, crownScale(m));

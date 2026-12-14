@@ -2,6 +2,8 @@
 
 Status: built 14 December 2026 (unreleased). Replaces the garden of 13 December (every journey's tree in a grid of fenced cells; in git history), whose lasting decisions are now in [architecture](../architecture.md#decisions). Changes [sign-in tape](2026-12-13-sign-in-tape-design.md): no cordon round a tree; a person who needs a sign-in is locked.
 
+Since then: a person's view moves the tree into their own shape, their pages alone; one shape is everyone's view only ([own shapes](2026-12-14-own-shapes-design.md), 14 December 2026).
+
 ## Why
 
 The garden drew a tree for each journey. In a real app those trees are nearly the same: on the lab's app Visitor and Member have the same 22 pages, and Admin has those and seven more under `/admin`. Three trees that differ by a branch read as three apps, and the eye goes looking for differences that are mostly not there. The app is one sitemap; what changes is who is looking at it.

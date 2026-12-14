@@ -76,38 +76,44 @@ export const routerCode = {
       const content = await read(file);
       if (!content || !PREFILTER.test(content)) continue;
       const source = await parse(file), imports = importsOf(source);
-      const add = (path, node, component) => {
+      // layouts: the components of the routes it sits inside, which show
+      // round it on the page (a header, a sidebar)
+      const add = (path, node, component, layouts = []) => {
         const clean = cleanRoutePath(path);
-        if (clean != null) routes.push({ path: joinPath(clean), file, line: lineOf(source, node), kind: "router-code", component });
+        if (clean != null) routes.push({ path: joinPath(clean), file, line: lineOf(source, node), kind: "router-code", component, ...(layouts.length ? { layouts } : {}) });
       };
       const childPath = (base, path) => (path.startsWith("/") ? path : joinPath(base, path));
       const attr = (el, name) => el.attributes.properties.find((a) => ts.isJsxAttribute(a) && a.name.getText() === name);
       const attrText = (a) => (!a?.initializer ? null : text(a.initializer) ?? (ts.isJsxExpression(a.initializer) ? text(a.initializer.expression) : null));
-      function jsxRoute(el, children, base) {
+      function jsxRoute(el, children, base, layouts) {
         const path = attrText(attr(el, "path")), index = !!attr(el, "index");
         const own = path != null ? childPath(base, path) : base;
-        if (path != null || index) add(own, el, componentOf(attr(el, "element") ?? attr(el, "Component") ?? attr(el, "component"), file, imports, has, aliases));
-        for (const child of children) visit(child, own);
+        const component = componentOf(attr(el, "element") ?? attr(el, "Component") ?? attr(el, "component"), file, imports, has, aliases);
+        if (path != null || index) add(own, el, component, layouts);
+        // A route with children is their layout, with a path or without
+        const inside = component && children.length ? [...layouts, component] : layouts;
+        for (const child of children) visit(child, own, inside);
       }
       const prop = (obj, name) => obj.properties.find((p) => (ts.isPropertyAssignment(p) || ts.isShorthandPropertyAssignment(p) || ts.isMethodDeclaration(p)) && p.name?.getText() === name);
       const isRouteObject = (el) => ts.isObjectLiteralExpression(el) && (prop(el, "path") || prop(el, "index")) && ["element", "Component", "component", "children", "lazy", "name", "redirect", "loader"].some((k) => prop(el, k));
-      function objectRoutes(array, base) {
+      function objectRoutes(array, base, layouts = []) {
         for (const el of array.elements) {
           if (!isRouteObject(el)) continue;
           const pathProp = prop(el, "path"), path = pathProp && ts.isPropertyAssignment(pathProp) ? text(pathProp.initializer) : null;
           const index = !!prop(el, "index");
           const own = path != null ? childPath(base, path) : base;
           const target = ["element", "Component", "component", "lazy"].map((k) => prop(el, k)).find(Boolean);
-          if (path != null || index) add(own, el, componentOf(target, file, imports, has, aliases));
+          const component = componentOf(target, file, imports, has, aliases);
+          if (path != null || index) add(own, el, component, layouts);
           const children = prop(el, "children");
-          if (children && ts.isPropertyAssignment(children) && ts.isArrayLiteralExpression(children.initializer)) objectRoutes(children.initializer, own);
+          if (children && ts.isPropertyAssignment(children) && ts.isArrayLiteralExpression(children.initializer)) objectRoutes(children.initializer, own, component ? [...layouts, component] : layouts);
         }
       }
-      function visit(node, base) {
-        if (ts.isJsxElement(node) && /(?:^|\.)Route$/.test(node.openingElement.tagName.getText())) return jsxRoute(node.openingElement, node.children, base);
-        if (ts.isJsxSelfClosingElement(node) && /(?:^|\.)Route$/.test(node.tagName.getText())) return jsxRoute(node, [], base);
-        if (ts.isArrayLiteralExpression(node) && node.elements.some(isRouteObject)) return objectRoutes(node, base);
-        ts.forEachChild(node, (child) => visit(child, base));
+      function visit(node, base, layouts = []) {
+        if (ts.isJsxElement(node) && /(?:^|\.)Route$/.test(node.openingElement.tagName.getText())) return jsxRoute(node.openingElement, node.children, base, layouts);
+        if (ts.isJsxSelfClosingElement(node) && /(?:^|\.)Route$/.test(node.tagName.getText())) return jsxRoute(node, [], base, layouts);
+        if (ts.isArrayLiteralExpression(node) && node.elements.some(isRouteObject)) return objectRoutes(node, base, layouts);
+        ts.forEachChild(node, (child) => visit(child, base, layouts));
       }
       visit(source, "/");
     }
@@ -153,20 +159,21 @@ export const reactRouterFramework = {
     const source = await ctx.parse(config), routes = [];
     let flat = false;
     const callee = (call) => call.expression.getText().replace(/^.*\./, "");
-    function walk(node, base) {
-      if (ts.isArrayLiteralExpression(node)) return node.elements.forEach((el) => walk(ts.isSpreadElement(el) ? el.expression : el, base));
-      if (ts.isAwaitExpression(node) || ts.isParenthesizedExpression(node)) return walk(node.expression, base);
+    const fileOf = (arg) => { const target = text(arg), file = target ? posix.join(dir, target) : null; return file && ctx.has(file) ? file : null; };
+    function walk(node, base, layouts = []) {
+      if (ts.isArrayLiteralExpression(node)) return node.elements.forEach((el) => walk(ts.isSpreadElement(el) ? el.expression : el, base, layouts));
+      if (ts.isAwaitExpression(node) || ts.isParenthesizedExpression(node)) return walk(node.expression, base, layouts);
       if (!ts.isCallExpression(node)) return;
       const name = callee(node), [a, b, c] = node.arguments;
       const page = (path, fileArg) => {
-        const target = text(fileArg), file = target ? posix.join(dir, target) : null;
-        routes.push({ path: joinPath(path), file: config, line: lineOf(source, node), kind: "route-config", component: file && ctx.has(file) ? file : null });
+        routes.push({ path: joinPath(path), file: config, line: lineOf(source, node), kind: "route-config", component: fileOf(fileArg), ...(layouts.length ? { layouts } : {}) });
       };
+      const around = (fileArg) => (fileOf(fileArg) ? [...layouts, fileOf(fileArg)] : layouts);
       if (name === "flatRoutes") flat = true;
-      else if (name === "route" && text(a) != null) { const own = joinPath(base, text(a)); page(own, b); if (c) walk(c, own); }
+      else if (name === "route" && text(a) != null) { const own = joinPath(base, text(a)); page(own, b); if (c) walk(c, own, around(b)); }
       else if (name === "index") page(base, a);
-      else if (name === "layout" && b) walk(b, base);
-      else if (name === "prefix" && text(a) != null && b) walk(b, joinPath(base, text(a)));
+      else if (name === "layout" && b) walk(b, base, around(a));
+      else if (name === "prefix" && text(a) != null && b) walk(b, joinPath(base, text(a)), layouts);
     }
     for (const statement of source.statements) if (ts.isExportAssignment(statement)) walk(statement.expression.kind === ts.SyntaxKind.SatisfiesExpression ? statement.expression.expression : statement.expression, "/");
     return flat ? [...routes, ...(await flatRoutes(ctx, dir))] : routes;

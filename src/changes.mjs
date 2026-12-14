@@ -1,22 +1,19 @@
-// The app's history as a list of changes, each with its lines added and
-// removed, its date, the prompts behind it and a label, built from git and
+// The app's history as a list, newest first, built from git and
 // Vibegarden's archive alone (src/archive.mjs), so building it again gives
 // the same bytes. Design: docs/specs/2026-12-14-changes-design.md
 //
-// A change is a turn of the coding agent that edited the app, or a
-// first-parent step of git that turns don't explain. A step is explained
-// when every file it changed holds exactly what the last turn that landed
-// it left there; then its turns stand for it. Otherwise the step is the
-// change and takes its turns' prompts. A prompt whose turn edited nothing
-// joins the change before it in its session (or, before the session's
-// first, the one after); one that edited only through the shell joins the
-// next unexplained step that changed a file its commands name.
+// Every prompt the person typed to the coding agent is an entry, with the
+// files its turn changed (none for a question) and its lines added and
+// removed. A turn's files are its own edits; a turn that edited only
+// through the shell takes the files its commands name in the next commit
+// turns don't explain. A commit is an entry too, for the files in it no
+// prompt made: an app built in Lovable, a hand commit, one with no
+// transcripts on this machine
 import { execFile } from "node:child_process";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
-import { whoMade } from "./last-change.mjs";
-import { pageFiles } from "./last-change.mjs";
+import { commitUrl, originOf, pageFiles, whoMade } from "./last-change.mjs";
 import { backendParts, pageParts } from "./behind.mjs";
 import { blobHash, readArchive, readBlob, stableJson } from "./archive.mjs";
 
@@ -25,8 +22,7 @@ const GIT = ["-c", "core.quotePath=false", "--no-optional-locks"];
 const MAX_STEPS = 5000;
 // A commit's time is in whole seconds
 const SKEW_MS = 1000;
-const SHORT_WORDS = 4, LABEL_MAX = 80;
-export const CHANGES_VERSION = 1;
+export const CHANGES_VERSION = 2;
 const byText = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 
 // Subjects that say nothing about what changed
@@ -41,27 +37,20 @@ export function labelOf({ subject = "", pages = [], parts = [], files = [] }) {
   return "No files changed";
 }
 
-// A prompt's words as a label: its first sentence, a leading "ok," or
-// "yes," dropped, cut on a word
-const FILLER = /^(ok(ay)?|yes|yeah|yep|sure|great|cool|nice|perfect|alright)\b[\s,.!:;-]*/i;
-export function promptLabel(text) {
-  let s = String(text ?? "").trim().replace(FILLER, "").trim();
-  s = s.split(/\n/)[0].trim();
-  const end = s.search(/[.!?](\s|$)/);
-  if (end >= 0) s = s.slice(0, end + 1).trim();
-  s = s.replace(/[.]$/, "");
-  if (s.length > LABEL_MAX) s = `${s.slice(0, LABEL_MAX).replace(/\s+\S*$/, "")}…`;
-  return s ? s[0].toUpperCase() + s.slice(1) : "";
-}
-// A short reply ("continue", "ok to all", "lets start working") names no
-// change of its own
-const isShort = (text) => promptLabel(text).split(/\s+/).filter(Boolean).length < SHORT_WORDS;
+// Files that draw something: components and styles. A helper module many
+// pages import (a date format, a data query) changes no page's look by
+// being edited, so it counts only for a page that owns it
+export const DRAWS = /\.(?:[cm]?[jt]sx|vue|svelte|astro|mdx|css|scss|sass|less|styl|html)$/;
 
 // What a set of changed files means in pages and parts. owned: pageFiles'
-// map; parts: backendParts; calls: pageParts
+// map; parts: backendParts; calls: pageParts. A page changed when what it
+// shows did: its own files, or a component or style it shares with others
+// (a header in its layout, a card), as each page reaches them by its imports
 export function whatChanged(files, { owned, parts, calls }) {
   const changed = files instanceof Set ? files : new Set(files);
-  const pages = [...owned].filter(([, own]) => own.some((f) => changed.has(f))).map(([path]) => path).sort(byText);
+  const reach = owned.reach ?? new Map([...owned].map(([path, own]) => [path, new Set(own)]));
+  const onPage = (path) => [...(reach.get(path) ?? [])].filter((f) => changed.has(f) && (DRAWS.test(f) || owned.get(path)?.includes(f))).sort(byText);
+  const pages = [...reach.keys()].filter((path) => onPage(path).length).sort(byText);
   const ownedFiles = new Set([...owned.values()].flat());
   const shared = [...owned.reached].filter((f) => changed.has(f) && !ownedFiles.has(f)).sort(byText);
   const partsChanged = parts.filter((p) => (p.files ?? p.own ?? []).some((f) => changed.has(f)))
@@ -71,7 +60,7 @@ export function whatChanged(files, { owned, parts, calls }) {
   // Each page's share: its own files that changed (what is on the page), and
   // the changed parts it uses (the code behind it)
   const byPage = {};
-  for (const path of pages) byPage[path] = { files: owned.get(path).filter((f) => changed.has(f)).sort(byText) };
+  for (const path of pages) byPage[path] = { files: onPage(path) };
   for (const path of pagesBehind) {
     const used = calls.get(path).filter((p) => keys.has(`${p.kind}:${p.name}`)).map((p) => ({ kind: p.kind, name: p.name }));
     byPage[path] = { ...byPage[path], parts: [...new Map(used.map((p) => [`${p.kind}:${p.name}`, p])).values()].sort((a, b) => byText(`${a.kind}:${a.name}`, `${b.kind}:${b.name}`)) };
@@ -215,10 +204,10 @@ function namedFiles(commands, known) {
 // Outside git, no changes
 export async function buildChanges({ app, scan, dir }) {
   const empty = { version: CHANGES_VERSION, changes: [] };
-  let steps, prefix;
+  let steps, prefix, remote;
   try {
     prefix = (await exec("git", [...GIT, "-C", app, "rev-parse", "--show-prefix"])).stdout.trim();
-    steps = await stepsOf(app);
+    [steps, remote] = await Promise.all([stepsOf(app), originOf(app)]);
   } catch {
     return empty;
   }
@@ -256,47 +245,22 @@ export async function buildChanges({ app, scan, dir }) {
     explained.set(s.sha, ok);
   }
 
-  // Each editing turn is its own change, unless a step it landed in isn't
-  // explained: then that step takes it
-  const changeOf = new Map(), entries = new Map();
-  const stepEntry = (s) => {
-    const id = `commit:${s.sha}`;
-    if (!entries.has(id)) entries.set(id, { kind: "commit", id, step: s, turns: [], prompts: [] });
-    return entries.get(id);
-  };
-  for (const s of steps) if (!explained.get(s.sha)) stepEntry(s);
-  for (const t of editing) {
-    const lands = landing.get(t.id);
-    const taker = lands.map((l) => l.step).filter((s) => !explained.get(s.sha)).sort((a, b) => a.at - b.at)[0];
-    if (taker) {
-      const e = stepEntry(taker);
-      e.turns.push(t);
-      changeOf.set(t.id, e);
-    } else {
-      const commit = lands.map((l) => l.step).sort((a, b) => b.at - a.at)[0];
-      const e = { kind: "turn", id: `turn:${t.id}`, turn: t, commit, turns: [t], prompts: [] };
-      entries.set(e.id, e);
-      changeOf.set(t.id, e);
-    }
-  }
-
-  // Prompts to changes
+  // Which files each prompt made: an editing turn its own, landed in the
+  // first step after it that changed each; a prompt that edited only
+  // through the shell, the files its commands name in the next step turns
+  // don't explain, where no turn landed them
+  const landed = new Map(steps.map((s) => [s.sha, new Set()]));
+  for (const t of editing) for (const l of landing.get(t.id)) landed.get(l.step.sha).add(l.path);
   const allPaths = new Set([...steps.flatMap((s) => s.files.map((f) => f.path)), ...editing.flatMap((t) => t.files.map((f) => f.path))]);
-  for (const { session } of sessions) {
-    const list = turns.filter((t) => t.session === session).sort((a, b) => a.index - b.index);
-    list.forEach((t, i) => {
-      let e = changeOf.get(t.id);
-      if (!e && t.prompt.shell) {
-        const named = namedFiles(t.prompt.commands, allPaths);
-        const s = steps.find((x) => x.at >= t.promptAt - SKEW_MS && !explained.get(x.sha) && x.files.some((f) => named.has(f.path)));
-        if (s) { e = stepEntry(s); e.named = [...(e.named ?? []), t]; }
-      }
-      if (!e) {
-        for (let j = i - 1; j >= 0 && !e; j--) e = changeOf.get(list[j].id);
-        for (let j = i + 1; j < list.length && !e; j++) e = changeOf.get(list[j].id);
-      }
-      if (e) e.prompts.push(t);
-    });
+  const byShell = new Map();
+  for (const t of turns) {
+    if (t.files.length || !t.prompt.shell) continue;
+    const named = namedFiles(t.prompt.commands, allPaths);
+    const s = steps.find((x) => x.at >= t.promptAt - SKEW_MS && !explained.get(x.sha) && x.files.some((f) => named.has(f.path) && !landed.get(x.sha).has(f.path)));
+    if (!s) continue;
+    const files = s.files.filter((f) => named.has(f.path) && !landed.get(s.sha).has(f.path));
+    for (const f of files) landed.get(s.sha).add(f.path);
+    byShell.set(t.id, { step: s, files });
   }
 
   // Pages and parts, with today's scan
@@ -333,56 +297,43 @@ export async function buildChanges({ app, scan, dir }) {
     return { base: base.sha, files };
   };
 
-  // Labels: a commit's subject, else its lead prompt, else what it changed
-  const leadOf = new Map();
-  const lead = (e) => {
-    if (leadOf.has(e.id)) return leadOf.get(e.id);
-    let text = null;
-    const own = e.kind === "turn" ? e.turn : [...e.turns].sort((a, b) => a.promptAt - b.promptAt)[0] ?? e.named?.[0];
-    if (own) {
-      text = own.prompt.text;
-      if (isShort(text)) {
-        const list = turns.filter((x) => x.session === own.session && x.index < own.index && changeOf.get(x.id) && changeOf.get(x.id) !== e).reverse();
-        const before = list.length ? changeOf.get(list[0].id) : null;
-        const inherited = before ? lead(before) : null;
-        // Else the latest ask folded into this change before it
-        const folded = e.prompts.filter((x) => x.promptAt <= own.promptAt && !isShort(x.prompt.text)).sort((a, b) => b.promptAt - a.promptAt)[0];
-        if (inherited) text = inherited;
-        else if (folded) text = folded.prompt.text;
-      }
-    }
-    leadOf.set(e.id, text);
-    return text;
-  };
-
-  const changes = [...entries.values()].map((e) => {
-    const prompts = [...new Map(e.prompts.map((t) => [t.id, t])).values()].sort((a, b) => a.promptAt - b.promptAt || byText(a.id, b.id))
+  const sum = (files, k) => files.reduce((n, f) => n + f[k], 0);
+  // Every prompt, whether it changed the code or not
+  const prompted = turns.map((t) => {
+    const shell = byShell.get(t.id);
+    const files = shell ? shell.files.map(({ path, added, removed }) => ({ path, added, removed }))
+      : t.files.map(({ path, added, removed }) => ({ path, added, removed }));
+    const lands = shell ? [] : landing.get(t.id) ?? [];
+    const into = shell ? [shell.step] : [...new Set(lands.map((l) => l.step))].sort((a, b) => a.at - b.at);
+    const entry = {
+      id: `prompt:${t.id}`, kind: "prompt", at: new Date(t.promptAt).toISOString(),
       // Every prompt so far is one typed to Claude Code (src/transcripts.mjs)
-      .map((t) => ({ id: t.id, at: t.prompt.at, text: t.prompt.text, agent: "claude-code" }));
-    if (e.kind === "commit") {
-      const s = e.step;
-      const added = s.files.reduce((n, f) => n + f.added, 0), removed = s.files.reduce((n, f) => n + f.removed, 0);
-      const m = meaning(s.files.map((f) => f.path));
-      const words = lead(e);
-      const said = s.title ?? s.subject;
-      const [label, labelFrom] = said && !SAYS_NOTHING.test(said) ? [said, "subject"]
-        : words ? [promptLabel(words), "prompt"] : [labelOf({ ...m, files: s.files.map((f) => f.path) }), "files"];
-      return {
-        id: e.id, kind: "commit", at: new Date(s.at).toISOString(), label, labelFrom, added, removed, files: s.files, prompts,
-        ...(s.commits ? { commits: s.commits } : {}), by: s.by, subject: s.subject, ...m, recipe: { commit: s.sha },
-      };
-    }
-    const t = e.turn;
-    const files = t.files.map(({ path, added, removed }) => ({ path, added, removed }));
-    const m = meaning(files.map((f) => f.path));
-    const words = lead(e);
-    const [label, labelFrom] = words ? [promptLabel(words), "prompt"] : [labelOf({ ...m, files: files.map((f) => f.path) }), "files"];
+      text: t.prompt.text, agent: "claude-code",
+      added: sum(files, "added"), removed: sum(files, "removed"), files,
+    };
+    if (!files.length) return entry;
     return {
-      id: e.id, kind: "turn", at: new Date(t.at).toISOString(), label, labelFrom,
-      added: files.reduce((n, f) => n + f.added, 0), removed: files.reduce((n, f) => n + f.removed, 0), files, prompts,
-      ...(e.commit ? { commit: e.commit.sha } : {}), ...m, recipe: recipeOf(t),
+      ...entry, landed: into.map((s) => s.sha),
+      ...(!shell && t.files.some((f) => !lands.some((l) => l.path === f.path)) ? { uncommitted: true } : {}),
+      ...meaning(files.map((f) => f.path)), recipe: shell ? { commit: shell.step.sha } : recipeOf(t),
     };
   });
+  // A commit, for what in it no prompt made: an app built in Lovable, a
+  // hand commit, a commit with no transcripts on this machine
+  const committed = steps.flatMap((s) => {
+    const files = s.files.filter((f) => !landed.get(s.sha).has(f.path));
+    if (!files.length) return [];
+    const m = meaning(files.map((f) => f.path));
+    const said = s.title ?? s.subject;
+    const [label, labelFrom] = said && !SAYS_NOTHING.test(said) ? [said, "subject"] : [labelOf({ ...m, files: files.map((f) => f.path) }), "files"];
+    return [{
+      id: `commit:${s.sha}`, kind: "commit", at: new Date(s.at).toISOString(), label, labelFrom,
+      added: sum(files, "added"), removed: sum(files, "removed"), files,
+      ...(s.commits ? { commits: s.commits } : {}), by: s.by, subject: s.subject, ...(commitUrl(remote, s.sha) ? { url: commitUrl(remote, s.sha) } : {}),
+      ...m, recipe: { commit: s.sha },
+    }];
+  });
+  const changes = [...prompted, ...committed];
   // Newest first; commits made in the same second in git's order
   const order = new Map(steps.map((s, i) => [`commit:${s.sha}`, i]));
   changes.sort((a, b) => byText(b.at, a.at) || (order.get(b.id) ?? -1) - (order.get(a.id) ?? -1) || byText(a.id, b.id));
@@ -400,12 +351,12 @@ export async function writeChanges(dir, history) {
 }
 
 // The history as the viewer gets it on the graph: no recipes (they are for
-// building past states, not for reading), and a prompt cut at PROMPT_SHOWN
+// building past states, not for reading), and a prompt's words cut at PROMPT_SHOWN
 // characters, so a pasted log doesn't ride on every snapshot
 export const PROMPT_SHOWN = 1200;
 export function changesForGraph(history) {
   return (history?.changes ?? []).map(({ recipe, ...c }) => ({
     ...c,
-    prompts: c.prompts.map((p) => (p.text.length > PROMPT_SHOWN ? { ...p, text: `${p.text.slice(0, PROMPT_SHOWN).trimEnd()}…` } : p)),
+    ...(c.text?.length > PROMPT_SHOWN ? { text: `${c.text.slice(0, PROMPT_SHOWN).trimEnd()}…` } : {}),
   }));
 }
