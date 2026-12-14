@@ -24,11 +24,11 @@ function applyGraph(next) {
   if (!graph.roles.some((r) => r.name === role)) setRole(openingJourney());
   else refreshRole({ from, camFrom, moved, growing, grew, rolesChanged: JSON.stringify(graph.roles) !== rolesBefore });
   // A second journey came in (a visitor was sent to sign in, so Member
-  // joined, needing a sign-in): out to the whole garden, where the viewer
-  // would have opened, unless the person is busy in the tree
+  // joined, needing a sign-in): out to everyone round the tree, where the
+  // viewer would have opened, unless the person is busy in the tree
   if (alone && garden && mode === "tree" && !selected && !moved) leaveTree();
-  // The other trees may have grown: the camera glides to where the whole
-  // garden fits, carrying on from any move under way
+  // The tree may have grown: the camera glides to where everyone round it
+  // fits, carrying on from any move under way
   if (gardenView && mode === "tree" && !userMovedCamera && !reshapeFx) {
     const now = camAnim ? camGoal(camAnim) : cam, goal = restView(now);
     if (Math.abs(goal.x - now.x) * goal.k > 0.5 || Math.abs(goal.y - now.y) * goal.k > 0.5 || Math.abs(Math.log(goal.k / now.k)) > 1e-3) flyTo(goal, 700);
@@ -57,14 +57,9 @@ function refreshRole(how) {
 }
 function refreshTree({ from, camFrom, moved, growing, grew, rolesChanged }, running) {
   const old = model, openKey = pageKey(replay?.target), camWas = camAnim;
-  // The garden is laid out again round the new tree; the camera keeps the
-  // open tree where it was on screen as its place in the garden moves
-  const at0 = anchorAt();
+  // The people are laid out again round the new tree, keeping their places
   model = buildModel(role);
   layoutGarden();
-  const at1 = anchorAt(), dx = at0.x - at1.x, dy = at0.y - at1.y;
-  cam.x += dx; cam.y += dy; camFrom.x += dx; camFrom.y += dy;
-  if (camAnim) { camAnim.from.x += dx; camAnim.from.y += dy; if (typeof camAnim.to !== "function") camAnim.to = { ...camAnim.to, x: camAnim.to.x + dx, y: camAnim.to.y + dy }; }
   reshapeFx = null;
   buildSections();
   if (rolesChanged) renderTrail();

@@ -8,8 +8,8 @@ function choose(id, { during = null } = {}) {
 }
 function go(id) {
   if (!model || model.empty || !model.byId.has(id)) return;
-  // An open page belongs to its tree: back from it is that tree, not the
-  // whole garden
+  // An open page belongs to a person's view: back from it is that view,
+  // not everyone round the tree
   setGardenView(false);
   replay = buildReplay(id);
   select(id);
@@ -45,45 +45,44 @@ function select(id) {
 const journeyUser = (r) => r.user ?? roleUser({ name: r.name, kind: r.kind }), journeyState = (r) => r.state ?? roleState({ name: r.name, kind: r.kind });
 
 // Switching journeys rebuilds the model and starts over on the full tree.
-// keep: a move within the garden (enterTree). The trees there have grown
-// already, so this one doesn't grow again, and the camera stays where it is
-// on screen, only counted from the new tree's place
+// keep: another person's view of the one tree (enterTree). The tree has
+// grown already and keeps its shape, so it doesn't grow again and the
+// camera stays where it is: the last view fades over the new one while the
+// new one's leaves grow in (startPov, garden.js)
 function setRole(name, { keep = false } = {}) {
-  const at0 = anchorAt();
-  if (name !== role) forgetTree(role);
+  const was = name !== role ? model : null;
   role = name;
   model = buildModel(role);
-  // Grown afresh, the garden is laid out afresh: its cells as big as its
-  // trees need now, not as big as they once were (layoutGarden)
-  if (!keep && garden) garden.cell = 0;
+  // Grown afresh, the ring is laid out afresh, as big as the tree needs now
+  if (!keep && garden) garden.R = 0;
   layoutGarden();
   reshapeFx = null;
+  povFx = null;
   buildSections();
   selected = null; selFx = null; replay = null;
   if (mode === "tree" && isOpen("detailPanel")) { setPanel("detailPanel", false); measureFree(); }
   hotSec = null; focusSec = null; secFlash = null; muteA = 0; lit.clear(); muteStyle.textContent = "";
   stage.classList.remove("on-section"); delete stage.dataset.section;
   renderTrail();
-  // A tree grown afresh grows, garden and all: no tree there is moving
-  if (!keep) { growStart = performance.now(); for (const t of garden?.trees ?? []) t.fx = null; }
+  if (!keep) growStart = performance.now();
+  else if (garden) startPov(was);
   buildPoints();
   setMode("tree");
   noteAddress();
   applySearch();
   renderDetail();
   userMovedCamera = false;
-  camAnim = null;
-  if (keep) { const at1 = anchorAt(); cam.x += at0.x - at1.x; cam.y += at0.y - at1.y; }
-  else Object.assign(cam, treeView());
+  if (!keep) { camAnim = null; Object.assign(cam, treeView()); }
   positionPoints();
 }
 
 // ---------- Where you are --------------------------------------------------------------------
-// One trail of places: the whole garden, a journey's tree, an open page.
+// One trail of places: everyone round the tree, one person's view of it,
+// an open page.
 // Every place but the last is a button back to it, so the way out is always
 // on screen, never only behind Esc or the Sitemap drawer. Inside a tree it
 // sits beside Sitemap (in the dock on a phone); over an open page it is the
-// page's heading. In the garden's view there is nowhere further out, and
+// page's heading. Round the tree there is nowhere further out, and
 // with one journey there is no garden, so on its tree there is no trail and
 // beside an open page the house goes back to the tree
 const HOUSE = '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3.2 9.2 10 3.4l6.8 5.8M5.2 7.6v8.6h3.6v-4.6h2.4v4.6h3.6V7.6"/></svg>';
@@ -103,9 +102,9 @@ function journeyWords(box, name) {
   if (state) box.append(el("span", "mid", " · "), state);
   return box;
 }
-// Out to the whole garden, from a tree or an open page
+// Out to everyone round the tree, from a person's view or an open page
 function toGarden() { noteAddress(true); if (mode === "replay") setMode("tree"); leaveTree(); }
-// Back to the open page's tree
+// Back to the open page's view of the tree
 function toTree() { noteAddress(true); setMode("tree"); }
 const crumbButton = (cls, html, onclick, title) => {
   const b = el("button", cls);
@@ -114,17 +113,22 @@ const crumbButton = (cls, html, onclick, title) => {
   return b;
 };
 let trailKey = "";
+// The open journey's user's states, in order
+function trailStates() {
+  const cur = graph.roles.find((r) => r.name === role);
+  return cur ? journeyOrder(graph.roles.filter((r) => journeyUser(r) === journeyUser(cur))) : [];
+}
 function renderTrail() {
   const open = mode === "replay", inTree = !!garden && !gardenView && !open;
-  const name = journeyName(role), why = journeyWhy(role), key = `${!!garden}|${open}|${inTree}|${name}|${why}`;
+  const name = journeyName(role), why = journeyWhy(role), states = trailStates(), key = `${!!garden}|${open}|${inTree}|${name}|${why}|${states.map((r) => r.name)}`;
   if (key !== trailKey) {
     trailKey = key;
     // Over an open page: the house, then the journey, then the page's name
     // (#replayTitle). With no garden the house is the way back to the tree
     const where = $("whereTrail");
     if (garden) {
-      const house = crumbButton("home", HOUSE, toGarden, "See every journey's tree");
-      house.setAttribute("aria-label", "Whole garden");
+      const house = crumbButton("home", HOUSE, toGarden, "See everyone round the tree");
+      house.setAttribute("aria-label", "Everyone");
       const back = crumbButton("crumb", "", toTree, "Back to the sitemap");
       back.id = "home"; journeyWords(back, name);
       where.replaceChildren(house, back);
@@ -134,12 +138,22 @@ function renderTrail() {
       house.id = "home"; house.setAttribute("aria-label", "Back to the sitemap");
       where.replaceChildren(house);
     }
-    // Inside a tree: the garden, then the journey, which is where you are.
+    // In a person's view: everyone, then the journey, which is where you are.
     // It keeps its words while it fades out, so it never empties first
     if (inTree) {
-      const trail = $("trail"), out = crumbButton("crumb up", `${HOUSE}<span>Whole garden</span>`, toGarden, "See every journey's tree");
+      const trail = $("trail"), out = crumbButton("crumb up", `${HOUSE}<span>Everyone</span>`, toGarden, "See everyone round the tree");
       const here = journeyWords(el("span", "crumb here"), name);
       if (why) here.title = why;
+      // One person, several states (Member: Signed in, Owner): the state is
+      // a choice, into that state's view
+      if (states.length > 1) {
+        const cur = graph.roles.find((r) => r.name === role), pick = el("select", "crumb-state");
+        pick.setAttribute("aria-label", "State");
+        for (const r of states) { const o = el("option", null, `${journeyState(r)}${r.status === "blocked" ? " (couldn’t get in)" : ""}`); o.value = r.name; pick.append(o); }
+        pick.value = role;
+        pick.onchange = () => enterTree(pick.value);
+        here.replaceChildren(journeyUser(cur), el("span", "mid", " · "), pick);
+      }
       here.setAttribute("aria-current", "page");
       trail.replaceChildren(out);
       trail.insertAdjacentHTML("beforeend", CHEVRON);

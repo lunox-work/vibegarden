@@ -117,7 +117,7 @@ test("a whole run: the command, the live garden's trees, and a sign-in from the 
   assert.equal(saved.mode & 0o777, 0o600, "the sign-in is readable only by its owner");
   // The tape goes, and on Member's tree Dashboard is opened
   await page.waitForFunction(() => !document.querySelector(".tape"), null, { timeout: 15000 });
-  await page.locator('.sign.tree[data-role="member"]').click();
+  await page.locator('.sign.person[data-role="member"]').click();
   await page.waitForFunction(() => { const label = document.querySelector('.pt[aria-label^="Dashboard,"]')?.getAttribute("aria-label"); return !!document.querySelector("#trail .here")?.textContent.startsWith("Member") && !!label && !label.includes("Pending"); }, null, { timeout: 15000 });
   assert.deepEqual(errors, []);
 });
@@ -173,8 +173,9 @@ test("a browser already signed in to the app: the garden takes its sign-in with 
   await tape.locator(".tape-go").waitFor({ timeout: 15000 });
   await page.waitForTimeout(1500);
   assert.equal(role().signin, "none", "and a reload takes nothing while it is off");
-  // Inside Member's tree the tape has both buttons
-  await page.locator('.sign.tree[data-role="member"]').click();
+  // In Member's view the tape has both buttons (Member's plank asks for a
+  // sign-in, so the address goes there)
+  await page.evaluate(() => { location.hash = "#tree=member"; });
   await tape.locator(".tape-use").waitFor({ timeout: 15000 });
   await tape.locator(".tape-use").click();
   await until("taken again when asked for", () => role().signin === "ok" && role().borrowed === true);

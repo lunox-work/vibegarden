@@ -141,7 +141,6 @@ async function sheetFromHash() {
   if (!sheetFor(name) || !taped(name)) return;
   const answer = await (borrowAsking ?? borrowOffer({ use: true }));
   if (answer?.took || !taped(name)) return;
-  if (mode === "tree" && gardenView) enterTree(name);
   openSheet(name);
 }
 addEventListener("hashchange", sheetFromHash);

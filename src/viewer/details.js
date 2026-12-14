@@ -156,7 +156,7 @@ function nextStep(node) {
     return "Start your dev server and open /vibegarden: the garden opens this page and takes its picture.";
   }
   if (node.status !== "blocked") return null;
-  if (r.name === "guest") return graph.roles.length > 1 ? "Visitors are sent to sign in here. Open a signed-in user's tree in the garden to see it." : SIGNIN_NEXT("member");
+  if (r.name === "guest") return graph.roles.length > 1 ? "Visitors are sent to sign in here. Click a signed-in user round the tree to see it." : SIGNIN_NEXT("member");
   // A signed-in journey sent to sign in: the page needs another account,
   // or the saved sign-in has run out
   return LIVE?.mend ? "Ask your agent which account can open it, or sign in again." : `Ask your agent which account can open it, or sign in again with vibegarden signin ${signinName(r)}.`;

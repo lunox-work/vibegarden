@@ -134,6 +134,7 @@ function drawStops(vf, px) {
   ctx.save();
   const r = nodeR();
   const node = (n) => {
+    if (n.page.absent) return;
     const s = n.segment;
     const come = vf === Infinity ? 1 : clamp((vf - s.arc1) / 24, 0, 1);
     if (!come) return;
