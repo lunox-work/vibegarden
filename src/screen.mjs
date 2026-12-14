@@ -13,14 +13,33 @@ function normalizedPath(url, base) {
   return u.pathname.replace(/\/+$/, "") || "/";
 }
 
+// What the screen shows, read in the page in one go: each locator read
+// waited out its own timeout when there was nothing to find (no dialog, no
+// heading), a quarter to half a second a picture
+function readScreen() {
+  const shown = (e) => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0 && getComputedStyle(e).visibility !== "hidden"; };
+  const body = document.body;
+  return {
+    text: body ? body.innerText.slice(0, 1200) : "",
+    heading: document.querySelector("h1,h2,[role=heading]")?.innerText ?? "",
+    dialog: [...document.querySelectorAll("[role=dialog]")].find(shown)?.innerText ?? "",
+    selected: [...document.querySelectorAll('[role="tab"][aria-selected="true"]')].map((e) => e.textContent ?? ""),
+    // Vite's own error over the page: the app didn't build, whatever it answered
+    overlay: !!document.querySelector("vite-error-overlay"),
+  };
+}
 export async function snapshot(page) {
+  // A page moving on (a sign-in redirect) between two reads is read again
+  // once it has landed
+  let seen = await page.evaluate(readScreen).catch(() => null);
+  if (!seen) {
+    await page.waitForLoadState("domcontentloaded", { timeout: 5000 }).catch(() => {});
+    seen = await page.evaluate(readScreen).catch(() => ({ text: "", heading: "", dialog: "", selected: [], overlay: false }));
+  }
   const url = page.url();
-  const text = compact((await page.locator("body").innerText({ timeout: 5000 }).catch(() => "")).slice(0, 1200));
-  const heading = compact(await page.locator("h1,h2,[role=heading]").first().innerText({ timeout: 250 }).catch(() => ""));
-  const dialog = compact(await page.locator("[role=dialog]:visible").first().innerText({ timeout: 250 }).catch(() => ""));
-  const selected = await page.locator('[role="tab"][aria-selected="true"]').allTextContents().catch(() => []);
+  const text = compact(seen.text), heading = compact(seen.heading), dialog = compact(seen.dialog), selected = seen.selected.map(compact);
   const gate = SIGN_IN_GATE.test(text);
-  return { url, path: new URL(url).pathname.replace(/\/+$/, "") || "/", heading, text, dialog, selected: selected.map(compact), gate, key: shortHash([heading, dialog, selected.join("|"), text.slice(0, 500)].join("|"), 12) };
+  return { url, path: new URL(url).pathname.replace(/\/+$/, "") || "/", heading, text, dialog, selected, gate, overlay: !!seen.overlay, key: shortHash([heading, dialog, selected.join("|"), text.slice(0, 500)].join("|"), 12) };
 }
 
 // The last HTTP status each address answered with. A server's error page
@@ -36,22 +55,66 @@ export function watchAnswers(page, baseUrl) {
   return answered;
 }
 
+// When a page that has loaded has gone quiet: no request in flight and
+// nothing changed in its document for quietMs, or maxMs at most. A
+// connection kept open (an event stream, a websocket) never counts, so
+// an app that keeps one is pictured once it has drawn rather than after
+// the whole limit, as the browser's own "network idle" made it.
+// One a tab, watching every page it opens: settle() after each goto
+export const QUIET_MS = 300, SETTLE_MS = 2000;
+const OPEN_KINDS = new Set(["eventsource", "websocket"]);
+// In the page: when its document last changed (installed on the first
+// call, which counts as a change)
+function lastChange() {
+  const key = Symbol.for("vibegarden:changed");
+  if (!(key in window)) {
+    window[key] = Date.now();
+    new MutationObserver(() => { window[key] = Date.now(); }).observe(document, { subtree: true, childList: true, attributes: true, characterData: true });
+  }
+  return window[key];
+}
+export function watchQuiet(page) {
+  const open = new Set();
+  let last = Date.now();
+  page.on("request", (r) => { if (!OPEN_KINDS.has(r.resourceType())) { open.add(r); last = Date.now(); } });
+  const end = (r) => { if (open.delete(r)) last = Date.now(); };
+  // An event stream fetched (a chat's answer, live updates) is a
+  // connection kept open too, once it answers
+  page.on("response", (response) => { if (/^text\/event-stream\b/i.test(response.headers()["content-type"] ?? "")) end(response.request()); });
+  page.on("requestfinished", end);
+  page.on("requestfailed", end);
+  return {
+    async settle({ quietMs = QUIET_MS, maxMs = SETTLE_MS } = {}) {
+      const until = Date.now() + maxMs;
+      while (Date.now() < until) {
+        // A page moving on between two looks changed
+        const changed = await page.evaluate(lastChange).catch(() => Date.now());
+        if (!open.size && Date.now() - Math.max(changed, last) >= quietMs) return true;
+        await new Promise((done) => setTimeout(done, 50));
+      }
+      return false;
+    },
+  };
+}
+
 // Single-page apps answer every address with 200 and draw their own
 // not-found screen. An address nobody declared shows what that screen
 // looks like; a route showing the same screen was not opened either.
 // Routes named for the not-found page itself keep it
-export async function notFoundProbe(page, baseUrl) {
+export async function notFoundProbe(page, baseUrl, quiet = watchQuiet(page)) {
   try {
     await page.goto(new URL(`/__vibegarden-no-such-page-${Date.now().toString(36)}`, baseUrl).href, { waitUntil: "domcontentloaded", timeout: 15000 });
-    await page.waitForLoadState("networkidle", { timeout: 2000 }).catch(() => {});
+    await quiet.settle();
     const probe = await snapshot(page);
     return NOT_FOUND.test(`${probe.heading} ${probe.text.slice(0, 300)}`) ? probe : null;
   } catch { return null; /* no probe: only HTTP errors count */ }
 }
 
 // Why a screen doesn't count as its page opened, or null when it does
+export const DEV_ERROR = "Showed an error from the dev server";
 export function failureOf(s, status, notFound) {
   if (status >= 400) return `Answered HTTP ${status}`;
+  if (s.overlay) return DEV_ERROR;
   // Same screen, or the same not-found heading when a dev overlay or
   // badge changes the rest of the text
   const same = notFound && (s.key === notFound.key || (notFound.heading && s.heading === notFound.heading && NOT_FOUND.test(`${s.heading} ${s.text.slice(0, 300)}`)));

@@ -3,7 +3,7 @@
 // (pictures.mjs) mark the ones a browser opened. The viewer picks a display
 // tree from the pages' paths
 import { createHash } from "node:crypto";
-import { roleLabel, roleState, roleUser } from "./journeys.mjs";
+import { areaOf, roleLabel, roleState, roleUser } from "./journeys.mjs";
 import { routeMatcher } from "./routes/paths.mjs";
 
 const idFor = (role, path) => `route:${role}:${createHash("sha1").update(path).digest("hex").slice(0, 12)}`;
@@ -33,15 +33,28 @@ export function routeResolver(routes = []) {
 export function buildGraph({ repoName, scan, configRoles = [], out = null, lastChanges = null, behindChanges = null }) {
   const configured = new Map(configRoles.map((r) => [r.name, r]));
   // No journey is tried here: each is found in the code, like its pages
-  const roles = [...new Set([...scan.roles.map((r) => r.name), ...configured.keys()])].map((name) => {
+  // An area's account (/admin: Admin) after the app's own accounts, so the
+  // first signed-in user, whose sign-in a browser hands over with no
+  // click, is a member's wherever there is one
+  const areas = new Set(scan.routes.map((r) => areaOf(r.path)).filter(Boolean));
+  const names = [...new Set([...scan.roles.map((r) => r.name), ...configured.keys()])];
+  const kindOf = (name) => scan.roles.find((r) => r.name === name)?.kind ?? "account";
+  const rank = (name) => (name === "guest" ? 0 : kindOf(name) === "context" ? 3 : areas.has(name) ? 2 : 1);
+  const roles = names.map((n, i) => [n, i]).sort(([a, i], [b, j]) => rank(a) - rank(b) || i - j).map(([name]) => {
     const config = configured.get(name);
-    const kind = scan.roles.find((r) => r.name === name)?.kind ?? "account";
+    const kind = kindOf(name);
     const named = { name, kind, user: config?.user, label: config?.label };
     return { name, kind, user: roleUser(named), state: roleState(named), label: roleLabel(named), status: "source-only", reason: null };
   });
   const nodes = [];
+  // A page in an area for one account (/admin) is in that account's
+  // journey alone: no other journey's tree has it, and so no browser opens
+  // it as anyone else
+  const accounts = new Set(roles.filter((r) => r.kind === "account").map((r) => r.name));
   for (const role of roles) {
     for (const route of scan.routes) {
+      const area = areaOf(route.path);
+      if (area && accounts.has(area) && area !== role.name) continue;
       const lastChange = lastChanges?.get(route.path), behind = behindChanges?.get(route.path);
       nodes.push({ id: idFor(role.name, route.path), role: role.name, type: "page", path: route.path, label: title(route.path), status: "source-only", evidence: route.evidence.map((e) => ({ ...e, kind: "source" })), reason: null, ...(lastChange ? { lastChange } : {}), ...(behind ? { behind } : {}) });
     }

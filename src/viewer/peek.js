@@ -1,5 +1,5 @@
 // ---------- Peek: a glimpse of what a click opens ------------------------------------------------
-// Hovering a page's wood (or its label) on the tree shows a small picture
+// Hovering a page's node (or its label) on the tree shows a small picture
 // of that page beside its label, and under it when the page's code last
 // changed (when.js). It is a hint and nothing more: no pointer
 // events, hidden from screen readers (the buttons carry their own labels;
@@ -75,7 +75,9 @@ function placePeek() {
   peekEl.style.setProperty("--ph", `${Math.min(Math.round(PEEK_W * ratio), PEEK_MAX_H)}px`);
   // Measured, since the change's lines and a page without a picture size it
   const w = peekEl.offsetWidth || PEEK_W, h = peekEl.offsetHeight;
-  const ax0 = a.left - s.left, ax1 = a.right - s.left, ay0 = a.top - s.top, ay1 = a.bottom - s.top;
+  // Under the line of status and address that hangs below the name, too
+  const more = anchor.querySelector(".more")?.getBoundingClientRect();
+  const ax0 = a.left - s.left, ax1 = a.right - s.left, ay0 = a.top - s.top, ay1 = Math.max(a.bottom, more?.bottom ?? 0) - s.top;
   let x = peekWant.side === "left" ? ax1 - w : peekWant.side === "right" ? ax0 : (ax0 + ax1) / 2 - w / 2;
   let y = ay1 + PEEK_GAP, below = true;
   if (y + h > free.y1 - 8 && ay0 - PEEK_GAP - h > free.y0) { y = ay0 - PEEK_GAP - h; below = false; }

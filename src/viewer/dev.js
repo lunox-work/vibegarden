@@ -89,6 +89,8 @@ function devFreshGraph(next) {
   setRole(graph.roles.some((r) => r.name === role) ? role : openingJourney());
   renderHeadline();
   if (trafficOn) renderTraffic();
+  // As any new graph does: this browser's sign-in, wanted again
+  borrowWatch();
 }
 
 // ---- Opening, polling, acting

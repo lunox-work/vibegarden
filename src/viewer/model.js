@@ -52,11 +52,16 @@ function pageRouteColors(pages, root, parent, linked) {
 // passing through. The wood is grown from those as usual
 // How much the crown's sides sag under their weight, as a share of its size
 const SAG = 0.07;
+// How much taller than round the crown stands. Every label sits level with
+// its node (points.js), so pages spread up the crown have room for their
+// names side by side where pages spread across it would crowd them
+const TALL = 1.3;
 function buildModel(roleName, shape = null) {
-  const all = graph.nodes.filter((n) => n.role === roleName && n.type === "page");
+  // In a move, the pages gone from the tree draw back into it (reshape.js)
+  const all = [...graph.nodes.filter((n) => n.role === roleName && n.type === "page"), ...(shape?.extra ?? [])];
   const byId = new Map(all.map((n) => [n.id, n]));
   const pages = all;
-  if (!pages.length) return { empty: true, all, pages: [], branches: [], segments: [] };
+  if (!pages.length) return { empty: true, role: roleName, all, pages: [], branches: [], segments: [] };
   const pageByPath = new Map(pages.map((p) => [p.path, p]));
   const root = pageByPath.get("/") ?? [...pages].sort((a, b) => a.path.length - b.path.length || a.path.localeCompare(b.path))[0];
   const pageOf = (id) => byId.get(id) ?? null;
@@ -74,17 +79,21 @@ function buildModel(roleName, shape = null) {
     if (seen.has(p.id)) continue;
     const segs = p.path.split("/").filter(Boolean);
     let host = root;
-    for (let i = segs.length - 1; i >= 1; i--) { const c = pageByPath.get("/" + segs.slice(0, i).join("/")); if (c && c !== p) { host = c; break; } }
+    for (let i = segs.length - 1; i >= 1; i--) { const c = pageByPath.get("/" + segs.slice(0, i).join("/")); if (c && c !== p && (!c.ghost || p.ghost)) { host = c; break; } }
     if (host === p) host = root;
     parent.set(p.id, host); seen.add(p.id);
   }
 
-  const colors = pageRouteColors(pages, root, parent, linked);
+  // A page drawing back out of the tree keeps its colour and moves no one else's
+  const colors = pageRouteColors(shape?.extra.length ? pages.filter((p) => !p.ghost) : pages, root, parent, linked);
+  for (const p of shape?.extra ?? []) colors.set(p.id, shape.color.get(p.id) ?? null);
   // entry: reachable, but not through its parent on the tree, so its line
   // comes in near the foot of its own stem
   const entryOf = (p) => { const par = parent.get(p.id); return reachable(p) && !!par && !(reachable(par) && linked(par, p)); };
   const info = new Map(pages.map((p) => [p.id, { page: p, routeColor: colors.get(p.id), reached: reachable(p), entry: entryOf(p), kids: [], parent: parent.get(p.id) ?? null }]));
   for (const p of pages) { const par = parent.get(p.id); if (par) info.get(par.id).kids.push(info.get(p.id)); }
+  // In a move, how far a page coming or going has come: its node fades with it
+  for (const [id, f] of shape?.fade ?? []) if (info.has(id)) info.get(id).fade = f;
   for (const n of info.values()) n.kids.sort((a, b) => a.page.path.localeCompare(b.page.path));
   const R = info.get(root.id);
   // Pages that leave the tree for the ground (ground.js): a page the garden
@@ -156,7 +165,7 @@ function buildModel(roleName, shape = null) {
       // Gravity: the crown's far reach sags a little at its sides, more the
       // further out it reaches, so the crown is a dome with weight in it
       const sag = SAG * crown * Math.sin(t) ** 2 * reach ** 2;
-      k.pos = { x: O.x + Math.sin(t) * crown * reach * 1.02, y: Math.max(O.y + Math.cos(t) * crown * reach * 1.04 - sag, n.pos.y + 6) };
+      k.pos = { x: O.x + Math.sin(t) * crown * reach * 1.02, y: Math.max(O.y + Math.cos(t) * crown * reach * 1.04 * TALL - sag, n.pos.y + 6) };
       // Never closer to the parent than a short stem
       const dx = k.pos.x - n.pos.x, dy = k.pos.y - n.pos.y, d = Math.hypot(dx, dy);
       if (d < 26) { k.pos.x = n.pos.x + (dx / (d || 1)) * 26; k.pos.y = n.pos.y + (dy / (d || 1)) * 26; }
@@ -211,7 +220,7 @@ function buildModel(roleName, shape = null) {
       stem(f, { x: foot.x, y: foot.y }, n.endDir, n.arc1, []);
       // dir: the way it left the wood, for the stub left behind (in a move,
       // the way its page's wood carries on)
-      f.lie = { kind: f.off, foot: f.from, at: n, dir: shape ? n.endDir : unitV(f.c1.x - f.from.x, f.c1.y - f.from.y) };
+      f.lie = { kind: f.off, foot: f.from, at: n, dir: shape ? n.endDir : unitV(f.c1.x - f.from.x, f.c1.y - f.from.y), rest: shape?.rest.get(f.page.id) };
     }
   }
   // Returns the girth of the wood that leaves p for this group
@@ -296,7 +305,8 @@ function buildModel(roleName, shape = null) {
   // over its first third, so a fork shows no seam. Wood not yet walked keeps
   // its dry colour from the very base
   for (const parent of segments) for (const w of parent.next) {
-    if (!parent.live || !w.live) continue;
+    // A piece on the ground grew from its parent but no longer touches it
+    if (!parent.live || !w.live || w.node?.lie) continue;
     w.grad = { x0: w.from.x, y0: w.from.y, x1: w.to.x, y1: w.to.y, stops: [[0, parent], [0.35, w], [1, w]] };
   }
   // The trunk shades up into the thickest wood that carries on from it
@@ -307,12 +317,14 @@ function buildModel(roleName, shape = null) {
 
   const roots = makeRoots(R, rMax);
   let minX = Infinity, maxX = -Infinity, maxY = -Infinity;
-  const m = { empty: false, all, byId, pages, info, root: R, branches, segments, roots, maxArc, rMax, ground, potH: potHeight(crown) };
+  const m = { empty: false, role: roleName, all, byId, pages, info, root: R, branches, segments, roots, maxArc, rMax, ground, potH: potHeight(crown) };
   // Room round the tips for the leaves (leaves.js), which reach further on a
   // bigger crown
   const pad = 40 * Math.max(1, crownScale(m));
   for (const n of branches) { minX = Math.min(minX, n.pos.x - pad); maxX = Math.max(maxX, n.pos.x + pad); maxY = Math.max(maxY, n.pos.y + pad * 0.9); }
-  m.bounds = { minX, maxX, minY: -46, maxY };
+  // How far towards the viewer the pieces on a garden's lawn come (ground.js)
+  m.low = Math.min(0, ...ground.flatMap((f) => offUnder(f).flatMap((n) => [n.pos.y, n.from.y])), ...ground.map((f) => f.lie.rest?.y ?? 0));
+  m.bounds = { minX, maxX, minY: Math.min(-46, m.low - pad * 0.6), maxY };
   return m;
 }
 
@@ -379,4 +391,14 @@ function makeRoots(R, rMax) {
   return out;
 }
 
-const chainOf = (page) => { const out = []; for (let n = page && model.info.get(page.id); n; n = n.parent ? model.info.get(n.parent.id) : null) out.unshift(n); return out; };
+// The wood from the ground to a page. A page on the ground (ground.js)
+// starts at its own piece's foot: nothing joins it to the tree any more, so
+// its way never runs up the trunk through Home
+const chainOf = (page) => {
+  const out = [];
+  for (let n = page && model.info.get(page.id); n; n = n.lie || !n.parent ? null : model.info.get(n.parent.id)) out.unshift(n);
+  return out;
+};
+// Where a chain starts along the arc: 0 at the trunk's foot, further for a
+// piece on the ground, whose wood keeps the arc it had on the tree
+const chainStart = (chain) => { const w = chain[0]?.limbs[0] ?? chain[0]?.segment; return w ? w.arc0 : 0; };

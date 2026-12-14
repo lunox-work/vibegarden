@@ -1,5 +1,6 @@
+import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { lastLines, optionalImport, optionalPackageDir, runQuietly } from "./optional.mjs";
+import { lastLines, optionalImport, optionalPackageDir, runQuietly, stillInstalling, whyStopped } from "./optional.mjs";
 import { stderr } from "./util.mjs";
 
 const noBrowser = (error) => /Executable doesn't exist/.test(String(error?.message));
@@ -20,13 +21,28 @@ export async function launchBrowser({ say = stderr, installChromium = runInstall
   try { return await chromium.launch({ headless: true, channel: "chrome" }); }
   catch (error) { if (!noBrowser(first) || !installs) throw error; }
   say("Installing Chromium for the browser run (once)…");
-  const { code, tail } = await installChromium();
-  if (code !== 0) throw new Error(`Couldn't install Chromium: ${code === null ? "the installer couldn't start" : `the installer exited with ${code}`}.${tail.trim() ? `\n${lastLines(tail)}` : ""}`);
+  const result = await installChromium({ still: (seconds) => say(stillInstalling(seconds)) });
+  const { code, tail = "" } = result;
+  if (code !== 0) throw new Error(`Couldn't install Chromium: ${whyStopped(result, "the installer")}.${tail.trim() ? `\n${lastLines(tail)}` : ""}`);
   return chromium.launch({ headless: true });
 }
 
-function runInstaller() {
-  return runQuietly(process.execPath, [join(optionalPackageDir("playwright"), "cli.js"), "install", "chromium"]);
+// Pictures run headless, so only Chromium's headless shell is fetched, half
+// the download, where Playwright has one (1.49 and later). The sign-in
+// window is installed Chrome (src/signin.mjs), never this Chromium. A shell
+// install that fails falls back to the whole of Chromium
+export const shellOnly = (version) => {
+  const [major, minor] = String(version ?? "").split(".").map((n) => Number.parseInt(n, 10));
+  return major > 1 || (major === 1 && minor >= 49);
+};
+export async function runInstaller({ still = null, run = runQuietly, dir = optionalPackageDir("playwright") } = {}) {
+  const cli = [join(dir, "cli.js"), "install"];
+  const version = await readFile(join(dir, "package.json"), "utf8").then((text) => JSON.parse(text).version, () => null);
+  if (shellOnly(version)) {
+    const shell = await run(process.execPath, [...cli, "--only-shell", "chromium"], { still });
+    if (shell.code === 0 || shell.timedOut) return shell;
+  }
+  return run(process.execPath, [...cli, "chromium"], { still });
 }
 
 // The same browser on every machine, so a run repeats: size, time zone,

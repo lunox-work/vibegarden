@@ -62,7 +62,9 @@ export const astro = {
     return under(files, ["src/pages"]).filter(([, rest]) => /\.(?:astro|mdx?)$/.test(rest) && !rest.split("/").some((p) => p.startsWith("_"))).map(([base, rest]) => {
       const parts = rest.replace(/\.(?:astro|mdx?)$/, "").split("/");
       if (parts.at(-1) === "index") parts.pop();
+      // The site's own error pages answer with their error: not pages to open
+      if (["404", "500"].includes(parts.join("/"))) return null;
       return route(joinPath(...parts.map(bracketSegment)), `${base}/${rest}`, "astro");
-    });
+    }).filter(Boolean);
   },
 };

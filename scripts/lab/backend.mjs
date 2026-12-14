@@ -19,7 +19,16 @@
 //                              arguments; count, a column set to the number
 //                              of rows kept. Other arguments are ignored. A
 //                              function with no file is refused
-//   /auth/v1/*                 signed out: no session, no user
+//   /auth/v1/*                 a lab sign-in, so the garden's Sign in can be
+//                              tried: any email with any password signs in
+//                              (POST /auth/v1/token), and Continue with Google
+//                              comes back signed in as member@lab.local
+//                              (GET /auth/v1/authorize, the implicit flow).
+//                              admin@lab.local is an admin, by its row in
+//                              <seed>/user_roles.json. Tokens are made-up
+//                              JWTs that nothing checks; /auth/v1/user reads
+//                              its user from one. Sign-up and other auth calls
+//                              are refused
 //   /realtime/v1/websocket     joins and heartbeats answered, nothing ever sent:
 //                              a refused socket is retried with a console
 //                              error each time, which would read as page errors
@@ -40,12 +49,81 @@ const port = Number(opt("--port", "5241"));
 const seed = opt("--seed");
 const log = opt("--log");
 
-const CORS = {
+// A wildcard never covers Authorization, which a signed-in page sends, so
+// the headers a preflight asks for are allowed by name
+const cors = (req) => ({
   "access-control-allow-origin": "*",
   "access-control-allow-methods": "GET, HEAD, POST, PATCH, PUT, DELETE, OPTIONS",
-  "access-control-allow-headers": "*",
+  "access-control-allow-headers": req.headers["access-control-request-headers"] || "*",
   "access-control-expose-headers": "content-range, x-total-count",
-};
+});
+
+// ---- auth: a lab user for any email, with a fixed id from it
+const SIGNED_IN_AT = "2026-01-01T00:00:00.000Z";
+const b64u = (v) => Buffer.from(typeof v === "string" ? v : JSON.stringify(v)).toString("base64url");
+function userId(email) {
+  const h = createHash("sha1").update(`lab:${email}`).digest("hex");
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-4${h.slice(13, 16)}-8${h.slice(17, 20)}-${h.slice(20, 32)}`;
+}
+function user(email, provider = "email") {
+  const name = email.split("@")[0];
+  return {
+    id: userId(email), aud: "authenticated", role: "authenticated", email,
+    email_confirmed_at: SIGNED_IN_AT, confirmed_at: SIGNED_IN_AT, last_sign_in_at: SIGNED_IN_AT,
+    app_metadata: { provider, providers: [provider] },
+    user_metadata: { full_name: name[0].toUpperCase() + name.slice(1), email },
+    identities: [], created_at: SIGNED_IN_AT, updated_at: SIGNED_IN_AT, is_anonymous: false,
+  };
+}
+function session(email, provider) {
+  const iat = Math.floor(Date.now() / 1000), expires_in = 3600, u = user(email, provider);
+  const claims = { sub: u.id, email, role: "authenticated", aud: "authenticated", iat, exp: iat + expires_in, session_id: userId(`${email}:${iat}`) };
+  return {
+    access_token: `${b64u({ alg: "HS256", typ: "JWT" })}.${b64u(claims)}.${b64u("lab")}`,
+    refresh_token: `lab-${b64u(`${provider}:${email}`)}`,
+    token_type: "bearer", expires_in, expires_at: iat + expires_in, user: u,
+  };
+}
+// The email a token was made for, or null
+function bearerEmail(req) {
+  const token = /^Bearer (.+)$/i.exec(req.headers.authorization ?? "")?.[1];
+  try { const c = JSON.parse(Buffer.from(token.split(".")[1], "base64url").toString("utf8")); return c.role === "authenticated" && c.email ? c.email : null; } catch { return null; }
+}
+const isLocal = (address) => { try { return ["localhost", "127.0.0.1", "[::1]"].includes(new URL(address).hostname) || new URL(address).hostname.endsWith(".localhost"); } catch { return false; } };
+const authError = (status, error_code, msg) => [status, { code: status, error_code, msg }];
+function auth(req, url, body) {
+  const path = url.pathname;
+  if (path === "/auth/v1/health") return [200, { name: "lab", description: "the lab's stand-in" }];
+  if (path === "/auth/v1/settings") return [200, { external: { email: true, google: true }, disable_signup: true }];
+  if (path === "/auth/v1/user" && req.method === "GET") {
+    const email = bearerEmail(req);
+    return email ? [200, user(email)] : authError(401, "no_authorization", "Signed out in the lab");
+  }
+  if (req.method === "POST" && path === "/auth/v1/logout") return [204];
+  if (req.method === "POST" && path === "/auth/v1/token") {
+    let args = {};
+    try { args = body ? JSON.parse(body) : {}; } catch {}
+    const grant = url.searchParams.get("grant_type");
+    if (grant === "password") {
+      const email = String(args.email ?? "").trim().toLowerCase();
+      return /^[^@\s]+@[^@\s]+$/.test(email) && args.password ? [200, session(email)] : authError(400, "invalid_credentials", "Invalid login credentials");
+    }
+    if (grant === "refresh_token") {
+      const was = /^lab-(.+)$/.exec(String(args.refresh_token ?? ""))?.[1];
+      const [provider, email] = was ? Buffer.from(was, "base64url").toString("utf8").split(/:(.*)/s) : [];
+      return email ? [200, session(email, provider)] : authError(400, "refresh_token_not_found", "Invalid Refresh Token: Refresh Token Not Found");
+    }
+  }
+  if (req.method === "GET" && path === "/auth/v1/authorize") {
+    const back = url.searchParams.get("redirect_to");
+    if (url.searchParams.get("code_challenge")) return authError(400, "lab_no_pkce", "The lab signs in by the implicit flow only");
+    if (!back || !isLocal(back)) return authError(400, "lab_redirect", "The lab sends a sign-in back to localhost only");
+    const s = session("member@lab.local", url.searchParams.get("provider") || "google");
+    const hash = new URLSearchParams({ access_token: s.access_token, expires_at: String(s.expires_at), expires_in: String(s.expires_in), refresh_token: s.refresh_token, token_type: s.token_type });
+    return [303, null, { location: `${back.split("#")[0]}#${hash}` }];
+  }
+  return authError(403, "lab_signed_out", "The lab can't sign in this way");
+}
 
 function rows(table) {
   if (!seed || !/^[a-z_][a-z0-9_]*$/.test(table)) return [];
@@ -104,13 +182,7 @@ function answer(req, body) {
     }
     return [200, all, range];
   }
-  if (path.startsWith("/auth/v1/")) {
-    if (path === "/auth/v1/health") return [200, { name: "lab", description: "the lab's stand-in" }];
-    if (path === "/auth/v1/settings") return [200, { external: { email: true, google: false }, disable_signup: true }];
-    if (path === "/auth/v1/user") return [401, { code: 401, error_code: "no_authorization", msg: "Signed out in the lab" }];
-    if (req.method === "POST" && path === "/auth/v1/logout") return [204];
-    return [403, { code: 403, error_code: "lab_signed_out", msg: "The lab can't sign in yet" }];
-  }
+  if (path.startsWith("/auth/v1/")) return auth(req, url, body);
   return [403, { code: "lab_read_only", message: `The lab's stand-in answers reads only: ${req.method} ${path}` }];
 }
 
@@ -168,7 +240,7 @@ createServer((req, res) => {
   req.on("end", () => {
     const [status, data = null, headers = {}] = answer(req, Buffer.concat(chunks).toString("utf8"));
     logLine({ method: req.method, path: req.url, status });
-    res.writeHead(status, { ...CORS, ...headers, ...(data == null ? {} : { "content-type": "application/json; charset=utf-8" }) });
+    res.writeHead(status, { ...cors(req), ...headers, ...(data == null ? {} : { "content-type": "application/json; charset=utf-8" }) });
     res.end(data == null || req.method === "HEAD" ? undefined : JSON.stringify(data));
   });
 }).on("upgrade", (req, socket) => {

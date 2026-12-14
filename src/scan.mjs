@@ -2,7 +2,8 @@
 // framework's routing (src/routes); when no framework is recognised, they
 // are guessed from route strings and route regexes in the code, each with
 // the file and line it came from. Journeys are guessed from the code: guest
-// always; member when there is auth code; owner and collaborator as
+// always; member when there is auth code; an account for each area of the
+// app named for one (/admin: admin, see areaOf); owner and collaborator as
 // contexts (the same account in a different relation to a record) when
 // there is ownership or collaboration code
 import ts from "typescript";
@@ -11,11 +12,31 @@ import { byCodeUnit, lineOf } from "./routes/files.mjs";
 import { fileRoutesIn } from "./routes/code-routers.mjs";
 // Test sources, generated route trees and runner configs are not app code
 import { isSource } from "./source-files.mjs";
+import { areaOf } from "./journeys.mjs";
 
-// Ownership and collaboration count only as names in the code (ownerId,
-// isOwner, collaborators), never as words in text a person reads
+// Ownership and collaboration count only as names in the code, never as
+// words in text a person reads. A name that says the relation by itself
+// counts wherever it is (ownerId, isOwner, collaboratorIds); a bare owner or
+// collaborators only where it is compared with someone (`doc.owner ===
+// user.id`, `doc.collaborators.includes(me.id)`), since a bare one may only
+// hold a name: the owner of a shop, shown on its About page, is no record
+// a signed-in person owns
 const OWNER_NAME = /^(?:is)?owner(?:s|id|_id|ids)?$/i;
 const COLLABORATOR_NAME = /^(?:is)?collaborators?(?:id|_id|ids)?$/i;
+const BARE = /^(?:owners?|collaborators?)$/i;
+const EQUALS = new Set([ts.SyntaxKind.EqualsEqualsEqualsToken, ts.SyntaxKind.ExclamationEqualsEqualsToken, ts.SyntaxKind.EqualsEqualsToken, ts.SyntaxKind.ExclamationEqualsToken]);
+const MEMBERSHIP = new Set(["includes", "some", "every", "find", "findIndex", "indexOf", "has", "filter"]);
+// Whether the value a name is part of (doc.owner, doc.owner.id, doc.owner!)
+// is compared with something, or searched for someone
+function compared(node) {
+  for (let x = node; ;) {
+    const p = x.parent;
+    if (!p) return false;
+    if (ts.isPropertyAccessExpression(p) && p.expression === x && MEMBERSHIP.has(p.name.text) && ts.isCallExpression(p.parent) && p.parent.expression === p) return true;
+    if (ts.isPropertyAccessExpression(p) || ts.isElementAccessExpression(p) || ts.isNonNullExpression(p) || ts.isParenthesizedExpression(p)) { x = p; continue; }
+    return ts.isBinaryExpression(p) && EQUALS.has(p.operatorToken.kind);
+  }
+}
 const ASSET = /\.(?:svg|png|jpe?g|webp|gif|ico|css|json|pdf)(?:\?|$)/i;
 
 function routeFromRegex(raw) {
@@ -75,7 +96,7 @@ async function guessRoles(ctx, sources, prefix) {
     if (!/owner|collaborator/i.test(content)) continue;
     const source = await ctx.parse(file), named = { owner: false, collaborator: false };
     (function visit(node) {
-      if (ts.isIdentifier(node)) {
+      if (ts.isIdentifier(node) && (!BARE.test(node.text) || compared(node))) {
         const [role, kind] = OWNER_NAME.test(node.text) ? ["owner", "ownership-code"] : COLLABORATOR_NAME.test(node.text) ? ["collaborator", "collaboration-code"] : [];
         if (role && !named[role]) { named[role] = true; evidence[role].push({ file: prefix + file, line: lineOf(source, node), kind }); }
       }
@@ -98,6 +119,11 @@ export async function scanRepository(repo, { app = null, readdir } = {}) {
   if (!routes.some((r) => r.path === "/")) routes.push({ path: "/", evidence: [], files: [] });
   routes.sort((a, b) => byCodeUnit(a.path, b.path));
   const roles = await guessRoles(found.ctx, sources, prefix);
+  // An account per area, after the accounts and before the contexts
+  const areas = new Map();
+  for (const r of routes) { const name = areaOf(r.path); if (name && !areas.has(name)) areas.set(name, r); }
+  const at = roles.filter((r) => r.kind === "account").length;
+  roles.splice(at, 0, ...[...areas].filter(([name]) => !roles.some((r) => r.name === name)).map(([name, r]) => ({ name, kind: "account", evidence: r.evidence.slice(0, 1).map((e) => ({ ...e, kind: "account-area" })) })));
   const scan = { app: found.app, webRoot: found.app, frameworks: found.frameworks, guessed, filesScanned: sources.length, routes, roles };
   // The app's files and parse cache, for reading its tests next; never saved
   Object.defineProperty(scan, "ctx", { value: found.ctx, enumerable: false });

@@ -43,7 +43,9 @@ export function appContext(root, files) {
     }
     return trees.get(file);
   };
-  return { root, files, has: (file) => files.includes(file), read, parse };
+  // Looked up once per import: a set, not a walk of every file
+  const known = new Set(files);
+  return { root, files, has: (file) => known.has(file), read, parse };
 }
 
 // A string literal's text ('x', "x" or `x` with nothing put in), else null

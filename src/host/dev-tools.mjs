@@ -59,7 +59,7 @@ export async function outputState(out) {
   const { files, bytes } = await measure(out);
   return {
     out: out.replace(homedir(), "~"), exists: existsSync(out), files, bytes, size: size(bytes),
-    pictures: await count("shots", (f) => f.startsWith("live-")),
+    pictures: await count("shots", (f) => f.startsWith("live-") && !f.endsWith(".parts.json")),
     picturesFile: has(PICTURES_FILE), savedGarden: has("flow.json"),
   };
 }
@@ -84,7 +84,7 @@ export function createDevTools({ garden, out, push = () => {}, labDir = process.
     const shots = (await readdir(join(out, "shots")).catch(() => [])).filter((f) => f.startsWith("live-"));
     await Promise.all(shots.map((f) => rm(join(out, "shots", f), { force: true })));
     await rm(join(out, PICTURES_FILE), { force: true });
-    s.done(`${shots.length} pictures and ${PICTURES_FILE}`);
+    s.done(`${shots.filter((f) => !f.endsWith(".parts.json")).length} pictures and ${PICTURES_FILE}`);
   }
 
   // The history index, from nothing: its second clone and its answer go

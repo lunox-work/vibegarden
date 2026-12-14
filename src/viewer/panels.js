@@ -42,7 +42,6 @@ function measureFree() {
     if (mode === "tree" && isOpen("detailPanel")) free.x1 = $("detailPanel").offsetLeft;
   }
   stage.style.setProperty("--pb", `${AH - free.y1}px`);
-  placeGrowing();
 }
 // Fit the actual crown and roots inside the button. Measure in layout
 // coordinates so the open page's own entrance transform does not skew the fit.

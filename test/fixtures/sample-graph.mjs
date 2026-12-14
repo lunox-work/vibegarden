@@ -7,11 +7,14 @@
 // from Dashboard, not Settings) and a page that redirects (Onboarding).
 // Pages the garden tried and couldn't open fall to the ground: Billing with
 // Invoices and Run detail (sign-in gates a member meets), Onboarding (sent
-// elsewhere) and Terms (an error). Its words come from the same rules the
+// elsewhere) and Terms (an error). A visitor's gated pages stay on the
+// tree: that is the app as built. A journey named in `needs` has no
+// sign-in yet ("none": nothing of it was opened) or one that ran out
+// ("out": its signed-in pages are stopped at sign-in), and is taped. Its words come from the same rules the
 // engine uses (journey names). The sample with tests as leaves, behaviours
 // and a recorded clip is set aside in stash/test/fixtures/
 import { roleLabel, roleState, roleUser } from "../../src/journeys.mjs";
-import { brokenOf, pictureKey, reachOf } from "../../src/pictures.mjs";
+import { brokenOf, pictureKey, reachOf, signinOf } from "../../src/pictures.mjs";
 
 // [path, label, status]; "redirected" is pending, sent to /dashboard;
 // "failed" is a picture that was tried and errored
@@ -104,15 +107,16 @@ export function withBackendChanges(graph) {
   return { ...graph, nodes };
 }
 
-export function sampleGraph({ roles = ["member", "guest"] } = {}) {
+export function sampleGraph({ roles = ["member", "guest"], needs = {} } = {}) {
   const nodes = [];
   for (const role of roles) {
-    const guest = role === "guest";
+    // A journey whose sign-in ran out sees what a visitor does
+    const guest = role === "guest" || needs[role] === "out", untried = needs[role] === "none";
     for (const [path, label, status] of PAGES) {
       const signedIn = /^\/(dashboard|settings|onboarding)/.test(path);
-      const redirect = status === "redirected" && !(guest && signedIn);
-      const failed = status === "failed";
-      const s = guest && signedIn ? "blocked" : redirect ? "blocked" : failed ? "source-only" : status;
+      const redirect = !untried && status === "redirected" && !(guest && signedIn);
+      const failed = !untried && status === "failed";
+      const s = untried ? "source-only" : guest && signedIn ? "blocked" : redirect ? "blocked" : failed ? "source-only" : status;
       const page = { id: `p:${role}:${path}`, role, type: "page", path, label, status: s, reason: redirect ? "Went to /dashboard instead" : s === "blocked" ? "Sign-in gate" : failed ? "Answered HTTP 500" : null,
         evidence: [{ kind: "source", file: `src/routes${path === "/" ? "/index" : path}.tsx`, line: 12 }, ...(s === "observed" ? [{ kind: "browser", url: `http://localhost:5175${path}`, screenshot: `shots/${role}${path.replace(/\W+/g, "-")}.png` }] : [])] };
       const change = lastChange(path);
@@ -127,13 +131,14 @@ export function sampleGraph({ roles = ["member", "guest"] } = {}) {
     nodes, edges: [],
   };
   // Links and reach as the engine works them out from pictures
-  const pictures = new Map(nodes.filter((n) => n.status === "observed").map((n) => [pictureKey(n.role, n.path), { status: "captured", links: LINKS[n.path] ?? [] }]));
+  const pictures = new Map(nodes.filter((n) => n.status === "observed").map((n) => [pictureKey(n.role, n.path), { role: n.role, path: n.path, status: "captured", links: LINKS[n.path] ?? [] }]));
   // And what the garden couldn't open, as the browser left it
   for (const n of nodes) {
     const entry = n.reason === "Sign-in gate" ? { status: "gate" } : n.reason?.startsWith("Went to ") ? { status: "redirected", landed: "/dashboard" } : n.reason ? { status: "failed", reason: n.reason } : null;
-    if (entry) pictures.set(pictureKey(n.role, n.path), entry);
+    if (entry) pictures.set(pictureKey(n.role, n.path), { role: n.role, path: n.path, ...entry });
   }
   reachOf(graph, pictures);
+  signinOf(graph, pictures, new Set(roles.filter((r) => r !== "guest" && needs[r] !== "none")));
   brokenOf(graph, pictures);
   return graph;
 }

@@ -1,6 +1,8 @@
-# The whole suite, the end-to-end run in it (test/e2e.test.mjs), on every
-# pull request and every push to main.
-# Spec: docs/specs/2026-12-13-e2e-ci-design.md
+# The whole suite, the end-to-end run in it (test/e2e.test.mjs), and the
+# whole run on five apps (test/apps), on every pull request and every push
+# to main.
+# Specs: docs/specs/2026-12-13-e2e-ci-design.md,
+# docs/specs/2026-12-13-apps-ci-design.md
 name: CI
 
 on:
@@ -36,3 +38,36 @@ jobs:
           key: playwright-${{ runner.os }}-${{ steps.playwright.outputs.version }}
       - run: npx playwright install --with-deps chromium
       - run: npm test
+
+  # Five apps, simplest first: the rules each must pass, and what each
+  # journey ends up as (opened, pending, fallen, in a pot), in the job's
+  # summary whether it passes or not, with the gardens as an artifact
+  apps:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      VIBEGARDEN_APPS_OUT: ${{ github.workspace }}/out/apps
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - id: playwright
+        run: echo "version=$(node -p 'require("playwright/package.json").version')" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ steps.playwright.outputs.version }}
+      - run: npx playwright install --with-deps chromium
+      - run: node --test --test-reporter=spec test/apps/apps.test.mjs
+      - if: always()
+        run: node scripts/apps-report.mjs >> "$GITHUB_STEP_SUMMARY"
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: vibegarden-apps
+          path: out/apps
+          if-no-files-found: ignore
+          retention-days: 14
