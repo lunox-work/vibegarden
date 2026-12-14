@@ -5,6 +5,16 @@
 // Spec: docs/specs/2026-12-12-tree-marks-design.md
 const pictured = (p) => p?.status === "observed" && !!p.evidence?.some((e) => e.screenshot);
 const reachable = (p) => !!p?.reach && pictured(p);
+// A page pictured before any page that links to it has no reach until that
+// page's picture comes in. So while a picture pass runs, a page goes into a
+// pot only if it is in one already: branches don't go into pots and get
+// planted again as the pictures come in. Once the pass is over, every page
+// no link leads to goes into its pot (receive in live.js builds again)
+function potNow(roleName, id) {
+  if (!liveTaking) return true;
+  const shown = model?.role === roleName ? model : garden?.models.get(roleName);
+  return shown?.info?.get(id)?.off === "pot";
+}
 
 // Lines, for reachable pages only: a page without a vein has no colour.
 // A page's first child it links to carries on its line, in its colour; each
@@ -109,15 +119,19 @@ function buildModel(roleName, shape = null) {
     n.off = up || n === R ? null
       : shape ? shape.off.get(n.page.id) ?? null
       : n.page.broken ? "fallen"
-      : anyReached && pictured(n.page) && !reachable(n.page) && !n.reachBelow ? "pot" : null;
+      : anyReached && pictured(n.page) && !reachable(n.page) && !n.reachBelow && potNow(roleName, n.page.id) ? "pot" : null;
     for (const k of n.kids) leave(k, up || !!n.off);
   })(R, false);
 
+  // The pages still on the tree under each page: a piece on the ground
+  // takes no room in the crown and no weight off the wood it left, so the
+  // tree closes up where it was instead of keeping a gap for it
+  const onTree = (n) => n.kids.filter((k) => !k.off);
   // Pipe model: a stem carries the pages above it; radius grows with what it
   // carries, a little more gently than area alone, so the trunk stays sturdy
   // without dwarfing the crown and a twig is never a wire
   if (shape) for (const n of info.values()) n.weight = shape.weight.get(n.page.id);
-  else (function weigh(n) { n.weight = 1 + n.kids.reduce((s, k) => s + weigh(k), 0); return n.weight; })(R);
+  else (function weigh(n) { n.weight = 1 + n.kids.reduce((s, k) => s + (weigh(k), k.off ? 0 : k.weight), 0); return n.weight; })(R);
   // Forks split by real pages only; a page passing through follows them
   const splitW = (k) => (shape ? shape.split.get(k.page.id) : k.weight);
   const realKids = (k) => (shape ? k.kids.filter((c) => splitW(c) > 0) : k.kids);
@@ -133,8 +147,8 @@ function buildModel(roleName, shape = null) {
   // its parent's share and carries on as the leader
   // One stem's length a page (its leaves, set aside, added to this)
   const need = () => 1;
-  (function down(n) { n.down = n.kids.length ? Math.max(...n.kids.map((k) => need(k) + down(k))) : 0; return n.down; })(R);
-  (function span(n) { n.span = n.kids.length ? n.kids.reduce((s, k) => s + span(k), 0) : 1; return n.span; })(R);
+  (function down(n) { for (const k of n.kids) down(k); const ks = onTree(n); n.down = ks.length ? Math.max(...ks.map((k) => need(k) + k.down)) : 0; return n.down; })(R);
+  (function span(n) { for (const k of n.kids) span(k); const ks = onTree(n); n.span = ks.length ? ks.reduce((s, k) => s + k.span, 0) : 1; return n.span; })(R);
   const A = clamp(0.4 + 0.1 * R.span, 0.7, 1.05);
   const crown = Math.max(120, (R.span * 28) / (2 * A));
   const trunkLen = shape ? shape.pos.get(R.page.id).y : clamp(crown * 0.36, 56, 100);
@@ -150,17 +164,21 @@ function buildModel(roleName, shape = null) {
     if (!n.kids.length) return;
     const ordered = [];
     [...n.kids].sort((a, b) => b.weight - a.weight || a.page.path.localeCompare(b.page.path)).forEach((k, i) => (i % 2 ? ordered.push(k) : ordered.unshift(k)));
-    const sum = ordered.reduce((s, k) => s + k.span, 0);
+    const sum = ordered.reduce((s, k) => s + (k.off ? 0 : k.span), 0);
     let cursor = a0;
     for (const k of ordered) {
-      const share = ((a1 - a0) * k.span) / sum;
+      // A piece bound for the ground (ground.js) takes no share: it grows
+      // from where it would have stood, over a fan of its own, only to give
+      // it its side and its shape as it lies
+      const share = k.off ? 0 : ((a1 - a0) * k.span) / sum;
+      const own = k.off ? ((a1 - a0) * k.span) / (sum + k.span) : share;
       const theta = cursor + share / 2;
       cursor += share;
       const rnd = mulberry32(hash(k.page.id));
       k.depth = n.depth + 1; k.theta = theta; k.up = (n.up ?? 0) + need(k);
       // A tip reaches the crown's edge, or past it when its parent is already
       // near there
-      const reach = k.reach = k.kids.length ? 0.2 + 0.8 * (k.up / (k.up + k.down)) ** 0.9 : Math.max(0.9 + rnd() * 0.12, (n.reach ?? 0) + 0.07 * need(k));
+      const reach = k.reach = onTree(k).length ? 0.2 + 0.8 * (k.up / (k.up + k.down)) ** 0.9 : Math.max(0.9 + rnd() * 0.12, (n.reach ?? 0) + 0.07 * need(k));
       const t = theta + (rnd() - 0.5) * Math.min(share, 0.12);
       // Gravity: the crown's far reach sags a little at its sides, more the
       // further out it reaches, so the crown is a dome with weight in it
@@ -169,7 +187,7 @@ function buildModel(roleName, shape = null) {
       // Never closer to the parent than a short stem
       const dx = k.pos.x - n.pos.x, dy = k.pos.y - n.pos.y, d = Math.hypot(dx, dy);
       if (d < 26) { k.pos.x = n.pos.x + (dx / (d || 1)) * 26; k.pos.y = n.pos.y + (dy / (d || 1)) * 26; }
-      place(k, theta - share / 2, theta + share / 2);
+      place(k, theta - own / 2, theta + own / 2);
     }
   })(R, -A, A);
 
