@@ -3,11 +3,13 @@
 // With more than one journey the one tree (every journey's pages, model.js)
 // stands on a round lawn, and round it, on a ring of trodden grass, stands
 // a person for each user: Visitor, Member, Admin. Each person is a view of
-// the tree. A click turns the ring until they stand in front, facing it,
-// and the camera goes in over their shoulder to the tree as they see it.
-// The camera works in the tree's own coordinates, its foot the origin, as
-// it always has for one tree. The people themselves are drawn, walked and
-// labelled in people.js
+// the tree. The people stay where they stand: a click takes the lens round
+// the tree until it is behind them, and in over their shoulder to the tree
+// as they see it, in one move. The lawn turns under the lens with the
+// people on it; the tree and what belongs to it (its ground, the placard)
+// face the lens. The camera works in the tree's own coordinates, its foot
+// the origin, as it always has for one tree. The people themselves are
+// drawn, walked and labelled in people.js
 let garden = null;
 // Which view: everyone round the tree, or one person's view of it
 let gardenView = false;
@@ -24,9 +26,14 @@ const TREE_LABEL = canvas.getAttribute("aria-label");
 const GARDEN_LABEL = "Your app's sitemap as one tree, with a person round it for each view of it";
 // The ground is seen from above at an angle: its depth half its width
 const ISO = 0.5;
-// A point on the ground round the tree's foot: a (0 in front, towards the
-// viewer, a quarter turn to the right) at distance r
-const ringAt = (a, r) => ({ x: Math.sin(a) * r, y: -Math.cos(a) * r * ISO });
+// The lens: the angle round the tree the lawn is seen from, and its turn
+// under way. Only the lens goes round; the people stay where they stand
+let lensA = null, lensTw = null;
+// A point on the ground round the tree's foot, as the lens sees it: a (0 in
+// front, towards the viewer, a quarter turn to the right) at distance r
+const flatAt = (a, r) => ({ x: Math.sin(a) * r, y: -Math.cos(a) * r * ISO });
+// The same for a point on the lawn, at angle a round it, wherever the lens is
+const ringAt = (a, r) => flatAt(a - (lensA ?? 0), r);
 const wrapAngle = (a) => { a = (a + Math.PI) % TAU; if (a < 0) a += TAU; return a - Math.PI; };
 // The garden is drawn on the stage's tree, never docked beside an open page
 // The lawn stays under the tree beside an open page too, where the tree
@@ -93,9 +100,6 @@ function layoutGarden() {
   // never pulls everyone in after it
   const same = garden && garden.people.length === users.length && garden.people.every((p, i) => p.user === users[i].user);
   const R = Math.max(crown * 0.7, reach + h * 1.1, h * 3, same ? garden.R : 0);
-  // In a person's view they walk in towards the tree, to just outside what
-  // lies on the ground in front of it
-  const near = Math.min(R, Math.max(reach + h * 0.6, h * 1.6));
   const lawnR = R + h * 1.15;
   const people = users.map((u, i) => {
     const was = old.find((p) => p.user === u.user);
@@ -118,22 +122,28 @@ function layoutGarden() {
     if (p.grey == null) p.grey = locked ? 1 : 0;
     return p;
   });
-  // Evenly round the tree, the person of the open journey in front. With
-  // an even number the one opposite would stand right behind the trunk, so
-  // the ring is turned a little, the same for everyone
+  // Evenly round the tree, each in their place by the users' order; one
+  // whose place changes (a user joins or goes) walks there. The lens stands
+  // behind the person of the open journey. With an even number the one
+  // opposite would stand right behind the trunk, so the lens is turned a
+  // little off them, the same for everyone
   const step = TAU / people.length, front = people.find((p) => p.roles.includes(role)) ?? people[0];
   const skew = people.length % 2 ? 0 : -Math.min(step * 0.22, 0.32);
+  const lens = wrapAngle(front.slot * step - skew);
   for (const p of people) {
-    const goal = wrapAngle((p.slot - front.slot) * step + skew);
-    p.goal = goal;
-    if (p.a == null) p.a = goal;
-    else turnPerson(p, goal, now);
+    p.home = wrapAngle(p.slot * step);
+    // Where they stand as the lens will see them, once it is round
+    p.goal = wrapAngle(p.home - lens);
+    if (p.a == null) p.a = p.home;
+    else turnPerson(p, p.home, now);
   }
+  if (lensA == null) lensA = lens;
+  else turnLens(lens, now);
   const fresh = !garden;
   // The app's name on its placard beside the trunk, rising with the first
   // people; it keeps its place, and works out a new one, in placard.js
   const placard = garden?.placard ?? { born: fresh0 ? growStart + GROW_MS * 0.55 : now };
-  garden = { people, step, skew, h, R, near, lawnR, placard, thick: clamp(lawnR * 0.045, 9, 26), lawn: garden?.lawnR === lawnR ? garden.lawn : null };
+  garden = { people, step, skew, h, R, lawnR, placard, thick: clamp(lawnR * 0.045, 9, 26), lawn: garden?.lawnR === lawnR ? garden.lawn : null };
   if (gardenHot) gardenHot = garden.people.find((p) => p.user === gardenHot.user) ?? null;
   // A first garden: people rise out of the lawn one after another as the
   // wood reaches the crown; one who joins later rises at once
@@ -155,8 +165,26 @@ function turnPerson(p, goal, now) {
   if (reduceMotion) { p.a = goal; p.tw = null; return; }
   p.tw = { from, delta, t0: now, dur: 520 + 620 * (Math.abs(delta) / Math.PI) };
 }
-// When the people now walking get where they are going
-const turnEnds = () => Math.max(0, ...(garden?.people ?? []).map((p) => (p.tw ? p.tw.t0 + p.tw.dur : 0)));
+// The lens goes round to angle goal, the short way, over a time scaled by
+// how far it is; a turn that takes over from one going the same way leaves
+// as fast as that one was going (carryOn, camera.js)
+function turnLens(goal, now) {
+  const delta = wrapAngle(goal - lensA);
+  if (lensTw && Math.abs(wrapAngle(lensTw.from + lensTw.delta - goal)) < 1e-4) return;
+  if (Math.abs(delta) < 1e-4 || reduceMotion) { lensA = goal; lensTw = null; treeNeedsPaint = true; return; }
+  const going = lensTw && Math.sign(lensTw.delta) === Math.sign(delta) ? lensTw : null;
+  const way = carryOn(going, now, 700 + 600 * (Math.abs(delta) / Math.PI));
+  lensTw = { from: lensA, delta, t0: now, dur: way.dur, ease: way.ease };
+  treeNeedsPaint = true;
+}
+// Moves the lens on, once a frame
+function stepLens(now) {
+  if (!lensTw) return false;
+  const t = clamp((now - lensTw.t0) / lensTw.dur, 0, 1);
+  lensA = lensTw.from + lensTw.delta * lensTw.ease(t);
+  if (t >= 1) { lensA = wrapAngle(lensTw.from + lensTw.delta); lensTw = null; }
+  return true;
+}
 
 // What everyone's view frames: the lawn, the people and the tree, in the
 // tree's units, and the room kept round it in screen pixels (planks under
@@ -175,10 +203,10 @@ function gardenFit() {
   return centreAt({ x: (b.minX + b.maxX) / 2, y: (b.minY + b.maxY) / 2 }, (free.x0 + free.x1) / 2, (free.y0 + padTop + free.y1 - padBottom) / 2, k);
 }
 // In a person's view the tree is fitted with the person looking at it, who
-// stands at the foot of the frame
+// stands at the foot of the frame, where the lens has gone round to
 function personBounds(b) {
   if (!garden) return b;
-  const g = garden, at = ringAt(g.skew ?? 0, g.near);
+  const g = garden, at = flatAt(g.skew ?? 0, g.R);
   return { minX: Math.min(b.minX, at.x - g.h * 0.4), maxX: Math.max(b.maxX, at.x + g.h * 0.4), minY: Math.min(b.minY, at.y - g.h * 0.16), maxY: b.maxY };
 }
 
@@ -200,10 +228,13 @@ function onTree(sx, sy) {
   const b = model.bounds, lo = toScreen(b.minX, 0), hi = toScreen(b.maxX, b.maxY);
   return sx >= lo.x && sx <= hi.x && sy >= hi.y && sy <= lo.y;
 }
+// The person whose view is open, in their view: a pointer over them shows
+// their plank, and nothing more, since a click on them changes nothing
+const hereOnly = (p) => !gardenView && p === frontPerson();
 function setGardenHot(p) {
   if (p === gardenHot) return;
   gardenHot = p;
-  stage.classList.toggle("on-tree", !!p);
+  stage.classList.toggle("on-tree", !!p && !hereOnly(p));
   for (const b of $("signs").querySelectorAll(".sign.person")) b.classList.toggle("hot", b.dataset.user === p?.user);
   treeNeedsPaint = true;
 }
@@ -227,8 +258,9 @@ function setGardenView(on) {
   noteAddress();
   treeNeedsPaint = true;
 }
-// Into the tree as one person sees it: they walk round to the front as the
-// tree changes to their view, and the camera goes in as they arrive
+// Into the tree as one person sees it: the lens goes round behind them
+// (setRole lays the garden out again, which turns it) and in over their
+// shoulder as the tree changes to their view, in one move of one length
 function enterTree(name) {
   meet();
   noteAddress(true);
@@ -236,18 +268,13 @@ function enterTree(name) {
   if (name !== role) setRole(name, { keep: true });
   setGardenView(false);
   userMovedCamera = false;
-  clearTimeout(enterTree.later);
-  const wait = Math.max(0, turnEnds() - 380 - performance.now());
-  if (!wait) { flyTo(fitView); return; }
-  // Meanwhile the camera holds still, so the turn is seen
-  camAnim = null;
-  enterTree.later = setTimeout(() => { if (!gardenView && mode === "tree" && role === name && !userMovedCamera) flyTo(fitView); }, wait);
+  const left = lensTw ? lensTw.t0 + lensTw.dur - moveStart() : 0;
+  flyTo(fitView, left > 200 ? left : undefined);
 }
-// Out to everyone round the tree
+// Out to everyone round the tree, from wherever the lens is
 function leaveTree() {
   if (!garden) return;
   noteAddress(true);
-  clearTimeout(enterTree.later);
   setGardenView(true);
   userMovedCamera = false;
   flyTo(gardenFit);
@@ -330,51 +357,80 @@ function lawnOf() {
     else sod.quadraticCurveTo(mx, my - drop * (1.25 + rnd() * 0.7), x, y - drop * (0.8 + rnd() * 0.3));
   }
   sod.closePath();
-  // Pools of light and shade, laid flat on the lawn, kept off its edge
+  // Pools of light and shade, laid flat on the lawn, kept off its edge.
+  // They and the grass are kept in the lawn's own coordinates (gx across,
+  // gz towards the viewer at a lens of 0), drawn once from the lawn's seed,
+  // so they turn with it under the lens and are the same at every visit
   const pools = Array.from({ length: 9 }, (_, i) => {
     const rad = L * (0.16 + rnd() * 0.12), d = rnd() * (L - rad * 1.1), th = rnd() * TAU;
-    return { x: Math.cos(th) * d, y: Math.sin(th) * d * ISO, rad, tone: i % 2 ? "lawnLit" : "lawnDark" };
+    return { gx: Math.cos(th) * d, gz: Math.sin(th) * d, rad, tone: i % 2 ? "lawnLit" : "lawnDark" };
   });
   // Grass: short blades all over, and tufts of longer ones, each blade a
   // tapered shape in one of four greens, with a little shade at its foot;
   // thicker towards the edge, where no one walks; no tufts at the trunk's
-  // foot or on the trodden ring
-  const blades = [new Path2D(), new Path2D(), new Path2D(), new Path2D()], flecks = [new Path2D(), new Path2D()], shade = new Path2D();
-  const onPath = (x, y) => Math.abs(Math.hypot(x, y / ISO) - g.R) < g.h * 0.3;
-  const trunk = (x, y) => Math.hypot(x, y / ISO) < (model?.rMax ?? 10) * 3.2;
-  const fleck = (x, y) => {
-    const hh = L * (0.006 + rnd() * 0.006), lean = (rnd() - 0.5) * hh, p = flecks[rnd() < 0.55 ? 0 : 1];
-    p.moveTo(x, y); p.lineTo(x + lean, y + hh);
-    if (rnd() < 0.5) { p.moveTo(x + hh * 0.4, y); p.lineTo(x + hh * 0.6 - lean * 0.5, y + hh * 0.8); }
+  // foot or on the trodden ring. A blade stands up on the screen wherever
+  // the lens is, so only where each one stands turns
+  const flecks = [], tufts = [];
+  const onPath = (r) => Math.abs(r - g.R) < g.h * 0.3;
+  const trunk = (r) => r < (model?.rMax ?? 10) * 3.2;
+  const fleck = (gx, gz) => {
+    const hh = L * (0.006 + rnd() * 0.006), lean = (rnd() - 0.5) * hh, k = rnd() < 0.55 ? 0 : 1;
+    flecks.push({ gx, gz, hh, lean, k, two: rnd() < 0.5 });
   };
-  const tuft = (x, y, size) => {
-    const k = 4 + Math.floor(rnd() * 4);
-    shade.moveTo(x + size * 0.55, y); shade.ellipse(x, y, size * 0.55, size * 0.2, 0, 0, TAU);
+  const tuft = (gx, gz, size) => {
+    const k = 4 + Math.floor(rnd() * 4), blades = [];
     for (let j = 0; j < k; j++) {
-      const f = j / (k - 1) - 0.5, bx = x + f * size * 0.5 + (rnd() - 0.5) * size * 0.08, w = size * 0.075;
+      const f = j / (k - 1) - 0.5, dx = f * size * 0.5 + (rnd() - 0.5) * size * 0.08;
       const hh = size * (1 - Math.abs(f) * 0.7) * (0.7 + rnd() * 0.45), lean = f * size * 0.9 + (rnd() - 0.5) * size * 0.25;
-      const p = blades[clamp(Math.round(2.6 - Math.abs(f) * 4 + (rnd() - 0.5) * 1.6), 0, 3)];
-      p.moveTo(bx - w, y);
-      p.quadraticCurveTo(bx - w + lean * 0.15, y + hh * 0.6, bx + lean, y + hh);
-      p.quadraticCurveTo(bx + w + lean * 0.3, y + hh * 0.5, bx + w, y);
-      p.closePath();
+      blades.push({ dx, hh, lean, k: clamp(Math.round(2.6 - Math.abs(f) * 4 + (rnd() - 0.5) * 1.6), 0, 3) });
     }
+    tufts.push({ gx, gz, size, blades });
   };
-  const inside = (d) => { const th = rnd() * TAU, rr = Math.sqrt(rnd()) * L * d; return [Math.cos(th) * rr, Math.sin(th) * rr * ISO]; };
+  const polar = (th, rr) => [Math.cos(th) * rr, Math.sin(th) * rr];
   const count = clamp(Math.round((L * L) / 340), 300, 1400);
-  for (let i = 0; i < count; i++) { const [x, y] = inside(0.97); if (!trunk(x, y)) fleck(x, y); }
-  for (let i = 0; i < count / 12; i++) { const [x, y] = inside(0.95); if (!trunk(x, y) && !onPath(x, y)) tuft(x, y, L * (0.018 + rnd() * 0.012)); }
+  for (let i = 0; i < count; i++) { const th = rnd() * TAU, rr = Math.sqrt(rnd()) * L * 0.97; if (!trunk(rr)) fleck(...polar(th, rr)); }
+  for (let i = 0; i < count / 12; i++) { const th = rnd() * TAU, rr = Math.sqrt(rnd()) * L * 0.95; if (!trunk(rr) && !onPath(rr)) tuft(...polar(th, rr), L * (0.018 + rnd() * 0.012)); }
   // Round the edge, a little way in from it
   for (let i = 0; i < 70; i++) {
     const th = (i + rnd()) / 70 * TAU, rr = L * (0.93 - rnd() * 0.04);
-    if (rnd() < 0.75) tuft(Math.cos(th) * rr, Math.sin(th) * rr * ISO, L * (0.02 + rnd() * 0.014));
+    if (rnd() < 0.75) tuft(...polar(th, rr), L * (0.02 + rnd() * 0.014));
   }
   // Along both sides of the trodden ring, where feet don't reach
   for (let i = 0; i < 40; i++) {
     const th = (i + rnd()) / 40 * TAU, rr = g.R + (rnd() < 0.5 ? -1 : 1) * g.h * (0.36 + rnd() * 0.12);
-    if (rnd() < 0.55) tuft(Math.cos(th) * rr, Math.sin(th) * rr * ISO, g.h * (0.08 + rnd() * 0.05));
+    if (rnd() < 0.55) tuft(...polar(th, rr), g.h * (0.08 + rnd() * 0.05));
   }
-  return (g.lawn = { top, side, sod, pools, blades, flecks, shade, poolsK: -1 });
+  return (g.lawn = { top, side, sod, pools, flecks, tufts, grassA: null, poolsK: -1 });
+}
+// A point in the lawn's own coordinates as the lens sees it now
+function lensProject(gx, gz) {
+  const c = Math.cos(lensA ?? 0), s = Math.sin(lensA ?? 0);
+  return [gx * c + gz * s, (gz * c - gx * s) * ISO];
+}
+// The grass's paths for where the lens is: made again only when it has
+// moved, so a lawn at rest costs nothing to keep
+function lawnGrass(lawn) {
+  if (lawn.grassA === lensA) return lawn;
+  lawn.grassA = lensA;
+  const blades = [new Path2D(), new Path2D(), new Path2D(), new Path2D()], flecks = [new Path2D(), new Path2D()], shade = new Path2D();
+  for (const f of lawn.flecks) {
+    const [x, y] = lensProject(f.gx, f.gz), p = flecks[f.k];
+    p.moveTo(x, y); p.lineTo(x + f.lean, y + f.hh);
+    if (f.two) { p.moveTo(x + f.hh * 0.4, y); p.lineTo(x + f.hh * 0.6 - f.lean * 0.5, y + f.hh * 0.8); }
+  }
+  for (const t of lawn.tufts) {
+    const [x, y] = lensProject(t.gx, t.gz), size = t.size, w = size * 0.075;
+    shade.moveTo(x + size * 0.55, y); shade.ellipse(x, y, size * 0.55, size * 0.2, 0, 0, TAU);
+    for (const b of t.blades) {
+      const bx = x + b.dx, p = blades[b.k];
+      p.moveTo(bx - w, y);
+      p.quadraticCurveTo(bx - w + b.lean * 0.15, y + b.hh * 0.6, bx + b.lean, y + b.hh);
+      p.quadraticCurveTo(bx + w + b.lean * 0.3, y + b.hh * 0.5, bx + w, y);
+      p.closePath();
+    }
+  }
+  Object.assign(lawn, { blades, fleckPaths: flecks, shade });
+  return lawn;
 }
 function drawLawn() {
   const g = garden, L = g.lawnR, T = g.thick, lawn = lawnOf(), px = 1 / cam.k;
@@ -416,7 +472,8 @@ function drawLawn() {
   ctx.save();
   ctx.clip(lawn.top);
   for (const p of lawn.pools) {
-    ctx.save(); ctx.translate(p.x, p.y); ctx.scale(1, ISO);
+    const [x, y] = lensProject(p.gx, p.gz);
+    ctx.save(); ctx.translate(x, y); ctx.scale(1, ISO);
     ctx.fillStyle = p.fill; ctx.beginPath(); ctx.arc(0, 0, p.rad, 0, TAU); ctx.fill();
     ctx.restore();
   }
@@ -426,10 +483,11 @@ function drawLawn() {
   ctx.restore();
   // Grass, too small to see on a lawn drawn small
   if (L * 0.018 * cam.k >= 1.1) {
+    lawnGrass(lawn);
     ctx.lineCap = "butt";
     ctx.lineWidth = Math.max(L * 0.0026, 0.6 * px);
-    ctx.strokeStyle = col("grass1", 0.5); ctx.stroke(lawn.flecks[0]);
-    ctx.strokeStyle = col("grass3", 0.75); ctx.stroke(lawn.flecks[1]);
+    ctx.strokeStyle = col("grass1", 0.5); ctx.stroke(lawn.fleckPaths[0]);
+    ctx.strokeStyle = col("grass3", 0.75); ctx.stroke(lawn.fleckPaths[1]);
     ctx.fillStyle = col("lawnDark", 0.45); ctx.fill(lawn.shade);
     for (let i = 0; i < 4; i++) { ctx.fillStyle = col(`grass${i}`); ctx.fill(lawn.blades[i]); }
   }
