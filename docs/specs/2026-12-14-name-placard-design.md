@@ -4,13 +4,13 @@ Status: built 14 December 2026 (unreleased).
 
 ## Why
 
-The garden names the app only in the Sitemap panel's heading, which is a drawer below wide screens and whenever a page is open. A garden names a tree with a small wooden board in the ground beside it. The tree is the app's sitemap, so its board carries the app's name and its icon, the favicon the person already knows their app by.
+The garden names the app only in the browser tab's title: since the Sitemap panel went, nothing on the page itself says whose garden it is. A garden names a tree with a small wooden board in the ground beside it. The tree is the app's sitemap, so its board carries the app's name and its icon, the favicon the person already knows their app by.
 
 ## What it does
 
 - **A wooden placard on two stakes in the ground beside the tree,** drawn on the canvas with the rest of the garden: a pale board of weathered wood with its grain and a knot, lit from the right, a darker edge under it, a nail at each end, a soft shadow on the ground to its left. A little askew, as a board pushed in by hand is. Wood and iron colours, day and night (`placard*` in `theme.js`), never green or red.
-- **On it, the app's icon and its name.** The icon sits in a cream roundel set into the wood at the board's left; the name follows, burnt into the wood, as the Sitemap's heading gives it (`graph.name`, the app's folder). A long name is set smaller, then cut short with an ellipsis. With no icon, the board carries the name alone.
-- **Decoration, nothing else.** No pointer, no button, no hover, no words of its own, no aria label: the canvas's label is unchanged and the name is already the Sitemap's heading. It is on the ground, never on the tree, and means no page, journey or state, so the tree's marks keep one meaning each.
+- **On it, the app's icon and its name.** The icon sits in a cream roundel set into the wood at the board's left; the name follows, burnt into the wood, as the browser tab's title gives it (`graph.name`, the app's folder). A long name is set smaller, then cut short with an ellipsis. With no icon, the board carries the name alone.
+- **Decoration, nothing else.** No pointer, no button, no hover, no words of its own, no aria label: the canvas's label is unchanged and the name is already the tab's title. It is on the ground, never on the tree, and means no page, journey or state, so the tree's marks keep one meaning each.
 
 ## Where it stands
 

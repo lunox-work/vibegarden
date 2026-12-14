@@ -69,8 +69,8 @@ const PALETTE = {
   tape: ["#e2ab2c", "#c9982c"], tapeShade: ["#c08f22", "#a47b22"], tapeInk: ["#1f2a23", "#10160f"],
   // The garden's platform, a raised slab of turf: a lawn on top, lighter at
   // the back, with soft patches of light and shade, short blades all over
-  // and tufts of longer ones in four greens, softer and yellower than the
-  // leaves'; soil on the sides, the one facing right lit, the one facing
+  // and tufts of longer ones in four greens, their tips caught by the
+  // light, softer and yellower than the leaves'; soil on the sides, the one facing right lit, the one facing
   // left in shade, darker low down, the turf's edge hanging over it; a pale
   // lip round its edge. Grass is the one green off the tree, and only on
   // this ground

@@ -3,7 +3,7 @@
 // A small wooden board on two stakes in the ground beside the tree, as a
 // garden names a tree: the app's icon (graph.icon, read from its code by
 // src/icon.mjs) in a pale roundel at its left, then the app's name, burnt
-// into the wood, as the Sitemap's heading gives it. Lit from the right with
+// into the wood, as the browser tab's title gives it. Lit from the right with
 // the rest of the garden, a soft shadow to its left. Decoration on the
 // ground, never on the tree: no button, no pointer, no words of its own.
 // One tree alone has it beside the trunk, on the side with less lying on
