@@ -221,3 +221,75 @@ test("Next.js route handlers answer the addresses a page spells, with or without
   assert.deepEqual(behind.get("/projects/:id").through, { kind: "api", name: "/api/projects/:id/runs" });
   assert.equal(behind.has("/about"), false, "a link to /api calls nothing");
 });
+
+test("shared code dates a page's pictures alone: a part two pages reach, the app's frame and its CSS, the style config; never the code behind", async (t) => {
+  const app = await gitApp(t, {
+    ...ROUTER_APP,
+    "src/main.tsx": `import App from "./App";\nimport "./index.css";\nexport default App;\n`,
+    "src/index.css": "body { margin: 0; }\n",
+    "src/App.tsx": ROUTER_APP["src/App.tsx"].replace(`import Home`, `import { Layout } from "./components/Layout";\nimport Home`),
+    "src/components/Layout.tsx": `import { Header } from "./Header";\nexport const Layout = () => <Header />;\n`,
+    "src/components/Header.tsx": "export const Header = () => <header />;\n",
+    "tailwind.config.ts": "export default {};\n",
+    "src/pages/Home.tsx": `import { Button } from "../components/Button";\nexport default function Home() { fetch("/api/plans"); return <Button />; }\n`,
+    "api/plans.ts": "export default function handler() {}\n",
+  });
+  await app.commit("First pages", "2026-11-20T10:00:00Z");
+  let { pages, shared } = await readChanges(await scanRepository(app.root));
+  assert.equal(shared.get("/").at, "2026-11-20T10:00:00.000Z");
+
+  // The header in the app's frame: every page shows it, none owns it
+  await app.append("src/components/Header.tsx", "// taller\n");
+  await app.commit("A taller header", "2026-12-01T10:00:00Z");
+  ({ pages, shared } = await readChanges(await scanRepository(app.root)));
+  assert.equal(shared.get("/").at, "2026-12-01T10:00:00.000Z");
+  assert.equal(shared.get("/").file, "src/components/Header.tsx");
+  assert.equal(shared.get("/pricing").at, "2026-12-01T10:00:00.000Z");
+  assert.equal(pages.get("/").at, "2026-11-20T10:00:00.000Z", "the page's own change is still its own");
+
+  // Button: Home reaches it, and Pricing through PlanCard
+  await app.append("src/components/Button.tsx", "// rounder\n");
+  await app.commit("Round the buttons", "2026-12-02T10:00:00Z");
+  ({ shared } = await readChanges(await scanRepository(app.root)));
+  assert.equal(shared.get("/").file, "src/components/Button.tsx");
+  assert.equal(shared.get("/pricing").file, "src/components/Button.tsx");
+
+  // The global CSS and the style config
+  await app.append("src/index.css", "h1 { color: navy; }\n");
+  await app.commit("Navy headings", "2026-12-03T10:00:00Z");
+  ({ shared } = await readChanges(await scanRepository(app.root)));
+  assert.equal(shared.get("/pricing").file, "src/index.css");
+  await app.append("tailwind.config.ts", "// colours\n");
+  await app.commit("Colours", "2026-12-04T10:00:00Z");
+  ({ shared } = await readChanges(await scanRepository(app.root)));
+  assert.equal(shared.get("/").file, "tailwind.config.ts");
+
+  // The code behind is not shared code
+  await app.append("api/plans.ts", "// cheaper\n");
+  await app.commit("Cheaper plans", "2026-12-05T10:00:00Z");
+  const after = await readChanges(await scanRepository(app.root));
+  assert.equal(after.shared.get("/").at, "2026-12-04T10:00:00.000Z");
+  assert.equal(after.behind.get("/").at, "2026-12-05T10:00:00.000Z");
+});
+
+test("a Next.js layout dates the pages below its folder", async (t) => {
+  const app = await gitApp(t, {
+    "package.json": JSON.stringify({ name: "web", dependencies: { next: "15.0.0", react: "^19.0.0" } }),
+    "app/layout.tsx": `import { Nav } from "./nav";\nexport default function Root({ children }) { return <html><body><Nav />{children}</body></html>; }\n`,
+    "app/nav.tsx": "export const Nav = () => <nav />;\n",
+    "app/page.tsx": "export default function Home() { return null; }\n",
+    "app/dashboard/layout.tsx": "export default function Dash({ children }) { return children; }\n",
+    "app/dashboard/page.tsx": "export default function Dashboard() { return null; }\n",
+  });
+  await app.commit("Pages", "2026-11-01T10:00:00Z");
+  await app.append("app/dashboard/layout.tsx", "// sidebar\n");
+  await app.commit("A sidebar", "2026-12-01T10:00:00Z");
+  let { shared } = await readChanges(await scanRepository(app.root));
+  assert.equal(shared.get("/dashboard").file, "app/dashboard/layout.tsx");
+  assert.equal(shared.get("/").at, "2026-11-01T10:00:00.000Z", "Home is outside the dashboard's folder");
+  await app.append("app/nav.tsx", "// links\n");
+  await app.commit("Links", "2026-12-02T10:00:00Z");
+  ({ shared } = await readChanges(await scanRepository(app.root)));
+  assert.equal(shared.get("/").file, "app/nav.tsx", "the root layout's nav is over every page");
+  assert.equal(shared.get("/dashboard").file, "app/nav.tsx");
+});

@@ -2,7 +2,8 @@
 // Router in code, a Supabase-style session kept in the browser's storage,
 // with the garden inside the app through the Vite plugin. The browser is
 // moved by the app itself: a visitor at a signed-in page is sent to /auth,
-// a signed-in account at /auth to /dashboard, and /old-pricing to /pricing.
+// a signed-in account at /auth to /dashboard, and /old-pricing to /pricing;
+// /friends draws first and sends a visitor away 400 ms later.
 // An address no route matches shows the app's own not-found screen. An
 // admin area, which only an admin's sign-in opens.
 import { spaFiles, writeApp } from "./site.mjs";
@@ -15,9 +16,11 @@ const routes = [
   { path: "/blog", title: "Blog", links: ["/blog/first-post"], component: "Blog" },
   { path: "/blog/:slug", title: "A post", links: ["/blog"], component: "Post" },
   { path: "/auth", title: "Sign in", component: "Auth" },
-  { path: "/dashboard", title: "Dashboard", links: ["/projects/42", "/settings", "/admin"], need: "member", component: "Dashboard" },
+  { path: "/dashboard", title: "Dashboard", links: ["/projects/42", "/settings", "/friends", "/admin"], need: "member", component: "Dashboard" },
   { path: "/projects/:id", title: "A project", links: ["/dashboard"], need: "member", component: "Project" },
   { path: "/settings", title: "Settings", links: ["/dashboard"], need: "member", component: "Settings" },
+  // Checks the session only after it has drawn: a visitor sees it a moment
+  { path: "/friends", title: "Friends", links: ["/dashboard"], need: "member", late: true, component: "Friends" },
   { path: "/admin", title: "Admin", links: ["/admin/users"], need: "admin", component: "Admin" },
   { path: "/admin/users", title: "Users", links: ["/admin"], need: "admin", component: "AdminUsers" },
 ];
@@ -66,18 +69,18 @@ export default {
   expected: {
     guest: {
       opened: ["/", "/auth", "/blog", "/blog/:slug", "/features", "/pricing"],
-      pending: ["/dashboard", "/old-pricing", "/projects/:id", "/settings"],
+      pending: ["/dashboard", "/friends", "/old-pricing", "/projects/:id", "/settings"],
       fallen: {},
       pot: [],
     },
     member: {
-      opened: ["/", "/blog", "/blog/:slug", "/dashboard", "/features", "/pricing", "/projects/:id", "/settings"],
+      opened: ["/", "/blog", "/blog/:slug", "/dashboard", "/features", "/friends", "/pricing", "/projects/:id", "/settings"],
       pending: ["/auth", "/old-pricing"],
       fallen: {},
       pot: [],
     },
     admin: {
-      opened: ["/", "/admin", "/admin/users", "/blog", "/blog/:slug", "/dashboard", "/features", "/pricing", "/projects/:id", "/settings"],
+      opened: ["/", "/admin", "/admin/users", "/blog", "/blog/:slug", "/dashboard", "/features", "/friends", "/pricing", "/projects/:id", "/settings"],
       pending: ["/auth", "/old-pricing"],
       fallen: {},
       pot: [],

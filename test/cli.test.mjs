@@ -6,8 +6,8 @@ import { mkdtemp, mkdir, writeFile, chmod, readdir, readFile, realpath, rm } fro
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawn } from "node:child_process";
-import { HELP, USAGE, main, parseArgs, runJson, setAsideText, shouldOpen, summaryLines, wantsLive } from "../src/cli.mjs";
-import { suitePaths } from "../src/suite-paths.mjs";
+import { HELP, USAGE, main, outFor, parseArgs, runJson, setAsideText, shouldOpen, summaryLines, wantsLive } from "../src/cli.mjs";
+import { defaultOut, suitePaths } from "../src/suite-paths.mjs";
 
 test("arguments: the repo, value flags, switches and defaults", () => {
   const o = parseArgs(["app", "--out", "/tmp/o", "--config", "roles.json"]);
@@ -312,4 +312,17 @@ test("a run kept for the live garden keeps its garden open, with the --config jo
   assert.ok(kept.garden.graph.roles.some((r) => r.name === "owner"), "with the journeys of --config");
   const plain = await run(opt, { progress: silent });
   assert.equal(plain.garden, undefined);
+});
+
+test("output folder: named after the repository, from an app below its root too, as the live hosts name it", async () => {
+  const repo = await mkdtemp(join(tmpdir(), "vg-mono-"));
+  await mkdir(join(repo, ".git"));
+  await mkdir(join(repo, "apps", "web"), { recursive: true });
+  assert.equal(await outFor(join(repo, "apps", "web")), defaultOut(repo));
+  assert.equal(await outFor(repo), defaultOut(repo));
+  // Outside git: the folder itself
+  const plain = await mkdtemp(join(tmpdir(), "vg-plain-"));
+  assert.equal(await outFor(plain), defaultOut(plain));
+  await rm(repo, { recursive: true, force: true });
+  await rm(plain, { recursive: true, force: true });
 });

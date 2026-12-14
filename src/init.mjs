@@ -1,6 +1,7 @@
 // `vibegarden init`: puts /vibegarden in the app's dev server. It finds the
 // app and its framework, adds the devDependency, and adds the plugin to
-// vite.config.* or writes the Next route file. It edits a config only when
+// vite.config.* or writes the Next route file and puts the bubble in the
+// Next root layout (withNextBubble). It edits a config only when
 // the change is one import and one entry in a plugins array it can read (or
 // a plugins array of its own where there is none), and writes a vite.config
 // only for an app Vite serves from its own index.html with no config;
@@ -239,6 +240,40 @@ export function withVitePlugin(text, file, { preview = false } = {}) {
   return { text: withImport(text.slice(0, at) + entry + text.slice(at)) };
 }
 
+// The bubble on a Next app's pages: two lines in the root layout, a
+// next/script element loaded only in development (a build leaves it out)
+// and its import. Returns { text } (null when the layout has it already)
+// or { reason } when the layout can't be changed safely: no single
+// </body>, or something else already named Script
+export const NEXT_BUBBLE_IMPORT = 'import Script from "next/script";';
+export const nextBubbleElement = (name = "Script") => `{process.env.NODE_ENV === "development" && <${name} src="/vibegarden/bubble.js" strategy="afterInteractive" />}`;
+export function withNextBubble(text) {
+  if (text.includes("/vibegarden/bubble.js")) return { text: null };
+  const bodies = text.split("</body>").length - 1;
+  if (bodies !== 1) return { reason: bodies ? "it has more than one </body>" : "it has no </body>" };
+  const imported = /^import\s+(\w+)\s+from\s+["']next\/script["'];?[ \t]*$/m.exec(text)?.[1];
+  if (!imported && /\bScript\b/.test(text)) return { reason: "it already has something named Script" };
+  const name = imported ?? "Script";
+  // The element before </body>: on a line of its own when </body> is
+  let out = text.replace(/^([ \t]*)<\/body>/m, (whole, indent) => `${indent}  ${nextBubbleElement(name)}\n${whole}`);
+  if (out === text) out = text.replace("</body>", `${nextBubbleElement(name)}</body>`);
+  if (imported) return { text: out };
+  // The import after the last import statement, else after a directive
+  // ("use client") or at the top
+  const lines = out.split("\n");
+  let at = -1;
+  for (let i = 0; i < lines.length; i++) {
+    if (!/^import\b/.test(lines[i])) continue;
+    let end = i;
+    while (end < lines.length - 1 && !/["'];?\s*$/.test(lines[end])) end++;
+    at = end;
+    i = end;
+  }
+  if (at < 0) at = /^\s*["']use [a-z]+["'];?\s*$/.test(lines[0] ?? "") ? 0 : -1;
+  lines.splice(at + 1, 0, NEXT_BUBBLE_IMPORT);
+  return { text: lines.join("\n") };
+}
+
 // Next bundles dependencies in route handlers unless the config opts out:
 // serverExternalPackages, which Next 14 and older call
 // experimental.serverComponentsExternalPackages
@@ -375,6 +410,16 @@ export async function init(argv, { say = console.log, cwd = process.cwd(), run =
       return { changed: [] };
     }
     if (next !== text) writes.unshift({ path: config, text: next, said: `Set up ${shown(config)} for Vibegarden`, flag: name ? "w" : "wx" });
+    // The bubble, in the root layout: one that can't be changed safely is
+    // left alone, with the two lines to add, and the rest goes on
+    for (const file of ["layout.tsx", "layout.jsx", "layout.js", "layout.ts"]) {
+      const layout = join(dir, appDir, file), text = await optionalText(layout);
+      if (text === null) continue;
+      const edit = withNextBubble(text);
+      if (edit.reason) say([`Couldn't add the bubble to ${shown(layout)} safely: ${edit.reason}. Add these two lines yourself:`, "", `  ${NEXT_BUBBLE_IMPORT}`, `  ${nextBubbleElement()}   (just before </body>)`].join("\n"));
+      else if (edit.text) writes.push({ path: layout, text: edit.text, said: `Added the Vibegarden bubble to ${shown(layout)}` });
+      break;
+    }
   } else if (deps.vite || await configName(dir, VITE_CONFIGS)) {
     const name = await configName(dir, VITE_CONFIGS);
     if (!name && await exists(join(dir, "index.html"))) {
@@ -489,7 +534,7 @@ export async function init(argv, { say = console.log, cwd = process.cwd(), run =
     else say("Start your dev server: the Vibegarden bubble is in the bottom right corner of your app.");
   } else if (await opened(address)) {
     // A framework that renders its pages on the server (SvelteKit, React
-    // Router, Nuxt) has no bubble: the garden itself is opened
+    // Router, Nuxt) has no index.html of its own: the garden is opened
     say(`Opened the garden: ${address}`);
     return { changed: done, address };
   }

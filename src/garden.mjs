@@ -19,10 +19,10 @@
 // seen within a second and does the same, so nothing waits on a click.
 // A picture that failed for what may pass is tried again by itself, and
 // every failed page once more after a change to the code.
-import { readdir as listDir, stat } from "node:fs/promises";
+import { readdir as listDir, mkdir, readFile, rename, stat, writeFile } from "node:fs/promises";
 import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { scanRepository } from "./scan.mjs";
-import { buildGraph } from "./graph.mjs";
+import { buildGraph, routeResolver } from "./graph.mjs";
 import { areaOf } from "./journeys.mjs";
 import { loadSettings } from "./settings.mjs";
 import { defaultOut, suitePaths } from "./suite-paths.mjs";
@@ -34,6 +34,12 @@ import { isLocalUrl } from "./util.mjs";
 
 export const STAGES = { code: "Reading the code…" };
 export const SNAPSHOT_MS = 250;
+
+// Addresses for pattern pages from the person's own browsing (the bubble,
+// POST /vibegarden/seen): route → path, newest last, kept in the output
+// folder
+export const ADDRESSES_FILE = "addresses.json";
+const MAX_ADDRESSES = 200;
 
 // Paths that never change the garden: dependencies, version control and
 // build output
@@ -101,6 +107,9 @@ export function createGarden({
   }
   // Pictures asked for again, taken first in the next pass
   const first = new Set();
+  // Addresses the person's browser opened, for pattern pages no picture has
+  // one for (seenPath)
+  let addresses = new Map();
   // Pages that failed, wanted again after a change to the code, which may
   // have fixed them
   const stale = new Set();
@@ -201,7 +210,7 @@ export function createGarden({
   async function readCode(tl = null) {
     scan = await timed(tl, "routes", "Reading the routes", () => scanRepository(repo, { app, readdir }), (s) => `${s.routes.length} pages · ${s.filesScanned} files`);
     icon = await readIcon(scan.app ? join(repo, scan.app) : repo).catch(() => null);
-    changes = await timed(tl, "git", "Reading git history (last change, code behind)", () => readChanges(scan), (c) => `${c?.pages?.size ?? 0} pages dated · ${c?.behind?.size ?? 0} with code behind`);
+    changes = await timed(tl, "git", "Reading git history (last change, code behind)", () => readChanges(scan), (c) => `${c?.pages?.size ?? 0} pages dated · ${c?.behind?.size ?? 0} with code behind · ${c?.shared?.size ?? 0} with shared code`);
   }
 
   async function start(tl = timeline) {
@@ -215,6 +224,7 @@ export function createGarden({
     // The settings are in the app's folder, which reading the code finds
     await readSettings(tl);
     if (saved) { pictures = await saved; noteOpened(); }
+    if (out && takeOwnPictures) addresses = await readAddresses();
     if (gen !== generation) return graph;
     build();
     step(tl, "tree", "Tree drawn (pages)", { mark: true });
@@ -294,7 +304,7 @@ export function createGarden({
       // A sign-in saved during this pass ends it: what is left is taken in
       // the next pass, with the new sign-in
       const epoch = signinEpoch, outdated = () => epoch !== signinEpoch;
-      const wanted = wantedPictures(graph, pictures, { roles: ["guest", ...Object.keys(sessions)].filter((r) => accounts.has(r) || r === "guest"), again: stale, sessionAt });
+      const wanted = wantedPictures(graph, pictures, { roles: ["guest", ...Object.keys(sessions)].filter((r) => accounts.has(r) || r === "guest"), again: stale, sessionAt, shared: changes?.shared, addresses });
       const asked = (t) => Number(!first.has(pictureKey(t.role, t.path)));
       const targets = wanted.sort((a, b) => asked(a) - asked(b));
       first.clear();
@@ -374,6 +384,10 @@ export function createGarden({
         },
       });
       desktop?.done(lapsText(laps, laps.length, laps.length));
+      // A link one journey followed gives its address to the same pattern
+      // page in a journey that had none: one more pass takes it there
+      const gotAddress = targets.some((t) => !t.url && !pictures.has(pictureKey(t.role, t.path)) && [...pictures.values()].some((p) => p.path === t.path && p.status === "captured" && p.url));
+      if (gotAddress && !gone()) { log("pictures: a pattern page has an address from another journey"); again = true; }
       await writing;
       if (!gone()) step(tl, "pictures-done", "Pictures done", { mark: true });
     })().catch((error) => {
@@ -475,6 +489,7 @@ export function createGarden({
     settings = {};
     settingProblems = [];
     pictures = new Map();
+    addresses = new Map();
     openedOnce.clear();
     stale.clear();
     pictureStage = null;
@@ -539,8 +554,43 @@ export function createGarden({
     if (!retakePages(broken)) { publish(); schedulePictures(0); }
   }
 
+  // ---- Addresses from the person's own browsing ----
+  async function readAddresses() {
+    try {
+      const kept = JSON.parse(await readFile(join(out, ADDRESSES_FILE), "utf8"));
+      return new Map(Object.entries(kept ?? {}).filter(([route, path]) => typeof route === "string" && typeof path === "string" && route.includes(":") && path.startsWith("/")));
+    } catch { return new Map(); }
+  }
+  let addressesWrite = Promise.resolve();
+  function writeAddresses() {
+    const text = JSON.stringify(Object.fromEntries(addresses)) + "\n", file = join(out, ADDRESSES_FILE), tmp = `${file}.${process.pid}.tmp`;
+    addressesWrite = addressesWrite.then(() => mkdir(out, { recursive: true })).then(() => writeFile(tmp, text).then(() => rename(tmp, file))).catch((error) => log(`addresses: couldn't save: ${error.message}`, "error"));
+    return addressesWrite;
+  }
+  // A page the person opened in their own browser (the bubble): its path
+  // is kept when it fills a pattern page of the tree that no picture has
+  // an address for, in any journey, and the next pass takes it. Returns
+  // whether it was kept
+  function seenPath(path) {
+    if (closed || !graph || !scan || !out || !takeOwnPictures || typeof path !== "string") return false;
+    if (!path.startsWith("/") || path.startsWith("//") || path.length > 2000 || /[?#\s]/.test(path)) return false;
+    const at = path.replace(/\/+$/, "") || "/";
+    const route = routeResolver(scan.routes)(at);
+    if (route === at || !route.includes(":") || addresses.get(route) === at) return false;
+    if (!graph.nodes.some((n) => n.type === "page" && n.path === route)) return false;
+    if ([...pictures.values()].some((p) => p.path === route && p.status === "captured")) return false;
+    addresses.delete(route);
+    addresses.set(route, at);
+    while (addresses.size > MAX_ADDRESSES) addresses.delete(addresses.keys().next().value);
+    log(`address seen: ${at} for ${route}`);
+    writeAddresses();
+    schedulePictures(0);
+    return true;
+  }
+
   return {
     start() { started ??= start(); return started; },
+    seenPath,
     retakePages,
     signedIn,
     changed,
@@ -579,7 +629,7 @@ export function createGarden({
     get picturing() { return picturing; },
     get graph() { return graph; },
     get stage() { return shownStage(); },
-    get state() { return { scan, settings, paths, lastChanges: changes?.pages, behindChanges: changes?.behind }; },
+    get state() { return { scan, settings, paths, lastChanges: changes?.pages, behindChanges: changes?.behind, sharedChanges: changes?.shared, addresses: new Map(addresses) }; },
     close() { closed = true; clearTimeout(timer); clearTimeout(pictureTimer); clearInterval(sessionsTimer); timer = null; subscribers.clear(); },
   };
 }

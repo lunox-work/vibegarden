@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createServer } from "node:http";
 import { execFileSync } from "node:child_process";
-import { mkdtemp, mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createGarden } from "../src/garden.mjs";
@@ -225,6 +225,29 @@ test("wanted: pages with no picture, or whose code changed after their picture",
   assert.deepEqual(wantedPictures(g, new Map(), { roles: ["guest", "member"], max: 2 }).map((t) => `${t.role} ${t.path}`), ["guest /", "guest /fresh", "member /m"]);
 });
 
+test("wanted for shared code: a picture older than the code its page shows but doesn't own, after the pages wanted for their own", () => {
+  const g = graphOf(
+    pageNode("/", { lastChange: { at: at(1) } }),
+    pageNode("/about", { lastChange: { at: at(30) } }), // its own code changed
+    pageNode("/pricing", { lastChange: { at: at(1) } }),
+    pageNode("/terms", { lastChange: { at: at(1) } }),
+  );
+  const shared = new Map([["/", { at: at(20) }], ["/pricing", { at: at(20) }], ["/terms", { at: at(5) }]]);
+  const p = pics(captured("/"), captured("/about"), captured("/pricing"), captured("/terms"));
+  assert.deepEqual(wantedPictures(g, p, { shared }).map((t) => t.path), ["/about", "/", "/pricing"], "own changes first; /terms was pictured after its shared change");
+  assert.deepEqual(wantedPictures(g, p).map((t) => t.path), ["/about"], "without shared dates, as before");
+  assert.deepEqual(wantedPictures(g, p, { shared, max: 2 }).map((t) => t.path), ["/about", "/"], "the cap keeps own changes first");
+});
+
+test("a pattern page's address: its own picture's, else another journey's, else the person's own browsing", () => {
+  const member = (path) => pageNode(path, { id: `route:member:${path}`, role: "member" });
+  const g = { roles: [{ name: "guest", kind: "account" }, { name: "member", kind: "account" }], edges: [], nodes: [pageNode("/events/:id"), member("/events/:id"), pageNode("/teams/:slug"), member("/teams/:slug")] };
+  const p = new Map([[pictureKey("member", "/events/:id"), { role: "member", ...captured("/events/:id", { url: "http://localhost:5210/events/42" }) }]]);
+  const addresses = new Map([["/teams/:slug", "/teams/blue"], ["/events/:id", "/events/7"]]);
+  const wanted = wantedPictures(g, p, { roles: ["guest", "member"], addresses }).map((t) => `${t.role} ${t.path} ${t.url}`);
+  assert.deepEqual(wanted, ["guest /events/:id /events/42", "guest /teams/:slug /teams/blue", "member /teams/:slug /teams/blue"]);
+});
+
 // A stand-in browser: every target captured, each with a small file
 function fakeBrowser(calls) {
   return async ({ targets, out, onPicture, onProgress }) => {
@@ -338,6 +361,76 @@ test("an edited page is pictured again; the others keep theirs", async (t) => {
   await g.changed([join(repo, "src/pages/B.tsx")]);
   await settle(g);
   assert.deepEqual(calls, [["/", "/pricing"], ["/pricing"]]);
+});
+
+test("an edit to the app's frame retakes every page, after the edited page's own", async (t) => {
+  const { repo, out } = await fixture(t);
+  const git = (...args) => execFileSync("git", args, { cwd: repo, stdio: "ignore" });
+  git("init", "-q"); git("add", "."); git("-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-qm", "first");
+  const calls = [];
+  const g = createGarden({ repo, out, appUrl: await appServer(t), pictures: true, takePictures: fakeBrowser(calls), throttleMs: 0, pictureDelayMs: 0 });
+  t.after(() => g.close());
+  await g.start();
+  await settle(g);
+  await new Promise((r) => setTimeout(r, 20));
+  // App.tsx imports both pages: a header there is on every page
+  await writeFile(join(repo, "src/App.tsx"), (await readFile(join(repo, "src/App.tsx"), "utf8")) + "// a header\n");
+  await g.changed([join(repo, "src/App.tsx")]);
+  await settle(g);
+  assert.deepEqual(calls, [["/", "/pricing"], ["/", "/pricing"]]);
+  // Both at once: Pricing's own page and the frame; Pricing goes first
+  await new Promise((r) => setTimeout(r, 20));
+  await writeFile(join(repo, "src/App.tsx"), (await readFile(join(repo, "src/App.tsx"), "utf8")) + "// a footer\n");
+  await new Promise((r) => setTimeout(r, 20));
+  await writeFile(join(repo, "src/pages/B.tsx"), "export default function B() { return 'Plans'; }\n");
+  await g.changed([join(repo, "src/App.tsx"), join(repo, "src/pages/B.tsx")]);
+  await settle(g);
+  assert.deepEqual(calls.at(-1), ["/pricing", "/"]);
+});
+
+test("an address the person's browser opened fills a pattern page no picture has one for, and is kept", async (t) => {
+  const { repo, out } = await fixture(t);
+  await writeFile(join(repo, "src/App.tsx"), 'import { Routes, Route } from "react-router-dom";\nimport A from "./pages/A";\nimport B from "./pages/B";\nexport const App = () => (<Routes>\n  <Route path="/" element={<A />} />\n  <Route path="/events/:id" element={<B />} />\n</Routes>);\n');
+  // As the real browser does: a page with no address waits for one
+  const calls = [], fake = fakeBrowser([]);
+  const takePictures = (o) => { const targets = o.targets.filter((t) => t.url); calls.push(targets.map((t) => t.url)); return fake({ ...o, targets }); };
+  const g = createGarden({ repo, out, appUrl: await appServer(t), pictures: true, takePictures, throttleMs: 0, pictureDelayMs: 0 });
+  t.after(() => g.close());
+  await g.start();
+  await settle(g);
+  assert.deepEqual(calls, [["/"]], "the pattern page has no address yet");
+  assert.equal(g.seenPath("/"), false, "a plain page needs none");
+  assert.equal(g.seenPath("/nowhere/1"), false, "not a page of the tree");
+  assert.equal(g.seenPath("/events/42?token=x"), false, "never a query");
+  assert.equal(g.seenPath("/events/42/"), true);
+  await settle(g);
+  assert.deepEqual(calls.at(-1), ["/events/42"]);
+  assert.equal(g.seenPath("/events/43"), false, "a picture has its address now");
+  assert.deepEqual(JSON.parse(await readFile(join(out, "addresses.json"), "utf8")), { "/events/:id": "/events/42" });
+});
+
+test("a link one journey followed gives the same pattern page its address in another, in the next pass", async (t) => {
+  const { repo, out } = await fixture(t);
+  await writeFile(join(repo, "src/App.tsx"), 'import { Routes, Route } from "react-router-dom";\nimport A from "./pages/A";\nimport B from "./pages/B";\nexport const App = () => (<Routes>\n  <Route path="/" element={<A />} />\n  <Route path="/events/:id" element={<B />} />\n</Routes>);\n');
+  const was = process.env.VIBEGARDEN_SESSIONS;
+  process.env.VIBEGARDEN_SESSIONS = join(out, "..", "sessions");
+  t.after(() => { if (was === undefined) delete process.env.VIBEGARDEN_SESSIONS; else process.env.VIBEGARDEN_SESSIONS = was; });
+  await mkdir(join(out, "..", "sessions", "app"), { recursive: true });
+  await writeFile(join(out, "..", "sessions", "app", "member.json"), JSON.stringify({ cookies: [], origins: [] }));
+  // Member's home links to an event; Visitor's doesn't
+  const calls = [], fake = fakeBrowser([]);
+  const takePictures = (o) => {
+    const targets = o.targets.map((t) => (t.role === "member" && !t.url ? { ...t, url: "/events/42" } : t)).filter((t) => t.url);
+    calls.push(targets.map((t) => `${t.role} ${t.url}`));
+    return fake({ ...o, targets });
+  };
+  const g = createGarden({ repo, out, appUrl: await appServer(t), pictures: true, takePictures, throttleMs: 0, pictureDelayMs: 0 });
+  t.after(() => g.close());
+  await g.start();
+  await settle(g);
+  for (let i = 0; i < 200 && calls.length < 2; i++) await new Promise((r) => setTimeout(r, 5));
+  await settle(g);
+  assert.deepEqual(calls, [["guest /", "member /", "member /events/42"], ["guest /events/42"]]);
 });
 
 // A small app: a home page linking to a record and About, a moved address,
@@ -509,6 +602,32 @@ test("in a real browser: a page that sends the browser to a sign-in form says so
   t.after(() => rm(out, { recursive: true, force: true }));
   const got = await takePictures({ baseUrl: `http://127.0.0.1:${server.address().port}`, targets: [{ role: "guest", path: "/profile", url: "/profile" }], out, routes: [{ path: "/profile" }, { path: "/login" }] });
   assert.deepEqual(got.map((e) => [e.status, e.landed, e.signin]), [["redirected", "/login", true]]);
+});
+
+test("in a real browser: a page that checks its session after it rendered and sends a visitor to sign in is not pictured", { timeout: 60000 }, async (t) => {
+  const html = (body) => `<!doctype html><html><head><title>t</title></head><body>${body}</body></html>`;
+  const signIn = '<h1>Sign in</h1><input type="email"><input type="password">';
+  const server = createServer((req, res) => {
+    res.writeHead(200, { "content-type": "text/html" });
+    const page = {
+      // Rendered, then sent away 400 ms later: a full load and a history move
+      "/friends": html(`<h1>Friends</h1><script>setTimeout(() => location.assign("/login"), 400)</script>`),
+      "/games": html(`<h1>Games</h1><script>setTimeout(() => { history.replaceState(null, "", "/login"); document.body.innerHTML = ${JSON.stringify(signIn)}; }, 400)</script>`),
+      "/login": html(signIn),
+    }[req.url];
+    res.end(page ?? html("<h1>Home</h1>"));
+  });
+  await new Promise((done) => server.listen(0, "127.0.0.1", done));
+  t.after(() => server.close());
+  const out = await mkdtemp(join(tmpdir(), "vibegarden-pictures-out-"));
+  t.after(() => rm(out, { recursive: true, force: true }));
+  const targets = ["/friends", "/games", "/"].map((path) => ({ role: "guest", path, url: path }));
+  const got = await takePictures({ baseUrl: `http://127.0.0.1:${server.address().port}`, targets, out, routes: [{ path: "/" }, { path: "/friends" }, { path: "/games" }, { path: "/login" }] });
+  const by = Object.fromEntries(got.map((e) => [e.path, e]));
+  assert.deepEqual([by["/friends"].status, by["/friends"].landed, by["/friends"].signin], ["redirected", "/login", true]);
+  assert.deepEqual([by["/games"].status, by["/games"].landed, by["/games"].signin], ["redirected", "/login", true]);
+  assert.equal(by["/"].status, "captured", "a page that stays is pictured");
+  assert.deepEqual((await readdir(join(out, "shots"))).filter((f) => f.endsWith(".jpg")).length, 1, "no picture kept of a page that left");
 });
 
 function smallApp(t) {

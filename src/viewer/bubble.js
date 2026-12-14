@@ -16,6 +16,13 @@
 // with the bubble hidden in the tab; never in a driven browser, in the
 // garden's live frame, or in a frame of any kind.
 // Spec: docs/specs/2026-12-14-fewer-clicks-design.md
+//
+// And it tells the garden which page the person opened, by its path alone
+// (never the query or the hash): an address for a pattern page
+// (/events/:id) no picture has one for (src/host/seen.mjs). On the same
+// terms as the sign-in, and only where status.json says where to tell it
+// (never in a builder's preview).
+// Spec: docs/specs/2026-12-14-pictures-and-bubble-design.md
 // (The changes recorded before and after, the broken tests and the first
 // prompt to try are set aside with the rest: stash/README.md)
 (() => {
@@ -28,7 +35,7 @@
   if (window.__vibegardenFrame) return;
   const base = new URL(".", script.src);
   const driven = read("localStorage", "vibegarden:bubble") !== "show" && (navigator.webdriver || window.Cypress);
-  if (!driven && window.top === window && !window.__vibegardenHands) { window.__vibegardenHands = true; handOver(base); }
+  if (!driven && window.top === window && !window.__vibegardenHands) { window.__vibegardenHands = true; handOver(base); tellSeen(base); }
   if (driven) return;
   if (read("sessionStorage", "vibegarden:bubble") === "hidden") return;
   customElements.define("vibegarden-bubble", class extends HTMLElement {});
@@ -117,6 +124,34 @@ h2{margin:0 6px 2px;font-weight:400;font-size:19px;line-height:1.2}
   const mount = () => { document.body.append(host); refresh(); };
   if (document.body) mount();
   else addEventListener("DOMContentLoaded", mount, { once: true });
+
+  // The page the person is on, told to the garden when it opens and when
+  // the app moves to another path (looked at every 2 s, and on Back)
+  function tellSeen(base) {
+    let told = null, where = null;
+    async function tell() {
+      const path = location.pathname;
+      if (path === told || document.visibilityState !== "visible" || path.startsWith(base.pathname)) return;
+      told = path;
+      if (!where) {
+        try {
+          const r = await fetch(new URL("status.json", base), { cache: "no-store" });
+          where = r.ok ? (await r.json())?.seen ?? null : null;
+        } catch {}
+        if (!where) { told = null; return; }
+      }
+      try {
+        const r = await fetch(new URL(where.url, location.origin), { method: "POST", headers: { "content-type": "application/json", [where.header]: where.token }, body: JSON.stringify({ path }) });
+        // Read to its end, so the request is over for the page too
+        await r.arrayBuffer().catch(() => {});
+        // A dev server restarted under the tab: a new token next time
+        if (r.status === 403) { where = null; told = null; }
+      } catch { told = null; }
+    }
+    setInterval(tell, 2000);
+    addEventListener("popstate", () => { tell(); });
+    tell();
+  }
 
   // This browser's sign-in, handed to the garden. What a sign-in is made of
   // is read as the garden's page reads it (borrowKept, sessionNamed in

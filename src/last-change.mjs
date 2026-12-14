@@ -15,7 +15,7 @@ import { promisify } from "node:util";
 import ts from "typescript";
 import { resolveImport } from "./routes/imports.mjs";
 import { backendParts, pageParts } from "./behind.mjs";
-import { SOURCE } from "./source-files.mjs";
+import { SOURCE, isSource } from "./source-files.mjs";
 
 const exec = promisify(execFile);
 const MAX_COMMITS = 5000, TIMEOUT_MS = 3000;
@@ -51,7 +51,10 @@ export function commitUrl(remote, commit) {
 
 // The files each route owns, as paths relative to the app folder. The map's
 // `reached` is every file any page reaches, its own or shared
-export async function pageFiles(ctx, routes, prefix = "") {
+// The files a file imports that are in the app, resolved, cached per ctx
+const importCache = new WeakMap();
+function importsReader(ctx) {
+  if (importCache.has(ctx)) return importCache.get(ctx);
   const fileSet = new Set(ctx.files);
   const has = (f) => fileSet.has(f);
   const imports = new Map();
@@ -67,6 +70,13 @@ export async function pageFiles(ctx, routes, prefix = "") {
     }
     return imports.get(file);
   }
+  const reader = { has, importsOf };
+  importCache.set(ctx, reader);
+  return reader;
+}
+
+export async function pageFiles(ctx, routes, prefix = "") {
+  const { has, importsOf } = importsReader(ctx);
   const strip = (f) => (prefix && f.startsWith(prefix) ? f.slice(prefix.length) : f);
   const reach = new Map(), reachedBy = new Map();
   for (const route of routes) {
@@ -83,7 +93,71 @@ export async function pageFiles(ctx, routes, prefix = "") {
     if (files.size) owned.set(path, [...files]);
   }
   owned.reached = new Set(reachedBy.keys());
+  // What each page reaches, its own files and the rest (sharedFiles)
+  owned.reach = new Map([...reach].map(([path, { own, seen }]) => [path, { own, seen }]));
   return owned;
+}
+
+// Layouts by their framework's name. Each is over the pages below its
+// folder: Next.js layout and template files (under app/, src/app/), the
+// pages router's _app and _document, React Router's and Remix's app/root,
+// TanStack's routes/__root, SvelteKit's +layout. Nuxt's app.vue and
+// layouts/ are over every page
+const LAYOUT = /(?:^|\/)(?:(?:src\/)?app\/(?:.*\/)?(?:layout|template)|(?:src\/)?pages\/_(?:app|document)|app\/root|routes\/__root)\.[cm]?[jt]sx?$|(?:^|\/)\+layout(?:\.server)?\.(?:svelte|[jt]s)$/;
+const EVERY_PAGE_LAYOUT = /^(?:app\.vue|layouts\/[^/]+\.vue)$/;
+// Style config every page shows
+const STYLE_CONFIG = /^(?:tailwind|postcss)\.config\.[cm]?[jt]s$/;
+
+// The code each page shows but doesn't own, for its pictures alone: what
+// it reaches that another page reaches too (a card on two pages); the
+// app's frame, the files that import a page's own file (App.tsx, main.tsx)
+// with what they import that no page reaches (a layout, its header, the
+// global CSS); its layouts by name with what they import that no page
+// reaches; and the style config. Never a backend part's file (that is
+// the code behind). owned: pageFiles' map; parts: backendParts'.
+// Route path → [files], app-relative
+export async function sharedFiles(ctx, owned, parts = []) {
+  const { importsOf } = importsReader(ctx);
+  const reach = owned.reach ?? new Map();
+  const ownedFiles = new Set([...owned.values()].flat()), partFiles = new Set(parts.flatMap((p) => p.files ?? []));
+  const pageOwn = new Set([...reach.values()].flatMap((r) => r.own));
+  const reached = owned.reached ?? new Set();
+  const sources = ctx.files.filter(isSource);
+  // Who imports each file
+  const importers = new Map();
+  for (const file of sources) for (const target of await importsOf(file)) {
+    if (!importers.has(target)) importers.set(target, []);
+    importers.get(target).push(file);
+  }
+  // The files reached from some starting files, not through a page's
+  const below = async (start) => {
+    const seen = new Set(start), queue = [...start];
+    while (queue.length) for (const next of await importsOf(queue.shift())) if (!seen.has(next) && !pageOwn.has(next)) { seen.add(next); queue.push(next); }
+    return seen;
+  };
+  const notPages = (files) => [...files].filter((f) => !ownedFiles.has(f) && !partFiles.has(f) && !reached.has(f));
+  // The app's frame: every file that imports a page's own file, at any depth
+  const above = new Set(), queue = [...pageOwn];
+  while (queue.length) for (const from of importers.get(queue.shift()) ?? []) if (!above.has(from) && !pageOwn.has(from)) { above.add(from); queue.push(from); }
+  const frame = new Set([...[...above].filter((f) => !ownedFiles.has(f) && !partFiles.has(f)), ...notPages(await below(above))]);
+  for (const f of ctx.files) if (STYLE_CONFIG.test(f)) frame.add(f);
+  // Each layout, over the pages whose own files are below its folder
+  const layouts = [];
+  for (const file of ctx.files) if ((LAYOUT.test(file) || EVERY_PAGE_LAYOUT.test(file)) && !ownedFiles.has(file) && !partFiles.has(file)) {
+    const folder = EVERY_PAGE_LAYOUT.test(file) ? "" : file.slice(0, file.lastIndexOf("/") + 1);
+    layouts.push({ folder, files: [file, ...notPages(await below([file]))] });
+  }
+  const shared = new Map();
+  for (const [path, files] of owned) {
+    const { own = [], seen = new Set() } = reach.get(path) ?? {};
+    const mine = new Set(files);
+    const list = new Set(frame);
+    for (const f of seen) if (!mine.has(f) && !partFiles.has(f)) list.add(f);
+    for (const layout of layouts) if (own.some((f) => f.startsWith(layout.folder))) for (const f of layout.files) list.add(f);
+    for (const f of mine) list.delete(f);
+    if (list.size) shared.set(path, [...list].sort());
+  }
+  return shared;
 }
 
 // Commits newest first, each with the files it touched among `paths`.
@@ -141,11 +215,13 @@ export async function readLastChanges(scan, options) {
 // Both dates for each page: `pages`, route path → lastChange, the newest
 // change to the page's own files; `behind`, route path → the newest change
 // to the backend parts its own files call (src/behind.mjs), with `through`
-// naming the part. Empty maps outside git or on any failure
+// naming the part; `shared`, route path → the newest change to the code the
+// page shows but doesn't own (sharedFiles), for its pictures alone. Empty
+// maps outside git or on any failure
 export async function readChanges(scan, { timeoutMs = TIMEOUT_MS } = {}) {
-  const pages = new Map(), behind = new Map();
+  const pages = new Map(), behind = new Map(), shared = new Map();
   const ctx = scan?.ctx;
-  if (!ctx) return { pages, behind };
+  if (!ctx) return { pages, behind, shared };
   const deadline = Date.now() + timeoutMs;
   try {
     const dir = ctx.root, prefix = scan.app ? `${scan.app}/` : "";
@@ -156,8 +232,9 @@ export async function readChanges(scan, { timeoutMs = TIMEOUT_MS } = {}) {
     ]);
     const parts = await backendParts(ctx, owned.reached);
     const calls = await pageParts(ctx, owned, parts);
-    const all = [...new Set([...owned.values(), ...parts.map((p) => p.files)].flat())].sort();
-    if (!all.length) return { pages, behind };
+    const sharedOf = await sharedFiles(ctx, owned, parts);
+    const all = [...new Set([...owned.values(), ...parts.map((p) => p.files), ...sharedOf.values()].flat())].sort();
+    if (!all.length) return { pages, behind, shared };
     const dirty = await uncommittedFiles(dir, repoPrefix.trim(), Math.max(1, deadline - Date.now()));
     const fileTimes = new Map();
     await Promise.all(all.filter((f) => dirty.has(f)).map(async (f) => {
@@ -194,8 +271,12 @@ export async function readChanges(scan, { timeoutMs = TIMEOUT_MS } = {}) {
       }
       if (best) behind.set(path, best);
     }
+    for (const [path, files] of sharedOf) {
+      const change = newest(files);
+      if (change) shared.set(path, { at: change.at, file: change.file });
+    }
   } catch {
-    return { pages: new Map(), behind: new Map() };
+    return { pages: new Map(), behind: new Map(), shared: new Map() };
   }
-  return { pages, behind };
+  return { pages, behind, shared };
 }

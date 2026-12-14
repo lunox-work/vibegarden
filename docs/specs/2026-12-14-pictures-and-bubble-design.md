@@ -1,6 +1,6 @@
 # Pictures that keep up, and the bubble on every dev server
 
-Status: proposed 14 December 2026.
+Status: built 14 December 2026 (unreleased): all five parts. A link from another journey gives its address in the next pass, which starts at once, not in the pass under way.
 
 The aim: a live garden's pictures follow what the person sees in their app, and the bubble is on the app's pages whichever dev server serves them. It closes the picture and bubble gaps in [known issues](../known-issues.md): shared code that retakes no page, pattern pages pictured only by a link, a picture taken before a sign-in redirect, a bubble on Vite alone, and a monorepo's two output folders. Owner and Collaborator journeys stay unpictured: picturing them would rest on a guess about who owns a record.
 
@@ -32,7 +32,7 @@ The lab's earlier app (`/friends`, `/host-game`, `/my-games`) is the case. The S
 
 A pattern page (`/events/:id`) is pictured only at a real address. Today that comes from a link on a page the same journey pictured, in the same pass, or from its own earlier picture. Two more sources:
 
-**Across journeys.** A link found in one journey gives its address to the same pattern page in every other journey: in the pass under way (one registry of found addresses for the pass, each journey's waiting pages listening to it) and in the next (`wantedPictures` takes the address of any journey's picture of that path, its own first). Each journey opens it with its own sign-in, and what it sees there is its own evidence: Visitor may be stopped at sign-in where Member got in.
+**Across journeys.** A link found in one journey gives its address to the same pattern page in every other journey: `wantedPictures` takes the address of any journey's captured picture of that path, its own first, and a pass that gave a journey's link to a pattern page another journey had none for takes one more pass at once. (Sharing addresses between journeys inside one pass would keep a journey's browser open waiting on the others; the pass after costs a second.) Each journey opens it with its own sign-in, and what it sees there is its own evidence: Visitor may be stopped at sign-in where Member got in.
 
 **The person's own browsing.** The bubble is on every page the person opens in their own browser. It sends the page's path (`location.pathname` alone: never the query or the hash, which can hold tokens) to `POST /vibegarden/seen`, when it loads and when the path changes (looked at every 2 s, and on `popstate`). The host:
 
@@ -40,7 +40,7 @@ A pattern page (`/events/:id`) is pictured only at a real address. Today that co
 - matches the path against the routes (`routeResolver`), and keeps it only when it fills a pattern page that has no address in any journey: kept in `<out>/addresses.json` (route → the path, the newest kept), at most 200 routes;
 - schedules a pass when it kept one.
 
-`wantedPictures` takes these addresses after the pictures'. Never in a builder's preview, under automation, in the garden's live frame or in any frame, as the bubble's sign-in hand-over. Nothing is said: the page comes into leaf.
+`wantedPictures` takes these addresses after the captured pictures' and before one where a picture failed (a record since removed, perhaps). Never in a builder's preview, under automation, in the garden's live frame or in any frame, as the bubble's sign-in hand-over. Nothing is said: the page comes into leaf.
 
 ## 4. The bubble on every dev server
 

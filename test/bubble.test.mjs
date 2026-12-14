@@ -197,3 +197,61 @@ test("the bubble hands this browser's sign-in to the garden while one is wanted:
   await settle();
   assert.equal(took.length, 0);
 });
+
+test("the bubble tells the garden which page the person opened, by its path alone; never driven, framed, or where status.json gives nowhere to tell it", async (t) => {
+  const { createServer } = await import("node:http");
+  const { readFile } = await import("node:fs/promises");
+  const script = await readFile(new URL("../src/viewer/bubble.js", import.meta.url), "utf8");
+  let told = [], where = true;
+  const server = createServer(async (req, res) => {
+    const send = (type, body) => { res.writeHead(200, { "content-type": type, "cache-control": "no-store" }); res.end(body); };
+    if (req.url === "/vibegarden/bubble.js") return send("text/javascript", script);
+    if (req.url === "/vibegarden/status.json") return send("application/json", JSON.stringify({ pages: 3, ...(where ? { seen: { url: "/vibegarden/seen", header: "x-vibegarden-seen", token: "tok" } } : {}) }));
+    if (req.url === "/vibegarden/seen" && req.method === "POST") {
+      let text = "";
+      for await (const chunk of req) text += chunk;
+      told.push({ token: req.headers["x-vibegarden-seen"], ...JSON.parse(text) });
+      return send("application/json", JSON.stringify({ ok: true, kept: false }));
+    }
+    if (req.url === "/framed") return send("text/html", '<!doctype html><body><iframe src="/events/9"></iframe></body>');
+    send("text/html", '<!doctype html><body><p>the app</p><script src="/vibegarden/bubble.js" defer></script></body>');
+  });
+  await new Promise((done) => server.listen(0, "127.0.0.1", done));
+  t.after(() => server.close());
+  const base = `http://localhost:${server.address().port}`;
+  const browser = await launchBrowser();
+  t.after(() => browser.close());
+  const settle = () => new Promise((r) => setTimeout(r, 2600));
+
+  const driven = await browser.newPage();
+  await driven.goto(base + "/events/1");
+  await settle();
+  assert.deepEqual(told, [], "never in a driven browser");
+  await driven.close();
+
+  const context = await browser.newContext();
+  await context.addInitScript(() => localStorage.setItem("vibegarden:bubble", "show"));
+  const page = await context.newPage();
+  await page.goto(base + "/events/42?invite=secret#top");
+  await until(() => told.length >= 1);
+  assert.deepEqual(told, [{ token: "tok", path: "/events/42" }], "the path alone, never the query or the hash");
+  // The app moves to another page by itself, then Back
+  await page.evaluate(() => history.pushState(null, "", "/events/43"));
+  await until(() => told.length >= 2);
+  await page.goBack();
+  await until(() => told.length >= 3);
+  assert.deepEqual(told.map((x) => x.path), ["/events/42", "/events/43", "/events/42"]);
+
+  // In a frame: not told (only the top page, /framed, which is no app page here)
+  told = [];
+  await page.goto(base + "/framed");
+  await settle();
+  assert.deepEqual(told, []);
+
+  // A builder's preview: status.json gives nowhere to tell it
+  where = false;
+  const other = await context.newPage();
+  await other.goto(base + "/events/77");
+  await settle();
+  assert.deepEqual(told, []);
+});

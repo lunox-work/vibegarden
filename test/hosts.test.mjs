@@ -9,6 +9,7 @@ import { createServer as createVite, build as viteBuild } from "vite";
 import { createHost, isLoopbackAddress, isLoopbackHost, PREVIEW_NOTICE } from "../src/host/core.mjs";
 import { MEND_HEADER } from "../src/host/mend.mjs";
 import { TAKE_HEADER } from "../src/host/take.mjs";
+import { SEEN_HEADER } from "../src/host/seen.mjs";
 import { createGarden } from "../src/garden.mjs";
 import { savedRoles, SIGNIN_CANCELLED, SIGNIN_CLOSED } from "../src/signin.mjs";
 import { rm, stat } from "node:fs/promises";
@@ -17,7 +18,9 @@ import vibegarden from "../src/host/vite.mjs";
 import { GET } from "../src/host/next.mjs";
 import * as NEXT_PREVIEW from "../src/host/next-preview.mjs";
 import { startProxy } from "../src/host/proxy.mjs";
-import { init as realInit, installCommand, olderVersion, packageManager, vibegardenIn, withNextExternal, withVitePlugin } from "../src/init.mjs";
+import { BUBBLE_TAG, injectBubble, withBubble } from "../src/host/inject.mjs";
+import { gzipSync } from "node:zlib";
+import { init as realInit, installCommand, NEXT_BUBBLE_IMPORT, nextBubbleElement, olderVersion, packageManager, vibegardenIn, withNextBubble, withNextExternal, withVitePlugin } from "../src/init.mjs";
 import { fileURLToPath } from "node:url";
 import { tempFolder } from "./fixtures/folder.mjs";
 
@@ -159,13 +162,48 @@ test("status.json: how many pages the garden drew, under the same rules as the p
   assert.equal(answer.status, 200);
   assert.match(answer.headers["content-type"], /application\/json/);
   assert.equal(answer.headers["cache-control"], "no-store");
-  assert.deepEqual(JSON.parse(answer.body), { pages: 2 });
+  assert.deepEqual(JSON.parse(answer.body), { pages: 2, seen: { url: "/vibegarden/seen", header: SEEN_HEADER, token: host.seen.token } });
   assert.equal((await get(`${base}/vibegarden/status.json`, { host: "evil.example" })).status, 403);
-  // Preview mode reads it from any host, like the page
+  // Preview mode reads it from any host, like the page; nothing is seen there
   const preview = createHost({ repo: root, out, preview: true });
   t.after(() => preview.close());
+  await preview.garden.start();
+  assert.deepEqual(JSON.parse(await preview.handleWeb(new Request("http://abc.lovableproject.com/vibegarden/status.json")).then((r) => r.text())), { pages: 2 });
+  assert.equal(preview.route({ method: "POST", path: "/vibegarden/seen", host: "abc.lovableproject.com", address: "10.0.0.7" }).type, "not-allowed");
   assert.equal(preview.route({ method: "GET", path: "/vibegarden/status.json", host: "abc.lovableproject.com", address: "10.0.0.7" }).type, "status");
   assert.equal(preview.route({ method: "GET", path: "/vibegarden/bubble.js", host: "abc.lovableproject.com", address: "10.0.0.7" }).type, "bubble");
+});
+
+test("a page the person opened: kept for the garden with the token, from the app's origin, as JSON; the garden decides", async (t) => {
+  const root = await folder(t, APP);
+  const out = await folder(t, {});
+  const paths = [];
+  const garden = createGarden({ repo: root, out, pictures: false });
+  garden.seenPath = (path) => { paths.push(path); return path === "/events/42"; };
+  const host = createHost({ repo: root, out, garden });
+  const server = createServer((req, res) => { if (!host.handleNode(req, res)) { res.writeHead(404); res.end(); } });
+  await new Promise((done) => server.listen(0, "127.0.0.1", done));
+  t.after(() => { host.close(); server.close(); });
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const post = (body, headers = {}) => new Promise((done, fail) => {
+    const u = new URL(`${base}/vibegarden/seen`);
+    const req = request({ host: u.hostname, port: u.port, path: u.pathname, method: "POST", headers: { host: `localhost:${u.port}`, "content-type": "application/json", [SEEN_HEADER]: host.seen.token, ...headers } }, (res) => {
+      let text = "";
+      res.on("data", (c) => (text += c));
+      res.on("end", () => done({ status: res.statusCode, body: text ? JSON.parse(text) : null }));
+    });
+    req.on("error", fail);
+    req.end(typeof body === "string" ? body : JSON.stringify(body));
+  });
+  assert.deepEqual(await post({ path: "/events/42" }), { status: 200, body: { ok: true, kept: true } });
+  assert.deepEqual(await post({ path: "/" }), { status: 200, body: { ok: true, kept: false } });
+  assert.equal((await post({ path: "/events/1" }, { [SEEN_HEADER]: "wrong" })).status, 403);
+  assert.equal((await post({ path: "/events/1" }, { origin: "http://evil.example" })).status, 403);
+  assert.equal((await post({ path: "/events/1" }, { "content-type": "text/plain" })).status, 415);
+  assert.equal((await post("not json")).status, 400);
+  assert.equal((await post({ path: "x".repeat(3000) })).status, 413);
+  assert.equal((await get(`${base}/vibegarden/seen`, { host: "localhost" })).status, 405);
+  assert.deepEqual(paths, ["/events/42", "/"]);
 });
 
 test("status() counts each page once across journeys and says the stage before the first graph", async () => {
@@ -634,6 +672,73 @@ test("the live garden: pages and websockets pass through to the app; the garden 
   assert.equal((await get(`${proxy.address}/vibegarden/`)).status, 200, "the garden still answers");
 });
 
+test("the bubble on a page a server writes: before its last </body>, its length corrected; nothing else touched", async (t) => {
+  assert.equal(withBubble("<html><body><p>Hi</p></body></html>"), `<html><body><p>Hi</p>${BUBBLE_TAG}</body></html>`);
+  assert.equal(withBubble("<!doctype html><p>no body"), `<!doctype html><p>no body${BUBBLE_TAG}`);
+  assert.equal(withBubble(`<html><body>${BUBBLE_TAG}</body></html>`), null, "already there");
+  const page = "<!doctype html><html><body><h1>Caf\u00e9</h1></body></html>";
+  const answers = {
+    "/page": (res) => { res.writeHead(200, { "content-type": "text/html; charset=utf-8", "content-length": Buffer.byteLength(page) }); res.end(page); },
+    "/chunks": (res) => { res.setHeader("content-type", "text/html"); res.write("<html><body>"); res.write(Buffer.from("<p>streamed</p>")); res.end("</body></html>"); },
+    "/json": (res) => { res.writeHead(200, { "content-type": "application/json" }); res.end('{"a":1}'); },
+    "/gzip": (res) => { res.writeHead(200, { "content-type": "text/html", "content-encoding": "gzip" }); res.end(gzipSync(page)); },
+    "/same": (res) => { res.writeHead(304, { "content-type": "text/html" }); res.end(); },
+    "/fragment": (res) => { res.writeHead(200, { "content-type": "text/html" }); res.end("<li>one</li>"); },
+    "/big": (res) => { res.writeHead(200, { "content-type": "text/html" }); res.write("<html><body>"); res.end("x".repeat(2000) + "</body></html>"); },
+  };
+  const server = createServer((req, res) => { injectBubble(req, res, { max: 1000 }); answers[req.url](res); });
+  await new Promise((done) => server.listen(0, "127.0.0.1", done));
+  t.after(() => server.close());
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const html = { accept: "text/html,application/xhtml+xml,*/*;q=0.8" };
+  const got = await get(`${base}/page`, { headers: html });
+  assert.equal(got.body, page.replace("</body>", `${BUBBLE_TAG}</body>`));
+  assert.equal(Number(got.headers["content-length"]), Buffer.byteLength(got.body));
+  assert.equal((await get(`${base}/chunks`, { headers: html })).body, `<html><body><p>streamed</p>${BUBBLE_TAG}</body></html>`);
+  assert.equal((await get(`${base}/page`)).body, page, "a request that isn't a page's");
+  assert.equal((await get(`${base}/json`, { headers: html })).body, '{"a":1}');
+  assert.equal((await get(`${base}/gzip`, { headers: html })).headers["content-encoding"], "gzip");
+  const same = await get(`${base}/same`, { headers: html });
+  assert.deepEqual([same.status, same.body], [304, ""]);
+  assert.equal((await get(`${base}/fragment`, { headers: html })).body, "<li>one</li>");
+  assert.doesNotMatch((await get(`${base}/big`, { headers: html })).body, /bubble/, "too large to hold");
+});
+
+test("the proxy puts the bubble on the app's pages, asked for uncompressed, and on nothing else", async (t) => {
+  const root = await folder(t, APP);
+  const seen = [];
+  const app = createServer((req, res) => {
+    seen.push(req.headers["accept-encoding"] ?? null);
+    if (req.url === "/api") { res.writeHead(200, { "content-type": "application/json" }); res.end("{}"); return; }
+    res.writeHead(200, { "content-type": "text/html" });
+    res.end("<html><body><h1>App</h1></body></html>");
+  });
+  await new Promise((done) => app.listen(0, "127.0.0.1", done));
+  t.after(() => app.close());
+  const proxy = await startProxy({ dir: root, url: `http://localhost:${app.address().port}`, port: 0, out: join(root, "..", "out-proxy-bubble") });
+  t.after(() => proxy.close());
+  const page = await get(`${proxy.address}/pricing`, { headers: { accept: "text/html", "accept-encoding": "gzip, br" } });
+  assert.equal(page.body, `<html><body><h1>App</h1>${BUBBLE_TAG}</body></html>`);
+  assert.equal(seen[0], null, "the app is asked for the page uncompressed");
+  assert.equal((await get(`${proxy.address}/api`, { headers: { accept: "application/json", "accept-encoding": "gzip" } })).body, "{}");
+  assert.equal(seen[1], "gzip", "anything else as it came");
+});
+
+test("Vite: a page the server renders itself (no index.html of the app's own) carries the bubble", async (t) => {
+  const root = await folder(t, Object.fromEntries(Object.entries(APP).filter(([name]) => name !== "index.html")));
+  const out = await folder(t, {});
+  // As SvelteKit and React Router's framework mode do: their own middleware writes the page
+  const ssr = { name: "ssr", configureServer(server) { return () => server.middlewares.use((req, res) => { res.setHeader("content-type", "text/html"); res.end("<!doctype html><html><body><main>rendered</main></body></html>"); }); } };
+  const server = await createVite({ root, configFile: false, logLevel: "silent", plugins: [vibegarden({ out }), ssr], server: { port: 0, host: "127.0.0.1", strictPort: false } });
+  try {
+    await server.listen();
+    const base = `http://localhost:${server.httpServer.address().port}`;
+    assert.equal((await get(`${base}/events/42`, { headers: { accept: "text/html" } })).body, `<!doctype html><html><body><main>rendered</main>${BUBBLE_TAG}</body></html>`);
+  } finally {
+    await server.close();
+  }
+});
+
 // ---------- init ----------------------------------------------------------------------------------
 // Never a real browser, a real window or this machine's dev servers: each
 // test that wants them passes its own
@@ -792,6 +897,46 @@ test("init leaves an unusual vite.config alone and prints the lines; Next gets a
   said.length = 0;
   await init([], { cwd: plain, say: (l) => said.push(l) });
   assert.match(said.join("\n"), /Run `vibegarden` beside your dev server instead: it keeps the garden live\./);
+});
+
+test("init puts the bubble in a Next root layout, for development only; leaves a layout it can't read safely and prints the lines", async (t) => {
+  const layout = `import "./globals.css";
+
+export default function RootLayout({ children }: { children: React.ReactNode }) {
+  return (
+    <html lang="en">
+      <body>
+        {children}
+      </body>
+    </html>
+  );
+}
+`;
+  const next = await folder(t, { ...INSTALLED, "package.json": { name: "nb", dependencies: { next: "15" } }, "tsconfig.json": {}, "app/page.tsx": page, "app/layout.tsx": layout });
+  const said = [];
+  await init([], { cwd: next, say: (l) => said.push(l) });
+  const edited = await readFile(join(next, "app/layout.tsx"), "utf8");
+  assert.equal(edited, layout.replace('import "./globals.css";\n', `import "./globals.css";\n${NEXT_BUBBLE_IMPORT}\n`).replace("        {children}\n      </body>", `        {children}\n        ${nextBubbleElement()}\n      </body>`));
+  assert.ok(said.includes("Added the Vibegarden bubble to app/layout.tsx"), said.join("\n"));
+  assert.deepEqual((await init([], { cwd: next, say: () => {} })).changed, [], "a second run changes nothing");
+
+  // One line, a directive, an import of next/script already there
+  assert.equal(withNextBubble('"use client";\nexport default ({ children }) => <html><body>{children}</body></html>;\n').text,
+    `"use client";\n${NEXT_BUBBLE_IMPORT}\nexport default ({ children }) => <html><body>{children}${nextBubbleElement()}</body></html>;\n`);
+  assert.equal(withNextBubble('import S from "next/script";\nexport default () => <body><S src="/a.js" /></body>;\n').text,
+    `import S from "next/script";\nexport default () => <body><S src="/a.js" />${nextBubbleElement("S")}</body>;\n`);
+  // A multi-line import: after its end
+  assert.match(withNextBubble('import {\n  Inter,\n} from "next/font/google";\nexport default () => <body></body>;\n').text, /from "next\/font\/google";\nimport Script from "next\/script";\n/);
+  assert.deepEqual(withNextBubble("export default ({ children }) => children;\n"), { reason: "it has no </body>" });
+  assert.deepEqual(withNextBubble('import { Script } from "./script";\nexport default () => <body><Script /></body>;\n'), { reason: "it already has something named Script" });
+
+  const odd = "export default ({ children }) => <>{children}</>;\n";
+  const leftAlone = await folder(t, { ...INSTALLED, "package.json": { name: "nc", dependencies: { next: "15" } }, "app/page.tsx": page, "app/layout.js": odd });
+  said.length = 0;
+  const result = await init([], { cwd: leftAlone, say: (l) => said.push(l) });
+  assert.equal(await readFile(join(leftAlone, "app/layout.js"), "utf8"), odd);
+  assert.match(said.join("\n"), /Couldn't add the bubble to app\/layout\.js safely: it has no <\/body>\. Add these two lines yourself:/);
+  assert.ok(result.changed.some((f) => f.endsWith("route.js")), "the rest of the setup goes on");
 });
 
 test("init writes a vite.config for Vite's vanilla template; Next 14 gets its own key; Yarn Plug'n'Play counts as installed", async (t) => {
