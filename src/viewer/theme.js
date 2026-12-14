@@ -61,15 +61,11 @@ const PALETTE = {
   // read as red
   pot: ["#5d6a5a", "#6f7d6b"], potRim: ["#707d6c", "#87947f"], soil: ["#4a3d30", "#2e2620"],
   potShade: ["#46514a", "#4e594c"], potLit: ["#86917f", "#929e8c"],
-  // The garden's ground (fence.js), lit from the right: fences in weathered
-  // wood, the face in shade, the lit face, a post's cap and a rail's top
-  // edge, and the line under a rail, which also darkens a weathered plank
-  // and a post's foot; flagstones a shade off the paper, with the edge they
-  // show, a rim lit on the right and one in shade on the left, and their
-  // flecks; never green, which is the leaves'
-  fence: ["#8a7055", "#6f6456"], fenceLit: ["#b49770", "#94866f"], fenceTop: ["#dbc6a2", "#b7a98f"], fenceEdge: ["rgba(62,44,26,.5)", "rgba(0,0,0,.5)"],
-  // Tape round a journey that needs a sign-in (tape.js): ochre and ink,
-  // never green or red; the runs behind the tree in its shade
+  // The light the people beckon with (people.js): warm and pale on the
+  // lawn, never green or red
+  beckon: ["rgba(255,247,222,1)", "rgba(255,224,160,1)"],
+  // A journey that needs a sign-in: the padlock over its person
+  // (people.js), ochre and ink, never green or red, its underside in shade
   tape: ["#e2ab2c", "#c9982c"], tapeShade: ["#c08f22", "#a47b22"], tapeInk: ["#1f2a23", "#10160f"],
   // The garden's platform, a raised slab of turf: a lawn on top, lighter at
   // the back, with soft patches of light and shade, short blades all over
@@ -82,10 +78,15 @@ const PALETTE = {
   bedDeep: ["rgba(58,38,18,.2)", "rgba(0,0,0,.3)"], turfLit: ["#8ea65c", "#27371f"], turf: ["#728a48", "#1d2a19"],
   bedLip: ["rgba(236,244,206,.75)", "rgba(190,214,170,.18)"], lawnDark: ["#7f9a55", "#22321e"], lawnLit: ["#c7d796", "#3d5334"],
   grass0: ["#6f8c45", "#2f4a2a"], grass1: ["#86a352", "#3d5a33"], grass2: ["#9dba62", "#4b6a3d"], grass3: ["#b6cc7a", "#5c7c48"],
-  grassTip: ["#d3e09a", "#6f8f58"],
-  stone: ["#e0d9c8", "#5b635c"], stoneSide: ["#a29780", "#343b36"], stoneLit: ["rgba(252,248,238,.8)", "rgba(150,164,150,.45)"],
-  stoneShade: ["rgba(120,104,80,.45)", "rgba(0,0,0,.35)"], stoneEdge: ["rgba(90,78,60,.35)", "rgba(190,204,188,.16)"],
   liftShadow: ["rgba(31,42,35,.22)", "rgba(0,0,0,.5)"],
+  // The people round the one tree (people.js): a coat each in the blues,
+  // plum, ochre, violet and ink, never green or red; weathered trousers and
+  // shoes; skin and four hair colours. One who needs a sign-in is a slate
+  // silhouette, under an ochre padlock with a metal shackle
+  coatBlue: ["#4d6fa3", "#6a8cc4"], coatPlum: ["#7d4e72", "#a06d95"], coatOchre: ["#b9852f", "#cf9f4d"], coatViolet: ["#6657a3", "#8878c4"], coatInk: ["#3b4651", "#64717d"],
+  trousers: ["#3a434b", "#2b333a"], shoe: ["#2b2622", "#1d1a17"], skin: ["#e0b593", "#c49b7b"],
+  hair0: ["#4a392c", "#3a2d23"], hair1: ["#2b2522", "#211c19"], hair2: ["#8a6a3e", "#7a5d36"], hair3: ["#6b4530", "#5a3a28"],
+  silhouette: ["#a4aba2", "#4c554f"], silhouetteEdge: ["rgba(60,70,62,.3)", "rgba(200,212,200,.16)"], shackle: ["#7f877e", "#a3ab9f"],
   // The cut face at a section's base
   faceDark: ["rgba(20,28,22,.18)", "rgba(0,0,0,.25)"],
   faceCambium: ["#8fa65f", "#7d9454"],

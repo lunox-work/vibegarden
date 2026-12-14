@@ -21,8 +21,8 @@ const PARTS = [
   "routes.js", // veins down the wood of the pages a person can click to, with their stops
   "sway.js", // gravity's partner: the tree at rest sways a little and its leaves flutter
   "reshape.js", // moving one tree into another when a live garden changes
-  "garden.js", // every journey's tree at once: plots, the camera across them, drawing the others
-  "fence.js", // the garden's ground: fences between users, stone trails between states, signs
+  "garden.js", // one tree with a person round it for each view: the ring, the lawn, the two views
+  "people.js", // the people round the tree: drawn, walking, locked and unlocked, and their planks
   "borrow.js", // this browser's own sign-in, handed over with no click, and the line that says so
   "sheet.js", // signing in without leaving the garden: the app's sign-in in a frame over it
   "tape.js", // tape round a journey that needs a sign-in, and its one button
@@ -63,7 +63,7 @@ const asset = (name) => readFileSync(new URL(`./viewer/${name}`, import.meta.url
 const inline = (code) => code.replace(/<\/(script)/gi, "<\\/$1");
 
 // Tests reach the viewer's geometry through this; it is never in a real report
-const TEST_HOOKS = "window.vibegardenTest = { get model() { return model; }, get cam() { return cam; }, get role() { return role; }, get selected() { return selected; }, get reshaping() { return !!reshapeFx; }, leafGrowth: (id) => leafState.get(id)?.g ?? 0, leafOutline: (id) => leafState.get(id)?.o ?? 0, nodeAt, nodeOnScreen, chainOf, toScreen, fitView, applyGraph, receive, setRole, get garden() { return garden; }, get gardenView() { return gardenView; }, treeAt, enterTree, leaveTree, findOf, taped, tapeAims, borrowOffer, borrowKept, borrowWatch, openSheet, closeSheet, sheetLook, get sheet() { return sheet; }, groundBusy: (path) => model.ground.some((f) => groundBusy(f) && offUnder(f).some((n) => n.page.path === path)) };";
+const TEST_HOOKS = "window.vibegardenTest = { get model() { return model; }, get cam() { return cam; }, get role() { return role; }, get selected() { return selected; }, get reshaping() { return !!reshapeFx; }, leafGrowth: (id) => leafState.get(id)?.g ?? 0, leafOutline: (id) => leafState.get(id)?.o ?? 0, nodeAt, nodeOnScreen, chainOf, toScreen, fitView, applyGraph, receive, setRole, get garden() { return garden; }, get gardenView() { return gardenView; }, personAt, enterTree, leaveTree, choosePerson, findOf, taped, tapeAims, borrowOffer, borrowKept, borrowWatch, openSheet, closeSheet, sheetLook, get sheet() { return sheet; }, groundBusy: (path) => model.ground.some((f) => groundBusy(f) && offUnder(f).some((n) => n.page.path === path)) };";
 
 // live: { events: "/vibegarden/events" } in a page served by a host; a
 // saved file has none

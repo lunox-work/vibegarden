@@ -16,8 +16,9 @@ export default {
   journeys: ["guest"],
   signins: [{ who: "member", path: "/dashboard" }],
   // Once Member opens Dashboard, the Visitor's Dashboard is pending, not
-  // fallen: someone can see it. Nothing links to Dashboard, so Member's
-  // stands in a pot, with Team
+  // fallen: someone can see it. Nothing links to Dashboard, but the one tree
+  // is every journey's, and the visitor sent to sign in there holds it up:
+  // Member's stands on the tree in leaf, with Team, without a vein
   expected: {
     guest: {
       opened: ["/", "/blog", "/login", "/pricing"],
@@ -26,10 +27,10 @@ export default {
       pot: ["/changelog"],
     },
     member: {
-      opened: ["/", "/blog", "/login", "/pricing"],
+      opened: ["/", "/blog", "/dashboard", "/dashboard/team", "/login", "/pricing"],
       pending: [],
       fallen: { "/broken": "failed" },
-      pot: ["/changelog", "/dashboard", "/dashboard/team"],
+      pot: ["/changelog"],
     },
   },
 };
