@@ -97,7 +97,8 @@ async function sortPages(browser, graph) {
         T.setRole(name);
         const m = T.model;
         const groundOf = (n) => { for (let k = n; k; k = k.parent ? m.info.get(k.parent.id) : null) if (k.lie) return k; return null; };
-        return m.branches.map((n) => {
+        // A page only another journey has is pale wood in this view, not one of its pages
+        return m.branches.filter((n) => !n.page.absent).map((n) => {
           const g = groundOf(n), p = n.page;
           return { path: p.path, label: p.label, place: g ? g.lie.kind : "tree", opened: p.status === "observed", why: p.broken?.why ?? (g && g !== n ? "under" : null), reason: p.broken?.reason ?? p.reason ?? null, for: p.for ?? null };
         });
@@ -221,7 +222,7 @@ export async function runApp(t, app) {
     const errors = [];
     page.on("pageerror", (e) => errors.push(e.message));
     await page.goto(`${garden}/`);
-    const labels = await page.waitForFunction((n) => document.querySelectorAll(".pt").length === n && document.querySelectorAll(".pt").length, pagesOf(graph, "guest").length, { timeout: 30000 }).then((h) => h.jsonValue(), () => null);
+    const labels = await page.waitForFunction((n) => document.querySelectorAll(".pt:not([hidden])").length === n && document.querySelectorAll(".pt:not([hidden])").length, pagesOf(graph, "guest").length, { timeout: 30000 }).then((h) => h.jsonValue(), () => null);
     const drawn = await page.evaluate(() => {
       const c = document.getElementById("tree");
       if (!c?.width || !c?.height) return 0;
@@ -230,7 +231,7 @@ export async function runApp(t, app) {
       for (let i = 3; i < data.length; i += 64) if (data[i]) ink++;
       return ink;
     }).catch(() => 0);
-    rule("The tree is drawn, a label for every page", labels && drawn > 100, labels ? null : `labels ${await page.locator(".pt").count()} of ${pagesOf(graph, "guest").length}`);
+    rule("The tree is drawn, a label for every page", labels && drawn > 100, labels ? null : `labels ${await page.locator(".pt:not([hidden])").count()} of ${pagesOf(graph, "guest").length}`);
 
     // Each sign-in, as the card's Sign in button sends it
     const html = await (await fetch(`${garden}/`)).text();

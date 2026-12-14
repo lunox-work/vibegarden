@@ -12,9 +12,60 @@ const reachable = (p) => !!p?.reach && pictured(p);
 // no link leads to goes into its pot (receive in live.js builds again)
 function potNow(roleName, id) {
   if (!liveTaking) return true;
-  const shown = model?.role === roleName ? model : garden?.models.get(roleName);
-  return shown?.info?.get(id)?.off === "pot";
+  return model?.role === roleName && model.info?.get(id)?.off === "pot";
 }
+
+// ---------- One tree, a view for each person ---------------------------------------------------
+// Spec: docs/specs/2026-12-14-one-tree-design.md
+// With more than one journey the tree is every journey's pages by path,
+// and each person's view of it is that one shape with their own pages on
+// it. A path only other journeys have stands in as out of their reach:
+// pale wood, no node, label, leaves or vein, never hit (absent)
+const oneTree = () => graph.roles.length > 1;
+function viewPages(roleName) {
+  const own = graph.nodes.filter((n) => n.role === roleName && n.type === "page");
+  if (!oneTree()) return own;
+  const have = new Set(own.map((p) => p.path)), out = [...own];
+  for (const n of graph.nodes) {
+    if (n.type !== "page" || have.has(n.path)) continue;
+    have.add(n.path);
+    out.push({ id: `absent:${roleName}:${n.path}`, role: roleName, type: "page", path: n.path, label: n.label, status: "source-only", absent: true, evidence: [] });
+  }
+  return out;
+}
+// What leaves the one tree for the ground, the same in every view, so the
+// tree keeps one shape: fallen when every journey that has the page
+// couldn't open it, in a pot when no journey that has it can click their
+// way there. A page one person couldn't open stays on the tree in their
+// view, pending, and its card still asks (mend.js). While a picture pass
+// runs, a page goes into a pot only if it is in one already (potNow)
+function sharedOff() {
+  const by = new Map();
+  for (const n of graph.nodes) if (n.type === "page") { if (!by.has(n.role)) by.set(n.role, new Map()); by.get(n.role).set(n.path, n); }
+  const anyReached = new Map([...by].map(([r, m]) => [r, [...m.values()].some(reachable)]));
+  const reachUnder = (m, path) => { const pre = path.endsWith("/") ? path : path + "/"; for (const [p, n] of m) if (p !== path && p.startsWith(pre) && reachable(n)) return true; return false; };
+  const potted = liveTaking ? new Set([...(model?.info?.values() ?? [])].filter((x) => x.off === "pot").map((x) => x.page.path)) : null;
+  // Only a journey that tried the page has a say: one that never opened it,
+  // or that needs a sign-in for every page, neither holds it up nor lets
+  // it fall nor pots it. A pot needs a picture, and no journey that tried
+  // the page without one (a visitor sent to sign in)
+  return (path) => {
+    let tried = 0, fallen = true, shot = 0, pot = true;
+    for (const [r, m] of by) {
+      const n = m.get(path);
+      if (!n || taped(r) || (!n.broken && n.status === "source-only")) continue;
+      tried++;
+      if (!n.broken) fallen = false;
+      if (pictured(n)) shot++;
+      if (!(pictured(n) && anyReached.get(r) && !reachable(n) && !reachUnder(m, path))) pot = false;
+    }
+    if (tried && fallen) return "fallen";
+    return shot && pot && (!potted || potted.has(path)) ? "pot" : null;
+  };
+}
+// The little turns that make a branch its own come from its path, so every
+// view of the one tree turns them the same way
+const seedOf = (p) => hash(p.path);
 
 // Lines, for reachable pages only: a page without a vein has no colour.
 // A page's first child it links to carries on its line, in its colour; each
@@ -68,7 +119,7 @@ const SAG = 0.07;
 const TALL = 1.3;
 function buildModel(roleName, shape = null) {
   // In a move, the pages gone from the tree draw back into it (reshape.js)
-  const all = [...graph.nodes.filter((n) => n.role === roleName && n.type === "page"), ...(shape?.extra ?? [])];
+  const all = [...viewPages(roleName), ...(shape?.extra ?? [])];
   const byId = new Map(all.map((n) => [n.id, n]));
   const pages = all;
   if (!pages.length) return { empty: true, role: roleName, all, pages: [], branches: [], segments: [] };
@@ -113,11 +164,12 @@ function buildModel(roleName, shape = null) {
   // journey with no page reached at all (pictures from before links were
   // kept) pots nothing. In a move between trees, the pieces whose foot the
   // move carries
-  const anyReached = pages.some(reachable);
+  const anyReached = pages.some(reachable), shared = !shape && oneTree() ? sharedOff() : null;
   (function reachBelow(n) { n.reachBelow = n.kids.reduce((s, k) => reachBelow(k) || s, false); return n.reachBelow || reachable(n.page); })(R);
   (function leave(n, up) {
     n.off = up || n === R ? null
       : shape ? shape.off.get(n.page.id) ?? null
+      : shared ? shared(n.page.path)
       : n.page.broken ? "fallen"
       : anyReached && pictured(n.page) && !reachable(n.page) && !n.reachBelow && potNow(roleName, n.page.id) ? "pot" : null;
     for (const k of n.kids) leave(k, up || !!n.off);
@@ -174,7 +226,7 @@ function buildModel(roleName, shape = null) {
       const own = k.off ? ((a1 - a0) * k.span) / (sum + k.span) : share;
       const theta = cursor + share / 2;
       cursor += share;
-      const rnd = mulberry32(hash(k.page.id));
+      const rnd = mulberry32(seedOf(k.page));
       k.depth = n.depth + 1; k.theta = theta; k.up = (n.up ?? 0) + need(k);
       // A tip reaches the crown's edge, or past it when its parent is already
       // near there
@@ -222,7 +274,7 @@ function buildModel(roleName, shape = null) {
   function stem(k, p, dir, arc, via) {
     // Thin wood bends more than thick; a page with no children most
     const thin = clamp(1.2 - k.r / R.r, 0.2, 1);
-    const c = curve(p, dir, k.pos, realKids(k).length ? 0.28 : 0.5, 0.55, hash(k.page.id), (realKids(k).length ? 0.35 : 0.8) * thin);
+    const c = curve(p, dir, k.pos, realKids(k).length ? 0.28 : 0.5, 0.55, seedOf(k.page), (realKids(k).length ? 0.35 : 0.8) * thin);
     Object.assign(k, { from: p, c1: c.c1, c2: c.c2, endDir: c.endDir, len: c.len, arc0: arc, arc1: arc + c.len, limbs: via });
     k.angle = Math.atan2(k.pos.x - p.x, k.pos.y - p.y);
     const g = fork(k, [...k.kids].filter((c) => !c.off).sort((a, b) => a.theta - b.theta), k.pos, k.endDir, k.arc1, []);
@@ -264,7 +316,7 @@ function buildModel(roleName, shape = null) {
       const near = Math.min(...own.map((k) => Math.hypot(k.pos.x - p.x, k.pos.y - p.y)));
       const dm = Math.hypot(m.x - p.x, m.y - p.y) || 1, go = Math.min(dm * 0.42, near * 0.5);
       const q = { x: p.x + ((m.x - p.x) / dm) * go, y: p.y + ((m.y - p.y) / dm) * go };
-      const c = curve(p, dir, q, 0.15, 0.7, hash(own.map((k) => k.page.id).join()), 0.12);
+      const c = curve(p, dir, q, 0.15, 0.7, hash(own.map((k) => k.page.path).join()), 0.12);
       const limb = { ...c, limb: true, owner: n, pages: [], r0: girthOf(w), arc0: arc, arc1: arc + c.len, next: [] };
       limbs.push(limb);
       limb.r1 = fork(n, half, q, c.endDir, limb.arc1, [...via, limb]);
@@ -288,13 +340,13 @@ function buildModel(roleName, shape = null) {
     return {
       node: n, from: n.from, c1: n.c1, c2: n.c2, to: n.pos, flare: isRoot ? 0.55 : 0,
       r0: isRoot ? n.r * 1.2 : n.r, r1: isRoot ? Math.min(n.r * 0.92, n.tipR) : n.tipR,
-      arc0: n.arc0, arc1: n.arc1, len: n.arc1 - n.arc0, status: n.page.status,
+      arc0: n.arc0, arc1: n.arc1, len: n.arc1 - n.arc0, status: n.page.status, absent: !!n.page.absent,
       // Every stem is solid wood, whatever its page's status: the tree is
       // the sitemap, and leaves (leaves.js) show which pages were opened
       live: true,
       // Worked out when drawn, so a switch between day and night blends it
       girth: n.r / rMax,
-      get colour() { return woodColour(this.girth, this.status); },
+      get colour() { return woodColour(this.girth, this.status, this.absent); },
       next: [],
     };
   });
@@ -313,7 +365,9 @@ function buildModel(roleName, shape = null) {
     l.live = true;
     l.status = l.pages.some((n) => n.page.status === "observed") ? "observed" : "source-only";
     l.girth = l.r0 / rMax;
-    Object.defineProperty(l, "colour", { get() { return woodColour(this.girth, this.status); } });
+    // Wood that only pages out of reach grow from is out of reach too
+    l.absent = l.pages.length > 0 && l.pages.every((n) => n.page.absent);
+    Object.defineProperty(l, "colour", { get() { return woodColour(this.girth, this.status, this.absent); } });
     l.len = l.arc1 - l.arc0;
   }
   // Thickest first, so finer wood lies over what it grows from and covers
@@ -346,12 +400,17 @@ function buildModel(roleName, shape = null) {
   return m;
 }
 
-// Wood by girth, blended between day and night (theme.js)
-function woodColour(girth) {
+// Wood by girth, blended between day and night (theme.js). Wood out of
+// the person's reach (absent) is most of the way to the paper: part of the
+// shape, and nothing more
+const ABSENT_PALE = 0.74;
+function woodColour(girth, status, absent = false) {
   const g = clamp(girth, 0, 1);
   const [a, b, t] = g < 0.35 ? ["twig", "bark", g / 0.35] : ["bark", "old", (g - 0.35) / 0.65];
   const A = mixRgb(WOOD[a], WOOD_NIGHT[a]), B = mixRgb(WOOD[b], WOOD_NIGHT[b]);
-  return `rgb(${A.map((v, i) => Math.round(lerp(v, B[i], t))).join(",")})`;
+  let c = A.map((v, i) => lerp(v, B[i], t));
+  if (absent) { const P = mixRgb(PAL.paper[0], PAL.paper[1]); c = c.map((v, i) => lerp(v, P[i], ABSENT_PALE)); }
+  return `rgb(${c.map(Math.round).join(",")})`;
 }
 // What a piece of wood is filled with: its colour, or, where walked wood
 // grows out of other walked wood, a gradient from that wood's colour into
@@ -374,7 +433,7 @@ function woodFill(s) {
 // growing once it has reached them (start, a share of the roots' growth)
 const ROOT_DEPTH = 40;
 function makeRoots(R, rMax) {
-  const rnd = mulberry32(hash(String(role) + ":roots"));
+  const rnd = mulberry32(hash(String(graph.name) + ":roots"));
   const out = [];
   const foot = rMax * 1.2 * 1.55;
   const grow = (x, y, a, len, r0, start, depth) => {

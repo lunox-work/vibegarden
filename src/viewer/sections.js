@@ -135,7 +135,7 @@ function nodeAt(sx, sy, prefer = null) {
   if (!sectionsLive()) return null;
   const dist = (n) => { const q = nodeOnScreen(n); return Math.hypot(q.x - sx, q.y - sy); };
   let best = null, bd = Infinity;
-  for (const n of model.branches) { const d = dist(n); if (d < bd) { best = n; bd = d; } }
+  for (const n of model.branches) { if (n.page.absent) continue; const d = dist(n); if (d < bd) { best = n; bd = d; } }
   if (prefer && prefer !== best) { const d = dist(prefer); if (d <= NODE_HIT && d <= bd + NODE_KEEP) return prefer; }
   return bd <= NODE_HIT ? best : null;
 }
@@ -176,7 +176,7 @@ const muteOf = (n) => muteA * (1 - (n?.hov ?? 0));
 function drawCollars(fr, px) {
   for (const n of model.branches) {
     const c = n.collar, s = n.segment;
-    if (!c || c.r * cam.k < 1.4 || grownOf(s, fr) < c.t) continue;
+    if (!c || n.page.absent || c.r * cam.k < 1.4 || grownOf(s, fr) < c.t) continue;
     const a = Math.atan2(c.d.y, c.d.x), r = c.r;
     ctx.save();
     if (n.sway) ctx.transform(...n.sway);

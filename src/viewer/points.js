@@ -36,6 +36,9 @@ function makePoint(id) {
 // keeps its measured width
 function fillPoint(n) {
   const b = n.el, p = n.page;
+  // A page out of this person's reach (model.js) is part of the shape alone:
+  // its button never shows, takes focus or is laid out
+  b.hidden = !!p.absent;
   for (const s of ["observed", "source-only", "blocked"]) b.classList.toggle(s, p.status === s);
   b.setAttribute("aria-label", [p.label, p.path, p.status === "observed" ? null : `Pending, ${PAGE_SENTENCE[p.status].toLowerCase()}`].filter(Boolean).join(", "));
   const words = `${p.label}\u0000${p.status}\u0000${p.path}`;
@@ -209,7 +212,7 @@ function labelPass() {
   const sel = selectedPage();
   // Every node, which no label may cover: a label over another page's node
   // would read as that page's
-  const nodes = model.branches.map((n) => ({ n, ...toScreen(n.segment.to.x, n.segment.to.y) })), nr = nodeR() + NODE_RIM + 2;
+  const nodes = model.branches.filter((n) => !n.page.absent).map((n) => ({ n, ...toScreen(n.segment.to.x, n.segment.to.y) })), nr = nodeR() + NODE_RIM + 2;
   // Every page's own stem, for counting the wood a label would cross
   const wood = model.branches.map((n) => {
     const pts = n.segment.samples.filter((_, i) => i % 2 === 0).map((s) => ({ ...toScreen(s.x, s.y), r: s.r * cam.k }));
@@ -217,7 +220,7 @@ function labelPass() {
   });
   const overlap = (a, b) => Math.max(0, Math.min(a.x1, b.x1) - Math.max(a.x0, b.x0)) * Math.max(0, Math.min(a.y1, b.y1) - Math.max(a.y0, b.y0));
   const near = (a, b) => overlap({ x0: a.x0 - LABEL_GAP.x, x1: a.x1 + LABEL_GAP.x, y0: a.y0 - LABEL_GAP.y, y1: a.y1 + LABEL_GAP.y }, b);
-  const order = [...model.branches].sort((a, b) => (b.page === sel) - (a.page === sel) || (query ? (b.match ? 1 : 0) - (a.match ? 1 : 0) : 0) || a.depth - b.depth || b.weight - a.weight);
+  const order = model.branches.filter((n) => !n.page.absent).sort((a, b) => (b.page === sel) - (a.page === sel) || (query ? (b.match ? 1 : 0) - (a.match ? 1 : 0) : 0) || a.depth - b.depth || b.weight - a.weight);
   // Every label's candidate spots, cheapest first; `ok` ignores other labels
   for (const n of order) {
     // The tag's own width at rest; measured once it has a layout

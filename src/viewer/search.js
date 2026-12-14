@@ -52,7 +52,7 @@ function applySearch() {
   query = search.value.trim().toLowerCase();
   if (!model || model.empty) { renderResults(); return; }
   for (const n of model.branches) {
-    n.match = !!query && hit(n.page);
+    n.match = !!query && !n.page.absent && hit(n.page);
     n.el.classList.toggle("match", n.match);
     n.el.classList.toggle("dim", !!query && !n.match);
   }
@@ -71,7 +71,7 @@ function renderResults() {
   // again for a new snapshot and still holds it
   const was = query === hitsFor ? hits[active]?.id : null;
   hitsFor = query;
-  hits = query && model && !model.empty ? model.pages.filter(hit).sort((a, b) => !a.label.toLowerCase().startsWith(query) - !b.label.toLowerCase().startsWith(query)).slice(0, 8) : [];
+  hits = query && model && !model.empty ? model.pages.filter((p) => !p.absent && hit(p)).sort((a, b) => !a.label.toLowerCase().startsWith(query) - !b.label.toLowerCase().startsWith(query)).slice(0, 8) : [];
   active = Math.max(0, hits.findIndex((n) => n.id === was));
   const show = !!query && document.activeElement === search;
   ul.hidden = !show;

@@ -54,42 +54,43 @@ function draw(now) {
   ctx.clearRect(0, 0, W, H);
   // A stage with no size (a page going away) has nothing to draw on
   if (!model || !canvas.width || !canvas.height) return;
-  // With more than one journey the garden draws every tree, the open one's
-  // neighbours faded, and in its own view the open one too (garden.js)
+  // With more than one journey the one tree stands on its lawn, the people
+  // behind the trunk drawn before it and those in front after (garden.js)
   const inGarden = gardenShown();
-  if (inGarden) drawGarden(now);
-  if (model.empty) return;
+  if (inGarden) drawGardenBack(now);
+  if (model.empty) { if (inGarden) drawGardenFront(now); return; }
   // While the tree moves into a new shape, each frame draws a model of its
   // own; everything else (points, buttons, input) stays on the real one
   const shown = model;
   leafHost = shown;
-  const drawn = reshapeFx && (!inGarden || !gardenView) ? reshapeFrame(now) ?? shown : shown;
+  const drawn = reshapeFx ? reshapeFrame(now) ?? shown : shown;
   // The sway moves on the tree as it is drawn (sway.js), a reshape's frame
   // too, so a move never stills the air at a stroke; labels ride with it
   model = drawn;
   try { swayStep(now); } finally { model = shown; }
   if (drawn !== shown) followPoints(drawn);
-  if (!inGarden || !gardenView) {
-    const t0 = performance.now();
-    model = drawn;
-    try { drawTree(now, { ground: !inGarden, roots: !inGarden }); } finally { model = shown; }
-    // A reshape's frames are dearer than the tree at rest: they don't count
-    if (drawn === shown) swayCostNote(performance.now() - t0);
-  }
+  const t0 = performance.now();
+  model = drawn;
+  // Round the tree, everyone sees it quietly: no labels, nodes or veins
+  try { drawTree(now, { quiet: inGarden && gardenView, ground: !inGarden, roots: !inGarden }); } finally { model = shown; }
+  // A reshape's frames are dearer than the tree at rest: they don't count
+  if (drawn === shown) swayCostNote(performance.now() - t0);
+  // A view changing: the last view fading over the new one
+  if (povFx) drawPov(now);
+  if (inGarden) drawGardenFront(now);
   if (!reshapeFx && front(now) >= model.maxArc && !pointsShown) showPoints();
 }
-// One tree. Quiet, it is one of the garden's: its wood and leaves, without
-// the route veins, nodes or anything a pointer or a selection puts on it. In
-// the garden the ground is seen from above, so no roots show under it
-function drawTree(now, { quiet = false, ground = true, roots = true } = {}) {
+// One tree. Quiet, as everyone round it sees it: its wood and leaves,
+// without the route veins, nodes or anything a pointer or a selection puts
+// on it. On the garden's lawn the ground is seen from above, so no roots
+// show under it
+function drawTree(now, { quiet = false, ground = true, roots = true, shadow = true } = {}) {
   const fr = front(now);
   if (ground) drawGround(toScreen(0, 0).y);
-  drawShadow(fr);
+  if (shadow) drawShadow(fr);
   // World transform: y up, units in world space
   ctx.setTransform(cam.k * DPR, 0, 0, -cam.k * DPR, (W / 2 - cam.x * cam.k) * DPR, (H / 2 + cam.y * cam.k) * DPR);
   const px = 1 / cam.k;
-  // Tape round a journey that needs a sign-in (tape.js): its far side first
-  drawTapeBehind(px);
   if (roots) drawRoots(fr, px);
   drawGroundUnder(now, fr, px);
   drawLeavesBehind(now, fr);
@@ -108,7 +109,6 @@ function drawTree(now, { quiet = false, ground = true, roots = true } = {}) {
     drawSelection(px);
   }
   if (!quiet) drawStops(vf, px);
-  drawTapeFront(px);
 }
 
 function drawGround(gy) {
@@ -196,7 +196,7 @@ function drawWood(fr, px) {
     stemPath(p, s, f, widen);
     ctx.fillStyle = woodFill(s);
     swayed(n, () => ctx.fill(p));
-    if (s.r0 * cam.k > 2.2) {
+    if (s.r0 * cam.k > 2.2 && !s.absent) {
       if (!n?.sway) stemPath(lit, s, f, widen, 0.38, 0.42, true);
       else { const q = new Path2D(); stemPath(q, s, f, widen, 0.38, 0.42, true); swayAdd(lit, q, n); }
     }

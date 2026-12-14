@@ -20,8 +20,8 @@ function choose(id, { during = null } = {}) {
 const DRAWER_OUT_MS = 200;
 function go(id) {
   if (!model || model.empty || !model.byId.has(id)) return;
-  // An open page belongs to its tree: back from it is that tree, not the
-  // whole garden
+  // An open page belongs to a person's view: back from it is that view,
+  // not everyone round the tree
   setGardenView(false);
   replay = buildReplay(id);
   select(id);
@@ -62,7 +62,7 @@ function select(id) {
 // A role's label is the joined name, so it never stands in for the state
 const journeyUser = (r) => r.user ?? roleUser({ name: r.name, kind: r.kind }), journeyState = (r) => r.state ?? roleState({ name: r.name, kind: r.kind });
 const lastState = new Map();
-// In a garden, picking one flies into its tree (garden.js)
+// Round the one tree, picking one goes into that person's view (garden.js)
 const pickJourney = (name) => { keepJourney(name); if (garden) enterTree(name); else if (name !== role) morph(() => setRole(name)); };
 function renderJourneys() {
   const box = $("role"), current = graph.roles.find((r) => r.name === role);
@@ -100,11 +100,11 @@ function renderJourneys() {
     row("user", "Who", userChoices, who, (u) => pickJourney(lastState.get(u) ?? theirs(u)[0].name)),
     row("state", "State", stateChoices, role, pickJourney),
   );
-  // Out to every journey's tree at once
+  // Out to everyone round the tree
   if (garden) {
-    const out = el("button", "garden-out", "Whole garden");
+    const out = el("button", "garden-out", "Everyone");
     out.type = "button";
-    out.title = "See every journey's tree";
+    out.title = "See everyone round the tree";
     out.setAttribute("aria-pressed", String(gardenView));
     out.onclick = () => { if (mode === "replay") setMode("tree"); leaveTree(); };
     box.append(out);
@@ -112,19 +112,19 @@ function renderJourneys() {
   if (axis) (box.querySelector(`[data-axis="${axis}"] select`) ?? box.querySelector("select"))?.focus();
 }
 
-// keep: a move within the garden (enterTree). The trees there have grown
-// already, so this one doesn't grow again, and the camera stays where it is
-// on screen, only counted from the new tree's place
+// keep: another person's view of the one tree (enterTree). The tree has
+// grown already and keeps its shape, so it doesn't grow again and the
+// camera stays where it is: the last view fades over the new one while the
+// new one's leaves grow in (startPov, garden.js)
 function setRole(name, { keep = false } = {}) {
-  const at0 = anchorAt();
-  if (name !== role) forgetTree(role);
+  const was = name !== role ? model : null;
   role = name;
   model = buildModel(role);
-  // Grown afresh, the garden is laid out afresh: its cells as big as its
-  // trees need now, not as big as they once were (layoutGarden)
-  if (!keep && garden) garden.cell = 0;
+  // Grown afresh, the ring is laid out afresh, as big as the tree needs now
+  if (!keep && garden) garden.R = 0;
   layoutGarden();
   reshapeFx = null;
+  povFx = null;
   buildSections();
   selected = null; selFx = null; replay = null;
   if (mode === "tree" && isOpen("detailPanel")) { setPanel("detailPanel", false); measureFree(); }
@@ -133,16 +133,14 @@ function setRole(name, { keep = false } = {}) {
   const rs = graph.roles.find((r) => r.name === role);
   $("stageNote").textContent = rs?.reason ? `${rs.reason}.` : "";
   renderJourneys();
-  // A tree grown afresh grows, garden and all: no tree there is moving
-  if (!keep) { growStart = performance.now(); for (const t of garden?.trees ?? []) t.fx = null; }
+  if (!keep) growStart = performance.now();
+  else if (garden) startPov(was);
   buildPoints();
   setMode("tree");
   renderOutline();
   applySearch();
   renderDetail();
   userMovedCamera = false;
-  camAnim = null;
-  if (keep) { const at1 = anchorAt(); cam.x += at0.x - at1.x; cam.y += at0.y - at1.y; }
-  else Object.assign(cam, treeView());
+  if (!keep) { camAnim = null; Object.assign(cam, treeView()); }
   positionPoints();
 }

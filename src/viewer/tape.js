@@ -1,120 +1,32 @@
-// ---------- Tape: a journey that needs a sign-in ---------------------------------------------------
-// Spec: docs/specs/2026-12-13-sign-in-tape-design.md
+// ---------- A journey that needs a sign-in ---------------------------------------------------------
+// Spec: docs/specs/2026-12-13-sign-in-tape-design.md, changed by
+// docs/specs/2026-12-14-one-tree-design.md
 // A signed-in user's journey with no sign-in saved, or with one that no
 // longer gets in (role.signin "none" or "out", from signinOf in
-// src/pictures.mjs), is asked for once, round its whole tree: tape in ochre
-// and ink strung on four stakes round its foot, on the ground, and one
-// Sign in over the tree. It means that and nothing else, and is never drawn
-// for anything else.
-//
-// The cordon is drawn on the canvas with the tree (drawTapeBehind before
-// its wood, drawTapeFront after its leaves), so it fades with a neighbour
-// and stands in the garden's view as it does inside the tree. The button
-// is an element over the tree: in the garden's view on every
-// taped tree, inside a tree on the open one alone. Behind the tape the
-// canvas takes no pointer and the labels no focus (input.js); the Sitemap
-// panel still opens every page.
+// src/pictures.mjs), is asked for once. Round the one tree its person
+// stands greyed out with a padlock (people.js), and a small Sign in stands
+// over the padlock; inside that journey's view the ask stands over the
+// tree, with what it needs said under it. Behind it the canvas takes no
+// pointer and the labels no focus (input.js); the Sitemap panel still
+// opens every page.
 const needsSignin = (r) => r?.signin === "none" || r?.signin === "out";
 function taped(name) { return needsSignin(graph.roles.find((r) => r.name === name)); }
-// The cordon, in the tree's own units from its foot: a square on the
-// ground set as the garden's cells are, a corner towards the viewer
-const TAPE = { reach: 0.19, stake: 0.062, band: 0.36, sag: 0.055 };
-function tapeSize() {
-  const L = garden?.cell ?? Math.max(model.bounds.maxX - model.bounds.minX, 400);
-  const s = L * TAPE.reach, h = L * TAPE.stake;
-  return { s, h, back: { x: 0, y: s }, right: { x: 2 * s, y: 0 }, front: { x: 0, y: -s }, left: { x: -2 * s, y: 0 } };
-}
-const tapeShown = () => !!model && !model.empty && taped(model.role);
-// A taped tree's bounds reach its cordon, so the fitted view keeps the
-// tape's near corner on screen (fitView, camera.js)
-function tapeBounds(b) {
-  if (!tapeShown()) return b;
-  const g = tapeSize();
-  return { minX: Math.min(b.minX, g.left.x - g.h), maxX: Math.max(b.maxX, g.right.x + g.h), minY: Math.min(b.minY, g.front.y - g.h * 0.6), maxY: b.maxY };
-}
-// How strongly each journey's tape shows: it fades in when a journey comes
-// to need a sign-in and out when one gets in, rather than coming and going
-// at a stroke. A tree seen for the first time has it as it is
-const tapeFade = new Map();
-function tapeAlpha() {
-  if (!model || model.empty) return 0;
-  const on = taped(model.role) ? 1 : 0, now = performance.now();
-  let f = tapeFade.get(model.role);
-  if (!f) tapeFade.set(model.role, (f = { a: on, t: now }));
-  const dt = Math.min(now - f.t, 100);
-  f.t = now;
-  f.a = reduceMotion ? on : on > f.a ? Math.min(on, f.a + dt / 340) : Math.max(on, f.a - dt / 260);
-  if (f.a !== on) treeNeedsPaint = true;
-  return f.a;
-}
-// Runs draw at the tape's strength, if it shows at all
-function withTapeAlpha(draw) {
-  const a = tapeAlpha();
-  if (a <= 0) return;
-  if (a >= 1) { draw(); return; }
-  ctx.save();
-  ctx.globalAlpha *= a;
-  try { draw(); } finally { ctx.restore(); }
-}
-function drawTapeBehind(px) {
-  withTapeAlpha(() => {
-    const g = tapeSize();
-    tapeStake(g.back, g, px);
-    tapeRun(g.left, g.back, g, px, true);
-    tapeRun(g.back, g.right, g, px, true);
-  });
-}
-function drawTapeFront(px) {
-  withTapeAlpha(() => {
-    const g = tapeSize();
-    tapeStake(g.left, g, px);
-    tapeStake(g.right, g, px);
-    tapeRun(g.left, g.front, g, px, false);
-    tapeRun(g.front, g.right, g, px, false);
-    tapeStake(g.front, g, px);
-  });
-}
-// A slim post, its lit side to the right, with a little shade at its foot
-function tapeStake(p, g, px) {
-  const w = Math.max(g.h * 0.085, 1.4 * px);
-  ctx.beginPath();
-  ctx.ellipse(p.x - w * 0.5, p.y, w * 2.2, w * 1.1, 0, 0, TAU);
-  ctx.fillStyle = col("lawnDark", 0.55); ctx.fill();
-  ctx.fillStyle = col("fence"); ctx.fillRect(p.x - w, p.y, w, g.h);
-  ctx.fillStyle = col("fenceLit"); ctx.fillRect(p.x, p.y, w, g.h);
-  ctx.fillStyle = col("fenceTop"); ctx.fillRect(p.x - w, p.y + g.h, w * 2, Math.max(w * 0.6, px));
-}
-// One run of tape between two stakes: a band that sags a little, its edges
-// in ink, ink stripes leaning across it. The runs behind the tree are in
-// its shade
-function tapeRun(a, b, g, px, shade) {
-  const top = g.h * 0.94, wide = Math.max(g.h * TAPE.band, 3 * px);
-  const len = Math.hypot(b.x - a.x, b.y - a.y), sag = len * TAPE.sag;
-  const n = 14;
-  const at = (t, drop = 0) => ({ x: lerp(a.x, b.x, t), y: lerp(a.y, b.y, t) + top - sag * 4 * t * (1 - t) - drop });
-  const band = new Path2D();
-  for (let i = 0; i <= n; i++) { const p = at(i / n); if (i) band.lineTo(p.x, p.y); else band.moveTo(p.x, p.y); }
-  for (let i = n; i >= 0; i--) { const p = at(i / n, wide); band.lineTo(p.x, p.y); }
-  band.closePath();
-  ctx.fillStyle = col(shade ? "tapeShade" : "tape"); ctx.fill(band);
-  // Stripes: each as wide as the band, a band's width apart, leaning
-  const step = (wide * 2.2) / len, lean = (wide * 0.9) / len;
-  ctx.save();
-  ctx.clip(band);
-  ctx.beginPath();
-  for (let t = -lean; t < 1 + lean; t += step) {
-    const p0 = at(t + lean), p1 = at(t + lean + step * 0.45), p2 = at(t + step * 0.45, wide), p3 = at(t, wide);
-    ctx.moveTo(p0.x, p0.y); ctx.lineTo(p1.x, p1.y); ctx.lineTo(p2.x, p2.y); ctx.lineTo(p3.x, p3.y); ctx.closePath();
-  }
-  ctx.fillStyle = col("tapeInk", shade ? 0.78 : 0.92); ctx.fill();
-  ctx.restore();
-  ctx.lineWidth = Math.max(wide * 0.07, 0.6 * px);
-  ctx.strokeStyle = col("tapeInk", 0.7); ctx.stroke(band);
+// A sign-in asked for: the app's own sign-in over the garden where it can
+// (sheet.js), else the Chrome window; a saved file opens the ask, with the
+// command to copy
+async function askSignin(name) {
+  const box = tapesBox.querySelector(`.tape:not(.going)[data-role="${CSS.escape(name)}"]`);
+  if (!LIVE?.mend) { box?.classList.toggle("open"); positionTapes(); return; }
+  if (sheetFor(name)) { openSheet(name); return; }
+  const go = box?.querySelector(".tape-go");
+  if (go) go.disabled = true;
+  await tapeWindow(name);
+  if (go) go.disabled = false;
 }
 
 // ---------- The button ---------------------------------------------------------------------
 // Built again only when the taped journeys change, so a snapshot keeps the
-// button and its focus (as the signs are, fence.js)
+// button and its focus (as the planks are, people.js)
 const tapesBox = $("tapes");
 function tapeWords(t, r) {
   return r.signin === "out" ? `${t.user}’s sign-in ran out.` : `${t.user}’s pages need a sign-in.`;
@@ -153,7 +65,7 @@ const tapeUses = (name) => {
   return !!r && r.kind !== "context" && r.name !== "guest";
 };
 function renderTapes() {
-  const trees = garden ? garden.trees.filter((t) => taped(t.role)) : [];
+  const trees = garden ? journeyOrder(graph.roles).filter((r) => taped(r.name)).map((r) => ({ role: r.name, user: journeyUser(r), label: r.label ?? roleLabel(r) })) : [];
   const keyOf = (t) => JSON.stringify([t.role, t.user, t.label, graph.roles.find((r) => r.name === t.role)?.signin, !!LIVE?.mend, tapeUses(t.role)]);
   const key = JSON.stringify(trees.map(keyOf));
   // Behind the tape the open tree's labels take no pointer and no focus
@@ -181,13 +93,10 @@ function renderTapes() {
       if (LIVE?.mend) {
         const go = el("button", "copy mend-b primary tape-go", "Sign in");
         go.type = "button";
-        go.addEventListener("click", async (e) => {
+        go.addEventListener("click", (e) => {
           e.stopPropagation();
           // In the garden itself where it can be (sheet.js), else the window
-          if (sheetFor(t.role)) { openSheet(t.role); return; }
-          go.disabled = true;
-          await tapeWindow(t.role);
-          go.disabled = false;
+          askSignin(t.role);
         });
         ask.append(go);
         // The person said not to use this browser's sign-in: theirs to turn
@@ -230,26 +139,30 @@ function renderTapes() {
   }
   positionTapes();
 }
-// Over each taped tree, sized by how wide it is on screen. In the garden's
-// view every taped tree has its button; inside a tree, the open one alone
+// Round the tree, over the padlock of each person who needs a sign-in, for
+// the journey they stand for; inside a journey's view that needs one, over
+// its tree, sized by how wide the tree is on screen
 function positionTapes() {
   if (!garden) return;
-  const a = anchorAt();
   for (const box of tapesBox.children) {
-    const t = gardenTree(box.dataset.role);
-    const on = !!t && (gardenView || t.role === role);
+    const name = box.dataset.role, p = gardenPerson(name);
+    const on = gardenView ? !!p && p.locked && p.role === name : name === role && !!model && !model.empty;
     box.hidden = !on;
     if (!on) continue;
-    const span = t.role === role ? model.bounds ?? t.span : t.span;
-    const mid = toScreen(t.ox - a.x + (span.minX + span.maxX) / 2, t.oy - a.y + span.maxY * 0.52);
-    const w = clamp((span.maxX - span.minX) * cam.k * 0.92, 96, 720);
+    let mid, w;
+    if (gardenView) {
+      const at = ringAt(p.a, p.r ?? garden.R), q = toScreen(at.x, at.y + garden.h * (1.12 + p.hov * 0.075) + garden.h * 0.2);
+      mid = { x: q.x, y: q.y - 16 };
+      w = 140;
+    } else {
+      const span = model.bounds;
+      mid = toScreen((span.minX + span.maxX) / 2, span.maxY * 0.52);
+      w = clamp((span.maxX - span.minX) * cam.k * 0.92, 96, 720);
+    }
     box.style.setProperty("--w", `${w.toFixed(1)}px`);
     box.style.transform = `translate(${mid.x.toFixed(1)}px,${mid.y.toFixed(1)}px)`;
-    box.classList.toggle("small", w < 300);
-    // On a phone's garden a button would cover its own tree's sign or the
-    // one behind it: the tape on the ground says it there, and the button
-    // is in the tree
-    box.classList.toggle("tiny", gardenView && w < 150);
+    box.classList.toggle("small", gardenView || w < 300);
+    box.classList.remove("tiny");
   }
 }
 // A snapshot's word on a sign-in under way (mendReceive, mend.js): said
