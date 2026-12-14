@@ -160,5 +160,5 @@ test("only sessions run in the app: not a sibling folder, not a repository insid
 
 test("no transcripts is an empty list, never an error", async (t) => {
   const { app, base } = await setup(t);
-  assert.deepEqual(await readPrompts(app, { home: join(base, "nowhere") }), { sessions: 0, prompts: [] });
+  assert.deepEqual(await readPrompts(app, { home: join(base, "nowhere") }), { sessions: 0, prompts: [], homeOf: new Map() });
 });

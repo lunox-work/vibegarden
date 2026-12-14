@@ -17,6 +17,7 @@ Open problems found on real-app runs ([first run](runs/2026-12-05-first-real-run
 - **Work not committed that no turn explains isn't a change.** A hand edit not yet committed shows nowhere until its commit. *Proposed:* a "not committed yet" change from `git diff HEAD` for files no turn explains.
 - A branch merged by hand is labelled by its merge commit's subject ("Merge branch 'feat/…'"); only a pull request merged on GitHub has a title to use. The commits it folds aren't listed under it.
 - The list of changes is opened or closed by width when the garden loads (open on a wide screen); resizing across a width doesn't open or close it again.
+- A page that reaches its backend through a layer of its own (the lab's app does) isn't tied to the functions and tables it uses, so a change to one says "In the code: supabase/functions/…" with no page, and Code behind it never shows there.
 
 ## Auth
 

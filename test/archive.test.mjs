@@ -81,3 +81,12 @@ test("VIBEGARDEN_PROMPTS=0 copies nothing", async (t) => {
   assert.deepEqual(await syncArchive(app, dir, { home }), { sessions: 0, blobs: 0 });
   assert.deepEqual(await readArchive(dir), []);
 });
+
+test("sessions from a second Claude home are read, their checkpoints from that home", async (t) => {
+  const { app, home, dir } = await setup(t);
+  const empty = join(home, "..", "own-claude");
+  // The person's own home has nothing for this app; the second has the session
+  assert.deepEqual(await syncArchive(app, dir, { home: [empty, home] }), { sessions: 1, blobs: 2 });
+  const [p1] = (await readArchive(dir))[0].prompts;
+  assert.deepEqual(p1.deltas, { "src/About.tsx": blobHash("<About />\n") }, "the backup came from the session's own home");
+});

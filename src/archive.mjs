@@ -15,7 +15,7 @@ import { createHash } from "node:crypto";
 import { execFile } from "node:child_process";
 import { mkdir, readFile, readdir, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { claudeHome, readPrompts } from "./transcripts.mjs";
+import { claudeHomes, readPrompts } from "./transcripts.mjs";
 
 export const ARCHIVE_VERSION = 1;
 const byText = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
@@ -73,11 +73,12 @@ export const readBlob = (dir, hash) => readFile(join(dir, "blobs", hash), "utf8"
 // app: the app's folder; dir: the archive's folder (<out>/changes). Copies
 // what Claude Code has now for this app into the archive. Returns how many
 // sessions and blobs it wrote. Never throws: a failure copies less
-export async function syncArchive(app, dir, { home = claudeHome() } = {}) {
+export async function syncArchive(app, dir, { home = claudeHomes() } = {}) {
   const written = { sessions: 0, blobs: 0 };
   if (process.env.VIBEGARDEN_PROMPTS === "0") return written;
   try {
-    const { prompts } = await readPrompts(app, { home });
+    const { prompts, homeOf } = await readPrompts(app, { home });
+    const first = [home].flat()[0];
     if (!prompts.length) return written;
     await mkdir(join(dir, "sessions"), { recursive: true });
     await mkdir(join(dir, "blobs"), { recursive: true });
@@ -104,7 +105,7 @@ export async function syncArchive(app, dir, { home = claudeHome() } = {}) {
     // that wasn't there; undefined when Claude Code no longer has it
     const backup = async (session, name) => {
       if (name == null) return null;
-      const bytes = await readFile(join(home, "file-history", session, name)).catch(() => undefined);
+      const bytes = await readFile(join(homeOf.get(session) ?? first, "file-history", session, name)).catch(() => undefined);
       return bytes === undefined ? undefined : blob(bytes);
     };
     const files = async (session, map) => {

@@ -119,7 +119,7 @@ function change({ id, kind = "commit", minutes, label, by, commit, rows, prompts
   return {
     id: kind === "commit" ? `commit:${id}` : `turn:${id}`, kind, at: at(minutes), label, labelFrom: prompts.length && kind === "turn" ? "prompt" : "subject",
     added: sum(f, "added"), removed: sum(f, "removed"), files: f,
-    prompts: prompts.map(([text, before], i) => ({ id: `${id}-p${i}`, at: at(minutes + before), text })),
+    prompts: prompts.map(([text, before], i) => ({ id: `${id}-p${i}`, at: at(minutes + before), text, agent: "claude-code" })),
     ...(commit ? { commit } : {}), ...(by ? { by, subject: label } : {}), pages, shared: [], parts, pagesBehind, byPage,
   };
 }

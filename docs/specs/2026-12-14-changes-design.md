@@ -65,7 +65,7 @@ Deterministic, in this order:
     label, labelFrom: "subject" | "prompt" | "files",
     added, removed,                 // lines
     files: [{ path, added, removed }],
-    prompts: [{ id, at, text }],    // oldest first; none for a commit no turn landed in
+    prompts: [{ id, at, text, agent }],  // oldest first; none for a commit no turn landed in; agent "claude-code"
     commit?,                        // a turn: the commit that landed it, once one has
     commits?,                       // a commit step: the commits a merge folded
     by?,                            // whoMade, for a commit
@@ -77,7 +77,7 @@ Deterministic, in this order:
 
 ## In the garden
 
-The garden builds the history after the tree is drawn, as a step of its own ("Reading the history of changes" in the timings), so the tree never waits for it: it copies new sessions into the archive, builds `changes.json`, and puts the history on the graph as `graph.changes` (`changesForGraph`: no recipes, a prompt cut at 1,200 characters). It builds again after a change to the code, and when git's HEAD log or a session's transcript changes (looked at every five seconds), one build at a time; a snapshot goes out only when what the graph shows changed. The saved file of a bare `vibegarden` waits for it. A builder's preview reads no transcripts: its history is git's alone.
+The garden builds the history after the tree is drawn, as a step of its own ("Reading the history of changes" in the timings), so the tree never waits for it: it copies new sessions into the archive, builds `changes.json`, and puts the history on the graph as `graph.changes` (`changesForGraph`: no recipes, a prompt cut at 1,200 characters). It builds again after a change to the code, and when git's HEAD log or a session's transcript changes (looked at every five seconds), one build at a time; a snapshot goes out only when what the graph shows changed. The saved file of a bare `vibegarden` waits for it. A builder's preview reads no transcripts: its history is git's alone. Besides the person's own Claude home, it reads any listed in `VIBEGARDEN_CLAUDE_HOMES`: the lab puts a recorded session there (`npm run lab -- session <name>`), so the person's `~/.claude` is never written.
 
 Each change carries, beside its pages, what it did to each (`byPage`): the page's own files it changed, and the changed parts the page uses (the code behind it).
 
@@ -86,7 +86,7 @@ Each change carries, beside its pages, what it did to each (`byPage`): the page'
 A list down the left of the tree, **Changes**, newest first, for journey 2B's three levels:
 
 - **The change**, at rest: its label on up to two lines, then "5 min ago · +231 −8 · 3 prompts". The time keeps current as the other times do.
-- **Opened** (a click on it; one open at a time): its prompts, oldest first, each with when it was asked, a long one cut to six lines with **Show all**; who made it ("by Claude Code") or "Not committed yet", and the commit; then **Pages**, each page it changed or changed the code behind, by name and address. A change no page holds says "In the code: …" as Details does.
+- **Opened** (a click on it; one open at a time): its prompts, oldest first, each led by the mark of the agent it was typed to (`agent`: Claude Code's spark, in its own colour: a logo, not a status, so it takes none of the garden's colours) and with when it was asked, a long one cut to six lines with **Show all**; who made it ("by Claude Code") or "Not committed yet", and the commit; then **Pages**, each page it changed or changed the code behind, by name and address. A change no page holds says "In the code: …" as Details does.
 - **A page opened** under a change: **On the page**, the page's own files the change touched, each with its +/−; **Code behind it**, "This page uses /api/plans." for each changed part it uses; **Open the page**, which opens it as a search result does (in a journey that has it). Hovering a page there lights its node on the tree, in a person's view, as hovering its label does.
 
 It sits left of the tree, under the trail, the camera framing the tree in what is left; its button **Changes** is first in the row at the top left. It is there in everyone's view and a person's, and steps aside while a page is open (Details has the right). On a wide screen it starts open the first time a garden has changes; after that it stays as the person left it (`localStorage` `vibegarden:changes`). On a medium screen it starts closed; on a phone it is a sheet over the dock, like Details. A garden with no changes (outside git, or a folder with no commits) has no list and no button.
@@ -97,7 +97,7 @@ The list draws nothing on the tree: no marks for changed pages, which would be a
 
 - Unit: a transcript, checkpoints and a temporary repository built in the test: a turn explained by its commit, a commit with a shell edit it doesn't explain, a question folded into the next change, a short reply led by the change before, a session's last turn, a merge folded.
 - The lab's app, built in Lovable: its 60 steps, every one a commit change, labelled from its subjects, against an expected answer (`npm run lab -- changes`).
-- One real Claude Code session recorded once in the lab (a few prompts against the lab's app), its transcript and checkpoints kept under `lab/`, as the known answer for turns.
+- Real Claude Code sessions recorded once in the lab against the lab's app, their transcripts and checkpoints kept under `lab/sessions/`, as the known answer for turns: between them a question, an edit and a short follow-up, a commit, a shell edit, a hand commit, a shared part of the page, a backend function, two commits from one prompt and an edit left uncommitted.
 
 ## Left for later
 

@@ -1735,6 +1735,10 @@ test("the history of changes: a list down the left of the tree, a change opening
   assert.equal(await heads.nth(1).getAttribute("aria-expanded"), "false");
   await heads.nth(1).click();
 
+  // Each led by the mark of the agent it was typed to
+  assert.equal(await body.locator(".change-prompt .prompt-agent svg").count(), 3);
+  assert.equal(await body.locator(".prompt-agent").first().getAttribute("title"), "Claude Code");
+  assert.equal(await body.locator(".prompt-agent .sr").first().textContent(), "Claude Code: ");
   // A page under it: what the change did on the page and behind it
   await body.locator(".change-page-head").first().click();
   const part = body.locator(".change-page-body");

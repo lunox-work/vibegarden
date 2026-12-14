@@ -18,7 +18,7 @@
 import { createReadStream } from "node:fs";
 import { readdir, stat } from "node:fs/promises";
 import { homedir } from "node:os";
-import { isAbsolute, join, relative, resolve, sep } from "node:path";
+import { delimiter, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { createInterface } from "node:readline";
 import { physicalPath } from "./util.mjs";
 
@@ -37,6 +37,11 @@ const ADDED = /<(ide_[a-z_]+|system-reminder|browser_instruction|command-[a-z]+|
 export const projectKey = (path) => resolve(path).replace(/[^a-zA-Z0-9]/g, "-");
 
 export const claudeHome = () => process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude");
+// Every Claude home read: the person's own, then any in
+// VIBEGARDEN_CLAUDE_HOMES (separated as PATH is), which the lab sets to
+// hold its recorded sessions without writing into the person's own
+export const claudeHomes = () => [claudeHome(), ...(process.env.VIBEGARDEN_CLAUDE_HOMES ?? "").split(delimiter).filter(Boolean)];
+const homesOf = (home) => [...new Set([home].flat().filter(Boolean))];
 
 // The app's folder as `roots` spell it (as given, and with its links
 // resolved), the path relative to it, or null when the path is outside
@@ -223,11 +228,11 @@ async function projectDirs(roots, home) {
 
 // Which sessions there are and when each was last written, for a garden
 // to see a new prompt without reading every transcript again
-export async function promptsPrint(app, { home = claudeHome() } = {}) {
+export async function promptsPrint(app, { home = claudeHomes() } = {}) {
   try {
     const roots = [...new Set([resolve(app), await physicalPath(resolve(app))])];
     const marks = [];
-    for (const dir of await projectDirs(roots, home)) {
+    for (const dir of (await Promise.all(homesOf(home).map((h) => projectDirs(roots, h)))).flat()) {
       for (const entry of await readdir(dir, { withFileTypes: true }).catch(() => [])) {
         if (!entry.isFile() || !entry.name.endsWith(".jsonl")) continue;
         const s = await stat(join(dir, entry.name)).catch(() => null);
@@ -240,15 +245,18 @@ export async function promptsPrint(app, { home = claudeHome() } = {}) {
   }
 }
 
-export async function readPrompts(app, { home = claudeHome() } = {}) {
-  const empty = { sessions: 0, prompts: [] };
+// home: a Claude home or a list of them (claudeHomes). homeOf: the home
+// each session was read from, where its checkpoints are
+export async function readPrompts(app, { home = claudeHomes() } = {}) {
+  const empty = { sessions: 0, prompts: [], homeOf: new Map() };
   try {
     const roots = [...new Set([resolve(app), await physicalPath(resolve(app))])];
-    const dirs = await projectDirs(roots, home);
+    const dirs = [];
+    for (const h of homesOf(home)) for (const dir of await projectDirs(roots, h)) dirs.push([h, dir]);
     const owns = belongsTo(roots, new Map());
-    const seen = new Set(), all = [];
+    const seen = new Set(), all = [], homeOf = new Map();
     let sessions = 0;
-    for (const dir of dirs) {
+    for (const [h, dir] of dirs) {
       const entries = await readdir(dir, { withFileTypes: true }).catch(() => []);
       for (const entry of entries) {
         if (!entry.isFile() || !entry.name.endsWith(".jsonl")) continue;
@@ -259,13 +267,15 @@ export async function readPrompts(app, { home = claudeHome() } = {}) {
           seen.add(p.id);
           return true;
         });
-        if (prompts.length) sessions++;
+        if (prompts.length) { sessions++; homeOf.set(id, h); }
+        for (const p of prompts) if (!homeOf.has(p.session)) homeOf.set(p.session, h);
         all.push(...prompts);
       }
     }
     all.sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0));
     return {
       sessions,
+      homeOf,
       prompts: all.map(({ id, session, at, branch, cwd, text, images, files, shell, changes, commands, snapshot, deltas }) => ({
         id, session, at, branch, cwd: within(roots, cwd) ?? "", text, images, edits: [...files].sort(), shell, changes, commands, snapshot: sortKeys(snapshot), deltas: sortKeys(deltas),
       })),

@@ -357,7 +357,8 @@ export async function buildChanges({ app, scan, dir }) {
 
   const changes = [...entries.values()].map((e) => {
     const prompts = [...new Map(e.prompts.map((t) => [t.id, t])).values()].sort((a, b) => a.promptAt - b.promptAt || byText(a.id, b.id))
-      .map((t) => ({ id: t.id, at: t.prompt.at, text: t.prompt.text }));
+      // Every prompt so far is one typed to Claude Code (src/transcripts.mjs)
+      .map((t) => ({ id: t.id, at: t.prompt.at, text: t.prompt.text, agent: "claude-code" }));
     if (e.kind === "commit") {
       const s = e.step;
       const added = s.files.reduce((n, f) => n + f.added, 0), removed = s.files.reduce((n, f) => n + f.removed, 0);
