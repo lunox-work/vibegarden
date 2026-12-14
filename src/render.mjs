@@ -7,6 +7,7 @@ import { fontCss } from "./font.mjs";
 
 const PARTS = [
   "core.js", // shared state, constants, helpers
+  "address.js", // where the viewer is, in its address: Back, Forward and a copied address
   "theme.js", // day and night: the canvas palette, the blend, the toggle
   "model.js", // pages into a tree: parents, girth, placement, roots
   "geometry.js", // curves and tapered stems
@@ -14,6 +15,7 @@ const PARTS = [
   "camera.js", // world and screen, fitting, flying
   "traffic.js", // traffic aggregates and their overlay
   "draw-tree.js", // the frame loop: ground, shadow, roots, wood, selection
+  "finds.js", // what a search finds, eased in and out on every tree as the person types
   "leaves.js", // a page with a picture in leaf: layout, growth, drawing
   "ground.js", // pages fallen to the ground, and pages in pots
   "routes.js", // veins down the wood of the pages a person can click to, with their stops
@@ -38,9 +40,8 @@ const PARTS = [
   "details.js", // the Details panel
   "panels.js", // panels, the free area, the tree and an open page
   "selection.js", // choosing a page, switching journeys
-  "outline.js", // the Sitemap panel's outline
   "search.js", // search and its results
-  "headline.js", // the footer line, and opening a page from the address
+  "headline.js", // the footer line
   "live.js", // a live page: snapshots from the event stream, applyGraph
   "dev.js", // working on Vibegarden (VIBEGARDEN_DEVTOOLS=1): timings and resets
   "input.js", // pointer, wheel, buttons and keys
@@ -62,7 +63,7 @@ const asset = (name) => readFileSync(new URL(`./viewer/${name}`, import.meta.url
 const inline = (code) => code.replace(/<\/(script)/gi, "<\\/$1");
 
 // Tests reach the viewer's geometry through this; it is never in a real report
-const TEST_HOOKS = "window.vibegardenTest = { get model() { return model; }, get cam() { return cam; }, get role() { return role; }, get selected() { return selected; }, get reshaping() { return !!reshapeFx; }, leafGrowth: (id) => leafState.get(id)?.g ?? 0, leafOutline: (id) => leafState.get(id)?.o ?? 0, nodeAt, nodeOnScreen, chainOf, toScreen, fitView, applyGraph, receive, setRole, get garden() { return garden; }, get gardenView() { return gardenView; }, treeAt, enterTree, leaveTree, taped, tapeAims, borrowOffer, borrowKept, borrowWatch, openSheet, closeSheet, sheetLook, get sheet() { return sheet; }, groundBusy: (path) => model.ground.some((f) => groundBusy(f) && offUnder(f).some((n) => n.page.path === path)) };";
+const TEST_HOOKS = "window.vibegardenTest = { get model() { return model; }, get cam() { return cam; }, get role() { return role; }, get selected() { return selected; }, get reshaping() { return !!reshapeFx; }, leafGrowth: (id) => leafState.get(id)?.g ?? 0, leafOutline: (id) => leafState.get(id)?.o ?? 0, nodeAt, nodeOnScreen, chainOf, toScreen, fitView, applyGraph, receive, setRole, get garden() { return garden; }, get gardenView() { return gardenView; }, treeAt, enterTree, leaveTree, findOf, taped, tapeAims, borrowOffer, borrowKept, borrowWatch, openSheet, closeSheet, sheetLook, get sheet() { return sheet; }, groundBusy: (path) => model.ground.some((f) => groundBusy(f) && offUnder(f).some((n) => n.page.path === path)) };";
 
 // live: { events: "/vibegarden/events" } in a page served by a host; a
 // saved file has none

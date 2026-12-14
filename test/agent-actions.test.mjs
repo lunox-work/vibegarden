@@ -94,7 +94,9 @@ test("the live browser can send a reviewed request about a page and read the age
   const errors = [];
   page.on("pageerror", (error) => errors.push(error.message));
   await page.goto(`http://127.0.0.1:${server.address().port}/vibegarden/`);
-  await page.locator("#outline button").filter({ hasText: "Home" }).click();
+  // A page is opened from search
+  await page.locator("#search").fill("Home");
+  await page.locator("#results li").filter({ hasText: "Home" }).first().dispatchEvent("pointerdown");
   // Details waits behind its button over an open page
   await page.locator("#detailsToggle").click();
   await page.getByRole("button", { name: "Ask an agent" }).click({ timeout: 5000 });

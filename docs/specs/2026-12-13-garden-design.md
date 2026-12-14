@@ -4,6 +4,12 @@ Status: built 13 December 2026 (unreleased).
 Since then: the garden's ground went from one row on a horizon to a grid seen from above at an angle, with no nodes in the garden view (13 December 2026, on review of the first build). Then the same day, on review of the grid: the beds of earth became one platform of lawn with tufts of grass, one fence between two users with no gap, each tree's sign naming its user over its state in place of a plank per plot, and no route veins in the garden view. Then the lawn, the fences and the stones were drawn again with more care, meaning what they meant: a thicker slab with turf over its edge and a shadow on the paper, short blades and fuller tufts, flagstones bedded in the lawn, square posts and plank rails that throw a shadow, the fence at the platform's edge set a little in from it.
 Since then: round a tree, tape in ochre and ink marks a journey that needs a sign-in, with one **Sign in** on it in the garden's view; when a second journey joins a live garden the view goes out to the whole garden ([sign-in tape](2026-12-13-sign-in-tape-design.md), 2026-12-13).
 Since then: the platform is only as big as the trees on it: a grid that isn't full leaves no empty cell of lawn, its edge turns in where the trees end, and the garden view fits that shape (13 December 2026).
+Since then: the ground was drawn again with more care, meaning the same (14 December 2026): faint mown stripes on the lawn; fuller tufts that bend, their tips lit, some in clumps and some at each post's foot; flagstones worn round at the corners, each its own tone, with a lit rim and a shaded one, flecks, a crack on some and pebbles beside; posts each a height of their own with a darker foot, planks weathered unevenly, and a softer shadow.
+Since then: a tree pointed at in the garden view grows a sixteenth larger from its foot, on a spring (14 December 2026).
+Since then: a tree flown into is a step in the browser's history, its address `#tree=<journey>`, and the whole garden the address with no hash: Back flies out again, Forward back in, and a copied address opens on that tree (14 December 2026).
+Since then: a search typed in the garden's view shows, in every tree, the way up from the ground to each page it finds, as a hovered page shows its own inside a tree (14 December 2026).
+Since then: the way out is always on screen. Inside a tree, **Whole garden** and the journey's name sit beside Sitemap; over an open page the house goes to the whole garden and the journey's name back to its tree. Esc and `f` still go out (14 December 2026).
+Since then: there is no Sitemap drawer and no Who and State: a journey is picked by its tree in the garden, and the trail of where you are names it (14 December 2026).
 
 ## Why
 
@@ -29,12 +35,13 @@ With two journeys or more the viewer opens on a **garden**: every journey's tree
 
 The `tree` and `replay` modes stay. Inside `tree`, `gardenView` says which of two views is shown.
 
-- **The garden view** fits every plot (`gardenFit`). Page labels are hidden and no tree draws its nodes; no node or label takes a hover. The route veins are left out too: each tree reads by its shape and its leaves, and a route is followed inside one tree. Hovering a tree (its crown, or anywhere on its cell) or its sign fades the others back a little and darkens its sign. A click flies into it. Nothing sways in the garden view, so several trees stay still and cheap.
+- **The garden view** fits every plot (`gardenFit`). Page labels are hidden and no tree draws its nodes; no node or label takes a hover. The route veins are left out too: each tree reads by its shape and its leaves, and a route is followed inside one tree. Hovering a tree (its crown, or anywhere on its cell) or its sign fades the others back a little, grows it a little from its foot (on a spring, just past its size and back, and down the same way when the pointer leaves), and darkens its sign. A click flies into it. Nothing sways in the garden view, so several trees stay still and cheap.
 - **The tree view** is today's tree, fitted to its own bounds (`fitView`), with labels, nodes, hover, cards and sway. Neighbouring trees show round it, faded to under a third and without nodes, a little stronger under the pointer, and a click on one flies to it. The bed under it stays, and the fences step back to under half. Each faded tree is drawn whole on a layer and laid over at its strength, so its own leaves and wood don't show through each other.
 
 ### Getting about
 
 - **Esc** goes from an open page to its tree (as today), then from the tree to the garden.
+- **The garden view doesn't zoom**: a wheel or a pinch there does nothing, and a click on a tree is the way into it.
 - **f** fits the whole garden. So does a wheel turned outwards once the tree is already whole on screen, or a pinch well past it, which is the way out on a phone besides **Whole garden** in the Sitemap drawer.
 - **Whole garden**, a button beside Who and State (tooltip "See every journey's tree"), flies out to the garden.
 - **Who and State**, a Sitemap row, search and `#open=` fly into the tree the page or journey belongs to first, then do what they do today.

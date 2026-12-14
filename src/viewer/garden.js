@@ -73,7 +73,7 @@ function layoutGarden() {
       }
     }
     models.set(r.name, m);
-    plot.trees.push({ role: r.name, user, state: journeyState(r), label: r.label ?? roleLabel(r), blocked: r.status === "blocked", model: m, fx, span: m.empty ? EMPTY_SPAN : m.bounds, plot, alpha: 1 });
+    plot.trees.push({ role: r.name, user, state: journeyState(r), label: r.label ?? roleLabel(r), blocked: r.status === "blocked", model: m, fx, span: m.empty ? EMPTY_SPAN : m.bounds, plot, alpha: 1, lift: 0, liftV: 0 });
   }
   // One user's trees one after another, laid on the grid back and forth
   // along its rows, so each is next to the one before it: a user's cells
@@ -131,7 +131,7 @@ function layoutGarden() {
   for (const loop of outline) for (const [u, v] of loop) { const p = isoAt(u, v); take(p.x, p.y - T); }
   for (const t of trees) { take(t.ox + t.span.minX, t.oy + t.span.maxY); take(t.ox + t.span.maxX, t.oy); }
   // Alphas carry over, so a snapshot doesn't flash the trees
-  for (const t of trees) t.alpha = garden?.trees.find((o) => o.role === t.role)?.alpha ?? 1;
+  for (const t of trees) { const o = garden?.trees.find((o) => o.role === t.role); t.alpha = o?.alpha ?? 1; t.lift = o?.lift ?? 0; t.liftV = o?.liftV ?? 0; }
   garden = { graph, models, plots, trees, grid, cols, rows, outline, fences, trails, cell: L, thick: T, bounds: { minX, maxX, minY, maxY } };
   if (gardenHot) gardenHot = gardenTree(gardenHot.role);
   renderSigns();
@@ -223,21 +223,24 @@ function setGardenView(on) {
     hidePeek();
     if (selected) select(null);
   }
-  renderJourneys();
+  renderTrail();
   positionTapes();
+  noteAddress();
   treeNeedsPaint = true;
 }
-// Into one tree, flying from where the camera is
+// Into one tree, flying from where the camera is: a step in the address
 function enterTree(name) {
+  noteAddress(true);
   keepJourney(name);
   if (name !== role) setRole(name, { keep: true });
   setGardenView(false);
   userMovedCamera = false;
   flyTo(fitView);
 }
-// Out to the whole garden
+// Out to the whole garden: a step in the address
 function leaveTree() {
   if (!garden) return;
+  noteAddress(true);
   setGardenView(true);
   userMovedCamera = false;
   flyTo(gardenFit);
@@ -247,15 +250,31 @@ function leaveTree() {
 // ---------- Drawing ---------------------------------------------------------------------------
 // Tree t drawn as if it were the open one: its model in `model`, the camera
 // moved by its place. The open tree's own, in the garden view, is the real
-// one, or the frame of a reshape under way
-function withTree(t, now, fn) {
-  const m = model, cx = cam.x, cy = cam.y, host = leafHost;
+// one, or the frame of a reshape under way. At a scale s it is drawn that
+// much larger about its own foot, which stays where it stands
+function withTree(t, now, fn, s = 1) {
+  const m = model, cx = cam.x, cy = cam.y, k = cam.k, host = leafHost;
   const anchored = t.role === role, d = relOf(t);
   model = anchored ? (reshapeFx ? reshapeFrame(now) ?? m : m) : t.fx ? blendFrame(t.fx, now) ?? ((t.fx = null), t.model) : t.model;
   leafHost = anchored ? m : t.model;
-  cam.x = cx - d.x; cam.y = cy - d.y;
+  cam.x = (cx - d.x) / s; cam.y = (cy - d.y) / s; cam.k = k * s;
   ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
-  try { return fn(); } finally { model = m; cam.x = cx; cam.y = cy; leafHost = host; }
+  try { return fn(); } finally { model = m; cam.x = cx; cam.y = cy; cam.k = k; leafHost = host; }
+}
+// A tree pointed at in the garden view grows a little, on a spring a
+// little under critical, so it swells just past its size and settles; and
+// back down the same way. Moved on in steps short enough to stay steady
+const TREE_LIFT = 0.06;
+function liftTree(t, dt) {
+  const goal = gardenView && t === gardenHot ? 1 : 0;
+  if (reduceMotion) { t.lift = goal; t.liftV = 0; return; }
+  for (let left = dt / 1000; left > 0; left -= 0.016) {
+    const h = Math.min(left, 0.016);
+    t.liftV += (240 * (goal - t.lift) - 21 * t.liftV) * h;
+    t.lift += t.liftV * h;
+  }
+  if (Math.abs(goal - t.lift) > 0.002 || Math.abs(t.liftV) > 0.02) treeNeedsPaint = true;
+  else { t.lift = goal; t.liftV = 0; }
 }
 // How strongly a tree shows: in the garden view all at once, the others a
 // little back while one is pointed at; in the tree view the neighbours
@@ -282,17 +301,18 @@ function drawGardenTree(t, now, dt) {
   const goal = treeAlphaTarget(t);
   t.alpha = reduceMotion ? goal : t.alpha + (goal - t.alpha) * Math.min(1, dt / 90);
   if (Math.abs(goal - t.alpha) > 0.004) treeNeedsPaint = true; else t.alpha = goal;
+  liftTree(t, dt);
   const shown = t.role === role ? model : t.model;
   if (shown.empty || !treeOnScreen(t)) return;
-  const quietTree = () => drawTree(now, { quiet: true, ground: false, roots: false });
-  if (t.alpha >= 0.995) { withTree(t, now, quietTree); return; }
+  const quietTree = () => drawTree(now, { quiet: true, ground: false, roots: false, found: gardenView }), s = 1 + TREE_LIFT * t.lift;
+  if (t.alpha >= 0.995) { withTree(t, now, quietTree, s); return; }
   // Faded: drawn whole on a layer, then laid over at its strength, so
   // where its own parts overlap they don't show through each other
   const main = ctx;
   ctx = gardenLayer().getContext("2d");
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.clearRect(0, 0, gardenCanvas.width, gardenCanvas.height);
-  try { withTree(t, now, quietTree); } finally { ctx = main; }
+  try { withTree(t, now, quietTree, s); } finally { ctx = main; }
   ctx.save();
   try {
     ctx.setTransform(1, 0, 0, 1, 0, 0);

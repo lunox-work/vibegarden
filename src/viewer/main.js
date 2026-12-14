@@ -1,6 +1,5 @@
 // ---------- Start -------------------------------------------------------------------------------
-// Wide screens open with the directory; narrower ones with the tree alone
-setPanel("pagesPanel", !medium());
+// Every screen opens on the tree alone: Details waits behind its button
 setPanel("detailPanel", false);
 const viewerResize = new ResizeObserver(resize);
 viewerResize.observe(stage);
@@ -16,5 +15,5 @@ setupDev();
 connectLive();
 borrowWatch();
 sheetFromHash();
-openFromHash();
+followAddress();
 devRestore();

@@ -216,11 +216,17 @@ function outerEdge(path, style, width, dash = null, glow = 0) {
 function drawSections(now, px) {
   if (!pointsShown) return;
   const sel = selectedPage();
-  if (query) {
-    const dim = new Path2D();
-    for (const n of model.branches) if (!n.match) dim.addPath(n.secPath);
-    ctx.fillStyle = col("veil"); ctx.fill(dim);
-    for (const n of model.branches) if (n.match) outerEdge(n.band, col("accent", 0.9), 1.5 * px);
+  // The veil over what the search doesn't find, and the edge round what it
+  // does, both eased (finds.js): laid as one, so where stems overlap the
+  // veil doesn't darken, and lifted off a found page as it is found
+  if (searchA) {
+    const g = prepEdge(), all = new Path2D();
+    for (const n of model.branches) all.addPath(n.secPath);
+    g.fillStyle = col("veil"); g.fill(all);
+    g.globalCompositeOperation = "destination-out"; g.fillStyle = "#000";
+    for (const n of model.branches) { const a = findOf(n.page)?.a; if (a) { g.globalAlpha = a; g.fill(n.secPath); } }
+    layEdge(searchA);
+    for (const n of model.branches) { const a = findOf(n.page)?.a ?? 0; if (a > 0.01) outerEdge(n.band, col("accent", 0.9 * a), 1.5 * px); }
   }
   const selN = sel ? model.info.get(sel.id) : null;
   if (selN) {
