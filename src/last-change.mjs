@@ -133,6 +133,7 @@ const STYLE_CONFIG = /^(?:tailwind|postcss)\.config\.[cm]?[jt]s$/;
 // The code each page shows but doesn't own, for its pictures alone: what
 // it reaches that another page reaches too (a card on two pages); the
 // app's frame, the files that import a page's own file (App.tsx, main.tsx)
+// and the module scripts a Vite app's index.html loads,
 // with what they import that no page reaches (a layout, its header, the
 // global CSS); its layouts by name with what they import that no page
 // reaches; and the style config. Never a backend part's file (that is
@@ -163,6 +164,15 @@ export async function sharedFiles(ctx, owned, parts = []) {
   while (queue.length) for (const from of importers.get(queue.shift()) ?? []) if (!above.has(from) && !pageOwn.has(from)) { above.add(from); queue.push(from); }
   const frame = new Set([...[...above].filter((f) => !ownedFiles.has(f) && !partFiles.has(f)), ...notPages(await below(above))]);
   for (const f of ctx.files) if (STYLE_CONFIG.test(f)) frame.add(f);
+  // A Vite app's entry: the module scripts its index.html loads run on
+  // every page, whether or not they import a page (a router by hand)
+  const page = [...ctx.files].filter((f) => /(?:^|\/)index\.html$/.test(f)).sort((a, b) => a.length - b.length)[0];
+  if (page) {
+    const base = page.slice(0, page.lastIndexOf("/") + 1);
+    const html = await Promise.resolve(ctx.read(page)).catch(() => "") ?? "";
+    const entries = [...html.matchAll(/<script\b[^>]*\btype=["']module["'][^>]*\bsrc=["']\/?([^"'?#]+)["']/gi)].map((m) => base + m[1]).filter((f) => ctx.files.has?.(f) ?? [...ctx.files].includes(f));
+    for (const f of [...entries.filter((f) => !ownedFiles.has(f)), ...notPages(await below(entries))]) frame.add(f);
+  }
   // Each layout, over the pages whose own files are below its folder
   const layouts = [];
   for (const file of ctx.files) if ((LAYOUT.test(file) || EVERY_PAGE_LAYOUT.test(file)) && !ownedFiles.has(file) && !partFiles.has(file)) {
