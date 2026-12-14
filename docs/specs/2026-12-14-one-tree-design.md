@@ -35,9 +35,10 @@ With two journeys or more the viewer opens on **one tree** on a round lawn, with
 ### Getting about
 
 - **Esc** goes from an open page to the tree (as today), then from one person's view out to everyone.
-- **f** goes out to everyone from a person's view, and fits everyone in that view. So does a wheel turned outwards once the tree is whole on screen, or a pinch well past it.
-- **Everyone**, the button beside Who and State (tooltip "See everyone round the tree"), goes out.
-- **Who and State**, a Sitemap row, search and `#open=` turn the ring and go into that view first, then do what they do today.
+- **f** goes out to everyone from a person's view. So does a wheel turned outwards once the tree is whole on screen, or a pinch well past it. Everyone's view itself doesn't zoom: a wheel or a pinch there does nothing, and a click on someone is the way in.
+- **The trail of where you are**, top left (in the dock on a phone): in a person's view, **Everyone** with the house (tooltip "See everyone round the tree"), then the journey, "Member · Signed in", its state a small choice when the user has more than one, the only way to Owner or Collaborator now that there is no Who and State; over an open page, the house to everyone, the journey back to its view, then the page.
+- **The address**: everyone is the address with no hash, a person's view `#tree=<journey>`, an open page `#open=<node id>`. Each move is a step in the browser's history, so Back and Forward turn the ring and go in and out, and a copied address opens that view.
+- **Search** in everyone's view shows, on the one tree, the way up from the ground to each page it finds; `#open=` and a search result turn the ring and go into that page's view first.
 - **Opening:** everyone, with the person chosen last time (`localStorage`) in front.
 
 ### Animation
@@ -83,7 +84,7 @@ The camera works in the tree's own coordinates as it did before the garden: its 
 
 ## Words
 
-Added to the table in `AGENTS.md` as "the people round the tree": **Everyone** with its tooltip "See everyone round the tree"; a plank's aria label "Visitor · Signed out: see the app as Visitor", a locked one's "Admin: sign in to see the app as Admin", its visible state **Sign in**, its tooltip "Sign in to see the app as Admin"; an unlocked plank's tooltip "See the app as Visitor"; the line under the lawn until someone is chosen, "Click someone to see the app as they see it" ("Tap someone to see the app as they see it" on a touch screen); the canvas in the everyone view, "Your app's sitemap as one tree, with a person round it for each view of it". "Whole garden", the tree signs' "open its tree" and the garden's canvas label go. The words "POV", "view of", "locked" and "unlocked" are not shown. The rule for the garden's marks in `AGENTS.md` becomes the rule for the lawn and the people.
+Added to the table in `AGENTS.md` as "the people round the tree": **Everyone** with its tooltip "See everyone round the tree", first in the trail of where you are, and the trail's state choice labelled "State"; a plank's aria label "Visitor · Signed out: see the app as Visitor", a locked one's "Admin: sign in to see the app as Admin", its visible state **Sign in**, its tooltip "Sign in to see the app as Admin"; an unlocked plank's tooltip "See the app as Visitor"; the line under the lawn until someone is chosen, "Click someone to see the app as they see it" ("Tap someone to see the app as they see it" on a touch screen); the canvas in the everyone view, "Your app's sitemap as one tree, with a person round it for each view of it". "Whole garden", the tree signs' "open its tree" and the garden's canvas label go. The words "POV", "view of", "locked" and "unlocked" are not shown. The rule for the garden's marks in `AGENTS.md` becomes the rule for the lawn and the people.
 
 ## Testing
 

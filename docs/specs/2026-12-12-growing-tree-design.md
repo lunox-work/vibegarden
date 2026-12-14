@@ -10,6 +10,10 @@ Since then (14 December): the line under the label of the page being pictured is
 
 Since then (14 December): the chip at the foot of the tree is gone. A stage with no page to point at is said in the footer, on the tree as beside an open page, and nothing floats over the tree or the garden.
 
+Since then (14 December): the open page's address is pushed, not replaced: every move the person makes is a step Back and Forward retrace, and a tree in the garden has an address of its own, `#tree=<journey>` (`address.js`, see [architecture](../architecture.md)).
+
+Since then (14 December 2026): there is no Sitemap panel. The tree is the sitemap, its pages buttons and found by search, and a journey is picked by its tree in the garden and named in the trail of where you are.
+
 ## Why
 
 While a live garden reads the code and takes its pictures, the only sign was a line in the footer. Each snapshot also redrew the tree: labels blinked, the Sitemap rows unfolded again, an open page and its live frame were drawn afresh, and a page's wood went from pale to dark at once. A person watching the garden grow saw flicker, not progress.

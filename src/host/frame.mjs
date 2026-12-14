@@ -1,5 +1,5 @@
 // The live frame's proxy: an open page in the garden shows the running app
-// in a frame, signed in as the journey picked under Who. Each journey has
+// in a frame, signed in as the open journey. Each journey has
 // its own host name under .localhost (guest.localhost:<port>,
 // member.localhost:<port>), so its cookies and storage are its own: never
 // the person's own sign-in at the app's address, and never another journey's.
