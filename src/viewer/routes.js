@@ -1,9 +1,7 @@
 // ---------- Routes: which branch leads where ------------------------------------------------------
 // A vein means a person can click their way to the page: only a reachable
-// page (model.js) has a line and a colour. The tree keeps the
-// Sitemap panel's route colours (pageRouteColors in model.js), so the two
-// can be read against each other, as a metro map is (the Singapore MRT map
-// was the model). A page's colour is the line it is on: the first child its
+// page (model.js) has a line and a colour (pageRouteColors in model.js),
+// read as a metro map is (the Singapore MRT map was the model). A page's colour is the line it is on: the first child its
 // page links to keeps its parent's colour, so a main line runs on, and a
 // side branch is a new line starting from its parent. Each line is a single
 // vein down the middle of the wood, over the leaves; lines never run side
@@ -50,7 +48,7 @@ function veinFront(now) {
 // the hovered page's way from the ground as a pale vein and its lifted wood
 // (drawHoverTrails, drawHover), so every line fades out with the rest of
 // the tree; the nodes stay, faint (nodeAlpha). A search mutes those that don't match
-const routeAlpha = (n) => (1 - muteA) * (query && !n.match ? 0.25 : 1);
+const routeAlpha = (n) => (1 - muteA) * (1 - 0.75 * searchDim(n.page));
 
 // The line a piece of wood carries, or null for none: a limb carries only
 // the lines that go on from its owner, not one that comes in further up
@@ -115,7 +113,7 @@ function drawRoutes(fr, px) {
 // Every page ends in a node at the end of its own stem, the fork its
 // children leave from: one circle, the same size for every page, which a
 // pointer finds (nodeAt, sections.js) and its label sits level with
-// (points.js). It says what the Sitemap's dot says: filled for a page the
+// (points.js). It says, as a search result's dot does: filled for a page the
 // browser opened, a hollow ring for a pending one; in its line's colour for
 // a page a person can click to, in muted ink for one without a vein.
 // Hovered, focused or selected, it swells a little inside
@@ -129,7 +127,7 @@ const nodeR = () => NODE_R * (0.6 + 0.4 * routeZoom());
 // hover and a search that doesn't match them
 function nodeAlpha(n) {
   if (n === hotSec || n === focusSec || n.page === selectedPage()) return 1;
-  return (1 - 0.7 * muteA) * (query && !n.match ? 0.3 : 1);
+  return (1 - 0.7 * muteA) * (1 - 0.7 * searchDim(n.page));
 }
 function drawStops(vf, px) {
   if (!pointsShown || vf < 0) return;

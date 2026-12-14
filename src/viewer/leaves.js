@@ -427,7 +427,7 @@ const leafOpen = (x) => { const c = 1.25, u = x - 1; return 1 + (c + 1) * u * u 
 function crownAlpha(n) {
   const home = (leafHost ?? model).info.get(n.page.id);
   // A page coming or going in a move (n.fade, reshape.js) fades with it
-  return (query && !home?.match ? 0.3 : 1) * (1 - 0.86 * muteOf(home)) * (n.fade ?? 1);
+  return (1 - 0.7 * searchDim(n.page)) * (1 - 0.86 * muteOf(home)) * (n.fade ?? 1);
 }
 
 // A tree at rest draws its grown pages from paths merged across pages, one

@@ -122,8 +122,17 @@ function drawPlatform() {
       p.fill.addColorStop(0, col(p.tone, 0.34)); p.fill.addColorStop(0.5, col(p.tone, 0.16)); p.fill.addColorStop(1, col(p.tone, 0));
     }
   }
+  // Mown stripes, a little lighter and a little darker in turn, one way
+  // over the whole platform as one mower would leave them
+  garden.stripes ??= (() => {
+    const w = L / 7, U = garden.cols * L, s = [new Path2D(), new Path2D()];
+    for (let k = 0; k * w < garden.rows * L; k++) groundPath([[0, k * w], [U, k * w], [U, (k + 1) * w], [0, (k + 1) * w]], s[k % 2]);
+    return s;
+  })();
   ctx.save();
   ctx.clip(top);
+  ctx.fillStyle = col("lawnLit", 0.1); ctx.fill(garden.stripes[0]);
+  ctx.fillStyle = col("lawnDark", 0.06); ctx.fill(garden.stripes[1]);
   for (const { q, rad, fill } of garden.pools) {
     ctx.save(); ctx.translate(q.x, q.y); ctx.scale(1, ISO); ctx.translate(-q.x, -q.y);
     ctx.fillStyle = fill;
@@ -137,17 +146,18 @@ function drawPlatform() {
 // The grass, laid out once per garden in the garden's own coordinates, a
 // cell at a time, so a cell off the screen costs nothing: short blades all
 // over the lawn, in a darker and a lighter green, and tufts of longer
-// ones, each blade a tapered shape in one of four greens, with a little
-// shade at its foot. The tufts stand in the open, thicker along the
-// fences, where no mower reaches, and against the front of each stepping
-// stone; none on a stone or at a trunk's foot
+// ones, each blade a tapered, bending shape in one of four greens, the
+// middle ones' tips caught by the light, with a little shade at its foot.
+// The tufts stand in the open, some in clumps, thicker along the fences,
+// where no mower reaches, round each post's foot and against the front
+// of each stepping stone; none on a stone or at a trunk's foot
 function grassOf() {
   if (garden.grass) return garden.grass;
   const L = garden.cell, patches = [];
-  let blades, flecks, shade;
+  let blades, flecks, shade, tips;
   const patch = (r, c) => {
-    const p = (patches[r * garden.cols + c] ??= { r, c, blades: [new Path2D(), new Path2D(), new Path2D(), new Path2D()], flecks: [new Path2D(), new Path2D()], shade: new Path2D() });
-    ({ blades, flecks, shade } = p);
+    const p = (patches[r * garden.cols + c] ??= { r, c, blades: [new Path2D(), new Path2D(), new Path2D(), new Path2D()], flecks: [new Path2D(), new Path2D()], shade: new Path2D(), tips: new Path2D() });
+    ({ blades, flecks, shade, tips } = p);
   };
   const stones = garden.trails.flatMap((t, i) => stonesOf(t, i));
   const onStone = (u, v, k) => stones.some((s) => Math.hypot(u - s.u, v - s.v) < s.r * k);
@@ -156,20 +166,34 @@ function grassOf() {
     p.moveTo(q.x, q.y); p.lineTo(q.x + lean, q.y + h);
     if (rnd() < 0.5) { p.moveTo(q.x + h * 0.4, q.y); p.lineTo(q.x + h * 0.6 - lean * 0.5, q.y + h * 0.8); }
   };
-  const tuft = (u, v, size, rnd) => {
-    const q = isoAt(u, v), k = 4 + Math.floor(rnd() * 4);
-    shade.moveTo(q.x + size * 0.55, q.y); shade.ellipse(q.x, q.y, size * 0.55, size * 0.2, 0, 0, TAU);
+  const tuftAt = (q, size, rnd) => {
+    const k = 5 + Math.floor(rnd() * 5);
+    shade.moveTo(q.x + size * 0.6, q.y); shade.ellipse(q.x, q.y, size * 0.6, size * 0.22, 0, 0, TAU);
     for (let j = 0; j < k; j++) {
-      // Across the fan: the outer blades lean out, shorter and darker
-      const f = j / (k - 1) - 0.5, x = q.x + f * size * 0.5 + (rnd() - 0.5) * size * 0.08, w = size * 0.075;
-      const h = size * (1 - Math.abs(f) * 0.7) * (0.7 + rnd() * 0.45), lean = f * size * 0.9 + (rnd() - 0.5) * size * 0.25;
+      // Across the fan: the outer blades lean out, shorter and darker, and
+      // bend further over as they go
+      const f = j / (k - 1) - 0.5, x = q.x + f * size * 0.55 + (rnd() - 0.5) * size * 0.1, w = size * (0.06 + rnd() * 0.035);
+      const h = size * (1 - Math.abs(f) * 0.7) * (0.7 + rnd() * 0.5), lean = f * size * 1.05 + (rnd() - 0.5) * size * 0.3;
+      const bend = lean * (0.1 + Math.abs(f) * 0.5);
       const p = blades[clamp(Math.round(2.6 - Math.abs(f) * 4 + (rnd() - 0.5) * 1.6), 0, 3)];
+      const cx = x + w + bend * 1.4, cy = q.y + h * 0.55, tx = x + lean, ty = q.y + h;
       p.moveTo(x - w, q.y);
-      p.quadraticCurveTo(x - w + lean * 0.15, q.y + h * 0.6, x + lean, q.y + h);
-      p.quadraticCurveTo(x + w + lean * 0.3, q.y + h * 0.5, x + w, q.y);
+      p.quadraticCurveTo(x - w + bend, q.y + h * 0.7, tx, ty);
+      p.quadraticCurveTo(cx, cy, x + w, q.y);
       p.closePath();
+      // The light from the right along the upper half of a middle blade's
+      // right edge: from halfway up that edge to the tip, and back a
+      // little inside it
+      if (Math.abs(f) < 0.3 && rnd() < 0.8) {
+        const mx = (x + w) * 0.25 + cx * 0.5 + tx * 0.25, my = q.y * 0.25 + cy * 0.5 + ty * 0.25;
+        tips.moveTo(mx, my);
+        tips.quadraticCurveTo((cx + tx) / 2, (cy + ty) / 2, tx, ty);
+        tips.quadraticCurveTo((mx + tx) / 2 - w * 0.5, (my + ty) / 2, mx - w * 0.9, my);
+        tips.closePath();
+      }
     }
   };
+  const tuft = (u, v, size, rnd) => tuftAt(isoAt(u, v), size, rnd);
   for (const cell of garden.grid.flat()) {
     if (!cell) continue;
     const { r, c } = cell, u0 = c * L, v0 = r * L, cu = u0 + L / 2, cv = v0 + L / 2, rnd = mulberry32(hash(`grass:${r}:${c}`));
@@ -182,18 +206,34 @@ function grassOf() {
       const u = u0 + rnd() * L, v = v0 + rnd() * L;
       if (!trunk(u, v, 0.03) && !(stony(u, v) && onStone(u, v, 1.1))) fleck(u, v, rnd);
     }
-    for (let i = 0; i < 34; i++) {
-      const u = u0 + (0.03 + rnd() * 0.94) * L, v = v0 + (0.03 + rnd() * 0.94) * L, size = L * (0.02 + rnd() * 0.014);
-      if (!trunk(u, v, 0.07) && !(stony(u, v) && onStone(u, v, 1.5))) tuft(u, v, size, rnd);
+    for (let i = 0; i < 30; i++) {
+      const u = u0 + (0.03 + rnd() * 0.94) * L, v = v0 + (0.03 + rnd() * 0.94) * L, size = L * (0.018 + rnd() * 0.016);
+      if (trunk(u, v, 0.07) || (stony(u, v) && onStone(u, v, 1.5))) continue;
+      tuft(u, v, size, rnd);
+      // Some grow in a clump: a smaller one or two beside it
+      if (rnd() < 0.35) for (let m = 1 + Math.floor(rnd() * 2); m > 0; m--) {
+        const a = rnd() * TAU, d = size * (0.5 + rnd() * 0.5), uu = u + Math.cos(a) * d, vv = v + Math.sin(a) * d;
+        if (!trunk(uu, vv, 0.07) && !(stony(uu, vv) && onStone(uu, vv, 1.5))) tuft(uu, vv, size * (0.55 + rnd() * 0.3), rnd);
+      }
     }
-    // Along each fence, a little way in from it: one on every side that
-    // isn't joined
+    // Along each fence, a little way in from it, where no mower reaches:
+    // one on every side that isn't joined
     for (const [side, at] of [["back", (f, e) => [u0 + f * L, v0 + e]], ["front", (f, e) => [u0 + f * L, v0 + L - e]], ["left", (f, e) => [u0 + e, v0 + f * L]], ["right", (f, e) => [u0 + L - e, v0 + f * L]]]) {
       if (j[side]) continue;
-      for (let i = 0; i < 12; i++) {
-        const f = (i + rnd()) / 12, e = L * (0.024 + rnd() * 0.022), size = L * (0.022 + rnd() * 0.016);
-        if (rnd() < 0.7) tuft(...at(f, e), size, rnd);
+      for (let i = 0; i < 20; i++) {
+        const f = (i + rnd()) / 20, e = L * (0.022 + rnd() * 0.026), size = L * (0.02 + rnd() * 0.02);
+        if (rnd() < 0.75) tuft(...at(f, e), size, rnd);
       }
+    }
+  }
+  // Round each post's foot, to either side of it
+  for (const f of garden.fences) {
+    const rnd = mulberry32(hash(`posts:${f.cell.r}:${f.cell.c}:${f.side}`)), w = L * 0.011;
+    patch(f.cell.r, f.cell.c);
+    for (const p of fencePosts(f)) {
+      if (rnd() < 0.3) continue;
+      const s = rnd() < 0.5 ? -1 : 1;
+      tuftAt({ x: p.x + s * w * (1.2 + rnd()), y: p.y - L * 0.002 }, L * (0.016 + rnd() * 0.012), rnd);
     }
   }
   stones.forEach((s, i) => {
@@ -222,55 +262,93 @@ function drawGrass() {
   ctx.lineWidth = Math.max(L * 0.0028, 0.6 * px);
   ctx.strokeStyle = col("grass1", 0.5); for (const p of seen) ctx.stroke(p.flecks[0]);
   ctx.strokeStyle = col("grass3", 0.75); for (const p of seen) ctx.stroke(p.flecks[1]);
-  ctx.fillStyle = col("lawnDark", 0.45); for (const p of seen) ctx.fill(p.shade);
+  ctx.fillStyle = col("lawnDark", 0.5); for (const p of seen) ctx.fill(p.shade);
   for (let i = 0; i < 4; i++) { ctx.fillStyle = col(`grass${i}`); for (const p of seen) ctx.fill(p.blades[i]); }
+  ctx.fillStyle = col("grassTip", 0.85); for (const p of seen) ctx.fill(p.tips);
 }
 // The stepping stones along the join of two of one user's cells, a little
 // to either side of it, as footsteps fall: flat flagstones, each its own
-// uneven shape, laid out once per garden
+// uneven shape with softened corners and a tone of its own, flecked, one
+// in three cracked, and a few pebbles strewn beside them; laid out once
+// per garden
 function stonesOf(t, i) {
   if (t.stones) return t.stones;
-  const L = garden.cell, rnd = mulberry32(hash(`trail${i}`)), N = 8, n = 7;
+  const L = garden.cell, rnd = mulberry32(hash(`trail${i}`)), N = 7;
   const [a, b] = [t.a, t.b], du = b[0] - a[0], dv = b[1] - a[1], len = Math.hypot(du, dv) || 1, nu = -dv / len, nv = du / len;
-  const mid = (p, q) => ({ x: (p.x + q.x) / 2, y: (p.y + q.y) / 2 });
-  return (t.stones = Array.from({ length: N }, (_, k) => {
+  const marks = (t.marks = new Path2D()), pebbles = (t.pebbles = new Path2D());
+  t.stones = Array.from({ length: N }, (_, k) => {
     // Clear of the fence or the trail its ends meet
-    const f = 0.07 + 0.86 * (k + 0.5 + (rnd() - 0.5) * 0.2) / N, off = (k % 2 ? 1 : -1) * L * 0.022 + (rnd() - 0.5) * L * 0.014;
-    const u = a[0] + du * f + nu * off, v = a[1] + dv * f + nv * off, r = L * (0.03 + rnd() * 0.012), turn = rnd() * TAU;
+    const f = 0.08 + 0.84 * (k + 0.5 + (rnd() - 0.5) * 0.25) / N, off = (k % 2 ? 1 : -1) * L * 0.024 + (rnd() - 0.5) * L * 0.014;
+    const u = a[0] + du * f + nu * off, v = a[1] + dv * f + nv * off, r = L * (0.033 + rnd() * 0.012), turn = rnd() * TAU, n = 6 + Math.floor(rnd() * 3);
     const pts = Array.from({ length: n }, (_, m) => {
-      const th = turn + (m / n) * TAU, rr = r * (0.82 + rnd() * 0.3);
+      const th = turn + ((m + (rnd() - 0.5) * 0.45) / n) * TAU, rr = r * (0.8 + rnd() * 0.28);
       return isoAt(u + Math.cos(th) * rr, v + Math.sin(th) * rr);
     });
-    // A smooth outline through the points between its corners
-    const path = new Path2D(), m0 = mid(pts[n - 1], pts[0]);
-    path.moveTo(m0.x, m0.y);
-    pts.forEach((p, m) => { const q = mid(p, pts[(m + 1) % n]); path.quadraticCurveTo(p.x, p.y, q.x, q.y); });
+    // Straight sides between corners worn round
+    const path = new Path2D(), near = (p, q, k) => ({ x: lerp(p.x, q.x, k), y: lerp(p.y, q.y, k) });
+    pts.forEach((p, m) => {
+      const prev = pts[(m + n - 1) % n], next = pts[(m + 1) % n], s = near(p, prev, 0.3), e = near(p, next, 0.3);
+      m ? path.lineTo(s.x, s.y) : path.moveTo(s.x, s.y);
+      path.quadraticCurveTo(p.x, p.y, e.x, e.y);
+    });
     path.closePath();
-    return { u, v, r, at: isoAt(u, v), path };
-  }));
+    // Flecks in the stone, and now and then a crack across it
+    for (let m = 0; m < 5; m++) {
+      const th = rnd() * TAU, d = r * 0.6 * Math.sqrt(rnd()), q = isoAt(u + Math.cos(th) * d, v + Math.sin(th) * d), s = L * (0.0012 + rnd() * 0.0016);
+      marks.moveTo(q.x + s, q.y); marks.ellipse(q.x, q.y, s, s * 0.6, 0, 0, TAU);
+    }
+    const crack = rnd() < 0.35 ? (() => {
+      const th = rnd() * TAU, c = new Path2D(), at = (d, w) => isoAt(u + Math.cos(th) * d - Math.sin(th) * w, v + Math.sin(th) * d + Math.cos(th) * w);
+      const p0 = at(-r * 0.7, 0), p1 = at(-r * 0.1, r * 0.12 * (rnd() - 0.5)), p2 = at(r * 0.45, r * 0.15 * (rnd() - 0.5));
+      c.moveTo(p0.x, p0.y); c.lineTo(p1.x, p1.y); c.lineTo(p2.x, p2.y);
+      return c;
+    })() : null;
+    return { u, v, r, at: isoAt(u, v), path, tone: rnd(), crack };
+  });
+  // Pebbles beside the stones, never on one
+  for (let m = 0; m < 9; m++) {
+    const f = 0.1 + rnd() * 0.8, off = (rnd() - 0.5) * L * 0.14, u = a[0] + du * f + nu * off, v = a[1] + dv * f + nv * off, s = L * (0.0035 + rnd() * 0.004);
+    if (t.stones.some((st) => Math.hypot(u - st.u, v - st.v) < st.r * 1.25)) continue;
+    const q = isoAt(u, v);
+    pebbles.moveTo(q.x + s, q.y); pebbles.ellipse(q.x, q.y, s, s * 0.62, rnd() - 0.5, 0, TAU);
+  }
+  return t.stones;
 }
 // Each stone bedded in the lawn: shade round it where it sits, its edge
-// showing towards the viewer, a flat top lit from the right
+// showing towards the viewer, a flat top with a rim lit on its right and
+// one in shade on its left, its own tone over it, then its flecks
 function drawTrail(t, i) {
-  const L = garden.cell, px = 1 / cam.k, thick = L * 0.007;
+  const L = garden.cell, px = 1 / cam.k, thick = L * 0.008, o = L * 0.0035, stones = stonesOf(t, i);
   ctx.lineJoin = "round";
-  for (const s of stonesOf(t, i)) {
+  ctx.save();
+  ctx.translate(0, -thick * 0.9);
+  ctx.fillStyle = ctx.strokeStyle = col("lawnDark", 0.6); ctx.lineWidth = L * 0.012;
+  for (const s of stones) { ctx.fill(s.path); ctx.stroke(s.path); }
+  ctx.fillStyle = col("stoneSide");
+  for (const s of stones) ctx.fill(s.path);
+  ctx.translate(0, thick / 2);
+  for (const s of stones) ctx.fill(s.path);
+  ctx.restore();
+  for (const s of stones) {
     ctx.save();
-    ctx.translate(0, -thick);
-    ctx.fillStyle = ctx.strokeStyle = col("lawnDark", 0.7); ctx.lineWidth = L * 0.009;
-    ctx.fill(s.path); ctx.stroke(s.path);
-    ctx.fillStyle = col("stoneSide");
-    ctx.fill(s.path);
-    ctx.translate(0, thick / 2);
-    ctx.fill(s.path);
-    ctx.restore();
-    ctx.fillStyle = col("stone"); ctx.fill(s.path);
-    ctx.strokeStyle = col("stoneEdge"); ctx.lineWidth = 0.8 * px; ctx.stroke(s.path);
-    ctx.save();
-    ctx.translate(s.at.x + s.r * 0.2, s.at.y + s.r * 0.08); ctx.scale(0.6, 0.6); ctx.translate(-s.at.x, -s.at.y);
+    ctx.clip(s.path);
     ctx.fillStyle = col("stoneLit"); ctx.fill(s.path);
+    ctx.translate(-o, -o * 0.5);
+    ctx.fillStyle = col("stone"); ctx.fill(s.path);
+    // The rim in shade: what the stone moved right and up leaves bare
+    ctx.translate(o * 2, o);
+    s.rim ??= (() => { const p = new Path2D(); p.rect(s.at.x - L, s.at.y - L, L * 2, L * 2); p.addPath(s.path); return p; })();
+    ctx.fillStyle = col("stoneShade"); ctx.fill(s.rim, "evenodd");
     ctx.restore();
+    ctx.fillStyle = col("stoneSide", 0.04 + s.tone * 0.22); ctx.fill(s.path);
   }
+  ctx.fillStyle = col("stoneEdge", 1.4); ctx.fill(t.marks);
+  ctx.strokeStyle = col("stoneEdge", 1.6); ctx.lineWidth = Math.max(L * 0.0012, 0.6 * px); ctx.lineCap = "round";
+  for (const s of stones) if (s.crack) ctx.stroke(s.crack);
+  ctx.strokeStyle = col("stoneEdge"); ctx.lineWidth = 0.8 * px;
+  for (const s of stones) ctx.stroke(s.path);
+  ctx.fillStyle = col("stoneSide"); ctx.fill(t.pebbles);
+  ctx.save(); ctx.translate(o * 0.4, o * 0.5); ctx.fillStyle = col("stone"); ctx.fill(t.pebbles); ctx.restore();
 }
 // A fence's posts, back to front, as places in the picture. A fence on the
 // platform's edge stands a little way in from it, and one that ends there
@@ -288,8 +366,10 @@ function fencePosts(f) {
     return [u + pc * on - sc * in0, v + pr * on - sr * in0];
   });
   if (a[0] + a[1] > b[0] + b[1]) [a, b] = [b, a];
-  const N = Math.max(3, Math.round(Math.hypot(b[0] - a[0], b[1] - a[1]) / (L * FENCE.step)) + 1);
-  return (f.posts = Array.from({ length: N }, (_, i) => isoAt(lerp(a[0], b[0], i / (N - 1)), lerp(a[1], b[1], i / (N - 1)))));
+  const N = Math.max(3, Math.round(Math.hypot(b[0] - a[0], b[1] - a[1]) / (L * FENCE.step)) + 1), rnd = mulberry32(hash(`fence:${r}:${c}:${f.side}`));
+  // Each post a little taller or shorter than the next, as hand-set posts
+  // are, and each plank (two to a span) weathered or not
+  return (f.posts = Array.from({ length: N }, (_, i) => ({ ...isoAt(lerp(a[0], b[0], i / (N - 1)), lerp(a[1], b[1], i / (N - 1))), k: 0.95 + rnd() * 0.1, worn: FENCE.rails.map(() => rnd() < 0.35) })));
 }
 // The light comes from the right and low, so a fence's shadow lies on the
 // lawn to its left: each post's and each rail's, as one shape for all the
@@ -306,50 +386,59 @@ function drawFenceShadows() {
   }
   ctx.save();
   ctx.clip(garden.top);
-  ctx.lineCap = "round"; ctx.lineWidth = L * 0.008;
-  // Inside a tree the fences step back, and their shadows with them
-  ctx.strokeStyle = col("lawnDark", gardenView ? 0.6 : 0.24);
-  ctx.stroke(garden.fenceShade);
+  // A soft edge round a darker core. Inside a tree the fences step back,
+  // and their shadows with them
+  const k = gardenView ? 1 : 0.4;
+  ctx.lineCap = "round";
+  ctx.lineWidth = L * 0.015; ctx.strokeStyle = col("lawnDark", 0.28 * k); ctx.stroke(garden.fenceShade);
+  ctx.lineWidth = L * 0.007; ctx.strokeStyle = col("lawnDark", 0.5 * k); ctx.stroke(garden.fenceShade);
   ctx.restore();
 }
 // One side's fence: two rails of planks from post to post, their face lit
 // where it looks right and in shade where it looks left, as the
-// platform's sides are; then the posts over them, square, with a pointed
-// cap. Each colour is filled once for the whole fence
+// platform's sides are, some planks more weathered than others; then the
+// posts over them, square, with a pointed cap, a crisp front corner and a
+// foot darkened by the wet. Each colour is filled once for the whole fence
 function drawFence(f) {
   ctx.save();
   gardenTransform();
-  const L = garden.cell, px = 1 / cam.k, h = L * FENCE.high, w = Math.max(L * 0.0085, 1 * px), plank = Math.max(L * 0.0125, 1.3 * px);
+  const L = garden.cell, px = 1 / cam.k, h = L * FENCE.high, w = Math.max(L * 0.0105, 1 * px), plank = Math.max(L * 0.014, 1.3 * px);
   // Inside a tree the fences step back with its neighbours
   if (!gardenView) ctx.globalAlpha = 0.4;
   const posts = fencePosts(f), lit = f.side === "left" || f.side === "right";
   const each = (fn) => { ctx.beginPath(); posts.forEach(fn); };
   const shape = (...pts) => { pts.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y))); ctx.closePath(); };
   // A rail stops at each post's side, so nothing shows through a faded post
-  const rails = (y) => each((p, i) => {
+  const rails = (y, worn) => each((p, i) => {
     const q = posts[i - 1];
     if (!q) return;
     const t = Math.min(0.4, w / Math.abs(p.x - q.x)), x0 = lerp(q.x, p.x, t), y0 = lerp(q.y, p.y, t), x1 = lerp(p.x, q.x, t), y1 = lerp(p.y, q.y, t);
-    for (const at of FENCE.rails) { ctx.moveTo(x0, y0 + h * at + y); ctx.lineTo(x1, y1 + h * at + y); }
+    FENCE.rails.forEach((at, k) => { if (!worn || p.worn[k]) { ctx.moveTo(x0, y0 + h * at + y); ctx.lineTo(x1, y1 + h * at + y); } });
   });
   ctx.lineCap = "butt";
   ctx.strokeStyle = col(lit ? "fenceLit" : "fence"); ctx.lineWidth = plank; rails(0); ctx.stroke();
+  ctx.strokeStyle = col("fenceEdge", 0.35); rails(0, true); ctx.stroke();
   ctx.lineWidth = Math.max(L * 0.0022, 0.6 * px);
   ctx.strokeStyle = col("fenceTop"); rails(plank / 2); ctx.stroke();
   ctx.strokeStyle = col("fenceEdge"); rails(-plank / 2); ctx.stroke();
   // Where each post stands
   each((p) => { ctx.moveTo(p.x + w * 1.4, p.y); ctx.ellipse(p.x - w * 0.6, p.y, w * 2, w * 2 * ISO, 0, 0, TAU); });
   ctx.fillStyle = col("lawnDark", 0.6); ctx.fill();
-  const d = w * ISO;
-  each((p) => shape([p.x - w, p.y], [p.x, p.y - d], [p.x, p.y - d + h], [p.x - w, p.y + h]));
+  const d = w * ISO, top = (p) => h * p.k, foot = h * 0.16;
+  each((p) => shape([p.x - w, p.y], [p.x, p.y - d], [p.x, p.y - d + top(p)], [p.x - w, p.y + top(p)]));
   ctx.fillStyle = col("fence"); ctx.fill();
   each((p) => {
-    shape([p.x, p.y - d], [p.x + w, p.y], [p.x + w, p.y + h], [p.x, p.y - d + h]);
-    shape([p.x - w, p.y + h], [p.x, p.y - d + h], [p.x, p.y + h + w]);
+    shape([p.x, p.y - d], [p.x + w, p.y], [p.x + w, p.y + top(p)], [p.x, p.y - d + top(p)]);
+    shape([p.x - w, p.y + top(p)], [p.x, p.y - d + top(p)], [p.x, p.y + top(p) + w]);
   });
   ctx.fillStyle = col("fenceLit"); ctx.fill();
-  each((p) => shape([p.x, p.y - d + h], [p.x + w, p.y + h], [p.x, p.y + h + w]));
+  each((p) => shape([p.x, p.y - d + top(p)], [p.x + w, p.y + top(p)], [p.x, p.y + top(p) + w]));
   ctx.fillStyle = col("fenceTop"); ctx.fill();
+  // The foot, darker where the wet gets in, and the front corner
+  each((p) => shape([p.x - w, p.y], [p.x, p.y - d], [p.x + w, p.y], [p.x + w, p.y + foot], [p.x, p.y - d + foot * 0.7], [p.x - w, p.y + foot]));
+  ctx.fillStyle = col("fenceEdge", 0.45); ctx.fill();
+  each((p) => { ctx.moveTo(p.x, p.y - d); ctx.lineTo(p.x, p.y - d + top(p)); });
+  ctx.lineWidth = Math.max(L * 0.0012, 0.5 * px); ctx.strokeStyle = col("fenceEdge", 0.5); ctx.stroke();
   ctx.restore();
 }
 

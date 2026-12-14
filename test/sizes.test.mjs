@@ -15,9 +15,12 @@ import { sampleGraph } from "./fixtures/sample-graph.mjs";
 // A 1 × 1 PNG
 const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64");
 
+// A page opened from search: its field, or beside an open page its icon first
 async function pickPage(page, label) {
-  if (!(await page.locator("#pagesPanel.open").count())) await page.getByRole("button", { name: "Sitemap", exact: true }).click();
-  await page.locator("#outline button", { hasText: label }).first().click();
+  const trigger = page.locator("#searchTrigger");
+  if (await trigger.isVisible()) await trigger.click();
+  await page.locator("#search").fill(label);
+  await page.locator("#results li").filter({ hasText: label }).first().dispatchEvent("pointerdown");
 }
 
 test("Tablet and Phone show an older picture at that size, or say to start the app; desktop-only pages have no sizes", async (t) => {
