@@ -43,7 +43,7 @@ function fillPoint(n) {
   b.dataset.words = words;
   // The name, and under it, off the label's box so the name never moves,
   // its status and address: shown on hover, focus or selection. Rewritten
-  // in place, so a line under it (markTaking) stays as it is
+  // in place
   let tag = b.firstChild;
   if (!tag) {
     tag = el("span", "tag");
@@ -108,61 +108,6 @@ function showPoints() {
     n.el.style.opacity = "";
   });
   labelPass();
-}
-// The pages the garden is picturing say so on their own branches: each
-// one's label shows where it sits at rest, with a line under it and how far
-// the pass has got, over its neighbours rather than moving them: the labels
-// stay still while page after page is pictured. Every journey and every
-// branch is pictured at once, so the shown tree marks each of its own pages
-// under way; a pass with none of them, or a tree not shown yet, leaves it
-// to the footer
-const takingShown = new Map();
-function unmarkTaking(n) {
-  n.el?.classList.remove("taking");
-  // Its line fades out, then goes
-  const line = n.el?.querySelector(".taking-line:not(.going)");
-  if (line) {
-    line.classList.add("going");
-    line._gone = setTimeout(() => line.remove(), reduceMotion ? 0 : 240);
-  }
-  n.tagW = 0;
-}
-function markTaking() {
-  const p = liveTaking, shown = pointsShown && model && !model.empty;
-  const now = new Map(shown ? (p?.pages ?? []).filter((id) => model.info.has(id)).map((id) => [id, model.info.get(id)]) : []);
-  for (const [id, n] of takingShown) if (now.get(id) !== n) unmarkTaking(n);
-  takingShown.clear();
-  for (const [id, n] of now) {
-    takingShown.set(id, n);
-    if (!n.el) continue;
-    let line = n.el.querySelector(".taking-line");
-    // One on its way out comes back
-    if (line?.classList.contains("going")) {
-      clearTimeout(line._gone);
-      line.classList.remove("going");
-      n.el.classList.add("taking");
-      n.tagW = 0;
-    }
-    if (!line) {
-      line = el("span", "taking-line");
-      const words = el("span", "tl-words");
-      words.append(el("i"), el("span"));
-      const bar = el("b", "bar"); bar.append(el("b"));
-      line.append(words, bar);
-      n.el.firstChild.append(line);
-      n.el.classList.add("taking");
-      n.tagW = 0;
-    }
-    const text = p.total ? `Taking its picture… ${p.nos.get(id)} of ${p.total}` : "Taking its picture…";
-    const words = line.querySelector(".tl-words span");
-    if (words.textContent !== text) words.textContent = text;
-    line.querySelector(".bar > b").style.width = p.total ? `${Math.max(4, Math.round((p.done / p.total) * 100))}%` : "4%";
-    // A line that would leave the free area hangs the other way: worked out
-    // from where it would hang unflipped, so it only moves when that changes
-    const t = n.el.firstChild.getBoundingClientRect(), w = line.offsetWidth, left = n.el.classList.contains("left");
-    const x0 = left ? t.right - w : t.left;
-    line.classList.toggle("flip", x0 < free.x0 + 4 || x0 + w > free.x1 - 4);
-  }
 }
 // decide: false only moves the labels with their nodes, keeping where each
 // sits and whether it shows, for a move that lays them out where it lands
@@ -320,6 +265,4 @@ function labelPass() {
     sideOf(n.el, best.left);
     n.el.classList.toggle("quiet", !shown.has(n));
   }
-  // Once every label is in place, so its line is measured where it is
-  markTaking();
 }

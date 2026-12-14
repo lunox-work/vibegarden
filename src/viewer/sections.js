@@ -161,11 +161,10 @@ function setHotSection(n) {
   updatePeek();
   mendHover(n);
 }
-// While a page is hovered the other labels go, so its own stands alone;
-// the page being pictured keeps its label and its line (points.js)
+// While a page is hovered the other labels go, so its own stands alone
 function muteFor(n) {
   const id = n && CSS.escape(n.page.id);
-  muteStyle.textContent = n ? `#points .pt:not([data-id="${id}"]):not(.taking) .tag{opacity:0;pointer-events:none}` : "";
+  muteStyle.textContent = n ? `#points .pt:not([data-id="${id}"]) .tag{opacity:0;pointer-events:none}` : "";
 }
 // How much a piece of wood of page n is muted right now
 const muteOf = (n) => muteA * (1 - (n?.hov ?? 0));
