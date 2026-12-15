@@ -43,7 +43,7 @@ import { resolveParts } from "../elements.mjs";
 export const BASE = "/vibegarden";
 export const PREVIEW_NOTICE = "Anyone with this preview link can see this garden.";
 const MEDIA = /^media\/(shots\/[\w.-]+)$/;
-const TYPES = { ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp" };
+const TYPES = { ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp", ".gif": "image/gif", ".ico": "image/x-icon", ".svg": "image/svg+xml" };
 // A picture's parts, beside it (partsFileOf in src/pictures.mjs): fetched
 // when a page's Edit page opens, never carried by a snapshot
 const PARTS_FILE = /\.parts\.json$/;
@@ -60,10 +60,13 @@ async function openMedia(out, decision, range) {
   const file = await stat(path);
   if (!file.isFile()) throw new Error("Not a file");
   const { size } = file;
-  // A live picture's name carries its pass, so it never changes: kept by
-  // the browser, and a tree opened again loads none of them twice
-  const kept = /^shots\/live-[^/]+$/.test(decision.file);
+  // A live picture's name carries its pass, and a copied icon's its content,
+  // so neither ever changes: kept by the browser, and a tree opened again
+  // loads none of them twice
+  const kept = /^shots\/(?:live|icon)-[^/]+$/.test(decision.file);
   const headers = { "content-type": decision.contentType, "content-length": size, "cache-control": kept ? "private, max-age=31536000, immutable" : "no-store", "accept-ranges": "bytes" };
+  // The app's icon may be a drawing: opened by itself, it runs no script
+  if (decision.contentType === TYPES[".svg"]) headers["content-security-policy"] = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; sandbox";
   const match = /^bytes=(\d*)-(\d*)$/.exec(range ?? "");
   if (!match || (!match[1] && !match[2])) return { status: 200, headers, path };
   const start = match[1] ? Number(match[1]) : Math.max(0, size - Number(match[2]));

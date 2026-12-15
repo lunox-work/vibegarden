@@ -30,6 +30,7 @@ import { loadSettings } from "./settings.mjs";
 import { defaultOut, suitePaths } from "./suite-paths.mjs";
 import { readChanges, redirectFree } from "./last-change.mjs";
 import { addressesInCode } from "./code-addresses.mjs";
+import { readAppName } from "./app-name.mjs";
 import { readIcon } from "./icon.mjs";
 import { borrowOff, savedRoles, sessionsDir } from "./signin.mjs";
 import { PICTURES_STAGE, applyPictures, borrowAim, dropShots, keyOf, pictureKey, readPictures, retryable, sketchKey, stoppedAtSignin, takePictures as takePicturesInBrowser, wantedPictures, wantedSketches, writePictures } from "./pictures.mjs";
@@ -100,7 +101,7 @@ export function createGarden({
   history: keepHistory = true, prompts: readTranscripts = process.env.VIBEGARDEN_PROMPTS !== "0", historyPollMs = HISTORY_POLL_MS,
 } = {}) {
   repo = resolve(repo);
-  let scan = null, paths = null, settings = {}, settingProblems = [], changes = null, icon = null;
+  let scan = null, paths = null, settings = {}, settingProblems = [], changes = null, appName = null, icon = null;
   // The pages whose code can't redirect: no wait before their picture
   let stillPages = new Set();
   // Addresses for pattern pages in the code, and those tried as guesses
@@ -211,7 +212,9 @@ export function createGarden({
     // A setting that was left out is said, not only logged: a bad writeHosts
     // would otherwise let the picture browser save without anyone knowing
     if (settingProblems.length) graph.settingProblems = [...settingProblems];
-    // The app's own icon, for the placard beside the tree
+    // The app's own name and icon, for the placard beside the tree. name stays
+    // the folder's: saved notes and the tree's own shape are kept by it
+    if (appName) graph.title = appName;
     if (icon) graph.icon = icon;
     if (history?.changes.length) graph.changes = changesForGraph(history);
   }
@@ -229,7 +232,8 @@ export function createGarden({
   // When each page, and the code behind it, last changed comes from git
   async function readCode(tl = null) {
     scan = await timed(tl, "routes", "Reading the routes", () => scanRepository(repo, { app, readdir }), (s) => `${s.routes.length} pages · ${s.filesScanned} files`);
-    icon = await readIcon(scan.app ? join(repo, scan.app) : repo).catch(() => null);
+    const appDir = scan.app ? join(repo, scan.app) : repo;
+    [appName, icon] = await Promise.all([readAppName(appDir).catch(() => null), readIcon(appDir, { out }).catch(() => null)]);
     stillPages = await redirectFree(scan);
     codeGuesses = await addressesInCode(scan);
     changes = await timed(tl, "git", "Reading git history (last change, code behind)", () => readChanges(scan), (c) => `${c?.pages?.size ?? 0} pages dated · ${c?.behind?.size ?? 0} with code behind · ${c?.shared?.size ?? 0} with shared code`);

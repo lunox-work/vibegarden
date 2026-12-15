@@ -17,6 +17,8 @@ function applyGraph(next) {
   const rolesBefore = JSON.stringify(graph.roles), alone = !garden;
   graph = next;
   liveKey = graphKey(next);
+  // The tab names the app as its code does now (index.html)
+  document.title = `${graph.title ?? graph.name} · Vibegarden`;
   deriveHeadline();
   renderChanges();
   promptCtx = promptContext(graph);

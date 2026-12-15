@@ -44,7 +44,7 @@ document.fonts?.load(PLACARD_FONT(20)).then(() => { placardFontReady = true; pla
 // icon when the app has one (loaded or not, so the board never jumps), and
 // the name, smaller when long, cut short past a width
 function placardShape(h) {
-  const name = String(graph.name ?? "").trim();
+  const name = String(graph.title ?? graph.name ?? "").trim();
   if (!name) return null;
   const key = `${name}|${h}|${!!graph.icon}|${placardFontReady}`;
   if (placardShape.cache?.key === key) return placardShape.cache;

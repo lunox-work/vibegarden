@@ -529,7 +529,7 @@ test("Vite: the dev server serves /vibegarden and its stream, a route edit bring
   // Registered before the folders, so the server closes before their cleanup removes a folder Vite still writes to
   let server;
   t.after(() => server?.close());
-  const root = await folder(t, APP);
+  const root = await folder(t, { ...APP, "public/favicon.svg": `<svg xmlns="http://www.w3.org/2000/svg"><!--${"x".repeat(41 * 1024)}--></svg>` });
   const out = await folder(t, { "shots/home.png": "0123456789", "shots/live-guest-1-a-desktop.jpg": "jpeg", "shots/live-guest-1-a-desktop.parts.json": '{"viewport":[1280,800],"items":[]}', "clips/recording.webm": "clip", "private.png": "private" });
   await symlink(join(out, "private.png"), join(out, "shots", "private.png"));
   server = await createVite({ root, configFile: false, logLevel: "silent", plugins: [vibegarden({ out })], server: { port: 0, host: "127.0.0.1", strictPort: false } });
@@ -572,6 +572,11 @@ test("Vite: the dev server serves /vibegarden and its stream, a route edit bring
   t.after(() => stream.close());
   const first = await stream.until((e) => e.graph && e.stage === null);
   assert.deepEqual(pagePaths(first.graph), ["/", "/pricing"]);
+  // The app's icon, too big to travel in a snapshot: served beside the pictures
+  assert.match(first.graph.icon, /^shots\/icon-[0-9a-f]{12}\.svg$/);
+  const icon = await get(`${base}/vibegarden/media/${first.graph.icon}`);
+  assert.deepEqual([icon.status, icon.headers["content-type"], icon.headers["cache-control"]], [200, "image/svg+xml", "private, max-age=31536000, immutable"]);
+  assert.match(icon.headers["content-security-policy"], /default-src 'none'.*sandbox/, "a drawing opened by itself runs no script");
   // A page left open through a dev server restart takes the new tokens from the stream
   const live = JSON.parse(/const LIVE = (\{.*?\});/.exec(html.body)[1]);
   assert.deepEqual(first.tokens, { take: live.take.token, mend: live.mend.token });

@@ -2,6 +2,7 @@
 process.env.VIBEGARDEN_PICTURES ??= "0";
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { readFile, readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { linkedIcons, readIcon } from "../src/icon.mjs";
 import { createGarden } from "../src/garden.mjs";
@@ -14,7 +15,7 @@ test("of what a page links, a drawing first, then the largest picture, an .ico l
   const html = `<link rel="icon" href="/favicon.ico" sizes="any">
     <link rel="icon" type="image/png" sizes="48x48" href="/favicon-48.png">
     <link rel=apple-touch-icon href='/touch.png'>
-    <link rel="stylesheet" href="/app.css">
+    <link rel="stylesheet" href="/app.css"><!-- <link rel="icon" href="/old.svg"> -->
     <link href="/logo.svg" rel="shortcut icon">`;
   assert.deepEqual(linkedIcons(html), ["/logo.svg", "/touch.png", "/favicon-48.png", "/favicon.ico"]);
 });
@@ -44,6 +45,32 @@ test("a link out of the app's folder, to the web, or to a file too large is pass
     "app/public/ok.png": "small",
   });
   assert.equal(await readIcon(join(root, "app")), dataOf("image/png", "small"));
+});
+
+test("a big icon is copied beside the pictures under its content's name, and goes when the app drops it", async (t) => {
+  const { putFiles } = await import("./fixtures/folder.mjs");
+  const big = "x".repeat(41 * 1024), link = (href) => `<link rel="icon" href="${href}">`;
+  const root = await tempFolder(t, "icon", { "index.html": link("/big.png"), "public/big.png": big, "public/favicon.ico": "a starter's", "public/huge.png": "x".repeat(2 * 1024 * 1024 + 1) });
+  const out = await tempFolder(t, "icon-out", { "shots/live-guest-1.jpg": "a picture" });
+  const icon = await readIcon(root, { out });
+  assert.match(icon, /^shots\/icon-[0-9a-f]{12}\.png$/, "what the page links wins over a smaller file served by name");
+  assert.equal(await readFile(join(out, icon), "utf8"), big);
+  assert.equal(await readIcon(root, { out }), icon, "the same icon, the same file");
+  assert.equal((await readdir(join(out, "shots"))).length, 2);
+  await putFiles(root, { "public/small.png": "small", "index.html": link("/big.png") + link("/small.png") });
+  assert.equal(await readIcon(root, { out }), dataOf("image/png", "small"), "a small one beside it travels in the graph");
+  assert.deepEqual(await readdir(join(out, "shots")), ["live-guest-1.jpg"], "the copy goes, the pictures stay");
+  await putFiles(root, { "index.html": link("/huge.png") });
+  assert.equal(await readIcon(root, { out }), dataOf("image/x-icon", "a starter's"), "one over 2 MB is passed over");
+});
+
+test("a Next.js app's icon file wins over its metadata, and its metadata over the starter's favicon", async (t) => {
+  const files = {
+    "app/layout.tsx": 'export const metadata = { icons: { icon: [{ url: "/small.png", sizes: "16x16" }, { url: "/mark.svg" }], apple: "/apple.png" } };',
+    "public/mark.svg": SVG, "public/small.png": "small", "app/favicon.ico": "starter",
+  };
+  assert.equal(await readIcon(await tempFolder(t, "icon", files)), dataOf("image/svg+xml", SVG));
+  assert.equal(await readIcon(await tempFolder(t, "icon", { ...files, "app/icon.png": "own" })), dataOf("image/png", "own"));
 });
 
 test("the garden carries the app's icon on its graph", async (t) => {

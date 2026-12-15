@@ -77,7 +77,7 @@ function viewerScript(testHooks, live, traffic) {
 
 export function renderHtml(graph, { testHooks = false, live = null, traffic = null } = {}) {
   const slots = {
-    name: esc(graph.name),
+    name: esc(graph.title ?? graph.name),
     base: live?.media ? `<base href="${esc(live.media)}">` : "",
     style: fontCss() + asset("viewer.css"),
     data: JSON.stringify(graph).replace(/</g, "\\u003c"),
