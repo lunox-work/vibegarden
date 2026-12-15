@@ -14,17 +14,15 @@ function fitView() {
   if (!model || model.empty) return { x: 0, y: 0, k: 1 };
   const fw = free.x1 - free.x0, fh = free.y1 - free.y0;
   const { b, top: padTop, side: padSide, bottom: padBottom, wide } = treeBox();
-  // A sapling up close (sapling.js) is a small tree: it may come nearer
-  const k = clamp(Math.min((fw - padSide * 2) / (b.maxX - b.minX + wide), (fh - padTop - padBottom) / (b.maxY - b.minY)), 0.25, model.sapling ? 3 : 2.2);
+  const k = clamp(Math.min((fw - padSide * 2) / (b.maxX - b.minX + wide), (fh - padTop - padBottom) / (b.maxY - b.minY)), 0.25, 2.2);
   // Stand the tree on the ground near the foot of the free area, roots
   // included; on a tall, narrow screen lift it towards the middle so the
   // spare height is not all sky
   const slack = Math.max(0, fh - padTop - padBottom - (b.maxY - b.minY) * k);
   return centreAt({ x: (b.minX + b.maxX) / 2, y: b.minY }, (free.x0 + free.x1) / 2, free.y1 - padBottom - slack * 0.4, k);
 }
-// Where the tree rests: the whole tree, or in the garden view the whole
-// garden (garden.js)
-const treeView = () => (gardenView ? gardenFit() : fitView());
+// Where the tree rests, including when an open stone fills the view.
+const treeView = () => (bedOpen && !bedFx ? bedFit() : fitView());
 // Where the tree rests while a live garden grows, from camera `at`, where it
 // rests now: it stays there while all of it is in view and it fills the
 // view fairly, so pages coming in, falling or leaving as saplings don't zoom
@@ -33,7 +31,7 @@ const treeView = () => (gardenView ? gardenFit() : fitView());
 function restView(at) {
   const goal = treeView();
   if (!at || goal.k > at.k * 1.3) return goal;
-  const box = gardenView ? gardenBox() : model && !model.empty ? treeBox() : null;
+  const box = model && !model.empty ? treeBox() : null;
   if (!box) return goal;
   const { b, top, side, bottom } = box, sx = (x) => (x - at.x) * at.k + W / 2, sy = (y) => (at.y - y) * at.k + H / 2, slack = 2;
   const shows = sx(b.minX) >= free.x0 + side - slack && sx(b.maxX) <= free.x1 - side + slack && sy(b.maxY) >= free.y0 + top - slack && sy(b.minY) <= free.y1 - bottom + slack;

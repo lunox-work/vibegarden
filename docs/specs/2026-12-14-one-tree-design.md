@@ -1,6 +1,8 @@
 # One tree, a person for each view of it
 
 Status: built 14 December 2026 (unreleased). Replaces the garden of 13 December (every journey's tree in a grid of fenced cells; in git history), whose lasting decisions are now in [architecture](../architecture.md#decisions). Changes [sign-in tape](2026-12-13-sign-in-tape-design.md): no cordon round a tree; a person who needs a sign-in is locked.
+Since then (15 December): the viewer opens on the active journey’s interactive tree. The **Journey** menu and the people around the tree switch journeys directly. The Everyone view and its zoom-out gesture were removed.
+
 Since then (14 December): choosing someone no longer turns the ring or walks them in. The people stay where they stand and the lens goes round the tree to stand behind them, going in as it goes round, in one move; the lawn turns under it with the people on it, while the tree, its ground and the placard face the lens. In a person's view a pointer on anyone shows their plank, and an unlocked plank under the pointer says "Click to see the app as Visitor" (not for the person whose view is open). The points below that this changes are updated.
 
 Since then: a person's view moves the tree into their own shape, their pages alone; one shape is everyone's view only ([own shapes](2026-12-14-own-shapes-design.md), 14 December 2026).

@@ -54,12 +54,11 @@ export default {
       sapling: [],
     },
     member: {
-      // No link leads to /invite, but a visitor sent to sign in there holds it
-      // up on the one tree: in leaf, without a vein
-      opened: ["/", "/account", "/blog", "/blog/:slug", "/docs/:slug*", "/invite", "/pricing", "/projects", "/projects/:id", "/projects/:id/settings"],
+      // Member can open /invite by address. No link leads to it.
+      opened: ["/", "/account", "/blog", "/blog/:slug", "/docs/:slug*", "/pricing", "/projects", "/projects/:id", "/projects/:id/settings"],
       pending: ["/sign-in"],
       fallen: {},
-      sapling: [],
+      sapling: ["/invite"],
     },
     owner: {
       opened: [],

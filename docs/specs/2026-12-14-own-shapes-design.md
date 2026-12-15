@@ -1,6 +1,7 @@
 # Each person's own tree
 
 Status: built 14 December 2026 (unreleased). Changes [one tree](2026-12-14-one-tree-design.md): the tree keeps one shape round the lawn, not in a person's view.
+Since then (15 December): the viewer always shows the active journey’s own shape. The combined model supplies branch order and lawn dimensions.
 
 ## Why
 

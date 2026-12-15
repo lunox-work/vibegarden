@@ -17,12 +17,9 @@ function saplingNow(roleName, id) {
 
 // ---------- One tree, and each person's own -----------------------------------------------------
 // Specs: docs/specs/2026-12-14-one-tree-design.md, ...-own-shapes-design.md
-// With more than one journey, everyone round the tree sees one tree (whole):
-// every journey's pages by path. A path the front journey doesn't have
-// stands in as out of its reach: pale wood, no node, label, leaves or vein,
-// never hit (absent). In a person's view the tree takes their own shape:
-// their pages alone, bent their own way, and the view changes by moving
-// one into the other (reshape.js)
+// Each journey draws its own pages. The combined tree (whole) supplies
+// shared branch order and dimensions for the lawn, including paths the
+// current journey does not have.
 const oneTree = () => graph.roles.length > 1;
 function viewPages(roleName, whole) {
   const own = graph.nodes.filter((n) => n.role === roleName && n.type === "page");
@@ -68,13 +65,14 @@ function sharedOff() {
 }
 // A page with no node, label or pointer of its own: one out of this person's
 // reach, and on the tree, a page on a sapling past its first, which stands
-// for the whole sapling until it is up close (sapling.js)
-const hushed = (n) => !!n.page.absent || (!model.sapling && !!n.parent && !n.lie && !!saplingOf(n));
+// for the whole sapling until its stone is open (nursery.js). While one
+// is, every page but those on its saplings
+const hushed = (n) => !!n.page.absent || (bedOpenOn(model) ? !inOpenBed(n) : !!n.parent && !n.lie && !!saplingOf(n));
 // Among many saplings on the tree (SAPLING_QUIET), each one's first page has
 // no node and no label at rest: they would stand in a crowd at the trunk's
 // foot. Its young tree is the button, and its label comes with the pointer
-// or the keyboard
-const quietSapling = (n) => !!model.crowd && !model.sapling && n.lie?.kind === "sapling";
+// or the keyboard. Grown on an open stone, it is a tree like any other
+const quietSapling = (n) => !!model.crowd && n.lie?.kind === "sapling" && !inOpenBed(n);
 
 // The little turns that make a branch its own come from its path, and in a
 // person's own tree from their journey too (salt). In a move between two
@@ -137,23 +135,12 @@ const SAG = 0.07;
 const TALL = 1.3;
 // The tree to draw for a journey: its whole tree, or, while a sapling is
 // seen up close (sapling.js), that sapling grown as a tree of its own, the
-// whole tree kept on it as `main`. whole: everyone's pages round the lawn,
-// else the journey's own tree in its own shape
-function buildModel(roleName, shape = null, whole = oneTree() && gardenView) {
-  const near = saplingAt?.role === roleName ? saplingAt : null;
-  if (!near) return buildTree(roleName, shape, null, whole);
-  // A frame of a move while up close: the sapling's pages alone
-  if (shape) return buildTree(roleName, shape, near, whole);
-  const main = buildTree(roleName, null, null, whole), f = main.info?.get(near.id);
-  // Planted on the tree since, or gone: the whole tree again
-  if (!f?.lie || f.lie.kind !== "sapling") { saplingAt = null; return main; }
-  const S = f.lie.tree;
-  near.ids = new Set(S.info.keys());
-  S.main = main;
-  return S;
+// tree kept on it as `main`.
+function buildModel(roleName, shape = null, whole = false) {
+  return buildTree(roleName, shape, null, whole);
 }
-// The whole tree, whichever is drawn
-const treeModel = () => model?.main ?? model;
+// The whole tree
+const treeModel = () => model;
 
 // Where each page stands across the whole tree, left to right (its angle
 // in the crown's fan), by path: a person's own tree orders its forks by it
@@ -169,9 +156,8 @@ function wholeSides() {
 }
 
 // only: a sapling's pages alone ({ id, ids }), grown as a young tree of
-// their own with its first page as the trunk: nothing on its ground, no
-// placard (sapling.js)
-function buildTree(roleName, shape = null, only = null, whole = oneTree() && gardenView) {
+// their own with its first page as the trunk and nothing on its ground
+function buildTree(roleName, shape = null, only = null, whole = false) {
   const salt = oneTree() && !whole ? `${roleName}:` : "";
   const side = salt && !shape ? wholeSides() : null;
   const mix = shape?.mix ?? { from: salt, to: salt, e: 1 };
@@ -186,9 +172,13 @@ function buildTree(roleName, shape = null, only = null, whole = oneTree() && gar
 
   // Links the browser saw between pages of this journey (src/pictures.mjs).
   // They draw veins, never the shape: a navbar links to everything
-  const linkSet = new Set();
-  for (const e of graph.edges ?? []) if (e.role === roleName && pageOf(e.from) && pageOf(e.to)) linkSet.add(e.from + "\u0000" + e.to);
-  const linked = (a, b) => linkSet.has(a.id + "\u0000" + b.id);
+  const linksFrom = new Map();
+  for (const e of graph.edges ?? []) {
+    if (e.role !== roleName || e.action !== "link" || e.status !== "observed" || !pageOf(e.from) || !pageOf(e.to)) continue;
+    if (!linksFrom.has(e.from)) linksFrom.set(e.from, new Set());
+    linksFrom.get(e.from).add(e.to);
+  }
+  const linked = (a, b) => linksFrom.get(a.id)?.has(b.id);
   // Parents: each page hangs off its longest path prefix, else Home
   const parent = new Map();
   const seen = new Set([root.id]);
@@ -208,7 +198,11 @@ function buildTree(roleName, shape = null, only = null, whole = oneTree() && gar
   // entry: reachable, but not through its parent on the tree, so its line
   // comes in near the foot of its own stem
   const entryOf = (p) => { const par = parent.get(p.id); return reachable(p) && !!par && !(reachable(par) && linked(par, p)); };
-  const info = new Map(pages.map((p) => [p.id, { page: p, routeColor: colors.get(p.id), reached: reachable(p), entry: entryOf(p), kids: [], parent: parent.get(p.id) ?? null }]));
+  const info = new Map(pages.map((p) => {
+    const par = parent.get(p.id);
+    const pendingColor = p.status !== "observed" && par && linked(par, p) ? colors.get(par.id) : null;
+    return [p.id, { page: p, routeColor: colors.get(p.id), pendingColor, reached: reachable(p), entry: entryOf(p), kids: [], parent: par ?? null }];
+  }));
   for (const p of pages) { const par = parent.get(p.id); if (par) info.get(par.id).kids.push(info.get(p.id)); }
   // In a move, how far a page coming or going has come: its node fades with it
   for (const [id, f] of shape?.fade ?? []) if (info.has(id)) info.get(id).fade = f;
@@ -349,11 +343,11 @@ function buildTree(roleName, shape = null, only = null, whole = oneTree() && gar
       stem(f, { x: foot.x, y: foot.y }, n.endDir, n.arc1, []);
       // dir: the way it left the wood, for the stub left behind (in a move,
       // the way its page's wood carries on)
-      f.lie = { kind: f.off, foot: f.from, at: n, dir: shape ? n.endDir : unitV(f.c1.x - f.from.x, f.c1.y - f.from.y), rest: shape?.rest.get(f.page.id) };
+      f.lie = { kind: f.off, foot: f.from, at: n, dir: shape ? n.endDir : unitV(f.c1.x - f.from.x, f.c1.y - f.from.y), rest: shape?.rest.get(f.page.id), bed: shape?.beds?.get(f.page.id) };
       // A sapling is its own young tree, drawn small (ground.js): in a
       // move, the one it is on its way to or from, at the foot the move has
       const young = f.off === "sapling" && shape?.saplings?.get(f.page.id);
-      if (young) plantSapling(f, young.tree, young.scale, foot, limbs, info);
+      if (young) plantSapling(f, young.tree, young.scale, foot, limbs, info, pageByPath);
     }
   }
   // Returns the girth of the wood that leaves p for this group
@@ -455,7 +449,7 @@ function buildTree(roleName, shape = null, only = null, whole = oneTree() && gar
 
   const roots = makeRoots(R, rMax, only ? root.path : "");
   let minX = Infinity, maxX = -Infinity, maxY = -Infinity;
-  const m = { empty: false, role: roleName, whole, salt, all, byId, pages, info, root: R, branches, segments, roots, maxArc, rMax, ground, sapling: only ? { id: root.id } : null, crowd: ground.filter((f) => f.lie.kind === "sapling").length > SAPLING_QUIET };
+  const m = { empty: false, role: roleName, whole, salt, all, byId, pages, info, linksFrom, root: R, branches, segments, roots, maxArc, rMax, ground, bed: shape ? shape.bed ?? null : ground.bed ?? null, sapling: only ? { id: root.id } : null, crowd: ground.filter((f) => f.lie.kind === "sapling").length > SAPLING_QUIET };
   // Room round the tips for the leaves (leaves.js), which reach further on a
   // bigger crown
   const pad = 40 * Math.max(1, crownScale(m));
@@ -469,9 +463,6 @@ function buildTree(roleName, shape = null, only = null, whole = oneTree() && gar
   // How far towards the viewer the pieces on a garden's lawn come (ground.js)
   m.low = Math.min(0, ...ground.flatMap((f) => offUnder(f).flatMap((n) => [n.pos.y, n.from.y])), ...ground.map((f) => f.lie.rest?.y ?? 0));
   m.bounds = { minX, maxX, minY: Math.min(-46, m.low - pad * 0.6), maxY };
-  // One tree alone has its name on a placard on the horizon beside it; a
-  // garden's stands on its lawn (placard.js). A sapling up close has none
-  if (!oneTree() && !only) placePlacard(m);
   return m;
 }
 

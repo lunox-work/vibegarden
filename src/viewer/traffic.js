@@ -134,11 +134,11 @@ function renderTraffic() {
 function drawTraffic(fr, px) {
   if (!trafficOn || !trafficData || model.empty || reshapeFx || fr < model.maxArc) return;
   if (trafficPaint?.model !== model) {
-    const nodes = new Map(model.pages.flatMap((page) => { const point = model.info.get(page.id); return point ? [[page.path, point]] : []; }));
+    const nodes = new Map(model.branches.map((point) => [point.page.path, point]));
     trafficPaint = {
       model, nodes,
       links: trafficSorted(trafficData.transitions).filter((row) => row.count && row.from !== row.to && nodes.has(row.from) && nodes.has(row.to)),
-      roots: trafficRootCounts(trafficData).filter((row) => row.count !== 0).slice(0, 3),
+      roots: bedOpenOn(model) ? [] : trafficRootCounts(trafficData).filter((row) => row.count !== 0).slice(0, 3),
     };
   }
   const selected = selectedPage()?.path;

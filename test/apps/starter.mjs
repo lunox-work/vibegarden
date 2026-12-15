@@ -15,10 +15,8 @@ export default {
   // No sign-in code the scan knows: Member comes from the sign-in
   journeys: ["guest"],
   signins: [{ who: "member", path: "/dashboard" }],
-  // Once Member opens Dashboard, the Visitor's Dashboard is pending, not
-  // fallen: someone can see it. Nothing links to Dashboard, but the one tree
-  // is every journey's, and the visitor sent to sign in there holds it up:
-  // Member's stands on the tree in leaf, with Team, without a vein
+  // Visitor is sent to sign in. Member can open Dashboard and Team by
+  // address, so they are saplings in Member's journey.
   expected: {
     guest: {
       opened: ["/", "/blog", "/login", "/pricing"],
@@ -27,10 +25,10 @@ export default {
       sapling: ["/changelog"],
     },
     member: {
-      opened: ["/", "/blog", "/dashboard", "/dashboard/team", "/login", "/pricing"],
+      opened: ["/", "/blog", "/login", "/pricing"],
       pending: [],
       fallen: { "/broken": "failed" },
-      sapling: ["/changelog"],
+      sapling: ["/changelog", "/dashboard", "/dashboard/team"],
     },
   },
 };

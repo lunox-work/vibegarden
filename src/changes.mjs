@@ -15,7 +15,7 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import { commitUrl, originOf, pageFiles, whoMade } from "./last-change.mjs";
 import { backendParts, pageParts } from "./behind.mjs";
-import { blobHash, readArchive, readBlob, stableJson } from "./archive.mjs";
+import { archiveBlob, readArchive, readBlob, stableJson } from "./archive.mjs";
 
 const exec = promisify(execFile);
 const GIT = ["-c", "core.quotePath=false", "--no-optional-locks"];
@@ -169,7 +169,7 @@ async function turnsOf(dir, sessions) {
           else if (text !== undefined) text = applyHunks(text, c.hunks) ?? undefined;
         }
         const after = next && path in next.snapshot ? next.snapshot[path] : undefined;
-        const end = text !== undefined ? blobHash(text) : after;
+        const end = text !== undefined ? (await archiveBlob(dir, text)).hash : after;
         const counts = { added: 0, removed: 0 };
         for (const c of changes) {
           const n = c.content != null && !c.hunks.length ? { added: (await readBlob(dir, c.content).catch(() => "")).split("\n").filter((l, i, a) => i < a.length - 1 || l).length, removed: 0 } : lineCounts(c.hunks);
@@ -273,7 +273,7 @@ export async function buildChanges({ app, scan, dir }) {
   const meaning = (paths) => (rules ? whatChanged(paths, rules) : { pages: [], shared: [], parts: [], pagesBehind: [], byPage: {} });
 
   // A turn's recipe: a base step holding what it started from, directly or
-  // through an earlier turn of its session, and the files that differ
+  // through an earlier turn of its session, and the overlays on each side
   const recipeOf = (t) => {
     const want = new Map(), overlay = new Map();
     const resolve = (turn, path, hash, depth) => {
@@ -281,7 +281,7 @@ export async function buildChanges({ app, scan, dir }) {
       const earlier = turns.filter((x) => x.session === turn.session && x.index < turn.index).reverse()
         .find((x) => x.files.some((f) => f.path === path && f.end === hash));
       if (!earlier) return false;
-      overlay.set(path, hash);
+      if (!overlay.has(path)) overlay.set(path, hash);
       const f = earlier.files.find((x) => x.path === path);
       return f.start !== undefined && resolve(earlier, path, f.start, depth + 1);
     };
@@ -294,7 +294,7 @@ export async function buildChanges({ app, scan, dir }) {
     const base = [...before].reverse().find(fits) ?? [...steps].reverse().find(fits);
     if (!base) return { cannot: "No commit holds what it started from" };
     const files = Object.fromEntries([...overlay, ...t.files.map((f) => [f.path, f.end])].sort(([a], [b]) => byText(a, b)));
-    return { base: base.sha, files };
+    return { base: base.sha, files, ...(overlay.size ? { before: Object.fromEntries(overlay) } : {}) };
   };
 
   const sum = (files, k) => files.reduce((n, f) => n + f[k], 0);

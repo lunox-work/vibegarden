@@ -60,6 +60,12 @@ const PALETTE = {
   // The earth a sapling comes up out of (ground.js), the side facing the
   // sun a little lit: brown earth, never terracotta, which would read as red
   soil: ["#5a4a39", "#2e2620"], soilLit: ["#7d6649", "#3f3427"],
+  // The bed the saplings stand on (ground.js): plots of dark tilled earth
+  // in the grass, a little raised, lit on the right, with furrows along
+  // them; a plot in hand glows warm ochre. Never green or red, never
+  // terracotta
+  plot: ["#6e5641", "#30271f"], plotLit: ["#8c6e50", "#41352a"], plotDark: ["#4b3b2c", "#1d1712"], plotSide: ["#3e3024", "#15110d"],
+  plotEdge: ["rgba(52,38,26,.4)", "rgba(0,0,0,.45)"], plotGlow: ["rgba(214,158,44,1)", "rgba(232,190,96,1)"],
   // The light the people beckon with (people.js): warm and pale on the
   // lawn, never green or red
   beckon: ["rgba(255,247,222,1)", "rgba(255,224,160,1)"],
@@ -72,7 +78,7 @@ const PALETTE = {
   // light, softer and yellower than the leaves'; soil on the sides, the one facing right lit, the one facing
   // left in shade, darker low down, the turf's edge hanging over it; a pale
   // lip round its edge. Grass is the one green off the tree, and only on
-  // this ground
+  // this ground and round the plots at one tree's foot
   bedTop: ["#a2b670", "#2c3d26"], bedBack: ["#b8c98a", "#34482d"], bedSideLit: ["#a88a62", "#2b241b"], bedSide: ["#8c7150", "#221c15"],
   bedDeep: ["rgba(58,38,18,.2)", "rgba(0,0,0,.3)"], turfLit: ["#8ea65c", "#27371f"], turf: ["#728a48", "#1d2a19"],
   bedLip: ["rgba(236,244,206,.75)", "rgba(190,214,170,.18)"], lawnDark: ["#7f9a55", "#22321e"], lawnLit: ["#c7d796", "#3d5334"],
@@ -86,14 +92,6 @@ const PALETTE = {
   trousers: ["#3a434b", "#2b333a"], shoe: ["#2b2622", "#1d1a17"], skin: ["#e0b593", "#c49b7b"],
   hair0: ["#4a392c", "#3a2d23"], hair1: ["#2b2522", "#211c19"], hair2: ["#8a6a3e", "#7a5d36"], hair3: ["#6b4530", "#5a3a28"],
   silhouette: ["#a4aba2", "#4c554f"], silhouetteEdge: ["rgba(60,70,62,.3)", "rgba(200,212,200,.16)"], shackle: ["#7f877e", "#a3ab9f"],
-  // The placard beside the tree (placard.js): a pale board of weathered
-  // wood on darker stakes, lit from the right, the app's name burnt into it
-  // and its icon in a cream roundel; wood and iron, never green or red
-  placardWood: ["#c79f72", "#6c5844"], placardWoodLit: ["#dcb88b", "#7c6750"], placardEdge: ["#8a6442", "#433528"],
-  placardPost: ["#7a593b", "#4a3b2d"], placardPostLit: ["#9a7752", "#5d4b39"],
-  placardGrain: ["rgba(112,72,38,.3)", "rgba(36,24,14,.38)"], placardShade: ["rgba(84,54,28,.34)", "rgba(20,12,6,.45)"],
-  placardCatch: ["rgba(255,246,226,.62)", "rgba(255,236,206,.2)"], placardInk: ["#3b2515", "#1a120b"],
-  placardInset: ["#f4ebd8", "#d2c4a6"], placardNail: ["#5f5a52", "#36342f"],
   // The cut face at a section's base
   faceDark: ["rgba(20,28,22,.18)", "rgba(0,0,0,.25)"],
   faceCambium: ["#8fa65f", "#7d9454"],

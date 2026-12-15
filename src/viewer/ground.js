@@ -11,11 +11,14 @@
 //   (src/pictures.mjs, reachOf). It grows out of the ground close by the
 //   trunk, with every page under it, unless a page under it can be
 //   reached: a young tree of its own (buildTree's only), drawn small, its
-//   first page its trunk. A click on it brings it up close (sapling.js).
-//   Once a page links to it, it is planted on the tree.
-// Ink, bark and earth only: red stays with test results.
+//   first page its trunk. Saplings stand on a round bed of paving at the
+//   trunk's foot, a stone for each kind of page (nurseryGroups); a click
+//   opens its stone and they grow where they stand (nursery.js). Once a
+//   page links to it, it is planted on the tree.
+// Ink, bark, earth and sandstone only: red stays with test results.
 // Spec: docs/specs/2026-12-12-ground-design.md,
-// docs/specs/2026-12-14-sapling-design.md
+// docs/specs/2026-12-14-sapling-design.md,
+// docs/specs/2026-12-15-paved-nursery-design.md
 
 // How far apart two pieces on the ground keep, and how far the first keeps
 // from the trunk, both as shares of the trunk's girth past a floor
@@ -41,13 +44,79 @@ const GROUND_FAN = [[10, 1], [46, 1.14], [76, 1.06], [-22, 1.28]];
 // any number take about the room of SAPLING_ROOM at their own size, never
 // under SAPLING_LEAST of it
 const SAPLING_ROOM = 12, SAPLING_LEAST = 0.34;
+const SEEDLING_SCALE = 0.65;
 // Past this many, a sapling on the tree shows no node and no label until
 // the pointer or the keyboard is on it: its young tree is the button
 const SAPLING_QUIET = 8;
 
-// How small a sapling's young tree is drawn by the trunk: about half as
-// tall as the trunk for one page, taller for more, never past the crown's
-// first fork, and never wider than the trunk is tall
+// ---------- The paved bed -------------------------------------------------------------------------
+// Saplings of a kind stand together on one stone of a round bed of paving
+// round the trunk's foot: sign-in pages on one, legal pages on another,
+// then by the first part of the path. A stone is never under BED_MIN round
+// the trunk, and there are never more than BED_GROUPS: past that the
+// smallest go to one stone of other pages
+// A stone is never under BED_MIN round the trunk; past BED_GROUPS groups
+// the smallest join Other pages; BED_PAD of a ring's depth is the grass
+// round each stone, on every side
+const BED_MIN = (40 * Math.PI) / 180, BED_GROUPS = 8, BED_PAD = 0.2;
+// How far the bed is turned (nursery.js): a stone opened is turned to the
+// front. 0 at rest. The stone open: { role, key, name, pages, ids (its
+// saplings' pages), a and r (where it is on the bed), lens0 and rest (the
+// lens and the camera to go back to), grown (where its saplings stand
+// grown, by path) }
+let bedA = 0, bedOpen = null;
+// Kinds of page, matched by any part of the path, whole or as its start
+// before a dash (reset-password is a reset); the first kind wins
+const BED_KINDS = [
+  ["Sign-in", ["login", "log-in", "signin", "sign-in", "logout", "log-out", "signout", "sign-out", "signup", "sign-up", "register", "reset", "forgot", "verify", "password", "auth", "magic-link", "otp", "callback"]],
+  ["Legal", ["terms", "tos", "privacy", "cookies", "imprint", "legal", "gdpr"]],
+  ["Help", ["help", "faq", "support", "contact", "docs"]],
+  ["Account", ["account", "profile", "settings", "preferences"]],
+  ["Errors", ["404", "not-found", "error", "500", "maintenance"]],
+];
+const bedParts = (path) => path.split("/").filter(Boolean).map((p) => p.toLowerCase().replace(/_/g, "-"));
+// The kind a page's path is, or null
+function bedKind(path) {
+  const parts = bedParts(path);
+  for (const [name, words] of BED_KINDS) if (parts.some((p) => words.some((w) => p === w || p.startsWith(`${w}-`)))) return name;
+  return null;
+}
+// What a stone of pages under /part is called: the page at /part's own
+// name, else the part in words
+function bedName(part) {
+  const page = graph.nodes.find((n) => n.type === "page" && n.path === `/${part}`);
+  if (page?.label) return page.label;
+  const words = part.replace(/[-_]+/g, " ").trim();
+  return words ? words[0].toUpperCase() + words.slice(1) : part;
+}
+// The saplings' first pages' paths, as groups in the bed's order: the kinds
+// in BED_KINDS's order, then the rest by the first part of their path, by
+// name, then the stone of other pages. { key, name, paths }
+function nurseryGroups(paths) {
+  const by = new Map();
+  for (const path of [...paths].sort()) {
+    const kind = bedKind(path), part = bedParts(path)[0] ?? "";
+    const key = kind ? `kind:${kind}` : `path:${part}`;
+    if (!by.has(key)) by.set(key, { key, name: kind ?? bedName(part), kind: !!kind, paths: [] });
+    by.get(key).paths.push(path);
+  }
+  const kindAt = (g) => BED_KINDS.findIndex(([name]) => `kind:${name}` === g.key);
+  const order = (a, b) => (a.kind !== b.kind ? (a.kind ? -1 : 1) : a.kind ? kindAt(a) - kindAt(b) : a.name.localeCompare(b.name) || a.key.localeCompare(b.key));
+  let groups = [...by.values()].sort(order);
+  if (groups.length > BED_GROUPS) {
+    // The smallest go first, a path's before a kind's, the last by name
+    const out = new Set([...groups].sort((a, b) => a.paths.length - b.paths.length || (a.kind ? 1 : 0) - (b.kind ? 1 : 0) || order(b, a)).slice(0, groups.length - BED_GROUPS + 1));
+    groups = [...groups.filter((g) => !out.has(g)), { key: "other", name: "Other pages", kind: false, paths: [...out].flatMap((g) => g.paths).sort() }];
+  }
+  return groups.map(({ key, name, paths }) => ({ key, name, paths }));
+}
+// A point of the bed at angle a round the trunk (0 in front, towards the
+// viewer, a quarter turn to the right) and distance r, with the bed turned
+// by bedA (nursery.js): seen from above at an angle, as the lawn is
+const bedAt = (a, r, turn = bedA) => ({ x: Math.sin(a - turn) * r, y: -Math.cos(a - turn) * r * ISO });
+
+// Reserve room on the bed for each sapling's tree. Its resting seedling
+// uses a smaller share of that room.
 function saplingScale(S, trunk) {
   const H = Math.max(1, S.bounds.maxY), W = Math.max(1, S.bounds.maxX - S.bounds.minX);
   const want = trunk * clamp(0.62 + 0.13 * Math.log2(S.branches.length), 0.62, 0.98);
@@ -56,21 +125,22 @@ function saplingScale(S, trunk) {
 
 // Lays each piece that left the tree (n.lie, set by buildModel) on the
 // ground: fallen ones turned to lie along it, pointing away from the trunk
-// and flattened; saplings standing upright, close by the trunk. Every point
-// of a fallen piece's wood moves with it, so its pages and limbs keep
-// together. Returns the pieces' first pages.
-// One tree alone stands on a horizon seen from the side, so its pieces are
-// in a row along it: the saplings nearest the trunk, either side in turn,
-// then the fallen on the side they grew from. In a garden the ground is a
-// lawn seen from above at an angle (garden.js), so they are round the trunk
-// on it instead: the saplings close in front of it, the fallen fanned out
-// to its sides and towards the viewer (GROUND_FAN), on the side they grew
-// from, the lowest joint first. Each keeps the place it rests at
-// (lie.rest).
-// Many saplings are a nursery, not a forest: they keep to the ground in
-// front of the trunk, under the crown's spread, each drawn smaller the more
-// there are, and smaller again while they don't all fit; on one tree's
-// horizon, past its spread, in rows in front of it
+// and flattened; saplings standing upright on the paved bed round the
+// trunk's foot. Every point of a fallen piece's wood moves with it, so its
+// pages and limbs keep together. Returns the pieces' first pages, with the
+// bed's stones as .bed.
+// The bed is seen from above at an angle, as a garden's lawn is, on one
+// tree's horizon too: a centre stone round the trunk, then a ring of
+// stones, and a second further out when one won't hold them, one stone
+// for each group of saplings (nurseryGroups), the first in front, the next
+// either side in turn, plain stones filling the ring behind. Each sapling
+// keeps its place on its stone (lie.bed), the same at every visit.
+// Many saplings are a nursery, not a forest: each is drawn smaller the more
+// there are, and smaller again while the bed would reach past the crown's
+// spread. One tree alone has its fallen pieces on the horizon beyond the
+// bed; in a garden they are fanned out round it (GROUND_FAN), on the side
+// they grew from, the lowest joint first. Each keeps the place it rests at
+// (lie.rest)
 function settleGround(info, R, limbs, crown) {
   const roots = [...info.values()].filter((n) => n.lie);
   if (!roots.length) return [];
@@ -82,8 +152,8 @@ function settleGround(info, R, limbs, crown) {
     if (f.lie.kind === "sapling") {
       const S = f.young;
       delete f.young;
-      // Its size alone; how small it is drawn among others, and its room,
-      // are worked out below (sized)
+      // Its size alone; how small it is drawn among others is worked out
+      // below (sized)
       return { f, young: true, side, S, k0: saplingScale(S, trunk) };
     }
     snap(f, crown, false);
@@ -97,121 +167,42 @@ function settleGround(info, R, limbs, crown) {
     u.minX = Math.min(...xs); u.maxX = Math.max(...xs);
     return u;
   });
-  // What a piece takes up where it stands: a sapling's young tree, a fallen
-  // piece the grass it lies on
-  const boxOf = (u, at) => {
-    if (u.young) return { x0: at.x + u.rel.x0, x1: at.x + u.rel.x1, y0: at.y + u.rel.y0, y1: at.y + u.rel.y1 };
+  const boxOf = (u) => {
     const xs = u.pts.map((p) => p.x), ys = u.pts.map((p) => p.y);
     return { x0: Math.min(...xs), x1: Math.max(...xs), y0: Math.min(...ys), y1: Math.max(...ys) };
   };
   const placed = [];
   const meets = (a, b, gap) => a.x0 < b.x1 + gap && b.x0 < a.x1 + gap && a.y0 < b.y1 && b.y0 < a.y1;
   const clashGround = (b, gap = GROUND_GAP) => placed.some((o) => meets(o, b, gap));
-  // A sapling standing beside the trunk keeps its own trunk clear of the
-  // tree's, and its crown clear of the tree's wood and most of its leaves:
-  // it grows under the crown, not into it
-  const clashTree = (u, at) => {
-    const stem = { x0: at.x - u.stemR, x1: at.x + u.stemR, y0: at.y, y1: at.y + u.low }, top = { ...boxOf(u, at), y0: at.y + u.low };
-    const near = (b, p, pad) => Math.hypot(Math.max(b.x0 - p.x, 0, p.x - b.x1), Math.max(b.y0 - p.y, 0, p.y - b.y1)) < pad;
-    return room.pts.some((p) => near(stem, p, p.trunk ? R.r * 1.35 : 0) || near(top, p, p.trunk ? R.r * 1.1 : p.pad * 0.5));
-  };
   const fallen = units.filter((u) => !u.young).sort((a, b) => a.f.lie.at.pos.y - b.f.lie.at.pos.y || a.f.page.path.localeCompare(b.f.page.path));
   const young = units.filter((u) => u.young).sort((a, b) => a.f.page.path.localeCompare(b.f.page.path));
-  // The first sapling grows on the side with fewer fallen pieces, the next
-  // on the other, and so on
-  const count = { 1: 0, [-1]: 0 };
-  for (const u of fallen) count[u.side]++;
-  const first = count[1] <= count[-1] ? 1 : -1;
-  // How far out the saplings may stand: under the crown's spread
+  // How far out the bed may reach: under the crown's spread
   const spread = Math.max(R.r * 5, ...room.pts.filter((p) => !p.trunk).map((p) => Math.abs(p.x))) * 0.8;
   const sized = (u, c) => {
     const S = u.S, k = (u.k = u.k0 * c), b = S.bounds;
     u.rel = { x0: b.minX * k, x1: b.maxX * k, y0: 0, y1: b.maxY * k };
-    u.low = S.root.pos.y * 0.5 * k;
-    u.stemR = Math.max(S.root.r * 1.8 * k, 1.5);
   };
-  // On a garden's lawn: ring by ring out from the trunk's foot, and round
-  // each ring from the trunk's side towards the front, each sapling at the
-  // first spot where it is clear of those already there, either side in
-  // turn. Never behind the trunk. Whether every one is within the spread
-  const onLawn = (force) => {
-    const boxes = [], from = { 1: 0, [-1]: 0 }, d0 = R.r * 2;
-    let side = first, fits = true;
-    for (const u of young) {
-      const w = u.rel.x1 - u.rel.x0, step = Math.max(w * 0.45, 3);
-      const find = (s) => {
-        for (let d = Math.max(d0 + u.stemR, from[s] - w); d < spread * 4; d += step) {
-          const turns = clamp(Math.round(((Math.PI / 2) * d) / (w * 0.8)), 3, 30);
-          for (let i = 0; i <= turns; i++) {
-            const tilt = (lerp(12, 86, i / turns) * Math.PI) / 180, turn = s > 0 ? -tilt : Math.PI + tilt;
-            const at = { x: Math.cos(turn) * d, y: Math.sin(turn) * d * ISO }, b = boxOf(u, at);
-            if (!boxes.some((o) => meets(o, b, GROUND_GAP * 0.25))) return { at, d, b, s };
-          }
-        }
-        return null;
-      };
-      const a = find(side), o = find(-side), got = !o || (a && a.d <= o.d * 1.18) ? a : o;
-      if (!got) return false;
-      u.at = got.at; boxes.push(got.b); from[got.s] = got.d;
-      if (got.d > spread) { fits = false; if (!force) return false; }
-      side = -got.s;
+  let bed = null;
+  if (young.length) {
+    const groups = nurseryGroups(young.map((u) => u.f.page.path)).map((g) => ({ ...g, units: young.filter((u) => g.paths.includes(u.f.page.path)) }));
+    // At their own size first, then smaller while the bed reaches past the
+    // crown's spread
+    for (let c = clamp(Math.sqrt(SAPLING_ROOM / young.length), SAPLING_LEAST, 1); ; c *= 0.88) {
+      for (const u of young) sized(u, c);
+      bed = layBed(groups, R);
+      if (bed.outer <= spread || c * 0.88 < SAPLING_LEAST) break;
     }
-    return fits;
-  };
-  // On one tree's horizon: side by side outwards from the trunk, as close as
-  // each can stand clear of the trunk and the crown's leaves, either side in
-  // turn, within the spread. Past it, with rows allowed, a row in front,
-  // under the horizon, and another, as in a nursery bed. Whether they all
-  // fit in the first row
-  const inRows = (rows) => {
-    const boxes = [], gap = GROUND_GAP * 0.4;
-    let row = 0, y = 0, tall = 0, side = first, inRow = 0, cursor = { 1: R.r * 1.5, [-1]: R.r * 1.5 };
     for (const u of young) {
-      let at = null;
-      while (!at) {
-        for (const s of [side, -side]) {
-          let x = s > 0 ? cursor[1] - u.rel.x0 : -cursor[-1] - u.rel.x1;
-          if (!row) {
-            // Never further in than its own trunk standing clear of the tree's
-            x = s > 0 ? Math.max(x, R.r * 1.6 + u.stemR) : Math.min(x, -R.r * 1.6 - u.stemR);
-            for (let i = 0; i < 80 && (clashTree(u, { x, y }) || boxes.some((o) => meets(o, boxOf(u, { x, y }), gap))); i++) x += s * 5 * room.F;
-          }
-          const b = boxOf(u, { x, y });
-          // The first in a row always stands, however wide it is
-          if (Math.max(Math.abs(b.x0), Math.abs(b.x1)) <= spread || !inRow) { at = { x, y }; side = s; break; }
-        }
-        if (at) break;
-        if (!rows) return false;
-        // A row in front: under the last, clear of its tallest
-        // A row in front: under the last, clear of its tallest, set half a
-        // place along from it, as a nursery bed is planted
-        row++; y -= tall + gap * 2; tall = 0; inRow = 0;
-        const half = (u.rel.x1 - u.rel.x0) * 0.3;
-        cursor = row % 2 ? { 1: half, [-1]: -half } : { 1: 0, [-1]: 0 };
-      }
-      const b = boxOf(u, at);
-      boxes.push(b);
-      u.at = at; u.row = row; inRow++;
-      tall = Math.max(tall, b.y1 - b.y0);
-      cursor[side] = (side > 0 ? b.x1 : -b.x0) + gap;
-      side = -side;
+      const at = bedAt(u.bed.a, u.bed.r, 0), k = u.k * SEEDLING_SCALE;
+      plantSapling(u.f, u.S, k, at, limbs, info);
+      u.f.lie.bed = { ...u.bed, k };
+      u.f.lie.rest = at;
+      placed.push(u.f.lie.box);
     }
-    return row === 0;
-  };
-  // At their own size first, then smaller while they don't all fit; on one
-  // tree's horizon, rows in front only once they are half their size
-  for (let c = clamp(Math.sqrt(SAPLING_ROOM / Math.max(young.length, 1)), SAPLING_LEAST, 1); young.length; c *= 0.88) {
-    for (const u of young) sized(u, c);
-    const last = c * 0.88 < SAPLING_LEAST;
-    if ((around ? onLawn(last) : inRows(last || c < 0.5)) || last) break;
   }
-  for (const u of young) {
-    plantSapling(u.f, u.S, u.k, u.at, limbs, info);
-    placed.push(u.f.lie.box);
-    if (around) u.f.lie.rest = u.at;
-  }
+  const outer = bed ? bed.outer : 0;
   if (around) {
-    const fan = { 1: 0, [-1]: 0 }, near = R.r * 2.2 + GROUND_GAP * 1.6;
+    const fan = { 1: 0, [-1]: 0 }, near = Math.max(R.r * 2.2 + GROUND_GAP * 1.6, outer * 1.12);
     for (const u of fallen) {
       const side = u.side, k = fan[side]++, ring = Math.floor(k / GROUND_FAN.length), [deg, far] = GROUND_FAN[k % GROUND_FAN.length];
       const tilt = (Math.min(deg + ring * 13, 78) * Math.PI) / 180, turn = side > 0 ? -tilt : Math.PI + tilt;
@@ -228,56 +219,150 @@ function settleGround(info, R, limbs, crown) {
       placed.push(boxOf(u));
       u.f.lie.rest = spot;
     }
-    return roots;
+  } else {
+    // The fallen pieces on the horizon beyond the bed, the lowest joint
+    // nearest
+    const start = Math.max(R.r * 2.2 + GROUND_GAP, outer + GROUND_GAP * 0.6), cursor = { 1: start, [-1]: start };
+    for (const u of fallen) {
+      const side = u.side, dx = side > 0 ? cursor[1] - u.minX : -cursor[-1] - u.maxX;
+      for (const p of u.pts) p.x += dx;
+      u.minX += dx; u.maxX += dx;
+      cursor[side] += u.maxX - u.minX + GROUND_GAP;
+    }
   }
-  // The fallen pieces on the horizon beyond the saplings, the lowest joint
-  // nearest
-  const cursor = { 1: R.r * 2.2 + GROUND_GAP, [-1]: R.r * 2.2 + GROUND_GAP };
-  for (const u of young) if (!u.row) { const b = u.f.lie.box; cursor[1] = Math.max(cursor[1], b.x1 + GROUND_GAP * 0.4); cursor[-1] = Math.max(cursor[-1], -b.x0 + GROUND_GAP * 0.4); }
-  for (const u of fallen) {
-    const side = u.side, dx = side > 0 ? cursor[1] - u.minX : -cursor[-1] - u.maxX;
-    for (const p of u.pts) p.x += dx;
-    u.minX += dx; u.maxX += dx;
-    cursor[side] += u.maxX - u.minX + GROUND_GAP;
-  }
+  roots.bed = bed;
   return roots;
+}
+
+// The bed for groups of saplings sized as they are (u.rel): its rings and
+// their stones, and each sapling's place on its stone (u.bed: a, its angle
+// round the trunk, and r, how far out). One ring holds them if it can,
+// moved out a little; else a ring takes the groups in order while they go
+// round it and the rest go to a ring further out, with bigger stones, both
+// moved out as far as they must. Each group's
+// stone is as long round as its saplings stand side by side, never under
+// BED_MIN. The first group's stone is in front, the next either side in
+// turn; what is left of a ring behind is plain stones, or, when little is
+// left, shared out among the groups'
+function layBed(groups, R) {
+  const gap = GROUND_GAP * 0.35, wide = (u) => u.rel.x1 - u.rel.x0;
+  const all = groups.flatMap((g) => g.units);
+  const t = Math.max(R.r * 2.6, ...all.map((u) => wide(u) * 0.62));
+  const pad = t * BED_PAD;
+  const need = (g) => g.units.reduce((s, u) => s + wide(u), 0) + gap * (g.units.length + 1) + pad;
+  // One ring, moved out a little if it must; else two, moved out as far
+  // as they must
+  const fill = (count, r0) => {
+    const rings = [{ r0, r1: r0 + t, gs: [], used: 0 }, { r0: r0 + t, r1: r0 + t * 2.1, gs: [], used: 0 }].slice(0, count);
+    let ring = 0;
+    for (const g of groups) {
+      for (; ring < rings.length; ring++) {
+        const q = rings[ring], a = Math.max(BED_MIN, need(g) / ((q.r0 + q.r1) / 2));
+        if (q.used + a <= TAU + 1e-6) { q.gs.push({ g, a }); q.used += a; break; }
+      }
+      if (ring >= rings.length) return null;
+    }
+    return rings;
+  };
+  let r0 = R.r * 2.6, rings = fill(1, r0);
+  for (let tries = 0; !rings && tries < 5; tries++) rings = fill(1, (r0 *= 1.1));
+  if (!rings) for (r0 = R.r * 2.6; !(rings = fill(2, r0)); ) r0 *= 1.12;
+  rings = rings.filter((q) => q.gs.length);
+  for (const q of rings) {
+    const mid = (q.r0 + q.r1) / 2;
+    // A sliver left over is shared out; more is left to the grass
+    const left = TAU - q.used;
+    if (left < BED_MIN * 0.75) for (const s of q.gs) s.a += left / q.gs.length;
+    // The first in front, the next to its right, then its left, and on
+    let right = 0, leftAt = 0;
+    q.stones = [];
+    q.gs.forEach((s, i) => {
+      let a0;
+      if (!i) { a0 = -s.a / 2; right = s.a / 2; leftAt = -s.a / 2; }
+      else if (i % 2) { a0 = right; right += s.a; }
+      else { a0 = leftAt - s.a; leftAt -= s.a; }
+      q.stones.push({ a0, a1: a0 + s.a, key: s.g.key, name: s.g.name, pages: s.g.units.reduce((n, u) => n + u.S.branches.length, 0) });
+      // Its saplings side by side along the stone, by path, in its middle
+      const run = s.g.units.reduce((sum, u) => sum + wide(u), 0) + gap * (s.g.units.length - 1);
+      let along = -run / 2;
+      for (const u of s.g.units) {
+        u.bed = { a: a0 + s.a / 2 + (along - u.rel.x0) / mid, r: mid, group: s.g.key };
+        along += wide(u) + gap;
+      }
+    });
+  }
+  const outer = rings.length ? rings[rings.length - 1].r1 : r0;
+  return { centre: r0, pad, rings: rings.map((q) => ({ r0: q.r0, r1: q.r1, stones: q.stones })), outer, groups: groups.map((g) => ({ key: g.key, name: g.name, ids: g.units.map((u) => u.f.page.id) })) };
 }
 
 // Plants a sapling: its own young tree S (buildTree's only), drawn k times
 // its size with its foot at `foot`, takes the place of the wood its pages
 // grew on the tree: each page's stem, girth and limbs, its twigs and its
-// leaves, so up close (sapling.js) it is the same tree, only nearer. Its
-// wood grows after the wood it left, as it would have
-function plantSapling(f, S, k, foot, limbs, info) {
+// leaves, so grown on its stone (nursery.js) it is the same tree, only
+// nearer. Its wood grows after the wood it left, as it would have. What
+// it made is kept (lie.made) to move and size it again (poseSapling)
+function plantSapling(f, S, k, foot, limbs, info, pagesByPath = null) {
   const T = (p) => ({ x: foot.x + p.x * k, y: foot.y + p.y * k }), base = f.arc0;
-  for (let i = limbs.length - 1; i >= 0; i--) if (S.info.has(limbs[i].owner.page.id)) limbs.splice(i, 1);
-  const made = new Map();
+  const nodeFor = (n) => info.get(pagesByPath?.get(n.page.path)?.id ?? n.page.id);
+  const planted = new Set([...S.info.values()].map(nodeFor));
+  for (let i = limbs.length - 1; i >= 0; i--) if (planted.has(limbs[i].owner)) limbs.splice(i, 1);
+  const made = new Map(), nodes = [];
   const limbOf = (l) => {
-    if (!made.has(l)) made.set(l, { from: T(l.from), c1: T(l.c1), c2: T(l.c2), to: T(l.to), endDir: l.endDir, len: l.len * k, limb: true, owner: info.get(l.owner.page.id), pages: [], r0: l.r0 * k, r1: l.r1 * k, arc0: base + l.arc0 * k, arc1: base + l.arc1 * k, next: [] });
+    if (!made.has(l)) made.set(l, { from: T(l.from), c1: T(l.c1), c2: T(l.c2), to: T(l.to), endDir: l.endDir, len: l.len * k, limb: true, owner: nodeFor(l.owner), pages: [], r0: l.r0 * k, r1: l.r1 * k, arc0: base + l.arc0 * k, arc1: base + l.arc1 * k, next: [] });
     return made.get(l);
   };
-  for (const [id, s] of S.info) {
-    const n = info.get(id);
+  for (const s of S.info.values()) {
+    const n = nodeFor(s);
     if (!n) continue;
     Object.assign(n, { from: T(s.from), c1: T(s.c1), c2: T(s.c2), pos: T(s.pos), endDir: s.endDir, angle: s.angle, len: s.len * k, arc0: base + s.arc0 * k, arc1: base + s.arc1 * k, r: s.r * k, tipR: s.tipR * k, limbs: s.limbs.map(limbOf) });
-    n.crown = youngCrown(S, s, T, k, base);
+    n.crown = youngCrown(S, s, T, k, base, k);
+    nodes.push([n, s]);
   }
   limbs.push(...made.values());
   f.sapRoot = true;
-  Object.assign(f.lie, { foot: f.from, tree: S, scale: k, box: { x0: foot.x + S.bounds.minX * k, x1: foot.x + S.bounds.maxX * k, y0: foot.y, y1: foot.y + S.bounds.maxY * k } });
+  Object.assign(f.lie, { foot: f.from, tree: S, scale: k, box: { x0: foot.x + S.bounds.minX * k, x1: foot.x + S.bounds.maxX * k, y0: foot.y, y1: foot.y + S.bounds.maxY * k }, made: { nodes, limbs: [...made], k0: k, base }, posed: `${foot.x},${foot.y},${k}` });
 }
 // A page's twigs and leaves on a sapling: those of its young tree (worked
-// out there, as up close), drawn k times their size
-function youngCrown(S, s, T, k, base) {
+// out there, as up close), drawn k times their size; their place along the
+// wood, for growing in, as when planted (kArc), so a sapling grown on its
+// stone is a tree already grown
+function youngCrown(S, s, T, k, base, kArc) {
   if (!s.crown) { const was = model; model = S; try { crownOf(s); } finally { model = was; } }
-  const c = s.crown, at = (v) => base + v * k;
+  const c = s.crown, at = (v) => base + v * kArc;
   return {
     twigs: c.twigs.map((w) => ({ from: T(w.from), c1: T(w.c1), c2: T(w.c2), to: T(w.to), r0: w.r0 * k, r1: w.r1 * k, len: w.len * k, at: at(w.at), g: w.g })),
     sprigs: c.sprigs.map((sp) => ({ from: T(sp.from), c: T(sp.c), to: T(sp.to), r: sp.r * k, len: sp.len * k, at: at(sp.at), g: sp.g, order: sp.order })),
     leaves: c.leaves.map((l) => { const q = T({ x: l[0], y: l[1] }); return [q.x, q.y, l[2], l[3], l[4] * k, ...l.slice(5)]; }),
     groups: c.groups.map((g) => { const q = T(g); return { x: q.x, y: q.y, dx: g.dx * k, dy: g.dy * k, ...(g.tip ? { tip: true } : {}) }; }),
-    twigsGrown: at(c.twigsGrown), full: null, twigPath: null,
+    twigsGrown: at(c.twigsGrown), full: null, twigPath: null, plan: null,
   };
+}
+// Moves and sizes a planted sapling where it stands: its foot to `foot`
+// and its young tree drawn k times its size, wood, twigs and leaves, in
+// place, so everything that holds its points (its segments, its limbs,
+// the buttons riding its nodes) moves with it. Its wood keeps its place
+// along the way for growing in, as when it was planted. Whether it moved
+function poseSapling(f, foot, k, m) {
+  const lie = f.lie, made = lie?.made, key = `${foot.x},${foot.y},${k}`;
+  if (!made || lie.posed === key) return false;
+  lie.posed = key;
+  const S = lie.tree, put = (o, p) => { o.x = foot.x + p.x * k; o.y = foot.y + p.y * k; }, T = (p) => ({ x: foot.x + p.x * k, y: foot.y + p.y * k });
+  for (const [n, s] of made.nodes) {
+    put(n.from, s.from); put(n.c1, s.c1); put(n.c2, s.c2); put(n.pos, s.pos);
+    n.r = s.r * k; n.tipR = s.tipR * k;
+    n.crown = youngCrown(S, s, T, k, made.base, made.k0);
+    const seg = n.segment;
+    if (seg) { seg.r0 = n.sapRoot ? n.r * 1.2 : n.r; seg.r1 = n.sapRoot ? Math.min(n.r * 0.92, n.tipR) : n.tipR; }
+  }
+  for (const [l, w] of made.limbs) {
+    put(w.from, l.from); put(w.c1, l.c1); put(w.c2, l.c2); put(w.to, l.to);
+    w.r0 = l.r0 * k; w.r1 = l.r1 * k;
+  }
+  for (const w of [...made.nodes.map(([n]) => n.segment), ...made.limbs.map(([, w]) => w)]) if (w?.grad) Object.assign(w.grad, { x0: w.from.x, y0: w.from.y, x1: w.to.x, y1: w.to.y });
+  lie.scale = k;
+  lie.box = { x0: foot.x + S.bounds.minX * k, x1: foot.x + S.bounds.maxX * k, y0: foot.y, y1: foot.y + S.bounds.maxY * k };
+  if (m) { m.crownMerge = null; m.layers = null; }
+  return true;
 }
 
 // Where the wood still on the tree is, and how far its twigs and leaves
@@ -395,10 +480,9 @@ const saplingOf = (n) => { const f = n && groundRootOf(n); return f?.lie.kind ==
 function drawGroundUnder(now, fr, px) {
   if (!model.ground?.length) return;
   ctx.save();
-  drawFurrows(fr, px);
   for (const f of model.ground) {
-    if (f.lie.kind === "sapling") { drawSaplingFoot(f, fr, px); continue; }
     const g = grownOf(f.segment, fr);
+    if (f.lie.kind === "sapling") { drawSaplingFoot(f, g, px); continue; }
     if (!g) continue;
     const a = smooth(0, 1, g), pts = offUnder(f).flatMap((n) => [n.pos, n.from]), xs = pts.map((p) => p.x), x0 = Math.min(...xs), x1 = Math.max(...xs);
     // The line under it runs outwards from the trunk: along the horizon,
@@ -499,51 +583,204 @@ function drawGroundOver(fr, px) {
   ctx.globalAlpha = 1;
 }
 
-// One tree's saplings in rows in front of its horizon (settleGround) stand
-// in furrows: under each row a line of ground, fading at its ends, as the
-// horizon does, so a nursery bed reads as ground in front of the tree
-function drawFurrows(fr, px) {
-  const rows = new Map();
-  for (const f of model.ground) {
-    if (f.lie.kind !== "sapling" || f.lie.rest || f.lie.foot.y >= 0 || !grownOf(f.segment, fr)) continue;
-    const y = Math.round(f.lie.foot.y * 10) / 10, r = rows.get(y) ?? { x0: Infinity, x1: -Infinity };
-    r.x0 = Math.min(r.x0, f.lie.box.x0); r.x1 = Math.max(r.x1, f.lie.box.x1);
-    rows.set(y, r);
+// The bed under the saplings (settleGround): a plot of tilled earth for
+// each group of saplings in the rings round the trunk, laid in the grass,
+// seen from above at an angle, turned by bedA. No plot where no sapling
+// stands. Each is raised a little, its side in shade under it, lit from
+// the right, with furrows running along it, and grass all round it. A
+// plot under the pointer or the keyboard, or open, glows warm
+// (nursery.js). The code calls a plot a stone
+function drawBed(m, now, px, { only = null, omit = null } = {}) {
+  const bed = m.bed;
+  if (!bed) return;
+  const outer = bed.outer, pad = Math.max(bed.pad ?? 0, px * 2);
+  ctx.save();
+  // One tree has no lawn: a round of grass under the bed, so the grass
+  // round the plots is grass there too
+  if (!only && !gardenShown()) {
+    ctx.save();
+    ctx.globalAlpha *= bed.alpha ?? 1;
+    drawBedGrass(bed, pad, px);
+    ctx.restore();
   }
-  for (const [y, r] of rows) {
-    const pad = (r.x1 - r.x0) * 0.12 + 8 * px, a = r.x0 - pad, b = r.x1 + pad;
-    const line = ctx.createLinearGradient(a, 0, b, 0);
-    line.addColorStop(0, col("groundLine", 0)); line.addColorStop(0.5, col("groundLine", 0.3)); line.addColorStop(1, col("groundLine", 0));
-    ctx.strokeStyle = line; ctx.lineWidth = px;
-    ctx.beginPath(); ctx.moveTo(a, y); ctx.lineTo(b, y); ctx.stroke();
+  const lit = ctx.createLinearGradient(-outer, 0, outer, 0);
+  lit.addColorStop(0, col("plot")); lit.addColorStop(0.55, col("plot")); lit.addColorStop(1, col("plotLit"));
+  const hot = bedHotKey(), open = bedOpen?.role === m.role ? bedOpen.key : null, glowK = bedGlow(now);
+  const lip = Math.max(pad * 0.16, px * 1.4);
+  for (const ring of bed.rings) for (const st of ring.stones) {
+    if (!st.key || st.alpha === 0 || st.key === omit || (only && st.key !== only)) continue;
+    ctx.save();
+    ctx.globalAlpha *= st.alpha ?? 1;
+    const point = only ? openedPlotPoints(st, ring, pad, now) : bedAt;
+    const path = stonePath(st.a0, st.a1, ring.r0, ring.r1, pad, point);
+    if (only) bed.openPath = path;
+    // Its shadow on the grass, then its side, a little below its top (world
+    // y is up: below is less)
+    ctx.save();
+    ctx.translate(-lip * 0.5, -lip * 1.6);
+    ctx.fillStyle = col("liftShadow", 0.5); ctx.fill(path);
+    ctx.restore();
+    ctx.save();
+    ctx.translate(0, -lip);
+    ctx.fillStyle = col("plotSide"); ctx.fill(path);
+    ctx.restore();
+    ctx.fillStyle = lit; ctx.fill(path);
+    // Furrows along it, each a dark line with its crest lit above it, and
+    // crumbs of earth
+    ctx.save();
+    ctx.clip(path);
+    const depth = ring.r1 - ring.r0 - pad, rows = 3, seed = hash(`bed:${st.key}`);
+    ctx.lineCap = "round";
+    for (let i = 1; i <= rows; i++) {
+      const r = ring.r0 + pad / 2 + (depth * i) / (rows + 1), line = new Path2D(), n = Math.max(8, Math.ceil(((st.a1 - st.a0) / TAU) * 120));
+      for (let k = 0; k <= n; k++) { const q = point(lerp(st.a0, st.a1, k / n), r); k ? line.lineTo(q.x, q.y) : line.moveTo(q.x, q.y); }
+      ctx.lineWidth = Math.max(depth * 0.07, px * 0.8);
+      ctx.strokeStyle = col("plotDark", 0.55); ctx.stroke(line);
+      ctx.save();
+      ctx.translate(0, Math.max(depth * 0.05, px * 0.8));
+      ctx.lineWidth = Math.max(depth * 0.04, px * 0.6);
+      ctx.strokeStyle = col("plotLit", 0.45); ctx.stroke(line);
+      ctx.restore();
+    }
+    const specks = Math.round(((st.a1 - st.a0) / TAU) * 60);
+    for (let i = 0; i < specks; i++) {
+      const h = hash(`${seed}:${i}`), q = point(lerp(st.a0, st.a1, (h % 1000) / 1000), lerp(ring.r0 + pad / 2, ring.r1 - pad / 2, ((h >>> 10) % 1000) / 1000));
+      const s = Math.max(depth * (0.015 + ((h >>> 20) % 10) / 400), px * 0.5);
+      ctx.fillStyle = col(h & 1 ? "plotLit" : "plotDark", 0.6);
+      ctx.beginPath(); ctx.ellipse(q.x, q.y, s, s * 0.7, 0, 0, TAU); ctx.fill();
+    }
+    ctx.restore();
+    ctx.strokeStyle = col("plotEdge"); ctx.lineWidth = px * 0.8; ctx.stroke(path);
+    const g = (st.key === hot ? 1 : 0) + (st.key === open ? glowK : 0);
+    if (g > 0) {
+      ctx.fillStyle = col("plotGlow", 0.26 * Math.min(1, g)); ctx.fill(path);
+      ctx.strokeStyle = col("plotGlow", 0.85 * Math.min(1, g)); ctx.lineWidth = px * 1.6; ctx.stroke(path);
+    }
+    ctx.restore();
   }
+  ctx.restore();
+}
+
+// As the trees spread into a row, stretch their plot beneath the whole row.
+// The furrows and soil follow the same curve as the edge of the plot.
+function openedPlotPoints(st, ring, pad, now) {
+  const grow = bedGrowE(bedProgress(now));
+  if (!grow) return bedAt;
+  const feet = [...bedOpen.grown.values()].map(({ foot }) => foot.x);
+  const depth = ring.r1 - ring.r0 - pad, middle = (st.a0 + st.a1) / 2;
+  const margin = Math.max(12, depth * 0.8);
+  const left = Math.min(...feet) - margin, right = Math.max(...feet) + margin;
+  return (a, r) => {
+    const p = bedAt(a, r);
+    const across = clamp((a - middle) / ((st.a1 - st.a0 - pad / r) / 2), -1, 1);
+    const front = (r - ring.r0 - pad / 2) / depth;
+    const x = lerp(left, right, (across + 1) / 2);
+    const y = -bedOpen.r * ISO + (0.5 - front + 0.16 * across ** 2) * depth * ISO;
+    return { x: lerp(p.x, x, grow), y: lerp(p.y, y, grow) };
+  };
+}
+// The round of grass under one tree's bed: the lawn's greens, its edge
+// soft on the paper, short tufts scattered over it (most go under stones)
+function drawBedGrass(bed, pad, px) {
+  const R = bed.outer + pad * 1.6;
+  ctx.save();
+  ctx.scale(1, ISO);
+  const fill = ctx.createRadialGradient(0, 0, R * 0.55, 0, 0, R);
+  fill.addColorStop(0, col("bedTop")); fill.addColorStop(0.82, col("bedTop", 0.9)); fill.addColorStop(1, col("bedTop", 0));
+  ctx.fillStyle = fill;
+  ctx.beginPath(); ctx.arc(0, 0, R, 0, TAU); ctx.fill();
+  ctx.restore();
+  const size = pad * 0.7;
+  if (size * cam.k < 2.5) return;
+  const blades = [new Path2D(), new Path2D(), new Path2D(), new Path2D()], w = size * 0.08;
+  for (let i = 0; i < 90; i++) {
+    const h = hash(`grass:${i}`), a = ((h % 997) / 997) * TAU, r = Math.sqrt(((h >>> 10) % 991) / 991) * R * 0.9;
+    const x = Math.sin(a) * r, y = -Math.cos(a) * r * ISO;
+    for (let b = 0; b < 3; b++) {
+      const lean = (((h >>> (b * 3)) % 7) - 3) * size * 0.08, hh = size * (0.55 + (((h >>> (b * 4 + 5)) % 5) / 10)), bx = x + (b - 1) * size * 0.16;
+      const p = blades[(h + b) % 4];
+      p.moveTo(bx - w, y);
+      p.quadraticCurveTo(bx - w + lean * 0.15, y + hh * 0.6, bx + lean, y + hh);
+      p.quadraticCurveTo(bx + w + lean * 0.3, y + hh * 0.5, bx + w, y);
+      p.closePath();
+    }
+  }
+  for (let i = 0; i < 4; i++) { ctx.fillStyle = col(`grass${i}`); ctx.fill(blades[i]); }
+}
+// A stone from angle a0 to a1 round the trunk, from r0 out to r1, its
+// joints taken off each side, as the bed is turned now
+function stonePath(a0, a1, r0, r1, joint, point) {
+  const p = new Path2D(), ri = r0 + joint / 2, ro = r1 - joint / 2, n = Math.max(6, Math.ceil(((a1 - a0) / TAU) * 96));
+  const b0 = a0 + joint / 2 / ro, b1 = a1 - joint / 2 / ro, c0 = a0 + joint / 2 / ri, c1 = a1 - joint / 2 / ri;
+  for (let i = 0; i <= n; i++) { const q = point(lerp(b0, b1, i / n), ro); i ? p.lineTo(q.x, q.y) : p.moveTo(q.x, q.y); }
+  for (let i = n; i >= 0; i--) { const q = point(lerp(c0, c1, i / n), ri); p.lineTo(q.x, q.y); }
+  p.closePath();
+  return p;
+}
+// A sapling at rest is a seedling with a slender stem and two broad leaves.
+// Its young tree is drawn as its plot opens (nursery.js).
+function drawSprout(f, g, px, now, stem = 1, pair = 1) {
+  if (!g) return;
+  const F = f.lie.foot, P = f.pos, tx = P.x - F.x, ty = P.y - F.y, h = Math.hypot(tx, ty);
+  const up = smooth(0, 1, g), seed = hash(`sprout:${f.page.path}`) % 1000 / 1000;
+  const rot = reduceMotion ? 0 : Math.sin(now / 1300 + seed * TAU) * 0.025;
+  ctx.save();
+  const alpha = ctx.globalAlpha * Math.min(1, up * 1.6);
+  ctx.translate(F.x, F.y);
+  ctx.rotate(rot);
+  ctx.scale(up, up);
+  // The stem, bowed a little its own way, thinning to the tip
+  const cx = tx * 0.35 + (seed - 0.5) * h * 0.12, cy = ty * 0.55;
+  const at = (t) => ({ x: 2 * (1 - t) * t * cx + t * t * tx, y: 2 * (1 - t) * t * cy + t * t * ty });
+  const w0 = Math.max(h * 0.045, 1.1 * px), w1 = Math.max(h * 0.02, 0.6 * px);
+  ctx.globalAlpha = alpha * stem;
+  ctx.fillStyle = col("leaf2");
+  ctx.beginPath();
+  ctx.moveTo(-w0 / 2, 0); ctx.quadraticCurveTo(cx - (w0 + w1) / 4, cy, tx - w1 / 2, ty);
+  ctx.lineTo(tx + w1 / 2, ty); ctx.quadraticCurveTo(cx + (w0 + w1) / 4, cy, w0 / 2, 0);
+  ctx.closePath(); ctx.fill();
+  ctx.globalAlpha = alpha;
+  const leaf = (t, side, tilt, len) => {
+    const B = at(t), dx = Math.sin(tilt) * side, dy = Math.cos(tilt), L = h * len;
+    if (stem < 1) {
+      // As bark replaces the green stem, the first leaves ride on the trunk.
+      const p = bez(f.segment, t);
+      B.x = lerp(p.x - F.x, B.x, stem);
+      B.y = lerp(p.y - F.y, B.y, stem);
+    }
+    const E = { x: B.x + dx * L, y: B.y + dy * L }, nx = -dy * side, ny = dx * side;
+    const path = new Path2D();
+    path.moveTo(B.x, B.y);
+    path.quadraticCurveTo(B.x + dx * L * 0.45 + nx * L * 0.54, B.y + dy * L * 0.45 + ny * L * 0.54, E.x, E.y);
+    path.quadraticCurveTo(B.x + dx * L * 0.52 - nx * L * 0.34, B.y + dy * L * 0.52 - ny * L * 0.34, B.x, B.y);
+    ctx.fillStyle = col(side > 0 ? "leaf5" : "leaf3");
+    ctx.fill(path);
+    if (L * cam.k > 9) {
+      ctx.strokeStyle = col("leaf1", 0.45); ctx.lineWidth = px * 0.6;
+      ctx.beginPath(); ctx.moveTo(B.x, B.y); ctx.lineTo(B.x + dx * L * 0.8, B.y + dy * L * 0.8); ctx.stroke();
+    }
+  };
+  // The pair unfolds as the stem rises from the soil.
+  const restSize = stem === 1 ? 1 : (f.lie.bed?.k ?? f.lie.scale) / f.lie.scale;
+  const k = leafOpen(g) * pair * lerp(restSize, 1, stem), lean = (seed - 0.5) * 0.24;
+  const spread = lerp(0.6, 1, pair);
+  leaf(0.56, -1, (1.17 + lean) * spread, 0.65 * k);
+  leaf(0.56, 1, (1.3 - lean) * spread, 0.7 * k);
+  ctx.restore();
 }
 // Where a sapling comes out of the ground: a soft shadow under its crown,
 // cast a little to the left with the sun on the right, and a low mound of
-// earth round its foot, lit on the right. Under the pointer (in a view
-// where a click brings it up close) the grass under it glows, as under a
-// person round the tree
-function drawSaplingFoot(f, fr, px) {
-  const g = grownOf(f.segment, fr);
+// earth round its foot, lit on the right. Under the pointer its stone
+// glows (drawBed)
+function drawSaplingFoot(f, g, px) {
   if (!g) return;
-  const a = smooth(0, 1, g), F = f.lie.foot, b = f.lie.box, w = (b.x1 - b.x0) / 2, flat = f.lie.rest ? ISO : 0.16, r = Math.max(f.r * 1.2, 1.4 * px);
-  const k = Math.max(0, ...offUnder(f).map((n) => n.hov ?? 0));
-  if (k > 0.01) {
-    const rx = w * 1.15 + 6 * px, ry = Math.max(rx * flat, 5 * px);
-    ctx.save();
-    ctx.translate(F.x, F.y); ctx.scale(1, ry / rx);
-    const glow = ctx.createRadialGradient(0, 0, 0, 0, 0, rx);
-    glow.addColorStop(0, col("beckon", 0.5 * k)); glow.addColorStop(0.55, col("beckon", 0.22 * k)); glow.addColorStop(1, col("beckon", 0));
-    ctx.fillStyle = glow;
-    ctx.beginPath(); ctx.arc(0, 0, rx, 0, TAU); ctx.fill();
-    ctx.restore();
-  }
+  const a = smooth(0, 1, g), F = f.lie.foot, b = f.lie.box, w = (b.x1 - b.x0) / 2, flat = ISO, r = Math.max(f.r * 1.2, 1.4 * px);
   groundPool(F.x - w * 0.12, w * 0.85, Math.max(w * 0.85 * flat * 0.5, 3 * px), 0.14 * a, F.y);
   groundPool(F.x, r * 4.5, Math.max(r * 4.5 * flat, 2 * px), 0.22 * a, F.y);
   // The mound, a little wider than the foot's flare
   ctx.save();
-  ctx.globalAlpha = a;
-  const mx = r * 3.4, my = Math.max(r * (f.lie.rest ? 1.5 : 1.1), 1.2 * px);
+  ctx.globalAlpha *= a;
+  const mx = r * 3.4, my = Math.max(r * 1.5, 1.2 * px);
   const earth = ctx.createLinearGradient(F.x - mx, 0, F.x + mx, 0);
   earth.addColorStop(0, col("soil")); earth.addColorStop(0.62, col("soil")); earth.addColorStop(1, col("soilLit"));
   ctx.fillStyle = earth;

@@ -16,10 +16,20 @@
 </section>
 <main class="stage" id="stage">
 <canvas id="tree" role="img" aria-label="Sitemap of the app, drawn as a tree: each page on it is a button"></canvas>
+<button type="button" class="app-tag" id="appTag" aria-label="About this app" aria-controls="appTagInfo" aria-expanded="false" popovertarget="appTagInfo" hidden>
+<span class="app-tag-metal" aria-hidden="true"><img id="appTagIcon" alt="" hidden><span class="app-tag-symbol"></span></span>
+<span class="app-tag-glint" aria-hidden="true"></span>
+</button>
 <div class="points" id="points"></div>
+<div class="stones" id="stones"></div>
 <div class="signs" id="signs"></div>
 <div class="tapes" id="tapes"></div>
 </main>
+<section class="app-tag-info" id="appTagInfo" popover aria-labelledby="appTagName">
+<button type="button" class="app-tag-close" aria-label="Close app information" popovertarget="appTagInfo" popovertargetaction="hide" autofocus>×</button>
+<h2 id="appTagName"></h2>
+<dl><dt>First commit</dt><dd><time id="appTagCommit" hidden></time><span id="appTagUnknown">Unavailable</span></dd></dl>
+</section>
 <nav class="toggles" aria-label="Panels"><button type="button" id="changesToggle" data-panel="changesPanel" aria-controls="changesPanel" aria-expanded="false" title="Show or hide changes" hidden>Changes</button><button type="button" data-panel="detailPanel" aria-controls="detailPanel" aria-expanded="false">Details</button><div class="trail" id="trail" role="navigation" aria-label="Where you are" inert></div></nav>
 <aside class="panel left" id="changesPanel" aria-label="Changes">
 <div class="panel-head"><h2 class="changes-title">Changes</h2><button type="button" class="close" data-close="changesPanel" aria-label="Close changes">×</button></div>

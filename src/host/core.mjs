@@ -33,6 +33,7 @@ import { agentResponse } from "./agent-http.mjs";
 import { status } from "../status.mjs";
 import { devMode, devToolsOn, watchViewer } from "./dev.mjs";
 import { createDevTools, DEV_HEADER } from "./dev-tools.mjs";
+import { createChangeHtml } from "../change-html.mjs";
 import { createFrameProxy } from "./frame.mjs";
 import { createMend, MEND_HEADER } from "./mend.mjs";
 import { createTake, TAKE_HEADER, TAKE_MAX } from "./take.mjs";
@@ -43,7 +44,7 @@ import { resolveParts } from "../elements.mjs";
 export const BASE = "/vibegarden";
 export const PREVIEW_NOTICE = "Anyone with this preview link can see this garden.";
 const MEDIA = /^media\/(shots\/[\w.-]+)$/;
-const TYPES = { ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp" };
+const TYPES = { ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp", ".gif": "image/gif", ".ico": "image/x-icon", ".svg": "image/svg+xml" };
 // A picture's parts, beside it (partsFileOf in src/pictures.mjs): fetched
 // when a page's Edit page opens, never carried by a snapshot
 const PARTS_FILE = /\.parts\.json$/;
@@ -60,10 +61,13 @@ async function openMedia(out, decision, range) {
   const file = await stat(path);
   if (!file.isFile()) throw new Error("Not a file");
   const { size } = file;
-  // A live picture's name carries its pass, so it never changes: kept by
-  // the browser, and a tree opened again loads none of them twice
-  const kept = /^shots\/live-[^/]+$/.test(decision.file);
+  // A live picture's name carries its pass, and a copied icon's its content,
+  // so neither ever changes: kept by the browser, and a tree opened again
+  // loads none of them twice
+  const kept = /^shots\/(?:live|icon)-[^/]+$/.test(decision.file);
   const headers = { "content-type": decision.contentType, "content-length": size, "cache-control": kept ? "private, max-age=31536000, immutable" : "no-store", "accept-ranges": "bytes" };
+  // The app's icon may be a drawing: opened by itself, it runs no script
+  if (decision.contentType === TYPES[".svg"]) headers["content-security-policy"] = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; sandbox";
   const match = /^bytes=(\d*)-(\d*)$/.exec(range ?? "");
   if (!match || (!match[1] && !match[2])) return { status: 200, headers, path };
   const start = match[1] ? Number(match[1]) : Math.max(0, size - Number(match[2]));
@@ -89,6 +93,7 @@ export function createHost({
   const working = devMode() && !preview;
   const tooling = devToolsOn() && !preview;
   garden ??= createGarden({ repo, app, out, appUrl, timings: tooling, ...(preview ? { pictures: false, prompts: false } : {}) });
+  const changeHtml = !preview && out && garden.historyDone ? createChangeHtml({ repo, app, out, history: () => garden.historyDone() }) : null;
   const agents = agentOptions && !preview ? createAgentActions({ repo, app, out, garden, ...agentOptions }) : null;
   const started = garden.start();
   started.catch(() => {});
@@ -209,6 +214,7 @@ export function createHost({
     if (callback) return { type: "agent-callback", provider: callback[1] };
     const devAction = devTools && /^\/dev\/([a-z]+)$/.exec(rest)?.[1];
     if (devAction) return { type: "dev", action: devAction, method };
+    if (changeHtml && rest === "/compare") return method === "POST" ? { type: "change-html" } : { type: "not-allowed" };
     if (rest === "/parts" && frames) return method === "POST" ? { type: "parts" } : { type: "not-allowed" };
     const mendAction = mend && /^\/mend\/(signin|retry|cancel)$/.exec(rest)?.[1];
     if (mendAction) return { type: "mend", action: mendAction, method };
@@ -239,7 +245,7 @@ export function createHost({
     try { const u = new URL(at); return u.port || (u.protocol === "https:" ? "443" : "80"); } catch { return null; }
   };
   const page = async () => renderHtml((await Promise.all([firstGraph(), trafficReady]))[0], {
-    traffic, live: { events: `${BASE}/events`, media: `${BASE}/media/`, ...(frames ? { frame: `${BASE}/frame`, parts: `${BASE}/parts` } : {}), ...(agents ? { agents: { url: `${BASE}/agent`, token: agents.token } } : {}), ...(mend ? { mend: { url: `${BASE}/mend/`, token: mend.token, header: MEND_HEADER } } : {}), ...(take ? { take: { url: `${BASE}/signin/`, token: take.token, header: TAKE_HEADER, appPort: await appPort() } } : {}), ...(dev ? { dev: dev.id } : {}), ...(devTools ? { devTools: { url: `${BASE}/dev/`, token: devTools.token, header: DEV_HEADER, lab: devTools.lab } } : {}) },
+    traffic, live: { events: `${BASE}/events`, media: `${BASE}/media/`, ...(changeHtml ? { compare: { url: `${BASE}/compare`, token: changeHtml.token } } : {}), ...(frames ? { frame: `${BASE}/frame`, parts: `${BASE}/parts` } : {}), ...(agents ? { agents: { url: `${BASE}/agent`, token: agents.token } } : {}), ...(mend ? { mend: { url: `${BASE}/mend/`, token: mend.token, header: MEND_HEADER } } : {}), ...(take ? { take: { url: `${BASE}/signin/`, token: take.token, header: TAKE_HEADER, appPort: await appPort() } } : {}), ...(dev ? { dev: dev.id } : {}), ...(devTools ? { devTools: { url: `${BASE}/dev/`, token: devTools.token, header: DEV_HEADER, lab: devTools.lab } } : {}) },
   });
   // Answers at once, even while the garden is still growing
   // While a sign-in is wanted, where the bubble hands this browser's over:
@@ -279,6 +285,12 @@ export function createHost({
         search: url.search, header: (name) => req.headers[name], body: req.iterator({ destroyOnReturn: false }),
       }).then(({ status, type, body }) => send(status, type, body, agentHeaders),
         () => send(500, "text/plain; charset=utf-8", "Vibegarden couldn't handle the action.", agentHeaders));
+      return true;
+    }
+    if (decision.type === "change-html") {
+      changeHtml.compare({ header: req.headers["x-vibegarden-compare"], search: url.searchParams, graph: garden.graph })
+        .then(({ status, body }) => send(status, "application/json; charset=utf-8", JSON.stringify(body)),
+          () => send(500, "application/json; charset=utf-8", "{}"));
       return true;
     }
     if (decision.type === "dev") {
@@ -367,6 +379,11 @@ export function createHost({
         search: url.search, header: (name) => request.headers.get(name), body: request.body,
       });
       return new Response(body, { status, headers: { ...headers(type), ...agentHeaders } });
+    }
+    if (decision.type === "change-html") {
+      const { status, body } = await changeHtml.compare({ header: request.headers.get("x-vibegarden-compare"), search: url.searchParams, graph: garden.graph })
+        .catch(() => ({ status: 500, body: {} }));
+      return new Response(JSON.stringify(body), { status, headers: headers("application/json; charset=utf-8") });
     }
     if (decision.type === "dev") {
       const { status, body } = await devTools.respond({ method: request.method, action: decision.action, header: (name) => request.headers.get(name) }).catch((error) => ({ status: 500, body: { ok: false, message: error.message } }));
@@ -471,6 +488,7 @@ export function createHost({
       watcher?.close();
       for (const stream of streams) stream.close();
       agents?.close();
+      changeHtml?.close();
       frames?.close();
       garden.close();
     },
