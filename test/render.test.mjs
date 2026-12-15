@@ -34,7 +34,9 @@ async function pickJourney(page, name) {
   const selector = page.getByRole("combobox", { name: "Journey", exact: true });
   if (!(await selector.isVisible())) await page.locator("#home").click();
   await selector.selectOption(name);
-  await page.waitForFunction((n) => vibegardenTest.role === n && !vibegardenTest.reshaping, name, { timeout: 3000 });
+  // With a group of pages open its plot closes first (2 s), then the tree
+  // changes shape (0.8 s); a busy machine's slow frames come on top
+  await page.waitForFunction((n) => vibegardenTest.role === n && !vibegardenTest.reshaping, name, { timeout: 10000 });
   await selector.blur();
 }
 async function fillSearch(page, value) {
