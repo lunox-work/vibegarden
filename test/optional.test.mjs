@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { link, mkdir, mkdtemp, readFile, readdir, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { OPTIONAL, isMissing, optionalImport, packageOf, runQuietly, stillInstalling, whyStopped, windowsQuote } from "../src/optional.mjs";
@@ -96,6 +96,28 @@ test("the browser: Playwright's Chromium, else Chrome, else Chromium installed o
 
   launches = [missing, new Error("browserType.launch: Chromium distribution 'chrome' is not found")];
   await assert.rejects(launchBrowser({ installChromium: async () => ({ code: 1, tail: "no space left" }), say: () => {} }), /Couldn't install Chromium: the installer exited with 1\.\n {2}no space left/);
+});
+
+// After the browser test: it loads Playwright from a folder of its own.
+// Another process may read package.json and load.mjs at any moment, and Node
+// keeps what it read for good. A second name for the old load.mjs, and a link to
+// nothing as package.json, show which way each was written: through the file
+// itself, empty for a moment, or as a new one put in its place
+test("the runtime folder's own files are put in place whole, never emptied and refilled", async () => {
+  const dir = await mkdtemp(join(runtime, "shared-"));
+  const old = "export const load = null; // an older vibegarden's\n";
+  await writeFile(join(dir, "load.mjs"), old);
+  await link(join(dir, "load.mjs"), join(dir, "old.mjs"));
+  await symlink(join(dir, "written-through.json"), join(dir, "package.json"));
+  process.env.VIBEGARDEN_RUNTIME = dir;
+  try {
+    const options = { own: absent, install: fakeNpm, say: () => {} };
+    const loaded = await Promise.all(Array.from({ length: 8 }, () => optionalImport("playwright", options)));
+    for (const { chromium } of loaded) assert.equal(typeof chromium.launch, "function");
+  } finally { process.env.VIBEGARDEN_RUNTIME = runtime; }
+  assert.equal(await readFile(join(dir, "old.mjs"), "utf8"), old, "the old file is left as it was");
+  assert.match(await readFile(join(dir, "load.mjs"), "utf8"), /import\(specifier\)/);
+  assert.deepEqual((await readdir(dir)).sort(), ["load.mjs", "node_modules", "old.mjs", "package.json"], "nothing written through the link, nothing left over");
 });
 
 test("a long install says it is still going, and one past its time is stopped", async () => {
