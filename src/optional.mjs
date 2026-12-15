@@ -8,7 +8,8 @@
 // Not peerDependencies: npm refuses an install when an app already has an
 // older Playwright, even for an optional peer
 import { spawn } from "node:child_process";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
+import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -33,12 +34,31 @@ export function isMissing(error, name) {
 // A module inside the runtime folder imports for us, so bare names resolve
 // from there with the same rules (exports, import conditions) as our own
 const LOADER = "export const load = (specifier) => import(specifier);\n";
-async function runtimeLoader(dir) {
+const loaders = new Map(); // runtime folder → its loader on the way, shared by callers at once
+function runtimeLoader(dir) {
+  if (!loaders.has(dir)) loaders.set(dir, prepareLoader(dir).finally(() => loaders.delete(dir)));
+  return loaders.get(dir);
+}
+async function prepareLoader(dir) {
   await mkdir(dir, { recursive: true });
   const pkg = join(dir, "package.json"), file = join(dir, "load.mjs");
-  if (!(await exists(pkg))) await writeFile(pkg, `${JSON.stringify({ name: "vibegarden-runtime", private: true, type: "module" }, null, 2)}\n`);
-  if ((await readFile(file, "utf8").catch(() => null)) !== LOADER) await writeFile(file, LOADER);
+  if (!(await exists(pkg))) await writeWhole(pkg, `${JSON.stringify({ name: "vibegarden-runtime", private: true, type: "module" }, null, 2)}\n`);
+  if ((await readFile(file, "utf8").catch(() => null)) !== LOADER) await writeWhole(file, LOADER);
   return import(pathToFileURL(file).href);
+}
+// Other vibegarden processes share the folder, and Node keeps a module it read
+// half written for good: the file appears whole, under its name, or not at all
+async function writeWhole(file, text) {
+  const tmp = `${file}.${randomUUID()}.tmp`;
+  try {
+    await writeFile(tmp, text);
+    await rename(tmp, file);
+  } catch (error) {
+    await rm(tmp, { force: true });
+    // Windows refuses to replace a file another process has open; that one
+    // may have just written the same
+    if ((await readFile(file, "utf8").catch(() => null)) !== text) throw error;
+  }
 }
 
 // How long an install may run before it is stopped, and how often a
