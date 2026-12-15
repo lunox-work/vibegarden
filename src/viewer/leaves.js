@@ -446,12 +446,13 @@ function leafPath(P, x, y, ux, uy, L) {
 }
 // A page's leaves as one path per green, for one layer, opened to g, added
 // to paths when given. pose, when the tree sways, says where each leaf is
-// this frame and which way it points (leafPose, sway.js)
-function leafPaths(leaves, back, g, pose = null, paths = Array.from({ length: LEAF_TONES }, () => null)) {
+// this frame and which way it points (leafPose, sway.js). A plot opening
+// can hold a leaf back until its sprig reaches it.
+function leafPaths(leaves, back, g, pose = null, paths = Array.from({ length: LEAF_TONES }, () => null), reveal = null) {
   for (let i = 0; i < leaves.length; i++) {
     const l = leaves[i];
     if (l[6] !== back) continue;
-    const gi = g >= 1 ? 1 : clamp((g - l[7] * 0.45) / 0.55, 0, 1);
+    const gi = Math.min(g >= 1 ? 1 : clamp((g - l[7] * 0.45) / 0.55, 0, 1), reveal?.(l) ?? 1);
     if (gi <= 0) continue;
     const at = pose ? pose(l, i) : l;
     leafPath((paths[l[5]] ??= new Path2D()), at[0], at[1], at[2], at[3], Math.max(l[4] * leafOpen(gi), 0.01));
@@ -512,10 +513,10 @@ function mergePaths(list) {
 
 // The shaded leaves behind the wood. It also moves every page's growth on,
 // once a frame, for drawLeaves after the wood
-function drawLeavesBehind(now, fr) {
+function drawLeavesBehind(now, fr, growth) {
   let moving = false;
   for (const n of model.branches) if (stepLeaves(n, now, fr)) moving = true;
-  drawLeafLayer(true);
+  drawLeafLayer(true, growth);
   // A tree docked beside an open page draws only when asked
   if (moving) treeNeedsPaint = true;
 }
@@ -538,41 +539,41 @@ function stepLeaves(n, now, fr) {
 }
 
 // Twigs and sprigs, then the leaves in front of the wood
-function drawLeaves(fr) {
+function drawLeaves(fr, growth) {
   const still = [], moving = [];
   ctx.fillStyle = woodColour(0);
   for (const n of model.branches) {
-    const c = crownOf(n);
-    if (!c.twigs.length && !c.sprigs.length) continue;
-    const a = crownAlpha(n);
+    const c = crownOf(n), stage = growth?.get(n);
+    if ((!c.twigs.length && !c.sprigs.length) || stage?.bark === 0) continue;
+    const a = crownAlpha(n) * (stage?.bark ?? 1);
     if (a <= 0.02) continue;
-    const grown = fr >= c.twigsGrown;
+    const reach = stage?.front ?? fr, grown = reach >= c.twigsGrown;
     if (grown && a === 1 && sprigStage(n) !== 0.5) { (n.sway ? moving : still).push(n); continue; }
     ctx.globalAlpha = a;
     // Swaying, each twig turns about its foot, on wood that turns too, and
     // each sprig bends with the leaves on it
     if (grown && n.sway) ctx.fill(swayTwigs(new Path2D(), n));
-    else swayed(n, () => ctx.fill(twigPath(c, grown ? Infinity : fr, n)));
+    else swayed(n, () => ctx.fill(twigPath(c, grown ? Infinity : reach, n, stage?.arcScale)));
   }
   ctx.globalAlpha = 1;
   const [all] = merged("twigs", still, (ps) => mergePaths(ps.map((n) => [twigPath(crownOf(n), Infinity, n)])), (n) => (sprigStage(n) ? "+" : ""));
   if (all) ctx.fill(all);
   if (moving.length) { const p = new Path2D(); for (const n of moving) swayTwigs(p, n); ctx.fill(p); }
-  drawLeafLayer(false);
+  drawLeafLayer(false, growth);
 }
 // A page's twigs grown as far as the front fr has reached, and its sprigs
 // as far as its leaves have (sprigGrowth); kept while its sprigs are all
 // grown or none
-function twigPath(c, fr, n) {
+function twigPath(c, fr, n, arcScale = 1) {
   const sprigs = sprigStage(n), keep = fr === Infinity && sprigs !== 0.5;
   if (keep && c.twigPath && c.twigSprigs === sprigs) return c.twigPath;
   const path = new Path2D();
   for (const tw of c.twigs) {
-    const f = clamp((fr - tw.at) / (tw.len * 1.5), 0, 1);
+    const f = clamp((fr - tw.at) / (tw.len * arcScale * 1.5), 0, 1);
     if (f > 0) stemPath(path, tw, f, 0.4 + 0.6 * f);
   }
   if (sprigs) for (const sp of c.sprigs) {
-    const f = Math.min(clamp((fr - sp.at) / (sp.len * 1.5), 0, 1), sprigs === 1 ? 1 : sprigGrowth(n, sp));
+    const f = Math.min(clamp((fr - sp.at) / (sp.len * arcScale * 1.5), 0, 1), sprigs === 1 ? 1 : sprigGrowth(n, sp));
     if (f > 0) sprigGrown(path, sp.from.x, sp.from.y, sp.c.x, sp.c.y, sp.to.x, sp.to.y, sp.r, f);
   }
   if (keep) { c.twigPath = path; c.twigSprigs = sprigs; }
@@ -591,19 +592,26 @@ function groupPaths(c) {
 // a time, so the lit leaves of one page lie over the shaded leaves of the
 // next whether the tree is still or swaying; a page growing or muted is
 // drawn on its own, under them
-function drawLeafLayer(back) {
+function drawLeafLayer(back, growth) {
   const still = [], moving = [];
   for (const n of model.branches) {
-    const g = n.leafG, o = n.leafO, c = crownOf(n);
+    const stage = growth?.get(n), c = crownOf(n);
+    const g = stage ? Math.min(n.leafG ?? 0, stage.leaves) : n.leafG;
+    const o = stage ? 0 : n.leafO, lead = !stage && n.leafLead;
     if (!(g > 0 || o > 0) || !c.leaves.length) continue;
     const a = crownAlpha(n);
     if (a <= 0.02) continue;
-    if (g >= 1 && a === 1) { (n.sway ? moving : still).push(n); continue; }
+    const reveal = stage && stage.front < c.twigsGrown ? (l) => {
+      const sp = c.sprigs[l[8]], len = sp.len * stage.arcScale * 1.5;
+      const at = sp.at + len * l[9];
+      return smooth(at, at + len * 0.3, stage.front);
+    } : null;
+    if (g >= 1 && a === 1 && !reveal) { (n.sway ? moving : still).push(n); continue; }
     // Swaying, every leaf is where the air has put it this frame
     const pose = leafPose(n);
     ctx.globalAlpha = a;
-    if (g > 0) fillTones(g >= 1 && !pose ? fullLeaves(c, back) : leafPaths(c.leaves, back, g, pose));
-    if (g < 1 && (o > 0 || n.leafLead)) strokeLines(leafLines(c.leaves, back, g, o, n.leafPhase, pose, n.leafLead), a);
+    if (g > 0) fillTones(g >= 1 && !pose && !reveal ? fullLeaves(c, back) : leafPaths(c.leaves, back, g, pose, undefined, reveal));
+    if (g < 1 && (o > 0 || lead)) strokeLines(leafLines(c.leaves, back, g, o, n.leafPhase, pose, lead), a);
   }
   ctx.globalAlpha = 1;
   fillTones(merged(back ? "back" : "front", still, (ps) => mergePaths(ps.map((n) => fullLeaves(crownOf(n), back)))));

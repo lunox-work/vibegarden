@@ -33,6 +33,7 @@ import { agentResponse } from "./agent-http.mjs";
 import { status } from "../status.mjs";
 import { devMode, devToolsOn, watchViewer } from "./dev.mjs";
 import { createDevTools, DEV_HEADER } from "./dev-tools.mjs";
+import { createChangeHtml } from "../change-html.mjs";
 import { createFrameProxy } from "./frame.mjs";
 import { createMend, MEND_HEADER } from "./mend.mjs";
 import { createTake, TAKE_HEADER, TAKE_MAX } from "./take.mjs";
@@ -89,6 +90,7 @@ export function createHost({
   const working = devMode() && !preview;
   const tooling = devToolsOn() && !preview;
   garden ??= createGarden({ repo, app, out, appUrl, timings: tooling, ...(preview ? { pictures: false, prompts: false } : {}) });
+  const changeHtml = !preview && out && garden.historyDone ? createChangeHtml({ repo, app, out, history: () => garden.historyDone() }) : null;
   const agents = agentOptions && !preview ? createAgentActions({ repo, app, out, garden, ...agentOptions }) : null;
   const started = garden.start();
   started.catch(() => {});
@@ -209,6 +211,7 @@ export function createHost({
     if (callback) return { type: "agent-callback", provider: callback[1] };
     const devAction = devTools && /^\/dev\/([a-z]+)$/.exec(rest)?.[1];
     if (devAction) return { type: "dev", action: devAction, method };
+    if (changeHtml && rest === "/compare") return method === "POST" ? { type: "change-html" } : { type: "not-allowed" };
     if (rest === "/parts" && frames) return method === "POST" ? { type: "parts" } : { type: "not-allowed" };
     const mendAction = mend && /^\/mend\/(signin|retry|cancel)$/.exec(rest)?.[1];
     if (mendAction) return { type: "mend", action: mendAction, method };
@@ -239,7 +242,7 @@ export function createHost({
     try { const u = new URL(at); return u.port || (u.protocol === "https:" ? "443" : "80"); } catch { return null; }
   };
   const page = async () => renderHtml((await Promise.all([firstGraph(), trafficReady]))[0], {
-    traffic, live: { events: `${BASE}/events`, media: `${BASE}/media/`, ...(frames ? { frame: `${BASE}/frame`, parts: `${BASE}/parts` } : {}), ...(agents ? { agents: { url: `${BASE}/agent`, token: agents.token } } : {}), ...(mend ? { mend: { url: `${BASE}/mend/`, token: mend.token, header: MEND_HEADER } } : {}), ...(take ? { take: { url: `${BASE}/signin/`, token: take.token, header: TAKE_HEADER, appPort: await appPort() } } : {}), ...(dev ? { dev: dev.id } : {}), ...(devTools ? { devTools: { url: `${BASE}/dev/`, token: devTools.token, header: DEV_HEADER, lab: devTools.lab } } : {}) },
+    traffic, live: { events: `${BASE}/events`, media: `${BASE}/media/`, ...(changeHtml ? { compare: { url: `${BASE}/compare`, token: changeHtml.token } } : {}), ...(frames ? { frame: `${BASE}/frame`, parts: `${BASE}/parts` } : {}), ...(agents ? { agents: { url: `${BASE}/agent`, token: agents.token } } : {}), ...(mend ? { mend: { url: `${BASE}/mend/`, token: mend.token, header: MEND_HEADER } } : {}), ...(take ? { take: { url: `${BASE}/signin/`, token: take.token, header: TAKE_HEADER, appPort: await appPort() } } : {}), ...(dev ? { dev: dev.id } : {}), ...(devTools ? { devTools: { url: `${BASE}/dev/`, token: devTools.token, header: DEV_HEADER, lab: devTools.lab } } : {}) },
   });
   // Answers at once, even while the garden is still growing
   // While a sign-in is wanted, where the bubble hands this browser's over:
@@ -279,6 +282,12 @@ export function createHost({
         search: url.search, header: (name) => req.headers[name], body: req.iterator({ destroyOnReturn: false }),
       }).then(({ status, type, body }) => send(status, type, body, agentHeaders),
         () => send(500, "text/plain; charset=utf-8", "Vibegarden couldn't handle the action.", agentHeaders));
+      return true;
+    }
+    if (decision.type === "change-html") {
+      changeHtml.compare({ header: req.headers["x-vibegarden-compare"], search: url.searchParams, graph: garden.graph })
+        .then(({ status, body }) => send(status, "application/json; charset=utf-8", JSON.stringify(body)),
+          () => send(500, "application/json; charset=utf-8", "{}"));
       return true;
     }
     if (decision.type === "dev") {
@@ -367,6 +376,11 @@ export function createHost({
         search: url.search, header: (name) => request.headers.get(name), body: request.body,
       });
       return new Response(body, { status, headers: { ...headers(type), ...agentHeaders } });
+    }
+    if (decision.type === "change-html") {
+      const { status, body } = await changeHtml.compare({ header: request.headers.get("x-vibegarden-compare"), search: url.searchParams, graph: garden.graph })
+        .catch(() => ({ status: 500, body: {} }));
+      return new Response(JSON.stringify(body), { status, headers: headers("application/json; charset=utf-8") });
     }
     if (decision.type === "dev") {
       const { status, body } = await devTools.respond({ method: request.method, action: decision.action, header: (name) => request.headers.get(name) }).catch((error) => ({ status: 500, body: { ok: false, message: error.message } }));
@@ -471,6 +485,7 @@ export function createHost({
       watcher?.close();
       for (const stream of streams) stream.close();
       agents?.close();
+      changeHtml?.close();
       frames?.close();
       garden.close();
     },

@@ -115,7 +115,7 @@ function refreshTree({ from, camFrom, moved, growing, grew, rolesChanged }, runn
   // where they are on screen now
   if (moved) { camAnim = null; Object.assign(cam, camFrom); }
   else if (!flying) { const at = camWas ? camGoal(camWas) : camFrom; camAnim = null; Object.assign(cam, restView(at)); }
-  startReshape(from, camFrom, running, moved ? null : camWas);
+  startReshape(from, camFrom, { running, camWas: moved ? null : camWas });
   // Labels are laid out for where the move lands (draw-tree.js)
   positionPoints({ decide: !camAnim });
 }

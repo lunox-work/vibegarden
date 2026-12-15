@@ -3,7 +3,8 @@
 // its children's stems, so every piece of wood belongs to exactly one page.
 // That stretch is what lights up when the page is hovered, focused or
 // selected. What a pointer finds is the page's node, the one circle at the
-// end of its stem (routes.js), or its label (points.js): never the wood.
+// end of its stem (routes.js), or its label (points.js). Route lines have
+// their own pointer action, with the node and label taking priority.
 // The page under the pointer, the page with keyboard focus, and a short
 // brightening of a page just chosen
 let hotSec = null, focusSec = null, secFlash = null;
@@ -27,6 +28,7 @@ const NODE_KEEP = 4;
 const CUT = 0.3;
 
 function buildSections() {
+  clearRouteHover();
   if (!model || model.empty) return;
   const all = new Path2D();
   for (const n of model.branches) {
@@ -173,12 +175,13 @@ const muteOf = (n) => muteA * (1 - (n?.hov ?? 0));
 // ring round the stem, so the pages can be counted without hovering. (A
 // swell was tried: where a child's colour differs from its parent's it
 // read as a knot)
-function drawCollars(fr, px) {
+function drawCollars(fr, px, growth) {
   for (const n of model.branches) {
-    const c = n.collar, s = n.segment;
-    if (!c || n.page.absent || c.r * cam.k < 1.4 || grownOf(s, fr) < c.t) continue;
+    const c = n.collar, s = n.segment, stage = growth?.get(n);
+    if (!c || n.page.absent || c.r * cam.k < 1.4 || grownOf(s, stage?.front ?? fr) < c.t) continue;
     const a = Math.atan2(c.d.y, c.d.x), r = c.r;
     ctx.save();
+    ctx.globalAlpha *= stage?.bark ?? 1;
     if (n.sway) ctx.transform(...n.sway);
     ctx.translate(c.p.x, c.p.y); ctx.rotate(a);
     // The seam bows towards the tip, a ring seen round a round stem: a

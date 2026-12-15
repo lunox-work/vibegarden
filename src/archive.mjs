@@ -11,9 +11,9 @@
 // it was copied. A prompt it still has is copied again, since its turn may
 // have gone on. Only files inside the app that git doesn't ignore are kept.
 // Writes are whole files, renamed into place, and only when they change.
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { execFile } from "node:child_process";
-import { mkdir, readFile, readdir, rename, writeFile } from "node:fs/promises";
+import { mkdir, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { claudeHomes, readPrompts } from "./transcripts.mjs";
 
@@ -70,6 +70,22 @@ export async function readArchive(dir) {
 
 export const readBlob = (dir, hash) => readFile(join(dir, "blobs", hash), "utf8");
 
+export async function archiveBlob(dir, bytes) {
+  const hash = blobHash(bytes);
+  const folder = join(dir, "blobs"), file = join(folder, hash);
+  if (await readFile(file).then(() => true, () => false)) return { hash, written: false };
+  await mkdir(folder, { recursive: true });
+  const temp = `${file}.${randomUUID()}.tmp`;
+  try {
+    await writeFile(temp, bytes);
+    await rename(temp, file);
+  } catch (error) {
+    await rm(temp, { force: true });
+    throw error;
+  }
+  return { hash, written: true };
+}
+
 // app: the app's folder; dir: the archive's folder (<out>/changes). Copies
 // what Claude Code has now for this app into the archive. Returns how many
 // sessions and blobs it wrote. Never throws: a failure copies less
@@ -92,14 +108,9 @@ export async function syncArchive(app, dir, { home = claudeHomes() } = {}) {
     const keep = (path) => !skip.has(path);
 
     const blob = async (bytes) => {
-      const hash = blobHash(bytes);
-      const file = join(dir, "blobs", hash);
-      if (await readFile(file).then(() => true, () => false)) return hash;
-      const temp = `${file}.${process.pid}.tmp`;
-      await writeFile(temp, bytes);
-      await rename(temp, file);
-      written.blobs++;
-      return hash;
+      const saved = await archiveBlob(dir, bytes);
+      if (saved.written) written.blobs++;
+      return saved.hash;
     };
     // A checkpoint's backup, by its name, as a blob hash; null for a file
     // that wasn't there; undefined when Claude Code no longer has it

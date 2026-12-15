@@ -6,6 +6,8 @@ Since then: with more than one journey the viewer opens on one tree of every jou
 Since then: one mark is a journey's, not a page's: tape round the tree of a signed-in user's journey that has no sign-in that gets in. It means that and nothing else ([sign-in tape](2026-12-13-sign-in-tape-design.md), 2026-12-13).
 Since then (14 December 2026): there is no Sitemap panel. The tree is the sitemap, its pages buttons and found by search, and a journey is picked by its tree in the garden and named in the trail of where you are. A search result's dot now says what the Sitemap's did: filled or a ring, in its line's colour.
 
+Since then: a dotted vein leads to a pending node. The solid vein still marks reach through links the browser saw ([routes](2026-12-12-tree-routes-design.md), 2026-12-15).
+
 ## Why
 
 The tree's three marks each looked like they said something, but two of them didn't say one thing:

@@ -201,11 +201,11 @@ function lightChangedPage(path) {
   const n = path ? model.branches.find((b) => b.page.path === path && !b.page.absent && b.page.role === role) : null;
   setHotSection(n ?? null);
 }
-function openChangedPage(n) {
+function openChangedPage(n, change) {
   lightChangedPage(null);
   if (narrow()) openPanel("changesPanel", false);
   if (n.role && n.role !== role) setRole(n.role);
-  choose(n.id);
+  choose(n.id, { change: { id: change.id, path: n.path, role: n.role } });
 }
 
 function changePage(li, c, path) {
@@ -254,7 +254,7 @@ function changePage(li, c, path) {
   if (n) {
     const go = el("button", "history-button change-open", "Open the page");
     go.type = "button";
-    go.onclick = () => openChangedPage(n);
+    go.onclick = () => openChangedPage(n, c);
     part.append(go);
   }
   li.append(part);

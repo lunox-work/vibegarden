@@ -28,7 +28,7 @@ import { buildGraph, routeResolver } from "./graph.mjs";
 import { areaOf } from "./journeys.mjs";
 import { loadSettings } from "./settings.mjs";
 import { defaultOut, suitePaths } from "./suite-paths.mjs";
-import { readChanges, redirectFree } from "./last-change.mjs";
+import { readChanges, readFirstCommitDate, redirectFree } from "./last-change.mjs";
 import { addressesInCode } from "./code-addresses.mjs";
 import { readIcon } from "./icon.mjs";
 import { borrowOff, savedRoles, sessionsDir } from "./signin.mjs";
@@ -101,6 +101,7 @@ export function createGarden({
 } = {}) {
   repo = resolve(repo);
   let scan = null, paths = null, settings = {}, settingProblems = [], changes = null, icon = null;
+  let firstCommitDate = null;
   // The pages whose code can't redirect: no wait before their picture
   let stillPages = new Set();
   // Addresses for pattern pages in the code, and those tried as guesses
@@ -211,8 +212,9 @@ export function createGarden({
     // A setting that was left out is said, not only logged: a bad writeHosts
     // would otherwise let the picture browser save without anyone knowing
     if (settingProblems.length) graph.settingProblems = [...settingProblems];
-    // The app's own icon, for the placard beside the tree
+    // The app's tag, including in a saved report
     if (icon) graph.icon = icon;
+    if (firstCommitDate) graph.firstCommitDate = firstCommitDate;
     if (history?.changes.length) graph.changes = changesForGraph(history);
   }
   // What the picture browser runs with: a bad value is dropped, logged, and
@@ -232,7 +234,9 @@ export function createGarden({
     icon = await readIcon(scan.app ? join(repo, scan.app) : repo).catch(() => null);
     stillPages = await redirectFree(scan);
     codeGuesses = await addressesInCode(scan);
-    changes = await timed(tl, "git", "Reading git history (last change, code behind)", () => readChanges(scan), (c) => `${c?.pages?.size ?? 0} pages dated · ${c?.behind?.size ?? 0} with code behind · ${c?.shared?.size ?? 0} with shared code`);
+    [changes, firstCommitDate] = await timed(tl, "git", "Reading git history (last change, code behind)",
+      () => Promise.all([readChanges(scan), readFirstCommitDate(repo)]),
+      ([c]) => `${c.pages.size} pages dated · ${c.behind.size} with code behind · ${c.shared.size} with shared code`);
   }
 
   async function start(tl = timeline) {
@@ -274,16 +278,19 @@ export function createGarden({
         do {
           historyAgain = false;
           const gen = generation, dir = historyDir();
-          const built = await timed(tl, "history", "Reading the history of changes", async () => {
+          const historyRead = timed(tl, "history", "Reading the history of changes", async () => {
             if (readTranscripts) await syncArchive(repo, dir).catch((error) => log(`history: ${error.message}`, "warn"));
             return buildChanges({ app: repo, scan, dir });
           }, (h) => `${h.changes.length} changes`);
+          const [built, date] = await Promise.all([historyRead, firstCommitDate ?? readFirstCommitDate(repo)]);
           if (gen !== generation || closed) break;
           await writeChanges(dir, built).catch(() => {});
           // Only a history the graph shows differently goes out
           const same = JSON.stringify(changesForGraph(built)) === JSON.stringify(changesForGraph(history));
+          const dateChanged = !firstCommitDate && !!date;
           history = built;
-          if (!same && graph) { build(); publish(); }
+          if (dateChanged) firstCommitDate = date;
+          if ((!same || dateChanged) && graph) { build(); publish(); }
           tl = null;
         } while (historyAgain && !closed);
       } catch (error) {
@@ -593,7 +600,7 @@ export function createGarden({
     const tl = timeline = newTimeline(kind);
     await settle(tl, { history: true });
     if (clean) await clean((id, label, opts) => step(tl, id, label, opts));
-    scan = paths = changes = graph = history = null;
+    scan = paths = changes = graph = history = firstCommitDate = null;
     settings = {};
     settingProblems = [];
     pictures = new Map();

@@ -5,6 +5,10 @@ Since then: a vein means a person can click their way to the page, by links the 
 Since then: every page ends in one node at the end of its stem, the same circle for all, filled or hollow as its page was opened or is pending, in its route colour or muted ink; the interchange pill, the entry ring and the leaders are gone, each label sits level with its node, and the node, not the wood, is what a pointer finds ([nodes](2026-12-13-tree-nodes-design.md), 2026-12-13).
 Since then (14 December 2026): there is no Sitemap panel. The tree is the sitemap, its pages buttons and found by search, and a journey is picked by its tree in the garden and named in the trail of where you are. A search result's dot now says what the Sitemap's did: filled or a ring, in its line's colour.
 
+Since then: dotted veins lead to pending nodes. They use the parent's route colour when the browser saw that link from the parent, and muted ink otherwise. A shared limb carries dots when it has no solid vein (2026-12-15).
+
+Since then: a route line takes the pointer. Hover lights the opened pages linked from its source, and a click opens the source ([edge hover](2026-12-15-route-edge-hover-design.md), 2026-12-15).
+
 ## Why
 
 The tree in leaf looks like a tree, but it can't be navigated: once grown, the leaves hide the forks, and each label floats beside its stem with nothing tying it there, so it isn't clear which branch leads to which page, or where a page's children go next. The Sitemap panel reads like a tube map, with a colour for each route, and the tree didn't use those colours at all.

@@ -24,9 +24,9 @@ const pointers = new Map();
 const local = (e) => { const r = stage.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; };
 const pair = () => { const [a, b] = [...pointers.values()]; return { d: Math.hypot(a.x - b.x, a.y - b.y) || 1, mid: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 } }; };
 stage.addEventListener("pointerdown", (e) => {
-  // A label or a person's plank takes its own press: captured, its click
+  // A label, person's plank or app tag takes its own press: captured, its click
   // would land on the canvas behind it
-  if (mode === "replay" || e.target.closest(".pt, .sign")) return;
+  if (mode === "replay" || e.target.closest(".pt, .sign, .app-tag")) return;
   pointers.set(e.pointerId, local(e));
   stage.setPointerCapture(e.pointerId);
   if (pointers.size === 2) {
@@ -53,6 +53,7 @@ stage.addEventListener("pointermove", (e) => {
   if (!drag) return;
   const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
   if (!drag.moved && Math.hypot(dx, dy) < 3) return;
+  if (press) press.cancel = true;
   drag.moved = true; stage.classList.add("dragging"); camAnim = null; userMovedCamera = true;
   cam.x = drag.cx - dx / cam.k; cam.y = drag.cy + dy / cam.k;
   pointsFollow();
@@ -90,6 +91,7 @@ stage.addEventListener("wheel", (e) => {
   if (mode === "replay") return;
   e.preventDefault();
   if (bedFx) return;
+  setRouteHover(null);
   if (e.deltaY > 0 && cam.k <= treeView().k * 1.001) { if (bedOpen) closeBed(); return; }
   camAnim = null; userMovedCamera = true;
   const r = stage.getBoundingClientRect();
@@ -101,7 +103,10 @@ function fitTree() {
   userMovedCamera = false;
   flyTo(treeView);
 }
-stage.addEventListener("dblclick", (e) => { if (mode === "tree" && !e.target.closest(".pt") && !sectionHit(local(e).x, local(e).y)) fitTree(); });
+stage.addEventListener("dblclick", (e) => {
+  const { x, y } = local(e);
+  if (mode === "tree" && !e.target.closest(".pt, .app-tag") && !sectionHit(x, y) && !routeAt(x, y)) fitTree();
+});
 // Pages are found by their nodes, the circles at the ends of their stems.
 // Hovering a node lights its page and shows its label, as does hovering a
 // shown label. A press and release that moves under 3 px opens the page, as
@@ -127,15 +132,24 @@ function pickPage(n) {
 }
 // On the way from a page's label to its card, the card's page stays lit
 // (mend.js)
-stage.addEventListener("pointermove", (e) => { if (e.pointerType !== "touch") setHotSection(drag?.moved || pinch ? null : mode === "tree" && mendPath(e.clientX, e.clientY) ? mendOn : sectionUnder(e)); });
-stage.addEventListener("pointerleave", () => setHotSection(null));
+stage.addEventListener("pointermove", (e) => {
+  if (e.pointerType === "touch") return;
+  const active = mode === "tree" && !drag?.moved && !pinch;
+  const n = active ? (mendPath(e.clientX, e.clientY) ? mendOn : sectionUnder(e)) : null;
+  setHotSection(n);
+  const { x, y } = local(e);
+  const edge = active && !n && !e.target.closest("button") ? routeAt(x, y) : null;
+  setRouteHover(edge?.source ?? null);
+});
+stage.addEventListener("pointerleave", () => { setHotSection(null); setRouteHover(null); });
 // A person shows their plank while the pointer is on them.
 stage.addEventListener("pointermove", (e) => {
   if (!garden || e.pointerType === "touch") return;
   if (e.target.closest(".sign")) return;
+  if (e.target.closest(".app-tag")) { setGardenHot(null); return; }
   const p = local(e);
   let t = drag?.moved || pinch ? null : personAt(p.x, p.y);
-  if (hotSec) t = null;
+  if (hotSec || routeHover) t = null;
   setGardenHot(t);
 });
 stage.addEventListener("pointerleave", () => setGardenHot(null));
@@ -143,26 +157,39 @@ stage.addEventListener("pointerleave", () => setGardenHot(null));
 // clicks; with a stone open, anywhere off its saplings is the way back
 stage.addEventListener("pointermove", (e) => {
   if (e.pointerType === "touch") return;
-  const p = local(e), free = !drag?.moved && !pinch && !hotSec && !e.target.closest("button");
+  const p = local(e), free = !drag?.moved && !pinch && !hotSec && !routeHover && !e.target.closest("button");
   setBedHot(free && !bedOpen ? bedHit(p.x, p.y) : null);
   stage.classList.toggle("on-back", free && !!bedOpen && !bedFx && !onGrown(p.x, p.y) && bedHit(p.x, p.y) !== bedOpen.key);
 });
 stage.addEventListener("pointerleave", () => { setBedHot(null); stage.classList.remove("on-back"); });
 let press = null;
-stage.addEventListener("pointerdown", (e) => { press = pointers.size > 1 ? { cancel: true } : { x: e.clientX, y: e.clientY }; });
+stage.addEventListener("pointerdown", (e) => {
+  if (pointers.size > 1) { press = { cancel: true }; return; }
+  const { x, y } = local(e);
+  const edge = mode === "tree" && e.button === 0 && !e.target.closest("button") && !sectionHit(x, y) ? routeAt(x, y) : null;
+  press = { x: e.clientX, y: e.clientY, edge };
+});
 stage.addEventListener("pointerup", (e) => {
   const p = press;
   if (!pointers.size) press = null;
   if (mode !== "tree" || !p || p.cancel || Math.hypot(e.clientX - p.x, e.clientY - p.y) >= 3 || e.target.closest("button")) return;
   // A click opens what is lit, if a pointer that hovers has lit it
-  const r = stage.getBoundingClientRect(), n = sectionHit(e.clientX - r.left, e.clientY - r.top);
+  const { x, y } = local(e), n = sectionHit(x, y);
   if (n) { setHotSection(null); pickPage(n); return; }
+  if (p.edge) {
+    const edge = routeAt(x, y);
+    if (edge?.wood === p.edge.wood && edge.source === p.edge.source) {
+      setRouteHover(null);
+      pickPage(edge.source);
+    }
+    return;
+  }
   // A stone: open it; with one open, anywhere off its saplings goes back
-  const key = bedHit(e.clientX - r.left, e.clientY - r.top);
+  const key = bedHit(x, y);
   if (key && key !== bedOpen?.key) { setBedHot(null); openBed(key); return; }
-  if (bedOpen && !bedFx && key !== bedOpen.key && !onGrown(e.clientX - r.left, e.clientY - r.top)) { stage.classList.remove("on-back"); closeBed(); return; }
+  if (bedOpen && !bedFx && key !== bedOpen.key && !onGrown(x, y)) { stage.classList.remove("on-back"); closeBed(); return; }
   // A click on another person switches journeys or asks for their sign-in.
-  const x = e.clientX - r.left, y = e.clientY - r.top, t = personAt(x, y);
+  const t = personAt(x, y);
   if (t && t !== frontPerson()) choosePerson(t);
 });
 stage.addEventListener("pointercancel", () => { press = null; });
@@ -181,6 +208,7 @@ addEventListener("keydown", (e) => {
   if (e.metaKey || e.ctrlKey || e.altKey || typing) return;
   if (e.key === "/") { e.preventDefault(); openSearch(); }
   else if (e.key === "Escape") {
+    if (appTagInfo.matches(":popover-open")) return;
     const sheet = narrow() ? PANELS.find(isOpen) : null;
     if (sheet) openPanel(sheet, false);
     else if (mode === "replay") { noteAddress(true); setMode("tree"); }

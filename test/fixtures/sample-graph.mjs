@@ -209,8 +209,7 @@ export function sampleGraph({ roles = ["member", "guest"], needs = {} } = {}) {
     source: { root: "sample-app", webRoot: "src", filesScanned: 120 }, baseUrl: "http://localhost:5175/",
     roles: roles.map((name) => ({ name, kind: "account", user: roleUser({ name }), state: roleState({ name }), label: roleLabel({ name }), status: "observed", reason: name === "guest" ? "Signed-in pages are gated" : null })),
     nodes, edges: [],
-    // The app's icon, as src/icon.mjs reads it from the code, for the placard
-    icon: SAMPLE_ICON,
+    icon: SAMPLE_ICON, firstCommitDate: "2026-11-20",
   };
   // Links and reach as the engine works them out from pictures
   const pictures = new Map(nodes.filter((n) => n.status === "observed").map((n) => [pictureKey(n.role, n.path), { role: n.role, path: n.path, status: "captured", links: LINKS[n.path] ?? [] }]));

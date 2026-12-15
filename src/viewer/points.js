@@ -228,7 +228,8 @@ function labelPass() {
   });
   const overlap = (a, b) => Math.max(0, Math.min(a.x1, b.x1) - Math.max(a.x0, b.x0)) * Math.max(0, Math.min(a.y1, b.y1) - Math.max(a.y0, b.y0));
   const near = (a, b) => overlap({ x0: a.x0 - LABEL_GAP.x, x1: a.x1 + LABEL_GAP.x, y0: a.y0 - LABEL_GAP.y, y1: a.y1 + LABEL_GAP.y }, b);
-  const order = model.branches.filter((n) => !hushed(n)).sort((a, b) => (b.page === sel) - (a.page === sel) || (query ? (b.match ? 1 : 0) - (a.match ? 1 : 0) : 0) || a.depth - b.depth || b.weight - a.weight);
+  const routeRank = (n) => n === routeHover?.source ? 2 : Number(!!routeHover?.pages.has(n));
+  const order = model.branches.filter((n) => !hushed(n)).sort((a, b) => (b.page === sel) - (a.page === sel) || routeRank(b) - routeRank(a) || (query ? (b.match ? 1 : 0) - (a.match ? 1 : 0) : 0) || a.depth - b.depth || b.weight - a.weight);
   // Every label's candidate spots, cheapest first; `ok` ignores other labels
   for (const n of order) {
     // The tag's own width at rest; measured once it has a layout
@@ -266,7 +267,7 @@ function labelPass() {
       }
       if (best) { shown.set(best.m, best.alt); spot = best.s; }
     }
-    if (spot && (forced || !query) && !quietSapling(n)) shown.set(n, spot);
+    if (spot && (forced || !query || routeRank(n)) && !quietSapling(n)) shown.set(n, spot);
     else if (forced) shown.set(n, n.spots.find((s) => s.ok) ?? n.spots.find((s) => s.inArea) ?? n.spots[0]);
   }
   for (const n of order) {

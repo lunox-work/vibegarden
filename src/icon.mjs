@@ -1,11 +1,10 @@
-// The app's own icon, for the placard beside the tree (src/viewer/placard.js):
+// The app's own icon, for the tag on the trunk (src/viewer/app-tag.js):
 // the favicon its code serves, read from the app's folder and carried on the
 // graph as a data address, so a saved garden shows it too. Read from the
 // code only, never fetched: what index.html (or SvelteKit's src/app.html)
 // links, then the files Next.js and the usual public folders serve by name.
 // Of what is linked, a drawing first, then the largest picture; a file over
-// MAX_BYTES, or outside the app's folder, is passed over. None found, the
-// placard carries the name alone.
+// MAX_BYTES, or outside the app's folder, is passed over.
 import { readFile, stat } from "node:fs/promises";
 import { dirname, extname, join, resolve, sep } from "node:path";
 

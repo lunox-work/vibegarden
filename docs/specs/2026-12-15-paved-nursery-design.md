@@ -7,6 +7,14 @@ Built as below, with these changes: the bed is the tree's ground, so it stays pu
 
 Since then: the stones are plots of tilled soil (brown earth with furrows along them, a little raised), and a sapling at rest is drawn as a sapling (a slender stem with pairs of leaves, its first page's node at its tip); its young tree is drawn only as its plot opens, fading in over the sapling as it grows, and back.
 
+Since then: a resting sapling is a small seedling with a short green stem and two broad leaves. The stem rises from the soil as the leaves open (2026-12-15).
+
+Since then: opening a plot fades out the main tree, the surrounding lawn, the people and every other plot. The open plot stretches under its own row of trees, and clicking outside it returns to the garden (2026-12-15).
+
+Since then: as a plot opens, each seedling's green stem gives way to bark. Branches extend from the trunk, leaves unfold along their sprigs, and the seedling's first pair folds away. Neighboring seedlings start a little apart over a one-second growth phase that runs backward when the plot closes (2026-12-15).
+
+Since then: when a journey changes, shared plots slide to their new positions and seedlings ride with them. Plots and seedlings unique to one journey fade in or out. Choosing a journey from an open plot closes the plot before the lens turns (2026-12-15).
+
 ## Why
 
 Saplings (pictured pages no link leads to) stand in a nursery in front of the trunk. An app can have tens of them, and they say nothing about each other: `/login`, `/reset-password` and `/verify-email` stand apart, between `/terms` and `/changelog/2024`, though a person thinks of them as one thing, the sign-in. Opening one shows one page and its children. Seeing a whole kind of page takes one trip per sapling.

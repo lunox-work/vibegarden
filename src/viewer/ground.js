@@ -44,6 +44,7 @@ const GROUND_FAN = [[10, 1], [46, 1.14], [76, 1.06], [-22, 1.28]];
 // any number take about the room of SAPLING_ROOM at their own size, never
 // under SAPLING_LEAST of it
 const SAPLING_ROOM = 12, SAPLING_LEAST = 0.34;
+const SEEDLING_SCALE = 0.65;
 // Past this many, a sapling on the tree shows no node and no label until
 // the pointer or the keyboard is on it: its young tree is the button
 const SAPLING_QUIET = 8;
@@ -114,9 +115,8 @@ function nurseryGroups(paths) {
 // by bedA (nursery.js): seen from above at an angle, as the lawn is
 const bedAt = (a, r, turn = bedA) => ({ x: Math.sin(a - turn) * r, y: -Math.cos(a - turn) * r * ISO });
 
-// How small a sapling's young tree is drawn by the trunk: about half as
-// tall as the trunk for one page, taller for more, never past the crown's
-// first fork, and never wider than the trunk is tall
+// Reserve room on the bed for each sapling's tree. Its resting seedling
+// uses a smaller share of that room.
 function saplingScale(S, trunk) {
   const H = Math.max(1, S.bounds.maxY), W = Math.max(1, S.bounds.maxX - S.bounds.minX);
   const want = trunk * clamp(0.62 + 0.13 * Math.log2(S.branches.length), 0.62, 0.98);
@@ -193,9 +193,9 @@ function settleGround(info, R, limbs, crown) {
       if (bed.outer <= spread || c * 0.88 < SAPLING_LEAST) break;
     }
     for (const u of young) {
-      const at = bedAt(u.bed.a, u.bed.r, 0);
-      plantSapling(u.f, u.S, u.k, at, limbs, info);
-      u.f.lie.bed = { ...u.bed, k: u.k };
+      const at = bedAt(u.bed.a, u.bed.r, 0), k = u.k * SEEDLING_SCALE;
+      plantSapling(u.f, u.S, k, at, limbs, info);
+      u.f.lie.bed = { ...u.bed, k };
       u.f.lie.rest = at;
       placed.push(u.f.lie.box);
     }
@@ -301,16 +301,18 @@ function layBed(groups, R) {
 // leaves, so grown on its stone (nursery.js) it is the same tree, only
 // nearer. Its wood grows after the wood it left, as it would have. What
 // it made is kept (lie.made) to move and size it again (poseSapling)
-function plantSapling(f, S, k, foot, limbs, info) {
+function plantSapling(f, S, k, foot, limbs, info, pagesByPath = null) {
   const T = (p) => ({ x: foot.x + p.x * k, y: foot.y + p.y * k }), base = f.arc0;
-  for (let i = limbs.length - 1; i >= 0; i--) if (S.info.has(limbs[i].owner.page.id)) limbs.splice(i, 1);
+  const nodeFor = (n) => info.get(pagesByPath?.get(n.page.path)?.id ?? n.page.id);
+  const planted = new Set([...S.info.values()].map(nodeFor));
+  for (let i = limbs.length - 1; i >= 0; i--) if (planted.has(limbs[i].owner)) limbs.splice(i, 1);
   const made = new Map(), nodes = [];
   const limbOf = (l) => {
-    if (!made.has(l)) made.set(l, { from: T(l.from), c1: T(l.c1), c2: T(l.c2), to: T(l.to), endDir: l.endDir, len: l.len * k, limb: true, owner: info.get(l.owner.page.id), pages: [], r0: l.r0 * k, r1: l.r1 * k, arc0: base + l.arc0 * k, arc1: base + l.arc1 * k, next: [] });
+    if (!made.has(l)) made.set(l, { from: T(l.from), c1: T(l.c1), c2: T(l.c2), to: T(l.to), endDir: l.endDir, len: l.len * k, limb: true, owner: nodeFor(l.owner), pages: [], r0: l.r0 * k, r1: l.r1 * k, arc0: base + l.arc0 * k, arc1: base + l.arc1 * k, next: [] });
     return made.get(l);
   };
-  for (const [id, s] of S.info) {
-    const n = info.get(id);
+  for (const s of S.info.values()) {
+    const n = nodeFor(s);
     if (!n) continue;
     Object.assign(n, { from: T(s.from), c1: T(s.c1), c2: T(s.c2), pos: T(s.pos), endDir: s.endDir, angle: s.angle, len: s.len * k, arc0: base + s.arc0 * k, arc1: base + s.arc1 * k, r: s.r * k, tipR: s.tipR * k, limbs: s.limbs.map(limbOf) });
     n.crown = youngCrown(S, s, T, k, base, k);
@@ -479,8 +481,8 @@ function drawGroundUnder(now, fr, px) {
   if (!model.ground?.length) return;
   ctx.save();
   for (const f of model.ground) {
-    if (f.lie.kind === "sapling") { drawSaplingFoot(f, fr, px); continue; }
     const g = grownOf(f.segment, fr);
+    if (f.lie.kind === "sapling") { drawSaplingFoot(f, g, px); continue; }
     if (!g) continue;
     const a = smooth(0, 1, g), pts = offUnder(f).flatMap((n) => [n.pos, n.from]), xs = pts.map((p) => p.x), x0 = Math.min(...xs), x1 = Math.max(...xs);
     // The line under it runs outwards from the trunk: along the horizon,
@@ -588,22 +590,30 @@ function drawGroundOver(fr, px) {
 // the right, with furrows running along it, and grass all round it. A
 // plot under the pointer or the keyboard, or open, glows warm
 // (nursery.js). The code calls a plot a stone
-function drawBed(m, now, px) {
+function drawBed(m, now, px, { only = null, omit = null } = {}) {
   const bed = m.bed;
   if (!bed) return;
   const outer = bed.outer, pad = Math.max(bed.pad ?? 0, px * 2);
   ctx.save();
   // One tree has no lawn: a round of grass under the bed, so the grass
   // round the plots is grass there too
-  if (!gardenShown()) drawBedGrass(bed, pad, px);
+  if (!only && !gardenShown()) {
+    ctx.save();
+    ctx.globalAlpha *= bed.alpha ?? 1;
+    drawBedGrass(bed, pad, px);
+    ctx.restore();
+  }
   const lit = ctx.createLinearGradient(-outer, 0, outer, 0);
   lit.addColorStop(0, col("plot")); lit.addColorStop(0.55, col("plot")); lit.addColorStop(1, col("plotLit"));
   const hot = bedHotKey(), open = bedOpen?.role === m.role ? bedOpen.key : null, glowK = bedGlow(now);
   const lip = Math.max(pad * 0.16, px * 1.4);
-  bed.shapes = [];
   for (const ring of bed.rings) for (const st of ring.stones) {
-    if (!st.key) continue;
-    const path = stonePath(st.a0, st.a1, ring.r0, ring.r1, pad);
+    if (!st.key || st.alpha === 0 || st.key === omit || (only && st.key !== only)) continue;
+    ctx.save();
+    ctx.globalAlpha *= st.alpha ?? 1;
+    const point = only ? openedPlotPoints(st, ring, pad, now) : bedAt;
+    const path = stonePath(st.a0, st.a1, ring.r0, ring.r1, pad, point);
+    if (only) bed.openPath = path;
     // Its shadow on the grass, then its side, a little below its top (world
     // y is up: below is less)
     ctx.save();
@@ -623,7 +633,7 @@ function drawBed(m, now, px) {
     ctx.lineCap = "round";
     for (let i = 1; i <= rows; i++) {
       const r = ring.r0 + pad / 2 + (depth * i) / (rows + 1), line = new Path2D(), n = Math.max(8, Math.ceil(((st.a1 - st.a0) / TAU) * 120));
-      for (let k = 0; k <= n; k++) { const q = bedAt(lerp(st.a0, st.a1, k / n), r); k ? line.lineTo(q.x, q.y) : line.moveTo(q.x, q.y); }
+      for (let k = 0; k <= n; k++) { const q = point(lerp(st.a0, st.a1, k / n), r); k ? line.lineTo(q.x, q.y) : line.moveTo(q.x, q.y); }
       ctx.lineWidth = Math.max(depth * 0.07, px * 0.8);
       ctx.strokeStyle = col("plotDark", 0.55); ctx.stroke(line);
       ctx.save();
@@ -634,21 +644,40 @@ function drawBed(m, now, px) {
     }
     const specks = Math.round(((st.a1 - st.a0) / TAU) * 60);
     for (let i = 0; i < specks; i++) {
-      const h = hash(`${seed}:${i}`), q = bedAt(lerp(st.a0, st.a1, (h % 1000) / 1000), lerp(ring.r0 + pad / 2, ring.r1 - pad / 2, ((h >>> 10) % 1000) / 1000));
+      const h = hash(`${seed}:${i}`), q = point(lerp(st.a0, st.a1, (h % 1000) / 1000), lerp(ring.r0 + pad / 2, ring.r1 - pad / 2, ((h >>> 10) % 1000) / 1000));
       const s = Math.max(depth * (0.015 + ((h >>> 20) % 10) / 400), px * 0.5);
       ctx.fillStyle = col(h & 1 ? "plotLit" : "plotDark", 0.6);
       ctx.beginPath(); ctx.ellipse(q.x, q.y, s, s * 0.7, 0, 0, TAU); ctx.fill();
     }
     ctx.restore();
     ctx.strokeStyle = col("plotEdge"); ctx.lineWidth = px * 0.8; ctx.stroke(path);
-    bed.shapes.push({ key: st.key, path, ring, st });
     const g = (st.key === hot ? 1 : 0) + (st.key === open ? glowK : 0);
     if (g > 0) {
       ctx.fillStyle = col("plotGlow", 0.26 * Math.min(1, g)); ctx.fill(path);
       ctx.strokeStyle = col("plotGlow", 0.85 * Math.min(1, g)); ctx.lineWidth = px * 1.6; ctx.stroke(path);
     }
+    ctx.restore();
   }
   ctx.restore();
+}
+
+// As the trees spread into a row, stretch their plot beneath the whole row.
+// The furrows and soil follow the same curve as the edge of the plot.
+function openedPlotPoints(st, ring, pad, now) {
+  const grow = bedGrowE(bedProgress(now));
+  if (!grow) return bedAt;
+  const feet = [...bedOpen.grown.values()].map(({ foot }) => foot.x);
+  const depth = ring.r1 - ring.r0 - pad, middle = (st.a0 + st.a1) / 2;
+  const margin = Math.max(12, depth * 0.8);
+  const left = Math.min(...feet) - margin, right = Math.max(...feet) + margin;
+  return (a, r) => {
+    const p = bedAt(a, r);
+    const across = clamp((a - middle) / ((st.a1 - st.a0 - pad / r) / 2), -1, 1);
+    const front = (r - ring.r0 - pad / 2) / depth;
+    const x = lerp(left, right, (across + 1) / 2);
+    const y = -bedOpen.r * ISO + (0.5 - front + 0.16 * across ** 2) * depth * ISO;
+    return { x: lerp(p.x, x, grow), y: lerp(p.y, y, grow) };
+  };
 }
 // The round of grass under one tree's bed: the lawn's greens, its edge
 // soft on the paper, short tufts scattered over it (most go under stones)
@@ -680,76 +709,77 @@ function drawBedGrass(bed, pad, px) {
 }
 // A stone from angle a0 to a1 round the trunk, from r0 out to r1, its
 // joints taken off each side, as the bed is turned now
-function stonePath(a0, a1, r0, r1, joint) {
+function stonePath(a0, a1, r0, r1, joint, point) {
   const p = new Path2D(), ri = r0 + joint / 2, ro = r1 - joint / 2, n = Math.max(6, Math.ceil(((a1 - a0) / TAU) * 96));
   const b0 = a0 + joint / 2 / ro, b1 = a1 - joint / 2 / ro, c0 = a0 + joint / 2 / ri, c1 = a1 - joint / 2 / ri;
-  for (let i = 0; i <= n; i++) { const q = bedAt(lerp(b0, b1, i / n), ro); i ? p.lineTo(q.x, q.y) : p.moveTo(q.x, q.y); }
-  for (let i = n; i >= 0; i--) { const q = bedAt(lerp(c0, c1, i / n), ri); p.lineTo(q.x, q.y); }
+  for (let i = 0; i <= n; i++) { const q = point(lerp(b0, b1, i / n), ro); i ? p.lineTo(q.x, q.y) : p.moveTo(q.x, q.y); }
+  for (let i = n; i >= 0; i--) { const q = point(lerp(c0, c1, i / n), ri); p.lineTo(q.x, q.y); }
   p.closePath();
   return p;
 }
-// A sapling at rest, drawn as one: a slender stem from its foot up to its
-// first page's node, pairs of leaves up it and two at its tip, the sun's
-// side lit, swaying a little from its foot. Its young tree is drawn only
-// as its plot opens and it grows (nursery.js). a is how much of it shows
-function drawSprout(f, fr, px, now, a = 1) {
-  const g = grownOf(f.segment, fr);
-  if (!g || a <= 0) return;
-  const F = f.lie.foot, P = f.pos, tx = P.x - F.x, ty = Math.max(P.y - F.y, 8 * px), h = Math.hypot(tx, ty);
+// A sapling at rest is a seedling with a slender stem and two broad leaves.
+// Its young tree is drawn as its plot opens (nursery.js).
+function drawSprout(f, g, px, now, stem = 1, pair = 1) {
+  if (!g) return;
+  const F = f.lie.foot, P = f.pos, tx = P.x - F.x, ty = P.y - F.y, h = Math.hypot(tx, ty);
   const up = smooth(0, 1, g), seed = hash(`sprout:${f.page.path}`) % 1000 / 1000;
   const rot = reduceMotion ? 0 : Math.sin(now / 1300 + seed * TAU) * 0.025;
   ctx.save();
-  ctx.globalAlpha *= a * Math.min(1, up * 1.6);
+  const alpha = ctx.globalAlpha * Math.min(1, up * 1.6);
   ctx.translate(F.x, F.y);
   ctx.rotate(rot);
-  ctx.scale(0.35 + 0.65 * up, 0.35 + 0.65 * up);
+  ctx.scale(up, up);
   // The stem, bowed a little its own way, thinning to the tip
   const cx = tx * 0.35 + (seed - 0.5) * h * 0.12, cy = ty * 0.55;
   const at = (t) => ({ x: 2 * (1 - t) * t * cx + t * t * tx, y: 2 * (1 - t) * t * cy + t * t * ty });
-  const w0 = Math.max(h * 0.05, 1.2 * px), w1 = Math.max(h * 0.02, 0.6 * px);
-  ctx.fillStyle = woodColour(0.08, "observed");
+  const w0 = Math.max(h * 0.045, 1.1 * px), w1 = Math.max(h * 0.02, 0.6 * px);
+  ctx.globalAlpha = alpha * stem;
+  ctx.fillStyle = col("leaf2");
   ctx.beginPath();
   ctx.moveTo(-w0 / 2, 0); ctx.quadraticCurveTo(cx - (w0 + w1) / 4, cy, tx - w1 / 2, ty);
   ctx.lineTo(tx + w1 / 2, ty); ctx.quadraticCurveTo(cx + (w0 + w1) / 4, cy, w0 / 2, 0);
   ctx.closePath(); ctx.fill();
-  // Its leaves: pairs up the stem, longer higher up, then two at the tip
+  ctx.globalAlpha = alpha;
   const leaf = (t, side, tilt, len) => {
     const B = at(t), dx = Math.sin(tilt) * side, dy = Math.cos(tilt), L = h * len;
+    if (stem < 1) {
+      // As bark replaces the green stem, the first leaves ride on the trunk.
+      const p = bez(f.segment, t);
+      B.x = lerp(p.x - F.x, B.x, stem);
+      B.y = lerp(p.y - F.y, B.y, stem);
+    }
     const E = { x: B.x + dx * L, y: B.y + dy * L }, nx = -dy * side, ny = dx * side;
     const path = new Path2D();
     path.moveTo(B.x, B.y);
-    path.quadraticCurveTo(B.x + dx * L * 0.45 + nx * L * 0.32, B.y + dy * L * 0.45 + ny * L * 0.32, E.x, E.y);
-    path.quadraticCurveTo(B.x + dx * L * 0.5 - nx * L * 0.2, B.y + dy * L * 0.5 - ny * L * 0.2, B.x, B.y);
-    ctx.fillStyle = col(side > 0 ? (t < 0.9 ? "leaf4" : "leaf5") : t < 0.9 ? "leaf2" : "leaf3");
+    path.quadraticCurveTo(B.x + dx * L * 0.45 + nx * L * 0.54, B.y + dy * L * 0.45 + ny * L * 0.54, E.x, E.y);
+    path.quadraticCurveTo(B.x + dx * L * 0.52 - nx * L * 0.34, B.y + dy * L * 0.52 - ny * L * 0.34, B.x, B.y);
+    ctx.fillStyle = col(side > 0 ? "leaf5" : "leaf3");
     ctx.fill(path);
     if (L * cam.k > 9) {
       ctx.strokeStyle = col("leaf1", 0.45); ctx.lineWidth = px * 0.6;
       ctx.beginPath(); ctx.moveTo(B.x, B.y); ctx.lineTo(B.x + dx * L * 0.8, B.y + dy * L * 0.8); ctx.stroke();
     }
   };
-  // Its leaves come in as its page's leaves do (leaves.js), lowest first
-  const lg = f.leafG ?? 1, grown = (i) => leafOpen(clamp(lg * 1.6 - i * 0.15, 0, 1));
-  [[0.4, 1.1, 0.3], [0.6, 0.95, 0.34], [0.8, 0.78, 0.36]].forEach(([t, tilt, len], i) => {
-    const off = (seed - 0.5) * 0.06, k = grown(i);
-    if (k > 0) { leaf(t + off, -1, tilt, len * k); leaf(t - off, 1, tilt, len * k); }
-  });
-  const k = grown(3);
-  if (k > 0) { leaf(1, -1, 0.38, 0.4 * k); leaf(1, 1, 0.3, 0.42 * k); }
+  // The pair unfolds as the stem rises from the soil.
+  const restSize = stem === 1 ? 1 : (f.lie.bed?.k ?? f.lie.scale) / f.lie.scale;
+  const k = leafOpen(g) * pair * lerp(restSize, 1, stem), lean = (seed - 0.5) * 0.24;
+  const spread = lerp(0.6, 1, pair);
+  leaf(0.56, -1, (1.17 + lean) * spread, 0.65 * k);
+  leaf(0.56, 1, (1.3 - lean) * spread, 0.7 * k);
   ctx.restore();
 }
 // Where a sapling comes out of the ground: a soft shadow under its crown,
 // cast a little to the left with the sun on the right, and a low mound of
 // earth round its foot, lit on the right. Under the pointer its stone
 // glows (drawBed)
-function drawSaplingFoot(f, fr, px) {
-  const g = grownOf(f.segment, fr);
+function drawSaplingFoot(f, g, px) {
   if (!g) return;
   const a = smooth(0, 1, g), F = f.lie.foot, b = f.lie.box, w = (b.x1 - b.x0) / 2, flat = ISO, r = Math.max(f.r * 1.2, 1.4 * px);
   groundPool(F.x - w * 0.12, w * 0.85, Math.max(w * 0.85 * flat * 0.5, 3 * px), 0.14 * a, F.y);
   groundPool(F.x, r * 4.5, Math.max(r * 4.5 * flat, 2 * px), 0.22 * a, F.y);
   // The mound, a little wider than the foot's flare
   ctx.save();
-  ctx.globalAlpha = a;
+  ctx.globalAlpha *= a;
   const mx = r * 3.4, my = Math.max(r * 1.5, 1.2 * px);
   const earth = ctx.createLinearGradient(F.x - mx, 0, F.x + mx, 0);
   earth.addColorStop(0, col("soil")); earth.addColorStop(0.62, col("soil")); earth.addColorStop(1, col("soilLit"));

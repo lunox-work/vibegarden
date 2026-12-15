@@ -6,7 +6,7 @@
 // the tree. The people stay where they stand: a click takes the lens round
 // the tree until it is behind them, and in over their shoulder to the tree
 // as they see it, in one move. The lawn turns under the lens with the
-// people on it; the tree and what belongs to it (its ground, the placard)
+// people on it; the tree and its ground
 // face the lens. The camera works in the tree's own coordinates, its foot
 // the origin, as it always has for one tree. The people themselves are
 // drawn, walked and labelled in people.js
@@ -80,7 +80,7 @@ function layoutGarden() {
   }
   // The people and the lawn are sized by the whole tree, whichever shows
   const tree = buildTree(role, null, null, true);
-  const now = moveStart(), users = gardenUsers(), old = garden?.people ?? [], fresh0 = !garden;
+  const now = moveStart(), users = gardenUsers(), old = garden?.people ?? [];
   const open = graph.roles.find((r) => r.name === role);
   if (open) lastState.set(journeyUser(open), role);
   const h = personHeight(tree), reach = groundReach(tree);
@@ -131,10 +131,7 @@ function layoutGarden() {
   if (lensA == null) lensA = lens;
   else turnLens(lens, now);
   const fresh = !garden;
-  // The app's name on its placard beside the trunk, rising with the first
-  // people; it keeps its place, and works out a new one, in placard.js
-  const placard = garden?.placard ?? { born: fresh0 ? growStart + GROW_MS * 0.55 : now };
-  garden = { people, step, skew, h, R, lawnR, placard, thick: clamp(lawnR * 0.045, 9, 26), lawn: garden?.lawnR === lawnR ? garden.lawn : null };
+  garden = { people, step, skew, h, R, lawnR, thick: clamp(lawnR * 0.045, 9, 26), lawn: garden?.lawnR === lawnR ? garden.lawn : null };
   if (gardenHot) gardenHot = garden.people.find((p) => p.user === gardenHot.user) ?? null;
   // A first garden: people rise out of the lawn one after another as the
   // wood reaches the crown; one who joins later rises at once
@@ -400,14 +397,7 @@ function drawGardenBack(now) {
   ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
 }
 function drawGardenFront(now) {
-  // The placard among the people in front, by how near each stands
-  let placed = false;
-  const placardAt = placardDepth();
-  for (const p of peopleBy(now, false)) {
-    if (!placed && ringAt(p.a, p.r ?? garden.R).y < placardAt) { drawPlacardInGarden(now); placed = true; }
-    drawPerson(p, now);
-  }
-  if (!placed) drawPlacardInGarden(now);
+  for (const p of peopleBy(now, false)) drawPerson(p, now);
   // A padlock over someone behind the trunk is never lost in the crown
   for (const p of peopleBy(now, true)) drawPerson(p, now, { lockOnly: true });
   ctx.setTransform(DPR, 0, 0, DPR, 0, 0);

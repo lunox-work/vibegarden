@@ -92,14 +92,6 @@ const PALETTE = {
   trousers: ["#3a434b", "#2b333a"], shoe: ["#2b2622", "#1d1a17"], skin: ["#e0b593", "#c49b7b"],
   hair0: ["#4a392c", "#3a2d23"], hair1: ["#2b2522", "#211c19"], hair2: ["#8a6a3e", "#7a5d36"], hair3: ["#6b4530", "#5a3a28"],
   silhouette: ["#a4aba2", "#4c554f"], silhouetteEdge: ["rgba(60,70,62,.3)", "rgba(200,212,200,.16)"], shackle: ["#7f877e", "#a3ab9f"],
-  // The placard beside the tree (placard.js): a pale board of weathered
-  // wood on darker stakes, lit from the right, the app's name burnt into it
-  // and its icon in a cream roundel; wood and iron, never green or red
-  placardWood: ["#c79f72", "#6c5844"], placardWoodLit: ["#dcb88b", "#7c6750"], placardEdge: ["#8a6442", "#433528"],
-  placardPost: ["#7a593b", "#4a3b2d"], placardPostLit: ["#9a7752", "#5d4b39"],
-  placardGrain: ["rgba(112,72,38,.3)", "rgba(36,24,14,.38)"], placardShade: ["rgba(84,54,28,.34)", "rgba(20,12,6,.45)"],
-  placardCatch: ["rgba(255,246,226,.62)", "rgba(255,236,206,.2)"], placardInk: ["#3b2515", "#1a120b"],
-  placardInset: ["#f4ebd8", "#d2c4a6"], placardNail: ["#5f5a52", "#36342f"],
   // The cut face at a section's base
   faceDark: ["rgba(20,28,22,.18)", "rgba(0,0,0,.25)"],
   faceCambium: ["#8fa65f", "#7d9454"],

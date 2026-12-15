@@ -77,6 +77,27 @@ test("each page's last change comes from git: its own files, a file only it uses
   assert.equal(changes.get("/").by, "Lovable", "Home is untouched");
 });
 
+test("the garden reports its repository's first authored day when history is complete", async (t) => {
+  const app = await gitApp(t, ROUTER_APP);
+  const out = await mkdtemp(join(tmpdir(), "vibegarden-first-date-"));
+  t.after(() => rm(out, { recursive: true, force: true }));
+  const dateOf = async (repo) => {
+    const garden = createGarden({ repo, out, history: false });
+    try { return (await garden.start()).firstCommitDate; }
+    finally { await garden.close(); }
+  };
+  assert.equal(await dateOf(app.root), undefined, "a repository with no commits");
+  await app.commit("First pages", "2026-11-20T23:45:00-08:00");
+  await app.append("src/pages/Home.tsx", "// friendlier\n");
+  await app.commit("Update Home", "2026-12-01T10:00:00Z");
+  assert.equal(await dateOf(app.root), "2026-11-20", "keep the authored date in its original time zone");
+
+  const shallow = await mkdtemp(join(tmpdir(), "vibegarden-shallow-"));
+  t.after(() => rm(shallow, { recursive: true, force: true }));
+  await exec("git", ["clone", "--quiet", "--depth=1", "--no-local", app.root, shallow]);
+  assert.equal(await dateOf(shallow), undefined, "a shallow boundary does not date the repository");
+});
+
 test("a commit links to its page on GitHub, GitLab or Bitbucket, from the origin remote", async (t) => {
   assert.equal(commitUrl("git@github.com:sam/app.git", "3f9a2c1"), "https://github.com/sam/app/commit/3f9a2c1");
   assert.equal(commitUrl("https://x-access-token:abc@github.com/sam/app.git", "3f9a2c1"), "https://github.com/sam/app/commit/3f9a2c1", "no token carried over");

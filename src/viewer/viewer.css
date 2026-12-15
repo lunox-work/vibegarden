@@ -35,8 +35,40 @@ select,input{border:1px solid var(--line);background:var(--field);padding:7px 10
 @media(hover:hover){.toggles button[aria-expanded=false]:hover{background:var(--hover)}}
 /* Stage: the tree fills the window; panels float over it */
 .stage{--tree-motion:.64s;--tree-ease:cubic-bezier(.333333,0,.666667,1);position:absolute;z-index:3;inset:0;overflow:hidden;touch-action:none;cursor:grab;user-select:none;-webkit-user-select:none;transform-origin:top left;clip-path:inset(0);transition:transform var(--tree-motion) var(--tree-ease),clip-path .22s var(--ease-out)}
-.app .stage.on-section{cursor:pointer}
+.app .stage:is(.on-section,.on-route){cursor:pointer}
 .app .stage.on-tree{cursor:pointer}
+/* A metal oval tight against the bark, with a slightly larger touch target. */
+.app-tag{--tag-width:24px;--tag-tilt:0rad;position:absolute;z-index:1;inset:0 auto auto 0;translate:-50% -50%;width:max(24px,var(--tag-width));height:max(28px,calc(var(--tag-width) * 1.4));margin:0;padding:0;border:0;background:transparent;cursor:pointer}
+.app-tag-metal{position:absolute;inset:50% auto auto 50%;translate:-50% -50%;rotate:var(--tag-tilt);box-sizing:border-box;width:var(--tag-width);aspect-ratio:5/7;display:grid;place-items:center;border:1px solid #716f61;border-radius:50%;background:repeating-linear-gradient(106deg,#fff1 0 1px,transparent 1px 3px),linear-gradient(114deg,#8f8e7f 2%,#c4c7bd 35%,#e0e3d8 68%,#a8afa4);box-shadow:inset -.5px 1px 1px #f7faec9c,inset 1px -1px 2px #45493f55,-.5px 1px 1px #221912dc;transition:filter .16s ease}
+.app-tag-metal::before,.app-tag-metal::after{content:"";position:absolute;left:50%;translate:-50% 0;width:20%;aspect-ratio:1;border-radius:50%;background:radial-gradient(circle at 66% 28%,#d1d2c4 0 18%,#8b8e80 43%,#51594f 81%);box-shadow:0 0 0 .5px #50534880,0 .5px .6px #383b31b3}
+.app-tag-metal::before{top:10%}
+.app-tag-metal::after{bottom:10%}
+.app-tag-metal img{width:65%;height:53%;object-fit:contain;rotate:calc(0rad - var(--tag-tilt));filter:drop-shadow(0 1px .45px #3f473c40)}
+.app-tag-symbol{width:49%;aspect-ratio:1;background:#45574d;clip-path:polygon(50% 1%,73% 30%,63% 30%,87% 58%,73% 58%,97% 83%,58% 83%,58% 99%,42% 99%,42% 83%,3% 83%,27% 58%,13% 58%,37% 30%,27% 30%)}
+.app-tag-metal img:not([hidden]) + .app-tag-symbol{display:none}
+:root[data-theme=night] .app-tag-metal{background:repeating-linear-gradient(106deg,#fff1 0 1px,transparent 1px 3px),linear-gradient(122deg,#77817b,#c4cec3 56%,#9ca79d 76%,#65766f)}
+.app-tag:is(:hover,[aria-expanded=true]) .app-tag-metal{filter:brightness(1.12)}
+.app-tag:focus-visible{outline:0}
+.app-tag:focus-visible .app-tag-metal{outline:2px solid var(--accent);outline-offset:3px}
+.app-tag-glint{display:none;position:absolute;inset:0;place-items:center;border-radius:50%;background:radial-gradient(ellipse at center,#f7c76a77 0%,#edaa4033 38%,transparent 72%);filter:drop-shadow(0 0 1px #49341e);pointer-events:none}
+.app-tag[data-glint] .app-tag-metal{visibility:hidden}
+.app-tag[data-glint] .app-tag-glint{display:grid}
+.app-tag-glint::before,.app-tag-glint::after{content:"";grid-area:1/1;aspect-ratio:1;clip-path:polygon(50% 0,62% 36%,100% 50%,62% 64%,50% 100%,38% 64%,0 50%,38% 36%);background:radial-gradient(circle,#fffef3 16%,#ffebae 45%,#f5bd60 83%)}
+.app-tag-glint::before{width:17px;animation:app-tag-shine 3.8s ease-in-out infinite}
+.app-tag-glint::after{width:7px;translate:8px -8px;opacity:.6;animation:app-tag-twinkle 3.8s ease-in-out infinite}
+@keyframes app-tag-shine{0%,32%,100%{scale:.78}12%{scale:1.18}}
+@keyframes app-tag-twinkle{0%,38%,100%{scale:.4;opacity:.25}18%{scale:1.2;opacity:1}}
+.app-tag[data-glint]:is(:hover,[aria-expanded=true]) .app-tag-glint{filter:drop-shadow(0 0 2px #fff1b4) brightness(1.12)}
+.app-tag[data-glint]:focus-visible .app-tag-glint{outline:2px solid var(--accent);outline-offset:2px}
+@media(prefers-reduced-motion:reduce){.app-tag-glint::before,.app-tag-glint::after{animation:none}}
+.app-tag-info{position:fixed;inset:auto;margin:0;box-sizing:border-box;width:238px;overflow:auto;padding:15px 16px 14px;border:1px solid var(--line);border-radius:13px;background:var(--paper-2);color:var(--ink);box-shadow:0 4px 8px -5px color-mix(in srgb,var(--shade) 35%,transparent),0 18px 44px -14px color-mix(in srgb,var(--shade) 55%,transparent);font-family:var(--sans);cursor:default}
+.app-tag-info:not([data-positioned]){opacity:0;pointer-events:none}
+.app-tag-info h2{margin:0 24px 0 0;font-size:18px;font-weight:650;line-height:1.2;overflow-wrap:anywhere}
+.app-tag-close{position:absolute;right:8px;top:8px;width:26px;height:26px;padding:0;border:0;border-radius:6px;background:transparent;color:var(--muted);font-size:19px;line-height:1;cursor:pointer}
+.app-tag-close:hover{background:var(--hover)}
+.app-tag-info dl{display:flex;justify-content:space-between;align-items:baseline;flex-wrap:wrap;gap:4px 12px;margin:12px 0 0;padding:10px 0 0;border-top:1px solid var(--line);font-size:13px;line-height:1.35}
+.app-tag-info dt{color:var(--muted)}
+.app-tag-info dd{margin:0;font-weight:600}
 /* A stone of the bed open (nursery.js): anywhere off its saplings takes a
    click back to the tree; labels wait while the view goes in or out. Each
    stone with saplings is a button that leaves the pointer to the canvas,
@@ -44,6 +76,7 @@ select,input{border:1px solid var(--line);background:var(--field);padding:7px 10
 .app .stage.on-back{cursor:zoom-out}
 .app .stage.on-stone{cursor:pointer}
 .app[data-nursery=moving] .points{opacity:0;visibility:hidden;transition:opacity .15s ease,visibility 0s linear .15s}
+.app[data-nursery] :is(.signs,.tapes){display:none}
 .stones{position:absolute;inset:0;z-index:2;pointer-events:none}
 .stone{position:absolute;left:0;top:0;width:1px;height:1px;padding:0;border:0;background:transparent;pointer-events:none;outline:none}
 .stone-words{position:absolute;left:0;top:14px;translate:-50% 0;white-space:nowrap;font-family:var(--sans);font-size:12.5px;line-height:1;color:var(--ink);-webkit-text-stroke:3.5px var(--paper-2);paint-order:stroke fill;text-shadow:0 0 6px var(--paper-2);opacity:0;visibility:hidden;transition:opacity .15s ease,visibility 0s linear .15s}
@@ -361,6 +394,8 @@ kbd{font:10px ui-monospace,Menlo,monospace;border:1px solid var(--line);border-b
 .pt.quiet .tag{opacity:0;transform:translateY(-50%) translateX(-4px)}
 .pt.left.quiet .tag{transform:translateY(-50%) translateX(4px)}
 .pt.dim{opacity:.28}
+.on-route .pt:not(.quiet,.route-preview,:focus-visible) .tag{opacity:.35}
+.on-route .pt.route-preview.dim{opacity:1}
 .pt.selected{z-index:2}
 /* A hovered or focused label paints over the others; while it is hovered
    they are gone (muteFor in sections.js) */
@@ -952,3 +987,16 @@ kbd{font:10px ui-monospace,Menlo,monospace;border:1px solid var(--line);border-b
 .noshot .mend-say{justify-content:center;text-align:center}
 .app[data-mode=replay] .mend,.app[data-tree-moving] .mend{display:none}
 @media (prefers-reduced-motion:reduce){.mend,.mend.above{transition:none;translate:0 0;scale:1}.mend-say.waiting::before{animation:none;opacity:1}}
+
+/* Historical HTML, at matching viewport sizes */
+.frame.changed-page{overflow:auto;padding:16px;box-sizing:border-box}
+.changed-message{margin:0 0 12px;color:var(--muted);font-size:13px}
+.changed-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.changed-side{margin:0;min-width:0}
+.changed-side figcaption{display:flex;align-items:baseline;justify-content:space-between;gap:8px;margin:0 0 8px;font-weight:650}
+.changed-side figcaption code{color:var(--muted);font-size:11px;font-weight:400}
+.changed-window{position:relative;overflow:hidden;height:0;background:white;border-radius:5px}
+.changed-surface{position:absolute;top:0;left:0;transform-origin:top left}
+.changed-surface iframe{display:block;width:100%;height:100%;border:0;pointer-events:none}
+.changed-mark{position:absolute;box-sizing:border-box;outline:3px solid #7252bc;box-shadow:0 0 0 5px #fff9;background:#9167d825;pointer-events:none}
+@media(max-width:680px){.changed-grid{grid-template-columns:minmax(0,1fr)}.frame.changed-page{padding:10px}}

@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { promisify } from "node:util";
 import { scanRepository } from "../src/scan.mjs";
-import { blobHash, stableJson } from "../src/archive.mjs";
+import { blobHash, readBlob, stableJson } from "../src/archive.mjs";
 import { buildChanges, writeChanges, labelOf, changesForGraph, PROMPT_SHOWN } from "../src/changes.mjs";
 import { originOf } from "../src/last-change.mjs";
 
@@ -113,8 +113,9 @@ test("a history of prompts and commits: every prompt with what it changed, a com
   assert.deepEqual(by[`commit:${c0}`].recipe, { commit: c0 });
   assert.deepEqual(by["prompt:p6"].recipe, { commit: c3 });
   // A turn's code: the commit it started from and what it left
-  assert.deepEqual(by["prompt:p3"].recipe, { base: c0, files: { "src/pages/About.tsx": about.v2 } });
+  assert.deepEqual(by["prompt:p3"].recipe, { base: c0, before: { "src/pages/About.tsx": about.v1 }, files: { "src/pages/About.tsx": about.v2 } });
   assert.deepEqual(by["prompt:p7"].recipe, { base: m, files: { "src/pages/Home.tsx": blobHash("hello!\ncontact\n") } });
+  assert.equal(await readBlob(dir, by["prompt:p7"].recipe.files["src/pages/Home.tsx"]), "hello!\ncontact\n");
   assert.equal(by["prompt:p1"].recipe, undefined);
 
   // Built again: the same bytes

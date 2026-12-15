@@ -1,16 +1,17 @@
 // ---------- Selection -------------------------------------------------------------------------
 // Choosing a page opens it: its picture in the main view, Details beside it
-function choose(id, { during = null } = {}) {
+function choose(id, { during = null, change = null } = {}) {
   // The tree owns its enter animation. Moving between open pages uses the
   // frame and Details view transitions.
   const transition = mode === "tree" ? (run) => run() : morph;
-  transition(() => { during?.(); go(id); });
+  transition(() => { during?.(); go(id, change); });
 }
-function go(id) {
+function go(id, change = null) {
   // A page off the open stone: back on the whole tree to open it
   if (bedOpen && model && !inOpenBed(model.info.get(id))) dropBed({ cam: true });
   if (!model || model.empty || !model.byId.has(id)) return;
   replay = buildReplay(id);
+  if (change) replay.change = change;
   select(id);
   setMode("replay");
   noteAddress(true);
@@ -131,7 +132,12 @@ function renderTrail() {
         pick.append(option);
       }
       pick.value = role;
-      pick.onchange = () => enterTree(pick.value);
+      pick.onchange = () => {
+        const name = pick.value;
+        const turn = () => { if (graph.roles.some((r) => r.name === name)) enterTree(name); };
+        if (bedOpen) closeBed({ then: turn });
+        else turn();
+      };
       const here = el("span", "crumb here");
       here.append(pick);
       trail.append(here);
