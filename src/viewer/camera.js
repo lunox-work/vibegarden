@@ -14,8 +14,7 @@ function fitView() {
   if (!model || model.empty) return { x: 0, y: 0, k: 1 };
   const fw = free.x1 - free.x0, fh = free.y1 - free.y0;
   const { b, top: padTop, side: padSide, bottom: padBottom, wide } = treeBox();
-  // A sapling up close (sapling.js) is a small tree: it may come nearer
-  const k = clamp(Math.min((fw - padSide * 2) / (b.maxX - b.minX + wide), (fh - padTop - padBottom) / (b.maxY - b.minY)), 0.25, model.sapling ? 3 : 2.2);
+  const k = clamp(Math.min((fw - padSide * 2) / (b.maxX - b.minX + wide), (fh - padTop - padBottom) / (b.maxY - b.minY)), 0.25, 2.2);
   // Stand the tree on the ground near the foot of the free area, roots
   // included; on a tall, narrow screen lift it towards the middle so the
   // spare height is not all sky
@@ -24,7 +23,7 @@ function fitView() {
 }
 // Where the tree rests: the whole tree, or in the garden view the whole
 // garden (garden.js)
-const treeView = () => (gardenView ? gardenFit() : fitView());
+const treeView = () => (gardenView ? gardenFit() : bedOpen && !bedFx ? bedFit() : fitView());
 // Where the tree rests while a live garden grows, from camera `at`, where it
 // rests now: it stays there while all of it is in view and it fills the
 // view fairly, so pages coming in, falling or leaving as saplings don't zoom

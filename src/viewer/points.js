@@ -40,8 +40,8 @@ function fillPoint(n) {
   // its button never shows, takes focus or is laid out
   b.hidden = hushed(n);
   for (const s of ["observed", "source-only", "blocked"]) b.classList.toggle(s, p.status === s);
-  // A page on a sapling by the trunk brings the sapling up close (sapling.js)
-  const young = !model.sapling && !!saplingOf(n);
+  // A page on a sapling on the bed opens its stone (nursery.js)
+  const young = !!saplingOf(n) && !inOpenBed(n);
   b.setAttribute("aria-label", [p.label, p.path, p.status === "observed" ? null : `Pending, ${PAGE_SENTENCE[p.status].toLowerCase()}`, young ? "no link here yet: see it up close" : null].filter(Boolean).join(", "));
   if (young) b.title = "See it up close"; else b.removeAttribute("title");
   const words = `${p.label}\u0000${p.status}\u0000${p.path}`;

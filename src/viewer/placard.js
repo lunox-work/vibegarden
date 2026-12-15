@@ -74,10 +74,12 @@ function placePlacard(m) {
   const h = personHeight(m), s = placardShape(h);
   if (!s) return;
   const count = { 1: 0, [-1]: 0 };
-  for (const f of m.ground) count[(f.lie.rest?.x ?? f.from.x) >= 0 ? 1 : -1]++;
+  // The side with fewer pieces lying on the ground (the bed's saplings go
+  // all round the trunk, so they lean it neither way)
+  for (const f of m.ground) if (f.lie.kind !== "sapling") count[(f.lie.rest?.x ?? f.from.x) >= 0 ? 1 : -1]++;
   const side = count[1] <= count[-1] ? 1 : -1, inner = m.rMax * 2.2 + GROUND_GAP;
   let y = count[side] ? -(s.lift + s.bh + h * 0.08) : 0;
-  // Saplings in rows in front of the horizon (ground.js): under them
+  // The bed's saplings in front of the horizon (ground.js): under them
   const front = m.ground.filter((f) => f.lie.kind === "sapling" && f.lie.box.y0 < 0).map((f) => f.lie.box.y0);
   if (front.length) y = Math.min(y, Math.min(...front) - (s.lift + s.bh) - h * 0.14);
   m.placard = { side, inner, y };

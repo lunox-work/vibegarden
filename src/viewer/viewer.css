@@ -37,10 +37,19 @@ select,input{border:1px solid var(--line);background:var(--field);padding:7px 10
 .stage{--tree-motion:.64s;--tree-ease:cubic-bezier(.333333,0,.666667,1);position:absolute;z-index:3;inset:0;overflow:hidden;touch-action:none;cursor:grab;user-select:none;-webkit-user-select:none;transform-origin:top left;clip-path:inset(0);transition:transform var(--tree-motion) var(--tree-ease),clip-path .22s var(--ease-out)}
 .app .stage.on-section{cursor:pointer}
 .app .stage.on-tree{cursor:pointer}
-/* A sapling up close (sapling.js): the tree behind it takes a click back to
-   it; labels wait while the view goes in or out */
+/* A stone of the bed open (nursery.js): anywhere off its saplings takes a
+   click back to the tree; labels wait while the view goes in or out. Each
+   stone with saplings is a button that leaves the pointer to the canvas,
+   its words beside the stone on hover and focus */
 .app .stage.on-back{cursor:zoom-out}
-.app[data-sapling=moving] .points{opacity:0;visibility:hidden;transition:opacity .15s ease,visibility 0s linear .15s}
+.app .stage.on-stone{cursor:pointer}
+.app[data-nursery=moving] .points{opacity:0;visibility:hidden;transition:opacity .15s ease,visibility 0s linear .15s}
+.stones{position:absolute;inset:0;z-index:2;pointer-events:none}
+.stone{position:absolute;left:0;top:0;width:1px;height:1px;padding:0;border:0;background:transparent;pointer-events:none;outline:none}
+.stone-words{position:absolute;left:0;top:14px;translate:-50% 0;white-space:nowrap;font-family:var(--sans);font-size:12.5px;line-height:1;color:var(--ink);-webkit-text-stroke:3.5px var(--paper-2);paint-order:stroke fill;text-shadow:0 0 6px var(--paper-2);opacity:0;visibility:hidden;transition:opacity .15s ease,visibility 0s linear .15s}
+.stone:is(.hot,:focus-visible) .stone-words{opacity:1;visibility:visible;transition:opacity .15s ease}
+.stone:focus-visible .stone-words{outline:2px dashed var(--accent);outline-offset:4px;border-radius:3px}
+.app[data-view=garden] .stones,.app[data-mode=replay] .stones{visibility:hidden}
 /* The garden view (garden.js): every tree at once, no page labels; signs
    name each plot's user and each tree's state, and a tree's sign flies in */
 .app[data-view=garden] .points{opacity:0;visibility:hidden;transition:opacity .2s ease,visibility 0s linear .2s}

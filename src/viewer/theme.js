@@ -60,6 +60,12 @@ const PALETTE = {
   // The earth a sapling comes up out of (ground.js), the side facing the
   // sun a little lit: brown earth, never terracotta, which would read as red
   soil: ["#5a4a39", "#2e2620"], soilLit: ["#7d6649", "#3f3427"],
+  // The bed the saplings stand on (ground.js): plots of dark tilled earth
+  // in the grass, a little raised, lit on the right, with furrows along
+  // them; a plot in hand glows warm ochre. Never green or red, never
+  // terracotta
+  plot: ["#6e5641", "#30271f"], plotLit: ["#8c6e50", "#41352a"], plotDark: ["#4b3b2c", "#1d1712"], plotSide: ["#3e3024", "#15110d"],
+  plotEdge: ["rgba(52,38,26,.4)", "rgba(0,0,0,.45)"], plotGlow: ["rgba(214,158,44,1)", "rgba(232,190,96,1)"],
   // The light the people beckon with (people.js): warm and pale on the
   // lawn, never green or red
   beckon: ["rgba(255,247,222,1)", "rgba(255,224,160,1)"],
@@ -72,7 +78,7 @@ const PALETTE = {
   // light, softer and yellower than the leaves'; soil on the sides, the one facing right lit, the one facing
   // left in shade, darker low down, the turf's edge hanging over it; a pale
   // lip round its edge. Grass is the one green off the tree, and only on
-  // this ground
+  // this ground and round the plots at one tree's foot
   bedTop: ["#a2b670", "#2c3d26"], bedBack: ["#b8c98a", "#34482d"], bedSideLit: ["#a88a62", "#2b241b"], bedSide: ["#8c7150", "#221c15"],
   bedDeep: ["rgba(58,38,18,.2)", "rgba(0,0,0,.3)"], turfLit: ["#8ea65c", "#27371f"], turf: ["#728a48", "#1d2a19"],
   bedLip: ["rgba(236,244,206,.75)", "rgba(190,214,170,.18)"], lawnDark: ["#7f9a55", "#22321e"], lawnLit: ["#c7d796", "#3d5334"],

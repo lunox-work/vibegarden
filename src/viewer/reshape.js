@@ -45,7 +45,7 @@ const onScreen = () => reshapeFx?.last ?? model;
 function sameIds(from, to) {
   if (!from || from.empty || !to || to.empty) return from;
   const id = new Map(to.all.map((p) => [p.path, p.id])), of = (p) => id.get(p.path) ?? p.id;
-  return { ...from, info: new Map([...from.info.values()].map((n) => [of(n.page), { ...n, page: { ...n.page, id: of(n.page) }, parent: n.parent ? { ...n.parent, id: of(n.parent) } : null }])) };
+  return { ...from, orig: from.orig ?? from, info: new Map([...from.info.values()].map((n) => [of(n.page), { ...n, page: { ...n.page, id: of(n.page) }, parent: n.parent ? { ...n.parent, id: of(n.parent) } : null }])) };
 }
 
 // Move from tree `from` into the model now in place: another view of the
@@ -72,8 +72,8 @@ function blendFrame(fx, now) {
   // A piece on the ground (ground.js): its foot goes down from where it
   // joined, or rises back there
   // A sapling (ground.js) keeps the young tree it is drawn from
-  const shape = { mix: { from: fx.from.salt, to: fx.to.salt, e }, pos: new Map(), weight: new Map(), theta: new Map(), split: new Map(), foot: new Map(), off: new Map(), rest: new Map(), saplings: new Map(), extra: [], color: new Map(), fade: new Map() };
-  const young = (lie) => { if (lie?.kind === "sapling" && lie.tree) return { tree: lie.tree, scale: lie.scale }; };
+  const shape = { mix: { from: fx.from.salt, to: fx.to.salt, e }, pos: new Map(), weight: new Map(), theta: new Map(), split: new Map(), foot: new Map(), off: new Map(), rest: new Map(), saplings: new Map(), beds: new Map(), bed: (early ? fx.from.bed : fx.to.bed) ?? fx.from.bed ?? fx.to.bed ?? null, extra: [], color: new Map(), fade: new Map() };
+  const young = (lie) => { if (lie?.kind === "sapling" && lie.tree) return { tree: lie.tree, scale: lie.bed?.k ?? lie.scale }; };
   for (const id of fx.to.info.keys()) {
     const a = fx.from.info.get(id), b = fx.to.info.get(id);
     const pa = a ? a.pos : anchorIn(fx.from, fx.to, id), pb = b.pos;
@@ -87,8 +87,9 @@ function blendFrame(fx, now) {
       const fa = a ? (a.lie ? a.lie.foot : a.from) : anchorIn(fx.from, fx.to, id), fb = b.lie ? b.lie.foot : b.from;
       shape.foot.set(id, { x: lerp(fa.x, fb.x, e), y: lerp(fa.y, fb.y, e) });
       shape.off.set(id, (b.lie ?? a.lie).kind);
-      // Where it rests on a garden's lawn
+      // Where it rests on the ground, and a sapling's place on the bed
       shape.rest.set(id, (b.lie ?? a.lie).rest);
+      shape.beds.set(id, (b.lie ?? a.lie).bed);
       const y = young(b.lie) ?? young(a?.lie);
       if (y) shape.saplings.set(id, y);
     }
@@ -109,14 +110,29 @@ function blendFrame(fx, now) {
       shape.foot.set(id, { x: lerp(a.lie.foot.x, pb.x, e), y: lerp(a.lie.foot.y, pb.y, e) });
       shape.off.set(id, a.lie.kind);
       shape.rest.set(id, a.lie.rest);
+      shape.beds.set(id, a.lie.bed);
       const y = young(a.lie);
       if (y) shape.saplings.set(id, y);
     }
   }
   const m = buildModel(fx.name, shape, fx.to.whole);
   m.frame = true;
+  // Its pages' twigs and leaves are laid out as in the old tree until
+  // halfway, then as in the new, so they move with the wood
+  m.crownPlan = (path) => crownPlan(early ? fx.from : fx.to, path) ?? crownPlan(early ? fx.to : fx.from, path);
   fx.last = m;
   return m;
+}
+
+// What tree t counted and chose for the page at path (crownOf, leaves.js),
+// worked out on t's own pages: a tree under other ids (sameIds) keeps them
+// as orig
+function crownPlan(t, path) {
+  t = t.orig ?? t;
+  const n = (t.byPath ??= new Map(t.branches.map((k) => [k.page.path, k]))).get(path);
+  if (!n) return null;
+  if (!n.crown) { const was = model; model = t; try { crownOf(n); } finally { model = was; } }
+  return n.crown.plan;
 }
 
 // The open tree's frame this frame, or null once the move is over

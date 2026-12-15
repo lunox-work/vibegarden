@@ -2,6 +2,8 @@
 
 Status: built 14 December 2026 (unreleased). Replaces the pot of the [ground](2026-12-12-ground-design.md) spec: a page no link leads to now grows by the trunk as a sapling.
 
+Since then: the [paved bed](2026-12-15-paved-nursery-design.md) replaces the nursery in front of the trunk and the furrow rows, and a sapling up close gives way to its stone opening in place, its saplings growing where they stand.
+
 ## Why
 
 A page pictured but with no link to it stood in a slate pot on the ground, out past the fallen branches. It said the right thing (in leaf, so it has a picture; not planted, so no one can click there), but:

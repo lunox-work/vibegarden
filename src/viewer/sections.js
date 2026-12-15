@@ -214,7 +214,9 @@ function outerEdge(path, style, width, dash = null, glow = 0) {
 // What sits on the wood for the pages: search dims and marks, then the
 // selected and focused sections. Their edges run collar to collar
 function drawSections(now, px) {
-  if (!pointsShown) return;
+  // A frame of a move between shapes (reshape.js) has no sections of its
+  // own yet: they come with the tree it lands on
+  if (!pointsShown || !model.allWood || model.branches.some((n) => !n.band)) return;
   const sel = selectedPage();
   // The veil over what the search doesn't find, and the edge round what it
   // does, both eased (finds.js): laid as one, so where stems overlap the
@@ -226,14 +228,15 @@ function drawSections(now, px) {
     g.globalCompositeOperation = "destination-out"; g.fillStyle = "#000";
     for (const n of model.branches) { const a = findOf(n.page)?.a; if (a) { g.globalAlpha = a; g.fill(n.secPath); } }
     layEdge(searchA);
-    for (const n of model.branches) { const a = findOf(n.page)?.a ?? 0; if (a > 0.01) outerEdge(n.band, col("accent", 0.9 * a), 1.5 * px); }
+    for (const n of model.branches) { const a = findOf(n.page)?.a ?? 0; if (a > 0.01 && !isSprout(n)) outerEdge(n.band, col("accent", 0.9 * a), 1.5 * px); }
   }
+  // A sapling at rest is drawn as one: its young tree's wood has no edge
   const selN = sel ? model.info.get(sel.id) : null;
-  if (selN) {
+  if (selN && !isSprout(selN)) {
     ctx.fillStyle = col("accent", 0.22); ctx.fill(selN.band);
     outerEdge(selN.band, col("accent", 0.95), 2 * px, null, 9);
   }
-  if (focusSec) outerEdge(focusSec.band, col("accent"), 2 * px, [5 * px, 4 * px]);
+  if (focusSec && !isSprout(focusSec)) outerEdge(focusSec.band, col("accent"), 2 * px, [5 * px, 4 * px]);
   if (secFlash) {
     const t = (now - secFlash.t0) / 620;
     if (t >= 1) secFlash = null;
@@ -254,16 +257,16 @@ function easeTo(v, target, dt, tin, tout) {
 // darken), and the hovered section is drawn again above it, round, with a
 // shine round its sides
 function drawHover(now, px) {
-  const hot = sectionsLive() ? hotSec : null;
+  const hot = sectionsLive() && !isSprout(hotSec) ? hotSec : null;
   const dt = Math.min(now - (muteT || now), 100); muteT = now;
   if (hot) lit.add(hot);
   for (const n of lit) {
     n.hov = easeTo(n.hov, n === hot ? 1 : 0, dt, 110, 200);
     if (!n.hov && n !== hot) lit.delete(n);
   }
-  // A sapling by the trunk (ground.js) is hovered as a whole: nothing else
-  // goes under the veil, and the grass under it glows instead
-  muteA = easeTo(muteA, hot && (model.sapling || !saplingOf(hot)) ? 1 : 0, dt, 110, 260);
+  // A sapling at rest (ground.js) is hovered as a whole: nothing goes
+  // under the veil, and its plot glows instead
+  muteA = easeTo(muteA, hot ? 1 : 0, dt, 110, 260);
   if (muteA) {
     const g = prepEdge();
     g.fillStyle = col("veilHover"); g.fill(model.allWood);

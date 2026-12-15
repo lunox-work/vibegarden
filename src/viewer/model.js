@@ -68,13 +68,14 @@ function sharedOff() {
 }
 // A page with no node, label or pointer of its own: one out of this person's
 // reach, and on the tree, a page on a sapling past its first, which stands
-// for the whole sapling until it is up close (sapling.js)
-const hushed = (n) => !!n.page.absent || (!model.sapling && !!n.parent && !n.lie && !!saplingOf(n));
+// for the whole sapling until its stone is open (nursery.js). While one
+// is, every page but those on its saplings
+const hushed = (n) => !!n.page.absent || (bedOpenOn(model) ? !inOpenBed(n) : !!n.parent && !n.lie && !!saplingOf(n));
 // Among many saplings on the tree (SAPLING_QUIET), each one's first page has
 // no node and no label at rest: they would stand in a crowd at the trunk's
 // foot. Its young tree is the button, and its label comes with the pointer
-// or the keyboard
-const quietSapling = (n) => !!model.crowd && !model.sapling && n.lie?.kind === "sapling";
+// or the keyboard. Grown on an open stone, it is a tree like any other
+const quietSapling = (n) => !!model.crowd && n.lie?.kind === "sapling" && !inOpenBed(n);
 
 // The little turns that make a branch its own come from its path, and in a
 // person's own tree from their journey too (salt). In a move between two
@@ -140,20 +141,10 @@ const TALL = 1.3;
 // whole tree kept on it as `main`. whole: everyone's pages round the lawn,
 // else the journey's own tree in its own shape
 function buildModel(roleName, shape = null, whole = oneTree() && gardenView) {
-  const near = saplingAt?.role === roleName ? saplingAt : null;
-  if (!near) return buildTree(roleName, shape, null, whole);
-  // A frame of a move while up close: the sapling's pages alone
-  if (shape) return buildTree(roleName, shape, near, whole);
-  const main = buildTree(roleName, null, null, whole), f = main.info?.get(near.id);
-  // Planted on the tree since, or gone: the whole tree again
-  if (!f?.lie || f.lie.kind !== "sapling") { saplingAt = null; return main; }
-  const S = f.lie.tree;
-  near.ids = new Set(S.info.keys());
-  S.main = main;
-  return S;
+  return buildTree(roleName, shape, null, whole);
 }
-// The whole tree, whichever is drawn
-const treeModel = () => model?.main ?? model;
+// The whole tree
+const treeModel = () => model;
 
 // Where each page stands across the whole tree, left to right (its angle
 // in the crown's fan), by path: a person's own tree orders its forks by it
@@ -349,7 +340,7 @@ function buildTree(roleName, shape = null, only = null, whole = oneTree() && gar
       stem(f, { x: foot.x, y: foot.y }, n.endDir, n.arc1, []);
       // dir: the way it left the wood, for the stub left behind (in a move,
       // the way its page's wood carries on)
-      f.lie = { kind: f.off, foot: f.from, at: n, dir: shape ? n.endDir : unitV(f.c1.x - f.from.x, f.c1.y - f.from.y), rest: shape?.rest.get(f.page.id) };
+      f.lie = { kind: f.off, foot: f.from, at: n, dir: shape ? n.endDir : unitV(f.c1.x - f.from.x, f.c1.y - f.from.y), rest: shape?.rest.get(f.page.id), bed: shape?.beds?.get(f.page.id) };
       // A sapling is its own young tree, drawn small (ground.js): in a
       // move, the one it is on its way to or from, at the foot the move has
       const young = f.off === "sapling" && shape?.saplings?.get(f.page.id);
@@ -455,7 +446,7 @@ function buildTree(roleName, shape = null, only = null, whole = oneTree() && gar
 
   const roots = makeRoots(R, rMax, only ? root.path : "");
   let minX = Infinity, maxX = -Infinity, maxY = -Infinity;
-  const m = { empty: false, role: roleName, whole, salt, all, byId, pages, info, root: R, branches, segments, roots, maxArc, rMax, ground, sapling: only ? { id: root.id } : null, crowd: ground.filter((f) => f.lie.kind === "sapling").length > SAPLING_QUIET };
+  const m = { empty: false, role: roleName, whole, salt, all, byId, pages, info, root: R, branches, segments, roots, maxArc, rMax, ground, bed: shape ? shape.bed ?? null : ground.bed ?? null, sapling: only ? { id: root.id } : null, crowd: ground.filter((f) => f.lie.kind === "sapling").length > SAPLING_QUIET };
   // Room round the tips for the leaves (leaves.js), which reach further on a
   // bigger crown
   const pad = 40 * Math.max(1, crownScale(m));
