@@ -3,22 +3,23 @@ process.env.VIBEGARDEN_PICTURES ??= "0";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createServer } from "node:http";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createHost } from "../src/host/core.mjs";
 import { providerTarget, runProvider } from "../src/agents/providers.mjs";
 import { connectMcp } from "../src/agents/mcp.mjs";
 import { launchBrowser } from "../src/browser.mjs";
+import { removeFolder } from "./fixtures/folder.mjs";
 
 const origin = "http://localhost:5173";
 
 test("only the enabled garden and its own page token can dispatch agent requests", async (t) => {
   const root = await mkdtemp(join(tmpdir(), "vibegarden-actions-"));
-  t.after(() => rm(root, { recursive: true, force: true }));
   const disabled = createHost({ repo: root, agentOptions: null });
   const host = createHost({ repo: root, agentOptions: {} });
   t.after(() => { disabled.close(); host.close(); });
+  t.after(() => removeFolder(root));
   const htmlPage = await host.handleWeb(new Request(`${origin}/vibegarden/`), { address: "::1" });
   const html = await htmlPage.text();
   const token = html.match(/"agents":\{"url":"\/vibegarden\/agent","token":"([^"]+)"/)?.[1];
@@ -71,7 +72,6 @@ test("provider adapters change only the selected existing project and preserve B
 test("the live browser can send a reviewed request about a page and read the agent's progress", async (t) => {
   const repo = await mkdtemp(join(tmpdir(), "vibegarden-agent-app-"));
   const out = await mkdtemp(join(tmpdir(), "vibegarden-agent-output-"));
-  t.after(() => Promise.all([repo, out].map((dir) => rm(dir, { recursive: true, force: true }))));
   await mkdir(join(repo, "src"));
   await writeFile(join(repo, "src", "routes.ts"), 'export const paths = { home: "/" };\n');
 
@@ -90,6 +90,7 @@ test("the live browser can send a reviewed request about a page and read the age
   t.after(() => { host.close(); server.closeAllConnections(); server.close(); });
   const browser = await launchBrowser();
   t.after(() => browser.close());
+  t.after(() => Promise.all([repo, out].map(removeFolder)));
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, reducedMotion: "reduce" });
   const errors = [];
   page.on("pageerror", (error) => errors.push(error.message));

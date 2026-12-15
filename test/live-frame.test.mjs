@@ -6,11 +6,12 @@ process.env.VIBEGARDEN_PICTURES ??= "0";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createServer } from "node:http";
-import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { launchBrowser } from "../src/browser.mjs";
 import { startProxy } from "../src/host/proxy.mjs";
+import { removeFolder } from "./fixtures/folder.mjs";
 
 const routes = (...paths) => `import { Routes, Route } from "react-router-dom";\n${paths.map((_, i) => `import P${i} from "./pages/P${i}";`).join("\n")}\nexport const App = () => (<Routes>\n${paths.map((p, i) => `  <Route path="${p}" element={<P${i} />} />`).join("\n")}\n</Routes>);\n`;
 const page = "export default function P() { return <main><h1>Page</h1></main>; }\n";
@@ -34,7 +35,6 @@ const APP_PAGE = `<!doctype html><html><head><title>App</title></head><body><h1 
 
 test("an open page shows the live app as its journey, at its size, and falls back to its picture", async (t) => {
   const base = await mkdtemp(join(tmpdir(), "vibegarden-live-frame-"));
-  t.after(() => rm(base, { recursive: true, force: true }));
   const root = join(base, "frame-app");
   for (const [file, text] of Object.entries(APP)) { await mkdir(join(root, file, ".."), { recursive: true }); await writeFile(join(root, file), text); }
 
@@ -60,6 +60,7 @@ test("an open page shows the live app as its journey, at its size, and falls bac
 
   const browser = await launchBrowser({ installs: false });
   t.after(() => browser.close());
+  t.after(() => removeFolder(base));
   const context = await browser.newContext({ viewport: { width: 1280, height: 860 } });
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   const tab = await context.newPage();

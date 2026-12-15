@@ -2,7 +2,7 @@
 process.env.VIBEGARDEN_PICTURES ??= "0";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -12,6 +12,7 @@ import { createHost } from "../src/host/core.mjs";
 import { trafficPath } from "../src/traffic/cache.mjs";
 import { importTraffic } from "../src/traffic/cli.mjs";
 import { summarizeTraffic } from "../src/traffic/import.mjs";
+import { removeFolder } from "./fixtures/folder.mjs";
 
 const fixture = (name) => fileURLToPath(new URL(`fixtures/traffic/${name}.json`, import.meta.url));
 const input = async (name) => JSON.parse(await readFile(fixture(name), "utf8"));
@@ -73,7 +74,6 @@ test("unknown paths, excluded domains and tied events break sequences and protec
 test("a live garden picks up a public import and exposes the counts by keyboard", async (t) => {
   const root = await mkdtemp(join(tmpdir(), "vibegarden-traffic-"));
   const repo = join(root, "app"), out = join(root, "out");
-  t.after(() => rm(root, { recursive: true, force: true }));
   await mkdir(join(repo, "src"), { recursive: true });
   await writeFile(join(repo, "package.json"), JSON.stringify({ dependencies: { "react-router-dom": "6" } }));
   await writeFile(join(repo, "src", "App.jsx"), [
@@ -86,6 +86,7 @@ test("a live garden picks up a public import and exposes the counts by keyboard"
   t.after(() => { host.close(); server.closeAllConnections(); server.close(); });
   const browser = await launchBrowser();
   t.after(() => browser.close());
+  t.after(() => removeFolder(root));
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, reducedMotion: "reduce" });
   const errors = [];
   page.on("pageerror", (error) => errors.push(error.message));
