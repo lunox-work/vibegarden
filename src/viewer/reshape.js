@@ -51,7 +51,6 @@ function sameIds(from, to) {
 // Move from tree `from` into the model now in place: another view of the
 // app. A tree still growing in just carries on as the new one
 function changeShape(from) {
-  povFx = null;
   if (performance.now() - growStart < GROW_MS) { reshapeFx = null; return; }
   startReshape(sameIds(from, model), { ...cam });
 }

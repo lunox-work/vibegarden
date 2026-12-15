@@ -33,8 +33,8 @@ const inOpenBed = (n) => !!n && bedOpenOn(model) && bedOpen.ids.has(n.page.id);
 // The group of the sapling page n grows on, or null
 const bedGroupOf = (n) => saplingOf(n)?.lie.bed?.group ?? null;
 // Whether the bed's stones take a pointer: where the tree's pages take
-// clicks, never round everyone
-const bedTakes = () => mode === "tree" && !gardenView && !!model?.bed && !model.empty && !taped(role);
+// clicks
+const bedTakes = () => mode === "tree" && !!model?.bed && !model.empty && !taped(role);
 
 // How far the move has come, 0 on the tree to 1 open; and of that the
 // turn and the growth, each eased
@@ -141,7 +141,6 @@ function openBed(key) {
   hidePeek();
   hideMend(true);
   if (selected) select(null);
-  povFx = null;
   lensTw = null;
   setBedHot(null);
   const ids = new Set(g.ids.flatMap((id) => (m.info.get(id) ? offUnder(m.info.get(id)).map((n) => n.page.id) : [])));
@@ -214,7 +213,7 @@ function dropBed({ cam: back = false, quiet = false } = {}) {
   bedFx = null;
   bedA = 0;
   if (garden) lensA = lens0;
-  if (quiet) { delete app.dataset.nursery; canvas.setAttribute("aria-label", gardenView ? GARDEN_LABEL : TREE_LABEL); }
+  if (quiet) { delete app.dataset.nursery; canvas.setAttribute("aria-label", TREE_LABEL); }
   else bedRest();
   if (was) { camAnim = null; Object.assign(cam, was); }
 }
@@ -222,7 +221,7 @@ function dropBed({ cam: back = false, quiet = false } = {}) {
 // where they stand made again
 function bedRest() {
   delete app.dataset.nursery;
-  canvas.setAttribute("aria-label", gardenView ? GARDEN_LABEL : TREE_LABEL);
+  canvas.setAttribute("aria-label", TREE_LABEL);
   if (!model || model.empty) { renderTrail(); renderStones(); return; }
   bedPose(model, performance.now());
   model.layers = null;

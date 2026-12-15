@@ -197,7 +197,7 @@ function pageForChange(path) {
 }
 // Hovering a page in the list lights its node, in a person's view
 function lightChangedPage(path) {
-  if (mode !== "tree" || !model || model.empty || (garden && gardenView)) return;
+  if (mode !== "tree" || !model || model.empty) return;
   const n = path ? model.branches.find((b) => b.page.path === path && !b.page.absent && b.page.role === role) : null;
   setHotSection(n ?? null);
 }

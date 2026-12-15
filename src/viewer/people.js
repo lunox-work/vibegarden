@@ -33,7 +33,6 @@ function stepPeople(now) {
   const dt = stepPeople.t ? clamp(now - stepPeople.t, 0, 100) : 16;
   stepPeople.t = now;
   const front = frontPerson(), g = garden;
-  if (gardenHot) beckonQuiet = now;
   let busy = stepLens(now);
   const ease = (v, goal, ms) => (reduceMotion ? goal : v + (goal - v) * Math.min(1, dt / ms));
   const kGoal = mode === "tree" ? 1 : 0;
@@ -58,19 +57,13 @@ function stepPeople(now) {
     p.stride = ease(p.stride, moved > 0.05 * (dt / 16) ? 1 : 0, moved ? 120 : 220);
     const hot = gardenHot === p, lifts = hot && !hereOnly(p);
     p.hov = ease(p.hov, lifts ? 1 : 0, 150);
-    // The invitation (beckonOf): a turn to the viewer, and a wave
-    p.bk = beckonOf(p, now);
-    const env = beckonEnv(p.bk);
-    p.wave = ease(p.wave, !p.locked && ((hot && gardenView) || env > 0.25) ? 1 : 0, 200);
-    p.look = ease(p.look, env > 0.12 && !hot ? 1 : 0, 240);
-    // Everyone at full strength, the others stepping back from one pointed
-    // at; in a person's view the others faded round them
-    const aGoal = gardenView ? (gardenHot && !hot ? 0.6 : 1) : p === front ? 1 : hot ? 0.62 : 0.32;
+    p.wave = ease(p.wave, !p.locked && lifts ? 1 : 0, 200);
+    const aGoal = p === front ? 1 : hot ? 0.62 : 0.32;
     p.alpha = ease(p.alpha, aGoal, 180);
     // Greying over a quarter second; an unlock fills in its own way
     if (!p.unlockT0) p.grey = ease(p.grey, p.locked ? 1 : 0, 250);
     else if (now - p.unlockT0 > UNLOCK_MS) { p.unlockT0 = null; p.grey = 0; }
-    if (p.tw || Math.abs(rGoal - p.r) > 0.2 || p.stride > 0.01 || Math.abs(p.hov - (lifts ? 1 : 0)) > 0.01 || Math.abs(p.alpha - aGoal) > 0.01 || p.wave > 0.01 || p.look > 0.01 || p.bk >= 0 || (p.lockT0 && now - p.lockT0 < LOCK_MS) || p.unlockT0 || (p.shakeT0 && now - p.shakeT0 < SHAKE_MS) || now - p.born < RISE_MS) busy = true;
+    if (p.tw || Math.abs(rGoal - p.r) > 0.2 || p.stride > 0.01 || Math.abs(p.hov - (lifts ? 1 : 0)) > 0.01 || Math.abs(p.alpha - aGoal) > 0.01 || p.wave > 0.01 || (p.lockT0 && now - p.lockT0 < LOCK_MS) || p.unlockT0 || (p.shakeT0 && now - p.shakeT0 < SHAKE_MS) || now - p.born < RISE_MS) busy = true;
   }
   if (busy) treeNeedsPaint = true;
 }
@@ -91,9 +84,7 @@ function drawPerson(p, now, { lock = true, lockOnly = false } = {}) {
   // The tree is at the ring's centre: `back` 1 for one seen from behind, -1
   // from the front; `side` above 0 for one standing to the right, who looks
   // left, towards it
-  // Turned towards the viewer a moment while beckoning. Seen from where the
-  // lens is: from behind once it has gone round behind them
-  const lk = p.look ?? 0, rel = p.a - (lensA ?? 0), back = lerp(Math.cos(rel), -1, lk), side = Math.sin(rel) * (1 - lk);
+  const rel = p.a - (lensA ?? 0), back = Math.cos(rel), side = Math.sin(rel);
   const t = now / 1000, seed = p.seed % 1000;
   const breathe = reduceMotion ? 0 : Math.sin(t * (TAU / (3.9 + (seed % 7) * 0.12)) + seed) * 0.009 * h;
   const bob = p.stride * Math.abs(Math.sin((p.walk / (h * 0.36)) * Math.PI)) * 0.045 * h;
@@ -223,11 +214,9 @@ function padlock(p, h, now, k) {
   const shake = p.shakeT0 && now - p.shakeT0 < SHAKE_MS ? Math.sin(((now - p.shakeT0) / SHAKE_MS) * Math.PI * 6) * 0.28 * (1 - (now - p.shakeT0) / SHAKE_MS) : 0;
   // Breathing with the person under it, a slow float
   const float = reduceMotion ? 0 : Math.sin(now / 900 + p.seed) * h * 0.012;
-  // Beckoning, it bobs up and back, and catches the light
-  const glint = beckonEnv(p.bk ?? -1);
   // Coming to need a sign-in, it drops onto them from above and bounces
   const fall = p.lockT0 && now - p.lockT0 < LOCK_MS ? (now - p.lockT0) / LOCK_MS : 1, drop = (1 - easeOutBounce(fall)) * h * 0.7;
-  const w = h * 0.17, bh = h * 0.135, y0 = h * 1.12 + float + k * h * 0.45 + drop + Math.sin(Math.PI * clamp((p.bk ?? 0) * 2, 0, 1)) * glint * h * 0.09;
+  const w = h * 0.17, bh = h * 0.135, y0 = h * 1.12 + float + k * h * 0.45 + drop;
   ctx.save();
   ctx.translate(0, y0);
   ctx.rotate(shake + k * 0.5);
@@ -245,110 +234,14 @@ function padlock(p, h, now, k) {
   roundRect(-w / 2, -bh / 2 - h * 0.012, w, bh, r); ctx.fill();
   ctx.fillStyle = col("tape");
   roundRect(-w / 2, -bh / 2, w, bh, r); ctx.fill();
-  ctx.fillStyle = `rgba(255,250,232,${(0.35 + glint * 0.45).toFixed(3)})`;
+  ctx.fillStyle = "rgba(255,250,232,0.35)";
   roundRect(w * 0.12, -bh / 2 + bh * 0.15, w * 0.3, bh * 0.7, r * 0.6); ctx.fill();
   ctx.fillStyle = col("tapeInk");
   ctx.beginPath(); ctx.arc(0, bh * 0.08, h * 0.02, 0, TAU); ctx.fill();
   ctx.fillRect(-h * 0.008, -bh * 0.28, h * 0.016, bh * 0.36);
   ctx.restore();
 }
-// ---------- An invitation -------------------------------------------------------------------------
-// Until someone has been chosen once in this browser, the people say they
-// can be. Once the garden has grown, each in turn round the ring, from the
-// one in front, a ring of light opens on the lawn under them and they turn
-// to the viewer and wave (one who needs a sign-in has their padlock glint),
-// and again every few seconds while the pointer is on no one. A line under
-// the lawn says it in words. Under the pointer, the grass under someone
-// glows and a band of light runs from them to the tree: what they look at.
-// Once someone is chosen, none of it plays again, but the glow and the band.
-const MET_KEY = "vibegarden:met", BECKON_GAP = 650, BECKON_LEN = 1500, BECKON_EVERY = 11000, BECKON_REST = 3500;
-let met = (() => { try { return localStorage.getItem(MET_KEY) === "1"; } catch { return false; } })();
-let beckonQuiet = 0;
-function meet() {
-  if (met) return;
-  met = true;
-  try { localStorage.setItem(MET_KEY, "1"); } catch {}
-  for (const p of garden?.people ?? []) p.bk = -1;
-  positionHint();
-}
-// Where this person is in the invitation now: 0 to 1 while it is theirs,
-// else -1
-function beckonOf(p, now) {
-  const g = garden;
-  if (met || !gardenView || reduceMotion || !g || sheet) return -1;
-  const base = Math.max(Math.max(...g.people.map((q) => q.born)) + RISE_MS + 900, beckonQuiet + BECKON_REST);
-  if (now < base) return -1;
-  const front = frontPerson(), order = g.people.slice().sort((a, b) => ((a.a - front.a + TAU) % TAU) - ((b.a - front.a + TAU) % TAU)).indexOf(p);
-  const t = ((now - base) % BECKON_EVERY) - order * BECKON_GAP;
-  return t >= 0 && t <= BECKON_LEN ? t / BECKON_LEN : -1;
-}
-const beckonEnv = (u) => (u < 0 ? 0 : Math.sin(Math.PI * Math.min(1, u * 1.6)) * (u < 0.62 ? 1 : 1 - (u - 0.62) / 0.38));
-// On the lawn, under everyone, before anyone is drawn: the rings of light,
-// the glow under someone pointed at, and their band of light to the tree
-function drawBeckons(now) {
-  const g = garden, h = g.h;
-  ctx.save();
-  worldTransform();
-  for (const p of g.people) {
-    const glow = Math.max(p.hov * (gardenView ? 1 : 0.6), beckonEnv(p.bk));
-    if (glow < 0.01 && p.bk < 0) continue;
-    const r = p.r ?? g.R, rel = p.a - (lensA ?? 0), P = { x: Math.sin(rel) * r, y: -Math.cos(rel) * r };
-    ctx.save();
-    ctx.globalAlpha *= p.alpha * peopleK;
-    ctx.scale(1, ISO);
-    // The band of light from them to the tree's foot
-    if (p.hov > 0.01 && gardenView) {
-      const d = Math.hypot(P.x, P.y) || 1, ux = -P.x / d, uy = -P.y / d, nx = -uy, ny = ux, w = Math.min(h * 1.1, d * 0.4);
-      const a = { x: P.x + ux * h * 0.18, y: P.y + uy * h * 0.18 }, b = { x: ux * h * 0.3, y: uy * h * 0.3 };
-      const band = ctx.createLinearGradient(a.x, a.y, b.x, b.y);
-      band.addColorStop(0, col("beckon", 0.42 * p.hov)); band.addColorStop(1, col("beckon", 0));
-      ctx.fillStyle = band;
-      ctx.beginPath();
-      ctx.moveTo(a.x + nx * h * 0.12, a.y + ny * h * 0.12);
-      ctx.lineTo(b.x + nx * w, b.y + ny * w);
-      ctx.lineTo(b.x - nx * w, b.y - ny * w);
-      ctx.lineTo(a.x - nx * h * 0.12, a.y - ny * h * 0.12);
-      ctx.closePath(); ctx.fill();
-    }
-    // The glow on the grass under them
-    if (glow > 0.01) {
-      const halo = ctx.createRadialGradient(P.x, P.y, 0, P.x, P.y, h * 0.5);
-      halo.addColorStop(0, col("beckon", 0.55 * glow)); halo.addColorStop(0.6, col("beckon", 0.22 * glow)); halo.addColorStop(1, col("beckon", 0));
-      ctx.fillStyle = halo;
-      ctx.beginPath(); ctx.arc(P.x, P.y, h * 0.5, 0, TAU); ctx.fill();
-    }
-    // Two rings of light opening outwards, one after the other
-    if (p.bk >= 0) {
-      ctx.lineWidth = h * 0.035;
-      for (const lag of [0, 0.28]) {
-        const u = clamp((p.bk - lag) / 0.72, 0, 1);
-        if (u <= 0 || u >= 1) continue;
-        ctx.strokeStyle = col("beckon", 0.8 * (1 - u) * Math.min(1, u * 5));
-        ctx.beginPath(); ctx.arc(P.x, P.y, h * (0.28 + 0.62 * easeOutCubic(u)), 0, TAU); ctx.stroke();
-      }
-    }
-    ctx.restore();
-  }
-  ctx.restore();
-}
-// The line under the lawn that says what a click does, until someone is
-// chosen; under the lowest plank where one reaches below the lawn
 const COARSE = matchMedia("(pointer: coarse)").matches;
-const gardenHint = (() => {
-  const p = el("p", "garden-hint");
-  p.setAttribute("aria-hidden", "true");
-  p.innerHTML = '<svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path d="M4 2.5v10l2.6-2.4 1.8 4 1.7-.8-1.8-3.9H12z" fill="currentColor"/></svg>';
-  p.append(document.createTextNode(COARSE ? "Tap someone to see the app as they see it" : "Click someone to see the app as they see it"));
-  stage.append(p);
-  return p;
-})();
-function positionHint(bottom = 0) {
-  const on = !!garden && gardenView && !met;
-  gardenHint.classList.toggle("on", on && performance.now() > Math.max(...(garden?.people ?? []).map((q) => q.born ?? Infinity)) + RISE_MS);
-  if (!on) return;
-  const q = toScreen(0, -garden.lawnR * ISO - garden.thick * 1.3);
-  gardenHint.style.transform = `translate(${q.x.toFixed(1)}px,${Math.max(q.y + 12, bottom + 10).toFixed(1)}px) translateX(-50%)`;
-}
 
 function roundRect(x, y, w, h, r) {
   ctx.beginPath();
@@ -362,9 +255,8 @@ function roundRect(x, y, w, h, r) {
 // ---------- Planks --------------------------------------------------------------------------------
 // Under each person, their user on a plank over their state: a button into
 // their view, or, for one who needs a sign-in, into the sign-in; under the
-// pointer, a line under it says what a click does. Round everyone every
-// plank shows; in a person's view only the plank of someone the pointer is
-// over (viewer.css). Built again only when the people change, so a
+// pointer, a line under it says what a click does. Only the plank under
+// the pointer shows (viewer.css). Built again only when the people change, so a
 // snapshot keeps focus
 function renderSigns() {
   const box = $("signs");
@@ -398,8 +290,7 @@ function renderSigns() {
 }
 function positionSigns() {
   positionTapes();
-  if (!garden) { positionHint(); return; }
-  let bottom = 0;
+  if (!garden) return;
   for (const s of $("signs").children) {
     const p = garden.people.find((q) => q.user === s.dataset.user);
     if (!p) continue;
@@ -407,8 +298,5 @@ function positionSigns() {
     s.classList.toggle("here", hereOnly(p));
     const at = ringAt(p.a, p.r ?? garden.R), q = toScreen(at.x, at.y - garden.h * 0.04);
     s.style.transform = `translate(${q.x.toFixed(1)}px,${(q.y + 4).toFixed(1)}px) translateX(-50%)`;
-    // A plank near the middle, where the line goes, keeps it below
-    if (Math.abs(q.x - toScreen(0, 0).x) < 160) bottom = Math.max(bottom, q.y + 4 + s.offsetHeight);
   }
-  positionHint(bottom);
 }

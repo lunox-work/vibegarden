@@ -4,8 +4,7 @@
 // A signed-in user's journey with no sign-in saved, or with one that no
 // longer gets in (role.signin "none" or "out", from signinOf in
 // src/pictures.mjs), is asked for once. Round the one tree its person
-// stands greyed out with a padlock (people.js), and a small Sign in stands
-// over the padlock; inside that journey's view the ask stands over the
+// stands greyed out with a padlock (people.js). In that journey the ask stands over the
 // tree, with what it needs said under it. Behind it the canvas takes no
 // pointer and the labels no focus (input.js); search still
 // opens every page.
@@ -139,29 +138,19 @@ function renderTapes() {
   }
   positionTapes();
 }
-// Round the tree, over the padlock of each person who needs a sign-in, for
-// the journey they stand for; inside a journey's view that needs one, over
-// its tree, sized by how wide the tree is on screen
+// Position the sign-in prompt over the active journey's tree.
 function positionTapes() {
   if (!garden) return;
   for (const box of tapesBox.children) {
-    const name = box.dataset.role, p = gardenPerson(name);
-    const on = gardenView ? !!p && p.locked && p.role === name : name === role && !!model && !model.empty;
+    const on = box.dataset.role === role && !!model && !model.empty;
     box.hidden = !on;
     if (!on) continue;
-    let mid, w;
-    if (gardenView) {
-      const at = ringAt(p.a, p.r ?? garden.R), q = toScreen(at.x, at.y + garden.h * (1.12 + p.hov * 0.075) + garden.h * 0.2);
-      mid = { x: q.x, y: q.y - 16 };
-      w = 140;
-    } else {
-      const span = model.bounds;
-      mid = toScreen((span.minX + span.maxX) / 2, span.maxY * 0.52);
-      w = clamp((span.maxX - span.minX) * cam.k * 0.92, 96, 720);
-    }
+    const span = model.bounds;
+    const mid = toScreen((span.minX + span.maxX) / 2, span.maxY * 0.52);
+    const w = clamp((span.maxX - span.minX) * cam.k * 0.92, 96, 720);
     box.style.setProperty("--w", `${w.toFixed(1)}px`);
     box.style.transform = `translate(${mid.x.toFixed(1)}px,${mid.y.toFixed(1)}px)`;
-    box.classList.toggle("small", gardenView || w < 300);
+    box.classList.toggle("small", w < 300);
     box.classList.remove("tiny");
   }
 }

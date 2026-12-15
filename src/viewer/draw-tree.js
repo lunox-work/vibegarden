@@ -78,25 +78,20 @@ function draw(now) {
   try { swayStep(now); } finally { model = shown; }
   if (drawn !== shown) followPoints(drawn);
   const t0 = performance.now();
-  // Round the tree, everyone sees it quietly: no labels, nodes or veins
-  try { drawTreeLayers(now, drawn, { quiet: inGarden && gardenView, ground: !inGarden, roots: !inGarden, found: inGarden && gardenView }); } finally { model = shown; }
+  try { drawTreeLayers(now, drawn, { ground: !inGarden, roots: !inGarden }); } finally { model = shown; }
   // A reshape's frames are dearer than the tree at rest: they don't count
   if (drawn === shown) swayCostNote(performance.now() - t0);
-  // A view changing: the last view fading over the new one
-  if (povFx) drawPov(now);
   if (inGarden) drawGardenFront(now);
   else drawPlacardAlone(now);
   renderStones();
   // Labels come in once the view has landed
   if (!reshapeFx && !bedFx && front(now) >= model.maxArc && !pointsShown) showPoints();
 }
-// One tree. Quiet, as everyone round it sees it: its wood and leaves,
-// without the route veins, nodes or anything a pointer or a selection puts
-// on it. On the garden's lawn the ground is seen from above, so no roots
+// On the garden's lawn the ground is seen from above, so no roots
 // show under it. Drawn in layers (drawTreeLayers, nursery.js), a pass may
 // leave out the ground and the bed under it, its wood and leaves, or what
 // is drawn over it all (marks)
-function drawTree(now, { quiet = false, ground = true, roots = true, shadow = true, found = false, bed = true, wood = true, marks = true } = {}) {
+function drawTree(now, { quiet = false, ground = true, roots = true, shadow = true, bed = true, wood = true, marks = true } = {}) {
   const fr = front(now);
   findStep(now);
   ctx.globalAlpha = 1;
@@ -127,12 +122,6 @@ function drawTree(now, { quiet = false, ground = true, roots = true, shadow = tr
     drawTraffic(fr, px);
     drawSelection(px);
     drawStops(vf, px);
-  }
-  // Round the tree, the way up to each page search finds, so a search
-  // shows where its pages stand while everyone looks on
-  if (quiet && found) {
-    const ways = foundWays(), clock = findClock(ways, px);
-    for (const n of ways) { const s = findOf(n.page); drawWay(n, s.a, s.t0, now, px, clock); }
   }
 }
 

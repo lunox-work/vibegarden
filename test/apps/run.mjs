@@ -223,9 +223,8 @@ export async function runApp(t, app) {
     page.on("pageerror", (e) => errors.push(e.message));
     await page.goto(`${garden}/`);
     // A page's button, whether its label shows on the tree or, for a page
-    // on a sapling past its first, once the sapling is up close; a page only
-    // another journey has is pale wood with none
-    const own = '.pt:not([data-id^="absent:"])';
+    // on a sapling past its first, once the sapling is up close.
+    const own = '.pt';
     const labels = await page.waitForFunction(([n, own]) => document.querySelectorAll(own).length === n && document.querySelectorAll(own).length, [pagesOf(graph, "guest").length, own], { timeout: 30000 }).then((h) => h.jsonValue(), () => null);
     const drawn = await page.evaluate(() => {
       const c = document.getElementById("tree");
@@ -269,6 +268,7 @@ export async function runApp(t, app) {
           try {
             const theirs = await fresh.newPage();
             await theirs.goto(`${garden}/`);
+            await theirs.getByRole("combobox", { name: "Journey", exact: true }).selectOption(who, { timeout: 30000 });
             await theirs.locator(`.tape[data-role="${who}"] .tape-go`).click({ timeout: 30000 });
             const sheet = theirs.locator(".sheet");
             const frame = await (await theirs.locator(".sheet-frame").elementHandle({ timeout: 15000 })).contentFrame();

@@ -14,7 +14,7 @@ function applyGraph(next) {
   const moved = userMovedCamera;
   // A tree still growing in keeps growing, with the new pages in it
   const growing = !reshapeFx && performance.now() - growStart < GROW_MS, grew = growStart;
-  const rolesBefore = JSON.stringify(graph.roles), alone = !garden;
+  const rolesBefore = JSON.stringify(graph.roles);
   graph = next;
   liveKey = graphKey(next);
   deriveHeadline();
@@ -24,16 +24,6 @@ function applyGraph(next) {
   // The journey on screen gone: start over on another, as a switch would
   if (!graph.roles.some((r) => r.name === role)) setRole(openingJourney());
   else refreshRole({ from, camFrom, moved, growing, grew, rolesChanged: JSON.stringify(graph.roles) !== rolesBefore });
-  // A second journey came in (a visitor was sent to sign in, so Member
-  // joined, needing a sign-in): out to everyone round the tree, where the
-  // viewer would have opened, unless the person is busy in the tree
-  if (alone && garden && mode === "tree" && !selected && !moved) leaveTree();
-  // The tree may have grown: the camera glides to where everyone round it
-  // fits, carrying on from any move under way
-  if (gardenView && mode === "tree" && !userMovedCamera && !reshapeFx) {
-    const now = camAnim ? camGoal(camAnim) : cam, goal = restView(now);
-    if (Math.abs(goal.x - now.x) * goal.k > 0.5 || Math.abs(goal.y - now.y) * goal.k > 0.5 || Math.abs(Math.log(goal.k / now.k)) > 1e-3) flyTo(goal, 700);
-  }
   renderHeadline();
   if (trafficOn) renderTraffic();
   retryHashOpen();

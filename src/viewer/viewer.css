@@ -49,15 +49,13 @@ select,input{border:1px solid var(--line);background:var(--field);padding:7px 10
 .stone-words{position:absolute;left:0;top:14px;translate:-50% 0;white-space:nowrap;font-family:var(--sans);font-size:12.5px;line-height:1;color:var(--ink);-webkit-text-stroke:3.5px var(--paper-2);paint-order:stroke fill;text-shadow:0 0 6px var(--paper-2);opacity:0;visibility:hidden;transition:opacity .15s ease,visibility 0s linear .15s}
 .stone:is(.hot,:focus-visible) .stone-words{opacity:1;visibility:visible;transition:opacity .15s ease}
 .stone:focus-visible .stone-words{outline:2px dashed var(--accent);outline-offset:4px;border-radius:3px}
-.app[data-view=garden] .stones,.app[data-mode=replay] .stones{visibility:hidden}
-/* The garden view (garden.js): every tree at once, no page labels; signs
-   name each plot's user and each tree's state, and a tree's sign flies in */
-.app[data-view=garden] .points{opacity:0;visibility:hidden;transition:opacity .2s ease,visibility 0s linear .2s}
+.app[data-mode=replay] .stones{visibility:hidden}
+/* The people around the active tree (garden.js). */
 .signs{position:absolute;inset:0;z-index:2;pointer-events:none;transition:opacity .3s ease}
 .app[data-mode=replay] .signs,.app[data-tree-moving] .signs{opacity:0;visibility:hidden;transition:opacity .2s ease,visibility 0s linear .2s}
-/* In a person's view only the plank of someone under the pointer shows */
-.app:not([data-view=garden]) .sign.person:not(.hot){opacity:0;visibility:hidden;transition:opacity .15s ease,visibility 0s linear .15s}
-.app:not([data-view=garden]) .sign.person.hot{transition:opacity .15s ease,translate .15s ease}
+/* Only the plank under the pointer shows */
+.app .sign.person:not(.hot){opacity:0;visibility:hidden;transition:opacity .15s ease,visibility 0s linear .15s}
+.app .sign.person.hot{transition:opacity .15s ease,translate .15s ease}
 .sign{position:absolute;left:0;top:0;white-space:nowrap;font-family:var(--sans);line-height:1}
 .sign.person{pointer-events:auto;display:flex;flex-direction:column;align-items:center;gap:3px;border:0;padding:2px 4px;border-radius:4px;background:transparent;cursor:pointer}
 .sign-who{padding:4px 9px 3px;border-radius:3px;font-size:10px;font-weight:600;letter-spacing:.14em;text-transform:uppercase;color:var(--on-ink);background:color-mix(in srgb,var(--ink-2) 78%,#7d6b57);box-shadow:0 1px 0 color-mix(in srgb,var(--ink) 30%,transparent);transition:background-color .2s ease}
@@ -77,13 +75,6 @@ select,input{border:1px solid var(--line);background:var(--field);padding:7px 10
 .sign.person.locked:is(.hot,:focus-visible) .sign-who{background:var(--ink-2)}
 @media(hover:hover){.sign.person{transition:translate .15s ease}.sign.person.hot{translate:0 -2px}}
 /* Until someone is chosen: a line under the lawn saying what a click does */
-.garden-hint{position:absolute;left:0;top:0;margin:0;display:flex;align-items:center;gap:6px;white-space:nowrap;font-size:13px;font-style:italic;letter-spacing:.01em;color:var(--muted);pointer-events:none;opacity:0;transition:opacity .6s ease;z-index:3}
-.garden-hint svg{flex:none;color:var(--ink-2);animation:hint-nudge 2.4s ease-in-out infinite}
-.garden-hint.on{opacity:1}
-.app[data-tree-moving] .garden-hint{opacity:0;transition:opacity .2s ease}
-.app:not([data-view=garden]) .garden-hint,.app[data-mode=replay] .garden-hint{display:none}
-@keyframes hint-nudge{0%,60%,100%{transform:translate(0,0)}75%{transform:translate(-2px,-2px)}85%{transform:translate(0,0) scale(.88)}}
-@media(prefers-reduced-motion:reduce){.garden-hint svg{animation:none}}
 /* Tape round a journey that needs a sign-in (tape.js): the tape itself is
    on the canvas, on the ground round the tree; over the tree, one Sign in.
    The box takes no pointer, so the garden still pans and a tree is still
@@ -112,11 +103,6 @@ select,input{border:1px solid var(--line);background:var(--field);padding:7px 10
    it would cover a tree's sign). Without a host there is no button: the
    tape on the ground says it, and the command is inside the tree */
 .tape.tiny .tape-ask{display:none}
-.app[data-view=garden] .tape.small .tape-ask{padding:5px 7px;border-radius:999px;gap:4px}
-.app[data-view=garden] .tape.small .tape-ask:has(.tape-say:not(:empty)){border-radius:12px;padding:7px 9px}
-.app[data-view=garden] .tape.small:not(.open) .tape-ask:has(.mend-line){display:none}
-.app[data-view=garden] .tape.small .tape-why,.app[data-view=garden] .tape.small .tape-use{display:none}
-.app[data-view=garden] .tape.small .tape-go{padding:5px 14px;font-size:12.5px}
 .tape-use{padding:5px 12px;font-size:12.5px}
 /* The sign-in sheet (sheet.js): the app's own sign-in page in a frame over
    the garden, with the separate window as the quiet way out */
@@ -138,7 +124,7 @@ select,input{border:1px solid var(--line);background:var(--field);padding:7px 10
 @media(max-width:520px){.sheet{width:calc(100% - 12px);height:calc(100% - 72px);border-radius:14px}}
 @media(prefers-reduced-motion:reduce){.sheet{animation:none}.sheet-say.waiting::before{animation:none}}
 /* Behind the tape the open tree's labels step back */
-.app[data-taped]:not([data-view=garden]) .points{opacity:.55}
+.app[data-taped] .points{opacity:.55}
 @media(prefers-reduced-motion:reduce){.tape,.tape.going{animation:none}.tape-say.waiting::before{animation:none}}
 .app .stage.dragging{cursor:grabbing}
 /* The paper glow and grain sit on the app, not the stage, so they stay put
@@ -262,22 +248,21 @@ select,input{border:1px solid var(--line);background:var(--field);padding:7px 10
 .where .home:active{transform:scale(.94)}
 @media(hover:hover){.where .home:hover{background:var(--hover)}}
 #replayTitle{font-family:var(--sans);font-size:17px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-/* Where you are: the whole garden, the journey, the open page. A place you
-   can go back to is a quiet button; where you are is ink */
+/* The page title and its way back to the journey’s sitemap. */
 .where-trail{display:contents}
 .crumb{flex:0 1 auto;min-width:0;border:0;background:transparent;color:var(--muted);font-family:var(--sans);font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding:6px 8px;margin:0 -4px;border-radius:7px;transition:background-color .15s ease,color .15s ease}
 button.crumb{cursor:pointer}
 button.crumb:active{transform:scale(.97)}
 @media(hover:hover){button.crumb:hover{background:var(--hover);color:var(--ink)}}
 .crumb.here{color:var(--ink);font-weight:500}
-/* A person with several states: the state in the trail is a choice */
-.crumb-state{appearance:none;-webkit-appearance:none;border:0;margin:0;padding:1px 16px 1px 4px;border-radius:5px;font:inherit;color:inherit;cursor:pointer;background:var(--chevron) no-repeat right 3px center/9px 6px;transition:background-color .15s ease}
+/* Switch journeys from the fitted tree. */
+.crumb-state{max-width:100%;appearance:none;-webkit-appearance:none;border:0;margin:0;padding:1px 16px 1px 4px;border-radius:5px;font:inherit;color:inherit;cursor:pointer;background:var(--chevron) no-repeat right 3px center/9px 6px;transition:background-color .15s ease}
 .crumb-state:hover,.crumb-state:focus-visible{background-color:var(--hover)}
 .crumb.here:has(.crumb-state){overflow:visible}
 .sep{flex:none;width:12px;height:12px;fill:none;stroke:var(--muted);stroke-width:1.4;stroke-linecap:round;stroke-linejoin:round;opacity:.7}
 .crumb .mid{margin:0 .28em 0 .12em}
 .where .crumb{max-width:240px}
-/* Inside a tree, beside Sitemap: one pill, the way out first */
+/* The trail on the tree, beside the Changes button. */
 .trail{display:flex;align-items:center;gap:6px;min-width:0;height:36px;padding:0 10px 0 4px;border:1px solid var(--line);border-radius:999px;background:var(--panel);box-shadow:0 8px 20px -14px color-mix(in srgb,var(--shade) 60%,transparent);opacity:0;transform:translateX(-8px);visibility:hidden;transition:opacity .22s ease,transform .26s var(--ease-out),visibility 0s linear .26s}
 .trail.on{opacity:1;transform:none;visibility:visible;transition:opacity .26s ease .08s,transform .32s var(--ease-out) .08s,visibility 0s}
 .trail .crumb{font-size:12.5px;padding:5px 9px;margin:0;border:0;border-radius:999px;background:transparent;box-shadow:none}

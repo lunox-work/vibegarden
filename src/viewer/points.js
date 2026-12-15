@@ -180,7 +180,7 @@ const SIDE_KEEP = 7;
 // back, never jumping across its node in plain view
 const SIDE_FADE_MS = 130;
 // Labels a person can see: the tree's own, not the garden's view or an open page
-const labelsInView = () => pointsShown && mode === "tree" && !gardenView;
+const labelsInView = () => pointsShown && mode === "tree";
 function sideOf(b, left) {
   // Only a side someone saw is kept
   b._side = labelsInView() ? left : undefined;

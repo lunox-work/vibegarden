@@ -43,8 +43,7 @@ const plural = (n, one, many = one + "s") => `${n} ${n === 1 ? one : many}`;
 const WOOD = { twig: [128, 112, 90], bark: [92, 78, 63], old: [58, 49, 41] };
 
 const stage = $("stage"), canvas = $("tree");
-// What every part draws on: the stage's canvas, or for a moment a layer of
-// the garden's (garden.js) that is laid over it faded
+// Draw on the stage, or on a layer while an open stone transitions.
 let ctx = canvas.getContext("2d");
 const pointsLayer = $("points");
 let W = 0, H = 0, DPR = 1;

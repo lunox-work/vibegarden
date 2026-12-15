@@ -11,19 +11,8 @@
 // the origin, as it always has for one tree. The people themselves are
 // drawn, walked and labelled in people.js
 let garden = null;
-// Which view: everyone round the tree, or one person's view of it
-let gardenView = false;
-// The person a pointer is over, and when the camera's flight out ends
-let gardenHot = null, gardenFlight = 0;
-let gardenCanvas = null;
-// Another journey in front of everyone: the last view's tree drawn over the
-// new one, fading, while the new one's leaves grow in
-let povFx = null;
-// The person last asked to sign in: once they get in, their view opens
-let gardenAsked = null;
-const POV_MS = reduceMotion ? 0 : 650;
+let gardenHot = null;
 const TREE_LABEL = canvas.getAttribute("aria-label");
-const GARDEN_LABEL = "Your app's sitemap as one tree, with a person round it for each view of it";
 // The ground is seen from above at an angle: its depth half its width
 const ISO = 0.5;
 // The lens: the angle round the tree the lawn is seen from, and its turn
@@ -85,12 +74,12 @@ function groundReach(m) {
 function layoutGarden() {
   if (!oneTree() || !model) {
     garden = null;
-    setGardenView(false);
+    setGardenHot(null);
     renderSigns();
     return;
   }
   // The people and the lawn are sized by the whole tree, whichever shows
-  const shown = treeModel(), tree = shown.whole ? shown : buildTree(role, null, null, true);
+  const tree = buildTree(role, null, null, true);
   const now = moveStart(), users = gardenUsers(), old = garden?.people ?? [], fresh0 = !garden;
   const open = graph.roles.find((r) => r.name === role);
   if (open) lastState.set(journeyUser(open), role);
@@ -105,7 +94,7 @@ function layoutGarden() {
   const lawnR = R + h * 1.15;
   const people = users.map((u, i) => {
     const was = old.find((p) => p.user === u.user);
-    const p = was ?? { user: u.user, seed: hash(u.user), born: null, a: null, r: null, tw: null, walk: 0, stride: 0, hov: 0, wave: 0, look: 0, bk: -1, alpha: 1, grey: null, unlockT0: null, shakeT0: null };
+    const p = was ?? { user: u.user, seed: hash(u.user), born: null, a: null, r: null, tw: null, walk: 0, stride: 0, hov: 0, wave: 0, alpha: 1, grey: null, unlockT0: null, shakeT0: null };
     p.roles = u.roles.map((r) => r.name);
     p.slot = i;
     p.role = personRole(p);
@@ -150,13 +139,6 @@ function layoutGarden() {
   // A first garden: people rise out of the lawn one after another as the
   // wood reaches the crown; one who joins later rises at once
   for (const p of people) if (p.born == null) p.born = fresh ? growStart + GROW_MS * 0.55 + p.slot * 150 : now;
-  // One who was asked to sign in and now gets in: their view opens once
-  // the colour has come in
-  for (const p of people) if (p.unlocked && gardenAsked === p.user) {
-    gardenAsked = null;
-    clearTimeout(layoutGarden.later);
-    layoutGarden.later = setTimeout(() => { if (garden && mode === "tree" && gardenView && !gardenPerson(p.role)?.locked) enterTree(p.role); }, reduceMotion ? 0 : 1050);
-  }
   renderSigns();
 }
 // A person walks round the ring to angle goal, the short way, over a time
@@ -188,22 +170,6 @@ function stepLens(now) {
   return true;
 }
 
-// What everyone's view frames: the lawn, the people and the tree, in the
-// tree's units, and the room kept round it in screen pixels (planks under
-// the people in front)
-function gardenBox() {
-  if (!garden) return model && !model.empty ? treeBox() : null;
-  const m = treeModel(), g = garden, top = m && !m.empty ? m.bounds.maxY : g.h * 4;
-  const b = { minX: -g.lawnR, maxX: g.lawnR, minY: -g.lawnR * ISO - g.thick - 4, maxY: Math.max(top, g.R * ISO + g.h * 1.4) };
-  return { b, top: 34, side: free.x1 - free.x0 < 520 ? 8 : 30, bottom: 44 };
-}
-function gardenFit() {
-  if (!garden) return fitView();
-  const fw = free.x1 - free.x0, fh = free.y1 - free.y0;
-  const { b, top: padTop, side: padSide, bottom: padBottom } = gardenBox();
-  const k = clamp(Math.min((fw - padSide * 2) / (b.maxX - b.minX), (fh - padTop - padBottom) / (b.maxY - b.minY)), 0.04, 2.2);
-  return centreAt({ x: (b.minX + b.maxX) / 2, y: (b.minY + b.maxY) / 2 }, (free.x0 + free.x1) / 2, (free.y0 + padTop + free.y1 - padBottom) / 2, k);
-}
 // In a person's view the tree is fitted with the person looking at it, who
 // stands at the foot of the frame, where the lens has gone round to
 function personBounds(b) {
@@ -223,16 +189,17 @@ function personAt(sx, sy) {
   }
   return null;
 }
-// Whether a screen point is on the tree (its crown and trunk), for a click
-// into the view of the person in front
-function onTree(sx, sy) {
-  if (!model || model.empty) return false;
-  const b = model.bounds, lo = toScreen(b.minX, 0), hi = toScreen(b.maxX, b.maxY);
-  return sx >= lo.x && sx <= hi.x && sy >= hi.y && sy <= lo.y;
+// Switching journeys turns the lens and reshapes the tree in one move.
+function enterTree(name) {
+  if (name === role) return;
+  noteAddress(true);
+  keepJourney(name);
+  setGardenHot(null);
+  setRole(name, { keep: true, from: onScreen() });
+  const left = lensTw ? lensTw.t0 + lensTw.dur - moveStart() : 0;
+  flyTo(fitView, left > 200 ? left : undefined);
 }
-// The person whose view is open, in their view: a pointer over them shows
-// their plank, and nothing more, since a click on them changes nothing
-const hereOnly = (p) => !gardenView && p === frontPerson();
+const hereOnly = (p) => p === frontPerson();
 function setGardenHot(p) {
   if (p === gardenHot) return;
   gardenHot = p;
@@ -241,106 +208,15 @@ function setGardenHot(p) {
   treeNeedsPaint = true;
 }
 
-// keep: the caller builds the tree for the new view itself (enterTree)
-function setGardenView(on, { keep = false } = {}) {
-  on = on && !!garden;
-  app.dataset.view = on ? "garden" : "tree";
-  canvas.setAttribute("aria-label", on ? GARDEN_LABEL : TREE_LABEL);
-  if (on === gardenView) return;
-  gardenView = on;
-  setGardenHot(null);
-  if (on) {
-    // Nothing on the tree is in hand while everyone shows
-    setHotSection(null);
-    focusSec = null;
-    hidePeek();
-    if (selected) select(null);
-  }
-  // Everyone sees the whole tree, a person their own: move into it
-  if (!keep && garden && model && model.whole !== on) {
-    const from = onScreen(), old = model;
-    model = buildModel(role);
-    buildSections();
-    syncPoints(old);
-    hotSec = null; focusSec = null; secFlash = null; selFx = null;
-    changeShape(from);
-    positionPoints({ decide: !camAnim });
-  }
-  renderTrail();
-  positionTapes();
-  noteAddress();
-  treeNeedsPaint = true;
-}
-// Into the tree as one person sees it: the lens goes round behind them
-// (setRole lays the garden out again, which turns it) and in over their
-// shoulder as the tree changes to their view, in one move of one length
-function enterTree(name) {
-  meet();
-  noteAddress(true);
-  keepJourney(name);
-  if (name !== role) {
-    const from = onScreen();
-    setGardenView(false, { keep: true });
-    setRole(name, { keep: true, from });
-  } else setGardenView(false);
-  userMovedCamera = false;
-  const left = lensTw ? lensTw.t0 + lensTw.dur - moveStart() : 0;
-  flyTo(fitView, left > 200 ? left : undefined);
-}
-// Out to everyone round the tree, from wherever the lens is
-function leaveTree() {
-  if (!garden) return;
-  // A stone open: back to the tree first, then out (nursery.js)
-  if (bedOpen) { closeBed({ then: leaveTree }); return; }
-  noteAddress(true);
-  setGardenView(true);
-  userMovedCamera = false;
-  flyTo(gardenFit);
-  gardenFlight = performance.now() + (camAnim?.dur ?? 0);
-}
 // A person clicked: their view, or, for one who needs a sign-in, the
 // sign-in (tape.js) after the padlock shakes
 function choosePerson(p) {
   if (!p) return;
-  meet();
-  if (!p.locked) { setGardenHot(null); enterTree(p.role); return; }
+  enterTree(p.role);
+  if (!p.locked) return;
   p.shakeT0 = performance.now();
-  gardenAsked = p.user;
   treeNeedsPaint = true;
   askSignin(p.role);
-}
-
-// ---------- Another journey in front of everyone -------------------------------------------------
-// The whole tree keeps its shape: the last view is drawn over the new one on
-// a layer, fading, while the new view's leaves grow in from their bases
-function startPov(from) {
-  if (!POV_MS || !from || from.empty) { povFx = null; return; }
-  povFx = { from, t0: performance.now() };
-  // Bare, with no outlines ahead of the green (leafStart, leaves.js)
-  for (const n of model.branches) leafState.set(n.page.id, { g: 0, o: 0, grow: growStart, loadT0: null, path: n.page.path, lead: false });
-}
-function drawPov(now) {
-  const t = clamp((now - povFx.t0) / POV_MS, 0, 1);
-  if (t >= 1) { povFx = null; return; }
-  treeNeedsPaint = true;
-  const shown = model, host = leafHost, main = ctx;
-  ctx = gardenLayer().getContext("2d");
-  ctx.setTransform(1, 0, 0, 1, 0, 0);
-  ctx.clearRect(0, 0, gardenCanvas.width, gardenCanvas.height);
-  ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
-  model = leafHost = povFx.from;
-  try { drawTree(now, { quiet: true, ground: false, roots: false, shadow: false, bed: false }); } finally { model = shown; leafHost = host; ctx = main; }
-  ctx.save();
-  try {
-    ctx.setTransform(1, 0, 0, 1, 0, 0);
-    ctx.globalAlpha = 1 - easeInOutCubic(t);
-    ctx.drawImage(gardenCanvas, 0, 0);
-  } finally { ctx.restore(); }
-}
-function gardenLayer() {
-  gardenCanvas ??= document.createElement("canvas");
-  if (gardenCanvas.width !== canvas.width || gardenCanvas.height !== canvas.height) { gardenCanvas.width = canvas.width; gardenCanvas.height = canvas.height; }
-  return gardenCanvas;
 }
 
 // ---------- The lawn ------------------------------------------------------------------------------
@@ -520,7 +396,6 @@ function drawLawn() {
 function drawGardenBack(now) {
   stepPeople(now);
   drawLawn();
-  drawBeckons(now);
   for (const p of peopleBy(now, true)) drawPerson(p, now, { lock: false });
   ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
 }

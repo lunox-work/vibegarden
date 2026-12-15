@@ -17,12 +17,9 @@ function saplingNow(roleName, id) {
 
 // ---------- One tree, and each person's own -----------------------------------------------------
 // Specs: docs/specs/2026-12-14-one-tree-design.md, ...-own-shapes-design.md
-// With more than one journey, everyone round the tree sees one tree (whole):
-// every journey's pages by path. A path the front journey doesn't have
-// stands in as out of its reach: pale wood, no node, label, leaves or vein,
-// never hit (absent). In a person's view the tree takes their own shape:
-// their pages alone, bent their own way, and the view changes by moving
-// one into the other (reshape.js)
+// Each journey draws its own pages. The combined tree (whole) supplies
+// shared branch order and dimensions for the lawn, including paths the
+// current journey does not have.
 const oneTree = () => graph.roles.length > 1;
 function viewPages(roleName, whole) {
   const own = graph.nodes.filter((n) => n.role === roleName && n.type === "page");
@@ -138,9 +135,8 @@ const SAG = 0.07;
 const TALL = 1.3;
 // The tree to draw for a journey: its whole tree, or, while a sapling is
 // seen up close (sapling.js), that sapling grown as a tree of its own, the
-// whole tree kept on it as `main`. whole: everyone's pages round the lawn,
-// else the journey's own tree in its own shape
-function buildModel(roleName, shape = null, whole = oneTree() && gardenView) {
+// tree kept on it as `main`.
+function buildModel(roleName, shape = null, whole = false) {
   return buildTree(roleName, shape, null, whole);
 }
 // The whole tree
@@ -162,7 +158,7 @@ function wholeSides() {
 // only: a sapling's pages alone ({ id, ids }), grown as a young tree of
 // their own with its first page as the trunk: nothing on its ground, no
 // placard (sapling.js)
-function buildTree(roleName, shape = null, only = null, whole = oneTree() && gardenView) {
+function buildTree(roleName, shape = null, only = null, whole = false) {
   const salt = oneTree() && !whole ? `${roleName}:` : "";
   const side = salt && !shape ? wholeSides() : null;
   const mix = shape?.mix ?? { from: salt, to: salt, e: 1 };

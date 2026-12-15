@@ -140,7 +140,7 @@ const placardDepth = () => placardAt().y;
 // with its board clear, as drawn, of the trunk and the leaves of the tree,
 // of every piece on the ground and the label beside each of its pages (in
 // a person's view), and of everyone on the ring and the plank under them
-// as the garden is seen whole on this screen (a plank keeps its size in
+// at the fitted tree scale (a plank keeps its size in
 // pixels, so on a phone it covers more of the lawn). Nothing that near
 // clear, it stands past the ring by the lawn's rim. It faces the lens, as
 // the tree does, so its place is in front as the lens sees it, not a spot
@@ -149,8 +149,8 @@ const placardDepth = () => placardAt().y;
 function placardSpot() {
   const g = garden, m = treeModel(), s = placardShape(g.h);
   if (!s) return flatAt(PLACARD_TURN, g.R);
-  const k = gardenFit().k, kv = m && !m.empty ? fitView().k : k;
-  const key = `${g.people.map((p) => p.goal.toFixed(3)).join()}|${Math.round(Math.log2(k) * 4)}|${Math.round(Math.log2(kv) * 4)}|${s.bw.toFixed(1)}|${g.R.toFixed(1)}|${m?.empty ? "" : `${m.rMax.toFixed(1)}:${m.root.pos.y.toFixed(1)}:${m.ground.map((f) => `${f.page.path}@${(f.lie.rest?.x ?? 0).toFixed(1)},${(f.lie.rest?.y ?? 0).toFixed(1)}`).join()}:${m.branches.length}`}`;
+  const k = fitView().k;
+  const key = `${g.people.map((p) => p.goal.toFixed(3)).join()}|${Math.round(Math.log2(k) * 4)}|${s.bw.toFixed(1)}|${g.R.toFixed(1)}|${m?.empty ? "" : `${m.rMax.toFixed(1)}:${m.root.pos.y.toFixed(1)}:${m.ground.map((f) => `${f.page.path}@${(f.lie.rest?.x ?? 0).toFixed(1)},${(f.lie.rest?.y ?? 0).toFixed(1)}`).join()}:${m.branches.length}`}`;
   if (g.placard.key === key) return g.placard.at;
   const h = g.h, L = g.lawnR, pw = PLANK_W / k, ph = PLANK_H / k, gap = h * 0.1;
   const box = (x0, x1, y0, y1) => ({ x0, x1, y0, y1 });
@@ -176,7 +176,7 @@ function placardSpot() {
       if (b) keep.push(box(b.x0, b.x1, b.y0 - h * 0.06, b.y1));
       else keep.push(box(Math.min(...xs) - h * 0.08, Math.max(...xs) + h * 0.08, Math.min(...ys) - h * 0.06, Math.max(...ys) + h * 0.08));
       for (const n of nodes) {
-        const lw = (String(n.page.label ?? "").length * 7.5 + 26) / kv, lh = 11 / kv;
+        const lw = (String(n.page.label ?? "").length * 7.5 + 26) / k, lh = 11 / k;
         keep.push(box(n.pos.x - lw, n.pos.x + lw, n.pos.y - lh, n.pos.y + lh));
       }
     }
