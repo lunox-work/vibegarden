@@ -254,6 +254,34 @@ test("a person who needs a sign-in is locked: greyed, a padlock, a plank and a c
   assert.deepEqual(errors, []);
 });
 
+test("a page opened or searched for while the tree still moves into a live garden's new shape draws without an error", async (t) => {
+  for (const how of ["open", "search"]) {
+    const { page, errors } = await newPage(t);
+    const graph = sampleGraph();
+    await page.setContent(renderHtml(graph, { testHooks: true }));
+    await grown(page);
+    // Grown in full (GROW_MS): a tree still growing carries on as the next
+    await page.waitForTimeout(1600);
+    // A snapshot without the Post page under Blog, which keeps the labels,
+    // and at once, before the tree has landed
+    const next = { ...graph, nodes: graph.nodes.filter((n) => n.path !== "/blog/:slug") };
+    const during = await page.evaluate(async ({ how, next }) => {
+      const T = vibegardenTest, frame = () => new Promise(requestAnimationFrame);
+      T.applyGraph(next);
+      await frame();
+      if (how === "open") document.querySelector('.pt[aria-label^="Blog,"]').click();
+      else { const s = document.getElementById("search"); s.value = "blog"; s.dispatchEvent(new Event("input")); }
+      let frames = 0;
+      while (T.reshaping && frames < 5) { await frame(); frames++; }
+      return frames;
+    }, { how, next });
+    assert.ok(during >= 2, `the tree was still moving (${how}, ${during} frames)`);
+    await page.waitForFunction(() => !vibegardenTest.reshaping, null, { timeout: 5000 });
+    await page.waitForTimeout(100);
+    assert.deepEqual(errors, [], how);
+  }
+});
+
 test("#open=<node id> opens that page, in its own journey, from a saved file and on a hash change; an unknown id changes nothing; the open page stays in the address", async (t) => {
   const graph = sampleGraph();
   const dir = await mkdtemp(join(tmpdir(), "vibegarden-open-"));
