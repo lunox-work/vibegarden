@@ -7,11 +7,13 @@
 //   timezone, locale   the browser's time zone and language (UTC, en-US)
 //   reads              requests that read through POST: "POST /graphql", "/api/**"
 //   writeHosts         hosted backends whose saves are dropped, like abc.supabase.co
+//   behavior           named examples for comparing historical HTTP handlers
 //
 // Each value is checked on its own: a bad one is reported and dropped, so
 // the default stands in for it. A missing or unreadable file gives none
 import { readFile } from "node:fs/promises";
 import { basename } from "node:path";
+import { behaviorProblem } from "./behavior-config.mjs";
 import { firstLine } from "./util.mjs";
 
 const isObj = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
@@ -26,6 +28,7 @@ const READ_PATTERN = /^(?:(?:GET|HEAD|POST|PUT|PATCH|DELETE|OPTIONS) )?\/[^\s?#]
 // A host name only: the guard matches the request's host, whatever its port
 const HOST_NAME = /^(?=.{1,253}$)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$/i;
 const SETTINGS = {
+  behavior: behaviorProblem,
   timezone: (v) => (ZONES.has(v) ? null : "timezone must be an IANA time zone name, like Asia/Jakarta"),
   locale: (v) => (nonEmpty(v) && accepts(() => Intl.getCanonicalLocales(v)) ? null : "locale must be a language tag, like id-ID"),
   reads: (v) => (Array.isArray(v) && v.every((r) => typeof r === "string" && READ_PATTERN.test(r)) ? null : 'reads must be a list of "/path" or "METHOD /path", with an uppercase method and no query'),

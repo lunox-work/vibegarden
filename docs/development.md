@@ -77,6 +77,8 @@ During a small edit, review the diff and check the affected behavior directly wh
 
 CI (`.github/workflows/ci.yml`) runs `npm test` on Ubuntu with Node 22 on every pull request and every push to `main`, with Playwright's Chromium and its system libraries, and the five apps in a second job, which adds their report to the job's summary and uploads `out/apps` as the `vibegarden-apps` artifact. To try a Linux run before pushing, run the suite in a `node:22-bookworm` container after `npm ci` and `npx playwright install --with-deps chromium`.
 
+The behaviour tests run separately in CI on Node 26, which supports network permissions for the isolated handler process. `node --test test/behavior.test.mjs test/behavior-view.test.mjs` exercises a backend-only commit in a synthetic Git history and verifies Changes at desktop, tablet and phone sizes. Set `VIBEGARDEN_BEHAVIOR_PREVIEW=out/behavior-previews` to save those views.
+
 Git checks before CI does. `npm install` in a checkout points git at `.githooks/` (`scripts/hooks.mjs`, the `prepare` script): a commit runs `npm run test:unit` first and a push runs `npm test`, and either stops if a check fails, with the output in `.git/vibegarden-pre-commit.log` or `.git/vibegarden-pre-push.log`. They test the working tree, so changes left out of a commit are tested too. A clone made before the hooks came turns them on with `npm install` or `node scripts/hooks.mjs`.
 
 `VIBEGARDEN_BORROW=0` stops a live garden taking the sign-in its page's browser holds for the app (`src/host/take.mjs`). `VIBEGARDEN_PICTURES=0` stops the live garden taking its own pictures; test files that start hosts set it, and `test/pictures.test.mjs` covers the pictures.

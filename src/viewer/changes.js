@@ -21,6 +21,7 @@ const HOSTS = {
 };
 const hostOf = (c) => (/^https:\/\/github\.com\//.test(c.url ?? "") ? "github" : "git");
 let changesKey = null, changeOpen = null, changePageOpen = null;
+let changeBehavior = "", behaviorFilterKey = null;
 const hasChanges = () => listedChanges().length > 0;
 
 // Open the first time on a wide screen, then as the person left it: kept
@@ -58,6 +59,11 @@ function showChanges({ fly = true } = {}) {
 // A fresh run (the Dev panel's start from zero): the list goes with the
 // tree, and comes back as the history is read again
 function clearChanges() {
+  behaviorViews.clear();
+  behaviorChoices.clear();
+  changeBehavior = "";
+  behaviorFilterKey = null;
+  $("behaviorFilter")?.remove();
   changesKey = null;
   changeOpen = changePageOpen = null;
   $("changesList").replaceChildren();
@@ -69,10 +75,38 @@ function clearChanges() {
 // The history as the list shows it: every prompt, and the commits that
 // changed a page (a dependency bump, a README, a function no page uses are
 // left out)
-const listedChanges = () => (graph.changes ?? []).filter((c) => c.kind === "prompt" || changedPages(c).length);
+const listedChanges = () => (graph.changes ?? []).filter((c) => c.kind === "prompt" || changedPages(c).length || hasBehavior(c));
+function setBehaviorFilter(entries) {
+  let filter = $("behaviorFilter");
+  const options = new Map();
+  if (LIVE?.behavior) {
+    for (const entry of entries) for (const item of entry.behavior ?? []) options.set(item.id, item.title);
+  }
+  const key = JSON.stringify([...options]);
+  if (behaviorFilterKey === key) return;
+  behaviorFilterKey = key;
+  if (!options.has(changeBehavior)) changeBehavior = "";
+  if (!options.size) { filter?.remove(); return; }
+  if (!filter) {
+    filter = el("select", "behavior-filter");
+    filter.id = "behaviorFilter";
+    filter.setAttribute("aria-label", "Filter changes by behaviour");
+    filter.onchange = () => { changeBehavior = filter.value; renderChanges({ fly: false }); };
+    const head = $("changesPanel").querySelector(".panel-head");
+    head.insertBefore(filter, head.lastElementChild);
+  }
+  filter.replaceChildren(...[["", "All changes"], ...options].map(([value, label]) => {
+    const option = el("option", null, label);
+    option.value = value;
+    return option;
+  }));
+  filter.value = changeBehavior;
+}
 function renderChanges({ fly = true } = {}) {
-  const list = listedChanges();
-  const key = list.map((c) => `${c.id}|${c.at}|${c.label ?? c.text}|${c.landed ?? ""}|${c.uncommitted ?? ""}|${c.pages ?? ""}|${c.pagesBehind ?? ""}`).join("\n");
+  const entries = listedChanges();
+  setBehaviorFilter(entries);
+  const list = changeBehavior ? entries.filter((c) => c.behavior?.some((item) => item.id === changeBehavior)) : entries;
+  const key = changeBehavior + "\n" + list.map((c) => `${c.id}|${c.at}|${c.label ?? c.text}|${c.landed ?? ""}|${c.uncommitted ?? ""}|${c.pages ?? ""}|${c.pagesBehind ?? ""}|${c.behavior?.map((item) => item.key) ?? ""}`).join("\n");
   if (key !== changesKey) {
     changesKey = key;
     if (!list.some((c) => c.id === changeOpen)) changeOpen = changePageOpen = null;
@@ -100,7 +134,7 @@ const WOOD_MARK = '<svg viewBox="0 0 22 16" aria-hidden="true"><path class="log-
 const changedPages = (c) => [...new Set([...(c.pages ?? []), ...(c.pagesBehind ?? [])])];
 function changeMeta(c) {
   const n = changedPages(c).length;
-  if (!n) return null;
+  if (!n && !hasBehavior(c)) return null;
   const meta = el("span", "change-meta");
   const mark = c.kind === "prompt" ? markOf(AGENTS[c.agent]) : markOf(HOSTS[hostOf(c)]);
   meta.dataset.fresh = changeFresh(c);
@@ -108,6 +142,7 @@ function changeMeta(c) {
   ago.dataset.at = c.at;
   ago.dataset.bare = "";
   meta.append(mark ?? el("i", "when-dot"), ago, el("span", "mid", " · "));
+  if (!n) { meta.append(el("span", null, "Behaviour")); return meta; }
   const count = el("span", "change-wood");
   count.title = `${n} ${n === 1 ? "page" : "pages"}`;
   const wood = el("span", "change-wood-mark");
@@ -136,7 +171,7 @@ function fillChange(li, c) {
   li.classList.toggle("prompt", prompt);
   // A prompt that changed no page is quieter: a question, a look around,
   // code no page shows
-  li.classList.toggle("quiet", prompt && !changedPages(c).length);
+  li.classList.toggle("quiet", prompt && !changedPages(c).length && !hasBehavior(c));
   const head = el("button", "change-head");
   head.type = "button";
   head.title = changeDate(c);
@@ -153,7 +188,7 @@ function fillChange(li, c) {
     refillChange(c.id, true);
   };
   li.replaceChildren(head);
-  if (open && changedPages(c).length) li.append(changeBody(c));
+  if (open && (changedPages(c).length || hasBehavior(c))) li.append(changeBody(c));
   return li;
 }
 function refillChange(id, focus = false) {
@@ -182,10 +217,14 @@ function changeBody(c) {
     see.rel = "noopener noreferrer";
     body.append(see);
   }
-  body.append(el("p", "eyebrow change-eyebrow", "Pages"));
-  const ul = el("ul", "change-pages");
-  for (const path of changedPages(c)) ul.append(changePage(el("li", "change-page"), c, path));
-  body.append(ul);
+  const paths = changedPages(c);
+  if (paths.length) {
+    body.append(el("p", "eyebrow change-eyebrow", "Pages"));
+    const ul = el("ul", "change-pages");
+    for (const path of paths) ul.append(changePage(el("li", "change-page"), c, path));
+    body.append(ul);
+  }
+  if (hasBehavior(c)) body.append(behaviorPanel(c));
   return body;
 }
 

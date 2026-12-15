@@ -78,47 +78,57 @@ function devArgs(manager, framework, port) {
   return ["run", "dev", ...(manager === "npm" ? ["--"] : []), ...flags];
 }
 
-export async function withChangeCopy({ repo, app, out, version, signal }, run) {
-  const root = join(out, "worktrees");
-  await mkdir(root, { recursive: true });
-  const scratch = await mkdtemp(join(await realpath(root), "comparison-"));
+// A snapshot can also run without serving it or borrowing the live app's dependencies.
+export async function withChangeTree({ repo, app, out, version, signal, treeRoot = join(out, "worktrees") }, run) {
+  await mkdir(treeRoot, { recursive: true });
+  const scratch = await mkdtemp(join(await realpath(treeRoot), "comparison-"));
   const copy = join(scratch, "app");
-  let server, exited;
   try {
+    signal.throwIfAborted();
     await git(repo, "worktree", "add", "--detach", copy, version.rev)
       .catch(() => { throw new Error("This revision is unavailable."); });
     signal.throwIfAborted();
     await overlay(copy, version.files, join(out, "changes"));
     const dir = join(copy, app ?? "");
     if (await realpath(dir).catch(() => null) !== dir) throw new Error("This revision has no app folder.");
-    const pkg = await readFile(join(dir, "package.json"), "utf8").then(JSON.parse, () => null);
-    const framework = /^\s*(vite|next)(?=\s|$)/.exec(pkg?.scripts?.dev ?? "")?.[1];
-    if (!framework) throw new Error("This revision has no supported Vite or Next dev command.");
-    await linkDependencies(repo, copy, app);
-    const port = await freePort(), manager = await packageManager(dir);
-    const url = new URL(`http://127.0.0.1:${port}/`);
-    server = spawn(manager, devArgs(manager, framework, port), {
-      cwd: dir, detached: process.platform !== "win32", stdio: "ignore",
-      env: { ...process.env, BROWSER: "none", PORT: String(port), VIBEGARDEN_HISTORICAL: "1" },
-    });
-    exited = new Promise((done) => { server.once("exit", () => done(true)); server.once("error", () => done(true)); });
-    const deadline = Date.now() + 25000;
-    while (Date.now() < deadline) {
-      const stopped = await Promise.race([exited, delay(150, false, { signal })]);
-      if (stopped) throw new Error("The dev server for this revision stopped before it opened.");
-      const response = await fetch(url, { redirect: "manual", signal: AbortSignal.any([signal, AbortSignal.timeout(1500)]) }).catch(() => null);
-      if (response) {
-        await response.body?.cancel().catch(() => {});
-        return await run(url);
-      }
-    }
-    throw new Error("The dev server for this revision took too long to open.");
+    return await run(dir, copy);
   } finally {
-    if (server?.pid) {
-      try { process.kill(process.platform === "win32" ? server.pid : -server.pid, "SIGKILL"); } catch {}
-      await Promise.race([exited, delay(2000, undefined, { ref: false })]);
-    }
     await git(repo, "worktree", "remove", "--force", copy).catch(() => {});
     await rm(scratch, { recursive: true, force: true });
   }
+}
+
+export async function withChangeCopy({ repo, app, out, version, signal }, run) {
+  return withChangeTree({ repo, app, out, version, signal }, async (dir, copy) => {
+    let server, exited;
+    try {
+      const pkg = await readFile(join(dir, "package.json"), "utf8").then(JSON.parse, () => null);
+      const framework = /^\s*(vite|next)(?=\s|$)/.exec(pkg?.scripts?.dev ?? "")?.[1];
+      if (!framework) throw new Error("This revision has no supported Vite or Next dev command.");
+      await linkDependencies(repo, copy, app);
+      const port = await freePort(), manager = await packageManager(dir);
+      const url = new URL(`http://127.0.0.1:${port}/`);
+      server = spawn(manager, devArgs(manager, framework, port), {
+        cwd: dir, detached: process.platform !== "win32", stdio: "ignore",
+        env: { ...process.env, BROWSER: "none", PORT: String(port), VIBEGARDEN_HISTORICAL: "1" },
+      });
+      exited = new Promise((done) => { server.once("exit", () => done(true)); server.once("error", () => done(true)); });
+      const deadline = Date.now() + 25000;
+      while (Date.now() < deadline) {
+        const stopped = await Promise.race([exited, delay(150, false, { signal })]);
+        if (stopped) throw new Error("The dev server for this revision stopped before it opened.");
+        const response = await fetch(url, { redirect: "manual", signal: AbortSignal.any([signal, AbortSignal.timeout(1500)]) }).catch(() => null);
+        if (response) {
+          await response.body?.cancel().catch(() => {});
+          return await run(url);
+        }
+      }
+      throw new Error("The dev server for this revision took too long to open.");
+    } finally {
+      if (server?.pid) {
+        try { process.kill(process.platform === "win32" ? server.pid : -server.pid, "SIGKILL"); } catch {}
+        await Promise.race([exited, delay(2000, undefined, { ref: false })]);
+      }
+    }
+  });
 }

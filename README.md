@@ -89,9 +89,36 @@ When the code behind a page changes (an API route it calls, a Supabase edge func
 
 ## Changes
 
-Down the left of the tree, **Changes** reads like a chat, the newest at the foot: every prompt you typed to Claude Code in the app, with when and how many pages its reply changed: every page that shows what it changed, so a new header counts every page under it. A question, or a change no page shows, stands alone, greyed. Commits no prompt made that changed a page are there too (one built in Lovable, a hand edit), by their subject, with GitHub's mark when the repository is there. A box at the foot takes your next prompt; sending it from the garden is coming soon. Click a prompt for all its words, its commit and the pages it changed; click a page there for its files the prompt touched and the code behind it that changed, and **Open the page** to compare the rendered HTML before and after. The local garden opens both revisions on demand and outlines visible changes. Each side says why if its revision can’t be opened. Historical pages open as a Visitor.
+Down the left of the tree, **Changes** reads like a chat, the newest at the foot: every prompt you typed to Claude Code in the app, with when and how many pages its reply changed: every page that shows what it changed, so a new header counts every page under it. A question, or a change no page shows, stands alone, greyed. Commits no prompt made that changed a page or matched a behaviour example are there too (one built in Lovable, a hand edit), by their subject, with GitHub's mark when the repository is there. A box at the foot takes your next prompt; sending it from the garden is coming soon. Click a prompt for all its words, its commit and the pages it changed; click a page there for its files the prompt touched and the code behind it that changed, and **Open the page** to compare the rendered HTML before and after. The local garden opens both revisions on demand and outlines visible changes. Each side says why if its revision can’t be opened. Historical pages open as a Visitor.
 
 The prompts come from Claude Code's sessions on this computer (`~/.claude/projects/`). Claude Code deletes old sessions after a month, so Vibegarden keeps its own copy of what it uses in the output folder (`changes/`), and the history is built again the same way every time from that copy and git. Prompts never leave your computer, and a builder's preview reads none. `VIBEGARDEN_PROMPTS=0` turns reading them off; the commits are still listed.
+
+### Behaviour before and after
+
+Filter **Changes** by a named behaviour to see the entries that match it. In a local garden, **Behaviour** under an entry shows what the same example did before and after a prompt or commit. **Replay example** runs it again. **Find when this changed** checks the same example on up to twelve Git revisions, with a reason for any version the runner couldn't compare. **Keep this outcome** lets you choose the result to check against on subsequent changes. These results live in the garden's output folder on your machine.
+
+Opt in with `settings.behavior` in the app's `.vibegarden/tests.json`. The example below expects `api/quote.mjs` to export a `GET(request, { fixture })` that returns a Web `Response` with a JSON `fee` field.
+
+```json
+{
+  "settings": {
+    "behavior": [{
+      "id": "delivery-fee",
+      "title": "Delivery fee",
+      "module": "api/quote.mjs",
+      "path": "/api/quote",
+      "watch": ["src/delivery"],
+      "observe": [{ "title": "Delivery", "pointer": "/fee", "labels": { "0": "Free delivery", "5": "$5 delivery" } }],
+      "cases": [{ "id": "basket", "title": "A basket", "query": { "total": 10 }, "fixture": { "fee": 5 } }],
+      "vary": { "query": "total", "label": "Basket total", "values": [25, 30, 40] }
+    }]
+  }
+}
+```
+
+`watch` names additional app-relative files or folders. `cases` starts with explicit examples and `vary` changes one query field on the first example. The response status is always checked. `observe` selects JSON fields using JSON pointers. Set `source` to `"fixture"` to compare an in-memory field after the handler runs, or `"headers"` to read a response header such as `/location`. A case can supply `body` with a `method` such as `POST`. Use `clock` for a particular UTC instant when the behaviour depends on a date.
+
+The runner uses Node.js 25 or later and executes the trusted checkout's self-contained handler with fixture data, a fixed clock, and network and file writes disabled. Handlers that need a framework runtime or a live database need a fixture-backed adapter. The regular garden and visual history continue to work on earlier supported Node versions. [Behaviour history design](docs/specs/2026-12-16-behavior-history-design.md)
 
 ## Point at a part and ask
 

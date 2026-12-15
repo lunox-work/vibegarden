@@ -44,6 +44,10 @@ A context that holds a sign-in copied from the person's own browser also sits be
 
 The settings are read by `src/settings.mjs` from `settings` in the app's `.vibegarden/tests.generated.json` and `.vibegarden/tests.json`, the second winning field by field: `timezone`, `locale`, `reads`, `writeHosts`. A bad value is dropped, so the default stands in, and said in the summary and the footer ("Setting not used: …"). Everything else in those files is ignored, not rejected: they are the stashed suite's files, and an app that has them keeps them untouched.
 
+## Behaviour history
+
+The same Changes recipe gives the two source trees for a behaviour comparison. `settings.behavior` selects named fixture examples by changed file. The graph carries their names and ids to the local Changes panel. The live host resolves the scenario and revision through its own settings and history, checks its local token, and hands the request to `src/behavior-history.mjs`. Its restricted Node worker invokes a configured Web Request handler on each historical tree. It runs each side twice, compares response status and selected values, and writes reproducible results and kept examples under `behavior/` in the output folder. `src/viewer/behavior.js` shows each outcome and an optional first-parent range. The app's tree, pictures and signed-in journeys do not use this evidence. [Behaviour history design](specs/2026-12-16-behavior-history-design.md)
+
 ## Traffic
 
 `vibegarden traffic` validates a versioned event or aggregate file against the selected app's scanned routes. It prefers exact paths, then accepts a single matching route pattern. A route tie or a gap in session ordering breaks the transition chain. A per-app file outside the checkout caches derived counts, route patterns and the import's provenance. The live host watches the cache and sends the measurement through its existing event stream. An explicit preview inlines the same summary.

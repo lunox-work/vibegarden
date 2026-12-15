@@ -44,6 +44,7 @@ const PARTS = [
   "panels.js", // panels, the free area, the tree and an open page
   "selection.js", // choosing a page, switching journeys
   "search.js", // search and its results
+  "behavior.js", // the replayable examples below a prompt or commit
   "changes.js", // the app's history down the left of the tree: changes, their prompts and pages
   "headline.js", // the footer line
   "live.js", // a live page: snapshots from the event stream, applyGraph

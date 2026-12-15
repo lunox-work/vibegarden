@@ -202,6 +202,7 @@ select,input{border:1px solid var(--line);background:var(--field);padding:7px 10
 .panel.left .panel-head{align-items:center;padding:10px 8px 9px 16px}
 .panel.left .close{display:block;margin:0}
 .changes-title{margin:0;font-size:14px;font-weight:600}
+.behavior-filter{max-width:55%;margin-inline:auto 6px;padding:4px 7px;border:1px solid var(--line);border-radius:8px;background:var(--field);color:var(--ink);font:inherit;font-size:12px}
 .changes{list-style:none;margin:0;padding:8px 4px 6px;display:grid;gap:16px}
 .change-head{display:flex;flex-direction:column;gap:5px;width:100%;padding:4px 6px;border:0;border-radius:10px;background:transparent;text-align:left}
 .change-label{font-size:13px;line-height:1.4;color:var(--ink);display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;overflow-wrap:anywhere}
@@ -1000,3 +1001,39 @@ kbd{font:10px ui-monospace,Menlo,monospace;border:1px solid var(--line);border-b
 .changed-surface iframe{display:block;width:100%;height:100%;border:0;pointer-events:none}
 .changed-mark{position:absolute;box-sizing:border-box;outline:3px solid #7252bc;box-shadow:0 0 0 5px #fff9;background:#9167d825;pointer-events:none}
 @media(max-width:680px){.changed-grid{grid-template-columns:minmax(0,1fr)}.frame.changed-page{padding:10px}}
+
+/* Behaviour examples and their revision history, inside the Changes sheet */
+.behavior-panel{min-width:0;margin-top:12px;padding-top:3px;border-top:1px solid var(--line)}
+.behavior-name,.behavior-side-name{margin:0;font-size:12px;font-weight:650;overflow-wrap:anywhere}
+.behavior-select{width:100%;margin:0 0 4px;padding:5px 7px;border:1px solid var(--line);border-radius:6px;background:var(--field);color:var(--ink);font:inherit;font-size:12px}
+.behavior-verdict{margin:6px 0 2px;color:var(--ink);font-size:12px;font-weight:600}
+.behavior-verdict[data-verdict=changed]{color:var(--accent)}
+.behavior-example,.behavior-small{margin:3px 0;color:var(--muted);font-size:11.5px;overflow-wrap:anywhere}
+.behavior-example{margin-bottom:6px;color:var(--ink-2)}
+.behavior-pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px}
+.behavior-side{min-width:0;padding:7px;border:1px solid var(--line);border-radius:7px;background:var(--field);overflow-wrap:anywhere}
+.behavior-values{margin:4px 0 0;font-size:11.5px}
+.behavior-values dt{color:var(--muted)}
+.behavior-values dd{margin:0 0 3px;color:var(--ink);white-space:pre-wrap}
+.behavior-values dd:last-child{margin-bottom:0}
+.behavior-actions{display:flex;flex-wrap:wrap;gap:4px;margin:6px 0 4px}
+.behavior-button.history-button{margin:0;padding:4px 7px;font-size:11.5px;text-align:left}
+.behavior-choose{position:relative}
+.behavior-choose summary{cursor:pointer;list-style:none}
+.behavior-choose summary::-webkit-details-marker{display:none}
+.behavior-keep-options{display:flex;flex-wrap:wrap;gap:4px;margin-top:4px}
+.behavior-button[aria-disabled=true]{opacity:.58;cursor:wait}
+.behavior-progress{margin-block:6px}
+.behavior-kept{margin:6px 0;font-size:11.5px;color:var(--ink-2)}
+.behavior-kept summary{cursor:pointer;margin-bottom:4px}
+.behavior-timeline{margin-top:9px;padding-top:6px;border-top:1px solid var(--line)}
+.behavior-timeline-rows{list-style:none;margin:6px 0 0;padding:0;display:grid;gap:2px}
+.behavior-timeline-row{display:grid;grid-template-columns:auto minmax(0,1fr);gap:0 7px;padding:4px 5px;border-inline-start:2px solid var(--line);font-size:11.5px}
+.behavior-timeline-row[data-transition]{border-inline-start-color:var(--accent);background:var(--field)}
+.behavior-revision{font:10.5px ui-monospace,monospace;color:var(--muted);align-self:center}
+.behavior-revision-title{overflow-wrap:anywhere}
+.behavior-timeline-outcome{grid-column:2}
+.behavior-other{margin:6px 0;color:var(--ink-2);font-size:11.5px}
+.behavior-other summary{cursor:pointer}
+.behavior-example-list{list-style:none;margin:5px 0;padding:0;display:grid;gap:4px;justify-items:start}
+.behavior-jump{padding:0;border:0;background:none;color:var(--accent);font:inherit;text-align:left;text-decoration:underline;text-underline-offset:2px}
