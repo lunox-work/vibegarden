@@ -212,9 +212,11 @@ function outerEdge(path, style, width, dash = null, glow = 0) {
 }
 
 // What sits on the wood for the pages: search dims and marks, then the
-// selected and focused sections. Their edges run collar to collar
+// selected and focused sections. Their edges run collar to collar. A frame of
+// a tree still moving (reshape.js) has no sections built, so they wait until
+// it lands, as the collars do
 function drawSections(now, px) {
-  if (!pointsShown) return;
+  if (!pointsShown || model.frame) return;
   const sel = selectedPage();
   // The veil over what the search doesn't find, and the edge round what it
   // does, both eased (finds.js): laid as one, so where stems overlap the
