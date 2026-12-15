@@ -42,7 +42,7 @@ let mendOn = null, mendTimer = 0, mendOver = false, mendQuiet = null;
 // mend; up close (sapling.js) every page of the young tree
 const onSapling = (n) => !!n && !n.page.broken && !!saplingOf(n);
 // The page a card is for: a page that couldn't be opened, or one on a sapling
-const mendable = (n) => ((n?.page?.broken || onSapling(n)) && mode === "tree" ? n : null);
+const mendable = (n) => ((n?.page?.broken || onSapling(n) || stuckRoot(n)) && mode === "tree" ? n : null);
 // Whether a sign-in is waiting for a page on fallen branch f
 function groundBusy(f) {
   if (mendLive?.state !== "waiting") return false;
@@ -171,25 +171,26 @@ function mendSaid(s) {
 
 function fillMend(n) {
   const page = n.page, b = page.broken;
-  if (!b) return fillSapling(n);
-  mendCard.setAttribute("aria-label", `${page.label}: ${b.why === "failed" ? "no picture" : "couldn’t get in"}`);
+  if (onSapling(n)) return fillSapling(n);
+  mendCard.setAttribute("aria-label", `${page.label}: stuck page`);
   const head = el("p", "mend-head");
-  head.append(el("span", "mend-why", b.why === "failed" ? "No picture" : "Couldn’t get in"), el("strong", null, page.label));
-  const why = b.reason ? el("p", "mend-note", b.reason) : null;
-  mendCard.replaceChildren(...[head, why, mendActions(n)].filter(Boolean));
+  head.append(el("span", "mend-why", "Stuck page"), el("strong", null, page.label));
+  // In plain words (turf.js), then what the browser saw, for the agent
+  const why = b?.reason ? el("p", "mend-note mend-saw", b.reason) : null;
+  mendCard.replaceChildren(...[head, el("p", "mend-note", stuckWhy(page)), why, mendActions(n)].filter(Boolean));
 }
-// A page on a sapling: no page links to it, so a person can't click their way
-// there. An agent can add the link
+// A page on a sapling, a helper page (turf.js): no page links to it, so a
+// person can't click their way there. An agent can add the link
 function fillSapling(n) {
   const page = n.page;
-  mendCard.setAttribute("aria-label", `${page.label}: no link here yet`);
+  mendCard.setAttribute("aria-label", `${page.label}: helper page`);
   const head = el("p", "mend-head sapling");
-  head.append(el("span", "mend-why", "No link here yet"), el("strong", null, page.label));
+  head.append(el("span", "mend-why", "Helper page"), el("strong", null, page.label));
   const box = el("div", "mend-do");
   const ask = agentButton(page, "Ask an agent", `Add a link to ${page.label} (${page.path}) from the page where people would look for it.`);
-  if (ask) { ask.classList.add("mend-b", "primary"); box.append(ask); }
-  else box.append(el("p", "mend-next", "No pictured page links here yet. Ask your agent for a page that does."));
-  mendCard.replaceChildren(head, el("p", "mend-note", "Opens only by its address"), box);
+  if (ask) { ask.classList.add("mend-b", "primary"); box.append(el("p", "mend-next", "Want people to find it?"), ask); }
+  else box.append(el("p", "mend-next", "Want people to find it? Ask your agent to add a link to it."));
+  mendCard.replaceChildren(head, el("p", "mend-note", helperWhy(bedGroupOf(n), true)), box);
 }
 // Beside the label, on the side away from the stem, inside the free area.
 // A fallen page's card hangs below the grass, clear of the wood lying
@@ -220,10 +221,14 @@ function placeMend() {
   mendCard.classList.remove("beside-left");
   let x = left ? a.right - s.left - w : a.left - s.left;
   const below = a.bottom - s.top + 6;
-  let y = groundRootOf(n)?.lie.kind === "fallen" ? Math.max(below + 2, toScreen(0, 0).y + 14) : below + 2;
+  let y = stuckRoot(n) ? Math.max(below + 2, toScreen(0, 0).y + 14) : below + 2;
   // Short of room, it slides up towards the label before it jumps above it
   y = Math.max(below, Math.min(y, free.y1 - 8 - h));
-  const above = y + h > free.y1 - 8;
+  let above = y + h > free.y1 - 8;
+  // Over the label would be over the tree: past a fallen piece's far end
+  // first, where there is room
+  const far = above && stuckRoot(n) ? Math.max(a.right - s.left, more ? more.getBoundingClientRect().right - s.left : 0, ...offUnder(n).map((k) => toScreen(k.pos.x, k.pos.y).x)) + 16 : Infinity;
+  if (far + w <= free.x1 - 8) { above = false; x = far; y = clamp(a.top - s.top - 10, free.y0 + 8, free.y1 - 8 - h); }
   if (above) y = a.top - s.top - 8 - h;
   x = Math.max(free.x0 + 8, Math.min(x, free.x1 - 8 - w));
   y = Math.max(free.y0 + 8, y);

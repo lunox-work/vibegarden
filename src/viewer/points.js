@@ -25,7 +25,7 @@ function makePoint(id) {
   // (nodeAt, sections.js). The button sits on it, carries the label and
   // keyboard focus, and stays out of the pointer's way except where its
   // label shows
-  b.addEventListener("click", (e) => { e.stopPropagation(); const n = model.info.get(id); if (n) pickPage(n); else choose(id); });
+  b.addEventListener("click", (e) => { e.stopPropagation(); const n = model.info.get(id); if (e.pointerType === "touch" && tapFirst(n)) return; if (n) pickPage(n); else choose(id); });
   // Keyboard focus is drawn round the section on the canvas
   b.addEventListener("focus", () => { if (b.matches(":focus-visible")) focusSec = model.info.get(id) ?? null; mendHover(model.info.get(id)); });
   b.addEventListener("blur", (e) => { if (focusSec?.page.id === id) focusSec = null; mendBlur(id, e.relatedTarget); });
@@ -42,7 +42,7 @@ function fillPoint(n) {
   for (const s of ["observed", "source-only", "blocked"]) b.classList.toggle(s, p.status === s);
   // A page on a sapling on the bed opens its stone (nursery.js)
   const young = !!saplingOf(n) && !inOpenBed(n);
-  b.setAttribute("aria-label", [p.label, p.path, p.status === "observed" ? null : `Pending, ${PAGE_SENTENCE[p.status].toLowerCase()}`, young ? "no link here yet: see it up close" : null].filter(Boolean).join(", "));
+  b.setAttribute("aria-label", [p.label, p.path, p.status === "observed" ? null : `Pending, ${PAGE_SENTENCE[p.status].toLowerCase()}`, young ? "helper page: see it up close" : null].filter(Boolean).join(", "));
   if (young) b.title = "See it up close"; else b.removeAttribute("title");
   const words = `${p.label}\u0000${p.status}\u0000${p.path}`;
   if (b.dataset.words === words) return;

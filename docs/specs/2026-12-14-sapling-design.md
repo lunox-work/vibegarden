@@ -4,6 +4,7 @@ Status: built 14 December 2026 (unreleased). Replaces the pot of the [ground](20
 
 Since then: the [paved bed](2026-12-15-paved-nursery-design.md) replaces the nursery in front of the trunk and the furrow rows, and a sapling up close gives way to its stone opening in place, its saplings growing where they stand.
 The [app tag](2026-12-15-trunk-app-tag-design.md) replaces the wooden placard and stays out of the stone's view.
+A sapling's card calls it a [helper page](2026-12-15-names-on-grass-design.md) and says why in plain words.
 
 ## Why
 

@@ -20,8 +20,11 @@ let bedFx = null;
 // The stone under the pointer or the keyboard: its group's key
 let bedHot = null;
 const BED_TURN_MS = reduceMotion ? 0 : 1000, BED_GROW_MS = reduceMotion ? 0 : 1000, BED_ALL_MS = BED_TURN_MS + BED_GROW_MS;
-const bedLabel = (o) => `${o.name}: ${plural(o.pages, "page")} no link reaches yet: each page is a button`;
+const bedLabel = (o) => `${o.name}: ${plural(o.pages, "helper page")}: each page is a button`;
 const bedWords = (g) => `${g.name} · ${plural(g.pages, "page")}`;
+
+// How many pages group g's saplings hold on tree m
+const bedPages = (m, g) => g.ids.reduce((s, id) => s + (m.info.get(id) ? offUnder(m.info.get(id)).length : 0), 0);
 
 // The stone open on tree m: the open journey's
 const bedOpenOn = (m) => !!bedOpen && !!m && bedOpen.role === m.role && !m.sapling;
@@ -101,6 +104,7 @@ function bedGrown(m, open) {
   return out;
 }
 // The camera on the open stone's saplings grown, with room for their labels
+// and the caption under them (turf.js)
 function bedFit() {
   const o = bedOpen;
   if (!o?.grown?.size) return fitView();
@@ -112,7 +116,7 @@ function bedFit() {
     x0 = Math.min(x0, g.foot.x + b.minX * g.k); x1 = Math.max(x1, g.foot.x + b.maxX * g.k); y1 = Math.max(y1, g.foot.y + b.maxY * g.k);
   }
   const y0 = -o.r * ISO - o.depth * ISO * 0.6;
-  const fw = free.x1 - free.x0, fh = free.y1 - free.y0, narrow = fw < 520, side = narrow ? 10 : 106, top = 34, bottom = 30;
+  const fw = free.x1 - free.x0, fh = free.y1 - free.y0, narrow = fw < 520, side = narrow ? 10 : 106, top = 34, bottom = narrow ? 124 : 104;
   const k = clamp(Math.min((fw - side * 2) / Math.max(1, x1 - x0), (fh - top - bottom) / Math.max(1, y1 - y0)), 0.25, 3);
   const slack = Math.max(0, fh - top - bottom - (y1 - y0) * k);
   return centreAt({ x: (x0 + x1) / 2, y: y0 }, (free.x0 + free.x1) / 2, free.y1 - bottom - slack * 0.4, k);
@@ -142,6 +146,7 @@ function openBed(key) {
   hideMend(true);
   if (selected) select(null);
   lensTw = null;
+  setTrunkHot(false);
   setBedHot(null);
   const ids = new Set(g.ids.flatMap((id) => (m.info.get(id) ? offUnder(m.info.get(id)).map((n) => n.page.id) : [])));
   bedOpen = { role, key, name: g.name, pages: ids.size, ids, a: wrapAngle((at.st.a0 + at.st.a1) / 2), r: (at.ring.r0 + at.ring.r1) / 2, depth: at.ring.r1 - at.ring.r0, lens0: lensA ?? 0, rest: camAnim ? camGoal(camAnim) : { ...cam }, W, H, grown: null };
@@ -285,8 +290,10 @@ function bedTick(now) {
 function saplingHit(sx, sy) {
   if (!bedTakes() || bedFx) return null;
   let best = null;
+  // One behind the trunk is hidden by it there, and so is a stone (bedHit)
+  const trunk = trunkHit(sx, sy);
   for (const f of model.ground ?? []) {
-    if (f.lie.kind !== "sapling" || inOpenBed(f)) continue;
+    if (f.lie.kind !== "sapling" || inOpenBed(f) || (trunk && f.lie.foot.y > 0)) continue;
     const b = f.lie.box, lo = toScreen(b.x0, b.y0), hi = toScreen(b.x1, b.y1), pad = 4;
     // The nearest of those there, drawn over those behind it
     if (sx >= lo.x - pad && sx <= hi.x + pad && sy >= hi.y - pad && sy <= lo.y + pad && (!best || f.lie.foot.y < best.lie.foot.y)) best = f;
@@ -307,6 +314,7 @@ function bedHit(sx, sy) {
     ctx.restore();
     return hit ? bedOpen.key : null;
   }
+  if (trunkHit(sx, sy)) return null;
   const r = Math.hypot(w.x, w.y / ISO), a = Math.atan2(w.x, -w.y / ISO) + bedA;
   for (const ring of model.bed.rings) {
     if (r < ring.r0 || r > ring.r1) continue;
@@ -333,11 +341,11 @@ function setBedHot(key) {
 
 // ---------- The stones' buttons --------------------------------------------------------------------
 // Each stone with saplings is a button over the canvas, after the pages in
-// tab order: its words show beside the stone on hover and focus. The
-// canvas finds the pointer (bedHit); the button carries the keyboard
+// tab order: its card shows beside the bed on hover and focus (turf.js).
+// The canvas finds the pointer (bedHit); the button carries the keyboard
 function renderStones() {
   const box = $("stones"), m = model, show = bedTakes() && !bedOpen;
-  const groups = show ? m.bed.groups.map((g) => ({ ...g, pages: g.ids.reduce((s, id) => s + (m.info.get(id) ? offUnder(m.info.get(id)).length : 0), 0) })) : [];
+  const groups = show ? m.bed.groups.map((g) => ({ ...g, pages: bedPages(m, g) })) : [];
   const key = JSON.stringify(groups.map((g) => [g.key, g.name, g.pages]));
   if (box.dataset.key !== key) {
     box.dataset.key = key;
@@ -347,9 +355,9 @@ function renderStones() {
       const b = el("button", "stone");
       b.type = "button";
       b.dataset.key = g.key;
-      b.append(el("span", "stone-words", bedWords(g)));
-      b.setAttribute("aria-label", `${g.name}, ${plural(g.pages, "page")} no link reaches yet: see them up close`);
-      b.title = "See them up close";
+      b.setAttribute("aria-label", `${g.name}, ${plural(g.pages, "helper page")}: see ${g.pages === 1 ? "it" : "them"} up close`);
+      b.setAttribute("aria-description", helperWhy(g.key, g.pages === 1));
+      b.title = g.pages === 1 ? "See it up close" : "See them up close";
       b.addEventListener("click", (e) => { e.stopPropagation(); openBed(g.key); });
       b.addEventListener("focus", () => { if (b.matches(":focus-visible")) setBedHot(g.key); });
       b.addEventListener("blur", () => { if (bedHot === g.key) setBedHot(null); });
@@ -359,7 +367,7 @@ function renderStones() {
   }
   positionStones();
 }
-// Each button where its stone's middle is on screen now, its words beside it
+// Each button where its stone's middle is on screen now
 function positionStones() {
   const box = $("stones");
   if (!box.children.length) return;

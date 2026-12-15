@@ -72,16 +72,25 @@ select,input{border:1px solid var(--line);background:var(--field);padding:7px 10
 /* A stone of the bed open (nursery.js): anywhere off its saplings takes a
    click back to the tree; labels wait while the view goes in or out. Each
    stone with saplings is a button that leaves the pointer to the canvas,
-   its words beside the stone on hover and focus */
+   its card beside the bed on hover and focus (turf.js) */
 .app .stage.on-back{cursor:zoom-out}
 .app .stage.on-stone{cursor:pointer}
 .app[data-nursery=moving] .points{opacity:0;visibility:hidden;transition:opacity .15s ease,visibility 0s linear .15s}
 .app[data-nursery] :is(.signs,.tapes){display:none}
 .stones{position:absolute;inset:0;z-index:2;pointer-events:none}
 .stone{position:absolute;left:0;top:0;width:1px;height:1px;padding:0;border:0;background:transparent;pointer-events:none;outline:none}
-.stone-words{position:absolute;left:0;top:14px;translate:-50% 0;white-space:nowrap;font-family:var(--sans);font-size:12.5px;line-height:1;color:var(--ink);-webkit-text-stroke:3.5px var(--paper-2);paint-order:stroke fill;text-shadow:0 0 6px var(--paper-2);opacity:0;visibility:hidden;transition:opacity .15s ease,visibility 0s linear .15s}
-.stone:is(.hot,:focus-visible) .stone-words{opacity:1;visibility:visible;transition:opacity .15s ease}
-.stone:focus-visible .stone-words{outline:2px dashed var(--accent);outline-offset:4px;border-radius:3px}
+/* Names on the grass (turf.js): the card beside the bed, and under an open
+   plot the same words as a caption, with no card round them */
+.app .stage.on-trunk{cursor:pointer}
+.pt.under-name .tag{opacity:0}
+.turf-note{position:absolute;z-index:3;left:0;top:0;width:max-content;max-width:min(264px,calc(100% - 16px));box-sizing:border-box;padding:11px 14px 13px;background:var(--paper-2);border:1px solid var(--line);border-radius:10px;box-shadow:0 2px 6px -3px color-mix(in srgb,var(--shade) 22%,transparent),0 18px 40px -20px color-mix(in srgb,var(--shade) 55%,transparent);font-family:var(--sans);color:var(--ink);pointer-events:none;opacity:0;visibility:hidden;translate:0 4px;transition:opacity .14s ease,translate .2s var(--ease-out),visibility 0s linear .14s}
+.turf-note.on{opacity:1;visibility:visible;translate:0 0;transition:opacity .18s ease .08s,translate .26s var(--ease-out) .08s,visibility 0s}
+.turf-over{margin:0 0 2px;font-size:10px;font-weight:600;line-height:1.3;letter-spacing:.12em;text-transform:uppercase;color:var(--muted)}
+.turf-note strong{display:block;font-size:14.5px;font-weight:600;line-height:1.25}
+.turf-why{margin:5px 0 0;font-size:13px;line-height:1.45;color:var(--ink-2);text-wrap:pretty}
+.turf-why b,.app-tag-why b{font-weight:600;color:var(--ink)}
+.app-tag-why{margin:7px 0 0;font-size:13px;line-height:1.45;color:var(--ink-2)}
+.turf-note.open{max-width:min(380px,calc(100% - 32px));padding:0;border:0;background:none;box-shadow:none;text-align:center;text-wrap:balance}
 .app[data-mode=replay] .stones{visibility:hidden}
 /* The people around the active tree (garden.js). */
 .signs{position:absolute;inset:0;z-index:2;pointer-events:none;transition:opacity .3s ease}
@@ -944,6 +953,7 @@ kbd{font:10px ui-monospace,Menlo,monospace;border:1px solid var(--line);border-b
    filled, since its page has a picture */
 .mend-why::before{content:"";flex:none;width:5px;height:5px;border-radius:50%;border:1.3px solid currentColor;opacity:.8}
 .mend-head.sapling .mend-why::before{background:currentColor}
+.mend-note.mend-saw{font-size:11.5px;color:var(--muted)}
 .mend-note{margin:5px 0 0;font:12.5px/1.4 var(--sans);color:var(--ink-2);overflow-wrap:anywhere}
 .mend-do{display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px;margin-top:10px}
 .mend .mend-do{margin-top:11px;padding-top:11px;border-top:1px solid var(--line-2)}

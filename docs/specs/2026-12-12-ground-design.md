@@ -6,6 +6,7 @@ Since then: no page falls for want of a sign-in its whole journey lacks. A visit
 Since then: a pot stands far enough out that its sprout's leaves are clear of the tree's wood and leaves, and of every piece already on the ground: in a row it moves further along, in a garden further out along its way round the trunk (`treeRoom` in `ground.js`, 2026-12-13).
 Since then: a piece on the ground takes no share of the crown and no weight off the wood it left, so the tree closes up where it was instead of keeping a gap for it. While a picture pass runs a page goes into a pot only if it was in one already, since a page pictured before the page that links to it has no reach yet; the pots go in once the pass is over (`potNow` in `model.js`, 2026-12-14).
 Since then: the pot is gone. A page no link leads to grows as a sapling close by the trunk, its own young tree drawn small, and a click brings it up close; the fallen pieces lie beyond the saplings ([saplings](2026-12-14-sapling-design.md), 2026-12-14). Where this spec says pot, read sapling.
+Since then: a fallen page is called a [stuck page](2026-12-15-names-on-grass-design.md), its card saying why in plain words; it takes the pointer anywhere on its wood (2026-12-15).
 
 ## Why
 

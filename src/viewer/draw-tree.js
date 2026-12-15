@@ -88,6 +88,7 @@ function draw(now) {
   if (showGarden) drawGardenFront(now);
   positionAppTag(drawn, now);
   renderStones();
+  showTurfNote();
   // Labels come in once the view has landed
   if (!reshapeFx && !bedFx && front(now) >= model.maxArc && !pointsShown) showPoints();
 }
@@ -106,7 +107,7 @@ function drawTree(now, { quiet = false, ground = true, roots = true, shadow = tr
   const px = 1 / cam.k;
   if (roots) drawRoots(fr, px);
   ctx.globalAlpha = 1;
-  if (bed) drawBed(model, now, px, { omit: omitPlot });
+  if (bed) { drawBed(model, now, px, { omit: omitPlot }); drawTurf(now, px); }
   // The veins grow in last, behind the wood and the leaves (routes.js)
   const vf = Math.min(fr, veinFront(now));
   if (wood) {
@@ -126,6 +127,7 @@ function drawTree(now, { quiet = false, ground = true, roots = true, shadow = tr
     drawTraffic(fr, px);
     drawSelection(px);
     drawRouteHover(now, px);
+    drawSap(now, px);
     drawStops(vf, px);
   }
 }
