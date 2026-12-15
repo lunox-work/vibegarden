@@ -122,9 +122,17 @@ const sectionUnder = (e) => {
 };
 // Behind the tape of a journey that needs a sign-in, no node takes a pointer
 // (tape.js). A sapling takes it anywhere on its young tree: its first page
-// lights, and a click opens its stone (nursery.js). Nothing does while a
+// lights, and a click opens its stone (nursery.js), and a fallen piece
+// anywhere on its wood (turf.js). Nothing does while a
 // stone opens or closes
-const sectionHit = (x, y) => (taped(role) || bedFx ? null : nodeAt(x, y, hotSec) ?? saplingHit(x, y));
+const sectionHit = (x, y) => (taped(role) || bedFx ? null : nodeAt(x, y, hotSec) ?? saplingHit(x, y) ?? fallenHit(x, y));
+// Whether a tap on page n only showed its card: on a fallen piece, the first
+function tapFirst(n) {
+  if (!stuckRoot(n) || hotSec === n) return false;
+  setTrunkHot(false);
+  setHotSection(n);
+  return true;
+}
 // A page chosen on the tree: open, or, on a sapling on the bed, its stone
 function pickPage(n) {
   const f = saplingOf(n);
@@ -139,20 +147,30 @@ stage.addEventListener("pointermove", (e) => {
   setHotSection(n);
   const { x, y } = local(e);
   const edge = active && !n && !e.target.closest("button") ? routeAt(x, y) : null;
-  setRouteHover(edge?.source ?? null);
+  // On the trunk the whole app is in hand, not one page's links: its vein
+  // lights no routes, though a click on it still opens the first page
+  const trunk = active && !n && (e.target.closest(".app-tag") ? !taped(role) : !e.target.closest("button") && trunkHit(x, y));
+  setTrunkHot(trunk);
+  stage.classList.toggle("on-trunk", trunk && !!edge);
+  setRouteHover(trunk ? null : edge?.source ?? null);
 });
-stage.addEventListener("pointerleave", () => { setHotSection(null); setRouteHover(null); });
+stage.addEventListener("pointerleave", (e) => {
+  // A finger lifted leaves too: what its tap showed stays
+  if (e.pointerType === "touch") return;
+  setHotSection(null); setRouteHover(null); setTrunkHot(false);
+});
 // A person shows their plank while the pointer is on them.
 stage.addEventListener("pointermove", (e) => {
   if (!garden || e.pointerType === "touch") return;
   if (e.target.closest(".sign")) return;
-  if (e.target.closest(".app-tag")) { setGardenHot(null); return; }
+  // The trunk in hand: the person whose journey this is shows their plank
+  if (trunkHot) { setGardenHot(frontPerson()); return; }
   const p = local(e);
   let t = drag?.moved || pinch ? null : personAt(p.x, p.y);
   if (hotSec || routeHover) t = null;
   setGardenHot(t);
 });
-stage.addEventListener("pointerleave", () => setGardenHot(null));
+stage.addEventListener("pointerleave", () => { if (!trunkHot) setGardenHot(null); });
 // The bed's stones light under the pointer where the tree's pages take
 // clicks; with a stone open, anywhere off its saplings is the way back
 stage.addEventListener("pointermove", (e) => {
@@ -175,6 +193,16 @@ stage.addEventListener("pointerup", (e) => {
   if (mode !== "tree" || !p || p.cancel || Math.hypot(e.clientX - p.x, e.clientY - p.y) >= 3 || e.target.closest("button")) return;
   // A click opens what is lit, if a pointer that hovers has lit it
   const { x, y } = local(e), n = sectionHit(x, y);
+  if (e.pointerType === "touch") {
+    // Nothing hovers on a touch screen: the first tap on a fallen page or
+    // on the trunk says what it is (turf.js), the next is a click, and one
+    // anywhere else puts it away
+    if (n && tapFirst(n)) return;
+    const named = trunkHot;
+    setHotSection(null);
+    setTrunkHot(!n && !named && trunkHit(x, y));
+    if (trunkHot) return;
+  }
   if (n) { setHotSection(null); pickPage(n); return; }
   if (p.edge) {
     const edge = routeAt(x, y);

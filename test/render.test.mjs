@@ -906,8 +906,8 @@ test("a page the garden couldn't open falls to the ground, a page no link leads 
   await page.locator('.pt[aria-label^="Billing,"]').focus();
   const card = page.locator(".mend.on");
   await card.waitFor({ timeout: 3000 });
-  assert.equal(await card.getAttribute("aria-label"), "Billing: couldn’t get in");
-  assert.equal(await card.locator(".mend-note").textContent(), "Sign-in gate");
+  assert.equal(await card.getAttribute("aria-label"), "Billing: stuck page");
+  assert.deepEqual(await card.locator(".mend-note").allTextContents(), ["This page is in your app, but it wouldn’t let us in. It may need someone else to sign in. Once it opens, it grows back on the tree.", "Sign-in gate"]);
   assert.equal(await card.locator(".mend-command").textContent(), "vibegarden signin member");
   await page.keyboard.press("Tab");
   assert.ok(await page.evaluate(() => document.activeElement?.closest(".mend") !== null), "Tab goes from the label into its card");
@@ -917,13 +917,13 @@ test("a page the garden couldn't open falls to the ground, a page no link leads 
   // A page that errored: no picture, and nothing to run from a saved file
   await page.locator('.pt[aria-label^="Terms,"]').focus();
   await card.waitFor({ timeout: 3000 });
-  assert.equal(await card.getAttribute("aria-label"), "Terms: no picture");
+  assert.equal(await card.getAttribute("aria-label"), "Terms: stuck page");
   assert.equal(await card.locator("button").count(), 0);
-  // A page on a sapling: no link to it; without agents, what to ask for
+  // A page on a sapling: a helper page; without agents, what to ask for
   await page.locator('.pt[aria-label^="Changelog,"]').focus();
-  await page.waitForFunction(() => document.querySelector(".mend.on")?.getAttribute("aria-label") === "Changelog: no link here yet", null, { timeout: 3000 });
-  assert.equal(await card.locator(".mend-note").textContent(), "Opens only by its address");
-  assert.equal(await card.locator(".mend-next").textContent(), "No pictured page links here yet. Ask your agent for a page that does.");
+  await page.waitForFunction(() => document.querySelector(".mend.on")?.getAttribute("aria-label") === "Changelog: helper page", null, { timeout: 3000 });
+  assert.equal(await card.locator(".mend-note").textContent(), "This page is in your app, but you can’t click your way to it. It only shows up when it’s needed.");
+  assert.equal(await card.locator(".mend-next").textContent(), "Want people to find it? Ask your agent to add a link to it.");
   assert.deepEqual(errors, []);
 });
 
@@ -985,6 +985,11 @@ const stoneAt = (page, key) => page.evaluate((key) => {
   }
   return null;
 }, key);
+// What the card beside the bed says, line by line, once it shows
+const turfNote = async (page) => {
+  await page.waitForSelector(".turf-note.on", { timeout: 3000 });
+  return page.evaluate(() => [...document.querySelector(".turf-note").children].map((e) => e.textContent));
+};
 // The stone open (key) or none (null), with the move over
 const bedIs = (page, key) => page.waitForFunction((key) => (vibegardenTest.bedOpen?.key ?? null) === key && !vibegardenTest.bedMoving, key, { timeout: 5000 });
 
@@ -1046,15 +1051,15 @@ test("saplings stand on a paved bed round the trunk, a stone for each kind; a cl
   assert.ok(bed.inside, "the bed inside the people's ring");
   assert.ok(bed.fallen, "fallen pieces beyond the bed");
   assert.equal(bed.first, "kind:Sign-in", "the first group's stone in front");
-  // A stone is a button, after the pages, its words on focus
+  // A stone is a button, after the pages
   const stone = page.locator('.stone[data-key="kind:Legal"]');
-  assert.equal(await stone.getAttribute("aria-label"), "Legal, 2 pages no link reaches yet: see them up close");
+  assert.equal(await stone.getAttribute("aria-label"), "Legal, 2 helper pages: see them up close");
   assert.equal(await stone.getAttribute("title"), "See them up close");
-  assert.equal(await stone.locator(".stone-words").textContent(), "Legal · 2 pages");
-  // The pointer on a stone lights it
+  // The pointer on a stone lights it, and a card says what its pages are
   const legal = await stoneAt(page, "kind:Legal");
   await page.mouse.move(legal.x, legal.y);
   await page.waitForFunction(() => document.querySelector('.stone[data-key="kind:Legal"]').classList.contains("hot"), null, { timeout: 2000 });
+  assert.deepEqual(await turfNote(page), ["Helper pages", "Legal · 2 pages", "These pages are in your app, but you can’t click your way to them. They only show up when they’re needed, like when someone wants to read the rules."]);
   // A click: the bed and the lens turn it to the front, then its saplings grow
   const lens0 = await page.evaluate(() => vibegardenTest.lensA);
   await page.mouse.click(legal.x, legal.y);
@@ -1088,8 +1093,9 @@ test("saplings stand on a paved bed round the trunk, a stone for each kind; a cl
   assert.ok(open.onOpenPlot, "the expanded plot reaches every tree and takes the pointer there");
   assert.ok(open.shown, "their labels come once they have grown");
   assert.deepEqual(open.labels, ["Cookies", "Privacy"], "only its pages have labels; the tree's go");
-  assert.equal(open.label, "Legal: 2 pages no link reaches yet: each page is a button");
+  assert.equal(open.label, "Legal: 2 helper pages: each page is a button");
   assert.deepEqual(open.trail, ["Member · Signed in", "Legal"]);
+  assert.deepEqual((await turfNote(page))[0], "2 helper pages", "what they are stands under the open stone");
   // Its page opens as any page does; back from it is the open stone
   await page.locator('.pt[aria-label^="Privacy,"]').dispatchEvent("click");
   await heading(page, "Privacy");
@@ -1132,6 +1138,61 @@ test("saplings stand on a paved bed round the trunk, a stone for each kind; a cl
   await pickJourney(page, "owner");
   assert.deepEqual(await page.evaluate(() => [vibegardenTest.bedOpen, vibegardenTest.bedA]), [null, 0]);
   assert.deepEqual(errors, []);
+});
+
+test("things say what they are only while in hand: a plot names the helper pages on the grass, a stuck branch has its card, and the trunk lights the whole app", async (t) => {
+  for (const [roles, viewport, hasTouch] of [[["member", "owner", "guest"], { width: 1440, height: 900 }, false], [["member"], { width: 1000, height: 760 }, false], [["member", "owner", "guest"], { width: 390, height: 800 }, true]]) {
+    const { page, errors } = await newPage(t, { viewport, hasTouch });
+    await page.setContent(renderHtml(withNursery(sampleGraph({ roles })), { testHooks: true }));
+    await grown(page);
+    const where = `${roles.length} journeys at ${viewport.width} px`;
+    const shows = (grass, light) => page.waitForFunction(([g, l]) => vibegardenTest.turf.a === g && vibegardenTest.sap.a === l, [grass, light], { timeout: 4000 });
+    // A bare point of the canvas where the viewer finds what is wanted
+    const point = async (find) => {
+      const p = await page.evaluate((find) => {
+        const T = vibegardenTest, r = document.getElementById("stage").getBoundingClientRect();
+        const on = { trunk: (x, y) => T.trunkHit(x, y) && !T.nodeAt(x, y), billing: (x, y) => T.fallenHit(x, y)?.page.label === "Billing" && !T.nodeAt(x, y), terms: (x, y) => T.fallenHit(x, y)?.page.label === "Terms", legal: (x, y) => T.bedHit(x, y) === "kind:Legal" && !T.saplingHit(x, y) && !T.nodeAt(x, y) }[find];
+        const all = [];
+        for (let y = 0; y < r.height; y += 2) for (let x = 0; x < r.width; x += 2) if (on(x, y) && document.elementFromPoint(x + r.left, y + r.top)?.id === "tree") all.push({ x: x + r.left, y: y + r.top });
+        return all[Math.floor(all.length / 2)];
+      }, find);
+      assert.ok(p, `${find}, ${where}`);
+      if (hasTouch) await page.touchscreen.tap(p.x, p.y); else await page.mouse.move(p.x, p.y);
+    };
+    const away = async () => { if (hasTouch) await page.touchscreen.tap(6, 130); else await page.mouse.move(6, 130); await shows(0, 0); };
+    await shows(0, 0);
+    // The trunk: the whole app, as the journey's person sees it
+    await point("trunk");
+    await shows(0, 1);
+    const words = `This tree is your whole app, seen through the eyes of Member · Signed in. Every branch leads to pages they can visit.${roles.length > 1 ? " Pick someone else on the grass to see theirs." : ""}`;
+    // A phone's tap lands on the app's tag, whose card says the same
+    if (hasTouch) assert.equal(await page.locator("#appTagWhy").textContent(), words);
+    else assert.deepEqual(await turfNote(page), ["Your whole app", "sample-app", words], where);
+    if (roles.length > 1) assert.equal(await page.locator(".sign.person.hot").count(), hasTouch ? 0 : 1, "their plank shows");
+    if (hasTouch) await page.locator(".app-tag-close").tap();
+    await away();
+    // A fallen branch, from anywhere on its wood: its card, nothing on the grass
+    for (const [find, label] of [["billing", "Billing"], ["terms", "Terms"]]) {
+      await point(find);
+      await page.waitForFunction((l) => document.querySelector(".mend.on")?.getAttribute("aria-label") === `${l}: stuck page`, label, { timeout: 3000 });
+      await shows(0, 0);
+      assert.equal(await page.evaluate(() => document.querySelector(".app").dataset.mode), "tree", "only shown, not opened");
+      await away();
+      await page.waitForFunction(() => !document.querySelector(".mend.on"), null, { timeout: 3000 });
+    }
+    // A plot: the helper pages' name, clear of the people. A tap opens it
+    // instead, with the words under it
+    if (!hasTouch) {
+      await point("legal");
+      await shows(1, 0);
+      assert.equal(await page.evaluate(() => vibegardenTest.turfLetters.filter((p) => vibegardenTest.personAt(p.x, p.y)).length), 0, `clear of the people, ${where}`);
+      const box = await page.locator(".turf-note").boundingBox();
+      assert.ok(box.x >= 0 && box.x + box.width <= viewport.width && box.y + box.height <= viewport.height, `the card in view, ${where}`);
+      await away();
+      assert.equal(await page.locator(".pt.under-name").count(), 0, "the labels come back");
+    }
+    assert.deepEqual(errors, []);
+  }
 });
 
 test("dozens of saplings fill the bed in no more than eight stones: smaller, clear of each other along their stone, under the crown's spread, quiet until the pointer is on one", async (t) => {
@@ -1735,7 +1796,7 @@ test("a pointer on its way from a fallen page's label to its card keeps the card
   await page.mouse.move(label.x + label.width / 2, label.y + label.height / 2, { steps: 4 });
   const card = page.locator(".mend.on");
   await card.waitFor({ timeout: 3000 });
-  assert.equal(await card.getAttribute("aria-label"), "Billing: couldn’t get in");
+  assert.equal(await card.getAttribute("aria-label"), "Billing: stuck page");
   // Wood of another page between the label and the card, or under the card
   const other = await page.evaluate(() => {
     const s = document.getElementById("stage").getBoundingClientRect();
@@ -1753,7 +1814,7 @@ test("a pointer on its way from a fallen page's label to its card keeps the card
   // Lingering there, longer than a card waits before it closes
   await page.mouse.move(other.x, other.y, { steps: 6 });
   await page.waitForTimeout(700);
-  assert.equal(await card.getAttribute("aria-label"), "Billing: couldn’t get in", `still Billing's card over ${other.label}'s wood`);
+  assert.equal(await card.getAttribute("aria-label"), "Billing: stuck page", `still Billing's card over ${other.label}'s wood`);
   assert.equal(await page.evaluate(() => document.getElementById("stage").dataset.section), await page.locator('.pt[aria-label^="Billing,"]').getAttribute("data-id"), "and Billing stays lit");
   const button = await card.getByRole("button", { name: "Sign in again", exact: true }).boundingBox();
   await page.mouse.move(button.x + button.width / 2, button.y + button.height / 2, { steps: 6 });

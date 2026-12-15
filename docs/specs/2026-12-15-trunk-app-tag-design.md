@@ -3,6 +3,7 @@
 Status: built 15 December 2026 (unreleased).
 Since then: the plate follows the center and angle of the bark, and the vein passes behind it. When the plate would be narrower than 19 screen pixels, a warm glint marks its place. It twinkles gently and stays still when reduced motion is on.
 Since then: the card and the browser tab's title show the app's own name from its code, where they had shown its folder's, and an icon over 40 KB is copied beside the pictures, where it was passed over ([the name](#the-name), [the icon](#the-icon)).
+Since then: pointing at the trunk or the tag sends light up through [the whole app](2026-12-15-names-on-grass-design.md) and says whose eyes it is seen through; the tag's card carries the same words.
 
 Replace the wooden board by the tree with a small, silver oval fastened to the bark with a rivet above and below the app's favicon. A simple tree symbol takes the icon's place if the app has no usable favicon. The tag sits against the lower trunk with both rivets along its center. Its size follows the width and length of the bark. The route vein stays visible and clickable where it emerges from behind the tag. Page nodes and their labels keep pointer priority.
 

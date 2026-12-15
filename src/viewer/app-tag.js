@@ -4,6 +4,9 @@ const appCommitFormat = new Intl.DateTimeFormat("en", { dateStyle: "medium", tim
 let appTagGraph = null;
 
 function setAppTagDetails() {
+  // What the tree is (turf.js), for a screen with no hover and the keyboard
+  const why = appWhy(), words = why.before + why.who + why.after;
+  if ($("appTagWhy").textContent !== words) fillWhy($("appTagWhy"), why);
   if (appTagGraph === graph) return;
   appTagGraph = graph;
   const name = String(graph.title ?? graph.name ?? "").trim();

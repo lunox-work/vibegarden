@@ -66,6 +66,11 @@ const PALETTE = {
   // terracotta
   plot: ["#6e5641", "#30271f"], plotLit: ["#8c6e50", "#41352a"], plotDark: ["#4b3b2c", "#1d1712"], plotSide: ["#3e3024", "#15110d"],
   plotEdge: ["rgba(52,38,26,.4)", "rgba(0,0,0,.45)"], plotGlow: ["rgba(214,158,44,1)", "rgba(232,190,96,1)"],
+  // A name on the grass (turf.js): the grass pressed flat and paler; the
+  // letters the plots' own earth by day, pale by night, when earth would be
+  // lost on dark grass; their lit edge
+  pressed: ["#bccd89", "#41583a"],
+  words: ["#443322", "#dccdaa"], wordsLit: ["rgba(228,238,190,.8)", "rgba(0,0,0,.5)"],
   // The light the people beckon with (people.js): warm and pale on the
   // lawn, never green or red
   beckon: ["rgba(255,247,222,1)", "rgba(255,224,160,1)"],

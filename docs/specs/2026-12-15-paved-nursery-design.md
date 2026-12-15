@@ -15,6 +15,8 @@ Since then: as a plot opens, each seedling's green stem gives way to bark. Branc
 
 Since then: when a journey changes, shared plots slide to their new positions and seedlings ride with them. Plots and seedlings unique to one journey fade in or out. Choosing a journey from an open plot closes the plot before the lens turns (2026-12-15).
 
+Since then: the saplings are called [helper pages](2026-12-15-names-on-grass-design.md), lettered in the grass round the bed while a plot is in hand. A plot's hover line is a card that says what they are, an open plot has the same words under it, and the plot's button and the canvas say "helper pages" in place of "pages no link reaches yet" (2026-12-15).
+
 ## Why
 
 Saplings (pictured pages no link leads to) stand in a nursery in front of the trunk. An app can have tens of them, and they say nothing about each other: `/login`, `/reset-password` and `/verify-email` stand apart, between `/terms` and `/changelog/2024`, though a person thinks of them as one thing, the sign-in. Opening one shows one page and its children. Seeing a whole kind of page takes one trip per sapling.
