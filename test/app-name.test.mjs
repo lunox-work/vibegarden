@@ -1,4 +1,4 @@
-// The app's own name, read from its code for the placard and the tab
+// The app's own name, read from its code for the trunk tag and the tab
 process.env.VIBEGARDEN_PICTURES ??= "0";
 import assert from "node:assert/strict";
 import { test } from "node:test";

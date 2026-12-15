@@ -1,4 +1,4 @@
-// The app's own icon, read from its code for the placard beside the tree
+// The app's own icon, read from its code for the tag on the trunk
 process.env.VIBEGARDEN_PICTURES ??= "0";
 import assert from "node:assert/strict";
 import { test } from "node:test";

@@ -4,6 +4,8 @@ Status: built 13 December 2026 (unreleased). Changes [routes on the tree](2026-1
 Since then: in the view of everyone round the one tree, the tree draws no nodes; in a person's view they are as here ([one tree](2026-12-14-one-tree-design.md), 2026-12-14).
 Since then (14 December 2026): there is no Sitemap panel. The tree is the sitemap, its pages buttons and found by search, and a journey is picked by its person round the tree and named in the trail of where you are. A search result's dot now says what the Sitemap's did: filled or a ring, in its line's colour.
 
+Since then: the pointer also finds route lines. Nodes and labels keep priority ([edge hover](2026-12-15-route-edge-hover-design.md), 2026-12-15).
+
 ## Why
 
 A page was hard to point at and hard to name. The tree drew a stop only for a page a person can click to: a dot, or where other lines started, a pill as long as its lines. A page without a vein had no mark at all, and a page reached from elsewhere had a second ring partway up its stem. Each label went wherever it found room along its stem, a little way out from it, and a hairline leader ran back to the stop. With several labels in one part of the crown it wasn't plain which label went with which branch. What a pointer lit was the wood, within 32 px of any bark, so the pointer lit a page while nowhere near its name.

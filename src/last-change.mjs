@@ -22,6 +22,20 @@ const MAX_COMMITS = 5000, TIMEOUT_MS = 3000;
 // Literal pathspecs: a Next.js folder like [id] is a name, not a glob
 const GIT = ["-c", "core.quotePath=false", "--no-optional-locks", "--literal-pathspecs"];
 
+// The repository's first authored day, kept in the commit's own time zone.
+// In a shallow checkout a boundary commit can look like a root.
+export async function readFirstCommitDate(repo, { timeoutMs = TIMEOUT_MS } = {}) {
+  const git = (args) => exec("git", [...GIT, "-C", repo, ...args], { timeout: timeoutMs });
+  try {
+    const { stdout: shallow } = await git(["rev-parse", "--is-shallow-repository"]);
+    if (shallow.trim() !== "false") return null;
+    const { stdout: roots } = await git(["log", "--max-parents=0", "--format=%as", "HEAD"]);
+    return roots.split("\n").filter((date) => /^\d{4}-\d{2}-\d{2}$/.test(date)).sort()[0] ?? null;
+  } catch {
+    return null;
+  }
+}
+
 // Who made a commit, from its author and trailers. Agents by their known
 // marks; anyone else by the author's name
 const AGENTS = [

@@ -99,6 +99,22 @@ const BEHIND = [
 // A small drawing for the sample app's icon: a blue tile with a white S
 const SAMPLE_ICON = `data:image/svg+xml;base64,${Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" rx="8" fill="#3d5fa8"/><path d="M21 11.2c-1-1.6-2.9-2.4-5-2.4-3 0-5 1.6-5 3.9 0 5 10.2 3 10.2 7.6 0 2.2-2.1 3.9-5.3 3.9-2.3 0-4.3-1-5.4-2.7" fill="none" stroke="#fff" stroke-width="2.6" stroke-linecap="round"/></svg>').toString("base64")}`;
 
+// More pages nothing links to, of several kinds, so the bed round the
+// trunk has a stone for each (src/viewer/ground.js, nurseryGroups): three
+// sign-in pages, two legal ones, a help page, a page under Changelog and one
+// of its own. Each journey that has Changelog gets them, pictured as it is
+export const NURSERY = [
+  ["/forgot-password", "Forgot password"], ["/reset-password", "Reset password"], ["/verify-email", "Verify email"],
+  ["/privacy", "Privacy"], ["/cookies", "Cookies"], ["/faq", "FAQ"], ["/changelog/2024", "2024"], ["/status", "Status"],
+];
+export function withNursery(graph, rows = NURSERY) {
+  const nodes = [...graph.nodes];
+  for (const log of graph.nodes.filter((n) => n.type === "page" && n.path === "/changelog")) {
+    for (const [path, label] of rows) nodes.push({ ...log, id: log.id.replace("/changelog", path), path, label, reach: null });
+  }
+  return { ...graph, nodes };
+}
+
 export function withBackendChanges(graph) {
   const nodes = graph.nodes.map((n) => {
     const row = n.type === "page" && BEHIND.find(([p]) => p === n.path);
@@ -193,8 +209,7 @@ export function sampleGraph({ roles = ["member", "guest"], needs = {} } = {}) {
     source: { root: "sample-app", webRoot: "src", filesScanned: 120 }, baseUrl: "http://localhost:5175/",
     roles: roles.map((name) => ({ name, kind: "account", user: roleUser({ name }), state: roleState({ name }), label: roleLabel({ name }), status: "observed", reason: name === "guest" ? "Signed-in pages are gated" : null })),
     nodes, edges: [],
-    // The app's icon, as src/icon.mjs reads it from the code, for the placard
-    icon: SAMPLE_ICON,
+    icon: SAMPLE_ICON, firstCommitDate: "2026-11-20",
   };
   // Links and reach as the engine works them out from pictures
   const pictures = new Map(nodes.filter((n) => n.status === "observed").map((n) => [pictureKey(n.role, n.path), { role: n.role, path: n.path, status: "captured", links: LINKS[n.path] ?? [] }]));

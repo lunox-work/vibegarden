@@ -1,4 +1,4 @@
-// The app's own icon, for the placard beside the tree (src/viewer/placard.js):
+// The app's own icon, for the tag on the trunk (src/viewer/app-tag.js):
 // the favicon its code serves, read from the app's folder and carried on the
 // graph, so a saved garden shows it too. Read from the code only, never
 // fetched: what index.html (or SvelteKit's src/app.html) links, then what
@@ -8,7 +8,7 @@
 // data address; one over INLINE_BYTES is copied beside the pages' pictures,
 // so no snapshot carries it, and is taken only when no small one stands
 // beside it. One over MAX_BYTES, or outside the app's folder, is passed
-// over. None found, the placard carries the name alone.
+// over. None found, the tag shows a tree.
 import { createHash } from "node:crypto";
 import { mkdir, readFile, readdir, rename, stat, unlink, writeFile } from "node:fs/promises";
 import { dirname, extname, join, resolve, sep } from "node:path";

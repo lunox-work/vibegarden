@@ -550,7 +550,21 @@ test("Vite: the dev server serves /vibegarden and its stream, a route edit bring
   const html = await get(`${base}/vibegarden/`);
   assert.equal(html.status, 200);
   assert.match(html.body, /<base href="\/vibegarden\/media\/">/);
-  assert.match(html.body, /const LIVE = \{"events":"\/vibegarden\/events","media":"\/vibegarden\/media\/","frame":"\/vibegarden\/frame","parts":"\/vibegarden\/parts","mend":\{"url":"\/vibegarden\/mend\/","token":"[0-9a-f]{32}","header":"x-vibegarden-mend"\},"take":\{"url":"\/vibegarden\/signin\/","token":"[0-9a-f]{32}","header":"x-vibegarden-take","appPort":(?:null|"\d+")\}\}/);
+  const liveConfig = /const LIVE = (\{.*?\});/.exec(html.body);
+  assert.ok(liveConfig, "the garden includes its live configuration");
+  const live = JSON.parse(liveConfig[1]);
+  assert.equal(live.events, "/vibegarden/events");
+  assert.equal(live.media, "/vibegarden/media/");
+  assert.equal(live.frame, "/vibegarden/frame");
+  assert.equal(live.parts, "/vibegarden/parts");
+  assert.equal(live.compare.url, "/vibegarden/compare");
+  assert.match(live.compare.token, /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/);
+  assert.equal(live.mend.url, "/vibegarden/mend/");
+  assert.equal(live.mend.header, "x-vibegarden-mend");
+  assert.equal(live.take.url, "/vibegarden/signin/");
+  assert.equal(live.take.header, "x-vibegarden-take");
+  for (const { token } of [live.mend, live.take]) assert.match(token, /^[0-9a-f]{32}$/);
+  if (live.take.appPort !== null) assert.match(live.take.appPort, /^\d+$/);
   assert.equal((await get(`${base}/vibegarden/`, { host: "evil.example" })).status, 403);
 
   const media = `${base}/vibegarden/media/shots`;
@@ -578,7 +592,6 @@ test("Vite: the dev server serves /vibegarden and its stream, a route edit bring
   assert.deepEqual([icon.status, icon.headers["content-type"], icon.headers["cache-control"]], [200, "image/svg+xml", "private, max-age=31536000, immutable"]);
   assert.match(icon.headers["content-security-policy"], /default-src 'none'.*sandbox/, "a drawing opened by itself runs no script");
   // A page left open through a dev server restart takes the new tokens from the stream
-  const live = JSON.parse(/const LIVE = (\{.*?\});/.exec(html.body)[1]);
   assert.deepEqual(first.tokens, { take: live.take.token, mend: live.mend.token });
   await writeFile(join(root, "src/App.tsx"), routes("/", "/pricing", "/settings"));
   const grown = await stream.until((e) => e.graph && pagePaths(e.graph).includes("/settings"));

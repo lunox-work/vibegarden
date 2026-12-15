@@ -44,8 +44,8 @@ function frame(now) {
     else if (pointsMoved) positionPoints({ decide: false });
   }
   pointsMoved = false;
-  // A sapling's move in or out has landed (sapling.js)
-  saplingTick(now);
+  // A stone's move in or out has landed (nursery.js)
+  bedTick(now);
   if (mode === "tree" || treeNeedsPaint || cameraMoving || themeChanged || !pointsShown || reshapeFx || (!reduceMotion && selFx)) {
     treeNeedsPaint = false;
     draw(now);
@@ -57,48 +57,48 @@ function draw(now) {
   ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
   ctx.clearRect(0, 0, W, H);
   // A stage with no size (a page going away) has nothing to draw on
-  if (!model || !canvas.width || !canvas.height) return;
-  // Up close to a sapling, the whole tree stands behind its young tree
-  // (sapling.js), which stands on a ground of its own
-  const near = model.sapling ? model : null;
-  if (near) drawSaplingBack(now);
+  if (!model || !canvas.width || !canvas.height) { hideAppTag(); return; }
   // With more than one journey the one tree stands on its lawn, the people
   // behind the trunk drawn before it and those in front after (garden.js)
-  const inGarden = gardenShown() && !near;
-  if (inGarden) drawGardenBack(now);
-  if (model.empty) { if (inGarden) drawGardenFront(now); return; }
+  const inGarden = gardenShown(), showGarden = inGarden && !bedOpenOn(model);
+  // The bed and its saplings where a stone's move has them (nursery.js),
+  // the lens with it, before the lawn is drawn
+  bedPose(model, now);
+  if (showGarden) drawGardenBack(now);
+  if (model.empty) {
+    hideAppTag();
+    if (showGarden) drawGardenFront(now);
+    return;
+  }
   // While the tree moves into a new shape, each frame draws a model of its
   // own; everything else (points, buttons, input) stays on the real one
   const shown = model;
   leafHost = shown;
   const drawn = reshapeFx ? reshapeFrame(now) ?? shown : shown;
+  if (drawn !== shown) bedPose(drawn, now);
   // The sway moves on the tree as it is drawn (sway.js), a reshape's frame
   // too, so a move never stills the air at a stroke; labels ride with it
   model = drawn;
   try { swayStep(now); } finally { model = shown; }
   if (drawn !== shown) followPoints(drawn);
   const t0 = performance.now();
-  model = drawn;
-  // Round the tree, everyone sees it quietly: no labels, nodes or veins
-  // A sapling's own ground comes in as it comes up close
-  try { drawTree(now, { quiet: inGarden && gardenView, ground: !inGarden, roots: !inGarden, found: inGarden && gardenView, groundA: near ? saplingE(now) : 1 }); } finally { model = shown; }
+  try { drawTreeLayers(now, drawn, inGarden); } finally { model = shown; }
   // A reshape's frames are dearer than the tree at rest: they don't count
   if (drawn === shown) swayCostNote(performance.now() - t0);
-  // A view changing: the last view fading over the new one
-  if (povFx) drawPov(now);
-  if (inGarden) drawGardenFront(now);
-  else if (!near) drawPlacardAlone(now);
+  if (showGarden) drawGardenFront(now);
+  positionAppTag(drawn, now);
+  renderStones();
   // Labels come in once the view has landed
-  if (!reshapeFx && !saplingFx && front(now) >= model.maxArc && !pointsShown) showPoints();
+  if (!reshapeFx && !bedFx && front(now) >= model.maxArc && !pointsShown) showPoints();
 }
-// One tree. Quiet, as everyone round it sees it: its wood and leaves,
-// without the route veins, nodes or anything a pointer or a selection puts
-// on it. On the garden's lawn the ground is seen from above, so no roots
-// show under it
-function drawTree(now, { quiet = false, ground = true, roots = true, shadow = true, found = false, groundA = 1 } = {}) {
+// On the garden's lawn the ground is seen from above, so no roots
+// show under it. Drawn in layers (drawTreeLayers, nursery.js), a pass may
+// leave out the ground and the bed under it, its wood and leaves, or what
+// is drawn over it all (marks)
+function drawTree(now, { quiet = false, ground = true, roots = true, shadow = true, bed = true, omitPlot = null, wood = true, marks = true, growth = null } = {}) {
   const fr = front(now);
   findStep(now);
-  ctx.globalAlpha = groundA;
+  ctx.globalAlpha = 1;
   if (ground) drawGround(toScreen(0, 0).y);
   if (shadow) drawShadow(fr);
   // World transform: y up, units in world space
@@ -106,28 +106,27 @@ function drawTree(now, { quiet = false, ground = true, roots = true, shadow = tr
   const px = 1 / cam.k;
   if (roots) drawRoots(fr, px);
   ctx.globalAlpha = 1;
-  drawGroundUnder(now, fr, px);
-  drawLeavesBehind(now, fr);
-  drawWood(fr, px);
-  drawGroundOver(fr, px);
-  drawCollars(fr, px);
-  drawLeaves(fr);
+  if (bed) drawBed(model, now, px, { omit: omitPlot });
   // The veins grow in last, behind the wood and the leaves (routes.js)
   const vf = Math.min(fr, veinFront(now));
-  if (!quiet) drawRoutes(vf, px);
-  drawBehindVeins(now, fr, px);
+  if (wood) {
+    drawGroundUnder(now, fr, px);
+    drawLeavesBehind(now, fr, growth);
+    drawWood(fr, px, growth);
+    drawGroundOver(fr, px);
+    drawCollars(fr, px, growth);
+    drawLeaves(fr, growth);
+    if (!quiet) drawRoutes(vf, px);
+    if (!growth) drawBehindVeins(now, fr, px);
+  }
+  if (!marks) return;
   if (!quiet) {
     drawSections(now, px);
     drawHover(now, px);
     drawTraffic(fr, px);
     drawSelection(px);
-  }
-  if (!quiet) drawStops(vf, px);
-  // Round the tree, the way up to each page search finds, so a search
-  // shows where its pages stand while everyone looks on
-  if (quiet && found) {
-    const ways = foundWays(), clock = findClock(ways, px);
-    for (const n of ways) { const s = findOf(n.page); drawWay(n, s.a, s.t0, now, px, clock); }
+    drawRouteHover(now, px);
+    drawStops(vf, px);
   }
 }
 
@@ -160,7 +159,7 @@ function drawShadow(fr) {
   };
   // In the garden the ground is seen from above (garden.js): a shadow on it
   // is round, not a sliver
-  const flat = gardenShown() && !model.sapling ? ISO * 0.8 : 0.05;
+  const flat = gardenShown() ? ISO * 0.8 : 0.05;
   const crown = (b.maxX - b.minX) * 0.4 * cam.k * (0.4 + 0.6 * g);
   soft((b.minX + b.maxX) / 2 - (b.maxX - b.minX) * 0.05, crown, Math.max(5, crown * flat), 0.09);
   const foot = model.rMax * 1.86 * 2.6 * cam.k;
@@ -203,24 +202,27 @@ function drawRoots(fr, px) {
   ctx.fill(path);
 }
 
-function drawWood(fr, px) {
+function drawWood(fr, px, growth) {
   // Light from the upper right: a lit strip along one flank of each stem.
   // The strips are filled together once all the wood is down, so where a
   // stem carries on from another their light runs on as one, with no band
   const lit = new Path2D();
   for (const s of model.segments) {
-    const f = grownOf(s, fr);
-    if (f <= 0) continue;
+    const n = swayPage(s), stage = growth?.get(n);
+    const f = grownOf(s, stage?.front ?? fr), a = stage?.bark ?? 1;
+    if (f <= 0 || !a) continue;
     const widen = 0.35 + 0.65 * smooth(0, 1, f);
-    const p = new Path2D(), n = swayPage(s);
+    const p = new Path2D();
     stemPath(p, s, f, widen);
+    ctx.globalAlpha = a;
     ctx.fillStyle = woodFill(s);
     swayed(n, () => ctx.fill(p));
-    if (s.r0 * cam.k > 2.2 && !s.absent) {
+    if (a === 1 && s.r0 * cam.k > 2.2 && !s.absent) {
       if (!n?.sway) stemPath(lit, s, f, widen, 0.38, 0.42, true);
       else { const q = new Path2D(); stemPath(q, s, f, widen, 0.38, 0.42, true); swayAdd(lit, q, n); }
     }
   }
+  ctx.globalAlpha = 1;
   ctx.fillStyle = col("litLive"); ctx.fill(lit);
 }
 

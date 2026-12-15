@@ -1,4 +1,4 @@
-// The app's own name, for the placard beside the tree and the browser tab's
+// The app's own name, for the tag on the trunk and the browser tab's
 // title: what its code calls it, read in a fixed order, so the same code
 // always gives the same name. The order:
 //

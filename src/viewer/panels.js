@@ -60,6 +60,7 @@ function placeTreeDock() {
 let treeMotionEnd = 0;
 function setMode(next) {
   if (next === mode) return;
+  clearRouteHover();
   const duration = reduceMotion ? 0 : parseFloat(getComputedStyle(stage).getPropertyValue("--tree-motion")) * 1000;
   const dock = next === "replay" ? placeTreeDock() : null;
   mode = next;

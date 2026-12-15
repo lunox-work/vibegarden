@@ -69,19 +69,18 @@ export default {
       sapling: ["/labs", "/labs/experiments"],
     },
     member: {
-      // A visitor sent to sign in at /invite holds it up on the one tree
-      opened: ["/", "/app", "/app/inbox", "/app/inbox/:threadId", "/app/reports", "/changelog", "/changelog/:version", "/features", "/features/automations", "/features/reports", "/invite", "/pricing", "/settings", "/settings/billing", "/settings/billing/invoices/:invoiceId", "/settings/profile", "/sign-in", "/sign-up"],
+      // Member can open /invite by address. No link leads to it.
+      opened: ["/", "/app", "/app/inbox", "/app/inbox/:threadId", "/app/reports", "/changelog", "/changelog/:version", "/features", "/features/automations", "/features/reports", "/pricing", "/settings", "/settings/billing", "/settings/billing/invoices/:invoiceId", "/settings/profile", "/sign-in", "/sign-up"],
       pending: ["/status"],
       fallen: { "/legacy": "failed" },
-      sapling: ["/labs", "/labs/experiments"],
+      sapling: ["/invite", "/labs", "/labs/experiments"],
     },
     staff: {
       opened: [],
-      pending: ["/", "/app", "/app/inbox", "/app/inbox/:threadId", "/app/reports", "/changelog", "/changelog/:version", "/features", "/features/automations", "/features/reports", "/invite", "/pricing", "/settings", "/settings/billing", "/settings/billing/invoices/:invoiceId", "/settings/profile", "/sign-in", "/sign-up", "/staff", "/staff/queue", "/status"],
-      // On the one tree its ground is everyone's: what fell or grows as a
-      // sapling in the journeys that tried it lies there in Staff's view too
-      fallen: { "/legacy": "under" },
-      sapling: ["/labs", "/labs/experiments"],
+      pending: ["/", "/app", "/app/inbox", "/app/inbox/:threadId", "/app/reports", "/changelog", "/changelog/:version", "/features", "/features/automations", "/features/reports", "/invite", "/labs", "/labs/experiments", "/legacy", "/pricing", "/settings", "/settings/billing", "/settings/billing/invoices/:invoiceId", "/settings/profile", "/sign-in", "/sign-up", "/staff", "/staff/queue", "/status"],
+      // Staff has no browser observations yet.
+      fallen: {},
+      sapling: [],
     },
   },
 };

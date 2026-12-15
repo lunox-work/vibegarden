@@ -40,7 +40,7 @@ let mendOn = null, mendTimer = 0, mendOver = false, mendQuiet = null;
 
 // A page on a sapling (ground.js): pictured, no link to it, and nothing to
 // mend; up close (sapling.js) every page of the young tree
-const onSapling = (n) => !!n && !n.page.broken && (model?.sapling ? !reachable(n.page) && !n.page.absent : !!saplingOf(n));
+const onSapling = (n) => !!n && !n.page.broken && !!saplingOf(n);
 // The page a card is for: a page that couldn't be opened, or one on a sapling
 const mendable = (n) => ((n?.page?.broken || onSapling(n)) && mode === "tree" ? n : null);
 // Whether a sign-in is waiting for a page on fallen branch f

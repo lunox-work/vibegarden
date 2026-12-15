@@ -88,6 +88,7 @@ function renderReplay() {
   renderSnapshot();
 }
 function renderSnapshot() {
+  if (replay.change) { renderChangedPage(); return; }
   const step = replay.steps[replay.i];
   // A page with no other size to show opens at desktop
   if (screenSize !== "desktop" && !hasSizes(step.node) && !liveCan(step.node)) screenSize = "desktop";
@@ -119,7 +120,7 @@ function showFrame(f, was) {
 }
 // Desktop, Tablet and Phone over a page pictured at those sizes, or live
 function markSizes(s) {
-  const show = hasSizes(s.node) || liveCan(s.node);
+  const show = !replay.change && (hasSizes(s.node) || liveCan(s.node));
   $("sizes").hidden = !show;
   if (!show) return;
   for (const b of $("sizes").querySelectorAll("button")) b.setAttribute("aria-pressed", String(b.dataset.size === screenSize));

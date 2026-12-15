@@ -22,7 +22,7 @@ export default function vibegarden({ out = null, preview = false, bubble = true,
   let host = null;
   return {
     name: "vibegarden",
-    apply: "serve",
+    apply: (_config, { command }) => command === "serve" && process.env.VIBEGARDEN_HISTORICAL !== "1",
     async configureServer(server) {
       const { repo, app } = await appLocation(server.config.root);
       host = createHost({ repo, app, out: out ?? await outFor(server.config.root), preview: preview === true, openSignin });

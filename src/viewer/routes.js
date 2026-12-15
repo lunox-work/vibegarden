@@ -1,16 +1,15 @@
 // ---------- Routes: which branch leads where ------------------------------------------------------
-// A vein means a person can click their way to the page: only a reachable
-// page (model.js) has a line and a colour (pageRouteColors in model.js),
-// read as a metro map is (the Singapore MRT map was the model). A page's colour is the line it is on: the first child its
-// page links to keeps its parent's colour, so a main line runs on, and a
+// A solid vein means a person can click their way to the page (model.js).
+// The lines read as a metro map does. The first reachable child its parent
+// links to keeps its parent's colour, so a main line runs on, and a
 // side branch is a new line starting from its parent. Each line is a single
 // vein down the middle of the wood, over the leaves; lines never run side
 // by side. A reachable page's own stem carries its line; a limb carries the
 // line that goes on through it to the pages its owner links to: its
 // parent's, when a page beyond it continues that line, else the line of the
 // heaviest such page. A page reached from elsewhere (entry) starts its line
-// a short way up its own stem. Every page, with a vein or without, ends in
-// one node at the end of its own stem, the same circle for all (drawStops);
+// a short way up its own stem. Pending pages have a dotted vein. Every page
+// ends in one node at the end of its own stem (drawStops);
 // its label sits level with it (points.js). A hover hides the lines and
 // shows the hovered page's trail instead.
 // Spec: docs/specs/2026-12-12-tree-marks-design.md
@@ -48,7 +47,7 @@ function veinFront(now) {
 // the hovered page's way from the ground as a pale vein and its lifted wood
 // (drawHoverTrails, drawHover), so every line fades out with the rest of
 // the tree; the nodes stay, faint (nodeAlpha). A search mutes those that don't match
-const routeAlpha = (n) => (1 - muteA) * (1 - 0.75 * searchDim(n.page));
+const routeAlpha = (n) => (1 - muteA) * (1 - 0.75 * searchDim(n.page)) * (routeHover ? 0.45 : 1);
 
 // The line a piece of wood carries, or null for none: a limb carries only
 // the lines that go on from its owner, not one that comes in further up
@@ -58,6 +57,15 @@ function lineOf(w) {
   if (!owner.routeColor || !pages.length) return null;
   if (pages.some((k) => k.routeColor === owner.routeColor)) return owner.routeColor;
   return [...pages].sort((a, b) => b.weight - a.weight || a.theta - b.theta)[0].routeColor;
+}
+
+// A shared limb carries dots if it has no solid line. Prefer the pending
+// page linked from its owner, whose dots carry that owner's route colour.
+function pendingOn(w) {
+  const pending = (n) => n.page.status !== "observed" && !hushed(n);
+  if (!w.limb) return pending(w.node) ? w.node : null;
+  const pages = w.pages.filter(pending);
+  return pages.find((n) => n.pendingColor) ?? pages[0];
 }
 
 // Veins: a share of the stem's girth, so a vein swells on a big limb and
@@ -78,19 +86,145 @@ function veinShare(w, f, widen) {
 const ENTRY_GAP = 16;
 const entryT = (n, px) => (n.entry ? clamp((ENTRY_GAP * routeZoom() * px) / n.segment.len, 0, 0.45) : 0);
 
+// The source of this line, which can differ from the stem's tree parent.
+function routeSource(w) {
+  if (!lineOf(w) && !pendingOn(w)) return null;
+  const n = swayPage(w);
+  if (w.limb || !n.parent) return n;
+  const reach = n.page.reach;
+  if (reach?.from) return model.info.get(reach.from);
+  if (reach) return n;
+  const parent = model.info.get(n.parent.id);
+  if (model.linksFrom.get(n.parent.id)?.has(n.page.id)) return parent;
+  for (const [id, links] of model.linksFrom) {
+    if (!links.has(n.page.id)) continue;
+    const from = model.info.get(id);
+    if (from.reached && !hushed(from) && !quietSapling(from)) return from;
+  }
+  return n.lie ? null : parent;
+}
+
+// Find the nearest visible line, within a few screen pixels of its centre.
+// Work in the piece's own space so sway doesn't move the line off its hit.
+function routeAt(sx, sy) {
+  if (!sectionsLive() || reshapeFx || bedFx || taped(role)) return null;
+  const p = toWorld(sx, sy), px = 1 / cam.k, margin = 6 * px;
+  const fr = Math.min(front(frameNow), veinFront(frameNow));
+  let hit = null, best = margin ** 2;
+  for (const w of model.segments) {
+    const n = swayPage(w), s = w.samples;
+    if (!s || w.absent || hushed(n)) continue;
+    const f = grownOf(w, fr), t0 = w.limb ? 0 : entryT(n, px);
+    if (f <= t0) continue;
+    let { x, y } = p;
+    if (n.sway) {
+      const [a, b, c, d, tx, ty] = n.sway;
+      x = a * (p.x - tx) + b * (p.y - ty);
+      y = c * (p.x - tx) + d * (p.y - ty);
+    }
+    if (x < Math.min(w.from.x, w.c1.x, w.c2.x, w.to.x) - margin || x > Math.max(w.from.x, w.c1.x, w.c2.x, w.to.x) + margin ||
+        y < Math.min(w.from.y, w.c1.y, w.c2.y, w.to.y) - margin || y > Math.max(w.from.y, w.c1.y, w.c2.y, w.to.y) + margin) continue;
+    const start = t0 * (s.length - 1), end = f * (s.length - 1);
+    let dist = best;
+    for (let i = Math.floor(start); i < end; i++) {
+      const a = i < start ? bez(w, t0) : s[i], b = i + 1 > end ? bez(w, f) : s[i + 1];
+      const dx = b.x - a.x, dy = b.y - a.y;
+      const t = clamp(((x - a.x) * dx + (y - a.y) * dy) / (dx ** 2 + dy ** 2 || 1), 0, 1);
+      dist = Math.min(dist, (x - a.x - t * dx) ** 2 + (y - a.y - t * dy) ** 2);
+    }
+    if (dist >= best) continue;
+    const source = routeSource(w);
+    if (!source || hushed(source) || quietSapling(source)) continue;
+    best = dist;
+    hit = { wood: w, source };
+  }
+  return hit;
+}
+
+let routeHover = null;
+function clearRouteHover() {
+  if (!routeHover) return;
+  for (const n of routeHover.pages) n.el?.classList.remove("route-preview");
+  routeHover = null;
+  stage.classList.remove("on-route");
+}
+function setRouteHover(source) {
+  if (source === (routeHover?.source ?? null)) return;
+  clearRouteHover();
+  if (source) {
+    const ids = model.linksFrom.get(source.page.id) ?? [];
+    const destinations = [...ids].map((id) => model.info.get(id)).filter((n) => n && n !== source && pictured(n.page) && !hushed(n) && !quietSapling(n));
+    const pages = new Set([source, ...destinations]);
+    routeHover = { source, destinations, pages, t0: performance.now() };
+    for (const n of pages) n.el.classList.add("route-preview");
+    stage.classList.add("on-route");
+  }
+  if (pointsShown) labelPass();
+}
+
+// Follow the branches where the destination grows out of the source.
+// A link to another branch starts and ends at the two nodes.
+function routeTrace(source, dest) {
+  const moved = (n, p) => n.sway ? swayAt(n.sway, p) : p;
+  let points;
+  if (dest.parent?.id === source.page.id && !dest.lie) {
+    points = [...dest.limbs, dest.segment].flatMap((w) => w.samples.map((p) => moved(swayPage(w), p)));
+  } else {
+    const from = moved(source, source.segment.to), to = moved(dest, dest.segment.to);
+    const lift = Math.min(24, Math.hypot(to.x - from.x, to.y - from.y) * 0.2);
+    const curve = {
+      from, to,
+      c1: { x: lerp(from.x, to.x, 0.33), y: lerp(from.y, to.y, 0.33) + lift },
+      c2: { x: lerp(from.x, to.x, 0.67), y: lerp(from.y, to.y, 0.67) + lift },
+    };
+    points = Array.from({ length: 25 }, (_, i) => bez(curve, i / 24));
+  }
+  let length = 0;
+  return points.map((p, i) => {
+    if (i) length += Math.hypot(p.x - points[i - 1].x, p.y - points[i - 1].y);
+    return { x: p.x, y: p.y, d: length, nx: 0, ny: 0 };
+  });
+}
+
+function drawRouteHover(now, px) {
+  if (!routeHover) return;
+  const { source, destinations, t0 } = routeHover;
+  ctx.save();
+  ctx.lineCap = "round"; ctx.lineJoin = "round";
+  for (const n of destinations) {
+    const pts = routeTrace(source, n), path = polyline(pts);
+    ctx.lineCap = "round";
+    ctx.strokeStyle = col("flowGlow"); ctx.lineWidth = 5 * px; ctx.stroke(path);
+    ctx.strokeStyle = col("flowStrand"); ctx.lineWidth = 1.7 * px; ctx.stroke(path);
+    if (reduceMotion) continue;
+    const tail = 42 * px, distance = pts.at(-1).d;
+    const travel = ((distance + tail) / px / COMET_SPEED) * 1000;
+    const beat = Math.max(0, now - t0) % (travel + COMET_REST);
+    if (beat < travel) comet(pts, (beat / travel) * (distance + tail), tail, null, col("flowCore"), 2 * px, 0.9);
+  }
+  ctx.restore();
+}
+
 // The lines, grown as far as fr, drawn after the leaves
 function drawRoutes(fr, px) {
   if (fr < 0 || muteA >= 1) return;
   // The casing first, all at once, so where veins meet at a fork it does
   // not cut across the vein that was there before
-  const casing = new Path2D();
-  const veins = [];
+  const casing = new Path2D(), dotCasing = new Path2D();
+  const veins = [], dotted = [];
   for (const n of model.branches) {
     for (const w of [n.segment, ...new Set(n.kids.flatMap((k) => k.limbs))]) {
-      const line = lineOf(w);
-      if (!line) continue;
+      const line = lineOf(w), pending = line ? null : pendingOn(w);
+      if (!line && !pending) continue;
       const f = grownOf(w, fr), t0 = w === n.segment ? entryT(n, px) : 0;
       if (f <= t0) continue;
+      if (pending) {
+        const path = new Path2D();
+        partCurve(path, w, f);
+        swayAdd(dotCasing, path, n);
+        dotted.push({ n, pending, path });
+        continue;
+      }
       const widen = 0.35 + 0.65 * smooth(0, 1, f), share = veinShare(w, f, widen);
       const path = new Path2D(), rim = new Path2D();
       stemPath(path, w, f, widen, 0, share, false, t0);
@@ -100,8 +234,22 @@ function drawRoutes(fr, px) {
     }
   }
   ctx.save();
-  ctx.globalAlpha = 1 - muteA;
-  ctx.fillStyle = col("paper", 0.6); ctx.fill(casing);
+  ctx.globalAlpha = (1 - muteA) * (routeHover ? 0.45 : 1);
+  const paper = col("paper", 0.6);
+  ctx.fillStyle = paper; ctx.fill(casing);
+  if (dotted.length) {
+    const unit = routeZoom() * px, width = 2.4 * unit;
+    ctx.lineCap = "round";
+    ctx.setLineDash([0.35 * unit, 5.4 * unit]);
+    ctx.strokeStyle = paper; ctx.lineWidth = width * VEIN_RIM;
+    ctx.stroke(dotCasing);
+    ctx.lineWidth = width;
+    for (const { n, pending, path } of dotted) {
+      ctx.globalAlpha = routeAlpha(pending);
+      ctx.strokeStyle = pending.pendingColor ? routeStyle(pending.pendingColor) : col("nodeMuted");
+      swayed(n, () => ctx.stroke(path));
+    }
+  }
   for (const [n, colour, path] of veins) {
     ctx.globalAlpha = routeAlpha(n);
     ctx.fillStyle = routeStyle(colour);
@@ -115,7 +263,7 @@ function drawRoutes(fr, px) {
 // pointer finds (nodeAt, sections.js) and its label sits level with
 // (points.js). It says, as a search result's dot does: filled for a page the
 // browser opened, a hollow ring for a pending one; in its line's colour for
-// a page a person can click to, in muted ink for one without a vein.
+// a page a person can click to, in muted ink otherwise.
 // Hovered, focused or selected, it swells a little inside
 // an ink ring. Nodes come in as the veins reach them, and stay over the
 // lifted wood while another page is hovered, faint, so the next is easy to
@@ -126,8 +274,8 @@ const nodeR = () => NODE_R * (0.6 + 0.4 * routeZoom());
 // A node's alpha: the page in hand at full strength, the rest fading under a
 // hover and a search that doesn't match them
 function nodeAlpha(n) {
-  if (n === hotSec || n === focusSec || n.page === selectedPage()) return 1;
-  return (1 - 0.7 * muteA) * (1 - 0.7 * searchDim(n.page));
+  if (n === hotSec || n === focusSec || n.page === selectedPage() || routeHover?.pages.has(n)) return 1;
+  return (1 - 0.7 * muteA) * (1 - 0.7 * searchDim(n.page)) * (routeHover ? 0.55 : 1);
 }
 function drawStops(vf, px) {
   if (!pointsShown || vf < 0) return;
@@ -139,7 +287,7 @@ function drawStops(vf, px) {
     const come = vf === Infinity ? 1 : clamp((vf - s.arc1) / 24, 0, 1);
     if (!come) return;
     const p = s.to, colour = n.routeColor ? routeStyle(n.routeColor) : col("nodeMuted");
-    const held = n === hotSec || n === focusSec || n.page === selectedPage();
+    const held = n === hotSec || n === focusSec || n.page === selectedPage() || n === routeHover?.source;
     const R = (held ? r * 1.3 : r) * px;
     ctx.globalAlpha = nodeAlpha(n) * come * (n.fade ?? 1);
     ctx.fillStyle = col("paper"); ctx.beginPath(); ctx.arc(p.x, p.y, R + NODE_RIM * px, 0, Math.PI * 2); ctx.fill();
@@ -148,13 +296,14 @@ function drawStops(vf, px) {
       ctx.strokeStyle = colour; ctx.lineWidth = NODE_RING * px;
       ctx.beginPath(); ctx.arc(p.x, p.y, R - (NODE_RING / 2) * px, 0, Math.PI * 2); ctx.stroke();
     }
-    if (held) {
-      ctx.strokeStyle = col("nodeHeld"); ctx.lineWidth = NODE_RING * px;
+    const traced = routeHover?.pages.has(n);
+    if (held || traced) {
+      ctx.strokeStyle = col(traced ? "flowStrand" : "nodeHeld"); ctx.lineWidth = NODE_RING * px;
       ctx.beginPath(); ctx.arc(p.x, p.y, R + (NODE_RIM + NODE_RING / 2) * px, 0, Math.PI * 2); ctx.stroke();
     }
   };
   // The page in hand last, over its neighbours
-  const last = model.branches.filter((n) => n === hotSec || n === focusSec || n.page === selectedPage());
+  const last = model.branches.filter((n) => n === hotSec || n === focusSec || n.page === selectedPage() || routeHover?.pages.has(n));
   for (const n of model.branches) if (!last.includes(n)) swayed(n, () => node(n));
   for (const n of last) swayed(n, () => node(n));
   ctx.restore();

@@ -12,7 +12,7 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { launchBrowser as launch } from "../src/browser.mjs";
 import { renderHtml } from "../src/render.mjs";
-import { sampleGraph, withBackendChanges, withChanges } from "./fixtures/sample-graph.mjs";
+import { sampleGraph, withBackendChanges, withChanges, withNursery } from "./fixtures/sample-graph.mjs";
 
 // ---------- Helpers -----------------------------------------------------------------------------
 const pagesOf = (graph, role) => graph.nodes.filter((n) => n.type === "page" && (!role || n.role === role));
@@ -27,41 +27,15 @@ async function newPage(t, options = {}) {
   page.on("pageerror", (e) => errors.push(e.message));
   return { context, page, errors };
 }
-// The tree has grown and its page points are shown. With more than one
-// journey the viewer opens on the whole garden: a test of the tree goes
-// into the open one, as a click on its sign does, unless it asks to stay
-const grown = async (page, { garden = false } = {}) => {
-  await page.waitForFunction(() => document.querySelectorAll(".pt").length && [...document.querySelectorAll(".pt")].every((b) => b.style.opacity === ""), null, { timeout: 5000 });
-  if (!garden) await intoTree(page);
-};
-async function intoTree(page) {
-  // A page saved without test hooks is left where it opened
-  if (!(await page.evaluate(() => typeof vibegardenTest !== "undefined" && vibegardenTest.gardenView))) return;
-  await page.evaluate(() => vibegardenTest.enterTree(vibegardenTest.role));
-  // Landed: the camera on the whole tree
-  await page.waitForFunction(() => { const c = vibegardenTest.cam, f = vibegardenTest.fitView(); return Math.abs(c.k - f.k) < 1e-3 && Math.abs(c.x - f.x) < 0.5 && Math.abs(c.y - f.y) < 0.5; }, null, { timeout: 3000 });
-}
+// The tree has grown and its page points are shown.
+const grown = (page) => page.waitForFunction(() => document.querySelectorAll(".pt").length && [...document.querySelectorAll(".pt")].every((b) => b.style.opacity === ""), null, { timeout: 5000 });
 const heading = (page, text) => page.waitForFunction((t) => document.querySelector("#detail h2")?.textContent === t, text, { timeout: 3000 });
-// A journey is picked in the garden, as a person does: out to it (Esc from
-// an open page, again from a tree), then into its tree by its sign
-async function pickJourney(page, graph, name) {
-  await page.evaluate(() => document.activeElement?.blur());
-  for (let i = 0; i < 4; i++) {
-    const { mode, view } = await page.locator(".app").evaluate((a) => ({ ...a.dataset }));
-    if (mode === "tree" && view === "garden") break;
-    await page.keyboard.press("Escape");
-    await page.waitForTimeout(60);
-  }
-  await page.waitForFunction(() => document.querySelector(".app").dataset.view === "garden", null, { timeout: 3000 });
-  // The person this journey's user is, then, for another of their states,
-  // the state's choice in the trail
-  const user = await page.evaluate((n) => vibegardenTest.garden.people.find((p) => p.roles.includes(n)).user, name);
-  await page.locator(`.sign.person[data-user="${user}"]`).click();
-  await page.waitForFunction(() => document.querySelector(".app").dataset.view === "tree", null, { timeout: 3000 });
-  if ((await page.evaluate(() => vibegardenTest.role)) !== name) {
-    await page.locator("#trail .crumb-state").selectOption(name);
-    await page.waitForFunction((n) => vibegardenTest.role === n, name, { timeout: 3000 });
-  }
+async function pickJourney(page, name) {
+  const selector = page.getByRole("combobox", { name: "Journey", exact: true });
+  if (!(await selector.isVisible())) await page.locator("#home").click();
+  await selector.selectOption(name);
+  await page.waitForFunction((n) => vibegardenTest.role === n && !vibegardenTest.reshaping, name, { timeout: 3000 });
+  await selector.blur();
 }
 async function fillSearch(page, value) {
   const trigger = page.locator("#searchTrigger");
@@ -194,149 +168,44 @@ test("the tree draws; a page opens from the tree and search; journeys switch", a
   await fillSearch(page, "");
 
   // Visitor's tree, from the garden: a visitor is sent to sign in on the signed-in pages
-  await pickJourney(page, graph, "guest");
+  await pickJourney(page, "guest");
   await page.waitForFunction(() => vibegardenTest.model.pages.every((p) => p.role === "guest"), null, { timeout: 3000 });
   assert.equal(await page.locator('.pt[aria-label^="Dashboard,"]').getAttribute("aria-label"), "Dashboard, /dashboard, Pending, couldn’t get in");
   await pick(page, "Dashboard");
   await heading(page, "Dashboard");
   await showDetails(page);
-  assert.equal(await page.locator("#detail .next").textContent(), "Next: Visitors are sent to sign in here. Click a signed-in user round the tree to see it.");
+  assert.equal(await page.locator("#detail .next").textContent(), "Next: Visitors are sent to sign in here. Switch to a signed-in journey to see it.");
   assert.equal(await page.locator("#headLine").textContent(), `${pageCount(graph)} pages`, "a page in two journeys is one page");
   assert.deepEqual(errors, []);
 });
 
 // Spec: docs/specs/2026-12-14-one-tree-design.md
-test("with more than one journey the viewer opens on one tree with a person round it for each user: a plank into each view, their own tree in each, Esc back out", async (t) => {
+test("the viewer opens on an interactive journey and switches directly between journeys", async (t) => {
   const graph = sampleGraph({ roles: ["guest", "member", "owner"] });
-  // A page only Member's journeys have, to be out of Visitor's reach
   graph.nodes = graph.nodes.filter((n) => !(n.role === "guest" && n.path === "/dashboard/team"));
-  const { page, errors } = await newPage(t, { reducedMotion: "reduce" });
-  await page.setContent(renderHtml(graph, { testHooks: true }));
-  await grown(page, { garden: true });
-  const view = () => page.locator(".app").getAttribute("data-view");
-  assert.equal(await view(), "garden");
-  assert.equal(await page.locator("#tree").getAttribute("aria-label"), "Your app's sitemap as one tree, with a person round it for each view of it");
-  // One person a user, evenly round the tree, the open journey's in front
-  const ring = await page.evaluate(() => {
-    const g = vibegardenTest.garden, T = vibegardenTest;
-    const gaps = g.people.map((p, i) => { const q = g.people[(i + 1) % g.people.length]; return ((q.a - p.a) % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI); });
-    return { people: g.people.map((p) => [p.user, p.roles, p.locked]), even: gaps.every((d) => Math.abs(d - gaps[0]) < 1e-6), front: g.people.reduce((a, b) => (Math.cos(b.a - T.lensA) > Math.cos(a.a - T.lensA) ? b : a)).roles.includes(T.role) };
-  });
-  assert.deepEqual(ring, { people: [["Visitor", ["guest"], false], ["Member", ["member", "owner"], false]], even: true, front: true });
-  // Each person's plank names them over their state
-  assert.deepEqual(await page.locator(".sign.person").evaluateAll((bs) => bs.map((b) => [b.querySelector(".sign-who").textContent, b.querySelector(".sign-state").textContent, b.getAttribute("aria-label")])), [
-    ["Visitor", "Signed out", "Visitor · Signed out: see the app as Visitor"], ["Member", "Signed in", "Member · Signed in: see the app as Member"],
-  ]);
-  assert.equal(await page.locator('.sign.person[data-user="Visitor"]').getAttribute("title"), "See the app as Visitor");
-  // Until someone is chosen, a line under the lawn says what a click does
-  const hint = page.locator(".garden-hint");
-  await page.waitForFunction(() => document.querySelector(".garden-hint")?.classList.contains("on"), null, { timeout: 3000 });
-  assert.equal(await hint.textContent(), "Click someone to see the app as they see it");
-  const below = await page.evaluate(() => { const h = document.querySelector(".garden-hint").getBoundingClientRect(); return [...document.querySelectorAll(".sign.person")].every((b) => { const r = b.getBoundingClientRect(); return r.bottom <= h.top || r.right <= h.left || r.left >= h.right; }); });
-  assert.ok(below, "no plank over the line");
-  // No page labels and no node takes a pointer in everyone's view
-  assert.equal(await page.locator("#points").evaluate((p) => getComputedStyle(p).visibility), "hidden");
-  const home = await page.evaluate(() => { const p = vibegardenTest.nodeOnScreen(vibegardenTest.model.root), r = document.getElementById("stage").getBoundingClientRect(); return { x: p.x + r.left, y: p.y + r.top }; });
-  await page.mouse.move(home.x, home.y);
-  assert.equal(await page.locator("#stage").getAttribute("data-section"), null, "a node is no page in everyone's view");
-  assert.equal(await page.locator("#trail").evaluate((t) => t.classList.contains("on")), false, "round the tree there is nowhere further out");
-
-  // A plank goes into that person's view: its labels show, the trail names it
-  await page.locator('.sign.person[aria-label="Member · Signed in: see the app as Member"]').click();
-  await page.waitForFunction(() => document.querySelector(".app").dataset.view === "tree" && vibegardenTest.role === "member", null, { timeout: 3000 });
-  await page.waitForFunction(() => getComputedStyle(document.getElementById("points")).visibility === "visible", null, { timeout: 3000 });
-  // Member has two states: the state in the trail is a choice
-  assert.equal(await page.locator("#trail .crumb-state").inputValue(), "member");
-  assert.deepEqual(await page.locator("#trail .crumb-state option").allTextContents(), ["Signed in", "Owner"]);
-  assert.equal(await page.locator("#trail .crumb-state").getAttribute("aria-label"), "State");
-  assert.equal(await page.locator("#tree").getAttribute("aria-label"), "Sitemap of the app, drawn as a tree: each page on it is a button");
-  assert.equal(await hint.evaluate((h) => h.classList.contains("on")), false, "the line goes once someone is chosen");
-  assert.equal(await page.locator(".sign.person").first().evaluate((b) => getComputedStyle(b).visibility), "hidden", "in a person's view a plank shows only under the pointer");
-  // In a person's view the tree is their own: their pages alone
-  const tips = () => page.evaluate(() => Object.fromEntries(vibegardenTest.model.branches.map((b) => [b.page.path, [Math.round(b.segment.to.x * 10), Math.round(b.segment.to.y * 10), !!b.page.absent]])));
-  const member = await tips();
-  // The state's choice goes into that state's view
-  await page.locator("#trail .crumb-state").selectOption("owner");
-  await page.waitForFunction(() => document.querySelector(".app").dataset.view === "tree" && vibegardenTest.role === "owner", null, { timeout: 3000 });
-  // Esc goes back out to everyone
-  await page.keyboard.press("Escape");
-  await page.waitForFunction(() => document.querySelector(".app").dataset.view === "garden", null, { timeout: 3000 });
-  // Member's plank now says the state last seen, and goes back to it
-  assert.equal(await page.locator('.sign.person[data-user="Member"] .sign-state').textContent(), "Owner");
-  await pickJourney(page, graph, "owner");
-  await page.waitForFunction(() => document.querySelector(".app").dataset.view === "tree" && vibegardenTest.role === "owner", null, { timeout: 3000 });
-  // Everyone, in the trail, goes out again
-  await page.locator("#trail").getByRole("button", { name: "Everyone" }).click();
-  await page.waitForFunction(() => document.querySelector(".app").dataset.view === "garden", null, { timeout: 3000 });
-  assert.equal(await hint.evaluate((h) => h.classList.contains("on")), false, "and doesn't come back");
-  // A click on a person goes into their view: the people stay where they
-  // stand, and the lens goes round until it is behind them
-  const personPoint = (user) => page.evaluate((u) => { const T = vibegardenTest, g = T.garden, p = g.people.find((q) => q.user === u), at = T.ringAt(p.a, p.r), s = T.toScreen(at.x, at.y + g.h * 0.5), r = document.getElementById("stage").getBoundingClientRect(); return { x: s.x + r.left, y: s.y + r.top, hit: T.personAt(s.x, s.y)?.user }; }, user);
-  const places = () => page.evaluate(() => vibegardenTest.garden.people.map((p) => [p.user, p.a.toFixed(4)]));
-  const standing = await places();
-  const visitor = await personPoint("Visitor");
-  assert.equal(visitor.hit, "Visitor");
-  // Under the pointer their plank says what a click does
-  await page.mouse.move(visitor.x, visitor.y);
-  const go = page.locator('.sign.person[data-user="Visitor"] .sign-go');
-  assert.equal(await go.textContent(), "Click to see the app as Visitor");
-  await page.waitForFunction(() => getComputedStyle(document.querySelector('.sign.person[data-user="Visitor"] .sign-go')).opacity === "1", null, { timeout: 2000 });
-  const lensFrom = await page.evaluate(() => vibegardenTest.lensA);
-  await page.mouse.click(visitor.x, visitor.y);
-  await page.waitForFunction(() => document.querySelector(".app").dataset.view === "tree" && vibegardenTest.role === "guest", null, { timeout: 3000 });
-  await page.waitForFunction(() => { const T = vibegardenTest, g = T.garden; return !T.lensTurning && Math.cos(g.people.find((p) => p.user === "Visitor").a - T.lensA) > 0.9; }, null, { timeout: 3000 });
-  assert.notEqual(await page.evaluate(() => vibegardenTest.lensA), lensFrom, "the lens went round");
-  assert.deepEqual(await places(), standing, "and no one moved");
-  // In their view, a pointer on someone else shows that person's plank;
-  // on the person whose view it is, their plank with nothing to click
-  // The camera went in over the same time as the lens went round
-  await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
-  const member2 = await personPoint("Member");
-  assert.equal(member2.hit, "Member");
-  await page.mouse.move(member2.x, member2.y);
-  await page.waitForFunction(() => getComputedStyle(document.querySelector('.sign.person[data-user="Member"]')).visibility === "visible", null, { timeout: 2000 });
-  assert.equal(await page.locator('.sign.person[data-user="Visitor"]').evaluate((b) => getComputedStyle(b).visibility), "hidden");
-  const self = await personPoint("Visitor");
-  await page.mouse.move(self.x, self.y);
-  await page.waitForFunction(() => getComputedStyle(document.querySelector('.sign.person[data-user="Visitor"]')).visibility === "visible", null, { timeout: 2000 });
-  assert.equal(await page.locator('.sign.person[data-user="Visitor"] .sign-go').evaluate((e) => getComputedStyle(e).opacity), "0", "no click line for the one whose view it is");
-  await page.mouse.move(2, 2);
-  const guest = await tips();
-  const own = (role) => graph.nodes.filter((n) => n.type === "page" && n.role === role).map((n) => n.path).sort();
-  assert.deepEqual(Object.keys(guest).sort(), own("guest"), "Visitor's tree has Visitor's pages alone");
-  assert.deepEqual(Object.keys(member).sort(), own("member"));
-  assert.ok(Object.entries(guest).some(([p, [x, y]]) => member[p][0] !== x || member[p][1] !== y), "a shape of their own");
-  // Round the tree it is one tree again: every page of every journey, what
-  // the front one doesn't have out of its reach
-  await page.keyboard.press("Escape");
-  await page.waitForFunction(() => document.querySelector(".app").dataset.view === "garden", null, { timeout: 3000 });
-  const everyone = await tips();
-  assert.deepEqual(Object.keys(everyone).sort(), [...new Set([...own("guest"), ...own("member")])].sort());
-  assert.deepEqual(Object.entries(everyone).filter(([, v]) => v[2]).map(([p]) => p), ["/dashboard/team"], "out of Visitor's reach: Team alone");
-  await pickJourney(page, graph, "guest");
-  await page.waitForFunction(() => document.querySelector(".app").dataset.view === "tree", null, { timeout: 3000 });
-  await fillSearch(page, "team");
-  assert.equal(await page.locator("#results [role=option]").filter({ hasText: /^Team/ }).count(), 0, "nor found by search");
-  await fillSearch(page, "");
-  await page.evaluate(() => document.activeElement?.blur());
-  // From everyone's view, a page picked in search opens in its view; back
-  // from it is that view, not everyone
-  await page.keyboard.press("Escape");
-  await page.waitForFunction(() => document.querySelector(".app").dataset.view === "garden", null, { timeout: 3000 });
-  await pick(page, "Pricing");
-  await modeIs(page, "replay");
-  await page.locator("#home").click();
-  await modeIs(page, "tree");
-  assert.equal(await view(), "tree");
-
-  // One journey: no people, no planks, no Everyone
-  await page.setContent(renderHtml(sampleGraph({ roles: ["member"] }), { testHooks: true }));
-  await grown(page, { garden: true });
-  assert.equal(await view(), "tree");
-  assert.equal(await page.locator(".sign").count(), 0);
-  assert.equal(await page.getByRole("button", { name: "Everyone" }).count(), 0);
-  assert.equal(await page.evaluate(() => vibegardenTest.garden), null);
-  assert.deepEqual(errors, []);
+  for (const width of [1440, 1000, 390]) {
+    const { page, errors } = await newPage(t, { viewport: { width, height: 900 }, reducedMotion: "reduce" });
+    await page.setContent(renderHtml(graph, { testHooks: true }));
+    await grown(page);
+    const journey = page.getByRole("combobox", { name: "Journey", exact: true });
+    assert.equal(await journey.inputValue(), "guest");
+    assert.deepEqual(await journey.locator("option").allTextContents(), ["Visitor · Signed out", "Member · Signed in", "Member · Owner"]);
+    assert.equal(await page.locator("#points").evaluate((p) => getComputedStyle(p).visibility), "visible");
+    const start = await page.evaluate(() => {
+      const T = vibegardenTest, n = T.model.root, at = T.nodeOnScreen(n);
+      return { fit: T.cam.k === T.fitView().k, node: T.nodeAt(at.x, at.y)?.page.id, home: n.page.id, whole: T.model.whole };
+    });
+    assert.deepEqual(start, { fit: true, node: start.home, home: start.home, whole: false });
+    assert.equal(await page.locator('.pt[aria-label^="Team,"]').count(), 0);
+    await pickJourney(page, "member");
+    assert.equal(await page.locator('.pt[aria-label^="Team,"]').count(), 1);
+    await pickJourney(page, "owner");
+    await page.keyboard.press("Escape");
+    await page.keyboard.press("f");
+    assert.equal(await journey.inputValue(), "owner");
+    assert.equal(await page.locator(".sign.person").count(), 2);
+    assert.deepEqual(errors, []);
+  }
 });
 
 // Someone who needs a sign-in stands greyed out under a padlock: their plank
@@ -354,25 +223,32 @@ test("a person who needs a sign-in is locked: greyed, a padlock, a plank and a c
   const live = { mend: { url: "http://garden.test/vibegarden/mend/", token: "tok", header: "x-vibegarden-mend" } };
   const graph = sampleGraph({ roles: ["guest", "member", "admin"], needs: { admin: "none" } });
   await page.setContent(renderHtml(graph, { testHooks: true, live }));
-  await grown(page, { garden: true });
+  await grown(page);
   const admin = page.locator('.sign.person[data-user="Admin"]');
   assert.deepEqual(await admin.evaluate((b) => [b.classList.contains("locked"), b.querySelector(".sign-state").textContent, b.getAttribute("aria-label"), b.title]), [true, "Sign in", "Admin: sign in to see the app as Admin", "Sign in to see the app as Admin"]);
   assert.deepEqual(await page.evaluate(() => vibegardenTest.garden.people.map((p) => [p.user, p.locked])), [["Visitor", false], ["Member", false], ["Admin", true]]);
-  // Its one ask stands over the padlock, alone
-  assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll(".tape")].map((b) => [b.dataset.role, b.hidden])), [["admin", false]]);
-  // A click on its plank asks for the sign-in and stays out of its view
-  await admin.click();
+  // Its sign-in prompt is shown when its journey opens.
+  assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll(".tape")].map((b) => [b.dataset.role, b.hidden])), [["admin", true]]);
+  // A click on the person opens the journey and asks for sign-in.
+  const at = await page.evaluate(() => {
+    const T = vibegardenTest, g = T.garden, admin = g.people.find((p) => p.user === "Admin");
+    const foot = T.ringAt(admin.a, admin.r), point = T.toScreen(foot.x, foot.y + g.h * 0.5);
+    const stage = document.getElementById("stage").getBoundingClientRect();
+    return { x: point.x + stage.left, y: point.y + stage.top, user: T.personAt(point.x, point.y)?.user };
+  });
+  assert.equal(at.user, "Admin");
+  await page.mouse.click(at.x, at.y);
   for (let i = 0; i < 50 && !asked.length; i++) await page.waitForTimeout(20);
   assert.equal(asked[0]?.action, "signin");
   assert.equal(asked[0]?.body.who, "admin");
   const asked0 = asked[0].body.path;
-  assert.deepEqual(await page.evaluate(() => [vibegardenTest.gardenView, vibegardenTest.role !== "admin", vibegardenTest.garden.people.find((p) => p.user === "Admin").shakeT0 > 0]), [true, true, true], "the padlock shakes; everyone stays in view");
+  assert.deepEqual(await page.evaluate(() => [vibegardenTest.role, vibegardenTest.garden.people.find((p) => p.user === "Admin").shakeT0 > 0]), ["admin", true], "the padlock shakes in the active journey");
   // Signed in: the person unlocks and, having been asked, their view opens
   await page.evaluate(({ g, path }) => vibegardenTest.receive({ graph: g, mend: { who: "admin", path, state: "done", opens: true, message: null } }), { g: sampleGraph({ roles: ["guest", "member", "admin"] }), path: asked0 });
   await page.waitForFunction(() => !vibegardenTest.garden.people.find((p) => p.user === "Admin").locked, null, { timeout: 3000 });
   assert.equal(await admin.evaluate((b) => b.classList.contains("locked")), false);
   assert.equal(await page.locator(".tape").count(), 0, "no ask once it is signed in");
-  await page.waitForFunction(() => vibegardenTest.role === "admin" && !vibegardenTest.gardenView, null, { timeout: 3000 });
+  await page.waitForFunction(() => vibegardenTest.role === "admin", null, { timeout: 3000 });
   assert.deepEqual(errors, []);
 });
 
@@ -428,11 +304,11 @@ test("#open=<node id> opens that page, in its own journey, from a saved file and
   assert.deepEqual(errors, []);
 });
 
-test("search shows the way up from the ground to each page it finds, in a person's view and round the tree in everyone's", async (t) => {
+test("search shows the way up from the ground to each page it finds, in the current journey", async (t) => {
   const graph = sampleGraph({ roles: ["guest", "member", "owner"] });
   const { page, errors } = await newPage(t, { reducedMotion: "reduce" });
   await page.setContent(renderHtml(graph, { testHooks: true }));
-  await grown(page, { garden: true });
+  await grown(page);
   // The pages the one tree, as drawn, finds a way up to, by the view open
   const found = () => page.evaluate(() => {
     const T = vibegardenTest;
@@ -449,7 +325,7 @@ test("search shows the way up from the ground to each page it finds, in a person
   // Inside a tree, its own found pages show theirs
   await page.locator("#search").fill("");
   await page.evaluate(() => vibegardenTest.enterTree("member"));
-  await page.waitForFunction(() => !vibegardenTest.gardenView, null, { timeout: 3000 });
+  await page.waitForFunction(() => vibegardenTest.role === "member", null, { timeout: 3000 });
   await fillSearch(page, "enterprise");
   await settle(["/pricing/enterprise"], (f) => f.member);
   // An empty field takes every way away
@@ -458,54 +334,32 @@ test("search shows the way up from the ground to each page it finds, in a person
   assert.deepEqual(errors, []);
 });
 
-test("where you are: in a person's view the way out to everyone is at the top left; over an open page the house goes to everyone and the journey back to its view; with one journey the house goes back to the tree", async (t) => {
-  // Member with one state, so the trail names it in words alone
+test("the journey selector names the active sitemap and the open page returns to it", async (t) => {
   const graph = sampleGraph({ roles: ["guest", "member"] });
   const { page, errors } = await newPage(t, { reducedMotion: "reduce" });
   await page.setContent(renderHtml(graph, { testHooks: true }));
-  await grown(page, { garden: true });
-  const view = () => page.locator(".app").getAttribute("data-view");
+  await grown(page);
+  await pickJourney(page, "member");
   const trail = page.locator("#trail");
-  // Round the tree there is nowhere further out
-  assert.equal(await trail.isVisible(), false);
-  await page.locator('.sign.person[aria-label="Member · Signed in: see the app as Member"]').click();
-  await page.waitForFunction(() => document.querySelector(".app").dataset.view === "tree", null, { timeout: 3000 });
-  await trail.waitFor({ state: "visible" });
   assert.equal(await trail.getAttribute("aria-label"), "Where you are");
-  assert.equal(await trail.locator('[aria-current="page"]').textContent(), "Member · Signed in");
-  // The search keeps clear of it
   const [crumbs, find] = await Promise.all([trail.boundingBox(), page.locator(".search-box").boundingBox()]);
   assert.ok(find.x >= crumbs.x + crumbs.width, "the search field starts after the trail");
-  await trail.getByRole("button", { name: "Everyone" }).click();
-  await page.waitForFunction(() => document.querySelector(".app").dataset.view === "garden", null, { timeout: 3000 });
-  await trail.waitFor({ state: "hidden" });
-  // Over an open page: the house, the journey, the page
-  await page.locator('.sign.person[aria-label="Member · Signed in: see the app as Member"]').click();
-  await page.waitForFunction(() => document.querySelector(".app").dataset.view === "tree", null, { timeout: 3000 });
   await openPage(page, "Pricing");
-  const where = page.locator("#where");
-  assert.equal(await where.locator("#home").textContent(), "Member · Signed in");
-  assert.equal(await where.locator("#replayTitle").getAttribute("aria-current"), "page");
-  await where.locator("#home").click();
+  assert.equal(await page.locator("#home").textContent(), "Member · Signed in");
+  await page.locator("#home").click();
   await modeIs(page, "tree");
-  assert.equal(await view(), "tree");
-  await openPage(page, "Pricing");
-  await where.getByRole("button", { name: "Everyone" }).click();
-  await modeIs(page, "tree");
-  await page.waitForFunction(() => document.querySelector(".app").dataset.view === "garden", null, { timeout: 3000 });
-  // One journey: no garden, no trail on the tree, and the house goes back
+  assert.equal(await page.getByRole("combobox", { name: "Journey", exact: true }).inputValue(), "member");
   await page.setContent(renderHtml(sampleGraph({ roles: ["member"] }), { testHooks: true }));
   await grown(page);
   assert.equal(await trail.isVisible(), false);
   await openPage(page, "Pricing");
-  assert.equal(await where.locator("#home").getAttribute("aria-label"), "Back to the sitemap");
-  assert.equal(await where.getByRole("button", { name: "Everyone" }).count(), 0);
-  await where.locator("#home").click();
+  assert.equal(await page.locator("#home").getAttribute("aria-label"), "Back to the sitemap");
+  await page.locator("#home").click();
   await modeIs(page, "tree");
   assert.deepEqual(errors, []);
 });
 
-test("Back and Forward move through the garden: into a person's view, a page, back to the view, out to everyone; a copied address opens the same place", async (t) => {
+test("Back and Forward move between journeys, a page and its sitemap; a copied address opens the same place", async (t) => {
   const graph = sampleGraph({ roles: ["guest", "member", "owner"] });
   const dir = await mkdtemp(join(tmpdir(), "vibegarden-back-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
@@ -514,28 +368,27 @@ test("Back and Forward move through the garden: into a person's view, a page, ba
   const url = pathToFileURL(file).href;
   const { page, errors } = await newPage(t, { reducedMotion: "reduce" });
   await page.goto(url);
-  await grown(page, { garden: true });
-  const where = () => page.evaluate(() => ({ hash: decodeURIComponent(location.hash), view: document.querySelector(".app").dataset.view, mode: document.querySelector(".app").dataset.mode, role: vibegardenTest.role }));
+  await grown(page);
+  const where = () => page.evaluate(() => ({ hash: decodeURIComponent(location.hash), mode: document.querySelector(".app").dataset.mode, role: vibegardenTest.role }));
   const at = (want) => page.waitForFunction((w) => {
     const a = document.querySelector(".app").dataset;
-    return decodeURIComponent(location.hash) === w.hash && a.view === w.view && a.mode === w.mode && (!w.role || vibegardenTest.role === w.role);
+    return decodeURIComponent(location.hash) === w.hash && a.mode === w.mode && (!w.role || vibegardenTest.role === w.role);
   }, want, { timeout: 3000 }).catch(async () => assert.deepEqual(await where(), want));
-  const garden = { hash: "", view: "garden", mode: "tree" };
-  const memberTree = { hash: "#tree=member", view: "tree", mode: "tree", role: "member" };
-  const blog = { hash: "#open=p:member:/blog", view: "tree", mode: "replay", role: "member" };
+  const guestTree = { hash: "#tree=guest", mode: "tree", role: "guest" };
+  const memberTree = { hash: "#tree=member", mode: "tree", role: "member" };
+  const blog = { hash: "#open=p:member:/blog", mode: "replay", role: "member" };
   const steps = () => page.evaluate(() => history.length);
-  await at(garden);
+  await at(guestTree);
   const first = await steps();
-  // Into Member's tree, a page on it, back to the tree, out to the garden:
-  // a step each
-  await page.locator('.sign.person[aria-label="Member · Signed in: see the app as Member"]').click();
+  // Into Member's tree, a page on it, back to the tree, then Visitor.
+  await pickJourney(page, "member");
   await at(memberTree);
   await pick(page, "Blog");
   await at(blog);
   await page.locator("#home").click();
   await at(memberTree);
-  await page.keyboard.press("Escape");
-  await at(garden);
+  await pickJourney(page, "guest");
+  await at(guestTree);
   assert.equal(await steps(), first + 4);
   // Back retraces them, Forward goes again
   await page.goBack();
@@ -546,14 +399,14 @@ test("Back and Forward move through the garden: into a person's view, a page, ba
   await page.goBack();
   await at(memberTree);
   await page.goBack();
-  await at(garden);
+  await at(guestTree);
   await page.goForward();
   await at(memberTree);
   await page.goForward();
   await at(blog);
   // Another journey's page from an open page, and Back to the first
   await page.evaluate(() => { location.hash = "open=" + encodeURIComponent("p:guest:/pricing"); });
-  await at({ hash: "#open=p:guest:/pricing", view: "tree", mode: "replay", role: "guest" });
+  await at({ hash: "#open=p:guest:/pricing", mode: "replay", role: "guest" });
   await page.goBack();
   await at(blog);
   // A copied address opens the same place, a tree as a page
@@ -565,8 +418,8 @@ test("Back and Forward move through the garden: into a person's view, a page, ba
   // A journey the garden doesn't have leaves the garden as it opened
   await page.goto("about:blank");
   await page.goto(`${url}#tree=nobody`);
-  await grown(page, { garden: true });
-  assert.equal(await page.locator(".app").getAttribute("data-view"), "garden");
+  await grown(page);
+  assert.equal(await page.evaluate(() => vibegardenTest.role), "member", "the last chosen journey is open");
   assert.deepEqual(errors, []);
 });
 
@@ -605,8 +458,8 @@ test("a phone keeps search above the tree and the summary above the dock", async
   assert.equal(await page.locator("#headLine").innerText(), `${pageCount(graph)} pages`);
   assert.ok(await page.evaluate(() => document.documentElement.scrollHeight <= innerHeight && document.documentElement.scrollWidth <= innerWidth));
 
-  // The dock holds the way out to everyone; a page picked in search opens over the tree
-  await page.locator(".toggles").getByRole("button", { name: "Everyone" }).waitFor();
+  // The dock holds the journey selector. Search opens a page over the tree.
+  await page.locator(".toggles").getByRole("combobox", { name: "Journey" }).waitFor();
   await search.tap();
   await search.fill("blog");
   await page.locator("#results").getByRole("option").filter({ hasText: "Blog" }).first().tap();
@@ -722,21 +575,14 @@ test("a page is found by its node: hovered, clicked and focused there, never on 
   const after = await page.evaluate(() => ({ ...vibegardenTest.cam }));
   assert.ok(after.x !== before.x || after.y !== before.y, "the drag moved the camera");
   assert.equal(await page.locator(".app").getAttribute("data-mode"), "tree", "the drag opened no page");
-  // In a garden, f fits the whole garden; back into the tree, fitted
+  // At the fitted tree, scrolling out stays in this journey.
   await page.keyboard.press("f");
-  await page.waitForFunction(() => vibegardenTest.gardenView, null, { timeout: 2000 });
-  // The garden view doesn't zoom: the wheel, either way, leaves the camera
-  await page.waitForTimeout(800);
-  const atGarden = await page.evaluate(() => ({ ...vibegardenTest.cam }));
-  const gbox = await page.locator("#stage").boundingBox();
-  await page.mouse.move(gbox.x + gbox.width / 2, gbox.y + gbox.height / 2);
-  await page.mouse.wheel(0, -240);
-  await page.mouse.wheel(0, 240);
-  await page.waitForTimeout(300);
-  assert.deepEqual(await page.evaluate(() => ({ ...vibegardenTest.cam })), atGarden, "the wheel doesn't zoom the garden view");
-  assert.equal(await page.evaluate(() => vibegardenTest.gardenView), true, "the wheel doesn't leave the garden view");
-  await intoTree(page);
-  await page.waitForTimeout(300);
+  await page.waitForFunction(() => { const { cam, fitView } = vibegardenTest, fit = fitView(); return cam.x === fit.x && cam.y === fit.y && cam.k === fit.k; }, null, { timeout: 3000 });
+  const fitted = await page.evaluate(() => ({ role: vibegardenTest.role, ...vibegardenTest.cam }));
+  await page.mouse.wheel(0, 300);
+  await page.waitForTimeout(200);
+  assert.deepEqual(await page.evaluate(() => ({ role: vibegardenTest.role, ...vibegardenTest.cam })), fitted);
+
   // Leaving the node unmutes the labels
   await page.mouse.move(4, 4);
   await page.waitForTimeout(300);
@@ -774,7 +620,7 @@ test("a page is found by its node: hovered, clicked and focused there, never on 
       const B = vibegardenTest.model.branches;
       for (const n of B) {
         const w = woodAt(n.segment, 0.5);
-        if (Math.min(...B.map((o) => { const q = nodeAtPage(o); return Math.hypot(q.x - w.x, q.y - w.y); })) > 24 && document.elementFromPoint(w.px, w.py)?.id === "tree" && !vibegardenTest.saplingHit(w.x, w.y)) return w;
+        if (Math.min(...B.map((o) => { const q = nodeAtPage(o); return Math.hypot(q.x - w.x, q.y - w.y); })) > 24 && document.elementFromPoint(w.px, w.py)?.id === "tree" && !vibegardenTest.saplingHit(w.x, w.y) && !vibegardenTest.routeAt(w.x, w.y)) return w;
       }
       return null;
     });
@@ -797,6 +643,54 @@ test("a page is found by its node: hovered, clicked and focused there, never on 
   await page.waitForTimeout(1000);
   const small = await page.evaluate(() => vibegardenTest.model.branches.filter((n) => { const p = nodeAtPage(n); return vibegardenTest.nodeAt(p.x, p.y) !== n; }).map((n) => n.page.label));
   assert.deepEqual(small, [], "each node is its own page's on a small window");
+  assert.deepEqual(errors, []);
+});
+
+test("hovering an edge shows its source's opened links and clicking opens its source", async (t) => {
+  const { page, errors } = await newPage(t, { reducedMotion: "reduce" });
+  await page.setContent(renderHtml(sampleGraph({ roles: ["member"] }), { testHooks: true }));
+  await grown(page);
+  const edgePoint = (name) => page.evaluate((name) => {
+    const T = vibegardenTest, n = T.model.branches.find((b) => b.page.label === name);
+    const stage = document.getElementById("stage").getBoundingClientRect();
+    for (const p of n.segment.samples.slice(6, 20)) {
+      const { x, y } = T.toScreen(p.x, p.y), sx = x + stage.left, sy = y + stage.top;
+      if (T.nodeAt(x, y) || T.saplingHit(x, y) || document.elementFromPoint(sx, sy)?.id !== "tree") continue;
+      const hit = T.routeAt(x, y);
+      if (hit?.wood === n.segment) return { x: sx, y: sy, source: hit.source.page.label };
+    }
+    return null;
+  }, name);
+  const preview = () => page.locator(".pt.route-preview").evaluateAll((buttons) => buttons.map((b) => b.textContent.split("/")[0].trim()).sort());
+
+  // This stem grows out of Settings, but Dashboard is the page that links here.
+  const entry = await edgePoint("Notifications");
+  assert.equal(entry?.source, "Dashboard");
+  await page.mouse.move(entry.x, entry.y);
+  await page.locator("#stage.on-route").waitFor();
+  assert.deepEqual(await preview(), ["Dashboard", "Notifications", "Projects", "Team"]);
+  assert.equal(await page.locator("#stage").evaluate((s) => getComputedStyle(s).cursor), "pointer");
+  await page.mouse.down();
+  await page.mouse.move(entry.x + 60, entry.y + 25);
+  await page.mouse.move(entry.x, entry.y);
+  await page.mouse.up();
+  await modeIs(page, "tree");
+  await page.mouse.click(entry.x, entry.y);
+  await heading(page, "Dashboard");
+  assert.deepEqual(await preview(), []);
+  await page.keyboard.press("Escape");
+  await modeIs(page, "tree");
+
+  const pending = await edgePoint("Enterprise");
+  assert.equal(pending?.source, "Pricing");
+  await page.mouse.move(pending.x, pending.y);
+  await page.locator("#stage.on-route").waitFor();
+  assert.deepEqual(await preview(), ["Pricing", "Sign up"]);
+  const redirect = await edgePoint("Onboarding");
+  assert.equal(redirect?.source, "Dashboard", "a dotted destination can have a linking page on another branch");
+  const notification = await nodeOf(page, "Notifications");
+  await page.mouse.click(notification.x, notification.y);
+  await heading(page, "Notifications");
   assert.deepEqual(errors, []);
 });
 
@@ -870,6 +764,40 @@ test("each line has one colour: a page's line carries on into one child it links
   assert.deepEqual(errors, []);
 });
 
+// Spec: docs/specs/2026-12-14-one-tree-design.md
+test("changing view moves the leaves with the wood: a page in leaf stays in leaf, with no outlines, and its leaves change at most once, halfway", async (t) => {
+  const { page, errors } = await newPage(t);
+  await page.setContent(renderHtml(sampleGraph(), { testHooks: true }));
+  await grown(page);
+  // Once the leaves have swept up the tree
+  await page.waitForFunction(() => vibegardenTest.model.branches.filter((n) => !n.page.absent && n.page.evidence?.some((e) => e.screenshot)).every((n) => vibegardenTest.leafGrowth(n.page.id) === 1), null, { timeout: 8000 });
+  // Into a person's view for the first time: their pages have ids of their
+  // own, and none starts bare or grows in behind outlines
+  const seen = await page.evaluate(async () => {
+    const T = vibegardenTest;
+    const before = new Set(T.model.branches.filter((n) => T.leafGrowth(n.page.id) === 1).map((n) => n.page.path));
+    T.choosePerson(T.garden.people.find((p) => !p.roles.includes(T.role) && !p.locked));
+    const pictured = (n) => before.has(n.page.path) && n.page.evidence?.some((e) => e.screenshot);
+    const crowns = [0.05, 0.2, 0.45, 0.55, 0.8, 0.95].map((e) => T.crownsAt(e));
+    let bare = 0, lead = 0;
+    const t0 = performance.now();
+    await new Promise((done) => { const f = () => {
+      for (const n of T.model.branches) if (pictured(n)) { if (T.leafGrowth(n.page.id) < 1) bare++; if (T.leafLead(n.page.id)) lead++; }
+      performance.now() - t0 < 1500 ? requestAnimationFrame(f) : done(); }; requestAnimationFrame(f); });
+    return { bare, lead, crowns, kept: T.model.branches.filter(pictured).length };
+  });
+  assert.ok(seen.kept > 3, `pages in leaf in both views: ${seen.kept}`);
+  assert.equal(seen.bare, 0, "a page pictured in both views keeps its leaves");
+  assert.equal(seen.lead, 0, "no outlines ahead of the green on a change of view");
+  // Each page's leaves, their greens and sides, are the same on every frame
+  // of each half of the move
+  const [a, b, c, d, e, f] = seen.crowns;
+  assert.ok(a && Object.keys(a).length, "the move has frames");
+  for (const path of Object.keys(a)) if (path in b && path in c) assert.ok(a[path] === b[path] && b[path] === c[path], `${path}: unchanged in the first half`);
+  for (const path of Object.keys(f)) if (path in d && path in e) assert.ok(d[path] === e[path] && e[path] === f[path], `${path}: unchanged in the second half`);
+  assert.deepEqual(errors, []);
+});
+
 // Spec: docs/specs/2026-12-12-tree-marks-design.md
 test("each mark means one thing: wood for a page in the code, leaves for a picture, a vein for a page a person can click to", async (t) => {
   const { page, errors } = await newPage(t);
@@ -920,8 +848,8 @@ test("a page the garden couldn't open falls to the ground, a page no link leads 
     return {
       fallen: fallen.map((f) => f.page.path).sort(), down: down.map((n) => n.page.path).sort(), young: young.map((f) => f.page.path),
       low: down.every((n) => n.pos.y < fork && n.from.y < fork), clear: down.every((n) => Math.abs(n.pos.x) > m.root.r * 2),
-      // Upright on the horizon, nearer the trunk than anything fallen, under the crown
-      standing: young.every((f) => f.lie.foot.y === 0 && f.pos.y > f.from.y && Math.abs(f.lie.foot.x) > m.root.r && Math.abs(f.lie.foot.x) < near && f.lie.box.y1 < fork * 1.4),
+      // Upright on the bed round the trunk, nearer it than anything fallen, under the crown
+      standing: young.every((f) => { const d = Math.hypot(f.lie.foot.x, f.lie.foot.y * 2); return f.pos.y > f.from.y && d > m.bed.centre && d < m.bed.outer && m.bed.outer < near && f.lie.box.y1 < fork * 1.4; }),
       // Its own young tree drawn small: every page where that tree has it
       small: young.every((f) => { const S = f.lie.tree, k = f.lie.scale; return S.root.page.id === f.page.id && k < 1 && [...S.info].every(([id, s]) => { const n = m.info.get(id); return Math.abs(n.pos.x - (f.lie.foot.x + s.pos.x * k)) < 1e-6 && Math.abs(n.pos.y - (f.lie.foot.y + s.pos.y * k)) < 1e-6 && Math.abs(n.r - s.r * k) < 1e-6; }); }),
       tied: m.ground.every((f) => f.lie.at && f.lie.foot === f.from),
@@ -938,7 +866,7 @@ test("a page the garden couldn't open falls to the ground, a page no link leads 
   assert.ok(ground.low, "lying on the ground, below the crown");
   assert.ok(ground.clear, "beside the trunk, not in it");
   assert.deepEqual(ground.young, ["/changelog"], "pictured, but nothing links to it");
-  assert.ok(ground.standing, "a sapling stands upright by the trunk, nearer than anything fallen, under the crown");
+  assert.ok(ground.standing, "a sapling stands upright on the bed round the trunk, nearer than anything fallen, under the crown");
   assert.ok(ground.small, "drawn as its own young tree, smaller");
   assert.ok(ground.tied, "each knows the page it left");
 
@@ -973,7 +901,7 @@ test("in a garden the pieces on the ground are round the trunk, to its sides and
   const { page, errors } = await newPage(t, { reducedMotion: "reduce" });
   // Member's two states, so the gates a visitor meets don't hold Billing up
   await page.setContent(renderHtml(sampleGraph({ roles: ["member", "owner"] }), { testHooks: true }));
-  await grown(page, { garden: true });
+  await grown(page);
   await page.evaluate(() => vibegardenTest.enterTree("member"));
   await page.waitForFunction(() => vibegardenTest.role === "member", null, { timeout: 3000 });
   const ground = await page.evaluate(() => {
@@ -1003,88 +931,180 @@ test("in a garden the pieces on the ground are round the trunk, to its sides and
   assert.ok(ground.outwards, "a fallen piece points away from the trunk");
   assert.ok(ground.standing, "a sapling grows upright in front of the trunk, nearer it than anything fallen");
   assert.ok(ground.low, "the tree knows how far in front of its foot they reach, so its sign stands in front of them");
-  // One tree alone stands on a horizon seen from the side: a row along it
+  // One tree alone stands on a horizon seen from the side: its fallen
+  // pieces in a row along it, its saplings on the bed
   const alone = await newPage(t);
   await alone.page.setContent(renderHtml(sampleGraph({ roles: ["member"] }), { testHooks: true }));
   await grown(alone.page);
-  assert.ok(await alone.page.evaluate(() => vibegardenTest.model.ground.every((f) => !f.lie.rest) && vibegardenTest.model.low === 0), "one tree alone keeps its pieces in a row");
+  assert.ok(await alone.page.evaluate(() => vibegardenTest.model.ground.every((f) => (f.lie.kind === "sapling") === !!f.lie.rest)), "one tree alone keeps its fallen pieces in a row");
   assert.deepEqual([...errors, ...alone.errors], []);
 });
 
-// The sapling's young tree on screen: the middle of its box, in page coordinates
-const saplingAt = (page) => page.evaluate(() => { const T = vibegardenTest, f = T.model.ground.find((g) => g.lie.kind === "sapling"), b = f.lie.box; return T.toScreen((b.x0 + b.x1) / 2, (b.y0 * 0.3 + b.y1 * 0.7)); });
-const upClose = (page, on) => page.waitForFunction((on) => !!vibegardenTest.sapling === on && !vibegardenTest.saplingMoving && !!vibegardenTest.model.sapling === on, on, { timeout: 4000 });
+// Spec: docs/specs/2026-12-15-paved-nursery-design.md
+// A sapling's young tree on screen, by its first page's path: the middle of
+// its box, in page coordinates
+const saplingAt = (page, path) => page.evaluate((path) => { const T = vibegardenTest, f = T.model.ground.find((g) => g.lie.kind === "sapling" && (!path || g.page.path === path)), b = f.lie.box; return T.toScreen((b.x0 + b.x1) / 2, (b.y0 * 0.3 + b.y1 * 0.7)); }, path);
+// An exposed point on a stone, clear of page buttons and tree marks.
+const stoneAt = (page, key) => page.evaluate((key) => {
+  const T = vibegardenTest, bed = T.model.bed;
+  for (const ring of bed.rings) for (const st of ring.stones) if (st.key === key) {
+    for (let i = 1; i < 12; i++) for (const f of [0.5, 0.3, 0.7]) {
+      const a = st.a0 + ((st.a1 - st.a0) * i) / 12 - T.bedA, r = ring.r0 + (ring.r1 - ring.r0) * f, p = T.toScreen(Math.sin(a) * r, -Math.cos(a) * r * 0.5);
+      if (T.bedHit(p.x, p.y) === key && !T.saplingHit(p.x, p.y) && !T.nodeAt(p.x, p.y) && !T.routeAt(p.x, p.y) && !document.elementFromPoint(p.x, p.y)?.closest("button")) return p;
+    }
+  }
+  return null;
+}, key);
+// The stone open (key) or none (null), with the move over
+const bedIs = (page, key) => page.waitForFunction((key) => (vibegardenTest.bedOpen?.key ?? null) === key && !vibegardenTest.bedMoving, key, { timeout: 5000 });
 
-test("a click on a sapling brings it up close as a tree of its own, the whole tree behind it; Esc, f and a wheel go back", async (t) => {
+test("saplings are grouped by kind: sign-in pages together, legal ones together, then by the first part of the path, never more than eight", async (t) => {
   const { page, errors } = await newPage(t);
-  await page.setContent(renderHtml(sampleGraph({ roles: ["member", "owner"] }), { testHooks: true }));
-  await grown(page, { garden: true });
-  // Everyone's view is quiet: a click on the sapling goes into the view of the person in front
-  await page.evaluate(() => vibegardenTest.enterTree("member"));
-  await page.waitForFunction(() => { const c = vibegardenTest.cam, f = vibegardenTest.fitView(); return !vibegardenTest.gardenView && Math.abs(c.k - f.k) < 1e-3; }, null, { timeout: 4000 });
-  // On the tree the sapling is one button: its first page stands for it
-  const young = await page.evaluate(() => [...document.querySelectorAll(".pt")].filter((b) => !b.hidden && /no link here yet: see it up close/.test(b.getAttribute("aria-label"))).map((b) => [b.getAttribute("aria-label"), b.title]));
-  assert.deepEqual(young, [["Changelog, /changelog, no link here yet: see it up close", "See it up close"]]);
-  const at = await saplingAt(page);
-  await page.mouse.move(at.x, at.y);
-  await page.waitForFunction(() => document.getElementById("stage").classList.contains("on-section"), null, { timeout: 2000 });
-  await page.mouse.click(at.x, at.y);
-  // On the way in nothing takes a click, and the labels wait
-  assert.equal(await page.evaluate(() => vibegardenTest.saplingMoving), true);
-  await upClose(page, true);
-  const near = await page.evaluate(() => {
-    const T = vibegardenTest, m = T.model;
+  await page.setContent(renderHtml(sampleGraph({ roles: ["member"] }), { testHooks: true }));
+  const groups = await page.evaluate(() => {
+    const G = vibegardenTest.nurseryGroups;
     return {
-      root: m.root.page.path, pages: m.branches.map((n) => n.page.path).sort(), main: !!m.main && m.main.branches.length > m.branches.length,
-      ground: m.ground.length, labels: [...document.querySelectorAll(".pt")].filter((b) => !b.hidden).length, shown: document.getElementById("points").classList.contains("shown"),
-      label: document.getElementById("tree").getAttribute("aria-label"), here: document.querySelector("#trail .crumb.here")?.textContent,
-      fits: Math.abs(T.cam.k - T.fitView().k) < 1e-3,
+      kinds: G(["/forgot-password", "/account/reset-password", "/privacy", "/terms", "/changelog", "/changelog-2024", "/faq", "/auth/callback", "/404", "/status"]),
+      again: JSON.stringify(G(["/status", "/faq", "/privacy", "/login"])) === JSON.stringify(G(["/login", "/privacy", "/faq", "/status"])),
+      many: G(["/login", "/terms", ...Array.from({ length: 9 }, (_, i) => `/p${i}`), "/p3/more", "/p5/a", "/p5/b"]),
     };
   });
-  assert.equal(near.root, "/changelog", "the sapling's first page is its trunk");
-  assert.deepEqual(near.pages, ["/changelog"]);
-  assert.ok(near.main, "the whole tree kept behind it");
-  assert.equal(near.ground, 0, "nothing on its ground");
-  assert.ok(near.shown && near.labels === 1, "its pages have their labels");
-  assert.equal(near.label, "Changelog and the pages under it, drawn as a young tree: each page on it is a button");
-  assert.equal(near.here, "Changelog", "the trail ends at the sapling");
-  assert.ok(near.fits, "fitted to the view");
-  // Up close its page opens as any page does, and its card says why it is a sapling
-  await page.locator('.pt[aria-label^="Changelog,"]').focus();
-  await page.waitForFunction(() => document.querySelector(".mend.on")?.getAttribute("aria-label") === "Changelog: no link here yet", null, { timeout: 3000 });
-  await page.locator('.pt[aria-label^="Changelog,"]').dispatchEvent("click");
-  await heading(page, "Changelog");
-  await modeIs(page, "replay");
-  await page.keyboard.press("Escape");
-  await modeIs(page, "tree");
-  assert.ok(await page.evaluate(() => !!vibegardenTest.model.sapling), "back from an open page is the sapling up close");
-  // Esc goes back to the tree, then out to everyone
-  await page.evaluate(() => document.activeElement?.blur());
-  await page.keyboard.press("Escape");
-  await upClose(page, false);
-  assert.equal(await page.evaluate(() => vibegardenTest.gardenView), false, "back on the person's view of the tree");
-  assert.ok(await page.evaluate(() => vibegardenTest.model.ground.some((f) => f.lie.kind === "sapling")), "the sapling by the trunk again");
-  // The keyboard: its label's button, then f
-  await page.locator('.pt[aria-label^="Changelog,"]').dispatchEvent("click");
-  await upClose(page, true);
-  await page.keyboard.press("f");
-  await upClose(page, false);
-  // A wheel out past the sapling goes back too
-  const again = await saplingAt(page);
-  await page.mouse.click(again.x, again.y);
-  await upClose(page, true);
-  await page.mouse.move(720, 450);
-  await page.mouse.wheel(0, 300);
-  await upClose(page, false);
-  // The trail's Everyone goes back to the tree and out to everyone
-  await page.locator('.pt[aria-label^="Changelog,"]').dispatchEvent("click");
-  await upClose(page, true);
-  await page.locator("#trail .crumb.up").first().click();
-  await page.waitForFunction(() => vibegardenTest.gardenView && !vibegardenTest.sapling, null, { timeout: 5000 });
+  assert.deepEqual(groups.kinds.map((g) => [g.name, g.paths]), [
+    ["Sign-in", ["/account/reset-password", "/auth/callback", "/forgot-password"]],
+    ["Legal", ["/privacy", "/terms"]],
+    ["Help", ["/faq"]],
+    ["Errors", ["/404"]],
+    ["Changelog", ["/changelog"]],
+    ["Changelog 2024", ["/changelog-2024"]],
+    ["Status", ["/status"]],
+  ], "a kind by any part of the path, whole or before a dash, the first kind winning; the rest by their first part, named as that page is");
+  assert.ok(groups.again, "the same pages, the same groups in the same order");
+  assert.equal(groups.many.length, 8, "never more than eight");
+  assert.deepEqual(groups.many.slice(0, 2).map((g) => g.name), ["Sign-in", "Legal"], "kinds are kept before a path's group of the same size");
+  assert.equal(groups.many.at(-1).name, "Other pages");
+  assert.deepEqual(groups.many.filter((g) => /^P\d/.test(g.name)).map((g) => g.name), ["P0", "P1", "P2", "P3", "P5"], "the bigger of the rest keep a stone of their own");
+  assert.deepEqual(groups.many.at(-1).paths, ["/p4", "/p6", "/p7", "/p8"], "the smallest go to the stone of other pages");
   assert.deepEqual(errors, []);
 });
 
-test("dozens of saplings are a nursery in front of the trunk: smaller, clear of each other, under the crown's spread, quiet until the pointer is on one", async (t) => {
+test("saplings stand on a paved bed round the trunk, a stone for each kind; a click on one turns it to the front, grows its saplings and labels them; Esc, f, a wheel and the trail go back", async (t) => {
+  const { page, errors } = await newPage(t);
+  await page.setContent(renderHtml(withNursery(sampleGraph({ roles: ["member", "owner"] })), { testHooks: true }));
+  await grown(page);
+  const bed = await page.evaluate(() => {
+    const m = vibegardenTest.model, young = m.ground.filter((f) => f.lie.kind === "sapling"), far = (p) => Math.hypot(p.x, p.y * 2);
+    const stones = m.bed.rings.flatMap((r) => r.stones.map((s) => ({ ...s, r0: r.r0, r1: r.r1 })));
+    // Every stone holds saplings, and none overlaps another round its ring
+    const held = stones.every((s) => s.key && young.some((f) => f.lie.bed.group === s.key));
+    const apart = m.bed.rings.every((r) => r.stones.reduce((s, st) => s + st.a1 - st.a0, 0) <= Math.PI * 2 + 1e-6) && m.bed.pad > 0;
+    return {
+      groups: m.bed.groups.map((g) => [g.name, g.ids.map((id) => m.info.get(id).page.path).sort()]),
+      wide: stones.every((s) => s.a1 - s.a0 >= (40 * Math.PI) / 180 - 1e-9), held, apart,
+      onStone: young.every((f) => { const s = stones.find((x) => x.key === f.lie.bed.group), d = far(f.lie.foot); return d >= s.r0 && d <= s.r1; }),
+      upright: young.every((f) => f.pos.y > f.from.y),
+      short: young.every((f) => f.pos.y - f.from.y < m.root.pos.y / 3),
+      inside: m.bed.outer < vibegardenTest.garden.R,
+      fallen: m.ground.filter((f) => f.lie.kind === "fallen").every((f) => far(f.lie.rest) > m.bed.outer),
+      first: [...stones].filter((s) => s.key).sort((a, b) => Math.abs(a.a0 + a.a1) - Math.abs(b.a0 + b.a1))[0].key,
+    };
+  });
+  assert.deepEqual(bed.groups, [["Sign-in", ["/forgot-password", "/reset-password", "/verify-email"]], ["Legal", ["/cookies", "/privacy"]], ["Help", ["/faq"]], ["Changelog", ["/changelog"]], ["Status", ["/status"]]]);
+  assert.ok(bed.wide, "every stone at least 40° round the trunk");
+  assert.ok(bed.held && bed.apart, "a stone only where saplings stand, with grass round it");
+  assert.ok(bed.onStone && bed.upright, "each sapling upright on its own stone");
+  assert.ok(bed.short, "the resting seedlings are less than a third of the trunk's height");
+  assert.ok(bed.inside, "the bed inside the people's ring");
+  assert.ok(bed.fallen, "fallen pieces beyond the bed");
+  assert.equal(bed.first, "kind:Sign-in", "the first group's stone in front");
+  // A stone is a button, after the pages, its words on focus
+  const stone = page.locator('.stone[data-key="kind:Legal"]');
+  assert.equal(await stone.getAttribute("aria-label"), "Legal, 2 pages no link reaches yet: see them up close");
+  assert.equal(await stone.getAttribute("title"), "See them up close");
+  assert.equal(await stone.locator(".stone-words").textContent(), "Legal · 2 pages");
+  // The pointer on a stone lights it
+  const legal = await stoneAt(page, "kind:Legal");
+  await page.mouse.move(legal.x, legal.y);
+  await page.waitForFunction(() => document.querySelector('.stone[data-key="kind:Legal"]').classList.contains("hot"), null, { timeout: 2000 });
+  // A click: the bed and the lens turn it to the front, then its saplings grow
+  const lens0 = await page.evaluate(() => vibegardenTest.lensA);
+  await page.mouse.click(legal.x, legal.y);
+  assert.equal(await page.evaluate(() => vibegardenTest.bedMoving), true, "on the way in nothing takes a click");
+  await bedIs(page, "kind:Legal");
+  const open = await page.evaluate((lens0) => {
+    const T = vibegardenTest, m = T.model, o = T.bedOpen, young = m.ground.filter((f) => f.lie.kind === "sapling");
+    const mine = young.filter((f) => f.lie.bed.group === o.key);
+    const canvas = document.getElementById("tree"), ctx = canvas.getContext("2d");
+    const clearAround = [[0.04, 0.65], [0.96, 0.65], [0.5, 0.95], [0.5, 0.05]].every(([x, y]) =>
+      ctx.getImageData(Math.floor(canvas.width * x), Math.floor(canvas.height * y), 1, 1).data[3] === 0);
+    return {
+      front: Math.abs(o.a - T.bedA) < 1e-6, lens: Math.abs(T.lensA - lens0 - T.bedA) < 1e-6,
+      grown: mine.every((f) => f.lie.scale > f.lie.bed.k * 1.5), others: young.filter((f) => f.lie.bed.group !== o.key).every((f) => Math.abs(f.lie.scale - f.lie.bed.k) < 1e-9),
+      labels: [...document.querySelectorAll(".pt:not([hidden])")].map((b) => b.getAttribute("aria-label").split(",")[0]).sort(),
+      shown: document.getElementById("points").classList.contains("shown"),
+      label: document.getElementById("tree").getAttribute("aria-label"),
+      trail: [document.querySelector("#trail select").selectedOptions[0].textContent, document.querySelector("#trail [aria-current]").textContent],
+      apart: mine.every((a) => mine.every((b) => a === b || a.lie.box.x1 <= b.lie.box.x0 || b.lie.box.x1 <= a.lie.box.x0)),
+      clearAround,
+      peopleHidden: getComputedStyle(document.getElementById("signs")).display === "none",
+      onOpenPlot: mine.every((f) => { const p = T.toScreen(f.lie.foot.x, f.lie.foot.y); return T.bedHit(p.x, p.y) === o.key; }),
+    };
+  }, lens0);
+  assert.ok(open.front, "the stone turned to the front");
+  assert.ok(open.lens, "the lens turned with it");
+  assert.ok(open.grown, "its saplings grown");
+  assert.ok(open.others, "the rest stay small");
+  assert.ok(open.apart, "side by side, none over another");
+  assert.ok(open.clearAround && open.peopleHidden, "the open plot appears without the surrounding garden");
+  assert.ok(open.onOpenPlot, "the expanded plot reaches every tree and takes the pointer there");
+  assert.ok(open.shown, "their labels come once they have grown");
+  assert.deepEqual(open.labels, ["Cookies", "Privacy"], "only its pages have labels; the tree's go");
+  assert.equal(open.label, "Legal: 2 pages no link reaches yet: each page is a button");
+  assert.deepEqual(open.trail, ["Member · Signed in", "Legal"]);
+  // Its page opens as any page does; back from it is the open stone
+  await page.locator('.pt[aria-label^="Privacy,"]').dispatchEvent("click");
+  await heading(page, "Privacy");
+  await modeIs(page, "replay");
+  await page.keyboard.press("Escape");
+  await modeIs(page, "tree");
+  assert.equal(await page.evaluate(() => vibegardenTest.bedOpen?.key), "kind:Legal", "back from an open page is the open stone");
+  // Esc goes back: the saplings shrink, the bed and the lens turn back
+  await page.evaluate(() => document.activeElement?.blur());
+  await page.keyboard.press("Escape");
+  await bedIs(page, null);
+  const back = await page.evaluate((lens0) => { const T = vibegardenTest, m = T.model; return { bedA: T.bedA, lens: Math.abs(T.lensA - lens0) < 1e-9, small: m.ground.filter((f) => f.lie.kind === "sapling").every((f) => Math.abs(f.lie.scale - f.lie.bed.k) < 1e-9), fits: Math.abs(T.cam.k - T.fitView().k) < 1e-3 }; }, lens0);
+  assert.deepEqual(back, { bedA: 0, lens: true, small: true, fits: true });
+  // A sapling opens its stone too; f goes back
+  const sapling = await saplingAt(page, "/status");
+  await page.mouse.move(sapling.x, sapling.y);
+  await page.waitForFunction(() => document.querySelector(".pt.hot")?.getAttribute("aria-label")?.startsWith("Status,"), null, { timeout: 2000 });
+  await page.mouse.click(sapling.x, sapling.y);
+  await bedIs(page, "path:status");
+  await page.keyboard.press("f");
+  await bedIs(page, null);
+  // The keyboard: the stone's button; a wheel out goes back
+  await stone.focus();
+  await page.keyboard.press("Enter");
+  await bedIs(page, "kind:Legal");
+  await page.mouse.move(720, 450);
+  await page.mouse.wheel(0, 300);
+  await bedIs(page, null);
+  // The trail's home button returns to the journey's tree.
+  await stone.dispatchEvent("click");
+  await bedIs(page, "kind:Legal");
+  await page.locator("#trail .crumb.up").first().click();
+  await bedIs(page, null);
+  // Another journey ends it at once
+  await page.evaluate(() => vibegardenTest.enterTree("member"));
+  await page.waitForFunction(() => vibegardenTest.role === "member", null, { timeout: 4000 });
+  await page.waitForTimeout(1200);
+  await page.evaluate(() => vibegardenTest.openBed("kind:Legal"));
+  await bedIs(page, "kind:Legal");
+  await pickJourney(page, "owner");
+  assert.deepEqual(await page.evaluate(() => [vibegardenTest.bedOpen, vibegardenTest.bedA]), [null, 0]);
+  assert.deepEqual(errors, []);
+});
+
+test("dozens of saplings fill the bed in no more than eight stones: smaller, clear of each other along their stone, under the crown's spread, quiet until the pointer is on one", async (t) => {
   // The sample's pages, and 30 more that no page links to
   const crowd = (roles) => {
     const graph = sampleGraph({ roles });
@@ -1096,14 +1116,17 @@ test("dozens of saplings are a nursery in front of the trunk: smaller, clear of 
     return graph;
   };
   const look = () => {
-    const m = vibegardenTest.model, young = m.ground.filter((f) => f.lie.kind === "sapling"), boxes = young.map((f) => f.lie.box);
-    const meets = (a, b) => a.x0 < b.x1 && b.x0 < a.x1 && a.y0 < b.y1 && b.y0 < a.y1;
+    const m = vibegardenTest.model, young = m.ground.filter((f) => f.lie.kind === "sapling");
     const tips = m.branches.filter((n) => n.parent && !n.lie && !young.some((f) => { for (let k = n; k; k = k.parent ? m.info.get(k.parent.id) : null) if (k === f) return true; return false; }));
     const spread = Math.max(...tips.map((n) => Math.abs(n.pos.x)));
+    // Along its stone, no two saplings' young trees over each other
+    const along = m.bed.groups.every((g) => {
+      const fs = young.filter((f) => f.lie.bed.group === g.key).sort((a, b) => a.lie.bed.a - b.lie.bed.a);
+      return fs.every((f, i) => !i || (f.lie.bed.a - fs[i - 1].lie.bed.a) * f.lie.bed.r >= ((f.lie.box.x1 - f.lie.box.x0) + (fs[i - 1].lie.box.x1 - fs[i - 1].lie.box.x0)) / 2 - 1e-6);
+    });
     return {
-      count: young.length, crowd: m.crowd, apart: boxes.every((a, i) => boxes.every((b, j) => i === j || !meets(a, b))),
-      inside: boxes.every((b) => Math.max(Math.abs(b.x0), Math.abs(b.x1)) <= spread), front: young.every((f) => f.lie.foot.y <= 0 && (!f.lie.rest || f.lie.rest.y < 0)),
-      smaller: young.every((f) => f.lie.scale < 0.2), width: m.bounds.maxX - m.bounds.minX, tipsWidth: spread * 2,
+      count: young.length, crowd: m.crowd, groups: m.bed.groups.length, other: m.bed.groups.at(-1).name, along,
+      inside: m.bed.outer <= spread, smaller: young.map((f) => f.lie.scale), width: m.bounds.maxX - m.bounds.minX, tipsWidth: spread * 2,
       labels: [...document.querySelectorAll(".pt:not([hidden])")].filter((b) => /see it up close/.test(b.getAttribute("aria-label")) && !b.classList.contains("quiet")).length,
     };
   };
@@ -1112,42 +1135,46 @@ test("dozens of saplings are a nursery in front of the trunk: smaller, clear of 
     await page.setContent(renderHtml(crowd(roles), { testHooks: true }));
     await grown(page);
     const got = await page.evaluate(look);
-    const where = garden ? "on a garden's lawn" : "on one tree's horizon";
+    const where = garden ? "on a garden's lawn" : "on one tree";
     assert.equal(got.count, 31, where);
     assert.ok(got.crowd, `a crowd ${where}`);
-    assert.ok(got.apart, `no two saplings over each other ${where}`);
+    assert.equal(got.groups, 8, `eight stones ${where}`);
+    assert.equal(got.other, "Other pages", where);
+    assert.ok(got.along, `no two saplings over each other along a stone ${where}`);
     assert.ok(got.inside, `under the crown's spread ${where}`);
-    assert.ok(got.front, `on the horizon or in front of the trunk ${where}`);
-    assert.ok(got.smaller, `each drawn smaller ${where}`);
+    assert.ok(got.smaller.every((k) => k < 0.25), `each drawn smaller ${where}`);
     assert.ok(got.width < got.tipsWidth * 1.6, `the tree keeps its size ${where} (${Math.round(got.width)} for a crown ${Math.round(got.tipsWidth)} wide)`);
     assert.equal(got.labels, 0, `no sapling's label at rest ${where}`);
-    // The pointer on one names it, and a click brings it up close
-    const at = await page.evaluate(() => { const T = vibegardenTest, f = T.model.ground.find((g) => g.lie.kind === "sapling" && g.page.path === "/extra-7"), b = f.lie.box; return T.toScreen((b.x0 + b.x1) / 2, (b.y0 * 0.3 + b.y1 * 0.7)); });
+    // The pointer on one names it, and a click opens its stone, at once
+    // with reduced motion
+    const front = await page.evaluate(() => vibegardenTest.model.ground.filter((g) => g.lie.kind === "sapling").sort((a, b) => a.lie.foot.y - b.lie.foot.y)[0].page.path);
+    const at = await saplingAt(page, front);
     await page.mouse.move(at.x, at.y);
-    await page.waitForFunction(() => document.querySelector(".pt.hot")?.getAttribute("aria-label")?.startsWith("Extra 7,"), null, { timeout: 2000 });
+    await page.waitForFunction((p) => document.querySelector(".pt.hot")?.getAttribute("aria-label")?.split(", ")[1] === p, front, { timeout: 2000 });
     await page.mouse.click(at.x, at.y);
-    await upClose(page, true);
-    assert.equal(await page.evaluate(() => vibegardenTest.model.root.page.path), "/extra-7");
+    const key = await page.evaluate((p) => vibegardenTest.model.ground.find((f) => f.page.path === p).lie.bed.group, front);
+    await bedIs(page, key);
+    assert.ok(await page.evaluate((p) => { const f = vibegardenTest.model.ground.find((g) => g.page.path === p); return f.lie.scale > f.lie.bed.k; }, front), "grown at once");
     assert.deepEqual(errors, []);
   }
 });
 
-test("a page still lit on the tree when a sapling comes up close is let go, not drawn on the young tree", async (t) => {
+test("a page still lit on the tree when a stone opens is let go", async (t) => {
   const { page, errors } = await newPage(t);
-  await page.setContent(renderHtml(sampleGraph({ roles: ["member"] }), { testHooks: true }));
+  await page.setContent(renderHtml(withNursery(sampleGraph({ roles: ["member"] })), { testHooks: true }));
   await grown(page);
   const home = await page.evaluate(() => { const p = vibegardenTest.nodeOnScreen(vibegardenTest.model.root), r = document.getElementById("stage").getBoundingClientRect(); return { x: p.x + r.left, y: p.y + r.top }; });
   await page.mouse.move(home.x, home.y);
   await page.waitForFunction(() => (vibegardenTest.model.root.hov ?? 0) > 0.5, null, { timeout: 2000 });
-  // Up close while Home's light is still fading: Home isn't on the sapling
-  await page.evaluate(() => vibegardenTest.openSapling(vibegardenTest.model.ground.find((g) => g.lie.kind === "sapling")));
-  await upClose(page, true);
-  await page.evaluate(() => vibegardenTest.closeSapling());
-  await upClose(page, false);
+  // Open while Home's light is still fading
+  await page.evaluate(() => vibegardenTest.openBed("kind:Sign-in"));
+  await bedIs(page, "kind:Sign-in");
+  await page.evaluate(() => vibegardenTest.closeBed());
+  await bedIs(page, null);
   assert.deepEqual(errors, []);
 });
 
-test("with one journey a sapling comes up close too, and a click on the tree behind it goes back", async (t) => {
+test("with one journey the bed lies round the trunk too, no furrows; a sapling with pages under it grows its branches, and a click off its saplings goes back", async (t) => {
   const { page, errors } = await newPage(t, { reducedMotion: "reduce" });
   const graph = sampleGraph({ roles: ["member"] });
   // A sapling with pages under it grows as a young tree with branches of its own
@@ -1155,80 +1182,172 @@ test("with one journey a sapling comes up close too, and a click on the tree beh
   for (const p of ["/changelog/2024", "/changelog/2024/december", "/changelog/archive"]) graph.nodes.push({ ...log, id: log.id.replace("/changelog", p), path: p, label: p.split("/").pop(), reach: null });
   await page.setContent(renderHtml(graph, { testHooks: true }));
   await grown(page);
-  const before = await page.evaluate(() => { const f = vibegardenTest.model.ground.find((g) => g.lie.kind === "sapling"); return { pages: f.lie.tree.branches.length, hidden: [...document.querySelectorAll(".pt")].filter((b) => b.hidden).length }; });
-  assert.equal(before.pages, 4, "the sapling carries every page under its first");
-  assert.equal(before.hidden, 3, "on the tree only its first page has a label");
+  const before = await page.evaluate(() => { const m = vibegardenTest.model, f = m.ground.find((g) => g.lie.kind === "sapling"); return { pages: f.lie.tree.branches.length, hidden: [...document.querySelectorAll(".pt")].filter((b) => b.hidden).length, bed: !!m.bed, rest: !!f.lie.rest, fallen: m.ground.filter((g) => g.lie.kind === "fallen").every((g) => !g.lie.rest && Math.abs(g.lie.foot.x) > m.bed.outer) }; });
+  assert.deepEqual(before, { pages: 4, hidden: 3, bed: true, rest: true, fallen: true }, "the sapling carries every page under its first, on the bed; the fallen lie on the horizon beyond it");
   const at = await saplingAt(page);
   await page.mouse.click(at.x, at.y);
-  await upClose(page, true);
-  const near = await page.evaluate(() => ({ labels: [...document.querySelectorAll(".pt")].filter((b) => !b.hidden).length, trail: document.getElementById("trail").classList.contains("on"), house: document.querySelector("#trail .crumb.up")?.getAttribute("aria-label") }));
-  assert.deepEqual(near, { labels: 4, trail: true, house: "Back to the sitemap" });
-  // The tree behind, to the side of the sapling's young tree, takes a click back
-  const back = await page.evaluate(() => { for (let x = 4; x < innerWidth; x += 8) for (let y = 60; y < innerHeight - 60; y += 8) if (vibegardenTest.backAt(x, y)) return { x, y }; return null; });
-  assert.ok(back, "the whole tree shows beside the sapling");
-  await page.mouse.move(back.x, back.y);
+  await bedIs(page, "path:changelog");
+  const near = await page.evaluate(() => ({ labels: [...document.querySelectorAll(".pt")].filter((b) => !b.hidden).length, trail: document.getElementById("trail").classList.contains("on"), house: document.querySelector("#trail .crumb.up")?.getAttribute("aria-label"), here: document.querySelector("#trail .crumb.here")?.textContent }));
+  assert.deepEqual(near, { labels: 4, trail: true, house: "Back to the sitemap", here: "Changelog" });
+  // A click off the isolated plot goes back to the garden.
+  const off = await page.evaluate(() => { for (let x = 20; x < innerWidth; x += 16) for (let y = 80; y < innerHeight - 80; y += 16) if (!vibegardenTest.onGrown(x, y) && !vibegardenTest.bedHit(x, y) && document.elementFromPoint(x, y)?.id === "tree") return { x, y }; return null; });
+  await page.mouse.move(off.x, off.y);
   await page.waitForFunction(() => document.getElementById("stage").classList.contains("on-back"), null, { timeout: 2000 });
-  await page.mouse.click(back.x, back.y);
-  await upClose(page, false);
+  await page.mouse.click(off.x, off.y);
+  await bedIs(page, null);
   assert.equal(await page.evaluate(() => document.getElementById("trail").classList.contains("on")), false, "one journey's tree has no trail");
+  // A live snapshot in which a page links to the open stone's sapling ends
+  // it at once: planted on the tree
+  await page.evaluate(() => vibegardenTest.openBed("path:changelog"));
+  await bedIs(page, "path:changelog");
+  const linked = structuredClone(graph);
+  for (const n of linked.nodes) if (n.path?.startsWith("/changelog")) n.reach = { from: "/", via: "link" };
+  await page.evaluate((g) => vibegardenTest.applyGraph(g), linked);
+  await page.waitForFunction(() => !vibegardenTest.bedOpen && !vibegardenTest.model.bed, null, { timeout: 3000 });
   assert.deepEqual(errors, []);
 });
 
-test("the app's name and icon stand on a placard beside the trunk, clear of the people, their planks and the labels on the ground", async (t) => {
-  // The placard's board on the screen, and whether two boxes meet
-  const board = () => {
-    const T = vibegardenTest, g = T.garden, m = T.model, k = T.cam.k;
-    const s = T.placardShape(g ? g.h : Math.min(86, Math.max(40, m.root.pos.y * 0.9)));
-    let foot, inside = null;
-    if (g) { const at = T.placardSpot(); foot = T.toScreen(at.x, at.y); inside = Math.hypot(at.x, at.y / 0.5) < g.R; }
-    else foot = T.toScreen(m.placard.side * (m.placard.inner + s.bw / 2), m.placard.y);
-    return { x0: foot.x - (s.bw / 2) * k, x1: foot.x + (s.bw / 2) * k, y0: foot.y - (s.lift + s.bh) * k, y1: foot.y, text: s.text, icon: !!T.placardIcon, inside };
-  };
-  const meets = (a, b) => a.x0 < b.right && b.left < a.x1 && a.y0 < b.bottom && b.top < a.y1;
-  for (const viewport of [{ width: 1440, height: 900 }, { width: 375, height: 812 }]) {
-    const { page, errors } = await newPage(t, { viewport, reducedMotion: "reduce" });
-    await page.setContent(renderHtml(sampleGraph({ roles: ["member", "guest", "admin", "staff"] }), { testHooks: true }));
-    await grown(page, { garden: true });
-    await page.waitForFunction(() => vibegardenTest.placardIcon, null, { timeout: 3000 });
-    const b = await page.evaluate(board), planks = await page.$$eval(".sign.person", (els) => els.map((e) => e.getBoundingClientRect().toJSON()));
-    assert.equal(b.text, "sample-app", "the app's name, as the tab's title gives it");
-    assert.ok(b.icon, "its icon, read from the code");
-    assert.equal(planks.length, 4);
-    assert.ok(planks.every((r) => !meets(b, r)), `clear of every plank at ${viewport.width} px`);
-    assert.ok(b.inside, `beside the trunk, inside the ring, at ${viewport.width} px`);
+test("the app tag sits flush on the trunk and leaves the exposed route vein clickable", async (t) => {
+  for (const width of [1440, 1000, 390]) {
+    const { page, errors } = await newPage(t, { viewport: { width, height: 900 }, reducedMotion: "reduce", hasTouch: width === 390 });
+    const graph = sampleGraph({ roles: width === 390 ? ["member"] : ["member", "guest"] });
+    await page.setContent(renderHtml(graph, { testHooks: true }));
+    await grown(page);
+    const tag = page.getByRole("button", { name: "About sample-app" });
+    const card = page.locator("#appTagInfo");
+    const glint = tag.locator(".app-tag-glint");
+    if (width === 390) {
+      await glint.waitFor({ state: "visible" });
+      const animation = () => glint.evaluate((el) => getComputedStyle(el, "::before").animationName);
+      assert.equal(await animation(), "none", "the glint stays still with reduced motion");
+      await page.emulateMedia({ reducedMotion: "no-preference" });
+      assert.equal(await animation(), "app-tag-shine");
+      await page.emulateMedia({ reducedMotion: "reduce" });
+
+      await tag.hover();
+      await page.mouse.wheel(0, -600);
+      await page.locator("#appTagIcon").waitFor({ state: "visible" });
+      await page.mouse.wheel(0, 600);
+      await glint.waitFor({ state: "visible" });
+    } else {
+      await page.locator("#appTagIcon").waitFor({ state: "visible" });
+    }
+    if (width === 390) await tag.tap();
+    else await tag.click();
+    await card.waitFor({ state: "visible" });
+    await page.locator("#appTagInfo[data-positioned]").waitFor();
+    assert.equal(await card.getByRole("heading").textContent(), "sample-app");
+    assert.equal(await card.locator("time").textContent(), "Nov 20, 2026");
+    assert.equal(await tag.getAttribute("aria-expanded"), "true");
+    const bounds = await card.boundingBox();
+    const tagBounds = await tag.boundingBox();
+    assert.ok(bounds.x >= 10 && bounds.x + bounds.width <= width - 10 &&
+      bounds.y + bounds.height <= 900 && Math.abs(bounds.y - tagBounds.y) <= bounds.height + 10);
+    await page.keyboard.press("Escape");
+    await card.waitFor({ state: "hidden" });
+    assert.equal(await tag.getAttribute("aria-expanded"), "false");
+    await tag.press("Enter");
+    await card.waitFor({ state: "visible" });
+    await card.getByRole("button", { name: "Close app information" }).click();
+    await card.waitFor({ state: "hidden" });
+
+    const placement = await page.evaluate(() => {
+      const T = vibegardenTest, stem = T.model.root.segment;
+      const tag = document.getElementById("appTag").getBoundingClientRect();
+      const marker = document.querySelector("#appTag").matches("[data-glint]") ? ".app-tag-glint" : ".app-tag-metal";
+      const plate = document.querySelector(marker).getBoundingClientRect();
+      const points = stem.samples.map((p) => T.toScreen(p.x, p.y));
+      const cy = plate.y + plate.height / 2, cx = plate.x + plate.width / 2;
+      const trunk = points.reduce((a, b) => Math.abs(a.y - cy) < Math.abs(b.y - cy) ? a : b);
+      const exposedVein = points.find((p) => (p.y < tag.top || p.y > tag.bottom) &&
+        document.elementFromPoint(p.x, p.y)?.id === "tree" && !T.nodeAt(p.x, p.y) && !T.saplingHit(p.x, p.y) &&
+        T.routeAt(p.x, p.y)?.source.page.path === "/");
+      return { offset: Math.abs(cx - trunk.x), exposedVein };
+    });
+    assert.ok(placement.offset < 2, `the rivets sit on the trunk at ${width} px`);
+    assert.ok(placement.exposedVein, `the vein still takes clicks outside the tag at ${width} px`);
+    await page.mouse.click(placement.exposedVein.x, placement.exposedVein.y);
+    await modeIs(page, "replay");
+    await tag.waitFor({ state: "hidden" });
     assert.deepEqual(errors, []);
   }
-  // One tree alone: beside the trunk, framed, and under no page's label
-  const alone = await newPage(t, { reducedMotion: "reduce" });
-  await alone.page.setContent(renderHtml(sampleGraph({ roles: ["member"] }), { testHooks: true }));
-  await grown(alone.page);
-  const one = await alone.page.evaluate(() => ({ placard: vibegardenTest.model.placard, b: vibegardenTest.model.bounds }));
-  assert.ok(one.placard && one.placard.inner > 0, "it stands beside the trunk");
-  assert.ok(one.placard.side > 0 ? one.b.maxX > one.placard.inner : one.b.minX < -one.placard.inner, "the tree's bounds take it in");
-  const b = await alone.page.evaluate(board), labels = await alone.page.$$eval(".pt", (els) => els.filter((e) => e.style.opacity !== "0").map((e) => e.getBoundingClientRect().toJSON()));
-  assert.ok(labels.length && labels.every((r) => !meets(b, r)), "under no page's label");
-  assert.deepEqual(alone.errors, []);
+
+  const { page, errors } = await newPage(t, { reducedMotion: "reduce" });
+  const graph = sampleGraph({ roles: ["member"] });
+  delete graph.firstCommitDate;
+  delete graph.icon;
+  graph.title = "Sample"; // the name its code gives it, over its folder's
+  await page.setContent(renderHtml(graph));
+  const tag = page.getByRole("button", { name: "About Sample", exact: true });
+  await tag.locator(".app-tag-symbol").waitFor({ state: "visible" });
+  await tag.click();
+  const card = page.locator("#appTagInfo");
+  await card.getByText("Unavailable").waitFor({ state: "visible" });
+  await page.mouse.click(8, 180);
+  await card.waitFor({ state: "hidden" });
+  assert.deepEqual(errors, []);
 });
 
 // Spec: docs/specs/2026-12-14-own-shapes-design.md
-test("each person's own tree keeps the whole tree's branches in the same order across, so a change of view never swings one to the other side", async (t) => {
+test("shared branches keep their order when switching journeys", async (t) => {
   const base = sampleGraph({ roles: ["guest", "member"] });
   // Visitor lacks most of the dashboard, so its branches weigh otherwise
   const graph = { ...base, nodes: base.nodes.filter((n) => !(n.role === "guest" && n.path.startsWith("/dashboard/"))) };
   const { page, errors } = await newPage(t, { reducedMotion: "reduce" });
   await page.setContent(renderHtml(graph, { testHooks: true }));
-  await grown(page, { garden: true });
+  await grown(page);
   // The pages under Home, left to right across the tree
   const across = () => page.evaluate(() => [...vibegardenTest.model.info.values()].filter((n) => n.depth === 1 && !n.off).sort((x, y) => x.theta - y.theta).map((n) => n.page.path));
-  const whole = await across();
-  for (const name of ["guest", "member"]) {
-    await page.evaluate((r) => vibegardenTest.enterTree(r), name);
-    await page.waitForFunction((r) => vibegardenTest.role === r && !vibegardenTest.model.whole, name, { timeout: 3000 });
-    const own = await across();
-    const both = own.filter((x) => whole.includes(x));
-    assert.ok(both.length > 4, name);
-    assert.deepEqual(both, whole.filter((x) => both.includes(x)), `${name}'s branches in the whole tree's order`);
+  const guest = await across();
+  await pickJourney(page, "member");
+  const member = await across();
+  const shared = member.filter((path) => guest.includes(path));
+  assert.ok(shared.length > 4);
+  assert.deepEqual(shared, guest.filter((path) => member.includes(path)));
+  assert.deepEqual(errors, []);
+});
+
+test("journey changes move shared seedlings with their plots and fade the rest", async (t) => {
+  const { page, errors } = await newPage(t);
+  const graph = withNursery(sampleGraph({ roles: ["member", "guest", "admin"] }));
+  const absent = { guest: new Set(["/status", "/verify-email", "/forgot-password"]), member: new Set(["/privacy"]) };
+  graph.nodes = graph.nodes.filter((n) => !absent[n.role]?.has(n.path));
+  await page.setContent(renderHtml(graph, { testHooks: true }));
+  await grown(page);
+  const motion = await page.evaluate(() => {
+    const T = vibegardenTest;
+    const snapshot = (m) => {
+      const plots = new Map(m.bed.rings.flatMap((ring) => ring.stones.filter((s) => s.key).map((s) => [s.key, { ...s, r0: ring.r0, r1: ring.r1 }])));
+      const seeds = Object.fromEntries(m.ground.filter((f) => f.lie.kind === "sapling").map((f) => {
+        const { a, r, group } = f.lie.bed, plot = plots.get(group);
+        const seated = a >= plot.a0 && a <= plot.a1 && r > plot.r0 && r < plot.r1;
+        return [f.page.path, { ...f.lie.foot, seated, alpha: f.fade ?? 1 }];
+      }));
+      return { help: plots.get("kind:Help").r0, status: plots.get("path:status")?.alpha ?? 1, seeds };
+    };
+    const from = snapshot(T.model);
+    T.enterTree("guest");
+    const [first, before, after, last] = [0.001, 0.499, 0.501, 0.999].map((e) => snapshot(T.nurseryAt(e)));
+    return { from, first, before, after, last, to: snapshot(T.model) };
+  });
+  const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+  const reset = "/reset-password";
+  assert.ok(distance(motion.from.seeds[reset], motion.to.seeds[reset]) > 2, "the fixture moves this seedling");
+  assert.ok(distance(motion.from.seeds[reset], motion.first.seeds[reset]) < 0.1, "the seedling starts from its visible position");
+  assert.ok(distance(motion.last.seeds[reset], motion.to.seeds[reset]) < 0.1, "the seedling lands in its new plot");
+  assert.ok(Math.abs(motion.before.help - motion.after.help) < 0.1, "the shared plot moves through the halfway point");
+  for (const frame of [motion.first, motion.before, motion.after, motion.last]) {
+    assert.ok(Object.values(frame.seeds).every((n) => n.seated), "seedlings stay within their plots");
   }
+  assert.ok(motion.first.seeds["/privacy"].alpha < 0.01 && motion.last.seeds["/privacy"].alpha > 0.99, "a newly visible seedling fades in");
+  assert.ok(motion.first.status > 0.99 && motion.last.status < 0.01 && motion.last.seeds["/status"].alpha < 0.01, "the departing plot and its seedling fade out together");
+
+  await page.waitForFunction(() => !vibegardenTest.reshaping);
+  await page.locator('.stone[data-key="kind:Sign-in"]').dispatchEvent("click");
+  await bedIs(page, "kind:Sign-in");
+  await page.getByRole("combobox", { name: "Journey", exact: true }).selectOption("admin");
+  assert.equal(await page.evaluate(() => vibegardenTest.role), "guest", "the open plot closes before the lens turns");
+  await page.waitForFunction(() => vibegardenTest.role === "admin" && !vibegardenTest.bedOpen && !vibegardenTest.reshaping, null, { timeout: 5000 });
   assert.deepEqual(errors, []);
 });
 
@@ -1247,7 +1366,7 @@ test("an account's area is in its own journey's tree alone: Admin's pages aren't
   await fillSearch(page, "roles");
   assert.equal(await page.locator("#results [role=option]").filter({ hasText: "Roles" }).count(), 0, "nor in its search");
   await fillSearch(page, "");
-  await pickJourney(page, graph, "admin");
+  await pickJourney(page, "admin");
   await page.waitForFunction(() => vibegardenTest.model.root.page.role === "admin", null, { timeout: 3000 });
   assert.ok((await labels()).includes("/dashboard/team/roles"), "on Admin's tree");
   assert.deepEqual(errors, []);
@@ -1270,7 +1389,7 @@ test("this browser's own sign-in is handed over with no click for a journey that
   // The person is signed in to their app in this browser
   await page.addInitScript(() => { try { if (!localStorage.getItem("sb-app-auth-token")) localStorage.setItem("sb-app-auth-token", "t1"); localStorage.setItem("vibegarden:theme", "day"); document.cookie = "seen=1"; } catch {} });
   await page.goto("http://garden.test/vibegarden/");
-  await grown(page, { garden: true });
+  await grown(page);
   const until = async (n) => { for (let i = 0; i < 100 && asked.length < n; i++) await page.waitForTimeout(20); assert.equal(asked.length, n); };
   await until(1);
   assert.deepEqual(asked[0], { action: "take", token: "tk", type: "application/json", body: { storage: { "sb-app-auth-token": "t1" }, seen: ["seen"] } }, "what the app keeps here, and none of the garden's own");
@@ -1325,7 +1444,7 @@ test("this browser's own sign-in is handed over with no click for a journey that
   // A saved file has no host to hand anything to
   const saved = await newPage(t);
   await saved.page.setContent(renderHtml(got, { testHooks: true }));
-  await grown(saved.page, { garden: true });
+  await grown(saved.page);
   assert.equal(await saved.page.evaluate(() => vibegardenTest.borrowOffer()), null);
 });
 
@@ -1348,7 +1467,7 @@ test("Sign in opens the app's own sign-in in a sheet over the garden: taken once
   });
   await page.context().route("http://accounts.test/**", (route) => route.fulfill({ contentType: "text/html", headers: { "x-frame-options": "DENY" }, body: html('<h1>Choose an account</h1><a id="back" href="http://garden.test/onboarding">Continue</a>') }));
   await page.goto("http://garden.test/vibegarden/");
-  await grown(page, { garden: true });
+  await grown(page);
   for (let i = 0; i < 50 && !asked.length; i++) await page.waitForTimeout(20);
   const offers = () => asked.length;
   const start = offers();
@@ -1367,7 +1486,7 @@ test("Sign in opens the app's own sign-in in a sheet over the garden: taken once
   await page.waitForTimeout(1500);
   assert.equal(offers(), start, "nothing is handed over while a password is asked for");
   assert.deepEqual(windows, [], "and no window was opened");
-  assert.equal(await page.evaluate(() => vibegardenTest.gardenView), true, "the garden stays as it was behind it");
+  assert.equal(await page.evaluate(() => vibegardenTest.role), "member", "the garden stays as it was behind it");
 
   // The person signs in there: back on the app, what the browser holds is taken, and the sheet goes
   signedIn = true;
@@ -1400,7 +1519,7 @@ test("Sign in opens the app's own sign-in in a sheet over the garden: taken once
   await sheet.waitFor({ timeout: 3000 });
   await page.keyboard.press("Escape");
   await sheet.waitFor({ state: "detached", timeout: 3000 });
-  assert.equal(await page.evaluate(() => vibegardenTest.gardenView), true, "Esc closed the sheet, not the view");
+  assert.equal(await page.evaluate(() => vibegardenTest.role), "member", "Esc closed the sheet, not the view");
   await page.locator('.tape[data-role="member"] .tape-go').click();
   await sheet.getByRole("button", { name: "Use a separate window" }).click();
   await sheet.waitFor({ state: "detached", timeout: 3000 });
@@ -1411,6 +1530,7 @@ test("Sign in opens the app's own sign-in in a sheet over the garden: taken once
   // Another account signs in in its own window: its tape's button opens no sheet
   const two = sampleGraph({ roles: ["member", "guest", "admin"], needs: { admin: "none" } });
   await page.evaluate((g) => vibegardenTest.receive({ graph: g }), two);
+  await pickJourney(page, "admin");
   await page.locator('.tape[data-role="admin"] .tape-go').waitFor({ timeout: 4000 });
   await page.locator('.tape[data-role="admin"] .tape-go').click();
   for (let i = 0; i < 50 && windows.length < 2; i++) await page.waitForTimeout(20);
@@ -1434,7 +1554,7 @@ test("a journey that needs a sign-in is taped: one Sign in for its whole tree, n
   const waiting = sampleGraph({ needs: { member: "none" } });
   assert.deepEqual(waiting.roles.map((r) => [r.name, r.signin]), [["member", "none"], ["guest", undefined]]);
   await page.setContent(renderHtml(waiting, { testHooks: true, live }));
-  await grown(page, { garden: true });
+  await grown(page);
   // In the garden: tape on Member's tree alone, with its one button
   const tapes = () => page.evaluate(() => [...document.querySelectorAll(".tape")].map((b) => [b.dataset.role, b.hidden, b.getAttribute("aria-label")]));
   assert.deepEqual(await tapes(), [["member", false, "Member · Signed in: needs a sign-in"]]);
@@ -1447,12 +1567,11 @@ test("a journey that needs a sign-in is taped: one Sign in for its whole tree, n
   // (the words come before the request reaches the host)
   for (let i = 0; i < 50 && !asked.length; i++) await page.waitForTimeout(20);
   assert.deepEqual(asked, [{ action: "signin", token: "tok", body: { who: "member", path: "/onboarding", paths: ["/dashboard", "/settings", "/dashboard/projects"] } }]);
-  assert.equal(await page.evaluate(() => vibegardenTest.gardenView), true, "the button doesn't fly into the tree");
+  assert.equal(await page.evaluate(() => vibegardenTest.role), "member", "the button doesn't fly into the tree");
   await page.evaluate(() => vibegardenTest.receive({ mend: { who: "member", path: "/onboarding", state: "failed", opens: null, message: "No signed-in local session was detected within five minutes" } }));
   assert.equal(await page.locator(".tape .tape-say").textContent(), "No signed-in local session was detected within five minutes");
 
   // Inside the taped tree: the tape stays, nothing behind it takes a pointer or focus
-  await intoTree(page);
   assert.deepEqual(await tapes(), [["member", false, "Member · Signed in: needs a sign-in"]]);
   assert.equal(await page.evaluate(() => document.getElementById("points").inert && document.querySelector(".app").hasAttribute("data-taped")), true);
   const node = await page.evaluate(() => { const n = vibegardenTest.model.branches.find((b) => b.page.path === "/pricing"), p = vibegardenTest.toScreen(n.segment.to.x, n.segment.to.y), s = document.getElementById("stage").getBoundingClientRect(); return { x: s.left + p.x, y: s.top + p.y, found: !!vibegardenTest.nodeAt(p.x, p.y, null) }; });
@@ -1478,7 +1597,7 @@ test("a journey that needs a sign-in is taped: one Sign in for its whole tree, n
   assert.deepEqual(await tapes(), [["member", true, "Member · Signed in: needs a sign-in"]], "inside another tree its bands are put away");
   await pick(page, "Billing");
   await showDetails(page);
-  await page.waitForFunction(() => document.querySelector("#detail .next")?.textContent === "Next: Visitors are sent to sign in here. Click a signed-in user round the tree to see it.", null, { timeout: 3000 });
+  await page.waitForFunction(() => document.querySelector("#detail .next")?.textContent === "Next: Visitors are sent to sign in here. Switch to a signed-in journey to see it.", null, { timeout: 3000 });
   assert.equal(await page.locator("#detail .mend-do").count(), 0);
   await page.locator("#home").click();
   await modeIs(page, "tree");
@@ -1497,23 +1616,25 @@ test("a journey that needs a sign-in is taped: one Sign in for its whole tree, n
   assert.deepEqual(errors, []);
 });
 
-test("when a second journey joins a live garden, the view goes out to the whole garden, where its tape shows", async (t) => {
+test("a new live journey can be selected without changing the active tree", async (t) => {
   const { page, errors } = await newPage(t);
   const live = { mend: { url: "http://garden.test/vibegarden/mend/", token: "tok", header: "x-vibegarden-mend" } };
   await page.setContent(renderHtml(sampleGraph({ roles: ["guest"] }), { testHooks: true, live }));
   await grown(page);
-  assert.equal(await page.evaluate(() => vibegardenTest.gardenView), false, "one journey has no garden");
+  assert.equal(await page.evaluate(() => vibegardenTest.garden), null, "one journey has no garden");
   // A visitor was sent to sign in, so Member joined, needing a sign-in
   await page.evaluate((g) => vibegardenTest.receive({ graph: g }), sampleGraph({ roles: ["guest", "member"], needs: { member: "none" } }));
-  await page.waitForFunction(() => vibegardenTest.gardenView && !!document.querySelector('.tape[data-role="member"]:not([hidden]) .tape-go'), null, { timeout: 4000 });
+  await page.getByRole("combobox", { name: "Journey" }).waitFor();
   assert.equal(await page.evaluate(() => vibegardenTest.role), "guest", "the open journey stays the one it was");
+  await pickJourney(page, "member");
+  await page.locator('.tape[data-role="member"] .tape-go').waitFor();
   assert.deepEqual(errors, []);
 });
 
 test("a saved garden gives a taped journey's command, with Copy", async (t) => {
   const { page, errors } = await newPage(t);
   await page.setContent(renderHtml(sampleGraph({ roles: ["member", "guest", "admin"], needs: { admin: "none" } }), { testHooks: true }));
-  await grown(page, { garden: true });
+  await grown(page);
   const tape = page.locator('.tape[data-role="admin"]');
   assert.equal(await page.locator(".tape").count(), 1, "Member is signed in: no tape there");
   assert.equal(await tape.locator(".tape-ask").isVisible(), false, "in the garden's view the tape on the ground says it");
@@ -2091,7 +2212,7 @@ test("the history of changes: no list without one, and a sheet behind its button
 
   const phone = await newPage(t, { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, reducedMotion: "reduce" });
   await phone.page.setContent(renderHtml(withChanges(sampleGraph()), { testHooks: true }));
-  await grown(phone.page, { garden: true });
+  await grown(phone.page);
   assert.equal(await phone.page.locator("#changesPanel").evaluate((p) => p.classList.contains("open")), false, "closed until asked for");
   assert.equal(await phone.page.locator(".app").evaluate((a) => a.hasAttribute("data-dock")), true, "its button is in the dock");
   await phone.page.locator("#changesToggle").click();

@@ -14,7 +14,7 @@ function applyGraph(next) {
   const moved = userMovedCamera;
   // A tree still growing in keeps growing, with the new pages in it
   const growing = !reshapeFx && performance.now() - growStart < GROW_MS, grew = growStart;
-  const rolesBefore = JSON.stringify(graph.roles), alone = !garden;
+  const rolesBefore = JSON.stringify(graph.roles);
   graph = next;
   liveKey = graphKey(next);
   // The tab names the app as its code does now (index.html)
@@ -26,16 +26,6 @@ function applyGraph(next) {
   // The journey on screen gone: start over on another, as a switch would
   if (!graph.roles.some((r) => r.name === role)) setRole(openingJourney());
   else refreshRole({ from, camFrom, moved, growing, grew, rolesChanged: JSON.stringify(graph.roles) !== rolesBefore });
-  // A second journey came in (a visitor was sent to sign in, so Member
-  // joined, needing a sign-in): out to everyone round the tree, where the
-  // viewer would have opened, unless the person is busy in the tree
-  if (alone && garden && mode === "tree" && !selected && !moved) leaveTree();
-  // The tree may have grown: the camera glides to where everyone round it
-  // fits, carrying on from any move under way
-  if (gardenView && mode === "tree" && !userMovedCamera && !reshapeFx) {
-    const now = camAnim ? camGoal(camAnim) : cam, goal = restView(now);
-    if (Math.abs(goal.x - now.x) * goal.k > 0.5 || Math.abs(goal.y - now.y) * goal.k > 0.5 || Math.abs(Math.log(goal.k / now.k)) > 1e-3) flyTo(goal, 700);
-  }
   renderHeadline();
   if (trafficOn) renderTraffic();
   retryHashOpen();
@@ -62,16 +52,17 @@ function refreshTree({ from, camFrom, moved, growing, grew, rolesChanged }, runn
   const old = model, openKey = pageKey(replay?.target), camWas = camAnim;
   // The people are laid out again round the new tree, keeping their places
   model = buildModel(role);
-  // A sapling seen up close that is planted on the tree meanwhile: the
-  // whole tree again, at once (sapling.js)
-  const lost = !!old?.sapling && !model.sapling;
-  if (lost) { saplingFx = null; saplingBack = null; delete app.dataset.sapling; canvas.setAttribute("aria-label", TREE_LABEL); }
+  // A stone open whose saplings are planted on the tree meanwhile, or gone:
+  // the whole tree again, at once (nursery.js)
+  const wasOpen = bedOpenOn(old), lost = wasOpen && !bedKeep(model);
+  if (wasOpen && !lost) bedPose(model, performance.now());
   layoutGarden();
   reshapeFx = null;
   buildSections();
   if (rolesChanged || lost) renderTrail();
   // Nothing drawn before: this tree grows from the ground
-  const first = !old || old.empty || lost;
+  const first = !old || old.empty;
+  renderStones();
   if (first) buildPoints(); else syncPoints(old);
   // Hover and focus move to the same pages in the new tree; the trail and
   // a flash belonged to the old one
@@ -99,10 +90,10 @@ function refreshTree({ from, camFrom, moved, growing, grew, rolesChanged }, runn
     return;
   }
   const flying = !!camAnim && performance.now() < treeMotionEnd;
-  if (first) { if (!lost) growStart = performance.now(); camAnim = null; Object.assign(cam, treeView()); positionPoints(); return; }
-  // A sapling on its way up close or back: the camera carries on, and the
+  if (first) { growStart = performance.now(); camAnim = null; Object.assign(cam, treeView()); positionPoints(); return; }
+  // A stone opening or closing, or open: the camera carries on, and the
   // tree takes its new shape where it lands
-  if (saplingFx) { positionPoints({ decide: false }); treeNeedsPaint = true; return; }
+  if (bedFx || (wasOpen && !lost)) { renderStones(); positionPoints({ decide: false }); treeNeedsPaint = true; return; }
   // Still growing: the camera glides on to fit the bigger tree, if it no
   // longer fits where the camera is going
   if (growing) {
@@ -126,7 +117,7 @@ function refreshTree({ from, camFrom, moved, growing, grew, rolesChanged }, runn
   // where they are on screen now
   if (moved) { camAnim = null; Object.assign(cam, camFrom); }
   else if (!flying) { const at = camWas ? camGoal(camWas) : camFrom; camAnim = null; Object.assign(cam, restView(at)); }
-  startReshape(from, camFrom, running, moved ? null : camWas);
+  startReshape(from, camFrom, { running, camWas: moved ? null : camWas });
   // Labels are laid out for where the move lands (draw-tree.js)
   positionPoints({ decide: !camAnim });
 }
