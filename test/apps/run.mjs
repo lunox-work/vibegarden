@@ -268,7 +268,7 @@ export async function runApp(t, app) {
           try {
             const theirs = await fresh.newPage();
             await theirs.goto(`${garden}/`);
-            await theirs.getByRole("combobox", { name: "Journey", exact: true }).selectOption(who, { timeout: 30000 });
+            await theirs.getByRole("combobox", { name: "Person", exact: true }).selectOption(who, { timeout: 30000 });
             await theirs.locator(`.tape[data-role="${who}"] .tape-go`).click({ timeout: 30000 });
             const sheet = theirs.locator(".sheet");
             const frame = await (await theirs.locator(".sheet-frame").elementHandle({ timeout: 15000 })).contentFrame();

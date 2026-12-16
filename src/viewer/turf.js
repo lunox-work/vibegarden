@@ -2,7 +2,7 @@
 // Three things on the tree have a name and a plain reason, shown only while
 // they are in hand, so the garden at rest carries no words of its own:
 // - helper pages: the saplings on the bed (ground.js, nursery.js), from a
-//   plot or a sapling. The grass round the front of the bed bends flat in
+//   plot. The grass round the front of the bed bends flat in
 //   one sweep and their name grows up out of it, in earth;
 // - stuck pages: a piece that broke off and lies on the ground (ground.js),
 //   from anywhere on its wood. The page's card says why (mend.js);
@@ -263,7 +263,8 @@ function showTurfNote() {
   if (bedOpen) {
     // Under the open plot, in the middle of the view
     x = (free.x0 + free.x1) / 2 - w / 2;
-    y = Math.min(toScreen(0, -bedOpen.r * ISO - bedOpen.depth * ISO * 0.6).y + 20, free.y1 - h - 10);
+    const plot = openedPlotSize(bedOpen);
+    y = Math.min(toScreen(0, plot.y - plot.turf.ry - plot.turf.thick).y + 16, free.y1 - h - 10);
   } else {
     // Beside the bed and the name round it, level with what it speaks of:
     // just past the ring where the ring comes nearest the card

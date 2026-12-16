@@ -9,13 +9,21 @@ Since then: the stones are plots of tilled soil (brown earth with furrows along 
 
 Since then: a resting sapling is a small seedling with a short green stem and two broad leaves. The stem rises from the soil as the leaves open (2026-12-15).
 
-Since then: opening a plot fades out the main tree, the surrounding lawn, the people and every other plot. The open plot stretches under its own row of trees, and clicking outside it returns to the garden (2026-12-15).
+Since then: opening a plot contracts the lawn around it. The main tree, people and other plots recede towards the back of the lawn. The selected soil rounds out as it turns, taking the furrows and seedling roots with it. Clicking outside the soil returns to the garden.
 
 Since then: as a plot opens, each seedling's green stem gives way to bark. Branches extend from the trunk, leaves unfold along their sprigs, and the seedling's first pair folds away. Neighboring seedlings start a little apart over a one-second growth phase that runs backward when the plot closes (2026-12-15).
 
 Since then: when a journey changes, shared plots slide to their new positions and seedlings ride with them. Plots and seedlings unique to one journey fade in or out. Choosing a journey from an open plot closes the plot before the lens turns (2026-12-15).
 
 Since then: the saplings are called [helper pages](2026-12-15-names-on-grass-design.md), lettered in the grass round the bed while a plot is in hand. A plot's hover line is a card that says what they are, an open plot has the same words under it, and the plot's button and the canvas say "helper pages" in place of "pages no link reaches yet" (2026-12-15).
+
+Since then: as the seedlings grow, the open plot rounds into a low disc of soil set into a larger platform of grass, with the same raised edge and perspective as the main lawn. A group shares a wider oval under its row of trees.
+
+Since then: the seedling's paired leaves curve at different angles, with a pale vein visible up close. A shallow mound at its foot gives way to the roots as the stem grows into bark.
+
+Since then: the nursery plot takes hover, keyboard focus and clicks in tree view. Its seedlings show their page nodes and labels once the plot opens.
+
+Since then: growth starts during the zoom, soon after the plot begins to turn. The return reverses the growth while the camera pulls out. Each move lasts 720 ms, or happens instantly with reduced motion.
 
 ## Why
 
@@ -53,7 +61,7 @@ Groups go round the bed in a fixed order: the kinds in the order above, then pat
 ### Pointing at a stone
 
 - **Where it takes a pointer.** Where the tree's pages take clicks: in a person's view, and on the one tree of a single journey. Round everyone the bed is drawn but stays quiet, and a click goes into the view of the person in front, as today.
-- **Hover and focus.** Pointing at a stone, or at a sapling on it, lights the stone with a soft warm glow on the paving (ochre, not green) and shows a short line beside it: "Sign-in · 3 pages" ("1 page"). A sapling under the pointer still shows its own label and card as today. Each stone with saplings is a keyboard button, in tab order after the tree's pages, with the label "Sign-in, 3 pages no link reaches yet: see them up close" and the tooltip "See them up close". Plain stones take no pointer.
+- **Hover and focus.** Pointing at a stone, or at a sapling on it, lights the stone with a soft warm glow on the paving (ochre, not green) and shows a short line beside it: "Sign-in · 3 pages" ("1 page"). A sapling under the pointer shows its own label. Its **No link here yet** card opens on keyboard focus. Each stone with saplings is a keyboard button, in tab order after the tree's pages, with the label "Sign-in, 3 pages no link reaches yet: see them up close" and the tooltip "See them up close". Plain stones take no pointer.
 
 ### Opening a stone
 

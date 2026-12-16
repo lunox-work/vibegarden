@@ -81,21 +81,6 @@ function setRole(name, { keep = false, from = null } = {}) {
 // or group of pages to its sitemap.
 const HOUSE = '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3.2 9.2 10 3.4l6.8 5.8M5.2 7.6v8.6h3.6v-4.6h2.4v4.6h3.6V7.6"/></svg>';
 const CHEVRON = '<svg class="sep" viewBox="0 0 12 12" aria-hidden="true"><path d="m4.6 2.6 3.4 3.4-3.4 3.4"/></svg>';
-// A journey the browser couldn't get into says so, as its sign does
-function journeyName(name) {
-  const r = graph.roles.find((x) => x.name === name);
-  return r ? `${journeyUser(r)} · ${journeyState(r)}${r.status === "blocked" ? " (couldn’t get in)" : ""}` : "";
-}
-// Why it couldn't, on hover
-const journeyWhy = (name) => { const r = graph.roles.find((x) => x.name === name); return r?.reason ? `${r.reason}.` : ""; };
-// The journey's name in a crumb, its dot spaced evenly: this typeface sets
-// "·" tight against the word after it
-function journeyWords(box, name) {
-  const [who, state] = name.split(" · ");
-  box.replaceChildren(who ?? "");
-  if (state) box.append(el("span", "mid", " · "), state);
-  return box;
-}
 // Back to the open page's view of the tree
 function toTree() { noteAddress(true); setMode("tree"); }
 const crumbButton = (cls, html, onclick, title) => {
@@ -104,44 +89,87 @@ const crumbButton = (cls, html, onclick, title) => {
   if (title) b.title = title;
   return b;
 };
+
+// Switching from an open page keeps its route when the destination has it.
+function switchTrailJourney(name, pick) {
+  const turn = () => {
+    if (!name || name === role || !graph.roles.some((r) => r.name === name)) return;
+    const focused = document.activeElement === pick;
+    const path = mode === "replay" ? replay?.target.path : null;
+    const page = path && graph.nodes.find((n) => n.type === "page" && n.role === name && n.path === path);
+    enterTree(name);
+    if (page) go(page.id);
+    if (focused) focusTrailPicker(pick.getAttribute("aria-label"));
+  };
+  if (bedOpen) closeBed({ then: turn });
+  else turn();
+}
+
+function trailPicker(label, options, value, title, destination) {
+  const pick = el("select", "crumb-state");
+  pick.setAttribute("aria-label", label);
+  pick.title = title;
+  for (const [id, text] of options) {
+    const option = el("option", null, text);
+    option.value = id;
+    pick.append(option);
+  }
+  pick.value = value;
+  pick.onchange = () => switchTrailJourney(destination(pick.value), pick);
+  return pick;
+}
+
+function trailPickers(person, roles) {
+  const group = el("span", "crumb-pickers");
+  const current = roles.find((r) => r.name === role);
+  const why = current?.reason ? `${current.reason}.` : "";
+  if (garden.people.length > 1) {
+    const people = garden.people.map((p) => [p.roles[0], p.user]);
+    group.append(trailPicker("Person", people, person.roles[0], why || "Switch person", (name) => {
+      const destination = gardenPerson(name);
+      return destination && personRole(destination);
+    }));
+  } else group.append(el("span", "crumb-person", person.user));
+
+  if (person.roles.length > 1) {
+    const states = roles.filter((r) => person.roles.includes(r.name)).map((r) => [
+      r.name, `${journeyState(r)}${r.status === "blocked" ? " (couldn’t get in)" : ""}`,
+    ]);
+    group.append(trailPicker("State", states, role, why || "Switch state", (name) => name));
+  }
+  return group;
+}
+
+const trailDock = matchMedia("(max-width: 680px)");
+function focusTrailPicker(label) {
+  const box = mode === "replay" && !trailDock.matches ? $("whereTrail") : $("trail");
+  (box.querySelector(`select[aria-label="${label}"]`) ?? box.querySelector("select"))?.focus();
+}
+
 let trailKey = "";
 function renderTrail() {
   const open = mode === "replay", near = !open && bedOpenOn(model) ? bedOpen : null;
-  const inTree = !open && (!!garden || !!near);
+  const person = gardenPerson(role);
+  const docked = open && trailDock.matches;
+  const showTrail = !!near || (!!person && (!open || docked));
+  const trail = $("trail"), where = $("whereTrail");
   const roles = journeyOrder(graph.roles);
-  const key = JSON.stringify([!!garden, open, role, roles.map((r) => [r.name, journeyName(r.name), journeyWhy(r.name)]), near?.key, near?.name]);
+  const key = JSON.stringify([!!person, open, docked, role, roles.map((r) => [r.name, journeyUser(r), journeyState(r), r.status, r.reason]), near?.key, near?.name]);
+  trail.classList.toggle("on", showTrail);
+  trail.inert = !showTrail;
   if (key !== trailKey) {
     trailKey = key;
-    const where = $("whereTrail"), trail = $("trail");
-    const back = crumbButton(garden ? "crumb" : "home", garden ? "" : HOUSE, toTree, "Back to the sitemap");
+    const active = document.activeElement;
+    const focusedPicker = active?.matches("select.crumb-state") ? active.getAttribute("aria-label") : null;
+    const back = crumbButton("home", HOUSE, toTree, "Back to the sitemap");
     back.id = "home";
-    if (garden) journeyWords(back, journeyName(role));
-    else back.setAttribute("aria-label", "Back to the sitemap");
+    back.setAttribute("aria-label", "Back to the sitemap");
     where.replaceChildren(back);
-    if (garden) where.insertAdjacentHTML("beforeend", CHEVRON);
-
-    const wasPicking = trail.contains(document.activeElement);
     trail.replaceChildren();
-    if (garden) {
-      const pick = el("select", "crumb-state");
-      pick.setAttribute("aria-label", "Journey");
-      pick.title = journeyWhy(role) || "Switch journey";
-      for (const r of roles) {
-        const option = el("option", null, journeyName(r.name));
-        option.value = r.name;
-        pick.append(option);
-      }
-      pick.value = role;
-      pick.onchange = () => {
-        const name = pick.value;
-        const turn = () => { if (graph.roles.some((r) => r.name === name)) enterTree(name); };
-        if (bedOpen) closeBed({ then: turn });
-        else turn();
-      };
-      const here = el("span", "crumb here");
-      here.append(pick);
-      trail.append(here);
-      if (wasPicking && !open) pick.focus();
+    if (person) {
+      const box = open && !docked ? where : trail;
+      box.append(trailPickers(person, roles));
+      if (box === where) where.insertAdjacentHTML("beforeend", CHEVRON);
     }
     if (near) {
       const back = crumbButton("crumb up", HOUSE, () => closeBed(), "Back to the sitemap");
@@ -152,15 +180,12 @@ function renderTrail() {
       here.setAttribute("aria-current", "page");
       trail.append(here);
     }
+    if (focusedPicker) focusTrailPicker(focusedPicker);
   }
-  const trail = $("trail");
-  trail.classList.toggle("on", inTree);
-  trail.inert = !inTree;
-  // On a phone the dock holds Details beside an open page, and the trail
-  // and Changes in a tree; with none of them it isn't there (viewer.css)
-  app.toggleAttribute("data-dock", open || inTree || !$("changesToggle").hidden);
+  app.toggleAttribute("data-dock", open || showTrail || !$("changesToggle").hidden);
   placeLead();
 }
+trailDock.addEventListener("change", renderTrail);
 // The search field keeps clear of the trail beside Sitemap (viewer.css,
 // --lead), moving over as it comes and goes
 function placeLead() {

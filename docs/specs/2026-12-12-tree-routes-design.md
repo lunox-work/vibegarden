@@ -9,6 +9,10 @@ Since then: dotted veins lead to pending nodes. They use the parent's route colo
 
 Since then: a route line takes the pointer. Hover lights the opened pages linked from its source, and a click opens the source ([edge hover](2026-12-15-route-edge-hover-design.md), 2026-12-15).
 
+Since then: pending veins use longer, rounded dashes with the same gaps.
+
+Since then: a shared limb extends the longest uninterrupted solid line beyond its fork, measured along the wood. At a fork, other colours start beneath the continuing line so its centre stays visible.
+
 ## Why
 
 The tree in leaf looks like a tree, but it can't be navigated: once grown, the leaves hide the forks, and each label floats beside its stem with nothing tying it there, so it isn't clear which branch leads to which page, or where a page's children go next. The Sitemap panel reads like a tube map, with a colour for each route, and the tree didn't use those colours at all.

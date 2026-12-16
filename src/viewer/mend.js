@@ -1,8 +1,8 @@
 // ---------- Mending a page on the ground ----------------------------------------------------------
 // A page the garden couldn't open lies fallen on the ground, and a page no
-// link leads to grows as a sapling by the trunk (ground.js). Hovering it, or focusing its
-// label, opens a card beside it: its name, why, and the button that puts it
-// back. Unlike the peek, the card takes the pointer and
+// link leads to grows as a sapling by the trunk (ground.js). A fallen page
+// has a card on hover and focus. A sapling has one on keyboard focus.
+// Unlike the peek, the card takes the pointer and
 // the keyboard: it stays while the pointer is on it, and it sits right
 // after the label in the tab order. The same buttons are in Details, under
 // Next, for a screen nothing hovers on.
@@ -239,6 +239,7 @@ function showMend(n) {
   clearTimeout(mendTimer);
   if (n === mendOn) { placeMend(); return; }
   mendTimer = setTimeout(() => {
+    if (onSapling(n) && n !== focusSec) return;
     mendOn = n;
     fillMend(n);
     // Right after its label, so Tab goes from the label to its buttons
@@ -261,10 +262,14 @@ function hideMend(now = false) {
 }
 // The pointer over a page's wood or label (sections.js), or keyboard focus
 // on its label (points.js)
-function mendHover(n) {
+function mendHover(n, keyboard = false) {
+  if (!keyboard && onSapling(n)) n = null;
+  if (!n && onSapling(focusSec)) return;
   if (n && n === mendQuiet) return;
   mendQuiet = null;
-  if (mendable(n)) showMend(n); else if (mendOn) hideMend();
+  if (mendable(n)) showMend(n);
+  else if (mendOn) hideMend();
+  else clearTimeout(mendTimer);
 }
 // Whether the pointer at client (x, y) is on its way to the open card: in
 // the box that holds both its label and the card. A fallen page's card
@@ -278,7 +283,9 @@ function mendPath(x, y) {
   return x >= Math.min(r.left, c.left) - pad && x <= Math.max(r.right, c.right) + pad && y >= Math.min(r.top, c.top) - pad && y <= Math.max(r.bottom, c.bottom) + pad;
 }
 // Focus leaving a label for anywhere but its card
-function mendBlur(id, to) { if (mendOn?.page.id === id && !mendCard.contains(to) && hotSec !== mendOn) hideMend(); }
+function mendBlur(id, to) {
+  if (mendOn?.page.id === id && !mendCard.contains(to) && (onSapling(mendOn) || hotSec !== mendOn)) hideMend();
+}
 mendCard.addEventListener("pointerenter", () => { mendOver = true; clearTimeout(mendTimer); });
 mendCard.addEventListener("pointerleave", () => { mendOver = false; if (hotSec !== mendOn) hideMend(); });
 mendCard.addEventListener("focusout", (e) => { if (!mendCard.contains(e.relatedTarget) && e.relatedTarget !== mendOn?.el) hideMend(); });

@@ -16,6 +16,7 @@ function setAppTagDetails() {
   const icon = typeof graph.icon === "string" && /^(?:data:image\/|shots\/icon-[\w.-]+$)/.test(graph.icon) ? graph.icon : null;
   if (icon !== appTagIcon.getAttribute("src")) {
     appTagIcon.hidden = true;
+    appTag.style.removeProperty("--tag-tint");
     if (icon) appTagIcon.src = icon;
     else appTagIcon.removeAttribute("src");
   }
@@ -31,15 +32,58 @@ function setAppTagDetails() {
   $("appTagUnknown").hidden = known;
 }
 
-appTagIcon.onload = () => { appTagIcon.hidden = false; };
+// Sample the icon once at the size of the carving.
+function tintAppTag() {
+  const { naturalWidth, naturalHeight } = appTagIcon;
+  const size = Math.max(naturalWidth, naturalHeight);
+  if (!size) return;
+  const sample = document.createElement("canvas");
+  const w = sample.width = Math.max(1, Math.round(naturalWidth * 32 / size));
+  const h = sample.height = Math.max(1, Math.round(naturalHeight * 32 / size));
+  const pixels = sample.getContext("2d");
+  let data;
+  try {
+    pixels.drawImage(appTagIcon, 0, 0, w, h);
+    data = pixels.getImageData(0, 0, w, h).data;
+  } catch {
+    return; // A saved report can display a local image it cannot sample.
+  }
+
+  // Let the strongest color on the icon tint the wood. Neutral pixels
+  // carry no weight, and sparse antialiasing counts less than solid ink.
+  const colors = new Map();
+  for (let i = 0; i < data.length; i += 4) {
+    const r = data[i], g = data[i + 1], b = data[i + 2];
+    const chroma = Math.max(r, g, b) - Math.min(r, g, b);
+    if (chroma < 24 || data[i + 3] < 64) continue;
+    const key = (r >> 6) * 16 + (g >> 6) * 4 + (b >> 6);
+    const color = colors.get(key) ?? { r: 0, g: 0, b: 0, weight: 0 };
+    const weight = chroma * data[i + 3];
+    color.r += r * weight;
+    color.g += g * weight;
+    color.b += b * weight;
+    color.weight += weight;
+    colors.set(key, color);
+  }
+  const tint = [...colors.values()].sort((a, b) => b.weight - a.weight)[0];
+  if (tint) {
+    const rgb = [tint.r, tint.g, tint.b].map((channel) => Math.round(channel / tint.weight));
+    appTag.style.setProperty("--tag-tint", `rgb(${rgb.join(" ")})`);
+  }
+}
+
+appTagIcon.onload = () => {
+  tintAppTag();
+  appTagIcon.hidden = false;
+};
 appTagIcon.onerror = () => { appTagIcon.hidden = true; };
 appTagInfo.addEventListener("beforetoggle", (e) => {
   appTag.setAttribute("aria-expanded", String(e.newState === "open"));
   if (e.newState === "closed") delete appTagInfo.dataset.positioned;
 });
 
-// Both rivets sit on the center of the drawn trunk. The route vein runs
-// behind the metal and takes clicks on the exposed wood above and below.
+// The carving sits on the center of the drawn trunk. The route vein runs
+// behind it and takes clicks on the exposed wood above and below.
 function positionAppTag(drawn, now) {
   const root = drawn?.root, stem = root?.segment;
   if (mode !== "tree" || treeMotionEnd || bedOpen || bedFx || !stem ||
@@ -49,8 +93,13 @@ function positionAppTag(drawn, now) {
   }
   const t = 0.38, p = bez(stem, t), at = root.sway ? swayAt(root.sway, p) : p;
   const { x, y } = toScreen(at.x, at.y);
-  const width = Math.min(clamp(radAt(stem, t) * cam.k * 1.55, 16, 31), stem.len * cam.k / 2);
-  const halfW = Math.max(24, width) / 2, halfH = Math.max(28, width * 1.4) / 2;
+  const carvingWidth = Math.min(radAt(stem, t) * 1.55, stem.len / 2) * cam.k;
+  // At the fitted zoom or when the icon would be too small, use the glint in place of the carving.
+  const glint = carvingWidth < 19 || cam.k <= fitView().k * 1.05;
+  const hitWidth = glint ? 0 : carvingWidth;
+  const halfW = Math.max(24, hitWidth) / 2, halfH = Math.max(28, hitWidth * 1.56) / 2;
+  // Keep the marker on the bark while it fades at the edge of the view.
+  appTag.style.transform = `translate(${x.toFixed(2)}px, ${y.toFixed(2)}px)`;
   if (x - halfW < free.x0 || x + halfW > free.x1 || y - halfH < free.y0 || y + halfH > free.y1) {
     hideAppTag();
     return;
@@ -59,19 +108,22 @@ function positionAppTag(drawn, now) {
   setAppTagDetails();
   const tangent = bezTan(stem, t);
   const swayAngle = root.sway ? Math.atan2(root.sway[1], root.sway[0]) : 0;
-  appTag.hidden = false;
-  // The favicon uses about two thirds of the plate. Below this width a
-  // glint is easier to pick out than a 12 px picture between two rivets.
-  appTag.toggleAttribute("data-glint", width < 19);
-  appTag.style.setProperty("--tag-width", `${width.toFixed(2)}px`);
+  appTag.toggleAttribute("data-glint", glint);
+  appTag.style.setProperty("--tag-width", `${carvingWidth.toFixed(2)}px`);
   appTag.style.setProperty("--tag-tilt", `${(Math.atan2(tangent.x, tangent.y) - swayAngle).toFixed(4)}rad`);
-  appTag.style.transform = `translate(${x.toFixed(2)}px, ${y.toFixed(2)}px)`;
+  const bark = stem.colour;
+  if (appTag.style.getPropertyValue("--tag-bark") !== bark) appTag.style.setProperty("--tag-bark", bark);
+  if (appTag.hidden) {
+    appTag.hidden = false;
+    appTag.inert = false;
+  }
   if (appTagInfo.matches(":popover-open")) positionAppTagInfo(x, y, halfW, halfH);
 }
 
 function hideAppTag() {
   if (appTag.hidden) return;
   if (appTagInfo.matches(":popover-open")) appTagInfo.hidePopover();
+  appTag.inert = true;
   appTag.hidden = true;
 }
 

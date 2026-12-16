@@ -45,9 +45,6 @@ const GROUND_FAN = [[10, 1], [46, 1.14], [76, 1.06], [-22, 1.28]];
 // under SAPLING_LEAST of it
 const SAPLING_ROOM = 12, SAPLING_LEAST = 0.34;
 const SEEDLING_SCALE = 0.65;
-// Past this many, a sapling on the tree shows no node and no label until
-// the pointer or the keyboard is on it: its young tree is the button
-const SAPLING_QUIET = 8;
 
 // ---------- The paved bed -------------------------------------------------------------------------
 // Saplings of a kind stand together on one stone of a round bed of paving
@@ -477,12 +474,12 @@ const saplingOf = (n) => { const f = n && groundRootOf(n); return f?.lie.kind ==
 // rests on the ground rather than floating over it; and while a sign-in
 // waits for one, a line of light along the grass beneath it, with a brighter
 // stretch running outwards from the trunk (still, with reduced motion)
-function drawGroundUnder(now, fr, px) {
+function drawGroundUnder(now, fr, px, growth) {
   if (!model.ground?.length) return;
   ctx.save();
   for (const f of model.ground) {
     const g = grownOf(f.segment, fr);
-    if (f.lie.kind === "sapling") { drawSaplingFoot(f, g, px); continue; }
+    if (f.lie.kind === "sapling") { drawSaplingFoot(f, g, px, growth?.get(f)?.bark ?? 1); continue; }
     if (!g) continue;
     const a = smooth(0, 1, g), pts = offUnder(f).flatMap((n) => [n.pos, n.from]), xs = pts.map((p) => p.x), x0 = Math.min(...xs), x1 = Math.max(...xs);
     // The line under it runs outwards from the trunk: along the horizon,
@@ -597,7 +594,7 @@ function drawBed(m, now, px, { only = null, omit = null } = {}) {
   ctx.save();
   // One tree has no lawn: a round of grass under the bed, so the grass
   // round the plots is grass there too
-  if (!only && !gardenShown()) {
+  if (!only && !omit && !gardenShown()) {
     ctx.save();
     ctx.globalAlpha *= bed.alpha ?? 1;
     drawBedGrass(bed, pad, px);
@@ -606,13 +603,15 @@ function drawBed(m, now, px, { only = null, omit = null } = {}) {
   const lit = ctx.createLinearGradient(-outer, 0, outer, 0);
   lit.addColorStop(0, col("plot")); lit.addColorStop(0.55, col("plot")); lit.addColorStop(1, col("plotLit"));
   const hot = bedHotKey(), open = bedOpen?.role === m.role ? bedOpen.key : null, glowK = bedGlow(now);
-  const lip = Math.max(pad * 0.16, px * 1.4);
+  const grow = only ? bedGrowE(bedProgress(now)) : 0;
+  const plot = grow > 0 ? openedPlotSize(bedOpen) : null;
+  const lip = Math.max(pad * lerp(0.16, 0.08, grow), px * lerp(1.4, 0.8, grow));
   for (const ring of bed.rings) for (const st of ring.stones) {
     if (!st.key || st.alpha === 0 || st.key === omit || (only && st.key !== only)) continue;
     ctx.save();
     ctx.globalAlpha *= st.alpha ?? 1;
-    const point = only ? openedPlotPoints(st, ring, pad, now) : bedAt;
-    const path = stonePath(st.a0, st.a1, ring.r0, ring.r1, pad, point);
+    const point = plot ? openedPlotPoints(st, ring, pad, grow, plot) : bedAt;
+    const path = stonePath(st.a0, st.a1, ring.r0, ring.r1, pad, point, grow);
     if (only) bed.openPath = path;
     // Its shadow on the grass, then its side, a little below its top (world
     // y is up: below is less)
@@ -635,11 +634,11 @@ function drawBed(m, now, px, { only = null, omit = null } = {}) {
       const r = ring.r0 + pad / 2 + (depth * i) / (rows + 1), line = new Path2D(), n = Math.max(8, Math.ceil(((st.a1 - st.a0) / TAU) * 120));
       for (let k = 0; k <= n; k++) { const q = point(lerp(st.a0, st.a1, k / n), r); k ? line.lineTo(q.x, q.y) : line.moveTo(q.x, q.y); }
       ctx.lineWidth = Math.max(depth * 0.07, px * 0.8);
-      ctx.strokeStyle = col("plotDark", 0.55); ctx.stroke(line);
+      ctx.strokeStyle = col("plotDark", lerp(0.55, 0.17, grow)); ctx.stroke(line);
       ctx.save();
       ctx.translate(0, Math.max(depth * 0.05, px * 0.8));
       ctx.lineWidth = Math.max(depth * 0.04, px * 0.6);
-      ctx.strokeStyle = col("plotLit", 0.45); ctx.stroke(line);
+      ctx.strokeStyle = col("plotLit", lerp(0.45, 0.17, grow)); ctx.stroke(line);
       ctx.restore();
     }
     const specks = Math.round(((st.a1 - st.a0) / TAU) * 60);
@@ -651,7 +650,7 @@ function drawBed(m, now, px, { only = null, omit = null } = {}) {
     }
     ctx.restore();
     ctx.strokeStyle = col("plotEdge"); ctx.lineWidth = px * 0.8; ctx.stroke(path);
-    const g = (st.key === hot ? 1 : 0) + (st.key === open ? glowK : 0);
+    const g = (st.key === hot ? 1 : 0) + (st.key === open ? glowK * (1 - grow) : 0);
     if (g > 0) {
       ctx.fillStyle = col("plotGlow", 0.26 * Math.min(1, g)); ctx.fill(path);
       ctx.strokeStyle = col("plotGlow", 0.85 * Math.min(1, g)); ctx.lineWidth = px * 1.6; ctx.stroke(path);
@@ -661,24 +660,56 @@ function drawBed(m, now, px, { only = null, omit = null } = {}) {
   ctx.restore();
 }
 
-// As the trees spread into a row, stretch their plot beneath the whole row.
-// The furrows and soil follow the same curve as the edge of the plot.
-function openedPlotPoints(st, ring, pad, now) {
-  const grow = bedGrowE(bedProgress(now));
-  if (!grow) return bedAt;
-  const feet = [...bedOpen.grown.values()].map(({ foot }) => foot.x);
+// Round the outline as the trees grow, carrying the furrows with the soil.
+function openedPlotPoints(st, ring, pad, grow, plot) {
   const depth = ring.r1 - ring.r0 - pad, middle = (st.a0 + st.a1) / 2;
-  const margin = Math.max(12, depth * 0.8);
-  const left = Math.min(...feet) - margin, right = Math.max(...feet) + margin;
+  const project = bedProjection(middle - bedA);
   return (a, r) => {
     const p = bedAt(a, r);
     const across = clamp((a - middle) / ((st.a1 - st.a0 - pad / r) / 2), -1, 1);
-    const front = (r - ring.r0 - pad / 2) / depth;
-    const x = lerp(left, right, (across + 1) / 2);
-    const y = -bedOpen.r * ISO + (0.5 - front + 0.16 * across ** 2) * depth * ISO;
-    return { x: lerp(p.x, x, grow), y: lerp(p.y, y, grow) };
+    const angle = across * Math.PI / 2, front = (r - ring.r0 - pad / 2) / depth;
+    const x = plot.x + Math.sin(angle) * plot.rx;
+    const y = plot.y + Math.cos(angle) * plot.ry * (1 - 2 * front);
+    const rounded = project(x, y);
+    return { x: lerp(p.x, rounded.x, grow), y: lerp(p.y, rounded.y, grow) };
   };
 }
+
+// Keep a single lawn as its boundary contracts around the opening plot.
+function drawNurseryTurf(bed, pose, px, inGarden) {
+  const { x, y, rx, ry, thick, progress, target } = pose;
+  const seed = hash(`lawn:${graph.name}`);
+  const surface = progress === 1
+    ? (target.surface ??= turfShape(rx, ry, thick, mulberry32(seed)))
+    : turfShape(rx, ry, thick, mulberry32(seed));
+  const soft = inGarden ? 0 : 1 - progress;
+  const change = smooth(0.05, 0.78, progress);
+  ctx.save();
+  worldTransform();
+  ctx.translate(x, y);
+  drawTurfSurface(surface, soft);
+  if (inGarden && change < 1) {
+    const lawn = lawnOf();
+    ctx.save();
+    ctx.scale(rx / lawn.rx, ry / lawn.ry);
+    ctx.globalAlpha *= 1 - change;
+    drawLawnDetails(lawn, px);
+    ctx.restore();
+  }
+  const size = inGarden ? target.ry * 0.095 : lerp(bed.pad * 0.7, target.ry * 0.095, progress);
+  const blades = progress === 1
+    ? (target.blades ??= bedGrassBlades(rx, ry, size))
+    : bedGrassBlades(rx, ry, size);
+  ctx.globalAlpha = inGarden ? change : 1;
+  for (let i = 0; i < blades.length; i++) {
+    ctx.fillStyle = col(`grass${i}`);
+    ctx.fill(blades[i]);
+  }
+  ctx.globalAlpha = 1 - soft;
+  ctx.strokeStyle = col("bedLip"); ctx.lineWidth = 1.2 * px; ctx.stroke(surface.top);
+  ctx.restore();
+}
+
 // The round of grass under one tree's bed: the lawn's greens, its edge
 // soft on the paper, short tufts scattered over it (most go under stones)
 function drawBedGrass(bed, pad, px) {
@@ -692,10 +723,14 @@ function drawBedGrass(bed, pad, px) {
   ctx.restore();
   const size = pad * 0.7;
   if (size * cam.k < 2.5) return;
+  const blades = bedGrassBlades(R, R * ISO, size);
+  for (let i = 0; i < 4; i++) { ctx.fillStyle = col(`grass${i}`); ctx.fill(blades[i]); }
+}
+function bedGrassBlades(rx, ry, size) {
   const blades = [new Path2D(), new Path2D(), new Path2D(), new Path2D()], w = size * 0.08;
   for (let i = 0; i < 90; i++) {
-    const h = hash(`grass:${i}`), a = ((h % 997) / 997) * TAU, r = Math.sqrt(((h >>> 10) % 991) / 991) * R * 0.9;
-    const x = Math.sin(a) * r, y = -Math.cos(a) * r * ISO;
+    const h = hash(`grass:${i}`), a = ((h % 997) / 997) * TAU, r = Math.sqrt(((h >>> 10) % 991) / 991) * 0.9;
+    const x = Math.sin(a) * r * rx, y = -Math.cos(a) * r * ry;
     for (let b = 0; b < 3; b++) {
       const lean = (((h >>> (b * 3)) % 7) - 3) * size * 0.08, hh = size * (0.55 + (((h >>> (b * 4 + 5)) % 5) / 10)), bx = x + (b - 1) * size * 0.16;
       const p = blades[(h + b) % 4];
@@ -705,15 +740,27 @@ function drawBedGrass(bed, pad, px) {
       p.closePath();
     }
   }
-  for (let i = 0; i < 4; i++) { ctx.fillStyle = col(`grass${i}`); ctx.fill(blades[i]); }
+  return blades;
 }
 // A stone from angle a0 to a1 round the trunk, from r0 out to r1, its
 // joints taken off each side, as the bed is turned now
-function stonePath(a0, a1, r0, r1, joint, point) {
+function stonePath(a0, a1, r0, r1, joint, point, grow) {
   const p = new Path2D(), ri = r0 + joint / 2, ro = r1 - joint / 2, n = Math.max(6, Math.ceil(((a1 - a0) / TAU) * 96));
   const b0 = a0 + joint / 2 / ro, b1 = a1 - joint / 2 / ro, c0 = a0 + joint / 2 / ri, c1 = a1 - joint / 2 / ri;
-  for (let i = 0; i <= n; i++) { const q = point(lerp(b0, b1, i / n), ro); i ? p.lineTo(q.x, q.y) : p.moveTo(q.x, q.y); }
-  for (let i = n; i >= 0; i--) { const q = point(lerp(c0, c1, i / n), ri); p.lineTo(q.x, q.y); }
+  // Bend the joints into curved sides before the front and back meet in an oval.
+  const trim = 0.56 * grow * (1 - grow);
+  const along = (i) => lerp(trim, 1 - trim, i / n);
+  const start = point(lerp(b0, b1, trim), ro), back = point(lerp(c0, c1, 1 - trim), ri);
+  p.moveTo(start.x, start.y);
+  for (let i = 1; i <= n; i++) { const q = point(lerp(b0, b1, along(i)), ro); p.lineTo(q.x, q.y); }
+  const bend = (angle0, angle1, from, to, end) => {
+    const a = point(angle0, from), b = point(angle1, to);
+    p.bezierCurveTo(a.x, a.y, b.x, b.y, end.x, end.y);
+  };
+  if (trim > 0) bend(b1, c1, ro, ri, back);
+  else p.lineTo(back.x, back.y);
+  for (let i = n - 1; i >= 0; i--) { const q = point(lerp(c0, c1, along(i)), ri); p.lineTo(q.x, q.y); }
+  if (trim > 0) bend(c0, b0, ri, ro, start);
   p.closePath();
   return p;
 }
@@ -730,11 +777,14 @@ function drawSprout(f, g, px, now, stem = 1, pair = 1) {
   ctx.rotate(rot);
   ctx.scale(up, up);
   // The stem, bowed a little its own way, thinning to the tip
-  const cx = tx * 0.35 + (seed - 0.5) * h * 0.12, cy = ty * 0.55;
+  const cx = tx * 0.3 + (seed - 0.5) * h * 0.23, cy = ty * 0.55;
   const at = (t) => ({ x: 2 * (1 - t) * t * cx + t * t * tx, y: 2 * (1 - t) * t * cy + t * t * ty });
-  const w0 = Math.max(h * 0.045, 1.1 * px), w1 = Math.max(h * 0.02, 0.6 * px);
+  const w0 = Math.max(h * 0.064, 1.2 * px), w1 = Math.max(h * 0.02, 0.6 * px);
+  const green = ctx.createLinearGradient(0, 0, tx, ty);
+  green.addColorStop(0, col("leaf1"));
+  green.addColorStop(1, col("leaf5"));
   ctx.globalAlpha = alpha * stem;
-  ctx.fillStyle = col("leaf2");
+  ctx.fillStyle = green;
   ctx.beginPath();
   ctx.moveTo(-w0 / 2, 0); ctx.quadraticCurveTo(cx - (w0 + w1) / 4, cy, tx - w1 / 2, ty);
   ctx.lineTo(tx + w1 / 2, ty); ctx.quadraticCurveTo(cx + (w0 + w1) / 4, cy, w0 / 2, 0);
@@ -748,45 +798,72 @@ function drawSprout(f, g, px, now, stem = 1, pair = 1) {
       B.x = lerp(p.x - F.x, B.x, stem);
       B.y = lerp(p.y - F.y, B.y, stem);
     }
-    const E = { x: B.x + dx * L, y: B.y + dy * L }, nx = -dy * side, ny = dx * side;
-    const path = new Path2D();
-    path.moveTo(B.x, B.y);
-    path.quadraticCurveTo(B.x + dx * L * 0.45 + nx * L * 0.54, B.y + dy * L * 0.45 + ny * L * 0.54, E.x, E.y);
-    path.quadraticCurveTo(B.x + dx * L * 0.52 - nx * L * 0.34, B.y + dy * L * 0.52 - ny * L * 0.34, B.x, B.y);
-    ctx.fillStyle = col(side > 0 ? "leaf5" : "leaf3");
-    ctx.fill(path);
-    if (L * cam.k > 9) {
-      ctx.strokeStyle = col("leaf1", 0.45); ctx.lineWidth = px * 0.6;
-      ctx.beginPath(); ctx.moveTo(B.x, B.y); ctx.lineTo(B.x + dx * L * 0.8, B.y + dy * L * 0.8); ctx.stroke();
+    ctx.save();
+    ctx.translate(B.x, B.y);
+    ctx.rotate(Math.atan2(dy, dx));
+    ctx.scale(L, side * L);
+    // A short leaf stalk, with a pale vein following the curved blade.
+    ctx.lineCap = "round";
+    ctx.lineWidth = Math.max(0.055, (px * 0.75) / L);
+    ctx.strokeStyle = col("leaf3");
+    ctx.beginPath(); ctx.moveTo(0, 0); ctx.quadraticCurveTo(0.08, -0.04, 0.19, 0.01); ctx.stroke();
+    const fill = ctx.createLinearGradient(0.22, -0.14, 0.7, 0.16);
+    fill.addColorStop(0, col(side > 0 ? "leaf3" : "leaf2"));
+    fill.addColorStop(1, col(side > 0 ? "leaf6" : "leaf5"));
+    ctx.fillStyle = fill;
+    ctx.beginPath();
+    ctx.moveTo(0.14, 0);
+    ctx.bezierCurveTo(0.31, 0.27, 0.67, 0.24, 1, 0.08);
+    ctx.bezierCurveTo(0.76, 0.04, 0.49, -0.34, 0.14, 0);
+    ctx.fill();
+    if (L * up * cam.k >= 8) {
+      ctx.lineWidth = 0.036;
+      ctx.strokeStyle = col("leaf6", 0.68);
+      ctx.beginPath(); ctx.moveTo(0.15, 0); ctx.quadraticCurveTo(0.48, -0.035, 0.87, 0.055); ctx.stroke();
     }
+    ctx.restore();
   };
   // The pair unfolds as the stem rises from the soil.
   const restSize = stem === 1 ? 1 : (f.lie.bed?.k ?? f.lie.scale) / f.lie.scale;
   const k = leafOpen(g) * pair * lerp(restSize, 1, stem), lean = (seed - 0.5) * 0.24;
   const spread = lerp(0.6, 1, pair);
-  leaf(0.56, -1, (1.17 + lean) * spread, 0.65 * k);
-  leaf(0.56, 1, (1.3 - lean) * spread, 0.7 * k);
+  if (k > 0) {
+    leaf(0.5, -1, (1.03 + lean) * spread, 0.76 * k);
+    leaf(0.44, 1, (1.27 - lean) * spread, 0.73 * k);
+  }
   ctx.restore();
 }
-// Where a sapling comes out of the ground: a soft shadow under its crown,
-// cast a little to the left with the sun on the right, and a low mound of
-// earth round its foot, lit on the right. Under the pointer its stone
-// glows (drawBed)
-function drawSaplingFoot(f, g, px) {
+// The seedling's low mound gives way to a root flare on the open plot.
+function drawSaplingFoot(f, g, px, bark = 0) {
   if (!g) return;
-  const a = smooth(0, 1, g), F = f.lie.foot, b = f.lie.box, w = (b.x1 - b.x0) / 2, flat = ISO, r = Math.max(f.r * 1.2, 1.4 * px);
-  groundPool(F.x - w * 0.12, w * 0.85, Math.max(w * 0.85 * flat * 0.5, 3 * px), 0.14 * a, F.y);
-  groundPool(F.x, r * 4.5, Math.max(r * 4.5 * flat, 2 * px), 0.22 * a, F.y);
-  // The mound, a little wider than the foot's flare
+  const a = smooth(0, 1, g), F = f.lie.foot, b = f.lie.box, w = (b.x1 - b.x0) / 2;
+  const r = Math.max(f.segment.r0, 1.2 * px);
+  groundPool(F.x - w * 0.14, w * 0.8, Math.max(w * 0.2, 2 * px), 0.14 * a, F.y);
+  groundPool(F.x, r * 3.5, r * 1.3, 0.32 * a, F.y - r * 0.2);
   ctx.save();
-  ctx.globalAlpha *= a;
-  const mx = r * 3.4, my = Math.max(r * 1.5, 1.2 * px);
-  const earth = ctx.createLinearGradient(F.x - mx, 0, F.x + mx, 0);
-  earth.addColorStop(0, col("soil")); earth.addColorStop(0.62, col("soil")); earth.addColorStop(1, col("soilLit"));
-  ctx.fillStyle = earth;
-  ctx.beginPath();
-  ctx.ellipse(F.x, F.y + my * 0.15, mx, my, 0, 0, Math.PI, false);
-  ctx.ellipse(F.x, F.y + my * 0.15, mx, my * 0.45, 0, Math.PI, TAU, false);
-  ctx.fill();
+  const alpha = ctx.globalAlpha * a;
+  if (bark < 1) {
+    const mx = r * 2.6, my = r * 0.85;
+    const earth = ctx.createLinearGradient(F.x - mx, F.y - my, F.x + mx, F.y + my);
+    earth.addColorStop(0, col("soil")); earth.addColorStop(1, col("soilLit"));
+    ctx.globalAlpha = alpha * (1 - bark);
+    ctx.fillStyle = earth;
+    ctx.beginPath();
+    ctx.ellipse(F.x, F.y, mx, my, 0, 0, Math.PI);
+    ctx.ellipse(F.x, F.y, mx, my * 0.5, 0, Math.PI, TAU);
+    ctx.fill();
+  }
+  if (bark > 0) {
+    ctx.globalAlpha = alpha * bark;
+    ctx.fillStyle = woodFill(f.segment);
+    ctx.translate(F.x, F.y);
+    ctx.beginPath();
+    ctx.moveTo(0, r * 0.9);
+    ctx.quadraticCurveTo(-r * 0.9, r * 0.06, -r * 1.75, -r * 0.28);
+    ctx.quadraticCurveTo(-r * 0.65, -r * 0.19, 0, -r * 0.24);
+    ctx.quadraticCurveTo(r * 0.76, -r * 0.27, r * 1.46, -r * 0.46);
+    ctx.quadraticCurveTo(r * 0.71, r * 0.05, 0, r * 0.9);
+    ctx.fill();
+  }
   ctx.restore();
 }

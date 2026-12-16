@@ -2,6 +2,8 @@
 
 Status: built 15 December 2026 (unreleased). It names what the [paved bed](2026-12-15-paved-nursery-design.md) holds, the pieces on the [ground](2026-12-12-ground-design.md) and the tree itself, and changes the words on their cards.
 
+Since then: a resting seedling takes no pointer of its own, so the name and card come from [its plot](2026-12-15-paved-nursery-design.md) alone. A helper page's own card shows on keyboard focus once its plot is open (2026-12-16).
+
 ## Why
 
 Nothing on the garden said what the rings of soil are, why branches lie on the grass, or whose app the tree shows. Pointing at a plot gave "Sign-in · 3 pages"; a sapling's card spoke of pictured pages and addresses. Someone new to code needs one name for each thing and one plain reason, when they ask.

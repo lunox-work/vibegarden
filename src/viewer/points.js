@@ -25,9 +25,13 @@ function makePoint(id) {
   // (nodeAt, sections.js). The button sits on it, carries the label and
   // keyboard focus, and stays out of the pointer's way except where its
   // label shows
-  b.addEventListener("click", (e) => { e.stopPropagation(); const n = model.info.get(id); if (e.pointerType === "touch" && tapFirst(n)) return; if (n) pickPage(n); else choose(id); });
+  b.addEventListener("click", (e) => { e.stopPropagation(); if (e.pointerType === "touch" && tapFirst(model.info.get(id))) return; choose(id); });
   // Keyboard focus is drawn round the section on the canvas
-  b.addEventListener("focus", () => { if (b.matches(":focus-visible")) focusSec = model.info.get(id) ?? null; mendHover(model.info.get(id)); });
+  b.addEventListener("focus", () => {
+    const n = model.info.get(id), keyboard = b.matches(":focus-visible");
+    if (keyboard) focusSec = n ?? null;
+    mendHover(n, keyboard);
+  });
   b.addEventListener("blur", (e) => { if (focusSec?.page.id === id) focusSec = null; mendBlur(id, e.relatedTarget); });
   return b;
 }
@@ -36,14 +40,10 @@ function makePoint(id) {
 // keeps its measured width
 function fillPoint(n) {
   const b = n.el, p = n.page;
-  // A page out of this person's reach (model.js) is part of the shape alone:
-  // its button never shows, takes focus or is laid out
+  // Hidden pages are part of the shape alone until their view shows them.
   b.hidden = hushed(n);
   for (const s of ["observed", "source-only", "blocked"]) b.classList.toggle(s, p.status === s);
-  // A page on a sapling on the bed opens its stone (nursery.js)
-  const young = !!saplingOf(n) && !inOpenBed(n);
-  b.setAttribute("aria-label", [p.label, p.path, p.status === "observed" ? null : `Pending, ${PAGE_SENTENCE[p.status].toLowerCase()}`, young ? "helper page: see it up close" : null].filter(Boolean).join(", "));
-  if (young) b.title = "See it up close"; else b.removeAttribute("title");
+  b.setAttribute("aria-label", [p.label, p.path, p.status === "observed" ? null : `Pending, ${PAGE_SENTENCE[p.status].toLowerCase()}`].filter(Boolean).join(", "));
   const words = `${p.label}\u0000${p.status}\u0000${p.path}`;
   if (b.dataset.words === words) return;
   b.dataset.words = words;
@@ -220,7 +220,7 @@ function labelPass() {
   const sel = selectedPage();
   // Every node, which no label may cover: a label over another page's node
   // would read as that page's
-  const nodes = model.branches.filter((n) => !hushed(n) && !quietSapling(n)).map((n) => ({ n, ...toScreen(n.segment.to.x, n.segment.to.y) })), nr = nodeR() + NODE_RIM + 2;
+  const nodes = model.branches.filter((n) => !hushed(n)).map((n) => ({ n, ...toScreen(n.segment.to.x, n.segment.to.y) })), nr = nodeR() + NODE_RIM + 2;
   // Every page's own stem, for counting the wood a label would cross
   const wood = model.branches.map((n) => {
     const pts = n.segment.samples.filter((_, i) => i % 2 === 0).map((s) => ({ ...toScreen(s.x, s.y), r: s.r * cam.k }));
@@ -252,6 +252,8 @@ function labelPass() {
   const shown = new Map();
   const clearOf = (s, skip) => [...shown].every(([m, t]) => m === skip || !near(s.box, t.box));
   for (const n of order) {
+    // Pages away from the hovered edge still have positions for hover or focus.
+    if (routeHover && !routeRank(n)) continue;
     const forced = n.page === sel || (query && n.match);
     let spot = n.spots.find((s) => s.ok && clearOf(s));
     if (!spot && !query) {
@@ -267,7 +269,7 @@ function labelPass() {
       }
       if (best) { shown.set(best.m, best.alt); spot = best.s; }
     }
-    if (spot && (forced || !query || routeRank(n)) && !quietSapling(n)) shown.set(n, spot);
+    if (spot && (forced || !query || routeRank(n))) shown.set(n, spot);
     else if (forced) shown.set(n, n.spots.find((s) => s.ok) ?? n.spots.find((s) => s.inArea) ?? n.spots[0]);
   }
   for (const n of order) {

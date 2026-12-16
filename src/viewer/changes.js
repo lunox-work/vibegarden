@@ -163,7 +163,8 @@ function pageChip(c, path) {
   chip.append(name);
   chip.title = `${seeWords()}: ${path}`;
   chip.setAttribute("aria-label", `${n.label}: ${seeWords().toLowerCase()}`);
-  chip.onclick = () => openChangedPage(n, c);
+  // In the journey open when it is clicked, not when the list was drawn
+  chip.onclick = () => openChangedPage(pageForChange(path) ?? n, c);
   chip.onpointerenter = () => lightChangedPage(path);
   chip.onpointerleave = () => lightChangedPage(null);
   return chip;
@@ -197,7 +198,7 @@ function lastPicture(c) {
   img.src = src;
   img.onerror = () => box.remove();
   box.append(img, el("span", "change-see-both", seeWords()));
-  box.onclick = () => openChangedPage(n, c);
+  box.onclick = () => openChangedPage(pageForChange(path) ?? n, c);
   return box;
 }
 // The garden took it again, or took it at all

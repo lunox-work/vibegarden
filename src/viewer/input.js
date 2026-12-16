@@ -121,22 +121,16 @@ const sectionUnder = (e) => {
   return sectionHit(p.x, p.y);
 };
 // Behind the tape of a journey that needs a sign-in, no node takes a pointer
-// (tape.js). A sapling takes it anywhere on its young tree: its first page
-// lights, and a click opens its stone (nursery.js), and a fallen piece
-// anywhere on its wood (turf.js). Nothing does while a
-// stone opens or closes
-const sectionHit = (x, y) => (taped(role) || bedFx ? null : nodeAt(x, y, hotSec) ?? saplingHit(x, y) ?? fallenHit(x, y));
+// (tape.js), and nothing does while a stone opens or closes. A fallen piece
+// takes it anywhere on its wood (turf.js). The seedlings at rest take none:
+// their stone does (bedHit, nursery.js)
+const sectionHit = (x, y) => (taped(role) || bedFx ? null : nodeAt(x, y, hotSec) ?? fallenHit(x, y));
 // Whether a tap on page n only showed its card: on a fallen piece, the first
 function tapFirst(n) {
   if (!stuckRoot(n) || hotSec === n) return false;
   setTrunkHot(false);
   setHotSection(n);
   return true;
-}
-// A page chosen on the tree: open, or, on a sapling on the bed, its stone
-function pickPage(n) {
-  const f = saplingOf(n);
-  if (f && !inOpenBed(n) && f.lie.bed) openBed(f.lie.bed.group); else choose(n.page.id);
 }
 // On the way from a page's label to its card, the card's page stays lit
 // (mend.js)
@@ -152,7 +146,7 @@ stage.addEventListener("pointermove", (e) => {
   const trunk = active && !n && (e.target.closest(".app-tag") ? !taped(role) : !e.target.closest("button") && trunkHit(x, y));
   setTrunkHot(trunk);
   stage.classList.toggle("on-trunk", trunk && !!edge);
-  setRouteHover(trunk ? null : edge?.source ?? null);
+  setRouteHover(trunk ? null : edge);
 });
 stage.addEventListener("pointerleave", (e) => {
   // A finger lifted leaves too: what its tap showed stays
@@ -203,12 +197,12 @@ stage.addEventListener("pointerup", (e) => {
     setTrunkHot(!n && !named && trunkHit(x, y));
     if (trunkHot) return;
   }
-  if (n) { setHotSection(null); pickPage(n); return; }
+  if (n) { setHotSection(null); choose(n.page.id); return; }
   if (p.edge) {
     const edge = routeAt(x, y);
     if (edge?.wood === p.edge.wood && edge.source === p.edge.source) {
       setRouteHover(null);
-      pickPage(edge.source);
+      choose(edge.source.page.id);
     }
     return;
   }

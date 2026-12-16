@@ -1,25 +1,24 @@
 // ---------- A stone of the bed, opened --------------------------------------------------------------
 // Saplings stand on a paved bed round the trunk's foot, a stone for each
-// kind of page (ground.js). A click on a stone, or on a sapling on it, in a
+// kind of page (ground.js). A click on a stone, in a
 // view where the tree's pages take clicks (a person's view, or the one tree
 // of a single journey), opens it, in one scene:
 // - the bed turns the short way round until the stone is in front, and in
 //   a garden the lens turns with it, so the lawn and the people go round
-//   as one; the camera flies down onto the stone as the rest of the garden
-//   fades away;
-// - then the seedling stems thicken and the young trees branch out and
-//   come into leaf, side by side across the stone's front;
+//   as one. As the camera flies down onto the stone, the lawn contracts
+//   around it and the rest of the garden recedes. The seedlings branch
+//   out and come into leaf side by side across the stone's front;
 // - then their pages get nodes and labels: each grown sapling is a tree
 //   like any other.
 // Esc, f, the trail, a wheel out past it or a click off the saplings go
-// back the same way round: they shrink back into the ground, the camera
-// pulls out and the bed (and the lens) turns back.
+// back the same way round: they shrink as the camera pulls out and the
+// bed (and the lens) turns back.
 // Spec: docs/specs/2026-12-15-paved-nursery-design.md
-// The move in (dir 1) or out (dir -1): { dir, t0, then, flown }
+// The move in (dir 1) or out (dir -1): { dir, t0, then }
 let bedFx = null;
 // The stone under the pointer or the keyboard: its group's key
 let bedHot = null;
-const BED_TURN_MS = reduceMotion ? 0 : 1000, BED_GROW_MS = reduceMotion ? 0 : 1000, BED_ALL_MS = BED_TURN_MS + BED_GROW_MS;
+const BED_MOVE_MS = reduceMotion ? 0 : 720;
 const bedLabel = (o) => `${o.name}: ${plural(o.pages, "helper page")}: each page is a button`;
 const bedWords = (g) => `${g.name} · ${plural(g.pages, "page")}`;
 
@@ -41,22 +40,24 @@ const bedTakes = () => mode === "tree" && !reshapeFx && !!model?.bed && !model.e
 function bedProgress(now) {
   if (!bedOpen) return 0;
   if (!bedFx) return 1;
-  if (!BED_ALL_MS) return bedFx.dir > 0 ? 1 : 0;
-  const t = clamp((now - bedFx.t0) / BED_ALL_MS, 0, 1);
+  if (!BED_MOVE_MS) return bedFx.dir > 0 ? 1 : 0;
+  const t = clamp((now - bedFx.t0) / BED_MOVE_MS, 0, 1);
   return bedFx.dir > 0 ? t : 1 - t;
 }
-const bedTurnE = (p) => (BED_TURN_MS ? easeInOutCubic(clamp((p * BED_ALL_MS) / BED_TURN_MS, 0, 1)) : p >= 1 ? 1 : 0);
-const bedGrowth = (p) => (BED_GROW_MS ? clamp((p * BED_ALL_MS - BED_TURN_MS) / BED_GROW_MS, 0, 1) : p >= 1 ? 1 : 0);
-const bedGrowE = (p) => smooth(0, 1, bedGrowth(p));
-// How much the open stone glows and the surrounding garden fades.
-const bedGlow = (now) => (bedOpenOn(model) ? bedTurnE(bedProgress(now)) : 0);
-// The stone lit now: under the pointer or the keyboard, or under a
-// sapling of it that is
-function bedHotKey() {
-  if (!bedTakes() || bedFx) return null;
-  if (bedHot) return bedHot;
-  const n = hotSec ?? focusSec;
-  return n && !inOpenBed(n) ? bedGroupOf(n) : null;
+const bedEase = (p) => smooth(0, 1, p);
+// Let the plot start turning before its seedlings grow into the cleared view.
+const bedTurnE = (p) => smooth(0, 0.7, p);
+const bedGrowth = (p) => clamp((p - 0.125) / 0.875, 0, 1);
+const bedGrowE = (p) => bedEase(bedGrowth(p));
+// How much the open stone glows.
+const bedGlow = (now) => (bedOpenOn(model) ? bedEase(bedProgress(now)) : 0);
+// The stone lit by the pointer or the keyboard.
+const bedHotKey = () => bedTakes() && !bedFx ? bedHot : null;
+
+// Turn a point on the ground before applying the garden's perspective.
+function bedProjection(angle) {
+  const c = Math.cos(angle), s = Math.sin(angle);
+  return (x, y) => ({ x: x * c - (y / ISO) * s, y: x * s * ISO + y * c });
 }
 
 // Puts the bed and its saplings where the move has them on tree m: the
@@ -66,6 +67,7 @@ function bedPose(m, now) {
   if (!m || m.empty || !m.bed) return false;
   const open = bedOpenOn(m) ? bedOpen : null, p = open ? bedProgress(now) : 0, grow = bedGrowE(p);
   bedA = open ? open.a * bedTurnE(p) : 0;
+  const project = open ? bedProjection(open.a - bedA) : null;
   if (open && garden) lensA = open.lens0 + bedA;
   let moved = false;
   for (const f of m.ground) {
@@ -73,7 +75,11 @@ function bedPose(m, now) {
     if (!bed || f.lie.kind !== "sapling") continue;
     let foot = bedAt(bed.a, bed.r), k = bed.k;
     const g = open && bed.group === open.key ? open.grown.get(f.page.path) : null;
-    if (g && grow > 0) { foot = { x: lerp(foot.x, g.foot.x, grow), y: lerp(foot.y, g.foot.y, grow) }; k = k * (g.k / k) ** grow; }
+    if (g && grow > 0) {
+      const grown = project(g.foot.x, g.foot.y);
+      foot = { x: lerp(foot.x, grown.x, grow), y: lerp(foot.y, grown.y, grow) };
+      k = k * (g.k / k) ** grow;
+    }
     if (poseSapling(f, foot, k, m)) moved = true;
   }
   if (moved) { m.poseV = (m.poseV ?? 0) + 1; if (m === model) pointsMoved = true; }
@@ -103,30 +109,52 @@ function bedGrown(m, open) {
   }
   return out;
 }
-// The camera on the open stone's saplings grown, with room for their labels
+// A round of earth for one tree, widened across the row for a group.
+function openedPlotSize(open) {
+  if (open.plot) return open.plot;
+  const feet = [...open.grown.values()].map(({ foot }) => foot.x);
+  const left = Math.min(...feet), right = Math.max(...feet);
+  const radius = Math.max(12, open.depth * 0.8);
+  const rx = (right - left) / 2 + radius, ry = radius * ISO, border = Math.max(12, radius * 0.52);
+  const turf = { rx: rx + border, ry: ry + border * ISO, thick: Math.max(1.5, ry * 0.18) };
+  return (open.plot = { x: (left + right) / 2, y: -open.r * ISO, rx, ry, turf });
+}
+
+// The camera on the grown saplings and their turf, with room for the labels
 // and the caption under them (turf.js)
 function bedFit() {
   const o = bedOpen;
   if (!o?.grown?.size) return fitView();
-  let x0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  const plot = openedPlotSize(o), turf = plot.turf;
+  let x0 = plot.x - turf.rx, x1 = plot.x + turf.rx, y1 = -Infinity;
   for (const f of model.ground) {
     const g = f.lie.bed?.group === o.key ? o.grown.get(f.page.path) : null;
     if (!g) continue;
     const b = f.lie.tree.bounds;
     x0 = Math.min(x0, g.foot.x + b.minX * g.k); x1 = Math.max(x1, g.foot.x + b.maxX * g.k); y1 = Math.max(y1, g.foot.y + b.maxY * g.k);
   }
-  const y0 = -o.r * ISO - o.depth * ISO * 0.6;
+  const y0 = plot.y - turf.ry - turf.thick;
   const fw = free.x1 - free.x0, fh = free.y1 - free.y0, narrow = fw < 520, side = narrow ? 10 : 106, top = 34, bottom = narrow ? 124 : 104;
   const k = clamp(Math.min((fw - side * 2) / Math.max(1, x1 - x0), (fh - top - bottom) / Math.max(1, y1 - y0)), 0.25, 3);
   const slack = Math.max(0, fh - top - bottom - (y1 - y0) * k);
   return centreAt({ x: (x0 + x1) / 2, y: y0 }, (free.x0 + free.x1) / 2, free.y1 - bottom - slack * 0.4, k);
 }
 
+// Start or reverse the flight and the growth together, from their current poses.
+function moveBed(dir, progress, then = null) {
+  const remaining = dir > 0 ? 1 - progress : progress;
+  bedFx = { dir, t0: moveStart() - (1 - remaining) * BED_MOVE_MS, then };
+  flyTo(dir > 0 ? bedFit : bedBackCam, remaining * BED_MOVE_MS, bedEase);
+}
+
 // Opens the stone of group key on the tree shown
 function openBed(key) {
   if (!bedTakes() || reshapeFx) return;
   if (bedOpen) {
-    if (bedOpen.key === key) { if (bedFx?.dir < 0) { const p = bedProgress(moveStart()); bedFx = { dir: 1, t0: moveStart() - p * BED_ALL_MS, then: null, flown: true }; flyTo(bedFit, Math.max(1, (1 - bedTurnE(p)) * BED_TURN_MS)); } return; }
+    if (bedOpen.key === key) {
+      if (bedFx?.dir < 0) moveBed(1, bedProgress(moveStart()));
+      return;
+    }
     // Another stone while one is open: back first, then to it
     closeBed({ then: () => openBed(key) });
     return;
@@ -151,11 +179,10 @@ function openBed(key) {
   const ids = new Set(g.ids.flatMap((id) => (m.info.get(id) ? offUnder(m.info.get(id)).map((n) => n.page.id) : [])));
   bedOpen = { role, key, name: g.name, pages: ids.size, ids, a: wrapAngle((at.st.a0 + at.st.a1) / 2), r: (at.ring.r0 + at.ring.r1) / 2, depth: at.ring.r1 - at.ring.r0, lens0: lensA ?? 0, rest: camAnim ? camGoal(camAnim) : { ...cam }, W, H, grown: null };
   bedOpen.grown = bedGrown(m, bedOpen);
-  bedFx = { dir: 1, t0: moveStart(), then: null, flown: true };
   hidePointsNow();
   for (const n of m.branches) if (n.el) fillPoint(n);
   userMovedCamera = false;
-  flyTo(bedFit, BED_TURN_MS);
+  moveBed(1, 0);
   app.dataset.nursery = "moving";
   canvas.setAttribute("aria-label", bedLabel(bedOpen));
   renderTrail();
@@ -183,9 +210,8 @@ function closeBed({ then = null } = {}) {
   if (selected) select(null);
   setBedHot(null);
   hidePointsNow();
-  const now = moveStart(), p = bedProgress(now);
-  if (!BED_ALL_MS) { landBed(then); return; }
-  bedFx = { dir: -1, t0: now - (1 - p) * BED_ALL_MS, then, flown: false };
+  if (!BED_MOVE_MS) { landBed(then); return; }
+  moveBed(-1, bedProgress(moveStart()), then);
   app.dataset.nursery = "moving";
   noteAddress(true);
   treeNeedsPaint = true;
@@ -256,12 +282,11 @@ function bedKeep(m) {
   bedOpen.r = (at.ring.r0 + at.ring.r1) / 2;
   bedOpen.depth = at.ring.r1 - at.ring.r0;
   bedOpen.grown = bedGrown(m, bedOpen);
+  bedOpen.plot = null;
   return true;
 }
 
-// Once a frame: the move's landings. In, the labels come once it lands;
-// out, the camera pulls back once the saplings are back in the ground,
-// and the tree is itself again once the bed has turned back
+// Once a frame: the labels return when the camera and growth land together.
 function bedTick(now) {
   if (!bedFx) return;
   const p = bedProgress(now);
@@ -276,30 +301,10 @@ function bedTick(now) {
     treeNeedsPaint = true;
     return;
   }
-  if (!bedFx.flown && p * BED_ALL_MS <= BED_TURN_MS + 1) {
-    bedFx.flown = true;
-    flyTo(bedBackCam(), Math.max(1, p * BED_ALL_MS));
-  }
   if (p <= 0) landBed(bedFx.then);
 }
 
 // ---------- Finding a stone ------------------------------------------------------------------------
-// The sapling a pointer is over, on the tree as it is drawn: its young
-// tree's box, from its foot to the top of its leaves. Not one grown on the
-// open stone, which is a tree like any other
-function saplingHit(sx, sy) {
-  if (!bedTakes() || bedFx) return null;
-  let best = null;
-  // One behind the trunk is hidden by it there, and so is a stone (bedHit)
-  const trunk = trunkHit(sx, sy);
-  for (const f of model.ground ?? []) {
-    if (f.lie.kind !== "sapling" || inOpenBed(f) || (trunk && f.lie.foot.y > 0)) continue;
-    const b = f.lie.box, lo = toScreen(b.x0, b.y0), hi = toScreen(b.x1, b.y1), pad = 4;
-    // The nearest of those there, drawn over those behind it
-    if (sx >= lo.x - pad && sx <= hi.x + pad && sy >= hi.y - pad && sy <= lo.y + pad && (!best || f.lie.foot.y < best.lie.foot.y)) best = f;
-  }
-  return best;
-}
 // The stone with saplings under a screen point, as the bed lies now: its
 // group's key, or null
 function bedHit(sx, sy) {
@@ -458,38 +463,41 @@ function drawSprouts(fs, now, a = 1) {
   }
   ctx.globalAlpha = was;
 }
-const bedLayer = document.createElement("canvas");
-// A scratch layer the size of the canvas, cleared, drawn on in place of ctx
-function intoLayer(layer) {
-  if (layer.width !== canvas.width || layer.height !== canvas.height) { layer.width = canvas.width; layer.height = canvas.height; }
-  const g = layer.getContext("2d");
-  g.setTransform(1, 0, 0, 1, 0, 0);
-  g.clearRect(0, 0, layer.width, layer.height);
-  g.setTransform(DPR, 0, 0, DPR, 0, 0);
-  return g;
+function nurseryTurfPose(bed, px, inGarden, p) {
+  const plot = openedPlotSize(bedOpen), target = plot.turf, progress = bedEase(p);
+  const radius = inGarden ? garden.lawnR : bed.outer + Math.max(bed.pad, 2 * px) * 1.6;
+  return {
+    x: plot.x * progress, y: plot.y * progress,
+    rx: lerp(radius, target.rx, progress), ry: lerp(radius * ISO, target.ry, progress),
+    thick: lerp(inGarden ? garden.thick : 0, target.thick, progress), progress, target,
+  };
 }
-function layDown(layer, a) {
-  ctx.save();
-  ctx.setTransform(1, 0, 0, 1, 0, 0);
-  ctx.globalAlpha = a;
-  ctx.drawImage(layer, 0, 0);
-  ctx.restore();
-}
-// Fade the surrounding scene as one layer. The selected plot and its
-// growing trees stay visible throughout the move.
+
+// Keep the selected plot in its own place while the main tree, people,
+// and other plots recede into the contracting lawn.
 function drawTreeLayers(now, m, inGarden) {
   const L = treeLayers(m);
   model = m;
-  const open = L.up ? bedOpen.key : null, fade = open ? bedGlow(now) : 0;
+  const open = L.up ? bedOpen.key : null, p = open ? bedProgress(now) : 0, px = 1 / cam.k;
+  const turf = open ? nurseryTurfPose(m.bed, px, inGarden, p) : null;
+  if (turf) drawNurseryTurf(m.bed, turf, px, inGarden);
   const ground = !inGarden, rest = { ground: false, shadow: false, roots: false, bed: false, marks: false };
-  const main = ctx;
-  if (fade < 1) {
-    if (fade > 0) ctx = intoLayer(bedLayer);
+  const scale = 1 - smooth(0, 0.76, p);
+  if (scale > 0.015) {
+    const camera = turf ? { ...cam } : null;
+    if (camera) {
+      const recede = smooth(0.06, 0.57, p), away = bedOpen.a >= 0 ? -1 : 1;
+      const x = turf.x + away * turf.rx * 0.29 * recede;
+      const y = turf.y + turf.ry * 0.45 * recede;
+      cam.x = (camera.x - x) / scale;
+      cam.y = (camera.y - y) / scale;
+      cam.k = camera.k * scale;
+    }
     try {
-      if (inGarden && open) drawGardenBack(now);
-      if (L.main === m) drawTree(now, { ground, roots: ground });
+      if (inGarden && open) drawGardenBack(now, false);
+      if (L.main === m) drawTree(now, { ground: ground && !open, roots: ground });
       else {
-        drawTree(now, { ground, roots: ground, omitPlot: open, wood: false, marks: false });
+        drawTree(now, { ground: ground && !open, roots: ground, omitPlot: open, wood: false, marks: false });
         drawSprouts(L.back, now);
         model = L.main;
         drawTree(now, { ...rest, quiet: !!open });
@@ -498,15 +506,17 @@ function drawTreeLayers(now, m, inGarden) {
         if (!open) drawTree(now, { ...rest, wood: false, marks: true });
       }
       if (inGarden && open) drawGardenFront(now);
-    } finally { ctx = main; model = m; }
-    if (fade > 0) layDown(bedLayer, 1 - fade);
+    } finally {
+      if (camera) Object.assign(cam, camera);
+      model = m;
+    }
   }
   if (!open) return;
 
   worldTransform();
   ctx.globalAlpha = 1;
-  drawBed(m, now, 1 / cam.k, { only: open });
-  const phase = bedGrowth(bedProgress(now));
+  drawBed(m, now, px, { only: open });
+  const phase = bedGrowth(p);
   if (phase <= 0) { drawSprouts(L.growing, now); return; }
   const growth = phase < 1 ? plotGrowth(L.growing, phase) : null;
   try {

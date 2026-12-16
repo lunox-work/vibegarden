@@ -137,8 +137,8 @@ function nodeAt(sx, sy, prefer = null) {
   if (!sectionsLive()) return null;
   const dist = (n) => { const q = nodeOnScreen(n); return Math.hypot(q.x - sx, q.y - sy); };
   let best = null, bd = Infinity;
-  for (const n of model.branches) { if (hushed(n) || quietSapling(n)) continue; const d = dist(n); if (d < bd) { best = n; bd = d; } }
-  if (prefer && prefer !== best) { const d = dist(prefer); if (d <= NODE_HIT && d <= bd + NODE_KEEP) return prefer; }
+  for (const n of model.branches) { if (hushed(n)) continue; const d = dist(n); if (d < bd) { best = n; bd = d; } }
+  if (prefer && prefer !== best && !hushed(prefer)) { const d = dist(prefer); if (d <= NODE_HIT && d <= bd + NODE_KEEP) return prefer; }
   return bd <= NODE_HIT ? best : null;
 }
 // Where a page's node is on the screen this frame: the end of its stem,

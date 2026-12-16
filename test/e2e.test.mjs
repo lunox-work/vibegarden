@@ -96,7 +96,7 @@ test("a whole run: the command, the live garden's trees, and a sign-in from the 
   const dashboard = page.locator('.pt[aria-label^="Dashboard,"]');
   await dashboard.waitFor({ state: "attached", timeout: 30000 });
   assert.equal(await page.locator(".pt").count(), Object.keys(E2E_PAGES).length, "a label for every page");
-  await page.getByRole("combobox", { name: "Journey", exact: true }).selectOption("member", { timeout: 90000 });
+  await page.getByRole("combobox", { name: "Person", exact: true }).selectOption("member", { timeout: 90000 });
   const tape = page.locator('.tape[data-role="member"]');
   await tape.locator(".tape-go").waitFor({ timeout: 5000 });
   assert.equal(await tape.getAttribute("aria-label"), "Member · Signed in: needs a sign-in");
@@ -166,7 +166,7 @@ test("a browser already signed in to the app: the garden takes its sign-in with 
   const dropped = await fetch(`${proxy.address}/vibegarden/signin/drop`, { method: "POST", headers: { "content-type": "application/json", [TAKE_HEADER]: proxy.host.take.token }, body: JSON.stringify({ who: "member" }) });
   assert.equal(dropped.status, 200);
   await until("the copy dropped", async () => role().signin === "none" && !(await readdir(join(sessions, basename(root)))).includes("member.json"));
-  await page.getByRole("combobox", { name: "Journey", exact: true }).selectOption("member", { timeout: 90000 });
+  await page.getByRole("combobox", { name: "Person", exact: true }).selectOption("member", { timeout: 90000 });
   const tape = page.locator('.tape[data-role="member"]');
   await tape.locator(".tape-go").waitFor({ timeout: 15000 });
   await page.reload();
@@ -200,7 +200,7 @@ test("signing in without leaving the garden: the tape's Sign in opens the app's 
   const errors = [];
   page.on("pageerror", (e) => errors.push(e.message));
   await page.goto(`${proxy.address}/vibegarden/`);
-  await page.getByRole("combobox", { name: "Journey", exact: true }).selectOption("member", { timeout: 90000 });
+  await page.getByRole("combobox", { name: "Person", exact: true }).selectOption("member", { timeout: 90000 });
   const tape = page.locator('.tape[data-role="member"]');
   await tape.locator(".tape-go").waitFor({ timeout: 90000 });
   await tape.locator(".tape-go").click();

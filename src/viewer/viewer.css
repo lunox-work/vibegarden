@@ -37,30 +37,113 @@ select,input{border:1px solid var(--line);background:var(--field);padding:7px 10
 .stage{--tree-motion:.64s;--tree-ease:cubic-bezier(.333333,0,.666667,1);position:absolute;z-index:3;inset:0;overflow:hidden;touch-action:none;cursor:grab;user-select:none;-webkit-user-select:none;transform-origin:top left;clip-path:inset(0);transition:transform var(--tree-motion) var(--tree-ease),clip-path .22s var(--ease-out)}
 .app .stage:is(.on-section,.on-route){cursor:pointer}
 .app .stage.on-tree{cursor:pointer}
-/* A metal oval tight against the bark, with a slightly larger touch target. */
-.app-tag{--tag-width:24px;--tag-tilt:0rad;position:absolute;z-index:1;inset:0 auto auto 0;translate:-50% -50%;width:max(24px,var(--tag-width));height:max(28px,calc(var(--tag-width) * 1.4));margin:0;padding:0;border:0;background:transparent;cursor:pointer}
-.app-tag-metal{position:absolute;inset:50% auto auto 50%;translate:-50% -50%;rotate:var(--tag-tilt);box-sizing:border-box;width:var(--tag-width);aspect-ratio:5/7;display:grid;place-items:center;border:1px solid #716f61;border-radius:50%;background:repeating-linear-gradient(106deg,#fff1 0 1px,transparent 1px 3px),linear-gradient(114deg,#8f8e7f 2%,#c4c7bd 35%,#e0e3d8 68%,#a8afa4);box-shadow:inset -.5px 1px 1px #f7faec9c,inset 1px -1px 2px #45493f55,-.5px 1px 1px #221912dc;transition:filter .16s ease}
-.app-tag-metal::before,.app-tag-metal::after{content:"";position:absolute;left:50%;translate:-50% 0;width:20%;aspect-ratio:1;border-radius:50%;background:radial-gradient(circle at 66% 28%,#d1d2c4 0 18%,#8b8e80 43%,#51594f 81%);box-shadow:0 0 0 .5px #50534880,0 .5px .6px #383b31b3}
-.app-tag-metal::before{top:10%}
-.app-tag-metal::after{bottom:10%}
-.app-tag-metal img{width:65%;height:53%;object-fit:contain;rotate:calc(0rad - var(--tag-tilt));filter:drop-shadow(0 1px .45px #3f473c40)}
-.app-tag-symbol{width:49%;aspect-ratio:1;background:#45574d;clip-path:polygon(50% 1%,73% 30%,63% 30%,87% 58%,73% 58%,97% 83%,58% 83%,58% 99%,42% 99%,42% 83%,3% 83%,27% 58%,13% 58%,37% 30%,27% 30%)}
-.app-tag-metal img:not([hidden]) + .app-tag-symbol{display:none}
-:root[data-theme=night] .app-tag-metal{background:repeating-linear-gradient(106deg,#fff1 0 1px,transparent 1px 3px),linear-gradient(122deg,#77817b,#c4cec3 56%,#9ca79d 76%,#65766f)}
-.app-tag:is(:hover,[aria-expanded=true]) .app-tag-metal{filter:brightness(1.12)}
+/* A carving in the bark, with a slightly larger touch target. */
+.app-tag{
+  --tag-width:24px;--tag-hit-width:var(--tag-width);--tag-tilt:0rad;--tag-swap:85ms;--tag-bark:#493b30;
+  position:absolute;z-index:1;inset:0 auto auto 0;translate:-50% -50%;
+  width:max(24px,var(--tag-hit-width));height:max(28px,calc(var(--tag-hit-width) * 1.56));
+  margin:0;padding:0;border:0;background:transparent;cursor:pointer;
+  transition:opacity .18s ease,display .18s allow-discrete
+}
+.app-tag[hidden]{display:none;opacity:0}
+@starting-style{.app-tag:not([hidden]){opacity:0}}
+.app-tag[data-glint]{--tag-hit-width:0px;--tag-swap:150ms}
+.app-tag-carving{
+  --tag-sapwood:#d8ae78;
+  --tag-cut-light:color-mix(in srgb,var(--tag-sapwood) 52%,var(--tag-bark));
+  --tag-cut-shadow:color-mix(in srgb,var(--tag-bark),#26180e);
+  --tag-reveal:210ms;
+  position:absolute;inset:50% auto auto 50%;translate:-50% -50%;rotate:var(--tag-tilt);
+  box-sizing:border-box;width:var(--tag-width);aspect-ratio:1;
+  display:grid;place-items:center;isolation:isolate
+}
+.app-tag-carving::before{
+  content:"";
+  position:absolute;inset:-28% 0;z-index:-1;pointer-events:none;
+  clip-path:polygon(
+    2% 61%,7% 46%,9% 34%,14% 31%,17% 20%,23% 28%,28% 25%,
+    33% 9%,37% 8%,39% 19%,44% 16%,49% 0%,54% 5%,60% 24%,
+    66% 26%,70% 16%,74% 21%,80% 34%,88% 28%,92% 30%,96% 43%,
+    95% 53%,100% 65%,96% 80%,92% 82%,88% 92%,82% 88%,77% 79%,
+    71% 95%,67% 96%,63% 88%,58% 91%,52% 98%,46% 89%,41% 87%,
+    36% 100%,29% 94%,26% 82%,21% 87%,16% 78%,11% 81%,7% 72%,4% 73%
+  );
+  background:
+    radial-gradient(ellipse at 48% 50%,color-mix(in srgb,var(--tag-tint,transparent) 13%,transparent),transparent 67%),
+    linear-gradient(180deg,#53331967,transparent 20% 79%,#6b45273d),
+    linear-gradient(94deg,transparent 8%,#57381842 15%,transparent 20% 31%,#85592b30 36%,transparent 40% 71%,#69401c43 76%,transparent 82%),
+    repeating-linear-gradient(87deg,transparent 0 2.7px,#774a291f 3.1px 3.7px,transparent 4.1px 6.8px),
+    linear-gradient(102deg,
+      color-mix(in srgb,var(--tag-bark) 55%,var(--tag-sapwood)) 0%,
+      var(--tag-sapwood) 23%,
+      color-mix(in srgb,var(--tag-bark) 22%,var(--tag-sapwood)) 82%,
+      color-mix(in srgb,var(--tag-bark) 46%,var(--tag-sapwood))
+    )
+}
+/* Short scores beyond the cut edge catch light on one side of the grain. */
+.app-tag-carving::after{
+  --tag-score:radial-gradient(ellipse closest-side,var(--tag-cut-light) 12%,transparent);
+  --tag-groove:radial-gradient(ellipse closest-side,var(--tag-cut-shadow) 20%,transparent);
+  content:"";
+  position:absolute;inset:-46% -12%;z-index:-2;pointer-events:none;
+  background:
+    var(--tag-score) 13% 26% / 3.8% 25% no-repeat,
+    var(--tag-groove) 10% 28% / 4.3% 26% no-repeat,
+    var(--tag-score) 28% 9% / 2.6% 16% no-repeat,
+    var(--tag-score) 65% 5% / 3% 18% no-repeat,
+    var(--tag-groove) 67% 7% / 3% 19% no-repeat,
+    var(--tag-score) 86% 25% / 3.2% 22% no-repeat,
+    var(--tag-score) 93% 73% / 3.4% 21% no-repeat,
+    var(--tag-groove) 95% 74% / 3.2% 22% no-repeat,
+    var(--tag-score) 77% 94% / 2.6% 14% no-repeat,
+    var(--tag-score) 31% 98% / 3.3% 17% no-repeat,
+    var(--tag-score) 14% 74% / 3.2% 14% no-repeat
+}
+:root[data-theme=night] .app-tag-carving{--tag-sapwood:#ad8d69}
+.app-tag-carving img{
+  width:91%;aspect-ratio:1;object-fit:contain;rotate:calc(0rad - var(--tag-tilt));
+  filter:grayscale(.65) contrast(1.05);mix-blend-mode:multiply;
+  mask-image:radial-gradient(closest-side,#000 72%,transparent 106%)
+}
+.app-tag-symbol{width:65%;aspect-ratio:1;background:#5d4028;clip-path:polygon(50% 1%,73% 30%,63% 30%,87% 58%,73% 58%,97% 83%,58% 83%,58% 99%,42% 99%,42% 83%,3% 83%,27% 58%,13% 58%,37% 30%,27% 30%)}
+.app-tag-carving img:not([hidden]) + .app-tag-symbol{display:none}
+.app-tag:is(:hover,[aria-expanded=true]) .app-tag-carving{filter:brightness(1.12)}
 .app-tag:focus-visible{outline:0}
-.app-tag:focus-visible .app-tag-metal{outline:2px solid var(--accent);outline-offset:3px}
-.app-tag-glint{display:none;position:absolute;inset:0;place-items:center;border-radius:50%;background:radial-gradient(ellipse at center,#f7c76a77 0%,#edaa4033 38%,transparent 72%);filter:drop-shadow(0 0 1px #49341e);pointer-events:none}
-.app-tag[data-glint] .app-tag-metal{visibility:hidden}
-.app-tag[data-glint] .app-tag-glint{display:grid}
-.app-tag-glint::before,.app-tag-glint::after{content:"";grid-area:1/1;aspect-ratio:1;clip-path:polygon(50% 0,62% 36%,100% 50%,62% 64%,50% 100%,38% 64%,0 50%,38% 36%);background:radial-gradient(circle,#fffef3 16%,#ffebae 45%,#f5bd60 83%)}
-.app-tag-glint::before{width:17px;animation:app-tag-shine 3.8s ease-in-out infinite}
-.app-tag-glint::after{width:7px;translate:8px -8px;opacity:.6;animation:app-tag-twinkle 3.8s ease-in-out infinite}
-@keyframes app-tag-shine{0%,32%,100%{scale:.78}12%{scale:1.18}}
-@keyframes app-tag-twinkle{0%,38%,100%{scale:.4;opacity:.25}18%{scale:1.2;opacity:1}}
-.app-tag[data-glint]:is(:hover,[aria-expanded=true]) .app-tag-glint{filter:drop-shadow(0 0 2px #fff1b4) brightness(1.12)}
+.app-tag:focus-visible .app-tag-carving{outline:2px solid var(--accent);outline-offset:3px}
+.app-tag-glint{display:grid;position:absolute;inset:0;place-items:center;border-radius:50%;background:radial-gradient(circle,#efd094ad 0 1px,#efd09435 2.5px,transparent 5px);pointer-events:none}
+/* Swap visibility when the outgoing marker has finished fading. */
+.app-tag-carving,.app-tag-glint{
+  visibility:visible;
+  transition:
+    opacity var(--tag-reveal,135ms) ease-out var(--tag-swap),
+    scale var(--tag-reveal,135ms) var(--ease-out) var(--tag-swap),
+    visibility 0s var(--tag-swap),
+    filter .16s ease
+}
+.app-tag[data-glint] .app-tag-carving,.app-tag:not([data-glint]) .app-tag-glint{
+  visibility:hidden;
+  opacity:0;
+  transition:opacity var(--tag-swap) ease,scale var(--tag-swap) ease,visibility 0s var(--tag-swap),filter .16s ease
+}
+.app-tag[data-glint] .app-tag-carving{scale:.88}
+.app-tag-glint > span{
+  grid-area:1/1;
+  width:10px;height:13px;opacity:0;
+  clip-path:polygon(50% 0,61% 39%,100% 50%,61% 61%,50% 100%,39% 61%,0 50%,39% 39%);
+  background:radial-gradient(ellipse,#fff6df 15%,#e0b370 79%);
+  animation:app-tag-shine 7.2s ease-in-out infinite
+}
+.app-tag-glint > span:first-child{width:7px;height:9px;translate:-5px 4px}
+.app-tag-glint > span:nth-child(2){animation-delay:-2.4s}
+.app-tag-glint > span:last-child{width:6px;height:8px;translate:6px -5px;animation-delay:-4.8s}
+.app-tag:not([data-glint]) .app-tag-glint > span{animation-play-state:paused}
+@keyframes app-tag-shine{
+  0%,100%{opacity:0;scale:.72}
+  50%{opacity:.85;scale:1}
+}
+.app-tag[data-glint]:is(:hover,[aria-expanded=true]) .app-tag-glint{filter:brightness(1.25)}
 .app-tag[data-glint]:focus-visible .app-tag-glint{outline:2px solid var(--accent);outline-offset:2px}
-@media(prefers-reduced-motion:reduce){.app-tag-glint::before,.app-tag-glint::after{animation:none}}
+@media(prefers-reduced-motion:reduce){.app-tag-glint > span{animation:none}}
 .app-tag-info{position:fixed;inset:auto;margin:0;box-sizing:border-box;width:238px;overflow:auto;padding:15px 16px 14px;border:1px solid var(--line);border-radius:13px;background:var(--paper-2);color:var(--ink);box-shadow:0 4px 8px -5px color-mix(in srgb,var(--shade) 35%,transparent),0 18px 44px -14px color-mix(in srgb,var(--shade) 55%,transparent);font-family:var(--sans);cursor:default}
 .app-tag-info:not([data-positioned]){opacity:0;pointer-events:none}
 .app-tag-info h2{margin:0 24px 0 0;font-size:18px;font-weight:650;line-height:1.2;overflow-wrap:anywhere}
@@ -349,13 +432,12 @@ button.crumb{cursor:pointer}
 button.crumb:active{transform:scale(.97)}
 @media(hover:hover){button.crumb:hover{background:var(--hover);color:var(--ink)}}
 .crumb.here{color:var(--ink);font-weight:500}
-/* Switch journeys from the fitted tree. */
-.crumb-state{max-width:100%;appearance:none;-webkit-appearance:none;border:0;margin:0;padding:1px 16px 1px 4px;border-radius:5px;font:inherit;color:inherit;cursor:pointer;background:var(--chevron) no-repeat right 3px center/9px 6px;transition:background-color .15s ease}
+/* Person and state in the sitemap trail and above an open page. */
+.crumb-pickers{display:flex;align-items:center;gap:4px;min-width:0;max-width:240px;color:var(--ink);font-size:13px;font-weight:500}
+.crumb-person{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding-left:4px}
+.crumb-state{min-width:0;max-width:100%;appearance:none;-webkit-appearance:none;border:0;margin:0;padding:5px 16px 5px 4px;border-radius:5px;font:inherit;color:inherit;text-overflow:ellipsis;cursor:pointer;background:var(--chevron) no-repeat right 3px center/9px 6px;transition:background-color .15s ease}
 .crumb-state:hover,.crumb-state:focus-visible{background-color:var(--hover)}
-.crumb.here:has(.crumb-state){overflow:visible}
 .sep{flex:none;width:12px;height:12px;fill:none;stroke:var(--muted);stroke-width:1.4;stroke-linecap:round;stroke-linejoin:round;opacity:.7}
-.crumb .mid{margin:0 .28em 0 .12em}
-.where .crumb{max-width:240px}
 /* The trail on the tree, beside the Changes button. */
 .trail{display:flex;align-items:center;gap:6px;min-width:0;height:36px;padding:0 10px 0 4px;border:1px solid var(--line);border-radius:999px;background:var(--panel);box-shadow:0 8px 20px -14px color-mix(in srgb,var(--shade) 60%,transparent);opacity:0;transform:translateX(-8px);visibility:hidden;transition:opacity .22s ease,transform .26s var(--ease-out),visibility 0s linear .26s}
 .trail.on{opacity:1;transform:none;visibility:visible;transition:opacity .26s ease .08s,transform .32s var(--ease-out) .08s,visibility 0s}
@@ -455,7 +537,6 @@ kbd{font:10px ui-monospace,Menlo,monospace;border:1px solid var(--line);border-b
 .pt.quiet .tag{opacity:0;transform:translateY(-50%) translateX(-4px)}
 .pt.left.quiet .tag{transform:translateY(-50%) translateX(4px)}
 .pt.dim{opacity:.28}
-.on-route .pt:not(.quiet,.route-preview,:focus-visible) .tag{opacity:.35}
 .on-route .pt.route-preview.dim{opacity:1}
 .pt.selected{z-index:2}
 /* A hovered or focused label paints over the others; while it is hovered
@@ -665,7 +746,6 @@ kbd{font:10px ui-monospace,Menlo,monospace;border:1px solid var(--line);border-b
   .toggles .trail{height:38px;box-shadow:none;background:transparent;border-color:transparent;padding-left:0}
   .toggles .trail .crumb{font-size:13px;padding:8px 10px}
   .toggles .trail .crumb.up{border:1px solid var(--line);background:var(--panel);padding:7px 12px}
-  .where .crumb{max-width:34vw;font-size:13px}
   .replay-head{padding-left:0}
   .close{display:block}
   .panel.right > .close{position:absolute;z-index:2;top:14px;right:12px;width:32px;height:32px;margin:0;background:var(--panel)}

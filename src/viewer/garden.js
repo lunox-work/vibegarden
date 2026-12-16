@@ -225,30 +225,36 @@ function choosePerson(p) {
 function worldTransform() {
   ctx.setTransform(cam.k * DPR, 0, 0, -cam.k * DPR, (W / 2 - cam.x * cam.k) * DPR, (H / 2 + cam.y * cam.k) * DPR);
 }
+// The top, earth underneath it, and uneven lip of a raised piece of turf.
+function turfShape(rx, ry, thick, rnd) {
+  const top = new Path2D();
+  top.ellipse(0, 0, rx, ry, 0, 0, TAU);
+  // The near half's side, from the right edge round the front to the left
+  const side = new Path2D();
+  side.ellipse(0, 0, rx, ry, 0, 0, -Math.PI, true);
+  side.lineTo(-rx, -thick);
+  side.ellipse(0, -thick, rx, ry, 0, -Math.PI, 0, false);
+  side.closePath();
+  // The turf's edge, uneven where it hangs over the soil
+  const sod = new Path2D(), n = 64, drop = thick * 0.24;
+  sod.ellipse(0, 0, rx, ry, 0, 0, -Math.PI, true);
+  for (let i = n; i >= 0; i--) {
+    const th = -Math.PI * (i / n), m = -Math.PI * ((i + 0.5) / n);
+    const x = Math.cos(th) * rx, y = Math.sin(th) * ry, mx = Math.cos(m) * rx, my = Math.sin(m) * ry;
+    if (i === n) sod.lineTo(x, y - drop);
+    else sod.quadraticCurveTo(mx, my - drop * (1.25 + rnd() * 0.7), x, y - drop * (0.8 + rnd() * 0.3));
+  }
+  sod.closePath();
+  return { rx, ry, thick, top, side, sod };
+}
+
 // The lawn's shapes, laid out once for its size; gradients made again when
 // the palette moves
 function lawnOf() {
   const g = garden;
   if (g.lawn) return g.lawn;
   const L = g.lawnR, rnd = mulberry32(hash(`lawn:${graph.name}`));
-  const top = new Path2D();
-  top.ellipse(0, 0, L, L * ISO, 0, 0, TAU);
-  // The near half's side, from the right edge round the front to the left
-  const side = new Path2D(), T = g.thick;
-  side.ellipse(0, 0, L, L * ISO, 0, 0, -Math.PI, true);
-  side.lineTo(-L, -T);
-  side.ellipse(0, -T, L, L * ISO, 0, -Math.PI, 0, false);
-  side.closePath();
-  // The turf's edge, uneven where it hangs over the soil
-  const sod = new Path2D(), n = 64, drop = T * 0.24;
-  sod.ellipse(0, 0, L, L * ISO, 0, 0, -Math.PI, true);
-  for (let i = n; i >= 0; i--) {
-    const th = -Math.PI * (i / n), m = -Math.PI * ((i + 0.5) / n);
-    const x = Math.cos(th) * L, y = Math.sin(th) * L * ISO, mx = Math.cos(m) * L, my = Math.sin(m) * L * ISO;
-    if (i === n) sod.lineTo(x, y - drop);
-    else sod.quadraticCurveTo(mx, my - drop * (1.25 + rnd() * 0.7), x, y - drop * (0.8 + rnd() * 0.3));
-  }
-  sod.closePath();
+  const surface = turfShape(L, L * ISO, g.thick, rnd);
   // Pools of light and shade, laid flat on the lawn, kept off its edge.
   // They and the grass are kept in the lawn's own coordinates (gx across,
   // gz towards the viewer at a lens of 0), drawn once from the lawn's seed,
@@ -292,7 +298,7 @@ function lawnOf() {
     const th = (i + rnd()) / 40 * TAU, rr = g.R + (rnd() < 0.5 ? -1 : 1) * g.h * (0.36 + rnd() * 0.12);
     if (rnd() < 0.55) tuft(...polar(th, rr), g.h * (0.08 + rnd() * 0.05));
   }
-  return (g.lawn = { top, side, sod, pools, flecks, tufts, grassA: null, poolsK: -1 });
+  return (g.lawn = { ...surface, pools, flecks, tufts, grassA: null, poolsK: -1 });
 }
 // A point in the lawn's own coordinates as the lens sees it now
 function lensProject(gx, gz) {
@@ -324,36 +330,50 @@ function lawnGrass(lawn) {
   Object.assign(lawn, { blades, fleckPaths: flecks, shade });
   return lawn;
 }
-function drawLawn() {
-  const g = garden, L = g.lawnR, T = g.thick, lawn = lawnOf(), px = 1 / cam.k;
-  ctx.save();
-  worldTransform();
+function drawTurfSurface({ rx, ry, thick, top, side, sod }, soft = 0) {
   // The shadow on the paper, soft, to the left and under
   ctx.save();
-  ctx.translate(-L * 0.035, -T * 1.25);
-  ctx.scale(1, ISO);
-  const sh = ctx.createRadialGradient(0, 0, L * 0.9, 0, 0, L * 1.07);
-  sh.addColorStop(0, col("liftShadow", 0.9)); sh.addColorStop(0.5, col("liftShadow", 0.45)); sh.addColorStop(1, col("liftShadow", 0));
+  ctx.translate(-rx * 0.035, -thick * 1.25);
+  ctx.scale(1, ry / rx);
+  const sh = ctx.createRadialGradient(0, 0, rx * 0.9, 0, 0, rx * 1.07);
+  sh.addColorStop(0, col("liftShadow", 0.9 * (1 - soft))); sh.addColorStop(0.5, col("liftShadow", 0.45 * (1 - soft))); sh.addColorStop(1, col("liftShadow", 0));
   ctx.fillStyle = sh;
-  ctx.beginPath(); ctx.arc(0, 0, L * 1.07, 0, TAU); ctx.fill();
+  ctx.beginPath(); ctx.arc(0, 0, rx * 1.07, 0, TAU); ctx.fill();
   ctx.restore();
   // Soil round the near half, the side facing right lit, darker low down
-  const soil = ctx.createLinearGradient(-L, 0, L, 0);
+  const soil = ctx.createLinearGradient(-rx, 0, rx, 0);
   soil.addColorStop(0, col("bedSide")); soil.addColorStop(0.55, col("bedSide")); soil.addColorStop(1, col("bedSideLit"));
-  ctx.fillStyle = soil; ctx.fill(lawn.side);
+  ctx.fillStyle = soil; ctx.fill(side);
   ctx.save();
-  ctx.clip(lawn.side);
-  ctx.translate(0, -T * 0.55);
+  ctx.clip(side);
+  ctx.translate(0, -thick * 0.55);
   ctx.fillStyle = col("bedDeep");
-  ctx.beginPath(); ctx.ellipse(0, -T, L, L * ISO, 0, -Math.PI, 0); ctx.lineTo(L, -T * 3); ctx.lineTo(-L, -T * 3); ctx.closePath(); ctx.fill();
+  ctx.beginPath(); ctx.ellipse(0, -thick, rx, ry, 0, -Math.PI, 0); ctx.lineTo(rx, -thick * 3); ctx.lineTo(-rx, -thick * 3); ctx.closePath(); ctx.fill();
   ctx.restore();
-  const turf = ctx.createLinearGradient(-L, 0, L, 0);
+  const turf = ctx.createLinearGradient(-rx, 0, rx, 0);
   turf.addColorStop(0, col("turf")); turf.addColorStop(0.55, col("turf")); turf.addColorStop(1, col("turfLit"));
-  ctx.fillStyle = turf; ctx.fill(lawn.sod);
+  ctx.fillStyle = turf; ctx.fill(sod);
   // The lawn, lighter at the back
-  const lawnFill = ctx.createLinearGradient(0, L * ISO, 0, -L * ISO);
+  if (soft > 0) {
+    ctx.save();
+    ctx.scale(1, ry / rx);
+    const fill = ctx.createRadialGradient(0, 0, rx * 0.55, 0, 0, rx);
+    fill.addColorStop(0, col("bedTop"));
+    fill.addColorStop(0.82, col("bedTop", 1 - 0.1 * soft));
+    fill.addColorStop(1, col("bedTop", 1 - soft));
+    ctx.fillStyle = fill;
+    ctx.beginPath(); ctx.arc(0, 0, rx, 0, TAU); ctx.fill();
+    ctx.restore();
+  }
+  ctx.save();
+  ctx.globalAlpha *= 1 - soft;
+  const lawnFill = ctx.createLinearGradient(0, ry, 0, -ry);
   lawnFill.addColorStop(0, col("bedBack")); lawnFill.addColorStop(1, col("bedTop"));
-  ctx.fillStyle = lawnFill; ctx.fill(lawn.top);
+  ctx.fillStyle = lawnFill; ctx.fill(top);
+  ctx.restore();
+}
+function drawLawnDetails(lawn, px) {
+  const g = garden, L = g.lawnR;
   if (lawn.poolsK !== nightK) {
     lawn.poolsK = nightK;
     for (const p of lawn.pools) {
@@ -383,6 +403,13 @@ function drawLawn() {
     ctx.fillStyle = col("lawnDark", 0.45); ctx.fill(lawn.shade);
     for (let i = 0; i < 4; i++) { ctx.fillStyle = col(`grass${i}`); ctx.fill(lawn.blades[i]); }
   }
+}
+function drawLawn() {
+  const lawn = lawnOf(), px = 1 / cam.k;
+  ctx.save();
+  worldTransform();
+  drawTurfSurface(lawn);
+  drawLawnDetails(lawn, px);
   ctx.strokeStyle = col("bedLip"); ctx.lineWidth = 1.2 * px;
   ctx.stroke(lawn.top);
   ctx.restore();
@@ -390,9 +417,9 @@ function drawLawn() {
 // ---------- Drawing ---------------------------------------------------------------------------------
 // The lawn and the people behind the trunk, before the tree; the people in
 // front after it (draw-tree.js)
-function drawGardenBack(now) {
+function drawGardenBack(now, turf = true) {
   stepPeople(now);
-  drawLawn();
+  if (turf) drawLawn();
   for (const p of peopleBy(now, true)) drawPerson(p, now, { lock: false });
   ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
 }

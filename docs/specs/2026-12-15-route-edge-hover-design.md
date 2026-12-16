@@ -1,6 +1,7 @@
 # Follow the links from a route edge
 
 Status: built 15 December 2026 (unreleased).
+Since then: the preview follows the edge under the pointer. A stem highlights its source and end page, and a shared limb highlights the pages its vein carries. Other labels fade away. A pending target retains its dashed vein. Animated trails are reserved for browser-observed links to opened pages.
 
 Hovering a line on the tree shows where its source page can take you. The source and its opened, directly linked destinations light up in blue. Light follows the wood where a destination branches from the source and crosses the crown when the browser saw a link to another branch. The tree brings their labels forward where there is room. Reduced motion shows the same links with steady light.
 

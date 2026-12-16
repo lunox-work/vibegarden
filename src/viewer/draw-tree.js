@@ -111,7 +111,7 @@ function drawTree(now, { quiet = false, ground = true, roots = true, shadow = tr
   // The veins grow in last, behind the wood and the leaves (routes.js)
   const vf = Math.min(fr, veinFront(now));
   if (wood) {
-    drawGroundUnder(now, fr, px);
+    drawGroundUnder(now, fr, px, growth);
     drawLeavesBehind(now, fr, growth);
     drawWood(fr, px, growth);
     drawGroundOver(fr, px);

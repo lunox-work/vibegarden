@@ -63,16 +63,9 @@ function sharedOff() {
     return shot && sprout && (!young || young.has(path)) ? "sapling" : null;
   };
 }
-// A page with no node, label or pointer of its own: one out of this person's
-// reach, and on the tree, a page on a sapling past its first, which stands
-// for the whole sapling until its stone is open (nursery.js). While one
-// is, every page but those on its saplings
-const hushed = (n) => !!n.page.absent || (bedOpenOn(model) ? !inOpenBed(n) : !!n.parent && !n.lie && !!saplingOf(n));
-// Among many saplings on the tree (SAPLING_QUIET), each one's first page has
-// no node and no label at rest: they would stand in a crowd at the trunk's
-// foot. Its young tree is the button, and its label comes with the pointer
-// or the keyboard. Grown on an open stone, it is a tree like any other
-const quietSapling = (n) => !!model.crowd && n.lie?.kind === "sapling" && !inOpenBed(n);
+// Resting seedlings share their plot's button. Once a plot opens, only the
+// pages growing on it get nodes and labels.
+const hushed = (n) => !!n.page.absent || (bedOpenOn(model) ? !inOpenBed(n) : !!saplingOf(n));
 
 // The little turns that make a branch its own come from its path, and in a
 // person's own tree from their journey too (salt). In a move between two
@@ -433,6 +426,7 @@ function buildTree(roleName, shape = null, only = null, whole = false) {
   // Thickest first, so finer wood lies over what it grows from and covers
   // the rounded end of its parent at a fork
   const segments = [...pageSegs, ...limbs].sort((a, b) => b.r0 - a.r0);
+  colorLimbs(segments);
   // Walked wood shades from the colour of what it grows out of into its own
   // over its first third, so a fork shows no seam. Wood not yet walked keeps
   // its dry colour from the very base
@@ -449,7 +443,7 @@ function buildTree(roleName, shape = null, only = null, whole = false) {
 
   const roots = makeRoots(R, rMax, only ? root.path : "");
   let minX = Infinity, maxX = -Infinity, maxY = -Infinity;
-  const m = { empty: false, role: roleName, whole, salt, all, byId, pages, info, linksFrom, root: R, branches, segments, roots, maxArc, rMax, ground, bed: shape ? shape.bed ?? null : ground.bed ?? null, sapling: only ? { id: root.id } : null, crowd: ground.filter((f) => f.lie.kind === "sapling").length > SAPLING_QUIET };
+  const m = { empty: false, role: roleName, whole, salt, all, byId, pages, info, linksFrom, root: R, branches, segments, roots, maxArc, rMax, ground, bed: shape ? shape.bed ?? null : ground.bed ?? null, sapling: only ? { id: root.id } : null };
   // Room round the tips for the leaves (leaves.js), which reach further on a
   // bigger crown
   const pad = 40 * Math.max(1, crownScale(m));

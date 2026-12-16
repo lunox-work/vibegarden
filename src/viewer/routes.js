@@ -4,14 +4,12 @@
 // links to keeps its parent's colour, so a main line runs on, and a
 // side branch is a new line starting from its parent. Each line is a single
 // vein down the middle of the wood, over the leaves; lines never run side
-// by side. A reachable page's own stem carries its line; a limb carries the
-// line that goes on through it to the pages its owner links to: its
-// parent's, when a page beyond it continues that line, else the line of the
-// heaviest such page. A page reached from elsewhere (entry) starts its line
-// a short way up its own stem. Pending pages have a dotted vein. Every page
-// ends in one node at the end of its own stem (drawStops);
-// its label sits level with it (points.js). A hover hides the lines and
-// shows the hovered page's trail instead.
+// by side. A reachable page's own stem carries its line. A shared limb extends
+// the longest uninterrupted line beyond its fork. A page reached from elsewhere
+// (entry) starts its line a short way up its own stem. Pending pages have a
+// dashed vein. Every page ends in one node at the end of its own stem
+// (drawStops), with its label level with it (points.js). A hover hides the
+// lines and shows the hovered page's trail instead.
 // Spec: docs/specs/2026-12-12-tree-marks-design.md
 // Spec: docs/specs/2026-12-13-tree-nodes-design.md
 // Lines and nodes thin as the tree is drawn smaller, so a small tree (a
@@ -47,24 +45,43 @@ function veinFront(now) {
 // the hovered page's way from the ground as a pale vein and its lifted wood
 // (drawHoverTrails, drawHover), so every line fades out with the rest of
 // the tree; the nodes stay, faint (nodeAlpha). A search mutes those that don't match
-const routeAlpha = (n) => (1 - muteA) * (1 - 0.75 * searchDim(n.page)) * (routeHover ? 0.45 : 1);
+const routeAlpha = (n, focused) => (1 - muteA) * (1 - 0.75 * searchDim(n.page)) * (routeHover && !focused ? 0.45 : 1);
 
-// The line a piece of wood carries, or null for none: a limb carries only
-// the lines that go on from its owner, not one that comes in further up
-function lineOf(w) {
-  if (!w.limb) return w.node.routeColor;
-  const owner = w.owner, pages = w.pages.filter((k) => k.routeColor && !k.entry);
-  if (!owner.routeColor || !pages.length) return null;
-  if (pages.some((k) => k.routeColor === owner.routeColor)) return owner.routeColor;
-  return [...pages].sort((a, b) => b.weight - a.weight || a.theta - b.theta)[0].routeColor;
+const continuesOnLimb = (n) => n.routeColor && !n.entry;
+const lineOf = (w) => w.limb ? w.routeColor : w.node.routeColor;
+
+// Work back from the tips. A shared limb takes the colour of the longest
+// solid run leaving it. A page stem adds to a run only in its own colour.
+function colorLimbs(segments) {
+  const lengths = new Map();
+  function runLength(w) {
+    if (lengths.has(w)) return lengths.get(w);
+    let color = w.limb ? null : w.node.routeColor, longest = 0;
+    if (!w.absent && (w.limb ? w.owner.routeColor : color)) {
+      for (const next of w.next) {
+        // A line starting up another stem or on the ground has its own foot.
+        if (next.node?.entry || next.node?.lie) continue;
+        const length = runLength(next);
+        const nextColor = lineOf(next);
+        if (length <= longest || (!w.limb && nextColor !== color)) continue;
+        longest = length;
+        color = nextColor;
+      }
+    }
+    if (w.limb) w.routeColor = color;
+    const length = !w.absent && color ? w.len + longest : 0;
+    lengths.set(w, length);
+    return length;
+  }
+  for (const w of segments) runLength(w);
 }
 
-// A shared limb carries dots if it has no solid line. Prefer the pending
-// page linked from its owner, whose dots carry that owner's route colour.
+// A shared limb carries dashes if it has no solid line. Prefer the pending
+// page linked from its owner, whose dashes carry that owner's route colour.
+const hasPendingVein = (n) => n.page.status !== "observed" && !hushed(n);
 function pendingOn(w) {
-  const pending = (n) => n.page.status !== "observed" && !hushed(n);
-  if (!w.limb) return pending(w.node) ? w.node : null;
-  const pages = w.pages.filter(pending);
+  if (!w.limb) return hasPendingVein(w.node) ? w.node : null;
+  const pages = w.pages.filter(hasPendingVein);
   return pages.find((n) => n.pendingColor) ?? pages[0];
 }
 
@@ -99,7 +116,7 @@ function routeSource(w) {
   for (const [id, links] of model.linksFrom) {
     if (!links.has(n.page.id)) continue;
     const from = model.info.get(id);
-    if (from.reached && !hushed(from) && !quietSapling(from)) return from;
+    if (from.reached && !hushed(from)) return from;
   }
   return n.lie ? null : parent;
 }
@@ -134,7 +151,7 @@ function routeAt(sx, sy) {
     }
     if (dist >= best) continue;
     const source = routeSource(w);
-    if (!source || hushed(source) || quietSapling(source)) continue;
+    if (!source || hushed(source)) continue;
     best = dist;
     hit = { wood: w, source };
   }
@@ -148,14 +165,19 @@ function clearRouteHover() {
   routeHover = null;
   stage.classList.remove("on-route");
 }
-function setRouteHover(source) {
-  if (source === (routeHover?.source ?? null)) return;
+function setRouteHover(edge) {
+  if (edge?.wood === routeHover?.wood && edge?.source === routeHover?.source) return;
   clearRouteHover();
-  if (source) {
-    const ids = model.linksFrom.get(source.page.id) ?? [];
-    const destinations = [...ids].map((id) => model.info.get(id)).filter((n) => n && n !== source && pictured(n.page) && !hushed(n) && !quietSapling(n));
+  if (edge) {
+    const { wood, source } = edge;
+    // A stem ends at one page. A shared limb serves only the pages whose
+    // solid or pending veins run through that piece of wood.
+    const targets = wood.limb ? wood.pages.filter(lineOf(wood) ? continuesOnLimb : hasPendingVein) : [wood.node];
+    const destinations = targets.filter((n) => n !== source && !hushed(n));
+    const links = model.linksFrom.get(source.page.id);
+    const traced = destinations.filter((n) => pictured(n.page) && links?.has(n.page.id));
     const pages = new Set([source, ...destinations]);
-    routeHover = { source, destinations, pages, t0: performance.now() };
+    routeHover = { wood, source, traced, pages, t0: performance.now() };
     for (const n of pages) n.el.classList.add("route-preview");
     stage.classList.add("on-route");
   }
@@ -188,10 +210,10 @@ function routeTrace(source, dest) {
 
 function drawRouteHover(now, px) {
   if (!routeHover) return;
-  const { source, destinations, t0 } = routeHover;
+  const { source, traced, t0 } = routeHover;
   ctx.save();
   ctx.lineCap = "round"; ctx.lineJoin = "round";
-  for (const n of destinations) {
+  for (const n of traced) {
     const pts = routeTrace(source, n), path = polyline(pts);
     ctx.lineCap = "round";
     ctx.strokeStyle = col("flowGlow"); ctx.lineWidth = 5 * px; ctx.stroke(path);
@@ -205,24 +227,48 @@ function drawRouteHover(now, px) {
   ctx.restore();
 }
 
+// Offshoots start under the line that carries on through their fork.
+// A piece can overlie an offshoot at either end, so honour both joins.
+function veinPaintOrder(veins) {
+  const beneath = new Map();
+  for (const [w, { colour }] of veins) {
+    const outgoing = w.next.filter((next) => veins.has(next) && !next.node?.entry && !next.node?.lie);
+    if (outgoing.length < 2) continue;
+    const continuing = outgoing.filter((next) => veins.get(next).colour === colour);
+    if (!continuing.length) continue;
+    const offshoots = outgoing.filter((next) => veins.get(next).colour !== colour);
+    if (!offshoots.length) continue;
+    for (const above of [w, ...continuing]) beneath.set(above, [...(beneath.get(above) ?? []), ...offshoots]);
+  }
+  const order = new Set();
+  function visit(w) {
+    if (order.has(w)) return;
+    for (const under of beneath.get(w) ?? []) visit(under);
+    order.add(w);
+  }
+  for (const w of veins.keys()) visit(w);
+  return order;
+}
+
 // The lines, grown as far as fr, drawn after the leaves
 function drawRoutes(fr, px) {
   if (fr < 0 || muteA >= 1) return;
   // The casing first, all at once, so where veins meet at a fork it does
   // not cut across the vein that was there before
-  const casing = new Path2D(), dotCasing = new Path2D();
-  const veins = [], dotted = [];
+  const casing = new Path2D(), dashCasing = new Path2D();
+  const veins = new Map(), dashed = [];
   for (const n of model.branches) {
     for (const w of [n.segment, ...new Set(n.kids.flatMap((k) => k.limbs))]) {
       const line = lineOf(w), pending = line ? null : pendingOn(w);
       if (!line && !pending) continue;
+      const focused = w === routeHover?.wood;
       const f = grownOf(w, fr), t0 = w === n.segment ? entryT(n, px) : 0;
       if (f <= t0) continue;
       if (pending) {
         const path = new Path2D();
         partCurve(path, w, f);
-        swayAdd(dotCasing, path, n);
-        dotted.push({ n, pending, path });
+        swayAdd(dashCasing, path, n);
+        dashed.push({ n, pending, path, focused });
         continue;
       }
       const widen = 0.35 + 0.65 * smooth(0, 1, f), share = veinShare(w, f, widen);
@@ -230,28 +276,29 @@ function drawRoutes(fr, px) {
       stemPath(path, w, f, widen, 0, share, false, t0);
       stemPath(rim, w, f, widen, 0, Math.min(0.9, share * VEIN_RIM), false, t0);
       swayAdd(casing, rim, n);
-      veins.push([n, line, path]);
+      veins.set(w, { n, colour: line, path, focused });
     }
   }
   ctx.save();
   ctx.globalAlpha = (1 - muteA) * (routeHover ? 0.45 : 1);
   const paper = col("paper", 0.6);
   ctx.fillStyle = paper; ctx.fill(casing);
-  if (dotted.length) {
+  if (dashed.length) {
     const unit = routeZoom() * px, width = 2.4 * unit;
     ctx.lineCap = "round";
-    ctx.setLineDash([0.35 * unit, 5.4 * unit]);
+    ctx.setLineDash([width * 3, 5.4 * unit]);
     ctx.strokeStyle = paper; ctx.lineWidth = width * VEIN_RIM;
-    ctx.stroke(dotCasing);
+    ctx.stroke(dashCasing);
     ctx.lineWidth = width;
-    for (const { n, pending, path } of dotted) {
-      ctx.globalAlpha = routeAlpha(pending);
+    for (const { n, pending, path, focused } of dashed) {
+      ctx.globalAlpha = routeAlpha(pending, focused);
       ctx.strokeStyle = pending.pendingColor ? routeStyle(pending.pendingColor) : col("nodeMuted");
       swayed(n, () => ctx.stroke(path));
     }
   }
-  for (const [n, colour, path] of veins) {
-    ctx.globalAlpha = routeAlpha(n);
+  for (const w of veinPaintOrder(veins)) {
+    const { n, colour, path, focused } = veins.get(w);
+    ctx.globalAlpha = routeAlpha(n, focused);
     ctx.fillStyle = routeStyle(colour);
     swayed(n, () => ctx.fill(path));
   }
@@ -282,7 +329,7 @@ function drawStops(vf, px) {
   ctx.save();
   const r = nodeR();
   const node = (n) => {
-    if (hushed(n) || (quietSapling(n) && n !== hotSec && n !== focusSec)) return;
+    if (hushed(n)) return;
     const s = n.segment;
     const come = vf === Infinity ? 1 : clamp((vf - s.arc1) / 24, 0, 1);
     if (!come) return;
