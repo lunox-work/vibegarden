@@ -19,10 +19,11 @@ import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { availableParallelism, totalmem } from "node:os";
 import { join } from "node:path";
 import { launchBrowser } from "./browser.mjs";
-import { capture, regions, versionAt, viewport, whyNot } from "./change-capture.mjs";
+import { areasOf, capture, shotOf, versionAt, viewport, whyNot } from "./change-capture.mjs";
 import { createPackages } from "./change-packages.mjs";
 import { clearPrepared, comparisonVersions, setupPrint, sweepCopies, withChangeCopy } from "./change-copy.mjs";
 import { createVersionFiles } from "./change-files.mjs";
+import { createShots } from "./change-shot.mjs";
 import { createStore, digest } from "./change-store.mjs";
 import { journeyOrder } from "./journeys.mjs";
 
@@ -112,7 +113,13 @@ export function createChangeHtml({ history, repo, app, out, lanes = lanesHere(),
   }
   const sketching = process.env.VIBEGARDEN_SKETCH !== "0";
   const openedAs = (job, held) => [job.address, job.at, job.who, job.who ? job.journeys : null, held ? "signin" : sketching ? "open" : "visitor"];
-  const keyOf = (job, version, held) => store.key(version.key, ...openedAs(job, held));
+  // Worked out once: every pass of the index asks for them all
+  function keysOf(job, version, held) {
+    const known = (job.keys ??= new Map()), name = `${held ? "signin" : ""} ${version.key}`;
+    if (!known.has(name)) known.set(name, { key: store.key(version.key, ...openedAs(job, held)), page: store.key(...openedAs(job, held)) });
+    return known.get(name);
+  }
+  const keyOf = (job, version, held) => keysOf(job, version, held).key;
 
   // Where a comparison stands with the sign-in now saved: its two sides, or
   // the captures it still needs. tries: how often one that may pass is taken
@@ -123,7 +130,7 @@ export function createChangeHtml({ history, repo, app, out, lanes = lanesHere(),
       const key = keyOf(job, version, held), kept = store.get(key), miss = failed.get(key);
       if (kept && (kept.html || kept.setup === setup)) return kept;
       if (miss && miss.print === (held?.print ?? null) && (!miss.side.retry || miss.tries >= tries(key))) return miss.side;
-      need.push({ key, version, job, held, page: store.key(...openedAs(job, held)) });
+      need.push({ key, version, job, held, page: keysOf(job, version, held).page });
       return null;
     });
     let sides = pair(null);
@@ -237,10 +244,12 @@ export function createChangeHtml({ history, repo, app, out, lanes = lanesHere(),
   const outlined = ([{ html: a }, { html: b }]) => !a || !b || unlike.has(`${a} ${b}`) || store.boxes(a, b) !== null;
   // A kept page as HTML, or null once its files are gone
   const pageOf = (hash) => store.html(hash).catch(async (error) => { if (error.code !== "ENOENT") throw error; await store.drop(hash); return null; });
+  // Each page's picture once, however many comparisons it is in
+  const shots = createShots(async (hash, browser) => { const html = await pageOf(hash); return html === null ? null : shotOf(browser, html); });
   async function outline(browser, [{ html: a }, { html: b }]) {
-    const [before, after] = [await pageOf(a), await pageOf(b)];
-    if (before === null || after === null) return;
-    const areas = await regions(browser, before, after).catch(() => null);
+    const pair = await Promise.all([shots(a, browser), shots(b, browser)]).catch(() => null);
+    if (pair?.includes(null)) return;
+    const areas = pair && areasOf(...pair);
     if (areas) await store.setBoxes(a, b, areas);
     else if (browser.isConnected()) unlike.add(`${a} ${b}`);
   }

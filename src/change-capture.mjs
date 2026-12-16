@@ -7,6 +7,7 @@
 import { contextOptions } from "./browser.mjs";
 import { guardWrites } from "./guard.mjs";
 import { differingAreas } from "./change-regions.mjs";
+import { pixelsOf } from "./change-shot.mjs";
 import { assetName, digest } from "./change-store.mjs";
 import { appContext, walk } from "./routes/files.mjs";
 import { isSource } from "./source-files.mjs";
@@ -295,44 +296,22 @@ export function whyNot(error) {
   return { reason: browserFailed ? "The browser couldn’t finish opening this page." : text.split("\n")[0], ...(signin ? { signin: true } : retry ? { retry: true } : {}) };
 }
 
-// Where two frozen pages differ, as a person looking at their top would see
-export async function regions(browser, before, after) {
+// A frozen page as a person looking at its top would see it
+export async function shotOf(browser, html) {
   const context = await browser.newContext({ ...contextOptions(), viewport });
   try {
     const page = await context.newPage();
-    const pictures = [];
-    for (const side of [before, after]) {
-      // An image's first attribute counts: each is drawn with the page, where
-      // decoding="async" may miss the screenshot even once it is decoded
-      await page.setContent(side.replace(/<img(?=[\s>])/g, '<img loading="eager" decoding="sync"'));
-      // The load event waits for neither a lazy image nor decoding, and one
-      // painted on a single side would be outlined as a change
-      await page.evaluate(() => Promise.race([
-        Promise.all([document.fonts.ready, ...[...document.images].map((image) => { return image.decode().catch(() => {}); })]),
-        new Promise((done) => setTimeout(done, 5000)),
-      ]));
-      const png = await page.screenshot({ animations: "disabled", timeout: 10000 });
-      pictures.push(png.toString("base64"));
-    }
-    await page.goto("about:blank");
-    const pixels = await page.evaluate(async ({ pictures, viewport }) => {
-      const canvas = document.createElement("canvas");
-      Object.assign(canvas, viewport);
-      const context = canvas.getContext("2d", { willReadFrequently: true });
-      const data = [];
-      // Canvas decodes the two PNGs in a fresh document without the app's CSS.
-      for (const png of pictures) {
-        const image = new Image();
-        image.src = "data:image/png;base64," + png;
-        await image.decode();
-        context.drawImage(image, 0, 0);
-        const bytes = context.getImageData(0, 0, viewport.width, viewport.height).data;
-        const chunks = [];
-        for (let i = 0; i < bytes.length; i += 8192) chunks.push(String.fromCharCode(...bytes.subarray(i, i + 8192)));
-        data.push(btoa(chunks.join("")));
-      }
-      return data;
-    }, { pictures, viewport });
-    return differingAreas(...pixels.map((data) => Buffer.from(data, "base64")), viewport.width, viewport.height);
+    // An image's first attribute counts: each is drawn with the page, where
+    // decoding="async" may miss the screenshot even once it is decoded
+    await page.setContent(html.replace(/<img(?=[\s>])/g, '<img loading="eager" decoding="sync"'));
+    // The load event waits for neither a lazy image nor decoding, and one
+    // painted on a single side would be outlined as a change
+    await page.evaluate(() => Promise.race([
+      Promise.all([document.fonts.ready, ...[...document.images].map((image) => { return image.decode().catch(() => {}); })]),
+      new Promise((done) => setTimeout(done, 5000)),
+    ]));
+    return await page.screenshot({ animations: "disabled", timeout: 10000 });
   } finally { await context.close(); }
 }
+// Where two of them differ
+export const areasOf = (before, after) => (before.equals(after) ? [] : differingAreas(pixelsOf(before), pixelsOf(after), viewport.width, viewport.height));
