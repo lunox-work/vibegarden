@@ -20,26 +20,60 @@ const csp = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-
 // on another try
 const stop = (reason, why = {}) => Object.assign(new Error(reason), { why });
 const SIGNIN_PATH = /\/(?:log-?in|sign-?in|auth|sso)\b/i;
+// A file of the packages, from the folder they happen to stand in
+const PACKAGES = /(https?:\/\/[^\s"'()<>/]+)\/@fs\/[^\s"'()<>]*?\/node_modules\//g;
 const SIGNIN_HOST = /(?:^|[.-])(?:accounts?|auth0?|login|signin|sso|clerk|oauth|okta)(?:[.-]|$)/i;
 
-// The document unchanged for a moment, or long enough waited
-const settled = (page) => page.evaluate(() => new Promise((done) => {
-  const began = performance.now();
+// The document unchanged for a moment, or long enough waited. What moves
+// without end (a pulsing shape drawn by a script) doesn't keep it waiting:
+// those elements, with the properties that keep changing, are remembered
+// for the freeze, which lays them at rest
+const ENDLESS = 1500;
+const settled = (page) => page.evaluate((ENDLESS) => new Promise((done) => {
+  const began = performance.now(), moving = new Map();
+  const endless = (window.__vibegardenEndless ??= new Map());
+  const read = (text) => new Map((text ?? "").split(";").map((d) => [d.slice(0, d.indexOf(":")).trim(), d.slice(d.indexOf(":") + 1).trim()]).filter(([k]) => k));
   let last = began;
-  const watch = new MutationObserver(() => { last = performance.now(); });
-  watch.observe(document, { subtree: true, childList: true, attributes: true, characterData: true });
+  const watch = new MutationObserver((records) => {
+    const now = performance.now();
+    for (const { type, attributeName, target, oldValue } of records) {
+      if (type !== "attributes" || attributeName !== "style") { last = now; continue; }
+      let m = moving.get(target);
+      if (!m || now - m.last > 250) moving.set(target, m = { first: now, keys: new Set() });
+      m.last = now;
+      const was = read(oldValue), is = read(target.getAttribute("style"));
+      for (const key of new Set([...was.keys(), ...is.keys()])) if (was.get(key) !== is.get(key)) m.keys.add(key);
+      if (endless.has(target) || now - m.first >= ENDLESS) endless.set(target, new Set([...(endless.get(target) ?? []), ...m.keys]));
+      else last = now;
+    }
+  });
+  watch.observe(document, { subtree: true, childList: true, attributes: true, attributeOldValue: true, characterData: true });
   (function look() {
     const now = performance.now();
-    if (now - last < 300 && now - began < 2500) { setTimeout(look, 50); return; }
+    if (now - last < 300 && now - began < 6000) { setTimeout(look, 50); return; }
     watch.disconnect();
     done();
   })();
-})).catch(() => {});
+}), ENDLESS).catch(() => {});
+
+// Every animation that ends brought to its end, and what the page does then
+// done: one the browser runs changes nothing in the document while it goes,
+// and a library sets the style it ended on a frame or two later
+const atRest = (page) => page.evaluate(async () => {
+  const frame = () => new Promise((done) => { const late = setTimeout(done, 100); requestAnimationFrame(() => { clearTimeout(late); done(); }); });
+  for (let round = 0, still = 0; round < 60 && still < 3; round++) {
+    const going = document.getAnimations().filter((a) => a.playState !== "finished" && a.effect?.getTiming().iterations !== Infinity);
+    for (const animation of going) try { animation.finish(); } catch {}
+    still = going.length ? 0 : still + 1;
+    await frame();
+  }
+}).catch(() => {});
 
 // as: how the page is opened ("sketch", "visitor", "signin"; null for a
 // visitor's own). away(): where the app tried to send the browser, off itself
-async function freeze(page, address, at, { as = null, away = () => null } = {}) {
-  const assets = new Map(), kept = new Map(), receiving = [];
+async function freeze(page, address, at, { as = null, dir = null, away = () => null } = {}) {
+  const assets = new Map(), kept = new Map(), receiving = [], asked = new Set(), own = new URL(address).origin;
+  page.on("request", (request) => { if (request.url().startsWith(`${own}/`)) asked.add(request.url().split("?")[0]); });
   page.on("response", (response) => {
     const type = response.headers()["content-type"]?.split(";")[0];
     if (!/^(image\/|font\/|application\/(?:font|x-font))/.test(type ?? "") || receiving.length >= 1000) return;
@@ -47,8 +81,19 @@ async function freeze(page, address, at, { as = null, away = () => null } = {}) 
       if (body.length <= 2_000_000) assets.set(response.url(), { name: digest(Buffer.concat([Buffer.from(`${type}\n`), body])), type, body });
     }).catch(() => {}));
   });
-  await page.clock.setFixedTime(new Date(Number.isFinite(Date.parse(at)) ? at : "2020-01-01T12:00:00Z"));
-  await page.addInitScript(() => {
+  await page.addInitScript((fixed) => {
+    // The date alone stands still. Playwright's own fixed clock makes the
+    // page's timer coarse too, and an animation library then leaves out a
+    // frame it takes for one it has drawn
+    const Real = Date, format = Object.getOwnPropertyDescriptor(Intl.DateTimeFormat.prototype, "format"), { formatToParts } = Intl.DateTimeFormat.prototype;
+    window.Date = new Proxy(Real, {
+      construct: (target, args, self) => Reflect.construct(target, args.length ? args : [fixed], self),
+      apply: () => new Real(fixed).toString(),
+      get: (target, key) => (key === "now" ? () => fixed : Reflect.get(target, key)),
+    });
+    Real.prototype.constructor = window.Date;
+    Object.defineProperty(Intl.DateTimeFormat.prototype, "format", { ...format, get() { const own = format.get.call(this); return (date = fixed) => own(date); } });
+    Intl.DateTimeFormat.prototype.formatToParts = function (date = fixed) { return formatToParts.call(this, date); };
     let seed = 1;
     Math.random = () => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296);
     // A carousel's or a countdown's timer may or may not fire before the page
@@ -56,7 +101,7 @@ async function freeze(page, address, at, { as = null, away = () => null } = {}) 
     const { setInterval: every, setTimeout: later } = window;
     window.setInterval = (fn, ms, ...args) => (ms >= 1000 ? 0 : every.call(window, fn, ms, ...args));
     window.setTimeout = (fn, ms, ...args) => (ms >= 3000 ? 0 : later.call(window, fn, ms, ...args));
-  });
+  }, Number.isFinite(Date.parse(at)) ? Date.parse(at) : Date.parse("2020-01-01T12:00:00Z"));
   const response = await page.goto(address, { waitUntil: "load", timeout: 12000 });
   if ([401, 403].includes(response?.status())) throw stop(`This version answered HTTP ${response.status()}.`, { signin: true });
   if (!response?.ok()) throw stop("The browser couldn’t open this page.", { retry: true });
@@ -64,20 +109,20 @@ async function freeze(page, address, at, { as = null, away = () => null } = {}) 
   await page.waitForLoadState("networkidle", { timeout: 4000 }).catch(() => {});
   await settled(page);
   const landed = new URL(page.url()).pathname;
-  const asked = new URL(address).pathname, left = away();
+  const wanted = new URL(address).pathname, left = away();
   const { gate, passwords } = await page.evaluate((source) => ({
     gate: new RegExp(source, "i").test(document.body?.innerText ?? ""),
     passwords: [...document.querySelectorAll("input[type=password]")].filter((e) => e.getBoundingClientRect().width > 0).length,
   }), SIGN_IN_GATE.source);
-  if (landed.replace(/\/$/, "") !== asked.replace(/\/$/, "")) {
+  if (landed.replace(/\/$/, "") !== wanted.replace(/\/$/, "")) {
     // Nobody signed in may be sent anywhere, Home as well as a sign-in
-    const nobody = (as === "sketch" || as === "visitor") && !SIGNIN_PATH.test(asked);
+    const nobody = (as === "sketch" || as === "visitor") && !SIGNIN_PATH.test(wanted);
     throw stop(`This version sent the browser to ${landed}.`, { signin: nobody || SIGNIN_PATH.test(landed) || gate || passwords > 0 });
   }
   if (left && (SIGNIN_HOST.test(left.hostname) || SIGNIN_PATH.test(left.pathname))) throw stop(`This version sent the browser to ${left.hostname}.`, { signin: true });
   // A sign-in standing at the page's own address. A password field alone may
   // be a signed-in user's settings, so it counts only where nobody is
-  if (as && !SIGNIN_PATH.test(asked) && (gate || (as === "visitor" && passwords === 1))) throw stop("This version asked for a sign-in.", { signin: true });
+  if (as && !SIGNIN_PATH.test(wanted) && (gate || (as === "visitor" && passwords === 1))) throw stop("This version asked for a sign-in.", { signin: true });
   // Every picture, those further down too: one still on its way would be in
   // the page on one run and not on the next
   await page.evaluate(() => Promise.race([
@@ -85,6 +130,7 @@ async function freeze(page, address, at, { as = null, away = () => null } = {}) 
     new Promise((done) => setTimeout(done, 2900)),
   ]));
   await settled(page);
+  await atRest(page);
   // A version that stopped on an error is no picture of the page: two of
   // them would compare as no change
   const shown = await page.evaluate(() => (document.querySelector("vite-error-overlay") ? "error"
@@ -93,6 +139,15 @@ async function freeze(page, address, at, { as = null, away = () => null } = {}) 
   // It may have needed someone signed in to draw anything
   if (shown === "blank") throw stop("This version showed a blank page.", { signin: as === "sketch" || as === "visitor" });
   const drawn = await page.evaluate(() => {
+    // Nothing of the page's runs from here to the copy
+    for (const [element, keys] of window.__vibegardenEndless ?? []) for (const key of keys) element.style.removeProperty(key);
+    // Laid out afresh: a line measured before its font came in keeps a width
+    // some fraction of a pixel off
+    const { documentElement: page } = document, shown = page.style.display;
+    page.style.display = "none";
+    void page.offsetWidth;
+    page.style.display = shown;
+    void page.offsetWidth;
     for (const animation of document.getAnimations()) {
       if (animation.effect?.getTiming().iterations === Infinity) animation.cancel();
       else try { animation.finish(); } catch {}
@@ -115,6 +170,10 @@ async function freeze(page, address, at, { as = null, away = () => null } = {}) 
     }
     for (let i = 0; i < originals.length; i++) {
       const source = originals[i], copy = copies[i];
+      // In one order, whichever a script set first
+      const said = [...copy.attributes].sort((a, b) => (a.name < b.name ? -1 : 1));
+      for (const attribute of said) copy.removeAttributeNode(attribute);
+      for (const attribute of said) copy.setAttributeNode(attribute);
       if (source.closest(skip)) { copy.remove(); continue; }
       if (source.closest("head")) {
         if (source.tagName !== "HEAD") copy.remove();
@@ -166,11 +225,11 @@ async function freeze(page, address, at, { as = null, away = () => null } = {}) 
     if (!asset) return url;
     kept.set(asset.name, asset);
     return assetName(asset.name);
-  }).replaceAll(origin, "http://app.invalid").replaceAll(new URL(origin).host, "app.invalid");
+  }).replaceAll(PACKAGES, "$1/node_modules/").replaceAll(dir ?? "\0", "").replaceAll(origin, "http://app.invalid").replaceAll(new URL(origin).host, "app.invalid");
   const html = "<!doctype html>" + replaced(drawn.html).replace(/<head[^>]*>/i, (head) =>
     head + `<meta http-equiv="Content-Security-Policy" content="${csp}"><style>${replaced(drawn.rules).replace(/<\/style/gi, "<\\/style")}</style>`);
   if ([...kept.values()].reduce((n, a) => n + a.body.length * 4 / 3, html.length) > 16_000_000) throw new Error("This page is too large to compare.");
-  return { html, assets: kept };
+  return { html, assets: kept, asked: [...asked] };
 }
 
 // The sign-in hook as this revision had it, for a signed-in user's page
@@ -198,12 +257,12 @@ async function holdSignin(context, url, { cookies, storage }) {
 }
 
 // What a version is opened with, read once for each start of it
-export const versionAt = async (url, dir) => ({ url, standIn: await standInAt(dir) });
+export const versionAt = async (url, dir, framework = null) => ({ url, dir, framework, standIn: await standInAt(dir) });
 
-// One page of a running version, as { html, assets, as } or { reason, as,
+// One page of a running version, as { html, assets, asked, as } or { reason, as,
 // signin, retry }. role "guest" for a visitor; held: a saved sign-in to open
 // it with, else it is opened without one
-export async function capture(browser, { url, standIn }, { address, at, role, journeys, held = null }) {
+export async function capture(browser, { url, dir, standIn }, { address, at, role, journeys, held = null }) {
   const stand = role === "guest" || held ? null : standIn;
   // How a signed-in user's page is opened: "sketch", "visitor" or "signin"
   const as = role === "guest" ? null : held ? "signin" : stand ? "sketch" : "visitor";
@@ -224,7 +283,7 @@ export async function capture(browser, { url, standIn }, { address, at, role, jo
       await context.route((target) => target.origin === url.origin && target.pathname === stand.url && !target.search.includes("vibegarden-real"),
         (route) => route.fulfill({ status: 200, contentType: "text/javascript", body }));
     }
-    return { ...await freeze(await context.newPage(), new URL(address, url).href, at, { as, away: () => left }), ...opened };
+    return { ...await freeze(await context.newPage(), new URL(address, url).href, at, { as, dir, away: () => left }), ...opened };
   } catch (error) {
     return { ...opened, ...whyNot(error) };
   } finally { await context?.close().catch(() => {}); }

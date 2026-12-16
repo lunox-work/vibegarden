@@ -19,6 +19,19 @@ function historyReceive(index) {
   const line = $("changesIndex");
   line.hidden = !index;
   line.textContent = index ? `Getting before and after ready: ${index.done} of ${index.total}` : "";
+  if (index) wantChangesShown();
+}
+// The changes on screen, in this journey: the host takes them first. Told
+// again only once they are others
+let changesWantedFirst = "";
+function wantChangesShown() {
+  if (!LIVE?.compare || !isOpen("changesPanel")) return;
+  const list = $("changesList"), frame = list.parentElement.getBoundingClientRect();
+  const ids = [...list.querySelectorAll(".change[data-id]")].filter((li) => { const r = li.getBoundingClientRect(); return r.bottom > frame.top && r.top < frame.bottom; }).map((li) => li.dataset.id);
+  const query = String(new URLSearchParams({ first: ids.join(","), role }));
+  if (!ids.length || query === changesWantedFirst) return;
+  changesWantedFirst = query;
+  fetch(`${LIVE.compare.url}?${query}`, { method: "POST", headers: { "X-Vibegarden-Compare": LIVE.compare.token } }).catch(() => {});
 }
 function reopenChanged(change) {
   if (replay?.change !== change) return;
