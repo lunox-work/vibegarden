@@ -41,23 +41,26 @@ export function pixelsOf(png) {
   return out;
 }
 
-// Pictures taken once and kept while they fit, the ones asked for longest
-// ago let go first
-export function createShots(take, room = 64e6) {
+// What was taken once, kept while it fits, the ones asked for longest ago
+// let go first. good(value): whether it may be given again. Nothing (null)
+// and what failed aren't kept
+export function createKept(take, { room = 64e6, size = (value) => value.length, good = () => true } = {}) {
   const kept = new Map();
   let held = 0;
   const drop = (name) => { held -= kept.get(name)?.size ?? 0; kept.delete(name); };
   return async (name, ...args) => {
-    let shot = kept.get(name);
-    if (shot) { kept.delete(name); kept.set(name, shot); return shot.png; }
-    shot = { size: 0, png: take(name, ...args) };
-    kept.set(name, shot);
+    let one = kept.get(name);
+    if (one && (!one.value || good(one.value))) { kept.delete(name); kept.set(name, one); return one.coming; }
+    if (one) drop(name);
+    one = { size: 0, value: null, coming: take(name, ...args) };
+    kept.set(name, one);
     try {
-      const png = await shot.png;
-      if (kept.get(name) === shot && png) { shot.size = png.length; held += png.length; }
-      else if (!png && kept.get(name) === shot) drop(name);
-      for (const old of [...kept.keys()]) { if (held <= room) break; if (old !== name && kept.get(old).size) drop(old); }
-      return png;
-    } catch (error) { if (kept.get(name) === shot) drop(name); throw error; }
+      const value = one.value = await one.coming;
+      if (kept.get(name) !== one) return value;
+      if (!value) { drop(name); return value; }
+      held += one.size = size(value);
+      for (const [old, { value: there }] of [...kept]) { if (held <= room) break; if (old !== name && there) drop(old); }
+      return value;
+    } catch (error) { if (kept.get(name) === one) drop(name); throw error; }
   };
 }

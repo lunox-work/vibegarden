@@ -63,7 +63,8 @@ const settled = (page) => page.evaluate((ENDLESS) => new Promise((done) => {
 const atRest = (page) => page.evaluate(async () => {
   const frame = () => new Promise((done) => { const late = setTimeout(done, 100); requestAnimationFrame(() => { clearTimeout(late); done(); }); });
   for (let round = 0, still = 0; round < 60 && still < 3; round++) {
-    const going = document.getAnimations().filter((a) => a.playState !== "finished" && a.effect?.getTiming().iterations !== Infinity);
+    // Not those of a shape a script moves without end: each move begins another
+    const going = document.getAnimations().filter((a) => !window.__vibegardenEndless?.has(a.effect?.target) && a.playState !== "finished" && a.effect?.getTiming().iterations !== Infinity);
     for (const animation of going) try { animation.finish(); } catch {}
     still = going.length ? 0 : still + 1;
     await frame();
@@ -262,8 +263,9 @@ export const versionAt = async (url, dir, framework = null) => ({ url, dir, fram
 
 // One page of a running version, as { html, assets, asked, as } or { reason, as,
 // signin, retry }. role "guest" for a visitor; held: a saved sign-in to open
-// it with, else it is opened without one
-export async function capture(browser, { url, dir, standIn }, { address, at, role, journeys, held = null }) {
+// it with, else it is opened without one. outside(): what it asks of other
+// sites (change-outside.mjs)
+export async function capture(browser, { url, dir, standIn }, { address, at, role, journeys, held = null, outside = async () => false }) {
   const stand = role === "guest" || held ? null : standIn;
   // How a signed-in user's page is opened: "sketch", "visitor" or "signin"
   const as = role === "guest" ? null : held ? "signin" : stand ? "sketch" : "visitor";
@@ -273,11 +275,11 @@ export async function capture(browser, { url, dir, standIn }, { address, at, rol
     context = await browser.newContext({ ...contextOptions(), viewport });
     await guardWrites(context, {}, { blocked: [] });
     if (held) await holdSignin(context, url, held);
-    await context.route("**/*", (route) => {
+    await context.route("**/*", async (route) => {
       const request = route.request(), target = new URL(request.url());
       if (request.isNavigationRequest() && !request.frame().parentFrame() && /^https?:$/.test(target.protocol) && target.origin !== url.origin) left = target;
       if ((request.isNavigationRequest() && target.origin !== url.origin) || !["GET", "HEAD", "OPTIONS"].includes(request.method())) return route.abort("blockedbyclient");
-      return route.fallback();
+      if (!await outside(route)) return route.fallback();
     });
     if (stand) {
       const body = standInModule(stand, role, journeys);

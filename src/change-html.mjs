@@ -23,7 +23,8 @@ import { areasOf, capture, shotOf, versionAt, viewport, whyNot } from "./change-
 import { createPackages } from "./change-packages.mjs";
 import { clearPrepared, comparisonVersions, setupPrint, sweepCopies, withChangeCopy } from "./change-copy.mjs";
 import { createVersionFiles } from "./change-files.mjs";
-import { createShots } from "./change-shot.mjs";
+import { createOutside } from "./change-outside.mjs";
+import { createKept } from "./change-shot.mjs";
 import { createStore, digest } from "./change-store.mjs";
 import { journeyOrder } from "./journeys.mjs";
 
@@ -56,7 +57,7 @@ export function addressOf(graph, path, role) {
 // whether the index may work now (no picture pass under way)
 export function createChangeHtml({ history, repo, app, out, lanes = lanesHere(), signin = async () => null, push = () => {}, ready = () => true, packages = process.env.VIBEGARDEN_OLD_PACKAGES === "1" ? createPackages(out) : null }) {
   const token = randomUUID(), dir = join(out, "compare"), store = createStore(dir), versionFiles = createVersionFiles(repo, app);
-  const controller = new AbortController();
+  const outside = createOutside(), controller = new AbortController();
   const { signal } = controller;
   // Captures that failed and aren't kept on disk: key → { side, print, tries }
   const failed = new Map();
@@ -214,7 +215,7 @@ export function createChangeHtml({ history, repo, app, out, lanes = lanesHere(),
               if (!drawn) return;
               const { want, done } = drawn, { job, held } = want;
               if (quiet) await seat();
-              const work = capture(browser, version, { address: job.address, at: job.at, role: job.who ?? "guest", journeys: job.journeys, held }).then((side) => (signal.aborted ? null : keep(want, side, version)));
+              const work = capture(browser, version, { address: job.address, at: job.at, role: job.who ?? "guest", journeys: job.journeys, held, outside }).then((side) => (signal.aborted ? null : keep(want, side, version)));
               taking.set(want.key, work);
               try { await work; } finally { taking.delete(want.key); done(); if (quiet) leave(); }
               kept();
@@ -245,7 +246,7 @@ export function createChangeHtml({ history, repo, app, out, lanes = lanesHere(),
   // A kept page as HTML, or null once its files are gone
   const pageOf = (hash) => store.html(hash).catch(async (error) => { if (error.code !== "ENOENT") throw error; await store.drop(hash); return null; });
   // Each page's picture once, however many comparisons it is in
-  const shots = createShots(async (hash, browser) => { const html = await pageOf(hash); return html === null ? null : shotOf(browser, html); });
+  const shots = createKept(async (hash, browser) => { const html = await pageOf(hash); return html === null ? null : shotOf(browser, html); });
   async function outline(browser, [{ html: a }, { html: b }]) {
     const pair = await Promise.all([shots(a, browser), shots(b, browser)]).catch(() => null);
     if (pair?.includes(null)) return;

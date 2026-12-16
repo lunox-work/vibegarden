@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { deflateSync } from "node:zlib";
-import { createShots, pixelsOf } from "../src/change-shot.mjs";
+import { createKept, pixelsOf } from "../src/change-shot.mjs";
 
 // One line for each way a line is told (PNG's filters 0 to 4)
 function png(width, rows, bytes) {
@@ -28,7 +28,7 @@ test("a picture reads as its pixels, however each line was told, with and withou
 
 test("a picture is taken once while it fits, again once let go, and one that failed isn't kept", async () => {
   const taken = [];
-  const shots = createShots(async (name) => { taken.push(name); if (name === "bad" && taken.length < 3) throw new Error("No"); return name === "gone" ? null : Buffer.alloc(40); }, 100);
+  const shots = createKept(async (name) => { taken.push(name); if (name === "bad" && taken.length < 3) throw new Error("No"); return name === "gone" ? null : Buffer.alloc(40); }, { room: 100 });
   await Promise.all([shots("a"), shots("a")]);
   await assert.rejects(shots("bad"));
   await shots("bad");
