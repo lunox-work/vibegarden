@@ -46,6 +46,7 @@ const PARTS = [
   "selection.js", // choosing a page, switching journeys
   "search.js", // search and its results
   "changes.js", // the app's history down the left of the tree: changes, their prompts and pages
+  "latest.js", // the last change, as a message under the Changes button while the list is closed
   "headline.js", // the footer line
   "live.js", // a live page: snapshots from the event stream, applyGraph
   "dev.js", // working on Vibegarden (VIBEGARDEN_DEVTOOLS=1): timings and resets

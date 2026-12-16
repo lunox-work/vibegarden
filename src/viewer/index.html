@@ -31,9 +31,10 @@
 <p class="app-tag-why" id="appTagWhy"></p>
 <dl><dt>First commit</dt><dd><time id="appTagCommit" hidden></time><span id="appTagUnknown">Unavailable</span></dd></dl>
 </section>
-<nav class="toggles" aria-label="Panels"><button type="button" id="changesToggle" data-panel="changesPanel" aria-controls="changesPanel" aria-expanded="false" title="Show or hide changes" hidden>Changes</button><button type="button" data-panel="detailPanel" aria-controls="detailPanel" aria-expanded="false">Details</button><div class="trail" id="trail" role="navigation" aria-label="Where you are" inert></div></nav>
+<nav class="toggles" aria-label="Panels"><button type="button" id="changesToggle" data-panel="changesPanel" aria-controls="changesPanel" aria-expanded="false" title="Show or hide changes" hidden>Changes<span class="changes-new" id="changesNew" hidden><span></span><span class="sr"> new</span></span></button><button type="button" data-panel="detailPanel" aria-controls="detailPanel" aria-expanded="false">Details</button><div class="trail" id="trail" role="navigation" aria-label="Where you are" inert></div></nav>
+<section class="last-change" id="lastChange" aria-label="Last change" aria-live="polite" hidden></section>
 <aside class="panel left" id="changesPanel" aria-label="Changes">
-<div class="panel-head"><h2 class="changes-title">Changes</h2><button type="button" class="close" data-close="changesPanel" aria-label="Close changes">×</button></div>
+<div class="panel-head"><div><h2 class="changes-title">Changes</h2><p class="changes-hint" id="changesHint"></p></div><button type="button" class="close" data-close="changesPanel" aria-label="Close changes">×</button></div>
 <div class="panel-body"><ol class="changes" id="changesList"></ol></div>
 <form class="compose" id="changesCompose"><textarea id="changesPrompt" rows="1" placeholder="Type a prompt" aria-label="Type a prompt"></textarea><div class="compose-foot"><span class="compose-soon" id="changesSoon">Coming soon</span><button type="submit" class="compose-send" aria-disabled="true" aria-describedby="changesSoon" title="Coming soon">Send</button></div></form>
 </aside>
