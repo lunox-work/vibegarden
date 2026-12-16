@@ -107,6 +107,9 @@ async function localRegistry() {
   const pkgDir = join(work, "pkg", "package"), pkgFile = join(pkgDir, "package.json");
   const pkg = JSON.parse(await readFile(pkgFile, "utf8"));
   pkg.version = version;
+  // It sets up a checkout, with a file the package leaves out, and npm runs it
+  // for a folder it publishes whatever it is told
+  delete pkg.scripts?.prepare;
   await writeFile(pkgFile, `${JSON.stringify(pkg, null, 2)}\n`);
 
   const port = await freePort(), url = `http://127.0.0.1:${port}/`;

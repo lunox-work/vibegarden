@@ -244,3 +244,37 @@ test("a visitor sent to sign in is offered the page as its user; a sign-in that 
   await frame.getByRole("button", { name: "Sign in again" }).waitFor();
   assert.equal(await page.evaluate(() => vibegardenTest.role), "member");
 });
+
+test("each side of a comparison shows as it comes in, stays as it is, and the outlines come last, with nothing moved", async (t) => {
+  const { page } = await viewer(t, () => shown);
+  await page.evaluate(() => {
+    const own = window.fetch;
+    window.fetch = (url, options) => {
+      if (!String(url).includes("/compare?id=")) return own(url, options);
+      const text = new TextEncoder();
+      const body = new ReadableStream({ start(c) {
+        // In pieces of no particular size, as a network gives them
+        window.send = (line, last) => { const bytes = text.encode(JSON.stringify(line) + "\n"); c.enqueue(bytes.slice(0, 9)); c.enqueue(bytes.slice(9)); if (last) c.close(); };
+      } });
+      return Promise.resolve(new Response(body, { headers: { "content-type": "application/x-ndjson; charset=utf-8" } }));
+    };
+  });
+  const frame = await openFirst(page, "guest"), viewport = { width: 1280, height: 800 };
+  await frame.getByText("Opening both versions…").waitFor();
+  const tops = () => frame.locator(".changed-window").evaluateAll((all) => all.map((w) => { const r = w.getBoundingClientRect(); return [Math.round(r.top), Math.round(r.height)]; }));
+  const at = await tops();
+  await page.evaluate((v) => window.send({ part: { viewport: v, after: { html: "<p>New café ☕" } } }), viewport);
+  await frame.getByText("Opening the other version…").waitFor();
+  assert.equal(await frame.locator(".changed-side.waiting figcaption").innerText(), "Before");
+  await frame.locator("iframe").evaluate((f) => { f.mine = true; });
+  assert.deepEqual(await tops(), at);
+  await page.evaluate((v) => window.send({ part: { viewport: v, before: { html: "<p>Old" } } }), viewport);
+  await frame.getByText("Looking for what changed…").waitFor();
+  await page.evaluate((v) => window.send({ status: 200, body: { viewport: v, before: { shown: true }, after: { shown: true }, boxes: [{ x: 8, y: 8, w: 80, h: 24 }] } }, true), viewport);
+  await frame.getByText("Outlines show the visible changes.").waitFor();
+  assert.equal(await frame.locator(".changed-mark").count(), 2);
+  assert.equal(await frame.locator(".changed-side").last().locator("iframe").evaluate((f) => f.mine), true, "not drawn again");
+  assert.equal(await frame.locator(".arriving").count(), 0);
+  assert.deepEqual(await tops(), at);
+  assert.match(await frame.locator("iframe").last().getAttribute("srcdoc"), /café ☕/);
+});

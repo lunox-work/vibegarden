@@ -1,6 +1,6 @@
 # The whole suite, the end-to-end run in it (test/e2e.test.mjs), and the
 # whole run on five apps (test/apps), on every pull request and every push
-# to main.
+# to main, and on a version tag before it is published (release.yml).
 # Specs: docs/specs/2026-12-13-e2e-ci-design.md,
 # docs/specs/2026-12-13-apps-ci-design.md
 name: CI
@@ -9,6 +9,7 @@ on:
   pull_request:
   push:
     branches: [main]
+  workflow_call:
 
 concurrency:
   group: ci-${{ github.ref }}

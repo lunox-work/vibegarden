@@ -1,6 +1,7 @@
 # Behaviour history
 
 Status: built 16 December 2026 (unreleased).
+Since then: examples also run in the background, several at once, and an answer comes in parts ([Ready and as it comes](#ready-and-as-it-comes)).
 
 Changes can show a concrete difference in what an app did. One example gives the same request and starting data to the code before and after a prompt or commit. A comparison says what each did and links the result to the change. A person can replay the example, look up when the outcome changed, and keep either result as the outcome they expect.
 
@@ -20,4 +21,15 @@ Store stable results outside the app, by exact revision contents, runtime and sc
 
 A local live garden can filter Changes to entries matching a named behaviour, including a matched commit with no page. An open entry offers **Behaviour**. Show the example in the app's language and the two outcomes. From there **Find when this changed** checks up to twelve first-parent Git revisions ending at the selected commit or prompt base. Show exact transitions between adjacent comparable revisions. Keep gaps with their reasons and show the range when outcomes on either side differ. Use the same scenario and execution settings across that range. This makes the result a historical reconstruction for that example. Recorded result context stays in this panel, with the existing visual comparison available on the page.
 
-The live host accepts local, token-checked requests for stored scenario IDs and known history entries. It keeps one historical behaviour job active at a time. Saved reports and shared preview hosts have no behaviour actions.
+The live host accepts local, token-checked requests for stored scenario IDs and known history entries. Up to four comparisons may be asked for at once; the same one asked for twice runs once. Saved reports and shared preview hosts have no behaviour actions.
+
+## Ready and as it comes
+
+Up to four examples run side by side, each still in two fresh processes. Before and After are prepared together, and **Find when this changed** checks several revisions at once, newest first.
+
+After the [before and after index](2026-12-16-history-index-design.md), the garden compares every configured example of the changes it matches, newest change first, so opening one only reads what is kept. The person chose this on 16 December 2026: naming an example in the settings is consent to run it on old versions, in the same restricted worker. What the person asks for goes first. `VIBEGARDEN_COMPARE=0` turns it off with the index. An unavailable outcome isn't kept on disk, and is tried once by each garden.
+
+An answer still being worked out comes in parts over the same request (`src/host/parts.mjs`): one JSON line each, the whole last. A page that doesn't ask for parts gets plain JSON.
+
+- A comparison's part has how many examples are done, and the example to show once none still running could take its place. Nothing shown is taken back.
+- A history's part has every row, those still to be checked with no outcome. A transition shows once both its neighbours are known, a range once all between are.

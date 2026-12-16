@@ -8,6 +8,8 @@ const CHANGED_WORDS = {
   again: (user) => `${user}’s sign-in doesn’t open this version.`,
   saved: "Signed in. Opening the changes that needed it again…",
   progress: (done, total) => `Signed in. Opening the changes that needed it again: ${done} of ${total}…`,
+  other: "Opening the other version…",
+  looking: "Looking for what changed…",
   as: { sketch: () => "Opened without a sign-in: the page as built, with none of your data.", visitor: () => "Opened as a visitor.", signin: (user) => `Opened with ${user}’s sign-in.` },
 };
 // The comparisons the host is opening again, from a snapshot
@@ -114,66 +116,86 @@ function renderChangedPage() {
   frame.append(...[changedBy(change)].filter(Boolean), message, grid);
   // One that is ready comes in before this would be read
   setTimeout(() => { if (!message.textContent) message.textContent = "Opening both versions…"; }, 250);
-  // The two frames at once, empty, for one that is still to be opened
-  grid.append(...["Before", "After"].map((label) => {
-    const side = el("figure", "changed-side waiting"), empty = el("div", "changed-window");
+  const user = journeyUser(graph.roles.find((r) => r.name === change.role) ?? { name: change.role });
+  // The two frames at once, empty, for one that is still to be opened. Each
+  // page takes its own's place as it comes in, then the outlines both
+  const figures = {};
+  for (const [name, label] of [["before", "Before"], ["after", "After"]]) {
+    const side = figures[name] = el("figure", "changed-side waiting"), empty = el("div", "changed-window");
     empty.setAttribute("aria-hidden", "true");
-    side.append(el("figcaption", null, label), empty);
-    return side;
-  }));
+    side.append(el("figcaption", null, label));
+    // The room its line on how it was opened will take
+    if (change.role !== "guest") side.append(el("p", "changed-message", "\u00a0"));
+    side.append(empty);
+    grid.append(side);
+  }
+  const put = (name, side, viewport) => {
+    const figure = changeSide(name === "before" ? "Before" : "After", side, viewport, user);
+    figures[name].replaceWith(figure);
+    figures[name] = figure;
+  };
   const query = new URLSearchParams({ id: change.id, path: change.path, role: change.role });
-  fetch(`${LIVE.compare.url}?${query}`, { method: "POST", headers: { "X-Vibegarden-Compare": LIVE.compare.token } })
-    .then(async (response) => {
-      if (!response.ok) throw new Error();
-      const { before, after, viewport, boxes } = await response.json();
+  askInParts(`${LIVE.compare.url}?${query}`, { "X-Vibegarden-Compare": LIVE.compare.token }, (part) => {
+    if (!frame.isConnected) return;
+    for (const name of ["before", "after"]) if (part[name]) put(name, part[name], part.viewport);
+    message.textContent = grid.querySelector(".waiting") ? CHANGED_WORDS.other : CHANGED_WORDS.looking;
+  })
+    .then(({ ok, body }) => {
+      if (!ok) throw new Error();
+      const { before, after, viewport, boxes } = body, sides = { before, after };
       if (!frame.isConnected) return;
-      message.textContent = before.html && after.html
+      // Its HTML came before, and stands
+      const there = (side) => side.html || side.shown;
+      message.textContent = there(before) && there(after)
         ? boxes === null ? "The visible changes couldn’t be highlighted."
           : boxes.length ? "Outlines show the visible changes." : "No visible changes in this view."
         : "Both versions must open to highlight visible changes.";
       const actions = changedActions(change, [before, after]);
       if (actions) grid.before(actions);
       changedSay();
-      grid.replaceChildren(changeSide("Before", before), changeSide("After", after));
-
-      function changeSide(label, side) {
-        const figure = el("figure", "changed-side");
-        const caption = el("figcaption", null, label);
-        if (side.revision) caption.append(el("code", null, side.revision));
-        figure.append(caption);
-        if (side.as && (side.html || side.as === "signin")) figure.append(el("p", "changed-message", CHANGED_WORDS.as[side.as](journeyUser(graph.roles.find((r) => r.name === change.role) ?? { name: change.role }))));
-        if (!side.html) {
-          figure.append(el("p", "changed-message", side.reason));
-          return figure;
-        }
-        const wrap = el("div", "changed-window"), surface = el("div", "changed-surface");
-        const iframe = el("iframe");
-        iframe.title = `${label} the change`;
-        iframe.setAttribute("sandbox", "");
-        iframe.tabIndex = -1;
-        iframe.srcdoc = side.html;
-        surface.style.width = `${viewport.width}px`;
-        surface.style.height = `${viewport.height}px`;
-        surface.append(iframe);
-        for (const { x, y, w, h } of boxes ?? []) {
+      for (const name of ["before", "after"]) {
+        if (!sides[name].shown) put(name, sides[name], viewport);
+        const surface = figures[name].querySelector(".changed-surface");
+        for (const { x, y, w, h } of surface ? boxes ?? [] : []) {
           const mark = el("span", "changed-mark");
           mark.setAttribute("aria-hidden", "true");
           Object.assign(mark.style, { left: `${x}px`, top: `${y}px`, width: `${w}px`, height: `${h}px` });
           surface.append(mark);
         }
-        wrap.append(surface);
-        figure.append(wrap);
-        const resize = new ResizeObserver(() => {
-          if (!figure.isConnected) { resize.disconnect(); return; }
-          const scale = wrap.clientWidth / viewport.width;
-          wrap.style.height = `${viewport.height * scale}px`;
-          surface.style.transform = `scale(${scale})`;
-        });
-        resize.observe(wrap);
-        return figure;
       }
     })
     .catch(() => { message.textContent = "The historical pages couldn’t be opened."; grid.replaceChildren(); });
+}
+function changeSide(label, side, viewport, user) {
+  const figure = el("figure", "changed-side");
+  const caption = el("figcaption", null, label);
+  if (side.revision) caption.append(el("code", null, side.revision));
+  figure.append(caption);
+  if (side.as && (side.html || side.as === "signin")) figure.append(el("p", "changed-message", CHANGED_WORDS.as[side.as](user)));
+  if (!side.html) {
+    figure.append(el("p", "changed-message", side.reason));
+    return figure;
+  }
+  const wrap = el("div", "changed-window arriving"), surface = el("div", "changed-surface");
+  const iframe = el("iframe");
+  iframe.title = `${label} the change`;
+  iframe.setAttribute("sandbox", "");
+  iframe.tabIndex = -1;
+  iframe.onload = () => wrap.classList.remove("arriving");
+  iframe.srcdoc = side.html;
+  surface.style.width = `${viewport.width}px`;
+  surface.style.height = `${viewport.height}px`;
+  surface.append(iframe);
+  wrap.append(surface);
+  figure.append(wrap);
+  const resize = new ResizeObserver(() => {
+    if (!figure.isConnected) { resize.disconnect(); return; }
+    const scale = wrap.clientWidth / viewport.width;
+    wrap.style.height = `${viewport.height * scale}px`;
+    surface.style.transform = `scale(${scale})`;
+  });
+  resize.observe(wrap);
+  return figure;
 }
 
 // Which change this is: who made it and when, its words, and its other pages
