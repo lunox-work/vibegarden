@@ -3,7 +3,8 @@
 // is the same each time
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { readdir, readFile, writeFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
 import { createChangeHtml } from "../src/change-html.mjs";
@@ -175,6 +176,33 @@ test("a change made while the index runs is taken in the same run", async (t) =>
   t.after(() => api.close());
   await api.index(graph);
   assert.deepEqual([...totals], [1, 2]);
+  assert.equal((await readdir(join(out, "compare", "captures"))).length, 4);
+});
+
+test("the folder is cleared with the index stopped and its servers ended, and the next index takes everything again", async (t) => {
+  const { entry, repo } = await site(t, { "src/main.js": main("Old", false) }, { "src/main.js": main("New", false) });
+  const out = await tempFolder(t, "index-clear", {}), graph = { roles: [{ name: "guest" }], nodes: ["/", "/orders"].map((path) => ({ type: "page", role: "guest", path })) };
+  // The index's own waits don't keep a process alive: a host's server does
+  const alive = setInterval(() => {}, 1000);
+  t.after(() => clearInterval(alive));
+  // As in a reset: the garden has no tree, so the index would wait for one
+  let grown = true, taken = () => {};
+  const some = new Promise((done) => { taken = done; });
+  const api = createChangeHtml({ repo, out, lanes: 1, history: async () => ({ changes: [entry] }), ready: () => grown });
+  t.after(() => api.close());
+  const index = api.index(graph), opening = api.compare({ header: api.token, search: new URLSearchParams({ id: "c", path: "/orders", role: "guest" }), graph, onPart: taken }).catch(() => {});
+  await Promise.race([some, opening]);
+  grown = false;
+  await api.clearWith(async () => {
+    assert.deepEqual(await readdir(join(out, "worktrees")), [], "no version left running");
+    await api.index(graph);
+    await rm(out, { recursive: true });
+  });
+  await Promise.all([index, opening]);
+  assert.ok(!existsSync(out), "nothing is written after it");
+  assert.equal(api.indexing, null);
+  grown = true;
+  await api.index(graph);
   assert.equal((await readdir(join(out, "compare", "captures"))).length, 4);
 });
 

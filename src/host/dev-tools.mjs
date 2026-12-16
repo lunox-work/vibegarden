@@ -69,15 +69,26 @@ export function createDevTools({ garden, out, push = () => {}, labDir = process.
   const lab = labDir && existsSync(join(labDir, "lab.json")) ? resolve(labDir) : null;
   const historyScript = join(CHECKOUT, "scripts", "lab", "history.mjs");
   // The lab's own tasks, on a timeline of their own
-  let tasks = null, busy = null;
+  let tasks = null, busy = null, failure = null;
   const step = (id, label, opts = {}) => timelineStep(tasks, id, label, { ...opts, onChange: push });
   const pin = () => { try { return JSON.parse(readFileSync(join(lab, "lab.json"), "utf8")).pin; } catch { return null; } };
 
   async function clearOutput(addStep) {
-    const s = addStep("clear", "Removing Vibegarden's output", { detail: out.replace(homedir(), "~") });
-    const { files, bytes } = await measure(out);
-    await clearWith(() => rm(out, { recursive: true, force: true }));
-    s.done(`${files} files, ${size(bytes)}`);
+    const stopping = addStep("stop-changes", "Stopping the comparisons of changes");
+    await clearWith(async () => {
+      stopping.done();
+      const s = addStep("clear", "Removing Vibegarden's output", { detail: out.replace(homedir(), "~") });
+      const { files, bytes } = await measure(out);
+      // Something else may still write there (git, another garden): tried
+      // again, then said, and the garden grows all the same
+      try {
+        await rm(out, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+        s.done(`${files} files, ${size(bytes)}`);
+      } catch (error) {
+        s.done(`failed: ${error.message}`);
+        failure = `Couldn't remove all of ${out.replace(homedir(), "~")}: ${error.message}`;
+      }
+    });
   }
   async function clearPictures(addStep) {
     const s = addStep("clear", "Removing the garden's own pictures");
@@ -133,8 +144,9 @@ export function createDevTools({ garden, out, push = () => {}, labDir = process.
       if (refused) return { status: 400, body: { ok: false, message: refused } };
       busy = "starting from zero";
       // Answered once the old output is gone; the garden then grows on its own
-      try { await garden.reset({ kind: "zero", clean: clearOutput }).catch(() => {}); } finally { busy = null; }
-      return { status: 200, body: { ok: true } };
+      failure = null;
+      try { await garden.reset({ kind: "zero", clean: clearOutput }); } catch (error) { failure ??= `Couldn't start from zero: ${error.message}`; } finally { busy = null; }
+      return failure ? { status: 500, body: { ok: false, message: failure } } : { status: 200, body: { ok: true } };
     }
     if (action === "restart") {
       busy = "restarting the garden";

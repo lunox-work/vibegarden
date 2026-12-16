@@ -38,6 +38,12 @@ const NO_ADDRESS = "The browser has no concrete address for this page.";
 // of the change, when a saved sign-in may have run out
 export const clockOf = (at) => (Number.isFinite(Date.parse(at)) ? `${new Date(at).toISOString().slice(0, 7)}-01T12:00:00.000Z` : null);
 const pause = (ms) => new Promise((done) => { setTimeout(done, ms).unref?.(); });
+// Every one has ended before the first failure is passed on: what they work in
+// can go then
+async function allEnded(work) {
+  const broken = (await Promise.allSettled(work)).find((one) => one.status === "rejected");
+  if (broken) throw broken.reason;
+}
 const opened = (sides) => sides.filter((side) => side.html).length;
 
 // Where a page is opened: a pattern's (/blog/:slug) at an address the garden
@@ -57,8 +63,12 @@ export function addressOf(graph, path, role) {
 // whether the index may work now (no picture pass under way)
 export function createChangeHtml({ history, repo, app, out, lanes = lanesHere(), signin = async () => null, push = () => {}, ready = () => true, packages = process.env.VIBEGARDEN_OLD_PACKAGES === "1" ? createPackages(out) : null }) {
   const token = randomUUID(), dir = join(out, "compare"), store = createStore(dir), versionFiles = createVersionFiles(repo, app);
-  const outside = createOutside(), controller = new AbortController();
-  const { signal } = controller;
+  const outside = createOutside();
+  // Stops all that is under way. A new one once the folder was cleared (clearWith)
+  let controller = new AbortController(), { signal } = controller;
+  // The folder being cleared, or null; and the comparisons being answered
+  let clearing = null, closed = false;
+  const answering = new Set();
   // Captures that failed and aren't kept on disk: key → { side, print, tries }
   const failed = new Map();
   // Each being taken now, so nobody takes it twice
@@ -208,7 +218,7 @@ export function createChangeHtml({ history, repo, app, out, lanes = lanesHere(),
       try {
         await withChangeCopy({ repo, app, out, signal, version: start.want.version, quiet, packages, lane: lane ?? `opened${place}` }, async (url, folder, framework) => {
           const version = await versionAt(url, folder, framework);
-          const round = () => Promise.all(Array.from({ length: Math.min(TABS, queue.length + 1) }, async () => {
+          const round = () => allEnded(Array.from({ length: Math.min(TABS, queue.length + 1) }, async () => {
             for (;;) {
               const drawn = next ?? await draw();
               next = null;
@@ -274,7 +284,7 @@ export function createChangeHtml({ history, repo, app, out, lanes = lanesHere(),
       for (let round = 0; now.need.length && round < 3; round++) {
         browser ??= await launchBrowser({ installs: false }).catch(() => null);
         if (!browser) { const reason = "The browser for historical pages is unavailable."; return { sides: [{ reason }, { reason }], boxes: null }; }
-        await Promise.all(byVersion(now.need).map((wanted) => takeVersion(browser, wanted, { kept: tell })));
+        await allEnded(byVersion(now.need).map((wanted) => takeVersion(browser, wanted, { kept: tell })));
         now = look(job, held, tries);
       }
       const sides = now.sides.map((s) => s ?? { reason: "The browser couldn’t finish opening this page.", retry: true });
@@ -449,6 +459,7 @@ export function createChangeHtml({ history, repo, app, out, lanes = lanesHere(),
   }
   // The tree has its leaves, or the graph or the history moved on
   function index(graph) {
+    if (closed || clearing) return Promise.resolve();
     wantedAgain = graph;
     running ??= (async () => {
       while (wantedAgain && !signal.aborted) {
@@ -479,6 +490,7 @@ export function createChangeHtml({ history, repo, app, out, lanes = lanesHere(),
     }
   }
   async function signedIn() {
+    await clearing;
     await prepare();
     for (const job of [...asked.values()]) {
       const held = await signinOf(job.who);
@@ -489,13 +501,36 @@ export function createChangeHtml({ history, repo, app, out, lanes = lanesHere(),
     return reopened;
   }
 
+  // Runs clear(), which removes the output folder, with nothing here at work
+  // in it: the index and the comparisons being opened stop first, their
+  // servers ended. The index is asked for again by whoever cleared
+  async function clearWith(clear) {
+    let done;
+    clearing = new Promise((free) => { done = free; });
+    try {
+      controller.abort();
+      pending.clear();
+      asked.clear();
+      await Promise.allSettled([running, reopened, ...answering]);
+      wantedAgain = null;
+      return await clear();
+    } finally {
+      failed.clear();
+      await store.load({ again: true });
+      if (!closed) ({ signal } = controller = new AbortController());
+      clearing = null;
+      done();
+      if (!closed) tell(0, 0, true);
+    }
+  }
+
   return {
-    token, signedIn, index,
+    token, signedIn, index, clearWith,
     // The comparisons being opened again after a sign-in, or null: { done, total, opened, waiting }
     get state() { return reopening; },
     // How far the index is, or null: { done, total }
     get indexing() { return indexing; },
-    close() { controller.abort(); unlock(); packages?.clear().catch(() => {}); },
+    close() { closed = true; controller.abort(); unlock(); packages?.clear().catch(() => {}); },
     async compare({ header, search, graph, onPart }) {
       if (header !== token) return { status: 403, body: {} };
       // Not one to open: the changes now on the person's screen
@@ -506,7 +541,10 @@ export function createChangeHtml({ history, repo, app, out, lanes = lanesHere(),
       const id = search.get("id"), path = search.get("path"), role = search.get("role");
       const entry = (await history())?.changes.find((change) => change.id === id);
       if (!entry || !Object.hasOwn(entry.byPage ?? {}, path) || !path?.startsWith("/") || /^\/[\\/]/.test(path)) return { status: 404, body: {} };
-      return { status: 200, body: await body(await jobOf({ entry, path, role, graph }), onPart) };
+      await clearing;
+      const answer = (async () => body(await jobOf({ entry, path, role, graph }), onPart))();
+      answering.add(answer);
+      try { return { status: 200, body: await answer }; } finally { answering.delete(answer); }
     },
   };
 }

@@ -173,7 +173,13 @@ export function createHost({
   // one, and a page left open picks it up from the stream it reconnects to,
   // which a page on another site can't read
   const timings = () => (devTools ? { timeline: garden.timeline, tasks: devTools.tasks, devToken: devTools.token } : {});
-  const devTools = tooling && out ? createDevTools({ garden, out, clearWith: behavior?.clearWith, push: () => { for (const s of streams) s.write(`data: ${JSON.stringify({ stage: garden.stage, notice, ...timings() })}\n\n`); } }) : null;
+  // The output folder is cleared with no comparison at work in it, and the
+  // index of them starts over on the garden that grows next
+  const clearWith = async (clear) => {
+    const changes = () => (changeHtml ? changeHtml.clearWith(clear) : clear());
+    try { return await (behavior ? behavior.clearWith(changes) : changes()); } finally { indexedGraph = indexedHistory = indexedKey = null; }
+  };
+  const devTools = tooling && out ? createDevTools({ garden, out, clearWith, push: () => { for (const s of streams) s.write(`data: ${JSON.stringify({ stage: garden.stage, notice, ...timings() })}\n\n`); } }) : null;
   // The live frame's proxy (frame.mjs), started the first time a page asks
   // for it: never in a builder's preview, whose garden isn't on this machine
   const frames = preview ? null : createFrameProxy({ repo, target: () => garden.appAddress?.() ?? null });

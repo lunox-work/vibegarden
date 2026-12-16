@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createServer } from "node:http";
 import { existsSync } from "node:fs";
-import { mkdtemp, mkdir, readdir, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdtemp, mkdir, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createGarden } from "../src/garden.mjs";
@@ -143,6 +143,27 @@ test("the Dev panel's actions: a token, start from zero only inside the output r
   // The real root: a temporary folder is refused
   const real = createDevTools({ garden: g, out });
   assert.equal((await real.respond({ method: "POST", action: "zero", header: () => real.token })).status, 400);
+});
+
+test("start from zero says what it couldn't remove, and the garden grows all the same", { skip: process.platform === "win32" || process.getuid?.() === 0 }, async (t) => {
+  const { root, repo, out } = await fixture();
+  const g = createGarden({ repo, out, pictures: false });
+  t.after(() => g.close());
+  const held = join(out, "held");
+  t.after(async () => { await chmod(held, 0o700); await removeFolder(root); });
+  await g.start();
+  await g.historyDone();
+  await mkdir(held, { recursive: true });
+  await writeFile(join(held, "file"), "x");
+  await chmod(held, 0o500);
+  const tools = createDevTools({ garden: g, out, outRoot: join(out, "..") });
+  const { status, body } = await tools.respond({ method: "POST", action: "zero", header: () => tools.token });
+  assert.equal(status, 500);
+  assert.match(body.message, /^Couldn't remove all of /);
+  const clear = g.timeline.steps.find((s) => s.id === "clear");
+  assert.match(clear.detail, /^failed: /);
+  assert.ok(clear.end !== null);
+  assert.ok(g.graph, "the tree is back");
 });
 
 test("the Dev panel is off by default: VIBEGARDEN_DEVTOOLS=1 from a checkout turns it on, and only the page's token uses it", async (t) => {
