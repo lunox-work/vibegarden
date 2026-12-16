@@ -67,7 +67,7 @@ Journeys: Visitor · Member: Signed in, Owner
 
 ## Behaviour history
 
-The local Changes panel can replay configured behaviour examples on the code before and after a prompt or commit. **Find when this changed** checks recent historical revisions using the same example. **Keep this outcome** saves the chosen side for future comparisons. On Node.js 25 or later, an app can add named fixture examples to `settings.behavior` in `.vibegarden/tests.json`, with an app-relative module exporting a self-contained Web Request handler. Use synthetic fixture data. The runner works without the app's saved sign-in or a live database.
+The local Changes panel can replay configured behaviour examples on the code before and after a prompt or commit. **Find when this changed** checks recent historical revisions using the same example. **Keep this outcome** saves the chosen side for future comparisons. On Node.js 25 or later, an app can add named fixture examples to `settings.behavior` in `.vibegarden/tests.json`, with an app-relative module exporting a self-contained Web Request handler. The local garden then runs those examples in the background on every change they match (`VIBEGARDEN_COMPARE=0` turns that off). Use synthetic fixture data. The runner works without the app's saved sign-in or a live database.
 
 ## Acting on a request from the garden
 

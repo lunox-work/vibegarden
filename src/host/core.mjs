@@ -34,6 +34,7 @@ import { status } from "../status.mjs";
 import { devMode, devToolsOn, watchViewer } from "./dev.mjs";
 import { createDevTools, DEV_HEADER } from "./dev-tools.mjs";
 import { createBehaviorHistory } from "../behavior-history.mjs";
+import { answerNode, answerWeb } from "./parts.mjs";
 import { addressOf, createChangeHtml } from "../change-html.mjs";
 import { createFrameProxy, frameSignin } from "./frame.mjs";
 import { createMend, MEND_HEADER } from "./mend.mjs";
@@ -116,10 +117,11 @@ export function createHost({
     if (!garden.leafed || garden.picturing || !graph || !history || (graph === indexedGraph && history === indexedHistory)) return;
     [indexedGraph, indexedHistory] = [graph, history];
     const pages = graph.nodes.filter((n) => n.type === "page").map((n) => [n.role, n.path, addressOf(graph, n.path, n.role)]);
-    const key = JSON.stringify([graph.roles.map((r) => [r.name, r.kind, r.user]), pages, history.changes.map((c) => [c.id, c.at, c.recipe, Object.keys(c.byPage ?? {})])]);
+    const key = JSON.stringify([graph.roles.map((r) => [r.name, r.kind, r.user]), pages, history.changes.map((c) => [c.id, c.at, c.recipe, Object.keys(c.byPage ?? {})]), garden.state?.settings?.behavior]);
     if (key === indexedKey) return;
     indexedKey = key;
-    changeHtml.index(graph);
+    // Then the behaviour examples of the same changes
+    changeHtml.index(graph).then(() => behavior?.index());
   }, 1500) : null;
   indexTimer?.unref();
   if (changeHtml) garden.onSignedIn?.(() => { changeHtml.signedIn().catch(() => {}).then(() => { if (indexes && garden.leafed && garden.graph) changeHtml.index(garden.graph); }); });
@@ -323,15 +325,11 @@ export function createHost({
       return true;
     }
     if (decision.type === "behavior") {
-      behavior.respond({ header: req.headers["x-vibegarden-behavior"], search: url.searchParams })
-        .then(({ status, body }) => send(status, "application/json; charset=utf-8", JSON.stringify(body)),
-          () => send(500, "application/json; charset=utf-8", "{}"));
+      answerNode(req, res, (onPart) => behavior.respond({ header: req.headers["x-vibegarden-behavior"], search: url.searchParams, onPart }));
       return true;
     }
     if (decision.type === "change-html") {
-      changeHtml.compare({ header: req.headers["x-vibegarden-compare"], search: url.searchParams, graph: garden.graph })
-        .then(({ status, body }) => send(status, "application/json; charset=utf-8", JSON.stringify(body)),
-          () => send(500, "application/json; charset=utf-8", "{}"));
+      answerNode(req, res, (onPart) => changeHtml.compare({ header: req.headers["x-vibegarden-compare"], search: url.searchParams, graph: garden.graph, onPart }));
       return true;
     }
     if (decision.type === "dev") {
@@ -422,14 +420,10 @@ export function createHost({
       return new Response(body, { status, headers: { ...headers(type), ...agentHeaders } });
     }
     if (decision.type === "behavior") {
-      const { status, body } = await behavior.respond({ header: request.headers.get("x-vibegarden-behavior"), search: url.searchParams })
-        .catch(() => ({ status: 500, body: {} }));
-      return new Response(JSON.stringify(body), { status, headers: headers("application/json; charset=utf-8") });
+      return answerWeb(request, (onPart) => behavior.respond({ header: request.headers.get("x-vibegarden-behavior"), search: url.searchParams, onPart }));
     }
     if (decision.type === "change-html") {
-      const { status, body } = await changeHtml.compare({ header: request.headers.get("x-vibegarden-compare"), search: url.searchParams, graph: garden.graph })
-        .catch(() => ({ status: 500, body: {} }));
-      return new Response(JSON.stringify(body), { status, headers: headers("application/json; charset=utf-8") });
+      return answerWeb(request, (onPart) => changeHtml.compare({ header: request.headers.get("x-vibegarden-compare"), search: url.searchParams, graph: garden.graph, onPart }));
     }
     if (decision.type === "dev") {
       const { status, body } = await devTools.respond({ method: request.method, action: decision.action, header: (name) => request.headers.get(name) }).catch((error) => ({ status: 500, body: { ok: false, message: error.message } }));

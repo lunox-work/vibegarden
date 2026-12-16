@@ -1,5 +1,6 @@
 import { execFile, fork } from "node:child_process";
 import { readdir, realpath, rm } from "node:fs/promises";
+import { availableParallelism } from "node:os";
 import { join, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
@@ -15,6 +16,8 @@ const runner = [2, process.version, process.platform, process.arch];
 const HISTORY_LIMIT = 12;
 const WORKER_MS = 12000;
 const COMPARISON_MS = 100000;
+// Examples run side by side, and comparisons asked for at once
+const WORKERS = Math.max(1, Math.min(4, Math.floor(availableParallelism() / 2))), ASKED = 4;
 const unavailable = (reason) => ({ state: "unavailable", reason });
 const ready = (value) => value?.state === "ready";
 const same = (a, b) => stableJson(a) === stableJson(b);
@@ -81,85 +84,153 @@ function formatExample(scenario, { id, title }) {
 export function createBehaviorHistory({ repo, out, context, history }) {
   const token = randomBytes(24).toString("hex");
   const store = behaviorStore(out);
-  let active = null, closed = false, clearing = false;
+  // What is being asked for: key → { promise, controller, tell }
+  const active = new Map();
+  let closed = false, clearing = false;
 
-  async function collect(version, scenario, examples, { app, replay = false, signal }) {
-    if (!version.rev || !supported()) return examples.map(() => unavailable(version.reason ?? NEEDS_NODE));
+  // Who runs next: those the person waits for, then the background's
+  let free = WORKERS;
+  const waiting = [];
+  async function inWorker(quiet, work) {
+    if (free > 0 && !(quiet && active.size)) free--;
+    else await new Promise((go) => waiting.push({ quiet, go }));
+    try { return await work(); } finally { free++; next(); }
+  }
+  function next() {
+    while (free > 0) {
+      const i = waiting.findIndex((w) => !w.quiet), at = i >= 0 ? i : active.size ? -1 : 0;
+      if (at < 0 || !waiting.length) return;
+      free--;
+      waiting.splice(at, 1)[0].go();
+    }
+  }
+
+  // onResult(i, result): each example as it is known
+  async function collect(version, scenario, examples, { app, replay = false, quiet = false, signal, onResult = () => {} }) {
+    const results = examples.map(() => null);
+    const say = (i, result) => { results[i] = result; onResult(i, result); };
+    const rest = (reason) => { for (const i of results.keys()) if (!results[i]) say(i, unavailable(reason)); return results; };
+    if (!version.rev || !supported()) return rest(version.reason ?? NEEDS_NODE);
     const identity = { rev: version.rev, files: version.files ?? {} };
     const keys = examples.map((example) => behaviorKey([runner, app ?? null, identity, inputOf(scenario, example)]));
-    const results = replay ? examples.map(() => null) : await Promise.all(keys.map(async (key) => (await store.read("runs", key))?.result ?? null));
+    if (!replay) await Promise.all(keys.map(async (key, i) => {
+      const result = (await store.read("runs", key))?.result;
+      if (ready(result)) say(i, result);
+    }));
     if (results.every(ready)) return results;
     try {
+      signal.throwIfAborted();
       await withChangeTree({ repo, app, out, version, signal, treeRoot: join(store.dir, "worktrees") }, async (dir, copy) => {
         await removeOutsideLinks(copy);
-        for (const [i, example] of examples.entries()) {
-          signal.throwIfAborted();
-          if (ready(results[i])) continue;
+        // Every one has ended before the tree goes
+        const ended = await Promise.allSettled(examples.map(async (example, i) => {
+          if (ready(results[i])) return;
           const input = JSON.parse(stableJson(inputOf(scenario, example)));
-          const first = await runWorker(dir, copy, input, signal);
-          if (!ready(first)) {
-            if (replay) await store.remove("runs", keys[i]);
-            results[i] = first;
-            continue;
-          }
-          const second = await runWorker(dir, copy, input, signal);
-          const result = same(first, second) ? first : UNSTABLE;
-          results[i] = result;
+          const once = () => inWorker(quiet, async () => { signal.throwIfAborted(); return runWorker(dir, copy, input, signal); });
+          const [first, second] = await Promise.all([once(), once()]);
+          signal.throwIfAborted();
+          const result = !ready(first) ? first : same(first, second) ? first : UNSTABLE;
           if (ready(result)) await store.put("runs", keys[i], { runner, version: identity, input, result });
           else if (replay) await store.remove("runs", keys[i]);
-        }
+          say(i, result);
+        }));
+        const broken = ended.find((e) => e.status === "rejected");
+        if (broken) throw broken.reason;
       });
     } catch (error) {
       const reason = ["This revision is unavailable.", "This revision has no app folder.", "A saved file is missing.", "A saved file could not be verified.", "A saved file could not be restored.", "A saved file points outside its original folder."].includes(error.message)
         ? error.message : "This version couldn't be prepared for the example.";
-      return results.map((value) => value ?? unavailable(signal.aborted ? "The comparison stopped before checking this example." : reason));
+      return rest(signal.aborted ? "The comparison stopped before checking this example." : reason);
     }
     return results;
   }
 
-  async function compare(versions, app, scenario, replay, selected, signal) {
-    const examples = replay && selected ? [selected] : behaviorExamples(scenario);
-    const before = await collect(versions.before, scenario, examples, { app, replay, signal });
-    const after = await collect(versions.after, scenario, examples, { app, replay, signal });
-    const kept = await Promise.all(examples.map((example) => store.read("kept", behaviorCaseKey(scenario, example))));
-    const states = examples.map((_, i) => (ready(before[i]) && ready(after[i]) ? (same(before[i], after[i]) ? "same" : "changed") : "unavailable"));
+  // What is said of the examples known so far, the others null. The one to
+  // show is picked once no example still running could take its place
+  function verdict(scenario, examples, before, after, kept, selected) {
+    const states = examples.map((_, i) => (!before[i] || !after[i] ? null : ready(before[i]) && ready(after[i]) ? (same(before[i], after[i]) ? "same" : "changed") : "unavailable"));
+    const open = states.indexOf(null), settled = (i) => i >= 0 && (open < 0 || i < open);
+    const count = (state) => states.filter((s) => s === state).length;
+    const said = {
+      examples: examples.map(({ id, title }, i) => ({ id, title, state: states[i] })),
+      counts: { changed: count("changed"), same: count("same"), unavailable: count("unavailable") },
+    };
     const broken = kept.findIndex((row, i) => row && states[i] === "changed" && same(before[i], row.expected) && !same(after[i], row.expected));
-    const index = [examples.findIndex((item) => item.id === selected?.id), broken, states.indexOf("changed"), states.indexOf("unavailable"), kept.findIndex(Boolean), 0].find((i) => i >= 0);
+    const chosen = examples.findIndex((item) => item.id === selected?.id), changed = states.indexOf("changed");
+    let index;
+    if (open < 0) index = [chosen, broken, changed, states.indexOf("unavailable"), kept.findIndex(Boolean), 0].find((i) => i >= 0);
+    else if (chosen >= 0) index = states[chosen] ? chosen : -1;
+    else if (settled(broken)) index = broken;
+    else index = broken < 0 && settled(changed) && !kept.some((row, i) => row && !states[i]) ? changed : -1;
+    if (index < 0) return said;
     const expected = kept[index]?.expected;
     return {
-      state: states[index], example: formatExample(scenario, examples[index]), before: before[index], after: after[index],
-      examples: examples.map(({ id, title }, i) => ({ id, title, state: states[i] })),
-      counts: { changed: states.filter((s) => s === "changed").length, same: states.filter((s) => s === "same").length, unavailable: states.filter((s) => s === "unavailable").length },
+      state: states[index], example: formatExample(scenario, examples[index]), before: before[index], after: after[index], ...said,
       ...(expected ? { expected, matches: ready(after[index]) ? same(expected, after[index]) : null } : {}),
     };
   }
 
-  async function timeline(versions, app, scenario, example, entries, signal) {
+  async function compare(versions, app, scenario, replay, selected, signal, { quiet = false, onPart } = {}) {
+    const examples = replay && selected ? [selected] : behaviorExamples(scenario);
+    const kept = await Promise.all(examples.map((example) => store.read("kept", behaviorCaseKey(scenario, example))));
+    const sides = [versions.before, versions.after].map(() => examples.map(() => null));
+    let told = 0;
+    const [before, after] = await Promise.all([versions.before, versions.after].map((version, s) => collect(version, scenario, examples, {
+      app, replay, quiet, signal,
+      onResult(i, result) {
+        sides[s][i] = result;
+        const done = examples.filter((_, k) => sides[0][k] && sides[1][k]).length;
+        if (!onPart || done === told || done === examples.length) return;
+        told = done;
+        onPart({ done, total: examples.length, ...verdict(scenario, examples, ...sides, kept, selected) });
+      },
+    })));
+    return verdict(scenario, examples, before, after, kept, selected);
+  }
+
+  async function timeline(versions, app, scenario, example, entries, signal, { onPart } = {}) {
     const end = versions.after.rev;
     if (!end) return { reason: versions.after.reason, rows: [] };
     if (!supported()) return { reason: NEEDS_NODE, rows: [] };
     const { stdout } = await exec("git", ["-C", repo, "log", "--first-parent", `-${HISTORY_LIMIT + 1}`, "--format=%H%x09%cI%x09%s", end], { signal });
     const revisions = stdout.trimEnd().split("\n").filter(Boolean);
-    const rows = [];
-    let lastReady = null;
     const byCommit = new Map(entries.filter((e) => e.kind === "commit").map((e) => [e.recipe?.commit, e.id]));
-    for (const line of revisions.slice(0, HISTORY_LIMIT).reverse()) {
-      const [rev, date, ...subject] = line.split("\t");
-      const [outcome] = await collect({ rev }, scenario, [example], { app, signal });
-      const adjacent = lastReady?.index === rows.length - 1;
-      const comparable = ready(outcome) && lastReady;
-      const changed = comparable && !same(lastReady.outcome, outcome);
-      const transition = adjacent && comparable ? changed : null;
-      const range = changed && !adjacent ? { from: lastReady.rev, to: rev } : null;
-      if (ready(outcome)) lastReady = { rev, index: rows.length, outcome };
-      rows.push({ rev, date, title: subject.join(" ").slice(0, 200), id: byCommit.get(rev) ?? null, outcome, transition, ...(range ? { range } : {}) });
-    }
-    return { example: formatExample(scenario, example), rows, older: revisions.length > HISTORY_LIMIT, endsAtBase: Object.keys(versions.after.files ?? {}).length > 0 };
+    const lines = revisions.slice(0, HISTORY_LIMIT).reverse().map((line) => line.split("\t"));
+    const outcomes = lines.map(() => null);
+    // A revision still to be checked is a row with no outcome, and says
+    // nothing of those after it until it is known
+    const said = () => {
+      const rows = [];
+      let lastReady = null;
+      for (const [i, [rev, date, ...subject]] of lines.entries()) {
+        const outcome = outcomes[i];
+        const adjacent = lastReady?.index === i - 1;
+        const comparable = ready(outcome) && lastReady;
+        const changed = comparable && !same(lastReady.outcome, outcome);
+        const transition = adjacent && comparable ? changed : null;
+        const range = changed && !adjacent ? { from: lastReady.rev, to: rev } : null;
+        if (!outcome) lastReady = null;
+        else if (ready(outcome)) lastReady = { rev, index: i, outcome };
+        rows.push({ rev, date, title: subject.join(" ").slice(0, 200), id: byCommit.get(rev) ?? null, outcome, transition, ...(range ? { range } : {}) });
+      }
+      return { example: formatExample(scenario, example), rows, older: revisions.length > HISTORY_LIMIT, endsAtBase: Object.keys(versions.after.files ?? {}).length > 0 };
+    };
+    onPart?.(said());
+    // Newest first: the change looked for is more often a recent one
+    const queue = [...lines.keys()].reverse();
+    await Promise.all(Array.from({ length: WORKERS }, async () => {
+      while (queue.length) {
+        const i = queue.shift();
+        [outcomes[i]] = await collect({ rev: lines[i][0] }, scenario, [example], { app, signal });
+        if (outcomes.includes(null)) onPart?.(said());
+      }
+    }));
+    return said();
   }
 
-  async function run({ action, entry, scenario, app, example, side, entries, signal }) {
+  async function run({ action, entry, scenario, app, example, side, entries, signal, onPart }) {
     const versions = await comparisonVersions(repo, entry.recipe);
-    if (action === "timeline") return timeline(versions, app, scenario, example, entries, signal);
+    if (action === "timeline") return timeline(versions, app, scenario, example, entries, signal, { onPart });
     if (action === "keep") {
       const [result] = await collect(versions[side], scenario, [example], { app, signal });
       if (!ready(result)) return { reason: result.reason };
@@ -171,19 +242,52 @@ export function createBehaviorHistory({ repo, out, context, history }) {
       const [after] = side === "after" ? [result] : await collect(versions.after, scenario, [example], { app, signal });
       return { expected: result, matches: ready(after) ? same(result, after) : null };
     }
-    return compare(versions, app, scenario, action === "replay", example, signal);
+    return compare(versions, app, scenario, action === "replay", example, signal, { onPart });
   }
 
+  // ---- In the background ----
+  // Every example of every change it matches, newest change first, so that
+  // one opened is ready. What the person asks for goes before it
+  const tried = new Set();
+  let indexing = null, background = null, again = false;
+  async function build(signal) {
+    const { scenarios, app } = context();
+    for (const entry of (await history())?.changes ?? []) for (const scenario of scenarios) {
+      if (signal.aborted) return;
+      const key = behaviorKey([entry.recipe ?? null, app, scenario]);
+      if (tried.has(key) || !matchesBehavior(entry, scenario, app)) continue;
+      await compare(await comparisonVersions(repo, entry.recipe), app, scenario, false, null, signal, { quiet: true });
+      // An unavailable one isn't kept on disk: not tried again by itself
+      if (!signal.aborted) tried.add(key);
+    }
+  }
+  function index() {
+    again = true;
+    if (closed || clearing || !supported()) return indexing ?? Promise.resolve();
+    indexing ??= (async () => {
+      while (again && !closed && !clearing) {
+        again = false;
+        background = new AbortController();
+        await build(background.signal).catch(() => {});
+      }
+    })().finally(() => { indexing = background = null; });
+    return indexing;
+  }
+  const abort = () => { background?.abort(); for (const { controller } of active.values()) controller.abort(); };
+
   return {
-    token,
-    close() { closed = true; active?.controller.abort(); },
+    token, index,
+    close() { closed = true; abort(); },
     async clearWith(clear) {
       clearing = true;
-      active?.controller.abort();
-      try { await active?.promise; return await clear(); }
-      finally { clearing = false; }
+      abort();
+      try {
+        await Promise.all([indexing, ...[...active.values()].map((a) => a.promise)]);
+        tried.clear();
+        return await clear();
+      } finally { clearing = false; }
     },
-    async respond({ header, search }) {
+    async respond({ header, search, onPart }) {
       if (header !== token || closed) return { status: 403, body: { reason: "Open the local garden to compare behaviour." } };
       const action = search.get("action") ?? "compare", change = search.get("change"), id = search.get("scenario"), side = search.get("side");
       const { scenarios, app } = context();
@@ -196,15 +300,20 @@ export function createBehaviorHistory({ repo, out, context, history }) {
       if (!valid) return { status: 400, body: { reason: "Choose an example to continue." } };
       if (closed || clearing) return { status: 409, body: { reason: "The garden is restarting. Try again when it is ready." } };
       const key = behaviorKey([action, change, entry.recipe ?? null, app, scenario, example ?? null, side]);
-      if (active?.key === key) return active.promise;
-      if (active) return { status: 409, body: { reason: "Another behaviour comparison is running. Try again when it finishes." } };
-      const controller = new AbortController();
+      // Asked for twice at once: run once, and both hear of it
+      const under = active.get(key);
+      if (under) {
+        if (onPart) { under.tell.add(onPart); if (under.last) onPart(under.last); }
+        return under.promise;
+      }
+      if (active.size >= ASKED) return { status: 409, body: { reason: "Other behaviour comparisons are running. Try again when they finish." } };
+      const controller = new AbortController(), job = { controller, tell: new Set(onPart ? [onPart] : []), last: null };
       const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(COMPARISON_MS)]);
-      const promise = run({ action, entry, scenario, app, example, side, entries, signal }).then(
+      active.set(key, job);
+      const promise = job.promise = run({ action, entry, scenario, app, example, side, entries, signal, onPart: (part) => { job.last = part; for (const tell of job.tell) tell(part); } }).then(
         (body) => ({ status: 200, body }),
         () => ({ status: 500, body: { reason: "Vibegarden couldn't finish the behaviour comparison." } }),
-      ).finally(() => { active = null; });
-      active = { key, promise, controller };
+      ).finally(() => { active.delete(key); next(); });
       return promise;
     },
   };

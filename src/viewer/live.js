@@ -214,3 +214,26 @@ function devRestore() {
   if (!place.replaying && place.details) setPanel("detailPanel", true);
   if (place.cam) { userMovedCamera = true; camAnim = null; Object.assign(cam, place.cam); positionPoints(); }
 }
+
+// A question to the host whose answer may come in parts (src/host/parts.mjs):
+// onPart for each, then the whole, { ok, body }. A host that answers at once
+// has none
+async function askInParts(url, headers, onPart) {
+  const response = await fetch(url, { method: "POST", headers: { ...headers, Accept: "application/x-ndjson, application/json" } });
+  if (!/x-ndjson/.test(response.headers.get("content-type") ?? "") || !response.body) return { ok: response.ok, body: await response.json() };
+  const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+  let pieces = [];
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) throw new Error("The answer stopped before its end.");
+    // A page's HTML is one long line in many pieces: joined once it is whole
+    const lines = value.split("\n");
+    pieces.push(lines[0]);
+    for (const next of lines.slice(1)) {
+      const said = JSON.parse(pieces.join(""));
+      pieces = [next];
+      if (!Object.hasOwn(said, "part")) return { ok: said.status === 200, body: said.body };
+      onPart(said.part);
+    }
+  }
+}

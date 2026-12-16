@@ -30,6 +30,8 @@ It gives way: to a comparison the person opens, which starts at once on its own 
 
 A new commit or prompt adds its own comparisons. A sign-in saved opens the ones that stopped at one, those the person had opened first. What no comparison uses any more is removed when the index is complete.
 
+A comparison opened before the index has it comes in parts ([how](2026-12-16-behavior-history-design.md#ready-and-as-it-comes)): each side as soon as its page is kept, a side kept already at once, then the outlines. A side that didn't open is told at the end, since a sign-in may yet open it. The versions a person opens run in places of their own, so what Vite prepared for one serves the next until the index is whole.
+
 ## What isn't opened twice
 
 What one change left is what the next began with, so the same page is wanted of version after version. It is opened once for all those made from the same files (`src/change-files.mjs`). For that, each capture keeps which files its dev server sent the browser, and which it was asked for and didn't have. Another version shows the same page where all of these are the same:
