@@ -16,8 +16,9 @@ const origin = "http://localhost:5173";
 
 test("only the enabled garden and its own page token can dispatch agent requests", async (t) => {
   const root = await mkdtemp(join(tmpdir(), "vibegarden-actions-"));
-  const disabled = createHost({ repo: root, agentOptions: null });
-  const host = createHost({ repo: root, agentOptions: {} });
+  const out = join(root, "out");
+  const disabled = createHost({ repo: root, out, agentOptions: null });
+  const host = createHost({ repo: root, out, agentOptions: {} });
   t.after(() => { disabled.close(); host.close(); });
   t.after(() => removeFolder(root));
   const htmlPage = await host.handleWeb(new Request(`${origin}/vibegarden/`), { address: "::1" });
