@@ -28,6 +28,7 @@ function makerMark(name) {
 // garden and a builder's preview open the page as it is now
 const seeWords = () => (LIVE?.compare ? "See before and after" : "Open the page");
 let changesKey = null, changeOpen = null;
+let changeBehavior = "", behaviorFilterKey = null;
 const hasChanges = () => listedChanges().length > 0;
 
 // Open the first time on a wide screen, then as the person left it: kept
@@ -70,6 +71,11 @@ function placeChanges({ fly = true } = {}) {
 // A fresh run (the Dev panel's start from zero): the list goes with the
 // tree, and comes back as the history is read again
 function clearChanges() {
+  behaviorViews.clear();
+  behaviorChoices.clear();
+  changeBehavior = "";
+  behaviorFilterKey = null;
+  $("behaviorFilter")?.remove();
   changesKey = null;
   changeOpen = null;
   $("changesList").replaceChildren();
@@ -83,7 +89,7 @@ function clearChanges() {
 // changed a page (a dependency bump, a README, a function no page uses are
 // left out)
 const changedPages = (c) => [...new Set([...(c.pages ?? []), ...(c.pagesBehind ?? [])])];
-const listedChanges = () => (graph.changes ?? []).filter((c) => c.kind === "prompt" || changedPages(c).length);
+const listedChanges = () => (graph.changes ?? []).filter((c) => c.kind === "prompt" || changedPages(c).length || hasBehavior(c));
 
 // The day a change is under: "Today", "Yesterday", "Tuesday", "25 August"
 const dayOf = (at) => new Date(at).toDateString();
@@ -94,11 +100,39 @@ function dayText(at, now = new Date()) {
   if (days < 7) return d.toLocaleDateString(undefined, { weekday: "long" });
   return d.toLocaleDateString(undefined, { day: "numeric", month: "long", ...(d.getFullYear() === now.getFullYear() ? {} : { year: "numeric" }) });
 }
+function setBehaviorFilter(entries) {
+  let filter = $("behaviorFilter");
+  const options = new Map();
+  if (LIVE?.behavior) {
+    for (const entry of entries) for (const item of entry.behavior ?? []) options.set(item.id, item.title);
+  }
+  const key = JSON.stringify([...options]);
+  if (behaviorFilterKey === key) return;
+  behaviorFilterKey = key;
+  if (!options.has(changeBehavior)) changeBehavior = "";
+  if (!options.size) { filter?.remove(); return; }
+  if (!filter) {
+    filter = el("select", "behavior-filter");
+    filter.id = "behaviorFilter";
+    filter.setAttribute("aria-label", "Filter changes by behaviour");
+    filter.onchange = () => { changeBehavior = filter.value; renderChanges({ fly: false }); };
+    const head = $("changesPanel").querySelector(".panel-head");
+    head.insertBefore(filter, head.lastElementChild);
+  }
+  filter.replaceChildren(...[["", "All changes"], ...options].map(([value, label]) => {
+    const option = el("option", null, label);
+    option.value = value;
+    return option;
+  }));
+  filter.value = changeBehavior;
+}
 let changesDay = null;
 function renderChanges({ fly = true } = {}) {
-  const list = listedChanges();
+  const entries = listedChanges();
+  setBehaviorFilter(entries);
+  const list = changeBehavior ? entries.filter((c) => c.behavior?.some((item) => item.id === changeBehavior)) : entries;
   changesDay = dayOf(Date.now());
-  const key = [changesDay, ...list.map((c) => `${c.id}|${c.at}|${c.label ?? c.text}|${c.landed ?? ""}|${c.uncommitted ?? ""}|${c.pages ?? ""}|${c.pagesBehind ?? ""}`)].join("\n");
+  const key = [changesDay, changeBehavior, ...list.map((c) => `${c.id}|${c.at}|${c.label ?? c.text}|${c.landed ?? ""}|${c.uncommitted ?? ""}|${c.pages ?? ""}|${c.pagesBehind ?? ""}|${c.behavior?.map((item) => item.key) ?? ""}`)].join("\n");
   if (key !== changesKey) {
     changesKey = key;
     if (!list.some((c) => c.id === changeOpen)) changeOpen = null;
@@ -182,6 +216,15 @@ function pageChips(c, open) {
   return box;
 }
 
+// One that changed no page but matched an example: what there is to open
+function behaviorChips(c) {
+  const box = el("div", "change-chips"), chip = el("button", "change-chip plain", "Behaviour");
+  chip.type = "button";
+  chip.onclick = () => openChange(c.id, true);
+  box.append(chip);
+  return box;
+}
+
 // The last change's first page, as it is now. Today's picture is what the
 // newest change left, and no older one: so only there, and never a picture
 // taken before the change
@@ -219,7 +262,7 @@ function fillChange(li, c) {
   li.classList.toggle("prompt", prompt);
   // A prompt that changed no page is quieter: a question, a look around,
   // code no page shows
-  li.classList.toggle("quiet", prompt && !paths.length);
+  li.classList.toggle("quiet", prompt && !paths.length && !hasBehavior(c));
   const head = el("button", "change-head");
   head.type = "button";
   head.title = changeDate(c);
@@ -228,11 +271,11 @@ function fillChange(li, c) {
   // One that changed no page says so to a screen reader alone
   if (!paths.length) head.append(el("span", "sr", ". No pages changed"));
   head.onclick = () => openChange(open ? null : c.id, true);
-  if (!paths.length) { li.replaceChildren(head); return li; }
+  if (!paths.length && !hasBehavior(c)) { li.replaceChildren(head); return li; }
   const from = el("p", "change-from"), card = el("div", "change-card");
   from.append(makerMark(makerOf(c)), el("b", null, makerOf(c)));
   const foot = el("div", "change-foot"), picture = li.classList.contains("last") ? lastPicture(c) : null;
-  foot.append(pageChips(c, open), changeTime(c));
+  foot.append(paths.length ? pageChips(c, open) : behaviorChips(c), changeTime(c));
   if (!prompt) card.append(head);
   if (picture) card.append(picture);
   card.append(foot);
@@ -293,6 +336,7 @@ function changeBody(c) {
     body.append(el("p", "eyebrow change-eyebrow", "Code behind it"));
     for (const words of uses) body.append(el("p", "when-file behind-uses", words));
   }
+  if (hasBehavior(c)) body.append(behaviorPanel(c));
   return body;
 }
 

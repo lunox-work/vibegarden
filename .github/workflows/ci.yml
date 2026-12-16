@@ -39,6 +39,20 @@ jobs:
       - run: npx playwright install --with-deps chromium
       - run: npm test
 
+  # Historical handler replay needs Node's network permission support.
+  behavior:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 26
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - run: node --test --test-timeout=180000 test/behavior.test.mjs test/behavior-view.test.mjs
+
   # Five apps, simplest first: the rules each must pass, and what each
   # journey ends up as (opened, pending, fallen, in a pot), in the job's
   # summary whether it passes or not, with the gardens as an artifact

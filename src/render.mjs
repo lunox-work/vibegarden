@@ -45,6 +45,7 @@ const PARTS = [
   "panels.js", // panels, the free area, the tree and an open page
   "selection.js", // choosing a page, switching journeys
   "search.js", // search and its results
+  "behavior.js", // the replayable examples below a prompt or commit
   "changes.js", // the app's history down the left of the tree: changes, their prompts and pages
   "latest.js", // the last change, as a message under the Changes button while the list is closed
   "headline.js", // the footer line

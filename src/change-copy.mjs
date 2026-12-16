@@ -107,13 +107,16 @@ export async function setupPrint(repo, app, packages = null) {
 // are named for its process
 const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (error) { return error.code === "EPERM"; } };
 export async function sweepCopies(repo, out) {
-  const root = join(out, "worktrees");
-  const left = (await readdir(root).catch(() => [])).filter((name) => {
-    const pid = /^comparison-(\d+)-/.exec(name)?.[1];
-    return name.startsWith("comparison-") && !(pid && alive(Number(pid)));
-  });
-  for (const name of left) await rm(join(root, name), { recursive: true, force: true }).catch(() => {});
-  if (left.length) await git(repo, "worktree", "prune").catch(() => {});
+  let swept = false;
+  for (const root of [join(out, "worktrees"), join(out, "behavior", "worktrees")]) {
+    for (const name of await readdir(root).catch(() => [])) {
+      const pid = /^comparison-(\d+)-/.exec(name)?.[1];
+      if (!name.startsWith("comparison-") || (pid && alive(Number(pid)))) continue;
+      await rm(join(root, name), { recursive: true, force: true }).catch(() => {});
+      swept = true;
+    }
+  }
+  if (swept) await git(repo, "worktree", "prune").catch(() => {});
 }
 
 function devArgs(manager, framework, port) {
@@ -122,57 +125,69 @@ function devArgs(manager, framework, port) {
   return ["run", "dev", ...(manager === "npm" ? ["--"] : []), ...flags];
 }
 
-// quiet: in the background, behind everything else the machine is doing
-export async function withChangeCopy({ repo, app, out, version, signal, quiet = false, packages = null }, run) {
-  const root = join(out, "worktrees");
-  await mkdir(root, { recursive: true });
-  const scratch = await mkdtemp(join(await realpath(root), `comparison-${process.pid}-`));
+// A version's files alone, nothing started and none of the app's packages
+// borrowed: what a behaviour example runs against (behavior-history.mjs)
+export async function withChangeTree({ repo, app, out, version, signal, treeRoot = join(out, "worktrees") }, run) {
+  await mkdir(treeRoot, { recursive: true });
+  const scratch = await mkdtemp(join(await realpath(treeRoot), `comparison-${process.pid}-`));
   const copy = join(scratch, "app");
-  const held = [];
-  let server;
   try {
+    signal.throwIfAborted();
     await git(repo, "worktree", "add", "--detach", copy, version.rev)
       .catch(() => { throw new Error("This revision is unavailable."); });
     signal.throwIfAborted();
     await overlay(copy, version.files, join(out, "changes"));
     const dir = join(copy, app ?? "");
     if (await realpath(dir).catch(() => null) !== dir) throw new Error("This revision has no app folder.");
-    const pkg = await readFile(join(dir, "package.json"), "utf8").then(JSON.parse, () => null);
-    const framework = /^\s*(vite|next)(?=\s|$)/.exec(pkg?.scripts?.dev ?? "")?.[1];
-    if (!framework) throw new Error("This revision has no supported Vite or Next dev command.");
-    await linkDependencies({ repo, copy, app, packages, held, signal, quiet });
-    await linkEnv(repo, copy, app);
-    const manager = await packageManager(dir);
-    // Its predev may need what only its maker's machine has (a server key) and
-    // stop the dev server before it starts: then once more without it
-    for (const bare of pkg.scripts.predev ? [false, true] : [false]) {
-      const port = await freePort(), url = new URL(`http://127.0.0.1:${port}/`);
-      server = keptProcess(manager, devArgs(manager, framework, port), {
-        cwd: dir, quiet,
-        env: { ...process.env, BROWSER: "none", PORT: String(port), VIBEGARDEN_HISTORICAL: "1", ...(bare ? { npm_config_ignore_scripts: "true", npm_config_enable_pre_post_scripts: "false" } : {}) },
-      });
-      // Long for a busy machine: a version that is only slow isn't one that failed
-      const deadline = Date.now() + 45000;
-      let stopped = null;
-      while (!stopped && Date.now() < deadline) {
-        stopped = await Promise.race([server.exited, delay(150, null, { signal })]);
-        const response = stopped ? null : await fetch(url, { redirect: "manual", signal: AbortSignal.any([signal, AbortSignal.timeout(1500)]) }).catch(() => null);
-        if (response) {
-          await response.body?.cancel().catch(() => {});
-          return await run(url, dir);
-        }
-      }
-      if (!stopped) break;
-      if (bare || !pkg.scripts.predev) throw new Error("The dev server for this revision stopped before it opened.");
-    }
-    throw new Error("The dev server for this revision took too long to open.");
+    return await run(dir, copy);
   } finally {
-    if (server) {
-      server.end();
-      await Promise.race([server.exited, delay(2000, undefined, { ref: false })]);
-    }
     await git(repo, "worktree", "remove", "--force", copy).catch(() => {});
     await rm(scratch, { recursive: true, force: true });
-    for (const release of held) await release();
   }
+}
+
+// quiet: in the background, behind everything else the machine is doing
+export async function withChangeCopy({ repo, app, out, version, signal, quiet = false, packages = null }, run) {
+  const held = [];
+  try {
+    return await withChangeTree({ repo, app, out, version, signal }, async (dir, copy) => {
+      let server;
+      try {
+        const pkg = await readFile(join(dir, "package.json"), "utf8").then(JSON.parse, () => null);
+        const framework = /^\s*(vite|next)(?=\s|$)/.exec(pkg?.scripts?.dev ?? "")?.[1];
+        if (!framework) throw new Error("This revision has no supported Vite or Next dev command.");
+        await linkDependencies({ repo, copy, app, packages, held, signal, quiet });
+        await linkEnv(repo, copy, app);
+        const manager = await packageManager(dir);
+        // Its predev may need what only its maker's machine has (a server key) and
+        // stop the dev server before it starts: then once more without it
+        for (const bare of pkg.scripts.predev ? [false, true] : [false]) {
+          const port = await freePort(), url = new URL(`http://127.0.0.1:${port}/`);
+          server = keptProcess(manager, devArgs(manager, framework, port), {
+            cwd: dir, quiet,
+            env: { ...process.env, BROWSER: "none", PORT: String(port), VIBEGARDEN_HISTORICAL: "1", ...(bare ? { npm_config_ignore_scripts: "true", npm_config_enable_pre_post_scripts: "false" } : {}) },
+          });
+          // Long for a busy machine: a version that is only slow isn't one that failed
+          const deadline = Date.now() + 45000;
+          let stopped = null;
+          while (!stopped && Date.now() < deadline) {
+            stopped = await Promise.race([server.exited, delay(150, null, { signal })]);
+            const response = stopped ? null : await fetch(url, { redirect: "manual", signal: AbortSignal.any([signal, AbortSignal.timeout(1500)]) }).catch(() => null);
+            if (response) {
+              await response.body?.cancel().catch(() => {});
+              return await run(url, dir);
+            }
+          }
+          if (!stopped) break;
+          if (bare || !pkg.scripts.predev) throw new Error("The dev server for this revision stopped before it opened.");
+        }
+        throw new Error("The dev server for this revision took too long to open.");
+      } finally {
+        if (server) {
+          server.end();
+          await Promise.race([server.exited, delay(2000, undefined, { ref: false })]);
+        }
+      }
+    });
+  } finally { for (const release of held) await release(); }
 }

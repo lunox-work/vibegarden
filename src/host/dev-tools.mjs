@@ -64,7 +64,7 @@ export async function outputState(out) {
   };
 }
 
-export function createDevTools({ garden, out, push = () => {}, labDir = process.env.VIBEGARDEN_LAB || null, outRoot } = {}) {
+export function createDevTools({ garden, out, push = () => {}, labDir = process.env.VIBEGARDEN_LAB || null, outRoot, clearWith = (clear) => clear() } = {}) {
   const token = randomBytes(16).toString("hex");
   const lab = labDir && existsSync(join(labDir, "lab.json")) ? resolve(labDir) : null;
   const historyScript = join(CHECKOUT, "scripts", "lab", "history.mjs");
@@ -76,7 +76,7 @@ export function createDevTools({ garden, out, push = () => {}, labDir = process.
   async function clearOutput(addStep) {
     const s = addStep("clear", "Removing Vibegarden's output", { detail: out.replace(homedir(), "~") });
     const { files, bytes } = await measure(out);
-    await rm(out, { recursive: true, force: true });
+    await clearWith(() => rm(out, { recursive: true, force: true }));
     s.done(`${files} files, ${size(bytes)}`);
   }
   async function clearPictures(addStep) {

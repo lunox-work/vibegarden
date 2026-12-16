@@ -91,13 +91,40 @@ When the code behind a page changes (an API route it calls, a Supabase edge func
 
 See what your agent changed, page by page. When something changes, a message under the **Changes** button says who did it, when, and to which pages ("Lovable · 1 min ago · Edited Home and Super Admin"); click it, or a page's name, to see that page before and after, with what changed outlined.
 
-**Changes** itself, down the left of the tree, reads like a chat under its days, the newest at the foot: every prompt you typed to Claude Code in the app, and under it a button for each page its reply changed: every page that shows what it changed, so a new header counts every page under it. A question, or a change no page shows, stands alone, greyed. Commits no prompt made that changed a page are there too (one built in Lovable, a hand edit), by their subject, under whoever made them. Click a page to see it before and after; click a change's words for its commit, its files and the code behind that changed. A box at the foot takes your next prompt; sending it from the garden is coming soon.
+**Changes** itself, down the left of the tree, reads like a chat under its days, the newest at the foot: every prompt you typed to Claude Code in the app, and under it a button for each page its reply changed: every page that shows what it changed, so a new header counts every page under it. A question, or a change no page shows, stands alone, greyed. Commits no prompt made that changed a page or matched a behaviour example are there too (one built in Lovable, a hand edit), by their subject, under whoever made them. Click a page to see it before and after; click a change's words for its commit, its files and the code behind that changed. A box at the foot takes your next prompt; sending it from the garden is coming soon.
 
 Once the tree has its leaves, the local garden opens every changed page at both revisions in the background, works out where they differ and keeps the result, so a comparison opens at once; Changes says how far it is (“Getting before and after ready: 120 of 860”). A page you open before its turn is taken first. The first time takes minutes in an app with a long history, and after that only new changes are opened. `VIBEGARDEN_COMPARE=0` turns this off, and each page is then opened when you ask for it.
 
 Each side says why if its revision can’t be opened. A revision that used other packages than those installed now is one; start the garden with `VIBEGARDEN_OLD_PACKAGES=1` and it installs each one’s own, from its lockfile, into the output folder while it needs them. That downloads from your registry and never runs a package’s install scripts. Historical pages open without your sign-in: a signed-in user’s page shows as built, with none of your data. A version that still stops at a sign-in opens with the one the garden has, or offers **Sign in**; once you have, every change that stopped there opens again.
 
 The prompts come from Claude Code's sessions on this computer (`~/.claude/projects/`). Claude Code deletes old sessions after a month, so Vibegarden keeps its own copy of what it uses in the output folder (`changes/`), and the history is built again the same way every time from that copy and git. Prompts never leave your computer, and a builder's preview reads none. `VIBEGARDEN_PROMPTS=0` turns reading them off; the commits are still listed.
+
+### Behaviour before and after
+
+Filter **Changes** by a named behaviour to see the entries that match it. In a local garden, **Behaviour** under an entry shows what the same example did before and after a prompt or commit. **Replay example** runs it again. **Find when this changed** checks the same example on up to twelve Git revisions, with a reason for any version the runner couldn't compare. **Keep this outcome** lets you choose the result to check against on subsequent changes. These results live in the garden's output folder on your machine.
+
+Opt in with `settings.behavior` in the app's `.vibegarden/tests.json`. The example below expects `api/quote.mjs` to export a `GET(request, { fixture })` that returns a Web `Response` with a JSON `fee` field.
+
+```json
+{
+  "settings": {
+    "behavior": [{
+      "id": "delivery-fee",
+      "title": "Delivery fee",
+      "module": "api/quote.mjs",
+      "path": "/api/quote",
+      "watch": ["src/delivery"],
+      "observe": [{ "title": "Delivery", "pointer": "/fee", "labels": { "0": "Free delivery", "5": "$5 delivery" } }],
+      "cases": [{ "id": "basket", "title": "A basket", "query": { "total": 10 }, "fixture": { "fee": 5 } }],
+      "vary": { "query": "total", "label": "Basket total", "values": [25, 30, 40] }
+    }]
+  }
+}
+```
+
+`watch` names additional app-relative files or folders. `cases` starts with explicit examples and `vary` changes one query field on the first example. The response status is always checked. `observe` selects JSON fields using JSON pointers. Set `source` to `"fixture"` to compare an in-memory field after the handler runs, or `"headers"` to read a response header such as `/location`. A case can supply `body` with a `method` such as `POST`. Use `clock` for a particular UTC instant when the behaviour depends on a date.
+
+The runner uses Node.js 25 or later and executes the trusted checkout's self-contained handler with fixture data, a fixed clock, and network and file writes disabled. Handlers that need a framework runtime or a live database need a fixture-backed adapter. The regular garden and visual history continue to work on earlier supported Node versions. [Behaviour history design](docs/specs/2026-12-16-behavior-history-design.md)
 
 ## Point at a part and ask
 

@@ -65,6 +65,10 @@ Journeys: Visitor · Member: Signed in, Owner
 3. What is pending: pages no browser has opened yet, and what would open them (a running dev server, a sign-in).
 4. The pages whose code changed most recently, when the user asked what changed.
 
+## Behaviour history
+
+The local Changes panel can replay configured behaviour examples on the code before and after a prompt or commit. **Find when this changed** checks recent historical revisions using the same example. **Keep this outcome** saves the chosen side for future comparisons. On Node.js 25 or later, an app can add named fixture examples to `settings.behavior` in `.vibegarden/tests.json`, with an app-relative module exporting a self-contained Web Request handler. Use synthetic fixture data. The runner works without the app's saved sign-in or a live database.
+
 ## Acting on a request from the garden
 
 In a garden, **Edit page** over an open page (the running app in a live garden, or the page's picture) lets the user click parts and write what should change on each; **Copy request** gives one request to paste to you. When such a request reaches you ("Each note points at one part of a page…"), check each named file and line before editing: the notes were picked earlier, and the code may have moved since.

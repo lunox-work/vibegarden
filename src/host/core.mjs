@@ -33,6 +33,7 @@ import { agentResponse } from "./agent-http.mjs";
 import { status } from "../status.mjs";
 import { devMode, devToolsOn, watchViewer } from "./dev.mjs";
 import { createDevTools, DEV_HEADER } from "./dev-tools.mjs";
+import { createBehaviorHistory } from "../behavior-history.mjs";
 import { addressOf, createChangeHtml } from "../change-html.mjs";
 import { createFrameProxy, frameSignin } from "./frame.mjs";
 import { createMend, MEND_HEADER } from "./mend.mjs";
@@ -92,7 +93,7 @@ export function createHost({
   // Its own pictures only of an app on this machine: never in a builder's preview
   const working = devMode() && !preview;
   const tooling = devToolsOn() && !preview;
-  garden ??= createGarden({ repo, app, out, appUrl, timings: tooling, ...(preview ? { pictures: false, prompts: false } : {}) });
+  garden ??= createGarden({ repo, app, out, appUrl, timings: tooling, ...(preview ? { pictures: false, prompts: false, behavior: false } : {}) });
   const changeHtml = !preview && out && garden.historyDone ? createChangeHtml({
     repo, app, out, history: () => garden.historyDone(),
     // The sign-in the garden's own pictures of that user are taken with
@@ -122,6 +123,11 @@ export function createHost({
   }, 1500) : null;
   indexTimer?.unref();
   if (changeHtml) garden.onSignedIn?.(() => { changeHtml.signedIn().catch(() => {}).then(() => { if (indexes && garden.leafed && garden.graph) changeHtml.index(garden.graph); }); });
+  const behavior = !preview && out && garden.historyDone ? createBehaviorHistory({
+    repo, out, history: () => garden.historyDone(),
+    context: () => ({ app: garden.state?.scan?.app || app, scenarios: garden.state?.settings?.behavior ?? [] }),
+  }) : null;
+  const behaviorEnabled = () => Boolean(behavior && garden.state?.settings?.behavior?.length);
   const agents = agentOptions && !preview ? createAgentActions({ repo, app, out, garden, ...agentOptions }) : null;
   const started = garden.start();
   started.catch(() => {});
@@ -165,7 +171,7 @@ export function createHost({
   // one, and a page left open picks it up from the stream it reconnects to,
   // which a page on another site can't read
   const timings = () => (devTools ? { timeline: garden.timeline, tasks: devTools.tasks, devToken: devTools.token } : {});
-  const devTools = tooling && out ? createDevTools({ garden, out, push: () => { for (const s of streams) s.write(`data: ${JSON.stringify({ stage: garden.stage, notice, ...timings() })}\n\n`); } }) : null;
+  const devTools = tooling && out ? createDevTools({ garden, out, clearWith: behavior?.clearWith, push: () => { for (const s of streams) s.write(`data: ${JSON.stringify({ stage: garden.stage, notice, ...timings() })}\n\n`); } }) : null;
   // The live frame's proxy (frame.mjs), started the first time a page asks
   // for it: never in a builder's preview, whose garden isn't on this machine
   const frames = preview ? null : createFrameProxy({ repo, target: () => garden.appAddress?.() ?? null });
@@ -212,7 +218,7 @@ export function createHost({
   // stream it reconnects to (which a page on another site can't read), so
   // its Sign in and this browser's sign-in keep working without a reload
   const tokens = () => {
-    const t = { ...(take ? { take: take.token } : {}), ...(mend ? { mend: mend.token } : {}), ...(agents ? { agents: agents.token } : {}), ...(changeHtml ? { compare: changeHtml.token } : {}) };
+    const t = { ...(take ? { take: take.token } : {}), ...(mend ? { mend: mend.token } : {}), ...(agents ? { agents: agents.token } : {}), ...(changeHtml ? { compare: changeHtml.token } : {}), ...(behaviorEnabled() ? { behavior: behavior.token } : {}) };
     return Object.keys(t).length ? { tokens: t } : {};
   };
   // The graph is the bulk of a snapshot, and most snapshots in a picture
@@ -242,6 +248,7 @@ export function createHost({
     if (callback) return { type: "agent-callback", provider: callback[1] };
     const devAction = devTools && /^\/dev\/([a-z]+)$/.exec(rest)?.[1];
     if (devAction) return { type: "dev", action: devAction, method };
+    if (behavior && rest === "/behavior") return method === "POST" ? { type: "behavior" } : { type: "not-allowed" };
     if (changeHtml && rest === "/compare") return method === "POST" ? { type: "change-html" } : { type: "not-allowed" };
     if (rest === "/parts" && frames) return method === "POST" ? { type: "parts" } : { type: "not-allowed" };
     const mendAction = mend && /^\/mend\/(signin|retry|cancel)$/.exec(rest)?.[1];
@@ -273,7 +280,7 @@ export function createHost({
     try { const u = new URL(at); return u.port || (u.protocol === "https:" ? "443" : "80"); } catch { return null; }
   };
   const page = async () => renderHtml((await Promise.all([firstGraph(), trafficReady]))[0], {
-    traffic, live: { events: `${BASE}/events`, media: `${BASE}/media/`, ...(changeHtml ? { compare: { url: `${BASE}/compare`, token: changeHtml.token } } : {}), ...(frames ? { frame: `${BASE}/frame`, parts: `${BASE}/parts` } : {}), ...(agents ? { agents: { url: `${BASE}/agent`, token: agents.token } } : {}), ...(mend ? { mend: { url: `${BASE}/mend/`, token: mend.token, header: MEND_HEADER } } : {}), ...(take ? { take: { url: `${BASE}/signin/`, token: take.token, header: TAKE_HEADER, appPort: await appPort() } } : {}), ...(dev ? { dev: dev.id } : {}), ...(devTools ? { devTools: { url: `${BASE}/dev/`, token: devTools.token, header: DEV_HEADER, lab: devTools.lab } } : {}) },
+    traffic, live: { events: `${BASE}/events`, media: `${BASE}/media/`, ...(behavior ? { behavior: { url: `${BASE}/behavior`, ...(behaviorEnabled() ? { token: behavior.token } : {}) } } : {}), ...(changeHtml ? { compare: { url: `${BASE}/compare`, token: changeHtml.token } } : {}), ...(frames ? { frame: `${BASE}/frame`, parts: `${BASE}/parts` } : {}), ...(agents ? { agents: { url: `${BASE}/agent`, token: agents.token } } : {}), ...(mend ? { mend: { url: `${BASE}/mend/`, token: mend.token, header: MEND_HEADER } } : {}), ...(take ? { take: { url: `${BASE}/signin/`, token: take.token, header: TAKE_HEADER, appPort: await appPort() } } : {}), ...(dev ? { dev: dev.id } : {}), ...(devTools ? { devTools: { url: `${BASE}/dev/`, token: devTools.token, header: DEV_HEADER, lab: devTools.lab } } : {}) },
   });
   // Answers at once, even while the garden is still growing
   // While a sign-in is wanted, where the bubble hands this browser's over:
@@ -313,6 +320,12 @@ export function createHost({
         search: url.search, header: (name) => req.headers[name], body: req.iterator({ destroyOnReturn: false }),
       }).then(({ status, type, body }) => send(status, type, body, agentHeaders),
         () => send(500, "text/plain; charset=utf-8", "Vibegarden couldn't handle the action.", agentHeaders));
+      return true;
+    }
+    if (decision.type === "behavior") {
+      behavior.respond({ header: req.headers["x-vibegarden-behavior"], search: url.searchParams })
+        .then(({ status, body }) => send(status, "application/json; charset=utf-8", JSON.stringify(body)),
+          () => send(500, "application/json; charset=utf-8", "{}"));
       return true;
     }
     if (decision.type === "change-html") {
@@ -407,6 +420,11 @@ export function createHost({
         search: url.search, header: (name) => request.headers.get(name), body: request.body,
       });
       return new Response(body, { status, headers: { ...headers(type), ...agentHeaders } });
+    }
+    if (decision.type === "behavior") {
+      const { status, body } = await behavior.respond({ header: request.headers.get("x-vibegarden-behavior"), search: url.searchParams })
+        .catch(() => ({ status: 500, body: {} }));
+      return new Response(JSON.stringify(body), { status, headers: headers("application/json; charset=utf-8") });
     }
     if (decision.type === "change-html") {
       const { status, body } = await changeHtml.compare({ header: request.headers.get("x-vibegarden-compare"), search: url.searchParams, graph: garden.graph })
@@ -518,6 +536,7 @@ export function createHost({
       agents?.close();
       clearInterval(indexTimer);
       changeHtml?.close();
+      behavior?.close();
       frames?.close();
       garden.close();
     },

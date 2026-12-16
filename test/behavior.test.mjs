@@ -1,0 +1,129 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { readdir } from "node:fs/promises";
+import { join } from "node:path";
+import { archiveBlob } from "../src/archive.mjs";
+import { behaviorExamples, behaviorProblem, matchesBehavior } from "../src/behavior-config.mjs";
+import { createBehaviorHistory } from "../src/behavior-history.mjs";
+import { behaviorFixture, delivery, quote } from "./fixtures/behavior.mjs";
+
+const supportsPermissions = process.allowedNodeEnvironmentFlags.has("--allow-net");
+const skip = supportsPermissions ? false : "Historical execution needs Node 25 or later";
+const entryFor = (commit) => ({ id: `commit:${commit}`, kind: "commit", recipe: { commit }, files: [{ path: "api/quote.mjs" }] });
+function history(t, { repo, out }, changes, scenario = delivery) {
+  const host = createBehaviorHistory({ repo, out, history: () => ({ changes }), context: () => ({ app: null, scenarios: [scenario] }) });
+  t.after(() => host.close());
+  const ask = (entry, fields = {}, header = host.token) => host.respond({ header, search: new URLSearchParams({ change: entry.id, scenario: scenario.id, ...fields }) });
+  return ask;
+}
+
+test("behavior settings validate relative paths, distinct scenarios and deterministic variants", () => {
+  assert.equal(behaviorProblem([delivery]), null);
+  assert.match(behaviorProblem([delivery, delivery]), /distinct/);
+  assert.match(behaviorProblem([{ ...delivery, module: "../outside.mjs" }]), /app-relative/);
+  assert.match(behaviorProblem([{ ...delivery, path: "//outside.test" }]), /local request path/);
+  assert.match(behaviorProblem([{ ...delivery, watch: ["../secret"] }]), /app-relative/);
+  assert.match(behaviorProblem([{ ...delivery, clock: "2026-01-01" }]), /UTC timestamp/);
+  assert.match(behaviorProblem([{ ...delivery, cases: [{ ...delivery.cases[0], body: {} }] }]), /write method/);
+  assert.deepEqual(behaviorExamples(delivery).map((item) => item.query.total), [10, 30, 40]);
+  assert.equal(matchesBehavior({ files: [{ path: "apps/web/api/quote.mjs" }] }, delivery, "apps/web"), true);
+  assert.equal(matchesBehavior({ files: [{ path: "apps/other/api/quote.mjs" }] }, delivery, "apps/web"), false);
+});
+
+test("a matching change reports the Node requirement on older hosts", { skip: supportsPermissions }, async (t) => {
+  const fixture = await behaviorFixture(t);
+  const entry = entryFor(await fixture.commit("Raise the minimum", { "api/quote.mjs": quote(35) }));
+  const ask = history(t, fixture, [entry]);
+  const { body } = await ask(entry);
+  assert.equal(body.state, "unavailable");
+  assert.match(body.after.reason, /Node.js 25/);
+});
+
+test("the distinguishing example replays identically, has an exact Git transition and keeps an outcome across opens", { skip }, async (t) => {
+  const fixture = await behaviorFixture(t);
+  const changed = entryFor(await fixture.commit("Raise the free delivery minimum", { "api/quote.mjs": quote(35) }));
+  const control = await fixture.commit("Restyle checkout", { "app/page.tsx": "export default function Home() { return <main className='green'>Checkout</main>; }\n" });
+  const controlEntry = { ...entryFor(control), files: [{ path: "app/page.tsx" }] };
+  const scenario = { ...delivery, watch: ["app/page.tsx"], observe: [...delivery.observe, { title: "Clock", pointer: "/clock" }, { title: "Random", pointer: "/nonce" }, { title: "Details", pointer: "/details" }] };
+  const ask = history(t, fixture, [changed, controlEntry], scenario);
+  assert.equal((await ask(changed, {}, "wrong")).status, 403);
+  assert.equal((await ask({ id: "unlisted" })).status, 404);
+  const first = await ask(changed);
+  assert.equal(first.status, 200);
+  const { body } = first;
+  assert.equal(body.state, "changed");
+  assert.match(body.example.title, /total 30/);
+  assert.deepEqual(body.counts, { changed: 1, same: 2, unavailable: 0 });
+  assert.deepEqual([body.before.values[0].value, body.after.values[0].value], [0, 5]);
+  assert.equal(body.before.values[1].value, "2026-02-02T12:00:00.000Z");
+  assert.deepEqual(body.before.values.slice(1), body.after.values.slice(1));
+  assert.equal(JSON.stringify(await ask(changed)), JSON.stringify(first));
+  assert.equal(JSON.stringify(await ask(changed, { action: "replay" })), JSON.stringify(first));
+  assert.equal((await ask(controlEntry)).body.state, "same");
+  const range = (await ask(changed, { action: "timeline", case: body.example.id })).body;
+  assert.deepEqual(range.rows.map((row) => [row.rev, row.transition]), [[fixture.start, null], [changed.recipe.commit, true]]);
+  assert.deepEqual(await ask(changed, { action: "keep", case: body.example.id, side: "before" }), { status: 200, body: { expected: body.before, matches: false } });
+  const reopen = history(t, fixture, [changed], scenario);
+  const saved = (await reopen(changed)).body;
+  assert.deepEqual(saved.expected, body.before);
+  assert.equal(saved.matches, false);
+  assert.deepEqual(await readdir(join(fixture.out, "behavior", "worktrees")), []);
+});
+
+test("unavailable revisions stay in the range and a prompt overlay runs its own code", { skip }, async (t) => {
+  const fixture = await behaviorFixture(t);
+  const gap = await fixture.commit("Introduce missing dependency", { "api/quote.mjs": 'import "./unavailable.mjs";\n' });
+  const restored = entryFor(await fixture.commit("Restore checkout", { "api/quote.mjs": quote(35) }));
+  const { hash } = await archiveBlob(join(fixture.out, "changes"), quote(25));
+  const prompt = { ...restored, id: "prompt:discount", kind: "prompt", recipe: { base: restored.recipe.commit, files: { "api/quote.mjs": hash } } };
+  const ask = history(t, fixture, [restored, prompt]);
+  const result = (await ask(restored)).body;
+  assert.equal(result.state, "unavailable");
+  assert.match(result.before.reason, /imports/);
+  const proof = (await ask(prompt)).body;
+  assert.equal(proof.state, "changed");
+  assert.deepEqual([proof.before.values[0].value, proof.after.values[0].value], [5, 0]);
+  const timeline = (await ask(prompt, { action: "timeline", case: proof.example.id })).body;
+  assert.equal(timeline.endsAtBase, true);
+  assert.deepEqual(timeline.rows.map((row) => [row.rev, row.outcome.state, row.transition]), [
+    [fixture.start, "ready", null], [gap, "unavailable", null], [restored.recipe.commit, "ready", null],
+  ]);
+  assert.deepEqual(timeline.rows.at(-1).range, { from: fixture.start, to: restored.recipe.commit });
+});
+
+test("runs reject network access and withhold outcomes that vary between fresh processes", { skip }, async (t) => {
+  const fixture = await behaviorFixture(t);
+  const outgoing = entryFor(await fixture.commit("Call another service", {
+    "api/quote.mjs": 'export async function GET() { await fetch("http://127.0.0.1:43291"); return Response.json({fee: 1}); }\n',
+  }));
+  const variable = entryFor(await fixture.commit("Report the process id", {
+    "api/quote.mjs": "export function GET() { return Response.json({fee: process.pid}); }\n",
+  }));
+  const ask = history(t, fixture, [outgoing, variable], { ...delivery, vary: undefined });
+  assert.match((await ask(outgoing)).body.after.reason, /outside the isolated run/);
+  const { body } = await ask(variable);
+  assert.equal(body.state, "unavailable");
+  assert.match(body.after.reason, /different outcomes/);
+  assert.equal((await ask(variable, { action: "keep", case: "cart", side: "after" })).body.reason, body.after.reason);
+});
+
+test("a write compares its in-memory effect and redirect target with the same request body", { skip }, async (t) => {
+  const fixture = await behaviorFixture(t);
+  const save = (destination, name) => `export async function POST(request, { fixture }) {
+    fixture.orders.push({ label: (await request.json()).label + ${JSON.stringify(name)} });
+    return Response.redirect("http://localhost" + ${JSON.stringify(destination)}, 303);
+  }\n`;
+  await fixture.commit("Save the order", { "api/quote.mjs": save("/cart", "") });
+  const entry = entryFor(await fixture.commit("Clarify the confirmation", { "api/quote.mjs": save("/thanks", " received") }));
+  const scenario = { ...delivery, method: "POST", vary: undefined,
+    observe: [{ title: "Saved label", pointer: "/orders/0/label", source: "fixture" }, { title: "Next page", pointer: "/location", source: "headers" }],
+    cases: [{ id: "save", title: "Save an order", body: { label: "Order" }, fixture: { orders: [] } }],
+  };
+  assert.equal(behaviorProblem([scenario]), null);
+  const { body } = await history(t, fixture, [entry], scenario)(entry);
+  assert.equal(body.state, "changed");
+  assert.equal(body.before.status, 303);
+  assert.equal(body.after.status, 303);
+  assert.deepEqual(body.before.values.map((v) => v.value), ["Order", "http://localhost/cart"]);
+  assert.deepEqual(body.after.values.map((v) => v.value), ["Order received", "http://localhost/thanks"]);
+});

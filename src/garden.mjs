@@ -26,6 +26,8 @@ import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { scanRepository } from "./scan.mjs";
 import { buildGraph, routeResolver } from "./graph.mjs";
 import { areaOf } from "./journeys.mjs";
+import { matchesBehavior } from "./behavior-config.mjs";
+import { behaviorKey } from "./behavior-store.mjs";
 import { loadSettings } from "./settings.mjs";
 import { defaultOut, suitePaths } from "./suite-paths.mjs";
 import { readChanges, readFirstCommitDate, redirectFree } from "./last-change.mjs";
@@ -98,7 +100,7 @@ export function createGarden({
   sessionsPollMs = SESSIONS_POLL_MS, timings = false,
   // The history of changes, kept in the output folder; prompts: read Claude
   // Code's transcripts for it (never in a builder's preview)
-  history: keepHistory = true, prompts: readTranscripts = process.env.VIBEGARDEN_PROMPTS !== "0", historyPollMs = HISTORY_POLL_MS,
+  behavior: showBehavior = true, history: keepHistory = true, prompts: readTranscripts = process.env.VIBEGARDEN_PROMPTS !== "0", historyPollMs = HISTORY_POLL_MS,
 } = {}) {
   repo = resolve(repo);
   let scan = null, paths = null, settings = {}, settingProblems = [], changes = null, appName = null, icon = null;
@@ -222,7 +224,25 @@ export function createGarden({
     if (appName) graph.title = appName;
     if (icon) graph.icon = icon;
     if (firstCommitDate) graph.firstCommitDate = firstCommitDate;
-    if (history?.changes.length) graph.changes = changesForGraph(history);
+    if (history?.changes.length) graph.changes = historyForViewer();
+  }
+  let behaviorSettings = null, behaviorHistory = null, behaviorApp = null, behaviorChanges = null;
+  function historyForViewer() {
+    const scenarios = showBehavior && settings.behavior;
+    if (!scenarios?.length) return changesForGraph(history);
+    const app = scan?.app || null;
+    if (behaviorHistory !== history || behaviorSettings !== scenarios || behaviorApp !== app) {
+      [behaviorHistory, behaviorSettings, behaviorApp] = [history, scenarios, app];
+      const publicChanges = changesForGraph(history);
+      behaviorChanges = publicChanges.map((view, i) => {
+        const entry = history.changes[i];
+        const found = scenarios.filter((scenario) => matchesBehavior(entry, scenario, app));
+        return found.length ? { ...view, behavior: found.map((scenario) => ({
+          id: scenario.id, title: scenario.title, key: behaviorKey([entry.recipe ?? null, scenario]),
+        })) } : view;
+      });
+    }
+    return behaviorChanges;
   }
   // What the picture browser runs with: a bad value is dropped, logged, and
   // carried on the graph for the summary and the footer
@@ -294,11 +314,11 @@ export function createGarden({
           if (gen !== generation || closed) break;
           await writeChanges(dir, built).catch(() => {});
           // Only a history the graph shows differently goes out
-          const same = JSON.stringify(changesForGraph(built)) === JSON.stringify(changesForGraph(history));
+          const previous = historyForViewer();
           const dateChanged = !firstCommitDate && !!date;
           history = built;
           if (dateChanged) firstCommitDate = date;
-          if ((!same || dateChanged) && graph) { build(); publish(); }
+          if ((JSON.stringify(previous) !== JSON.stringify(historyForViewer()) || dateChanged) && graph) { build(); publish(); }
           tl = null;
         } while (historyAgain && !closed);
       } catch (error) {
