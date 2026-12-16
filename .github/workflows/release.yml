@@ -1,12 +1,14 @@
-# Publishes the package to npm when a version tag (v0.6.0) is pushed, after
-# the whole of CI passes on it. npm trusts this file by name in this
-# repository (trusted publishing), so no token is stored anywhere; renaming
-# it means telling npm again. Steps: docs/development.md, Release.
+# On every push to main: runs the whole of CI, then publishes the package to
+# npm if package.json holds a version npm doesn't have yet. Merging a version
+# bump is the release; any other merge publishes nothing. npm trusts this
+# file by name in this repository (trusted publishing), so no token is stored
+# anywhere; renaming it means telling npm again. Steps: docs/development.md,
+# Release.
 name: Release
 
 on:
   push:
-    tags: ["v*"]
+    branches: [main]
 
 permissions:
   contents: read
@@ -20,27 +22,35 @@ jobs:
     needs: ci
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    # One at a time, so two merges close together can't both publish a version
+    concurrency:
+      group: npm-publish
+      cancel-in-progress: false
     permissions:
       contents: read
       id-token: write
     steps:
       - uses: actions/checkout@v6
-        with:
-          fetch-depth: 0
       - uses: actions/setup-node@v6
         with:
           node-version: 24
           registry-url: https://registry.npmjs.org
           package-manager-cache: false
-      - name: Check the tag is this version, and on main
+      - name: Check whether npm has this version
+        id: version
         run: |
-          version="v$(node -p 'require("./package.json").version')"
-          if [ "$version" != "$GITHUB_REF_NAME" ]; then
-            echo "::error::The tag is $GITHUB_REF_NAME but package.json says $version"
-            exit 1
-          fi
-          if ! git merge-base --is-ancestor HEAD origin/main; then
-            echo "::error::$GITHUB_REF_NAME is not on main"
-            exit 1
-          fi
-      - run: npm publish
+          version="$(node -p 'require("./package.json").version')"
+          status="$(curl -sS --retry 3 -o /dev/null -w '%{http_code}' "https://registry.npmjs.org/vibegarden/$version")"
+          case "$status" in
+            200)
+              echo "publish=false" >> "$GITHUB_OUTPUT"
+              echo "npm already has $version: nothing to publish" | tee -a "$GITHUB_STEP_SUMMARY" ;;
+            404)
+              echo "publish=true" >> "$GITHUB_OUTPUT"
+              echo "Publishing $version" | tee -a "$GITHUB_STEP_SUMMARY" ;;
+            *)
+              echo "::error::npm answered $status when asked for $version"
+              exit 1 ;;
+          esac
+      - if: steps.version.outputs.publish == 'true'
+        run: npm publish
