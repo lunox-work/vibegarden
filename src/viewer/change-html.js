@@ -14,17 +14,21 @@ function renderChangedPage() {
   const message = el("p", "changed-message");
   message.setAttribute("role", "status");
   const grid = el("div", "changed-grid");
-  frame.append(message, grid);
-  if (!LIVE?.compare) {
-    message.textContent = "Open the local garden to compare historical pages.";
-    return;
-  }
+  frame.append(...[changedBy(change)].filter(Boolean), message, grid);
   message.textContent = "Opening both versions…";
+  // The two frames at once, empty, since opening both takes a while
+  grid.append(...["Before", "After"].map((label) => {
+    const side = el("figure", "changed-side waiting"), empty = el("div", "changed-window");
+    empty.setAttribute("aria-hidden", "true");
+    side.append(el("figcaption", null, label), empty);
+    return side;
+  }));
   const query = new URLSearchParams({ id: change.id, path: change.path, role: change.role });
   fetch(`${LIVE.compare.url}?${query}`, { method: "POST", headers: { "X-Vibegarden-Compare": LIVE.compare.token } })
     .then(async (response) => {
       if (response.status === 409) {
         message.textContent = "Another comparison is opening. Try again in a moment.";
+        grid.replaceChildren();
         const retry = el("button", "history-button", "Try again");
         retry.onclick = () => { if (replay?.change === change) { change.frame = null; renderChangedPage(); } };
         frame.append(retry);
@@ -75,5 +79,29 @@ function renderChangedPage() {
         return figure;
       }
     })
-    .catch(() => { message.textContent = "The historical pages couldn’t be opened."; });
+    .catch(() => { message.textContent = "The historical pages couldn’t be opened."; grid.replaceChildren(); });
+}
+
+// Which change this is: who made it and when, its words, and its other pages
+function changedBy({ id, path }) {
+  const c = graph.changes?.find((x) => x.id === id);
+  if (!c) return null;
+  const box = el("div", "changed-by"), top = el("p", "changed-who"), ago = el("span", "ago", agoText(c.at));
+  ago.dataset.at = c.at;
+  ago.dataset.bare = "";
+  ago.title = changeDate(c);
+  top.append(el("b", null, makerOf(c)), ago);
+  const words = el("p", "changed-words", c.kind === "prompt" ? c.text : c.label);
+  words.title = words.textContent;
+  box.append(makerMark(makerOf(c)), top, words);
+  if (changedPages(c).length > 1) {
+    const chips = el("div", "change-chips");
+    for (const other of changedPages(c)) {
+      const chip = pageChip(c, other);
+      if (other === path) chip.setAttribute("aria-current", "page");
+      chips.append(chip);
+    }
+    box.append(chips);
+  }
+  return box;
 }

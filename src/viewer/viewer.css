@@ -210,46 +210,113 @@ select,input{border:1px solid var(--line);background:var(--field);padding:7px 10
 .app[data-mode=replay] .panel.left{visibility:hidden;opacity:0}
 .panel.left .panel-head{align-items:center;padding:10px 8px 9px 16px}
 .panel.left .close{display:block;margin:0}
-.changes-title{margin:0;font-size:14px;font-weight:600}
-.changes{list-style:none;margin:0;padding:8px 4px 6px;display:grid;gap:16px}
-.change-head{display:flex;flex-direction:column;gap:5px;width:100%;padding:4px 6px;border:0;border-radius:10px;background:transparent;text-align:left}
-.change-label{font-size:13px;line-height:1.4;color:var(--ink);display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;overflow-wrap:anywhere}
-/* A prompt is the person's bubble, at the right; a commit its label, plain */
-.change.prompt > .change-head{padding:0}
-.change.prompt .prompt-words{align-self:flex-end;max-width:86%;padding:8px 12px;border-radius:14px 14px 4px 14px;background:var(--chip);white-space:pre-wrap;-webkit-line-clamp:3;transition:background-color .15s ease}
-.change.prompt.quiet .prompt-words{background:var(--chip-2);color:var(--muted)}
-.change.open .prompt-words{display:block;overflow:visible}
-.change:not(.prompt) .change-label{color:var(--ink-2)}
+.changes-title{margin:0;font-size:15px;font-weight:650}
+.changes-hint{margin:1px 0 0;font-size:12px;color:var(--muted)}
+.changes{list-style:none;margin:0;padding:0 2px 8px;display:flex;flex-direction:column}
+/* The day, over its changes, at the top while they scroll under it */
+.change-day{position:sticky;top:-6px;z-index:2;margin:12px -10px 0;padding:14px 0 14px;background:linear-gradient(var(--panel) 68%,transparent);text-align:center;pointer-events:none}
+.change-day:first-child{margin-top:0}
+.change-day h3{margin:0;font-size:11.5px;line-height:1.3;font-weight:600;color:var(--muted)}
+.change{--in:30px;position:relative;margin-top:16px}
+.change-day + .change{margin-top:0}
+.change.follows{margin-top:6px}
+.change-head{display:block;width:100%;padding:0;border:0;background:transparent;text-align:left}
+.change-label{font-size:13.5px;line-height:1.4;color:var(--ink);display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;overflow-wrap:anywhere}
+.change.open .change-label{display:block;overflow:visible}
+/* The person's side: a prompt, dark, at the right */
+.change.prompt > .change-head{display:flex;justify-content:flex-end}
+.change .prompt-words{max-width:86%;padding:8px 13px;border-radius:17px 17px 5px 17px;background:var(--moss);color:var(--on-ink);white-space:pre-wrap;-webkit-line-clamp:3;transition:background-color .15s ease}
+.change.quiet .prompt-words{background:var(--chip-2);color:var(--muted)}
+/* The maker's side: their mark and name once, then a card for each change */
+.maker{flex:none;display:grid;place-items:center;width:22px;height:22px;border-radius:30%;background:var(--ink-2);color:var(--on-ink);font-size:11px;font-weight:650;line-height:1}
+.maker.known{background:color-mix(in srgb,#D97757 14%,var(--field))}
+.maker svg{display:block;width:13px;height:13px}
+.change-from{display:flex;align-items:center;gap:8px;margin:0 0 5px;font-size:12px;color:var(--ink-2)}
+.change-from b{font-weight:600}
+.change.prompt .change-from{margin-top:10px}
+.change.follows .change-from{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+.change-card{margin-left:var(--in);padding:10px 12px;border:1px solid var(--line-2);border-radius:5px 15px 15px 15px;background:var(--field)}
+.change.follows .change-card{border-radius:15px}
+.change-card > .change-head{margin-bottom:8px}
+.change-foot{display:flex;align-items:flex-end;justify-content:space-between;gap:10px}
+.change-time{flex:none;font-size:11px;line-height:26px;color:var(--muted);font-variant-numeric:tabular-nums;white-space:nowrap}
+/* The pages it changed: what there is to click */
+.change-chips{display:flex;flex-wrap:wrap;gap:5px;min-width:0}
+.change-chip{display:inline-flex;align-items:center;gap:6px;max-width:100%;min-height:26px;padding:3px 10px 3px 8px;border:0;border-radius:999px;background:color-mix(in srgb,var(--accent) 11%,transparent);color:var(--accent);font-size:12px;font-weight:550;line-height:1.3;text-align:left;transition:background-color .15s ease,color .15s ease,transform .16s var(--ease-out)}
+.change-chip svg{flex:none;width:14px;height:11px;fill:none;stroke:currentColor;stroke-width:1.5}
+.change-chip svg path{fill:currentColor;stroke:none}
+.change-chip-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:190px}
+.change-chip.plain{padding-left:10px}
+.change-chip.change-more,span.change-chip{padding-left:10px;background:transparent;color:var(--muted);font-weight:500}
+button.change-chip:active{transform:scale(.97)}
+.change-chip[aria-current]{background:var(--accent);color:var(--on-ink)}
 @media(hover:hover){
-  .change.prompt > .change-head:hover .prompt-words{background:var(--chip-hover)}
-  .change:not(.prompt) > .change-head:hover{background:var(--hover)}
+  .change .prompt-words:hover{background:color-mix(in srgb,var(--moss) 88%,var(--panel))}
+  .change.quiet .prompt-words:hover{background:var(--chip-hover)}
+  .change-card > .change-head:hover .change-label{text-decoration:underline;text-decoration-color:var(--tick);text-underline-offset:3px}
+  button.change-chip:not([aria-current]):hover{background:color-mix(in srgb,var(--accent) 20%,transparent)}
+  .change-chip.change-more:hover{background:var(--hover);color:var(--ink)}
 }
-/* Under it the reply: the agent's mark, or the commit's host's, and what changed */
-.change-meta{display:block;font-size:11.5px;color:var(--muted);font-variant-numeric:tabular-nums}
-.change-meta > .mid{margin-right:.2em}
-.change-meta > .when-dot{display:inline-block;margin-right:6px}
-.change-mark{position:relative;display:inline-block;vertical-align:-4px;width:16px;height:16px;margin-right:8px;color:var(--ink)}
-.change-mark svg{display:block;width:16px;height:16px}
-.change.prompt .change-meta{padding-left:2px}
-.change-lines{font-variant-numeric:tabular-nums;color:var(--muted)}
-/* The pages it changed: a cut log in the tree's own wood (its bark, and the
-   cut face, rings and pith a section's base shows), and the count */
-.change-wood{display:inline-flex;align-items:center;gap:4px;vertical-align:-3px;color:var(--ink-2)}
-.change-wood-mark{display:block;width:22px;height:16px}
-.change-wood-mark svg{display:block;width:22px;height:16px;overflow:visible}
-.log-bark{fill:rgb(92,78,63)}
-.log-grain{fill:none;stroke:rgb(58,49,41);stroke-width:.9;stroke-linecap:round}
-.log-face{fill:#eadfc4;stroke:rgb(128,112,90);stroke-width:.9}
-.log-ring{fill:none;stroke:rgba(150,112,62,.55);stroke-width:.8}
-.log-pith{fill:rgba(122,88,48,.75)}
-:root[data-theme=night] .log-bark{fill:rgb(138,124,108)}
-:root[data-theme=night] .log-grain{stroke:rgb(112,100,88)}
-:root[data-theme=night] .log-face{fill:#bcb196;stroke:rgb(168,152,132)}
-:root[data-theme=night] .log-ring{stroke:rgba(110,82,46,.6)}
-:root[data-theme=night] .log-pith{fill:rgba(100,72,40,.7)}
-.change-body{padding:6px 6px 4px 26px}
-.change.prompt > .change-body{padding-left:26px}
-.change-see{display:inline-block;margin:0 0 6px;font-size:12px;color:var(--accent);text-underline-offset:2px}
+/* The newest: its page, as it is now, under what a click on it does */
+.change.last .change-label:not(.prompt-words){font-size:14.5px;font-weight:550}
+.change-picture{position:relative;display:block;width:100%;aspect-ratio:16/9;margin:0 0 9px;padding:0;border:1px solid var(--line);border-radius:9px;background:var(--frame);overflow:hidden}
+.change-picture img{display:block;width:100%;height:100%;object-fit:cover;object-position:top;transition:scale .5s var(--ease-out)}
+.change-see-both{position:absolute;left:8px;bottom:8px;padding:6px 12px;border-radius:999px;background:var(--accent);color:var(--on-ink);font-size:12.5px;font-weight:600;box-shadow:0 6px 16px -8px var(--shade)}
+@media(hover:hover){.change-picture:hover img{scale:1.03}}
+/* The rest of a change, once opened */
+.change-body{margin-top:10px;padding-top:9px;border-top:1px solid var(--line-2)}
+.change-who{margin:0;font-size:11.5px;color:var(--muted)}
+.change-who .mid{margin:0 .55em 0 .3em}
+.change-see{color:var(--accent);text-underline-offset:2px}
+.change-eyebrow{margin:9px 0 4px;font-size:11.5px;text-transform:none}
+.change-files{list-style:none;margin:0;padding:0;display:grid;gap:3px;font-size:11.5px}
+.change-files li{display:flex;justify-content:space-between;gap:8px}
+.change-files code{min-width:0;overflow-wrap:anywhere}
+.change-lines{flex:none;font-variant-numeric:tabular-nums;color:var(--muted)}
+.change-body .behind-uses{margin:0 0 3px}
+/* How many are new, on the Changes button */
+.changes-new{display:inline-grid;place-items:center;min-width:17px;height:17px;margin:-2px -5px -2px 7px;padding:0 5px;border-radius:999px;background:var(--accent);color:var(--on-ink);font-size:10.5px;font-weight:650;font-variant-numeric:tabular-nums}
+.changes-new[hidden]{display:none}
+/* The last change, as a message hanging from the Changes button (latest.js) */
+.last-change{--edge:var(--line);position:absolute;z-index:5;left:16px;top:64px;width:272px;display:grid;grid-template-columns:30px minmax(0,1fr);column-gap:10px;padding:11px 13px 11px 11px;border:1px solid var(--edge);border-radius:18px;background:var(--card);box-shadow:0 18px 38px -22px color-mix(in srgb,var(--shade) 62%,transparent);transform-origin:30px -8px;animation:last-in .5s cubic-bezier(.3,1.45,.5,1) both}
+.last-change[hidden]{display:none}
+.last-change::before{content:"";position:absolute;left:26px;top:-6px;width:11px;height:11px;border:solid var(--edge);border-width:1px 0 0 1px;border-top-left-radius:3px;background:var(--card);rotate:45deg}
+@keyframes last-in{0%{opacity:0;transform:scale(.6)}55%{opacity:1}}
+.last-open{position:absolute;inset:0;padding:0;border:0;border-radius:inherit;background:transparent}
+.last-change > .maker{grid-row:1/4;width:30px;height:30px;font-size:14px;pointer-events:none}
+.last-change .maker svg{width:18px;height:18px}
+.last-change p{margin:0;pointer-events:none}
+.last-top{display:flex;align-items:baseline;gap:7px;padding-right:20px;font-size:13px;color:var(--ink)}
+.last-top b{font-weight:650}
+.last-top .ago{font-size:11.5px;color:var(--muted)}
+.last-say{font-size:13.5px;line-height:1.45;color:var(--ink);overflow-wrap:anywhere}
+.last-page{position:relative;max-width:100%;padding:0;border:0;background:transparent;color:var(--accent);font-weight:600;text-align:left;pointer-events:auto;text-decoration:underline;text-decoration-color:color-mix(in srgb,var(--accent) 35%,transparent);text-underline-offset:3px}
+.last-change .last-hint{margin-top:5px;font-size:12px;color:var(--muted)}
+.last-hint::after{content:"";display:inline-block;width:5px;height:5px;margin-left:6px;border:solid currentColor;border-width:1.4px 1.4px 0 0;rotate:45deg;translate:0 -1.5px;transition:translate .2s var(--ease-out)}
+.last-fold{position:absolute;right:7px;top:7px;width:24px;height:24px;padding:0;border:0;border-radius:50%;background:transparent;color:var(--muted);font-size:15px;line-height:1}
+@media(hover:hover){
+  .last-change:hover .last-hint{color:var(--accent)}
+  .last-change:hover .last-hint::after{translate:3px -1.5px}
+  .last-page:hover{text-decoration-color:currentColor}
+  .last-fold:hover{background:var(--hover);color:var(--ink)}
+}
+/* Seen: one quiet line */
+.last-change.quiet{--edge:var(--line);width:auto;max-width:320px;grid-template-columns:minmax(0,1fr);padding:5px 12px;border-radius:999px;background:var(--panel);box-shadow:none;animation:none;top:60px}
+.last-change.quiet::before{display:none}
+.last-change.quiet .mid{margin-right:.25em}
+.last-change.quiet .last-say{font-size:12px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.last-change.quiet .last-page{color:var(--ink);font-weight:500;text-decoration:none}
+@media(hover:hover){.last-change.quiet:hover{background:var(--hover)}}
+.app:is([data-mode=replay],[data-tree-moving]) .last-change{display:none}
+/* Over Before and After: which change this is */
+.changed-by{display:grid;grid-template-columns:26px minmax(0,1fr);column-gap:10px;margin:0 0 14px}
+.changed-by > .maker{grid-row:1/4;width:26px;height:26px;font-size:12.5px}
+.changed-by .maker svg{width:16px;height:16px}
+.changed-by p{margin:0}
+.changed-who{display:flex;align-items:baseline;gap:8px;font-size:13px}
+.changed-who .ago{font-size:12px;color:var(--muted)}
+.changed-words{max-width:80ch;font-size:14px;line-height:1.45;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
+.changed-by .change-chips{margin-top:8px}
 /* The box for the next prompt; Send is blocked and says it is coming soon */
 .compose{flex:none;margin:0 8px 8px;padding:8px 8px 6px 12px;border:1px solid var(--line);border-radius:12px;background:var(--field)}
 .compose:focus-within{border-color:var(--accent)}
@@ -260,21 +327,6 @@ select,input{border:1px solid var(--line);background:var(--field);padding:7px 10
 .compose-soon.said{animation:soon-said .9s ease}
 @keyframes soon-said{25%{color:var(--accent)}}
 .compose-send{padding:5px 13px;border:0;border-radius:999px;background:var(--chip);color:var(--muted);font-size:12.5px;cursor:not-allowed}
-.change-who{margin:0 0 6px;font-size:11.5px;color:var(--muted)}
-.change-eyebrow{margin:10px 0 4px;text-transform:none}
-.change-pages{list-style:none;margin:0;padding:0;display:grid;gap:1px}
-.change-page-head{display:flex;align-items:baseline;gap:8px;width:100%;padding:5px 8px;border:0;border-radius:6px;background:transparent;text-align:left;font-size:12.5px}
-.change-page-head small{color:var(--muted);font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
-.change-page-name{flex:none;max-width:60%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-@media(hover:hover){.change-page-head:hover{background:var(--hover)}}
-.change-page.open > .change-page-head{background:var(--panel)}
-.change-page-body{padding:0 8px 8px}
-.change-files{list-style:none;margin:0;padding:0;display:grid;gap:3px;font-size:11.5px}
-.change-files li{display:flex;justify-content:space-between;gap:8px}
-.change-files code{min-width:0;overflow-wrap:anywhere}
-.change-files .change-lines{flex:none}
-.change-page-body .behind-uses{margin:0 0 3px}
-.change-open{margin-top:8px}
 .panel.open{visibility:visible;opacity:1;transform:none;transition-delay:0s}
 /* Beside an open page, Details fades in once the page has begun to make room */
 @media(width > 680px){.app[data-mode=replay] .panel.right.open{transition:transform .4s var(--sheet) .05s,opacity .24s ease .08s,max-height var(--morph) var(--sheet),height .4s var(--sheet),visibility 0s}}
@@ -619,6 +671,10 @@ kbd{font:10px ui-monospace,Menlo,monospace;border:1px solid var(--line);border-b
   .panel.right > .close{position:absolute;z-index:2;top:14px;right:12px;width:32px;height:32px;margin:0;background:var(--panel)}
   .panel,.panel.right,.panel.left{left:0;right:0;top:auto;bottom:calc(var(--dock) + var(--footer-h));width:auto;max-height:none;height:min(56dvh,calc(100dvh - var(--footer-h) - 190px));border-radius:14px 14px 0 0;border-bottom:0;transform:translateY(24px);transform-origin:center bottom}
   .panel.open{transform:none}
+  /* The message stands on the dock, its tail down to the button */
+  .last-change,.last-change.quiet{top:auto;bottom:calc(var(--dock) + var(--footer-h) + 12px);left:10px}
+  .last-change{width:min(300px,calc(100% - 20px));transform-origin:30px calc(100% + 8px)}
+  .last-change::before{top:auto;bottom:-6px;border-width:0 1px 1px 0;border-radius:0 0 3px 0}
   .app[data-mode=replay] .panel{z-index:6}
   .replay{bottom:calc(var(--dock) + var(--footer-h) + 10px);gap:8px}
   .replay-head .eyebrow{display:none}
@@ -1006,6 +1062,9 @@ kbd{font:10px ui-monospace,Menlo,monospace;border:1px solid var(--line);border-b
 .changed-side figcaption{display:flex;align-items:baseline;justify-content:space-between;gap:8px;margin:0 0 8px;font-weight:650}
 .changed-side figcaption code{color:var(--muted);font-size:11px;font-weight:400}
 .changed-window{position:relative;overflow:hidden;height:0;background:white;border-radius:5px}
+.changed-side.waiting .changed-window{height:auto;aspect-ratio:1280/800;background:var(--chip);animation:changed-wait 1.8s ease-in-out infinite alternate}
+@keyframes changed-wait{to{opacity:.45}}
+@media(prefers-reduced-motion:reduce){.changed-side.waiting .changed-window{animation:none}}
 .changed-surface{position:absolute;top:0;left:0;transform-origin:top left}
 .changed-surface iframe{display:block;width:100%;height:100%;border:0;pointer-events:none}
 .changed-mark{position:absolute;box-sizing:border-box;outline:3px solid #7252bc;box-shadow:0 0 0 5px #fff9;background:#9167d825;pointer-events:none}

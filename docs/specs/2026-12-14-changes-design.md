@@ -3,6 +3,7 @@
 Status: built 14 December 2026 (unreleased): the engine (`src/transcripts.mjs`, `src/archive.mjs`, `src/changes.mjs`, `npm run lab -- changes`), the garden building it (`src/garden.mjs`) and the list down the left of the tree (`src/viewer/changes.js`).
 Since then: **Open the page** compares historical HTML in the local garden. See [Changed pages side by side](2026-12-15-changed-page-comparison-design.md).
 Since then: the same day, the list's top level became the prompts themselves, each saying whether it changed the code, in place of changes grouping a reply with the questions around it (`changes.json` version 2); then it became a chat, oldest at the top, with GitHub's mark on commits and a box for the next prompt whose sending is not built yet, counting pages, not lines, and counting a page when anything it shows changed, a header in its layout included. This record says so throughout.
+Since then: the list reads by day and by maker, its pages are the buttons that open before and after, and the newest change is a message under the button while the list is closed: [See what changed](2026-12-16-see-changes-design.md), in place of "The list" below.
 
 ## Why
 
