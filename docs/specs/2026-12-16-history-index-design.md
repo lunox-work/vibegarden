@@ -10,9 +10,10 @@ In the output folder's `compare/` (`src/change-store.mjs`), each file named for 
 
 | File | What it is |
 |---|---|
-| `captures/<key>.json` | One page of one version: its HTML's hash, or why it didn't open, and how it was opened (`as`). The key is made of the version (its commit and the files laid over it), the address, the user, the clock and the way it was opened |
+| `captures/<key>.json` | One page of one version: its HTML's hash, or why it didn't open, how it was opened (`as`), and a print of the files it was made from. The key is made of the version (its commit and the files laid over it), the address, the user, the clock and the way it was opened |
 | `html/<hash>.gz` | The frozen page. Its pictures and fonts are references, and the version's port is taken out |
 | `assets/<hash>` | A picture or font, once however many pages show it |
+| `files/<hash>.json` | Which files a page was made from, once for all the pages made from the same ones |
 | `boxes/<key>.json` | The areas to outline between two frozen pages. Two with the same hash have none, and no browser is asked |
 
 A comparison is put together from these when it is opened. So is one that isn't ready: `compare` takes what is missing, then answers. Both go through the same code, so an entry is the same whoever asked for it.
@@ -21,15 +22,32 @@ A comparison is put together from these when it is opened. So is one that isn't 
 
 `createChangeHtml` (`src/change-html.mjs`) starts once the garden has pictured what it can (`garden.leafed`) and has its history. The comparisons are every change's pages in every journey that has them, newest change first, then by journey and path. A context (owner) opens as its user does, so it shares that user's captures. A page whose path is a pattern (`/blog/:slug`) opens at an address the garden has for it in any journey, its own first (`addressOf`).
 
-They are taken a version at a time: one start of the version serves every page wanted of it, as the Before of one change and the After of another. Four tabs open at once. The next version is the first one still wanted by the newest comparison that isn't ready.
+One start of a version serves every page wanted of it, as the Before of one change and the After of another, and those a sign-in is needed for before it stops. Several versions run at once: for every three cores and four gigabytes of the computer, two versions with five pages open between them, so one is got ready while others are looked at. The next version is the first one still wanted by the newest comparison that isn't ready. The changes on the person's screen, in the journey they are in, come before all others, then the rest of that journey: the viewer names them as the index moves on (`first` on the comparison's address). Outlines are worked out alongside.
+
+Vite prepares an app's packages at its first start. What it made is kept in `prepared/` in the output folder for the next version with the same lockfile and packages, until the index is whole. Vite goes by the folder it runs in too, so each place a version runs in (a lane) keeps one path.
 
 It gives way: to a comparison the person opens, which starts at once on its own copy while the index waits between pages, and to a picture pass. The version's dev server runs at a lower priority. One process indexes an app at a time (`compare/index.lock`).
 
 A new commit or prompt adds its own comparisons. A sign-in saved opens the ones that stopped at one, those the person had opened first. What no comparison uses any more is removed when the index is complete.
 
+## What isn't opened twice
+
+What one change left is what the next began with, so the same page is wanted of version after version. It is opened once for all those made from the same files (`src/change-files.mjs`). For that, each capture keeps which files its dev server sent the browser, and which it was asked for and didn't have. Another version shows the same page where all of these are the same:
+
+- those files, each by its content, and the missing ones still missing
+- every style file, where the page has any, since one may take in others on the server
+- everything at the root of the app and of the repository but its documents, lint and test settings: the lockfile, `package.json`, `index.html`, the configs
+- the packages installed here and the `.env` files
+
+The whole app folder has to be the same where a page's files can't all be told: a module a plugin makes up, `import.meta.glob`, a Vue, Svelte or Markdown file, a config that imports a file of the app's. Every version is opened all the same where a config reads the commit, the time or files of its own choosing, where a server draws the page (Next), and where the app has no `index.html`. A page that didn't open is tried in every version.
+
+The change's side names its own revision, whichever version the page was opened in. A class that only the app's data names, and only a file the page doesn't load makes a style for, would be missed.
+
+How much this saves depends on the changes. One that touches a shared layout, a style or a package changes the print of every page, though they may look the same.
+
 ## The same every time
 
-Two runs from nothing give the same files. Each page is opened with a fixed clock (the change's), a seeded `Math.random`, reduced motion and no service worker, and is frozen once the network and the document are quiet and its pictures are decoded. A timer longer than a page takes to settle (an interval of a second, a timeout of three) never fires, so a carousel is always on its first slide and a countdown on its first figure. A shape a script moves without end (for a second and a half or more) is laid at rest, without the style properties that kept changing, and doesn't hold up the wait. The ids React makes (`useId`) are numbered again in the order they stand in the page, and two pages are compared with their images decoded with the page, since one decoded apart from it may miss a screenshot. What an app reads from outside (its backend's data) may still change between runs.
+Two runs from nothing give the same files, but for a text's width now and then a 64th of a pixel off. Each page is opened with a fixed date (the first of the change's month, so that changes near each other share it, and never ahead of the change, when a saved sign-in may have run out), a seeded `Math.random`, reduced motion and no service worker, and is frozen once the network and the document are quiet and its pictures are decoded. A timer longer than a page takes to settle (an interval of a second, a timeout of three) never fires, so a carousel is always on its first slide and a countdown on its first figure. The date alone stands still: with the page's other timers held too, an animation library leaves out the frame its entrance ends on. Every animation that ends is brought to its end, and what the page does then awaited. A shape a script moves without end (for a second and a half or more) is laid at rest, without the style properties that kept changing, and doesn't hold up the wait. The ids React makes (`useId`) are numbered again in the order they stand in the page, and two pages are compared with their images decoded with the page, since one decoded apart from it may miss a screenshot. What an app reads from outside (its backend's data) may still change between runs.
 
 ## What didn't open
 

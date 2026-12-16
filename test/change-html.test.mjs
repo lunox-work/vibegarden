@@ -1,60 +1,16 @@
 // A page before and after a change, opened from Changes in each journey
-// (src/change-html.mjs): two revisions of a small app, each started from its
-// own worktree. Its "vite" is a file server: no dependency is installed
+// (src/change-html.mjs), and the page it opens on
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
-import { chmod, readdir, readFile, writeFile } from "node:fs/promises";
+import { chmod, readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
 import { launchBrowser } from "../src/browser.mjs";
 import { createPackages, samePackages } from "../src/change-packages.mjs";
-import { addressOf, createChangeHtml } from "../src/change-html.mjs";
+import { addressOf } from "../src/change-html.mjs";
 import { renderHtml } from "../src/render.mjs";
+import { HOOK, main, site, VITE } from "./fixtures/change-site.mjs";
 import { tempFolder } from "./fixtures/folder.mjs";
 import { sampleGraph, withChanges } from "./fixtures/sample-graph.mjs";
-
-const VITE = `#!/usr/bin/env node
-const { createServer } = require("node:http"), { readFile } = require("node:fs");
-const port = Number(process.argv[process.argv.indexOf("--port") + 1]);
-createServer((req, res) => {
-  const path = new URL(req.url, "http://x").pathname, script = path.endsWith(".js");
-  readFile(script ? "." + path : "index.html", (error, body) => {
-    res.writeHead(error ? 404 : 200, { "content-type": script ? "text/javascript" : "text/html" });
-    res.end(body);
-  });
-}).listen(port, "127.0.0.1");
-`;
-// The app's own sign-in hook: nobody is signed in
-const HOOK = `const supabase = { auth: { getSession: () => null } };
-export function useAuth() { return { user: supabase.auth.getSession(), loading: false }; }
-`;
-// /account sends a visitor to /login; / opens for anyone
-const main = (heading, hook = true) => `${hook ? 'import { useAuth } from "/src/useAuth.js";' : "const useAuth = () => ({ user: null });"}
-const { user } = useAuth();
-if (location.pathname === "/account" && !user) location.replace("/login");
-else document.body.innerHTML = "<h1>${heading}</h1><p>" + (user ? user.email : "Nobody") + "</p>";
-`;
-
-async function site(t, before, after, options = () => ({})) {
-  const repo = await tempFolder(t, "change-html", {
-    "package.json": { scripts: { dev: "vite" }, devDependencies: { vite: "5" } },
-    ".gitignore": "node_modules\n",
-    "index.html": '<!doctype html><body><script type="module" src="/src/main.js"></script></body>',
-    "node_modules/.bin/vite": VITE, ...before,
-  });
-  await chmod(join(repo, "node_modules/.bin/vite"), 0o755);
-  const git = (...args) => execFileSync("git", ["-C", repo, "-c", "user.name=T", "-c", "user.email=t@example.test", "-c", "commit.gpgsign=false", ...args], { encoding: "utf8" }).trim();
-  git("init", "-q"); git("add", "."); git("commit", "-qm", "Before");
-  for (const [file, text] of Object.entries(after)) await writeFile(join(repo, file), text);
-  git("add", "."); git("commit", "-qm", "After");
-  const out = await tempFolder(t, "change-html-out", {});
-  const entry = { id: "c", at: "2026-01-01T00:00:00Z", recipe: { commit: git("rev-parse", "HEAD") }, byPage: { "/": [], "/account": [], "/orders": [] } };
-  const api = createChangeHtml({ repo, out, history: async () => ({ changes: [entry] }), ...options(() => api) });
-  t.after(() => api.close());
-  const graph = { nodes: [], roles: [{ name: "guest" }, { name: "member" }] };
-  const open = async (path, role) => (await api.compare({ header: api.token, search: new URLSearchParams({ id: "c", path, role }), graph })).body;
-  return { open, api, repo, entry, left: () => readdir(join(out, "worktrees")) };
-}
 
 test("a signed-in user's page opens before and after a change, with no sign-in shared, and a visitor's as a visitor", async (t) => {
   const { open, left } = await site(t, { "src/useAuth.js": HOOK, "src/main.js": main("Old") }, { "src/main.js": main("New") });
@@ -218,68 +174,16 @@ test("comparisons a sign-in stopped open again by themselves once one is saved, 
   assert.doesNotMatch((await open("/", "guest")).after.html, /Sam/, "never a visitor's");
 });
 
-// Ids and figures that come out otherwise each time, as a framework's own do,
-// a slide that may or may not have come round, and a shape that never rests
-const restless = (heading) => `const id = ":r" + Math.floor(performance.timeOrigin % 1e6).toString(36) + ":";
-document.body.innerHTML = '<label for="' + id + '">${heading}</label><input id="' + id + '"><p>' + Math.random() + " " + Date.now() + '</p><i>Slide 1</i>';
-setInterval(() => { document.querySelector("i").textContent += "+"; }, 1000);
-const blob = document.body.appendChild(document.createElement("b"));
-blob.style.color = "red";
-(function pulse(now) { blob.style.transform = "scale(" + (1 + Math.sin(now / 500) / 5) + ")"; requestAnimationFrame(pulse); })(0);
-`;
-async function filesOf(dir) {
-  const all = {};
-  for (const entry of await readdir(dir, { recursive: true, withFileTypes: true })) if (entry.isFile()) {
-    const file = join(entry.parentPath, entry.name);
-    all[file.slice(dir.length + 1)] = (await readFile(file)).toString("base64");
-  }
-  return all;
-}
-
-test("the index takes every page of every change before it is opened, the same each time, and a later garden starts from it", async (t) => {
-  const { repo, entry } = await site(t, { "src/main.js": restless("Old") }, { "src/main.js": restless("New") });
-  const graph = { roles: [{ name: "guest" }, { name: "member" }], nodes: ["guest", "member"].flatMap((role) => ["/", "/account", "/orders"].map((path) => ({ type: "page", role, path }))) };
-  const garden = (out, push) => {
-    const api = createChangeHtml({ repo, out, history: async () => ({ changes: [entry] }), push: () => push?.(api.indexing) });
-    t.after(() => api.close());
-    return api;
-  };
-  const outs = [await tempFolder(t, "index-a", {}), await tempFolder(t, "index-b", {})], told = [];
-  for (const out of outs) {
-    const api = garden(out, (at) => told.push(at));
-    await api.index(graph);
-    assert.equal(api.indexing, null);
-    assert.deepEqual(await readdir(join(out, "worktrees")), []);
-  }
-  assert.deepEqual(told[0], { done: 0, total: 6 });
-  const [first, second] = await Promise.all(outs.map((out) => filesOf(join(out, "compare"))));
-  assert.equal(Object.keys(first).filter((f) => f.startsWith("captures/")).length, 12);
-  assert.deepEqual(Object.keys(second).sort(), Object.keys(first).sort());
-  assert.deepEqual(second, first);
-
-  // Nothing is left to take, so it opens with no version started
-  const later = garden(outs[0]), asked = Date.now();
-  const { body } = await later.compare({ header: later.token, search: new URLSearchParams({ id: "c", path: "/orders", role: "member" }), graph });
-  assert.ok(Date.now() - asked < 1000, "opened from what was kept");
-  assert.match(body.before.html, /Old<\/label>/);
-  assert.match(body.after.html, /New<\/label>/);
-  assert.match(body.after.html, /<i [^>]*>Slide 1<\/i>/);
-  assert.doesNotMatch(body.after.html, /[^-]transform:matrix/, "the shape is laid at rest");
-  assert.ok(body.boxes.length);
-  const before = told.length;
-  await garden(outs[0], (at) => told.push(at)).index(graph);
-  assert.ok(told.slice(before).every((at) => at === null), "an index already whole says nothing");
-});
-
 // ---------- The page it opens on ----------
 async function viewer(t, answers) {
   const graph = withChanges(sampleGraph());
   const browser = await launchBrowser();
   t.after(() => browser.close());
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
-  const asked = { compare: 0, mend: [] };
+  const asked = { compare: 0, mend: [], first: [] };
   await page.route("http://garden.test/**", async (route) => {
     const url = new URL(route.request().url());
+    if (url.searchParams.has("first")) { asked.first.push(Object.fromEntries(url.searchParams)); return route.fulfill({ json: {} }); }
     if (url.pathname === "/compare") { asked.compare++; asked.change = Object.fromEntries(url.searchParams); return route.fulfill({ json: answers(asked.compare, url.searchParams) }); }
     if (url.pathname === "/mend/signin") { asked.mend.push(route.request().postDataJSON()); return route.fulfill({ status: 202, json: { ok: true } }); }
     return url.pathname === "/" ? route.fulfill({ contentType: "text/html", body: renderHtml(graph, { testHooks: true, live: { compare: { url: "/compare", token: "c" }, mend: { url: "/mend/", header: "x-mend", token: "m" } } }) }) : route.fulfill({ status: 404 });
@@ -314,14 +218,21 @@ test("a changed page stopped at a sign-in offers one, says how it goes, and show
   assert.equal(await frame.getByText(/^Opened with Member’s sign-in\.$/).count(), 2);
 });
 
-test("Changes says how far the index is, and nothing once it is whole", async (t) => {
-  const { page } = await viewer(t, () => shown);
-  await page.locator("#changesToggle").click();
+test("Changes says how far the index is, and which changes are on screen, and nothing once it is whole", async (t) => {
+  const { page, asked } = await viewer(t, () => shown);
+  // Open from the start on a wide screen
+  assert.ok(await page.locator("#changesPanel").evaluate((p) => p.classList.contains("open")));
   const line = page.locator("#changesIndex");
   assert.equal(await line.isVisible(), false);
   await page.evaluate(() => vibegardenTest.receive({ stage: null, notice: null, history: { done: 120, total: 860 } }));
   assert.equal(await line.textContent(), "Getting before and after ready: 120 of 860");
   assert.equal(await line.isVisible(), true);
+  const onScreen = () => page.evaluate(() => { const box = document.querySelector("#changesList").parentElement.getBoundingClientRect(); return [...document.querySelectorAll("#changesList .change")].filter((li) => { const r = li.getBoundingClientRect(); return r.bottom > box.top && r.top < box.bottom; }).map((li) => li.dataset.id).join(","); });
+  await page.waitForTimeout(100);
+  assert.deepEqual(asked.first, [{ first: await onScreen(), role: await page.evaluate(() => vibegardenTest.role) }]);
+  await page.evaluate(() => vibegardenTest.receive({ stage: null, notice: null, history: { done: 121, total: 860 } }));
+  await page.waitForTimeout(100);
+  assert.equal(asked.first.length, 1, "told once while they are the same");
   await page.evaluate(() => vibegardenTest.receive({ stage: null, notice: null, history: null }));
   assert.equal(await line.isVisible(), false);
 });

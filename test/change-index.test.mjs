@@ -1,0 +1,188 @@
+// Every page of every change before and after, taken in the background
+// (src/change-html.mjs): in what order, how often each is opened, and that it
+// is the same each time
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { readdir, readFile, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { test } from "node:test";
+import { createChangeHtml } from "../src/change-html.mjs";
+import { main, site, VITE } from "./fixtures/change-site.mjs";
+import { tempFolder } from "./fixtures/folder.mjs";
+
+// Ids and figures that come out otherwise each time, as a framework's own do,
+// a slide that may or may not have come round, and a shape that never rests
+const restless = (heading) => `const id = ":r" + Math.floor(performance.timeOrigin % 1e6).toString(36) + ":";
+document.body.innerHTML = '<label for="' + id + '">${heading}</label><input id="' + id + '"><p>' + Math.random() + " " + Date.now() + '</p><i>Slide 1</i>';
+setInterval(() => { document.querySelector("i").textContent += "+"; }, 1000);
+const blob = document.body.appendChild(document.createElement("b"));
+blob.style.color = "red";
+(function pulse(now) { blob.style.transform = "scale(" + (1 + Math.sin(now / 500) / 5) + ")"; requestAnimationFrame(pulse); })(0);
+`;
+async function filesOf(dir) {
+  const all = {};
+  for (const entry of await readdir(dir, { recursive: true, withFileTypes: true })) if (entry.isFile()) {
+    const file = join(entry.parentPath, entry.name);
+    all[file.slice(dir.length + 1)] = (await readFile(file)).toString("base64");
+  }
+  return all;
+}
+
+test("the index takes every page of every change before it is opened, the same each time, and a later garden starts from it", async (t) => {
+  const { repo, entry } = await site(t, { "src/main.js": restless("Old") }, { "src/main.js": restless("New") });
+  const graph = { roles: [{ name: "guest" }, { name: "member" }], nodes: ["guest", "member"].flatMap((role) => ["/", "/account", "/orders"].map((path) => ({ type: "page", role, path }))) };
+  const garden = (out, push) => {
+    const api = createChangeHtml({ repo, out, history: async () => ({ changes: [entry] }), push: () => push?.(api.indexing) });
+    t.after(() => api.close());
+    return api;
+  };
+  const outs = [await tempFolder(t, "index-a", {}), await tempFolder(t, "index-b", {})], told = [];
+  for (const out of outs) {
+    const api = garden(out, (at) => told.push(at));
+    await api.index(graph);
+    assert.equal(api.indexing, null);
+    assert.deepEqual(await readdir(join(out, "worktrees")), []);
+  }
+  assert.deepEqual(told[0], { done: 0, total: 6 });
+  const [first, second] = await Promise.all(outs.map((out) => filesOf(join(out, "compare"))));
+  assert.equal(Object.keys(first).filter((f) => f.startsWith("captures/")).length, 12);
+  assert.deepEqual(Object.keys(second).sort(), Object.keys(first).sort());
+  assert.deepEqual(second, first);
+
+  // Nothing is left to take, so it opens with no version started
+  const later = garden(outs[0]), asked = Date.now();
+  const { body } = await later.compare({ header: later.token, search: new URLSearchParams({ id: "c", path: "/orders", role: "member" }), graph });
+  assert.ok(Date.now() - asked < 1000, "opened from what was kept");
+  assert.match(body.before.html, /Old<\/label>/);
+  assert.match(body.after.html, /New<\/label>/);
+  assert.match(body.after.html, /<i [^>]*>Slide 1<\/i>/);
+  assert.doesNotMatch(body.after.html, /[^-]transform:matrix/, "the shape is laid at rest");
+  assert.ok(body.boxes.length);
+  const before = told.length;
+  await garden(outs[0], (at) => told.push(at)).index(graph);
+  assert.ok(told.slice(before).every((at) => at === null), "an index already whole says nothing");
+});
+
+// An entrance as an animation library has it: the browser fades, and the
+// style it ends on is drawn on the next frame, unless the page's timer says
+// that moment has been drawn already
+const entering = `document.body.innerHTML = Array.from({ length: 60 }, (_, i) => '<p style="opacity:0">' + i + "</p>").join("") + "<i></i>";
+(async () => {
+  for (const p of document.querySelectorAll("p")) {
+    let drawnAt = -1, opacity = 0;
+    const draw = () => { const now = performance.now(); if (drawnAt < now) { drawnAt = now; requestAnimationFrame(() => { p.style.opacity = opacity; }); } };
+    await new Promise(requestAnimationFrame);
+    drawnAt = performance.now();
+    const a = p.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 10, fill: "both" });
+    a.onfinish = () => { opacity = 1; draw(); a.cancel(); };
+    a.finish();
+  }
+})();
+document.querySelector("i").textContent = [new Date().toISOString(), Date.now(), new Intl.DateTimeFormat("en", { timeZone: "UTC" }).format(), Date().slice(11, 15), new Date(0).getTime()].join(" ");`;
+test("a page is frozen once what comes in has come in, whenever it is looked at, on its change's date", async (t) => {
+  const { open } = await site(t, { "src/main.js": entering }, { "src/main.js": `${entering}\n` });
+  const { before, after, boxes } = await open("/", "guest");
+  assert.ok(before.html, before.reason);
+  assert.doesNotMatch(before.html, /[;{]opacity:0/);
+  assert.match(before.html, />2026-01-01T12:00:00\.000Z 1767268800000 1\/1\/2026 2026 0</);
+  assert.equal(after.html, before.html);
+  assert.deepEqual(boxes, []);
+});
+
+// Each page of its own file, and a server that says what it was asked for
+const routed = 'const name = location.pathname.slice(1) || "home";\nconst { text } = await import("/src/" + name + ".js");\ndocument.body.innerHTML = "<h1>" + text + "</h1>";';
+const words = (text) => `export const text = ${JSON.stringify(text)};`;
+async function history(t, steps, more = {}) {
+  const asked = join(await tempFolder(t, "asked", {}), "log");
+  const vite = VITE.replace("createServer((req, res) => {", `createServer((req, res) => {\n  require("node:fs").appendFileSync(${JSON.stringify(asked)}, req.url + "\\n");`)
+    .replace("const port", `const { mkdirSync, existsSync } = require("node:fs");\nrequire("node:fs").appendFileSync(${JSON.stringify(asked)}, (existsSync("node_modules/.vite/ready") ? "warm" : "cold") + "\\n");\nmkdirSync("node_modules/.vite/ready", { recursive: true });\nconst port`);
+  const { repo } = await site(t, { ...steps[0], "node_modules/.bin/vite": vite }, steps[1]);
+  const git = (...args) => execFileSync("git", ["-C", repo, "-c", "user.name=T", "-c", "user.email=t@example.test", "-c", "commit.gpgsign=false", ...args], { encoding: "utf8" }).trim();
+  for (const step of steps.slice(2)) {
+    for (const [file, text] of Object.entries(step)) await writeFile(join(repo, file), text);
+    git("add", "."); git("commit", "-qm", "Next");
+  }
+  const commits = git("rev-list", "HEAD").split("\n").slice(0, -1);
+  const changes = commits.map((commit, i) => ({ id: `c${i}`, at: `2026-01-${20 - i}T00:00:00Z`, recipe: { commit }, byPage: { "/": [], "/orders": [] } }));
+  const graph = { roles: [{ name: "guest" }], nodes: ["/", "/orders"].map((path) => ({ type: "page", role: "guest", path })) };
+  const run = async (options = {}) => {
+    const out = await tempFolder(t, "history-out", {});
+    await writeFile(asked, "");
+    const api = createChangeHtml({ repo, out, history: async () => ({ changes }), ...more, ...options });
+    t.after(() => api.close());
+    await options.before?.(api);
+    await api.index(graph);
+    const open = async (id, path) => (await api.compare({ header: api.token, search: new URLSearchParams({ id, path, role: "guest" }), graph })).body;
+    return { out, open, asked: (await readFile(asked, "utf8")).split("\n").filter(Boolean) };
+  };
+  return { run };
+}
+const pagesAsked = (asked) => asked.filter((url) => /^\/src\/(?:home|orders)\.js$/.test(url)).length;
+
+test("a page whose files are the same in another version isn't opened again, and one whose files changed is", async (t) => {
+  const { run } = await history(t, [
+    { "src/main.js": routed, "src/home.js": words("Home 1"), "src/orders.js": words("Orders 1") },
+    { "src/home.js": words("Home 2") }, { "src/home.js": words("Home 3") }, { "README.md": "Words" },
+  ]);
+  for (const lanes of [1, 3]) {
+    const { open, asked } = await run({ lanes });
+    // Three homes and one Orders, for eight sides of each that differ in none
+    assert.equal(pagesAsked(asked), 4, `${lanes} at once: ${asked.join(" ")}`);
+    const said = async (id, path) => { const { before, after, boxes } = await open(id, path); return [before, after].map((s) => /<h1[^>]*>([^<]*)/.exec(s.html)?.[1] ?? s.reason).concat(boxes.length > 0); };
+    assert.deepEqual(await said("c0", "/"), ["Home 3", "Home 3", false]);
+    assert.deepEqual(await said("c1", "/"), ["Home 2", "Home 3", true]);
+    assert.deepEqual(await said("c2", "/"), ["Home 1", "Home 2", true]);
+    assert.deepEqual(await said("c2", "/orders"), ["Orders 1", "Orders 1", false]);
+  }
+});
+
+test("a file the page asked for and didn't find is looked for in the other version", async (t) => {
+  const { run } = await history(t, [
+    { "src/main.js": 'document.body.textContent = await import("/src/extra.js").then((m) => m.text, () => "None");' }, { "src/extra.js": words("Extra") },
+  ]);
+  const { before, after } = await (await run()).open("c0", "/");
+  assert.match(before.html, /None/);
+  assert.match(after.html, /Extra/);
+});
+
+test("a config that looks at the commit has every version opened, and a style file counts for every page with styles", async (t) => {
+  const start = { "src/main.js": routed, "src/home.js": words("Home"), "src/orders.js": words("Orders") };
+  const commit = await (await history(t, [{ ...start, "vite.config.js": 'import { execSync } from "node:child_process";' }, { "README.md": "Words" }])).run();
+  assert.equal(pagesAsked(commit.asked), 4);
+  const styled = await (await history(t, [{ ...start, "src/main.js": `${routed}\nawait fetch("/src/app.css");`, "src/app.css": '@import "./parts.css";', "src/parts.css": "p{}" }, { "src/parts.css": "b{}" }])).run();
+  assert.equal(pagesAsked(styled.asked), 4);
+});
+
+test("the packages Vite prepared are there for the next version in the same lane, and gone once the index is whole", async (t) => {
+  const { run } = await history(t, [{ "src/main.js": words("1") + "document.body.textContent = 1;" }, { "src/main.js": "document.body.textContent = 2;" }, { "src/main.js": "document.body.textContent = 3;" }]);
+  const { out, asked } = await run({ lanes: 1 });
+  assert.deepEqual(asked.filter((line) => /^(?:cold|warm)$/.test(line)), ["cold", "cold", "warm"], "two lanes, of two pages each");
+  assert.ok(!(await readdir(out)).includes("prepared"));
+});
+
+test("a change made while the index runs is taken in the same run", async (t) => {
+  const { entry, repo } = await site(t, { "src/main.js": main("Old", false) }, { "src/main.js": main("New", false) });
+  const out = await tempFolder(t, "index-more", {}), page = (path) => ({ type: "page", role: "guest", path }), totals = new Set();
+  let changes = [{ ...entry, byPage: { "/": [] } }], moved = false;
+  const graph = { roles: [{ name: "guest" }], nodes: [page("/"), page("/orders")] };
+  const api = createChangeHtml({ repo, out, history: async () => ({ changes }), push: () => {
+    if (api.indexing) totals.add(api.indexing.total);
+    if (moved) return;
+    moved = true;
+    changes = [entry];
+    api.index(graph);
+  } });
+  t.after(() => api.close());
+  await api.index(graph);
+  assert.deepEqual([...totals], [1, 2]);
+  assert.equal((await readdir(join(out, "compare", "captures"))).length, 4);
+});
+
+test("the changes on the person's screen are taken first", async (t) => {
+  const { run } = await history(t, [1, 2, 3, 4].map((n) => ({ "src/main.js": `document.body.innerHTML = "<h1>${n}</h1>" + location.pathname; await import("/src/n${n}.js").catch(() => {});` })));
+  const order = (asked) => asked.filter((url) => /^\/src\/n\d/.test(url)).map((url) => url[6]).filter((n, i, all) => all.indexOf(n) === i).join("");
+  // Two at once, the newest change's two versions
+  assert.match(order((await run({ lanes: 1 })).asked), /^(?:34|43)/);
+  const { asked } = await run({ lanes: 1, before: (api) => api.compare({ header: api.token, search: new URLSearchParams({ first: "c2", role: "guest" }) }) });
+  assert.match(order(asked), /^(?:12|21)/);
+});

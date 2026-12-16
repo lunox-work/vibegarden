@@ -1,7 +1,7 @@
 // Start one version of the app from a detached worktree. The browser only
 // sees its loopback port, and the worktree is removed after the HTML is taken.
 import { execFile } from "node:child_process";
-import { mkdir, mkdtemp, readFile, readdir, realpath, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { dirname, join, resolve, sep } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
@@ -26,8 +26,9 @@ function inTurn(repo, work) {
   return next;
 }
 async function addWorktree(repo, copy, rev) {
+  // Forced: a lane's folder is used again, and git may still have it listed
   for (let left = 3; ; left--) {
-    try { return await inTurn(repo, () => git(repo, "worktree", "add", "--detach", copy, rev)); } catch (error) {
+    try { return await inTurn(repo, () => git(repo, "worktree", "add", "--force", "--detach", copy, rev)); } catch (error) {
       const there = await git(repo, "cat-file", "-e", `${rev}^{commit}`).then(() => true, () => false);
       if (!there || left <= 1) throw error;
       await rm(copy, { recursive: true, force: true });
@@ -77,7 +78,7 @@ async function overlay(path, files, archive) {
 const read = (file) => readFile(file).catch(() => null);
 // The packages installed now, or, where this version had others, its own
 // (change-packages.mjs) when they may be installed. held: what to release
-async function linkDependencies({ repo, copy, app, packages, held, signal, quiet }) {
+async function linkDependencies({ repo, copy, app, packages, held, signal, quiet, prepared }) {
   for (const folder of new Set(["", app ?? ""])) {
     let from = join(repo, folder, "node_modules");
     if (!await samePackages(join(repo, folder), join(copy, folder))) {
@@ -94,8 +95,36 @@ async function linkDependencies({ repo, copy, app, packages, held, signal, quiet
       if (/^\.(?:vite(?:-temp)?|cache)$/.test(entry.name)) continue;
       await symlink(join(modules, entry.name), join(target, entry.name), entry.isDirectory() ? "dir" : "file");
     }
+    await prepared?.lay(join(copy, folder), modules);
   }
 }
+
+// The packages as Vite prepares them at its first start (node_modules/.vite),
+// kept for the next version in the same lane with the same ones. Vite goes by
+// the folder it runs in as well, so a lane keeps one path; and it looks for
+// itself whether what it finds still holds
+function preparedIn(out, lane) {
+  if (lane === null) return null;
+  const laid = [];
+  return {
+    async lay(folder, modules) {
+      const locks = [];
+      for (const [name] of LOCKFILES) locks.push(blobHash(await read(join(folder, name)) ?? ""));
+      const kept = join(out, "prepared", `${process.pid}-${lane}-${blobHash(JSON.stringify([modules, locks])).slice(0, 24)}`), at = join(folder, "node_modules", ".vite");
+      await rename(kept, at).catch(() => {});
+      laid.push([at, kept]);
+    },
+    // The server has ended: before its worktree goes
+    async keep() {
+      await mkdir(join(out, "prepared"), { recursive: true, mode: 0o700 });
+      for (const [at, kept] of laid) {
+        await rm(kept, { recursive: true, force: true });
+        await rename(at, kept).catch(() => {});
+      }
+    },
+  };
+}
+export const clearPrepared = (out) => rm(join(out, "prepared"), { recursive: true, force: true }).catch(() => {});
 
 // The app's environment files git doesn't track (.env, .env.local): linked,
 // so no second copy of a key is written. One the revision has is its own
@@ -136,6 +165,9 @@ export async function sweepCopies(repo, out) {
       swept = true;
     }
   }
+  for (const name of await readdir(join(out, "prepared")).catch(() => [])) {
+    if (!alive(Number(name.split("-")[0]))) await rm(join(out, "prepared", name), { recursive: true, force: true }).catch(() => {});
+  }
   if (swept) await inTurn(repo, () => git(repo, "worktree", "prune")).catch(() => {});
 }
 
@@ -147,9 +179,17 @@ function devArgs(manager, framework, port) {
 
 // A version's files alone, nothing started and none of the app's packages
 // borrowed: what a behaviour example runs against (behavior-history.mjs)
-export async function withChangeTree({ repo, app, out, version, signal, treeRoot = join(out, "worktrees") }, run) {
+// lane: which of the index's, each with a folder of its own name
+export async function withChangeTree({ repo, app, out, version, signal, lane = null, treeRoot = join(out, "worktrees") }, run) {
   await mkdir(treeRoot, { recursive: true });
-  const scratch = await mkdtemp(join(await realpath(treeRoot), `comparison-${process.pid}-`));
+  const name = join(await realpath(treeRoot), `comparison-${process.pid}-`);
+  let scratch;
+  if (lane === null) scratch = await mkdtemp(name);
+  else {
+    scratch = `${name}lane${lane}`;
+    await rm(scratch, { recursive: true, force: true });
+    await mkdir(scratch);
+  }
   const copy = join(scratch, "app");
   try {
     signal.throwIfAborted();
@@ -167,16 +207,16 @@ export async function withChangeTree({ repo, app, out, version, signal, treeRoot
 }
 
 // quiet: in the background, behind everything else the machine is doing
-export async function withChangeCopy({ repo, app, out, version, signal, quiet = false, packages = null }, run) {
-  const held = [];
+export async function withChangeCopy({ repo, app, out, version, signal, quiet = false, packages = null, lane = null }, run) {
+  const held = [], prepared = preparedIn(out, lane);
   try {
-    return await withChangeTree({ repo, app, out, version, signal }, async (dir, copy) => {
+    return await withChangeTree({ repo, app, out, version, signal, lane }, async (dir, copy) => {
       let server;
       try {
         const pkg = await readFile(join(dir, "package.json"), "utf8").then(JSON.parse, () => null);
         const framework = /^\s*(vite|next)(?=\s|$)/.exec(pkg?.scripts?.dev ?? "")?.[1];
         if (!framework) throw new Error("This revision has no supported Vite or Next dev command.");
-        await linkDependencies({ repo, copy, app, packages, held, signal, quiet });
+        await linkDependencies({ repo, copy, app, packages, held, signal, quiet, prepared });
         await linkEnv(repo, copy, app);
         const manager = await packageManager(dir);
         // Its predev may need what only its maker's machine has (a server key) and
@@ -195,7 +235,7 @@ export async function withChangeCopy({ repo, app, out, version, signal, quiet = 
             const response = stopped ? null : await fetch(url, { redirect: "manual", signal: AbortSignal.any([signal, AbortSignal.timeout(1500)]) }).catch(() => null);
             if (response) {
               await response.body?.cancel().catch(() => {});
-              return await run(url, dir);
+              return await run(url, dir, framework);
             }
           }
           if (!stopped) break;
@@ -206,6 +246,7 @@ export async function withChangeCopy({ repo, app, out, version, signal, quiet = 
         if (server) {
           server.end();
           await Promise.race([server.exited, delay(2000, undefined, { ref: false })]);
+          await prepared?.keep().catch(() => {});
         }
       }
     });

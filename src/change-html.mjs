@@ -2,8 +2,9 @@
 // app: the version started from its own worktree (change-copy.mjs), the page
 // opened and frozen (change-capture.mjs), and what it showed kept
 // (change-store.mjs). The index takes them all in the background once the
-// tree has its leaves, a version at a time; one the person opens first is
-// taken at once, by the same code.
+// tree has its leaves, a few versions at a time, those on the person's screen
+// first, and none that another version shows from the same files
+// (change-files.mjs); one the person opens is taken at once, by the same code.
 //
 // A signed-in user's page opens without a sign-in first, as a sketch does
 // (stand-in.mjs). Where a version stops at a sign-in all the same, both
@@ -15,16 +16,25 @@
 // docs/specs/2026-12-16-history-index-design.md
 import { randomUUID } from "node:crypto";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { availableParallelism, totalmem } from "node:os";
 import { join } from "node:path";
 import { launchBrowser } from "./browser.mjs";
 import { capture, regions, versionAt, viewport, whyNot } from "./change-capture.mjs";
 import { createPackages } from "./change-packages.mjs";
-import { comparisonVersions, setupPrint, sweepCopies, withChangeCopy } from "./change-copy.mjs";
+import { clearPrepared, comparisonVersions, setupPrint, sweepCopies, withChangeCopy } from "./change-copy.mjs";
+import { createVersionFiles } from "./change-files.mjs";
 import { createStore, digest } from "./change-store.mjs";
 import { journeyOrder } from "./journeys.mjs";
 
-const TABS = 4, TRIES = 2, MAX_ASKED = 40;
+const TABS = 4, TRIES = 2, MAX_ASKED = 40, MAX_FIRST = 60, PAGES = 5, VERSIONS = 2, OUTLINES = 2;
+// For every three cores and four gigabytes the index has five pages open, and
+// two versions running: one is got ready while others are looked at
+const lanesHere = () => Math.max(1, Math.min(4, Math.floor(availableParallelism() / 3), Math.floor(totalmem() / 4e9)));
 const NO_ADDRESS = "The browser has no concrete address for this page.";
+// The clock a change's pages are opened with: the first of its month. One for
+// many changes, so what one left is what the next began with, and never ahead
+// of the change, when a saved sign-in may have run out
+export const clockOf = (at) => (Number.isFinite(Date.parse(at)) ? `${new Date(at).toISOString().slice(0, 7)}-01T12:00:00.000Z` : null);
 const pause = (ms) => new Promise((done) => { setTimeout(done, ms).unref?.(); });
 const opened = (sides) => sides.filter((side) => side.html).length;
 
@@ -43,14 +53,24 @@ export function addressOf(graph, path, role) {
 // signin(who): the sign-in saved for an account, { cookies, storage }, or
 // null. push(): `state` or `indexing` changed, for every open page. ready():
 // whether the index may work now (no picture pass under way)
-export function createChangeHtml({ history, repo, app, out, signin = async () => null, push = () => {}, ready = () => true, packages = process.env.VIBEGARDEN_OLD_PACKAGES === "1" ? createPackages(out) : null }) {
-  const token = randomUUID(), dir = join(out, "compare"), store = createStore(dir);
+export function createChangeHtml({ history, repo, app, out, lanes = lanesHere(), signin = async () => null, push = () => {}, ready = () => true, packages = process.env.VIBEGARDEN_OLD_PACKAGES === "1" ? createPackages(out) : null }) {
+  const token = randomUUID(), dir = join(out, "compare"), store = createStore(dir), versionFiles = createVersionFiles(repo, app);
   const controller = new AbortController();
   const { signal } = controller;
   // Captures that failed and aren't kept on disk: key → { side, print, tries }
   const failed = new Map();
   // Each being taken now, so nobody takes it twice
   const taking = new Map();
+  // Pages being taken in some version: page → a promise that it is kept. The
+  // index waits for one before it takes it in another, which may be the same
+  const showing = new Map();
+  // How many pages the index may open now, and who waits to
+  let seats = lanes * PAGES;
+  const waiting = [];
+  const seat = async () => { if (seats > 0) seats--; else await new Promise((sit) => waiting.push(sit)); };
+  const leave = () => { const next = waiting.shift(); if (next) next(); else seats++; };
+  // The changes on the person's screen, and the journey: the index's first
+  let first = { role: null, ids: new Set() };
   // Comparisons the person opened that stopped at a sign-in
   const asked = new Map();
   // Comparisons the person is waiting for: the index gives way
@@ -80,14 +100,15 @@ export function createChangeHtml({ history, repo, app, out, signin = async () =>
     const r = (graph?.roles ?? []).find((x) => x.name === role);
     // The account that opens it: a context's is the user it belongs to
     const who = role === "guest" ? null : r?.kind === "context" ? String(r.user ?? "member").toLowerCase() : role;
-    const job = { id: entry.id, path, role, who, address, at: entry.at, journeys: (graph?.roles ?? []).map((x) => x.name).sort() };
+    const job = { id: entry.id, path, role, who, address, at: clockOf(entry.at), journeys: (graph?.roles ?? []).map((x) => x.name).sort() };
     job.key = digest([job.id, entry.recipe, address, who, job.at]);
     if (/[:*[\]\\]/.test(address) || address.startsWith("//")) job.versions = [{ reason: NO_ADDRESS }, { reason: NO_ADDRESS }];
     else job.versions = await versionsOf(entry.recipe);
     return job;
   }
   const sketching = process.env.VIBEGARDEN_SKETCH !== "0";
-  const keyOf = (job, version, held) => store.key(version.key, job.address, job.at, job.who, job.who ? job.journeys : null, held ? "signin" : sketching ? "open" : "visitor");
+  const openedAs = (job, held) => [job.address, job.at, job.who, job.who ? job.journeys : null, held ? "signin" : sketching ? "open" : "visitor"];
+  const keyOf = (job, version, held) => store.key(version.key, ...openedAs(job, held));
 
   // Where a comparison stands with the sign-in now saved: its two sides, or
   // the captures it still needs. tries: how often one that may pass is taken
@@ -98,12 +119,13 @@ export function createChangeHtml({ history, repo, app, out, signin = async () =>
       const key = keyOf(job, version, held), kept = store.get(key), miss = failed.get(key);
       if (kept && (kept.html || kept.setup === setup)) return kept;
       if (miss && miss.print === (held?.print ?? null) && (!miss.side.retry || miss.tries >= tries(key))) return miss.side;
-      need.push({ key, version, job, held });
+      need.push({ key, version, job, held, page: store.key(...openedAs(job, held)) });
       return null;
     });
     let sides = pair(null);
-    if (!need.length && job.who && held && sides.some((s) => s.signin)) {
-      // Both sides with it, so what differs is the change, not who looks
+    if (job.who && held && sides.some((s) => s?.signin)) {
+      // Both sides with it, so what differs is the change, not who looks.
+      // Asked for as soon as one stopped, while its version still runs
       const again = pair(held);
       if (!need.length && opened(again) >= opened(sides)) sides = again;
     }
@@ -111,48 +133,90 @@ export function createChangeHtml({ history, repo, app, out, signin = async () =>
   }
 
   // ---- Taking captures ----
-  async function keep({ key, held }, side) {
+  async function keep({ key, held, page, version }, { asked = [], ...side }, running = null) {
     const tries = (failed.get(key)?.tries ?? 0) + 1;
     failed.delete(key);
     const { retry, ...entry } = side;
     const passing = retry || (held && !side.html);
-    if (!passing) await store.set(key, side.html ? side : { ...entry, setup });
-    else failed.set(key, { side, print: held?.print ?? null, tries });
+    if (passing) failed.set(key, { side, print: held?.print ?? null, tries });
+    else if (!side.html) await store.set(key, { ...entry, setup });
+    else {
+      const made = running && await versionFiles.made(version, { ...running, addresses: asked }).catch(() => null);
+      const files = made && await store.setFiles(made);
+      await store.set(key, { ...side, ...(files ? { page, files, print: await versionFiles.print(version, files, made, setup) } : {}) });
+    }
   }
-  // Every wanted page of one version, in one start of it. turn(): settles
-  // when the next page may be taken
-  async function takeVersion(browser, wanted, { quiet = false, turn = async () => {} } = {}) {
-    const mine = [], others = [];
+  // A page another version shows from the very same files: the same page
+  async function alike({ key, page, version }) {
+    for (const kept of store.of(page)) {
+      const made = await store.files(kept.files);
+      if (!made || await versionFiles.print(version, kept.files, made, setup).catch(() => null) !== kept.print) continue;
+      await store.copy(key, kept);
+      return true;
+    }
+    return false;
+  }
+  // Every wanted page of one version, in one start of it, or none where other
+  // versions have shown them all. turn(): settles when the next page may be
+  // taken. lane: the index's, which waits for a page another lane is taking.
+  // more(): what is wanted of it once those are kept, before it is stopped
+  async function takeVersion(browser, wanted, { lane = null, turn = async () => {}, more = async () => [] } = {}) {
+    const quiet = lane !== null, mine = [], others = [];
     for (const want of wanted) {
       const under = taking.get(want.key);
       if (under) { others.push(under); continue; }
       mine.push(want);
     }
     const queue = [...mine];
-    if (queue.length) {
+    // The next to open, its page held for it until done() is called
+    async function draw() {
+      for (;;) {
+        await turn();
+        signal.throwIfAborted();
+        if (!queue.length) return null;
+        const free = quiet ? queue.findIndex((w) => !showing.has(w.page)) : 0;
+        if (free < 0) { await showing.get(queue[0].page); continue; }
+        const [want] = queue.splice(free, 1);
+        // The person's own comparison took it meanwhile
+        if (taking.has(want.key) || store.get(want.key)?.html) { others.push(taking.get(want.key)); continue; }
+        let done = () => {};
+        if (quiet) {
+          const held = new Promise((free) => { done = () => { showing.delete(want.page); free(); }; });
+          showing.set(want.page, held);
+        }
+        try { if (!await alike(want)) return { want, done }; } catch (error) { done(); throw error; }
+        done();
+      }
+    }
+    const start = await draw();
+    if (start) {
+      let next = start;
       try {
-        await withChangeCopy({ repo, app, out, signal, version: queue[0].version, quiet, packages }, async (url, folder) => {
-          const version = await versionAt(url, folder);
-          await Promise.all(Array.from({ length: Math.min(TABS, queue.length) }, async () => {
+        await withChangeCopy({ repo, app, out, signal, version: start.want.version, quiet, packages, lane }, async (url, folder, framework) => {
+          const version = await versionAt(url, folder, framework);
+          const round = () => Promise.all(Array.from({ length: Math.min(TABS, queue.length + 1) }, async () => {
             for (;;) {
-              await turn();
-              signal.throwIfAborted();
-              const want = queue.shift();
-              if (!want) return;
-              // The person's own comparison took it meanwhile
-              if (taking.has(want.key) || store.get(want.key)?.html) { others.push(taking.get(want.key)); continue; }
-              const { job, held } = want;
-              const work = capture(browser, version, { address: job.address, at: job.at, role: job.who ?? "guest", journeys: job.journeys, held }).then((side) => (signal.aborted ? null : keep(want, side)));
+              const drawn = next ?? await draw();
+              next = null;
+              if (!drawn) return;
+              const { want, done } = drawn, { job, held } = want;
+              if (quiet) await seat();
+              const work = capture(browser, version, { address: job.address, at: job.at, role: job.who ?? "guest", journeys: job.journeys, held }).then((side) => (signal.aborted ? null : keep(want, side, version)));
               taking.set(want.key, work);
-              try { await work; } finally { taking.delete(want.key); }
+              try { await work; } finally { taking.delete(want.key); done(); if (quiet) leave(); }
             }
           }));
+          do {
+            await round();
+            await Promise.all(others.splice(0));
+            queue.push(...await more());
+          } while (queue.length);
         });
       } catch (error) {
         signal.throwIfAborted();
         // The version itself didn't start: so for each page still wanted of it
-        for (const want of queue) await keep(want, whyNot(error));
-      }
+        for (const want of [...(next ? [next.want] : []), ...queue]) await keep(want, whyNot(error));
+      } finally { next?.done(); }
     }
     await Promise.all(others);
   }
@@ -260,26 +324,43 @@ export function createChangeHtml({ history, repo, app, out, signin = async () =>
     told = Date.now();
     push();
   };
+  // Those on the person's screen first, then the rest of their journey's
+  const rank = (job) => (job.role !== first.role ? 2 : first.ids.has(job.id) ? 0 : 1);
   const turn = async () => { while (!signal.aborted && (fronts || !ready())) await pause(200); };
   async function build(graph) {
     await prepare();
     await store.load({ again: true });
     if (await locked()) return;
-    const jobs = await plan(graph);
-    let browser = null;
+    let jobs = await plan(graph);
+    let browser = null, broken = null;
     const shut = () => { browser?.close().catch(() => {}); };
     signal.addEventListener("abort", shut);
+    // What is under way: each version in a lane of its own, and outlines
+    const work = new Set(), busy = new Set(), free = Array.from({ length: lanes * VERSIONS }, (_, i) => i), drawing = new Set();
+    const begin = (run) => {
+      const one = run().catch((error) => { broken ??= error; }).finally(() => work.delete(one));
+      work.add(one);
+    };
+    const helds = new Map();
+    const survey = async () => {
+      for (const who of new Set(jobs.map((j) => j.who))) helds.set(who, await signinOf(who));
+      return jobs.map((job) => ({ rank: rank(job), ...look(job, helds.get(job.who), () => TRIES) }));
+    };
+    const ordered = (list) => list.sort((a, b) => a.rank - b.rank);
     try {
-      while (!signal.aborted && !wantedAgain) {
+      while (!signal.aborted && !broken) {
         await turn();
+        // The history moved on: planned again, what runs left running
+        if (wantedAgain) {
+          const now = wantedAgain;
+          wantedAgain = null;
+          jobs = await plan(now);
+        }
         setup = await setupPrint(repo, app, packages);
-        const helds = new Map();
-        for (const who of new Set(jobs.map((j) => j.who))) helds.set(who, await signinOf(who));
-        const stands = jobs.map((job) => look(job, helds.get(job.who), () => TRIES));
-        const next = stands.find((s) => s.need.length), drawn = stands.filter((s) => !s.need.length);
-        const plain = drawn.filter((s) => !outlined(s.sides));
+        const stands = await survey();
+        const drawn = stands.filter((s) => !s.need.length), plain = drawn.filter((s) => !outlined(s.sides));
         tell(drawn.length - plain.length, jobs.length);
-        if (!next && !plain.length) {
+        if (drawn.length === stands.length && !plain.length && !work.size) {
           const keys = new Set(), pairs = [];
           for (const job of jobs) for (const version of job.versions) if (version.key) for (const held of [null, helds.get(job.who)]) keys.add(keyOf(job, version, held));
           for (const { sides: [a, b] } of stands) if (a.html && b.html) pairs.push([a.html, b.html]);
@@ -288,27 +369,37 @@ export function createChangeHtml({ history, repo, app, out, signin = async () =>
           await packages?.clear();
           break;
         }
-        browser ??= await launchBrowser({ installs: false }).catch(() => null);
-        if (!browser?.isConnected()) { if (!browser) break; browser = null; continue; }
-        if (plain.length) {
-          // Two pages alike in two comparisons are compared once
-          const pairs = new Map(plain.map((s) => [`${s.sides[0].html} ${s.sides[1].html}`, s.sides]));
-          const queue = [...pairs.values()];
-          await Promise.all(Array.from({ length: 2 }, async () => {
-            for (let sides; (await turn(), sides = queue.shift());) {
-              if (signal.aborted) return;
-              await outline(browser, sides);
-            }
-          }));
-          continue;
+        if (!browser?.isConnected()) {
+          browser = await launchBrowser({ installs: false }).catch(() => null);
+          if (!browser) break;
         }
-        const { key } = next.need[0].version;
-        const wanted = byVersion(stands.flatMap((s) => s.need)).find((group) => group[0].version.key === key);
-        await takeVersion(browser, wanted, { quiet: true, turn });
+        const here = browser;
+        // Two pages alike in two comparisons are compared once
+        for (const { sides } of ordered(plain)) {
+          const pair = `${sides[0].html} ${sides[1].html}`;
+          if (drawing.size >= OUTLINES * lanes) break;
+          if (drawing.has(pair)) continue;
+          drawing.add(pair);
+          begin(() => outline(here, sides).finally(() => drawing.delete(pair)));
+        }
+        for (const wanted of byVersion(ordered(stands).flatMap((s) => s.need))) {
+          const { key } = wanted[0].version;
+          if (!free.length) break;
+          if (busy.has(key)) continue;
+          busy.add(key);
+          const lane = free.shift();
+          const more = async () => (!here.isConnected() ? [] : byVersion((await survey()).flatMap((s) => s.need)).find((group) => group[0].version.key === key) ?? []);
+          begin(() => takeVersion(here, wanted, { lane, turn, more }).finally(() => { busy.delete(key); free.unshift(lane); }));
+        }
+        // A page kept meanwhile may have made a pair to outline
+        await Promise.race([...work, pause(400)]);
       }
+      await Promise.all(work);
+      if (broken) throw broken;
     } finally {
       signal.removeEventListener("abort", shut);
       await browser?.close().catch(() => {});
+      await clearPrepared(out);
       await unlock();
     }
   }
@@ -363,6 +454,11 @@ export function createChangeHtml({ history, repo, app, out, signin = async () =>
     close() { controller.abort(); unlock(); packages?.clear().catch(() => {}); },
     async compare({ header, search, graph }) {
       if (header !== token) return { status: 403, body: {} };
+      // Not one to open: the changes now on the person's screen
+      if (search.has("first")) {
+        first = { role: search.get("role"), ids: new Set(search.get("first").split(",").slice(0, MAX_FIRST)) };
+        return { status: 200, body: {} };
+      }
       const id = search.get("id"), path = search.get("path"), role = search.get("role");
       const entry = (await history())?.changes.find((change) => change.id === id);
       if (!entry || !Object.hasOwn(entry.byPage ?? {}, path) || !path?.startsWith("/") || /^\/[\\/]/.test(path)) return { status: 404, body: {} };
