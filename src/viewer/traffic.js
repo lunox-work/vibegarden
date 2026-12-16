@@ -42,27 +42,6 @@ function setupTraffic() {
   renderTraffic();
 }
 
-function trafficPage(node) {
-  const group = el("div", "traffic-page");
-  group.id = "trafficPage";
-  group.dataset.path = node.path;
-  fillTrafficPage(group);
-  return group;
-}
-
-function fillTrafficPage(target) {
-  target.replaceChildren();
-  target.hidden = !trafficOn || !trafficData;
-  if (target.hidden) return;
-  const path = target.dataset.path, metric = trafficMetric[trafficData.manifest.metric];
-  const page = trafficData.pages.find((row) => row.path === path);
-  const same = trafficData.sameRoute.find((row) => row.path === path);
-  const loops = trafficData.transitions.find((row) => row.from === path && row.to === path);
-  target.append(el("strong", null, page ? trafficCount(page.count, metric) : "No page total reported"));
-  if (same) target.append(el("span", null, trafficCount(same.count, `${trafficData.manifest.kind === "events" ? "moves" : metric} within this route`)));
-  if (loops) target.append(el("span", null, trafficCount(loops.count, `${metric} on recorded return links`)));
-}
-
 function renderTraffic() {
   const toggle = $("trafficToggle"), counts = $("trafficCounts"), panel = $("trafficPanel");
   toggle.hidden = !trafficData;
@@ -71,8 +50,6 @@ function renderTraffic() {
   counts.setAttribute("aria-expanded", String(trafficListOpen));
   panel.hidden = !trafficListOpen;
   treeNeedsPaint = true;
-  const page = $("trafficPage");
-  if (page) fillTrafficPage(page);
   if (panel.hidden || !trafficData) return;
 
   const open = new Set([...panel.querySelectorAll("details[open]")].map((item) => item.dataset.measure));

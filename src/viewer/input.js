@@ -218,10 +218,9 @@ stage.addEventListener("pointercancel", () => { press = null; });
 // The docked tree beside an open page goes back to it, as the trail does
 $("back").onclick = toTree;
 
-const togglePanel = (id, on) => (id === "detailPanel" ? openDetails(on) : id === "changesPanel" ? openChanges(on) : openPanel(id, on));
+const togglePanel = (id, on) => (id === "changesPanel" ? openChanges(on) : id === "historyPanel" ? openHistory(on) : openPanel(id, on));
 for (const b of document.querySelectorAll("[data-panel]")) b.onclick = () => togglePanel(b.dataset.panel, !isOpen(b.dataset.panel));
 for (const b of document.querySelectorAll("[data-close]")) b.onclick = () => togglePanel(b.dataset.close, false);
-$("detailsToggle").onclick = () => openDetails(!isOpen("detailPanel"));
 // "/" finds, f fits the tree; Esc closes a sheet or drawer first, then
 // leaves the open page
 addEventListener("keydown", (e) => {

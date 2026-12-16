@@ -76,13 +76,14 @@ async function overlay(path, files, archive) {
 }
 
 const read = (file) => readFile(file).catch(() => null);
+export const OTHER_PACKAGES = "This revision uses different dependencies.";
 // The packages installed now, or, where this version had others, its own
 // (change-packages.mjs) when they may be installed. held: what to release
 async function linkDependencies({ repo, copy, app, packages, held, signal, quiet, prepared }) {
   for (const folder of new Set(["", app ?? ""])) {
     let from = join(repo, folder, "node_modules");
     if (!await samePackages(join(repo, folder), join(copy, folder))) {
-      if (!packages) throw new Error("This revision uses different dependencies.");
+      if (!packages) throw new Error(OTHER_PACKAGES);
       const taken = await packages.take(join(copy, folder), { signal, quiet });
       held.push(taken.release);
       from = taken.modules;

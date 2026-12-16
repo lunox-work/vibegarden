@@ -1,8 +1,8 @@
 // ---------- Selection -------------------------------------------------------------------------
-// Choosing a page opens it: its picture in the main view, Details beside it
+// Choosing a page opens it: its picture in the main view, its History beside it
 function choose(id, { during = null, change = null } = {}) {
   // The tree owns its enter animation. Moving between open pages uses the
-  // frame and Details view transitions.
+  // frame's view transition.
   const transition = mode === "tree" ? (run) => run() : morph;
   transition(() => { during?.(); go(id, change); });
 }
@@ -16,7 +16,7 @@ function go(id, change = null) {
   setMode("replay");
   noteAddress(true);
   renderReplay();
-  renderDetail();
+  renderHistory();
 }
 function select(id) {
   const prevPage = selectedPage();
@@ -60,7 +60,6 @@ function setRole(name, { keep = false, from = null } = {}) {
   reshapeFx = null;
   buildSections();
   selected = null; selFx = null; replay = null;
-  if (mode === "tree" && isOpen("detailPanel")) { setPanel("detailPanel", false); measureFree(); }
   hotSec = null; focusSec = null; secFlash = null; muteA = 0; lit.clear(); muteStyle.textContent = "";
   stage.classList.remove("on-section"); delete stage.dataset.section;
   renderTrail();
@@ -70,7 +69,6 @@ function setRole(name, { keep = false, from = null } = {}) {
   setMode("tree");
   noteAddress();
   applySearch();
-  renderDetail();
   userMovedCamera = false;
   if (!keep) { camAnim = null; Object.assign(cam, treeView()); }
   positionPoints();

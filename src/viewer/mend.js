@@ -4,8 +4,8 @@
 // has a card on hover and focus. A sapling has one on keyboard focus.
 // Unlike the peek, the card takes the pointer and
 // the keyboard: it stays while the pointer is on it, and it sits right
-// after the label in the tab order. The same buttons are in Details, under
-// Next, for a screen nothing hovers on.
+// after the label in the tab order. The same buttons are in an open
+// page's empty frame, under Next, for a screen nothing hovers on.
 //
 // - Sent to sign in, in a signed-in journey whose sign-in gets into the
 //   rest: Sign in again and Sign in as someone else. The host opens a
@@ -18,8 +18,7 @@
 // - A saved file or a builder's preview has no window to open: the card
 //   gives the command, with Copy.
 // - On a sapling (no link to it): Ask an agent, asking for a link to it, where
-//   agents are on; otherwise what to ask for. Details has its own Ask an
-//   agent and says how the page is reached, so this is the card's alone.
+//   agents are on; otherwise what to ask for.
 // Spec: docs/specs/2026-12-12-ground-design.md
 const MEND_SHOW_MS = 160, MEND_HIDE_MS = 320;
 const MEND_WORDS = {
@@ -95,7 +94,7 @@ const mendWho = (r) => signinName(r);
 const firstSignin = (page) => !page.broken && page.role !== "guest" && ((page.status === "source-only" && !page.reason) || (page.status !== "observed" && taped(page.role)));
 
 // What mends page n, as an element: its buttons and a line saying how it
-// goes. For the card, Details and an open page's empty frame
+// goes. For the card and an open page's empty frame
 function mendActions(n) {
   const page = n.page ?? n, b = page.broken;
   const first = !b && !!LIVE?.mend && firstSignin(page);
