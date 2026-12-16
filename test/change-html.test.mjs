@@ -219,10 +219,13 @@ test("comparisons a sign-in stopped open again by themselves once one is saved, 
 });
 
 // Ids and figures that come out otherwise each time, as a framework's own do,
-// and a slide that may or may not have come round
+// a slide that may or may not have come round, and a shape that never rests
 const restless = (heading) => `const id = ":r" + Math.floor(performance.timeOrigin % 1e6).toString(36) + ":";
 document.body.innerHTML = '<label for="' + id + '">${heading}</label><input id="' + id + '"><p>' + Math.random() + " " + Date.now() + '</p><i>Slide 1</i>';
 setInterval(() => { document.querySelector("i").textContent += "+"; }, 1000);
+const blob = document.body.appendChild(document.createElement("b"));
+blob.style.color = "red";
+(function pulse(now) { blob.style.transform = "scale(" + (1 + Math.sin(now / 500) / 5) + ")"; requestAnimationFrame(pulse); })(0);
 `;
 async function filesOf(dir) {
   const all = {};
@@ -261,6 +264,7 @@ test("the index takes every page of every change before it is opened, the same e
   assert.match(body.before.html, /Old<\/label>/);
   assert.match(body.after.html, /New<\/label>/);
   assert.match(body.after.html, /<i [^>]*>Slide 1<\/i>/);
+  assert.doesNotMatch(body.after.html, /[^-]transform:matrix/, "the shape is laid at rest");
   assert.ok(body.boxes.length);
   const before = told.length;
   await garden(outs[0], (at) => told.push(at)).index(graph);

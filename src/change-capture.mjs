@@ -20,25 +20,45 @@ const csp = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-
 // on another try
 const stop = (reason, why = {}) => Object.assign(new Error(reason), { why });
 const SIGNIN_PATH = /\/(?:log-?in|sign-?in|auth|sso)\b/i;
+// A file of the packages, from the folder they happen to stand in
+const PACKAGES = /(https?:\/\/[^\s"'()<>/]+)\/@fs\/[^\s"'()<>]*?\/node_modules\//g;
 const SIGNIN_HOST = /(?:^|[.-])(?:accounts?|auth0?|login|signin|sso|clerk|oauth|okta)(?:[.-]|$)/i;
 
-// The document unchanged for a moment, or long enough waited
-const settled = (page) => page.evaluate(() => new Promise((done) => {
-  const began = performance.now();
+// The document unchanged for a moment, or long enough waited. What moves
+// without end (a pulsing shape drawn by a script) doesn't keep it waiting:
+// those elements, with the properties that keep changing, are remembered
+// for the freeze, which lays them at rest
+const ENDLESS = 1500;
+const settled = (page) => page.evaluate((ENDLESS) => new Promise((done) => {
+  const began = performance.now(), moving = new Map();
+  const endless = (window.__vibegardenEndless ??= new Map());
+  const read = (text) => new Map((text ?? "").split(";").map((d) => [d.slice(0, d.indexOf(":")).trim(), d.slice(d.indexOf(":") + 1).trim()]).filter(([k]) => k));
   let last = began;
-  const watch = new MutationObserver(() => { last = performance.now(); });
-  watch.observe(document, { subtree: true, childList: true, attributes: true, characterData: true });
+  const watch = new MutationObserver((records) => {
+    const now = performance.now();
+    for (const { type, attributeName, target, oldValue } of records) {
+      if (type !== "attributes" || attributeName !== "style") { last = now; continue; }
+      let m = moving.get(target);
+      if (!m || now - m.last > 250) moving.set(target, m = { first: now, keys: new Set() });
+      m.last = now;
+      const was = read(oldValue), is = read(target.getAttribute("style"));
+      for (const key of new Set([...was.keys(), ...is.keys()])) if (was.get(key) !== is.get(key)) m.keys.add(key);
+      if (endless.has(target) || now - m.first >= ENDLESS) endless.set(target, new Set([...(endless.get(target) ?? []), ...m.keys]));
+      else last = now;
+    }
+  });
+  watch.observe(document, { subtree: true, childList: true, attributes: true, attributeOldValue: true, characterData: true });
   (function look() {
     const now = performance.now();
-    if (now - last < 300 && now - began < 2500) { setTimeout(look, 50); return; }
+    if (now - last < 300 && now - began < 6000) { setTimeout(look, 50); return; }
     watch.disconnect();
     done();
   })();
-})).catch(() => {});
+}), ENDLESS).catch(() => {});
 
 // as: how the page is opened ("sketch", "visitor", "signin"; null for a
 // visitor's own). away(): where the app tried to send the browser, off itself
-async function freeze(page, address, at, { as = null, away = () => null } = {}) {
+async function freeze(page, address, at, { as = null, dir = null, away = () => null } = {}) {
   const assets = new Map(), kept = new Map(), receiving = [];
   page.on("response", (response) => {
     const type = response.headers()["content-type"]?.split(";")[0];
@@ -93,6 +113,15 @@ async function freeze(page, address, at, { as = null, away = () => null } = {}) 
   // It may have needed someone signed in to draw anything
   if (shown === "blank") throw stop("This version showed a blank page.", { signin: as === "sketch" || as === "visitor" });
   const drawn = await page.evaluate(() => {
+    // Nothing of the page's runs from here to the copy
+    for (const [element, keys] of window.__vibegardenEndless ?? []) for (const key of keys) element.style.removeProperty(key);
+    // Laid out afresh: a line measured before its font came in keeps a width
+    // some fraction of a pixel off
+    const { documentElement: page } = document, shown = page.style.display;
+    page.style.display = "none";
+    void page.offsetWidth;
+    page.style.display = shown;
+    void page.offsetWidth;
     for (const animation of document.getAnimations()) {
       if (animation.effect?.getTiming().iterations === Infinity) animation.cancel();
       else try { animation.finish(); } catch {}
@@ -166,7 +195,7 @@ async function freeze(page, address, at, { as = null, away = () => null } = {}) 
     if (!asset) return url;
     kept.set(asset.name, asset);
     return assetName(asset.name);
-  }).replaceAll(origin, "http://app.invalid").replaceAll(new URL(origin).host, "app.invalid");
+  }).replaceAll(PACKAGES, "$1/node_modules/").replaceAll(dir ?? "\0", "").replaceAll(origin, "http://app.invalid").replaceAll(new URL(origin).host, "app.invalid");
   const html = "<!doctype html>" + replaced(drawn.html).replace(/<head[^>]*>/i, (head) =>
     head + `<meta http-equiv="Content-Security-Policy" content="${csp}"><style>${replaced(drawn.rules).replace(/<\/style/gi, "<\\/style")}</style>`);
   if ([...kept.values()].reduce((n, a) => n + a.body.length * 4 / 3, html.length) > 16_000_000) throw new Error("This page is too large to compare.");
@@ -198,12 +227,12 @@ async function holdSignin(context, url, { cookies, storage }) {
 }
 
 // What a version is opened with, read once for each start of it
-export const versionAt = async (url, dir) => ({ url, standIn: await standInAt(dir) });
+export const versionAt = async (url, dir) => ({ url, dir, standIn: await standInAt(dir) });
 
 // One page of a running version, as { html, assets, as } or { reason, as,
 // signin, retry }. role "guest" for a visitor; held: a saved sign-in to open
 // it with, else it is opened without one
-export async function capture(browser, { url, standIn }, { address, at, role, journeys, held = null }) {
+export async function capture(browser, { url, dir, standIn }, { address, at, role, journeys, held = null }) {
   const stand = role === "guest" || held ? null : standIn;
   // How a signed-in user's page is opened: "sketch", "visitor" or "signin"
   const as = role === "guest" ? null : held ? "signin" : stand ? "sketch" : "visitor";
@@ -224,7 +253,7 @@ export async function capture(browser, { url, standIn }, { address, at, role, jo
       await context.route((target) => target.origin === url.origin && target.pathname === stand.url && !target.search.includes("vibegarden-real"),
         (route) => route.fulfill({ status: 200, contentType: "text/javascript", body }));
     }
-    return { ...await freeze(await context.newPage(), new URL(address, url).href, at, { as, away: () => left }), ...opened };
+    return { ...await freeze(await context.newPage(), new URL(address, url).href, at, { as, dir, away: () => left }), ...opened };
   } catch (error) {
     return { ...opened, ...whyNot(error) };
   } finally { await context?.close().catch(() => {}); }

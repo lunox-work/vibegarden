@@ -16,6 +16,26 @@ const exec = promisify(execFile);
 const git = (repo, ...args) => exec("git", ["-C", repo, ...args]);
 const hash = /^[a-f\d]{40}(?:[a-f\d]{24})?$/;
 
+// One worktree command at a time for a repository: git fails where one reads
+// the entry another is still writing. Another program's may get in between
+// all the same, so a version that is there is tried again
+const turns = new Map();
+function inTurn(repo, work) {
+  const next = (turns.get(repo) ?? Promise.resolve()).then(work, work);
+  turns.set(repo, next.catch(() => {}));
+  return next;
+}
+async function addWorktree(repo, copy, rev) {
+  for (let left = 3; ; left--) {
+    try { return await inTurn(repo, () => git(repo, "worktree", "add", "--detach", copy, rev)); } catch (error) {
+      const there = await git(repo, "cat-file", "-e", `${rev}^{commit}`).then(() => true, () => false);
+      if (!there || left <= 1) throw error;
+      await rm(copy, { recursive: true, force: true });
+      await delay(100);
+    }
+  }
+}
+
 export async function comparisonVersions(repo, recipe) {
   if (recipe?.commit && hash.test(recipe.commit)) {
     const parent = await git(repo, "rev-parse", "--verify", `${recipe.commit}^1`).then(({ stdout }) => stdout.trim(), () => null);
@@ -116,7 +136,7 @@ export async function sweepCopies(repo, out) {
       swept = true;
     }
   }
-  if (swept) await git(repo, "worktree", "prune").catch(() => {});
+  if (swept) await inTurn(repo, () => git(repo, "worktree", "prune")).catch(() => {});
 }
 
 function devArgs(manager, framework, port) {
@@ -133,7 +153,7 @@ export async function withChangeTree({ repo, app, out, version, signal, treeRoot
   const copy = join(scratch, "app");
   try {
     signal.throwIfAborted();
-    await git(repo, "worktree", "add", "--detach", copy, version.rev)
+    await addWorktree(repo, copy, version.rev)
       .catch(() => { throw new Error("This revision is unavailable."); });
     signal.throwIfAborted();
     await overlay(copy, version.files, join(out, "changes"));
@@ -141,7 +161,7 @@ export async function withChangeTree({ repo, app, out, version, signal, treeRoot
     if (await realpath(dir).catch(() => null) !== dir) throw new Error("This revision has no app folder.");
     return await run(dir, copy);
   } finally {
-    await git(repo, "worktree", "remove", "--force", copy).catch(() => {});
+    await inTurn(repo, () => git(repo, "worktree", "remove", "--force", copy)).catch(() => {});
     await rm(scratch, { recursive: true, force: true });
   }
 }

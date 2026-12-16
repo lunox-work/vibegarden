@@ -29,7 +29,7 @@ A new commit or prompt adds its own comparisons. A sign-in saved opens the ones 
 
 ## The same every time
 
-Two runs from nothing give the same files. Each page is opened with a fixed clock (the change's), a seeded `Math.random`, reduced motion and no service worker, and is frozen once the network and the document are quiet and its pictures are decoded. A timer longer than a page takes to settle (an interval of a second, a timeout of three) never fires, so a carousel is always on its first slide and a countdown on its first figure. The ids React makes (`useId`) are numbered again in the order they stand in the page, and two pages are compared with their images decoded with the page, since one decoded apart from it may miss a screenshot. What an app reads from outside (its backend's data) may still change between runs.
+Two runs from nothing give the same files. Each page is opened with a fixed clock (the change's), a seeded `Math.random`, reduced motion and no service worker, and is frozen once the network and the document are quiet and its pictures are decoded. A timer longer than a page takes to settle (an interval of a second, a timeout of three) never fires, so a carousel is always on its first slide and a countdown on its first figure. A shape a script moves without end (for a second and a half or more) is laid at rest, without the style properties that kept changing, and doesn't hold up the wait. The ids React makes (`useId`) are numbered again in the order they stand in the page, and two pages are compared with their images decoded with the page, since one decoded apart from it may miss a screenshot. What an app reads from outside (its backend's data) may still change between runs.
 
 ## What didn't open
 
