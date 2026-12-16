@@ -1,14 +1,12 @@
 # The whole suite, the end-to-end run in it (test/e2e.test.mjs), and the
-# whole run on five apps (test/apps), on every pull request and every push
-# to main, and on a version tag before it is published (release.yml).
+# whole run on five apps (test/apps), on every pull request, and on every
+# push to main, where release.yml calls it before it publishes.
 # Specs: docs/specs/2026-12-13-e2e-ci-design.md,
 # docs/specs/2026-12-13-apps-ci-design.md
 name: CI
 
 on:
   pull_request:
-  push:
-    branches: [main]
   workflow_call:
 
 concurrency:
