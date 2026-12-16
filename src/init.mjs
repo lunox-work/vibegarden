@@ -130,7 +130,7 @@ export function olderVersion(a, b) {
 }
 
 // A command this machine can run, from PATH
-function onPath(command, path = process.env.PATH ?? "") {
+export function onPath(command, path = process.env.PATH ?? "") {
   return path.split(delimiter).some((dir) => dir && existsSync(join(dir, command)));
 }
 // The app's package manager: its packageManager field, else the nearest

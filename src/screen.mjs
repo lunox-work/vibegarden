@@ -3,7 +3,7 @@
 import { shortHash } from "./util.mjs";
 
 // A page whose text offers only a provider sign-in is a gate, not content
-const SIGN_IN_GATE = /continue with (?:google|github|apple|microsoft)|sign in with (?:your )?(?:google|github|apple|microsoft)(?: account)?/i;
+export const SIGN_IN_GATE = /continue with (?:google|github|apple|microsoft)|sign in with (?:your )?(?:google|github|apple|microsoft)(?: account)?/i;
 const NOT_FOUND = /\b404\b|not found|could ?n[o']t (?:be )?find|does ?n[o']t exist|no such page/i;
 const compact = (s) => s.replace(/\s+/g, " ").trim();
 

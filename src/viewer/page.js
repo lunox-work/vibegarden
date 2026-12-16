@@ -134,6 +134,6 @@ function markReplayStep() {
   const s = replay.steps[replay.i];
   markSizes(s);
   markPoint(s);
-  $("url").textContent = urlOf(s.page.path) || s.page.path;
+  $("url").textContent = replay.change?.path ?? (urlOf(s.page.path) || s.page.path);
   markLive();
 }

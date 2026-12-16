@@ -1,4 +1,88 @@
 // A change opens in the ordinary page view with two read-only HTML frames.
+// A side that stopped at a sign-in has a button for one: the app's own
+// sign-in over the garden (sheet.js) or the Chrome window (mend.js). Once it
+// is saved the host opens every comparison it had stopped again
+// (src/change-html.mjs), and the open page shows its own as it comes in.
+const CHANGED_WORDS = {
+  signin: (user) => `Sign in to open this page as ${user}. Other changes that stopped at a sign-in open again too.`,
+  again: (user) => `${user}’s sign-in doesn’t open this version.`,
+  saved: "Signed in. Opening the changes that needed it again…",
+  progress: (done, total) => `Signed in. Opening the changes that needed it again: ${done} of ${total}…`,
+  as: { sketch: () => "Opened without a sign-in: the page as built, with none of your data.", visitor: () => "Opened as a visitor.", signin: (user) => `Opened with ${user}’s sign-in.` },
+};
+// The comparisons the host is opening again, from a snapshot
+let changedAgain = null;
+const changedIs = (change) => (c) => c.id === change.id && c.path === change.path && c.role === change.role;
+// How many comparisons are ready, at the head of Changes while the host
+// takes them (src/change-html.mjs)
+function historyReceive(index) {
+  const line = $("changesIndex");
+  line.hidden = !index;
+  line.textContent = index ? `Getting before and after ready: ${index.done} of ${index.total}` : "";
+}
+function reopenChanged(change) {
+  if (replay?.change !== change) return;
+  change.frame = null;
+  renderChangedPage();
+}
+function changedReceive(state) {
+  changedAgain = state && state.done < state.total ? state : null;
+  const change = replay?.change;
+  if (!change) return;
+  // Its own came in: shown, once for each time it was opened again
+  if (change.asks && state?.opened.some(changedIs(change))) { reopenChanged(change); return; }
+  changedSay();
+}
+// The line under the button: the sign-in under way, then the comparisons
+// being opened again
+function changedSay() {
+  const change = replay?.change, say = change?.frame?.querySelector(".changed-say");
+  if (!say) return;
+  const mine = mendLive?.who === change.asks && JSON.stringify(mendLive) !== change.heard ? mendLive : null;
+  const going = changedAgain?.waiting.some(changedIs(change));
+  const text = going ? CHANGED_WORDS.progress(changedAgain.done, changedAgain.total)
+    : !mine ? "" : mine.state === "done" && mine.opens !== false ? CHANGED_WORDS.saved : mendSaid(mine);
+  mendTell(say, text, going || mine?.state === "waiting");
+  change.frame.querySelector(".changed-do .primary").disabled = !!going;
+}
+// What to do about a side that didn't open, or null
+function changedActions(change, sides) {
+  const box = el("div", "mend-do changed-do"), say = el("p", "mend-say changed-say");
+  say.setAttribute("aria-live", "polite");
+  const button = (label, onclick, primary = true) => { const b = el("button", `copy mend-b${primary ? " primary" : ""}`, label); b.type = "button"; b.onclick = () => onclick(b); return b; };
+  const stopped = sides.filter((s) => s.signin);
+  change.asks = null;
+  // What an earlier sign-in ended with says nothing about this one
+  change.heard = mendLive?.state === "waiting" ? null : JSON.stringify(mendLive);
+  if (stopped.length && change.role === "guest") {
+    // A visitor sent to sign in is the app as built: the page is somebody's
+    const r = journeyOrder(graph.roles).find((x) => x.kind !== "context" && x.name !== "guest" && graph.nodes.some((n) => n.type === "page" && n.role === x.name && n.path === change.path));
+    if (!r) return null;
+    const n = graph.nodes.find((x) => x.type === "page" && x.role === r.name && x.path === change.path);
+    box.append(button(`Open as ${journeyUser(r)}`, () => openChangedPage(n, change)));
+    return box;
+  }
+  if (stopped.length && LIVE?.mend) {
+    const r = graph.roles.find((x) => x.name === change.role) ?? { name: change.role };
+    const who = mendWho(r), user = journeyUser(graph.roles.find((x) => x.name === who) ?? { name: who });
+    const again = stopped.some((s) => s.as === "signin");
+    change.asks = who;
+    box.append(el("p", "changed-message", again ? CHANGED_WORDS.again(user) : CHANGED_WORDS.signin(user)), button(again ? "Sign in again" : "Sign in", async (b) => {
+      // In the garden where that journey still needs one, else the window
+      if (taped(who) && sheetFor(who)) { openSheet(who); return; }
+      b.disabled = true;
+      mendTell(say, MEND_WORDS.waiting, true);
+      const [path, ...paths] = tapeAims(who), answer = await mendCall("signin", { who, path, paths });
+      b.disabled = false;
+      if (!answer.ok) mendTell(say, answer.message ?? MEND_WORDS.noWindow);
+    }));
+    box.append(say);
+    return box;
+  }
+  if (!sides.some((s) => s.retry)) return null;
+  box.append(button("Try again", () => reopenChanged(change)));
+  return box;
+}
 function renderChangedPage() {
   const change = replay.change;
   $("sizes").hidden = true;
@@ -15,8 +99,9 @@ function renderChangedPage() {
   message.setAttribute("role", "status");
   const grid = el("div", "changed-grid");
   frame.append(...[changedBy(change)].filter(Boolean), message, grid);
-  message.textContent = "Opening both versions…";
-  // The two frames at once, empty, since opening both takes a while
+  // One that is ready comes in before this would be read
+  setTimeout(() => { if (!message.textContent) message.textContent = "Opening both versions…"; }, 250);
+  // The two frames at once, empty, for one that is still to be opened
   grid.append(...["Before", "After"].map((label) => {
     const side = el("figure", "changed-side waiting"), empty = el("div", "changed-window");
     empty.setAttribute("aria-hidden", "true");
@@ -26,14 +111,6 @@ function renderChangedPage() {
   const query = new URLSearchParams({ id: change.id, path: change.path, role: change.role });
   fetch(`${LIVE.compare.url}?${query}`, { method: "POST", headers: { "X-Vibegarden-Compare": LIVE.compare.token } })
     .then(async (response) => {
-      if (response.status === 409) {
-        message.textContent = "Another comparison is opening. Try again in a moment.";
-        grid.replaceChildren();
-        const retry = el("button", "history-button", "Try again");
-        retry.onclick = () => { if (replay?.change === change) { change.frame = null; renderChangedPage(); } };
-        frame.append(retry);
-        return;
-      }
       if (!response.ok) throw new Error();
       const { before, after, viewport, boxes } = await response.json();
       if (!frame.isConnected) return;
@@ -41,6 +118,9 @@ function renderChangedPage() {
         ? boxes === null ? "The visible changes couldn’t be highlighted."
           : boxes.length ? "Outlines show the visible changes." : "No visible changes in this view."
         : "Both versions must open to highlight visible changes.";
+      const actions = changedActions(change, [before, after]);
+      if (actions) grid.before(actions);
+      changedSay();
       grid.replaceChildren(changeSide("Before", before), changeSide("After", after));
 
       function changeSide(label, side) {
@@ -48,6 +128,7 @@ function renderChangedPage() {
         const caption = el("figcaption", null, label);
         if (side.revision) caption.append(el("code", null, side.revision));
         figure.append(caption);
+        if (side.as && (side.html || side.as === "signin")) figure.append(el("p", "changed-message", CHANGED_WORDS.as[side.as](journeyUser(graph.roles.find((r) => r.name === change.role) ?? { name: change.role }))));
         if (!side.html) {
           figure.append(el("p", "changed-message", side.reason));
           return figure;

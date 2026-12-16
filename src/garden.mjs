@@ -165,6 +165,9 @@ export function createGarden({
   // The garden's own pictures: what each page showed, the pass under way,
   // and its progress line, shown in the footer once the stages are done
   let pictures = new Map(), picturing = null, again = false, pictureTimer = null, pictureStage = null, pictureUrl = null, noBrowser = false;
+  // Every page that can be pictured has been, once: what waits for the tree
+  // and its leaves may begin (the index of changes, src/change-html.mjs)
+  let leafed = false;
   // The pages a journey opened at some time, by pictureKey: kept apart from
   // the pictures, since a page taken again loses its entry first
   const openedOnce = new Set();
@@ -408,7 +411,7 @@ export function createGarden({
       const targets = [...wanted.sort((a, b) => asked(a) - asked(b)).map((t) => ({ ...t, wait: !stillPages.has(t.path) })), ...sketches];
       for (const t of sketches) sketchTried.add(sketchKey(t.role, t.path));
       first.clear();
-      if (!targets.some((t) => t.url)) { step(tl, "pictures-none", "Pictures: every page has a current one", { mark: true }); return; }
+      if (!targets.some((t) => t.url)) { leafed = true; step(tl, "pictures-none", "Pictures: every page has a current one", { mark: true }); return; }
       const asking = step(tl, "app", "Waiting for the app to answer", { detail: baseUrl });
       if (!(await answers(baseUrl))) { asking.done(`not answering at ${baseUrl}: trying again in ${seconds(pictureRetryMs)}`); log(`pictures: the app isn't answering at ${baseUrl}`, "warn"); schedulePictures(pictureRetryMs); return; }
       asking.done();
@@ -505,7 +508,7 @@ export function createGarden({
       // A guess that didn't open its page: the next one, while any are left
       else if (!gone() && [...guessing.keys()].some((key) => !pictures.has(key))) again = true;
       await writing;
-      if (!gone()) step(tl, "pictures-done", "Pictures done", { mark: true });
+      if (!gone()) { leafed = true; step(tl, "pictures-done", "Pictures done", { mark: true }); }
     })().catch((error) => {
       // No browser on this machine: no pictures this session, and no install
       log(`pictures stopped: ${error.message.split("\n")[0]}`, "error");
@@ -597,6 +600,7 @@ export function createGarden({
   async function reset({ kind = "restart", clean = null } = {}) {
     if (closed) return graph;
     generation++;
+    leafed = false;
     log(`reset: ${kind}`);
     // Gone from the snapshots at once, so the new timeline never travels
     // with the old tree
@@ -660,6 +664,7 @@ export function createGarden({
   }
   // A sign-in was saved: its journey joins (or keeps) the garden, and every
   // page the garden couldn't open, in every journey, is taken again
+  const signinHeard = new Set();
   async function signedIn() {
     if (closed) return;
     signinEpoch++;
@@ -672,6 +677,7 @@ export function createGarden({
     // And every page of a signed-in user's journey that was stopped at sign-in
     const broken = graph.nodes.filter((p) => p.type === "page" && (p.broken || (p.role !== "guest" && stoppedAtSignin(pictures.get(pictureKey(p.role, p.path)))))).map((p) => pictureKey(p.role, p.path));
     log(`signed in: ${graph.roles.map((r) => r.name).join(", ")}`);
+    for (const heard of signinHeard) heard();
     if (!retakePages(broken)) { publish(); schedulePictures(0); }
   }
 
@@ -714,6 +720,9 @@ export function createGarden({
     seenPath,
     retakePages,
     signedIn,
+    // fn runs each time a sign-in was saved, for what else waits on one
+    // (the historical pages, src/change-html.mjs)
+    onSignedIn(fn) { signinHeard.add(fn); },
     changed,
     subscribe(fn) {
       subscribers.add(fn);
@@ -748,6 +757,7 @@ export function createGarden({
     get log() { return logLines.slice(); },
     // The picture pass under way, for tests and hosts that wait on it
     get picturing() { return picturing; },
+    get leafed() { return leafed; },
     get graph() { return graph; },
     get stage() { return shownStage(); },
     get state() { return { scan, settings, paths, lastChanges: changes?.pages, behindChanges: changes?.behind, sharedChanges: changes?.shared, addresses: new Map(addresses) }; },

@@ -592,7 +592,7 @@ test("Vite: the dev server serves /vibegarden and its stream, a route edit bring
   assert.deepEqual([icon.status, icon.headers["content-type"], icon.headers["cache-control"]], [200, "image/svg+xml", "private, max-age=31536000, immutable"]);
   assert.match(icon.headers["content-security-policy"], /default-src 'none'.*sandbox/, "a drawing opened by itself runs no script");
   // A page left open through a dev server restart takes the new tokens from the stream
-  assert.deepEqual(first.tokens, { take: live.take.token, mend: live.mend.token });
+  assert.deepEqual(first.tokens, { take: live.take.token, mend: live.mend.token, compare: live.compare.token });
   await writeFile(join(root, "src/App.tsx"), routes("/", "/pricing", "/settings"));
   const grown = await stream.until((e) => e.graph && pagePaths(e.graph).includes("/settings"));
   assert.deepEqual(pagePaths(grown.graph), ["/", "/pricing", "/settings"]);

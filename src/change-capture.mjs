@@ -1,0 +1,279 @@
+// One page of one version of the app, opened in a guarded browser and what it
+// showed frozen into HTML that runs nothing; and where two such pages differ.
+// The same page gives the same HTML each time: a fixed clock, a seeded
+// random, no timer longer than a page takes to settle.
+// Specs: docs/specs/2026-12-15-changed-page-comparison-design.md,
+// docs/specs/2026-12-16-history-index-design.md
+import { contextOptions } from "./browser.mjs";
+import { guardWrites } from "./guard.mjs";
+import { differingAreas } from "./change-regions.mjs";
+import { assetName, digest } from "./change-store.mjs";
+import { appContext, walk } from "./routes/files.mjs";
+import { isSource } from "./source-files.mjs";
+import { SIGN_IN_GATE } from "./screen.mjs";
+import { readStandIn, standInModule } from "./stand-in.mjs";
+
+export const viewport = { width: 1280, height: 800 };
+const csp = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; media-src data:; form-action 'none'; base-uri 'none'";
+
+// Why a side didn't open. signin: signing in may open it; retry: it may open
+// on another try
+const stop = (reason, why = {}) => Object.assign(new Error(reason), { why });
+const SIGNIN_PATH = /\/(?:log-?in|sign-?in|auth|sso)\b/i;
+const SIGNIN_HOST = /(?:^|[.-])(?:accounts?|auth0?|login|signin|sso|clerk|oauth|okta)(?:[.-]|$)/i;
+
+// The document unchanged for a moment, or long enough waited
+const settled = (page) => page.evaluate(() => new Promise((done) => {
+  const began = performance.now();
+  let last = began;
+  const watch = new MutationObserver(() => { last = performance.now(); });
+  watch.observe(document, { subtree: true, childList: true, attributes: true, characterData: true });
+  (function look() {
+    const now = performance.now();
+    if (now - last < 300 && now - began < 2500) { setTimeout(look, 50); return; }
+    watch.disconnect();
+    done();
+  })();
+})).catch(() => {});
+
+// as: how the page is opened ("sketch", "visitor", "signin"; null for a
+// visitor's own). away(): where the app tried to send the browser, off itself
+async function freeze(page, address, at, { as = null, away = () => null } = {}) {
+  const assets = new Map(), kept = new Map(), receiving = [];
+  page.on("response", (response) => {
+    const type = response.headers()["content-type"]?.split(";")[0];
+    if (!/^(image\/|font\/|application\/(?:font|x-font))/.test(type ?? "") || receiving.length >= 1000) return;
+    receiving.push(response.body().then((body) => {
+      if (body.length <= 2_000_000) assets.set(response.url(), { name: digest(Buffer.concat([Buffer.from(`${type}\n`), body])), type, body });
+    }).catch(() => {}));
+  });
+  await page.clock.setFixedTime(new Date(Number.isFinite(Date.parse(at)) ? at : "2020-01-01T12:00:00Z"));
+  await page.addInitScript(() => {
+    let seed = 1;
+    Math.random = () => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296);
+    // A carousel's or a countdown's timer may or may not fire before the page
+    // is frozen, so it never does
+    const { setInterval: every, setTimeout: later } = window;
+    window.setInterval = (fn, ms, ...args) => (ms >= 1000 ? 0 : every.call(window, fn, ms, ...args));
+    window.setTimeout = (fn, ms, ...args) => (ms >= 3000 ? 0 : later.call(window, fn, ms, ...args));
+  });
+  const response = await page.goto(address, { waitUntil: "load", timeout: 12000 });
+  if ([401, 403].includes(response?.status())) throw stop(`This version answered HTTP ${response.status()}.`, { signin: true });
+  if (!response?.ok()) throw stop("The browser couldn’t open this page.", { retry: true });
+  // A sign-in check in the app's code may send the browser on after it loads
+  await page.waitForLoadState("networkidle", { timeout: 4000 }).catch(() => {});
+  await settled(page);
+  const landed = new URL(page.url()).pathname;
+  const asked = new URL(address).pathname, left = away();
+  const { gate, passwords } = await page.evaluate((source) => ({
+    gate: new RegExp(source, "i").test(document.body?.innerText ?? ""),
+    passwords: [...document.querySelectorAll("input[type=password]")].filter((e) => e.getBoundingClientRect().width > 0).length,
+  }), SIGN_IN_GATE.source);
+  if (landed.replace(/\/$/, "") !== asked.replace(/\/$/, "")) {
+    // Nobody signed in may be sent anywhere, Home as well as a sign-in
+    const nobody = (as === "sketch" || as === "visitor") && !SIGNIN_PATH.test(asked);
+    throw stop(`This version sent the browser to ${landed}.`, { signin: nobody || SIGNIN_PATH.test(landed) || gate || passwords > 0 });
+  }
+  if (left && (SIGNIN_HOST.test(left.hostname) || SIGNIN_PATH.test(left.pathname))) throw stop(`This version sent the browser to ${left.hostname}.`, { signin: true });
+  // A sign-in standing at the page's own address. A password field alone may
+  // be a signed-in user's settings, so it counts only where nobody is
+  if (as && !SIGNIN_PATH.test(asked) && (gate || (as === "visitor" && passwords === 1))) throw stop("This version asked for a sign-in.", { signin: true });
+  // Every picture, those further down too: one still on its way would be in
+  // the page on one run and not on the next
+  await page.evaluate(() => Promise.race([
+    Promise.all([document.fonts.ready, ...[...document.images].map((image) => { image.loading = "eager"; return image.decode().catch(() => {}); })]),
+    new Promise((done) => setTimeout(done, 2900)),
+  ]));
+  await settled(page);
+  // A version that stopped on an error is no picture of the page: two of
+  // them would compare as no change
+  const shown = await page.evaluate(() => (document.querySelector("vite-error-overlay") ? "error"
+    : document.body?.innerText.trim() || [...document.querySelectorAll("img,svg,canvas,video,input,button")].some((e) => e.getBoundingClientRect().width > 0) ? "page" : "blank"));
+  if (shown === "error") throw new Error("This version showed an error from the dev server.");
+  // It may have needed someone signed in to draw anything
+  if (shown === "blank") throw stop("This version showed a blank page.", { signin: as === "sketch" || as === "visitor" });
+  const drawn = await page.evaluate(() => {
+    for (const animation of document.getAnimations()) {
+      if (animation.effect?.getTiming().iterations === Infinity) animation.cancel();
+      else try { animation.finish(); } catch {}
+    }
+    const originals = [...document.querySelectorAll("*")];
+    if (originals.length > 5000) throw new Error("This page is too large to compare.");
+    const root = document.documentElement.cloneNode(true);
+    const copies = [root, ...root.querySelectorAll("*")];
+    const rules = [], styles = new Map();
+    // React numbers the ids it makes (useId) in the order things happened to
+    // render, so they are numbered again in the order they stand in the page
+    const made = new Map();
+    const renumbered = (value) => value.replace(/:[rR][0-9a-zA-Z]+:|«[rR][0-9a-zA-Z]+»|\b_[rR]_[0-9a-zA-Z]+_/g, (id) => made.get(id) ?? made.set(id, `:r${made.size.toString(36)}:`).get(id));
+    const skip = "script,style,link,meta,base,iframe,object,embed,template,noscript";
+    function styleOf(source, pseudo) {
+      const style = getComputedStyle(source, pseudo);
+      return [...style].filter((key) => !key.startsWith("-webkit-") && !key.startsWith("--") && !key.startsWith("animation") && !key.startsWith("transition"))
+        .map((key) => [key, style.getPropertyValue(key)]).filter(([, value]) => value)
+        .map(([key, value]) => `${key}:${value.includes("url(") ? renumbered(value) : value};`).join("");
+    }
+    for (let i = 0; i < originals.length; i++) {
+      const source = originals[i], copy = copies[i];
+      if (source.closest(skip)) { copy.remove(); continue; }
+      if (source.closest("head")) {
+        if (source.tagName !== "HEAD") copy.remove();
+        continue;
+      }
+      for (const { name } of [...copy.attributes]) {
+        if (/^(?:href|xlink:href)$/i.test(name) && copy.namespaceURI === "http://www.w3.org/2000/svg" && copy.getAttribute(name)?.startsWith("#")) { copy.setAttribute(name, renumbered(copy.getAttribute(name))); continue; }
+        if (/^on|^(?:href|xlink:href|src|srcset|poster|action|formaction|ping|autofocus|srcdoc|nonce|integrity)$/i.test(name)) copy.removeAttribute(name);
+        else if (copy.getAttribute(name).length < 2000) copy.setAttribute(name, renumbered(copy.getAttribute(name)));
+      }
+      copy.removeAttribute("style");
+      const style = styleOf(source);
+      if (!styles.has(style)) {
+        styles.set(style, styles.size);
+        rules.push(`[data-vg-style="${styles.get(style)}"]{${style}}`);
+      }
+      copy.setAttribute("data-vg-style", String(styles.get(style)));
+      if (source instanceof HTMLImageElement && source.currentSrc) copy.setAttribute("src", source.currentSrc);
+      if (source instanceof HTMLInputElement) {
+        // Never what was typed or what a form carries unseen (a token)
+        if (source.type === "password" || source.type === "hidden") copy.removeAttribute("value");
+        else copy.setAttribute("value", source.value);
+        copy.toggleAttribute("checked", source.checked);
+      }
+      if (source instanceof HTMLTextAreaElement) copy.textContent = source.value;
+      if (source instanceof HTMLOptionElement) copy.toggleAttribute("selected", source.selected);
+      for (const pseudo of ["::before", "::after"]) {
+        if (["none", "normal"].includes(getComputedStyle(source, pseudo).content)) continue;
+        copy.setAttribute("data-vg-pseudo", String(i));
+        rules.push(`[data-vg-pseudo="${i}"]${pseudo}{${styleOf(source, pseudo)}}`);
+      }
+    }
+    function fonts(sheet) {
+      try {
+        for (const rule of sheet.cssRules) {
+          if (rule.type === CSSRule.FONT_FACE_RULE) rules.push(rule.cssText.replace(/url\(["']?([^"'()]+)["']?\)/g, (_, url) => `url("${new URL(url, sheet.href ?? document.baseURI).href}")`));
+          if (rule.styleSheet) fonts(rule.styleSheet);
+        }
+      } catch {}
+    }
+    for (const sheet of document.styleSheets) fonts(sheet);
+    return { html: root.outerHTML, rules: rules.join("\n") };
+  });
+  await Promise.all(receiving);
+  // A picture by its content, and the version's port, new at every start, out
+  const { origin } = new URL(address);
+  const replaced = (value) => value.replace(/https?:\/\/[^\s"'()<>]+/g, (url) => {
+    const asset = assets.get(url.replaceAll("&amp;", "&").replaceAll("&quot;", '"'));
+    if (!asset) return url;
+    kept.set(asset.name, asset);
+    return assetName(asset.name);
+  }).replaceAll(origin, "http://app.invalid").replaceAll(new URL(origin).host, "app.invalid");
+  const html = "<!doctype html>" + replaced(drawn.html).replace(/<head[^>]*>/i, (head) =>
+    head + `<meta http-equiv="Content-Security-Policy" content="${csp}"><style>${replaced(drawn.rules).replace(/<\/style/gi, "<\\/style")}</style>`);
+  if ([...kept.values()].reduce((n, a) => n + a.body.length * 4 / 3, html.length) > 16_000_000) throw new Error("This page is too large to compare.");
+  return { html, assets: kept };
+}
+
+// The sign-in hook as this revision had it, for a signed-in user's page
+// opened without a sign-in: answered as a sketch's is (src/stand-in.mjs).
+// Null where there is none to answer: opened as a visitor
+async function standInAt(dir) {
+  if (process.env.VIBEGARDEN_SKETCH === "0") return null;
+  const files = await walk(dir);
+  return readStandIn(appContext(dir, files), files.filter(isSource)).catch(() => null);
+}
+
+// A saved sign-in put in place for the version's own port. The browser still
+// drops everything but reads, so the session is never renewed here
+async function holdSignin(context, url, { cookies, storage }) {
+  for (const c of cookies) {
+    const secure = /^__(?:Secure|Host)-/.test(c.name);
+    await context.addCookies([{ name: c.name, value: c.value, domain: url.hostname, path: c.path || "/", expires: c.expires > 0 ? c.expires : -1, httpOnly: !!c.httpOnly, secure, sameSite: c.sameSite === "Strict" ? "Strict" : "Lax" }]).catch(() => {});
+  }
+  if (!storage.length) return;
+  await context.addInitScript(({ origin, storage }) => {
+    if (location.origin !== origin || sessionStorage.getItem("__vibegarden")) return;
+    sessionStorage.setItem("__vibegarden", "1");
+    for (const { name, value } of storage) localStorage.setItem(name, value);
+  }, { origin: url.origin, storage });
+}
+
+// What a version is opened with, read once for each start of it
+export const versionAt = async (url, dir) => ({ url, standIn: await standInAt(dir) });
+
+// One page of a running version, as { html, assets, as } or { reason, as,
+// signin, retry }. role "guest" for a visitor; held: a saved sign-in to open
+// it with, else it is opened without one
+export async function capture(browser, { url, standIn }, { address, at, role, journeys, held = null }) {
+  const stand = role === "guest" || held ? null : standIn;
+  // How a signed-in user's page is opened: "sketch", "visitor" or "signin"
+  const as = role === "guest" ? null : held ? "signin" : stand ? "sketch" : "visitor";
+  const opened = as ? { as } : {};
+  let context = null, left = null;
+  try {
+    context = await browser.newContext({ ...contextOptions(), viewport });
+    await guardWrites(context, {}, { blocked: [] });
+    if (held) await holdSignin(context, url, held);
+    await context.route("**/*", (route) => {
+      const request = route.request(), target = new URL(request.url());
+      if (request.isNavigationRequest() && !request.frame().parentFrame() && /^https?:$/.test(target.protocol) && target.origin !== url.origin) left = target;
+      if ((request.isNavigationRequest() && target.origin !== url.origin) || !["GET", "HEAD", "OPTIONS"].includes(request.method())) return route.abort("blockedbyclient");
+      return route.fallback();
+    });
+    if (stand) {
+      const body = standInModule(stand, role, journeys);
+      await context.route((target) => target.origin === url.origin && target.pathname === stand.url && !target.search.includes("vibegarden-real"),
+        (route) => route.fulfill({ status: 200, contentType: "text/javascript", body }));
+    }
+    return { ...await freeze(await context.newPage(), new URL(address, url).href, at, { as, away: () => left }), ...opened };
+  } catch (error) {
+    return { ...opened, ...whyNot(error) };
+  } finally { await context?.close().catch(() => {}); }
+}
+// Why a page, or a whole version, didn't open
+export function whyNot(error) {
+  const text = String(error?.message ?? error), browserFailed = /^(?:page|browser|browserContext|locator)\./.test(text) || /has been closed/.test(text);
+  const { signin = false, retry = browserFailed || /took too long|stopped before/.test(text) } = error?.why ?? {};
+  return { reason: browserFailed ? "The browser couldn’t finish opening this page." : text.split("\n")[0], ...(signin ? { signin: true } : retry ? { retry: true } : {}) };
+}
+
+// Where two frozen pages differ, as a person looking at their top would see
+export async function regions(browser, before, after) {
+  const context = await browser.newContext({ ...contextOptions(), viewport });
+  try {
+    const page = await context.newPage();
+    const pictures = [];
+    for (const side of [before, after]) {
+      // An image's first attribute counts: each is drawn with the page, where
+      // decoding="async" may miss the screenshot even once it is decoded
+      await page.setContent(side.replace(/<img(?=[\s>])/g, '<img loading="eager" decoding="sync"'));
+      // The load event waits for neither a lazy image nor decoding, and one
+      // painted on a single side would be outlined as a change
+      await page.evaluate(() => Promise.race([
+        Promise.all([document.fonts.ready, ...[...document.images].map((image) => { return image.decode().catch(() => {}); })]),
+        new Promise((done) => setTimeout(done, 5000)),
+      ]));
+      const png = await page.screenshot({ animations: "disabled", timeout: 10000 });
+      pictures.push(png.toString("base64"));
+    }
+    await page.goto("about:blank");
+    const pixels = await page.evaluate(async ({ pictures, viewport }) => {
+      const canvas = document.createElement("canvas");
+      Object.assign(canvas, viewport);
+      const context = canvas.getContext("2d", { willReadFrequently: true });
+      const data = [];
+      // Canvas decodes the two PNGs in a fresh document without the app's CSS.
+      for (const png of pictures) {
+        const image = new Image();
+        image.src = "data:image/png;base64," + png;
+        await image.decode();
+        context.drawImage(image, 0, 0);
+        const bytes = context.getImageData(0, 0, viewport.width, viewport.height).data;
+        const chunks = [];
+        for (let i = 0; i < bytes.length; i += 8192) chunks.push(String.fromCharCode(...bytes.subarray(i, i + 8192)));
+        data.push(btoa(chunks.join("")));
+      }
+      return data;
+    }, { pictures, viewport });
+    return differingAreas(...pixels.map((data) => Buffer.from(data, "base64")), viewport.width, viewport.height);
+  } finally { await context.close(); }
+}

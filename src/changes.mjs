@@ -216,10 +216,10 @@ export async function buildChanges({ app, scan, dir }) {
   const editing = turns.filter((t) => t.files.length);
 
   // Every blob a check needs: each step's files, and each turn's starting
-  // files at every step (for its base)
+  // files, with the rest its checkpoint holds, at every step (for its base)
   const pairs = [];
   for (const s of steps) for (const f of s.files) pairs.push([s.sha, f.path]);
-  for (const t of editing) for (const f of t.files) for (const s of steps) pairs.push([s.sha, f.path]);
+  for (const t of editing) for (const path of new Set([...t.files.map((f) => f.path), ...Object.keys(t.prompt.snapshot)])) for (const s of steps) pairs.push([s.sha, path]);
   const blob = await blobsAt(app, prefix, [...new Map(pairs.map((p) => [p.join("\0"), p])).values()]);
   const at = (sha, path) => blob.get(`${sha}\0${path}`) ?? null;
 
@@ -273,7 +273,9 @@ export async function buildChanges({ app, scan, dir }) {
   const meaning = (paths) => (rules ? whatChanged(paths, rules) : { pages: [], shared: [], parts: [], pagesBehind: [], byPage: {} });
 
   // A turn's recipe: a base step holding what it started from, directly or
-  // through an earlier turn of its session, and the overlays on each side
+  // through an earlier turn of its session, and the overlays on each side.
+  // A file the turn left alone but its session had changed since the base,
+  // not committed yet, is on both sides: the turn's own files may need it
   const recipeOf = (t) => {
     const want = new Map(), overlay = new Map();
     const resolve = (turn, path, hash, depth) => {
@@ -293,8 +295,11 @@ export async function buildChanges({ app, scan, dir }) {
     const before = steps.filter((s) => s.at <= t.promptAt + SKEW_MS);
     const base = [...before].reverse().find(fits) ?? [...steps].reverse().find(fits);
     if (!base) return { cannot: "No commit holds what it started from" };
+    for (const [path, hash] of Object.entries(t.prompt.snapshot)) {
+      if (!t.files.some((f) => f.path === path) && at(base.sha, path) !== hash) overlay.set(path, hash);
+    }
     const files = Object.fromEntries([...overlay, ...t.files.map((f) => [f.path, f.end])].sort(([a], [b]) => byText(a, b)));
-    return { base: base.sha, files, ...(overlay.size ? { before: Object.fromEntries(overlay) } : {}) };
+    return { base: base.sha, files, ...(overlay.size ? { before: Object.fromEntries([...overlay].sort(([a], [b]) => byText(a, b))) } : {}) };
   };
 
   const sum = (files, k) => files.reduce((n, f) => n + f[k], 0);

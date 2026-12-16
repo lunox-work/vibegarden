@@ -33,12 +33,12 @@ import { agentResponse } from "./agent-http.mjs";
 import { status } from "../status.mjs";
 import { devMode, devToolsOn, watchViewer } from "./dev.mjs";
 import { createDevTools, DEV_HEADER } from "./dev-tools.mjs";
-import { createChangeHtml } from "../change-html.mjs";
-import { createFrameProxy } from "./frame.mjs";
+import { addressOf, createChangeHtml } from "../change-html.mjs";
+import { createFrameProxy, frameSignin } from "./frame.mjs";
 import { createMend, MEND_HEADER } from "./mend.mjs";
 import { createTake, TAKE_HEADER, TAKE_MAX } from "./take.mjs";
 import { createSeen, SEEN_HEADER, SEEN_MAX } from "./seen.mjs";
-import { borrowOff } from "../signin.mjs";
+import { borrowOff, savedRoles } from "../signin.mjs";
 import { resolveParts } from "../elements.mjs";
 
 export const BASE = "/vibegarden";
@@ -93,7 +93,35 @@ export function createHost({
   const working = devMode() && !preview;
   const tooling = devToolsOn() && !preview;
   garden ??= createGarden({ repo, app, out, appUrl, timings: tooling, ...(preview ? { pictures: false, prompts: false } : {}) });
-  const changeHtml = !preview && out && garden.historyDone ? createChangeHtml({ repo, app, out, history: () => garden.historyDone() }) : null;
+  const changeHtml = !preview && out && garden.historyDone ? createChangeHtml({
+    repo, app, out, history: () => garden.historyDone(),
+    // The sign-in the garden's own pictures of that user are taken with
+    signin: async (who) => {
+      const file = (await savedRoles(repo)).find((s) => s.name === who)?.storageState, at = file && await garden.appAddress?.();
+      if (!at) return null;
+      const { cookies, storage } = await frameSignin(file, new URL(at).origin);
+      return cookies.length || storage.length ? { cookies, storage } : null;
+    },
+    push: () => { for (const s of streams) s.write(`data: ${JSON.stringify({ stage: garden.stage, notice, ...comparing() })}\n\n`); },
+    ready: () => garden.leafed && !garden.picturing,
+  }) : null;
+  const comparing = () => ({ compare: changeHtml.state, history: changeHtml.indexing });
+  // Every change before and after, in the background once the tree has its
+  // leaves, and again as pages, journeys or the history change
+  const indexes = changeHtml && process.env.VIBEGARDEN_COMPARE !== "0";
+  let indexedGraph = null, indexedHistory = null, indexedKey = null;
+  const indexTimer = indexes ? setInterval(() => {
+    const { graph, history } = garden;
+    if (!garden.leafed || garden.picturing || !graph || !history || (graph === indexedGraph && history === indexedHistory)) return;
+    [indexedGraph, indexedHistory] = [graph, history];
+    const pages = graph.nodes.filter((n) => n.type === "page").map((n) => [n.role, n.path, addressOf(graph, n.path, n.role)]);
+    const key = JSON.stringify([graph.roles.map((r) => [r.name, r.kind, r.user]), pages, history.changes.map((c) => [c.id, c.at, c.recipe, Object.keys(c.byPage ?? {})])]);
+    if (key === indexedKey) return;
+    indexedKey = key;
+    changeHtml.index(graph);
+  }, 1500) : null;
+  indexTimer?.unref();
+  if (changeHtml) garden.onSignedIn?.(() => { changeHtml.signedIn().catch(() => {}).then(() => { if (indexes && garden.leafed && garden.graph) changeHtml.index(garden.graph); }); });
   const agents = agentOptions && !preview ? createAgentActions({ repo, app, out, garden, ...agentOptions }) : null;
   const started = garden.start();
   started.catch(() => {});
@@ -184,7 +212,7 @@ export function createHost({
   // stream it reconnects to (which a page on another site can't read), so
   // its Sign in and this browser's sign-in keep working without a reload
   const tokens = () => {
-    const t = { ...(take ? { take: take.token } : {}), ...(mend ? { mend: mend.token } : {}), ...(agents ? { agents: agents.token } : {}) };
+    const t = { ...(take ? { take: take.token } : {}), ...(mend ? { mend: mend.token } : {}), ...(agents ? { agents: agents.token } : {}), ...(changeHtml ? { compare: changeHtml.token } : {}) };
     return Object.keys(t).length ? { tokens: t } : {};
   };
   // The graph is the bulk of a snapshot, and most snapshots in a picture
@@ -199,7 +227,7 @@ export function createHost({
     return text;
   };
   const eventOf = (s, sent = null) => {
-    const rest = JSON.stringify({ seq: s.seq, stage: s.stage, notice, picturing: s.picturing ?? null, ...(traffic ? { traffic } : {}), ...(dev ? { dev: dev.id } : {}), ...(mend?.state ? { mend: mend.state } : {}), ...tokens(), ...timings() });
+    const rest = JSON.stringify({ seq: s.seq, stage: s.stage, notice, picturing: s.picturing ?? null, ...(traffic ? { traffic } : {}), ...(dev ? { dev: dev.id } : {}), ...(mend?.state ? { mend: mend.state } : {}), ...(changeHtml ? comparing() : {}), ...tokens(), ...timings() });
     if (sent && sent.has && sent.graph === s.graph) return `data: ${rest}\n\n`;
     if (sent) { sent.has = true; sent.graph = s.graph; }
     return `data: {"graph":${textOf(s.graph)},${rest.slice(1)}\n\n`;
@@ -488,6 +516,7 @@ export function createHost({
       watcher?.close();
       for (const stream of streams) stream.close();
       agents?.close();
+      clearInterval(indexTimer);
       changeHtml?.close();
       frames?.close();
       garden.close();

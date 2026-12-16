@@ -166,7 +166,10 @@ function receive(snapshot) {
   else if (stageChanged) renderHeadline();
   if (Object.hasOwn(snapshot, "traffic") && JSON.stringify(snapshot.traffic) !== JSON.stringify(trafficData)) setTraffic(snapshot.traffic);
   // A sign-in from a page on the ground (mend.js)
-  if (Object.hasOwn(snapshot, "mend")) mendReceive(snapshot.mend);
+  if (Object.hasOwn(snapshot, "mend")) { mendReceive(snapshot.mend); changedSay(); }
+  // Changed pages opened again after a sign-in (change-html.js)
+  if (Object.hasOwn(snapshot, "compare")) changedReceive(snapshot.compare);
+  if (Object.hasOwn(snapshot, "history")) historyReceive(snapshot.history);
 }
 
 // The stream reconnects by itself after a dropped connection. When the

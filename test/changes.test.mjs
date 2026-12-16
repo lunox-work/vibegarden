@@ -123,6 +123,26 @@ test("a history of prompts and commits: every prompt with what it changed, a com
   assert.equal(await writeChanges(dir, await buildChanges({ app, scan: await scanRepository(app), dir })), false);
 });
 
+test("a turn's recipe carries what its session had changed and not committed, on both sides", async (t) => {
+  const { app, dir, write, commit, blob, session } = await setup(t);
+  await write("card.js", "card\n");
+  await write("jobs.js", "jobs\n");
+  await write("same.js", "same\n");
+  const c0 = await commit("Start", "2026-12-01T09:00:00Z");
+  const jobs = await blob("jobs\nlabel\n"), card = await blob("card\nlabel\n"), added = await blob("new\n"), same = await blob("same\n");
+  await session("s1", [
+    prompt("p1", "2026-12-01T10:00:00.000Z", "Show a label", { edits: ["card.js", "jobs.js"], deltas: { "card.js": await blob("card\n"), "jobs.js": await blob("jobs\n"), "new.js": null },
+      changes: [edit("card.js", "2026-12-01T10:01:00.000Z", 1, 1, 2, [" card", "+label"]), edit("jobs.js", "2026-12-01T10:01:00.000Z", 1, 1, 2, [" jobs", "+label"]),
+        { path: "new.js", at: "2026-12-01T10:01:00.000Z", hunks: [], content: added }] }),
+    prompt("p2", "2026-12-01T10:05:00.000Z", "smaller please", { edits: ["card.js"], snapshot: { "card.js": card, "jobs.js": jobs, "new.js": added, "same.js": same },
+      changes: [edit("card.js", "2026-12-01T10:06:00.000Z", 1, 2, 2, [" card", "-label", "+small"])] }),
+  ]);
+  const { changes } = await buildChanges({ app, scan: null, dir });
+  assert.deepEqual(changes.find((c) => c.id === "prompt:p2").recipe, {
+    base: c0, before: { "card.js": card, "jobs.js": jobs, "new.js": added }, files: { "card.js": blobHash("card\nsmall\n"), "jobs.js": jobs, "new.js": added },
+  });
+});
+
 test("a turn whose start no commit or earlier turn holds says it can't be rebuilt", async (t) => {
   const { app, dir, write, commit, blob, session } = await setup(t);
   await write("a.txt", "one\n");

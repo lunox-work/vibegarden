@@ -32,7 +32,7 @@ Edits made through the shell (`sed`, a heredoc) are in neither: they show only i
 
 Each entry that changed the code carries a recipe for the app as it stood after it:
 - a commit, or a shell-only prompt: the commit's sha;
-- a prompt: a base commit and the files that differ from it, each by the git hash of its content. The base is the newest commit that holds every file the turn (or an earlier turn of its session since that commit) started from, at exactly that content, and none of the files it created. A turn whose starting point no commit or earlier turn holds says it can't be rebuilt, and why. On this repository 34 of 39 turns start from known content.
+- a prompt: a base commit and the files that differ from it, each by the git hash of its content. The base is the newest commit that holds every file the turn (or an earlier turn of its session since that commit) started from, at exactly that content, and none of the files it created. A file the turn left alone but its session had changed since that commit, from the checkpoint at its prompt, is laid over both sides: the turn's own files may import from it. A turn whose starting point no commit or earlier turn holds says it can't be rebuilt, and why. On this repository 34 of 39 turns start from known content.
 
 A recipe is what the pictures of past states (journey 1.3) will build from, with `stash/src/copy.mjs`.
 

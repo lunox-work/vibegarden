@@ -15,7 +15,7 @@ allowed-tools:
 
 # Vibegarden
 
-Vibegarden draws a web app's pages as the branches of a tree. The tree comes from the framework's routes, with no model and nothing run. Each page says when its code last changed, and when the code behind it changed, read from git. A list down the left, **Changes**, shows every prompt typed to Claude Code in the app (from its sessions on this computer, never sent anywhere; `VIBEGARDEN_PROMPTS=0` turns that off), whether each changed the code and the pages it changed, and the commits no prompt made. In a local live garden, **Open the page** in Changes opens before and after HTML and outlines visible differences when both revisions can run. A live garden also takes a picture of each page while the app runs.
+Vibegarden draws a web app's pages as the branches of a tree. The tree comes from the framework's routes, with no model and nothing run. Each page says when its code last changed, and when the code behind it changed, read from git. A list down the left, **Changes**, shows every prompt typed to Claude Code in the app (from its sessions on this computer, never sent anywhere; `VIBEGARDEN_PROMPTS=0` turns that off), whether each changed the code and the pages it changed, and the commits no prompt made. In a local live garden, **Open the page** in Changes opens before and after HTML and outlines visible differences when both revisions can run; the garden takes them all in the background once the tree has its leaves (`VIBEGARDEN_COMPARE=0` turns that off). A live garden also takes a picture of each page while the app runs.
 
 ## Where you are
 

@@ -262,7 +262,8 @@ export function applyPictures(graph, pictures, { saved = null, borrowed = null }
 }
 
 // Each pending page of a journey that needs a sign-in, with its sketch:
-// page.sketch, { screenshot, at, heading }. The page keeps its status and
+// page.sketch, { screenshot, at, heading }, with the address it was made at
+// (url) where the path is a pattern. The page keeps its status and
 // reason: a sketch is a guess, never what the browser saw. A journey whose
 // sign-in gets in shows no sketch: its pages are pictured for real
 export function sketchesOf(graph, pictures) {
@@ -270,7 +271,7 @@ export function sketchesOf(graph, pictures) {
   for (const page of graph.nodes) {
     if (page.type !== "page") continue;
     const s = waiting.has(page.role) && page.status !== "observed" ? pictures?.get(sketchKey(page.role, page.path)) : null;
-    if (s?.screenshot) page.sketch = { screenshot: s.screenshot, at: s.at, heading: s.heading ?? null };
+    if (s?.screenshot) page.sketch = { screenshot: s.screenshot, at: s.at, heading: s.heading ?? null, ...(page.path.includes(":") && s.url ? { url: s.url } : {}) };
     else delete page.sketch;
   }
 }

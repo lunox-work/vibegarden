@@ -1,0 +1,24 @@
+# An old version's own packages
+
+Status: built 16 December 2026 (unreleased), off unless asked for.
+
+[Before and after](2026-12-16-history-index-design.md) starts an old version of the app with the packages installed now. Where that version had others, it didn't open: “This revision uses different dependencies.” With `VIBEGARDEN_OLD_PACKAGES=1` the garden installs the ones it had.
+
+## Which versions can use what is installed
+
+The lockfile of the package manager that installed the app has to be the same. One of another manager beside it may differ while the app asks for the same packages: an app builder keeps `bun.lock` and `package-lock.json` side by side, and only one of them was installed from. This holds with or without the switch (`samePackages` in `src/change-packages.mjs`).
+
+## Why it is asked for
+
+It downloads from the app's registry, takes disk space while it runs, and the old version then runs with old packages, as it did then. So nothing is installed unless the person sets the switch.
+
+## How
+
+- **To the letter.** Only from the version's own lockfile, with the manager's strict install (`npm ci`, `--frozen-lockfile`, `--immutable`), so the same version gets the same packages each time. A version with no lockfile, or whose lockfile doesn't match its `package.json`, says so. Where it has several lockfiles, the ones this computer has a manager for are tried in turn.
+- **No install scripts.** No package's script, nor the app's own, runs. A package that needs one to work doesn't, and the version says why it didn't open.
+- **Apart from the app.** Into `packages/` in the output folder, never the app's `node_modules`. The worktree links to it as it links to the installed ones.
+- **Once for each set.** Versions with the same lockfile share one. At most three stand unused at a time, and all go once the index is whole, since the pages are kept. The manager keeps its own download cache as always.
+- **It ends with the garden**, however that ends, and a set left behind goes at the next start. Under 2 GB of free disk, nothing is installed.
+- An install that failed for a passing reason (no network) is tried again at the next start, and at once by **Try again**. Meanwhile other versions with the same packages don't each wait for it: the index leaves that set alone for five minutes.
+
+Not installed: a version whose packages include folders of its own (`workspaces`, `file:`), which can't be had apart from the rest of it.

@@ -1,12 +1,14 @@
 // Start one version of the app from a detached worktree. The browser only
 // sees its loopback port, and the worktree is removed after the HTML is taken.
-import { execFile, spawn } from "node:child_process";
-import { mkdir, mkdtemp, readFile, readdir, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { execFile } from "node:child_process";
+import { mkdir, mkdtemp, readFile, readdir, realpath, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { dirname, join, resolve, sep } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
 import { blobHash, readBlob } from "./archive.mjs";
+import { samePackages } from "./change-packages.mjs";
 import { packageManager } from "./init.mjs";
+import { keptProcess } from "./kept-process.mjs";
 import { LOCKFILES } from "./suite-paths.mjs";
 import { freePort } from "./util.mjs";
 
@@ -53,15 +55,18 @@ async function overlay(path, files, archive) {
 }
 
 const read = (file) => readFile(file).catch(() => null);
-async function linkDependencies(repo, copy, app) {
+// The packages installed now, or, where this version had others, its own
+// (change-packages.mjs) when they may be installed. held: what to release
+async function linkDependencies({ repo, copy, app, packages, held, signal, quiet }) {
   for (const folder of new Set(["", app ?? ""])) {
-    for (const [name] of LOCKFILES) {
-      const [now, then] = await Promise.all([read(join(repo, folder, name)), read(join(copy, folder, name))]);
-      if ((now || then) && !(now && then && now.equals(then))) {
-        throw new Error("This revision uses different dependencies.");
-      }
+    let from = join(repo, folder, "node_modules");
+    if (!await samePackages(join(repo, folder), join(copy, folder))) {
+      if (!packages) throw new Error("This revision uses different dependencies.");
+      const taken = await packages.take(join(copy, folder), { signal, quiet });
+      held.push(taken.release);
+      from = taken.modules;
     }
-    const modules = await realpath(join(repo, folder, "node_modules")).catch(() => null);
+    const modules = await realpath(from).catch(() => null);
     if (!modules) continue;
     const target = join(copy, folder, "node_modules");
     await mkdir(target);
@@ -72,18 +77,59 @@ async function linkDependencies(repo, copy, app) {
   }
 }
 
+// The app's environment files git doesn't track (.env, .env.local): linked,
+// so no second copy of a key is written. One the revision has is its own
+async function linkEnv(repo, copy, app) {
+  for (const folder of new Set(["", app ?? ""])) {
+    for (const entry of await readdir(join(repo, folder), { withFileTypes: true })) {
+      if (!/^\.env(?:\..+)?$/.test(entry.name) || entry.isDirectory()) continue;
+      await symlink(join(repo, folder, entry.name), join(copy, folder, entry.name), "file")
+        .catch((error) => { if (error.code !== "EEXIST") throw new Error("The app's environment files could not be read."); });
+    }
+  }
+}
+
+// What a version that didn't open may have been missing: the packages
+// installed now, whether its own may be installed instead, and the .env
+// files, by name, size and time, never by content
+export async function setupPrint(repo, app, packages = null) {
+  const said = [packages ? "its own packages" : "the packages here"];
+  for (const folder of new Set(["", app ?? ""])) {
+    for (const name of (await readdir(join(repo, folder)).catch(() => [])).sort()) {
+      if (LOCKFILES.some(([file]) => file === name)) said.push([folder, name, blobHash(await read(join(repo, folder, name)) ?? "")]);
+      else if (/^\.env(?:\..+)?$/.test(name)) said.push([folder, name, await stat(join(repo, folder, name)).then((s) => `${s.size}:${s.mtimeMs}`, () => "")]);
+    }
+  }
+  return blobHash(JSON.stringify(said));
+}
+
+// The versions of a garden that ended before it could tidy: their folders
+// are named for its process
+const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (error) { return error.code === "EPERM"; } };
+export async function sweepCopies(repo, out) {
+  const root = join(out, "worktrees");
+  const left = (await readdir(root).catch(() => [])).filter((name) => {
+    const pid = /^comparison-(\d+)-/.exec(name)?.[1];
+    return name.startsWith("comparison-") && !(pid && alive(Number(pid)));
+  });
+  for (const name of left) await rm(join(root, name), { recursive: true, force: true }).catch(() => {});
+  if (left.length) await git(repo, "worktree", "prune").catch(() => {});
+}
+
 function devArgs(manager, framework, port) {
   const flags = ["--host", "127.0.0.1", "--port", String(port), "--strictPort"];
   if (framework === "next") flags.splice(0, flags.length, "--hostname", "127.0.0.1", "--port", String(port));
   return ["run", "dev", ...(manager === "npm" ? ["--"] : []), ...flags];
 }
 
-export async function withChangeCopy({ repo, app, out, version, signal }, run) {
+// quiet: in the background, behind everything else the machine is doing
+export async function withChangeCopy({ repo, app, out, version, signal, quiet = false, packages = null }, run) {
   const root = join(out, "worktrees");
   await mkdir(root, { recursive: true });
-  const scratch = await mkdtemp(join(await realpath(root), "comparison-"));
+  const scratch = await mkdtemp(join(await realpath(root), `comparison-${process.pid}-`));
   const copy = join(scratch, "app");
-  let server, exited;
+  const held = [];
+  let server;
   try {
     await git(repo, "worktree", "add", "--detach", copy, version.rev)
       .catch(() => { throw new Error("This revision is unavailable."); });
@@ -94,31 +140,39 @@ export async function withChangeCopy({ repo, app, out, version, signal }, run) {
     const pkg = await readFile(join(dir, "package.json"), "utf8").then(JSON.parse, () => null);
     const framework = /^\s*(vite|next)(?=\s|$)/.exec(pkg?.scripts?.dev ?? "")?.[1];
     if (!framework) throw new Error("This revision has no supported Vite or Next dev command.");
-    await linkDependencies(repo, copy, app);
-    const port = await freePort(), manager = await packageManager(dir);
-    const url = new URL(`http://127.0.0.1:${port}/`);
-    server = spawn(manager, devArgs(manager, framework, port), {
-      cwd: dir, detached: process.platform !== "win32", stdio: "ignore",
-      env: { ...process.env, BROWSER: "none", PORT: String(port), VIBEGARDEN_HISTORICAL: "1" },
-    });
-    exited = new Promise((done) => { server.once("exit", () => done(true)); server.once("error", () => done(true)); });
-    const deadline = Date.now() + 25000;
-    while (Date.now() < deadline) {
-      const stopped = await Promise.race([exited, delay(150, false, { signal })]);
-      if (stopped) throw new Error("The dev server for this revision stopped before it opened.");
-      const response = await fetch(url, { redirect: "manual", signal: AbortSignal.any([signal, AbortSignal.timeout(1500)]) }).catch(() => null);
-      if (response) {
-        await response.body?.cancel().catch(() => {});
-        return await run(url);
+    await linkDependencies({ repo, copy, app, packages, held, signal, quiet });
+    await linkEnv(repo, copy, app);
+    const manager = await packageManager(dir);
+    // Its predev may need what only its maker's machine has (a server key) and
+    // stop the dev server before it starts: then once more without it
+    for (const bare of pkg.scripts.predev ? [false, true] : [false]) {
+      const port = await freePort(), url = new URL(`http://127.0.0.1:${port}/`);
+      server = keptProcess(manager, devArgs(manager, framework, port), {
+        cwd: dir, quiet,
+        env: { ...process.env, BROWSER: "none", PORT: String(port), VIBEGARDEN_HISTORICAL: "1", ...(bare ? { npm_config_ignore_scripts: "true", npm_config_enable_pre_post_scripts: "false" } : {}) },
+      });
+      // Long for a busy machine: a version that is only slow isn't one that failed
+      const deadline = Date.now() + 45000;
+      let stopped = null;
+      while (!stopped && Date.now() < deadline) {
+        stopped = await Promise.race([server.exited, delay(150, null, { signal })]);
+        const response = stopped ? null : await fetch(url, { redirect: "manual", signal: AbortSignal.any([signal, AbortSignal.timeout(1500)]) }).catch(() => null);
+        if (response) {
+          await response.body?.cancel().catch(() => {});
+          return await run(url, dir);
+        }
       }
+      if (!stopped) break;
+      if (bare || !pkg.scripts.predev) throw new Error("The dev server for this revision stopped before it opened.");
     }
     throw new Error("The dev server for this revision took too long to open.");
   } finally {
-    if (server?.pid) {
-      try { process.kill(process.platform === "win32" ? server.pid : -server.pid, "SIGKILL"); } catch {}
-      await Promise.race([exited, delay(2000, undefined, { ref: false })]);
+    if (server) {
+      server.end();
+      await Promise.race([server.exited, delay(2000, undefined, { ref: false })]);
     }
     await git(repo, "worktree", "remove", "--force", copy).catch(() => {});
     await rm(scratch, { recursive: true, force: true });
+    for (const release of held) await release();
   }
 }
