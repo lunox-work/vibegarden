@@ -170,6 +170,24 @@ export function createGarden({
   // Every page that can be pictured has been, once: what waits for the tree
   // and its leaves may begin (the index of changes, src/change-html.mjs)
   let leafed = false;
+  // A pass ended with the pages still to be pictured (the app not answering,
+  // no browser), so what waits for the leaves isn't on its way
+  let stuck = !out || !takeOwnPictures;
+  // Pages whose first picture is on its way (pictureKey): page.coming on the
+  // graph, until it comes in or the pass ends without it. The viewer shows
+  // where each will be and opens none of them
+  const coming = new Set();
+  function expect(wanted) {
+    if (!out || !takeOwnPictures || noBrowser) return;
+    for (const p of graph?.nodes ?? []) if (p.type === "page" && !pictures.has(pictureKey(p.role, p.path)) && wanted(p)) coming.add(pictureKey(p.role, p.path));
+    markComing();
+  }
+  function markComing() {
+    for (const p of graph?.nodes ?? []) if (p.type === "page" && coming.has(pictureKey(p.role, p.path)) && !pictures.has(pictureKey(p.role, p.path))) p.coming = true;
+  }
+  // A journey the garden opens pages of now: a visitor's, or one with a
+  // saved sign-in
+  const pictured = (p) => p.role === "guest" || signedInAs.has(p.role);
   // The pages a journey opened at some time, by pictureKey: kept apart from
   // the pictures, since a page taken again loses its entry first
   const openedOnce = new Set();
@@ -225,6 +243,10 @@ export function createGarden({
     if (icon) graph.icon = icon;
     if (firstCommitDate) graph.firstCommitDate = firstCommitDate;
     if (history?.changes.length) graph.changes = historyForViewer();
+    // On its way: the viewer keeps Changes open for it. Only where git has
+    // a commit to read, so an app with none never opens an empty list
+    else if (historyUnread && firstCommitDate && keepHistory && historyDir()) graph.readingChanges = true;
+    markComing();
   }
   let behaviorSettings = null, behaviorHistory = null, behaviorApp = null, behaviorChanges = null;
   function historyForViewer() {
@@ -281,6 +303,7 @@ export function createGarden({
     if (out && takeOwnPictures) addresses = await readAddresses();
     if (gen !== generation) return graph;
     build();
+    expect(pictured);
     step(tl, "tree", "Tree drawn (pages)", { mark: true });
     setStage(null);
     watchSessions();
@@ -296,7 +319,7 @@ export function createGarden({
   // then the history from that copy and git (changes.mjs), on the graph.
   // Built again after a change to the code, a commit or a new prompt; one
   // build at a time, the last asked for always run
-  let history = null, historyRun = null, historyAgain = false, historyTimer = null, historySeen = null;
+  let history = null, historyUnread = true, historyRun = null, historyAgain = false, historyTimer = null, historySeen = null;
   const historyDir = () => (out ? join(out, "changes") : null);
   function readHistory(tl = null) {
     if (!keepHistory || !historyDir() || closed) return historyRun ?? Promise.resolve(history);
@@ -317,12 +340,16 @@ export function createGarden({
           const previous = historyForViewer();
           const dateChanged = !firstCommitDate && !!date;
           history = built;
+          historyUnread = false;
           if (dateChanged) firstCommitDate = date;
-          if ((JSON.stringify(previous) !== JSON.stringify(historyForViewer()) || dateChanged) && graph) { build(); publish(); }
+          if ((JSON.stringify(previous) !== JSON.stringify(historyForViewer()) || dateChanged || graph?.readingChanges) && graph) { build(); publish(); }
           tl = null;
         } while (historyAgain && !closed);
       } catch (error) {
         log(`history: ${error.message}`, "warn");
+        // Nothing is coming: the list doesn't wait for it
+        historyUnread = false;
+        if (graph?.readingChanges) { build(); publish(); }
       } finally { historyRun = null; }
       return history;
     })();
@@ -393,6 +420,13 @@ export function createGarden({
     pictureTimer = setTimeout(runPictures, delay);
     pictureTimer.unref?.();
   }
+  // What the first pictures waited for is here (the app's address, a
+  // browser): they are on their way from now
+  function picturesDue() {
+    if (closed) return;
+    if (graph && !leafed && !picturing && out && takeOwnPictures) { stuck = false; build(); expect(pictured); publish(); }
+    schedulePictures(0);
+  }
   async function appAddress() {
     const url = typeof appUrl === "function" ? await appUrl() : (appUrl ?? pictureUrl);
     return url && isLocalUrl(url) ? String(url) : null;
@@ -436,6 +470,12 @@ export function createGarden({
       if (!(await answers(baseUrl))) { asking.done(`not answering at ${baseUrl}: trying again in ${seconds(pictureRetryMs)}`); log(`pictures: the app isn't answering at ${baseUrl}`, "warn"); schedulePictures(pictureRetryMs); return; }
       asking.done();
       stale.clear();
+      stuck = false;
+      coming.clear();
+      const wantedNow = new Set(wanted.map((t) => pictureKey(t.role, t.path)));
+      build();
+      expect((p) => wantedNow.has(pictureKey(p.role, p.path)));
+      publish();
       const guessing = new Map(targets.filter((t) => t.guess).map((t) => [pictureKey(t.role, t.path), t.url]));
       log(`pictures: ${targets.length} pages at ${baseUrl}: ${targets.map((t) => `${t.role} ${t.url ?? `${t.path} (no address yet)`}`).join(", ")}`);
       let writing = Promise.resolve(), writeWaiting = false;
@@ -537,6 +577,11 @@ export function createGarden({
     }).finally(() => {
       for (const s of open) s.done(gen !== generation ? "stopped by a reset" : undefined);
       picturing = null;
+      if (gen === generation) {
+        stuck = !leafed;
+        // What didn't come in is pending, and says why
+        if (!again && coming.size) { coming.clear(); if (graph && !closed) { build(); publish(); } }
+      }
       if (pictureStage || taking) { pictureStage = null; taking = null; publish(); }
       if (again) { again = false; schedulePictures(0); }
       // Pages that failed for what may pass: another pass in a moment, for
@@ -587,7 +632,10 @@ export function createGarden({
         await readSettings();
         // A reset meanwhile grows its own garden
         if (gen !== generation) { update.done("dropped: a reset began"); break; }
+        const had = new Set(graph?.nodes.map((n) => n.id));
         build();
+        // A page just written is pictured next: it waits for that to be shown
+        if (work.code) expect((p) => pictured(p) && !had.has(p.id));
         update.done("garden read again");
         publish();
         if (work.code) { schedulePictures(pictureDelayMs); readHistory(); }
@@ -630,6 +678,7 @@ export function createGarden({
     await settle(tl, { history: true });
     if (clean) await clean((id, label, opts) => step(tl, id, label, opts));
     scan = paths = changes = graph = history = firstCommitDate = null;
+    historyUnread = true;
     settings = {};
     settingProblems = [];
     pictures = new Map();
@@ -639,6 +688,8 @@ export function createGarden({
     stale.clear();
     pictureStage = null;
     noBrowser = false;
+    stuck = !out || !takeOwnPictures;
+    coming.clear();
     started = start(tl);
     // The pages aren't read yet: an empty snapshot says so (stage, no graph)
     publish();
@@ -652,13 +703,16 @@ export function createGarden({
     generation++;
     const tl = timeline = newTimeline("pictures", { fresh: false });
     log("retaking the pictures");
-    await settle(tl);
+    // A first read of the history under way ends with the generation: again
+    await settle(tl, { history: historyUnread });
+    if (historyUnread) readHistory(tl);
     if (clean) await clean((id, label, opts) => step(tl, id, label, opts));
     pictures = new Map();
     openedOnce.clear();
     pictureStage = null;
     noBrowser = false;
     build();
+    expect(pictured);
     publish();
     schedulePictures(0);
   }
@@ -678,6 +732,7 @@ export function createGarden({
     if (!n) return 0;
     log(`retaking ${n} page${n === 1 ? "" : "s"}: ${[...keys].slice(0, 5).join(", ")}`);
     build();
+    expect((p) => pictured(p) && first.has(pictureKey(p.role, p.path)));
     publish();
     schedulePictures(0);
     return n;
@@ -754,7 +809,7 @@ export function createGarden({
     appAt(url) {
       if (!url || pictureUrl === String(url)) return;
       pictureUrl = String(url);
-      if (started) started.then(() => schedulePictures(0), () => {});
+      if (started) started.then(picturesDue, () => {});
     },
     // Where the app answers, for the live frame (src/host/frame.mjs): only an
     // address on this machine, else null
@@ -770,7 +825,7 @@ export function createGarden({
     browserReady() {
       if (closed || !noBrowser) return;
       noBrowser = false;
-      if (started) started.then(() => schedulePictures(0), () => {});
+      if (started) started.then(picturesDue, () => {});
     },
     // When each stage began and ended (see newTimeline)
     get timeline() { return timelineView(timeline); },
@@ -778,6 +833,9 @@ export function createGarden({
     // The picture pass under way, for tests and hosts that wait on it
     get picturing() { return picturing; },
     get leafed() { return leafed; },
+    // Whether the pictures wait for something the garden can't give itself
+    // (the app not answering, no browser): what comes after them does too
+    get stuck() { return stuck; },
     get graph() { return graph; },
     get stage() { return shownStage(); },
     get state() { return { scan, settings, paths, lastChanges: changes?.pages, behindChanges: changes?.behind, sharedChanges: changes?.shared, addresses: new Map(addresses) }; },

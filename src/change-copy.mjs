@@ -6,6 +6,7 @@ import { dirname, join, resolve, sep } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
 import { blobHash, readBlob } from "./archive.mjs";
+import { NO_DEV, OTHER_PACKAGES, devOf } from "./change-fit.mjs";
 import { samePackages } from "./change-packages.mjs";
 import { packageManager } from "./init.mjs";
 import { keptProcess } from "./kept-process.mjs";
@@ -82,7 +83,7 @@ async function linkDependencies({ repo, copy, app, packages, held, signal, quiet
   for (const folder of new Set(["", app ?? ""])) {
     let from = join(repo, folder, "node_modules");
     if (!await samePackages(join(repo, folder), join(copy, folder))) {
-      if (!packages) throw new Error("This revision uses different dependencies.");
+      if (!packages) throw new Error(OTHER_PACKAGES);
       const taken = await packages.take(join(copy, folder), { signal, quiet });
       held.push(taken.release);
       from = taken.modules;
@@ -214,8 +215,8 @@ export async function withChangeCopy({ repo, app, out, version, signal, quiet = 
       let server;
       try {
         const pkg = await readFile(join(dir, "package.json"), "utf8").then(JSON.parse, () => null);
-        const framework = /^\s*(vite|next)(?=\s|$)/.exec(pkg?.scripts?.dev ?? "")?.[1];
-        if (!framework) throw new Error("This revision has no supported Vite or Next dev command.");
+        const framework = devOf(pkg);
+        if (!framework) throw new Error(NO_DEV);
         await linkDependencies({ repo, copy, app, packages, held, signal, quiet, prepared });
         await linkEnv(repo, copy, app);
         const manager = await packageManager(dir);

@@ -10,28 +10,22 @@ const CHANGED_WORDS = {
   progress: (done, total) => `Signed in. Opening the changes that needed it again: ${done} of ${total}…`,
   other: "Opening the other version…",
   looking: "Looking for what changed…",
+  same: "No visible changes: this page looks the same before and after.",
+  unsure: "No visible changes seen. Some of this page couldn’t be seen, so a change there may be missing here.",
   as: { sketch: () => "Opened without a sign-in: the page as built, with none of your data.", visitor: () => "Opened as a visitor.", signin: (user) => `Opened with ${user}’s sign-in.` },
 };
 // The comparisons the host is opening again, from a snapshot
 let changedAgain = null;
 const changedIs = (change) => (c) => c.id === change.id && c.path === change.path && c.role === change.role;
-// How many comparisons are ready, at the head of Changes while the host
-// takes them (src/change-html.mjs)
-function historyReceive(index) {
-  const line = $("changesIndex");
-  line.hidden = !index;
-  line.textContent = index ? `Getting before and after ready: ${index.done} of ${index.total}` : "";
-  if (index) wantChangesShown();
-}
-// The changes on screen, in this journey: the host takes them first. Told
-// again only once they are others
+// The changes on screen, in this journey: the host takes them first, and
+// with the list closed this journey's. Told again only once they are others
 let changesWantedFirst = "";
 function wantChangesShown() {
-  if (!LIVE?.compare || !isOpen("changesPanel")) return;
+  if (!LIVE?.compare) return;
   const list = $("changesList"), frame = list.parentElement.getBoundingClientRect();
-  const ids = [...list.querySelectorAll(".change[data-id]")].filter((li) => { const r = li.getBoundingClientRect(); return r.bottom > frame.top && r.top < frame.bottom; }).map((li) => li.dataset.id);
+  const ids = !isOpen("changesPanel") ? [] : [...list.querySelectorAll("[data-id]")].filter((li) => { const r = li.getBoundingClientRect(); return r.bottom > frame.top && r.top < frame.bottom; }).map((li) => li.dataset.id);
   const query = String(new URLSearchParams({ first: ids.join(","), role }));
-  if (!ids.length || query === changesWantedFirst) return;
+  if (query === changesWantedFirst) return;
   changesWantedFirst = query;
   fetch(`${LIVE.compare.url}?${query}`, { method: "POST", headers: { "X-Vibegarden-Compare": LIVE.compare.token } }).catch(() => {});
 }
@@ -142,8 +136,18 @@ function renderChangedPage() {
   })
     .then(({ ok, body }) => {
       if (!ok) throw new Error();
-      const { before, after, viewport, boxes } = body, sides = { before, after };
+      const { before, after, viewport, boxes, alike } = body, sides = { before, after };
       if (!frame.isConnected) return;
+      // Nothing to outline, known only now that both are in: no before and
+      // after, only the page
+      if (alike) {
+        message.textContent = CHANGED_WORDS[alike];
+        if (!after.shown) put("after", after, viewport);
+        figures.before.remove();
+        figures.after.querySelector("figcaption").replaceChildren("The page");
+        grid.classList.add("one");
+        return;
+      }
       // Its HTML came before, and stands
       const there = (side) => side.html || side.shown;
       message.textContent = there(before) && there(after)
@@ -163,8 +167,21 @@ function renderChangedPage() {
           surface.append(mark);
         }
       }
+      showFirstMark(frame);
     })
     .catch(() => { message.textContent = "The historical pages couldn’t be opened."; grid.replaceChildren(); });
+}
+// A change further down the page: brought into view, unless the person has
+// begun to scroll
+function showFirstMark(frame) {
+  // Once the windows have their scale
+  requestAnimationFrame(() => requestAnimationFrame(() => {
+    const mark = frame.querySelector(".changed-mark");
+    if (!mark || !frame.isConnected || frame.scrollTop > 0) return;
+    const at = mark.getBoundingClientRect(), pane = frame.getBoundingClientRect();
+    if (Math.min(at.bottom, at.top + 120) <= pane.bottom) return;
+    frame.scrollTo({ top: at.top - pane.top - pane.height / 4, behavior: matchMedia("(prefers-reduced-motion:reduce)").matches ? "auto" : "smooth" });
+  }));
 }
 function changeSide(label, side, viewport, user) {
   const figure = el("figure", "changed-side");
@@ -184,15 +201,16 @@ function changeSide(label, side, viewport, user) {
   iframe.onload = () => wrap.classList.remove("arriving");
   iframe.srcdoc = side.html;
   surface.style.width = `${viewport.width}px`;
-  surface.style.height = `${viewport.height}px`;
+  // The whole page: it scrolls with the pane, both sides together
+  const height = side.height ?? viewport.height;
+  surface.style.height = `${height}px`;
   surface.append(iframe);
   wrap.append(surface);
+  wrap.style.aspectRatio = `${viewport.width} / ${height}`;
   figure.append(wrap);
   const resize = new ResizeObserver(() => {
     if (!figure.isConnected) { resize.disconnect(); return; }
-    const scale = wrap.clientWidth / viewport.width;
-    wrap.style.height = `${viewport.height * scale}px`;
-    surface.style.transform = `scale(${scale})`;
+    surface.style.transform = `scale(${wrap.clientWidth / viewport.width})`;
   });
   resize.observe(wrap);
   return figure;
@@ -210,14 +228,26 @@ function changedBy({ id, path }) {
   const words = el("p", "changed-words", c.kind === "prompt" ? c.text : c.label);
   words.title = words.textContent;
   box.append(makerMark(makerOf(c)), top, words);
-  if (changedPages(c).length > 1) {
-    const chips = el("div", "change-chips");
-    for (const other of changedPages(c)) {
-      const chip = pageChip(c, other);
-      if (other === path) chip.setAttribute("aria-current", "page");
-      chips.append(chip);
-    }
-    box.append(chips);
-  }
+  if (shownPages(c).some((other) => other !== path)) box.append(changedChips(c, path));
   return box;
+}
+function changedChips(c, path) {
+  const chips = el("div", "change-chips");
+  for (const other of changedPages(c).filter((x) => x === path || shownPages(c).includes(x))) {
+    const chip = pageChip(c, other);
+    if (other === path) chip.setAttribute("aria-current", "page");
+    chips.append(chip);
+  }
+  return chips;
+}
+// More of its pages can be opened now
+function changedChipsAgain() {
+  const change = replay?.change, was = change?.frame?.querySelector(".changed-by .change-chips");
+  const c = was && graph.changes?.find((x) => x.id === change.id);
+  if (!c) return;
+  const now = changedChips(c, change.path);
+  if (now.innerHTML === was.innerHTML) return;
+  const at = [...was.children].indexOf(document.activeElement);
+  was.replaceWith(now);
+  if (at >= 0) now.children[at]?.focus({ preventScroll: true });
 }

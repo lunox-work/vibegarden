@@ -3,6 +3,8 @@
 Status: Built
 Since then: a page's own button in Changes, and the last change's message, open it in one click, in place of **Open the page**, and it says which change it shows: [See what changed](2026-12-16-see-changes-design.md).
 
+Since then: the whole page is compared, and only a page with something to outline is offered ([2026-12-16](2026-12-16-loaded-only-design.md)).
+
 Since then: comparisons are taken in the background and kept in the output folder, not when they are opened and only while the host runs ([2026-12-16](2026-12-16-history-index-design.md)).
 
 **Open the page** in Changes opens the same address in two read-only HTML views, Before and After. Both render at the same viewport size. Outlines on both sides show where pixels differ in the visible viewport. On a narrow screen the panels stack. Ordinary page opens still use the ordinary page viewer.

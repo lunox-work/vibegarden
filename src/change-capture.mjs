@@ -5,7 +5,8 @@
 // Specs: docs/specs/2026-12-15-changed-page-comparison-design.md,
 // docs/specs/2026-12-16-history-index-design.md
 import { contextOptions } from "./browser.mjs";
-import { guardWrites } from "./guard.mjs";
+import { guardWrites, isRenewal, readMatcher } from "./guard.mjs";
+import { isTracker } from "./change-outside.mjs";
 import { differingAreas } from "./change-regions.mjs";
 import { pixelsOf } from "./change-shot.mjs";
 import { assetName, digest } from "./change-store.mjs";
@@ -15,6 +16,8 @@ import { SIGN_IN_GATE } from "./screen.mjs";
 import { readStandIn, standInModule } from "./stand-in.mjs";
 
 export const viewport = { width: 1280, height: 800 };
+// A page is compared and shown from its top to its end, or to here
+const TALLEST = 12000;
 const csp = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; media-src data:; form-action 'none'; base-uri 'none'";
 
 // Why a side didn't open. signin: signing in may open it; retry: it may open
@@ -140,6 +143,12 @@ async function freeze(page, address, at, { as = null, dir = null, away = () => n
   if (shown === "error") throw new Error("This version showed an error from the dev server.");
   // It may have needed someone signed in to draw anything
   if (shown === "blank") throw stop("This version showed a blank page.", { signin: as === "sketch" || as === "visitor" });
+  // How far down it goes, and whether some of it is out of the picture: past
+  // TALLEST, or scrolled inside a shell the size of the window
+  const { tall, inner } = await page.evaluate(() => ({
+    tall: document.documentElement.scrollHeight,
+    inner: [...document.querySelectorAll("body, body *")].some((e) => e.scrollHeight > e.clientHeight + 8 && e.clientHeight > innerHeight / 2 && e.clientWidth > innerWidth / 3 && /auto|scroll/.test(getComputedStyle(e).overflowY) && e !== document.scrollingElement),
+  }));
   const drawn = await page.evaluate(() => {
     // Nothing of the page's runs from here to the copy
     for (const [element, keys] of window.__vibegardenEndless ?? []) for (const key of keys) element.style.removeProperty(key);
@@ -231,7 +240,7 @@ async function freeze(page, address, at, { as = null, dir = null, away = () => n
   const html = "<!doctype html>" + replaced(drawn.html).replace(/<head[^>]*>/i, (head) =>
     head + `<meta http-equiv="Content-Security-Policy" content="${csp}"><style>${replaced(drawn.rules).replace(/<\/style/gi, "<\\/style")}</style>`);
   if ([...kept.values()].reduce((n, a) => n + a.body.length * 4 / 3, html.length) > 16_000_000) throw new Error("This page is too large to compare.");
-  return { html, assets: kept, asked: [...asked] };
+  return { html, assets: kept, asked: [...asked], height: Math.max(viewport.height, Math.min(tall, TALLEST)), ...(inner || tall > TALLEST ? { cut: true } : {}) };
 }
 
 // The sign-in hook as this revision had it, for a signed-in user's page
@@ -261,24 +270,36 @@ async function holdSignin(context, url, { cookies, storage }) {
 // What a version is opened with, read once for each start of it
 export const versionAt = async (url, dir, framework = null) => ({ url, dir, framework, standIn: await standInAt(dir) });
 
-// One page of a running version, as { html, assets, asked, as } or { reason, as,
-// signin, retry }. role "guest" for a visitor; held: a saved sign-in to open
+// One page of a running version, as { html, assets, asked, as, height, cut,
+// partial } or { reason, as, signin, retry }. cut: not all of it is in the
+// picture; partial: some of its data didn't load, so it may show an error
+// where a change would be. reads: the requests that read through POST
+// (settings.reads), the only ones let through that aren't a GET. role "guest" for a visitor; held: a saved sign-in to open
 // it with, else it is opened without one. outside(): what it asks of other
 // sites (change-outside.mjs)
-export async function capture(browser, { url, dir, standIn }, { address, at, role, journeys, held = null, outside = async () => false }) {
+export async function capture(browser, { url, dir, standIn }, { address, at, role, journeys, held = null, reads = [], outside = async () => false }) {
   const stand = role === "guest" || held ? null : standIn;
   // How a signed-in user's page is opened: "sketch", "visitor" or "signin"
   const as = role === "guest" ? null : held ? "signin" : stand ? "sketch" : "visitor";
   const opened = as ? { as } : {};
-  let context = null, left = null;
+  let context = null, left = null, partial = false;
+  const isRead = readMatcher(reads), data = (request) => ["fetch", "xhr"].includes(request.resourceType()) && !isTracker(new URL(request.url()));
   try {
     context = await browser.newContext({ ...contextOptions(), viewport });
-    await guardWrites(context, {}, { blocked: [] });
+    await guardWrites(context, { reads }, { blocked: [] });
+    // One the page gave up itself, or the browser was kept from, says nothing here
+    context.on("requestfailed", (request) => { if (data(request) && !/ERR_ABORTED|BLOCKED_BY_CLIENT/.test(request.failure()?.errorText ?? "")) partial = true; });
+    context.on("response", (response) => { if (response.status() >= 500 && data(response.request())) partial = true; });
     if (held) await holdSignin(context, url, held);
     await context.route("**/*", async (route) => {
       const request = route.request(), target = new URL(request.url());
       if (request.isNavigationRequest() && !request.frame().parentFrame() && /^https?:$/.test(target.protocol) && target.origin !== url.origin) left = target;
-      if ((request.isNavigationRequest() && target.origin !== url.origin) || !["GET", "HEAD", "OPTIONS"].includes(request.method())) return route.abort("blockedbyclient");
+      if (request.isNavigationRequest() && target.origin !== url.origin) return route.abort("blockedbyclient");
+      if (!["GET", "HEAD", "OPTIONS"].includes(request.method()) && !isRead(request.method(), target.pathname)) {
+        // Data may be read so, or a visit counted: there is no telling
+        if (data(request) && !isRenewal(request.method(), request.url(), request.postData() ?? "")) partial = true;
+        return route.abort("blockedbyclient");
+      }
       if (!await outside(route)) return route.fallback();
     });
     if (stand) {
@@ -286,7 +307,8 @@ export async function capture(browser, { url, dir, standIn }, { address, at, rol
       await context.route((target) => target.origin === url.origin && target.pathname === stand.url && !target.search.includes("vibegarden-real"),
         (route) => route.fulfill({ status: 200, contentType: "text/javascript", body }));
     }
-    return { ...await freeze(await context.newPage(), new URL(address, url).href, at, { as, dir, away: () => left }), ...opened };
+    const side = await freeze(await context.newPage(), new URL(address, url).href, at, { as, dir, away: () => left });
+    return { ...side, ...(partial ? { partial } : {}), ...opened };
   } catch (error) {
     return { ...opened, ...whyNot(error) };
   } finally { await context?.close().catch(() => {}); }
@@ -298,7 +320,7 @@ export function whyNot(error) {
   return { reason: browserFailed ? "The browser couldn’t finish opening this page." : text.split("\n")[0], ...(signin ? { signin: true } : retry ? { retry: true } : {}) };
 }
 
-// A frozen page as a person looking at its top would see it
+// A frozen page as a person scrolling through it would see it
 export async function shotOf(browser, html) {
   const context = await browser.newContext({ ...contextOptions(), viewport });
   try {
@@ -312,8 +334,17 @@ export async function shotOf(browser, html) {
       Promise.all([document.fonts.ready, ...[...document.images].map((image) => { return image.decode().catch(() => {}); })]),
       new Promise((done) => setTimeout(done, 5000)),
     ]));
-    return await page.screenshot({ animations: "disabled", timeout: 10000 });
+    const tall = await page.evaluate(() => document.documentElement.scrollHeight);
+    return await page.screenshot({ animations: "disabled", timeout: 20000, fullPage: true, clip: { x: 0, y: 0, width: viewport.width, height: Math.max(viewport.height, Math.min(tall, TALLEST)) } });
   } finally { await context.close(); }
 }
-// Where two of them differ
-export const areasOf = (before, after) => (before.equals(after) ? [] : differingAreas(pixelsOf(before), pixelsOf(after), viewport.width, viewport.height));
+// A change of shade too slight for the first look, as a new grey is
+const FAINT = { block: 8, channel: 8, pixels: 4, gap: 5 };
+// Where two of them differ. One page longer than the other differs there too
+export function areasOf(before, after) {
+  if (before.equals(after)) return [];
+  const { width } = viewport, sides = [pixelsOf(before), pixelsOf(after)], size = Math.max(...sides.map((s) => s.length));
+  const [a, b] = sides.map((s) => { if (s.length === size) return s; const whole = new Uint8Array(size); whole.set(s); return whole; });
+  const areas = differingAreas(a, b, width, size / 4 / width);
+  return areas.length ? areas : differingAreas(a, b, width, size / 4 / width, FAINT);
+}

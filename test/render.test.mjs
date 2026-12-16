@@ -2160,6 +2160,36 @@ test("a page the browser opened comes into leaf after the wood grows; a pending 
   assert.deepEqual(errors, []);
 });
 
+// A page whose first picture is on its way has its branch and a grey shape
+// where its name will be: no node, no name, and nothing that opens it
+test("a page waiting for its picture opens from nowhere, and is a page like any other once it is in", async (t) => {
+  const full = sampleGraph({ roles: ["member"] }), id = full.nodes.find((n) => n.path === "/pricing").id;
+  const waiting = { ...full, nodes: full.nodes.map((n) => (n.id === id ? { ...n, coming: true, status: "source-only", evidence: [], reach: null } : n)) };
+  const { page, errors } = await newPage(t, { reducedMotion: "reduce" });
+  await page.setContent(renderHtml(waiting, { testHooks: true }));
+  await grown(page);
+  const point = page.locator(`.pt[data-id="${id}"]`), mode = () => page.evaluate(() => document.querySelector(".app").dataset.mode);
+  assert.equal(await point.evaluate((b) => b.disabled && b.classList.contains("arriving") && b.ariaHidden === "true"), true);
+  assert.equal(await point.locator(".tag").evaluate((tag) => getComputedStyle(tag).color), "rgba(0, 0, 0, 0)", "no words to read");
+  // Where its node will be, its label, and a search for it
+  const at = await point.boundingBox(), tag = await point.locator(".tag").boundingBox();
+  await page.mouse.click(at.x + at.width / 2, at.y + at.height / 2);
+  await page.mouse.click(tag.x + tag.width / 2, tag.y + tag.height / 2);
+  assert.equal(await mode(), "tree");
+  await page.locator("#search").fill("Pricing");
+  assert.equal(await page.locator("#results [role=option]").filter({ hasText: /^Pricing/ }).count(), 0);
+  await page.locator("#search").fill("");
+  // An address that asks for it waits for it
+  await page.evaluate((id) => { location.hash = `#open=${encodeURIComponent(id)}`; }, id);
+  await page.waitForTimeout(50);
+  assert.equal(await mode(), "tree");
+  await page.evaluate((g) => vibegardenTest.receive({ stage: null, graph: g }), full);
+  await page.waitForFunction(() => document.querySelector(".app").dataset.mode === "replay");
+  assert.equal(await page.locator("#replayTitle").innerText(), "Pricing");
+  assert.equal(await point.evaluate((b) => b.disabled || b.classList.contains("arriving")), false);
+  assert.deepEqual(errors, []);
+});
+
 // A plain PNG of w×h pixels in one colour, so a picture really loads
 function png(w, h, [r, g, b] = [200, 210, 220]) {
   const { deflateSync, crc32 } = zlib;
@@ -2371,12 +2401,13 @@ test("the history of changes: prompts and changes under their days, each with a 
   assert.ok((await page.evaluate(() => vibegardenTest.free.x0)) >= right - 1, "the camera frames the tree beside the list");
   // As a chat: the oldest at the top, the newest at the foot, in view
   const heads = page.locator(".change-head");
-  assert.equal(await heads.count(), 11);
+  assert.equal(await heads.count(), 8);
   const row = (words) => page.locator(".change").filter({ has: page.locator(".change-label", { hasText: words }) });
   const head = (words) => row(words).locator(".change-head");
   const chips = (words) => row(words).locator(".change-chip").allInnerTexts();
-  // A commit that changed no page is left out: the dependency bump
-  assert.equal(await row("Bump the dependencies").count(), 0);
+  // One with nothing to show is left out: a dependency bump, a question, a
+  // prompt that changed code no page shows
+  for (const words of ["Bump the dependencies", "Where does the pricing page", "Log each failed sign-in"]) assert.equal(await row(words).count(), 0);
   assert.equal(await heads.first().locator(".change-label").innerText(), "Show reading time on posts");
   assert.equal(await heads.last().locator(".change-label").innerText(), "Show yearly prices on the pricing page, with the saving in a badge. Monthly stays the default.");
   await page.waitForFunction(() => { const s = document.getElementById("changesList").parentElement; return s.scrollHeight - s.scrollTop - s.clientHeight < 2; }, null, { timeout: 3000 });
@@ -2401,19 +2432,10 @@ test("the history of changes: prompts and changes under their days, each with a 
   // The newest alone shows its page
   assert.equal(await page.locator(".change.last").count(), 1);
   assert.equal(await yearly.evaluate((li) => li.classList.contains("last")), true);
-  // A question changed no page: its bubble alone, muted, opening to its
-  // words; so does a prompt that changed code no page shows
-  for (const words of ["Where does the pricing page", "Log each failed sign-in"]) {
-    assert.equal(await row(words).locator(".change-card").count(), 0);
-    assert.equal(await head(words).locator(".sr").textContent(), ". No pages changed");
-    assert.equal(await row(words).evaluate((li) => li.classList.contains("quiet")), true);
-  }
-  await head("Where does the pricing page").click();
-  assert.equal(await head("Where does the pricing page").getAttribute("aria-expanded"), "true");
-  assert.equal(await page.locator(".change.open .change-body").count(), 0);
+  await head("Let people sign up").click();
   // Not committed yet
   await head("Show yearly prices").click();
-  assert.equal(await head("Where does the pricing page").getAttribute("aria-expanded"), "false", "one open at a time");
+  assert.equal(await head("Let people sign up").getAttribute("aria-expanded"), "false", "one open at a time");
   assert.equal(await page.locator(".change.open .change-who").innerText(), "Not committed yet");
 
   // A long prompt shows three lines, and all of it once opened, with its
@@ -2559,6 +2581,41 @@ test("a page from Changes in a live garden: before and after, under the change t
   await page.waitForFunction(() => document.querySelector("#replayTitle").textContent === "Verify email", null, { timeout: 3000 });
   await page.waitForFunction(() => document.querySelector(".changed-by [aria-current]")?.textContent === "Verify email", null, { timeout: 3000 });
   assert.deepEqual(asked, ["/pricing", "/signup", "/signup/verify"]);
+  assert.deepEqual(errors, []);
+});
+
+test("Changes while the history is read: open from the first frame, filled in place, and kept through a restart of the dev server", async (t) => {
+  const { page, errors } = await newPage(t);
+  const { changes, ...bare } = withChanges(sampleGraph());
+  const reading = { ...bare, readingChanges: true };
+  // Every class the panel has from here on, and how it looked when the script was done
+  const html = renderHtml(reading, { testHooks: true }).replace("</body>", `<script>
+    const panel = document.getElementById("changesPanel"), style = getComputedStyle(panel);
+    window.atStart = { open: panel.classList.contains("open"), opacity: style.opacity, transform: style.transform };
+    window.closings = 0;
+    new MutationObserver(() => { if (!panel.classList.contains("open")) closings++; }).observe(panel, { attributeFilter: ["class"] });
+  </script></body>`);
+  await page.setContent(html);
+  assert.deepEqual(await page.evaluate(() => window.atStart), { open: true, opacity: "1", transform: "none" }, "there at once, with no entrance");
+  await grown(page);
+  const rows = () => page.locator("#changesList .change").count(), hint = () => page.locator("#changesHint").innerText();
+  assert.equal(await rows(), 0);
+  assert.equal(await hint(), "Reading the app’s history…");
+  const x0 = await page.evaluate(() => vibegardenTest.free.x0);
+  const apply = (graph) => page.evaluate((g) => vibegardenTest.applyGraph(g), graph);
+  await apply({ ...bare, changes });
+  const filled = await rows();
+  assert.ok(filled > 0);
+  assert.equal(await hint(), "Click a page to open it.");
+  assert.equal(await page.evaluate(() => vibegardenTest.free.x0), x0, "the tree keeps its room");
+  // A restarted dev server's first snapshot has no history yet
+  await apply(reading);
+  assert.equal(await rows(), filled, "the list on screen stays until it is read again");
+  await apply({ ...bare, changes });
+  assert.equal(await page.evaluate(() => window.closings), 0);
+  // Read, and there is none: no empty list
+  await apply(bare);
+  assert.equal(await page.locator("#changesPanel").evaluate((p) => p.classList.contains("open")), false);
   assert.deepEqual(errors, []);
 });
 

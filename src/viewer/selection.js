@@ -1,6 +1,8 @@
 // ---------- Selection -------------------------------------------------------------------------
 // Choosing a page opens it: its picture in the main view, Details beside it
 function choose(id, { during = null, change = null } = {}) {
+  // Nothing to show of it yet (ready.js)
+  if (!change && arriving(model?.info?.get(id))) return;
   // The tree owns its enter animation. Moving between open pages uses the
   // frame and Details view transitions.
   const transition = mode === "tree" ? (run) => run() : morph;
@@ -71,6 +73,8 @@ function setRole(name, { keep = false, from = null } = {}) {
   noteAddress();
   applySearch();
   renderDetail();
+  // Which page each change opens is the journey's
+  if (compared) renderChanges({ fly: false });
   userMovedCamera = false;
   if (!keep) { camAnim = null; Object.assign(cam, treeView()); }
   positionPoints();
@@ -98,7 +102,7 @@ function switchTrailJourney(name, pick) {
     const path = mode === "replay" ? replay?.target.path : null;
     const page = path && graph.nodes.find((n) => n.type === "page" && n.role === name && n.path === path);
     enterTree(name);
-    if (page) go(page.id);
+    if (page && !page.coming) go(page.id);
     if (focused) focusTrailPicker(pick.getAttribute("aria-label"));
   };
   if (bedOpen) closeBed({ then: turn });

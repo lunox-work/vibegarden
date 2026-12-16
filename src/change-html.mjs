@@ -1,10 +1,12 @@
 // A page before and after a change. Each side is a page of one version of the
 // app: the version started from its own worktree (change-copy.mjs), the page
 // opened and frozen (change-capture.mjs), and what it showed kept
-// (change-store.mjs). The index takes them all in the background once the
-// tree has its leaves, a few versions at a time, those on the person's screen
-// first, and none that another version shows from the same files
-// (change-files.mjs); one the person opens is taken at once, by the same code.
+// (change-store.mjs). The index takes in the background every comparison both
+// of whose versions can be opened here (change-fit.mjs): those of the newest
+// changes while the tree still gets its leaves, then the rest, a few versions
+// at a time, those on the person's screen first, and none that another version
+// shows from the same files (change-files.mjs). One the person opens is taken
+// at once, by the same code.
 //
 // A signed-in user's page opens without a sign-in first, as a sketch does
 // (stand-in.mjs). Where a version stops at a sign-in all the same, both
@@ -23,12 +25,16 @@ import { areasOf, capture, shotOf, versionAt, viewport, whyNot } from "./change-
 import { createPackages } from "./change-packages.mjs";
 import { clearPrepared, comparisonVersions, setupPrint, sweepCopies, withChangeCopy } from "./change-copy.mjs";
 import { createVersionFiles } from "./change-files.mjs";
+import { createFit } from "./change-fit.mjs";
 import { createOutside } from "./change-outside.mjs";
 import { createKept } from "./change-shot.mjs";
 import { createStore, digest } from "./change-store.mjs";
 import { journeyOrder } from "./journeys.mjs";
 
 const TABS = 4, TRIES = 2, MAX_ASKED = 40, MAX_FIRST = 60, PAGES = 5, VERSIONS = 2, OUTLINES = 2;
+// While the tree still gets its leaves: how many of the newest changes are
+// taken, and how many versions run for them
+const EARLY = 5, EARLY_VERSIONS = 2;
 // For every three cores and four gigabytes the index has five pages open, and
 // two versions running: one is got ready while others are looked at
 const lanesHere = () => Math.max(1, Math.min(4, Math.floor(availableParallelism() / 3), Math.floor(totalmem() / 4e9)));
@@ -59,11 +65,12 @@ export function addressOf(graph, path, role) {
 }
 
 // signin(who): the sign-in saved for an account, { cookies, storage }, or
-// null. push(): `state` or `indexing` changed, for every open page. ready():
-// whether the index may work now (no picture pass under way)
-export function createChangeHtml({ history, repo, app, out, lanes = lanesHere(), signin = async () => null, push = () => {}, ready = () => true, packages = process.env.VIBEGARDEN_OLD_PACKAGES === "1" ? createPackages(out) : null }) {
+// null. reads(): the requests that read through POST (settings.reads). push(): `state` or `indexing` changed, for every open page. ready():
+// whether the tree has its leaves (no picture pass under way): until then the
+// index takes the newest changes alone
+export function createChangeHtml({ history, repo, app, out, lanes = lanesHere(), signin = async () => null, reads = () => [], push = () => {}, ready = () => true, packages = process.env.VIBEGARDEN_OLD_PACKAGES === "1" ? createPackages(out) : null }) {
   const token = randomUUID(), dir = join(out, "compare"), store = createStore(dir), versionFiles = createVersionFiles(repo, app);
-  const outside = createOutside();
+  const outside = createOutside(), fit = createFit({ repo, app, out, packages: !!packages });
   // Stops all that is under way. A new one once the folder was cleared (clearWith)
   let controller = new AbortController(), { signal } = controller;
   // The folder being cleared, or null; and the comparisons being answered
@@ -92,12 +99,28 @@ export function createChangeHtml({ history, repo, app, out, lanes = lanesHere(),
   // Comparisons the person is waiting for: the index gives way
   let fronts = 0;
   let setup = null, reopening = null, indexing = null;
+  // Where each comparison stands once nothing more is wanted of it: change →
+  // journey → path → "ready" (both versions, and an area to outline), "same"
+  // (they look alike from top to end), "unsure" (nothing to outline, but not
+  // all of the page was seen: alike()),
+  // "signin" (a user's sign-in may open it) or "none" (a version can't be
+  // opened, so there is no before and after). One not here is on its way.
+  // off: the index can't run here, so one is taken when it is opened
+  let settled = {}, settledText = "{}", off = false;
 
   const signinOf = async (who) => {
     const held = who && await signin(who).catch(() => null);
     return held ? { ...held, print: digest([held.cookies, held.storage]) } : null;
   };
   let prepared = null;
+  // Why a version can't be opened with the packages here, for each looked at
+  const unfit = new Map(), unfitOf = (version) => version.reason ?? unfit.get(`${setup} ${version.key}`) ?? null;
+  async function judge(jobs) {
+    const left = new Map();
+    for (const { versions } of jobs) for (const version of versions) if (version.key && !unfit.has(`${setup} ${version.key}`)) left.set(version.key, version);
+    const queue = [...left.values()], now = setup;
+    await Promise.all(Array.from({ length: 8 }, async () => { for (let version; (version = queue.shift());) unfit.set(`${now} ${version.key}`, await fit(version, now)); }));
+  }
   const prepare = () => (prepared ??= Promise.all([store.load(), sweepCopies(repo, out)]));
 
   // ---- What a comparison is made of ----
@@ -118,15 +141,16 @@ export function createChangeHtml({ history, repo, app, out, lanes = lanesHere(),
     const who = role === "guest" ? null : r?.kind === "context" ? String(r.user ?? "member").toLowerCase() : role;
     const job = { id: entry.id, path, role, who, address, at: clockOf(entry.at), journeys: (graph?.roles ?? []).map((x) => x.name).sort() };
     job.key = digest([job.id, entry.recipe, address, who, job.at]);
-    if (/[:*[\]\\]/.test(address) || address.startsWith("//")) job.versions = [{ reason: NO_ADDRESS }, { reason: NO_ADDRESS }];
+    job.lost = /[:*[\]\\]/.test(address) || address.startsWith("//");
+    if (job.lost) job.versions = [{ reason: NO_ADDRESS }, { reason: NO_ADDRESS }];
     else job.versions = await versionsOf(entry.recipe);
     return job;
   }
   const sketching = process.env.VIBEGARDEN_SKETCH !== "0";
-  const openedAs = (job, held) => [job.address, job.at, job.who, job.who ? job.journeys : null, held ? "signin" : sketching ? "open" : "visitor"];
+  const openedAs = (job, held) => [job.address, job.at, job.who, job.who ? job.journeys : null, held ? "signin" : sketching ? "open" : "visitor", ...(reads().length ? [[...reads()].sort()] : [])];
   // Worked out once: every pass of the index asks for them all
   function keysOf(job, version, held) {
-    const known = (job.keys ??= new Map()), name = `${held ? "signin" : ""} ${version.key}`;
+    const known = (job.keys ??= new Map()), name = `${held ? "signin" : ""} ${version.key} ${reads()}`;
     if (!known.has(name)) known.set(name, { key: store.key(version.key, ...openedAs(job, held)), page: store.key(...openedAs(job, held)) });
     return known.get(name);
   }
@@ -137,9 +161,11 @@ export function createChangeHtml({ history, repo, app, out, lanes = lanesHere(),
   function look(job, held, tries) {
     const need = [];
     const pair = (held) => job.versions.map((version) => {
-      if (version.reason) return { reason: version.reason };
+      if (version.reason) return { reason: version.reason, never: true };
       const key = keyOf(job, version, held), kept = store.get(key), miss = failed.get(key);
       if (kept && (kept.html || kept.setup === setup)) return kept;
+      const reason = unfitOf(version);
+      if (reason) return { reason, never: true };
       if (miss && miss.print === (held?.print ?? null) && (!miss.side.retry || miss.tries >= tries(key))) return miss.side;
       need.push({ key, version, job, held, page: keysOf(job, version, held).page });
       return null;
@@ -169,7 +195,7 @@ export function createChangeHtml({ history, repo, app, out, lanes = lanesHere(),
     }
   }
   // A page another version shows from the very same files: the same page
-  async function alike({ key, page, version }) {
+  async function madeAlike({ key, page, version }) {
     for (const kept of store.of(page)) {
       const made = await store.files(kept.files);
       if (!made || await versionFiles.print(version, kept.files, made, setup).catch(() => null) !== kept.print) continue;
@@ -207,7 +233,7 @@ export function createChangeHtml({ history, repo, app, out, lanes = lanesHere(),
           const held = new Promise((free) => { done = () => { showing.delete(want.page); free(); }; });
           showing.set(want.page, held);
         }
-        try { if (!await alike(want)) return { want, done }; } catch (error) { done(); throw error; }
+        try { if (!await madeAlike(want)) return { want, done }; } catch (error) { done(); throw error; }
         done();
       }
     }
@@ -225,7 +251,7 @@ export function createChangeHtml({ history, repo, app, out, lanes = lanesHere(),
               if (!drawn) return;
               const { want, done } = drawn, { job, held } = want;
               if (quiet) await seat();
-              const work = capture(browser, version, { address: job.address, at: job.at, role: job.who ?? "guest", journeys: job.journeys, held, outside }).then((side) => (signal.aborted ? null : keep(want, side, version)));
+              const work = capture(browser, version, { address: job.address, at: job.at, role: job.who ?? "guest", journeys: job.journeys, held, reads: reads(), outside }).then((side) => (signal.aborted ? null : keep(want, side, version)));
               taking.set(want.key, work);
               try { await work; } finally { taking.delete(want.key); done(); if (quiet) leave(); }
               kept();
@@ -253,6 +279,15 @@ export function createChangeHtml({ history, repo, app, out, lanes = lanesHere(),
   // Pairs that couldn't be compared, said so when they are opened
   const unlike = new Set();
   const outlined = ([{ html: a }, { html: b }]) => !a || !b || unlike.has(`${a} ${b}`) || store.boxes(a, b) !== null;
+  // Two versions with nothing to outline, so no before and after: "same", or
+  // "unsure" where a change may be in what wasn't seen (data that didn't load,
+  // a part out of the picture, two that couldn't be compared). Else null
+  function alike([a, b]) {
+    if (!a.html || !b.html) return null;
+    const boxes = store.boxes(a.html, b.html);
+    if (boxes?.length) return null;
+    return !boxes || a.partial || b.partial || (a.html !== b.html && (a.cut || b.cut)) ? "unsure" : "same";
+  }
   // A kept page as HTML, or null once its files are gone
   const pageOf = (hash) => store.html(hash).catch(async (error) => { if (error.code !== "ENOENT") throw error; await store.drop(hash); return null; });
   // Each page's picture once, however many comparisons it is in
@@ -283,7 +318,7 @@ export function createChangeHtml({ history, repo, app, out, lanes = lanesHere(),
       if (now.need.length) tell();
       for (let round = 0; now.need.length && round < 3; round++) {
         browser ??= await launchBrowser({ installs: false }).catch(() => null);
-        if (!browser) { const reason = "The browser for historical pages is unavailable."; return { sides: [{ reason }, { reason }], boxes: null }; }
+        if (!browser) { const reason = "The browser for historical pages is unavailable."; return { sides: [{ reason }, { reason }], boxes: null, alike: null }; }
         await allEnded(byVersion(now.need).map((wanted) => takeVersion(browser, wanted, { kept: tell })));
         now = look(job, held, tries);
       }
@@ -297,7 +332,7 @@ export function createChangeHtml({ history, repo, app, out, lanes = lanesHere(),
         asked.set(job.key, job);
         if (asked.size > MAX_ASKED) asked.delete(asked.keys().next().value);
       } else asked.delete(job.key);
-      return { sides, boxes: opened(sides) === 2 ? store.boxes(sides[0].html, sides[1].html) : null };
+      return { sides, boxes: opened(sides) === 2 ? store.boxes(sides[0].html, sides[1].html) : null, alike: alike(sides) };
     } finally {
       signal.removeEventListener("abort", shut);
       fronts--;
@@ -309,7 +344,7 @@ export function createChangeHtml({ history, repo, app, out, lanes = lanesHere(),
   async function body(job, onPart) {
     const said = {};
     let saying = Promise.resolve();
-    const side = ({ html, setup: _, ...more }, i, page) => {
+    const side = ({ html, setup: _, never: __, ...more }, i, page) => {
       const { rev, files } = job.versions[i];
       return { ...(page !== null ? { html: page } : html ? { reason: "The browser couldn’t finish opening this page.", retry: true } : {}), ...more, ...(html && !files ? { revision: rev.slice(0, 8) } : {}) };
     };
@@ -327,7 +362,7 @@ export function createChangeHtml({ history, repo, app, out, lanes = lanesHere(),
       }
     });
     for (let again = false; ; again = true) {
-      const { sides, boxes } = await open(job, shown);
+      const { sides, boxes, alike } = await open(job, shown);
       await saying;
       const pages = await Promise.all(sides.map(({ html }) => (html ? pageOf(html) : null)));
       // The folder was cleared under it (a reset): taken again, once
@@ -338,7 +373,7 @@ export function createChangeHtml({ history, repo, app, out, lanes = lanesHere(),
         const { html: _, ...rest } = whole;
         return { ...rest, shown: true };
       });
-      return { viewport, before, after, boxes };
+      return { viewport, before, after, boxes, ...(alike ? { alike } : {}) };
     }
   }
 
@@ -364,32 +399,63 @@ export function createChangeHtml({ history, repo, app, out, lanes = lanesHere(),
       for (const role of order) for (const path of Object.keys(entry.byPage ?? {}).sort()) {
         if (!path.startsWith("/") || !has.has(`${role} ${path}`)) continue;
         const job = await jobOf({ entry, path, role, graph });
-        if (!jobs.has(job.key)) jobs.set(job.key, job);
+        if (!jobs.has(job.key)) jobs.set(job.key, { ...job, shown: [] });
+        // The journeys it stands for, each with the journeys that have the page
+        jobs.get(job.key).shown.push({ path, role, has: order.filter((r) => has.has(`${r} ${path}`)) });
       }
     }
     return [...jobs.values()];
   }
   let running = null, wantedAgain = null, told = 0;
+  let untold = false;
   const tell = (done, total, now = false) => {
-    const next = done < total ? { done, total } : null;
-    if (JSON.stringify(next) === JSON.stringify(indexing)) return;
-    indexing = next;
-    if (!now && next && Date.now() - told < 1000) return;
+    const next = done < total ? { done, total } : null, text = JSON.stringify(settled);
+    if (JSON.stringify(next) !== JSON.stringify(indexing) || text !== settledText) untold = true;
+    [indexing, settledText] = [next, text];
+    // One held back goes with the next look, a moment later
+    if (!untold || (!now && next && Date.now() - told < 1000)) return;
+    untold = false;
     told = Date.now();
     push();
   };
-  // Those on the person's screen first, then the rest of their journey's
-  const rank = (job) => (job.role !== first.role ? 2 : first.ids.has(job.id) ? 0 : 1);
-  const turn = async () => { while (!signal.aborted && (fronts || !ready())) await pause(200); };
+  // Those on the person's screen first, then the rest the list opens from
+  // their journey: a page it doesn't have opens in the first that does
+  const rank = (job) => (job.shown.some(({ role, has }) => role === (has.includes(first.role) ? first.role : has[0])) ? (first.ids.has(job.id) ? 0 : 1) : 2);
+  const standing = (job, sides) => (opened(sides) === 2 ? alike(sides) ?? "ready" : job.who && sides.every((s) => s.html || s.signin) ? "signin" : "none");
+  function settle(stands) {
+    const next = {};
+    for (const { job, need, sides } of stands) {
+      // A picture on its way may bring the page its address
+      if (need.length || !outlined(sides) || (job.lost && !ready())) continue;
+      for (const { role, path } of job.shown) ((next[job.id] ??= {})[role] ??= {})[path] = standing(job, sides);
+    }
+    settled = next;
+  }
+  // early: for the newest changes, which don't wait for the tree
+  const turn = async (early) => { while (!signal.aborted && (fronts || !(early || ready()))) await pause(200); };
+  // One version can't be opened, so there is nothing to compare the other
+  // with. A signed-in user's page may yet open with the sign-in saved
+  const hopeless = ({ sides }, held) => sides.some((s) => s && !s.html && (s.never || (!held && !s.signin)));
+  // The newest changes that have something to show, or still may
+  function newest(stands) {
+    const ids = new Set();
+    for (const { job, rank, need, sides } of stands) {
+      if (rank === 2 || ids.has(job.id) || (!need.length && outlined(sides) && !["ready", "signin"].includes(standing(job, sides)))) continue;
+      if (ids.size === EARLY) break;
+      ids.add(job.id);
+    }
+    return ids;
+  }
   async function build(graph) {
     await prepare();
     await store.load({ again: true });
-    if (await locked()) return;
+    if (await locked()) { off = true; return; }
     let jobs = await plan(graph);
     let browser = null, broken = null;
     const shut = () => { browser?.close().catch(() => {}); };
     signal.addEventListener("abort", shut);
     // What is under way: each version in a lane of its own, and outlines
+    let ahead = 0;
     const work = new Set(), busy = new Set(), free = Array.from({ length: lanes * VERSIONS }, (_, i) => i), drawing = new Set();
     const begin = (run) => {
       const one = run().catch((error) => { broken ??= error; }).finally(() => work.delete(one));
@@ -398,12 +464,22 @@ export function createChangeHtml({ history, repo, app, out, lanes = lanesHere(),
     const helds = new Map();
     const survey = async () => {
       for (const who of new Set(jobs.map((j) => j.who))) helds.set(who, await signinOf(who));
-      return jobs.map((job) => ({ rank: rank(job), ...look(job, helds.get(job.who), () => TRIES) }));
+      await judge(jobs);
+      return jobs.map((job) => {
+        const held = helds.get(job.who), now = look(job, held, () => TRIES);
+        return { job, rank: rank(job), ...(hopeless(now, held) ? { sides: now.sides.map((s) => s ?? {}), need: [] } : now) };
+      });
+    };
+    // What of it may be taken now: all, or the newest until the tree has its leaves
+    const inHand = (stands) => {
+      if (ready()) return stands;
+      const ids = newest(stands);
+      return stands.filter((s) => s.rank < 2 && ids.has(s.job.id));
     };
     const ordered = (list) => list.sort((a, b) => a.rank - b.rank);
     try {
       while (!signal.aborted && !broken) {
-        await turn();
+        await turn(true);
         // The history moved on: planned again, what runs left running
         if (wantedAgain) {
           const now = wantedAgain;
@@ -411,10 +487,11 @@ export function createChangeHtml({ history, repo, app, out, lanes = lanesHere(),
           jobs = await plan(now);
         }
         setup = await setupPrint(repo, app, packages);
-        const stands = await survey();
+        const stands = await survey(), leafed = ready(), now = inHand(stands), shown = first;
         const drawn = stands.filter((s) => !s.need.length), plain = drawn.filter((s) => !outlined(s.sides));
+        settle(stands);
         tell(drawn.length - plain.length, jobs.length);
-        if (drawn.length === stands.length && !plain.length && !work.size) {
+        if (leafed && drawn.length === stands.length && !plain.length && !work.size) {
           const keys = new Set(), pairs = [];
           for (const job of jobs) for (const version of job.versions) if (version.key) for (const held of [null, helds.get(job.who)]) keys.add(keyOf(job, version, held));
           for (const { sides: [a, b] } of stands) if (a.html && b.html) pairs.push([a.html, b.html]);
@@ -423,27 +500,35 @@ export function createChangeHtml({ history, repo, app, out, lanes = lanesHere(),
           await packages?.clear();
           break;
         }
+        // Nothing to do until the tree has its leaves
+        const doing = now.filter((s) => s.need.length || !outlined(s.sides));
+        if (!doing.length && !work.size) {
+          while (!signal.aborted && !wantedAgain && first === shown && !ready()) await pause(300);
+          continue;
+        }
         if (!browser?.isConnected()) {
           browser = await launchBrowser({ installs: false }).catch(() => null);
+          off = !browser;
           if (!browser) break;
         }
         const here = browser;
         // Two pages alike in two comparisons are compared once
-        for (const { sides } of ordered(plain)) {
+        for (const { sides } of ordered(doing.filter((s) => !s.need.length))) {
           const pair = `${sides[0].html} ${sides[1].html}`;
           if (drawing.size >= OUTLINES * lanes) break;
           if (drawing.has(pair)) continue;
           drawing.add(pair);
           begin(() => outline(here, sides).finally(() => drawing.delete(pair)));
         }
-        for (const wanted of byVersion(ordered(stands).flatMap((s) => s.need))) {
+        for (const wanted of byVersion(ordered(doing).flatMap((s) => s.need))) {
           const { key } = wanted[0].version;
-          if (!free.length) break;
+          if (!free.length || (!leafed && ahead >= EARLY_VERSIONS)) break;
           if (busy.has(key)) continue;
           busy.add(key);
           const lane = free.shift();
-          const more = async () => (!here.isConnected() ? [] : byVersion((await survey()).flatMap((s) => s.need)).find((group) => group[0].version.key === key) ?? []);
-          begin(() => takeVersion(here, wanted, { lane, turn, more }).finally(() => { busy.delete(key); free.unshift(lane); }));
+          const more = async () => (!here.isConnected() ? [] : byVersion(inHand(await survey()).flatMap((s) => s.need)).find((group) => group[0].version.key === key) ?? []);
+          if (!leafed) ahead++;
+          begin(() => takeVersion(here, wanted, { lane, turn: () => turn(!leafed), more }).finally(() => { if (!leafed) ahead--; busy.delete(key); free.unshift(lane); }));
         }
         // A page kept meanwhile may have made a pair to outline
         await Promise.race([...work, pause(400)]);
@@ -457,7 +542,7 @@ export function createChangeHtml({ history, repo, app, out, lanes = lanesHere(),
       await unlock();
     }
   }
-  // The tree has its leaves, or the graph or the history moved on
+  // There is a tree and a history, or one of them moved on
   function index(graph) {
     if (closed || clearing) return Promise.resolve();
     wantedAgain = graph;
@@ -465,9 +550,10 @@ export function createChangeHtml({ history, repo, app, out, lanes = lanesHere(),
       while (wantedAgain && !signal.aborted) {
         const now = wantedAgain;
         wantedAgain = null;
+        off = false;
         await build(now).catch(() => {});
       }
-    })().finally(() => { running = null; if (!signal.aborted) tell(0, 0, true); });
+    })().finally(() => { running = null; untold = true; if (!signal.aborted) tell(0, 0, true); });
     return running;
   }
 
@@ -516,6 +602,7 @@ export function createChangeHtml({ history, repo, app, out, lanes = lanesHere(),
       return await clear();
     } finally {
       failed.clear();
+      settled = {};
       await store.load({ again: true });
       if (!closed) ({ signal } = controller = new AbortController());
       clearing = null;
@@ -530,6 +617,9 @@ export function createChangeHtml({ history, repo, app, out, lanes = lanesHere(),
     get state() { return reopening; },
     // How far the index is, or null: { done, total }
     get indexing() { return indexing; },
+    // Which comparisons are ready to open (settled), and whether more are on
+    // their way; null where the index can't run
+    get comparisons() { return off ? null : { going: !!running, pages: settled }; },
     close() { closed = true; controller.abort(); unlock(); packages?.clear().catch(() => {}); },
     async compare({ header, search, graph, onPart }) {
       if (header !== token) return { status: 403, body: {} };

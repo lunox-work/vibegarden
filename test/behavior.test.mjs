@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { archiveBlob } from "../src/archive.mjs";
 import { behaviorExamples, behaviorProblem, matchesBehavior } from "../src/behavior-config.mjs";
 import { createBehaviorHistory } from "../src/behavior-history.mjs";
+import { behaviorKey } from "../src/behavior-store.mjs";
 import { behaviorFixture, delivery, quote } from "./fixtures/behavior.mjs";
 
 const supportsPermissions = process.allowedNodeEnvironmentFlags.has("--allow-net");
@@ -159,6 +160,9 @@ test("examples run in the background are there when opened, and give way to one 
   assert.equal(a.body.state, "changed");
   assert.deepEqual(a, b);
   await indexing;
+  // What the list goes by: each example's key in the history, and how it came out
+  const outcome = (entry) => ask.host.outcomes.states[behaviorKey([entry.recipe, delivery])];
+  assert.deepEqual([ask.host.outcomes.going, outcome(entries[0]), outcome(entries[1])], [false, "changed", "changed"]);
   const kept = async () => (await readdir(join(fixture.out, "behavior", "runs"))).length;
   // Three revisions, three examples each
   assert.equal(await kept(), 9);

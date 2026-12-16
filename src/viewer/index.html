@@ -2,7 +2,7 @@
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{{name}} · Vibegarden</title>{{base}}
 <script>try{var t=localStorage.getItem("vibegarden:theme");document.documentElement.dataset.theme=t==="night"||t==="day"?t:matchMedia("(prefers-color-scheme: dark)").matches?"night":"day"}catch(e){document.documentElement.dataset.theme="day"}</script>
 <style>{{style}}</style></head><body>
-<div class="app" data-mode="tree">
+<div class="app" data-mode="tree" data-starting>
 <div class="find" id="find" role="search">
 <div class="search-box">
 <button class="search-trigger" id="searchTrigger" type="button" aria-label="Search the sitemap" aria-controls="searchField" aria-expanded="false" title="Search (/)" hidden></button>
@@ -35,8 +35,7 @@
 <section class="last-change" id="lastChange" aria-label="Last change" aria-live="polite" hidden></section>
 <aside class="panel left" id="changesPanel" aria-label="Changes">
 <div class="panel-head"><div><h2 class="changes-title">Changes</h2><p class="changes-hint" id="changesHint"></p></div><button type="button" class="close" data-close="changesPanel" aria-label="Close changes">×</button></div>
-<p class="changes-index" id="changesIndex" hidden></p>
-<div class="panel-body"><ol class="changes" id="changesList"></ol></div>
+<div class="panel-body"><p class="changes-older" id="changesOlder" role="status" hidden>Loading history…</p><ol class="changes" id="changesList"></ol></div>
 <form class="compose" id="changesCompose"><textarea id="changesPrompt" rows="1" placeholder="Type a prompt" aria-label="Type a prompt"></textarea><div class="compose-foot"><span class="compose-soon" id="changesSoon">Coming soon</span><button type="submit" class="compose-send" aria-disabled="true" aria-describedby="changesSoon" title="Coming soon">Send</button></div></form>
 </aside>
 <aside class="panel right" id="detailPanel" aria-label="Details">

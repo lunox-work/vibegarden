@@ -8,7 +8,7 @@ import { promisify } from "node:util";
 import { gunzip, gzip } from "node:zlib";
 
 // Raised when a page is frozen or compared in another way: older entries go
-const VERSION = 5;
+const VERSION = 6;
 const zip = promisify(gzip), unzip = promisify(gunzip);
 export const digest = (value) => createHash("sha256").update(Buffer.isBuffer(value) || typeof value === "string" ? value : JSON.stringify(value)).digest("hex");
 const ASSET = /vibegarden-asset:([0-9a-f]{64})/g;

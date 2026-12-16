@@ -31,9 +31,10 @@ async function filesOf(dir) {
 
 test("the index takes every page of every change before it is opened, the same each time, and a later garden starts from it", async (t) => {
   const { repo, entry } = await site(t, { "src/main.js": restless("Old") }, { "src/main.js": restless("New") });
+  const said = [];
   const graph = { roles: [{ name: "guest" }, { name: "member" }], nodes: ["guest", "member"].flatMap((role) => ["/", "/account", "/orders"].map((path) => ({ type: "page", role, path }))) };
   const garden = (out, push) => {
-    const api = createChangeHtml({ repo, out, history: async () => ({ changes: [entry] }), push: () => push?.(api.indexing) });
+    const api = createChangeHtml({ repo, out, history: async () => ({ changes: [entry] }), push: () => { push?.(api.indexing); said.push(structuredClone(api.comparisons)); } });
     t.after(() => api.close());
     return api;
   };
@@ -45,6 +46,9 @@ test("the index takes every page of every change before it is opened, the same e
     assert.deepEqual(await readdir(join(out, "worktrees")), []);
   }
   assert.deepEqual(told[0], { done: 0, total: 6 });
+  const all = { "/": "ready", "/account": "ready", "/orders": "ready" };
+  assert.deepEqual(said.at(-1), { going: false, pages: { c: { guest: all, member: all } } });
+  assert.deepEqual(said[0], { going: true, pages: {} }, "nothing is ready before it is kept and outlined");
   const [first, second] = await Promise.all(outs.map((out) => filesOf(join(out, "compare"))));
   assert.equal(Object.keys(first).filter((f) => f.startsWith("captures/")).length, 12);
   assert.deepEqual(Object.keys(second).sort(), Object.keys(first).sort());
@@ -204,6 +208,46 @@ test("the folder is cleared with the index stopped and its servers ended, and th
   grown = true;
   await api.index(graph);
   assert.equal((await readdir(join(out, "compare", "captures"))).length, 4);
+});
+
+test("a change one of whose versions can't be opened here is never started, and has no before and after", async (t) => {
+  const pkg = (n) => JSON.stringify({ scripts: { dev: "vite" }, devDependencies: { vite: String(n) } }), lock = (n) => `{"lockfileVersion":3,"n":${n}}`, page = (n) => `document.body.textContent = ${n};`;
+  // The packages change in the second step: the first ran with others
+  const { run } = await history(t, [
+    { "src/main.js": page(1), "package.json": pkg(4), "package-lock.json": lock(4) },
+    { "src/main.js": page(2), "package.json": pkg(5), "package-lock.json": lock(5) }, { "src/main.js": page(3) },
+  ]);
+  let api;
+  const { asked, open } = await run({ before: (made) => { api = made; } });
+  assert.equal(asked.filter((line) => /^(?:cold|warm)$/.test(line)).length, 2, "the two versions of the newest change");
+  assert.deepEqual(api.comparisons, { going: false, pages: { c0: { guest: { "/": "ready", "/orders": "ready" } }, c1: { guest: { "/": "none", "/orders": "none" } } } });
+  // Opened all the same (an address kept), it says why, with the side that opens
+  const { before, after } = await open("c1", "/");
+  assert.deepEqual(before, { reason: "This revision uses different dependencies." });
+  assert.ok(after.html);
+});
+
+test("while the tree gets its leaves the newest changes are taken alone, and a page with no address yet is still on its way", async (t) => {
+  const { entry, repo } = await site(t, { "src/main.js": main("Old", false) }, { "src/main.js": main("New", false) });
+  const out = await tempFolder(t, "index-early", {}), alive = setInterval(() => {}, 1000);
+  t.after(() => clearInterval(alive));
+  const page = (path, more) => ({ type: "page", role: "guest", path, ...more }), roles = [{ name: "guest" }];
+  const older = Array.from({ length: 7 }, (_, i) => ({ ...entry, id: `c${i}`, at: `202${5 - i}-01-01T00:00:00Z`, byPage: { "/": [] } }));
+  const changes = [{ ...entry, byPage: { "/blog/:slug": [] } }, ...older];
+  let leafed = false;
+  const api = createChangeHtml({ repo, out, history: async () => ({ changes }), ready: () => leafed });
+  t.after(() => api.close());
+  const index = api.index({ roles, nodes: [page("/"), page("/blog/:slug")] }), ids = () => Object.keys(api.comparisons.pages);
+  const until = async (met) => { for (let left = 300; !met(); left--) { assert.ok(left, "in time"); await new Promise((r) => setTimeout(r, 100)); } };
+  await until(() => ids().length === 5);
+  await new Promise((r) => setTimeout(r, 1200));
+  assert.deepEqual(ids().sort(), ["c0", "c1", "c2", "c3", "c4"]);
+  assert.equal(api.comparisons.going, true);
+  leafed = true;
+  api.index({ roles, nodes: [page("/"), page("/blog/:slug", { evidence: [{ kind: "browser", url: "http://localhost/blog/one" }] })] });
+  await index;
+  assert.deepEqual(ids().sort(), ["c", ...older.map((c) => c.id)]);
+  assert.deepEqual(api.comparisons.pages.c, { guest: { "/blog/:slug": "ready" } });
 });
 
 test("the changes on the person's screen are taken first", async (t) => {

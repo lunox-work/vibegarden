@@ -222,7 +222,7 @@ test("wanted: pages with no picture, or whose code changed after their picture",
   assert.equal(wantedPictures(g, new Map(), { max: 2 }).length, 2);
   // The journeys are pictured side by side: the cap is each journey's, so a
   // big Visitor tree never leaves Member's without pictures
-  assert.deepEqual(wantedPictures(g, new Map(), { roles: ["guest", "member"], max: 2 }).map((t) => `${t.role} ${t.path}`), ["guest /", "guest /fresh", "member /m"]);
+  assert.deepEqual(wantedPictures(g, new Map(), { roles: ["guest", "member"], max: 2 }).map((t) => `${t.role} ${t.path}`), ["guest /", "guest /stale", "member /m"], "Home, then the page changed last");
 });
 
 test("wanted for shared code: a picture older than the code its page shows but doesn't own, after the pages wanted for their own", () => {
@@ -295,7 +295,9 @@ test("the garden draws the tree first, then streams each picture in, and keeps t
   const calls = [], seen = [];
   const g = createGarden({ repo, out, appUrl: url, pictures: true, takePictures: fakeBrowser(calls), throttleMs: 0 });
   t.after(() => g.close());
+  const onTheWay = [];
   g.subscribe((s) => seen.push({ stage: s.stage, observed: s.graph.nodes.filter((n) => n.type === "page" && n.status === "observed").length }));
+  g.subscribe((s) => onTheWay.push(s.graph.nodes.filter((n) => n.coming).map((n) => n.path).join(" ")));
   const first = await g.start();
   assert.ok(first.nodes.filter((n) => n.type === "page").every((n) => n.status === "source-only"), "the tree is drawn before any picture");
   await settle(g);
@@ -303,6 +305,9 @@ test("the garden draws the tree first, then streams each picture in, and keeps t
   assert.ok(seen.some((s) => s.stage === "Taking pictures of the pages… 1 of 2" && s.observed === 1), "pictures arrive one at a time, with a progress line");
   assert.deepEqual(seen.at(-1), { stage: null, observed: 2 });
   assert.equal(g.stage, null);
+  // Said of each page until its picture is in, and of none after
+  assert.deepEqual(onTheWay.filter((at, i) => at !== onTheWay[i - 1]), ["/ /pricing", "/pricing", ""]);
+  assert.equal(g.stuck, false);
   const kept = JSON.parse(await readFile(join(out, PICTURES_FILE), "utf8"));
   assert.deepEqual(kept.pages.map((p) => [p.path, p.status]), [["/", "captured"], ["/pricing", "captured"]]);
 
@@ -323,6 +328,9 @@ test("no pictures without a local app answering, or with pictures off", async (t
   t.after(() => down.close());
   await down.start();
   await settle(down);
+  // Pending, with nothing on its way
+  assert.equal(down.graph.nodes.some((n) => n.coming), false);
+  assert.equal(down.stuck, true);
   const remote = createGarden({ repo, out, appUrl: "https://example.com", pictures: true, takePictures: fakeBrowser(calls), throttleMs: 0 });
   t.after(() => remote.close());
   await remote.start();

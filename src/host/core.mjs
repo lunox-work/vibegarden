@@ -104,29 +104,44 @@ export function createHost({
       const { cookies, storage } = await frameSignin(file, new URL(at).origin);
       return cookies.length || storage.length ? { cookies, storage } : null;
     },
-    push: () => { for (const s of streams) s.write(`data: ${JSON.stringify({ stage: garden.stage, notice, ...comparing() })}\n\n`); },
+    reads: () => garden.state?.settings?.reads ?? [],
+    push: () => tellCompared(),
     ready: () => garden.leafed && !garden.picturing,
   }) : null;
-  const comparing = () => ({ compare: changeHtml.state, history: changeHtml.indexing });
-  // Every change before and after, in the background once the tree has its
-  // leaves, and again as pages, journeys or the history change
+  const tellCompared = () => { for (const s of streams) s.write(`data: ${JSON.stringify({ stage: garden.stage, notice, ...comparing() })}\n\n`); };
+  // Every change before and after, in the background: the newest beside the
+  // tree's pictures, the rest once it has its leaves (change-html.mjs), and
+  // again as pages, journeys or the history change
   const indexes = changeHtml && process.env.VIBEGARDEN_COMPARE !== "0";
   let indexedGraph = null, indexedHistory = null, indexedKey = null;
+  // Which comparisons the viewer may open (src/viewer/ready.js): those
+  // ready, and whether others are coming, from the index or once it has seen
+  // a history or a tree it hasn't yet; and the behaviour examples' outcomes,
+  // the same way. null where none are taken beforehand
+  // (no index, no pictures to wait for): one is then taken as it is opened
+  const comparisons = () => {
+    const known = indexes && !garden.stuck ? changeHtml.comparisons : null;
+    if (!known) return null;
+    const unseen = garden.history !== indexedHistory || garden.graph !== indexedGraph, examples = behaviorEnabled() ? behavior.outcomes : null;
+    return { ...known, going: known.going || unseen, ...(examples ? { behavior: { ...examples, going: examples.going || unseen } } : {}) };
+  };
+  const comparing = () => ({ compare: changeHtml.state, comparisons: comparisons() });
   const indexTimer = indexes ? setInterval(() => {
     const { graph, history } = garden;
-    if (!garden.leafed || garden.picturing || !graph || !history || (graph === indexedGraph && history === indexedHistory)) return;
+    if (!(garden.leafed || garden.picturing) || !graph || !history || (graph === indexedGraph && history === indexedHistory)) return;
     [indexedGraph, indexedHistory] = [graph, history];
     const pages = graph.nodes.filter((n) => n.type === "page").map((n) => [n.role, n.path, addressOf(graph, n.path, n.role)]);
-    const key = JSON.stringify([graph.roles.map((r) => [r.name, r.kind, r.user]), pages, history.changes.map((c) => [c.id, c.at, c.recipe, Object.keys(c.byPage ?? {})]), garden.state?.settings?.behavior]);
-    if (key === indexedKey) return;
+    const key = JSON.stringify([graph.roles.map((r) => [r.name, r.kind, r.user]), pages, history.changes.map((c) => [c.id, c.at, c.recipe, Object.keys(c.byPage ?? {})]), garden.state?.settings?.behavior, garden.state?.settings?.reads]);
+    if (key === indexedKey) { tellCompared(); return; }
     indexedKey = key;
-    // Then the behaviour examples of the same changes
-    changeHtml.index(graph).then(() => behavior?.index());
+    // And the behaviour examples of the same changes
+    changeHtml.index(graph);
+    behavior?.index();
   }, 1500) : null;
   indexTimer?.unref();
-  if (changeHtml) garden.onSignedIn?.(() => { changeHtml.signedIn().catch(() => {}).then(() => { if (indexes && garden.leafed && garden.graph) changeHtml.index(garden.graph); }); });
+  if (changeHtml) garden.onSignedIn?.(() => { changeHtml.signedIn().catch(() => {}).then(() => { if (indexes && indexedGraph && garden.graph) changeHtml.index(garden.graph); }); });
   const behavior = !preview && out && garden.historyDone ? createBehaviorHistory({
-    repo, out, history: () => garden.historyDone(),
+    repo, out, history: () => garden.historyDone(), push: () => tellCompared(),
     context: () => ({ app: garden.state?.scan?.app || app, scenarios: garden.state?.settings?.behavior ?? [] }),
   }) : null;
   const behaviorEnabled = () => Boolean(behavior && garden.state?.settings?.behavior?.length);
@@ -288,7 +303,7 @@ export function createHost({
     try { const u = new URL(at); return u.port || (u.protocol === "https:" ? "443" : "80"); } catch { return null; }
   };
   const page = async () => renderHtml((await Promise.all([firstGraph(), trafficReady]))[0], {
-    traffic, live: { events: `${BASE}/events`, media: `${BASE}/media/`, ...(behavior ? { behavior: { url: `${BASE}/behavior`, ...(behaviorEnabled() ? { token: behavior.token } : {}) } } : {}), ...(changeHtml ? { compare: { url: `${BASE}/compare`, token: changeHtml.token } } : {}), ...(frames ? { frame: `${BASE}/frame`, parts: `${BASE}/parts` } : {}), ...(agents ? { agents: { url: `${BASE}/agent`, token: agents.token } } : {}), ...(mend ? { mend: { url: `${BASE}/mend/`, token: mend.token, header: MEND_HEADER } } : {}), ...(take ? { take: { url: `${BASE}/signin/`, token: take.token, header: TAKE_HEADER, appPort: await appPort() } } : {}), ...(dev ? { dev: dev.id } : {}), ...(devTools ? { devTools: { url: `${BASE}/dev/`, token: devTools.token, header: DEV_HEADER, lab: devTools.lab } } : {}) },
+    traffic, live: { events: `${BASE}/events`, media: `${BASE}/media/`, ...(behavior ? { behavior: { url: `${BASE}/behavior`, ...(behaviorEnabled() ? { token: behavior.token } : {}) } } : {}), ...(changeHtml ? { compare: { url: `${BASE}/compare`, token: changeHtml.token, comparisons: comparisons() } } : {}), ...(frames ? { frame: `${BASE}/frame`, parts: `${BASE}/parts` } : {}), ...(agents ? { agents: { url: `${BASE}/agent`, token: agents.token } } : {}), ...(mend ? { mend: { url: `${BASE}/mend/`, token: mend.token, header: MEND_HEADER } } : {}), ...(take ? { take: { url: `${BASE}/signin/`, token: take.token, header: TAKE_HEADER, appPort: await appPort() } } : {}), ...(dev ? { dev: dev.id } : {}), ...(devTools ? { devTools: { url: `${BASE}/dev/`, token: devTools.token, header: DEV_HEADER, lab: devTools.lab } } : {}) },
   });
   // Answers at once, even while the garden is still growing
   // While a sign-in is wanted, where the bubble hands this browser's over:

@@ -70,7 +70,7 @@ function retryHashOpen() {
   if (!want) return;
   if (want.kind === "open") {
     const n = graph.nodes.find((x) => x.id === want.value);
-    if (!n) return;
+    if (!n || n.coming) return;
     hashTarget = null;
     if (n.role && n.role !== role) setRole(n.role);
     if (mode !== "replay" || selected !== n.id) choose(n.id);

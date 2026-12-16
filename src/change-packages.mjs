@@ -12,7 +12,7 @@ import { LOCKFILES } from "./suite-paths.mjs";
 
 const KEEP = 3, FREE = 2e9, LONGEST = 5 * 60_000, AGAIN = 5 * 60_000;
 const read = (file) => readFile(file).catch(() => null);
-const manifest = async (dir) => JSON.parse(String(await read(join(dir, "package.json")) ?? "{}"));
+const manifest = async (text) => JSON.parse(String(await text ?? "{}"));
 const wants = (pkg) => [pkg.dependencies, pkg.devDependencies, pkg.optionalDependencies, pkg.peerDependencies, pkg.overrides, pkg.resolutions, pkg.pnpm]
   .map((part) => Object.entries(part ?? {}).sort(([a], [b]) => (a < b ? -1 : 1)));
 const no = (reason, retry = false) => Object.assign(new Error(reason), { why: { retry } });
@@ -20,17 +20,19 @@ const no = (reason, retry = false) => Object.assign(new Error(reason), { why: { 
 // Whether a folder of an old version can use what is installed there now. The
 // lockfile of the manager that installed it has to be the same; another
 // manager's beside it (an app builder keeps bun's and npm's) may differ as
-// long as the app asks for the same packages
+// long as the app asks for the same packages. then: its folder, or what reads
+// a file of it by name (change-fit.mjs)
 export async function samePackages(now, then) {
+  const old = typeof then === "function" ? then : (name) => read(join(then, name));
   const locks = await Promise.all(LOCKFILES.map(async ([name, manager]) => {
-    const [a, b] = await Promise.all([read(join(now, name)), read(join(then, name))]);
+    const [a, b] = await Promise.all([read(join(now, name)), old(name)]);
     return { manager, has: !!(a || b), same: !!(a && b && a.equals(b)) };
   }));
   const used = locks.filter((l) => l.has);
   if (used.every((l) => l.same)) return true;
   const by = await packageManager(now), own = used.filter((l) => l.manager === by);
   if (!own.length || !own.every((l) => l.same)) return false;
-  return JSON.stringify(wants(await manifest(now))) === JSON.stringify(wants(await manifest(then)));
+  return JSON.stringify(wants(await manifest(read(join(now, "package.json"))))) === JSON.stringify(wants(await manifest(old("package.json"))));
 }
 
 const INSTALL = {
@@ -98,7 +100,7 @@ export function createPackages(out, { has = onPath } = {}) {
 
   // The folder's node_modules as that version had them, until release()
   async function take(from, options) {
-    const pkg = await manifest(from);
+    const pkg = await manifest(read(join(from, "package.json")));
     const workspace = String(await read(join(from, "pnpm-workspace.yaml")) ?? "");
     const local = wants(pkg).slice(0, 4).flat().some(([, v]) => /^(?:file|link|portal|workspace):/.test(v));
     if (pkg.workspaces || /^packages:/m.test(workspace) || local) throw no("This revision’s packages include folders of its own, which can’t be installed apart from it.");

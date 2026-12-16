@@ -295,8 +295,26 @@ select,input{border:1px solid var(--line);background:var(--field);padding:7px 10
 .panel.left .close{display:block;margin:0}
 .changes-title{margin:0;font-size:15px;font-weight:650}
 .changes-hint{margin:1px 0 0;font-size:12px;color:var(--muted)}
-.changes-index{margin:0;padding:7px 16px;border-bottom:1px solid var(--line-2);color:var(--muted);font-size:12px;font-variant-numeric:tabular-nums}
-.changes-index[hidden]{display:none}
+/* Over the oldest change drawn, while older ones are on their way */
+.changes-older{display:flex;align-items:center;justify-content:center;gap:8px;margin:0;padding:8px 0 10px;color:var(--muted);font-size:12px}
+.changes-older[hidden]{display:none}
+.changes-older::before{content:"";width:12px;height:12px;border:1.6px solid var(--line);border-top-color:var(--accent);border-radius:50%;animation:older-turn .9s linear infinite}
+@keyframes older-turn{to{rotate:360deg}}
+#changesPanel .panel-body{overflow-anchor:none}
+/* What is on its way (ready.js): its shape in grey, with no words */
+.coming{background:var(--chip) linear-gradient(100deg,transparent 30%,color-mix(in srgb,var(--panel) 65%,transparent) 50%,transparent 70%) 0 0/300% 100%;animation:coming-sheen 1.8s ease-in-out infinite}
+@keyframes coming-sheen{from{background-position:120% 0}to{background-position:-20% 0}}
+.coming{display:block;border-radius:6px}
+.pt.arriving .tag{background:color-mix(in srgb,var(--ink) 20%,transparent);animation:arriving-pulse 1.1s ease-in-out infinite alternate}
+@keyframes arriving-pulse{to{background:color-mix(in srgb,var(--ink) 9%,transparent)}}
+.coming-words{height:38px;margin:0 0 10px auto;border-radius:17px 17px 5px 17px}
+.coming-line{height:10px;margin-bottom:8px}
+.coming-chip{height:26px;border-radius:999px}
+.change-alike{margin:10px 0 0;font-size:12px;line-height:1.45;color:var(--muted)}
+.change-coming{--in:30px;margin-top:16px}
+.change-day + .change-coming{margin-top:0}
+.change.arrived{animation:changed-in .3s ease-out}
+@media(prefers-reduced-motion:reduce){.coming,.pt.arriving .tag{animation:none}.changes-older::before{animation-duration:3s}}
 .changes{list-style:none;margin:0;padding:0 2px 8px;display:flex;flex-direction:column}
 /* The day, over its changes, at the top while they scroll under it */
 .change-day{position:sticky;top:-6px;z-index:2;margin:12px -10px 0;padding:14px 0 14px;background:linear-gradient(var(--panel) 68%,transparent);text-align:center;pointer-events:none}
@@ -311,7 +329,6 @@ select,input{border:1px solid var(--line);background:var(--field);padding:7px 10
 /* The person's side: a prompt, dark, at the right */
 .change.prompt > .change-head{display:flex;justify-content:flex-end}
 .change .prompt-words{max-width:86%;padding:8px 13px;border-radius:17px 17px 5px 17px;background:var(--moss);color:var(--on-ink);white-space:pre-wrap;-webkit-line-clamp:3;transition:background-color .15s ease}
-.change.quiet .prompt-words{background:var(--chip-2);color:var(--muted)}
 /* The maker's side: their mark and name once, then a card for each change */
 .maker{flex:none;display:grid;place-items:center;width:22px;height:22px;border-radius:30%;background:var(--ink-2);color:var(--on-ink);font-size:11px;font-weight:650;line-height:1}
 .maker.known{background:color-mix(in srgb,#D97757 14%,var(--field))}
@@ -338,7 +355,6 @@ button.change-chip:active{transform:scale(.97)}
 .behavior-filter{max-width:55%;margin-inline:auto 6px;padding:4px 7px;border:1px solid var(--line);border-radius:8px;background:var(--field);color:var(--ink);font:inherit;font-size:12px}
 @media(hover:hover){
   .change .prompt-words:hover{background:color-mix(in srgb,var(--moss) 88%,var(--panel))}
-  .change.quiet .prompt-words:hover{background:var(--chip-hover)}
   .change-card > .change-head:hover .change-label{text-decoration:underline;text-decoration-color:var(--tick);text-underline-offset:3px}
   button.change-chip:not([aria-current]):hover{background:color-mix(in srgb,var(--accent) 20%,transparent)}
   .change-chip.change-more:hover{background:var(--hover);color:var(--ink)}
@@ -414,6 +430,8 @@ button.change-chip:active{transform:scale(.97)}
 @keyframes soon-said{25%{color:var(--accent)}}
 .compose-send{padding:5px 13px;border:0;border-radius:999px;background:var(--chip);color:var(--muted);font-size:12.5px;cursor:not-allowed}
 .panel.open{visibility:visible;opacity:1;transform:none;transition-delay:0s}
+/* As the viewer starts, a panel that is open is simply there (main.js) */
+.app[data-starting] .panel{transition:none}
 /* Beside an open page, Details fades in once the page has begun to make room */
 @media(width > 680px){.app[data-mode=replay] .panel.right.open{transition:transform .4s var(--sheet) .05s,opacity .24s ease .08s,max-height var(--morph) var(--sheet),height .4s var(--sheet),visibility 0s}}
 .close{display:none}
@@ -525,6 +543,9 @@ kbd{font:10px ui-monospace,Menlo,monospace;border:1px solid var(--line);border-b
 .pt .tag{position:absolute;left:calc(50% + 10px);top:50%;transform:translateY(-50%);white-space:nowrap;font-family:var(--sans);font-size:13px;line-height:1;color:var(--ink);padding:4px 5px;border-radius:4px;background:transparent;-webkit-text-stroke:3.5px var(--paper-2);paint-order:stroke fill;text-shadow:0 0 6px var(--paper-2),0 0 12px var(--paper-2);opacity:1;transition:opacity .22s ease,transform .18s var(--ease-out),background-color .25s ease,color .25s ease;pointer-events:none}
 /* A pending page is a bare branch, its label a little muted */
 .pt:is(.source-only,.blocked) .tag{color:color-mix(in srgb,var(--ink) 62%,var(--muted))}
+/* One whose picture is on its way: the room its name will take, in grey */
+.pt.arriving .tag,.pt.arriving:not(.quiet) .tag{color:transparent;-webkit-text-stroke:0;text-shadow:none;pointer-events:none;cursor:default;clip-path:inset(4px 2px round 5px);user-select:none}
+.pt.arriving .more{display:none}
 /* Page status and address show only on hover, focus or selection, on a
    line under the name and outside its box, so the name never moves: the
    wood already says the status, and a tag on every page is noise */
@@ -1143,6 +1164,7 @@ kbd{font:10px ui-monospace,Menlo,monospace;border:1px solid var(--line);border-b
 .changed-do{margin:0 0 14px}
 .changed-do .changed-message{margin:0}
 .changed-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.changed-grid.one{grid-template-columns:minmax(0,1fr)}
 .changed-side{margin:0;min-width:0}
 .changed-side figcaption{display:flex;align-items:baseline;justify-content:space-between;gap:8px;margin:0 0 8px;font-weight:650}
 .changed-side figcaption code{color:var(--muted);font-size:11px;font-weight:400}

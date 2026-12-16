@@ -81,7 +81,8 @@ function formatExample(scenario, { id, title }) {
   return { id, title, observe: scenario.observe.map(({ title, labels }) => ({ title, ...(labels ? { labels } : {}) })) };
 }
 
-export function createBehaviorHistory({ repo, out, context, history }) {
+// push(): what `outcomes` says changed, for every open page
+export function createBehaviorHistory({ repo, out, context, history, push = () => {} }) {
   const token = randomBytes(24).toString("hex");
   const store = behaviorStore(out);
   // What is being asked for: key → { promise, controller, tell }
@@ -248,18 +249,28 @@ export function createBehaviorHistory({ repo, out, context, history }) {
   // ---- In the background ----
   // Every example of every change it matches, newest change first, so that
   // one opened is ready. What the person asks for goes before it
-  const tried = new Set();
-  let indexing = null, background = null, again = false;
+  const tried = new Map();
+  let indexing = null, background = null, again = false, told = 0;
+  // How each came out: the example's key in the history (garden.mjs) →
+  // "changed", "same" or "unavailable". One not here is still to be looked at
+  let outcomes = {};
   async function build(signal) {
-    const { scenarios, app } = context();
+    const { scenarios, app } = context(), next = {};
     for (const entry of (await history())?.changes ?? []) for (const scenario of scenarios) {
       if (signal.aborted) return;
+      if (!matchesBehavior(entry, scenario, app)) continue;
       const key = behaviorKey([entry.recipe ?? null, app, scenario]);
-      if (tried.has(key) || !matchesBehavior(entry, scenario, app)) continue;
-      await compare(await comparisonVersions(repo, entry.recipe), app, scenario, false, null, signal, { quiet: true });
-      // An unavailable one isn't kept on disk: not tried again by itself
-      if (!signal.aborted) tried.add(key);
+      if (!tried.has(key)) {
+        const { counts } = await compare(await comparisonVersions(repo, entry.recipe), app, scenario, false, null, signal, { quiet: true });
+        // An unavailable one isn't kept on disk: not tried again by itself
+        if (signal.aborted) return;
+        tried.set(key, counts.changed ? "changed" : counts.unavailable ? "unavailable" : "same");
+      }
+      const name = behaviorKey([entry.recipe ?? null, scenario]);
+      next[name] = outcomes[name] = tried.get(key);
+      if (Date.now() - told >= 1000) { told = Date.now(); push(); }
     }
+    outcomes = next;
   }
   function index() {
     again = true;
@@ -270,13 +281,16 @@ export function createBehaviorHistory({ repo, out, context, history }) {
         background = new AbortController();
         await build(background.signal).catch(() => {});
       }
-    })().finally(() => { indexing = background = null; });
+    })().finally(() => { indexing = background = null; push(); });
     return indexing;
   }
   const abort = () => { background?.abort(); for (const { controller } of active.values()) controller.abort(); };
 
   return {
     token, index,
+    // How the examples came out, and whether more are being looked at. None
+    // can be where Node can't run them
+    get outcomes() { return { going: !!indexing, states: outcomes }; },
     close() { closed = true; abort(); },
     async clearWith(clear) {
       clearing = true;
@@ -284,6 +298,7 @@ export function createBehaviorHistory({ repo, out, context, history }) {
       try {
         await Promise.all([indexing, ...[...active.values()].map((a) => a.promise)]);
         tried.clear();
+        outcomes = {};
         return await clear();
       } finally { clearing = false; }
     },

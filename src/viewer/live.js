@@ -15,8 +15,11 @@ function applyGraph(next) {
   // A tree still growing in keeps growing, with the new pages in it
   const growing = !reshapeFx && performance.now() - growStart < GROW_MS, grew = growStart;
   const rolesBefore = JSON.stringify(graph.roles);
-  graph = next;
   liveKey = graphKey(next);
+  // A restarted dev server reads the history again after the tree: the one
+  // on screen stays until then, so Changes neither empties nor closes
+  if (next.readingChanges && next.name === graph.name && graph.changes?.length) next = { ...next, changes: graph.changes };
+  graph = next;
   // The tab names the app as its code does now (index.html)
   document.title = `${graph.title ?? graph.name} · Vibegarden`;
   deriveHeadline();
@@ -169,7 +172,8 @@ function receive(snapshot) {
   if (Object.hasOwn(snapshot, "mend")) { mendReceive(snapshot.mend); changedSay(); }
   // Changed pages opened again after a sign-in (change-html.js)
   if (Object.hasOwn(snapshot, "compare")) changedReceive(snapshot.compare);
-  if (Object.hasOwn(snapshot, "history")) historyReceive(snapshot.history);
+  // Which changes can be opened now (ready.js)
+  if (Object.hasOwn(snapshot, "comparisons")) comparedReceive(snapshot.comparisons);
 }
 
 // The stream reconnects by itself after a dropped connection. When the

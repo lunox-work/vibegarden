@@ -1,6 +1,9 @@
 # Before and after, ready in the background
 
 Status: built 16 December 2026 (unreleased).
+Since then: a page is compared and shown from top to end, not its first screen alone, and one with nothing to outline has no before and after ([only what has loaded](2026-12-16-loaded-only-design.md)). Requests in `settings.reads` pass, and are part of a capture's key.
+Since then: Changes shows a change once it can be opened, and the count at its head is gone ([only what has loaded](2026-12-16-loaded-only-design.md)).
+Since then: only changes with something to show are listed, only comparisons whose two versions can be opened are taken, and the newest are taken beside the tree's pictures ([only what has loaded](2026-12-16-loaded-only-design.md)).
 
 The aim: **Open the page** in Changes shows Before and After at once. Until now each comparison started two versions of the app when it was opened, some five seconds. The garden takes them all beforehand, once the tree and its pictures are in, and keeps them.
 
@@ -67,6 +70,6 @@ A dev server stopped with Ctrl-C ends at once, with no time to tidy. Each versio
 
 ## What a person sees
 
-A line at the head of Changes while it runs: “Getting before and after ready: 120 of 860”. The outlines, words and actions of an open comparison don't change. `VIBEGARDEN_COMPARE=0` turns the index off; a comparison is then taken when it is opened, and kept.
+A change in the list once a page of it can be opened, the newest first, and “Loading history…” over them while older ones are coming ([how](2026-12-16-loaded-only-design.md)). The outlines, words and actions of an open comparison don't change. `VIBEGARDEN_COMPARE=0` turns the index off; a comparison is then taken when it is opened, and kept.
 
 A comparison holds what the page showed, the person's own data where a sign-in opened it, as the garden's pictures do. The files are readable by the person alone and never leave the computer.
