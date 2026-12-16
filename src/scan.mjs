@@ -111,8 +111,8 @@ async function guessRoles(ctx, sources, prefix) {
   return roles;
 }
 
-export async function scanRepository(repo, { app = null, readdir } = {}) {
-  const found = await readRoutes(repo, { app, readdir });
+export async function scanRepository(repo, { app = null, readdir, limit } = {}) {
+  const found = await readRoutes(repo, { app, readdir, limit });
   const prefix = found.app ? `${found.app}/` : "";
   const sources = found.files.filter(isSource);
   let routes = found.routes, guessed = false;
@@ -127,7 +127,7 @@ export async function scanRepository(repo, { app = null, readdir } = {}) {
   roles.splice(at, 0, ...[...areas].filter(([name]) => !roles.some((r) => r.name === name)).map(([name, r]) => ({ name, kind: "account", evidence: r.evidence.slice(0, 1).map((e) => ({ ...e, kind: "account-area" })) })));
   // The app's sign-in hook, for sketches of signed-in pages (src/stand-in.mjs)
   const standIn = await readStandIn(found.ctx, sources).catch(() => null);
-  const scan = { app: found.app, webRoot: found.app, frameworks: found.frameworks, guessed, filesScanned: sources.length, routes, roles, standIn };
+  const scan = { app: found.app, webRoot: found.app, frameworks: found.frameworks, guessed, filesScanned: sources.length, ...(found.fileLimit ? { fileLimit: found.fileLimit } : {}), routes, roles, standIn };
   // The app's files and parse cache, for reading its tests next; never saved
   Object.defineProperty(scan, "ctx", { value: found.ctx, enumerable: false });
   return scan;

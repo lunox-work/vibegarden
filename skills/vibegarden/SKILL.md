@@ -61,7 +61,7 @@ Journeys: Visitor · Member: Signed in, Owner
 `--json` gives the same as data: `tree`, `journeys`, and each page's `path`, `name`, `journey`, `status` and `changed` (when its code last changed).
 
 1. The path to the tree, and the live garden's address when one is running.
-2. How many pages, in which journeys. Say when the pages were guessed from paths in the code ("Pages guessed from paths in the code.").
+2. How many pages, in which journeys. Say when the pages were guessed from paths in the code ("Pages guessed from paths in the code."), and when the scan stopped before the last file ("Stopped at 20,000 files, so pages may be missing.").
 3. What is pending: pages no browser has opened yet, and what would open them (a running dev server, a sign-in).
 4. The pages whose code changed most recently, when the user asked what changed.
 
