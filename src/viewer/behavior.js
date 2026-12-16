@@ -44,12 +44,12 @@ async function behaviorRequest(view, action, side = null, choose = null) {
   const query = new URLSearchParams({ action, change: view.change, scenario: view.scenario.id,
     ...(example ? { case: example } : {}), ...(side ? { side } : {}) });
   view.busy = action;
-  view.problem = null;
+  view.problem = view.so = null;
   renderBehavior(view);
   try {
-    const response = await fetch(`${LIVE.behavior.url}?${query}`, { method: "POST", headers: { "X-Vibegarden-Behavior": LIVE.behavior.token } });
-    data = await response.json();
-    if (!response.ok || data.reason) throw new Error(data.reason || "The comparison couldn't open. Try again.");
+    const answer = await askInParts(`${LIVE.behavior.url}?${query}`, { "X-Vibegarden-Behavior": LIVE.behavior.token }, (part) => behaviorPart(view, action, part));
+    data = answer.body;
+    if (!answer.ok || data.reason) throw new Error(data.reason || "The comparison couldn't open. Try again.");
     if (action === "timeline") view.timeline = data;
     else if (action === "keep") {
       view.data.expected = data.expected;
@@ -65,10 +65,24 @@ async function behaviorRequest(view, action, side = null, choose = null) {
     }
   } catch {
     view.problem = data?.reason || "The comparison couldn't open. Try again.";
+    // Half an answer isn't one
+    if (view.checking?.size) view.timeline = view.checking = null;
+    if (view.data?.done) view.data = null;
   } finally {
-    view.busy = null;
+    view.busy = view.so = null;
     renderBehavior(view);
   }
+}
+// What is known so far: the history's rows as they are checked, and the
+// first example that no other can take the place of
+function behaviorPart(view, action, part) {
+  // A whole history asked for again stays until it is
+  if (action === "timeline") { if (!view.timeline || view.checking?.size) { view.timeline = part; renderBehavior(view); } return; }
+  view.so = `${part.done} of ${part.total}`;
+  if (part.example && !view.data) { view.data = part; renderBehavior(view); return; }
+  if (part.example && action === "compare" && view.data?.example.id === part.example.id) { view.data = part; renderBehavior(view); return; }
+  const so = view.target.dataset.behaviorKey === view.key && view.target.querySelector(".behavior-so");
+  if (so) so.textContent = view.so;
 }
 
 function behaviorButton(view, action, text, side = null) {
@@ -102,7 +116,7 @@ function behaviorSide(outcome, name, observe, { status, indices }) {
 function behaviorStatus(data) {
   if (data.state === "changed") return "Behaviour changed";
   if (data.state === "unavailable") return "Comparison incomplete";
-  if (data.counts.changed || data.counts.unavailable) return "This example matched";
+  if (data.counts.changed || data.counts.unavailable || data.done) return "This example matched";
   return `Same across ${data.counts.same} ${data.counts.same === 1 ? "example" : "examples"}`;
 }
 
@@ -111,16 +125,20 @@ function behaviorTimeline(data, view) {
   box.append(el("h4", "behavior-side-name", "When it changed"));
   const transitions = data.rows.filter((row) => row.transition).length;
   const ranges = data.rows.filter((row) => row.range).length;
-  const unavailable = data.rows.some((row) => row.outcome.state !== "ready");
+  const checked = data.rows.filter((row) => row.outcome).length;
+  const unavailable = data.rows.some((row) => row.outcome && row.outcome.state !== "ready");
   const count = `${data.rows.length} ${data.rows.length === 1 ? "revision" : "revisions"} checked`;
   const found = transitions ? `${plural(transitions, "change")} located` : ranges ? `${plural(ranges, "change")} located to a range` : "No change located";
-  box.append(el("p", "behavior-small", `${count} · ${found}${unavailable ? " · Some outcomes unavailable" : ""}`));
+  if (checked < data.rows.length) box.append(el("p", "behavior-small", `${checked} of ${data.rows.length} revisions checked`));
+  else box.append(el("p", "behavior-small", `${count} · ${found}${unavailable ? " · Some outcomes unavailable" : ""}`));
   if (data.older) box.append(el("p", "behavior-small", "Earlier revisions are outside this range."));
   if (data.endsAtBase) box.append(el("p", "behavior-small", "This history ends at the prompt’s base commit."));
-  const statusVaries = new Set(data.rows.filter((row) => row.outcome.state === "ready").map((row) => row.outcome.status)).size > 1;
+  const statusVaries = new Set(data.rows.filter((row) => row.outcome?.state === "ready").map((row) => row.outcome.status)).size > 1;
   for (const row of data.rows) {
     const line = el("li", "behavior-timeline-row");
-    line.dataset.outcome = row.outcome.state;
+    line.dataset.outcome = row.outcome?.state ?? "waiting";
+    // One that has come in since the last drawing
+    if (view.checking?.has(row.rev) && row.outcome) line.classList.add("behavior-in");
     if (row.transition) line.dataset.transition = "";
     const revision = el("span", "behavior-revision", row.rev.slice(0, 7));
     revision.title = row.date;
@@ -132,12 +150,13 @@ function behaviorTimeline(data, view) {
     }
     line.append(revision, title);
     const observe = data.example.observe;
-    const outcome = row.outcome.state !== "ready" ? row.outcome.reason :
+    const outcome = !row.outcome ? "\u00a0" : row.outcome.state !== "ready" ? row.outcome.reason :
       [...(statusVaries || !observe.length ? [`Status ${row.outcome.status}`] : []), ...observe.map((o, i) => `${o.title} ${behaviorValue(row.outcome.values[i], o)}`)].join(" · ");
     const change = row.transition ? "Changed here" : row.range ? `Changed between ${row.range.from.slice(0, 7)} and ${row.range.to.slice(0, 7)}` : null;
     line.append(el("span", "behavior-small behavior-timeline-outcome", [change, outcome].filter(Boolean).join(" · ")));
     rows.append(line);
   }
+  view.checking = new Set(data.rows.filter((row) => !row.outcome).map((row) => row.rev));
   box.append(rows);
   return box;
 }
@@ -155,11 +174,12 @@ function renderBehavior(view) {
     const changed = data.state === "changed";
     const status = !observe.length || data.before.status !== data.after.status;
     const indices = observe.map((_, i) => i).filter((i) => !changed || JSON.stringify(data.before.values[i]) !== JSON.stringify(data.after.values[i]));
-    const heading = el("p", "behavior-verdict", behaviorStatus(data));
+    const heading = el("p", "behavior-verdict", behaviorStatus(data)), pair = el("div", "behavior-pair");
     heading.dataset.verdict = data.state;
+    if (view.shown !== data.example.id) for (const part of [heading, pair]) part.classList.add("behavior-in");
+    view.shown = data.example.id;
     const example = el("p", "behavior-example", data.example.title);
     example.tabIndex = -1;
-    const pair = el("div", "behavior-pair");
     pair.append(behaviorSide(data.before, "Before", observe, { status, indices }), behaviorSide(data.after, "After", observe, { status, indices }));
     box.append(heading, example, pair);
     const { same, unavailable, changed: count } = data.counts;
@@ -190,7 +210,7 @@ function renderBehavior(view) {
       const cases = el("details", "behavior-other");
       const list = el("ul", "behavior-example-list");
       cases.open = exploring;
-      for (const item of data.examples.filter((item) => item.id !== data.example.id)) {
+      for (const item of data.examples.filter((item) => item.state && item.id !== data.example.id)) {
         const row = el("li");
         const state = { changed: "Changed", same: "Matched", unavailable: "Unavailable" }[item.state];
         const button = behaviorButton(view, "compare", `${item.title} · ${state}`);
@@ -206,8 +226,11 @@ function renderBehavior(view) {
   } else if (!view.busy) box.append(behaviorButton(view, "compare", "Compare behaviour"));
   const note = view.busy === "timeline" ? "Checking earlier revisions…" : view.busy === "keep" ? "Keeping this outcome…" : view.busy ? "Comparing the same examples…" : view.problem;
   if (note) {
-    const live = el("p", "behavior-small behavior-progress", note);
+    const live = el("p", "behavior-small behavior-progress", note), so = el("span", "behavior-so", view.so ?? "");
     live.setAttribute("role", "status");
+    // Seen as it counts, and not read out at each step
+    so.setAttribute("aria-hidden", "true");
+    live.append(" ", so);
     box.append(live);
   }
   if (focused) {

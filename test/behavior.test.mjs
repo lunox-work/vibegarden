@@ -13,8 +13,8 @@ const entryFor = (commit) => ({ id: `commit:${commit}`, kind: "commit", recipe: 
 function history(t, { repo, out }, changes, scenario = delivery) {
   const host = createBehaviorHistory({ repo, out, history: () => ({ changes }), context: () => ({ app: null, scenarios: [scenario] }) });
   t.after(() => host.close());
-  const ask = (entry, fields = {}, header = host.token) => host.respond({ header, search: new URLSearchParams({ change: entry.id, scenario: scenario.id, ...fields }) });
-  return ask;
+  const ask = (entry, fields = {}, header = host.token, onPart) => host.respond({ header, onPart, search: new URLSearchParams({ change: entry.id, scenario: scenario.id, ...fields }) });
+  return Object.assign(ask, { host });
 }
 
 test("behavior settings validate relative paths, distinct scenarios and deterministic variants", () => {
@@ -126,4 +126,48 @@ test("a write compares its in-memory effect and redirect target with the same re
   assert.equal(body.after.status, 303);
   assert.deepEqual(body.before.values.map((v) => v.value), ["Order", "http://localhost/cart"]);
   assert.deepEqual(body.after.values.map((v) => v.value), ["Order received", "http://localhost/thanks"]);
+});
+
+test("a comparison and a history say what they know as they go, and nothing said is taken back", { skip }, async (t) => {
+  const fixture = await behaviorFixture(t);
+  await fixture.commit("Keep the minimum", { "notes.txt": "1" });
+  const entry = entryFor(await fixture.commit("Raise the minimum", { "api/quote.mjs": quote(35) }));
+  const ask = history(t, fixture, [entry]), parts = [];
+  const { body } = await ask(entry, {}, undefined, (part) => parts.push(structuredClone(part)));
+  assert.deepEqual(parts.map((p) => [p.done, p.total]), [[1, 3], [2, 3]]);
+  for (const part of parts) {
+    for (const [i, { state }] of part.examples.entries()) assert.ok(state === null || state === body.examples[i].state);
+    if (part.example) assert.deepEqual([part.example, part.before, part.after, part.state], [body.example, body.before, body.after, body.state]);
+  }
+  const rows = [];
+  const range = (await ask(entry, { action: "timeline", case: body.example.id }, undefined, (part) => rows.push(structuredClone(part.rows)))).body;
+  assert.ok(rows.length >= 2, "the rows first, then each as it is checked");
+  assert.deepEqual(rows[0].map((row) => row.outcome), [null, null, null]);
+  for (const part of rows) for (const [i, row] of part.entries()) {
+    if (row.outcome) assert.deepEqual(row.outcome, range.rows[i].outcome);
+    if (row.transition !== null) assert.equal(row.transition, range.rows[i].transition);
+    assert.ok(!row.range);
+  }
+  assert.deepEqual(range.rows.map((row) => row.transition), [null, false, true]);
+});
+
+test("examples run in the background are there when opened, and give way to one asked for", { skip }, async (t) => {
+  const fixture = await behaviorFixture(t);
+  const entries = [entryFor(await fixture.commit("Raise the minimum", { "api/quote.mjs": quote(35) })), entryFor(await fixture.commit("Lower it", { "api/quote.mjs": quote(20) }))].reverse();
+  const ask = history(t, fixture, entries), indexing = ask.host.index();
+  const [a, b] = await Promise.all([ask(entries[1]), ask(entries[1])]);
+  assert.equal(a.body.state, "changed");
+  assert.deepEqual(a, b);
+  await indexing;
+  const kept = async () => (await readdir(join(fixture.out, "behavior", "runs"))).length;
+  // Three revisions, three examples each
+  assert.equal(await kept(), 9);
+  const parts = [];
+  assert.equal((await ask(entries[0], {}, undefined, (part) => parts.push(part))).body.state, "changed");
+  assert.equal(await kept(), 9);
+  // Closed part way, it leaves nothing behind
+  const other = history(t, { ...fixture, out: `${fixture.out}-2` }, entries), under = other.host.index();
+  other.host.close();
+  await under;
+  assert.deepEqual(await readdir(join(`${fixture.out}-2`, "behavior", "worktrees")).catch(() => []), []);
 });

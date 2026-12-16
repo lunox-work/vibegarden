@@ -22,13 +22,15 @@ A comparison is put together from these when it is opened. So is one that isn't 
 
 `createChangeHtml` (`src/change-html.mjs`) starts once the garden has pictured what it can (`garden.leafed`) and has its history. The comparisons are every change's pages in every journey that has them, newest change first, then by journey and path. A context (owner) opens as its user does, so it shares that user's captures. A page whose path is a pattern (`/blog/:slug`) opens at an address the garden has for it in any journey, its own first (`addressOf`).
 
-One start of a version serves every page wanted of it, as the Before of one change and the After of another, and those a sign-in is needed for before it stops. Several versions run at once: for every three cores and four gigabytes of the computer, two versions with five pages open between them, so one is got ready while others are looked at. The next version is the first one still wanted by the newest comparison that isn't ready. The changes on the person's screen, in the journey they are in, come before all others, then the rest of that journey: the viewer names them as the index moves on (`first` on the comparison's address). Outlines are worked out alongside.
+One start of a version serves every page wanted of it, as the Before of one change and the After of another, and those a sign-in is needed for before it stops. Several versions run at once: for every three cores and four gigabytes of the computer, two versions with five pages open between them, so one is got ready while others are looked at. The next version is the first one still wanted by the newest comparison that isn't ready. The changes on the person's screen, in the journey they are in, come before all others, then the rest of that journey: the viewer names them as the index moves on (`first` on the comparison's address). Outlines are worked out alongside, from one picture of each page however many comparisons it is in (`src/change-shot.mjs`, 64 MB of them at most); two pages whose pictures are the same have none.
 
 Vite prepares an app's packages at its first start. What it made is kept in `prepared/` in the output folder for the next version with the same lockfile and packages, until the index is whole. Vite goes by the folder it runs in too, so each place a version runs in (a lane) keeps one path.
 
 It gives way: to a comparison the person opens, which starts at once on its own copy while the index waits between pages, and to a picture pass. The version's dev server runs at a lower priority. One process indexes an app at a time (`compare/index.lock`).
 
 A new commit or prompt adds its own comparisons. A sign-in saved opens the ones that stopped at one, those the person had opened first. What no comparison uses any more is removed when the index is complete.
+
+A comparison opened before the index has it comes in parts ([how](2026-12-16-behavior-history-design.md#ready-and-as-it-comes)): each side as soon as its page is kept, a side kept already at once, then the outlines. A side that didn't open is told at the end, since a sign-in may yet open it. The versions a person opens run in places of their own, so what Vite prepared for one serves the next until the index is whole.
 
 ## What isn't opened twice
 
@@ -48,6 +50,8 @@ How much this saves depends on the changes. One that touches a shared layout, a 
 ## The same every time
 
 Two runs from nothing give the same files, but for a text's width now and then a 64th of a pixel off. Each page is opened with a fixed date (the first of the change's month, so that changes near each other share it, and never ahead of the change, when a saved sign-in may have run out), a seeded `Math.random`, reduced motion and no service worker, and is frozen once the network and the document are quiet and its pictures are decoded. A timer longer than a page takes to settle (an interval of a second, a timeout of three) never fires, so a carousel is always on its first slide and a countdown on its first figure. The date alone stands still: with the page's other timers held too, an animation library leaves out the frame its entrance ends on. Every animation that ends is brought to its end, and what the page does then awaited. A shape a script moves without end (for a second and a half or more) is laid at rest, without the style properties that kept changing, and doesn't hold up the wait. The ids React makes (`useId`) are numbered again in the order they stand in the page, and two pages are compared with their images decoded with the page, since one decoded apart from it may miss a screenshot. What an app reads from outside (its backend's data) may still change between runs.
+
+Ads and trackers, told by their host, never load in a historical page (`src/change-outside.mjs`): opening one is nobody's visit, and an ad is another one each time. A picture, font, style or script of another site is fetched once for every page that asks (64 MB kept at most, while the garden runs), and a site that doesn't answer in eight seconds isn't asked again for a minute, so it holds up one page and not all.
 
 ## What didn't open
 
