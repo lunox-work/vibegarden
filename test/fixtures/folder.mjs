@@ -13,10 +13,17 @@ export async function putFiles(root, files) {
   }
 }
 
+// Removes a folder a garden may still be writing in as it stops: tried again
+// until it stays empty. Hooks run in the order they are given and the first
+// to fail stops the rest, so give this one after those that close the
+// garden, its server and the browser, or a failed removal leaves them open
+// and the run never ends
+export const removeFolder = (path) => rm(path, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+
 export async function tempFolder(t, name, files = {}) {
   const root = await realpath(await mkdtemp(join(tmpdir(), `vibegarden-${name}-`)));
-  // A garden still writing as the test ends: removed once it stops
-  t.after(() => rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }));
+  // Given first, so a garden may still be open as it runs: the tries cover it
+  t.after(() => removeFolder(root));
   await putFiles(root, files);
   return root;
 }

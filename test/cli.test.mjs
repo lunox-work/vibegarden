@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { spawn } from "node:child_process";
 import { HELP, USAGE, main, outFor, parseArgs, runJson, setAsideText, shouldOpen, summaryLines, wantsLive } from "../src/cli.mjs";
 import { defaultOut, suitePaths } from "../src/suite-paths.mjs";
+import { removeFolder } from "./fixtures/folder.mjs";
 
 test("arguments: the repo, value flags, switches and defaults", () => {
   const o = parseArgs(["app", "--out", "/tmp/o", "--config", "roles.json"]);
@@ -298,7 +299,6 @@ test("server.port is read past the blocks inside server", async () => {
 test("a run kept for the live garden keeps its garden open, with the --config journeys", async (t) => {
   const { run } = await import("../src/cli.mjs");
   const root = await realpath(await mkdtemp(join(tmpdir(), "vibegarden-keep-")));
-  t.after(() => rm(root, { recursive: true, force: true }));
   const app = join(root, "app");
   await mkdir(join(app, "src"), { recursive: true });
   await writeFile(join(app, "package.json"), JSON.stringify({ name: "keep", dependencies: { "react-router-dom": "6" } }));
@@ -308,6 +308,7 @@ test("a run kept for the live garden keeps its garden open, with the --config jo
   const silent = { say() {} };
   const kept = await run(opt, { progress: silent, keep: true, appUrl: () => null });
   t.after(() => kept.garden.close());
+  t.after(() => removeFolder(root));
   assert.ok(kept.garden.graph, "the garden is the one that read the code");
   assert.ok(kept.garden.graph.roles.some((r) => r.name === "owner"), "with the journeys of --config");
   const plain = await run(opt, { progress: silent });

@@ -12,6 +12,7 @@ import { createHost } from "../src/host/core.mjs";
 import { createDevTools, removable } from "../src/host/dev-tools.mjs";
 import { devToolsOn } from "../src/host/dev.mjs";
 import { PICTURES_FILE } from "../src/pictures.mjs";
+import { removeFolder } from "./fixtures/folder.mjs";
 
 function fakeBrowser(calls) {
   return async ({ targets, out, onPicture, onProgress }) => {
@@ -32,9 +33,9 @@ async function appServer(t) {
   t.after(() => server.close());
   return `http://127.0.0.1:${server.address().port}`;
 }
-async function fixture(t) {
+// Each test removes root itself, once its gardens are closed (removeFolder)
+async function fixture() {
   const root = await mkdtemp(join(tmpdir(), "vibegarden-dev-"));
-  t.after(() => rm(root, { recursive: true, force: true }));
   const files = {
     "package.json": JSON.stringify({ dependencies: { "react-router-dom": "6", vite: "5" } }),
     "src/App.tsx": 'import { Routes, Route } from "react-router-dom";\nimport A from "./pages/A";\nimport B from "./pages/B";\nexport const App = () => (<Routes>\n  <Route path="/" element={<A />} />\n  <Route path="/pricing" element={<B />} />\n</Routes>);\n',
@@ -57,9 +58,10 @@ const settle = async (g) => {
 const ids = (tl) => tl.steps.map((s) => s.id);
 
 test("the garden's timeline: each stage timed, the tree as a moment, then the pictures", async (t) => {
-  const { repo, out } = await fixture(t);
+  const { root, repo, out } = await fixture();
   const g = createGarden({ repo, out, appUrl: await appServer(t), pictures: true, takePictures: fakeBrowser([]), throttleMs: 0 });
   t.after(() => g.close());
+  t.after(() => removeFolder(root));
   await g.start();
   await settle(g);
   const tl = g.timeline;
@@ -72,10 +74,11 @@ test("the garden's timeline: each stage timed, the tree as a moment, then the pi
 });
 
 test("a reset grows the garden from nothing on a new timeline; the clean step runs with nothing else running", async (t) => {
-  const { repo, out } = await fixture(t);
+  const { root, repo, out } = await fixture();
   const calls = [];
   const g = createGarden({ repo, out, appUrl: await appServer(t), pictures: true, takePictures: fakeBrowser(calls), throttleMs: 0, timings: true });
   t.after(() => g.close());
+  t.after(() => removeFolder(root));
   await g.start();
   await settle(g);
   const first = g.timeline.run;
@@ -96,10 +99,11 @@ test("a reset grows the garden from nothing on a new timeline; the clean step ru
 });
 
 test("retaking the pictures keeps the tree and takes every page again on a timeline of its own", async (t) => {
-  const { repo, out } = await fixture(t);
+  const { root, repo, out } = await fixture();
   const calls = [];
   const g = createGarden({ repo, out, appUrl: await appServer(t), pictures: true, takePictures: fakeBrowser(calls), throttleMs: 0 });
   t.after(() => g.close());
+  t.after(() => removeFolder(root));
   await g.start();
   await settle(g);
   const tools = createDevTools({ garden: g, out, outRoot: join(out, "..") });
@@ -116,9 +120,10 @@ test("retaking the pictures keeps the tree and takes every page again on a timel
 });
 
 test("the Dev panel's actions: a token, start from zero only inside the output root, the state", async (t) => {
-  const { repo, out } = await fixture(t);
+  const { root, repo, out } = await fixture();
   const g = createGarden({ repo, out, appUrl: await appServer(t), pictures: true, takePictures: fakeBrowser([]), throttleMs: 0 });
   t.after(() => g.close());
+  t.after(() => removeFolder(root));
   await g.start();
   await settle(g);
   const tools = createDevTools({ garden: g, out, outRoot: join(out, "..") });
@@ -141,7 +146,7 @@ test("the Dev panel's actions: a token, start from zero only inside the output r
 });
 
 test("the Dev panel is off by default: VIBEGARDEN_DEVTOOLS=1 from a checkout turns it on, and only the page's token uses it", async (t) => {
-  const { repo, out } = await fixture(t);
+  const { root, repo, out } = await fixture();
   const was = { dev: process.env.VIBEGARDEN_DEV, tools: process.env.VIBEGARDEN_DEVTOOLS };
   t.after(() => {
     for (const [key, value] of [["VIBEGARDEN_DEV", was.dev], ["VIBEGARDEN_DEVTOOLS", was.tools]]) if (value === undefined) delete process.env[key]; else process.env[key] = value;
@@ -165,6 +170,7 @@ test("the Dev panel is off by default: VIBEGARDEN_DEVTOOLS=1 from a checkout tur
   process.env.VIBEGARDEN_DEVTOOLS = "1";
   const dev = createHost({ repo, out, garden: createGarden({ repo, out, pictures: false }) });
   t.after(() => dev.close());
+  t.after(() => removeFolder(root));
   const html = await (await ask(dev, "/")).text();
   const token = /"devTools":\{"url":"\/vibegarden\/dev\/","token":"([0-9a-f]+)"/.exec(html)?.[1];
   assert.ok(token, "the page carries the token");
