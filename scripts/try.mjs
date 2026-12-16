@@ -132,7 +132,8 @@ async function localRegistry() {
   if (!token) stop(`The local registry refused a user (${res.status}).`);
   const npmrc = join(work, "npmrc");
   await writeFile(npmrc, `registry=${url}\n//127.0.0.1:${port}/:_authToken=${token}\n`);
-  run("npm", ["publish", pkgDir, "--tag", "latest", "--userconfig", npmrc, "--registry", url, "--loglevel=error"], { cwd: work, quiet: true });
+  // --ignore-scripts: prepare sets up a checkout's git hooks, with a script the package leaves out
+  run("npm", ["publish", pkgDir, "--ignore-scripts", "--tag", "latest", "--userconfig", npmrc, "--registry", url, "--loglevel=error"], { cwd: work, quiet: true });
   console.log(`Published vibegarden ${version} there only.`);
   return { version, env: { ...cleanEnv, npm_config_registry: url } };
 }
