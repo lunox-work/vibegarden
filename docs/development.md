@@ -15,9 +15,16 @@ The skill is linked, not copied, so edits to `skills/vibegarden/` reach both age
 
 1. Bump the version (`npm version <x.y.z> --no-git-tag-version`), the `"vibegarden": "^x.y.z"` line in `skills/vibegarden/builders.md`, and `version` in `.claude-plugin/plugin.json` and `.codex-plugin/plugin.json`; `test/skill.test.mjs` checks they match.
 2. `npm run test:unit`, `npm test`, then review `npm pack --dry-run`.
-3. `npm publish`. npm asks for the maintainer's security key in the browser.
-4. Push `main`. Lovable and Bolt import the skill from this repository on GitHub, `npx skills add lunox-work/vibegarden` reads it too, and the Claude Code and Codex plugins install from it (`.claude-plugin/`, `.codex-plugin/`, `.agents/plugins/`), so the published skill is whatever `main` holds.
+3. Merge it to `main` and push. Lovable and Bolt import the skill from this repository on GitHub, `npx skills add lunox-work/vibegarden` reads it too, and the Claude Code and Codex plugins install from it (`.claude-plugin/`, `.codex-plugin/`, `.agents/plugins/`), so the published skill is whatever `main` holds.
+4. Tag that commit and push the tag: `git tag v<x.y.z>`, then `git push origin v<x.y.z>`. `.github/workflows/release.yml` runs CI on it, checks that the tag matches `package.json` and is on `main`, and publishes to npm. A published version can't be replaced: a mistake in one is fixed by the next.
 5. Try the release as a newcomer would: `npm run try -- --published` (see Trying it as a newcomer below), and tell the person what you tried, for the product page they keep (`LUNOX.md`).
+
+npm trusts that workflow by its file name in this repository ([trusted publishing](https://docs.npmjs.com/trusted-publishers)), so no token is stored and no security key is asked for at each release. A maintainer of the npm package with two-factor authentication sets this up once, and again if the file is renamed. npm drops a new setup that hasn't published within two days, so do it just before a release:
+
+```sh
+npm login
+npx npm@11.21.3 trust github vibegarden --repo lunox-work/vibegarden --file release.yml --allow-publish
+```
 
 ## The lab
 
@@ -75,7 +82,7 @@ During a small edit, review the diff and check the affected behavior directly wh
 
 `npm run test:apps` runs the same path on five apps of growing size, each written and served by its own file in `test/apps/` (`site.mjs` answers their pages): an Astro brochure site with no sign-in, the starter above, an app builder's single-page app on Vite with its session in the browser's storage and the garden in the app, a Next.js App Router SaaS, and a TanStack monorepo of two dozen pages. Each run checks the rules (the command lists every page, the tree is drawn, pictures are taken and served, each sign-in gets in and its page is pictured; on the single-page app, whose garden is in the app, Member's sign-in is taken from a browser already signed in, with no click, and then, told not to use it, made in the app's own sign-in over the garden, with no window) and sorts each journey's pages as the viewer's model draws them: opened, pending, fallen or a sapling. Each app says what it expects of each journey, so a change that moves a page between them fails until its expectation changes with it: say which in the commit, as for the lab. Every app's `report.json`, with why each page is pending or fallen, and its garden (`garden/garden.html` beside the pictures) are written to `out/apps` (or `VIBEGARDEN_APPS_OUT`) whether the run passes or not; `node scripts/apps-report.mjs` prints them as one table. The run is outside `npm test` and the git hooks, since it takes minutes ([spec](specs/2026-12-13-apps-ci-design.md)).
 
-CI (`.github/workflows/ci.yml`) runs `npm test` on Ubuntu with Node 22 on every pull request and every push to `main`, with Playwright's Chromium and its system libraries, and the five apps in a second job, which adds their report to the job's summary and uploads `out/apps` as the `vibegarden-apps` artifact. To try a Linux run before pushing, run the suite in a `node:22-bookworm` container after `npm ci` and `npx playwright install --with-deps chromium`.
+CI (`.github/workflows/ci.yml`) runs `npm test` on Ubuntu with Node 22 on every pull request, every push to `main` and every version tag, with Playwright's Chromium and its system libraries, and the five apps in a second job, which adds their report to the job's summary and uploads `out/apps` as the `vibegarden-apps` artifact. To try a Linux run before pushing, run the suite in a `node:22-bookworm` container after `npm ci` and `npx playwright install --with-deps chromium`.
 
 The behaviour tests run separately in CI on Node 26, which supports network permissions for the isolated handler process. `node --test test/behavior.test.mjs test/behavior-view.test.mjs` exercises a backend-only commit in a synthetic Git history and verifies Changes at desktop, tablet and phone sizes. Set `VIBEGARDEN_BEHAVIOR_PREVIEW=out/behavior-previews` to save those views.
 
