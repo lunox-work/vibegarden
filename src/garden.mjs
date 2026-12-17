@@ -171,8 +171,9 @@ export function createGarden({
     await readDemos();
     journeys = [...configRoles, ...saved.filter((s) => !configRoles.some((c) => c.name === s.name)).map(({ name }) => ({ name }))];
   }
-  // Pictures asked for again, taken first in the next pass
-  const first = new Set();
+  // Pictures asked for again, taken first in the next pass, and the entries
+  // they replace, whose files go once the new picture is saved
+  const first = new Set(), replaced = new Map();
   // Addresses the person's browser opened, for pattern pages no picture has
   // one for (seenPath)
   let addresses = new Map();
@@ -597,7 +598,8 @@ export function createGarden({
           if (outdated() && entry.role !== "guest") return;
           if (lap !== null) { const now = performance.now(); laps.push({ path: entry.path, ms: now - lap }); lap = now; }
           log(`picture ${entry.role} ${entry.path}: ${entry.status}${entry.reason ? ` (${entry.reason})` : entry.landed ? ` to ${entry.landed}` : ""}`, entry.status === "failed" ? "warn" : "info");
-          const key = keyOf(entry), before = pictures.get(key);
+          const key = keyOf(entry), before = pictures.get(key), was = replaced.get(key);
+          replaced.delete(key);
           // An address guessed from the code that didn't open the page:
           // no trace, and the next guess in a later pass
           const guessed = guessing.get(key);
@@ -625,6 +627,7 @@ export function createGarden({
           // Saved as one write for every picture that came in meanwhile,
           // then the files the replaced pictures no longer need go
           if (before && before.screenshot !== entry.screenshot) drops.push([before, entry]);
+          if (was && was.screenshot !== entry.screenshot) drops.push([was, entry]);
           if (!writeWaiting) {
             writeWaiting = true;
             writing = writing.then(async () => {
@@ -837,6 +840,7 @@ export function createGarden({
     await settle(tl);
     if (clean) await clean((id, label, opts) => step(tl, id, label, opts));
     pictures = new Map();
+    replaced.clear();
     openedOnce.clear();
     staleTries.clear();
     taken.clear();
@@ -855,6 +859,7 @@ export function createGarden({
     let n = 0;
     for (const key of keys) {
       if (!graph.nodes.some((p) => p.type === "page" && pictureKey(p.role, p.path) === key)) continue;
+      if (pictures.has(key)) replaced.set(key, pictures.get(key));
       pictures.delete(key);
       first.add(key);
       n++;

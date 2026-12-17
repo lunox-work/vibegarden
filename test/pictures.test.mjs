@@ -497,6 +497,35 @@ test("a visitor stopped at sign-in makes Member a journey that needs one; a save
   assert.deepEqual(calls.at(-1), ["member /pricing"]);
 });
 
+test("a page taken again on request (Try again, a sign-in) leaves none of its old picture's files behind", async (t) => {
+  const { repo, out } = await fixture(t);
+  const url = await appServer(t);
+  // A stand-in browser naming each picture afresh, as the real one does
+  let n = 0;
+  const take = async ({ targets, out, onPicture, onProgress }) => {
+    await mkdir(join(out, "shots"), { recursive: true });
+    onProgress(0, targets.length, "pages");
+    for (const [i, t] of targets.entries()) {
+      const shot = `shots/live-${t.role}-${n++}-desktop.jpg`;
+      await writeFile(join(out, shot), "jpg");
+      onPicture({ role: t.role, path: t.path, status: "captured", at: new Date().toISOString(), url: `http://localhost${t.url}`, screenshot: shot, heading: null, summary: "", profiles: { desktop: shot }, outcomes: { desktop: { status: "captured" } }, links: [] });
+      onProgress(i + 1, targets.length, "pages");
+    }
+  };
+  const g = createGarden({ repo, out, appUrl: url, pictures: true, takePictures: take, throttleMs: 0 });
+  t.after(() => g.close());
+  await g.start();
+  await settle(g);
+  const files = async () => (await readdir(join(out, "shots"))).sort();
+  assert.deepEqual(await files(), ["live-guest-0-desktop.jpg", "live-guest-1-desktop.jpg"]);
+  assert.equal(g.retakePages([pictureKey("guest", "/pricing")]), 1);
+  await settle(g);
+  const named = (await readPictures(out)).get(pictureKey("guest", "/pricing")).screenshot;
+  assert.equal(named, "shots/live-guest-2-desktop.jpg");
+  for (let i = 0; i < 100 && (await files()).length > 2; i++) await new Promise((r) => setTimeout(r, 20));
+  assert.deepEqual(await files(), ["live-guest-0-desktop.jpg", "live-guest-2-desktop.jpg"], "the picture it replaced went");
+});
+
 test("a sign-in saved outside the garden (a terminal, a reset) is picked up with no click", async (t) => {
   const { repo, out } = await fixture(t);
   const url = await appServer(t);
