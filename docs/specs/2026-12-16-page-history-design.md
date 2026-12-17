@@ -2,6 +2,8 @@
 
 Status: built 16 December 2026 (unreleased).
 
+Since then: an open page's history looks as Changes does and is called that, in the same place, unfolded, with the timeline below as a view of it: [one list](2026-12-17-one-list-design.md).
+
 Changes tells the app's story, newest at its foot. An open page had no story of its own. **History**, down the left of an open page, is that page's timeline: when it was created, every change since, and the page as it is now. A click on any of them shows the page before and after it.
 
 ## What is in it

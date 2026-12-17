@@ -2,7 +2,7 @@
 
 Status: built 16 December 2026 (unreleased). It changes how [Changes](2026-12-14-changes-design.md) reads and how a [change on a page](2026-12-15-changed-page-comparison-design.md) is reached; what a change is, and where it comes from, stays as it was.
 
-Since then: an open page has its own timeline down its left, which a page opened from Changes opens on: [a page's history](2026-12-16-page-history-design.md).
+Since then: an open page has its own timeline down its left, which a page opened from Changes opens on: [a page's history](2026-12-16-page-history-design.md), now [the same list, filtered](2026-12-17-one-list-design.md).
 
 ## Why
 
