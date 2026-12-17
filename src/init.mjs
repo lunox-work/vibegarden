@@ -183,12 +183,31 @@ function unwrap(node) {
 }
 
 // A config made by a function, as app builders write it: defineConfig(({ mode })
-// => ({ … })), or a function whose one statement returns the object
+// => ({ … })), or a function that works things out first and ends by
+// returning the object, its one return. Returns { config, body }: body, the
+// function's own statements, where a list it names is looked for
 function returned(node) {
-  if (!node || !(ts.isArrowFunction(node) || ts.isFunctionExpression(node))) return node;
-  if (!ts.isBlock(node.body)) return unwrap(node.body);
-  const [only, ...rest] = node.body.statements;
-  return !rest.length && only && ts.isReturnStatement(only) ? unwrap(only.expression) : null;
+  if (!node || !(ts.isArrowFunction(node) || ts.isFunctionExpression(node))) return { config: node, body: [] };
+  if (!ts.isBlock(node.body)) return { config: unwrap(node.body), body: [] };
+  const statements = node.body.statements, last = statements.at(-1);
+  let returns = 0;
+  const count = (n) => { if (ts.isReturnStatement(n)) returns++; if (!ts.isFunctionLike(n) && !ts.isClassLike(n)) ts.forEachChild(n, count); };
+  ts.forEachChild(node.body, count);
+  return returns === 1 && last && ts.isReturnStatement(last) ? { config: unwrap(last.expression), body: statements } : { config: null, body: [] };
+}
+
+// The list a name stands for: a const declared once with a plain list, in
+// the config function or at the top of the file, never assigned again
+function namedList(name, statements, source) {
+  const found = statements.filter(ts.isVariableStatement).flatMap((s) => [...s.declarationList.declarations].map((d) => ({ d, constant: (s.declarationList.flags & ts.NodeFlags.Const) !== 0 })))
+    .filter(({ d }) => ts.isIdentifier(d.name) && d.name.text === name);
+  if (found.length !== 1 || !found[0].constant) return null;
+  const list = unwrap(found[0].d.initializer);
+  if (!list || !ts.isArrayLiteralExpression(list)) return null;
+  let assigned = false;
+  const look = (n) => { if (ts.isBinaryExpression(n) && n.operatorToken.kind === ts.SyntaxKind.EqualsToken && ts.isIdentifier(n.left) && n.left.text === name) assigned = true; ts.forEachChild(n, look); };
+  look(source);
+  return assigned ? null : list;
 }
 
 function propertiesOf(config, key) {
@@ -212,7 +231,8 @@ export function withVitePlugin(text, file, { preview = false } = {}) {
   if (/\brequire\s*\(/.test(text) && !source.statements.some(ts.isImportDeclaration)) return { reason: "it uses require" };
   let config = unwrap(exportedConfig(source));
   if (config && ts.isCallExpression(config) && config.expression.getText(source) === "defineConfig") config = unwrap(config.arguments[0]);
-  config = returned(config);
+  const made = returned(config);
+  config = made.config;
   if (!config || !ts.isObjectLiteralExpression(config) || config.properties.some(ts.isSpreadAssignment)) return { reason: "its exported config isn't a plain object" };
   const properties = propertiesOf(config, "plugins");
   const withImport = (next) => {
@@ -229,10 +249,12 @@ export function withVitePlugin(text, file, { preview = false } = {}) {
     const insert = line >= 0 ? `\n${between.slice(line + 1)}${entry},` : ` ${entry},`;
     return { text: withImport(text.slice(0, open) + insert + text.slice(open)) };
   }
-  if (properties.length !== 1 || !ts.isPropertyAssignment(properties[0])) return { reason: "it needs one plugins list" };
-  let list = unwrap(properties[0].initializer);
+  if (properties.length !== 1 || !(ts.isPropertyAssignment(properties[0]) || ts.isShorthandPropertyAssignment(properties[0]))) return { reason: "it needs one plugins list" };
+  let list = ts.isShorthandPropertyAssignment(properties[0]) ? properties[0].name : unwrap(properties[0].initializer);
   // [react(), mode === "development" && tagger()].filter(Boolean): the list is before .filter
   if (ts.isCallExpression(list) && ts.isPropertyAccessExpression(list.expression) && list.expression.name.text === "filter") list = unwrap(list.expression.expression);
+  // const plugins = [react(), …], then plugins.filter(Boolean): that list
+  if (ts.isIdentifier(list)) list = namedList(list.text, [...made.body, ...source.statements], source) ?? list;
   if (!ts.isArrayLiteralExpression(list)) return { reason: "its plugins aren't a plain list" };
   const last = list.elements.at(-1);
   const at = last ? last.end : list.getStart(source) + 1;

@@ -1203,8 +1203,18 @@ test("the vite.config edit: a config made by a function, as Lovable's template w
   assert.deepEqual(withVitePlugin(edited, "vite.config.ts"), { unchanged: true });
   // A function whose one statement returns the config
   assert.match(withVitePlugin("export default defineConfig(() => { return { plugins: [a()] }; });", "vite.config.js").text, /plugins: \[a\(\), vibegarden\(\)\]/);
-  // One that works the config out first is left to the person
-  assert.deepEqual(withVitePlugin("export default defineConfig(() => { const p = [a()]; return { plugins: p }; });", "vite.config.js"), { reason: "its exported config isn't a plain object" });
+  // One that works the config out first, its list kept in a const: that list
+  const worked = 'export default defineConfig(async ({ mode }) => {\n  const env = loadEnv(mode, ".");\n  const plugins = [\n    react(),\n    mode === "development" && tagger(),\n  ];\n  if (mode === "analyze") plugins.push(more());\n  return { plugins: plugins.filter(Boolean), define: { a: env.A } };\n});\n';
+  assert.match(withVitePlugin(worked, "vite.config.ts").text, /tagger\(\), vibegarden\(\),\n  \];\n  if \(mode/);
+  assert.match(withVitePlugin("const plugins = [a()];\nexport default { plugins };\n", "vite.config.js").text, /const plugins = \[a\(\), vibegarden\(\)\];/);
+  assert.match(withVitePlugin("export default defineConfig(() => { const p = [a()]; return { plugins: p }; });", "vite.config.js").text, /const p = \[a\(\), vibegarden\(\)\]/);
+  // What can't be read for certain is left to the person: a list that may be
+  // another by the time it is used, or a config with more than one return
+  assert.deepEqual(withVitePlugin("export default defineConfig(() => { let p = [a()]; p = []; return { plugins: p }; });", "vite.config.js"), { reason: "its plugins aren't a plain list" });
+  assert.deepEqual(withVitePlugin("export default defineConfig(() => { const p = more(); return { plugins: p }; });", "vite.config.js"), { reason: "its plugins aren't a plain list" });
+  assert.deepEqual(withVitePlugin("export default defineConfig(({ mode }) => { if (mode === 'x') return { plugins: [] }; return { plugins: [a()] }; });", "vite.config.js"), { reason: "its exported config isn't a plain object" });
+  // A return in a function of its own is that function's
+  assert.match(withVitePlugin("export default defineConfig(() => { const f = () => { return 1; }; return { plugins: [a()] }; });", "vite.config.js").text, /plugins: \[a\(\), vibegarden\(\)\]/);
 });
 
 test("init --preview: the plugin's preview mode, switched both ways by init; Next gets the preview route", async (t) => {
