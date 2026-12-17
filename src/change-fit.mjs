@@ -12,12 +12,13 @@ import { LOCKFILES } from "./suite-paths.mjs";
 
 const exec = promisify(execFile);
 export const OTHER_PACKAGES = "This revision uses different dependencies.";
+const CAN = { reason: null, installs: false };
 export const NO_DEV = "This revision has no supported Vite or Next dev command.";
 // What its dev command runs: "vite", "next", or undefined
 export const devOf = (pkg) => /^\s*(vite|next)(?=\s|$)/.exec(pkg?.scripts?.dev ?? "")?.[1];
 
 // packages: whether a version's own may be installed (change-packages.mjs),
-// so that others than those here don't stop it
+// so that others than those here don't stop it: it then installs them first
 export function createFit({ repo, app, out, packages = false }) {
   const folders = [...new Set(["", app ?? ""])], at = (folder, name) => (folder ? `${folder.replace(/\/$/, "")}/${name}` : name);
   const files = folders.flatMap((folder) => ["package.json", ...LOCKFILES.map(([name]) => name)].map((name) => at(folder, name)));
@@ -45,14 +46,14 @@ export function createFit({ repo, app, out, packages = false }) {
     const pkg = await textOf(has.get(at(app ?? "", "package.json")));
     let dev;
     try { dev = devOf(JSON.parse(String(pkg))); } catch {}
-    if (!dev) return NO_DEV;
-    if (packages) return null;
+    if (!dev) return { reason: NO_DEV, installs: false };
     for (const folder of folders) {
-      if (!await samePackages(join(repo, folder), (name) => textOf(has.get(at(folder, name))))) return OTHER_PACKAGES;
+      if (!await samePackages(join(repo, folder), (name) => textOf(has.get(at(folder, name))))) return { reason: packages ? null : OTHER_PACKAGES, installs: packages };
     }
-    return null;
+    return CAN;
   }
-  // Why it can't be opened, or null: it can, or only trying will tell.
+  // reason: why it can't be opened, or null: it can, or only trying will tell.
+  // installs: whether its own packages are installed for it.
   // setup: the packages here now (setupPrint). Versions alike in these files
   // are judged once
   return async function fit(version, setup) {
@@ -64,6 +65,6 @@ export function createFit({ repo, app, out, packages = false }) {
         asked.catch(() => known.delete(key));
       }
       return await known.get(key);
-    } catch { return null; }
+    } catch { return CAN; }
   };
 }

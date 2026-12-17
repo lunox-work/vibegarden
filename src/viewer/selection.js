@@ -1,20 +1,21 @@
 // ---------- Selection -------------------------------------------------------------------------
 // Choosing a page opens it: its picture in the main view, Details beside it
-function choose(id, { during = null, change = null } = {}) {
+// page: one in no tree today, opened from Changes (removedPage, ready.js)
+function choose(id, { during = null, change = null, page = null } = {}) {
   // Nothing to show of it yet (ready.js)
   if (!change && arriving(model?.info?.get(id))) return;
   // The tree owns its enter animation. Moving between open pages uses the
   // frame and Details view transitions.
   const transition = mode === "tree" ? (run) => run() : morph;
-  transition(() => { during?.(); go(id, change); });
+  transition(() => { during?.(); go(id, change, page); });
 }
-function go(id, change = null) {
+function go(id, change = null, page = null) {
   // A page off the open stone: back on the whole tree to open it
-  if (bedOpen && model && !inOpenBed(model.info.get(id))) dropBed({ cam: true });
-  if (!model || model.empty || !model.byId.has(id)) return;
-  replay = buildReplay(id);
+  if (bedOpen && model && (page || !inOpenBed(model.info.get(id)))) dropBed({ cam: true });
+  if (!model || model.empty || !(page || model.byId.has(id))) return;
+  replay = buildReplay(id, page);
   if (change) replay.change = change;
-  select(id);
+  select(page ? null : id);
   setMode("replay");
   noteAddress(true);
   renderReplay();

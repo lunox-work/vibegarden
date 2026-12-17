@@ -41,7 +41,10 @@ async function addWorktree(repo, copy, rev) {
 export async function comparisonVersions(repo, recipe) {
   if (recipe?.commit && hash.test(recipe.commit)) {
     const parent = await git(repo, "rev-parse", "--verify", `${recipe.commit}^1`).then(({ stdout }) => stdout.trim(), () => null);
-    return { before: parent ? { rev: parent } : { reason: "There was no earlier commit." }, after: { rev: recipe.commit } };
+    if (parent) return { before: { rev: parent }, after: { rev: recipe.commit } };
+    // A shallow copy ends at a commit that has a parent all the same
+    const cut = await git(repo, "cat-file", "commit", recipe.commit).then(({ stdout }) => /^parent /m.test(stdout.split("\n\n")[0]), () => true);
+    return { before: cut ? { reason: "The commit before it isn’t in this copy of the repository." } : { reason: "There was no earlier commit.", first: true }, after: { rev: recipe.commit } };
   }
   if (recipe?.base && hash.test(recipe.base)) return {
     before: { rev: recipe.base, files: recipe.before }, after: { rev: recipe.base, files: recipe.files },

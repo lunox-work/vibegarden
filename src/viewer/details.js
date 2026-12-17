@@ -194,6 +194,11 @@ function reachedText(node) {
 }
 
 function renderPage(wrap, node) {
+  if (node.removed) {
+    head(wrap, node.label);
+    wrap.append(el("p", "reason", "Not in your app today."));
+    return;
+  }
   const pending = node.status !== "observed";
   head(wrap, node.label, pending ? "missing" : "observed", pending ? "Pending" : null);
   wrap.append(el("p", "reason", PAGE_SENTENCE[node.status] ?? node.status));

@@ -1,7 +1,8 @@
 // The packages an old version of the app ran with, where they aren't those
 // installed now: installed from that version's own lockfile, to the letter,
-// into the output folder. Only when asked for (VIBEGARDEN_OLD_PACKAGES=1): it
-// downloads from the app's registry. No package's install script ever runs.
+// into the output folder. It downloads from the app's registry
+// (VIBEGARDEN_OLD_PACKAGES=0 turns it off). No package's install script ever
+// runs.
 // Spec: docs/specs/2026-12-16-old-packages-design.md
 import { cp, mkdir, readFile, readdir, rm, stat, statfs } from "node:fs/promises";
 import { join } from "node:path";

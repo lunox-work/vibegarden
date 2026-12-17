@@ -10,6 +10,7 @@ const CHANGED_WORDS = {
   progress: (done, total) => `Signed in. Opening the changes that needed it again: ${done} of ${total}…`,
   other: "Opening the other version…",
   looking: "Looking for what changed…",
+  kind: { new: "New page", gone: "Page removed" },
   same: "No visible changes: this page looks the same before and after.",
   unsure: "No visible changes seen. Some of this page couldn’t be seen, so a change there may be missing here.",
   as: { sketch: () => "Opened without a sign-in: the page as built, with none of your data.", visitor: () => "Opened as a visitor.", signin: (user) => `Opened with ${user}’s sign-in.` },
@@ -124,7 +125,7 @@ function renderChangedPage() {
     grid.append(side);
   }
   const put = (name, side, viewport) => {
-    const figure = changeSide(name === "before" ? "Before" : "After", side, viewport, user);
+    const figure = changeSide(name === "before" ? "Before" : "After", side, viewport, user, change.role !== "guest");
     figures[name].replaceWith(figure);
     figures[name] = figure;
   };
@@ -132,11 +133,11 @@ function renderChangedPage() {
   askInParts(`${LIVE.compare.url}?${query}`, { "X-Vibegarden-Compare": LIVE.compare.token }, (part) => {
     if (!frame.isConnected) return;
     for (const name of ["before", "after"]) if (part[name]) put(name, part[name], part.viewport);
-    message.textContent = grid.querySelector(".waiting") ? CHANGED_WORDS.other : CHANGED_WORDS.looking;
+    message.textContent = CHANGED_WORDS.kind[part.kind] ?? (grid.querySelector(".waiting") ? CHANGED_WORDS.other : CHANGED_WORDS.looking);
   })
     .then(({ ok, body }) => {
       if (!ok) throw new Error();
-      const { before, after, viewport, boxes, alike } = body, sides = { before, after };
+      const { before, after, viewport, boxes, alike, kind } = body, sides = { before, after };
       if (!frame.isConnected) return;
       // Nothing to outline, known only now that both are in: no before and
       // after, only the page
@@ -150,10 +151,10 @@ function renderChangedPage() {
       }
       // Its HTML came before, and stands
       const there = (side) => side.html || side.shown;
-      message.textContent = there(before) && there(after)
+      message.textContent = CHANGED_WORDS.kind[kind] ?? (there(before) && there(after)
         ? boxes === null ? "The visible changes couldn’t be highlighted."
           : boxes.length ? "Outlines show the visible changes." : "No visible changes in this view."
-        : "Both versions must open to highlight visible changes.";
+        : "Both versions must open to highlight visible changes.");
       const actions = changedActions(change, [before, after]);
       if (actions) grid.before(actions);
       changedSay();
@@ -183,11 +184,20 @@ function showFirstMark(frame) {
     frame.scrollTo({ top: at.top - pane.top - pane.height / 4, behavior: matchMedia("(prefers-reduced-motion:reduce)").matches ? "auto" : "smooth" });
   }));
 }
-function changeSide(label, side, viewport, user) {
+// signedIn: the side beside it has a line on how it was opened
+function changeSide(label, side, viewport, user, signedIn) {
   const figure = el("figure", "changed-side");
   const caption = el("figcaption", null, label);
   if (side.revision) caption.append(el("code", null, side.revision));
   figure.append(caption);
+  // The page isn't in this version: an empty frame in its place
+  if (side.absent) {
+    if (signedIn) figure.append(el("p", "changed-message", "\u00a0"));
+    const empty = el("div", "changed-window absent");
+    empty.append(el("p", null, side.reason));
+    figure.append(empty);
+    return figure;
+  }
   if (side.as && (side.html || side.as === "signin")) figure.append(el("p", "changed-message", CHANGED_WORDS.as[side.as](user)));
   if (!side.html) {
     figure.append(el("p", "changed-message", side.reason));

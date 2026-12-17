@@ -23,8 +23,8 @@ function sizedShot(n) {
 const baseOf = (g) => String(g.baseUrl ?? "").replace(/\/$/, "").replace(/^https?:\/\//, "");
 let base = baseOf(graph);
 const urlOf = (path) => base + (path === "/" && base ? "" : path);
-function buildReplay(id) {
-  const page = pageOfNode(model.byId.get(id));
+function buildReplay(id, removed = null) {
+  const page = removed ?? pageOfNode(model.byId.get(id));
   liveFrameReset();
   return { target: page, steps: [{ node: page, page }], i: 0 };
 }

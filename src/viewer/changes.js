@@ -89,7 +89,7 @@ function clearChanges() {
 // before and after or in how the app behaves, and those that still may
 // (ready.js). A question, a dependency bump, a change that looks the same or
 // whose versions can't be opened here is left out
-const changedPages = (c) => [...new Set([...(c.pages ?? []), ...(c.pagesBehind ?? [])])];
+const changedPages = (c) => [...new Set([...(c.pages ?? []), ...(c.pagesBehind ?? []), ...Object.values(compared?.pages[c.id] ?? {}).flatMap((at) => Object.keys(at))])];
 const listedChanges = () => (graph.changes ?? []).filter(changeState);
 
 // The day a change is under: "Today", "Yesterday", "Tuesday", "25 August"
@@ -134,7 +134,7 @@ function renderChanges({ fly = true } = {}) {
   const list = changeBehavior ? entries.filter((c) => c.behavior?.some((item) => item.id === changeBehavior)) : entries;
   changesDay = dayOf(Date.now());
   const { rows: soFar, older } = changesSoFar(list);
-  const keyOf = (c) => `${c.id}|${c.at}|${c.label ?? c.text}|${c.landed ?? ""}|${c.uncommitted ?? ""}|${c.pages ?? ""}|${c.pagesBehind ?? ""}|${c.behavior?.map((item) => item.key) ?? ""}|${changeComing(c) ? "coming" : changedPages(c).map((path) => `${changedPageState(c, path)} ${pageForChange(path)?.label}`)}|${changedBehavior(c)}`;
+  const keyOf = (c) => `${c.id}|${c.at}|${c.label ?? c.text}|${c.landed ?? ""}|${c.uncommitted ?? ""}|${c.pages ?? ""}|${c.pagesBehind ?? ""}|${c.behavior?.map((item) => item.key) ?? ""}|${changeComing(c) ? "coming" : changedPages(c).map((path) => `${changedPageState(c, path)} ${changedKind(c, path)} ${pageForChange(path)?.label}`)}|${changedBehavior(c)}`;
   const keys = new Map(soFar.map((c) => [c, keyOf(c)]));
   const key = [changesDay, changeBehavior, awaitsChanges(), older, ...keys.values()].join("\n");
   if (key !== changesKey) {
@@ -235,6 +235,8 @@ function changeTime(c) {
 
 const CHIPS = 3;
 const UNSURE = "Some of it couldn’t be seen, so a change there may be missing here.";
+// On the button of a page the change brought or took away
+const CHIP_KIND = { new: "New", gone: "Removed" };
 // A page it changed, as a button: a click opens it before and after
 const SPLIT = '<svg viewBox="0 0 16 12" aria-hidden="true"><rect x=".75" y=".75" width="14.5" height="10.5" rx="2"/><path d="M8 .75h5.25a2 2 0 0 1 2 2v6.5a2 2 0 0 1-2 2H8z"/></svg>';
 function pageChip(c, path) {
@@ -255,10 +257,12 @@ function pageChip(c, path) {
   if (LIVE?.compare) chip.innerHTML = SPLIT;
   else chip.classList.add("plain");
   chip.append(name);
+  const kind = changedKind(c, path);
+  if (kind) chip.append(el("span", "change-chip-kind", CHIP_KIND[kind]));
   chip.title = `${seeWords()}: ${path}`;
-  chip.setAttribute("aria-label", `${n.label}: ${seeWords().toLowerCase()}`);
+  chip.setAttribute("aria-label", `${n?.label ?? path}${kind ? `, ${CHANGED_WORDS.kind[kind].toLowerCase()}` : ""}: ${seeWords().toLowerCase()}`);
   // In the journey open when it is clicked, not when the list was drawn
-  chip.onclick = () => openChangedPage(changedNode(c, path) ?? n, c);
+  chip.onclick = () => openChangedPage(changedNode(c, path) ?? removedPage(c, path) ?? n, c);
   chip.onpointerenter = () => lightChangedPage(path);
   chip.onpointerleave = () => lightChangedPage(null);
   return chip;
@@ -425,7 +429,7 @@ function openChangedPage(n, change) {
   lightChangedPage(null);
   if (narrow()) openPanel("changesPanel", false);
   if (n.role && n.role !== role) setRole(n.role);
-  choose(n.id, LIVE?.compare ? { change: { id: change.id, path: n.path, role: n.role } } : {});
+  choose(n.id, LIVE?.compare ? { change: { id: change.id, path: n.path, role: n.role }, ...(n.removed ? { page: n } : {}) } : {});
 }
 
 // The box for the next prompt, at the foot of the list. Sending is not

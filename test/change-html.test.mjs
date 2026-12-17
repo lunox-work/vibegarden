@@ -117,7 +117,7 @@ if (command === "ci") {
 `;
 const withVite = (vite, lock = vite) => ({ "package.json": JSON.stringify({ scripts: { dev: "vite" }, devDependencies: { vite } }), "package-lock.json": JSON.stringify({ vite: lock }) });
 
-test("an old version's own packages are installed when asked for, once, with no script run, and cleared after", async (t) => {
+test("an old version's own packages are installed unless turned off, once, with no script run, and cleared after", async (t) => {
   const bin = await tempFolder(t, "fake-npm", { npm: NPM }), log = join(bin, "log");
   await chmod(join(bin, "npm"), 0o755);
   const was = { PATH: process.env.PATH, TEST_NPM_LOG: process.env.TEST_NPM_LOG, TEST_VITE: process.env.TEST_VITE };
@@ -342,6 +342,35 @@ test("a change no page shows is listed once an example of it comes out otherwise
   assert.deepEqual(await row(a).locator(".change-chip").allInnerTexts(), ["Behaviour"]);
   assert.equal(await row(b).count(), 0);
   assert.equal(await page.locator(".change-coming").count(), 0);
+});
+
+test("a page that came or went with a change says so on its button and over its frames, and a removed one opens from Changes alone", async (t) => {
+  const { changes, roles } = withChanges(sampleGraph()), [first, second] = changes.filter((c) => c.pages?.length), all = readyBut(changes, roles, { going: false });
+  const path = first.pages[0], blank = (reason) => ({ reason, absent: true });
+  // New for everyone, and only a signed-in user gets in
+  for (const [name, at] of Object.entries(all.pages[first.id])) at[path] = name === "guest" ? "none" : "new";
+  for (const at of Object.values(all.pages[second.id])) at["/old-plans"] = "gone";
+  const { page, asked } = await viewer(t, (n, query) => (query.get("path") === path
+    ? { ...shown, kind: "new", before: blank("Didn’t exist yet"), boxes: null } : { ...shown, kind: "gone", before: { html: "<p>Old" }, after: blank("No longer a page"), boxes: null }), all);
+  await page.evaluate(() => vibegardenTest.setRole("guest"));
+  if (!(await page.locator("#changesPanel").evaluate((p) => p.classList.contains("open")))) await page.locator("#changesToggle").click();
+  const row = (c) => page.locator(`#changesList .change[data-id="${c.id}"]`), frame = page.locator(".changed-page");
+  await row(second).getByRole("button", { name: "/old-plans, page removed: see before and after" }).click();
+  await frame.getByText("Page removed", { exact: true }).waitFor();
+  assert.equal(await frame.locator(".changed-side").last().locator(".absent").innerText(), "No longer a page");
+  assert.equal(await frame.locator("iframe").count(), 1);
+  assert.deepEqual(asked.change, { id: second.id, path: "/old-plans", role: "guest" });
+  assert.equal(await page.locator("#replayTitle").innerText(), "/old-plans");
+  // A newer tree doesn't have it either, and it stays open
+  await page.evaluate((graph) => vibegardenTest.receive({ stage: null, notice: null, graph }), { ...withChanges(sampleGraph()), firstCommitDate: "2026-11-19" });
+  assert.equal(await frame.count(), 1);
+  await page.goBack();
+  await page.waitForFunction(() => document.querySelector(".app").dataset.mode === "tree");
+
+  await row(first).getByRole("button", { name: /, new page: see before and after$/ }).first().click();
+  await frame.getByText("New page", { exact: true }).waitFor();
+  assert.equal(await frame.locator(".changed-side").first().locator(".absent").innerText(), "Didn’t exist yet");
+  assert.equal(await page.evaluate(() => vibegardenTest.role), "member");
 });
 
 test("a long page shows whole, beside the other, and opens at the first place it changed", async (t) => {

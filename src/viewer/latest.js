@@ -43,7 +43,7 @@ function renderLatest() {
   }
   box.hidden = !on;
   if (!on) return;
-  const key = `${c.id}|${c.at}|${openPages(c)}|${fresh > 0}|${role}`;
+  const key = `${c.id}|${c.at}|${openPages(c).map((path) => [path, changedKind(c, path)])}|${fresh > 0}|${role}`;
   if (key === latestKey) return;
   latestKey = key;
   box.classList.toggle("quiet", !fresh);
@@ -59,7 +59,8 @@ function latestParts(c, quiet) {
   const ago = el("span", "ago", agoText(c.at));
   ago.dataset.at = c.at;
   ago.dataset.bare = "";
-  const say = el("p", "last-say", quiet ? `${makerOf(c)} edited ` : "Edited ");
+  const kinds = new Set(paths.map((path) => changedKind(c, path))), did = kinds.size > 1 ? "Edited" : { new: "Added", gone: "Removed" }[[...kinds][0]] ?? "Edited";
+  const say = el("p", "last-say", quiet ? `${makerOf(c)} ${did.toLowerCase()} ` : `${did} `);
   const named = paths.length > 2 ? paths.slice(0, 1) : paths;
   named.forEach((path, i) => {
     if (i) say.append(" and ");
@@ -93,7 +94,7 @@ function latestParts(c, quiet) {
 }
 function openLatest(c, path) {
   markChangesSeen();
-  const n = changedNode(c, path);
+  const n = changedNode(c, path) ?? removedPage(c, path);
   if (n) openChangedPage(n, c);
   else { openChange(c.id); openChanges(true); }
 }

@@ -75,8 +75,9 @@ const atRest = (page) => page.evaluate(async () => {
 }).catch(() => {});
 
 // as: how the page is opened ("sketch", "visitor", "signin"; null for a
-// visitor's own). away(): where the app tried to send the browser, off itself
-async function freeze(page, address, at, { as = null, dir = null, away = () => null } = {}) {
+// visitor's own). away(): where the app tried to send the browser, off itself.
+// frozen(): called just before what it shows is copied
+async function freeze(page, address, at, { as = null, dir = null, away = () => null, frozen = () => {} } = {}) {
   const assets = new Map(), kept = new Map(), receiving = [], asked = new Set(), own = new URL(address).origin;
   page.on("request", (request) => { if (request.url().startsWith(`${own}/`)) asked.add(request.url().split("?")[0]); });
   page.on("response", (response) => {
@@ -149,6 +150,7 @@ async function freeze(page, address, at, { as = null, dir = null, away = () => n
     tall: document.documentElement.scrollHeight,
     inner: [...document.querySelectorAll("body, body *")].some((e) => e.scrollHeight > e.clientHeight + 8 && e.clientHeight > innerHeight / 2 && e.clientWidth > innerWidth / 3 && /auto|scroll/.test(getComputedStyle(e).overflowY) && e !== document.scrollingElement),
   }));
+  frozen();
   const drawn = await page.evaluate(() => {
     // Nothing of the page's runs from here to the copy
     for (const [element, keys] of window.__vibegardenEndless ?? []) for (const key of keys) element.style.removeProperty(key);
@@ -272,8 +274,8 @@ export const versionAt = async (url, dir, framework = null) => ({ url, dir, fram
 
 // One page of a running version, as { html, assets, asked, as, height, cut,
 // partial } or { reason, as, signin, retry }. cut: not all of it is in the
-// picture; partial: some of its data didn't load, so it may show an error
-// where a change would be. reads: the requests that read through POST
+// picture; partial: some of its data didn't load, or hadn't when it was
+// frozen, so it may show an error or "Loading" where a change would be. reads: the requests that read through POST
 // (settings.reads), the only ones let through that aren't a GET. role "guest" for a visitor; held: a saved sign-in to open
 // it with, else it is opened without one. outside(): what it asks of other
 // sites (change-outside.mjs)
@@ -283,13 +285,16 @@ export async function capture(browser, { url, dir, standIn }, { address, at, rol
   const as = role === "guest" ? null : held ? "signin" : stand ? "sketch" : "visitor";
   const opened = as ? { as } : {};
   let context = null, left = null, partial = false;
+  // Asked for and not answered yet. A stream that has begun to answer has
+  const unanswered = new Set();
   const isRead = readMatcher(reads), data = (request) => ["fetch", "xhr"].includes(request.resourceType()) && !isTracker(new URL(request.url()));
   try {
     context = await browser.newContext({ ...contextOptions(), viewport });
     await guardWrites(context, { reads }, { blocked: [] });
+    context.on("request", (request) => { if (data(request)) unanswered.add(request); });
     // One the page gave up itself, or the browser was kept from, says nothing here
-    context.on("requestfailed", (request) => { if (data(request) && !/ERR_ABORTED|BLOCKED_BY_CLIENT/.test(request.failure()?.errorText ?? "")) partial = true; });
-    context.on("response", (response) => { if (response.status() >= 500 && data(response.request())) partial = true; });
+    context.on("requestfailed", (request) => { unanswered.delete(request); if (data(request) && !/ERR_ABORTED|BLOCKED_BY_CLIENT/.test(request.failure()?.errorText ?? "")) partial = true; });
+    context.on("response", (response) => { unanswered.delete(response.request()); if (response.status() >= 500 && data(response.request())) partial = true; });
     if (held) await holdSignin(context, url, held);
     await context.route("**/*", async (route) => {
       const request = route.request(), target = new URL(request.url());
@@ -307,7 +312,7 @@ export async function capture(browser, { url, dir, standIn }, { address, at, rol
       await context.route((target) => target.origin === url.origin && target.pathname === stand.url && !target.search.includes("vibegarden-real"),
         (route) => route.fulfill({ status: 200, contentType: "text/javascript", body }));
     }
-    const side = await freeze(await context.newPage(), new URL(address, url).href, at, { as, dir, away: () => left });
+    const side = await freeze(await context.newPage(), new URL(address, url).href, at, { as, dir, away: () => left, frozen: () => { if (unanswered.size) partial = true; } });
     return { ...side, ...(partial ? { partial } : {}), ...opened };
   } catch (error) {
     return { ...opened, ...whyNot(error) };

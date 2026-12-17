@@ -12,21 +12,33 @@ const arriving = (n) => !!n?.page.coming;
 // A page a change touched with nothing to outline has no before and after
 // ("same", "unsure": alike in src/change-html.mjs). Where it looks alike in
 // the open journey and changed in another, that journey's is the one to open
-const ALIKE = ["same", "unsure"];
+const ALIKE = ["same", "unsure"], KINDS = ["new", "gone"];
+// The journeys, the open one first, where the host says one of these of it
+const journeysSaying = (c, path, states) => [role, ...journeyOrder(graph.roles).map((r) => r.name)].filter((name) => states.includes(compared?.pages[c.id]?.[name]?.[path]));
 function changedNode(c, path) {
-  const n = pageForChange(path), at = compared?.pages[c.id];
-  if (!n || !ALIKE.includes(at?.[n.role]?.[path])) return n;
-  const r = journeyOrder(graph.roles).find((x) => at[x.name]?.[path] === "ready");
-  return (r && graph.nodes.find((x) => x.type === "page" && x.role === r.name && x.path === path)) ?? n;
+  const n = pageForChange(path), state = n && compared?.pages[c.id]?.[n.role]?.[path];
+  // One that is new is new for everyone: where this journey can't open it,
+  // it opens in one that can
+  const [other] = ALIKE.includes(state) ? journeysSaying(c, path, ["ready", ...KINDS]) : state === "none" ? journeysSaying(c, path, KINDS) : [];
+  return (other && graph.nodes.find((x) => x.type === "page" && x.role === other && x.path === path)) ?? n;
+}
+// "new" or "gone": the page came or went with the change (src/change-routes.mjs)
+const changedKind = (c, path) => { const [name] = journeysSaying(c, path, KINDS); return name ? compared.pages[c.id][name][path] : null; };
+// A page that is in no tree today, as the page view holds one: it is in the
+// version of the app that had it, and opens from Changes alone
+function removedPage(c, path) {
+  const [name] = journeysSaying(c, path, ["ready", "signin", ...KINDS]);
+  return name && !pageForChange(path) ? { id: `removed:${name}:${path}`, type: "page", role: name, path, label: path, status: "source-only", evidence: [], removed: true } : null;
 }
 // A changed page in the list: "open", a button; "coming"; "same", "unsure"
 // and "none" (a version of it can't be opened), left out; "gone", no longer a
-// page of the app, named and no button. With no comparisons taken beforehand
+// page of the app, named and no button, unless the change brought it or took
+// it away: the version that had it opens. With no comparisons taken beforehand
 // (a saved garden, a host that can't) every page is a button, taken as it is
 // opened
 function changedPageState(c, path) {
   const n = changedNode(c, path);
-  if (!n) return "gone";
+  if (!n) return removedPage(c, path) ? "open" : journeysSaying(c, path, ["none", ...ALIKE]).length ? "none" : "gone";
   if (!LIVE?.compare || !compared) return "open";
   const at = compared.pages[c.id]?.[n.role]?.[path];
   return at === "none" || ALIKE.includes(at) ? at : !at && compared.going ? "coming" : "open";

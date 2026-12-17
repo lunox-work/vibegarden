@@ -120,7 +120,7 @@ async function history(t, steps, more = {}) {
     const open = async (id, path) => (await api.compare({ header: api.token, search: new URLSearchParams({ id, path, role: "guest" }), graph })).body;
     return { out, open, asked: (await readFile(asked, "utf8")).split("\n").filter(Boolean) };
   };
-  return { run };
+  return { run, repo };
 }
 const pagesAsked = (asked) => asked.filter((url) => /^\/src\/(?:home|orders)\.js$/.test(url)).length;
 
@@ -218,7 +218,7 @@ test("a change one of whose versions can't be opened here is never started, and 
     { "src/main.js": page(2), "package.json": pkg(5), "package-lock.json": lock(5) }, { "src/main.js": page(3) },
   ]);
   let api;
-  const { asked, open } = await run({ before: (made) => { api = made; } });
+  const { asked, open } = await run({ packages: null, before: (made) => { api = made; } });
   assert.equal(asked.filter((line) => /^(?:cold|warm)$/.test(line)).length, 2, "the two versions of the newest change");
   assert.deepEqual(api.comparisons, { going: false, pages: { c0: { guest: { "/": "ready", "/orders": "ready" } }, c1: { guest: { "/": "none", "/orders": "none" } } } });
   // Opened all the same (an address kept), it says why, with the side that opens
@@ -257,4 +257,23 @@ test("the changes on the person's screen are taken first", async (t) => {
   assert.match(order((await run({ lanes: 1 })).asked), /^(?:34|43)/);
   const { asked } = await run({ lanes: 1, before: (api) => api.compare({ header: api.token, search: new URLSearchParams({ first: "c2", role: "guest" }) }) });
   assert.match(order(asked), /^(?:12|21)/);
+});
+
+test("what opens with the packages here is taken before anything is installed, and installs leave a place free", async (t) => {
+  const step = (n, pkg) => ({ "src/main.js": `await import("/src/n${n}.js").catch(() => {}); document.body.textContent = ${n};`, "package.json": JSON.stringify({ scripts: { dev: "vite" }, devDependencies: { vite: String(pkg) } }), "package-lock.json": `{"lockfileVersion":3,"n":${pkg}}` });
+  // The two before the last ran with others than those installed
+  const { run, repo } = await history(t, [step(1, 5), step(2, 5), step(3, 6), step(4, 7), step(5, 5)]);
+  let running = 0, most = 0;
+  const taken = [];
+  const packages = {
+    async take(from) { running++; most = Math.max(most, running); taken.push(from); await new Promise((done) => setTimeout(done, 300)); return { modules: join(repo, "node_modules"), release: async () => { running--; } }; },
+    clear: async () => {},
+  };
+  let api;
+  const { asked } = await run({ lanes: 1, packages, before: async (made) => { api = made; } });
+  const order = asked.filter((url) => /^\/src\/n\d/.test(url)).map((url) => url[6]).filter((n, i, all) => all.indexOf(n) === i).join("");
+  assert.match(order, /^(?:12|21)/);
+  assert.equal(taken.length, 2);
+  assert.equal(most, 1);
+  assert.deepEqual(new Set(Object.values(api.comparisons.pages).flatMap((at) => Object.values(at.guest))), new Set(["ready"]));
 });
