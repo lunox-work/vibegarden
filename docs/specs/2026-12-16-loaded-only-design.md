@@ -3,6 +3,7 @@
 Status: built 16 December 2026 (unreleased).
 Since then: a page that looks alike and follows another rule, read from the code, is a button too (`"rule"` in `comparisons`), and a change whose only news is a rule is listed ([named changes](2026-12-16-named-changes-design.md)).
 Since then: a version's own packages are installed unless `VIBEGARDEN_OLD_PACKAGES=0`, a page the change added or removed is a button that says so (`"new"`, `"gone"` in `comparisons`), and a page whose data was still on its way counts as "unsure" ([named changes](2026-12-16-named-changes-design.md)).
+Since then (17 December 2026): a changed page is a button only once the host has settled it. One it hasn't is a grey shape while `going`, and is left out once the index stops short of it, where it had been a button taken as it was opened. An open page's History follows the same rule: a change on its way is its grey shape, and one with nothing to open (alike, or a version that can't be opened) is its words with no button (`comparedState`, `storyState` in `src/viewer/ready.js`). Opening a page's History has the index take the commits inside merges on that page, on that page alone (`histories`, `pageChanges` in `src/visual-history.mjs`), and `VIBEGARDEN_COMPARE=0` no longer turns the index off.
 
 A person opening a garden that is still growing could click a change whose before and after wasn't ready, or a page with no picture yet, and land on a page with nothing in it. Now the list and the tree offer only what is in. What is on its way keeps its place as a grey shape, with no words and nothing to click. The newest comes first.
 
@@ -21,7 +22,7 @@ A person opening a garden that is still growing could click a change whose befor
 
 The picture on the newest change is today's, so it is there only where no newer change may have moved the page, listed or not (`newestOpen`).
 
-The host says which are in: `comparisons` on the stream and in the page, `{ going, pages: { change: { journey: { path: "ready" | "same" | "unsure" | "signin" | "none" } } }, behavior: { going, states: { example: "changed" | "same" | "unavailable" } } }`. `going` is true while more may come. It is null where nothing is taken beforehand (`VIBEGARDEN_COMPARE=0`, no browser, the app not answering, another process at the index). Every page is a button then, taken as it is opened, as before.
+The host says which are in: `comparisons` on the stream and in the page, `{ going, pages: { change: { journey: { path: "ready" | "same" | "unsure" | "signin" | "none" } } }, behavior: { going, states: { example: "changed" | "same" | "unavailable" } } }`. `going` is true while more may come. It is null where nothing can be taken beforehand (no browser, the app not answering, another process at the index). Every page is a button then, taken as it is opened, as before.
 
 The index takes first what the list would open: a page the journey on screen doesn't have counts in the first journey that has it.
 

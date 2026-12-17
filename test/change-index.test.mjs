@@ -83,6 +83,25 @@ test("the index takes every page of every change before it is opened, the same e
   assert.ok(told.slice(before).every((at) => at === null), "an index already whole says nothing");
 });
 
+test("a commit inside a merge is taken for the page whose own history was opened, on that page alone", async (t) => {
+  const { repo, entry } = await site(t, { "src/main.js": restless("Old") }, { "src/main.js": restless("New") });
+  const out = await tempFolder(t, "index-inside", {}), inside = { ...entry, id: "inside" }, asked = [];
+  const graph = { roles: [{ name: "guest" }], nodes: ["/", "/account", "/orders"].map((path) => ({ type: "page", role: "guest", path })) };
+  const api = createVisualHistory({ repo, out, history: async () => ({ changes: [] }), pageChanges: async (path) => { asked.push(path); return path === "/account" ? [inside] : []; } });
+  t.after(() => api.close());
+  await api.index(graph);
+  assert.deepEqual(api.comparisons.pages, {}, "no page's history open: nothing of it");
+  assert.deepEqual(asked, []);
+  // The person opens /account's history: the index takes its commits too
+  await api.compare({ header: api.token, search: new URLSearchParams({ first: "inside", path: "/account", role: "guest" }), graph });
+  assert.equal(api.comparisons.going, true, "said to be on its way at once");
+  await api.index(graph);
+  assert.deepEqual(api.comparisons.pages, { inside: { guest: { "/account": "ready" } } });
+  // Kept: it is taken again as the history moves
+  await api.index({ ...graph });
+  assert.deepEqual(api.comparisons.pages, { inside: { guest: { "/account": "ready" } } });
+});
+
 test("an index cleared part way stops, forgets what it kept, and takes every page again", async (t) => {
   const { repo, entry } = await site(t, { "src/main.js": main("Old", false) }, { "src/main.js": main("New", false) });
   const graph = { roles: [{ name: "guest" }], nodes: ["/", "/orders"].map((path) => ({ type: "page", role: "guest", path })) };

@@ -1,6 +1,7 @@
 # Behaviour history
 
 Status: built 16 December 2026 (unreleased).
+Since then: the index is always on, and `VIBEGARDEN_COMPARE=0` no longer turns it off ([only what has loaded](2026-12-16-loaded-only-design.md)).
 Since then (17 December 2026): the code calls this the logic history (`src/logic-history.mjs`). The setting is still `settings.behavior`, the folder `behavior/`, and people still read **Behaviour**.
 Since then: examples also run in the background, several at once, and an answer comes in parts ([Ready and as it comes](#ready-and-as-it-comes)).
 Since then: they run beside the before and after index, and a change with no page to show is listed only where an example comes out otherwise ([only what has loaded](2026-12-16-loaded-only-design.md)).

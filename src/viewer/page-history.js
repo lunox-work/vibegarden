@@ -141,27 +141,34 @@ function storyWhere(c) {
   if (files.length) return c.labelFrom === "files" ? null : `in ${namesOf(files)}`;
   return parts.length ? `in the ${parts[0].name} ${parts[0].kind === "table" ? "table" : "function"}` : null;
 }
+// The row's one item: a button where its before and after is in, else words
+// alone. Nothing opens onto a comparison still to be taken (ready.js)
+function storyItem(c) {
+  const open = storyState(c) === "open", item = el(open ? "button" : "div", open ? "story-item" : "story-item still");
+  if (open) { item.type = "button"; item.onclick = () => pickChange(c); }
+  item.title = LIVE?.visual && open ? seeWords() : changeDate(c);
+  return { item, open: open && !!LIVE?.visual };
+}
 // A change, all of it one button: who, what it says, where, and when, as a
-// card in Changes has them. Before and after is the mark its page buttons have
+// card in Changes has them. Before and after is the mark its page buttons have.
+// One whose before and after is on its way is its grey shape
 function storyChange(li, c) {
   const made = historyShown.data.created && c === historyShown.data.changes[0], prompt = c.kind === "prompt";
+  if (storyState(c) === "coming") return comingRow(c.id, prompt);
   li.classList.add("story-row");
   li.classList.toggle("prompt", prompt);
   li.dataset.id = c.id;
-  const item = el("button", "story-item"), from = el("span", "change-from"), card = el("span", "change-card"), foot = el("span", "change-foot"), where = el("span", "story-where");
-  item.type = "button";
-  item.title = LIVE?.visual ? seeWords() : changeDate(c);
+  const { item, open } = storyItem(c), from = el("span", "change-from"), card = el("span", "change-card"), foot = el("span", "change-foot"), where = el("span", "story-where");
   const words = el("span", prompt ? "change-label prompt-words" : "change-label", storyTitle(c, made));
   from.append(makerMark(makerOf(c)), el("b", null, makerOf(c)));
   if (made) card.append(el("span", "story-name", HISTORY_WORDS.created));
   if (!prompt) card.append(words);
-  if (LIVE?.visual) { const see = el("span", "change-chip story-see"); see.innerHTML = SPLIT; where.append(see); }
-  const said = storyWhere(c) ?? (LIVE?.visual ? HISTORY_WORDS.both : null);
+  if (open) { const see = el("span", "change-chip story-see"); see.innerHTML = SPLIT; where.append(see); }
+  const said = storyWhere(c) ?? (open ? HISTORY_WORDS.both : null);
   if (said) where.append(el("span", "story-in", said));
   foot.append(where, changeTime(c));
   card.append(foot);
   item.append(...(prompt ? [words] : []), from, card);
-  item.onclick = () => pickChange(c);
   li.append(item);
   return li;
 }
@@ -178,18 +185,24 @@ function timelineWanted() {
 }
 function storyNode(c) {
   const first = c === historyShown.data.changes[0], made = first && historyShown.data.created;
-  const li = el("li", "story-row story-node"), item = el("button", "story-item"), dot = el("span", "story-dot"), meta = el("span", "story-meta");
+  const coming = storyState(c) === "coming";
+  const li = el("li", coming ? "story-node story-coming" : "story-row story-node"), { item } = storyItem(c), dot = el("span", "story-dot"), meta = el("span", "story-meta");
   li.classList.toggle("prompt", c.kind === "prompt");
-  li.dataset.id = c.id;
-  item.type = "button";
-  item.title = LIVE?.visual ? seeWords() : changeDate(c);
   dot.setAttribute("aria-hidden", "true");
   item.append(dot);
+  // On its way: its place on the stem, in grey
+  if (coming) {
+    const h = hash(c.id);
+    li.setAttribute("aria-hidden", "true");
+    item.append(comingBar("coming-line", `${58 + (h % 30)}%`), comingBar("coming-line", `${30 + (h % 22)}%`));
+    li.append(item);
+    return li;
+  }
+  li.dataset.id = c.id;
   if (first) item.append(el("span", "story-name", made ? HISTORY_WORDS.created : HISTORY_WORDS.oldest));
   const day = new Date(c.at).toLocaleDateString(undefined, { day: "numeric", month: "short", ...(first ? { year: "numeric" } : {}) });
   [makerOf(c), day, storyWhere(c)].filter(Boolean).forEach((words, i) => { if (i) meta.append(el("span", "mid", " · ")); meta.append(words); });
   item.append(el("span", "story-title", storyTitle(c, made)), meta);
-  item.onclick = () => pickChange(c);
   li.append(item);
   return li;
 }
@@ -258,7 +271,7 @@ function liveRow() {
 }
 function drawHistory(fresh, { follow = true } = {}) {
   const { path, data } = historyShown, { changes } = data, list = $("historyList"), since = $("historySince"), timeline = timelineWanted();
-  const key = JSON.stringify([path, timeline, data.created, dayOf(Date.now()), changes.map((c) => [c.id, c.at, c.uncommitted])]);
+  const key = JSON.stringify([path, timeline, data.created, dayOf(Date.now()), changes.map((c) => [c.id, c.at, c.uncommitted, storyState(c)])]);
   if (key !== historyDrawn) {
     if (!changes.length) sayHistory(replay?.target.removed ? HISTORY_WORDS.gone : HISTORY_WORDS.none);
     else {
@@ -344,12 +357,12 @@ function setupHistory() {
   since.onclick = () => {
     historyFoot.leave();
     list.parentElement.scrollTo({ top: 0, behavior: reduceMotion ? "auto" : "smooth" });
-    list.querySelector(".story-item")?.focus({ preventScroll: true });
+    list.querySelector("button.story-item")?.focus({ preventScroll: true });
   };
   panel.addEventListener("keydown", (e) => {
     const step = { ArrowDown: 1, ArrowUp: -1 }[e.key];
     if (!step || e.metaKey || e.ctrlKey || e.altKey) return;
-    const stops = [...panel.querySelectorAll(".story-item")], at = stops.indexOf(document.activeElement);
+    const stops = [...panel.querySelectorAll("button.story-item")], at = stops.indexOf(document.activeElement);
     if (at < 0 || !stops[at + step]) return;
     e.preventDefault();
     stops[at + step].focus();
