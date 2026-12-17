@@ -1987,25 +1987,32 @@ test("night mode follows the system until chosen, is remembered, and blends the 
 
   // A pixel of the trunk's bark, beside Home's vein down its middle, and the
   // page's background, by day, mid-switch and at night
-  const sample = () => page.evaluate(() => {
+  const SAMPLE = String(() => {
     const m = vibegardenTest.model, p = vibegardenTest.toScreen(m.root.pos.x + m.root.r * 0.75, m.root.pos.y * 0.5), c = document.getElementById("tree");
     const k = c.width / c.clientWidth, px = c.getContext("2d").getImageData(Math.round(p.x * k), Math.round(p.y * k), 1, 1).data;
     return { trunk: [px[0], px[1], px[2]], body: getComputedStyle(document.body).backgroundColor };
-  });
+  }), sample = () => page.evaluate(`(${SAMPLE})()`);
   const lum = ([r, g, b]) => 0.2126 * r + 0.7152 * g + 0.0722 * b;
   const day = await sample();
+  // Sampled on every frame of the switch: at one moment from out here, a busy
+  // computer may already be past it
+  await page.evaluate((take) => {
+    const one = new Function(`return (${take})()`), start = performance.now();
+    window.switching = [];
+    const next = () => { window.switching.push(one()); if (performance.now() - start < 2000) requestAnimationFrame(next); };
+    document.getElementById("theme").addEventListener("click", () => requestAnimationFrame(next), { once: true });
+  }, SAMPLE);
   await page.locator("#theme").click();
-  await page.waitForTimeout(220);
-  const mid = await sample();
-  await page.waitForTimeout(700);
-  const night = await sample();
+  await page.waitForTimeout(920);
+  const night = await sample(), switching = await page.evaluate(() => window.switching);
   assert.deepEqual(await theme(), ["night", "true"]);
   assert.equal(await page.locator("#theme").getAttribute("title"), "Switch to day");
   assert.equal(night.body, "rgb(17, 24, 20)");
   assert.equal(day.body, "rgb(236, 230, 216)");
-  assert.ok(![day.body, night.body].includes(mid.body), `panels blend: ${mid.body}`);
+  const said = (key) => [...new Set(switching.map((s) => String(s[key])))].join(" → ");
+  assert.ok(switching.some((s) => ![day.body, night.body].includes(s.body)), `panels blend: ${said("body")}`);
   assert.ok(lum(night.trunk) > lum(day.trunk), "the trunk is moonlit at night");
-  assert.ok(lum(mid.trunk) > lum(day.trunk) + 2 && lum(mid.trunk) < lum(night.trunk) - 2, `the trunk blends: ${day.trunk} → ${mid.trunk} → ${night.trunk}`);
+  assert.ok(switching.some((s) => lum(s.trunk) > lum(day.trunk) + 2 && lum(s.trunk) < lum(night.trunk) - 2), `the trunk blends: ${day.trunk} → ${said("trunk")} → ${night.trunk}`);
 
   // The choice is kept, and now wins over the system
   await page.reload();

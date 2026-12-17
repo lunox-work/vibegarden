@@ -786,13 +786,14 @@ test("in a real browser: a page is pictured once it is quiet, waiting for what i
   t.after(() => rm(out, { recursive: true, force: true }));
   const took = {}, began = {};
   const got = await takePictures({
-    baseUrl: `http://127.0.0.1:${server.address().port}`, out, routes: [{ path: "/streaming" }, { path: "/slow" }], pagesAtOnce: 1,
-    targets: [{ role: "guest", path: "/streaming", url: "/streaming" }, { role: "guest", path: "/slow", url: "/slow" }],
+    baseUrl: `http://127.0.0.1:${server.address().port}`, out, routes: [{ path: "/slow" }, { path: "/plain" }, { path: "/streaming" }], pagesAtOnce: 1,
+    targets: ["/slow", "/plain", "/streaming"].map((path) => ({ role: "guest", path, url: path })),
     onTaking: ({ path }) => { if (path) began[path] = Date.now(); }, onPicture: (e) => { took[e.path] = Date.now() - began[e.path]; },
   });
   const by = Object.fromEntries(got.map((e) => [e.path, e]));
   assert.equal(by["/streaming"].status, "captured");
-  assert.ok(took["/streaming"] < 1700, `the open connections don't hold the picture to the 2 s limit (${took["/streaming"]} ms)`);
+  // Against a page with none of them, since a busy computer is slow at both
+  assert.ok(took["/streaming"] < took["/plain"] + 1000, `the open connections don't hold the picture to the 2 s limit (${took["/streaming"]} ms, ${took["/plain"]} without them)`);
   assert.match(by["/slow"].summary, /Loaded late/, "a request still loading is waited for");
 });
 
