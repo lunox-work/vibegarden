@@ -74,6 +74,10 @@ function watchGarden(garden) {
 }
 
 const pagesOf = (graph, role) => graph.nodes.filter((n) => n.type === "page" && n.role === role);
+// Opened with the journey's own sign-in: a demo login's pages are drawn as
+// observed too, but its evidence says demo, and it is never a sign-in
+// (docs/sign-in-rules.md), so it opens nothing here
+const realOpen = (p) => p.status === "observed" && !p.evidence?.some((e) => e.demo);
 const shotOf = (p) => p.evidence?.find((e) => e.screenshot)?.screenshot ?? null;
 // The garden has finished growing: no stage, no picture under way, nothing
 // new for a while, and what the caller waits for is there
@@ -100,7 +104,7 @@ async function sortPages(browser, graph) {
         // A page only another journey has is pale wood in this view, not one of its pages
         return m.branches.filter((n) => !n.page.absent).map((n) => {
           const g = groundOf(n), p = n.page;
-          return { path: p.path, label: p.label, place: g ? g.lie.kind : "tree", opened: p.status === "observed", why: p.broken?.why ?? (g && g !== n ? "under" : null), reason: p.broken?.reason ?? p.reason ?? null, for: p.for ?? null };
+          return { path: p.path, label: p.label, place: g ? g.lie.kind : "tree", opened: p.status === "observed" && !p.evidence?.some((e) => e.demo), why: p.broken?.why ?? (g && g !== n ? "under" : null), reason: p.broken?.reason ?? p.reason ?? null, for: p.for ?? null };
         });
       }, role.name);
     }
@@ -213,7 +217,7 @@ export async function runApp(t, app) {
     t.after(() => watch.close());
 
     // The Visitor's pictures
-    let graph = await until("the Visitor's pictures", settled(watch, (g) => pagesOf(g, "guest").some((p) => p.status === "observed")), pass);
+    let graph = await until("the Visitor's pictures", settled(watch, (g) => pagesOf(g, "guest").some((p) => realOpen(p))), pass);
     rule("Pictures are taken as the Visitor", pagesOf(graph, "guest").some((p) => shotOf(p)));
 
     // The tree in a browser: drawn, a label for every page, no errors
@@ -253,7 +257,7 @@ export async function runApp(t, app) {
         await mine.waitForURL((u) => new URL(u).pathname === path, { timeout: 20000 }).catch(() => {});
         await mine.goto(`${garden}/`);
         const journey = (g) => g.roles.find((r) => r.name === who);
-        graph = await until(`${name}'s pictures from the browser's own sign-in`, settled(watch, (g) => journey(g)?.borrowed === true && pagesOf(g, who).some((p) => p.path === path && p.status === "observed")), pass + 30000).catch(() => watch.state.graph);
+        graph = await until(`${name}'s pictures from the browser's own sign-in`, settled(watch, (g) => journey(g)?.borrowed === true && pagesOf(g, who).some((p) => p.path === path && realOpen(p))), pass + 30000).catch(() => watch.state.graph);
         if (rule(`${name}'s sign-in is taken from the browser with no click`, journey(graph)?.borrowed === true && journey(graph).signin === "ok", journey(graph) ? `signin ${journey(graph).signin}` : `no ${name} journey`)) taken.add(who);
         rule(`${path} is pictured as ${name}`, !!shotOf(pagesOf(graph, who).find((p) => p.path === path) ?? {}));
         // The other way in: taking is turned off (the host's drop, as the
@@ -287,7 +291,7 @@ export async function runApp(t, app) {
       const drawn = () => Object.fromEntries(Object.keys(app.sketches).map((who) => [who, kept().filter((p) => p.role === who && p.status === "sketch" && p.screenshot).map((p) => p.path).sort()]));
       await until("the sketches", settled(watch, () => JSON.stringify(drawn()) === JSON.stringify(app.sketches)), pass).catch(() => {});
       const got = drawn();
-      for (const [who, want] of Object.entries(app.sketches)) rule(`${roleUser({ name: who })}'s pages are drawn with nobody signed in`, JSON.stringify(got[who]) === JSON.stringify(want) && !pagesOf(watch.state.graph, who).some((p) => p.status === "observed"), `drew ${got[who].join(", ") || "none"}`);
+      for (const [who, want] of Object.entries(app.sketches)) rule(`${roleUser({ name: who })}'s pages are drawn with nobody signed in`, JSON.stringify(got[who]) === JSON.stringify(want) && !pagesOf(watch.state.graph, who).some((p) => realOpen(p)), `drew ${got[who].join(", ") || "none"}`);
     }
     // as: somebody else's account typed in, which is kept for that user; its
     // pictures are then waited for at opens
@@ -299,8 +303,8 @@ export async function runApp(t, app) {
         const ended = await until(`${as}'s sign-in`, () => (watch.state.mend?.who === user && watch.state.mend.state !== "waiting" ? watch.state.mend : null), SIGNIN_MS + 30000).catch((e) => ({ message: e.message }));
         typed = null;
         rule(`${roleUser({ name: as })}'s account in ${roleUser({ name: user })}'s window is kept for ${roleUser({ name: as })}`, ended.is === as, ended.message ?? `said ${ended.is ?? "nothing of whose it is"}`);
-        graph = await until(`${as}'s pictures`, settled(watch, (g) => pagesOf(g, as).some((p) => p.path === opens && p.status === "observed")), pass).catch(() => watch.state.graph);
-        rule(`${opens} is pictured as ${roleUser({ name: as })}, and nothing as ${roleUser({ name: user })}`, !!shotOf(pagesOf(graph, as).find((p) => p.path === opens) ?? {}) && !pagesOf(graph, user).some((p) => p.status === "observed"));
+        graph = await until(`${as}'s pictures`, settled(watch, (g) => pagesOf(g, as).some((p) => p.path === opens && realOpen(p))), pass).catch(() => watch.state.graph);
+        rule(`${opens} is pictured as ${roleUser({ name: as })}, and nothing as ${roleUser({ name: user })}`, !!shotOf(pagesOf(graph, as).find((p) => p.path === opens) ?? {}) && !pagesOf(graph, user).some((p) => realOpen(p)));
         continue;
       }
       const who = user, path = from, name = roleLabel({ name: who });
@@ -311,7 +315,7 @@ export async function runApp(t, app) {
       if (!rule(`Signs in as ${name} from ${path}`, asked.status === 202, asked.status === 202 ? null : `the host answered ${asked.status}`)) continue;
       const mend = await until(`${name}'s sign-in`, () => (watch.state.mend !== before && watch.state.mend?.who === who && watch.state.mend.state !== "waiting" ? watch.state.mend : null), SIGNIN_MS + 30000).catch((e) => ({ state: "failed", message: e.message }));
       if (!rule(`Signed in as ${name}, and ${path} opens with it`, mend.state === "done" && mend.opens === true, mend.message ?? (mend.opens === false ? `${path} didn't open with the sign-in` : null))) continue;
-      graph = await until(`${name}'s pictures`, settled(watch, (g) => pagesOf(g, who).some((p) => p.path === path && p.status === "observed")), pass).catch(() => watch.state.graph);
+      graph = await until(`${name}'s pictures`, settled(watch, (g) => pagesOf(g, who).some((p) => p.path === path && realOpen(p))), pass).catch(() => watch.state.graph);
       rule(`${path} is pictured as ${name}`, !!shotOf(pagesOf(graph, who).find((p) => p.path === path) ?? {}));
     }
     // Settled once no picture waits for another try (a page that failed for
