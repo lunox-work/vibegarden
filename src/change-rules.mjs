@@ -79,40 +79,42 @@ function codeOf({ text, resolve }) {
     const from = here.imports.get(name);
     return from && from.name !== "*" && from.name !== "default" ? exported(resolve(here.file, from.from), from.name, depth) : null;
   }
-  // { value, name }: name, the constant it is called by where it is used
+  // { value, name, at }: name, the constant it is called by where it is
+  // used; at, { here, node } where it is written
   function valueOf(here, given, depth = 0) {
-    const node = bare(given);
+    const node = bare(given), at = { here, node };
     if (!node || depth > 8) return null;
-    if (ts.isNumericLiteral(node)) return { value: Number(node.text) };
-    if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) return { value: node.text };
-    if (node.kind === K.RegularExpressionLiteral) return { value: node.text };
-    if (node.kind === K.TrueKeyword || node.kind === K.FalseKeyword) return { value: node.kind === K.TrueKeyword };
-    if (ts.isPrefixUnaryExpression(node) && node.operator === K.MinusToken) { const of = valueOf(here, node.operand, depth + 1); return typeof of?.value === "number" ? { ...of, value: -of.value } : null; }
+    if (ts.isNumericLiteral(node)) return { value: Number(node.text), at };
+    if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) return { value: node.text, at };
+    if (node.kind === K.RegularExpressionLiteral) return { value: node.text, at, pattern: true };
+    if (node.kind === K.TrueKeyword || node.kind === K.FalseKeyword) return { value: node.kind === K.TrueKeyword, at };
+    if (ts.isPrefixUnaryExpression(node) && node.operator === K.MinusToken) { const of = valueOf(here, node.operand, depth + 1); return typeof of?.value === "number" ? { ...of, value: -of.value, ...(of.at.here === here ? { at } : {}) } : null; }
     if (ts.isBinaryExpression(node)) {
-      const a = valueOf(here, node.left, depth + 1)?.value, b = valueOf(here, node.right, depth + 1)?.value;
-      if (typeof a !== "number" || typeof b !== "number") return null;
-      const value = { [K.PlusToken]: a + b, [K.MinusToken]: a - b, [K.AsteriskToken]: a * b, [K.SlashToken]: a / b, [K.AsteriskAsteriskToken]: a ** b }[node.operatorToken.kind];
-      // In a sum of plain numbers and one constant, that one names it
-      const names = [node.left, node.right].map((side) => valueOf(here, side, depth + 1).name).filter(Boolean);
-      return Number.isFinite(value) ? { value, ...(names.length === 1 ? { name: names[0], sum: true } : {}) } : null;
+      const [a, b] = [valueOf(here, node.left, depth + 1), valueOf(here, node.right, depth + 1)];
+      if (typeof a?.value !== "number" || typeof b?.value !== "number") return null;
+      const value = { [K.PlusToken]: a.value + b.value, [K.MinusToken]: a.value - b.value, [K.AsteriskToken]: a.value * b.value, [K.SlashToken]: a.value / b.value, [K.AsteriskAsteriskToken]: a.value ** b.value }[node.operatorToken.kind];
+      // In a sum of plain numbers and one constant, that one names it, and
+      // is where it is written when it is written elsewhere
+      const names = [a, b].map((side) => side.name).filter(Boolean), away = [a, b].filter((side) => side.at.here !== here);
+      return Number.isFinite(value) ? { value, at: away.length === 1 ? away[0].at : at, ...(names.length === 1 ? { name: names[0], sum: true } : {}) } : null;
     }
     if (ts.isArrayLiteralExpression(node)) {
       const all = node.elements.map((e) => valueOf(here, e, depth + 1)?.value);
-      return all.length && all.every((v) => typeof v === "string") ? { value: all.join(", ") } : null;
+      return all.length && all.every((v) => typeof v === "string") ? { value: all.join(", "), at } : null;
     }
     if (ts.isIdentifier(node)) {
       const found = meant(here, node.text, depth), of = found && valueOf(found.here, found.node, depth + 1);
-      return of ? { value: of.value, name: node.text } : null;
+      return of ? { ...of, name: node.text } : null;
     }
     // LIMITS.upload, and limits.upload of a module taken whole
     if (ts.isPropertyAccessExpression(node) && ts.isIdentifier(node.expression)) {
       const from = here.imports.get(node.expression.text);
       const found = from?.name === "*" ? exported(resolve(here.file, from.from), node.name.text, depth) : meant(here, node.expression.text, depth);
       if (!found) return null;
-      if (from?.name === "*") { const of = valueOf(found.here, found.node, depth + 1); return of && { value: of.value, name: node.name.text }; }
+      if (from?.name === "*") { const of = valueOf(found.here, found.node, depth + 1); return of && { ...of, name: node.name.text }; }
       const object = bare(found.node), one = object && ts.isObjectLiteralExpression(object) ? object.properties.find((p) => ts.isPropertyAssignment(p) && p.name.getText(found.here.source).replace(/["']/g, "") === node.name.text) : null;
       const of = one && valueOf(found.here, one.initializer, depth + 1);
-      return of ? { value: of.value, name: node.name.text } : null;
+      return of ? { ...of, name: node.name.text } : null;
     }
     return null;
   }
@@ -141,11 +143,40 @@ function around(node) {
 const inJsx = (node) => { for (let at = node.parent; at && !ts.isFunctionLike(at); at = at.parent) if (ts.isJsxExpression(at)) return true; return false; };
 const inLoop = (node) => ts.isForStatement(node.parent) && node.parent.condition === node;
 
-// Each { key, name, value, said }: key, what tells it from the file's others
+// ---- The code that holds one ----
+// Where a rule's value is written, as a person reads it: the statement round
+// it, at most this many lines, its indent taken off, and where the value is
+const SNIP_LINES = 8;
+const SNIP_STOP = new Set([K.SourceFile, K.Block, K.ModuleBlock, K.CaseBlock, K.JsxElement, K.JsxFragment, K.ClassDeclaration]);
+export function snippetOf({ here, node }) {
+  const { source } = here, lineOf = (pos) => source.getLineAndCharacterOfPosition(pos).line;
+  const span = (n) => lineOf(n.getEnd()) - lineOf(n.getStart(source)) + 1;
+  let top = node;
+  while (top.parent && !SNIP_STOP.has(top.parent.kind) && span(top.parent) <= SNIP_LINES) top = top.parent;
+  const [from, to] = [node.getStart(source), node.getEnd()], at = lineOf(from);
+  let first = lineOf(top.getStart(source)), last = lineOf(top.getEnd());
+  if (last - first + 1 > SNIP_LINES) { first = Math.max(first, at - 3); last = Math.min(last, first + SNIP_LINES - 1); }
+  const lines = source.text.split(/\r?\n/).slice(first, last + 1);
+  const indent = Math.min(...lines.filter((l) => l.trim()).map((l) => /^\s*/.exec(l)[0].length));
+  const cut = lines.map((l) => l.slice(Math.min(indent, /^\s*/.exec(l)[0].length)).trimEnd());
+  // A place in the file, as a place in the lines kept
+  const offset = (pos) => {
+    const { line, character } = source.getLineAndCharacterOfPosition(pos);
+    if (line < first) return 0;
+    if (line > last) return cut.join("\n").length;
+    return cut.slice(0, line - first).reduce((n, l) => n + l.length + 1, 0) + Math.min(Math.max(0, character - indent), cut[line - first].length);
+  };
+  return { file: here.file, line: first + 1, text: cut.join("\n"), mark: [offset(from), offset(to)] };
+}
+
+// Each { key, name, value, said, place, match, plain }: key, what tells it
+// from the file's others; place, where its value is written; match, what it
+// is on the page where that is certain (change-pins.mjs); plain, false for a
+// pattern, which reads better as code
 function rulesIn(code, file) {
   const here = code.at(file), rules = [];
   if (!here) return rules;
-  const add = (node, what, name, given, said) => rules.push({ key: `${around(node).join(" > ")}|${what}`, name: capital(name), value: given, said });
+  const add = (node, what, name, given, said, { at = null, match = null, plain = true } = {}) => rules.push({ key: `${around(node).join(" > ")}|${what}`, name: capital(name), value: given, said, place: at ?? { here, node }, match, plain });
 
   // file.size > MAX_UPLOAD
   function comparison(node) {
@@ -167,7 +198,7 @@ function rulesIn(code, file) {
     // A number so small that it asks whether there is any
     if (!called && [-1, 0, 1].includes(limit.value)) return;
     const { name, text } = measured(called ?? `${subject} limit`, limit.value, unit, `${subject} ${called ?? ""}`);
-    add(node, `${of} ${op}`, name, text, "limit");
+    add(node, `${of} ${op}`, name, text, "limit", { at: limit.at, plain: !limit.pattern });
   }
   function measured(called, value, unit, about) {
     let name = called;
@@ -193,12 +224,12 @@ function rulesIn(code, file) {
     for (let up = at.parent; up; up = up.parent) if (ts.isPropertyAssignment(up) || ts.isVariableDeclaration(up)) path.unshift(up.name.getText(here.source));
     const words = wordsOf(holder), length = about === "string" && !/length/.test(rule) ? " length" : "", of = about === "array" ? " items" : "";
     const { name, text } = measured(`${words} ${rule}${length}${of}`, given.value, null, `${words} ${given.name ? wordsOf(given.name) : ""}`);
-    if (!UNMET.test(words)) add(node, `${path.join(".")} ${rule}`, name, text, "limit");
+    if (!UNMET.test(words)) add(node, `${path.join(".")} ${rule}`, name, text, "limit", { at: given.at });
   }
 
   // <input maxLength={10}>, register("name", { maxLength: 10 })
   const attribute = (tag, name) => tag.attributes.properties.find((p) => ts.isJsxAttribute(p) && p.name.getText(here.source) === name);
-  const given = (attr) => (!attr ? null : !attr.initializer ? { value: true } : ts.isStringLiteral(attr.initializer) ? { value: attr.initializer.text } : code.valueOf(here, attr.initializer.expression));
+  const given = (attr) => (!attr ? null : !attr.initializer ? { value: true, at: { here, node: attr } } : ts.isStringLiteral(attr.initializer) ? { value: attr.initializer.text, at: { here, node: attr.initializer } } : code.valueOf(here, attr.initializer.expression));
   const written = (attr) => { const of = given(attr)?.value; return typeof of === "string" ? squash(of) : null; };
   const wordsIn = (node) => squash(node.children?.map((c) => (ts.isJsxText(c) ? c.text : ts.isJsxElement(c) ? wordsIn(c) : ts.isJsxExpression(c) && c.expression && ts.isStringLiteral(c.expression) ? c.expression.text : "")).join(" ") ?? "");
   const labels = new Map();
@@ -214,19 +245,23 @@ function rulesIn(code, file) {
     let round = null;
     for (let at = tag.parent; at && !ts.isFunctionLike(at) && !round; at = at.parent) if (ts.isJsxElement(at) && /^(?:label|.*Label)$/.test(at.openingElement.tagName.getText(here.source))) round = wordsIn(at);
     const label = own ?? labels.get(id) ?? labels.get(name) ?? round, plain = name ?? id;
-    return { key: plain ?? label, words: label ? label.replace(/[\s:*]+$/, "") : plain ? wordsOf(plain) : written(attribute(tag, "placeholder")) };
+    // Only a label a person reads names the field on the page
+    return { key: plain ?? label, words: label ? label.replace(/[\s:*]+$/, "") : plain ? wordsOf(plain) : written(attribute(tag, "placeholder")), shown: !!label };
   }
   const ruleText = (rule, value) => (value === null ? "none" : rule === "accept" ? String(value).split(/\s*,\s*/).join(", ") : typeof value === "number" ? number(value) : typeof value === "string" && /^\d+$/.test(value) ? value : String(value));
-  function field(node, label, rules) {
+  // rules(rule): its value, null where it has none, undefined where only the
+  // running app knows. placeOf(rule): where it is written
+  function field(node, label, rules, placeOf) {
     if (!label.key || !label.words) return;
+    const match = label.shown ? { k: "field", l: label.words } : null;
     for (const [rule, words] of Object.entries(FIELD_RULES)) {
-      // Not one of it, or one that only the running app knows
       const of = rules(rule);
       if (of === undefined) continue;
-      if (rule === "required") add(node, `${label.key} ${rule}`, label.words, of === null || of === false ? "optional" : "required", "field");
+      const more = { at: placeOf(rule), match, plain: rule !== "pattern" };
+      if (rule === "required") add(node, `${label.key} ${rule}`, label.words, of === null || of === false ? "optional" : "required", "field", more);
       else {
         const size = /Size$/.test(rule) && typeof of === "number" ? inBytes(of) : null;
-        add(node, `${label.key} ${rule}`, `${label.words} ${words}`, size ?? ruleText(rule, of), "field");
+        add(node, `${label.key} ${rule}`, `${label.words} ${words}`, size ?? ruleText(rule, of), "field", more);
       }
     }
   }
@@ -235,20 +270,28 @@ function rulesIn(code, file) {
     if (!FIELD_TAG.test(name) || /^(?:submit|button|reset|hidden|image)$/.test(written(attribute(tag, "type")) ?? "")) return;
     // What is spread on it may hold any of them
     const open = tag.attributes.properties.some((p) => ts.isJsxSpreadAttribute(p));
-    field(tag, labelOf(tag), (rule) => { const attr = attribute(tag, rule); return attr ? given(attr)?.value : open ? undefined : null; });
+    field(tag, labelOf(tag), (rule) => { const attr = attribute(tag, rule); return attr ? given(attr)?.value : open ? undefined : null; },
+      (rule) => { const attr = attribute(tag, rule); return attr ? given(attr)?.at ?? { here, node: attr } : { here, node: tag }; });
   }
   function registered(node) {
     if (!ts.isIdentifier(node.expression) || node.expression.text !== "register" || !node.arguments[0] || !ts.isStringLiteral(node.arguments[0])) return;
     const name = node.arguments[0].text, options = bare(node.arguments[1]);
     if (options && !ts.isObjectLiteralExpression(options)) return;
-    field(node, { key: name, words: wordsOf(name) }, (rule) => {
+    const option = (rule) => {
       const one = options?.properties.find((p) => p.name?.getText(here.source) === rule);
       if (!one) return null;
       const initial = bare(one.initializer), value = initial && ts.isObjectLiteralExpression(initial) ? initial.properties.find((p) => p.name?.getText(here.source) === "value")?.initializer : initial;
+      return { one, value };
+    };
+    // A name in the code is no label on the page
+    field(node, { key: name, words: wordsOf(name), shown: false }, (rule) => {
+      const found = option(rule);
+      if (!found) return null;
+      const { value } = found;
       // required: "Please give a name"
       const of = value && code.valueOf(here, value)?.value;
       return rule === "required" && typeof of === "string" ? !!of : of;
-    });
+    }, (rule) => { const { one, value } = option(rule) ?? {}; return (value && code.valueOf(here, value)?.at) ?? { here, node: one ?? node }; });
   }
 
   // Where a link, button or redirect leads
@@ -259,16 +302,17 @@ function rulesIn(code, file) {
       if (!leads(to) || (name === "action" && tag.tagName.getText(here.source) !== "form")) continue;
       const kind = tag.tagName.getText(here.source), words = (element && wordsIn(element)) || written(attribute(tag, "aria-label")) || written(attribute(tag, "title"));
       if (kind === "link") return;
-      if (/^(?:Navigate|Redirect)$/.test(kind)) { const [where] = around(tag).slice(-1); if (where) add(tag, "redirect", `${wordsOf(where)} leads to`, to, "link"); }
-      else if (words) add(tag, `link ${words}`, `${/button/i.test(kind) ? "button" : "link"} “${words.length > 40 ? `${words.slice(0, 39).trimEnd()}…` : words}” leads to`, to, "link");
+      const at = given(attr).at, button = /button/i.test(kind);
+      if (/^(?:Navigate|Redirect)$/.test(kind)) { const [where] = around(tag).slice(-1); if (where) add(tag, "redirect", `${wordsOf(where)} leads to`, to, "link", { at, match: { page: true } }); }
+      else if (words) add(tag, `link ${words}`, `${button ? "button" : "link"} “${words.length > 40 ? `${words.slice(0, 39).trimEnd()}…` : words}” leads to`, to, "link", { at, match: { k: button ? "button" : "link", x: words } });
       return;
     }
   }
   function redirect(node) {
     const call = node.expression, name = ts.isIdentifier(call) ? call.text : null, router = ts.isPropertyAccessExpression(call) && /^(?:push|replace|assign)$/.test(call.name.text) && /(?:router|history|navigation|location)$/i.test(call.expression.getText(here.source));
     if (!(name && Object.hasOwn(GOES, name)) && !router) return;
-    const to = node.arguments.map((arg) => code.valueOf(here, arg)?.value).find(leads), where = around(node).at(-1);
-    if (to && where && !inJsx(node)) add(node, "redirect", `${wordsOf(where.replace(/^(?:handle|on)(?=[A-Z])/, ""))} leads to`, to, "link");
+    const goes = node.arguments.map((arg) => code.valueOf(here, arg)).find((of) => leads(of?.value)), where = around(node).at(-1);
+    if (goes && where && !inJsx(node)) add(node, "redirect", `${wordsOf(where.replace(/^(?:handle|on)(?=[A-Z])/, ""))} leads to`, goes.value, "link", { at: goes.at, match: { page: true } });
   }
 
   (function walk(node) {
@@ -293,8 +337,10 @@ function byKey(rules) {
 }
 
 // before, after: { text(file), resolve(from, name) } of each version. Returns
-// what reads one file's: [{ file, kind, name, before, after }], in the order
-// they stand in the code. A file takes some milliseconds
+// what reads one file's: [{ file, kind, name, before, after, code, match?,
+// plain? }], in the order they stand in the code. code: the lines that hold
+// it in each version (snippetOf); match: what it is on each page. A file
+// takes some milliseconds
 export function rulesReader(before, after) {
   const [was, now] = [codeOf(before), codeOf(after)];
   return (file) => {
@@ -304,7 +350,12 @@ export function rulesReader(before, after) {
       if (!old || !rule || old.value === rule.value) continue;
       const one = { file, kind: rule.said, name: rule.name, before: old.value, after: rule.value };
       const said = JSON.stringify(one);
-      if (!seen.has(said)) { seen.add(said); changed.push(one); }
+      if (seen.has(said)) continue;
+      seen.add(said);
+      one.code = { before: snippetOf(old.place), after: snippetOf(rule.place) };
+      if (old.match || rule.match) one.match = { before: old.match, after: rule.match };
+      if (!old.plain || !rule.plain) one.plain = false;
+      changed.push(one);
     }
     return changed;
   };
