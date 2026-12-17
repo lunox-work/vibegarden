@@ -3,12 +3,13 @@
 // is the same each time
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { readdir, readFile, writeFile } from "node:fs/promises";
+import { readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
 import { createChangeHtml } from "../src/change-html.mjs";
 import { main, site, VITE } from "./fixtures/change-site.mjs";
 import { tempFolder } from "./fixtures/folder.mjs";
+import { createWorkLog } from "../src/work-log.mjs";
 
 // Ids and figures that come out otherwise each time, as a framework's own do,
 // a slide that may or may not have come round, and a shape that never rests
@@ -31,8 +32,9 @@ async function filesOf(dir) {
 test("the index takes every page of every change before it is opened, the same each time, and a later garden starts from it", async (t) => {
   const { repo, entry } = await site(t, { "src/main.js": restless("Old") }, { "src/main.js": restless("New") });
   const graph = { roles: [{ name: "guest" }, { name: "member" }], nodes: ["guest", "member"].flatMap((role) => ["/", "/account", "/orders"].map((path) => ({ type: "page", role, path }))) };
+  const log = createWorkLog();
   const garden = (out, push) => {
-    const api = createChangeHtml({ repo, out, history: async () => ({ changes: [entry] }), push: () => push?.(api.indexing) });
+    const api = createChangeHtml({ repo, out, log, history: async () => ({ changes: [entry] }), push: () => push?.(api.indexing) });
     t.after(() => api.close());
     return api;
   };
@@ -44,6 +46,16 @@ test("the index takes every page of every change before it is opened, the same e
     assert.deepEqual(await readdir(join(out, "worktrees")), []);
   }
   assert.deepEqual(told[0], { done: 0, total: 6 });
+  // The Dev panel hears of each version with its pages, and of the outlines
+  const { rows, status } = log.view(), versions = rows.filter((r) => r.label.startsWith("version "));
+  assert.equal(status, "All 6 comparisons are done.");
+  assert.equal(versions.length, 4);
+  for (const v of versions) {
+    assert.equal(v.rows.length, 6, "three pages for each of two users");
+    assert.ok(["starting its dev server", "its pages"].every((name) => v.phases.some((p) => p.name === name)));
+  }
+  assert.ok(rows.some((r) => r.label.startsWith("outlines ") && /area/.test(r.detail)));
+  assert.ok(rows.every((r) => r.end !== null));
   const [first, second] = await Promise.all(outs.map((out) => filesOf(join(out, "compare"))));
   assert.equal(Object.keys(first).filter((f) => f.startsWith("captures/")).length, 12);
   assert.deepEqual(Object.keys(second).sort(), Object.keys(first).sort());
@@ -61,6 +73,28 @@ test("the index takes every page of every change before it is opened, the same e
   const before = told.length;
   await garden(outs[0], (at) => told.push(at)).index(graph);
   assert.ok(told.slice(before).every((at) => at === null), "an index already whole says nothing");
+});
+
+test("an index cleared part way stops, forgets what it kept, and takes every page again", async (t) => {
+  const { repo, entry } = await site(t, { "src/main.js": main("Old", false) }, { "src/main.js": main("New", false) });
+  const graph = { roles: [{ name: "guest" }], nodes: ["/", "/orders"].map((path) => ({ type: "page", role: "guest", path })) };
+  const out = await tempFolder(t, "index-cleared", {}), dir = join(out, "compare");
+  let kept = null;
+  const some = new Promise((go) => { kept = go; });
+  const log = createWorkLog(), api = createChangeHtml({ repo, out, log: { ...log, count: (name) => { if (name === "pages kept") kept(); } }, history: async () => ({ changes: [entry] }) });
+  t.after(() => api.close());
+  const under = api.index(graph);
+  await some;
+  await api.clearWith(() => rm(out, { recursive: true, force: true }));
+  await under;
+  assert.equal(api.indexing, null);
+  assert.deepEqual(await readdir(out).catch(() => []), [], "nothing is written after it");
+  await api.index(graph);
+  const files = Object.keys(await filesOf(dir));
+  assert.equal(files.filter((f) => f.startsWith("captures/")).length, 4);
+  assert.ok(files.some((f) => f.startsWith("files/")));
+  const { body } = await api.compare({ header: api.token, search: new URLSearchParams({ id: "c", path: "/orders", role: "guest" }), graph });
+  assert.match(body.after.html, /New<\/h1>/);
 });
 
 // An entrance as an animation library has it: the browser fades, and the

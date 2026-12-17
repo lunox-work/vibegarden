@@ -981,26 +981,50 @@ kbd{font:10px ui-monospace,Menlo,monospace;border:1px solid var(--line);border-b
 .dev-panel button{font:inherit;color:inherit}
 .dev-panel :focus-visible{outline:2px solid var(--t-acc);outline-offset:1px}
 /* Title bar: name, close */
+.dev-title,.dev-tabs,.dev-foot{flex:none}
 .dev-title{display:flex;align-items:center;gap:14px;padding:0 6px 0 14px;height:36px;border-bottom:1px solid var(--t-line)}
 .dev-name{font-weight:600;white-space:nowrap;letter-spacing:-.01em}
 .dev-prompt{color:var(--t-acc)}
 .dev-close{display:grid;place-items:center;margin-left:auto;width:26px;height:26px;padding:0;border:0;border-radius:6px;background:transparent;color:var(--t-dim)}
 @media(hover:hover){.dev-close:hover{background:var(--t-hi);color:var(--t-fg)}}
 .dev-icon{flex:none;display:block}
+/* What to look at: a dot where something is under way */
+.dev-tabs{display:flex;align-items:center;flex-wrap:wrap;gap:2px;padding:6px 14px 6px 8px;border-bottom:1px solid var(--t-line)}
+.dev-tab{height:26px;padding:0 9px;border:0;border-radius:6px;background:transparent;color:var(--t-dim) !important}
+.dev-tab[hidden]{display:none}
+.dev-tab[aria-pressed=true]{background:var(--t-hi);color:var(--t-fg) !important}
+.dev-tab.running::after{content:"";display:inline-block;width:6px;height:6px;margin-left:6px;vertical-align:2px;border-radius:50%;background:var(--t-acc)}
+@media(hover:hover){.dev-tab:hover{color:var(--t-fg) !important}}
+.dev-tabs .dev-btn{margin-left:auto}
 /* The view scrolls; the footer stays */
 .dev-view{flex:1;min-height:0;overflow:auto;padding:14px 14px 12px;display:flex;flex-direction:column;gap:16px}
-.dev-dim{margin:0;color:var(--t-dim)}
+.dev-dim,.dev-doing{margin:0;color:var(--t-dim)}
+.dev-doing{color:var(--t-fg)}
+.dev-doing.live{color:var(--t-acc)}
 .dev-block{display:flex;flex-direction:column;gap:8px}
 .dev-h{display:flex;justify-content:space-between;gap:12px;margin:0;font-size:10.5px;font-weight:500;letter-spacing:.08em;text-transform:uppercase;color:var(--t-dim)}
 .dev-h-end{color:var(--t-fg);letter-spacing:0;text-transform:none;font-size:11.5px}
 /* The numbers that matter, large */
-.dev-kpis{display:grid;grid-auto-columns:1fr;grid-auto-flow:column;gap:8px}
+.dev-kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(96px,1fr));gap:8px}
 .dev-kpi{display:flex;flex-direction:column;gap:3px;padding:10px 12px;border-radius:8px;background:var(--t-hi)}
 .dev-kpi strong{font-size:20px;font-weight:600;letter-spacing:-.03em;line-height:1.1}
 .dev-kpi.live{background:color-mix(in srgb,var(--t-acc) 18%,transparent)}
 .dev-kpi.live strong{color:var(--t-acc)}
 .dev-kpi span{color:var(--t-dim);font-size:10.5px;letter-spacing:.06em;text-transform:uppercase}
 .dev-kpi.waiting strong{color:var(--t-dim)}
+/* Where the time went: one bar shared out, then each phase. A phase's colour
+   says whose time it was: the app's, held on purpose, Vibegarden's own */
+.dev-view{--p-app:var(--t-acc);--p-wait:var(--t-amber);--p-work:var(--t-ok)}
+.dev-share{display:flex;gap:1px;height:8px;border-radius:2px;overflow:hidden}
+.dev-share i{flex:0 1 0;min-width:1px}
+.dev-shares{list-style:none;display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:2px 20px;margin:0;padding:0;font-size:11px}
+.dev-shares li{display:flex;align-items:baseline;gap:7px;min-width:0}
+.dev-shares span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dev-shares em{margin-left:auto;font-style:normal;color:var(--t-dim);white-space:nowrap}
+.dev-dot{flex:none;display:inline-block;width:7px;height:7px;border-radius:2px;background:var(--t-dim)}
+:is(.dev-dot,.dev-share i,.dev-bar).p-app{background:var(--p-app)}
+:is(.dev-dot,.dev-share i,.dev-bar).p-wait{background:var(--p-wait)}
+:is(.dev-dot,.dev-share i,.dev-bar).p-work{background:var(--p-work)}
 /* Waterfall: an axis, a bar per step, moments as hairlines */
 .dev-steps{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:minmax(0,1.3fr) minmax(120px,1fr) 64px;column-gap:12px}
 .dev-step,.dev-axis{display:contents}
@@ -1009,16 +1033,26 @@ kbd{font:10px ui-monospace,Menlo,monospace;border:1px solid var(--line);border-b
 .dev-ticks i{position:absolute;bottom:3px;translate:-50% 0;font-style:normal;font-size:10px;color:var(--t-dim);white-space:nowrap}
 .dev-ticks i:first-child{translate:0 0}
 .dev-ticks i:last-child:not(:first-child){translate:-100% 0}
-.dev-label{display:flex;flex-direction:column;justify-content:center;min-width:0;padding:4px 0}
+.dev-label{position:relative;display:flex;flex-direction:column;justify-content:center;min-width:0;padding:4px 0 4px calc(14px * (1 + var(--depth,0)))}
+button.dev-label{border:0;background:transparent;text-align:left;cursor:pointer}
+.dev-opens::before{content:"";position:absolute;top:10px;left:calc(14px * var(--depth,0) + 2px);border:solid transparent;border-width:3.5px 0 3.5px 5px;border-left-color:var(--t-dim)}
+.dev-opens[aria-expanded=true]::before{rotate:90deg}
+.dev-said{grid-column:1 / -1;padding:3px 0 3px calc(14px * (1 + var(--depth,0)));font-size:10.5px;color:var(--t-dim)}
+.dev-step.phase .dev-name-text{color:var(--t-dim)}
+.dev-step.phase .dev-label small{white-space:normal;overflow-wrap:anywhere}
+.dev-step.warn .dev-name-text,.dev-step.warn .dev-label small{color:var(--t-red)}
 .dev-name-text,.dev-label small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .dev-label small{font-size:10.5px;color:var(--t-dim)}
 .dev-track{position:relative;min-height:26px}
 .dev-step > *{border-top:1px solid color-mix(in srgb,var(--t-line) 60%,transparent)}
 @media(hover:hover){.dev-step:hover > *{background:var(--t-hi)}}
-.dev-bar{position:absolute;top:50%;height:8px;translate:0 -50%;border-radius:2px;background:color-mix(in srgb,var(--t-acc) 60%,transparent)}
-.dev-step.running .dev-bar{background:var(--t-acc);background-image:linear-gradient(90deg,transparent,rgb(255 255 255 / .45),transparent);background-size:40px 100%;background-repeat:no-repeat;animation:dev-sheen 1.1s linear infinite}
+.dev-bar{position:absolute;top:50%;height:8px;translate:0 -50%;border-radius:2px;background:color-mix(in srgb,var(--t-fg) 45%,transparent)}
+.dev-bar:is(.p-app,.p-wait,.p-work){border-radius:0}
+.dev-bar.p-rows{height:2px;background:var(--t-dim)}
+.dev-step.running .dev-bar:not(.p-app,.p-wait,.p-work,.p-rows){background-color:var(--t-acc)}
+.dev-step.running .dev-bar.on:not(.p-rows){background-image:linear-gradient(90deg,transparent,rgb(255 255 255 / .45),transparent);background-size:40px 100%;background-repeat:no-repeat;animation:dev-sheen 1.1s linear infinite}
 @keyframes dev-sheen{from{background-position:-40px 0}to{background-position:calc(100% + 40px) 0}}
-@media(prefers-reduced-motion:reduce){.dev-step.running .dev-bar{animation:none}}
+@media(prefers-reduced-motion:reduce){.dev-step.running .dev-bar.on:not(.p-rows){animation:none}}
 .dev-ms{position:absolute;top:0;bottom:0;width:0;border-left:1px dashed color-mix(in srgb,var(--t-amber) 55%,transparent)}
 .dev-time{display:flex;align-items:center;justify-content:flex-end}
 .dev-step.running .dev-time{color:var(--t-acc)}
@@ -1053,6 +1087,7 @@ kbd{font:10px ui-monospace,Menlo,monospace;border:1px solid var(--line);border-b
   .dev-steps{grid-template-columns:minmax(0,1fr) auto}
   .dev-axis > span:first-child{display:none}
   .dev-step > .dev-label{grid-column:1 / -1;padding-bottom:0}
+  .dev-step > .dev-track{margin-left:14px}
   .dev-step > .dev-track{min-height:18px;border-top:0}
   .dev-step > .dev-time{border-top:0;min-width:56px}
   .dev-kpi{padding:8px 10px}

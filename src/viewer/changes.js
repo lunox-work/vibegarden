@@ -78,6 +78,7 @@ function clearChanges() {
   $("behaviorFilter")?.remove();
   changesKey = null;
   changeOpen = null;
+  historyReceive(null);
   $("changesList").replaceChildren();
   $("changesToggle").hidden = true;
   setPanel("changesPanel", false);
@@ -89,7 +90,8 @@ function clearChanges() {
 // changed a page (a dependency bump, a README, a function no page uses are
 // left out)
 const changedPages = (c) => [...new Set([...(c.pages ?? []), ...(c.pagesBehind ?? [])])];
-const listedChanges = () => (graph.changes ?? []).filter((c) => c.kind === "prompt" || changedPages(c).length || hasBehavior(c));
+// None while a reset waits for its first graph: the ones here went with it
+const listedChanges = () => (devWantsGraph() ? [] : graph.changes ?? []).filter((c) => c.kind === "prompt" || changedPages(c).length || hasBehavior(c));
 
 // The day a change is under: "Today", "Yesterday", "Tuesday", "25 August"
 const dayOf = (at) => new Date(at).toDateString();

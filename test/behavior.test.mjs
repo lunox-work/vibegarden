@@ -5,13 +5,14 @@ import { join } from "node:path";
 import { archiveBlob } from "../src/archive.mjs";
 import { behaviorExamples, behaviorProblem, matchesBehavior } from "../src/behavior-config.mjs";
 import { createBehaviorHistory } from "../src/behavior-history.mjs";
+import { createWorkLog } from "../src/work-log.mjs";
 import { behaviorFixture, delivery, quote } from "./fixtures/behavior.mjs";
 
 const supportsPermissions = process.allowedNodeEnvironmentFlags.has("--allow-net");
 const skip = supportsPermissions ? false : "Historical execution needs Node 25 or later";
 const entryFor = (commit) => ({ id: `commit:${commit}`, kind: "commit", recipe: { commit }, files: [{ path: "api/quote.mjs" }] });
-function history(t, { repo, out }, changes, scenario = delivery) {
-  const host = createBehaviorHistory({ repo, out, history: () => ({ changes }), context: () => ({ app: null, scenarios: [scenario] }) });
+function history(t, { repo, out, log }, changes, scenario = delivery) {
+  const host = createBehaviorHistory({ repo, out, log, history: () => ({ changes }), context: () => ({ app: null, scenarios: [scenario] }) });
   t.after(() => host.close());
   const ask = (entry, fields = {}, header = host.token, onPart) => host.respond({ header, onPart, search: new URLSearchParams({ change: entry.id, scenario: scenario.id, ...fields }) });
   return Object.assign(ask, { host });
@@ -149,6 +150,31 @@ test("a comparison and a history say what they know as they go, and nothing said
     assert.ok(!row.range);
   }
   assert.deepEqual(range.rows.map((row) => row.transition), [null, false, true]);
+});
+
+test("the Dev panel hears of each comparison, its versions and examples, and only counts what was kept", { skip }, async (t) => {
+  const fixture = await behaviorFixture(t), log = createWorkLog();
+  const broken = { ...entryFor(await fixture.commit("Break it", { "api/quote.mjs": "export const nothing = 1;\n" })), label: "Break it" };
+  const raised = { ...entryFor(await fixture.commit("Raise the minimum", { "api/quote.mjs": quote(35) })), label: "Raise the minimum" };
+  await history(t, { ...fixture, log }, [broken]).host.index();
+  let { rows: [row], status, counts } = log.view();
+  assert.equal(status, "All 1 comparisons are done.");
+  assert.deepEqual([row.label, row.detail, row.state], ["Delivery fee", "Break it · 3 unavailable", "warn"]);
+  const [before, after] = row.rows;
+  assert.match(before.label, /^before · [0-9a-f]{8}$/);
+  assert.equal(before.detail, "3 run");
+  assert.equal(after.rows[0].detail, "This version doesn't export a handler for that request.");
+  assert.ok(after.rows[0].phases.some((p) => p.name === "running it twice"));
+  assert.deepEqual(counts, { "examples run": 3, "examples with no answer": 3, "comparisons made": 1 });
+  // A later garden finds every answer kept
+  const good = { ...raised, recipe: { commit: await fixture.commit("Lower it", { "api/quote.mjs": quote(20) }) } };
+  await history(t, fixture, [good]).host.index();
+  log.clear();
+  const ask = history(t, { ...fixture, log }, [good]);
+  await ask.host.index();
+  assert.deepEqual([log.view().rows, log.view().counts], [[], { "kept from before": 1 }]);
+  await ask(good);
+  assert.match(log.view().rows[0].label, /^opened · Delivery fee$/);
 });
 
 test("examples run in the background are there when opened, and give way to one asked for", { skip }, async (t) => {

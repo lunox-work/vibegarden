@@ -11,6 +11,7 @@ import { packageManager } from "./init.mjs";
 import { keptProcess } from "./kept-process.mjs";
 import { LOCKFILES } from "./suite-paths.mjs";
 import { freePort } from "./util.mjs";
+import { NO_ROW } from "./work-log.mjs";
 
 const exec = promisify(execFile);
 const git = (repo, ...args) => exec("git", ["-C", repo, ...args]);
@@ -181,7 +182,9 @@ function devArgs(manager, framework, port) {
 // A version's files alone, nothing started and none of the app's packages
 // borrowed: what a behaviour example runs against (behavior-history.mjs)
 // lane: which of the index's, each with a folder of its own name
-export async function withChangeTree({ repo, app, out, version, signal, lane = null, treeRoot = join(out, "worktrees") }, run) {
+// row: where it says what it is doing (src/work-log.mjs)
+export async function withChangeTree({ repo, app, out, version, signal, lane = null, treeRoot = join(out, "worktrees"), row = NO_ROW }, run) {
+  row.phase("checking out its files");
   await mkdir(treeRoot, { recursive: true });
   const name = join(await realpath(treeRoot), `comparison-${process.pid}-`);
   let scratch;
@@ -197,32 +200,36 @@ export async function withChangeTree({ repo, app, out, version, signal, lane = n
     await addWorktree(repo, copy, version.rev)
       .catch(() => { throw new Error("This revision is unavailable."); });
     signal.throwIfAborted();
+    if (Object.keys(version.files ?? {}).length) row.phase("putting back uncommitted files");
     await overlay(copy, version.files, join(out, "changes"));
     const dir = join(copy, app ?? "");
     if (await realpath(dir).catch(() => null) !== dir) throw new Error("This revision has no app folder.");
     return await run(dir, copy);
   } finally {
+    row.phase("removing its files");
     await inTurn(repo, () => git(repo, "worktree", "remove", "--force", copy)).catch(() => {});
     await rm(scratch, { recursive: true, force: true });
   }
 }
 
 // quiet: in the background, behind everything else the machine is doing
-export async function withChangeCopy({ repo, app, out, version, signal, quiet = false, packages = null, lane = null }, run) {
+export async function withChangeCopy({ repo, app, out, version, signal, quiet = false, packages = null, lane = null, row = NO_ROW }, run) {
   const held = [], prepared = preparedIn(out, lane);
   try {
-    return await withChangeTree({ repo, app, out, version, signal, lane }, async (dir, copy) => {
+    return await withChangeTree({ repo, app, out, version, signal, lane, row }, async (dir, copy) => {
       let server;
       try {
         const pkg = await readFile(join(dir, "package.json"), "utf8").then(JSON.parse, () => null);
         const framework = /^\s*(vite|next)(?=\s|$)/.exec(pkg?.scripts?.dev ?? "")?.[1];
         if (!framework) throw new Error("This revision has no supported Vite or Next dev command.");
+        row.phase(packages ? "its packages" : "linking the packages");
         await linkDependencies({ repo, copy, app, packages, held, signal, quiet, prepared });
         await linkEnv(repo, copy, app);
         const manager = await packageManager(dir);
         // Its predev may need what only its maker's machine has (a server key) and
         // stop the dev server before it starts: then once more without it
         for (const bare of pkg.scripts.predev ? [false, true] : [false]) {
+          row.phase(bare ? "its dev server, without its predev" : "starting its dev server", "app");
           const port = await freePort(), url = new URL(`http://127.0.0.1:${port}/`);
           server = keptProcess(manager, devArgs(manager, framework, port), {
             cwd: dir, quiet,
@@ -245,6 +252,7 @@ export async function withChangeCopy({ repo, app, out, version, signal, quiet = 
         throw new Error("The dev server for this revision took too long to open.");
       } finally {
         if (server) {
+          row.phase("stopping its dev server");
           server.end();
           await Promise.race([server.exited, delay(2000, undefined, { ref: false })]);
           await prepared?.keep().catch(() => {});

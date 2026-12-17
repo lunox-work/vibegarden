@@ -13,6 +13,7 @@ import { appContext, walk } from "./routes/files.mjs";
 import { isSource } from "./source-files.mjs";
 import { SIGN_IN_GATE } from "./screen.mjs";
 import { readStandIn, standInModule } from "./stand-in.mjs";
+import { NO_ROW } from "./work-log.mjs";
 
 export const viewport = { width: 1280, height: 800 };
 const csp = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; media-src data:; form-action 'none'; base-uri 'none'";
@@ -73,7 +74,7 @@ const atRest = (page) => page.evaluate(async () => {
 
 // as: how the page is opened ("sketch", "visitor", "signin"; null for a
 // visitor's own). away(): where the app tried to send the browser, off itself
-async function freeze(page, address, at, { as = null, dir = null, away = () => null } = {}) {
+async function freeze(page, address, at, { as = null, dir = null, away = () => null, row = NO_ROW } = {}) {
   const assets = new Map(), kept = new Map(), receiving = [], asked = new Set(), own = new URL(address).origin;
   page.on("request", (request) => { if (request.url().startsWith(`${own}/`)) asked.add(request.url().split("?")[0]); });
   page.on("response", (response) => {
@@ -104,11 +105,15 @@ async function freeze(page, address, at, { as = null, dir = null, away = () => n
     window.setInterval = (fn, ms, ...args) => (ms >= 1000 ? 0 : every.call(window, fn, ms, ...args));
     window.setTimeout = (fn, ms, ...args) => (ms >= 3000 ? 0 : later.call(window, fn, ms, ...args));
   }, Number.isFinite(Date.parse(at)) ? Date.parse(at) : Date.parse("2020-01-01T12:00:00Z"));
+  row.phase("opening", "app");
   const response = await page.goto(address, { waitUntil: "load", timeout: 12000 });
+  row.note(`${asked.size} of its own files`);
   if ([401, 403].includes(response?.status())) throw stop(`This version answered HTTP ${response.status()}.`, { signin: true });
   if (!response?.ok()) throw stop("The browser couldn’t open this page.", { retry: true });
   // A sign-in check in the app's code may send the browser on after it loads
-  await page.waitForLoadState("networkidle", { timeout: 4000 }).catch(() => {});
+  row.phase("network going quiet", "wait");
+  await page.waitForLoadState("networkidle", { timeout: 4000 }).catch(() => row.note("still loading after 4 s"));
+  row.phase("page standing still", "wait");
   await settled(page);
   const landed = new URL(page.url()).pathname;
   const wanted = new URL(address).pathname, left = away();
@@ -127,12 +132,16 @@ async function freeze(page, address, at, { as = null, dir = null, away = () => n
   if (as && !SIGNIN_PATH.test(wanted) && (gate || (as === "visitor" && passwords === 1))) throw stop("This version asked for a sign-in.", { signin: true });
   // Every picture, those further down too: one still on its way would be in
   // the page on one run and not on the next
+  row.phase("fonts and images", "app");
   await page.evaluate(() => Promise.race([
     Promise.all([document.fonts.ready, ...[...document.images].map((image) => { image.loading = "eager"; return image.decode().catch(() => {}); })]),
     new Promise((done) => setTimeout(done, 2900)),
   ]));
+  row.phase("page standing still", "wait");
   await settled(page);
+  row.phase("animations to their end");
   await atRest(page);
+  row.phase("freezing the page");
   // A version that stopped on an error is no picture of the page: two of
   // them would compare as no change
   const shown = await page.evaluate(() => (document.querySelector("vite-error-overlay") ? "error"
@@ -219,6 +228,7 @@ async function freeze(page, address, at, { as = null, dir = null, away = () => n
     for (const sheet of document.styleSheets) fonts(sheet);
     return { html: root.outerHTML, rules: rules.join("\n") };
   });
+  row.phase("keeping its images");
   await Promise.all(receiving);
   // A picture by its content, and the version's port, new at every start, out
   const { origin } = new URL(address);
@@ -265,12 +275,13 @@ export const versionAt = async (url, dir, framework = null) => ({ url, dir, fram
 // signin, retry }. role "guest" for a visitor; held: a saved sign-in to open
 // it with, else it is opened without one. outside(): what it asks of other
 // sites (change-outside.mjs)
-export async function capture(browser, { url, dir, standIn }, { address, at, role, journeys, held = null, outside = async () => false }) {
+export async function capture(browser, { url, dir, standIn }, { address, at, role, journeys, held = null, outside = async () => false, row = NO_ROW }) {
   const stand = role === "guest" || held ? null : standIn;
   // How a signed-in user's page is opened: "sketch", "visitor" or "signin"
   const as = role === "guest" ? null : held ? "signin" : stand ? "sketch" : "visitor";
   const opened = as ? { as } : {};
   let context = null, left = null;
+  row.phase("a new tab");
   try {
     context = await browser.newContext({ ...contextOptions(), viewport });
     await guardWrites(context, {}, { blocked: [] });
@@ -286,7 +297,7 @@ export async function capture(browser, { url, dir, standIn }, { address, at, rol
       await context.route((target) => target.origin === url.origin && target.pathname === stand.url && !target.search.includes("vibegarden-real"),
         (route) => route.fulfill({ status: 200, contentType: "text/javascript", body }));
     }
-    return { ...await freeze(await context.newPage(), new URL(address, url).href, at, { as, dir, away: () => left }), ...opened };
+    return { ...await freeze(await context.newPage(), new URL(address, url).href, at, { as, dir, away: () => left, row }), ...opened };
   } catch (error) {
     return { ...opened, ...whyNot(error) };
   } finally { await context?.close().catch(() => {}); }

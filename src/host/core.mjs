@@ -34,6 +34,7 @@ import { status } from "../status.mjs";
 import { devMode, devToolsOn, watchViewer } from "./dev.mjs";
 import { createDevTools, DEV_HEADER } from "./dev-tools.mjs";
 import { createBehaviorHistory } from "../behavior-history.mjs";
+import { NO_LOG, createWorkLog } from "../work-log.mjs";
 import { answerNode, answerWeb } from "./parts.mjs";
 import { addressOf, createChangeHtml } from "../change-html.mjs";
 import { createFrameProxy, frameSignin } from "./frame.mjs";
@@ -95,6 +96,8 @@ export function createHost({
   const working = devMode() && !preview;
   const tooling = devToolsOn() && !preview;
   garden ??= createGarden({ repo, app, out, appUrl, timings: tooling, ...(preview ? { pictures: false, prompts: false, behavior: false } : {}) });
+  // What the work after the tree does, for the Dev panel (work-log.mjs)
+  const logs = tooling ? { compare: createWorkLog(), behavior: createWorkLog() } : { compare: NO_LOG, behavior: NO_LOG };
   const changeHtml = !preview && out && garden.historyDone ? createChangeHtml({
     repo, app, out, history: () => garden.historyDone(),
     // A commit inside a merge, on a page's own history alone
@@ -107,7 +110,7 @@ export function createHost({
       return cookies.length || storage.length ? { cookies, storage } : null;
     },
     push: () => { for (const s of streams) s.write(`data: ${JSON.stringify({ stage: garden.stage, notice, ...comparing() })}\n\n`); },
-    ready: () => garden.leafed && !garden.picturing,
+    ready: () => garden.leafed && !garden.picturing, log: logs.compare,
   }) : null;
   const comparing = () => ({ compare: changeHtml.state, history: changeHtml.indexing });
   // Every change before and after, in the background once the tree has its
@@ -129,8 +132,17 @@ export function createHost({
   if (changeHtml) garden.onSignedIn?.(() => { changeHtml.signedIn().catch(() => {}).then(() => { if (indexes && garden.leafed && garden.graph) changeHtml.index(garden.graph); }); });
   const behavior = !preview && out && garden.historyDone ? createBehaviorHistory({
     repo, out, history: () => garden.historyDone(),
-    context: () => ({ app: garden.state?.scan?.app || app, scenarios: garden.state?.settings?.behavior ?? [] }),
+    context: () => ({ app: garden.state?.scan?.app || app, scenarios: garden.state?.settings?.behavior ?? [] }), log: logs.behavior,
   }) : null;
+  // The two logs, each saying why it hasn't begun where that is this host's doing
+  const work = () => {
+    const [compare, behaved] = [logs.compare.view(), logs.behavior.view()];
+    const early = !garden.graph ? "Waiting for the tree." : !garden.leafed ? "Waiting for every page to have its picture." : !garden.history ? "Waiting for the history of changes." : null;
+    compare.status = !changeHtml ? "Not in this garden." : !indexes ? "The index is off (VIBEGARDEN_COMPARE=0): a comparison is taken when it is opened." : early ?? compare.status ?? "About to begin.";
+    behaved.status = !behavior ? "Not in this garden." : !behaviorEnabled() ? "No behaviour examples: the app's .vibegarden settings name none." : behavior.unsupported
+      ?? (!indexes ? "The index is off (VIBEGARDEN_COMPARE=0): an example runs when it is opened." : early ?? behaved.status ?? "Waiting for the before and after index to be done.");
+    return { ...(garden.timelineRows ? { garden: garden.timelineRows } : {}), compare, behavior: behaved };
+  };
   const behaviorEnabled = () => Boolean(behavior && garden.state?.settings?.behavior?.length);
   const agents = agentOptions && !preview ? createAgentActions({ repo, app, out, garden, ...agentOptions }) : null;
   const started = garden.start();
@@ -175,7 +187,14 @@ export function createHost({
   // one, and a page left open picks it up from the stream it reconnects to,
   // which a page on another site can't read
   const timings = () => (devTools ? { timeline: garden.timeline, tasks: devTools.tasks, devToken: devTools.token } : {});
-  const devTools = tooling && out ? createDevTools({ garden, out, clearWith: behavior?.clearWith, push: () => { for (const s of streams) s.write(`data: ${JSON.stringify({ stage: garden.stage, notice, ...timings() })}\n\n`); } }) : null;
+  const devTools = tooling && out ? createDevTools({ garden, out, work, clearWith: async (clear) => {
+    const pages = () => (changeHtml ? changeHtml.clearWith(clear) : clear());
+    const cleared = await (behavior ? behavior.clearWith(pages) : pages());
+    // The same changes as before are to be taken all the same
+    indexedGraph = indexedHistory = indexedKey = null;
+    for (const log of Object.values(logs)) { log.clear(); log.say(null); }
+    return cleared;
+  }, push: () => { for (const s of streams) s.write(`data: ${JSON.stringify({ stage: garden.stage, notice, ...timings() })}\n\n`); } }) : null;
   // The live frame's proxy (frame.mjs), started the first time a page asks
   // for it: never in a builder's preview, whose garden isn't on this machine
   const frames = preview ? null : createFrameProxy({ repo, target: () => garden.appAddress?.() ?? null });

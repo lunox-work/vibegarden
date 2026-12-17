@@ -2,16 +2,19 @@
 // from nothing, retaking its pictures, and the Dev panel's host actions
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { execFileSync } from "node:child_process";
 import { createServer } from "node:http";
+import { launchBrowser } from "../src/browser.mjs";
 import { existsSync } from "node:fs";
 import { mkdtemp, mkdir, readdir, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { createGarden } from "../src/garden.mjs";
 import { createHost } from "../src/host/core.mjs";
 import { createDevTools, removable } from "../src/host/dev-tools.mjs";
 import { devToolsOn } from "../src/host/dev.mjs";
-import { PICTURES_FILE } from "../src/pictures.mjs";
+import { PICTURES_FILE, takePictures } from "../src/pictures.mjs";
+import { NO_LOG, createWorkLog } from "../src/work-log.mjs";
 import { removeFolder } from "./fixtures/folder.mjs";
 
 function fakeBrowser(calls) {
@@ -71,6 +74,78 @@ test("the garden's timeline: each stage timed, the tree as a moment, then the pi
   assert.equal(tl.steps.find((s) => s.id === "routes").detail, "2 pages · 3 files");
   assert.match(tl.steps.find((s) => s.id === "desktop").detail, /^2 of 2 · [\d.]+ s each · slowest \/\S* [\d.]+ s$/);
   assert.equal(tl.fresh, true);
+});
+
+test("a log of work: phases one after another, rows under a row, totals, and the oldest finished let go", () => {
+  const log = createWorkLog({ max: 2 });
+  const row = log.row("version", { detail: "a change" });
+  row.phase("starting", "app");
+  row.phase("its pages", "rows");
+  const page = row.row("guest /");
+  page.phase("going quiet", "wait");
+  page.note("still loading /api");
+  assert.equal(row.ran, true);
+  assert.equal(row.deep, false);
+  row.done("1 page kept");
+  row.done("said twice");
+  let view = log.view();
+  assert.deepEqual(view.rows[0].phases.map((p) => [p.name, p.kind, p.end !== null]), [["starting", "app", true], ["its pages", "rows", true]]);
+  assert.equal(view.rows[0].detail, "1 page kept");
+  assert.equal(view.rows[0].rows[0].detail, "stopped", "what was open under it stopped with it");
+  assert.equal(view.rows[0].rows[0].phases[0].note, "still loading /api");
+  assert.deepEqual(view.totals.map((t) => t.name).sort(), ["going quiet", "starting"], "what its rows spent is counted once");
+  const open = log.row("open");
+  log.row("another").done(null, "warn");
+  view = log.view();
+  assert.deepEqual([view.dropped, view.rows.map((r) => r.label)], [1, ["open", "another"]]);
+  assert.equal(view.rows[1].state, "warn");
+  log.clear();
+  assert.deepEqual(log.view().rows.map((r) => r.label), ["open"], "what is under way stays");
+  open.discard();
+  assert.deepEqual(log.view().rows, []);
+  // Nobody listening: the same calls keep nothing
+  NO_LOG.row("x").row("y").phase("z");
+  assert.equal(NO_LOG.view(), null);
+});
+
+test("each page of a picture pass says what took its time, for the panel alone", async (t) => {
+  const { root, repo, out } = await fixture();
+  const page = (script = "") => `<!doctype html><h1>Page</h1><script>${script}</script>`;
+  const server = createServer((req, res) => {
+    if (req.url === "/never") return;
+    res.writeHead(200, { "content-type": "text/html" });
+    res.end(req.url === "/pricing" ? page('fetch("/never?token=secret".split("?")[0])') : page());
+  });
+  await new Promise((done) => server.listen(0, "127.0.0.1", done));
+  const g = createGarden({ repo, out, appUrl: `http://127.0.0.1:${server.address().port}`, pictures: true, takePictures, throttleMs: 0, timings: true });
+  t.after(() => { server.closeAllConnections(); server.close(); });
+  t.after(() => g.close());
+  t.after(() => removeFolder(root));
+  await g.start();
+  await settle(g);
+  const tl = g.timeline, step = tl.steps.find((s) => s.id === "desktop");
+  assert.equal(step.log, undefined, "the snapshots carry the steps alone");
+  const { run, steps } = g.timelineRows;
+  assert.equal(run, tl.run);
+  const pricing = steps[step.n].rows.find((r) => r.label === "guest /pricing");
+  assert.ok(pricing.start >= step.start && pricing.end <= step.end, "on the timeline's own scale");
+  for (const name of ["opening", "going quiet", "taking the picture", "onto the tree"]) assert.ok(pricing.phases.some((p) => p.name === name), `has ${name}`);
+  assert.match(pricing.phases.find((p) => p.name === "going quiet").note, /^never went quiet in 2 s: still loading \/never$/);
+  assert.ok(steps[tl.steps.find((s) => s.id === "history").n].rows.length, "the history says its parts too");
+});
+
+test("an app that doesn't answer is one step, however often it is asked", async (t) => {
+  const { root, repo, out } = await fixture();
+  const url = await appServer(t), dead = url.replace(/\d+$/, "1");
+  const g = createGarden({ repo, out, appUrl: dead, pictures: true, takePictures: fakeBrowser([]), throttleMs: 0, pictureRetryMs: 10, timings: true });
+  t.after(() => g.close());
+  t.after(() => removeFolder(root));
+  await g.start();
+  const asked = () => g.timeline.steps.filter((s) => s.id === "app");
+  for (let i = 0; i < 400 && !/asked [2-9]/.test(asked()[0]?.detail ?? ""); i++) await new Promise((r) => setTimeout(r, 10));
+  assert.equal(asked().length, 1);
+  assert.equal(asked()[0].end, null);
+  assert.match(asked()[0].detail, /^not answering at .* asked \d+ times/);
 });
 
 test("a reset grows the garden from nothing on a new timeline; the clean step runs with nothing else running", async (t) => {
@@ -145,6 +220,83 @@ test("the Dev panel's actions: a token, start from zero only inside the output r
   assert.equal((await real.respond({ method: "POST", action: "zero", header: () => real.token })).status, 400);
 });
 
+// The app with two commits, so there is a history of changes
+async function withHistory() {
+  const f = await fixture(), git = (...args) => execFileSync("git", ["-C", f.repo, "-c", "user.name=T", "-c", "user.email=t@example.test", "-c", "commit.gpgsign=false", ...args], { stdio: "ignore" });
+  git("init", "-q"); git("add", "."); git("commit", "-qm", "Start");
+  await writeFile(join(f.repo, "src/pages/B.tsx"), "export default function B() { return 1; }\n");
+  git("add", "."); git("commit", "-qm", "Change pricing");
+  return f;
+}
+async function served(t, host) {
+  const server = createServer((req, res) => { if (!host.handleNode(req, res)) res.writeHead(404).end(); });
+  await new Promise((done) => server.listen(0, "127.0.0.1", done));
+  t.after(() => { host.close(); server.closeAllConnections(); server.close(); });
+  return `http://127.0.0.1:${server.address().port}/vibegarden/`;
+}
+const env = (t, values) => {
+  for (const [key, value] of Object.entries(values)) {
+    const was = process.env[key];
+    t.after(() => { if (was === undefined) delete process.env[key]; else process.env[key] = was; });
+    process.env[key] = value;
+  }
+};
+
+test("start from zero takes every comparison again, not the pictures alone", { skip: process.platform === "win32" && "HOME isn't the home folder there" }, async (t) => {
+  const { root, repo } = await withHistory();
+  env(t, { VIBEGARDEN_DEVTOOLS: "1", HOME: root });
+  const out = join(homedir(), ".vibegarden", "app");
+  const garden = createGarden({ repo, out, appUrl: await appServer(t), pictures: true, prompts: false, takePictures: fakeBrowser([]), throttleMs: 0, timings: true });
+  const url = await served(t, createHost({ repo, out, garden }));
+  t.after(() => removeFolder(root));
+  const token = /"devTools":\{"url":"[^"]+","token":"([0-9a-f]+)"/.exec(await (await fetch(url)).text())[1];
+  const ask = async (action, method = "GET") => (await fetch(`${url}dev/${action}`, { method, headers: { "x-vibegarden-dev": token } })).json();
+  const done = async () => {
+    for (let i = 0; i < 300; i++) {
+      const { compare } = await ask("work");
+      if (/^All [1-9]/.test(compare.status)) return compare.status;
+      await new Promise((r) => setTimeout(r, 100));
+    }
+    return null;
+  };
+  const first = await done();
+  assert.ok(first);
+  assert.deepEqual(await ask("zero", "POST"), { ok: true });
+  assert.doesNotMatch((await ask("work")).compare.status, /^All/);
+  assert.equal(await done(), first);
+});
+
+test("a reset during a picture pass empties the list of changes until the history is read again", async (t) => {
+  const { root, repo, out } = await withHistory();
+  env(t, { VIBEGARDEN_DEVTOOLS: "1", VIBEGARDEN_COMPARE: "0" });
+  let pass = null, clean = null;
+  const garden = createGarden({
+    repo, out, appUrl: await appServer(t), pictures: true, prompts: false, throttleMs: 0, timings: true,
+    takePictures: async ({ onProgress }) => { onProgress(0, 2, "pages"); await new Promise((end) => { pass = end; }); },
+  });
+  const url = await served(t, createHost({ repo, out, garden })), browser = await launchBrowser();
+  t.after(() => { pass?.(); clean?.(); });
+  t.after(() => browser.close());
+  t.after(() => removeFolder(root));
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  await page.goto(url);
+  const rows = () => page.locator("#changesList .change").count();
+  await page.locator("#changesList .change").first().waitFor();
+  for (let i = 0; i < 200 && !pass; i++) await new Promise((r) => setTimeout(r, 10));
+  const reset = garden.reset({ kind: "zero", clean: () => new Promise((end) => { clean = end; }) });
+  await page.locator(".stage.dev-blank").waitFor();
+  assert.equal(await rows(), 0);
+  // The pass ends while the tree is still blank: what it was drawn on is gone
+  pass();
+  for (let i = 0; i < 200 && !clean; i++) await new Promise((r) => setTimeout(r, 10));
+  await page.waitForTimeout(400);
+  assert.equal(await rows(), 0);
+  assert.equal(await page.locator("#changesPanel").evaluate((p) => p.classList.contains("open")), false);
+  clean();
+  await reset;
+  await page.locator("#changesList .change").first().waitFor();
+});
+
 test("the Dev panel is off by default: VIBEGARDEN_DEVTOOLS=1 from a checkout turns it on, and only the page's token uses it", async (t) => {
   const { root, repo, out } = await fixture();
   const was = { dev: process.env.VIBEGARDEN_DEV, tools: process.env.VIBEGARDEN_DEVTOOLS };
@@ -178,5 +330,10 @@ test("the Dev panel is off by default: VIBEGARDEN_DEVTOOLS=1 from a checkout tur
   const state = await ask(dev, "/dev/state", { headers: { "x-vibegarden-dev": token } });
   assert.equal(state.status, 200);
   assert.ok((await state.json()).output);
+  // What the before and after index and the behaviour examples did
+  assert.equal((await ask(dev, "/dev/work")).status, 403);
+  const work = await (await ask(dev, "/dev/work", { headers: { "x-vibegarden-dev": token } })).json();
+  assert.ok(Array.isArray(work.compare.rows) && Array.isArray(work.behavior.rows) && work.garden.run);
+  assert.equal(work.behavior.status, "No behaviour examples: the app's .vibegarden settings name none.");
   assert.equal((await ask(dev, "/dev/zero", { method: "GET", headers: { "x-vibegarden-dev": token } })).status, 405);
 });

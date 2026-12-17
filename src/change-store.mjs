@@ -45,7 +45,7 @@ export function createStore(dir) {
     key: (...parts) => digest([VERSION, ...parts]),
     // Read once; again after the folder was cleared under it (a reset)
     load({ again = false } = {}) {
-      if (again) loading = null;
+      if (again) { loading = null; lists.clear(); }
       loading ??= (async () => {
         await chmod(dir, 0o700).catch(() => {});
         [entries, boxes] = await Promise.all([readAll("captures"), readAll("boxes")]);

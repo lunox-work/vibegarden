@@ -36,6 +36,7 @@ import { recordElements } from "./elements.mjs";
 import { dropRenewals, guardWrites } from "./guard.mjs";
 import { standInModule } from "./stand-in.mjs";
 import { firstLine, hasFile, shortHash, timeOf } from "./util.mjs";
+import { NO_LOG } from "./work-log.mjs";
 
 export const PICTURES_FILE = "pictures.json";
 export const PICTURES_STAGE = (done, total) => `Taking pictures of the pages… ${done} of ${total}`;
@@ -453,7 +454,8 @@ async function movesBefore(page, until) {
 // hook answered by standIn's module; its entry is { status: "sketch" },
 // with a screenshot only when the page opened at its own address.
 // journeys: every journey's name, for the role the stand-in gives
-export async function takePictures({ baseUrl, targets, out, root = null, settings = {}, sessions = {}, borrowed = [], routes = [], standIn = null, journeys = [], onPicture = () => {}, onProgress = () => {}, onTaking = () => {}, stopped = () => false, launch = launchBrowser, pagesAtOnce = PAGES_AT_ONCE }) {
+// log: where each page says what it is doing (src/work-log.mjs)
+export async function takePictures({ baseUrl, targets, out, root = null, settings = {}, sessions = {}, borrowed = [], routes = [], standIn = null, journeys = [], onPicture = () => {}, onProgress = () => {}, onTaking = () => {}, stopped = () => false, launch = launchBrowser, pagesAtOnce = PAGES_AT_ONCE, log = NO_LOG }) {
   if (!standIn) targets = targets.filter((t) => !t.sketch);
   if (!targets.length) return [];
   await mkdir(join(out, "shots"), { recursive: true });
@@ -475,12 +477,22 @@ export async function takePictures({ baseUrl, targets, out, root = null, setting
 
   // One page in one tab: what it showed, and the addresses its links give
   // the pattern pages still waiting for one
-  async function picture(role, target, page, answered, quiet, notFound, found) {
+  async function picture(role, target, { page, answered, quiet }, notFound, found, row) {
+    // Gone quiet, saying what kept it when it didn't
+    const settle = async () => { row.phase("going quiet", "wait"); await quiet.settle(); row.note(quiet.waited); };
+    const opening = async (url) => {
+      row.phase("opening", "app");
+      quiet.begin();
+      await page.goto(url, { waitUntil: "domcontentloaded", timeout: 15000 });
+      row.note(quiet.loaded());
+    };
+    const reading = async () => { row.phase("reading the screen"); return snapshot(page); };
+    const probed = async () => { row.phase("the not-found screen, looked at once", "wait"); return notFound; };
     const at = new Date().toISOString();
     // The address it was opened at, kept on a failure too: a pattern page
     // has it only from a link, and is tried again at it
     const opened = { url: new URL(target.url, baseUrl).href };
-    if (target.sketch) return sketch(role, target, page, answered, quiet, notFound, found, at, opened);
+    if (target.sketch) return sketch(role, target, { page, answered, settle, opening, reading, probed }, found, row, at, opened);
     // Sent elsewhere: to sign in when a password field or a gate stands
     // where it landed
     const redirected = async (s) => {
@@ -489,20 +501,25 @@ export async function takePictures({ baseUrl, targets, out, root = null, setting
     };
     let shot = null, parts = null;
     try {
-      await page.goto(new URL(target.url, baseUrl).href, { waitUntil: "domcontentloaded", timeout: 15000 });
+      await opening(opened.url);
       const loadedAt = Date.now();
-      await quiet.settle();
+      await settle();
       // Still here a moment after it loaded? A session checked after the
       // first render may send it on yet
-      if (target.wait !== false && await movesBefore(page, loadedAt + REDIRECT_WAIT_MS)) await quiet.settle();
-      const s = await snapshot(page);
-      const failed = failureOf(s, answered.get(s.path), await notFound);
+      if (target.wait !== false) {
+        row.phase("watching for a redirect", "wait", `its code may send the browser on: watched ${REDIRECT_WAIT_MS / 1000} s from its load`);
+        if (await movesBefore(page, loadedAt + REDIRECT_WAIT_MS)) { row.note("it moved"); await settle(); }
+      }
+      const s = await reading();
+      const failed = failureOf(s, answered.get(s.path), await probed());
       if (failed) return { role, path: target.path, status: "failed", reason: failed, ...opened, ...(/^Answered HTTP 5/.test(failed) || failed === DEV_ERROR ? { retry: true } : {}), at };
       if (s.gate) return { role, path: target.path, status: "gate", at };
       if (routeFor(s.path) !== target.path) return await redirected(s);
       shot = fileFor(role, target.path, "desktop");
+      row.phase("taking the picture");
       await page.screenshot({ path: join(out, shot), type: "jpeg", quality: JPEG_QUALITY, animations: "disabled" });
       if (!(await hasFile(join(out, shot)))) throw new Error("The screenshot wasn't saved");
+      row.phase("its parts, for Edit page");
       const elements = await recordElements(page, root);
       parts = elements ? partsFileOf(shot) : null;
       if (parts) await writeFile(join(out, parts), JSON.stringify(elements));
@@ -511,6 +528,7 @@ export async function takePictures({ baseUrl, targets, out, root = null, setting
         profiles: { desktop: shot }, outcomes: { desktop: { status: "captured" } }, ...(parts ? { parts: { desktop: parts } } : {}),
       };
       // The routes it links to
+      row.phase("its links");
       const hrefs = await page.locator("a[href]").evaluateAll((els) => els.map((a) => a.href)).catch(() => []);
       const links = new Set();
       for (const href of hrefs) {
@@ -525,8 +543,8 @@ export async function takePictures({ baseUrl, targets, out, root = null, setting
       // It left while its picture was taken: what it showed was the
       // moment before, so it counts as sent where it went
       if (routeFor(pathOf(page.url())) !== target.path) {
-        await quiet.settle();
-        const later = await snapshot(page);
+        await settle();
+        const later = await reading();
         if (routeFor(later.path) !== target.path) {
           await Promise.all([shot, parts].filter(Boolean).map((f) => unlink(join(out, f)).catch(() => {})));
           return later.gate ? { role, path: target.path, status: "gate", at } : await redirected(later);
@@ -545,17 +563,18 @@ export async function takePictures({ baseUrl, targets, out, root = null, setting
   // its code changes. No parts and no links are kept: a sketch is no
   // evidence of where a person can click. Its links still give a pattern
   // page of the same sketches an address
-  async function sketch(role, target, page, answered, quiet, notFound, found, at, opened) {
+  async function sketch(role, target, { page, answered, settle, opening, reading, probed }, found, row, at, opened) {
     const none = (reason) => ({ role, path: target.path, status: "sketch", reason, ...opened, at });
     try {
-      await page.goto(opened.url, { waitUntil: "domcontentloaded", timeout: 15000 });
-      await quiet.settle();
-      const s = await snapshot(page);
-      const failed = failureOf(s, answered.get(s.path), await notFound);
+      await opening(opened.url);
+      await settle();
+      const s = await reading();
+      const failed = failureOf(s, answered.get(s.path), await probed());
       if (failed) return none(failed);
       if (s.gate) return none("Sign-in gate");
       if (routeFor(s.path) !== target.path) return none(`Went to ${s.path} instead`);
       const shot = fileFor(role, target.path, "desktop", true);
+      row.phase("taking the picture");
       await page.screenshot({ path: join(out, shot), type: "jpeg", quality: JPEG_QUALITY, animations: "disabled" });
       if (!(await hasFile(join(out, shot)))) throw new Error("The screenshot wasn't saved");
       const hrefs = await page.locator("a[href]").evaluateAll((els) => els.map((a) => a.href)).catch(() => []);
@@ -604,7 +623,15 @@ export async function takePictures({ baseUrl, targets, out, root = null, setting
       // loaded and needs it
       const notFound = (async () => {
         await slot();
-        try { const first = await tab(); const probe = await notFoundProbe(first.page, baseUrl, first.quiet); idle.push(first); return probe; } finally { freeSlot(); }
+        const row = log.row(`${role} · the app's not-found screen`);
+        try {
+          row.phase("a new tab");
+          const first = await tab();
+          const probe = await notFoundProbe(first.page, baseUrl, first.quiet, row);
+          idle.push(first);
+          row.done(probe ? "it has one" : "it has none of its own");
+          return probe;
+        } finally { row.done(); freeSlot(); }
       })().catch(() => null);
       const found = (route, path) => {
         const waiting = pending.get(route);
@@ -620,23 +647,30 @@ export async function takePictures({ baseUrl, targets, out, root = null, setting
       // started takes one off the queue
       const worker = async (id) => {
         while (queue.length && !stopped()) {
-          const target = queue.shift();
+          const target = queue.shift(), queued = performance.now();
           await slot();
-          let t = null;
+          let t = null, row = null;
           try {
             if (stopped()) break;
             // Said once it has its slot, before its tab is ready: a tab
             // still opening never lets a quicker page's end come first
             // A sketch brings no leaves, so its page never shows them coming
             if (!sketching) onTaking({ role, path: target.path, tab: id });
+            const held = performance.now() - queued;
+            row = log.row(`${role} ${target.path}${sketching ? " · sketch" : ""}`, { detail: held > 50 ? `waited ${(held / 1000).toFixed(2)} s for one of the ${most} tabs open at once` : null });
+            row.phase("a new tab");
             t = await tab();
-            const entry = await picture(role, target, t.page, t.answered, t.quiet, notFound, found);
+            const entry = await picture(role, target, t, notFound, found, row);
             if (entry.status !== "captured") allIn = false;
             done.push(entry);
+            row.phase("onto the tree");
             onPicture(entry);
+            const told = entry.reason ?? (entry.landed ? `sent to ${entry.landed}` : entry.status === "gate" ? "stopped at a sign-in" : null);
+            row.done(told ?? undefined, entry.status === "failed" || (entry.status === "sketch" && entry.reason) ? "warn" : null);
             onProgress(++count, total, "pages");
           } finally {
             if (t) idle.push(t);
+            row?.done();
             freeSlot();
           }
         }
@@ -668,7 +702,10 @@ export async function takePictures({ baseUrl, targets, out, root = null, setting
     await Promise.all([...new Set(targets.map((t) => (t.sketch ? `sketch ${t.role}` : t.role)))].map((group) => journey(group).catch((error) => failures.push(error))));
     if (failures.length) throw failures[0];
   } finally {
+    const closing = log.row("closing the browser");
+    closing.phase("closing the browser");
     await browser.close().catch(() => {});
+    closing.done();
   }
   return done;
 }

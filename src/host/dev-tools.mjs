@@ -3,6 +3,7 @@
 // never in a builder's preview.
 //
 //   GET  /vibegarden/dev/state      what the output folder holds, and the lab's
+//   GET  /vibegarden/dev/work       what each step, comparison and behaviour example did
 //   POST /vibegarden/dev/zero       remove the output folder, then grow the garden from nothing
 //   POST /vibegarden/dev/restart    grow it again from the code, keeping what it saved
 //   POST /vibegarden/dev/pictures   remove the garden's own pictures and take them again
@@ -13,7 +14,8 @@
 // Every request carries the page's token in x-vibegarden-dev: a header a
 // page on another site can't send without asking first, so it can't reach
 // these at 127.0.0.1 even though the host answers loopback requests.
-// The timings themselves ride on the snapshots (garden.timeline); the
+// The timings themselves ride on the snapshots (garden.timeline); what is
+// under them (src/work-log.mjs) is asked for while the panel is open; the
 // lab's own tasks (the history index) are kept here and sent the same way.
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
@@ -64,7 +66,7 @@ export async function outputState(out) {
   };
 }
 
-export function createDevTools({ garden, out, push = () => {}, labDir = process.env.VIBEGARDEN_LAB || null, outRoot, clearWith = (clear) => clear() } = {}) {
+export function createDevTools({ garden, out, push = () => {}, labDir = process.env.VIBEGARDEN_LAB || null, outRoot, clearWith = (clear) => clear(), work = () => ({}) } = {}) {
   const token = randomBytes(16).toString("hex");
   const lab = labDir && existsSync(join(labDir, "lab.json")) ? resolve(labDir) : null;
   const historyScript = join(CHECKOUT, "scripts", "lab", "history.mjs");
@@ -175,6 +177,7 @@ export function createDevTools({ garden, out, push = () => {}, labDir = process.
   async function respond({ method, action, header }) {
     if (header(DEV_HEADER) !== token) return { status: 403, body: { ok: false, message: "This page's token is missing: reload it." } };
     if (action === "state" && (method === "GET" || method === "HEAD")) return { status: 200, body: await state() };
+    if (action === "work" && (method === "GET" || method === "HEAD")) return { status: 200, body: work() };
     if (method !== "POST" || !DEV_ACTIONS.includes(action)) return { status: 405, body: { ok: false, message: "Not an action." } };
     return act(action);
   }
