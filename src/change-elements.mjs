@@ -9,7 +9,7 @@
 // Runs in the page, in the same turn as the copy. Self-contained: its source
 // text is sent. Returns { styles, parts }: parts in page order, the first the
 // page itself, each { k: kind, p: parent, b: [x, y, w, h], s: style, x?: its
-// words, n?: its label, id?, i?: a picture's address }
+// words, n?: its label, id?, i?: a picture's address, l?: a field's <label> }
 export function partsIn({ width, tallest }) {
   const LAND = { HEADER: "header", NAV: "nav", FOOTER: "footer", MAIN: "main", ASIDE: "aside", SECTION: "section", ARTICLE: "article", FORM: "form", DIALOG: "dialog", LI: "item", TABLE: "table", TR: "row" };
   const ROLE = { banner: "header", navigation: "nav", contentinfo: "footer", main: "main", complementary: "aside", region: "section", form: "form", search: "form", dialog: "dialog", alertdialog: "dialog", listitem: "item", table: "table", row: "row", button: "button", tab: "button", switch: "field", checkbox: "field", radio: "field", combobox: "field", textbox: "field", searchbox: "field", slider: "field", link: "link", heading: "heading", img: "picture" };
@@ -97,6 +97,13 @@ export function partsIn({ width, tallest }) {
       if (label && label !== words) part.n = label;
       if (id) part.id = id;
       if (tag === "IMG" && el.currentSrc) part.i = /^(?:data|blob):/.test(el.currentSrc) ? "here" : el.currentSrc;
+      // A field's own label, the words a rule from the code names it by
+      // (change-pins.mjs); a field set in it says nothing of it
+      if (kind === "field" && el.labels?.length) {
+        const own = (node) => (node.nodeType === 3 ? node.textContent : node.nodeType === 1 && !FIELD.has(node.tagName) ? [...node.childNodes].map(own).join(" ") : "");
+        const words = squash([...el.labels].map(own).join(" ")).slice(0, 80);
+        if (words) part.l = words;
+      }
       parts.push(part);
     }
     if (whole) return;

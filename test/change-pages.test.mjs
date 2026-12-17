@@ -72,9 +72,36 @@ test("a limit changed in a helper is on the page that reaches it, which opens wi
   const { open, api, entry } = made, rule = { name: "Max upload size", before: "10 MB", after: "100 MB" };
   Object.assign(entry, { byPage: {}, files: [{ path: "src/limits.ts" }] });
   await api.index({ roles: [{ name: "guest" }], nodes: ["/", "/upload"].map((path) => ({ type: "page", role: "guest", path })) });
-  assert.deepEqual(api.comparisons, { going: false, pages: { c: { guest: { "/upload": "rule" } } }, words: {}, rules: { c: [{ ...rule, pages: ["/upload"] }] } });
+  const said = ({ name, before, after }) => ({ name, before, after });
+  const { rules: listed, ...rest } = api.comparisons;
+  assert.deepEqual(rest, { going: false, pages: { c: { guest: { "/upload": "rule" } } }, words: {} });
+  assert.deepEqual(listed.c.map((r) => ({ ...said(r), pages: r.pages, kind: r.kind, file: r.file })), [{ ...rule, pages: ["/upload"], kind: "limit", file: "src/check.ts" }]);
+  // Its code is where its value is written, in each version
+  assert.deepEqual([listed.c[0].code.before.text, listed.c[0].code.after.text], ["export const MAX_UPLOAD_SIZE = 10 * 1024 * 1024;", "export const MAX_UPLOAD_SIZE = 100 * 1024 * 1024;"]);
   const { kind, rules, boxes, alike, before, after } = await open("/upload", "guest");
-  assert.deepEqual([kind, rules, boxes, alike], ["rule", [rule], [], "same"]);
+  assert.deepEqual([kind, rules.map(said), boxes, alike], ["rule", [rule], [], "same"]);
+  assert.equal(rules[0].pins, undefined, "a limit is on no part of the page");
   assert.match((before.html ?? before.reason) + (after.html ?? after.reason), /Page \/upload.*Page \/upload/s);
   assert.deepEqual(await open("/", "guest"), {});
+});
+
+test("a field's rule is pinned on the field in both pages, where its label is the rule's", async (t) => {
+  const form = (n) => `export default () => <form><label htmlFor="name">Full name</label><input id="name" maxLength={${n}} /><button type="submit">Send</button></form>;`;
+  const shown = 'if (location.pathname === "/signup") document.body.innerHTML = \'<form><h1>Sign up</h1><label for="name">Full name</label><input id="name"><button>Send</button></form>\'; else document.body.innerHTML = "<h1>Home</h1>";';
+  const app = {
+    ...ROUTER, "src/main.js": shown, "src/Signup.tsx": form(40),
+    "src/App.tsx": `import { Route } from "react-router-dom";\nimport Signup from "./Signup";\nexport default () => <><Route path="/" element={<b />} /><Route path="/signup" element={<Signup />} /></>;`,
+  };
+  let scan = null;
+  const made = await site(t, app, { "src/Signup.tsx": form(60) }, () => ({ scan: () => scan }));
+  scan = await scanRepository(made.repo);
+  Object.assign(made.entry, { byPage: {}, files: [{ path: "src/Signup.tsx" }] });
+  await made.api.index({ roles: [{ name: "guest" }], nodes: ["/", "/signup"].map((path) => ({ type: "page", role: "guest", path })) });
+  const { kind, rules } = await made.open("/signup", "guest");
+  assert.equal(kind, "rule");
+  assert.deepEqual(rules.map(({ name, before, after }) => `${name}: ${before} → ${after}`), ["Full name max length: 40 → 60"]);
+  const { pins } = rules[0];
+  assert.ok(pins, "pinned");
+  for (const box of [pins.before, pins.after]) assert.ok(box.length === 4 && box[2] > 20 && box[3] > 5, String(box));
+  assert.deepEqual(pins.before, pins.after, "the same field, in the same place");
 });

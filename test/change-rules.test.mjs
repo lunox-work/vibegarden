@@ -34,7 +34,9 @@ test("a constant from another file counts where it is used", () => {
   const use = { "upload.tsx": 'import { MAX_FILES } from "./limits"; export function Upload({ files }) { if (files.length > MAX_FILES) return null; }' };
   const [before, after] = [{ ...use, "limits.ts": "export const MAX_FILES = 3;" }, { ...use, "limits.ts": "export const MAX_FILES = 10;" }];
   const rules = rulesBetween(["limits.ts", "upload.tsx"], side(before), side(after));
-  assert.deepEqual(rules, [{ file: "upload.tsx", kind: "limit", name: "Max files", before: "3", after: "10" }]);
+  assert.deepEqual(rules.map(({ file, kind, name, before, after }) => ({ file, kind, name, before, after })), [{ file: "upload.tsx", kind: "limit", name: "Max files", before: "3", after: "10" }]);
+  // Its code is where it is written, in the other file
+  assert.deepEqual(rules[0].code.after, { file: "limits.ts", line: 1, text: "export const MAX_FILES = 10;", mark: [25, 27] });
   assert.equal(constantsChanged("limits.ts", side(before), side(after)), true);
   assert.equal(constantsChanged("limits.ts", side(before), side(before)), false);
 });
@@ -74,4 +76,46 @@ test("two that can't be told apart are left out", () => {
 test("a file that isn't there, or can't be read as code, has no rules", () => {
   assert.deepEqual(rulesBetween(["gone.ts"], side({}), side({ "gone.ts": "if (a.size > 3) {}" })), []);
   assert.deepEqual(said("function ( {{{", "const = ="), []);
+});
+
+test("each rule has the lines that hold it in each version, and what it is on the page where that is certain", () => {
+  const read = (a, b) => rulesBetween(["a.tsx"], side({ "a.tsx": a }), side({ "a.tsx": b }));
+  // A sum written where it is declared, the use further down
+  const upload = (n) => `const MAX_UPLOAD_SIZE =\n  ${n} * 1024 * 1024;\n\nexport function Upload() {\n  const onDrop = (file) => {\n    if (file.size > MAX_UPLOAD_SIZE) throw new Error("Too large");\n  };\n}`;
+  const [limit] = read(upload(10), upload(100));
+  assert.deepEqual(limit.code.before, { file: "a.tsx", line: 1, text: "const MAX_UPLOAD_SIZE =\n  10 * 1024 * 1024;", mark: [26, 42] });
+  assert.equal(limit.code.after.text.slice(...limit.code.after.mark), "100 * 1024 * 1024");
+  assert.equal(limit.match, undefined, "a limit is on no part a page shows");
+  assert.equal(limit.plain, undefined);
+
+  // A field with its label: its indent taken off, the attribute marked
+  const form = (more) => `export function Form() {\n  return (\n    <form>\n      <label htmlFor="name">Full name *</label>\n      <input\n        id="name"\n        ${more}\n      />\n    </form>\n  );\n}`;
+  const [field] = read(form("maxLength={40}"), form("maxLength={60}"));
+  assert.equal(field.name, "Full name max length");
+  assert.deepEqual(field.match, { before: { k: "field", l: "Full name" }, after: { k: "field", l: "Full name" } });
+  assert.equal(field.code.after.text, "<input\n  id=\"name\"\n  maxLength={60}\n/>");
+  assert.equal(field.code.after.text.slice(...field.code.after.mark), "60");
+  assert.equal(field.code.after.line, 5);
+  // Required, where it had none: the tag before, the attribute after
+  const [needed] = read(form(""), form("required"));
+  assert.equal(needed.code.after.text.slice(...needed.code.after.mark), "required");
+  assert.match(needed.code.before.text.slice(...needed.code.before.mark), /^<input/);
+  // A pattern reads better as code
+  const [pattern] = read(form('pattern="[a-z]+"'), form('pattern="[a-z0-9]+"'));
+  assert.equal(pattern.plain, false);
+
+  // A name in the code is no label on the page
+  const hook = (n) => `function Sign() { return <input {...register("userName", { maxLength: { value: ${n}, message: "Too long" } })} />; }`;
+  const [named] = read(hook(20), hook(30));
+  assert.equal(named.match, undefined);
+  assert.equal(named.code.after.text.slice(...named.code.after.mark), "30");
+
+  // A link by its words, a button by its kind, a redirect on the whole page
+  const nav = (a, b, c) => `function Nav() { const navigate = useNavigate(); const handleSave = () => { navigate("${b}"); }; return <><a href="${a}">Get started</a><Button href="${c}">Pricing</Button></>; }`;
+  const rules = read(nav("/signup", "/done", "/plans"), nav("/start", "/thanks", "/pricing"));
+  const by = Object.fromEntries(rules.map((r) => [r.name, r]));
+  assert.deepEqual(by["Link “Get started” leads to"].match.after, { k: "link", x: "Get started" });
+  assert.deepEqual(by["Button “Pricing” leads to"].match.after, { k: "button", x: "Pricing" });
+  assert.deepEqual(by["Save leads to"].match.after, { page: true });
+  assert.equal(by["Save leads to"].code.after.text.slice(...by["Save leads to"].code.after.mark), '"/thanks"');
 });
