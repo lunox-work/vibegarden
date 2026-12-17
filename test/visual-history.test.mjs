@@ -11,6 +11,7 @@ import { renderHtml } from "../src/render.mjs";
 import { HOOK, SERVED, main, site, VITE } from "./fixtures/change-site.mjs";
 import { tempFolder } from "./fixtures/folder.mjs";
 import { sampleGraph, withChanges } from "./fixtures/sample-graph.mjs";
+import { terminalEnv } from "../src/change-copy.mjs";
 
 // The way the garden's own pictures of this app opened its pages: its hook
 const hooked = () => ({ ways: () => ["hook", "answers"] });
@@ -327,4 +328,10 @@ test("each side of a comparison shows as it comes in, stays as it is, and the ou
   assert.equal(await frame.locator(".arriving").count(), 0);
   assert.deepEqual(await tops(), at);
   assert.match(await frame.locator("iframe").last().getAttribute("srcdoc"), /café ☕/);
+});
+
+test("a version is started as from a terminal, without what the dev server round the garden keeps for itself", () => {
+  // Next 16 with the garden inside it: TURBOPACK beside --webpack stops a version
+  const env = { PATH: "/bin", AUTH_SECRET: "s", NEXT_PUBLIC_API: "/api", NODE_ENV: "development", TURBOPACK: "auto", NEXT_RUNTIME: "nodejs", __NEXT_DEV_SERVER: "1", NEXT_PRIVATE_WORKER: "1" };
+  assert.deepEqual(terminalEnv(env), { PATH: "/bin", AUTH_SECRET: "s", NEXT_PUBLIC_API: "/api", NODE_ENV: "development" });
 });

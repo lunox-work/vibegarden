@@ -213,6 +213,12 @@ export async function withChangeTree({ repo, app, out, version, signal, lane = n
   }
 }
 
+// A garden in a Next app runs inside its dev server, which keeps its own
+// choices in the environment (TURBOPACK=auto, and stops a version started
+// with --webpack): a version starts as from a terminal, without them
+const NEXT_OWN = /^(?:TURBOPACK|IS_TURBOPACK_TEST|NEXT_RUNTIME|NEXT_PRIVATE_\w+|__NEXT_\w+)$/;
+export const terminalEnv = (env) => Object.fromEntries(Object.entries(env).filter(([name]) => !NEXT_OWN.test(name)));
+
 // quiet: in the background, behind everything else the machine is doing.
 // furnish: for a demo login an app's own server has to take, what the version
 // is run with in place of the app's settings (change-demo.mjs)
@@ -238,7 +244,7 @@ export async function withChangeCopy({ repo, app, out, version, signal, quiet = 
           row.phase(bare ? "its dev server, without its predev" : "starting its dev server", "app");
           server = keptProcess(manager, devArgs(manager, framework, host, port, more), {
             cwd: dir, quiet,
-            env: { ...(furnished?.env ?? process.env), BROWSER: "none", PORT: String(port), VIBEGARDEN_HISTORICAL: "1", ...(bare ? { npm_config_ignore_scripts: "true", npm_config_enable_pre_post_scripts: "false" } : {}) },
+            env: { ...(furnished?.env ?? terminalEnv(process.env)), BROWSER: "none", PORT: String(port), VIBEGARDEN_HISTORICAL: "1", ...(bare ? { npm_config_ignore_scripts: "true", npm_config_enable_pre_post_scripts: "false" } : {}) },
           });
           // Long for a busy machine: a version that is only slow isn't one that failed
           const deadline = Date.now() + 45000;
