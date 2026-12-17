@@ -14,7 +14,6 @@ import { fileRoutesIn } from "./routes/code-routers.mjs";
 import { isSource } from "./source-files.mjs";
 import { areaOf } from "./journeys.mjs";
 import { journeysOf, readPeople } from "./people.mjs";
-import { readStandIn } from "./stand-in.mjs";
 
 // Ownership and collaboration count only as names in the code, never as
 // words in text a person reads. A name that says the relation by itself
@@ -143,14 +142,11 @@ export async function scanRepository(repo, { app = null, readdir } = {}) {
   const at = last();
   roles.splice(at, 0, ...[...areas].filter(([name]) => !roles.some((r) => r.name === name)).map(([name, r]) => ({ name, kind: "account", evidence: r.evidence.slice(0, 1).map((e) => ({ ...e, kind: "account-area" })) })));
   for (const role of roles) if (role.kind === "account" && role.name !== "guest") role.fields ??= areas.has(role.name) ? told.accounts.find((a) => a.name === role.name)?.fields ?? told.area(role.name) : told.member;
-  // The app's sign-in hook, for sketches of signed-in pages (src/stand-in.mjs)
-  let standInWhy = null;
-  const standIn = await readStandIn(found.ctx, sources, (why) => { standInWhy = why; }).catch((error) => { standInWhy = `couldn't be read: ${error.message}`; return null; });
-  const scan = { app: found.app, webRoot: found.app, frameworks: found.frameworks, guessed, filesScanned: sources.length, routes, roles, standIn };
-  // Why there is no stand-in, for the Dev panel; never saved
-  Object.defineProperty(scan, "standInWhy", { value: standIn ? null : standInWhy, enumerable: false });
+  const scan = { app: found.app, webRoot: found.app, frameworks: found.frameworks, guessed, filesScanned: sources.length, routes, redirects: found.redirects, roles };
   Object.defineProperty(scan, "people", { value: people, enumerable: false });
   // The app's files and parse cache, for reading its tests next; never saved
   Object.defineProperty(scan, "ctx", { value: found.ctx, enumerable: false });
+  // Its own source files, for a demo login (src/demo/read.mjs)
+  Object.defineProperty(scan, "sources", { value: sources, enumerable: false });
   return scan;
 }

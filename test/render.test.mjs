@@ -1657,7 +1657,7 @@ test("this browser's own sign-in is handed over with no click for a journey that
   await page.evaluate((g) => vibegardenTest.receive({ graph: g }), ranOut);
   await page.waitForFunction(() => document.querySelectorAll("iframe[hidden][sandbox]").length === 1, null, { timeout: 3000 });
   assert.deepEqual(await page.evaluate(() => { const f = document.querySelector("iframe[hidden][sandbox]"); return [f.src, f.getAttribute("sandbox")]; }), ["http://garden.test/", "allow-scripts allow-same-origin"]);
-  assert.equal(await page.locator(".tape .tape-why").textContent(), "Member’s sign-in ran out.");
+  assert.equal(await page.locator(".tape .tape-lead").textContent(), "Member’s sign-in ran out.");
   await page.evaluate((g) => vibegardenTest.receive({ graph: g }), got);
   await page.waitForFunction(() => !document.querySelector(".tape"), null, { timeout: 4000 });
   const before = asked.length;
@@ -1795,7 +1795,7 @@ test("a journey that needs a sign-in is taped: one Sign in for its whole tree, n
   // In the garden: tape on Member's tree alone, with its one button
   const tapes = () => page.evaluate(() => [...document.querySelectorAll(".tape")].map((b) => [b.dataset.role, b.hidden, b.getAttribute("aria-label")]));
   assert.deepEqual(await tapes(), [["member", false, "Member · Signed in: needs a sign-in"]]);
-  assert.equal(await page.locator(".tape .tape-why").textContent(), "Member’s pages need a sign-in.");
+  assert.equal(await page.locator(".tape .tape-lead").textContent(), "Member’s pages need a sign-in.");
   assert.equal(await page.locator(".tape-band").count(), 0, "the tape is on the ground alone: nothing printed across the tree");
   assert.deepEqual(await page.evaluate(() => [vibegardenTest.taped("member"), vibegardenTest.taped("guest")]), [true, false]);
   await page.locator('.tape[data-role="member"] .tape-go').click();
@@ -1847,7 +1847,7 @@ test("a journey that needs a sign-in is taped: one Sign in for its whole tree, n
 
   // A sign-in that ran out: taped again, and its pages stay on the tree
   await page.evaluate((g) => vibegardenTest.receive({ graph: g }), sampleGraph({ needs: { member: "out" } }));
-  await page.waitForFunction(() => document.querySelector(".tape .tape-why")?.textContent === "Member’s sign-in ran out.", null, { timeout: 3000 });
+  await page.waitForFunction(() => document.querySelector(".tape .tape-lead")?.textContent === "Member’s sign-in ran out.", null, { timeout: 3000 });
   await page.evaluate(() => vibegardenTest.enterTree("member"));
   await page.waitForFunction(() => vibegardenTest.model.root.page.role === "member", null, { timeout: 3000 });
   assert.deepEqual(await page.evaluate(() => vibegardenTest.model.ground.filter((f) => f.lie.kind === "fallen").map((f) => f.page.path)), ["/legal/terms"]);
@@ -1881,7 +1881,7 @@ test("a saved garden gives a taped journey's command, with Copy", async (t) => {
   await tape.locator(".mend-command").waitFor({ timeout: 4000 });
   assert.equal(await tape.locator(".mend-command").textContent(), "vibegarden signin admin");
   assert.equal(await tape.locator("button").textContent(), "Copy");
-  assert.equal(await tape.locator(".tape-why").textContent(), "Admin’s pages need a sign-in.");
+  assert.equal(await tape.locator(".tape-lead").textContent(), "Admin’s pages need a sign-in.");
   assert.deepEqual(errors, []);
 });
 
@@ -1990,25 +1990,32 @@ test("night mode follows the system until chosen, is remembered, and blends the 
 
   // A pixel of the trunk's bark, beside Home's vein down its middle, and the
   // page's background, by day, mid-switch and at night
-  const sample = () => page.evaluate(() => {
+  const SAMPLE = String(() => {
     const m = vibegardenTest.model, p = vibegardenTest.toScreen(m.root.pos.x + m.root.r * 0.75, m.root.pos.y * 0.5), c = document.getElementById("tree");
     const k = c.width / c.clientWidth, px = c.getContext("2d").getImageData(Math.round(p.x * k), Math.round(p.y * k), 1, 1).data;
     return { trunk: [px[0], px[1], px[2]], body: getComputedStyle(document.body).backgroundColor };
-  });
+  }), sample = () => page.evaluate(`(${SAMPLE})()`);
   const lum = ([r, g, b]) => 0.2126 * r + 0.7152 * g + 0.0722 * b;
   const day = await sample();
+  // Sampled on every frame of the switch: at one moment from out here, a busy
+  // computer may already be past it
+  await page.evaluate((take) => {
+    const one = new Function(`return (${take})()`), start = performance.now();
+    window.switching = [];
+    const next = () => { window.switching.push(one()); if (performance.now() - start < 2000) requestAnimationFrame(next); };
+    document.getElementById("theme").addEventListener("click", () => requestAnimationFrame(next), { once: true });
+  }, SAMPLE);
   await page.locator("#theme").click();
-  await page.waitForTimeout(220);
-  const mid = await sample();
-  await page.waitForTimeout(700);
-  const night = await sample();
+  await page.waitForTimeout(920);
+  const night = await sample(), switching = await page.evaluate(() => window.switching);
   assert.deepEqual(await theme(), ["night", "true"]);
   assert.equal(await page.locator("#theme").getAttribute("title"), "Switch to day");
   assert.equal(night.body, "rgb(17, 24, 20)");
   assert.equal(day.body, "rgb(236, 230, 216)");
-  assert.ok(![day.body, night.body].includes(mid.body), `panels blend: ${mid.body}`);
+  const said = (key) => [...new Set(switching.map((s) => String(s[key])))].join(" → ");
+  assert.ok(switching.some((s) => ![day.body, night.body].includes(s.body)), `panels blend: ${said("body")}`);
   assert.ok(lum(night.trunk) > lum(day.trunk), "the trunk is moonlit at night");
-  assert.ok(lum(mid.trunk) > lum(day.trunk) + 2 && lum(mid.trunk) < lum(night.trunk) - 2, `the trunk blends: ${day.trunk} → ${mid.trunk} → ${night.trunk}`);
+  assert.ok(switching.some((s) => lum(s.trunk) > lum(day.trunk) + 2 && lum(s.trunk) < lum(night.trunk) - 2), `the trunk blends: ${day.trunk} → ${said("trunk")} → ${night.trunk}`);
 
   // The choice is kept, and now wins over the system
   await page.reload();

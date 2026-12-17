@@ -9,10 +9,10 @@ import { guardWrites } from "./guard.mjs";
 import { differingAreas } from "./change-regions.mjs";
 import { pixelsOf } from "./change-shot.mjs";
 import { assetName, digest } from "./change-store.mjs";
-import { appContext, walk } from "./routes/files.mjs";
-import { isSource } from "./source-files.mjs";
+import { readVersion, wayNamed } from "./change-demo.mjs";
+import { moveInside, openDemo, refusalsTo } from "./demo/open.mjs";
+import { inItsPlace } from "./pictures.mjs";
 import { SIGN_IN_GATE, SIGNIN_HOST, SIGNIN_PATH } from "./signin-words.mjs";
-import { readStandIn, standInModule } from "./stand-in.mjs";
 import { NO_ROW } from "./work-log.mjs";
 
 export const viewport = { width: 1280, height: 800 };
@@ -70,9 +70,11 @@ const atRest = (page) => page.evaluate(async () => {
   }
 }).catch(() => {});
 
-// as: how the page is opened ("sketch", "visitor", "signin"; null for a
-// visitor's own). away(): where the app tried to send the browser, off itself
-async function freeze(page, address, at, { as = null, dir = null, away = () => null, row = NO_ROW } = {}) {
+// as: how the page is opened ("demo", "visitor", "signin"; null for a
+// visitor's own). away(): where the app tried to send the browser, off itself.
+// inside: reached from the app's start, as a click would. no: how the app
+// would say the page isn't this user's (refusalsTo)
+async function freeze(page, address, at, { as = null, dir = null, away = () => null, inside = false, no = null, row = NO_ROW } = {}) {
   const assets = new Map(), kept = new Map(), receiving = [], asked = new Set(), own = new URL(address).origin;
   page.on("request", (request) => { if (request.url().startsWith(`${own}/`)) asked.add(request.url().split("?")[0]); });
   page.on("response", (response) => {
@@ -104,7 +106,8 @@ async function freeze(page, address, at, { as = null, dir = null, away = () => n
     window.setTimeout = (fn, ms, ...args) => (ms >= 3000 ? 0 : later.call(window, fn, ms, ...args));
   }, Number.isFinite(Date.parse(at)) ? Date.parse(at) : Date.parse("2020-01-01T12:00:00Z"));
   row.phase("opening", "app");
-  const response = await page.goto(address, { waitUntil: "load", timeout: 12000 });
+  const target = new URL(address), within = inside && target.pathname !== "/";
+  const response = await page.goto(within ? target.origin : address, { waitUntil: "load", timeout: 12000 });
   row.note(`${asked.size} of its own files`);
   if ([401, 403].includes(response?.status())) throw stop(`This version answered HTTP ${response.status()}.`, { signin: true });
   if (!response?.ok()) throw stop("The browser couldn’t open this page.", { retry: true });
@@ -113,6 +116,14 @@ async function freeze(page, address, at, { as = null, dir = null, away = () => n
   await page.waitForLoadState("networkidle", { timeout: 4000 }).catch(() => row.note("still loading after 4 s"));
   row.phase("page standing still", "wait");
   await settled(page);
+  if (within && new URL(page.url()).pathname !== target.pathname) {
+    const words = () => page.evaluate(() => document.body?.innerText ?? ""), start = await words();
+    await moveInside(page, target.pathname + target.search);
+    await page.waitForLoadState("networkidle", { timeout: 4000 }).catch(() => {});
+    await settled(page);
+    // An app that doesn't move by its address still shows its start
+    if (await words() === start) throw stop("This version didn’t move to this page.", { signin: true });
+  }
   const landed = new URL(page.url()).pathname;
   const wanted = new URL(address).pathname, left = away();
   const { gate, passwords } = await page.evaluate((source) => ({
@@ -121,13 +132,17 @@ async function freeze(page, address, at, { as = null, dir = null, away = () => n
   }), SIGN_IN_GATE.source);
   if (landed.replace(/\/$/, "") !== wanted.replace(/\/$/, "")) {
     // Nobody signed in may be sent anywhere, Home as well as a sign-in
-    const nobody = (as === "sketch" || as === "visitor") && !SIGNIN_PATH.test(wanted);
+    const nobody = (as === "demo" || as === "visitor") && !SIGNIN_PATH.test(wanted);
     throw stop(`This version sent the browser to ${landed}.`, { signin: nobody || SIGNIN_PATH.test(landed) || gate || passwords > 0 });
   }
   if (left && (SIGNIN_HOST.test(left.hostname) || SIGNIN_PATH.test(left.pathname))) throw stop(`This version sent the browser to ${left.hostname}.`, { signin: true });
   // A sign-in standing at the page's own address. A password field alone may
   // be a signed-in user's settings, so it counts only where nobody is
   if (as && !SIGNIN_PATH.test(wanted) && (gate || (as === "visitor" && passwords === 1))) throw stop("This version asked for a sign-in.", { signin: true });
+  // With a demo login, whatever stands in the page's place: another way of
+  // opening it, or the person's own sign-in, may do better
+  const instead = as === "demo" && !SIGNIN_PATH.test(wanted) ? await inItsPlace(page, wanted, no) : null;
+  if (instead) throw stop(`This version ${instead}.`, { signin: true });
   // Every picture, those further down too: one still on its way would be in
   // the page on one run and not on the next
   row.phase("fonts and images", "app");
@@ -146,7 +161,7 @@ async function freeze(page, address, at, { as = null, dir = null, away = () => n
     : document.body?.innerText.trim() || [...document.querySelectorAll("img,svg,canvas,video,input,button")].some((e) => e.getBoundingClientRect().width > 0) ? "page" : "blank"));
   if (shown === "error") throw new Error("This version showed an error from the dev server.");
   // It may have needed someone signed in to draw anything
-  if (shown === "blank") throw stop("This version showed a blank page.", { signin: as === "sketch" || as === "visitor" });
+  if (shown === "blank") throw stop("This version showed a blank page.", { signin: as === "demo" || as === "visitor" });
   const drawn = await page.evaluate(() => {
     // Nothing of the page's runs from here to the copy
     for (const [element, keys] of window.__vibegardenEndless ?? []) for (const key of keys) element.style.removeProperty(key);
@@ -242,15 +257,6 @@ async function freeze(page, address, at, { as = null, dir = null, away = () => n
   return { html, assets: kept, asked: [...asked] };
 }
 
-// The sign-in hook as this revision had it, for a signed-in user's page
-// opened without a sign-in: answered as a sketch's is (src/stand-in.mjs).
-// Null where there is none to answer: opened as a visitor
-async function standInAt(dir) {
-  if (process.env.VIBEGARDEN_SKETCH === "0") return null;
-  const files = await walk(dir);
-  return readStandIn(appContext(dir, files), files.filter(isSource)).catch(() => null);
-}
-
 // A saved sign-in put in place for the version's own port. The browser still
 // drops everything but reads, so the session is never renewed here
 async function holdSignin(context, url, { cookies, storage }) {
@@ -266,18 +272,25 @@ async function holdSignin(context, url, { cookies, storage }) {
   }, { origin: url.origin, storage });
 }
 
-// What a version is opened with, read once for each start of it
-export const versionAt = async (url, dir, framework = null) => ({ url, dir, framework, standIn: await standInAt(dir) });
+// What a version is opened with: its address, and a demo login as its own
+// code has one, read once for each start of it. furnished: what it was run
+// with, where its server has to take that login (change-demo.mjs)
+export function versionAt(url, dir, framework = null, furnished = null) {
+  const read = furnished ? null : readVersion(dir);
+  return { url, dir, framework, demo: async () => furnished?.demo ?? (await read())?.demo ?? null };
+}
 
 // One page of a running version, as { html, assets, asked, as } or { reason, as,
 // signin, retry }. role "guest" for a visitor; held: a saved sign-in to open
-// it with, else it is opened without one. outside(): what it asks of other
-// sites (change-outside.mjs)
-export async function capture(browser, { url, dir, standIn }, { address, at, role, journeys, held = null, outside = async () => false, row = NO_ROW }) {
-  const stand = role === "guest" || held ? null : standIn;
-  // How a signed-in user's page is opened: "sketch", "visitor" or "signin"
-  const as = role === "guest" ? null : held ? "signin" : stand ? "sketch" : "visitor";
+// it with; way: else the way its demo login is tried in (change-demo.mjs), or
+// null for nobody signed in. outside(): what it asks of other sites
+// (change-outside.mjs)
+export async function capture(browser, { url, dir, demo }, { address, at, role, journeys, held = null, way = null, outside = async () => false, row = NO_ROW }) {
+  const made = role === "guest" || held || !way ? null : await demo(), how = made && wayNamed(way);
+  // How a signed-in user's page is opened: "demo", "visitor" or "signin"
+  const as = role === "guest" ? null : held ? "signin" : how ? "demo" : "visitor";
   const opened = as ? { as } : {};
+  let answering = null;
   let context = null, left = null;
   row.phase("a new tab");
   try {
@@ -290,15 +303,11 @@ export async function capture(browser, { url, dir, standIn }, { address, at, rol
       if ((request.isNavigationRequest() && target.origin !== url.origin) || !["GET", "HEAD", "OPTIONS"].includes(request.method())) return route.abort("blockedbyclient");
       if (!await outside(route)) return route.fallback();
     });
-    if (stand) {
-      const body = standInModule(stand, role, journeys);
-      await context.route((target) => target.origin === url.origin && target.pathname === stand.url && !target.search.includes("vibegarden-real"),
-        (route) => route.fulfill({ status: 200, contentType: "text/javascript", body }));
-    }
-    return { ...await freeze(await context.newPage(), new URL(address, url).href, at, { as, dir, away: () => left, row }), ...opened };
+    if (how) answering = await openDemo(context, made, role, how, { baseUrl: url.href, journeys });
+    return { ...await freeze(await context.newPage(), new URL(address, url).href, at, { as, dir, away: () => left, row, ...(how ? { inside: !!how.inside, no: refusalsTo(role, journeys, made) } : {}) }), ...opened };
   } catch (error) {
     return { ...opened, ...whyNot(error) };
-  } finally { await context?.close().catch(() => {}); }
+  } finally { answering?.close(); await context?.close().catch(() => {}); }
 }
 // Why a page, or a whole version, didn't open
 export function whyNot(error) {

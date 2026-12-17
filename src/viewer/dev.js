@@ -440,9 +440,9 @@ const devHistory = () => DEV_HISTORY.map(({ id, label, what, none }) => {
 });
 
 // ---- lunox: the app, its users, and how the garden got in as each
-const DEV_WAYS = { saved: "saved sign-in", browser: "this browser's sign-in", window: "sign-in window", standIn: "stand-in" };
-const DEV_STATES = { in: "in", no: "no", sketch: "sketch", off: "off" };
-const devPages = (u) => (u.pages.sketched && !u.pages.opened ? `${u.pages.sketched} of ${u.pages.all} sketched` : `${u.pages.opened} of ${u.pages.all} pages${u.pages.sketched ? `, ${u.pages.sketched} sketched` : ""}`);
+const DEV_WAYS = { saved: "saved sign-in", browser: "this browser's sign-in", window: "sign-in window", demo: "demo login" };
+const DEV_STATES = { in: "in", no: "no", demo: "demo", off: "off" };
+const devPages = (u) => (u.pages.demo && !u.pages.opened ? `${u.pages.demo} of ${u.pages.all} by demo login` : `${u.pages.opened} of ${u.pages.all} pages${u.pages.demo ? `, ${u.pages.demo} by demo login` : ""}`);
 const devTryWhen = (t) => [t.at ? devClock(t.at) : null, t.end && t.end - t.at >= 100 ? devDur(t.end - t.at) : null, t.n > 1 ? `${t.n} times` : null].filter(Boolean).join(" · ");
 const devMark = (state) => el("i", `dev-mark${state ? ` s-${DEV_STATES[state] ?? "off"}` : ""}`);
 // What stands out, in a sentence
@@ -450,8 +450,8 @@ function devLunoxLead({ users }) {
   const own = users.filter((u) => u.kind !== "context" && u.who !== "guest"), named = (state) => own.filter((u) => u.state === state).map((u) => u.name);
   if (!own.length) return "Nobody signs in to this app, as far as its code says.";
   const and = (list) => (list.length > 1 ? `${list.slice(0, -1).join(", ")} and ${list.at(-1)}` : list[0]);
-  const [got, drawn, none] = [named("in"), named("sketch"), named("no")];
-  return [got.length && `${and(got)}: the real pages.`, drawn.length && `${and(drawn)}: pages drawn by a stand-in.`, none.length && `${and(none)}: nothing to see yet.`].filter(Boolean).join(" ");
+  const [got, drawn, none] = [named("in"), named("demo"), named("no")];
+  return [got.length && `${and(got)}: the real pages.`, drawn.length && `${and(drawn)}: a demo login opens their pages.`, none.length && `${and(none)}: nothing to see yet.`].filter(Boolean).join(" ");
 }
 function devBlock(title, end = null) {
   const box = el("section", "dev-block"), head = el("h3", "dev-h");

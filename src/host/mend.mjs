@@ -9,6 +9,10 @@
 //                                  be judged by, for a whole journey's
 //                                  (the tape, src/viewer/tape.js)
 //   POST /vibegarden/mend/retry    { role, paths }: those pages pictured again, first
+//   POST /vibegarden/mend/demo     { who, on, more }: that journey shown with
+//                                  its demo login (src/demo/), or no longer;
+//                                  more: a copy of the app for the pages it
+//                                  couldn't open without one
 //   POST /vibegarden/mend/cancel   {}: the waiting Chrome window closed; the
 //                                  sign-in ends with nothing said
 //
@@ -57,7 +61,7 @@ export function createMend({ repo, garden, push = () => {}, openSignin = openSig
     const { signal } = stop, attempt = log.begin(who, "window", `waiting for a person to sign in, from ${path}`), tried = [];
     const why = () => (tried.length ? tried.slice(-1 - paths.length).map((t) => `${t.path}: ${t.why}`).join("; ") : null);
     const isOther = (held) => someoneElse(held, app, garden.state?.scan?.roles ?? [], who);
-    running = openSignin({ repo, isOther, app, who, path, also: paths, settings: garden.state?.settings ?? null, signal, onTry: (t) => tried.push(t) })
+    running = openSignin({ repo, isOther, app, who, path, also: paths, settings: garden.state?.settings ?? null, kept: garden.keptFrom?.() ?? [], signal, onTry: (t) => tried.push(t) })
       .then(async ({ opens, is = null }) => {
         if (is) attempt.done("no", `is a ${roleUser(garden.graph?.roles?.find((r) => r.name === is) ?? { name: is })}'s`, "kept for that user instead");
         else if (opens === false) attempt.done("no", "signed in, but it doesn't get in", why());
@@ -88,7 +92,13 @@ export function createMend({ repo, garden, push = () => {}, openSignin = openSig
     return { status: n ? 200 : 404, body: { ok: n > 0, n } };
   }
 
-  // action: "signin", "cancel" or "retry"; header(name) reads a request header; text
+  // Only a demo login that opened a page is turned on (demoOf)
+  async function demo({ who, on, more = false }) {
+    if (typeof who !== "string" || !NAME.test(who) || who === "guest" || typeof on !== "boolean" || typeof more !== "boolean") return { status: 400, body: { ok: false } };
+    return await garden.useDemo?.(who, on, { more }) ? { status: 200, body: { ok: true } } : { status: 409, body: { ok: false } };
+  }
+
+  // action: "signin", "demo", "cancel" or "retry"; header(name) reads a request header; text
   // is the body
   async function respond({ method, action, header, text }) {
     if (method !== "POST") return { status: 405, body: { ok: false } };
@@ -99,6 +109,7 @@ export function createMend({ repo, garden, push = () => {}, openSignin = openSig
     try { body = JSON.parse(text); } catch { return { status: 400, body: { ok: false } }; }
     if (!body || typeof body !== "object") return { status: 400, body: { ok: false } };
     if (action === "signin") return signin(body);
+    if (action === "demo") return demo(body);
     if (action === "retry") return retry(body);
     if (action === "cancel") return cancel();
     return { status: 404, body: { ok: false } };

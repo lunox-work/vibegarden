@@ -9,8 +9,8 @@
 //           sure: false for what only a dependency says
 //   people  { name, values, where }: the kinds of people and the roles the
 //           code tells apart (src/people.mjs), which the journeys come from
-//   server  whether a sign-in is checked on the server, where a stand-in in
-//           the browser (src/stand-in.mjs) can't answer for it
+//   server  whether a sign-in is checked on the server, where
+//           what a demo login answers in the browser (src/demo/) can't reach
 //
 // Names, files and line numbers only. A value that could be a secret (an
 // environment variable's, a database's or an API's address) is never read

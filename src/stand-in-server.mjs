@@ -1,6 +1,6 @@
 // A made-up person signed in, for the garden's own requests alone, inside
 // the app's dev server: how a page whose sign-in is checked on the server
-// is sketched with nobody signed in.
+// opens as a demo login (src/demo/open.mjs, the way server).
 //
 // The dev server (the Vite plugin, or withVibegarden in next.config) holds
 // one state on globalThis: a key made for this run, and which person each

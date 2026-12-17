@@ -78,12 +78,15 @@ function lastChange() {
 }
 // waited: after a settle() that ran out, what it was still waiting on, else
 // null. loaded(): what the page asked for since begin(), and the slowest of
-// it. Both in words, for the Dev panel (src/work-log.mjs)
+// it. Both in words, for the Dev panel (src/work-log.mjs).
+// ready: what a live list waits on is answered here, at once (a demo
+// login's Firestore, src/demo/firebase.mjs), so its open request isn't a wait
 const nameOf = (url) => { try { const u = new URL(url); return (/^(?:localhost|127\.|\[)/.test(u.hostname) ? u.pathname : u.host + u.pathname).slice(0, 90); } catch { return "a request"; } };
-export function watchQuiet(page) {
+const LIVE_LIST = /\/Listen\/channel\?.*\bRID=rpc\b/;
+export function watchQuiet(page, { ready = false } = {}) {
   const open = new Map();
   let last = Date.now(), asked = 0, slowest = null;
-  page.on("request", (r) => { if (!OPEN_KINDS.has(r.resourceType())) { open.set(r, Date.now()); asked++; last = Date.now(); } });
+  page.on("request", (r) => { if (!OPEN_KINDS.has(r.resourceType()) && !(ready && LIVE_LIST.test(r.url()))) { open.set(r, Date.now()); asked++; last = Date.now(); } });
   const end = (r) => {
     const began = open.get(r);
     if (!open.delete(r)) return;

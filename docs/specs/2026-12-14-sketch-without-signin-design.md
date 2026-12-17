@@ -1,7 +1,7 @@
 # A sketch of a page without a sign-in
 
 Status: built 14 December 2026 (unreleased), except the `spa` app's change in Tests (`test/apps/` sketches nothing yet).
-Since then: the hook is one way of several, the dev server answers too, and the line over a sketch changed, since an app's own database can show its rows ([lunox tab](2026-12-17-lunox-tab-design.md), section 5); a sketch is kept under a key of its own, `sketch <journey> <path>` (section 4); a file outside the Vite root is not looked for (section 1); a pass sketches the pages a visitor can't open first, and starts one more pass when a journey comes to need a sign-in during it (section 3).
+Since then: a sketch is kept under a key of its own, `sketch <journey> <path>` (section 4); a file outside the Vite root is not looked for (section 1); a pass sketches the pages a visitor can't open first, and starts one more pass when a journey comes to need a sign-in during it (section 3). On 17 December 2026 the [demo login](2026-12-17-demo-login-design.md) replaced how a sketch is answered (swapping the hook is now one way of several, and the app's own dev server [another](2026-12-17-lunox-tab-design.md#a-stand-in-on-the-server)), gave it links and parts, and let a person show a whole journey with it. The line over a page says whose data it shows.
 
 The aim: a person sees what a signed-in user's pages look like before anyone signs in. Today a journey with no sign-in that gets in (`role.signin` is `none` or `out`) shows bare branches under a padlock until the person signs in. Most of what makes those pages, their components, layout and styles, is already in the code and the running dev server. Only the check of who is signed in stands between the garden's browser and the page.
 

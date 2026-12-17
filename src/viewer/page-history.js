@@ -1,25 +1,29 @@
-// ---------- History: an open page's timeline, down its left ---------------------------------------
-// From the change that created the page to the page as it is now, oldest at
-// the top (src/page-history.mjs). It opens folded: Created, one button with
-// how many changes are under it, and Live. The button opens them in place. A
-// click on any shows the page before and after it (visual.js); Live is
-// the page as it is. The history isn't on the graph: a live garden is asked
-// for one page's when it opens, a saved file carries them all.
-// Spec: docs/specs/2026-12-16-page-history-design.md
-const HISTORY_KEY = "vibegarden:history";
+// ---------- An open page's changes, down its left ------------------------------------------------
+// Changes (changes.js) filtered to the page that is open: the same list in
+// the same place, under the same days, from the change that made the page
+// to the newest at the foot. What differs is what a click is for. Every one
+// is about this page, so a card is one button, and shows the page before and
+// after it (visual.js). Where Changes has the box for a prompt, this has
+// Live, the page as it is. Timeline, over the list, draws the same changes
+// as nodes on a stem, a line or two each. The page's history goes further back than Changes
+// (src/page-history.mjs), and isn't on the graph: a live garden is asked for
+// one page's when it opens, a saved file carries them all.
+// Spec: docs/specs/2026-12-17-one-list-design.md
 const HISTORY_WORDS = {
-  hint: () => (LIVE?.visual ? "Click a change for before and after." : "Click a change to see its commit."),
-  created: "Created", oldest: "Oldest change here", live: "Live", now: "The page as it is now",
-  count: (n) => `${n} change${n === 1 ? "" : "s"}`,
-  none: "No file in the app makes this page alone, so it has no history of its own.",
-  loading: "Reading its history…", failed: "The history couldn’t be read.",
+  title: (name) => `Changes to ${name}`,
+  hint: () => (LIVE?.visual ? "Click a change to see it before and after." : "Click a change to see its commit."),
+  // n: how many after the first
+  since: (day, n, created) => (!n ? `${created ? "Created" : "1 change, from"} ${day}` : created ? `${n} change${n === 1 ? "" : "s"} since ${day}` : `${n + 1} changes, from ${day}`),
+  top: "Go to the oldest", both: "Before and after", created: "Created", oldest: "Oldest change here", live: "Live", now: "The page as it is now",
+  none: "No file in the app makes this page alone, so it has no changes of its own.",
+  loading: "Reading its changes…", failed: "Its changes couldn’t be read.",
 };
 const hasHistory = () => !!(LIVE?.history || graph.pageHistories);
 // path → { file, created, changes } as read, and what is being read
 const historyRead = new Map();
-let historyTurn = 0, historyUnfolded = false, historyPick = null, historyChangesKey = null;
+let historyTurn = 0, historyPick = null, historyChangesKey = null;
 // What the panel shows: { path, data }
-let historyShown = null, historyDrawn = null, historyMove = null;
+let historyShown = null, historyDrawn = null, historyFoot = null;
 
 // ---- Reading ----
 function savedHistory(path) {
@@ -37,9 +41,9 @@ async function readPageHistory(path) {
   historyRead.set(path, data);
   return data;
 }
-// A change by its id: as the open page's history has it, which knows commits
-// the app's own doesn't list, else from the app's
-const changeById = (id) => historyShown?.data.changes.find((c) => c.id === id) ?? graph.changes?.find((c) => c.id === id) ?? null;
+// A change by its id: the app's own, so it reads the same from either list,
+// else as the open page's history has it, which knows commits the app's doesn't
+const changeById = (id) => graph.changes?.find((c) => c.id === id) ?? historyShown?.data.changes.find((c) => c.id === id) ?? null;
 
 // A new graph: read again where a commit or a prompt came in
 function historyMoved() {
@@ -53,13 +57,8 @@ function historyMoved() {
 }
 
 // ---- The panel ----
-let historyChoice = null;
-function historyWanted() {
-  if (!hasHistory()) return false;
-  let kept = historyChoice;
-  if (!kept) try { kept = localStorage.getItem(HISTORY_KEY); } catch {}
-  return kept ? kept === "open" : !medium();
-}
+// Open or closed as Changes is: it is the same list
+const historyWanted = () => hasHistory() && changesWanted();
 // The room beside the page, before it is measured (setMode in panels.js)
 function roomForHistory() {
   const on = historyWanted();
@@ -77,11 +76,7 @@ function placeHistory() {
   setPanel("historyPanel", mode === "replay" && !narrow() && historyWanted());
 }
 function openHistory(on) {
-  if (!narrow()) {
-    historyChoice = on ? "open" : "closed";
-    try { localStorage.setItem(HISTORY_KEY, historyChoice); } catch {}
-    roomForHistory();
-  }
+  if (!narrow()) { chooseChanges(on); roomForHistory(); }
   openPanel("historyPanel", on);
   if (on) wantChangesShown();
 }
@@ -91,7 +86,8 @@ function renderHistory() {
   const path = replay?.target.path;
   if (!path || !hasHistory()) return;
   const turn = ++historyTurn, another = historyShown?.path !== path;
-  if (another) { historyShown = null; historyUnfolded = false; historyPick = null; }
+  $("historyTitle").textContent = $("historyTitle").title = HISTORY_WORDS.title(replay.target.label ?? path);
+  if (another) { historyShown = null; historyPick = null; }
   const show = (data) => {
     if (turn !== historyTurn || replay?.target.path !== path) return;
     historyShown = { path, data };
@@ -106,15 +102,21 @@ function renderHistory() {
     if (turn === historyTurn && another) sayHistory(HISTORY_WORDS.failed, true);
   }).finally(() => clearTimeout(slow));
 }
+// A line where the changes would be
 function sayHistory(words, again = false) {
   historyDrawn = null;
-  const line = el("p", "story-say", words);
-  $("story").replaceChildren(line);
-  if (!again) return;
-  const retry = el("button", "copy mend-b", "Try again");
-  retry.type = "button";
-  retry.onclick = () => renderHistory();
-  $("story").append(retry);
+  $("historyHint").textContent = "";
+  $("historyBar").hidden = true;
+  const li = el("li", "story-say", words);
+  if (again) {
+    const retry = el("button", "copy mend-b", "Try again");
+    retry.type = "button";
+    retry.onclick = () => renderHistory();
+    li.append(retry);
+  }
+  $("historyList").replaceChildren(li);
+  $("historyLive").replaceChildren(liveRow());
+  markHistory();
 }
 
 const fileName = (path) => { const bits = path.split("/"), name = bits.pop().replace(/\.[^.]+$/, ""); return /^(?:index|page)$/i.test(name) && bits.length ? bits.pop() : name; };
@@ -133,125 +135,153 @@ function storyWhere(c) {
   if (files.length) return c.labelFrom === "files" ? null : `in ${namesOf(files)}`;
   return parts.length ? `in the ${parts[0].name} ${parts[0].kind === "table" ? "table" : "function"}` : null;
 }
-const storyDay = (c, year) => new Date(c.at).toLocaleDateString(undefined, { day: "numeric", month: "short", ...(year ? { year: "numeric" } : {}) });
-
-// One change, or Live (null). end: a line over it, Created or Live
-function storyRow(c, { end = null, tag = "li" } = {}) {
-  const row = el(tag, `story-row${end ? " story-end" : ""}${c ? "" : " story-live"}`);
-  row.dataset.id = c?.id ?? "";
-  const item = el("button", "story-item"), dot = el("span", "story-dot");
+// A change, all of it one button: who, what it says, where, and when, as a
+// card in Changes has them. Before and after is the mark its page buttons have
+function storyChange(li, c) {
+  const made = historyShown.data.created && c === historyShown.data.changes[0], prompt = c.kind === "prompt";
+  li.classList.add("story-row");
+  li.classList.toggle("prompt", prompt);
+  li.dataset.id = c.id;
+  const item = el("button", "story-item"), from = el("span", "change-from"), card = el("span", "change-card"), foot = el("span", "change-foot"), where = el("span", "story-where");
   item.type = "button";
+  item.title = LIVE?.visual ? seeWords() : changeDate(c);
+  const words = el("span", prompt ? "change-label prompt-words" : "change-label", storyTitle(c, made));
+  from.append(makerMark(makerOf(c)), el("b", null, makerOf(c)));
+  if (made) card.append(el("span", "story-name", HISTORY_WORDS.created));
+  if (!prompt) card.append(words);
+  if (LIVE?.visual) { const see = el("span", "change-chip story-see"); see.innerHTML = SPLIT; where.append(see); }
+  const said = storyWhere(c) ?? (LIVE?.visual ? HISTORY_WORDS.both : null);
+  if (said) where.append(el("span", "story-in", said));
+  foot.append(where, changeTime(c));
+  card.append(foot);
+  item.append(...(prompt ? [words] : []), from, card);
+  item.onclick = () => pickChange(c);
+  li.append(item);
+  return li;
+}
+
+// ---- As a timeline ----
+// The same changes to run an eye down: each a node on a stem, filled for a
+// prompt, with its words, who and the day, under their months. The stem runs
+// from the first into Live, at the foot
+const TIMELINE_KEY = "vibegarden:timeline";
+let timelineChoice = null;
+function timelineWanted() {
+  if (timelineChoice === null) try { timelineChoice = localStorage.getItem(TIMELINE_KEY) === "on"; } catch { timelineChoice = false; }
+  return timelineChoice;
+}
+function storyNode(c) {
+  const first = c === historyShown.data.changes[0], made = first && historyShown.data.created;
+  const li = el("li", "story-row story-node"), item = el("button", "story-item"), dot = el("span", "story-dot"), meta = el("span", "story-meta");
+  li.classList.toggle("prompt", c.kind === "prompt");
+  li.dataset.id = c.id;
+  item.type = "button";
+  item.title = LIVE?.visual ? seeWords() : changeDate(c);
   dot.setAttribute("aria-hidden", "true");
   item.append(dot);
-  if (end) item.append(el("span", "story-name", end));
-  const meta = el("span", "story-meta");
-  if (c) {
-    item.append(el("span", "story-title", storyTitle(c, end === HISTORY_WORDS.created)));
-    const said = [makerOf(c), c.uncommitted && !c.landed?.length ? "Not committed yet" : storyDay(c, !!end), storyWhere(c)].filter(Boolean);
-    said.forEach((words, i) => { if (i) meta.append(el("span", "mid", " · ")); meta.append(words); });
-    item.title = changeDate(c);
-  } else {
-    const last = historyShown.data.changes.at(-1);
-    item.append(el("span", "story-title", HISTORY_WORDS.now));
-    if (last) { const ago = el("span", "ago", changedText(last)); ago.dataset.at = last.at; meta.append(ago); }
-  }
-  if (meta.childNodes.length) item.append(meta);
+  if (first) item.append(el("span", "story-name", made ? HISTORY_WORDS.created : HISTORY_WORDS.oldest));
+  const day = new Date(c.at).toLocaleDateString(undefined, { day: "numeric", month: "short", ...(first ? { year: "numeric" } : {}) });
+  [makerOf(c), day, storyWhere(c)].filter(Boolean).forEach((words, i) => { if (i) meta.append(el("span", "mid", " · ")); meta.append(words); });
+  item.append(el("span", "story-title", storyTitle(c, made)), meta);
   item.onclick = () => pickChange(c);
-  row.append(item);
-  return row;
+  li.append(item);
+  return li;
 }
-// The changes between Created and Live, under their months
-function storyRows(changes) {
+function storyNodes(changes) {
   const rows = [];
   let month = null;
-  for (const c of changes) {
+  changes.forEach((c, i) => {
     const at = new Date(c.at), of = `${at.getFullYear()}-${at.getMonth()}`;
-    if (of !== month) {
+    // The first says its own date
+    if (i && of !== month) {
       month = of;
       const li = el("li", "story-month");
       li.append(el("h3", null, at.toLocaleDateString(undefined, { month: "long", year: "numeric" })));
       rows.push(li);
     }
-    rows.push(storyRow(c));
-  }
+    rows.push(storyNode(c));
+  });
   return rows;
 }
-const storyMiddle = () => historyShown?.data.changes.slice(1) ?? [];
-function drawHistory(fresh) {
-  const { path, data } = historyShown, story = $("story");
-  $("historyHint").textContent = data.changes.length ? HISTORY_WORDS.hint() : "";
-  const picked = storyPicked(), middle = storyMiddle();
-  // A change picked elsewhere (from Changes) is shown where it stands
-  if (picked && middle.some((c) => c.id === picked)) historyUnfolded = true;
-  const key = JSON.stringify([path, data.created, data.changes.map((c) => [c.id, c.at, c.uncommitted])]);
-  if (key === historyDrawn) { foldHistory(historyUnfolded, { still: true }); markHistory({ follow: true }); return; }
-  historyDrawn = key;
-  historyMove?.cancel();
-  const list = story.querySelector(".story-list"), at = fresh ? 0 : list?.scrollTop ?? 0;
-  if (!data.changes.length) {
-    story.replaceChildren(el("p", "story-say", HISTORY_WORDS.none));
-  } else {
-    const parts = [storyRow(data.changes[0], { tag: "div", end: data.created ? HISTORY_WORDS.created : HISTORY_WORDS.oldest })];
-    if (middle.length) {
-      const fold = el("button", "story-fold"), buds = el("span", "story-buds"), rows = el("ol", "story-list");
-      fold.type = "button";
-      buds.setAttribute("aria-hidden", "true");
-      buds.append(el("i"), el("i"), el("i"));
-      rows.id = "storyList";
-      rows.classList.toggle("long", middle.length > 300);
-      fold.setAttribute("aria-controls", "storyList");
-      fold.append(buds, el("span", "story-count", HISTORY_WORDS.count(middle.length)));
-      fold.onclick = () => foldHistory(!historyUnfolded);
-      parts.push(fold, rows);
-    }
-    parts.push(storyRow(null, { tag: "div", end: HISTORY_WORDS.live }));
-    story.replaceChildren(...parts);
+// From one to the other: what the person was looking at stays where it is, and
+// the rest closes up on it, or opens out from it
+function showTimeline(on) {
+  if (on === timelineWanted()) return;
+  timelineChoice = on;
+  try { localStorage.setItem(TIMELINE_KEY, on ? "on" : "off"); } catch {}
+  if (!historyShown) { markTimeline(); return; }
+  const list = $("historyList"), scroller = list.parentElement, high = scroller.clientHeight;
+  const rows = () => [...list.querySelectorAll(".story-row")], top = (row) => row.offsetTop - scroller.scrollTop;
+  const was = new Map(rows().map((row) => [row.dataset.id, { y: top(row), h: row.offsetHeight, on: row.classList.contains("on") }]).filter(([, { y, h }]) => y + h > 0 && y < high));
+  const whole = [...was].filter(([, { y, h }]) => y >= 34 && y + h <= high);
+  const held = [...was].find(([, r]) => r.on) ?? (historyFoot.at() ? null : whole[0] ?? [...was][0]);
+  drawHistory(false, { follow: false });
+  const row = held && rows().find((r) => r.dataset.id === held[0]);
+  if (row) {
+    historyFoot.leave();
+    // Clear of the heading over it. Again once the rows round it are laid out
+    const put = () => { scroller.scrollTop = row.offsetTop - clamp(held[1].y, 40, Math.max(40, high - row.offsetHeight - 12)); };
+    put();
+    requestAnimationFrame(put);
+  } else historyFoot.to({ again: true });
+  if (reduceMotion) return;
+  for (const r of rows()) {
+    const y = top(r);
+    if (y > high) break;
+    if (y + r.offsetHeight < 0) continue;
+    const before = was.get(r.dataset.id), by = before ? clamp(before.y - y, -high, high) : 0;
+    r.animate([{ opacity: before ? .25 : 0, transform: `translateY(${by}px)` }, { opacity: 1, transform: "none" }], { duration: 420, easing: "cubic-bezier(.32,.72,0,1)" });
   }
-  story.classList.toggle("arriving", fresh);
-  foldHistory(historyUnfolded, { still: true });
-  const now = story.querySelector(".story-list");
-  if (now) now.scrollTop = at;
-  markHistory({ follow: true });
 }
-
-// ---- Folding ----
-// The end it comes to is the style sheet's, so a move cut short or never run
-// (reduced motion, a hidden tab) leaves it right. The height moves only as far
-// as there is room, and only the rows in view come in
-function foldHistory(open, { still = false } = {}) {
-  const story = $("story"), list = story.querySelector(".story-list"), fold = story.querySelector(".story-fold");
-  historyUnfolded = open;
-  if (!list) return;
-  const was = list.getBoundingClientRect().height;
-  historyMove?.cancel();
-  if (open && !list.childElementCount) list.append(...storyRows(storyMiddle()));
-  story.classList.toggle("unfolded", open);
-  list.inert = !open;
-  fold.setAttribute("aria-expanded", String(open));
-  if (open) markHistory();
-  if (still || reduceMotion || document.hidden || typeof list.animate !== "function") return;
-  const room = open ? list.offsetHeight : 0, easing = "cubic-bezier(.32,.72,0,1)";
-  list.classList.add("moving");
-  const move = historyMove = list.animate([{ height: `${was}px`, visibility: "visible" }, { height: `${room}px`, visibility: "visible" }], { duration: open ? 460 : 320, easing });
-  const settle = () => { if (historyMove !== move) return; historyMove = null; list.classList.remove("moving"); };
-  move.onfinish = settle;
-  move.oncancel = settle;
-  if (!open) return;
-  const top = list.getBoundingClientRect().top + room;
-  [...list.children].slice(0, 24).filter((row) => row.getBoundingClientRect().top < top).forEach((row, i) => {
-    row.animate([{ opacity: 0, transform: "translateY(-8px)" }, { opacity: 1, transform: "none" }], { duration: 300, delay: 40 + i * 24, easing: "cubic-bezier(.23,1,.32,1)", fill: "backwards" });
-  });
+function markTimeline() {
+  const on = timelineWanted();
+  $("historyPanel").classList.toggle("as-timeline", on);
+  $("historyTimeline").setAttribute("aria-pressed", String(on));
+}
+// The page as it is, at the foot whatever the list is scrolled to
+function liveRow() {
+  const row = el("div", "story-row story-live"), item = el("button", "story-item"), last = historyShown?.data.changes.at(-1);
+  row.dataset.id = "";
+  item.type = "button";
+  item.append(el("span", "story-name", HISTORY_WORDS.live));
+  if (last) { const ago = el("span", "story-meta ago", changedText(last)); ago.dataset.at = last.at; item.append(ago); }
+  item.append(el("span", "story-title", HISTORY_WORDS.now));
+  item.onclick = () => pickChange(null);
+  row.append(item);
+  return row;
+}
+function drawHistory(fresh, { follow = true } = {}) {
+  const { path, data } = historyShown, { changes } = data, list = $("historyList"), since = $("historySince"), timeline = timelineWanted();
+  const key = JSON.stringify([path, timeline, data.created, dayOf(Date.now()), changes.map((c) => [c.id, c.at, c.uncommitted])]);
+  if (key !== historyDrawn) {
+    if (!changes.length) sayHistory(HISTORY_WORDS.none);
+    else {
+      $("historyHint").textContent = HISTORY_WORDS.hint();
+      $("historyBar").hidden = false;
+      since.disabled = changes.length < 2;
+      const day = new Date(changes[0].at).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
+      since.firstElementChild.textContent = HISTORY_WORDS.since(day, changes.length - 1, data.created);
+      list.classList.toggle("long", changes.length > 300);
+      list.replaceChildren(...(timeline ? storyNodes(changes) : chatRows(changes, storyChange)));
+      $("historyLive").replaceChildren(liveRow());
+    }
+    historyDrawn = key;
+  }
+  list.classList.toggle("arriving", fresh);
+  markTimeline();
+  historyFoot.to({ again: fresh });
+  markHistory({ follow });
 }
 
 // ---- The one shown ----
 const storyPicked = () => (LIVE?.visual ? replay?.change?.id : historyPick) ?? null;
 // Its commit, its lines, and where it is on the web
 function storyMore(c) {
-  const more = el("p", "story-more"), shas = c.kind === "prompt" ? c.landed ?? [] : [c.id.slice("commit:".length)];
+  const more = el("p", "story-more change-who"), shas = c.kind === "prompt" ? c.landed ?? [] : [c.id.slice("commit:".length)];
   // The page's share, its names from the app's folder; the change's from the repository's
   const on = shareOf(c).files ?? [], files = c.files.filter((f) => on.some((file) => f.path === file || f.path.endsWith(`/${file}`)));
   const sum = (k) => files.reduce((n, f) => n + f[k], 0);
-  if (shas.length) more.append(el("code", null, shas[0].slice(0, 7)));
+  more.append(el("span", null, shas.length ? `commit ${shas[0].slice(0, 7)}` : "Not committed yet"));
   if (files.length) {
     const lines = el("span", "change-lines", `+${sum("added")} −${sum("removed")}`);
     lines.title = files.map((f) => f.path).join("\n");
@@ -262,29 +292,28 @@ function storyMore(c) {
     Object.assign(see, { href: c.url, target: "_blank", rel: "noopener noreferrer" });
     more.append(see);
   }
-  return more.childNodes.length ? more : null;
+  return more;
 }
 // follow: brought into view, in the middle for one picked elsewhere (jump)
 function markHistory({ follow = false, jump = true } = {}) {
-  const story = $("story"), id = storyPicked() ?? "";
-  if (!historyShown) return;
-  for (const row of story.querySelectorAll(".story-row")) {
+  const id = storyPicked() ?? "";
+  for (const row of $("historyPanel").querySelectorAll(".story-row")) {
     const on = row.dataset.id === id, item = row.firstElementChild;
     row.classList.toggle("on", on);
     if (on === item.hasAttribute("aria-current")) continue;
     if (!on) { item.removeAttribute("aria-current"); row.querySelector(".story-more")?.remove(); continue; }
     item.setAttribute("aria-current", "true");
-    const c = id && historyShown.data.changes.find((x) => x.id === id), more = c && storyMore(c);
-    if (more) row.append(more);
+    const c = id && historyShown?.data.changes.find((x) => x.id === id);
+    if (c) row.append(storyMore(c));
   }
-  if (!follow) return;
-  const list = story.querySelector(".story-list"), row = list?.querySelector('.story-item[aria-current]')?.parentElement;
-  if (!row || !historyUnfolded) return;
-  // Clear of the month at the top and the fade at the foot
-  const top = row.offsetTop - 34, bottom = row.offsetTop + row.offsetHeight + 24, { scrollTop, clientHeight } = list;
-  if (top >= scrollTop && bottom <= scrollTop + clientHeight) return;
-  const to = jump ? top - (clientHeight - row.offsetHeight) / 2 : top < scrollTop ? top : bottom - clientHeight;
-  list.scrollTo({ top: to, behavior: jump || reduceMotion ? "auto" : "smooth" });
+  const list = $("historyList"), row = list.querySelector(".story-row.on"), scroller = list.parentElement;
+  if (!follow || !row) return;
+  // Clear of the day at the top
+  const frame = scroller.getBoundingClientRect(), at = row.getBoundingClientRect(), above = at.top - 48 - frame.top, below = at.bottom + 12 - frame.bottom;
+  if (above >= 0 && below <= 0) return;
+  historyFoot.leave();
+  const by = jump ? at.top + at.height / 2 - (frame.top + frame.height / 2) : above < 0 ? above : below;
+  scroller.scrollBy({ top: by, behavior: jump || reduceMotion ? "auto" : "smooth" });
 }
 // Before and after a change, in the page's own frame; null: the page as it is
 function pickChange(c) {
@@ -301,14 +330,23 @@ function pickChange(c) {
   $("view").firstElementChild?.classList.add("fade-in");
 }
 function setupHistory() {
-  $("story").addEventListener("keydown", (e) => {
+  const panel = $("historyPanel"), since = $("historySince"), list = $("historyList");
+  historyFoot = keepFoot(list);
+  since.title = HISTORY_WORDS.top;
+  $("historyTimeline").onclick = () => showTimeline(!timelineWanted());
+  markTimeline();
+  since.onclick = () => {
+    historyFoot.leave();
+    list.parentElement.scrollTo({ top: 0, behavior: reduceMotion ? "auto" : "smooth" });
+    list.querySelector(".story-item")?.focus({ preventScroll: true });
+  };
+  panel.addEventListener("keydown", (e) => {
     const step = { ArrowDown: 1, ArrowUp: -1 }[e.key];
     if (!step || e.metaKey || e.ctrlKey || e.altKey) return;
-    const stops = [...$("story").querySelectorAll(".story-item, .story-fold")].filter((b) => !b.closest("[inert]"));
-    const next = stops[stops.indexOf(document.activeElement) + step];
-    if (!next || !stops.includes(document.activeElement)) return;
+    const stops = [...panel.querySelectorAll(".story-item")], at = stops.indexOf(document.activeElement);
+    if (at < 0 || !stops[at + step]) return;
     e.preventDefault();
-    next.focus();
+    stops[at + step].focus();
   });
   historyMoved();
   placeHistory();

@@ -1,7 +1,7 @@
 # The lunox tab: what the app is, who uses it, and how the garden got in
 
 Status: phases 1, 2, 3 and 5 built 17 December 2026 (unreleased), with the **auth** reset. Phase 4 (the app's own dev sign-in) and `people` in settings are not built.
-Since then: the tab lost its **Next** part and everything to copy or run: it shows what the person building the app sees, and they may not know a command line. The stand-in on the server runs by itself, adapted to the app's sign-in and database, with no setting (section 5, As built).
+Since then: the tab lost its **Next** part and everything to copy or run: it shows what the person building the app sees, and they may not know a command line. The stand-in on the server runs by itself, adapted to the app's sign-in and database, with no setting (section 5, As built). It is now one of the ways of the [demo login](2026-12-17-demo-login-design.md), which is what people see: the person chooses to show a tree with it, and the tab says what each user's demo login opened and how. Where this spec says sketch, read a page opened with a demo login.
 
 The tree, its pictures, the live frame and the history all depend on who the garden is signed in as. When a sign-in fails, they go bare and don't say why. This happens most in apps that check the sign-in on their server.
 
@@ -178,7 +178,7 @@ An app with its own session code has no library to wrap. It needs a dev sign-in 
 - The app's own code is edited as its dev server loads it: an import of Auth.js, Better Auth, Supabase or Clerk asks the stand-in first, and so does a function of the app's own that says who is signed in (`getCurrentUser`, `useSession`), answered from its TypeScript type. So an app with its own session code is covered too.
 - The key travels in a cookie on the app's own address, set in the garden's browser alone, and is taken off before the app reads the request.
 - It runs by itself for every app. What made it need a setting is held back instead: Postgres through `pg`, `postgres`, Drizzle or Prisma runs each request between BEGIN and ROLLBACK, Supabase's writes are answered and never sent, and a server whose database can do neither (MongoDB, MySQL, Neon, DynamoDB) is answered for only when that database is on this machine.
-- What remains: a made-up admin is shown the rows of the database the dev server uses. They stay in pictures on this machine, and the words over a sketch no longer say it has none of the person's data.
+- What remains: a made-up admin is shown the rows of the database the dev server uses. They stay in pictures on this machine, and the words over such a page say it shows the data the app is running on.
 
 Not chosen: **making a session cookie ourselves** with the app's secret. It would be a working credential for a made-up person, it needs the secret, and libraries that keep sessions in a database would need a row written.
 

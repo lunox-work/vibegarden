@@ -31,7 +31,6 @@ test("a server-rendered app: its library, each check on its server, its database
   assert.deepEqual(p.people.map((x) => [x.name, x.values]), [["persona", ["client", "recruiter"]], ["role", ["admin"]]]);
   assert.doesNotMatch(JSON.stringify(p.lines), /s3cret|db\.example/);
   assert.deepEqual(p.scan.roles.map((r) => r.name), ["guest", "client", "recruiter"], "each persona is someone who signs in");
-  assert.equal(p.scan.standInWhy, "only a Vite app's hook can be swapped in the browser");
 });
 
 test("an app in the browser with its backend elsewhere: its own session, and a state of it is no persona", async (t) => {

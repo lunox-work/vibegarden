@@ -25,7 +25,7 @@ async function borrow(t, { opens = async () => true, aim = { who: "member", path
 
 test("this browser's sign-in says why it wasn't taken, by the names of what it holds and never their values", async (t) => {
   const why = { path: "/home", why: "sent to /login" };
-  const a = await borrow(t, { opens: async (_s, _h, _set, onTry) => { onTry(why); return false; } });
+  const a = await borrow(t, { opens: async (_s, _h, _set, { onTry }) => { onTry(why); return false; } });
   await a.offer("");
   await a.offer("");
   await a.offer("session=s3cret; theme=dark");
@@ -37,7 +37,7 @@ test("this browser's sign-in says why it wasn't taken, by the names of what it h
   const none = await borrow(t, { aim: null });
   await none.offer("session=x");
   assert.deepEqual(none.said(), [["browser", "off", "no page to judge it by", "no page has stopped a visitor at a sign-in yet", 1]]);
-  const good = await borrow(t, { opens: async (_s, _h, _set, onTry) => { onTry({ path: "/home", why: null }); return true; } });
+  const good = await borrow(t, { opens: async (_s, _h, _set, { onTry }) => { onTry({ path: "/home", why: null }); return true; } });
   await good.offer("session=x");
   assert.deepEqual(good.said(), [["browser", "in", "got in", "opened /home", 1]]);
   await good.offer("", { who: "member" }, "drop");
@@ -118,25 +118,36 @@ test("each user: how the garden got in, what the person building the app sees, a
   const log = createSigninLog(), follow = followSaved(log);
   follow(graph, pictures);
   follow(graph, pictures);
-  const why = "its data is in MongoDB, on another machine", report = (extra) => signinReport({ graph, pictures, log: log.view(), plan: { possible: true, how: "Auth.js", server: null, why }, ...extra });
+  const why = "its data is in MongoDB, on another machine", report = (extra) => signinReport({ graph, pictures, log: log.view(), plan: { how: "Auth.js", server: null, why }, ...extra });
   const [guest, member, admin, owner] = report();
   assert.deepEqual([guest.how, guest.state, guest.bare, guest.sees], ["needs no sign-in", null, [{ path: "/home", why: "sent to /login" }], "1 of 2 pages as they are."]);
   assert.deepEqual([member.how, member.state, member.tried.map((x) => [x.outcome, x.why, x.n])], ["saved sign-in", "in", [["got in", "opened /home", 1]]]);
   assert.deepEqual([member.sees, member.missing], ["1 of 1 pages as they are, signed in.", [{ path: "/home", requests: ["POST /home", "POST metrics.example/collect"] }]]);
   assert.equal(admin.state, "no");
   assert.match(admin.sees, /^1 bare branches and a padlock/);
-  assert.deepEqual(admin.tried.map((x) => [x.way, x.outcome]), [["saved", "none saved"], ["standIn", "waiting for the app and its pictures"]]);
-  const stood = (plan, more = {}) => { const x = report({ plan, ...more })[2].tried[1]; return [x.outcome, x.why]; };
-  assert.deepEqual(stood({ possible: false, why: "no sign-in library it knows" }), ["not possible here", "no sign-in library it knows"]);
-  assert.deepEqual(stood(null), ["reading how the app signs people in", null]);
-  assert.deepEqual(stood(null, { sketching: false }), ["turned off", null]);
-  // Drawn as someone made up: never said to be in
+  assert.deepEqual(admin.tried.map((x) => [x.way, x.outcome]), [["saved", "none saved"], ["demo", "waiting for the app and its pictures"]]);
+  const told = (plan, more = {}) => { const x = report({ plan, ...more })[2].tried[1]; return [x.outcome, x.why]; };
+  assert.deepEqual(told(null, { sketching: false }), ["turned off", null]);
+  const admins = graph.roles[2], kept = { role: "admin", path: "/admin", status: "sketch", reason: "Went to /login instead" };
+  pictures.set("sketch admin /admin", kept);
+  admins.demo = { state: "copy" };
+  assert.deepEqual(told({ server: null, why }), ["the app's server kept it out: needs a private copy of the app", why]);
+  assert.match(report()[2].sees, /Make a demo login, which runs a private copy of the app\.$/);
+  admins.demo = { state: "stuck" };
+  assert.deepEqual(told({ server: {}, how: "Auth.js" }), ["opened none of 1 pages", "/admin: Went to /login instead; the app's server can answer too, through Auth.js"]);
+  // Opened as someone made up: offered, then used, and never said to be in
+  admins.demo = { state: "ready", appData: true };
   graph.nodes[3].sketch = { heading: "Admin" };
-  pictures.set("sketch admin /admin", { role: "admin", path: "/admin", status: "sketch", screenshot: "shots/a.jpg", dropped: [] });
+  pictures.set("sketch admin /admin", { role: "admin", path: "/admin", status: "sketch", way: "server", screenshot: "shots/a.jpg", dropped: [] });
   const drawn = report()[2];
-  assert.deepEqual([drawn.state, drawn.how, drawn.bare], ["sketch", "stand-in", []]);
-  assert.match(drawn.sees, /^1 of 1 pages drawn as an Admin would see them, signed in as someone made up\. A padlock/);
-  assert.equal(drawn.tried[1].outcome, "drew 1 of 1 pages");
+  assert.deepEqual([drawn.state, drawn.how, drawn.bare, drawn.pages], ["demo", "demo login, offered", [], { all: 1, opened: 0, demo: 1 }]);
+  assert.match(drawn.sees, /^A padlock, with Sign in and Use a demo login: 1 of 1 pages as an Admin, made up, over the data the app is running on\.$/);
+  assert.deepEqual([drawn.tried[1].outcome, drawn.tried[1].why], ["opened 1 of 1 pages", `1 by the app's own server answering for them; ${why}`]);
+  Object.assign(graph.nodes[3], { status: "observed", sketch: undefined });
+  admins.signin = "demo";
+  const used = report()[2];
+  assert.deepEqual([used.state, used.how, used.pages, used.tried[1].outcome], ["demo", "demo login", { all: 1, opened: 0, demo: 1 }, "in use: opened 1 of 1 pages"]);
+  assert.match(used.sees, /^1 of 1 pages as an Admin, made up/);
   for (const u of report()) assert.deepEqual(Object.keys(u).filter((k) => /next|copy|aim/.test(k)), [], "nothing to run");
   assert.equal(owner.state, null);
   // It runs out, then is forgotten

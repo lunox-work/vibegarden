@@ -1,7 +1,7 @@
 # Before and after, ready in the background
 
 Status: built 16 December 2026 (unreleased).
-Since then (17 December 2026): the code calls this the visual history, beside the [logic history](2026-12-16-behavior-history-design.md); the Dev panel resets the two together. The folder is still `compare/`.
+Since then (17 December 2026): the code calls this the visual history, beside the [logic history](2026-12-16-behavior-history-design.md); the Dev panel resets the two together. The folder is still `compare/`. Signed-in pages open with a [demo login](2026-12-17-demo-login-design.md#before-and-after-a-change), and those that stopped open again once a copy of the app has been used for one, as after a sign-in.
 
 The aim: **Open the page** in Changes shows Before and After at once. Until now each comparison started two versions of the app when it was opened, some five seconds. The garden takes them all beforehand, once the tree and its pictures are in, and keeps them.
 

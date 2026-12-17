@@ -455,11 +455,11 @@ test("the lunox tab: who got in and how, what was tried and why not, and what th
   await member.locator(".dev-try").first().waitFor();
   assert.match(await panel.locator(".dev-doing").textContent(), /^Member and Recruiter: nothing to see yet\.$/);
   assert.match(await member.textContent(), /nothing got in/);
-  assert.match(await member.textContent(), /stand-in not possible here.*Vibegarden isn't part of the app's dev server, and its sign-in is its own/);
+  assert.match(await member.textContent(), /demo login waiting for the app and its pictures.*Vibegarden isn't part of the app's dev server/);
   assert.match(await panel.locator(".dev-facts").first().textContent(), /frameworkVite 5package\.json.*renderedin the browser/);
   assert.match(await panel.locator(".dev-facts").last().textContent(), /rolerecruitersrc\/auth\.tsx:2/);
   // What the person building the app sees, and nothing for them to run
-  assert.match(await member.locator(".dev-user-sees").textContent(), /^\d+ bare branches and a padlock\. Only Sign in, until someone does\.$/);
+  assert.match(await member.locator(".dev-user-sees").textContent(), /^\d+ bare branches and a padlock\. Sign in, while a demo login is being made\.$/);
   assert.doesNotMatch(await panel.locator(".dev-view").textContent(), /vibegarden signin|settings|--window/);
   // At the right, with copy, apart from the other two
   const [history, lunox, copy] = await Promise.all([panel.locator(".dev-tab", { hasText: "history" }), tab, panel.locator(".dev-tabs .dev-btn")].map((l) => l.boundingBox()));

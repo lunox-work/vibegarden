@@ -122,6 +122,24 @@ export async function dropBorrowed(repo, who) {
   await rm(mark, { force: true });
   return true;
 }
+// The journeys the person chose a demo login for (src/demo/): a mark by the
+// journey's name and nothing else, since a demo login holds no session
+const DEMO = ".demo";
+// more: only those they also asked a private copy of the app for, to open
+// the pages the demo login couldn't without one
+const MORE = "more";
+export async function demoRoles(repo, { more = false } = {}) {
+  const dir = sessionsDir(repo), names = (await readdir(dir).catch(() => [])).filter((n) => n.endsWith(DEMO) && NAME.test(n.slice(0, -DEMO.length)));
+  const asked = more ? await Promise.all(names.map((n) => readFile(join(dir, n), "utf8").then((t) => t === MORE, () => false))) : null;
+  return names.filter((_, i) => !asked || asked[i]).map((n) => n.slice(0, -DEMO.length)).sort();
+}
+export async function setDemo(repo, who, on, { more = false } = {}) {
+  if (!NAME.test(who) || who === "guest") throw new Error(`${who} can't name a sign-in`);
+  const dir = sessionsDir(repo), file = join(dir, `${who}${DEMO}`);
+  if (!on) { await rm(file, { force: true }); return; }
+  await mkdir(dir, { recursive: true, mode: 0o700 });
+  await writeFile(file, more ? MORE : "", { mode: 0o600 });
+}
 // "Don't use it": the garden takes no sign-in from the browser for this app
 export const borrowOff = (repo) => stat(join(sessionsDir(repo), NO_BORROW)).then(() => true, () => false);
 export async function setBorrowOff(repo, off) {
@@ -330,9 +348,11 @@ async function windowState(page, context, origin) {
 // stands there. The first that opens is enough. renewals: false for a
 // borrowed sign-in, which this browser must never renew. Like every
 // browser that opens the app's pages, it sits behind the writes guard with
-// the app's settings, and is pinned as a picture's browser is
+// the app's settings, and is pinned as a picture's browser is. kept: every
+// page a visitor was stopped at (paths): one that sends a signed-in user on
+// to another of them let them in all the same.
 // onTry({ path, why }): each address as it was tried, why null for one that opened
-export async function opensWith(chromium, stateFile, hrefs, { renewals = true, settings = {}, onTry = () => {} } = {}) {
+export async function opensWith(chromium, stateFile, hrefs, { renewals = true, settings = {}, kept = [], onTry = () => {} } = {}) {
   const browser = await chromium.launch();
   try {
     const context = await browser.newContext({ storageState: stateFile, ...contextOptions(settings) });
@@ -346,7 +366,7 @@ export async function opensWith(chromium, stateFile, hrefs, { renewals = true, s
         const s = await snapshot(page);
         const form = await page.locator("input[type=password]:visible").count().then((n) => n > 0, () => false);
         const away = elsewhere(s.url, href);
-        return away || s.path !== pathOf(href) ? `sent to ${away?.at ?? s.path}` : s.gate || form ? "asked to sign in on the page" : null;
+        return away || (s.path !== pathOf(href) && !kept.includes(s.path)) ? `sent to ${away?.at ?? s.path}` : s.gate || form ? "asked to sign in on the page" : null;
       })().catch((error) => `didn't load: ${firstLine(error)}`);
       onTry({ path: pathOf(href), why });
       if (why === null) return true;
@@ -403,7 +423,8 @@ async function signinBrowser(chromium, { repo, origin, headless }) {
 // for the person to sign in, and saves the state as who's sign-in. Returns
 // { file, opens, is }: opens is whether a browser with it opened path, or one
 // of also (other pages a visitor is kept out of: a whole journey's sign-in
-// has no one page to be judged by), null when no path was asked for.
+// has no one page to be judged by, nor one that sends a signed-in user on:
+// kept, as opensWith's), null when no path was asked for.
 // Throws SIGNIN_NONE when no sign-in came within
 // the wait, SIGNIN_CLOSED when the window was closed first, SIGNIN_CANCELLED
 // when signal aborted (the garden's Cancel), which closes the window. The
@@ -411,7 +432,7 @@ async function signinBrowser(chromium, { repo, origin, headless }) {
 // onPage(page) hands the window to a test, which signs in for the person.
 // isOther(state) says which other user the app takes the person for
 // (someoneElse): the sign-in is kept for that one, and returned as is
-export async function openSignin({ repo, app, who = "member", path = null, also = [], sessionPath = null, waitMs = SIGNIN_WAIT_MS, headless = false, onWaiting = () => {}, onPage = null, chromium = null, settings = null, signal = null, isOther = async () => null, onTry = () => {} } = {}) {
+export async function openSignin({ repo, app, who = "member", path = null, also = [], sessionPath = null, waitMs = SIGNIN_WAIT_MS, headless = false, kept = [], onWaiting = () => {}, onPage = null, chromium = null, settings = null, signal = null, isOther = async () => null, onTry = () => {} } = {}) {
   if (!NAME.test(who) || who === "guest") throw new Error(`${who} can't name a sign-in: use lowercase letters, digits and dashes, like member or admin`);
   if (signal?.aborted) throw new Error(SIGNIN_CANCELLED);
   chromium ??= (await optionalImport("playwright")).chromium;
@@ -484,7 +505,7 @@ export async function openSignin({ repo, app, who = "member", path = null, also 
         if (tried !== now?.kept) {
           tried = now?.kept ?? null;
           signedIn = true;
-          if (await opensWith(chromium, tmp, hrefs, { settings, onTry }).catch(() => false) && !signal?.aborted) {
+          if (await opensWith(chromium, tmp, hrefs, { settings, kept, onTry }).catch(() => false) && !signal?.aborted) {
             await keep();
             return { file, opens: true };
           }

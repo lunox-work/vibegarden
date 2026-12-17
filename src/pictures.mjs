@@ -34,12 +34,11 @@ import { DEV_ERROR, failureOf, notFoundProbe, snapshot, watchAnswers, watchQuiet
 import { routeResolver } from "./graph.mjs";
 import { recordElements } from "./elements.mjs";
 import { dropRenewals, guardWrites } from "./guard.mjs";
+import { moveInside, openDemo, refusalsTo, serverFunction, waysOf } from "./demo/open.mjs";
+import { roleLabel } from "./journeys.mjs";
 import { stateAt } from "./signin.mjs";
-import { SESSION_PATHS, SIGNIN_PATH, elsewhere } from "./signin-words.mjs";
-import { standInModule } from "./stand-in.mjs";
-import { STAND_IN_COOKIE } from "./stand-in-server.mjs";
-import { standInWrap } from "./stand-in-wrap.mjs";
-import { LOCAL_HOSTS, firstLine, hasFile, shortHash, timeOf } from "./util.mjs";
+import { SIGNIN_PATH, elsewhere } from "./signin-words.mjs";
+import { firstLine, hasFile, shortHash, timeOf } from "./util.mjs";
 import { NO_LOG } from "./work-log.mjs";
 
 export const PICTURES_FILE = "pictures.json";
@@ -51,7 +50,7 @@ const MAX_PICTURES = 60;
 // tree, and every branch of it, grows at once, and the dev server is never
 // asked for more than this
 const PAGES_AT_ONCE = 4;
-// The most requests the guard dropped that a picture names
+// The most requests kept from saving that a picture names
 const MAX_DROPPED = 8;
 export const pictureKey = (role, path) => `${role} ${path}`;
 // An app that checks its session once it has rendered sends a visitor to
@@ -202,48 +201,69 @@ export function wantedPictures(graph, pictures, { roles = ["guest"], max = MAX_P
 // sign-in (needsSignin), with no sketch yet or one older than its code, at
 // most max a journey. A pattern page is opened at the address a picture of
 // it in any journey was taken at, else at the first a sketch links to.
-// by: how sketches are made now (src/stand-in-plan.mjs): one made another
-// way is made again.
+// by: what they are made with now (src/stand-in-plan.mjs): one made before
+// the app's server could be answered for, or otherwise, is made again.
 // Never a state of a user (Owner), which isn't pictured
 export function wantedSketches(graph, pictures, { max = MAX_PICTURES, by = null } = {}) {
   if (!graph) return [];
   const all = [];
   for (const role of graph.roles ?? []) {
-    if (role.kind === "context" || role.name === "guest" || !needsSignin(role)) continue;
-    const targets = [];
-    for (const page of graph.nodes) {
-      if (page.type !== "page" || page.role !== role.name || page.status === "observed") continue;
-      const sketch = pictures.get(sketchKey(role.name, page.path));
-      if (sketch && timeOf(sketch.at) >= changedAt(page) && (!by || sketch.by === by)) continue;
-      const known = sketch?.url ?? [...pictures.values()].find((p) => p.path === page.path && p.url && (p.status === "captured" || isSketch(p)))?.url ?? null;
-      targets.push({ role: role.name, path: page.path, url: page.path.includes(":") ? (known ? new URL(known).pathname : null) : page.path, label: page.label, sketch: true });
-    }
-    // The pages a visitor can't open first (stopped at sign-in, or not on
-    // Visitor's tree at all): what a sketch is for. Then the rest, in tree
-    // order
-    const visitorSaw = (path) => pictures.get(pictureKey("guest", path))?.status === "captured";
-    const first = (t) => Number(visitorSaw(t.path));
-    all.push(...targets.sort((a, b) => first(a) - first(b)).slice(0, max));
+    if (role.kind === "context" || role.name === "guest" || !(needsSignin(role) || role.signin === "demo")) continue;
+    // Pictured from the app's copy: wantedCopies
+    if (role.demo?.copy && role.demo.state === "ready") continue;
+    all.push(...sketchTargets(graph, pictures, role, (page, sketch) => !(sketch?.copy && sketch.screenshot) && (page.status !== "observed" || role.signin === "demo") && !(sketch && timeOf(sketch.at) >= changedAt(page) && (!by || sketch.by === by))).slice(0, max));
   }
   return all;
+}
+// The same, of the journeys the person asked a demo login for (demos) where
+// only a copy of the app opens them (src/demo/copy.mjs): every page, each
+// again once its code changes. more: those asked for where the browser's
+// answers open some pages and only the copy the rest: the rest alone
+export function wantedCopies(graph, pictures, demos, { more = new Set(), max = MAX_PICTURES } = {}) {
+  const stale = (page, sketch) => !!sketch?.copy && !!sketch.screenshot && timeOf(sketch.at) < changedAt(page);
+  return (graph?.roles ?? []).filter((r) => demos.has(r.name)).flatMap((role) => {
+    const whole = role.demo?.state === "making" || (role.demo?.copy && role.demo.state === "ready");
+    if (!whole && !(role.demo?.state === "ready" && more.has(role.name))) return [];
+    return sketchTargets(graph, pictures, role, (page, sketch) => whole ? !sketch?.copy || timeOf(sketch.at) < changedAt(page) : stale(page, sketch) || (!!sketch && serverKept(sketch))).slice(0, max);
+  });
+}
+function sketchTargets(graph, pictures, role, wants) {
+  const targets = [];
+  for (const page of graph.nodes) {
+    if (page.type !== "page" || page.role !== role.name) continue;
+    const sketch = pictures.get(sketchKey(role.name, page.path));
+    if (!wants(page, sketch)) continue;
+    const known = sketch?.url ?? [...pictures.values()].find((p) => p.path === page.path && p.url && (p.status === "captured" || isSketch(p)))?.url ?? null;
+    targets.push({ role: role.name, path: page.path, url: page.path.includes(":") ? (known ? new URL(known).pathname : null) : page.path, label: page.label, sketch: true });
+  }
+  // The pages a visitor can't open first (stopped at sign-in, or not on
+  // Visitor's tree at all): what a sketch is for. Then the rest, in tree
+  // order
+  for (const t of targets) t.kept = !visitorSaw(pictures, t.path) && !SIGNIN_PATH.test(t.path);
+  return targets.sort((a, b) => Number(b.kept) - Number(a.kept));
 }
 
 // The pictures onto a fresh graph: each page's status and picture, then the
 // links between pictured pages as edges, and how each page is reached
-export function applyPictures(graph, pictures, { saved = null, borrowed = null } = {}) {
+// demos: the journeys the person chose a demo login for; copies: whether a
+// copy of the app may be run for one; more: those they asked one for (demoOf)
+export function applyPictures(graph, pictures, { saved = null, borrowed = null, demos = null, copies = false, more = null } = {}) {
   if (!graph) return graph;
-  if (!pictures?.size) { signinOf(graph, pictures, saved, borrowed); sketchesOf(graph, pictures); return graph; }
+  signinOf(graph, pictures, saved, borrowed);
+  demoOf(graph, pictures, demos, copies, more);
+  if (!pictures?.size) { sketchesOf(graph, pictures); return graph; }
   const named = [];
   for (const page of graph.nodes) {
     if (page.type !== "page") continue;
-    const p = pictures.get(pictureKey(page.role, page.path));
+    const p = shownAs(graph, pictures, page);
     if (!p) continue;
     const source = page.evidence.filter((e) => e.kind !== "browser");
-    if (p.status === "captured") {
+    if (p.status === "captured" || isSketch(p)) {
+      if (!p.screenshot) { Object.assign(page, { status: p.away || p.landed ? "blocked" : "source-only", reason: p.reason ?? null, evidence: source }); continue; }
       // parts: the files its parts are in, per size; elements, parts an
       // older pictures.json kept inside that couldn't move out
       const { url, screenshot, summary, profiles, outcomes, parts, elements, at } = p;
-      Object.assign(page, { status: "observed", reason: null, evidence: [...source, { kind: "browser", url, screenshot, summary, ...(profiles ? { profiles } : {}), ...(outcomes ? { outcomes } : {}), ...(parts ? { parts } : {}), ...(elements ? { elements } : {}), at, live: true }] });
+      Object.assign(page, { status: "observed", reason: null, evidence: [...source, { kind: "browser", url, screenshot, summary, ...(profiles ? { profiles } : {}), ...(outcomes ? { outcomes } : {}), ...(parts ? { parts } : {}), ...(elements ? { elements } : {}), at, live: true, ...(isSketch(p) ? { demo: true, ...(p.way === "server" ? { appData: true } : {}) } : {}) }] });
       // Named by its heading; a pattern page keeps the
       // name its path gives, since one record's title would name them all
       if (p.heading && page.path !== "/" && !page.path.includes(":")) named.push([page, p.heading]);
@@ -264,10 +284,55 @@ export function applyPictures(graph, pictures, { saved = null, borrowed = null }
     if (url) graph.baseUrl = new URL(url).origin;
   }
   reachOf(graph, pictures);
-  signinOf(graph, pictures, saved, borrowed);
   brokenOf(graph, pictures);
   sketchesOf(graph, pictures);
   return graph;
+}
+
+// What a page is drawn from: its journey's real picture, or, in a journey
+// shown with its demo login, what that opened
+const shownAs = (graph, pictures, page) => {
+  const demo = graph.roles?.find((r) => r.name === page.role)?.signin === "demo";
+  return pictures?.get((demo ? sketchKey : pictureKey)(page.role, page.path)) ?? null;
+};
+
+// How each signed-in user's demo login is doing, as role.demo, while the
+// journey has no sign-in of its own that gets in: { state, opened, of, why }.
+// "ready": it opened a page a visitor can't, so it may be offered; "stuck":
+// it was tried on them and opened none, and why says where it was sent;
+// "trying": not known yet; "copy": the app's server kept it out, and it can
+// be tried on a copy of the app once the person asks (src/demo/copy.mjs);
+// "making": they asked, and that is under way. A ready one may have pages
+// it couldn't open that a copy might: more, how many, and opening, once the
+// person has asked for one. appData: the app's own server answered for some,
+// so what its database holds may show in them. The person's choice (demos) turns a ready one on:
+// role.signin is then "demo", and the pages are drawn from what it opened.
+// demos left out: no demo login here (no browser, or turned off).
+// Spec: docs/specs/2026-12-17-demo-login-design.md
+const DEMO_STATE = "Demo login", DIDNT_MOVE = "Didn’t move to this page";
+// A page the demo login couldn't open in the garden's browser and a copy of
+// the app might, whose server would take it: not one this user was sent
+// from to another page of the app, which is the app's own no
+const serverKept = (p) => !p.screenshot && !p.copy && !(p.landed && !SIGNIN_PATH.test(p.landed)) && p.reason !== DIDNT_MOVE;
+
+export function demoOf(graph, pictures, demos = null, copies = false, asked = null) {
+  for (const role of graph.roles ?? []) {
+    delete role.demo;
+    if (!demos) continue;
+    if (role.kind === "context" || role.name === "guest" || !needsSignin(role)) continue;
+    const pages = graph.nodes.filter((n) => n.type === "page" && n.role === role.name && !SIGNIN_PATH.test(n.path) && !visitorSaw(pictures, n.path));
+    const tried = pages.map((n) => pictures?.get(sketchKey(role.name, n.path))).filter(Boolean), opened = tried.filter((p) => p.screenshot).length;
+    // Every page with an address of its own tried, and none opened
+    const left = pages.some((n) => !n.path.includes(":") && !pictures?.has(sketchKey(role.name, n.path)));
+    const copied = tried.some((p) => p.copy), can = copies && !copied;
+    const state = opened ? "ready" : !tried.length || left ? "trying" : !can ? "stuck" : demos.has(role.name) ? "making" : "copy";
+    // Where most were sent, said once
+    const sent = tried.map((p) => p.reason).filter(Boolean), often = [...new Set(sent)].sort((a, b) => sent.filter((x) => x === b).length - sent.filter((x) => x === a).length || (a < b ? -1 : 1))[0];
+    // Opened from a copy alone; or here, with some left that a copy may open
+    const here = tried.some((p) => p.screenshot && !p.copy), more = state === "ready" && here && copies && !left ? tried.filter(serverKept).length : 0;
+    role.demo = { state, opened, of: pages.length, ...(tried.some((p) => p.screenshot && p.way === "server") ? { appData: true } : {}), ...(copied && !here ? { copy: true } : {}), ...(more ? { more, ...(asked?.has(role.name) && demos.has(role.name) ? { opening: true } : {}) } : {}), ...(state === "stuck" && often ? { why: often } : {}) };
+    if (state === "ready" && demos.has(role.name)) Object.assign(role, { signin: "demo", state: DEMO_STATE, label: roleLabel({ ...role, label: DEMO_STATE }) });
+  }
 }
 
 // Each pending page of a journey that needs a sign-in, with its sketch:
@@ -280,7 +345,7 @@ export function sketchesOf(graph, pictures) {
   for (const page of graph.nodes) {
     if (page.type !== "page") continue;
     const s = waiting.has(page.role) && page.status !== "observed" ? pictures?.get(sketchKey(page.role, page.path)) : null;
-    if (s?.screenshot) page.sketch = { screenshot: s.screenshot, at: s.at, heading: s.heading ?? null, ...(page.path.includes(":") && s.url ? { url: s.url } : {}) };
+    if (s?.screenshot) page.sketch = { screenshot: s.screenshot, at: s.at, heading: s.heading ?? null, ...(s.way === "server" ? { appData: true } : {}), ...(page.path.includes(":") && s.url ? { url: s.url } : {}) };
     else delete page.sketch;
   }
 }
@@ -315,7 +380,41 @@ export function signinOf(graph, pictures, saved = null, borrowed = null) {
   }
 }
 // A journey that needs a sign-in before the garden can look at its pages
+// The user who runs things, for an app whose pages say there is one and
+// whose addresses name none: a demo login opened pages as a signed-in user,
+// and was turned away from others, not to sign in or to finish signing up.
+// boss: what the code calls them (bossOf in src/demo/account.mjs). Once
+// pictured they stay while those pages do. Returns a journey's name or null
+export function bossWanted(graph, pictures, boss = null) {
+  const accounts = (graph.roles ?? []).filter((r) => r.kind === "account" && r.name !== "guest").map((r) => r.name);
+  if (!accounts.length || accounts.includes("admin") || (boss && accounts.includes(boss))) return null;
+  const all = [...pictures.values()].filter((p) => isSketch(p) && accounts.includes(p.role)), opened = new Set([...all.filter((p) => p.screenshot), ...[...pictures.values()].filter((p) => accounts.includes(p.role) && p.status === "captured")].map((p) => p.path));
+  // Not known until each user the code tells apart has been to it: it may
+  // be another's (a recruiter's, where a client is turned away)
+  const everyone = (path) => graph.nodes.every((n) => n.type !== "page" || n.path !== path || !accounts.includes(n.role) || pictures.has(sketchKey(n.role, path)) || pictures.has(pictureKey(n.role, path)));
+  const door = (path) => SIGNIN_PATH.test(path) || OTHER_DOOR.test(path);
+  // Turned away from it, or shown nothing at all, as a page hidden from
+  // them may be; and no other user opened it
+  const shut = (p) => (p.away || p.empty) && !door(p.path) && !(p.landed && (door(p.landed) || STEP.test(p.landed))) && !opened.has(p.path) && !visitorSaw(pictures, p.path) && everyone(p.path) && graph.nodes.some((n) => n.type === "page" && n.path === p.path);
+  if (!opened.size || !all.some(shut)) return null;
+  return boss ?? [...pictures.values()].find((p) => isSketch(p) && !accounts.includes(p.role))?.role ?? null;
+}
 export const needsSignin = (role) => role?.signin === "none" || role?.signin === "out";
+
+// Whether a visitor's browser opened a page and saw more there than a way
+// to sign in
+const visitorSaw = (pictures, path) => { const p = pictures?.get(pictureKey("guest", path)); return p?.status === "captured" && !p.asks && !p.waiting; };
+// The pages that showed a visitor the same sign-in form as the page just
+// pictured, at addresses of their own: the app's door, which stands in front
+// of them all. Keys of the pictures (pictureKey), none while there is one
+export function doors(pictures, entry) {
+  if (!entry.asks || entry.role !== "guest") return [];
+  const same = [...pictures.values()].filter((p) => p.role === "guest" && p.asks && p.screen === entry.screen).map((p) => p.path);
+  // Home may be where the app's sign-in is: it stays a page a visitor saw
+  return same.length > 1 ? same.filter((path) => path !== "/").map((path) => pictureKey("guest", path)) : [];
+}
+// The pages a visitor was stopped at
+export const keptFrom = (pictures) => [...(pictures?.values() ?? [])].filter((p) => p.role === "guest" && stoppedAtSignin(p) && !/[:*[]/.test(p.path) && !SIGNIN_PATH.test(p.path)).map((p) => p.path).sort();
 
 // The journey this browser's own sign-in would go to, and the pages it is
 // judged by. With no who: the first signed-in user in the journeys' order,
@@ -332,7 +431,7 @@ export const needsSignin = (role) => role?.signin === "none" || role?.signin ===
 export function borrowAim(graph, pictures, who = null) {
   const accounts = (graph?.roles ?? []).filter((r) => r.kind !== "context" && r.name !== "guest");
   const first = accounts[0], role = who ? accounts.find((r) => r.name === who) : first;
-  if (!role || !(role.signin === "none" || role.signin === "out" || role.borrowed)) return null;
+  if (!role || !(needsSignin(role) || role.signin === "demo" || role.borrowed)) return null;
   const deep = (path) => path.split("/").filter(Boolean).length;
   const byDepth = (a, b) => deep(a) - deep(b) || (a < b ? -1 : 1);
   const open = (path) => !/[:*[]/.test(path) && !SIGNIN_PATH.test(path);
@@ -345,7 +444,9 @@ export function borrowAim(graph, pictures, who = null) {
     const stopped = all.filter((p) => p.role === role.name && stoppedAtSignin(p) && open(p.path)).map((p) => p.path).sort(byDepth);
     paths = [...new Set([...stopped, ...own.filter((p) => !firsts.has(p)), ...own])];
   }
-  return paths.length ? { who: role.name, paths: paths.slice(0, 4) } : null;
+  // A signed-in user may be sent on from any of them to another page a
+  // visitor is kept out of: that says as much (opensWith in src/signin.mjs)
+  return paths.length ? { who: role.name, paths: paths.slice(0, 4), kept: keptFrom(pictures) } : null;
 }
 
 // Each page the garden tried and couldn't open: broken, { why, reason },
@@ -362,7 +463,7 @@ export function borrowAim(graph, pictures, who = null) {
 // it, and someone can. Spec: docs/specs/2026-12-12-ground-design.md
 export function brokenOf(graph, pictures) {
   const opened = new Set(graph.nodes.filter((n) => n.type === "page" && n.role !== "guest" && n.status === "observed").map((n) => n.path));
-  const waiting = new Set((graph.roles ?? []).filter(needsSignin).map((r) => r.name));
+  const waiting = new Set((graph.roles ?? []).filter((r) => needsSignin(r) || r.signin === "demo").map((r) => r.name));
   for (const page of graph.nodes) {
     if (page.type !== "page") continue;
     const p = pictures?.get(pictureKey(page.role, page.path));
@@ -398,8 +499,8 @@ export function reachOf(graph, pictures) {
     const pages = graph.nodes.filter((n) => n.type === "page" && n.role === role);
     const byPath = new Map(pages.map((p) => [p.path, p]));
     const resolve = routeResolver(pages.map((p) => ({ path: p.path })));
-    const shot = (p) => pictures.get(pictureKey(role, p.path));
-    const pictured = (p) => p.status === "observed" && shot(p)?.status === "captured";
+    const shot = (p) => shownAs(graph, pictures, p);
+    const pictured = (p) => p.status === "observed" && (shot(p)?.status === "captured" || isSketch(shot(p)));
     const out = new Map();
     for (const page of pages) {
       if (!pictured(page)) continue;
@@ -410,7 +511,7 @@ export function reachOf(graph, pictures) {
     const root = byPath.get("/") ?? [...pages].sort((a, b) => a.path.length - b.path.length || a.path.localeCompare(b.path))[0];
     for (const page of pages) page.reach = null;
     if (!root) continue;
-    const landed = shot(root)?.status === "redirected" ? byPath.get(resolve(shot(root).landed)) : root;
+    const landed = shot(root)?.status === "redirected" || (isSketch(shot(root)) && !shot(root).screenshot && shot(root).landed) ? byPath.get(resolve(shot(root).landed)) : root;
     if (!landed || !pictured(landed)) continue;
     // Breadth first, so each page's depth is its fewest links from the start
     const depth = new Map([[landed.id, 0]]), order = [landed];
@@ -433,6 +534,68 @@ export function reachOf(graph, pictures) {
   return graph;
 }
 
+// ---- A page opened as the demo login ----
+// What stands on a screen that isn't the page: nothing drawn, a wait that
+// didn't end, an error the app shows in its place, or its sign-in form
+const WAITING = /^(?:loading|please wait|checking|authenticating|verifying|redirecting|just a moment)\b/i;
+const BROKE = /^(?:unexpected application error|something went wrong|application error|an error (?:has )?occurred|oops[,!. ]+something)/i;
+// An error of JavaScript's own, shown where the page's content should be
+const CRASHED = /cannot read propert(?:y|ies) of (?:undefined|null)|undefined is not an object|\bis not (?:a function|iterable)\b|minified react error|\bis not defined\b/i;
+// The app's own "not for you" and "sign in first", shown at the page's
+// address in its place: the page itself didn't open
+const REFUSED = /\b(?:area|page|section|screen) is (?:only |just |reserved |restricted )*(?:for|to|available to|visible to) (?:\w+ ){0,2}(?:admins?|administrators?|managers?|staff|owners?|supervisors?|coordinators?|organi[sz]ers?|moderators?|members of)\b|\b(?:access denied|not authori[sz]ed|unauthori[sz]ed|forbidden|permission denied|restricted (?:area|access)|insufficient permissions?)\b|\b(?:can['’]?t|cannot|can not) (?:see|view|open|access) this (?:page|area|section)\b|\bnot allowed\b|\b(?:do ?n[o'’]t|do not|does ?n[o'’]t) have (?:the )?(?:required |necessary |sufficient )?(?:permissions?|access|rights)\b|\b(?:admins?|administrators?|managers?|staff|owners?|supervisors?|coordinators?|stewards?|editors?|instructors?|moderators?)(?: (?:and|or|&) \w+)? only\b|\bonly (?:for |visible to |available to |open to )?(?:the )?(?:\w+ )?(?:admins?|administrators?|managers?|staff|owners?|supervisors?|coordinators?|stewards?|moderators?)(?: can\b|\.|$)|\b(?:you need|requires?) (?:to be )?(?:an? )?(?:admin|administrator|manager|owner|staff)\b|\bask (?:an?|your) (?:admin|administrator|manager|owner|supervisor)\b.{0,40}\baccess\b/i;
+const PROMPTED = /\b(?:please|must|need to|have to|required to)(?: be)? (?:log|sign)(?:ged|ed)? ?in\b|\b(?:log|sign) in to (?:continue|view|see|read|access|use|open|your|book|manage|get|start)\b|\byou(?:['’]re| are) (?:not (?:logged|signed) in|(?:logged|signed) out)\b|\bmembers only\b|\b(?:log|sign)(?:ging|ing)? in (?:is )?required\b|\bauthentication (?:is )?required\b|\brequires authentication\b/i;
+// The account itself held up, whatever page was asked for
+const HELD = /\byour (?:account|application|profile|membership|access|registration|request)\b.{0,40}\b(?:suspended|deactivated|disabled|under review|being reviewed|pending|awaiting|waiting|not (?:yet )?(?:active|approved|activated))\b|^(?:account|membership|access) (?:suspended|deactivated|disabled|pending|on hold)\b|^(?:waiting|awaiting|pending) (?:for )?(?:approval|activation|verification|review)\b/i;
+const LEAVE = /\b(?:log|sign) ?out\b/i;
+const OTHER_DOOR = /(?:^|\/)(?:sign-?up|register|join|reset|forgot|password|onboard\w*|get-started|create-account|invite|verify)(?:[-/]|$)/i;
+// A step the app puts before its pages for one who is signed in, such as
+// setting up or choosing a plan: not a page they were refused
+const STEP = /(?:^|\/)(?:set-?up|welcome|intro|getting-started|start|(?:complete|finish|create|choose|select|pick|new|add)-[\w-]+|plans?|pricing|subscribe|subscription|billing|upgrade|payment|checkout|pending|waiting|approval|suspended|expired|paused)(?:[-/]|$)/i;
+const asksSignin = (screen, path) => screen.passwords === 1 && !SIGNIN_PATH.test(path) && !OTHER_DOOR.test(path) && /\b(?:log|sign) ?in\b/i.test(screen.text) && !/\b(?:log|sign) ?out\b|\b(?:current|change|new) password\b/i.test(screen.text);
+async function look(page, s, own = null) {
+  const seen = await page.evaluate(() => { const shown = (e) => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0; }; const titles = [...document.querySelectorAll("h1,h2,h3,[role=heading]")].filter((h) => shown(h) && !h.closest("nav,header:not(main header),aside,footer")).map((h) => h.innerText.trim()).filter(Boolean); return { titles, drawn: [...document.querySelectorAll("img,svg,canvas,video,input,button")].some(shown), passwords: [...document.querySelectorAll("input[type=password]")].filter(shown).length, ...(() => {
+    // The page's own part: its <main>, else what stands outside the bars
+    // and menus round it
+    const squash = (t) => t.replace(/\s+/g, " ").trim().slice(0, 1200), main = [...document.querySelectorAll("main,[role=main]")].find((m) => m.getBoundingClientRect().width > 0);
+    const marks = "img,svg,canvas,video,input,button,select,textarea,table";
+    if (main) return { main: squash(main.innerText), hollow: !main.innerText.trim() && ![...main.querySelectorAll(marks)].some(shown) };
+    const round = [...document.querySelectorAll("nav,header,aside,footer,[role=navigation]")].filter(shown);
+    if (!round.length) return { main: "", hollow: false };
+    let rest = document.body.innerText;
+    for (const r of round) rest = rest.replace(r.innerText, " ");
+    return { main: squash(rest), hollow: !rest.trim() && ![...document.querySelectorAll(marks)].some((e) => shown(e) && !round.some((r) => r.contains(e))) };
+  })() }; }).catch(() => ({ titles: [], drawn: false, passwords: 0, main: "", hollow: false }));
+  // The page's own part, without the bar and menu round it
+  const main = seen.main || s.text, waiting = main.length <= 60 && (WAITING.test(main) || /(?:…|\.\.\.)$/.test(main));
+  // loader: nothing but that, where a page still getting its data has its title
+  const titled = seen.titles.some((t) => !WAITING.test(t) && !/(?:…|\.\.\.)$/.test(t));
+  return {
+    text: s.text, passwords: seen.passwords, blank: (!s.text && !seen.drawn) || seen.hollow, main, waiting, loader: waiting && !titled,
+    broke: BROKE.test(s.heading) || BROKE.test(s.text) || BROKE.test(main) || (CRASHED.test(main) && main.length < 400), cracked: CRASHED.test(main),
+    refused: main.length < 400 && (REFUSED.test(main) || !!own?.test(main)), held: main.length < 400 && HELD.test(main) && !REFUSED.test(main), prompted: main.length < 400 && PROMPTED.test(main) && !LEAVE.test(s.text),
+  };
+}
+// What stands in a page's place on the screen a demo login got, in a few
+// words, or null when it is the page: for a version of it before or after a
+// change (src/change-capture.mjs). no: refusalsTo()
+export async function inItsPlace(page, path, no = null) {
+  const s = await snapshot(page), screen = await look(page, s, no);
+  if (s.gate || asksSignin(screen, path) || screen.prompted) return "asked for a sign-in";
+  if (screen.refused) return "said this user may not open it";
+  if (screen.held) return "said this account is on hold";
+  if (screen.loader) return "was still loading";
+  return screen.broke ? "showed an error of its own" : null;
+}
+// The pages a demo login is judged by: a few a visitor is kept out of, in
+// different parts of the app first
+const PROBES = 3;
+function probesOf(targets) {
+  const kept = targets.filter((t) => t.kept && t.url), parts = new Set(), out = [];
+  for (const t of kept) { const part = t.path.split("/")[1]; if (!parts.has(part)) { parts.add(part); out.push(t); } }
+  return [...new Set([...out, ...kept])].slice(0, PROBES);
+}
+
 // Opens each target at desktop size and calls onPicture(entry) as each one
 // is done; tablet and phone are the live frame's (src/viewer/frame.js).
 // Every journey is pictured at once, each in its own browser context, and
@@ -443,6 +606,7 @@ export function reachOf(graph, pictures) {
 // { role, path: null, tab } once that tab is done. onProgress(done, total,
 // "pages") counts the pages with an address across every journey (a pattern
 // page joins when a link gives it one). Returns the entries
+const delay = (ms) => new Promise((end) => setTimeout(end, ms));
 // A URL's path as a route is matched: no trailing slash
 const pathOf = (url) => { try { return new URL(url).pathname.replace(/\/+$/, "") || "/"; } catch { return url; } };
 // Whether a page moves to another path before `until` (ms), history moves
@@ -454,24 +618,37 @@ async function movesBefore(page, until) {
   return page.waitForURL((u) => (u.pathname.replace(/\/+$/, "") || "/") !== from, { timeout: left, waitUntil: "commit" }).then(() => true, () => false);
 }
 
-// A target with sketch: true is sketched (src/stand-in.mjs): opened in a
-// context of its own for its journey, with no sign-in, the app's sign-in
-// hook answered by standIn's module; its entry is { status: "sketch" },
-// with a screenshot only when the page opened at its own address.
-// journeys: every journey's name, for the role the stand-in gives
+// A target with sketch: true is opened as its journey's demo login
+// (src/demo/): in a context of its own, with no sign-in; its entry is
+// { status: "sketch" }, with a screenshot only when the page opened at its
+// own address. demo: what its code says of the app (readDemo). ways: role →
+// the ways that open its pages, best first, kept from one pass to the next.
+// journeys: every journey's name, for the role the demo login has.
 // log: where each page says what it is doing (src/work-log.mjs)
-export async function takePictures({ baseUrl, targets, out, root = null, settings = {}, sessions = {}, borrowed = [], routes = [], standIn = null, journeys = [], onPicture = () => {}, onProgress = () => {}, onTaking = () => {}, stopped = () => false, launch = launchBrowser, pagesAtOnce = PAGES_AT_ONCE, log = NO_LOG }) {
-  // The hook alone, as a caller with no plan gives it
-  if (standIn?.url) standIn = { hook: standIn };
-  if (!standIn) targets = targets.filter((t) => !t.sketch);
+export async function takePictures({ baseUrl, targets, out, root = null, settings = {}, sessions = {}, borrowed = [], routes = [], redirects = [], demo = null, ways = new Map(), journeys = [], onPicture = () => {}, onProgress = () => {}, onTaking = () => {}, stopped = () => false, launch = launchBrowser, pagesAtOnce = PAGES_AT_ONCE, log = NO_LOG }) {
+  if (!demo) targets = targets.filter((t) => !t.sketch);
   if (!targets.length) return [];
   await mkdir(join(out, "shots"), { recursive: true });
-  const routeFor = routeResolver(routes.length ? routes : targets.map((t) => ({ path: t.path })));
+  const resolveRoute = routeResolver(routes.length ? routes : targets.map((t) => ({ path: t.path })));
+  // A link to an address that only leads to another page leads to that page
+  const leads = new Map(redirects.filter((r) => r.to).map((r) => [r.path, r.to.split(/[?#]/)[0]]));
+  const routeFor = (path) => { for (let i = 0; i < 5 && leads.has(path); i++) path = leads.get(path); return resolveRoute(path); };
   const watch = { blocked: [], uncovered: new Set() };
-  // A function of the app's server that a page being sketched calls as it
-  // opens: let through where all it saves is undone
-  const functions = (request) => new URL(request.url()).origin === new URL(baseUrl).origin && request.method() === "POST" && (!!request.headers()["next-action"] || /^\/(?:_server(?:Fn)?|_actions)\b/.test(new URL(request.url()).pathname));
-  const guard = (context, sketching) => guardWrites(context, { reads: settings.reads ?? [], writeHosts: settings.writeHosts ?? [] }, { ...watch, harmless: sketching && standIn?.undone ? functions : null });
+  // way: a demo login's. A function of the app's server that its page calls
+  // as it opens goes through where all it saves there is undone
+  const guard = (context, way = null) => guardWrites(context, { reads: settings.reads ?? [], writeHosts: settings.writeHosts ?? [] }, { ...watch, harmless: way?.server && demo.server.undone ? (request) => serverFunction(request, baseUrl) : null });
+  // What was kept from saving of a tab's page since \`from\`: it may have been
+  // a read, and the picture short of what it would have shown
+  const droppedOf = (page, from) => [...new Set(watch.blocked.slice(from).filter((b) => b.page === page && !/^\/(?:__nextjs|_next\/|@vite|__vite)/.test(b.path)).map((b) => `${b.method} ${b.host ?? ""}${b.path}`))].slice(0, MAX_DROPPED);
+  const waited = (since) => { const held = performance.now() - since; return held > 50 ? `waited ${(held / 1000).toFixed(2)} s for one of the ${most} tabs open at once` : null; };
+  // Opening a page and waiting for it to go quiet, said in its row
+  const stepsOf = (page, quiet, row) => ({
+    settle: async () => { row.phase("going quiet", "wait"); await quiet.settle(); row.note(quiet.waited); },
+    opening: async (url) => { row.phase("opening", "app"); quiet.begin(); await page.goto(url, { waitUntil: "domcontentloaded", timeout: 15000 }); row.note(quiet.loaded()); },
+    reading: () => { row.phase("reading the screen"); return snapshot(page); },
+    probed: (notFound) => { row.phase("the not-found screen, looked at once", "wait"); return notFound; },
+  });
+  const told = (entry) => entry.reason ?? (entry.landed ? `sent to ${entry.landed}` : entry.status === "gate" ? "stopped at a sign-in" : null);
   const stamp = Date.now().toString(36);
   const fileFor = (role, path, size, sketch = false) => `shots/${sketch ? "sketch" : "live"}-${role}-${shortHash(path)}-${stamp}-${size}.jpg`.replace(/[^a-z0-9_./-]/gi, "-");
   const browser = await launch({ installs: false });
@@ -488,21 +665,11 @@ export async function takePictures({ baseUrl, targets, out, root = null, setting
   // One page in one tab: what it showed, and the addresses its links give
   // the pattern pages still waiting for one
   async function picture(role, target, { page, answered, quiet }, notFound, found, row) {
-    // Gone quiet, saying what kept it when it didn't
-    const settle = async () => { row.phase("going quiet", "wait"); await quiet.settle(); row.note(quiet.waited); };
-    const opening = async (url) => {
-      row.phase("opening", "app");
-      quiet.begin();
-      await page.goto(url, { waitUntil: "domcontentloaded", timeout: 15000 });
-      row.note(quiet.loaded());
-    };
-    const reading = async () => { row.phase("reading the screen"); return snapshot(page); };
-    const probed = async () => { row.phase("the not-found screen, looked at once", "wait"); return notFound; };
+    const { settle, opening, reading, probed } = stepsOf(page, quiet, row);
     const at = new Date().toISOString();
     // The address it was opened at, kept on a failure too: a pattern page
     // has it only from a link, and is tried again at it
     const opened = { url: new URL(target.url, baseUrl).href };
-    if (target.sketch) return sketch(role, target, { page, answered, settle, opening, reading, probed }, found, row, at, opened);
     // Sent elsewhere: to sign in when a password field or a gate stands
     // where it landed
     const redirected = async (s) => {
@@ -523,7 +690,7 @@ export async function takePictures({ baseUrl, targets, out, root = null, setting
       }
       const s = await reading();
       if (elsewhere(s.url, baseUrl)) return await redirected(s);
-      const failed = failureOf(s, answered.get(s.path), await probed());
+      const failed = failureOf(s, answered.get(s.path), await probed(notFound));
       if (failed) return { role, path: target.path, status: "failed", reason: failed, ...opened, ...(/^Answered HTTP 5/.test(failed) || failed === DEV_ERROR ? { retry: true } : {}), at };
       if (s.gate) return { role, path: target.path, status: "gate", at };
       if (routeFor(s.path) !== target.path) return await redirected(s);
@@ -539,19 +706,16 @@ export async function takePictures({ baseUrl, targets, out, root = null, setting
         role, path: target.path, status: "captured", at, url: s.url, screenshot: shot, heading: s.heading || null, summary: s.text.slice(0, 180),
         profiles: { desktop: shot }, outcomes: { desktop: { status: "captured" } }, ...(parts ? { parts: { desktop: parts } } : {}),
       };
-      // The routes it links to
+      const screen = role === "guest" ? await look(page, s) : null;
+      if (screen && asksSignin(screen, target.path)) Object.assign(entry, { asks: true, screen: s.key });
+      // "Sign in to see your orders", in the page's place: stopped there
+      else if (screen?.prompted && target.path !== "/" && !SIGNIN_PATH.test(target.path) && !OTHER_DOOR.test(target.path)) { await dropShots(out, entry, null); return { role, path: target.path, status: "gate", at }; }
+      // Still waiting, with no words on it or with an error of its own when
+      // its time was up: nothing a visitor has (a spinner is drawn, and says
+      // nothing; an app whose backend is down says only that)
+      else if (screen?.waiting || screen?.blank || screen?.text === "" || screen?.broke) entry.waiting = true;
       row.phase("its links");
-      const hrefs = await page.locator("a[href]").evaluateAll((els) => els.map((a) => a.href)).catch(() => []);
-      const links = new Set();
-      for (const href of hrefs) {
-        let u;
-        try { u = new URL(href); } catch { continue; }
-        if (u.origin !== new URL(baseUrl).origin) continue;
-        const path = u.pathname.replace(/\/+$/, "") || "/", route = routeFor(path);
-        if (route !== target.path) links.add(route);
-        found(route, path);
-      }
-      entry.links = [...links].sort();
+      entry.links = await linksOf(page, target, found);
       // It left while its picture was taken: what it showed was the
       // moment before, so it counts as sent where it went
       if (routeFor(pathOf(page.url())) !== target.path || elsewhere(page.url(), baseUrl)) {
@@ -570,70 +734,224 @@ export async function takePictures({ baseUrl, targets, out, root = null, setting
     }
   }
 
-  // One page sketched: a picture only when it opened at its own address
-  // with nothing wrong, else the try alone, so it isn't tried again until
-  // its code changes. No parts and no links are kept: a sketch is no
-  // evidence of where a person can click. Its links still give a pattern
-  // page of the same sketches an address
-  async function sketch(role, target, { page, answered, settle, opening, reading, probed }, found, row, at, opened) {
-    const by = standIn.by ? { by: standIn.by } : {}, none = (reason) => ({ role, path: target.path, status: "sketch", reason, ...opened, ...by, at });
+  // The routes a page links to; each address it gives a pattern page is
+  // handed to found
+  async function linksOf(page, target, found) {
+    const hrefs = await page.locator("a[href]").evaluateAll((els) => els.map((a) => a.href)).catch(() => []);
+    const links = new Set();
+    for (const href of hrefs) {
+      let u;
+      try { u = new URL(href); } catch { continue; }
+      if (u.origin !== new URL(baseUrl).origin) continue;
+      const path = u.pathname.replace(/\/+$/, "") || "/", route = routeFor(path);
+      if (route !== target.path) links.add(route);
+      found(route, path);
+    }
+    return [...links].sort();
+  }
+
+  // What the app may say to a user who isn't one of those it names
+  const noes = new Map();
+  const refusals = (role) => {
+    if (!noes.has(role)) noes.set(role, refusalsTo(role, journeys, demo));
+    return noes.get(role);
+  };
+
+  // One page opened as the demo login, in one way: { entry, score }. Score 2
+  // is the page at its own address; 1 the page with nothing on it yet (a wait
+  // that didn't end), kept only when no way does better; 0 not the page
+  async function sketch(role, target, t, way, notFound, found, row) {
+    const { page, answered, quiet } = t, { settle, opening, reading, probed } = stepsOf(page, quiet, row), at = new Date().toISOString(), opened = { url: new URL(target.url, baseUrl).href };
+    const none = (reason, more = {}) => ({ score: 0, entry: { role, path: target.path, status: "sketch", reason, ...more, ...opened, at } });
+    const sentTo = (s) => ({ ...none(`Went to ${s.path} instead`, { landed: s.path, away: true }), away: true });
+    const there = async () => { const s = await reading(), away = elsewhere(s.url, baseUrl); if (away) s.path = away.at; return { s, sent: !!away || routeFor(s.path) !== target.path }; };
     try {
-      await opening(opened.url);
+      // Into the app at its own start, then on to the page without leaving
+      // it, as a person's click would: for an app whose guards look before
+      // the person's profile has come
+      const inside = way.inside && target.path !== "/";
+      await opening(inside ? new URL("/", baseUrl).href : opened.url);
+      const loadedAt = Date.now();
       await settle();
-      const s = await reading(), away = elsewhere(s.url, baseUrl);
-      if (away) return none(`Went to ${away.at} instead`);
-      const failed = failureOf(s, answered.get(s.path), await probed());
+      if (inside) {
+        const before = await reading();
+        const to = new URL(opened.url);
+        if (before.path !== (to.pathname.replace(/\/+$/, "") || "/")) {
+          await moveInside(page, to.pathname + to.search);
+          await settle();
+          const after = await reading();
+          // An app that doesn't move by its address still shows its start
+          if (after.key === before.key) return none(DIDNT_MOVE);
+        }
+      }
+      // Still here a moment after? A check that ends late may send it on yet
+      if (target.wait !== false) { row.phase("watching for a redirect", "wait"); if (await movesBefore(page, loadedAt + REDIRECT_WAIT_MS)) await settle(); }
+      let { s, sent } = await there();
+      const failed = failureOf(s, answered.get(s.path), await probed(notFound));
       if (failed) return none(failed);
       if (s.gate) return none("Sign-in gate");
-      if (routeFor(s.path) !== target.path) return none(`Went to ${s.path} instead`);
+      if (sent) return sentTo(s);
+      const no = refusals(role);
+      let screen = await look(page, s, no);
+      // One more wait for a page still getting what it shows
+      if (screen.blank || screen.waiting) { await settle(); await delay(600); await settle(); ({ s, sent } = await there()); if (sent) return sentTo(s); screen = await look(page, s, no); }
+      if (asksSignin(screen, target.path) || screen.prompted) return none("Sign-in gate");
+      if (screen.refused) return { ...none("Said this user may not open it", { away: true }), away: true, refused: true };
+      if (screen.held) return none("Said this account is on hold");
+      if (screen.blank) return none("Showed a blank page", { empty: true });
+      if (screen.broke) return none("Showed an error of its own");
+      // Its loading screen is no picture of the page
+      if (screen.loader) return none("Was still loading");
       const shot = fileFor(role, target.path, "desktop", true);
       row.phase("taking the picture");
       await page.screenshot({ path: join(out, shot), type: "jpeg", quality: JPEG_QUALITY, animations: "disabled" });
       if (!(await hasFile(join(out, shot)))) throw new Error("The screenshot wasn't saved");
-      const hrefs = await page.locator("a[href]").evaluateAll((els) => els.map((a) => a.href)).catch(() => []);
-      for (const href of hrefs) {
-        let u;
-        try { u = new URL(href); } catch { continue; }
-        if (u.origin === new URL(baseUrl).origin) { const path = u.pathname.replace(/\/+$/, "") || "/"; found(routeFor(path), path); }
-      }
-      return { role, path: target.path, status: "sketch", at, url: s.url, screenshot: shot, heading: s.heading || null, summary: s.text.slice(0, 180), ...by };
+      const elements = await recordElements(page, root), parts = elements ? partsFileOf(shot) : null;
+      if (parts) await writeFile(join(out, parts), JSON.stringify(elements));
+      const entry = {
+        role, path: target.path, status: "sketch", at, way: way.name, url: s.url, screenshot: shot, heading: s.heading || null, summary: s.text.slice(0, 180),
+        profiles: { desktop: shot }, outcomes: { desktop: { status: "captured" } }, ...(parts ? { parts: { desktop: parts } } : {}), links: await linksOf(page, target, found),
+      };
+      // It left while its picture was taken: the moment before, not the page
+      const later = await there();
+      if (later.sent) { await dropShots(out, entry, null); return none(`Went to ${later.s.path} instead`, { landed: later.s.path }); }
+      return { score: screen.waiting || screen.cracked ? 1 : 2, entry, said: screen.main.length < 400 ? screen.main : null };
     } catch (error) {
+      // Its server takes the sign-in and then doesn't know the person, so
+      // it and its sign-in page send the browser back and forth
+      if (/ERR_TOO_MANY_REDIRECTS/.test(error.message)) return none("Was sent back and forth between pages");
       return none(firstLine(error));
     }
   }
 
-  // Someone made up, signed in, for a whole context: the app's hook, its
-  // sign-in library in the browser, what either asks over the network, and,
-  // where the dev server can tell the garden's requests apart, its server
-  async function standFor(context, role) {
-    const { hook = null, server = null, own = {}, people = {} } = standIn, fields = people[role] ?? people.member ?? {}, who = { who: role, fields };
-    const { supabaseAnswer, session } = standInWrap({ as: () => who }), local = (url) => LOCAL_HOSTS.has(url.hostname);
-    await context.addInitScript(`globalThis[Symbol.for("vibegarden.stand-in")] = (${standInWrap})({ as: () => (${JSON.stringify(who)}), own: ${JSON.stringify(own)} });`);
-    if (server) await context.addCookies([{ name: STAND_IN_COOKIE, value: server.cookie({ as: who }), url: new URL(baseUrl).origin, httpOnly: true, sameSite: "Lax" }]);
-    // Who is signed in, asked of the app's session endpoint
-    await context.route((url) => local(url) && SESSION_PATHS.includes(url.pathname), async (route) => {
-      if (route.request().method() !== "GET") return route.fallback();
-      // The app's own answer where its server gave one for this person
-      const said = server ? await route.fetch().then((r) => r.json(), () => null).catch(() => null) : null;
-      return route.fulfill({ json: said?.user ? said : session(who) });
-    });
-    await context.route((url) => /\/(?:auth|rest)\/v1\//.test(url.pathname), async (route) => {
-      const request = route.request(), headers = request.headers();
-      const answer = supabaseAnswer(who, { url: request.url(), method: request.method(), body: request.postData(), accept: headers.accept ?? "" });
-      if (answer && request.method() !== "OPTIONS") return route.fulfill({ status: answer.status, json: answer.body, headers: { "access-control-allow-origin": "*", "access-control-expose-headers": "*" } });
-      return route.fallback(headers.apikey ? { headers: { ...headers, authorization: `Bearer ${headers.apikey}` } } : undefined);
-    });
-    if (!hook) return;
-    const body = standInModule(hook, role, journeys, fields);
-    await context.route((url) => url.pathname === hook.url && !url.search.includes("vibegarden-real"), (route) => route.fulfill({ status: 200, contentType: "text/javascript", body }));
+  // One journey's demo login: each way has a context of its own, made when
+  // first needed. A few pages a visitor is kept out of say which ways open
+  // this app's pages; then every page is tried in those ways, the best
+  // first, until one opens it. Spec: docs/specs/2026-12-17-demo-login-design.md
+  async function demoJourney(role) {
+    const mine = targets.filter((t) => t.role === role && t.sketch), opened = new Map(), tried = new Map();
+    const pending = new Map(mine.filter((t) => !t.url).map((t) => [t.path, t]));
+    const queue = mine.filter((t) => t.url);
+    if (!queue.length) return;
+    const contextOf = (way) => {
+      if (!opened.has(way.name)) opened.set(way.name, (async () => {
+        const context = await browser.newContext(contextOptions(settings)), idle = [];
+        await guard(context, way);
+        const answering = await openDemo(context, demo, role, way, { baseUrl, journeys, settings, onDrop: (entry) => watch.blocked.push(entry) });
+        const tab = async () => idle.pop() ?? (async () => { const page = await context.newPage(); return { page, answered: watchAnswers(page, baseUrl), quiet: watchQuiet(page, { ready: true }) }; })();
+        const notFound = (async () => { await slot(); const row = log.row(`${role} · demo login (${way.name}) · the app's not-found screen`); try { const t = await tab(); const probe = await notFoundProbe(t.page, baseUrl, t.quiet, row); idle.push(t); return probe; } finally { row.done(); freeSlot(); } })().catch(() => null);
+        return { tab, idle, notFound, close: async () => { await notFound; answering.close(); await context.close().catch(() => {}); } };
+      })());
+      return opened.get(way.name);
+    };
+    const found = (route, path) => {
+      const waiting = pending.get(route);
+      if (!waiting) return;
+      pending.delete(route);
+      queue.push({ ...waiting, url: path });
+      total++;
+    };
+    // What each address showed, where that is short enough to be a message:
+    // the same words at two of them are a screen that stands in front of the
+    // app ("Waiting for approval", "This area is for managers"), in whatever
+    // language, not those pages. Home may show what another page does, and
+    // so may an address under another, or two the code gives one component
+    const said = new Map(), drawnBy = new Map(routes.map((r) => [r.path, r.component ?? null]));
+    const alike = (a, b) => a !== b && !(drawnBy.get(a) && drawnBy.get(a) === drawnBy.get(b)) && a !== "/" && b !== "/" && !a.startsWith(`${b}/`) && !b.startsWith(`${a}/`);
+    const wall = (text) => { const at = [...(said.get(text) ?? [])]; return at.some((a) => at.some((b) => alike(a, b))); };
+    const wallAt = (r, path) => {
+      if (!r.said || r.score !== 2 || /coming soon|under construction|not implemented/i.test(r.said)) return false;
+      said.set(r.said, (said.get(r.said) ?? new Set()).add(path));
+      return wall(r.said);
+    };
+    const walled = (r) => ({ score: 0, entry: { role, path: r.entry.path, status: "sketch", reason: "Showed the same screen as other pages", url: new URL(r.entry.url, baseUrl).href, at: r.entry.at } });
+    const inWay = (way, target) => {
+      const key = `${way.name} ${target.path}`;
+      if (!tried.has(key)) tried.set(key, (async () => {
+        const c = await contextOf(way), since = performance.now();
+        await slot();
+        const row = log.row(`${role} ${target.path} · demo login (${way.name})`, { detail: waited(since) });
+        let t = null;
+        try {
+          row.phase("a new tab");
+          t = await c.tab();
+          const from = watch.blocked.length, r = await sketch(role, target, t, way, c.notFound, found, row), dropped = r.entry.screenshot ? droppedOf(t.page, from) : [];
+          if (dropped.length) r.entry.dropped = dropped;
+          row.done(r.entry.reason ?? undefined, r.score ? null : "warn");
+          return r;
+        } finally { if (t) c.idle.push(t); row.done(); freeSlot(); }
+      })());
+      return tried.get(key);
+    };
+    try {
+      const all = waysOf(demo);
+      let order = ways.get(role)?.map((name) => all.find((w) => w.name === name)).filter(Boolean) ?? null, works = !!order?.length;
+      if (!works) {
+        const probes = probesOf(queue), tally = [], theirs = new Set(mine.filter((t) => t.kept).map((t) => t.path));
+        // Sent on to another of the app's signed-in pages, or told this one
+        // is for someone else: signed in, and no other way changes that
+        const told = (r) => r.refused || (r.away && theirs.has(routeFor(r.entry.landed)) && !OTHER_DOOR.test(r.entry.landed) && !STEP.test(r.entry.landed));
+        for (const way of probes.length ? all : []) {
+          if (stopped()) return;
+          const got = await Promise.all(probes.map((t) => inWay(way, t)));
+          for (const [i, r] of got.entries()) wallAt(r, probes[i].path);
+          const good = got.filter((r) => r.score === 2 && !(r.said && wall(r.said))).length, knows = got.filter(told).length;
+          tally.push({ way, good: good + knows / 10 });
+          if (good === probes.length || (good + knows === probes.length && (way.inside || good))) break;
+        }
+        order = tally.filter((x) => x.good).sort((a, b) => b.good - a.good || all.indexOf(a.way) - all.indexOf(b.way)).map((x) => x.way);
+        works = order.length > 0;
+        if (works) ways.set(role, order.map((w) => w.name));
+        else order = all.slice(0, 1);
+      }
+      const one = async () => {
+        while (queue.length && !stopped()) {
+          const target = queue.shift();
+          let best = null;
+          // A page a visitor is kept out of is tried in every way, once one
+          // is known to open any
+          for (const way of target.kept && works ? [...order, ...all.filter((w) => !order.includes(w))] : order) {
+            if (stopped()) return;
+            // A page this user was turned away from isn't theirs. Going to it
+            // from inside may still open it, where the app's check is early;
+            // the other ways are for one that came up broken or empty
+            if (best && !order.includes(way) && (way.fuller || (best.away && (!way.inside || way.declared)))) continue;
+            let r = await inWay(way, target);
+            if (wallAt(r, target.path)) r = walled(r);
+            if (!best || r.score > best.score) best = r;
+            // Signed in and sent on from the sign-in page: a way that shows it
+            // is one the app took for a visitor
+            if (best.score === 2 || (best.refused && order.includes(way)) || (best.away && SIGNIN_PATH.test(target.path) && !SIGNIN_PATH.test(best.entry.landed))) break;
+          }
+          done.push(best.entry);
+          onPicture(best.entry);
+          onProgress(++count, total, "pages");
+        }
+      };
+      // A page opened may give a pattern page its address: looked for again
+      // once the others are done
+      while (queue.length && !stopped()) await Promise.all(Array.from({ length: most }, one));
+      // Pages pictured before their screen was seen at others too
+      for (const r of await Promise.all([...tried.values()])) {
+        const i = done.indexOf(r.entry);
+        if (i < 0 || r.score !== 2 || !r.said || !wall(r.said)) continue;
+        done[i] = walled(r).entry;
+        onPicture(done[i]);
+      }
+      // A way's picture that another way bettered is no page's
+      const kept = new Set(done.map((e) => e.screenshot));
+      for (const r of await Promise.all([...tried.values()])) if (r.entry.screenshot && !kept.has(r.entry.screenshot)) await dropShots(out, r.entry, null);
+    } finally {
+      for (const c of opened.values()) await c.then((x) => x.close(), () => {});
+    }
   }
 
   // One journey: its own context, its sign-in, and a tab for each of its
-  // pages open at once. Its sketches, if any, are a journey of their own
-  // here: a context with no sign-in and the stand-in in it
+  // pages open at once. Its demo login's pages, if any, are a journey of
+  // their own (demoJourney)
   async function journey(group) {
-    const [role, sketching] = group.startsWith("sketch ") ? [group.slice(7), true] : [group, false];
-    const storageState = sketching ? null : sessions[role] ?? null;
+    if (group.startsWith("sketch ")) return demoJourney(group.slice(7));
+    const role = group, storageState = sessions[role] ?? null;
     // The saved sign-in as this journey began with it, so a renewal is
     // only written over that one, never over one saved meanwhile
     const savedText = typeof storageState === "string" && !borrowed.includes(role) ? await readFile(storageState, "utf8").catch(() => null) : null;
@@ -642,15 +960,10 @@ export async function takePictures({ baseUrl, targets, out, root = null, setting
     let failure = null, allIn = true;
     const tab = async () => idle.pop() ?? (async () => { const page = await context.newPage(); return { page, answered: watchAnswers(page, baseUrl), quiet: watchQuiet(page) }; })();
     try {
-      await guard(context, sketching);
+      await guard(context);
       // A copy of the person's own sign-in: theirs to renew, never ours
       if (storageState && borrowed.includes(role)) await dropRenewals(context);
-      // The hook's file, at any stamp Vite adds (?t=, ?v=), is answered by
-      // the stand-in; the stand-in's own import of it isn't
-      if (sketching) {
-        await standFor(context, role);
-      }
-      const mine = targets.filter((t) => t.role === role && !!t.sketch === sketching);
+      const mine = targets.filter((t) => t.role === role && !t.sketch);
       // A pattern page waits for an address a pictured page links to: the
       // first one a link gives
       const pending = new Map(mine.filter((t) => !t.url).map((t) => [t.path, t]));
@@ -685,31 +998,24 @@ export async function takePictures({ baseUrl, targets, out, root = null, setting
       // started takes one off the queue
       const worker = async (id) => {
         while (queue.length && !stopped()) {
-          const target = queue.shift(), queued = performance.now();
+          const target = queue.shift(), since = performance.now();
           await slot();
           let t = null, row = null;
           try {
             if (stopped()) break;
             // Said once it has its slot, before its tab is ready: a tab
             // still opening never lets a quicker page's end come first
-            // A sketch brings no leaves, so its page never shows them coming
-            if (!sketching) onTaking({ role, path: target.path, tab: id });
-            const held = performance.now() - queued;
-            row = log.row(`${role} ${target.path}${sketching ? " · sketch" : ""}`, { detail: held > 50 ? `waited ${(held / 1000).toFixed(2)} s for one of the ${most} tabs open at once` : null });
+            onTaking({ role, path: target.path, tab: id });
+            row = log.row(`${role} ${target.path}`, { detail: waited(since) });
             row.phase("a new tab");
             t = await tab();
-            const before = watch.blocked.length;
-            const entry = await picture(role, target, t, notFound, found, row);
-            // What the guard dropped of this page's: it may have been a read,
-            // and the picture short of what it would have shown
-            const dropped = [...new Set(watch.blocked.slice(before).filter((b) => b.page === t.page && !/^\/(?:__nextjs|_next\/|@vite|__vite)/.test(b.path)).map((b) => `${b.method} ${b.host ?? ""}${b.path}`))];
-            if (dropped.length && (entry.status === "captured" || isSketch(entry))) entry.dropped = dropped.slice(0, MAX_DROPPED);
+            const from = watch.blocked.length, entry = await picture(role, target, t, notFound, found, row), dropped = entry.status === "captured" ? droppedOf(t.page, from) : [];
+            if (dropped.length) entry.dropped = dropped;
             if (entry.status !== "captured") allIn = false;
             done.push(entry);
             row.phase("onto the tree");
             onPicture(entry);
-            const told = entry.reason ?? (entry.landed ? `sent to ${entry.landed}` : entry.status === "gate" ? "stopped at a sign-in" : null);
-            row.done(told ?? undefined, entry.status === "failed" || (entry.status === "sketch" && entry.reason) ? "warn" : null);
+            row.done(told(entry) ?? undefined, entry.status === "failed" ? "warn" : null);
             onProgress(++count, total, "pages");
           } finally {
             if (t) idle.push(t);

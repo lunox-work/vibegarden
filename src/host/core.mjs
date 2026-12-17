@@ -36,7 +36,7 @@ import { createDevTools, DEV_HEADER } from "./dev-tools.mjs";
 import { createLogicHistory } from "../logic-history.mjs";
 import { NO_LOG, createWorkLog } from "../work-log.mjs";
 import { answerNode, answerWeb } from "./parts.mjs";
-import { addressOf, createVisualHistory } from "../visual-history.mjs";
+import { DEMO_WAYS, addressOf, createVisualHistory } from "../visual-history.mjs";
 import { createFrameProxy, frameSignin } from "./frame.mjs";
 import { createMend, MEND_HEADER } from "./mend.mjs";
 import { createTake, TAKE_HEADER, TAKE_MAX } from "./take.mjs";
@@ -114,6 +114,8 @@ export function createHost({
       const { cookies, storage } = await frameSignin(file, new URL(at).origin);
       return cookies.length || storage.length ? { cookies, storage } : null;
     },
+    // And, before that one, the ways its demo login opens pages
+    ways: (who, path) => garden.demoWaysFor?.(who, path) ?? DEMO_WAYS,
     push: () => { for (const s of streams) s.write(`data: ${JSON.stringify({ stage: garden.stage, notice, ...comparing() })}\n\n`); },
     ready: () => garden.leafed && !garden.picturing, log: logs.visual,
   }) : null;
@@ -304,7 +306,7 @@ export function createHost({
     if (garden.pageHistories && rest === "/history") return method === "GET" ? { type: "history" } : { type: "not-allowed" };
     if (visual && rest === "/visual") return method === "POST" ? { type: "visual" } : { type: "not-allowed" };
     if (rest === "/parts" && frames) return method === "POST" ? { type: "parts" } : { type: "not-allowed" };
-    const mendAction = mend && /^\/mend\/(signin|retry|cancel)$/.exec(rest)?.[1];
+    const mendAction = mend && /^\/mend\/(signin|demo|retry|cancel)$/.exec(rest)?.[1];
     if (mendAction) return { type: "mend", action: mendAction, method };
     const takeAction = take && /^\/signin\/(take|drop)$/.exec(rest)?.[1];
     if (takeAction) return { type: "take", action: takeAction, method };

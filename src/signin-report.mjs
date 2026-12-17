@@ -13,7 +13,7 @@ import { roleUser } from "./journeys.mjs";
 import { SIGNIN_PATH } from "./signin-words.mjs";
 
 const MOST = 120;
-export const WAYS = { saved: "saved sign-in", browser: "this browser's sign-in", window: "sign-in window", standIn: "stand-in" };
+export const WAYS = { saved: "saved sign-in", browser: "this browser's sign-in", window: "sign-in window", demo: "demo login" };
 export const NO_SIGNIN_LOG = Object.freeze({ begin: () => ({ done() {} }), say() {}, clear() {}, view: () => null });
 
 // A try: whose, which way, how it came out. state: "in" (it got in), "no"
@@ -74,50 +74,62 @@ export function followSaved(log) {
 }
 
 const list = (items, n = 3) => `${items.slice(0, n).join(", ")}${items.length > n ? ` and ${items.length - n} more` : ""}`;
+// The ways a demo login opens a page (waysOf in src/demo/open.mjs), said
+const OPENED_BY = { answers: "answering what the page asks", server: "the app's own server answering for them", inside: "moving on from Home", hook: "its sign-in hook answered", soft: "filling in what was missing", declared: "only what its types declare", fuller: "filling in everything", copy: "a private copy of the app" };
+const openedBy = (opened) => {
+  const by = new Map();
+  for (const p of opened) { const way = p.copy ? "copy" : p.way; if (way) by.set(way, (by.get(way) ?? 0) + 1); }
+  return [...by].sort((a, b) => b[1] - a[1]).map(([way, n]) => `${n} by ${OPENED_BY[way] ?? way}`).join(", ");
+};
 const article = (name) => `${/^[aeiou]/i.test(name) ? "an" : "a"} ${name}`;
 
 // Each of the app's users: { who, name, kind, how, state, pages, sees,
-// bare, missing, tried }. state: "in", "sketch", "no", or null for one
-// with no sign-in to have. sees is what the person building the app has in
+// bare, missing, tried }. state: "in", "demo" (a demo login opens pages,
+// used or offered), "no", or null for one with no sign-in to have. sees is what the person building the app has in
 // front of them for that user; bare, the pages that show nothing, and why;
-// missing, those that may be short of data. plan: how pages are sketched
-// (src/stand-in-plan.mjs)
+// missing, those that may be short of data. plan: whether the app's server
+// can answer for a demo login (src/stand-in-plan.mjs)
 export function signinReport({ graph, pictures = new Map(), log = null, plan = null, sketching = true, usable = {} }) {
   if (!graph) return [];
   const tries = log?.tries ?? [], pagesOf = (who) => graph.nodes.filter((n) => n.type === "page" && n.role === who);
   return graph.roles.map((role) => {
-    const who = role.name, pages = pagesOf(who), opened = pages.filter((p) => p.status === "observed"), sketched = pages.filter((p) => p.sketch), name = roleUser(role), all = pages.length;
-    const user = { who, name, kind: role.kind ?? "account", pages: { all, opened: opened.length, sketched: sketched.length }, sees: "", bare: [], missing: [], tried: [] };
+    const who = role.name, pages = pagesOf(who), opened = pages.filter((p) => p.status === "observed"), sketched = role.signin === "demo" ? opened : pages.filter((p) => p.sketch), name = roleUser(role), all = pages.length;
+    const user = { who, name, kind: role.kind ?? "account", pages: { all, opened: role.signin === "demo" ? 0 : opened.length, demo: sketched.length }, sees: "", bare: [], missing: [], tried: [] };
     if (user.kind === "context") return { ...user, name: `${name} · ${who}`, how: "the same person in front of their own record", state: null, sees: "Bare branches: nobody is ever shown as this one." };
     const sketches = new Map(pages.map((p) => [p.path, pictures.get(sketchKey(who, p.path))])), got = role.signin === "ok", shown = (p) => p.status === "observed" || p.sketch;
     const why = (p) => {
-      const real = pictures.get(pictureKey(who, p.path)), sketch = sketches.get(p.path);
+      const real = role.signin === "demo" ? null : pictures.get(pictureKey(who, p.path)), sketch = sketches.get(p.path);
       if (SIGNIN_PATH.test(p.path) && (real?.landed || /^Went to/.test(sketch?.reason ?? ""))) return "the sign-in page: a signed-in person is sent on";
       if (real && real.status !== "captured") return real.status === "gate" ? "asks to sign in" : real.status === "redirected" ? `sent to ${real.landed}` : real.reason ?? "didn't open";
       if (sketch?.reason) return sketch.reason === "Sign-in gate" ? "asks to sign in" : sketch.reason.replace(/^Went to (.+) instead$/, "sent to $1");
       return p.path.includes(":") ? "no address to open it at yet" : "not opened yet";
     };
     user.bare = pages.filter((p) => !shown(p)).map((p) => ({ path: p.path, why: why(p) }));
-    user.missing = pages.filter(shown).map((p) => ({ path: p.path, requests: (p.status === "observed" ? pictures.get(pictureKey(who, p.path)) : sketches.get(p.path))?.dropped ?? [] })).filter((m) => m.requests.length);
+    user.missing = pages.filter(shown).map((p) => ({ path: p.path, requests: (p.status === "observed" && role.signin !== "demo" ? pictures.get(pictureKey(who, p.path)) : sketches.get(p.path))?.dropped ?? [] })).filter((m) => m.requests.length);
     if (who === "guest") return { ...user, how: "needs no sign-in", state: null, sees: `${opened.length} of ${all} pages as they are.` };
     user.tried = tries.filter((t) => t.who === who);
-    if (needsSignin(role)) {
+    const demo = role.demo ?? null, used = role.signin === "demo", server = plan && (plan.server ? `the app's server can answer too, through ${plan.how}` : plan.why);
+    if (needsSignin(role) || used) {
       const made = [...sketches.values()].filter(Boolean), drew = made.filter((s) => s.screenshot), failed = made.filter((s) => !s.screenshot);
-      const how = plan?.how ? `through ${plan.how}, ${plan.server ? "on the server and in the browser" : "in the browser alone"}` : null;
-      user.tried.push({ who, way: "standIn", n: 1, at: null, end: null,
+      user.tried.push({ who, way: "demo", n: 1, at: null, end: null,
         ...(!sketching ? { state: "off", outcome: "turned off", why: null }
-          : !plan ? { state: null, outcome: "reading how the app signs people in", why: null }
-          : !plan.possible ? { state: "no", outcome: "not possible here", why: plan.why }
-          : !made.length ? { state: null, outcome: "waiting for the app and its pictures", why: how }
-          : { state: drew.length ? "sketch" : "no", outcome: `drew ${drew.length} of ${made.length} pages`, why: [how, plan.why, failed.length && !drew.length ? `${failed[0].path}: ${failed[0].reason}` : null].filter(Boolean).join("; ") }) });
+          : !demo ? { state: null, outcome: "waiting for the app and its pictures", why: server }
+          : demo.state === "trying" ? { state: null, outcome: made.length ? `trying: opened ${drew.length} of ${made.length} pages so far` : "waiting for the app and its pictures", why: server }
+          : demo.state === "making" ? { state: null, outcome: "a private copy of the app is running to make it", why: server }
+          : demo.state === "copy" ? { state: "no", outcome: "the app's server kept it out: needs a private copy of the app", why: server }
+          : demo.state === "stuck" ? { state: "no", outcome: `opened none of ${made.length} pages`, why: [failed[0] && `${failed[0].path}: ${failed[0].reason}`, server].filter(Boolean).join("; ") }
+          : { state: "demo", outcome: `${used ? "in use: " : ""}opened ${drew.length} of ${made.length} pages`, why: [openedBy(drew), server].filter(Boolean).join("; ") || null }) });
     }
     if (usable[who] === false) user.tried.push({ who, way: "saved", n: 1, at: null, end: null, state: "no", outcome: "can't be used in the live frame", why: "it is kept in IndexedDB alone" });
     const kept = role.borrowed ? WAYS.browser : WAYS.saved;
-    user.state = got ? "in" : sketched.length ? "sketch" : "no";
-    user.how = got ? kept : sketched.length ? "stand-in" : role.signin === "out" ? `${kept}, no longer gets in` : "nothing got in";
+    const ready = demo?.state === "ready", as = `${article(name)}, made up, ${demo?.appData ? "over the data the app is running on" : "with none of anyone's data"}`;
+    user.state = got ? "in" : ready ? "demo" : "no";
+    user.how = got ? kept : used ? "demo login" : ready ? "demo login, offered" : role.signin === "out" ? `${kept}, no longer gets in` : "nothing got in";
+    const asked = demo?.state === "copy" ? "Sign in, or Make a demo login, which runs a private copy of the app" : demo?.state === "making" || demo?.state === "trying" ? "Sign in, while a demo login is being made" : "Only Sign in, until someone does";
     user.sees = got ? `${opened.length} of ${all} pages as they are, signed in.`
-      : sketched.length ? `${sketched.length} of ${all} pages drawn as ${article(name)} would see them, signed in as someone made up${user.bare.length ? `, and ${user.bare.length} bare` : ""}. A padlock, and Sign in for the real ones.`
-      : `${all} bare branches and a padlock. Only Sign in, until someone does.`;
+      : used ? `${sketched.length} of ${all} pages as ${as}${user.bare.length ? `, and ${user.bare.length} bare` : ""}. A line over the tree says so, with Sign in and Stop using it.`
+      : ready ? `A padlock, with Sign in and Use a demo login: ${sketched.length} of ${all} pages as ${as}.`
+      : `${all} bare branches and a padlock. ${asked}.`;
     return user;
   });
 }

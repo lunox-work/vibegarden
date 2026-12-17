@@ -16,6 +16,8 @@ import { takePictures } from "../src/pictures.mjs";
 import { scanRepository } from "../src/scan.mjs";
 import { databaseWrap } from "../src/stand-in-db.mjs";
 import { ownNamesIn, readOwn } from "../src/stand-in-own.mjs";
+import { withServer } from "../src/demo/open.mjs";
+import { readDemo } from "../src/demo/read.mjs";
 import { planStandIn } from "../src/stand-in-plan.mjs";
 import { STAND_IN_COOKIE, databaseIsLocal, runAs, standInServer } from "../src/stand-in-server.mjs";
 import { withStandIn } from "../src/stand-in-transform.mjs";
@@ -209,10 +211,10 @@ test("an app with a sign-in of its own: each person from its types, in a real br
   t.after(() => vite.close());
   await vite.listen();
   const plan = await planStandIn({ scan, state: standInServer(null, { make: false }) });
-  assert.deepEqual([plan.possible, plan.how, !!plan.server], [true, "the app's own useSession", true]);
+  assert.deepEqual([plan.how, !!plan.server, plan.draws], ["the app's own useSession", true, false]);
   const baseUrl = `http://127.0.0.1:${vite.httpServer.address().port}`, seen = [];
-  await takePictures({ baseUrl, out: await tempFolder(t, "own-shots"), standIn: plan, routes: [{ path: "/team" }, { path: "/login" }, { path: "/" }], onPicture: (p) => seen.push([p.role, p.status, p.heading ?? p.landed ?? p.reason]),
-    targets: [{ role: "guest", path: "/team", url: "/team" }, { role: "tenant", path: "/team", url: "/team", sketch: true }, { role: "affiliate", path: "/team", url: "/team", sketch: true }] });
+  await takePictures({ baseUrl, out: await tempFolder(t, "own-shots"), demo: withServer(await readDemo(scan.ctx, scan.sources), plan), journeys: scan.roles.map((r) => r.name), routes: [{ path: "/team" }, { path: "/login" }, { path: "/" }], onPicture: (p) => seen.push([p.role, p.status, p.heading ?? p.reason ?? p.landed]),
+    targets: [{ role: "guest", path: "/team", url: "/team" }, { role: "tenant", path: "/team", url: "/team", sketch: true, kept: true }, { role: "affiliate", path: "/team", url: "/team", sketch: true, kept: true }] });
   assert.deepEqual(seen.sort(), [["affiliate", "sketch", "Went to /login instead"], ["guest", "redirected", "/login"], ["tenant", "sketch", "Team of someone@example.test"]]);
 });
 
@@ -246,27 +248,28 @@ test("a page made on the app's server: drawn as each person, a save never sent, 
   t.after(() => vite.close());
   await vite.listen();
   const plan = await planStandIn({ scan, state: standInServer(null, { make: false }) }), baseUrl = `http://127.0.0.1:${vite.httpServer.address().port}`, seen = [];
-  const at = (role, path) => ({ role, path, url: path, sketch: role !== "guest" });
-  await takePictures({ baseUrl, out: await tempFolder(t, "served-shots"), standIn: plan, routes: ["/board", "/hiring", "/login"].map((path) => ({ path })), onPicture: (p) => seen.push([p.role, p.path, p.heading ?? p.landed ?? p.reason]), targets: [at("guest", "/hiring"), at("recruiter", "/hiring"), at("candidate", "/hiring"), at("candidate", "/board")] });
+  const at = (role, path) => ({ role, path, url: path, sketch: role !== "guest", kept: true });
+  await takePictures({ baseUrl, out: await tempFolder(t, "served-shots"), demo: withServer(await readDemo(scan.ctx, scan.sources), plan), journeys: scan.roles.map((r) => r.name), routes: ["/board", "/hiring", "/login"].map((path) => ({ path })), onPicture: (p) => seen.push([p.role, p.path, p.heading ?? p.reason ?? p.landed]), targets: [at("guest", "/hiring"), at("recruiter", "/hiring"), at("candidate", "/hiring"), at("candidate", "/board")] });
   assert.deepEqual(seen.sort(), [["candidate", "/board", "Board"], ["candidate", "/hiring", "Went to /board instead"], ["guest", "/hiring", "/login"], ["recruiter", "/hiring", "Hiring"]]);
   const visitor = await fetch(`${baseUrl}/board`, { redirect: "manual" });
   assert.deepEqual([visitor.status, visitor.headers.get("location")], [302, "/login"]);
 });
 
-test("how an app is sketched, from how it signs people in and where its data is", async (t) => {
+test("whether an app's server can answer for a demo login, from how it signs people in and where its data is", async (t) => {
   const plan = async (deps, { env = {}, on = true } = {}) => {
     const scan = await scanRepository(await tempFolder(t, "plan", { "package.json": { dependencies: { next: "16", ...deps } }, "app/page.tsx": "export default () => null;\n", "a.ts": "await supabase.auth.getUser();\n" }));
     return planStandIn({ scan, state: on ? { env: () => env } : null });
   };
   const own = await plan({ "next-auth": "5", pg: "8" }, { env: { DATABASE_URL: "postgres://db.example.com/x" } });
-  assert.deepEqual([own.possible, !!own.server, own.undone, own.how], [true, true, true, "Auth.js"]);
+  assert.deepEqual([!!own.server, own.undone, own.draws, own.how], [true, true, true, "Auth.js"]);
   const far = await plan({ "better-auth": "1", mongodb: "6" }, { env: { DB: "mongodb+srv://me:s3cret@c.example.net/x" } });
   assert.equal(far.server, null);
   assert.match(far.why, /MongoDB, on another machine/);
   assert.doesNotMatch(JSON.stringify(far), /s3cret|c\.example/);
   const near = await plan({ "better-auth": "1", mongodb: "6" }, { env: { DB: "mongodb://localhost/x" } });
   assert.deepEqual([!!near.server, near.undone], [true, false], "its functions aren't let through where a save would stay");
-  assert.equal((await plan({})).possible, false);
+  const none = await plan({});
+  assert.deepEqual([none.server, none.why], [null, "how the app's server knows who is signed in wasn't found in its code"]);
   assert.match((await plan({ "next-auth": "5" }, { on: false })).why, /isn't part of the app's dev server/);
 });
 

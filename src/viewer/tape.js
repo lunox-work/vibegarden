@@ -27,6 +27,60 @@ async function askSignin(name) {
 // Built again only when the taped journeys change, so a snapshot keeps the
 // button and its focus (as the planks are, people.js)
 const tapesBox = $("tapes");
+// A demo login (src/demo/): a made-up account the garden's own browser is
+// given, offered beside Sign in once it has opened a page a visitor can't
+// (role.demo, from demoOf in src/pictures.mjs). Nothing is offered that
+// wasn't seen to work: until then the button waits, and one that opened
+// nothing says so. Spec: docs/specs/2026-12-17-demo-login-design.md
+const DEMO_WORDS = {
+  use: "Use a demo login",
+  make: "Make a demo login",
+  trying: "Making a demo login…",
+  // data: the app's own server drew some of its pages (role.demo.appData)
+  what: (data = false) => `A demo login is a made-up account. It shows your pages ${data ? "over the data your app is running on" : "with none of your data"}, and changes nothing.`,
+  copy: "Making one runs a private copy of your app for a minute or so. Your own app and its data stay as they are.",
+  making: "A private copy of your app is running to make it. This can take a minute or two.",
+  stuck: (user) => `A demo login couldn’t get into ${user}’s pages, so they need a real one.`,
+  on: (user, data = false) => `You’re seeing ${user}’s pages with a demo login: a made-up account, ${data ? "over the data your app is running on" : "with none of your data"}.`,
+  stop: "Stop using it",
+  failed: "Couldn’t turn the demo login on. Try again.",
+  more: (n) => `${n === 1 ? "1 page needs" : `${n} pages need`} your app’s server. A private copy can try, and your own app stays as it is.`,
+  open: (n) => (n === 1 ? "Open that page too" : "Open those pages too"),
+  opening: "A private copy of your app is running to open the rest. This can take a minute or two.",
+  line: (data = false) => `Opened with a demo login: a made-up account, ${data ? "over the data your app is running on" : "with none of your data"}.`,
+};
+const demoUse = (name, on, more = false) => mendCall("demo", { who: name, on, ...(more ? { more } : {}) });
+// The journeys shown with one, each with a line over the lawn that says so
+// and the way to a real sign-in
+function renderDemoBar() {
+  const r = graph.roles.find((x) => x.name === role), on = !!garden && r?.signin === "demo";
+  const key = on ? JSON.stringify([r.name, journeyUser(r), !!LIVE?.mend, r.demo?.more ?? 0, !!r.demo?.opening, !!r.demo?.appData]) : "";
+  if (demoBar.dataset.key === key) return;
+  demoBar.dataset.key = key;
+  demoBar.hidden = !on;
+  demoBar.replaceChildren();
+  if (!on) return;
+  demoBar.append(el("p", null, DEMO_WORDS.on(journeyUser(r), r.demo?.appData)));
+  if (!LIVE?.mend) return;
+  const { more = 0, opening = false } = r.demo ?? {};
+  const name = r.name, say = el("p", "tape-say"), buttons = el("div", "demo-do");
+  say.setAttribute("aria-live", "polite");
+  const button = (text, cls, onclick) => { const b = el("button", `copy mend-b ${cls}`, text); b.type = "button"; b.addEventListener("click", async () => { b.disabled = true; await onclick(); b.disabled = false; }); return b; };
+  buttons.append(
+    button("Sign in", "", async () => { if (sheetFor(name)) openSheet(name); else await tapeWindow(name, say); }),
+    button(DEMO_WORDS.stop, "quiet", () => demoUse(name, false)),
+  );
+  demoBar.append(buttons);
+  if (more) {
+    const rest = el("div", "demo-more");
+    rest.append(el("p", null, opening ? DEMO_WORDS.opening : DEMO_WORDS.more(more)));
+    if (!opening) rest.append(button(DEMO_WORDS.open(more), "", async () => { if (!(await demoUse(name, true, true)).ok) mendTell(say, DEMO_WORDS.failed); }));
+    demoBar.append(rest);
+  }
+  demoBar.append(say);
+}
+const demoBar = $("demoBar");
+for (const type of ["pointerdown", "click", "dblclick"]) demoBar.addEventListener(type, (e) => e.stopPropagation());
 function tapeWords(t, r) {
   return r.signin === "out" ? `${t.user}’s sign-in ran out.` : `${t.user}’s pages need a sign-in.`;
 }
@@ -45,8 +99,7 @@ function tapeAims(name) {
 }
 // The Chrome window, for a whole journey: opened on the first page its
 // sign-in is judged by, and said under the journey's button
-async function tapeWindow(name) {
-  const say = tapesBox.querySelector(`.tape:not(.going)[data-role="${name}"] .tape-say`);
+async function tapeWindow(name, say = tapesBox.querySelector(`.tape:not(.going)[data-role="${name}"] .tape-say`)) {
   if (say) mendTell(say, MEND_WORDS.waiting, true);
   const [path, ...paths] = tapeAims(name);
   const answer = await mendCall("signin", { who: name, path, paths });
@@ -65,7 +118,7 @@ const tapeUses = (name) => {
 };
 function renderTapes() {
   const trees = garden ? journeyOrder(graph.roles).filter((r) => taped(r.name)).map((r) => ({ role: r.name, user: journeyUser(r), label: r.label ?? roleLabel(r) })) : [];
-  const keyOf = (t) => JSON.stringify([t.role, t.user, t.label, graph.roles.find((r) => r.name === t.role)?.signin, !!LIVE?.mend, tapeUses(t.role)]);
+  const keyOf = (t) => JSON.stringify([t.role, t.user, t.label, graph.roles.find((r) => r.name === t.role)?.signin, !!LIVE?.mend, tapeUses(t.role), graph.roles.find((r) => r.name === t.role)?.demo?.state ?? null, !!graph.roles.find((r) => r.name === t.role)?.demo?.appData]);
   const key = JSON.stringify(trees.map(keyOf));
   // Behind the tape the open tree's labels take no pointer and no focus
   pointsLayer.inert = taped(role);
@@ -113,6 +166,18 @@ function renderTapes() {
           });
           ask.append(use);
         }
+        if (r.demo && r.demo.state !== "stuck") {
+          const ready = r.demo.state === "ready" || r.demo.state === "copy", demo = el("button", "copy mend-b tape-demo", r.demo.state === "copy" ? DEMO_WORDS.make : ready ? DEMO_WORDS.use : DEMO_WORDS.trying);
+          demo.type = "button";
+          demo.disabled = !ready;
+          demo.addEventListener("click", async (e) => {
+            e.stopPropagation();
+            demo.disabled = true;
+            const answer = await demoUse(t.role, true);
+            if (!answer.ok) { demo.disabled = false; mendTell(say, DEMO_WORDS.failed); }
+          });
+          ask.append(demo);
+        }
       } else {
         // A saved file or a builder's preview has no window to open
         const command = `vibegarden signin ${t.role}`, line = el("div", "mend-line");
@@ -121,7 +186,9 @@ function renderTapes() {
         line.append(code, copyButton(() => command, "mend-copy", "Copy"));
         ask.append(line);
       }
-      ask.append(el("p", "tape-why", tapeWords(t, r)), say);
+      ask.prepend(el("p", "tape-lead", tapeWords(t, r)));
+      if (LIVE?.mend && r.demo) ask.append(el("p", "tape-why", r.demo.state === "stuck" ? DEMO_WORDS.stuck(t.user) : r.demo.state === "making" ? DEMO_WORDS.making : r.demo.state === "copy" ? `${DEMO_WORDS.what()} ${DEMO_WORDS.copy}` : DEMO_WORDS.what(r.demo.appData)));
+      ask.append(say);
       // The ask's own: a press on it never pans the garden or flies into a tree
       for (const type of ["pointerdown", "click", "dblclick"]) ask.addEventListener(type, (e) => e.stopPropagation());
       box.append(ask);
@@ -137,6 +204,7 @@ function renderTapes() {
     }
     tapeHeard();
   }
+  renderDemoBar();
   positionTapes();
 }
 // Position the sign-in prompt over the active journey's tree.

@@ -46,9 +46,9 @@ export const TAKE_MAX = 1024 * 1024;
 const NAME = /^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$/;
 const MAX_KEYS = 500;
 
-async function opensInBrowser(state, hrefs, settings, onTry) {
+async function opensInBrowser(state, hrefs, settings, more) {
   const { chromium } = await optionalImport("playwright");
-  return opensWith(chromium, state, hrefs, { renewals: false, settings, onTry });
+  return opensWith(chromium, state, hrefs, { renewals: false, settings, ...more });
 }
 // What a browser handed over, by name alone
 const heldIn = (state) => {
@@ -93,7 +93,7 @@ export function createTake({ repo, garden, opens = opensInBrowser, log = NO_SIGN
     const hrefs = aim.paths.map((p) => new URL(p, app).href);
     const began = forgotten, tried = [], attempt = log.begin(aim.who, "browser", `opening ${aim.paths.join(", ")}`);
     checking = (async () => {
-      const opened = await opens(state, hrefs, garden.state?.settings ?? {}, (t) => tried.push(t)).catch((error) => { tried.push({ path: "the browser", why: String(error?.message ?? error).split("\n")[0] }); return false; });
+      const opened = await opens(state, hrefs, garden.state?.settings ?? {}, { kept: aim.kept ?? [], onTry: (t) => tried.push(t) }).catch((error) => { tried.push({ path: "the browser", why: String(error?.message ?? error).split("\n")[0] }); return false; });
       // Forgotten while it was judged: it isn't kept after all
       if (began !== forgotten) { attempt.done("off", "forgotten", "the sign-ins were reset while it was tried"); return no(); }
       if (!opened) {

@@ -229,3 +229,18 @@ test("the same repository gives the same scan whatever order the file system lis
   const plain = JSON.stringify(await scanRepository(root));
   for (let i = 0; i < 5; i++) assert.equal(JSON.stringify(await scanRepository(root, { readdir: shuffled })), plain);
 });
+
+test("routes in code: a layout with no path of its own, addresses kept by name in one place, and Base44's list of pages", async (t) => {
+  const paths = async (files) => {
+    const root = await tempFolder(t, "routes-named", { "package.json": { dependencies: { react: "18", "react-router-dom": "6" } }, ...files });
+    return (await scanRepository(root)).routes.map((r) => r.path).filter((p) => p !== "/").sort();
+  };
+  assert.deepEqual(await paths({
+    "src/paths.ts": 'export const ROUTES = { login: "/login", app: { home: "/home" } } as const;\nexport const TEAM_PATH = "/team";\n',
+    "src/router.tsx": 'import { ROUTES, TEAM_PATH } from "./paths";\nexport const router = createBrowserRouter([{ path: ROUTES.login, element: <Login /> }, { errorElement: <Oops />, children: [{ loader: check, element: <Shell />, children: [{ path: ROUTES.app.home, element: <Home /> }, { path: TEAM_PATH, element: <Team /> }] }] }]);\n',
+  }), ["/home", "/login", "/team"]);
+  assert.deepEqual(await paths({
+    "src/pages.config.js": 'import Dashboard from "./pages/Dashboard";\nimport Team from "./pages/Team";\nexport const PAGES = { "Dashboard": Dashboard, Team };\n',
+    "src/pages/Dashboard.jsx": "export default () => <h1>Dashboard</h1>;\n", "src/pages/Team.jsx": "export default () => <h1>Team</h1>;\n",
+  }), ["/Dashboard", "/Team"]);
+});

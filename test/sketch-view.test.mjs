@@ -14,7 +14,7 @@ import { sampleGraph } from "./fixtures/sample-graph.mjs";
 
 // A 1 × 1 PNG
 const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64");
-const LINE = "A sketch made without a sign-in: the page as someone made up would see it.";
+const LINE = "Opened with a demo login: a made-up account, with none of your data.";
 
 test("a page with a sketch opens on it, said for what it is, and stays pending", { timeout: 60000 }, async (t) => {
   const out = await mkdtemp(join(tmpdir(), "vibegarden-sketch-view-"));
@@ -37,9 +37,18 @@ test("a page with a sketch opens on it, said for what it is, and stays pending",
   await view.goto(`${pathToFileURL(file).href}#open=${encodeURIComponent("p:admin:/dashboard")}`);
   await view.locator("#view .frame.sketched img").waitFor();
   assert.equal(await view.locator("#view .frame .sketch-note p").first().textContent(), LINE);
-  assert.equal(await view.locator("#view .frame.sketched img").getAttribute("alt"), "Sketch of Admin’s Dashboard");
+  assert.equal(await view.locator("#view .frame.sketched img").getAttribute("alt"), "Admin’s Dashboard, opened with a demo login");
   assert.equal(await view.locator("#view .frame.sketched img").getAttribute("src"), "shots/sketch-admin-dashboard.png");
   assert.ok(await view.locator("#view .frame").evaluate((f) => f.classList.contains("source-only")), "the page is still pending");
+
+  // Drawn by the app's own server, it can hold the person's data: it says so
+  node("p:admin:/settings").sketch = { screenshot: "shots/sketch-admin-dashboard.png", at: "2026-12-14T10:00:00.000Z", heading: "Settings", appData: true };
+  const theirs = join(out, "theirs.html");
+  await writeFile(theirs, renderHtml(graph, { testHooks: true }));
+  const other = await browser.newPage();
+  await other.goto(`${pathToFileURL(theirs).href}#open=${encodeURIComponent("p:admin:/settings")}`);
+  assert.equal(await other.locator("#view .frame .sketch-note p").first().textContent(), "Opened with a demo login: a made-up account, over the data your app is running on.");
+  await other.close();
 
   // A saved file has no sign-in to offer: under the line, what would show it
   assert.match(await view.locator("#view .frame .sketch-note .next").textContent(), /^Next: Sign in once with vibegarden signin admin/);
@@ -55,4 +64,39 @@ test("a page with a sketch opens on it, said for what it is, and stays pending",
   const page = await view.evaluate(() => { const n = window.vibegardenTest.model.byId.get("p:admin:/dashboard"); return n && { status: n.status, browser: (n.evidence ?? []).some((e) => e.kind === "browser") }; });
   assert.deepEqual(page, { status: "source-only", browser: false });
   assert.deepEqual(errors, []);
+});
+
+test("where some pages need the app's own server, the bar offers a private copy for those, and says so while it runs", { timeout: 60000 }, async (t) => {
+  const BASE = "http://garden.test", asked = [];
+  const graph = sampleGraph({ roles: ["guest", "member", "admin"], needs: { admin: "none" } });
+  const admin = graph.roles.find((r) => r.name === "admin");
+  Object.assign(admin, { signin: "demo", demo: { state: "ready", opened: 4, of: 6, more: 2 } });
+  const browser = await launchBrowser();
+  t.after(() => browser.close());
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, reducedMotion: "reduce" });
+  await context.route("**/*", async (route) => {
+    const { pathname } = new URL(route.request().url());
+    if (pathname === "/mend/demo") { asked.push(route.request().postDataJSON()); return route.fulfill({ json: { ok: true } }); }
+    return pathname === "/" ? route.fulfill({ contentType: "text/html", body: renderHtml(graph, { testHooks: true, live: { mend: { url: "/mend/", header: "x-mend", token: "m" } } }) }) : route.fulfill({ status: 404 });
+  });
+  const open = async () => {
+    const page = await context.newPage();
+    await page.goto(`${BASE}/`);
+    await page.evaluate(() => vibegardenTest.setRole("admin"));
+    await page.locator("#demoBar .demo-more").waitFor();
+    return page;
+  };
+  let page = await open();
+  assert.equal(await page.locator("#demoBar .demo-more p").textContent(), "2 pages need your app’s server. A private copy can try, and your own app stays as it is.");
+  await page.getByRole("button", { name: "Open those pages too" }).click();
+  await page.waitForFunction(() => !document.querySelector("#demoBar .demo-more button").disabled);
+  assert.deepEqual(asked, [{ who: "admin", on: true, more: true }]);
+
+  assert.match(await page.locator("#demoBar").textContent(), /a made-up account, with none of your data\./);
+
+  Object.assign(admin.demo, { opening: true, appData: true });
+  page = await open();
+  assert.match(await page.locator("#demoBar").textContent(), /You’re seeing Admin’s pages with a demo login: a made-up account, over the data your app is running on\./);
+  assert.equal(await page.locator("#demoBar .demo-more").textContent(), "A private copy of your app is running to open the rest. This can take a minute or two.");
+  assert.equal(await page.getByRole("button", { name: "Stop using it" }).count(), 1);
 });
