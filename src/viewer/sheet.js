@@ -97,6 +97,8 @@ async function sheetLook() {
   // Another user's: kept for them, and the app stays here to sign out of
   if (answer?.is) { mendTell(s.say, MEND_WORDS.other(userNamed(answer.is), userNamed(s.who))); return; }
   if (answer?.took) { closeSheet({ done: true }); return; }
+  // A check that took too long wasn't judged: said, and looked at again
+  if (answer?.retry && answer.reason) { mendTell(s.say, answer.reason); return; }
   // Signed in here since the sheet opened, judged, and still kept out:
   // said, so the sheet isn't a wait for nothing (said nothing before the
   // person has done anything, or while there is nothing to judge it by)

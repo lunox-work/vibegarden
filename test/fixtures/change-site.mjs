@@ -60,11 +60,12 @@ export async function site(t, before, after, options = () => ({})) {
   git("init", "-q"); git("add", "."); git("commit", "-qm", "Before");
   for (const [file, text] of Object.entries(after)) await writeFile(join(repo, file), text);
   git("add", "."); git("commit", "-qm", "After");
-  const out = await tempFolder(t, "visual-out", {});
   const entry = { id: "c", at: "2026-01-01T00:00:00Z", recipe: { commit: git("rev-parse", "HEAD") }, byPage: { "/": [], "/account": [], "/orders": [] } };
-  const api = createVisualHistory({ repo, out, history: async () => ({ changes: [entry] }), ...options(() => api) });
+  const given = options(() => api), out = given.out ?? await tempFolder(t, "visual-out", {});
+  const api = createVisualHistory({ repo, out, history: async () => ({ changes: [entry] }), ...given });
   t.after(() => api.close());
   const graph = { nodes: [], roles: [{ name: "guest" }, { name: "member" }] };
+  // As the person opens it: the comparison is made then
   const open = async (path, role) => (await api.compare({ header: api.token, search: new URLSearchParams({ id: "c", path, role }), graph })).body;
-  return { open, api, repo, entry, left: () => readdir(join(out, "worktrees")) };
+  return { open, api, repo, out, entry, left: () => readdir(join(out, "worktrees")) };
 }

@@ -198,6 +198,10 @@ select,input{border:1px solid var(--line);background:var(--field);padding:7px 10
 .sign.person.locked .sign-state{color:color-mix(in srgb,var(--tape-ink) 55%,var(--tape));font-weight:600}
 :root[data-theme=night] .sign.person.locked .sign-state{color:color-mix(in srgb,var(--tape) 80%,#fff)}
 .sign.person.locked:is(.hot,:focus-visible) .sign-who{background:var(--ink-2)}
+/* A person whose pictures wait their turn or stopped (role.filling): said in
+   place of their state, in ink, never green or red */
+.sign.person.filling .sign-state{font-style:italic}
+.sign.person.filling.stopped .sign-state{font-style:normal;font-weight:600;color:var(--ink-2)}
 @media(hover:hover){.sign.person{transition:translate .15s ease}.sign.person.hot{translate:0 -2px}}
 /* Until someone is chosen: a line under the lawn saying what a click does */
 /* Tape round a journey that needs a sign-in (tape.js): the tape itself is
@@ -231,7 +235,10 @@ select,input{border:1px solid var(--line);background:var(--field);padding:7px 10
 .tape-use,.tape-demo{padding:5px 12px;font-size:12.5px}
 .tape.quiet .tape-ask{padding:7px 14px;pointer-events:none}
 .tape-lead{margin:0 0 3px;font:600 13px/1.35 var(--sans);color:var(--ink);text-wrap:balance}
-.tape-go,.tape-demo{align-self:stretch;justify-content:center;padding-block:7px;font-size:13px}
+.tape-go,.tape-demo,.tape-ask .fill-again{align-self:stretch;justify-content:center;padding-block:7px;font-size:13px}
+/* Where the journey's pictures are, under what it needs: waiting its turn,
+   or stopped and why, with Try again beside Sign in */
+.tape-fill.stopped,.demo-bar :is(.fill-stopped,.demo-part){color:var(--ink);font-weight:600}
 /* A journey shown with its demo login: said over the lawn, with the way to
    a real sign-in */
 .demo-bar{position:absolute;left:var(--free-x,50%);top:64px;translate:-50% 0;transition:left .3s var(--sheet);z-index:3;display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:6px 12px;box-sizing:border-box;width:max-content;max-width:min(720px,calc(var(--free-w,100vw) - 32px));padding:8px 14px;background:var(--paper-2);border:1px solid var(--line);border-radius:12px}

@@ -253,32 +253,68 @@ const env = (t, values) => {
   }
 };
 
-test("a reset of all or of the history takes every comparison again", { skip: "the bounded prefetch replaces the index in wave 3 (C3)" }, async (t) => {
+// The host's part of the comparisons made beforehand, with a visual history
+// that notes what it is asked and holds each asking until told to end it
+test("a reset of all or of the history compares the newest changes again, and the Dev panel says where that work is", async (t) => {
   const { root, repo } = await withHistory();
   env(t, { VIBEGARDEN_DEVTOOLS: "1", HOME: root });
   const out = join(homedir(), ".vibegarden", "app");
   const garden = createGarden({ repo, out, appUrl: await appServer(t), pictures: true, prompts: false, takePictures: fakeBrowser([]), throttleMs: 0, timings: true });
-  const url = await served(t, createHost({ repo, out, garden }));
+  const asked = [], held = [];
+  let log = null, cleared = 0;
+  const end = () => { for (const go of held.splice(0)) go(); };
+  const visualHistory = (options) => {
+    log = options.log;
+    return {
+      token: "t0ken", state: null,
+      get comparisons() { return { going: held.length > 0, pages: {}, why: {}, words: {}, rules: {} }; },
+      async prefetch(wanted) { asked.push(wanted); log.count("askings"); await new Promise((go) => held.push(go)); },
+      signedIn: async () => {}, clearWith: (clear) => { cleared++; return clear(); }, compare: async () => ({ status: 404, body: {} }), close: async () => end(),
+    };
+  };
+  const url = await served(t, createHost({ repo, out, garden, visualHistory }));
   t.after(() => removeFolder(root));
   const token = /"devTools":\{"url":"[^"]+","token":"([0-9a-f]+)"/.exec(await (await fetch(url)).text())[1];
   const ask = async (action, method = "GET") => (await fetch(`${url}dev/${action}`, { method, headers: { "x-vibegarden-dev": token } })).json();
-  const done = async () => {
-    for (let i = 0; i < 300; i++) {
-      const { visual } = await ask("work");
-      if (/^All [1-9]/.test(visual.status)) return visual.status;
-      await new Promise((r) => setTimeout(r, 100));
-    }
-    return null;
+  const GOING = "Comparing the newest changes of Visitor’s journey.";
+  const ENDED = "The newest changes of Visitor’s journey are looked at. Any other comparison is made when its page is opened.";
+  // Asked more often than `from` times, and as often as it will be: once
+  // with the newest changes and once more when the whole history says
+  // something else, so the count is taken when the history is read
+  const askedSince = async (from) => {
+    for (let i = 0; i < 300 && (asked.length <= from || !garden.history); i++) await new Promise((r) => setTimeout(r, 100));
+    await garden.historyDone();
+    await new Promise((r) => setTimeout(r, 200));
+    return asked.length - from;
   };
-  const first = await done();
-  assert.ok(first);
-  for (const action of ["all", "history"]) {
+  // Never before the tree and Visitor's pictures, and it says which it waits for
+  assert.match((await ask("work")).visual.status, /^(Waiting for the tree\.|Waiting for Visitor’s pictures\.|Waiting for the history of changes\.|Comparing )/);
+  const first = await askedSince(0);
+  assert.ok(first >= 1);
+  assert.equal(garden.firstLeafed, true, "asked once Visitor's pictures were in");
+  assert.deepEqual([asked.at(-1).role, asked.at(-1).full, asked.at(-1).graph.name], ["guest", true, garden.graph.name]);
+  assert.deepEqual(asked.at(-1).changes.map((c) => c.label), ["Change pricing", "Start"], "the whole history in hand");
+  let work = await ask("work");
+  assert.equal(work.visual.status, GOING);
+  assert.deepEqual(work.visual.counts, { askings: first });
+  assert.equal(work.logic.status, "No logic examples: the app's .vibegarden settings name none.");
+  end();
+  await new Promise((r) => setTimeout(r, 50));
+  assert.equal((await ask("work")).visual.status, ENDED);
+  for (const [n, action] of [[1, "all"], [2, "history"]]) {
+    const before = asked.length;
     assert.equal((await ask(action, "POST")).ok, true);
-    const { visual } = await ask("work");
-    assert.doesNotMatch(visual.status, /^All/);
-    assert.deepEqual(visual.counts, {}, "counted from nothing");
-    assert.equal(await done(), first);
-    assert.notDeepEqual((await ask("work")).visual.counts, {}, `${action}: its versions were opened again`);
+    assert.equal(cleared, n, `${action}: what the visual history kept was cleared`);
+    assert.notEqual((await ask("work")).visual.status, ENDED, `${action}: nothing is said to be looked at`);
+    const again = await askedSince(before);
+    assert.ok(again >= 1, `${action}: the newest changes are compared again`);
+    work = await ask("work");
+    assert.equal(work.visual.status, GOING);
+    assert.deepEqual(work.visual.counts, { askings: again }, "counted from nothing");
+    assert.deepEqual([asked.at(-1).role, asked.at(-1).full, asked.at(-1).changes.length], ["guest", true, 2]);
+    end();
+    await new Promise((r) => setTimeout(r, 50));
+    assert.equal((await ask("work")).visual.status, ENDED);
   }
 });
 
@@ -396,6 +432,11 @@ test("the Dev panel: the tree and the history in a tab each, visual and logic ap
   assert.deepEqual(await panel.locator(".dev-tab").allTextContents(), ["tree", "history", "lunox"]);
   await panel.getByRole("button", { name: "history" }).first().click();
   assert.deepEqual(await panel.locator(".dev-part-name").allTextContents(), ["visual", "logic"]);
+  // Each says what its work is doing now: no index of the whole history to wait for
+  await panel.locator(".dev-doing").nth(1).waitFor();
+  const [visualSays, logicSays] = await panel.locator(".dev-doing").allTextContents();
+  assert.ok(visualSays && !/every page|index|About to begin/.test(visualSays), visualSays);
+  assert.equal(logicSays, "No logic examples: the app's .vibegarden settings name none.");
   const resets = panel.getByRole("group", { name: "reset vibegarden" });
   assert.deepEqual(await resets.getByRole("button").allTextContents(), ["all", "tree", "history", "auth"]);
   for (const name of ["all", "tree", "history", "auth"]) {

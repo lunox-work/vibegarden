@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createServer } from "node:http";
 import { execFileSync } from "node:child_process";
-import { mkdtemp, mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, readdir, readFile, rm, stat, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createGarden } from "../src/garden.mjs";
@@ -303,9 +303,9 @@ test("the garden draws the tree first, then streams each picture in, and keeps t
   const calls = [], seen = [];
   const g = createGarden({ repo, out, appUrl: url, pictures: true, takePictures: fakeBrowser(calls), throttleMs: 0 });
   t.after(() => g.close());
-  const onTheWay = [];
+  const lanes = [], taking = [];
   g.subscribe((s) => seen.push({ stage: s.stage, observed: s.graph.nodes.filter((n) => n.type === "page" && n.status === "observed").length }));
-  g.subscribe((s) => onTheWay.push(s.graph.nodes.filter((n) => n.coming).map((n) => n.path).join(" ")));
+  g.subscribe((s) => { const f = s.graph.roles[0].filling; lanes.push(`${f.state} ${f.done} of ${f.of}`); taking.push(s.picturing?.role ?? null); });
   const first = await g.start();
   assert.ok(first.nodes.filter((n) => n.type === "page").every((n) => n.status === "source-only"), "the tree is drawn before any picture");
   await settle(g);
@@ -313,9 +313,11 @@ test("the garden draws the tree first, then streams each picture in, and keeps t
   assert.ok(seen.some((s) => s.stage === "Taking pictures of the pages… 1 of 2" && s.observed === 1), "pictures arrive one at a time, with a progress line");
   assert.deepEqual(seen.at(-1), { stage: null, observed: 2 });
   assert.equal(g.stage, null);
-  // Said of each page until its picture is in, and of none after
-  assert.deepEqual(onTheWay.filter((at, i) => at !== onTheWay[i - 1]), ["/ /pricing", "/pricing", ""]);
-  assert.equal(g.stuck, false);
+  // Visitor's journey says where its lane is, from waiting its turn to done
+  assert.deepEqual(lanes.filter((at, i) => at !== lanes[i - 1]), ["queued 0 of 0", "taking 0 of 2", "taking 1 of 2", "taking 2 of 2", "done 2 of 2"]);
+  assert.deepEqual(taking.filter((at, i) => at !== taking[i - 1]), [null, "guest", null], "the lane in hand is named, and nothing between passes");
+  assert.equal(g.graph.nodes.some((n) => "coming" in n), false);
+  assert.deepEqual([g.firstLeafed, g.leafed], [true, true]);
   const kept = JSON.parse(await readFile(join(out, PICTURES_FILE), "utf8"));
   assert.deepEqual(kept.pages.map((p) => [p.path, p.status]), [["/", "captured"], ["/pricing", "captured"]]);
 
@@ -336,9 +338,9 @@ test("no pictures without a local app answering, or with pictures off", async (t
   t.after(() => down.close());
   await down.start();
   await settle(down);
-  // Pending, with nothing on its way
-  assert.equal(down.graph.nodes.some((n) => n.coming), false);
-  assert.equal(down.stuck, true);
+  // Pending, with nothing on its way: no journey says it is waiting its turn
+  assert.equal(down.graph.roles.some((r) => r.filling), false);
+  assert.deepEqual([down.firstLeafed, down.leafed], [false, false]);
   const remote = createGarden({ repo, out, appUrl: "https://example.com", pictures: true, takePictures: fakeBrowser(calls), throttleMs: 0 });
   t.after(() => remote.close());
   await remote.start();
@@ -347,6 +349,8 @@ test("no pictures without a local app answering, or with pictures off", async (t
   t.after(() => off.close());
   await off.start();
   await settle(off);
+  assert.equal(off.graph.roles.some((r) => r.filling), false, "nor where pictures are off");
+  assert.equal(off.retryJourney("guest"), false);
   assert.deepEqual(calls, []);
 });
 
@@ -447,7 +451,8 @@ test("a link one journey followed gives the same pattern page its address in ano
   await settle(g);
   for (let i = 0; i < 200 && calls.length < 2; i++) await new Promise((r) => setTimeout(r, 5));
   await settle(g);
-  assert.deepEqual(calls, [["guest /", "member /", "member /events/42"], ["guest /events/42"]]);
+  // A lane each, Visitor's first; then Visitor's again for the address Member's found
+  assert.deepEqual(calls, [["guest /"], ["member /", "member /events/42"], ["guest /events/42"]]);
 });
 
 // A small app: a home page linking to a record and About, a moved address,
@@ -478,6 +483,7 @@ test("a visitor stopped at sign-in makes Member a journey that needs one; a save
   assert.equal(page("guest", "/pricing").broken, null, "the app as built for a visitor: it stays on the tree");
   assert.equal(journey("member")?.signin, "none", "a visitor was sent to sign in, so someone signs in");
   assert.equal(page("member", "/pricing").status, "source-only");
+  assert.equal(journey("member").filling.state, "needs-signin", "and says so, in the same pass: nothing opens its pages");
   assert.deepEqual(calls, [["guest /", "guest /pricing"]], "nothing is opened as Member without a sign-in");
 
   // The garden's Sign in saved Member's sign-in
@@ -1198,9 +1204,11 @@ test("the garden sketches a journey that needs a sign-in after the real pictures
   t.after(() => g.close());
   await g.start();
   await settle(g);
-  // The code signs someone in, so Member is there from the start: the first pass sketches it, after the real pictures
+  // The code signs someone in, so Member is there from the start: the first pass sketches it, in a lane of its own
+  // after Visitor's, the page a visitor was kept out of first. Nothing of a demo login is read for Visitor's lane
   const page = (role, path) => g.graph.nodes.find((n) => n.type === "page" && n.role === role && n.path === path);
-  assert.deepEqual(calls, [{ targets: ["guest /", "guest /pricing", "sketch member /", "sketch member /pricing"], standIn: "/src/useAuth.tsx" }]);
+  assert.deepEqual(calls, [{ targets: ["guest /", "guest /pricing"], standIn: null }, { targets: ["sketch member /pricing", "sketch member /"], standIn: "/src/useAuth.tsx" }]);
+  assert.equal(g.graph.roles.find((r) => r.name === "member").filling.state, "done", "a demo login opened its pages");
   // It opened a page, so it is used with no click, drawn as a demo login's
   assert.equal(g.graph.roles.find((r) => r.name === "member").signin, "demo", "on by default");
   assert.equal(page("member", "/pricing").evidence.at(-1).demo, true);
@@ -1236,4 +1244,232 @@ test("VIBEGARDEN_SKETCH=0: no demo login is tried, and none is offered", async (
     assert.equal(calls.some((n) => n > 0), sketches);
     assert.equal(!!g.graph.roles.find((r) => r.name === "member").demo, sketches);
   }
+});
+
+// ---- Lanes: Visitor first and alone, then each journey by itself ----
+
+const waitFor = async (check, ms = 8000) => {
+  for (const end = Date.now() + ms; Date.now() < end;) { if (await check()) return true; await new Promise((r) => setTimeout(r, 10)); }
+  return !!(await check());
+};
+// Saved sign-ins for the fixture's app, each a journey of its own
+async function signedInAs(t, out, ...names) {
+  const was = process.env.VIBEGARDEN_SESSIONS, dir = join(out, "..", "sessions", "app");
+  process.env.VIBEGARDEN_SESSIONS = join(out, "..", "sessions");
+  t.after(() => { if (was === undefined) delete process.env.VIBEGARDEN_SESSIONS; else process.env.VIBEGARDEN_SESSIONS = was; });
+  await mkdir(dir, { recursive: true });
+  for (const name of names) await writeFile(join(dir, `${name}.json`), JSON.stringify({ cookies: [], origins: [] }));
+  return (name) => join(dir, `${name}.json`);
+}
+// A stand-in browser that says what each lane was called with. how[role]:
+// "hang" never ends; "held" ends when the lane's signal does, as the real
+// one; a function is called in its place; else every target is captured
+function laneBrowser() {
+  const calls = [], capture = fakeBrowser([]), how = {};
+  const take = async (opts) => {
+    const role = opts.targets[0].role;
+    const call = { role, targets: opts.targets.map((t) => `${t.sketch ? "sketch " : ""}${t.role} ${t.path}`), signal: opts.signal, browser: typeof opts.browser, at: Date.now() };
+    calls.push(call);
+    const way = typeof how[role] === "function" ? how[role](opts, calls.filter((c) => c.role === role).length) : how[role];
+    if (way === "hang") return new Promise(() => {});
+    if (way === "held") return new Promise((done) => opts.signal.addEventListener("abort", () => done([]), { once: true }));
+    if (way !== undefined && way !== null) return way;
+    return capture(opts);
+  };
+  return { take, calls, how };
+}
+const lane = (g, name) => g.graph.roles.find((r) => r.name === name)?.filling;
+const seenOf = (g, name) => g.graph.nodes.filter((n) => n.type === "page" && n.role === name).map((n) => `${n.path} ${n.status}`);
+const quiet = async (g) => { while (g.picturing) await g.picturing; };
+
+test("lanes: Visitor's pictures are in, and what waits for them may begin, while Member's lane hangs", async (t) => {
+  const { repo, out } = await fixture(t);
+  await signedInAs(t, out, "member");
+  const { take, calls, how } = laneBrowser();
+  how.member = "hang";
+  const g = createGarden({ repo, out, appUrl: await appServer(t), pictures: true, sketches: false, takePictures: take, throttleMs: 0 });
+  t.after(() => g.close());
+  await g.start();
+  assert.ok(await waitFor(() => calls.length === 2), "Member's lane began");
+  assert.deepEqual(calls.map((c) => c.targets), [["guest /", "guest /pricing"], ["member /", "member /pricing"]], "one call a lane, Visitor's first and alone");
+  assert.ok(calls.every((c) => c.browser === "function" && c.signal instanceof AbortSignal), "each on the garden's one browser, with a signal of its own");
+  assert.notEqual(calls[0].signal, calls[1].signal);
+  assert.deepEqual(seenOf(g, "guest"), ["/ observed", "/pricing observed"]);
+  assert.deepEqual([g.firstLeafed, g.leafed, !!g.picturing], [true, false, true]);
+  assert.deepEqual([lane(g, "guest"), lane(g, "member")], [{ state: "done", done: 2, of: 2 }, { state: "taking", done: 0, of: 2 }]);
+  let last = null;
+  g.subscribe((s) => { last = s.picturing; });
+  assert.deepEqual({ role: last.role, done: last.done, total: last.total }, { role: "member", done: 0, total: 2 }, "the lane in hand is Member's, with its own count");
+});
+
+test("lanes: each journey goes from waiting its turn to done, and the footer names whose pages are being taken", async (t) => {
+  const { repo, out } = await fixture(t);
+  await signedInAs(t, out, "member");
+  const { take, calls } = laneBrowser();
+  const g = createGarden({ repo, out, appUrl: await appServer(t), pictures: true, sketches: false, takePictures: take, throttleMs: 0 });
+  t.after(() => g.close());
+  const states = { guest: [], member: [] }, stages = new Set(), hands = [];
+  g.subscribe((s) => {
+    for (const r of s.graph.roles) if (states[r.name].at(-1) !== r.filling.state) states[r.name].push(r.filling.state);
+    stages.add(s.stage);
+    if (hands.at(-1) !== (s.picturing?.role ?? null)) hands.push(s.picturing?.role ?? null);
+  });
+  await g.start();
+  assert.ok(await waitFor(() => g.leafed && !g.picturing));
+  assert.deepEqual(states, { guest: ["queued", "taking", "done"], member: ["queued", "taking", "done"] });
+  assert.deepEqual(hands, [null, "guest", "member", null], "never nothing in hand between two lanes of a pass");
+  assert.ok(stages.has(PICTURES_STAGE(1, 2)), "Visitor's lane counts its own pages");
+  assert.ok(stages.has("Taking pictures of Member’s pages… 1 of 2"), "and Member's its own, by name");
+  assert.deepEqual(calls.map((c) => c.role), ["guest", "member"]);
+  assert.deepEqual(seenOf(g, "member"), ["/ observed", "/pricing observed"]);
+});
+
+test("lanes: a demo login that is never read doesn't hold Visitor's first picture, and stops its own journey alone", async (t) => {
+  const { repo, out } = await fixture(t);
+  await signedInAs(t, out);
+  await writeFile(join(repo, "src/useAuth.tsx"), 'import { createContext, useContext } from "react";\nimport { supabase } from "./supabase";\nconst Ctx = createContext({ user: null, loading: true });\nsupabase.auth.getSession();\nexport const useAuth = () => useContext(Ctx);\n');
+  await writeFile(join(repo, "src/pages/B.tsx"), 'import { useAuth } from "../useAuth";\nexport default function B() { return useAuth().user; }\n');
+  const { take, calls, how } = laneBrowser();
+  // A sketch, as the real browser would give it
+  how.member = async (opts) => { for (const x of opts.targets) opts.onPicture({ role: x.role, path: x.path, status: "sketch", at: new Date().toISOString(), url: `http://localhost${x.url}`, heading: "Plans", summary: "", reason: "Went to /login instead" }); };
+  let held = true;
+  const g = createGarden({ repo, out, appUrl: await appServer(t), pictures: true, takePictures: take, throttleMs: 0, laneMs: 400, readDemoLogin: (...read) => (held ? new Promise(() => {}) : readDemo(...read)) });
+  t.after(() => g.close());
+  // As a stream hears it (src/host/core.mjs): a graph is sent once, as it
+  // was when it was first seen, and never again for what was written on it
+  const sent = new WeakMap();
+  let heard = null;
+  g.subscribe((s) => {
+    if (!s.graph) return;
+    if (!sent.has(s.graph)) sent.set(s.graph, Object.fromEntries(s.graph.roles.map((r) => [r.name, r.filling?.state])));
+    heard = sent.get(s.graph);
+  });
+  const began = Date.now();
+  await g.start();
+  assert.equal(lane(g, "member").state, "queued", "Member is on the first tree, waiting its turn");
+  assert.ok(await waitFor(() => g.firstLeafed));
+  assert.ok(Date.now() - began < 350 || lane(g, "member").state === "queued", "Visitor's lane ended while the demo login was still being read");
+  assert.deepEqual(seenOf(g, "guest"), ["/ observed", "/pricing observed"]);
+  assert.deepEqual(calls.map((c) => c.role), ["guest"]);
+  // Its own time ran out: stopped, with why, and the pass ended
+  assert.ok(await waitFor(() => g.leafed && !g.picturing));
+  assert.deepEqual(lane(g, "member"), { state: "stopped", done: 0, of: 0, why: "It took too long, so the garden stopped." });
+  assert.deepEqual(seenOf(g, "member"), ["/ source-only", "/pricing source-only"], "its pages stay pending");
+  assert.deepEqual(heard, { guest: "done", member: "stopped" }, "a lane that stopped with no picture taken is heard of all the same");
+  // Try again reads it afresh
+  held = false;
+  assert.equal(g.retryJourney("member"), true);
+  assert.ok(await waitFor(() => calls.length === 2));
+  await quiet(g);
+  assert.deepEqual(calls[1].targets, ["sketch member /", "sketch member /pricing"]);
+  assert.equal(lane(g, "member").state, "needs-signin", "the demo login opened nothing: the person is asked to sign in");
+});
+
+test("lanes: one past its deadline is stopped and says why, the next still runs, and it runs again when asked", async (t) => {
+  const { repo, out } = await fixture(t);
+  await signedInAs(t, out, "editor", "member");
+  const { take, calls, how } = laneBrowser();
+  how.editor = "hang";
+  const g = createGarden({ repo, out, appUrl: await appServer(t), pictures: true, sketches: false, takePictures: take, throttleMs: 0, laneMs: 200 });
+  t.after(() => g.close());
+  await g.start();
+  assert.ok(await waitFor(() => g.leafed && !g.picturing));
+  assert.deepEqual(calls.map((c) => c.role), ["guest", "editor", "member"], "in the tree's order, and Member's lane wasn't held up");
+  assert.deepEqual(lane(g, "editor"), { state: "stopped", done: 0, of: 2, why: "It took too long, so the garden stopped." });
+  assert.equal(calls[1].signal.aborted, true, "ended by its signal");
+  assert.deepEqual([calls[0].signal.aborted, calls[2].signal.aborted], [false, false]);
+  assert.deepEqual(seenOf(g, "editor"), ["/ source-only", "/pricing source-only"], "what it didn't reach stays pending");
+  assert.deepEqual([lane(g, "member").state, ...seenOf(g, "member")], ["done", "/ observed", "/pricing observed"]);
+  assert.ok(calls[2].at - calls[1].at < 3000, "the next lane began as soon as the deadline passed");
+  // Stopped is stopped: nothing tries it again by itself
+  await new Promise((r) => setTimeout(r, 500));
+  assert.equal(calls.length, 3);
+
+  // Try again on one of its pages: the lane has its turn and its whole time again
+  assert.equal(g.retakePages([pictureKey("editor", "/")]), 1);
+  assert.equal(lane(g, "editor").state, "queued");
+  assert.ok(await waitFor(() => calls.length === 4));
+  assert.equal(lane(g, "editor").state, "taking");
+  await quiet(g);
+  assert.deepEqual([calls[3].role, lane(g, "editor").state], ["editor", "stopped"]);
+
+  // Try again on the journey: no page of it has a picture to ask for
+  how.editor = null;
+  assert.equal(g.retryJourney("nobody"), false);
+  assert.equal(g.retryJourney("editor"), true);
+  assert.equal(lane(g, "editor").state, "queued");
+  await quiet(g);
+  assert.ok(await waitFor(() => lane(g, "editor").state === "done"));
+  assert.deepEqual(seenOf(g, "editor"), ["/ observed", "/pricing observed"]);
+  assert.deepEqual(calls.map((c) => c.role), ["guest", "editor", "member", "editor", "editor"]);
+});
+
+test("lanes: one that fails the same way three times running stops with that reason; the others never wait for it", async (t) => {
+  const { repo, out } = await fixture(t);
+  await signedInAs(t, out, "editor", "member");
+  const { take, calls, how } = laneBrowser();
+  how.editor = () => Promise.reject(new Error("browserContext.newPage: Target page, context or browser has been closed\n    at somewhere"));
+  const g = createGarden({ repo, out, appUrl: await appServer(t), pictures: true, sketches: false, takePictures: take, throttleMs: 0, pictureRetryMs: 40 });
+  t.after(() => g.close());
+  await g.start();
+  assert.ok(await waitFor(() => calls.length >= 3));
+  assert.deepEqual(calls.slice(0, 3).map((c) => c.role), ["guest", "editor", "member"], "Member's lane follows the failed one at once");
+  assert.ok(await waitFor(() => lane(g, "editor").state === "stopped"));
+  await quiet(g);
+  assert.deepEqual(lane(g, "editor"), { state: "stopped", done: 0, of: 2, why: "browserContext.newPage: Target page, context or browser has been closed" });
+  assert.deepEqual(calls.map((c) => c.role), ["guest", "editor", "member", "editor", "editor"], "tried three times, each after a hold, then left");
+  assert.ok(g.timeline.steps.some((s) => s.id === "hold"), "the hold is inside the retry");
+  assert.deepEqual([lane(g, "guest").state, lane(g, "member").state], ["done", "done"]);
+  await new Promise((r) => setTimeout(r, 200));
+  assert.equal(calls.length, 5);
+  // Asked again, and it works now: the count began again
+  how.editor = null;
+  assert.equal(g.retryJourney("editor"), true);
+  assert.ok(await waitFor(() => lane(g, "editor").state === "done"));
+});
+
+test("lanes: a sign-in saved for Member starts Member's lane again and no other", async (t) => {
+  const { repo, out } = await fixture(t);
+  const file = await signedInAs(t, out, "editor", "member");
+  const { take, calls, how } = laneBrowser();
+  // Member's first lane is still going when its sign-in is saved again
+  how.member = (opts, n) => (n === 1 ? "held" : null);
+  const g = createGarden({ repo, out, appUrl: await appServer(t), pictures: true, sketches: false, takePictures: take, throttleMs: 0, sessionsPollMs: 60000 });
+  t.after(() => g.close());
+  await g.start();
+  assert.ok(await waitFor(() => calls.length === 3 && lane(g, "member")?.state === "taking"));
+  assert.deepEqual(calls.map((c) => c.role), ["guest", "editor", "member"]);
+  const later = new Date(Date.now() + 5000);
+  await writeFile(file("member"), JSON.stringify({ cookies: [], origins: [] }));
+  await utimes(file("member"), later, later);
+  await g.signedIn();
+  assert.equal(calls[2].signal.aborted, true, "the lane taken with the old sign-in ended");
+  assert.ok(await waitFor(() => g.leafed && !g.picturing && lane(g, "member").state === "done"));
+  assert.deepEqual(calls.map((c) => c.role), ["guest", "editor", "member", "member"], "Member's again, with the new one; Visitor's and Editor's were left alone");
+  assert.deepEqual([calls[0].signal.aborted, calls[1].signal.aborted], [false, false]);
+  assert.deepEqual(seenOf(g, "member"), ["/ observed", "/pricing observed"]);
+  assert.deepEqual([lane(g, "guest").state, lane(g, "editor").state], ["done", "done"]);
+});
+
+test("lanes: a page of Visitor's that will be tried again holds no journey not yet tried", async (t) => {
+  const { repo, out } = await fixture(t);
+  await signedInAs(t, out, "member");
+  const { take, calls, how } = laneBrowser();
+  const capture = fakeBrowser([]);
+  how.guest = async (opts) => {
+    const failing = opts.targets.filter((x) => x.path === "/pricing");
+    for (const x of failing) opts.onPicture({ role: x.role, path: x.path, status: "failed", reason: "page.goto: net::ERR_CONNECTION_REFUSED", url: new URL(x.url, opts.baseUrl).href, retry: true, at: new Date().toISOString() });
+    await capture({ ...opts, targets: opts.targets.filter((x) => !failing.includes(x)) });
+  };
+  // A hold far longer than the test: only a retry waits for it
+  const g = createGarden({ repo, out, appUrl: await appServer(t), pictures: true, sketches: false, takePictures: take, throttleMs: 0, pictureRetryMs: 60000 });
+  t.after(() => g.close());
+  await g.start();
+  assert.ok(await waitFor(() => g.leafed && !g.picturing, 5000), "the whole pass ended well inside the hold");
+  assert.deepEqual(calls.map((c) => c.role), ["guest", "member"]);
+  assert.ok(calls[1].at - calls[0].at < 3000);
+  assert.deepEqual(seenOf(g, "member"), ["/ observed", "/pricing observed"]);
+  assert.deepEqual(seenOf(g, "guest"), ["/ observed", "/pricing source-only"], "pending until its next try");
+  const steps = g.timeline.steps.map((s) => s.id);
+  assert.ok(steps.lastIndexOf("hold") > steps.lastIndexOf("desktop"), "the hold comes after every lane's first go");
 });

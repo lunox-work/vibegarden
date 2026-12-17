@@ -538,3 +538,19 @@ test("the changes: an app with no commit, and a garden that keeps no history, ne
     assert.deepEqual(g.changesList(), []);
   }
 });
+
+test("where no pictures are taken no journey says where its lane is, nothing waits for a first lane, and the garden still has a browser to give", async (t) => {
+  const root = await repo(t, APP);
+  const g = garden(t, root, { pictures: false, history: false, launch: async () => ({ close: async () => {}, on() {}, isConnected: () => true, mine: true }) });
+  const graph = await g.start();
+  assert.equal(graph.roles.some((r) => "filling" in r), false);
+  assert.equal(graph.nodes.some((n) => "coming" in n), false);
+  assert.deepEqual([g.firstLeafed, g.leafed, g.picturing], [false, false, null]);
+  assert.equal(g.retryJourney("guest"), false);
+  assert.equal("stuck" in g, false);
+  // One browser, launched when first asked for and the same for everyone, closed with the garden
+  const [a, b] = await Promise.all([g.browser(), g.browser()]);
+  assert.ok(a.mine && a === b);
+  await g.close();
+  await assert.rejects(g.browser());
+});

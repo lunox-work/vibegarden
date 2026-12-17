@@ -16,7 +16,37 @@ function taped(name) { return needsSignin(graph.roles.find((r) => r.name === nam
 // says so and the tree stays open; the ask comes once neither got in, or
 // once the garden is at rest with the demo login still untried (a sign-in
 // taken back leaves nothing under way to try it)
-const tapeQuiet = (r) => !!LIVE?.mend && r?.demo?.state === "trying" && !!(liveStage || liveTaking);
+// The garden pictures one journey at a time and says where each one is
+// (role.filling, src/garden.mjs). Only a journey being pictured is still
+// finding its way in: one waiting its turn or stopped has its ask, with
+// something to press. A graph that doesn't say goes by the pass
+const tapeQuiet = (r) => !!LIVE?.mend && r?.demo?.state === "trying" && (r.filling ? r.filling.state === "taking" : !!(liveStage || liveTaking));
+// A demo login isn't being made for a journey whose pictures aren't being
+// taken: its tape has no busy button for one
+const demoIdle = (r) => r?.demo?.state === "trying" && (fillingOf(r) === "queued" || fillingOf(r) === "stopped");
+const FILL_WORDS = {
+  queued: "Waiting its turn",
+  stopped: (why) => (why ? `Stopped: ${why}` : "Stopped"),
+  again: "Try again",
+  failed: "Couldn’t start again. Try again.",
+  // opened and of count only the pages a visitor doesn't see
+  partial: (opened, of) => `A demo login opened ${opened} of ${of} ${of === 1 ? "page" : "pages"}.`,
+};
+// A stopped journey's pictures, started again (retry in src/host/mend.mjs,
+// which restarts that journey's lane)
+function fillAgain(name, say) {
+  const b = el("button", "copy mend-b fill-again", FILL_WORDS.again);
+  b.type = "button";
+  b.addEventListener("click", async (e) => {
+    e.stopPropagation();
+    b.disabled = true;
+    try {
+      const answer = await mendCall("retry", { role: name });
+      if (!answer.ok && say) mendTell(say, answer.message ?? FILL_WORDS.failed);
+    } finally { b.disabled = false; }
+  });
+  return b;
+}
 const asked = (name) => taped(name) && !tapeQuiet(graph.roles.find((r) => r.name === name));
 // A sign-in asked for: the app's own sign-in over the garden where it can
 // (sheet.js), else the Chrome window; a saved file opens the ask, with the
@@ -27,8 +57,7 @@ async function askSignin(name) {
   if (sheetFor(name)) { openSheet(name); return; }
   const go = box?.querySelector(".tape-go");
   if (go) go.disabled = true;
-  await tapeWindow(name);
-  if (go) go.disabled = false;
+  try { await tapeWindow(name); } finally { if (go) go.disabled = false; }
 }
 
 // ---------- The button ---------------------------------------------------------------------
@@ -60,33 +89,44 @@ const DEMO_WORDS = {
 };
 const demoUse = (name, on, more = false) => mendCall("demo", { who: name, on, ...(more ? { more } : {}) });
 // The journeys shown with one, each with a line over the lawn that says so
-// and the way to a real sign-in
+// and the way to a real sign-in. One that opened only some of the pages
+// says how many, and the sign-in is the first thing to press. The same bar
+// is where a journey whose pictures stopped says so (role.filling), with
+// Try again, and Sign in beside it while it still needs one: a journey
+// behind its tape says it there instead (renderTapes)
 function renderDemoBar() {
-  const r = graph.roles.find((x) => x.name === role), on = !!garden && r?.signin === "demo";
-  const key = on ? JSON.stringify([r.name, journeyUser(r), !!LIVE?.mend, r.demo?.more ?? 0, !!r.demo?.opening, !!r.demo?.appData]) : "";
+  const r = graph.roles.find((x) => x.name === role), demo = !!garden && r?.signin === "demo";
+  const stopped = fillingOf(r) === "stopped" && !taped(r.name), on = demo || stopped;
+  const part = demo && r.demo && r.demo.opened < r.demo.of ? [r.demo.opened, r.demo.of] : null;
+  const key = on ? JSON.stringify([r.name, journeyUser(r), !!LIVE?.mend, demo, r.demo?.more ?? 0, !!r.demo?.opening, !!r.demo?.appData, part, stopped, stopped ? r.filling.why ?? null : null, !!r.demo && !r.demo.opened]) : "";
   if (demoBar.dataset.key === key) return;
+  const focused = demoBar.contains(document.activeElement) ? [...demoBar.querySelectorAll("button")].indexOf(document.activeElement) : -1;
   demoBar.dataset.key = key;
   demoBar.hidden = !on;
   demoBar.replaceChildren();
   if (!on) return;
-  demoBar.append(el("p", null, DEMO_WORDS.on(journeyUser(r), r.demo?.appData)));
+  demoBar.setAttribute("aria-label", demo ? "Demo login" : FILL_WORDS.stopped());
+  if (demo) demoBar.append(el("p", null, DEMO_WORDS.on(journeyUser(r), r.demo?.appData)));
+  if (part) demoBar.append(el("p", "demo-part", FILL_WORDS.partial(...part)));
+  if (stopped) demoBar.append(el("p", "fill-stopped", FILL_WORDS.stopped(r.filling.why)));
   if (!LIVE?.mend) return;
   const { more = 0, opening = false } = r.demo ?? {};
   const name = r.name, say = el("p", "tape-say"), buttons = el("div", "demo-do");
   say.setAttribute("aria-live", "polite");
-  const button = (text, cls, onclick) => { const b = el("button", `copy mend-b ${cls}`, text); b.type = "button"; b.addEventListener("click", async () => { b.disabled = true; await onclick(); b.disabled = false; }); return b; };
-  buttons.append(
-    button("Sign in", "", async () => { if (sheetFor(name)) openSheet(name); else await tapeWindow(name, say); }),
-    button(DEMO_WORDS.stop, "quiet", () => demoUse(name, false)),
-  );
+  const button = (text, cls, onclick) => { const b = el("button", `copy mend-b ${cls}`, text); b.type = "button"; b.addEventListener("click", async () => { b.disabled = true; try { await onclick(); } finally { b.disabled = false; } }); return b; };
+  if (stopped) buttons.append(fillAgain(name, say));
+  // Still in need of a sign-in: shown with a demo login, or one that opened nothing
+  if (demo || (stopped && name !== "guest" && r.demo && !r.demo.opened)) buttons.append(button("Sign in", part ? "primary" : "", async () => { if (sheetFor(name)) openSheet(name); else await tapeWindow(name, say); }));
+  if (demo) buttons.append(button(DEMO_WORDS.stop, "quiet", () => demoUse(name, false)));
   demoBar.append(buttons);
-  if (more) {
+  if (demo && more) {
     const rest = el("div", "demo-more");
     rest.append(el("p", null, opening ? DEMO_WORDS.opening : DEMO_WORDS.more(more)));
     if (!opening) rest.append(button(DEMO_WORDS.open(more), "", async () => { if (!(await demoUse(name, true, true)).ok) mendTell(say, DEMO_WORDS.failed); }));
     demoBar.append(rest);
   }
   demoBar.append(say);
+  if (focused >= 0) demoBar.querySelectorAll("button")[focused]?.focus();
 }
 const demoBar = $("demoBar");
 for (const type of ["pointerdown", "click", "dblclick"]) demoBar.addEventListener(type, (e) => e.stopPropagation());
@@ -127,7 +167,7 @@ const tapeUses = (name) => {
 };
 function renderTapes() {
   const trees = garden ? journeyOrder(graph.roles).filter((r) => taped(r.name)).map((r) => ({ role: r.name, user: journeyUser(r), label: r.label ?? roleLabel(r) })) : [];
-  const keyOf = (t) => JSON.stringify([t.role, t.user, t.label, graph.roles.find((r) => r.name === t.role)?.signin, !!LIVE?.mend, tapeUses(t.role), graph.roles.find((r) => r.name === t.role)?.demo?.state ?? null, !!graph.roles.find((r) => r.name === t.role)?.demo?.appData, tapeQuiet(graph.roles.find((r) => r.name === t.role))]);
+  const keyOf = (t) => JSON.stringify([t.role, t.user, t.label, graph.roles.find((r) => r.name === t.role)?.signin, !!LIVE?.mend, tapeUses(t.role), graph.roles.find((r) => r.name === t.role)?.demo?.state ?? null, !!graph.roles.find((r) => r.name === t.role)?.demo?.appData, tapeQuiet(graph.roles.find((r) => r.name === t.role)), fillingOf(graph.roles.find((r) => r.name === t.role)), graph.roles.find((r) => r.name === t.role)?.filling?.why ?? null]);
   const key = JSON.stringify(trees.map(keyOf));
   // Behind the ask the open tree keeps its pages' names, to be read, panned
   // over and searched; a press on one leads to the ask (tapeFocus)
@@ -161,6 +201,7 @@ function renderTapes() {
       const ask = el("div", "tape-ask");
       const say = el("p", "tape-say");
       say.setAttribute("aria-live", "polite");
+      const filling = fillingOf(r);
       if (LIVE?.mend) {
         const go = el("button", "copy mend-b primary tape-go", "Sign in");
         go.type = "button";
@@ -181,11 +222,15 @@ function renderTapes() {
             const answer = await borrowOffer({ use: true, again: true, who: t.role });
             use.disabled = false;
             if (answer?.is) mendTell(say, MEND_WORDS.other(userNamed(answer.is), t.user));
+            // A check that took too long wasn't judged: said, to be pressed again
+            else if (answer?.retry && answer.reason) mendTell(say, answer.reason);
             else if (!answer?.took) mendTell(say, BORROW_WORDS.refused(t.user));
           });
           ask.append(use);
         }
-        if (r.demo && r.demo.state !== "stuck") {
+        // Its pictures stopped: started again from here, beside the sign-in
+        if (filling === "stopped") ask.append(fillAgain(t.role, say));
+        if (r.demo && r.demo.state !== "stuck" && !demoIdle(r)) {
           const ready = r.demo.state === "ready" || r.demo.state === "copy", demo = el("button", "copy mend-b tape-demo", r.demo.state === "copy" ? DEMO_WORDS.make : ready ? DEMO_WORDS.use : DEMO_WORDS.trying);
           demo.type = "button";
           demo.disabled = !ready;
@@ -206,7 +251,10 @@ function renderTapes() {
         ask.append(line);
       }
       ask.prepend(el("p", "tape-lead", tapeWords(t, r)));
-      if (LIVE?.mend && r.demo) ask.append(el("p", "tape-why", r.demo.state === "stuck" ? DEMO_WORDS.stuck(t.user) : r.demo.state === "making" ? DEMO_WORDS.making : r.demo.state === "copy" ? `${DEMO_WORDS.what()} ${DEMO_WORDS.copy}` : DEMO_WORDS.what(r.demo.appData)));
+      // Where its pictures are, under what it needs: waiting behind another
+      // journey's, or stopped and why
+      if (filling === "queued" || filling === "stopped") ask.querySelector(".tape-lead").after(el("p", `tape-why tape-fill ${filling}`, filling === "queued" ? FILL_WORDS.queued : FILL_WORDS.stopped(r.filling.why)));
+      if (LIVE?.mend && r.demo && !demoIdle(r)) ask.append(el("p", "tape-why", r.demo.state === "stuck" ? DEMO_WORDS.stuck(t.user) : r.demo.state === "making" ? DEMO_WORDS.making : r.demo.state === "copy" ? `${DEMO_WORDS.what()} ${DEMO_WORDS.copy}` : DEMO_WORDS.what(r.demo.appData)));
       ask.append(say);
       // The ask's own: a press on it never pans the garden or flies into a tree
       for (const type of ["pointerdown", "click", "dblclick"]) ask.addEventListener(type, (e) => e.stopPropagation());

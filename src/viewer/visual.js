@@ -17,6 +17,7 @@ const CHANGED_WORDS = {
   same: "No visible changes: this page looks the same before and after.",
   unsure: "No visible changes seen. Some of this page couldn’t be seen, so a change there may be missing here.",
   opening: "Opening both versions…",
+  late: "Opening both versions took too long, so the garden stopped.",
   installing: "Installing that version’s packages, then opening it. The first time can take a few minutes…",
   as: { demo: () => DEMO_WORDS.line(), visitor: () => "Opened as a visitor.", signin: (user) => `Opened with ${user}’s sign-in.` },
 };
@@ -38,11 +39,14 @@ function wantChangesShown() {
   const list = $("changesList"), frame = list.parentElement.getBoundingClientRect();
   askFirst(!isOpen("changesPanel") ? [] : [...list.querySelectorAll("[data-id]")].filter((li) => { const r = li.getBoundingClientRect(); return r.bottom > frame.top && r.top < frame.bottom; }).map((li) => li.dataset.id), { role });
 }
+// Said once and not waited on: one the host never answers is let go of
+// quietly, and may be said again
 function askFirst(ids, of) {
   const query = String(new URLSearchParams({ first: ids.join(","), ...of }));
   if (query === changesWantedFirst) return;
   changesWantedFirst = query;
-  fetch(`${LIVE.visual.url}?${query}`, { method: "POST", headers: { "X-Vibegarden-Visual": LIVE.visual.token } }).catch(() => {});
+  askJson(`${LIVE.visual.url}?${query}`, { method: "POST", headers: { "X-Vibegarden-Visual": LIVE.visual.token } }, LIVE.waits?.first ?? 10000)
+    .catch((error) => { if (!error?.status && changesWantedFirst === query) changesWantedFirst = ""; });
 }
 function reopenChanged(change) {
   if (replay?.change !== change) return;
@@ -172,7 +176,7 @@ function renderChangedPage() {
     // A page that came or went has nothing to compare: so it says to the end
     cameOrWent ??= part.kind;
     message.textContent = part.installing ? CHANGED_WORDS.installing : CHANGED_WORDS.kind[cameOrWent] ?? (grid.querySelector(".waiting") ? CHANGED_WORDS.other : CHANGED_WORDS.looking);
-  }, asking.signal)))
+  }, asking.signal, LIVE.waits?.compare ?? 100000)))
     .then(({ ok, body }) => {
       if (!ok) throw new Error();
       const { before, after, viewport, boxes, groups, rules, alike, kind } = body, sides = { before, after };
@@ -215,7 +219,9 @@ function renderChangedPage() {
       // The lines say where to go; with none, to the first place
       if (!groups) showFirstMark(frame);
     })
-    .catch(() => { if (asking.signal.aborted) return; message.textContent = "The historical pages couldn’t be opened.";
+    .catch((error) => { if (asking.signal.aborted) return;
+      // Neither a part nor an end for too long (askInParts): said, not waited on
+      message.textContent = error?.late ? CHANGED_WORDS.late : "The historical pages couldn’t be opened.";
       // The dev server restarted under it, say: the same question again
       const box = el("div", "mend-do changed-do"), again = el("button", "copy mend-b primary", "Try again");
       again.type = "button";

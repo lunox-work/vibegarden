@@ -40,9 +40,8 @@ async function readPageHistory(path) {
   if (historyRead.has(path)) return historyRead.get(path);
   if (!LIVE?.history) return savedHistory(path);
   const age = historyAge;
-  const answer = await fetch(`${LIVE.history}?${new URLSearchParams({ path })}`, { cache: "no-store" });
-  if (!answer.ok) throw new Error();
-  const data = await answer.json();
+  // One the host doesn't answer in LIVE.waits.pageHistory is let go of (askJson)
+  const data = await askJson(`${LIVE.history}?${new URLSearchParams({ path })}`, { cache: "no-store" }, LIVE.waits?.pageHistory ?? 20000);
   if (age === historyAge) historyRead.set(path, data);
   return data;
 }
@@ -105,8 +104,9 @@ function renderHistory() {
   if (!LIVE?.history) { show(savedHistory(path)); return; }
   // One that is there at once never says it is being read
   const slow = another ? setTimeout(() => { if (turn === historyTurn) sayHistory(HISTORY_WORDS.loading); }, 180) : null;
-  readPageHistory(path).then(show, () => {
-    if (turn === historyTurn && another) sayHistory(HISTORY_WORDS.failed, true);
+  // One that took too long says so; any other failure, that they couldn't be read
+  readPageHistory(path).then(show, (error) => {
+    if (turn === historyTurn && another) sayHistory(error?.message === LATE_WORDS ? LATE_WORDS : HISTORY_WORDS.failed, true);
   }).finally(() => clearTimeout(slow));
 }
 // A line where the changes would be

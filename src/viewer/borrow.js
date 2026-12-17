@@ -20,8 +20,10 @@ const BORROW_WORDS = {
 };
 // The journey this browser's sign-in is for: the first signed-in user
 const borrowRole = () => graph.roles.find((r) => r.kind !== "context" && r.name !== "guest") ?? null;
-// One with no sign-in, one whose own ran out, or the copy it holds
-const borrowWanted = (r) => !!r && (r.signin === "none" || r.signin === "out" || r.borrowed === true);
+// One with no sign-in, one whose own ran out, one shown with a demo login
+// (a real sign-in always takes its place), or the copy it holds
+const borrowLacks = (r) => r?.signin === "none" || r?.signin === "out" || r?.signin === "demo";
+const borrowWanted = (r) => !!r && (borrowLacks(r) || r.borrowed === true);
 // Every journey a change here goes to with no click: the first signed-in
 // user's, and each other that holds a copy the person asked for (who)
 const borrowTargets = () => {
@@ -56,23 +58,28 @@ function sessionKept() {
   const { storage, seen } = borrowKept();
   return JSON.stringify([Object.entries(storage).filter(([k, v]) => sessionNamed(k, v)).sort(), seen.filter((n) => sessionNamed(n)).sort()]);
 }
+// One the host doesn't answer in LIVE.waits.take is let go of: its answer
+// then is that it took too long, in `reason`, as the host says of a check it
+// ended itself (src/host/take.mjs)
 async function takeCall(action, body) {
   if (!TAKE) return { ok: false };
   try {
-    const r = await fetch(TAKE.url + action, { method: "POST", headers: { "content-type": "application/json", [TAKE.header]: TAKE.token }, body: JSON.stringify(body) });
+    const r = await fetch(TAKE.url + action, { method: "POST", headers: { "content-type": "application/json", [TAKE.header]: TAKE.token }, body: JSON.stringify(body), signal: AbortSignal.timeout(LIVE.waits?.take ?? 30000) });
     const data = await r.json().catch(() => ({}));
     return { ok: r.ok, ...data };
-  } catch { return { ok: false }; }
+  } catch (error) { return error?.name === "TimeoutError" ? { ok: false, late: true, retry: true, reason: LATE_WORDS } : { ok: false }; }
 }
 // One at a time; a change meanwhile is handed over after it. use: the
 // person asked for it (the tape's second button, the sign-in sheet), so it
 // is tried though taking is off; again: though it was refused before; who:
-// another signed-in user than the first, by name
+// another signed-in user than the first, by name. A host busy with another
+// check is asked again a little later, LIVE.waits.busyTries times at most
+// (tries: how many it has been): after that the tape keeps its Sign in
 let borrowBusy = false, borrowAt = 0;
 const borrowQueued = new Map();
 // The offer under way, for whoever needs its answer (sheetFromHash)
 let borrowAsking = null;
-async function borrowOffer({ use = false, again = false, who = null } = {}) {
+async function borrowOffer({ use = false, again = false, who = null, tries = 0 } = {}) {
   if (!TAKE) return null;
   const r = who ? graph.roles.find((x) => x.name === who) : borrowRole();
   if (!use && (graph.borrowing === "off" || !borrowWanted(r) || (who && r !== borrowRole() && !r.borrowed))) return null;
@@ -88,11 +95,11 @@ async function borrowOffer({ use = false, again = false, who = null } = {}) {
   const answer = await borrowAsking;
   borrowAsking = null;
   borrowBusy = false;
-  if (answer.busy && !borrowQueued.has(who)) borrowQueued.set(who, { use, again, who });
+  if (answer.busy && !borrowQueued.has(who) && tries + 1 < (LIVE.waits?.busyTries ?? 8)) borrowQueued.set(who, { use, again, who, tries: tries + 1 });
   if (borrowQueued.size) {
     const [key, next] = borrowQueued.entries().next().value;
     borrowQueued.delete(key);
-    setTimeout(() => borrowOffer(next), answer.busy ? 2500 : 0);
+    setTimeout(() => borrowOffer(next), answer.busy ? LIVE.waits?.busy ?? 2500 : 0);
   }
   return answer;
 }
@@ -119,7 +126,7 @@ function borrowRenew() {
 // opened as the garden starts) can't be judged yet: it is offered again as
 // each such page comes in, until one gets in
 let borrowKey = null;
-const borrowStops = (r) => (r?.signin === "none" || r?.signin === "out" ? graph.nodes.filter((n) => n.type === "page" && n.role === "guest" && n.status === "blocked").length : 0);
+const borrowStops = (r) => (borrowLacks(r) ? graph.nodes.filter((n) => n.type === "page" && n.role === "guest" && n.status === "blocked").length : 0);
 function borrowWatch() {
   if (!TAKE) return;
   const r = borrowRole(), others = graph.roles.filter((x) => x !== r && x.borrowed === true);

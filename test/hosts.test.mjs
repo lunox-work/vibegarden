@@ -421,10 +421,174 @@ test("a real garden's changes reach the page off the graph, and no index of the 
   assert.deepEqual(liveIn(html).changes, host.garden.changes);
   const older = await get(`${base}/vibegarden/changes?before=${encodeURIComponent(listed.changes.list[1].id)}`);
   assert.deepEqual([older.status, JSON.parse(older.body)], [200, { list: [], more: false, reading: false }]);
-  // The index looked at the garden every 1.5 s: nothing is compared until a page is opened
+  // The index looked at the garden every 1.5 s and never said it was done.
+  // Now at most the newest changes of Visitor's journey are compared
+  // beforehand, once its pictures are in, and that ends
   await new Promise((r) => setTimeout(r, 2000));
-  assert.ok(stream.seen.every((e) => !("changes" in (e.graph ?? {})) && !e.comparisons?.going && !Object.keys(e.comparisons?.pages ?? {}).length));
-  assert.equal(liveIn((await get(`${base}/vibegarden/`)).body).visual?.comparisons?.going ?? false, false);
+  const going = async () => liveIn((await get(`${base}/vibegarden/`)).body).visual?.comparisons?.going ?? false;
+  for (let i = 0; i < 240 && await going(); i++) await new Promise((r) => setTimeout(r, 250));
+  assert.equal(await going(), false);
+  assert.ok(stream.seen.every((e) => !("changes" in (e.graph ?? {})) && !("history" in e)), "no graph carries the history, and no message an index");
+});
+
+// A visual history that only notes what it is asked, and the options the
+// host made it with
+function notedVisual() {
+  const noted = { options: null, asked: [], closed: 0, ending: null };
+  const make = (options) => {
+    noted.options = options;
+    return {
+      token: "t0ken", state: null, comparisons: { going: false, pages: {}, why: {}, words: {}, rules: {} },
+      prefetch: (wanted) => { noted.asked.push(wanted); return noted.ending ?? Promise.resolve(); },
+      signedIn: async () => {}, clearWith: (clear) => clear(), compare: async () => ({ status: 404, body: {} }),
+      close: async () => { noted.closed++; },
+    };
+  };
+  return { noted, make };
+}
+const tick = (ms = 20) => new Promise((r) => setTimeout(r, ms));
+
+test("before and after beforehand: asked for once Visitor's pictures are in, with the whole history in hand and Visitor's journey, and again when the list of changes says something else", async (t) => {
+  const root = await folder(t, APP), { noted, make } = notedVisual();
+  const head = { changes: [{ id: "c3" }, { id: "c2" }], full: false }, whole = { changes: [{ id: "c3" }, { id: "c2" }, { id: "c1" }] };
+  let soFar = head, read = null;
+  const garden = readingGarden({
+    firstLeafed: false, changes: { key: "k1", list: [], more: true, reading: false, failed: null },
+    historySoFar: () => soFar, historyDone: () => new Promise((done) => { read = done; }),
+  });
+  const host = createHost({ repo: root, out: join(root, "..", "out-prefetch"), garden, visualHistory: make });
+  t.after(() => host.close());
+  // What the visual history is made with: the history in hand, never waited
+  // for, and ready once Visitor's pictures are in
+  assert.equal(noted.options.soFar(), head);
+  assert.equal(noted.options.ready(), false);
+  const graph = grown();
+  garden.grow(graph);
+  garden.tell();
+  await tick();
+  assert.deepEqual(noted.asked, [], "nothing before Visitor's pictures are in");
+
+  garden.firstLeafed = true;
+  assert.equal(noted.options.ready(), true);
+  garden.tell();
+  await tick();
+  assert.equal(noted.asked.length, 1);
+  assert.deepEqual(Object.keys(noted.asked[0]).sort(), ["changes", "full", "graph", "role"]);
+  assert.equal(noted.asked[0].graph, graph);
+  assert.equal(noted.asked[0].changes, head.changes, "every change in hand: the visual history picks its few");
+  assert.deepEqual([noted.asked[0].role, noted.asked[0].full], ["guest", false]);
+  // The same list said again asks nothing
+  garden.tell();
+  garden.tell();
+  await tick();
+  assert.equal(noted.asked.length, 1);
+
+  // The whole history is read: the list's key is new, and so is the asking
+  soFar = { changes: whole.changes, full: true };
+  garden.changes = { ...garden.changes, key: "k2" };
+  garden.tell();
+  await tick();
+  assert.equal(noted.asked.length, 2);
+  assert.deepEqual([noted.asked[1].changes, noted.asked[1].full, noted.asked[1].role], [whole.changes, true, "guest"]);
+
+  // No history in hand yet: the read is waited for, and what it gives is the whole
+  soFar = null;
+  garden.changes = { ...garden.changes, key: "k3" };
+  garden.tell();
+  await tick();
+  assert.equal(noted.asked.length, 2, "not before the history is read");
+  read(whole);
+  await tick();
+  assert.equal(noted.asked.length, 3);
+  assert.deepEqual([noted.asked[2].changes, noted.asked[2].full], [whole.changes, true]);
+  // A read overtaken by a newer list asks once, with the newer one
+  garden.changes = { ...garden.changes, key: "k4" };
+  garden.tell();
+  await tick();
+  soFar = head;
+  garden.changes = { ...garden.changes, key: "k5" };
+  garden.tell();
+  await tick();
+  assert.equal(noted.asked.length, 4);
+  read(whole);
+  await tick();
+  assert.equal(noted.asked.length, 4, "the older asking was dropped");
+  // A history that couldn't be read: nothing to compare
+  soFar = null;
+  garden.changes = { ...garden.changes, key: "k6" };
+  garden.tell();
+  await tick();
+  read(null);
+  await tick();
+  assert.equal(noted.asked.length, 4);
+
+  // Visitor's pictures taken again (a garden grown from nothing): asked again after them
+  garden.firstLeafed = false;
+  garden.tell();
+  soFar = head;
+  garden.firstLeafed = true;
+  garden.tell();
+  await tick();
+  assert.equal(noted.asked.length, 5);
+  // The stream says nothing of an index any more
+  const server = createServer((req, res) => { if (!host.handleNode(req, res)) { res.writeHead(404); res.end(); } });
+  await new Promise((done) => server.listen(0, "127.0.0.1", done));
+  t.after(() => server.close());
+  const stream = events(`http://127.0.0.1:${server.address().port}/vibegarden/events`);
+  t.after(() => stream.close());
+  const first = await stream.until((e) => e.comparisons, 2000);
+  assert.ok(!("history" in first));
+  assert.equal(first.comparisons.going, false);
+  // And closing waits for the visual history's
+  await host.close();
+  assert.equal(noted.closed, 1);
+});
+
+test("a host without Visitor's pictures or without a prefetch asks for nothing, and still answers", async (t) => {
+  const root = await folder(t, APP), { noted, make } = notedVisual();
+  // A garden that never says firstLeafed
+  const quiet = readingGarden({ historyDone: async () => ({ changes: [] }) });
+  const first = createHost({ repo: root, out: join(root, "..", "out-prefetch-none"), garden: quiet, visualHistory: make });
+  t.after(() => first.close());
+  quiet.grow(grown());
+  await tick();
+  assert.deepEqual(noted.asked, []);
+  // A visual history with no prefetch
+  const garden = readingGarden({ firstLeafed: true, historyDone: async () => ({ changes: [] }) });
+  const host = createHost({ repo: root, out: join(root, "..", "out-prefetch-none"), garden, visualHistory: (options) => { const { prefetch: _, ...rest } = make(options); return rest; } });
+  t.after(() => host.close());
+  garden.grow(grown());
+  await tick();
+  const page = await host.handleWeb(new Request("http://localhost:5173/vibegarden/"), { address: "127.0.0.1" });
+  assert.equal(page.status, 200);
+});
+
+test("Try again for a journey: a retry with a role and no pages starts that journey's pictures again", async (t) => {
+  const root = await folder(t, APP), tried = [];
+  const garden = readingGarden({ retryJourney: (role) => { tried.push(role); return role === "member"; }, retakePages: (keys) => { tried.push(keys); return keys.length; } });
+  const host = createHost({ repo: root, out: join(root, "..", "out-retry-journey"), garden });
+  const server = createServer((req, res) => { if (!host.handleNode(req, res)) { res.writeHead(404); res.end(); } });
+  await new Promise((done) => server.listen(0, "127.0.0.1", done));
+  t.after(() => { host.close(); server.close(); });
+  const retry = `http://127.0.0.1:${server.address().port}/vibegarden/mend/retry`;
+  const json = { "content-type": "application/json", [MEND_HEADER]: host.mend.token };
+  const answer = async (body, headers = json) => { const res = await post(retry, body, headers); return [res.status, typeof res.body === "string" ? JSON.parse(res.body) : res.body]; };
+  assert.deepEqual(await answer({ role: "member" }), [200, { ok: true }]);
+  assert.deepEqual(tried, ["member"], "the journey's pictures were started again");
+  assert.deepEqual(await answer({ role: "nobody" }), [404, { ok: false }], "an unknown journey");
+  assert.equal((await answer({ role: "Not A Name" }))[0], 400);
+  assert.equal((await answer({}))[0], 400);
+  assert.equal((await answer({ role: "member" }, { "content-type": "application/json" }))[0], 403, "the page's token, as every mend");
+  // With pages, as before: those pages alone
+  assert.deepEqual(await answer({ role: "member", paths: ["/account"] }), [200, { ok: true, n: 1 }]);
+  assert.deepEqual(tried.at(-1), ["member /account"]);
+  assert.equal((await answer({ role: "member", paths: [] }))[0], 400);
+  assert.equal((await answer({ role: "member", paths: null }))[0], 400);
+  assert.equal(tried.length, 3, "nothing was started by what was refused");
+  // A garden with no lanes to start again finds nothing
+  const mend = createMend({ repo: root, garden: {} });
+  const none = await mend.respond({ method: "POST", action: "retry", header: (name) => ({ [MEND_HEADER]: mend.token, "content-type": "application/json" })[name], text: JSON.stringify({ role: "member" }) });
+  assert.deepEqual([none.status, none.body], [404, { ok: false }]);
 });
 
 test("working on Vibegarden itself: pages carry the viewer's fingerprint with VIBEGARDEN_DEV=1 only, never in a preview", async (t) => {

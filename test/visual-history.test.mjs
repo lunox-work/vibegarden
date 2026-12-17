@@ -80,7 +80,7 @@ document.body.innerHTML = '<h1 data-line="' + ${JSON.stringify(more)}.length + '
   const home = await open("/", "guest");
   assert.notEqual(home.before.html, home.after.html);
   assert.deepEqual([home.alike, home.boxes], ["same", []]);
-  await api.index({ roles: [{ name: "guest" }], nodes: ["/", "/orders"].map((path) => ({ type: "page", role: "guest", path })) });
+  // What each was found to be as it was opened, for every open page
   assert.deepEqual(api.comparisons.pages, { c: { guest: { "/": "same", "/orders": "ready" } } });
 });
 
@@ -165,11 +165,14 @@ test("an old version's own packages are installed unless turned off, once, with 
   assert.deepEqual(ran.map((r) => r.vite), ["4"], "one install for both pages");
   assert.ok(ran[0].args.includes("--ignore-scripts"));
   assert.equal((await readdir(join(on.out, "packages"))).length, 1);
-  await on.api.index({ roles: [{ name: "guest" }], nodes: [{ type: "page", role: "guest", path: "/" }] });
-  assert.deepEqual(await readdir(join(on.out, "packages")), [], "gone once every page is kept");
+  // Nothing compared beforehand installs any: those are for a page somebody opened
+  await on.api.prefetch({ graph: { roles: [{ name: "guest" }], nodes: [{ type: "page", role: "guest", path: "/" }] }, changes: [on.entry], role: "guest", full: true });
+  assert.equal((await readFile(log, "utf8")).trim().split("\n").length, 1);
+  await on.api.close();
+  assert.deepEqual(await readdir(join(on.out, "packages")), [], "gone once the garden closes");
 
-  // One only a page's own history has, which the index never takes: installed
-  // for as it is opened, with no click, and the page is told why it waits
+  // One only a page's own history has: installed for as it is opened, with no
+  // click, and the page is told why it waits
   const alone = await make(withVite("4"), true), graph = { nodes: [], roles: [{ name: "guest" }] };
   const ask = async () => {
     const parts = [];

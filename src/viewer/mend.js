@@ -67,21 +67,24 @@ function mendTell(say, text, waiting = false) {
     const held = document.activeElement === cancel;
     cancel.disabled = true;
     const answer = await mendCall("cancel", {});
-    if (!answer.ok) { cancel.disabled = false; return; }
+    // One that took too long says so, and can be pressed again
+    if (!answer.ok) { cancel.disabled = false; if (answer.late) { say.textContent = answer.message; say.classList.remove("waiting"); } return; }
     mendTell(say, "");
     if (held) say.parentElement?.querySelector("button:not(:disabled)")?.focus();
   };
   say.after(cancel);
 }
 
+// One the host doesn't answer in LIVE.waits.mend is let go of: its answer
+// then is that it took too long, as a message for the line under the button
 async function mendCall(action, body) {
   const m = LIVE?.mend;
   if (!m) return { ok: false };
   try {
-    const r = await fetch(m.url + action, { method: "POST", headers: { "content-type": "application/json", [m.header]: m.token }, body: JSON.stringify(body) });
+    const r = await fetch(m.url + action, { method: "POST", headers: { "content-type": "application/json", [m.header]: m.token }, body: JSON.stringify(body), signal: AbortSignal.timeout(LIVE.waits?.mend ?? 30000) });
     const data = await r.json().catch(() => ({}));
     return { ok: r.ok, ...data };
-  } catch { return { ok: false }; }
+  } catch (error) { return error?.name === "TimeoutError" ? { ok: false, late: true, message: LATE_WORDS } : { ok: false }; }
 }
 
 // The account a journey signs in as: its own name, or for a context
@@ -148,7 +151,7 @@ function mendActions(n) {
       const node = model.info.get(page.id), paths = (node ? offUnder(node).map((k) => k.page) : [page]).filter((p) => p.broken).map((p) => p.path);
       const answer = await mendCall("retry", { role: page.role, paths });
       x.disabled = false;
-      if (!answer.ok) mendTell(say, "");
+      if (!answer.ok) mendTell(say, answer.late ? answer.message : "");
     }, "primary"));
     const ask = agentButton(page);
     if (ask) { ask.classList.add("mend-b"); box.append(ask); }

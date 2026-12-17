@@ -27,6 +27,11 @@ function nextStep(node) {
   if (node.status === "source-only") {
     // The picture was tried and failed: the Note says why
     if (node.reason) return null;
+    // A live garden says where the journey's pictures are (role.filling,
+    // tape.js): waiting behind another journey's, or stopped and why
+    const filling = LIVE ? r.filling : null;
+    if (filling?.state === "queued") return `${FILL_WORDS.queued}.`;
+    if (filling?.state === "stopped") return FILL_WORDS.stopped(filling.why);
     if (r.name !== "guest") return SIGNIN_NEXT(signinName(r));
     if (node.path.includes(":")) return "No pictured page links here yet. Ask your agent for a page that does.";
     return "Start your dev server and open /vibegarden: the garden opens this page and takes its picture.";

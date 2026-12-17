@@ -141,12 +141,13 @@ function sameShape(a, b) {
 
 // The picture pass under way, from a snapshot: drawn on the tree, where the
 // pages being pictured, every journey's and every branch's at once, show
-// their leaves in outline; the footer says how far the pass has got
+// their leaves in outline; the footer says how far the pass has got. role:
+// the journey being pictured, where the host says which
 function setTaking(p) {
   if (!p || typeof p !== "object") liveTaking = null;
   else {
     const ids = Array.isArray(p.pages) ? p.pages : [p.page];
-    liveTaking = { pages: [...new Set(ids.filter((id) => typeof id === "string"))], done: Number(p.done) || 0, total: Number(p.total) || 0 };
+    liveTaking = { role: typeof p.role === "string" ? p.role : null, pages: [...new Set(ids.filter((id) => typeof id === "string"))], done: Number(p.done) || 0, total: Number(p.total) || 0 };
   }
   treeNeedsPaint = true;
 }
@@ -188,20 +189,52 @@ function receive(snapshot) {
 
 // The stream reconnects by itself after a dropped connection. When the
 // server refuses it (a dev server restarting), we try again, waiting longer
-// each time up to half a minute; the tree on screen stays meanwhile
+// each time up to half a minute; the tree on screen stays meanwhile.
+// The host says something every few seconds (a beat, src/host/core.mjs). A
+// stream with nothing on it for LIVE.waits.silent has gone quiet with no
+// error to hear: the footer says so, and the stream is closed and opened
+// again, after 1, 2, then 5 seconds. The line goes with the next message
+const LOST_WORDS = "Lost touch with the garden. Trying again…";
+const LOST_GAPS = [1000, 2000, 5000];
+let liveLost = false;
 function connectLive() {
   if (!LIVE?.events || typeof EventSource !== "function") return;
-  let wait = 1000;
-  (function open() {
-    const stream = new EventSource(LIVE.events);
-    stream.onopen = () => { wait = 1000; };
-    stream.onmessage = (e) => { try { receive(JSON.parse(e.data)); } catch (error) { console.warn(error); } };
-    stream.onerror = () => {
-      if (stream.readyState !== EventSource.CLOSED) return;
-      setTimeout(open, wait);
+  const silentMs = LIVE.waits?.silent ?? 15000;
+  let wait = 1000, stream = null, again = 0, silent = 0, quiet = 0;
+  const listen = () => { clearTimeout(silent); silent = setTimeout(lost, silentMs); };
+  function lost() {
+    if (!liveLost) { liveLost = true; liveNotice = LOST_WORDS; renderHeadline(); }
+    // One refused is on its way to being opened again already
+    if (again) return;
+    stream?.close();
+    again = setTimeout(open, LOST_GAPS[Math.min(quiet++, LOST_GAPS.length - 1)]);
+  }
+  function heard() {
+    quiet = 0;
+    listen();
+    if (!liveLost) return;
+    liveLost = false;
+    // The host's own notice, if it has one, comes with the message
+    liveNotice = null;
+    renderHeadline();
+  }
+  function open() {
+    again = 0;
+    const mine = stream = new EventSource(LIVE.events);
+    listen();
+    mine.onopen = () => { wait = 1000; };
+    mine.onmessage = (e) => {
+      if (mine !== stream) return;
+      heard();
+      try { receive(JSON.parse(e.data)); } catch (error) { console.warn(error); }
+    };
+    mine.onerror = () => {
+      if (mine !== stream || mine.readyState !== EventSource.CLOSED || again) return;
+      again = setTimeout(open, wait);
       wait = Math.min(wait * 2, 30000);
     };
-  })();
+  }
+  open();
 }
 
 // Working on Vibegarden itself (VIBEGARDEN_DEV=1, src/host/dev.mjs): a page
@@ -245,23 +278,39 @@ async function askJson(url, options = {}, ms = 20000) {
 
 // A question to the host whose answer may come in parts (src/host/parts.mjs):
 // onPart for each, then the whole, { ok, body }. A host that answers at once
-// has none
-async function askInParts(url, headers, onPart, signal = null) {
-  const response = await fetch(url, { method: "POST", signal, headers: { ...headers, Accept: "application/x-ndjson, application/json" } });
-  if (!/x-ndjson/.test(response.headers.get("content-type") ?? "") || !response.body) return { ok: response.ok, body: await response.json() };
-  const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
-  let pieces = [];
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) throw new Error("The answer stopped before its end.");
-    // A page's HTML is one long line in many pieces: joined once it is whole
-    const lines = value.split("\n");
-    pieces.push(lines[0]);
-    for (const next of lines.slice(1)) {
-      const said = JSON.parse(pieces.join(""));
-      pieces = [next];
-      if (!Object.hasOwn(said, "part")) return { ok: said.status === 200, body: said.body };
-      onPart(said.part);
+// has none. idleMs: how long it may say nothing, neither a part nor its end,
+// before the question is let go of; what it throws then has `late`
+async function askInParts(url, headers, onPart, signal = null, idleMs = 0) {
+  const asking = new AbortController();
+  const leave = () => asking.abort();
+  if (signal?.aborted) leave(); else signal?.addEventListener("abort", leave, { once: true });
+  let late = false, idle = 0;
+  const heard = () => { clearTimeout(idle); if (idleMs > 0) idle = setTimeout(() => { late = true; leave(); }, idleMs); };
+  heard();
+  try {
+    const response = await fetch(url, { method: "POST", signal: asking.signal, headers: { ...headers, Accept: "application/x-ndjson, application/json" } });
+    if (!/x-ndjson/.test(response.headers.get("content-type") ?? "") || !response.body) return { ok: response.ok, body: await response.json() };
+    const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+    let pieces = [];
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) throw new Error("The answer stopped before its end.");
+      // A page's HTML is one long line in many pieces: joined once it is whole
+      const lines = value.split("\n");
+      pieces.push(lines[0]);
+      for (const next of lines.slice(1)) {
+        const said = JSON.parse(pieces.join(""));
+        pieces = [next];
+        if (!Object.hasOwn(said, "part")) return { ok: said.status === 200, body: said.body };
+        heard();
+        onPart(said.part);
+      }
     }
+  } catch (error) {
+    if (late) throw Object.assign(new Error(LATE_WORDS), { late: true });
+    throw error;
+  } finally {
+    clearTimeout(idle);
+    signal?.removeEventListener("abort", leave);
   }
 }

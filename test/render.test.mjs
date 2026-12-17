@@ -1876,6 +1876,126 @@ test("a journey that needs a sign-in is taped: one Sign in for its whole tree, i
   assert.deepEqual(errors, []);
 });
 
+// The garden pictures Visitor first and then each journey by itself, and
+// says on the graph where each one is (role.filling, src/garden.mjs). A
+// journey that waits, stopped or needs a sign-in says so and always leaves
+// something to press
+const filled = (graph, states, more = {}) => ({ ...graph, roles: graph.roles.map((r) => ({ ...r, ...(states[r.name] ? { filling: { state: states[r.name], done: 0, of: 5, ...(states[r.name] === "stopped" ? { why: "It took too long, so the garden stopped." } : {}) } } : {}), ...(more[r.name] ?? {}) })) });
+test("each journey says where its pictures are, on its plank and its tape: waiting its turn, stopped with Try again and Sign in, or as before", async (t) => {
+  const { page, errors } = await newPage(t, { reducedMotion: "reduce" });
+  const asked = [];
+  await page.route("http://garden.test/vibegarden/mend/*", async (route) => {
+    const r = route.request(), cors = { "access-control-allow-origin": "*", "access-control-allow-headers": "content-type, x-vibegarden-mend" };
+    if (r.method() === "OPTIONS") return route.fulfill({ status: 204, headers: cors });
+    asked.push({ action: r.url().split("/").pop(), body: JSON.parse(r.postData()) });
+    await route.fulfill({ status: 200, contentType: "application/json", headers: cors, body: '{"ok":true}' });
+  });
+  const live = { mend: { url: "http://garden.test/vibegarden/mend/", token: "tok", header: "x-vibegarden-mend" } };
+  const base = sampleGraph({ roles: ["guest", "member", "admin"], needs: { admin: "none" } });
+  const send = (graph, picturing = null) => page.evaluate(({ graph, picturing }) => vibegardenTest.receive({ stage: picturing ? "Taking pictures of the pages… 1 of 5" : null, picturing, graph }), { graph, picturing });
+  const plank = (user) => page.locator(`.sign.person[data-user="${user}"]`).evaluate((b) => [b.querySelector(".sign-state").textContent, b.getAttribute("aria-label"), b.title, b.classList.contains("filling")]);
+  const tape = () => page.evaluate(() => { const b = document.querySelector('.tape:not(.going)[data-role="admin"]'); return b && { quiet: b.classList.contains("quiet"), lead: b.querySelector(".tape-lead")?.textContent ?? null, fill: b.querySelector(".tape-fill")?.textContent ?? null, why: [...b.querySelectorAll(".tape-why")].map((p) => p.textContent), buttons: [...b.querySelectorAll("button")].map((x) => [x.textContent, x.disabled]) }; });
+  const bar = () => page.evaluate(() => { const b = document.getElementById("demoBar"); return b.hidden ? null : { said: [...b.querySelectorAll("p:not(.tape-say)")].map((p) => p.textContent), buttons: [...b.querySelectorAll("button")].map((x) => x.textContent) }; });
+
+  // A graph that says nothing of it: as it always was
+  await page.setContent(renderHtml(base, { testHooks: true, live }));
+  await grown(page);
+  assert.deepEqual(await plank("Member"), ["Signed in", "Member · Signed in: see the app as Member", "See the app as Member", false]);
+  assert.equal(await bar(), null);
+
+  // Visitor's pictures first: the others wait their turn, and say so
+  const picturing = { role: "guest", pages: [], done: 1, total: 5, nos: 0 };
+  await send(filled(base, { guest: "taking", member: "queued", admin: "queued" }, { admin: { demo: { state: "trying", opened: 0, of: 6 } } }), picturing);
+  await page.waitForFunction(() => document.querySelector('.sign.person[data-user="Member"] .sign-state').textContent === "Waiting its turn", null, { timeout: 3000 });
+  assert.deepEqual(await plank("Member"), ["Waiting its turn", "Member · Waiting its turn: see the app as Member", "Waiting its turn", true]);
+  assert.deepEqual(await plank("Visitor"), ["Signed out", "Visitor · Signed out: see the app as Visitor", "See the app as Visitor", false], "the journey being pictured says nothing new");
+  assert.deepEqual((await plank("Admin")).slice(0, 2), ["Sign in", "Admin: sign in to see the app as Admin"], "one who needs a sign-in keeps the ask");
+  // Its tape offers Sign in while it waits, with no busy demo login and nothing it can't press
+  await pickJourney(page, "admin");
+  assert.deepEqual(await tape(), { quiet: false, lead: "Admin’s pages need a sign-in.", fill: "Waiting its turn", why: ["Waiting its turn"], buttons: [["Sign in", false]] });
+  assert.equal(await page.evaluate(() => document.querySelector(".app").hasAttribute("data-taped")), true);
+
+  // Its turn: the garden is finding a way in by itself, as before
+  await send(filled(base, { guest: "done", member: "done", admin: "taking" }, { admin: { demo: { state: "trying", opened: 0, of: 6 } } }), { ...picturing, role: "admin" });
+  await page.waitForFunction(() => document.querySelector('.tape:not(.going)[data-role="admin"]')?.classList.contains("quiet"), null, { timeout: 3000 });
+  assert.deepEqual(await tape(), { quiet: true, lead: null, fill: null, why: ["Opening Admin’s pages…"], buttons: [] });
+
+  // Stopped, and still in need of a sign-in: why, Try again and Sign in, never a dead end
+  await send(filled(base, { guest: "done", member: "done", admin: "stopped" }, { admin: { demo: { state: "trying", opened: 0, of: 6 } } }));
+  await page.waitForFunction(() => !!document.querySelector('.tape:not(.going)[data-role="admin"] .fill-again'), null, { timeout: 3000 });
+  assert.deepEqual(await tape(), { quiet: false, lead: "Admin’s pages need a sign-in.", fill: "Stopped: It took too long, so the garden stopped.", why: ["Stopped: It took too long, so the garden stopped."], buttons: [["Sign in", false], ["Try again", false]] });
+  assert.equal(await bar(), null, "said on its tape, not twice");
+  await page.locator('.tape:not(.going)[data-role="admin"] .fill-again').click();
+  for (let i = 0; i < 50 && !asked.length; i++) await page.waitForTimeout(20);
+  assert.deepEqual(asked, [{ action: "retry", body: { role: "admin" } }]);
+  await page.waitForFunction(() => !document.querySelector('.tape:not(.going)[data-role="admin"] .fill-again').disabled, null, { timeout: 3000 });
+  // The garden found it needs a sign-in: the ask as it was
+  await send(filled(base, { guest: "done", member: "done", admin: "needs-signin" }, { admin: { demo: { state: "stuck", opened: 0, of: 6 } } }));
+  await page.waitForFunction(() => !document.querySelector('.tape:not(.going)[data-role="admin"] .tape-fill'), null, { timeout: 3000 });
+  assert.deepEqual(await tape(), { quiet: false, lead: "Admin’s pages need a sign-in.", fill: null, why: ["A demo login couldn’t get into Admin’s pages, so they need a real one."], buttons: [["Sign in", false]] });
+
+  // A journey with its sign-in whose pictures stopped: said over its tree, with Try again
+  asked.length = 0;
+  await send(filled(base, { guest: "done", member: "stopped", admin: "queued" }));
+  await pickJourney(page, "member");
+  assert.deepEqual(await bar(), { said: ["Stopped: It took too long, so the garden stopped."], buttons: ["Try again"] });
+  assert.equal(await page.evaluate(() => document.querySelector(".app").hasAttribute("data-taped")), false, "its tree stays open");
+  assert.deepEqual(await plank("Member"), ["Stopped", "Member · Stopped: see the app as Member", "Stopped: It took too long, so the garden stopped.", true]);
+  await page.locator("#demoBar .fill-again").click();
+  for (let i = 0; i < 50 && !asked.length; i++) await page.waitForTimeout(20);
+  assert.deepEqual(asked, [{ action: "retry", body: { role: "member" } }]);
+  // Done: nothing said
+  await send(filled(base, { guest: "done", member: "done", admin: "queued" }));
+  await page.waitForFunction(() => document.getElementById("demoBar").hidden, null, { timeout: 3000 });
+  assert.deepEqual(await plank("Member"), ["Signed in", "Member · Signed in: see the app as Member", "See the app as Member", false]);
+  assert.deepEqual(errors, []);
+});
+
+test("a retry the garden refuses says so, and the button can be pressed again", async (t) => {
+  const { page, errors } = await newPage(t, { reducedMotion: "reduce" });
+  await page.route("http://garden.test/vibegarden/mend/*", async (route) => {
+    const cors = { "access-control-allow-origin": "*", "access-control-allow-headers": "content-type, x-vibegarden-mend" };
+    if (route.request().method() === "OPTIONS") return route.fulfill({ status: 204, headers: cors });
+    await route.fulfill({ status: 404, contentType: "application/json", headers: cors, body: "{}" });
+  });
+  const live = { mend: { url: "http://garden.test/vibegarden/mend/", token: "tok", header: "x-vibegarden-mend" } };
+  // With one journey, and no people round the tree, it is said all the same
+  await page.setContent(renderHtml(filled(sampleGraph({ roles: ["guest"] }), { guest: "stopped" }), { testHooks: true, live }));
+  await grown(page);
+  assert.equal(await page.locator("#demoBar .fill-stopped").textContent(), "Stopped: It took too long, so the garden stopped.");
+  assert.deepEqual(await page.locator("#demoBar button").allTextContents(), ["Try again"], "a visitor has nothing to sign in to");
+  await page.locator("#demoBar .fill-again").click();
+  await page.waitForFunction(() => document.querySelector("#demoBar .tape-say").textContent === "Couldn’t start again. Try again.", null, { timeout: 3000 });
+  assert.equal(await page.locator("#demoBar .fill-again").isDisabled(), false);
+  assert.deepEqual(errors, []);
+});
+
+test("a journey's saplings are planted once its own pictures are in, while another journey's are still being taken", async (t) => {
+  const { page, errors } = await newPage(t, { reducedMotion: "reduce" });
+  const base = sampleGraph({ roles: ["guest", "member"] });
+  const off = () => page.evaluate(() => [...vibegardenTest.model.info.values()].find((n) => n.page.path === "/changelog")?.off ?? null);
+  // Visitor's pictures being taken: Changelog, which no page links to yet, stays on the tree
+  await page.setContent(renderHtml(filled(base, { guest: "taking", member: "queued" }), { testHooks: true, live: {} }));
+  await grown(page);
+  assert.equal(await page.evaluate(() => vibegardenTest.role), "guest");
+  assert.equal(await off(), null, "held back while its own pictures are due");
+  await page.evaluate(() => vibegardenTest.receive({ stage: "Taking pictures of the pages… 1 of 5", picturing: { role: "guest", pages: [], done: 1, total: 5, nos: 0 } }));
+  assert.equal(await off(), null);
+  // Visitor's are in and Member's have begun: the pass goes on, and Visitor's saplings are planted
+  await page.evaluate((g) => vibegardenTest.receive({ stage: "Taking pictures of Member’s pages… 1 of 5", picturing: { role: "member", pages: [], done: 1, total: 5, nos: 0 }, graph: g }), filled(base, { guest: "done", member: "taking" }));
+  await page.waitForFunction(() => [...vibegardenTest.model.info.values()].find((n) => n.page.path === "/changelog")?.off === "sapling", null, { timeout: 5000 });
+  // Member's own are still held back
+  await pickJourney(page, "member");
+  assert.equal(await off(), null, "Member's wait for Member's pictures");
+  // A graph that doesn't say goes by the pass, as before: held while it runs, planted when it ends
+  await page.evaluate((g) => vibegardenTest.receive({ stage: "Taking pictures of the pages… 2 of 5", picturing: { pages: [], done: 2, total: 5 }, graph: { ...g, title: "Same" } }), base);
+  await page.waitForTimeout(200);
+  assert.equal(await off(), null);
+  await page.evaluate(() => vibegardenTest.receive({ stage: null, picturing: null }));
+  await page.waitForFunction(() => [...vibegardenTest.model.info.values()].find((n) => n.page.path === "/changelog")?.off === "sapling", null, { timeout: 5000 });
+  assert.deepEqual(errors, []);
+});
+
 test("a new live journey can be selected without changing the active tree", async (t) => {
   const { page, errors } = await newPage(t);
   const live = { mend: { url: "http://garden.test/vibegarden/mend/", token: "tok", header: "x-vibegarden-mend" } };
@@ -2163,8 +2283,7 @@ test("a page the browser opened comes into leaf after the wood grows; a pending 
 // page without a picture shows. Nothing says it was opened
 test("a page with no picture yet has its name and opens on a click, as pending, and as opened once its picture is in", async (t) => {
   const full = sampleGraph({ roles: ["guest"] }), id = full.nodes.find((n) => n.path === "/pricing").id;
-  // `coming` is what a garden that still marks such a page sends (src/garden.mjs): the viewer makes nothing of it
-  const waiting = { ...full, nodes: full.nodes.map((n) => (n.id === id ? { ...n, coming: true, status: "source-only", reason: null, evidence: n.evidence.filter((e) => e.kind !== "browser"), reach: null } : n)) };
+  const waiting = { ...full, nodes: full.nodes.map((n) => (n.id === id ? { ...n, status: "source-only", reason: null, evidence: n.evidence.filter((e) => e.kind !== "browser"), reach: null } : n)) };
   const { page, errors } = await newPage(t, { reducedMotion: "reduce" });
   await page.setContent(renderHtml(waiting, { testHooks: true }));
   await grown(page);

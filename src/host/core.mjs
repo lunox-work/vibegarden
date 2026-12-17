@@ -59,6 +59,13 @@ const typeOf = (file) => (PARTS_FILE.test(file) ? "application/json; charset=utf
 // How often every open stream hears from the host, with nothing else to
 // say: the viewer tells a quiet garden from one it has lost touch with
 const BEAT_MS = 5000;
+// What the Dev panel's visual log says of the comparisons made beforehand
+// (the newest changes of Visitor's journey) where the work itself says nothing
+const PREFETCH_WORDS = {
+  going: "Comparing the newest changes of Visitor’s journey.",
+  ended: "The newest changes of Visitor’s journey are looked at. Any other comparison is made when its page is opened.",
+  none: "Nothing under way. A comparison is made when its page is opened.",
+};
 
 import { isLoopbackAddress, isLoopbackHost } from "./forward.mjs";
 export { isLoopbackAddress, isLoopbackHost };
@@ -95,6 +102,8 @@ export { appLocation } from "../suite-paths.mjs";
 export function createHost({
   repo, app = null, out, garden = null, batchMs = 50, beatMs = BEAT_MS,
   agentOptions = process.env.VIBEGARDEN_AGENTS === "1" ? {} : null, appUrl, preview = false, openSignin = undefined, signinOpens = undefined,
+  // What makes the visual history: another in tests
+  visualHistory = createVisualHistory,
 } = {}) {
   // Its own pictures only of an app on this machine: never in a builder's preview
   const working = devMode() && !preview;
@@ -105,12 +114,13 @@ export function createHost({
   // How each user was got in as, for its lunox tab (signin-report.mjs)
   const signins = tooling ? createSigninLog() : NO_SIGNIN_LOG, followSignins = tooling ? followSaved(signins) : null;
   if (followSignins) garden.subscribe((s) => followSignins(s.graph, garden.pictures ?? new Map()));
-  const visual = !preview && out && garden.historyDone ? createVisualHistory({
+  const visual = !preview && out && garden.historyDone ? visualHistory({
     repo, app, out, history: () => garden.historyDone(),
+    // The history in hand, never waited for: the newest changes before the
+    // whole of it is read ({ changes, full })
+    soFar: () => garden.historySoFar?.() ?? null,
     // A commit inside a merge, on a page's own history alone
     find: (id) => garden.pageHistories?.entry(id) ?? null,
-    // And those of a page whose history the person opened, taken beforehand
-    pageChanges: (path) => garden.pageHistories?.changesOf(path) ?? [],
     // The sign-in the garden's own pictures of that user are taken with
     signin: async (who) => {
       const file = (await savedRoles(repo)).find((s) => s.name === who)?.storageState, at = file && await garden.appAddress?.();
@@ -123,23 +133,23 @@ export function createHost({
     reads: () => garden.state?.settings?.reads ?? [],
     scan: () => garden.state?.scan ?? null,
     push: () => tellCompared(),
-    ready: () => garden.leafed && !garden.picturing, log: logs.visual,
+    // Visitor's pictures are in: the other journeys' may still be taken
+    ready: () => !!garden.firstLeafed, log: logs.visual,
   }) : null;
   const tellCompared = () => { for (const s of streams) s.write(`data: ${JSON.stringify({ stage: garden.stage, notice: said(), ...comparing() })}\n\n`); };
   // Which comparisons the viewer may open (src/viewer/ready.js): what the
-  // visual history has looked at so far, and the logic examples' outcomes.
-  // A page of a change that isn't among them hasn't been looked at: it is
-  // compared when the person opens it. No index runs over the whole history
-  // (it planned every comparison of every change, beside the first
-  // pictures). null where there is no visual history
+  // visual history has looked at so far (the newest changes of Visitor's
+  // journey beforehand, see prefetch below, and whatever a person opened),
+  // and the logic examples' outcomes. A page of a change that isn't among
+  // them hasn't been looked at: it is compared when the person opens it.
+  // null where there is no visual history
   const comparisons = () => {
     const known = visual?.comparisons ?? null;
     if (!known) return null;
     const examples = logicEnabled() ? logic.outcomes : null;
     return { ...known, ...(examples ? { logic: examples } : {}) };
   };
-  // history: how far an index is, for the Dev panel's dot. None runs
-  const comparing = () => ({ visual: visual.state, history: null, comparisons: comparisons() });
+  const comparing = () => ({ visual: visual.state, comparisons: comparisons() });
   if (visual) garden.onSignedIn?.(() => { visual.signedIn().catch(() => {}); });
   const logic = !preview && out && garden.historyDone ? createLogicHistory({
     repo, out, history: () => garden.historyDone(), push: () => tellCompared(),
@@ -155,13 +165,19 @@ export function createHost({
     logicSeen = key;
     logic.index();
   });
-  // The two logs, each saying why it hasn't begun where that is this host's doing
+  // The two logs, each saying what is true of its work now: the visual
+  // history compares the newest changes of Visitor's journey once Visitor's
+  // pictures are in and nothing else by itself; the logic examples run once
+  // the whole history is read
   const work = () => {
     const [shown, ran] = [logs.visual.view(), logs.logic.view()];
-    const early = !garden.graph ? "Waiting for the tree." : !garden.leafed ? "Waiting for every page to have its picture." : !garden.history ? "Waiting for the history of changes." : null;
-    shown.status = !visual ? "Not in this garden." : early ?? shown.status ?? "About to begin.";
+    const tree = !garden.graph ? "Waiting for the tree." : null;
+    shown.status = !visual ? "Not in this garden." : tree ?? (!garden.firstLeafed ? "Waiting for Visitor’s pictures."
+      : visual.comparisons?.going ? shown.status ?? PREFETCH_WORDS.going
+        : prefetch.asking ? "Waiting for the history of changes."
+          : prefetch.ended ? PREFETCH_WORDS.ended : PREFETCH_WORDS.none);
     ran.status = !logic ? "Not in this garden." : !logicEnabled() ? "No logic examples: the app's .vibegarden settings name none." : logic.unsupported
-      ?? early ?? ran.status ?? "Waiting for the visual history to be done.";
+      ?? tree ?? (!garden.history ? "Waiting for the history of changes." : null) ?? ran.status ?? "About to begin.";
     return { ...(garden.timelineRows ? { garden: garden.timelineRows } : {}), visual: shown, logic: ran };
   };
   const logicEnabled = () => Boolean(logic && garden.state?.settings?.behavior?.length);
@@ -216,6 +232,39 @@ export function createHost({
   // The measured traffic is read once the tree says which app it is of. No
   // page waits for it: one drawn before it was read gets it on the stream
   let traffic = null, trafficWatcher = null, closed = false, closing = null;
+  // Before and after for the newest changes of Visitor's journey, made
+  // beforehand: asked for when Visitor's pictures are in, and again whenever
+  // the list of changes says something else after that (its key). The host
+  // hands over the whole history in hand and the journey; the visual history
+  // alone picks which few it compares, one at a time, and always ends.
+  // seen: the key last asked with, null while Visitor's pictures aren't in
+  const prefetch = { seen: null, asking: 0, ended: false };
+  async function prefetchNow(key) {
+    let h = garden.historySoFar?.() ?? null;
+    if (!h) {
+      prefetch.asking++;
+      // What the read gives is the whole history. One that couldn't be read
+      // (null): nothing to compare beforehand
+      try {
+        const whole = await garden.historyDone();
+        h = garden.historySoFar?.() ?? (whole?.changes ? { changes: whole.changes, full: true } : null);
+      } catch { h = null; } finally { prefetch.asking--; }
+    }
+    // Overtaken meanwhile: a newer list asks by itself, a reset starts over
+    if (closed || key !== prefetch.seen || !h?.changes || !garden.graph) return;
+    try { await visual.prefetch?.({ graph: garden.graph, changes: h.changes, role: "guest", full: !!h.full }); } catch { return; }
+    if (key === prefetch.seen) prefetch.ended = true;
+  }
+  function prefetchDue() {
+    if (!visual || closed) return;
+    if (!garden.graph || !garden.firstLeafed) { prefetch.seen = null; prefetch.ended = false; return; }
+    const key = garden.changes?.key ?? "";
+    if (key === prefetch.seen) return;
+    prefetch.seen = key;
+    prefetch.ended = false;
+    prefetchNow(key);
+  }
+  if (visual) garden.subscribe(prefetchDue);
   begin();
   const trafficReady = out ? (async () => {
     await graphArrives();
@@ -267,6 +316,11 @@ export function createHost({
       // same changes as before are to be run all the same
       logicSeen = null;
       for (const log of Object.values(logs)) { log.clear(); log.say(null); }
+      // And the newest changes are compared again, from nothing: now where
+      // the tree stands (a reset of the history alone), else once it has grown
+      prefetch.seen = null;
+      prefetch.ended = false;
+      prefetchDue();
     }
   } }) : null;
   // The live frame's proxy (frame.mjs), started the first time a page asks

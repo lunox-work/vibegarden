@@ -16,7 +16,7 @@ const CHANGES = [
   change(4, "2026-04-20T10:00:00Z", "Compare the plans"),
 ];
 const BASE = "http://garden.test/vibegarden";
-async function garden(t, { viewport = { width: 1440, height: 900 }, saved = false, graph = withChanges(sampleGraph()), answer = () => ({ file: FILE, created: true, changes: CHANGES }), comparisons = null } = {}) {
+async function garden(t, { viewport = { width: 1440, height: 900 }, saved = false, graph = withChanges(sampleGraph()), answer = () => ({ file: FILE, created: true, changes: CHANGES }), comparisons = null, waits = null } = {}) {
   const browser = await launchBrowser();
   t.after(() => browser.close());
   const page = await browser.newPage({ viewport, reducedMotion: "reduce" }), errors = [], asked = { history: [], visual: [], first: [] };
@@ -38,7 +38,7 @@ async function garden(t, { viewport = { width: 1440, height: 900 }, saved = fals
     if (url.searchParams.get("id") !== CHANGES[0].id) return json(body);
     return route.fulfill({ status: 200, headers, contentType: "application/x-ndjson", body: `${JSON.stringify({ part: { viewport: body.viewport, installing: true } })}\n${JSON.stringify({ status: 200, body })}\n` });
   });
-  await page.setContent(renderHtml(graph, { testHooks: true, live: saved ? null : { history: `${BASE}/history`, visual: { url: `${BASE}/visual`, token: "tok", ...(comparisons ? { comparisons } : {}) } } }));
+  await page.setContent(renderHtml(graph, { testHooks: true, live: saved ? null : { history: `${BASE}/history`, visual: { url: `${BASE}/visual`, token: "tok", ...(comparisons ? { comparisons } : {}) }, ...(waits ? { waits } : {}) } }));
   await page.waitForFunction(() => document.querySelectorAll(".pt").length > 3);
   const open = async (path) => { await page.evaluate((path) => { location.hash = `#open=${encodeURIComponent(vibegardenTest.model.branches.find((b) => b.page.path === path).page.id)}`; }, path); await page.waitForFunction(() => document.querySelector(".app").dataset.mode === "replay"); };
   const rows = () => page.locator("#historyList .change-label").allInnerTexts();
@@ -241,6 +241,23 @@ test("a new commit joins the open page's history where it stands; one that can't
   await page.evaluate((graph) => vibegardenTest.applyGraph(graph), { ...graph, changes: [more[1], next, ...graph.changes] });
   await row("Newer still").waitFor();
   assert.equal((await scroll()).top, at, "still where the person left it");
+  assert.deepEqual(errors, []);
+});
+
+test("a read the host never answers ends: it says it took too long, and can be tried again", async (t) => {
+  const { page, errors, asked, open, rows, row } = await garden(t, { waits: { pageHistory: 300 }, answer: (path, n) => (n === 1 ? new Promise(() => {}) : { file: FILE, created: true, changes: CHANGES }) });
+  await open("/pricing");
+  const line = page.locator("#historyList .story-say");
+  await line.waitFor();
+  // Being read first, then let go of
+  await page.waitForFunction(() => document.querySelector("#historyList .story-say")?.firstChild.textContent === "That took too long. Try again.");
+  assert.deepEqual(await rows(), []);
+  const again = line.getByRole("button", { name: "Try again" });
+  assert.equal(await again.isDisabled(), false);
+  await again.click();
+  await row("Compare the plans").waitFor();
+  assert.deepEqual(asked.history, ["/pricing", "/pricing"]);
+  assert.equal(await line.count(), 0);
   assert.deepEqual(errors, []);
 });
 
