@@ -21,6 +21,7 @@ In the output folder's `compare/` (`src/change-store.mjs`), each file named for 
 | `assets/<hash>` | A picture or font, once however many pages show it |
 | `files/<hash>.json` | Which files a page was made from, once for all the pages made from the same ones |
 | `routes/<key>.json` | The pages one version of the app had, from its routes |
+| `rules/<key>.json` | The rules a change made another, from the code of its two versions |
 | `boxes/<key>.json` | The areas that differ between two frozen pages, and what changed in lines (`src/change-match.mjs`). Two with the same hash have none, and no browser is asked |
 
 A comparison is put together from these when it is opened. So is one that isn't ready: `compare` takes what is missing, then answers. Both go through the same code, so an entry is the same whoever asked for it.

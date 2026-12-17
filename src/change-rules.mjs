@@ -1,0 +1,320 @@
+// The rules of an app a change made another: a limit, what a form's field
+// accepts, where a link leads. Read from the code of both versions with the
+// TypeScript parser, for a page often doesn't print them, and said as from
+// the code: no browser saw one. Nothing here reads git or opens a page.
+//
+// A rule is told by where it is used, not by the constant that holds it, so
+// a constant renamed or moved is the same rule, and a number nobody meets (a
+// cache's age, an animation's length) is none. Two that can't be told apart
+// are left out: a wrong before and after is worse than none.
+// Spec: docs/specs/2026-12-16-named-changes-design.md
+import ts from "typescript";
+
+const K = ts.SyntaxKind;
+const ORDERED = new Map([[K.GreaterThanToken, ">"], [K.GreaterThanEqualsToken, ">="], [K.LessThanToken, "<"], [K.LessThanEqualsToken, "<="]]);
+const FLIPPED = { ">": "<", ">=": "<=", "<": ">", "<=": ">=" };
+// Numbers of the screen and of the machine, and not of what a person may do
+const UNMET = /cache|\bttl\b|\bstale|expir|elapsed|timeout|\bdelay|interval|debounce|throttle|duration|animat|\bframe|scroll|inner (?:width|height)|client|offset|viewport|screen|breakpoint|window|\bdelta|velocity|progress|\bretr(?:y|ies)|\bindex\b|\bidx\b|perform|\bdate\b|\bnow\b|\btime\b|\bmoved?\b|\bdrag|swipe|\bpointer|\bmouse|\btouch|\bz index|opacity|\bport\b|\bstatus\b/i;
+const FIELD_TAG = /^(?:input|textarea|select)$|(?:Input|Textarea|TextArea|TextField|Field|Select|Upload|Uploader|Dropzone|Checkbox|Picker)$/;
+const FIELD_RULES = { required: "required", min: "min", max: "max", minLength: "min length", maxLength: "max length", pattern: "pattern", accept: "file types", maxSize: "max size", minSize: "min size", maxFiles: "max files" };
+const VALIDATORS = { min: "min", max: "max", minLength: "min length", maxLength: "max length", length: "length", gt: "min", gte: "min", lt: "max", lte: "max", maxSize: "max size", minSize: "min size" };
+const ABOUT = /^(?:string|number|array|object|date|file|coerce|bigint|mixed|set)$/;
+const GOES = { navigate: 1, redirect: 1, permanentRedirect: 1, goto: 1, navigateTo: 1 };
+
+// maxUploadSize, MAX_UPLOAD_SIZE → "max upload size"
+const wordsOf = (name) => name.replace(/([a-z\d])([A-Z])/g, "$1 $2").replace(/([A-Z]+)([A-Z][a-z])/g, "$1 $2").replace(/[_\-.[\]$]+/g, " ").replace(/\s+/g, " ").trim().toLowerCase();
+const capital = (words) => words.slice(0, 1).toUpperCase() + words.slice(1);
+const squash = (text) => text.replace(/\s+/g, " ").trim();
+
+// ---- Values written out ----
+const bare = (node) => { while (node && (ts.isParenthesizedExpression(node) || ts.isAsExpression(node) || ts.isNonNullExpression(node) || ts.isSatisfiesExpression?.(node))) node = node.expression; return node; };
+// A file's constants, by name: its own at any depth, unless two share a name
+function declared(source) {
+  const found = new Map(), twice = new Set();
+  (function walk(node) {
+    if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.initializer && node.parent.flags & ts.NodeFlags.Const) {
+      if (found.has(node.name.text)) twice.add(node.name.text);
+      found.set(node.name.text, node.initializer);
+    }
+    ts.forEachChild(node, walk);
+  })(source);
+  for (const name of twice) found.delete(name);
+  return found;
+}
+function parsed(file, text) {
+  const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, /\.[cm]?ts$/.test(file) ? ts.ScriptKind.TS : ts.ScriptKind.TSX);
+  const imports = new Map(), passed = [], shown = new Map();
+  for (const one of source.statements) {
+    if (ts.isImportDeclaration(one) && one.importClause && ts.isStringLiteral(one.moduleSpecifier)) {
+      const from = one.moduleSpecifier.text, { name, namedBindings: many } = one.importClause;
+      if (name) imports.set(name.text, { from, name: "default" });
+      if (many && ts.isNamespaceImport(many)) imports.set(many.name.text, { from, name: "*" });
+      else if (many) for (const e of many.elements) imports.set(e.name.text, { from, name: (e.propertyName ?? e.name).text });
+    } else if (ts.isExportDeclaration(one) && one.moduleSpecifier && ts.isStringLiteral(one.moduleSpecifier)) {
+      if (!one.exportClause) passed.push({ from: one.moduleSpecifier.text });
+      else if (ts.isNamedExports(one.exportClause)) for (const e of one.exportClause.elements) shown.set(e.name.text, { from: one.moduleSpecifier.text, name: (e.propertyName ?? e.name).text });
+    }
+  }
+  return { file, source, constants: declared(source), imports, passed, shown };
+}
+
+// One version of the app's code: files parsed once, a constant followed to
+// where it is written. text(file): its source, or null. resolve(from, name):
+// the file an import names, or null
+function codeOf({ text, resolve }) {
+  const files = new Map();
+  const at = (file) => { if (!files.has(file)) { const said = text(file); files.set(file, said === null || said === undefined ? null : parsed(file, said)); } return files.get(file); };
+  function exported(file, name, depth) {
+    const here = file && depth < 8 ? at(file) : null;
+    if (!here) return null;
+    if (here.constants.has(name)) return { here, node: here.constants.get(name) };
+    const other = here.shown.get(name);
+    if (other) return exported(resolve(file, other.from), other.name, depth + 1);
+    for (const { from } of here.passed) { const found = exported(resolve(file, from), name, depth + 1); if (found) return found; }
+    return null;
+  }
+  // What a name stands for, where it is a constant written out
+  function meant(here, name, depth) {
+    if (here.constants.has(name)) return { here, node: here.constants.get(name) };
+    const from = here.imports.get(name);
+    return from && from.name !== "*" && from.name !== "default" ? exported(resolve(here.file, from.from), from.name, depth) : null;
+  }
+  // { value, name }: name, the constant it is called by where it is used
+  function valueOf(here, given, depth = 0) {
+    const node = bare(given);
+    if (!node || depth > 8) return null;
+    if (ts.isNumericLiteral(node)) return { value: Number(node.text) };
+    if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) return { value: node.text };
+    if (node.kind === K.RegularExpressionLiteral) return { value: node.text };
+    if (node.kind === K.TrueKeyword || node.kind === K.FalseKeyword) return { value: node.kind === K.TrueKeyword };
+    if (ts.isPrefixUnaryExpression(node) && node.operator === K.MinusToken) { const of = valueOf(here, node.operand, depth + 1); return typeof of?.value === "number" ? { ...of, value: -of.value } : null; }
+    if (ts.isBinaryExpression(node)) {
+      const a = valueOf(here, node.left, depth + 1)?.value, b = valueOf(here, node.right, depth + 1)?.value;
+      if (typeof a !== "number" || typeof b !== "number") return null;
+      const value = { [K.PlusToken]: a + b, [K.MinusToken]: a - b, [K.AsteriskToken]: a * b, [K.SlashToken]: a / b, [K.AsteriskAsteriskToken]: a ** b }[node.operatorToken.kind];
+      // In a sum of plain numbers and one constant, that one names it
+      const names = [node.left, node.right].map((side) => valueOf(here, side, depth + 1).name).filter(Boolean);
+      return Number.isFinite(value) ? { value, ...(names.length === 1 ? { name: names[0], sum: true } : {}) } : null;
+    }
+    if (ts.isArrayLiteralExpression(node)) {
+      const all = node.elements.map((e) => valueOf(here, e, depth + 1)?.value);
+      return all.length && all.every((v) => typeof v === "string") ? { value: all.join(", ") } : null;
+    }
+    if (ts.isIdentifier(node)) {
+      const found = meant(here, node.text, depth), of = found && valueOf(found.here, found.node, depth + 1);
+      return of ? { value: of.value, name: node.text } : null;
+    }
+    // LIMITS.upload, and limits.upload of a module taken whole
+    if (ts.isPropertyAccessExpression(node) && ts.isIdentifier(node.expression)) {
+      const from = here.imports.get(node.expression.text);
+      const found = from?.name === "*" ? exported(resolve(here.file, from.from), node.name.text, depth) : meant(here, node.expression.text, depth);
+      if (!found) return null;
+      if (from?.name === "*") { const of = valueOf(found.here, found.node, depth + 1); return of && { value: of.value, name: node.name.text }; }
+      const object = bare(found.node), one = object && ts.isObjectLiteralExpression(object) ? object.properties.find((p) => ts.isPropertyAssignment(p) && p.name.getText(found.here.source).replace(/["']/g, "") === node.name.text) : null;
+      const of = one && valueOf(found.here, one.initializer, depth + 1);
+      return of ? { value: of.value, name: node.name.text } : null;
+    }
+    return null;
+  }
+  return { at, valueOf };
+}
+
+// ---- What a file limits ----
+const MB = 1024 * 1024;
+// The unit a constant's name gives, taken out of it
+const NAMED_UNITS = [[/ (?:in )?(?:mb|megabytes?)$/, "MB"], [/ (?:in )?(?:kb|kilobytes?)$/, "KB"], [/ (?:in )?(?:gb|gigabytes?)$/, "GB"], [/ (?:in )?percent(?:age)?$/, "%"], [/ (?:in )?days$/, "days"], [/ (?:in )?hours$/, "hours"], [/ (?:in )?(?:minutes|mins)$/, "minutes"]];
+const BYTES = / (?:in )?bytes$/, SIZED = /\bsize\b|bytes|byte length/, OF_FILE = /\bfiles?\b|blob|upload|image|photo|picture|video|audio|attachment|document|avatar|body|bytes|bucket/;
+const number = (n) => (Math.abs(n) >= 1e4 ? n.toLocaleString("en-US") : String(Math.round(n * 1000) / 1000));
+function inBytes(n) {
+  for (const [unit, by] of [["GB", 1024 ** 3], ["MB", MB], ["KB", 1024], ["GB", 1e9], ["MB", 1e6], ["KB", 1000]]) if (n >= by && Number.isInteger(n / by * 10)) return `${number(n / by)} ${unit}`;
+  return `${number(n)} bytes`;
+}
+// The component or function a node is in, outermost and innermost: "Upload > onDrop"
+function around(node) {
+  const names = [];
+  for (let at = node.parent; at; at = at.parent) {
+    if ((ts.isFunctionDeclaration(at) || ts.isMethodDeclaration(at) || ts.isClassDeclaration(at)) && at.name) names.unshift(at.name.getText());
+    else if ((ts.isArrowFunction(at) || ts.isFunctionExpression(at)) && at.parent && (ts.isVariableDeclaration(at.parent) || ts.isPropertyAssignment(at.parent))) names.unshift(at.parent.name.getText());
+  }
+  return names;
+}
+const inJsx = (node) => { for (let at = node.parent; at && !ts.isFunctionLike(at); at = at.parent) if (ts.isJsxExpression(at)) return true; return false; };
+const inLoop = (node) => ts.isForStatement(node.parent) && node.parent.condition === node;
+
+// Each { key, name, value, said }: key, what tells it from the file's others
+function rulesIn(code, file) {
+  const here = code.at(file), rules = [];
+  if (!here) return rules;
+  const add = (node, what, name, given, said) => rules.push({ key: `${around(node).join(" > ")}|${what}`, name: capital(name), value: given, said });
+
+  // file.size > MAX_UPLOAD
+  function comparison(node) {
+    const sign = ORDERED.get(node.operatorToken.kind);
+    if (!sign || inLoop(node)) return;
+    const [a, b] = [code.valueOf(here, node.left), code.valueOf(here, node.right)];
+    const left = typeof a?.value === "number", right = typeof b?.value === "number";
+    if (left === right) return;
+    const limit = left ? a : b, op = left ? FLIPPED[sign] : sign;
+    let of = squash((left ? node.right : node.left).getText(here.source)), unit = null;
+    // Divided down to megabytes before it is compared
+    const divided = /\s*\/\s*(?:\(?\s*1024\s*(?:\*|\/)\s*1024\s*\)?|1048576|1e6|1_?000_?000)\s*\)?$/.exec(of);
+    if (divided) { of = of.slice(0, divided.index).replace(/^\(+/, ""); unit = "MB"; }
+    if (of.length > 80 || /^[\d"'`]/.test(of)) return;
+    // The call round a thing is how it is counted: Number(form.price)
+    const subject = wordsOf(of.replace(/\(\)|[?!]/g, "").replace(/^(?:Number|parseInt|parseFloat|String|Math\.\w+)\((.*?)(?:,\s*10)?\)$/, "$1").replace(/\.length$/, (_, at, whole) => (/[^s]s$/.test(whole.slice(0, at)) ? "" : " length")).replace(/^(?:this|props|state|data|values|form|formData|input|e|event)\./, ""));
+    const called = limit.name ? wordsOf(limit.name) : null;
+    if (UNMET.test(`${subject} ${called ?? ""}`) || /\(|=>|[&|?:]/.test(subject) || !/[a-z]{2}/.test(subject)) return;
+    // A number so small that it asks whether there is any
+    if (!called && [-1, 0, 1].includes(limit.value)) return;
+    const { name, text } = measured(called ?? `${subject} limit`, limit.value, unit, `${subject} ${called ?? ""}`);
+    add(node, `${of} ${op}`, name, text, "limit");
+  }
+  function measured(called, value, unit, about) {
+    let name = called;
+    for (const [named, its] of NAMED_UNITS) if (named.test(name) && name.replace(named, "")) { name = name.replace(named, ""); unit ??= its; break; }
+    if (unit) return { name, text: unit === "%" ? `${number(value)}%` : `${number(value)} ${value === 1 ? unit.replace(/s$/, "") : unit}` };
+    const bytes = BYTES.test(name) || (value >= 1000 && SIZED.test(about) && OF_FILE.test(about));
+    return { name: name.replace(BYTES, ""), text: bytes ? inBytes(value) : number(value) };
+  }
+
+  // z.string().max(10): the thing is the property it is given to
+  function validator(node) {
+    const { expression: call } = node;
+    if (!ts.isPropertyAccessExpression(call) || !Object.hasOwn(VALIDATORS, call.name.text) || !node.arguments.length) return;
+    const calls = [];
+    for (let at = call.expression; at; at = ts.isCallExpression(at) ? at.expression : ts.isPropertyAccessExpression(at) ? at.expression : null) if (ts.isPropertyAccessExpression(at)) calls.push(at.name.text);
+    const about = calls.filter((name) => ABOUT.test(name)).at(0), given = about && code.valueOf(here, node.arguments[0]);
+    if (typeof given?.value !== "number") return;
+    let at = node;
+    while (at.parent && !ts.isPropertyAssignment(at.parent) && !ts.isVariableDeclaration(at.parent) && !ts.isFunctionLike(at.parent)) at = at.parent;
+    const holder = at.parent && !ts.isFunctionLike(at.parent) ? at.parent.name.getText(here.source).replace(/["']/g, "") : null;
+    if (!holder) return;
+    const rule = VALIDATORS[call.name.text], path = [];
+    for (let up = at.parent; up; up = up.parent) if (ts.isPropertyAssignment(up) || ts.isVariableDeclaration(up)) path.unshift(up.name.getText(here.source));
+    const words = wordsOf(holder), length = about === "string" && !/length/.test(rule) ? " length" : "", of = about === "array" ? " items" : "";
+    const { name, text } = measured(`${words} ${rule}${length}${of}`, given.value, null, `${words} ${given.name ? wordsOf(given.name) : ""}`);
+    if (!UNMET.test(words)) add(node, `${path.join(".")} ${rule}`, name, text, "limit");
+  }
+
+  // <input maxLength={10}>, register("name", { maxLength: 10 })
+  const attribute = (tag, name) => tag.attributes.properties.find((p) => ts.isJsxAttribute(p) && p.name.getText(here.source) === name);
+  const given = (attr) => (!attr ? null : !attr.initializer ? { value: true } : ts.isStringLiteral(attr.initializer) ? { value: attr.initializer.text } : code.valueOf(here, attr.initializer.expression));
+  const written = (attr) => { const of = given(attr)?.value; return typeof of === "string" ? squash(of) : null; };
+  const wordsIn = (node) => squash(node.children?.map((c) => (ts.isJsxText(c) ? c.text : ts.isJsxElement(c) ? wordsIn(c) : ts.isJsxExpression(c) && c.expression && ts.isStringLiteral(c.expression) ? c.expression.text : "")).join(" ") ?? "");
+  const labels = new Map();
+  (function walk(node) {
+    if (ts.isJsxElement(node) && /^(?:label|.*Label)$/.test(node.openingElement.tagName.getText(here.source))) {
+      const name = written(attribute(node.openingElement, "htmlFor")), words = wordsIn(node);
+      if (name && words) labels.set(name, words);
+    }
+    ts.forEachChild(node, walk);
+  })(here.source);
+  function labelOf(tag) {
+    const id = written(attribute(tag, "id")), name = written(attribute(tag, "name")), own = written(attribute(tag, "label")) ?? written(attribute(tag, "aria-label"));
+    let round = null;
+    for (let at = tag.parent; at && !ts.isFunctionLike(at) && !round; at = at.parent) if (ts.isJsxElement(at) && /^(?:label|.*Label)$/.test(at.openingElement.tagName.getText(here.source))) round = wordsIn(at);
+    const label = own ?? labels.get(id) ?? labels.get(name) ?? round, plain = name ?? id;
+    return { key: plain ?? label, words: label ? label.replace(/[\s:*]+$/, "") : plain ? wordsOf(plain) : written(attribute(tag, "placeholder")) };
+  }
+  const ruleText = (rule, value) => (value === null ? "none" : rule === "accept" ? String(value).split(/\s*,\s*/).join(", ") : typeof value === "number" ? number(value) : typeof value === "string" && /^\d+$/.test(value) ? value : String(value));
+  function field(node, label, rules) {
+    if (!label.key || !label.words) return;
+    for (const [rule, words] of Object.entries(FIELD_RULES)) {
+      // Not one of it, or one that only the running app knows
+      const of = rules(rule);
+      if (of === undefined) continue;
+      if (rule === "required") add(node, `${label.key} ${rule}`, label.words, of === null || of === false ? "optional" : "required", "field");
+      else {
+        const size = /Size$/.test(rule) && typeof of === "number" ? inBytes(of) : null;
+        add(node, `${label.key} ${rule}`, `${label.words} ${words}`, size ?? ruleText(rule, of), "field");
+      }
+    }
+  }
+  function jsxField(tag) {
+    const name = tag.tagName.getText(here.source);
+    if (!FIELD_TAG.test(name) || /^(?:submit|button|reset|hidden|image)$/.test(written(attribute(tag, "type")) ?? "")) return;
+    // What is spread on it may hold any of them
+    const open = tag.attributes.properties.some((p) => ts.isJsxSpreadAttribute(p));
+    field(tag, labelOf(tag), (rule) => { const attr = attribute(tag, rule); return attr ? given(attr)?.value : open ? undefined : null; });
+  }
+  function registered(node) {
+    if (!ts.isIdentifier(node.expression) || node.expression.text !== "register" || !node.arguments[0] || !ts.isStringLiteral(node.arguments[0])) return;
+    const name = node.arguments[0].text, options = bare(node.arguments[1]);
+    if (options && !ts.isObjectLiteralExpression(options)) return;
+    field(node, { key: name, words: wordsOf(name) }, (rule) => {
+      const one = options?.properties.find((p) => p.name?.getText(here.source) === rule);
+      if (!one) return null;
+      const initial = bare(one.initializer), value = initial && ts.isObjectLiteralExpression(initial) ? initial.properties.find((p) => p.name?.getText(here.source) === "value")?.initializer : initial;
+      // required: "Please give a name"
+      const of = value && code.valueOf(here, value)?.value;
+      return rule === "required" && typeof of === "string" ? !!of : of;
+    });
+  }
+
+  // Where a link, button or redirect leads
+  const leads = (value) => typeof value === "string" && /^(?:\/(?!\/)|https?:|mailto:|tel:|#)/.test(value);
+  function link(tag, element) {
+    for (const name of ["href", "to", "action"]) {
+      const attr = attribute(tag, name), to = attr && given(attr)?.value;
+      if (!leads(to) || (name === "action" && tag.tagName.getText(here.source) !== "form")) continue;
+      const kind = tag.tagName.getText(here.source), words = (element && wordsIn(element)) || written(attribute(tag, "aria-label")) || written(attribute(tag, "title"));
+      if (kind === "link") return;
+      if (/^(?:Navigate|Redirect)$/.test(kind)) { const [where] = around(tag).slice(-1); if (where) add(tag, "redirect", `${wordsOf(where)} leads to`, to, "link"); }
+      else if (words) add(tag, `link ${words}`, `${/button/i.test(kind) ? "button" : "link"} “${words.length > 40 ? `${words.slice(0, 39).trimEnd()}…` : words}” leads to`, to, "link");
+      return;
+    }
+  }
+  function redirect(node) {
+    const call = node.expression, name = ts.isIdentifier(call) ? call.text : null, router = ts.isPropertyAccessExpression(call) && /^(?:push|replace|assign)$/.test(call.name.text) && /(?:router|history|navigation|location)$/i.test(call.expression.getText(here.source));
+    if (!(name && Object.hasOwn(GOES, name)) && !router) return;
+    const to = node.arguments.map((arg) => code.valueOf(here, arg)?.value).find(leads), where = around(node).at(-1);
+    if (to && where && !inJsx(node)) add(node, "redirect", `${wordsOf(where.replace(/^(?:handle|on)(?=[A-Z])/, ""))} leads to`, to, "link");
+  }
+
+  (function walk(node) {
+    if (ts.isBinaryExpression(node)) comparison(node);
+    else if (ts.isCallExpression(node)) { validator(node); registered(node); redirect(node); }
+    else if (ts.isJsxSelfClosingElement(node)) { jsxField(node); link(node, null); }
+    else if (ts.isJsxElement(node)) { jsxField(node.openingElement); link(node.openingElement, node); }
+    ts.forEachChild(node, walk);
+  })(here.source);
+  return rules;
+}
+
+// One of each key: the same limit asked twice is one, and two that differ
+// under one key can't be told apart
+function byKey(rules) {
+  const found = new Map();
+  for (const rule of rules) {
+    const was = found.get(rule.key);
+    found.set(rule.key, was === undefined ? rule : was && was.value === rule.value ? was : null);
+  }
+  return found;
+}
+
+// before, after: { text(file), resolve(from, name) } of each version. Returns
+// what reads one file's: [{ file, kind, name, before, after }], in the order
+// they stand in the code. A file takes some milliseconds
+export function rulesReader(before, after) {
+  const [was, now] = [codeOf(before), codeOf(after)];
+  return (file) => {
+    const a = byKey(rulesIn(was, file)), b = byKey(rulesIn(now, file)), seen = new Set(), changed = [];
+    for (const [key, rule] of b) {
+      const old = a.get(key);
+      if (!old || !rule || old.value === rule.value) continue;
+      const one = { file, kind: rule.said, name: rule.name, before: old.value, after: rule.value };
+      const said = JSON.stringify(one);
+      if (!seen.has(said)) { seen.add(said); changed.push(one); }
+    }
+    return changed;
+  };
+}
+export const rulesBetween = (files, before, after) => files.flatMap(rulesReader(before, after));
+
+// The constants a file gives to others that aren't the same in both, for
+// whoever uses them has another rule: told from the file alone
+export function constantsChanged(file, before, after) {
+  const read = (side) => { const code = codeOf(side), here = code.at(file); return new Map([...here?.constants ?? []].map(([name, node]) => { const given = bare(node); return [name, given && ts.isObjectLiteralExpression(given) ? squash(given.getText(here.source)) : code.valueOf(here, node)?.value]; })); };
+  const a = read(before), b = read(after);
+  return [...b].some(([name, value]) => value !== undefined && a.has(name) && a.get(name) !== value) || [...b].some(([name, value]) => value !== undefined && !a.has(name));
+}

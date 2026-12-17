@@ -19,7 +19,7 @@ function changedNode(c, path) {
   const n = pageForChange(path), state = n && compared?.pages[c.id]?.[n.role]?.[path];
   // One that is new is new for everyone: where this journey can't open it,
   // it opens in one that can
-  const [other] = ALIKE.includes(state) ? journeysSaying(c, path, ["ready", ...KINDS]) : state === "none" ? journeysSaying(c, path, KINDS) : [];
+  const [other] = ALIKE.includes(state) ? journeysSaying(c, path, ["ready", "rule", ...KINDS]) : state === "none" ? journeysSaying(c, path, KINDS) : [];
   return (other && graph.nodes.find((x) => x.type === "page" && x.role === other && x.path === path)) ?? n;
 }
 // "new" or "gone": the page came or went with the change (src/change-routes.mjs)
@@ -27,7 +27,7 @@ const changedKind = (c, path) => { const [name] = journeysSaying(c, path, KINDS)
 // A page that is in no tree today, as the page view holds one: it is in the
 // version of the app that had it, and opens from Changes alone
 function removedPage(c, path) {
-  const [name] = journeysSaying(c, path, ["ready", "signin", ...KINDS]);
+  const [name] = journeysSaying(c, path, ["ready", "rule", "signin", ...KINDS]);
   return name && !pageForChange(path) ? { id: `removed:${name}:${path}`, type: "page", role: name, path, label: path, status: "source-only", evidence: [], removed: true } : null;
 }
 // A changed page in the list: "open", a button; "coming"; "same", "unsure"
@@ -43,6 +43,11 @@ function changedPageState(c, path) {
   const at = compared.pages[c.id]?.[n.role]?.[path];
   return at === "none" || ALIKE.includes(at) ? at : !at && compared.going ? "coming" : "open";
 }
+// One that looks alike and follows another rule: a button too, though today's
+// picture says nothing of the change
+const ruledPage = (c, path) => { const n = changedNode(c, path); return !!n && compared?.pages[c.id]?.[n.role]?.[path] === "rule"; };
+// The rules a change made another, read from the code (src/change-rules.mjs)
+const changedRules = (c) => compared?.rules?.[c.id] ?? [];
 // How the behaviour examples it matches came out: "open" where one comes out
 // otherwise after it, "coming", or null, nothing to show
 function changedBehavior(c) {
@@ -52,10 +57,11 @@ function changedBehavior(c) {
   const states = c.behavior.map((item) => known.states[item.key]);
   return states.includes("changed") ? "open" : known.going && states.includes(undefined) ? "coming" : null;
 }
-// A change has something to show in what people see or in what the app does:
+// A change has something to show in what people see, in what the app does or
+// in a rule it follows:
 // "open", "coming" while it still may, or null, and then it isn't listed
 function changeState(c) {
-  const states = [changedBehavior(c), ...changedPages(c).map((path) => changedPageState(c, path))];
+  const states = [changedBehavior(c), changedRules(c).length ? "open" : null, ...changedPages(c).map((path) => changedPageState(c, path))];
   return states.includes("open") ? "open" : states.includes("coming") ? "coming" : null;
 }
 // Nothing of it to open yet. One the person is reading stays

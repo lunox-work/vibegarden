@@ -1,6 +1,6 @@
 # Changes that say what changed
 
-Status: Part 1 built 16 December 2026 and Part 2 on 17 December (unreleased). Part 3 not built.
+Status: built 16 and 17 December 2026 (unreleased).
 
 A change opens as Before and After with boxes over what differs. The boxes don't say what happened, a page that is new is left out, and a rule the page doesn't print (an upload limit) never shows. This design gives every change a kind and says it in a line:
 
@@ -98,17 +98,17 @@ The changed files of both versions are parsed with the TypeScript parser the sca
 - a form field's rules: `required`, `min`, `max`, `minLength`, `maxLength`, `pattern`, `accept`
 - where a link, button or redirect leads, where the address is written out
 
-A constant counts by its use. `MAX_UPLOAD` counts where something is compared with it, and a cache's age or an animation's length doesn't. Sums of plain numbers are worked out (`10 * 1024 * 1024`).
+A constant counts by its use. `MAX_UPLOAD` counts where something is compared with it, and a cache's age or an animation's length doesn't, nor a number of the screen (its width, how far it is scrolled). Sums of plain numbers are worked out (`10 * 1024 * 1024`).
 
 ### Before and after of one rule
 
-Two rules are the same one where the file, the component or function around them and the thing being limited are the same. A constant that was renamed still pairs, since its use did not move. Where more than one could pair, neither is shown.
+Two rules are the same one where the file, the component or function around them and the thing being limited are the same. A constant that was renamed still pairs, since its use did not move. Where more than one could pair, neither is shown, and nor is a rule with no counterpart: one that is new, or gone.
 
-The name comes from the field's label, else from the constant's own name in plain words ("Max upload size" from `MAX_UPLOAD_SIZE`). It is never made up, so some will read stiffly. A unit is given only where the code has one: in the name (`_MB`), or a size in bytes.
+The name comes from the field's label, else from the constant's own name in plain words ("Max upload size" from `MAX_UPLOAD_SIZE`), else from the thing itself ("Password length limit"). It is never made up, so some will read stiffly. A unit is given only where the code has one: in the name (`_MB`), or a size in bytes.
 
 ### Which page it is on
 
-A helper shared by many pages changes no page today, since it draws nothing. A rule in one counts for every page that reaches the file, and a rule in the code behind a page for the pages that use it. A rule no page reaches is listed with no page.
+A helper shared by many pages changes no page today, since it draws nothing. A rule in one counts for every page that reaches the file, and a rule in the code behind a page for the pages that use it. A rule no page reaches is listed with no page, where it is in the app's own code: a script or a test beside it has none. What reaches a file is told from today's imports, so a page counts though it uses another part of that file.
 
 A change with a rule and nothing to see is listed. Its page opens with both sides and the rule over them, with no outline.
 
@@ -124,8 +124,9 @@ Every rule says "from the code". No browser saw it, so it is never drawn as an o
 | `src/change-elements.mjs` | A page's elements, taken at the freeze | the browser page |
 | `src/change-match.mjs` | Two lists of elements → containers and their changes. No browser or files | nothing |
 | `src/change-rules.mjs` | Two versions of a file → the rules that changed. No git or browser | TypeScript |
-| `src/change-html.mjs` | Puts the three in the index, and says each page's kind | the above |
-| `src/viewer/changes.js`, `change-html.js` | The lines in the card and over the pages, the two kinds of outline | the host's answer |
+| `src/change-code.mjs` | The changed files of two versions, read out of git, and the pages that reach each | git, the scan |
+| `src/change-html.mjs` | Puts them in the index, and says each page's kind | the above |
+| `src/viewer/said.js`, with `changes.js` and `change-html.js` | The lines in the card and over the pages, the two kinds of outline | the host's answer |
 
 The host's answer for a page gains `kind` (`new`, `gone`, `changed`, `rule`), `groups` and `rules`. `comparisons` says which pages have one, so the list still holds only what can be opened. Every new string goes into [Words people see](../words.md) first.
 

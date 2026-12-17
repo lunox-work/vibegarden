@@ -12,6 +12,7 @@ const CHANGED_WORDS = {
   looking: "Looking for what changed…",
   kind: { new: "New page", gone: "Page removed" },
   said: (lines) => (lines ? "Click a change to go to it." : "Outlines show the visible changes."),
+  rule: (alike) => (alike === "unsure" ? "No visible changes seen. The change is in a rule this page follows." : "This page looks the same. The change is in a rule it follows."),
   same: "No visible changes: this page looks the same before and after.",
   unsure: "No visible changes seen. Some of this page couldn’t be seen, so a change there may be missing here.",
   as: { sketch: () => "Opened without a sign-in: the page as built, with none of your data.", visitor: () => "Opened as a visitor.", signin: (user) => `Opened with ${user}’s sign-in.` },
@@ -138,11 +139,11 @@ function renderChangedPage() {
   })
     .then(({ ok, body }) => {
       if (!ok) throw new Error();
-      const { before, after, viewport, boxes, groups, alike, kind } = body, sides = { before, after };
+      const { before, after, viewport, boxes, groups, rules, alike, kind } = body, sides = { before, after };
       if (!frame.isConnected) return;
       // Nothing to outline, known only now that both are in: no before and
       // after, only the page
-      if (alike) {
+      if (alike && kind !== "rule") {
         message.textContent = CHANGED_WORDS[alike];
         if (!after.shown) put("after", after, viewport);
         figures.before.remove();
@@ -152,7 +153,7 @@ function renderChangedPage() {
       }
       // Its HTML came before, and stands
       const there = (side) => side.html || side.shown;
-      message.textContent = CHANGED_WORDS.kind[kind] ?? (there(before) && there(after)
+      message.textContent = CHANGED_WORDS.kind[kind] ?? (kind === "rule" ? CHANGED_WORDS.rule(alike) : there(before) && there(after)
         ? boxes === null ? "The visible changes couldn’t be highlighted."
           : boxes.length ? CHANGED_WORDS.said(!!groups) : "No visible changes in this view."
         : "Both versions must open to highlight visible changes.");
@@ -167,9 +168,10 @@ function renderChangedPage() {
       // With no lines for them, the places alone
       const areas = (boxes ?? []).map(({ x, y, w, h }) => [x, y, w, h]);
       drawSaid(groups ?? [{ name: PAGE_NAME, lines: areas.map((box) => ({ before: [box], after: [box] })) }], surfaces);
-      if (groups) {
+      if (groups || rules) {
         // What the person has scrolled to stays where it is
-        const high = frame.scrollHeight, panel = saidPanel(groups, frame);
+        const high = frame.scrollHeight, panel = saidPanel(groups ?? [], frame);
+        if (rules) panel.append(rulesPanel(rules));
         grid.before(panel);
         if (frame.scrollTop > 0) frame.scrollTop += frame.scrollHeight - high;
       }

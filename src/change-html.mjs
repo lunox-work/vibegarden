@@ -8,7 +8,8 @@
 // shows from the same files (change-files.mjs). One the person opens is taken
 // at once, by the same code. A page that is new or gone with the change is
 // told from the routes of both versions (change-routes.mjs) and opened in the
-// one that has it.
+// one that has it. The rules a change made another are read from the code of
+// both (change-code.mjs), and a page one is on is opened though it looks alike.
 //
 // A signed-in user's page opens without a sign-in first, as a sketch does
 // (stand-in.mjs). Where a version stops at a sign-in all the same, both
@@ -27,6 +28,7 @@ import { launchBrowser } from "./browser.mjs";
 import { areasOf, capture, pixelsBoth, shotOf, versionAt, viewport, whyNot } from "./change-capture.mjs";
 import { changesBetween, inOneLine } from "./change-match.mjs";
 import { createPackages } from "./change-packages.mjs";
+import { createRules } from "./change-code.mjs";
 import { clearPrepared, comparisonVersions, setupPrint, sweepCopies, withChangeCopy } from "./change-copy.mjs";
 import { createVersionFiles } from "./change-files.mjs";
 import { createFit } from "./change-fit.mjs";
@@ -76,10 +78,10 @@ export function addressOf(graph, path, role) {
 // signin(who): the sign-in saved for an account, { cookies, storage }, or
 // null. reads(): the requests that read through POST (settings.reads). push(): `state` or `indexing` changed, for every open page. ready():
 // whether the tree has its leaves (no picture pass under way): until then the
-// index takes the newest changes alone.
-export function createChangeHtml({ history, repo, app, out, lanes = lanesHere(), signin = async () => null, reads = () => [], push = () => {}, ready = () => true, packages = process.env.VIBEGARDEN_OLD_PACKAGES === "0" ? null : createPackages(out) }) {
+// index takes the newest changes alone. scan(): the app's code as last scanned
+export function createChangeHtml({ history, repo, app, out, lanes = lanesHere(), signin = async () => null, reads = () => [], push = () => {}, ready = () => true, scan = () => null, packages = process.env.VIBEGARDEN_OLD_PACKAGES === "0" ? null : createPackages(out) }) {
   const token = randomUUID(), dir = join(out, "compare"), store = createStore(dir), versionFiles = createVersionFiles(repo, app);
-  const pagesOf = createRoutes({ repo, app, out, store });
+  const pagesOf = createRoutes({ repo, app, out, store }), rulesOf = createRules({ repo, app, out, store, scan });
   const outside = createOutside(), fit = createFit({ repo, app, out, packages: !!packages });
   // Stops all that is under way. A new one once the folder was cleared (clearWith)
   let controller = new AbortController(), { signal } = controller;
@@ -114,12 +116,14 @@ export function createChangeHtml({ history, repo, app, out, lanes = lanesHere(),
   // (they look alike from top to end), "unsure" (nothing to outline, but not
   // all of the page was seen: alike()),
   // "new" or "gone" (the version that has the page is in),
+  // "rule" (they look alike, and the code follows another rule),
   // "signin" (a user's sign-in may open it) or "none" (a version can't be
   // opened, so there is no before and after). One not here is on its way.
   // words: what differs on those ready, for the list: change → { lines: each
-  // container's as { name, text }, once, at: journey → path → which of them }
+  // container's as { name, text }, once, at: journey → path → which of them }.
+  // rules: change → its rules, each with the pages it is on
   // off: the index can't run here, so one is taken when it is opened
-  let settled = {}, words = {}, settledText = "", off = false;
+  let settled = {}, words = {}, rules = {}, settledText = "", off = false;
 
   const signinOf = async (who) => {
     const held = who && await signin(who).catch(() => null);
@@ -155,13 +159,14 @@ export function createChangeHtml({ history, repo, app, out, lanes = lanesHere(),
     const today = new Map((graph?.nodes ?? []).filter((n) => n.type === "page").map((n) => [shapeOf(n.path), n.path]));
     return [...between].map(([shape, { path }]) => today.get(shape) ?? (/[:*[\]]/.test(path) ? null : path)).filter((path) => path && !Object.hasOwn(entry.byPage ?? {}, path)).sort();
   }
-  async function jobOf({ entry, path, role, graph, between = null }) {
+  async function jobOf({ entry, path, role, graph, between = null, ruled = [] }) {
     const address = addressOf(graph, path, role);
     const r = (graph?.roles ?? []).find((x) => x.name === role);
     // The account that opens it: a context's is the user it belongs to
     const who = role === "guest" ? null : r?.kind === "context" ? String(r.user ?? "member").toLowerCase() : role;
     const job = { id: entry.id, path, role, who, address, at: clockOf(entry.at), journeys: (graph?.roles ?? []).map((x) => x.name).sort() };
     job.kind = between?.get(shapeOf(path))?.kind ?? null;
+    job.rules = ruled.filter((rule) => rule.pages.includes(path));
     job.key = digest([job.id, entry.recipe, address, who, job.at, job.kind]);
     job.lost = /[:*[\]\\]/.test(address) || address.startsWith("//");
     if (job.lost) job.versions = [{ reason: NO_ADDRESS }, { reason: NO_ADDRESS }];
@@ -366,6 +371,7 @@ export function createChangeHtml({ history, repo, app, out, lanes = lanesHere(),
       await browser?.close().catch(() => {});
     }
   }
+  const saidRule = ({ name, before, after }) => ({ name, before, after });
   // onPart({ viewport, before }) as a side comes in, and after both the pair
   // whole: a side the page already holds says so (shown) in place of its HTML
   async function body(job, onPart) {
@@ -404,8 +410,8 @@ export function createChangeHtml({ history, repo, app, out, lanes = lanesHere(),
         const { html: _, ...rest } = whole;
         return { ...rest, shown: true };
       });
-      const kind = job.kind ?? (boxes?.length ? "changed" : null);
-      return { viewport, before, after, boxes, ...(boxes?.length && groups?.length ? { groups } : {}), ...(kind ? { kind } : {}), ...(alike ? { alike } : {}) };
+      const kind = job.kind ?? (boxes?.length ? "changed" : alike && job.rules.length ? "rule" : null);
+      return { viewport, before, after, boxes, ...(boxes?.length && groups?.length ? { groups } : {}), ...(job.rules.length ? { rules: job.rules.map(saidRule) } : {}), ...(kind ? { kind } : {}), ...(alike ? { alike } : {}) };
     }
   }
 
@@ -434,12 +440,12 @@ export function createChangeHtml({ history, repo, app, out, lanes = lanesHere(),
       return now.length ? now : order.filter((role) => !area || !accounts.has(area) || role === area);
     };
     // Two that open alike (an owner's and a member's) are one
-    async function jobsOf(entry, between) {
+    async function jobsOf(entry, between, ruled) {
       const jobs = new Map(), paths = Object.keys(entry.byPage ?? {}).filter((path) => path.startsWith("/") && order.some((role) => has.has(`${role} ${path}`)));
-      const pages = [...new Set([...paths, ...pagesBeside(entry, graph, between ?? new Map())])].sort().map((path) => ({ path, has: journeysOf(path) }));
+      const pages = [...new Set([...paths, ...pagesBeside(entry, graph, between ?? new Map()), ...ruled.flatMap((rule) => rule.pages).filter((path) => order.some((role) => has.has(`${role} ${path}`)))])].sort().map((path) => ({ path, has: journeysOf(path) }));
       for (const role of order) for (const page of pages) {
         if (!page.has.includes(role)) continue;
-        const job = await jobOf({ entry, path: page.path, role, graph, between });
+        const job = await jobOf({ entry, path: page.path, role, graph, between, ruled });
         if (!jobs.has(job.key)) jobs.set(job.key, { ...job, unread: !between, shown: [] });
         // The journeys it stands for, each with the journeys that have the page
         jobs.get(job.key).shown.push({ path: page.path, role, has: page.has });
@@ -448,9 +454,13 @@ export function createChangeHtml({ history, repo, app, out, lanes = lanesHere(),
     }
     const changes = [];
     for (const entry of (await history())?.changes ?? []) {
-      const versions = await versionsOf(entry.recipe), between = pagesOf.known(versions);
-      const change = { id: entry.id, versions, unread: !between, jobs: await jobsOf(entry, between) };
-      change.read = async () => { change.jobs = await jobsOf(entry, await pagesOf.between(versions, signal)); change.unread = false; };
+      const versions = await versionsOf(entry.recipe), between = pagesOf.known(versions), ruled = between ? await rulesOf.known(entry, versions) : undefined;
+      const change = { id: entry.id, versions, unread: !between || !ruled, rules: ruled ?? [], jobs: await jobsOf(entry, ruled ? between : null, ruled ?? []) };
+      change.read = async () => {
+        const [between, ruled] = await Promise.all([pagesOf.between(versions, signal), rulesOf.between(entry, versions)]);
+        [change.jobs, change.rules] = [await jobsOf(entry, between, ruled), ruled];
+        change.unread = false;
+      };
       changes.push(change);
     }
     return changes;
@@ -458,7 +468,7 @@ export function createChangeHtml({ history, repo, app, out, lanes = lanesHere(),
   let running = null, wantedAgain = null, told = 0;
   let untold = false;
   const tell = (done, total, now = false) => {
-    const next = done < total ? { done, total } : null, text = JSON.stringify([settled, words]);
+    const next = done < total ? { done, total } : null, text = JSON.stringify([settled, words, rules]);
     if (JSON.stringify(next) !== JSON.stringify(indexing) || text !== settledText) untold = true;
     [indexing, settledText] = [next, text];
     // One held back goes with the next look, a moment later
@@ -470,7 +480,7 @@ export function createChangeHtml({ history, repo, app, out, lanes = lanesHere(),
   // Those on the person's screen first, then the rest the list opens from
   // their journey: a page it doesn't have opens in the first that does
   const rank = (job) => (job.shown.some(({ role, has }) => role === (has.includes(first.role) ? first.role : has[0])) ? (first.ids.has(job.id) ? 0 : 1) : 2);
-  const standing = (job, sides) => (job.kind && sides.some((s) => s.html) ? job.kind : opened(sides) === 2 ? alike(sides) ?? "ready" : job.who && sides.every((s) => s.html || s.signin || s.absent) ? "signin" : "none");
+  const standing = (job, sides) => (job.kind && sides.some((s) => s.html) ? job.kind : opened(sides) === 2 ? (alike(sides) ? (job.rules.length ? "rule" : alike(sides)) : "ready") : job.who && sides.every((s) => s.html || s.signin || s.absent) ? "signin" : "none");
   // Which of a change's lines a page has: one that several say the same is one
   function linesFor(said, { id }, [a, b]) {
     const groups = store.groups(a.html, b.html) ?? [];
@@ -481,7 +491,7 @@ export function createChangeHtml({ history, repo, app, out, lanes = lanesHere(),
       return at >= 0 ? at : known.lines.push(line) - 1;
     }).filter((at, i, all) => all.indexOf(at) === i);
   }
-  function settle(stands) {
+  function settle(stands, changes) {
     const next = {}, said = {};
     for (const { job, need, sides } of stands) {
       // A picture on its way may bring the page its address
@@ -492,7 +502,7 @@ export function createChangeHtml({ history, repo, app, out, lanes = lanesHere(),
         if (lines.length) (said[job.id].at[role] ??= {})[path] = lines;
       }
     }
-    [settled, words] = [next, said];
+    [settled, words, rules] = [next, said, Object.fromEntries(changes.filter((c) => c.rules.length).map((c) => [c.id, c.rules.map((rule) => ({ ...saidRule(rule), pages: rule.pages }))]))];
   }
   // early: for the newest changes, which don't wait for the tree
   const turn = async (early) => { while (!signal.aborted && (fronts || !(early || ready()))) await pause(200); };
@@ -504,7 +514,7 @@ export function createChangeHtml({ history, repo, app, out, lanes = lanesHere(),
   function newest(stands) {
     const ids = new Set();
     for (const { job, rank, need, sides } of [...stands].sort((a, b) => a.late - b.late)) {
-      if (rank === 2 || ids.has(job.id) || (!job.unread && !need.length && outlined(sides) && !["ready", "new", "gone", "signin"].includes(standing(job, sides)))) continue;
+      if (rank === 2 || ids.has(job.id) || (!job.unread && !need.length && outlined(sides) && !["ready", "new", "gone", "rule", "signin"].includes(standing(job, sides)))) continue;
       if (ids.size === EARLY) break;
       ids.add(job.id);
     }
@@ -565,13 +575,13 @@ export function createChangeHtml({ history, repo, app, out, lanes = lanesHere(),
         setup = await setupPrint(repo, app, packages);
         const stands = await survey(), leafed = ready(), now = inHand(stands), shown = first, unread = toRead(stands);
         const drawn = stands.filter((s) => !s.job.unread && !s.need.length), plain = drawn.filter((s) => !outlined(s.sides));
-        settle(stands);
+        settle(stands, changes);
         tell(drawn.length - plain.length, stands.length);
         if (leafed && drawn.length === stands.length && !plain.length && !work.size && !unread.length) {
           const keys = new Set(), pairs = [], jobs = jobsNow();
           for (const job of jobs) for (const version of job.versions) if (version.key) for (const held of [null, helds.get(job.who)]) keys.add(keyOf(job, version, held));
           for (const { sides: [a, b] } of stands) if (a.html && b.html) pairs.push([a.html, b.html]);
-          if (jobs.length && !fronts) await store.sweep(keys, pairs, new Set(changes.flatMap((c) => c.versions).map((v) => v.key).filter(Boolean)));
+          if (jobs.length && !fronts) await store.sweep(keys, pairs, new Set(changes.flatMap((c) => c.versions).map((v) => v.key).filter(Boolean)), rulesOf.kept());
           // Every page they were for is kept
           await packages?.clear();
           break;
@@ -686,7 +696,7 @@ export function createChangeHtml({ history, repo, app, out, lanes = lanesHere(),
     } finally {
       failed.clear();
       pagesOf.clear();
-      [settled, words] = [{}, {}];
+      [settled, words, rules] = [{}, {}, {}];
       await store.load({ again: true });
       if (!closed) ({ signal } = controller = new AbortController());
       clearing = null;
@@ -703,7 +713,7 @@ export function createChangeHtml({ history, repo, app, out, lanes = lanesHere(),
     get indexing() { return indexing; },
     // Which comparisons are ready to open (settled), and whether more are on
     // their way; null where the index can't run
-    get comparisons() { return off ? null : { going: !!running, pages: settled, words }; },
+    get comparisons() { return off ? null : { going: !!running, pages: settled, words, rules }; },
     close() { closed = true; controller.abort(); unlock(); packages?.clear().catch(() => {}); },
     async compare({ header, search, graph, onPart }) {
       if (header !== token) return { status: 403, body: {} };
@@ -718,9 +728,9 @@ export function createChangeHtml({ history, repo, app, out, lanes = lanesHere(),
       await clearing;
       const answer = (async () => {
         await prepare();
-        const between = await pagesOf.between(await versionsOf(entry.recipe), signal);
-        if (!Object.hasOwn(entry.byPage ?? {}, path) && !pagesBeside(entry, graph, between).includes(path)) return null;
-        return body(await jobOf({ entry, path, role, graph, between }), onPart);
+        const versions = await versionsOf(entry.recipe), [between, ruled] = await Promise.all([pagesOf.between(versions, signal), rulesOf.between(entry, versions)]);
+        if (!Object.hasOwn(entry.byPage ?? {}, path) && !ruled.some((rule) => rule.pages.includes(path)) && !pagesBeside(entry, graph, between).includes(path)) return null;
+        return body(await jobOf({ entry, path, role, graph, between, ruled }), onPart);
       })();
       answering.add(answer);
       try { const body = await answer; return body ? { status: 200, body } : { status: 404, body: {} }; } finally { answering.delete(answer); }

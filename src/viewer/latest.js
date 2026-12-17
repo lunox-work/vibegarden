@@ -11,7 +11,7 @@ try { seenChange = localStorage.getItem(SEEN_KEY); } catch {}
 // how a page looks, as far as is known, listed or not: today's picture is
 // what that one left
 const lastListed = () => listedChanges().find((c) => !changeComing(c) && openPages(c).length) ?? null;
-const newestOpen = () => { const c = (graph.changes ?? []).find((x) => changedPages(x).some((path) => !["same", "gone"].includes(changedPageState(x, path)))); return c && openPages(c).length ? c : null; };
+const newestOpen = () => { const c = (graph.changes ?? []).find((x) => changedPages(x).some((path) => !["same", "gone"].includes(changedPageState(x, path)) && !ruledPage(x, path))); return c && openPages(c).length ? c : null; };
 function markChangesSeen() {
   const c = lastListed();
   if (!c || c.id === seenChange) return;

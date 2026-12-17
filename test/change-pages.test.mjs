@@ -2,6 +2,7 @@
 // and pages frozen before their data was in (src/change-html.mjs)
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { scanRepository } from "../src/scan.mjs";
 import { site } from "./fixtures/change-site.mjs";
 
 // The routes as the scan reads them, and a page that answers where it has no
@@ -53,4 +54,27 @@ document.body.innerHTML = "<h1>${word}</h1>";`;
   assert.match(slow.before.html ?? slow.before.reason, /Loading/);
   assert.equal(slow.alike, "unsure");
   assert.equal((await open("/orders", "guest")).alike, "same");
+});
+
+test("a limit changed in a helper is on the page that reaches it, which opens with both sides and no outline; a cache's age is nowhere", async (t) => {
+  const limits = (mb, age) => `export const MAX_UPLOAD_SIZE = ${mb} * 1024 * 1024;\nexport const CACHE_AGE = ${age};\n`;
+  const app = {
+    ...ROUTER, "src/main.js": answering("", "/", "/upload"), "src/limits.ts": limits(10, 60),
+    "src/App.tsx": `import { Route } from "react-router-dom";\nimport Upload from "./Upload";\nimport Home from "./Home";\nexport default () => <><Route path="/" element={<Home />} /><Route path="/upload" element={<Upload />} /></>;`,
+    "src/check.ts": 'import { MAX_UPLOAD_SIZE } from "./limits";\nexport const check = (file: File) => { if (file.size > MAX_UPLOAD_SIZE) throw new Error("Too large"); };\n',
+    "src/Upload.tsx": 'import { check } from "./check";\nexport default () => <input type="file" onChange={(e) => check(e.target.files[0])} />;',
+    "src/Home.tsx": 'import { CACHE_AGE } from "./limits";\nexport default () => { if (Date.now() - last > CACHE_AGE) load(); return <p>Home</p>; };',
+  };
+  let repo, scan = null;
+  const made = await site(t, app, { "src/limits.ts": limits(100, 600) }, () => ({ scan: () => scan }));
+  ({ repo } = made);
+  scan = await scanRepository(repo);
+  const { open, api, entry } = made, rule = { name: "Max upload size", before: "10 MB", after: "100 MB" };
+  Object.assign(entry, { byPage: {}, files: [{ path: "src/limits.ts" }] });
+  await api.index({ roles: [{ name: "guest" }], nodes: ["/", "/upload"].map((path) => ({ type: "page", role: "guest", path })) });
+  assert.deepEqual(api.comparisons, { going: false, pages: { c: { guest: { "/upload": "rule" } } }, words: {}, rules: { c: [{ ...rule, pages: ["/upload"] }] } });
+  const { kind, rules, boxes, alike, before, after } = await open("/upload", "guest");
+  assert.deepEqual([kind, rules, boxes, alike], ["rule", [rule], [], "same"]);
+  assert.match((before.html ?? before.reason) + (after.html ?? after.reason), /Page \/upload.*Page \/upload/s);
+  assert.deepEqual(await open("/", "guest"), {});
 });

@@ -1,6 +1,7 @@
 # Only what has loaded
 
 Status: built 16 December 2026 (unreleased).
+Since then: a page that looks alike and follows another rule, read from the code, is a button too (`"rule"` in `comparisons`), and a change whose only news is a rule is listed ([named changes](2026-12-16-named-changes-design.md)).
 Since then: a version's own packages are installed unless `VIBEGARDEN_OLD_PACKAGES=0`, a page the change added or removed is a button that says so (`"new"`, `"gone"` in `comparisons`), and a page whose data was still on its way counts as "unsure" ([named changes](2026-12-16-named-changes-design.md)).
 
 A person opening a garden that is still growing could click a change whose before and after wasn't ready, or a page with no picture yet, and land on a page with nothing in it. Now the list and the tree offer only what is in. What is on its way keeps its place as a grey shape, with no words and nothing to click. The newest comes first.

@@ -460,6 +460,26 @@ test("a change's card says what changed, once for the pages that say the same, w
   assert.equal(await card.locator("button.change-chip").count(), 5);
 });
 
+test("a rule that changed is said as from the code, over both pages with nothing outlined, and one no page reaches is listed alone", async (t) => {
+  const { changes, roles } = withChanges(sampleGraph()), [a, b] = changes.filter((c) => c.pages?.length);
+  const bare = (c, id) => ({ ...c, id, kind: "commit", label: `Change ${id}`, by: "Sam", pages: [], pagesBehind: [], behavior: undefined, byPage: {} }), list = [bare(a, "one"), bare(b, "two")];
+  const rule = { name: "Max upload size", before: "10 MB", after: "100 MB" }, hidden = { name: "Daily emails limit", before: "20", after: "50" };
+  const comparisons = { going: false, pages: { one: Object.fromEntries(roles.map((r) => [r.name, { "/pricing": "rule" }])) }, words: {}, rules: { one: [{ ...rule, pages: ["/pricing"] }], two: [{ ...hidden, pages: [] }] } };
+  const side = { as: "sketch", html: "<p>Page", height: 800 };
+  const { page } = await viewer(t, () => ({ viewport: { width: 1280, height: 800 }, before: side, after: side, boxes: [], alike: "same", kind: "rule", rules: [rule] }), comparisons, { changes: list });
+  await page.evaluate(() => vibegardenTest.setRole("guest"));
+  if (!(await page.locator("#changesPanel").evaluate((p) => p.classList.contains("open")))) await page.locator("#changesToggle").click();
+  const card = (id) => page.locator(`#changesList .change[data-id="${id}"]`);
+  assert.equal(await card("one").locator(".rule-line").innerText(), "Max upload size: 10 MB → 100 MB, from the code");
+  assert.equal(await card("two").locator(".rule-line").innerText(), "Daily emails limit: 20 → 50, from the code");
+  assert.equal(await card("two").locator(".change-chip").count(), 0);
+  await card("one").locator("button.change-chip").click();
+  const frame = page.locator(".changed-page");
+  await frame.getByText("This page looks the same. The change is in a rule it follows.").waitFor();
+  assert.equal((await frame.locator(".changed-rules").innerText()).replace(/\n+/g, "\n"), "From the code\nMax upload size: 10 MB → 100 MB");
+  assert.deepEqual([await frame.locator("iframe").count(), await frame.locator(".changed-mark, .changed-around").count()], [2, 0]);
+});
+
 test("each side of a comparison shows as it comes in, stays as it is, and the outlines come last, with nothing moved", async (t) => {
   const { page } = await viewer(t, () => shown);
   await page.evaluate(() => {

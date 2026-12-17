@@ -51,7 +51,7 @@ test("the index takes every page of every change before it is opened, the same e
   // And what changed, once for the pages that say the same
   assert.deepEqual(said.at(-1).words.c.lines, [{ name: "Page", text: "“Old” → “New”" }]);
   assert.deepEqual(said.at(-1).words.c.at.guest["/orders"], [0]);
-  assert.deepEqual(said[0], { going: true, pages: {}, words: {} }, "nothing is ready before it is kept and outlined");
+  assert.deepEqual(said[0], { going: true, pages: {}, words: {}, rules: {} }, "nothing is ready before it is kept and outlined");
   const [first, second] = await Promise.all(outs.map((out) => filesOf(join(out, "compare"))));
   assert.equal(Object.keys(first).filter((f) => f.startsWith("captures/")).length, 12);
   assert.deepEqual(Object.keys(second).sort(), Object.keys(first).sort());

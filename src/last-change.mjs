@@ -87,7 +87,7 @@ function scriptOf(file, text) {
 
 // The files a file imports that are in the app, resolved, cached per ctx
 const importCache = new WeakMap();
-function importsReader(ctx) {
+export function importsReader(ctx) {
   if (importCache.has(ctx)) return importCache.get(ctx);
   const fileSet = new Set(ctx.files);
   const has = (f) => fileSet.has(f);

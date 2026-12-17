@@ -105,6 +105,7 @@ export function createHost({
       return cookies.length || storage.length ? { cookies, storage } : null;
     },
     reads: () => garden.state?.settings?.reads ?? [],
+    scan: () => garden.state?.scan ?? null,
     push: () => tellCompared(),
     ready: () => garden.leafed && !garden.picturing,
   }) : null;

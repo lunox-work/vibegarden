@@ -134,7 +134,7 @@ function renderChanges({ fly = true } = {}) {
   const list = changeBehavior ? entries.filter((c) => c.behavior?.some((item) => item.id === changeBehavior)) : entries;
   changesDay = dayOf(Date.now());
   const { rows: soFar, older } = changesSoFar(list);
-  const keyOf = (c) => `${c.id}|${c.at}|${c.label ?? c.text}|${c.landed ?? ""}|${c.uncommitted ?? ""}|${c.pages ?? ""}|${c.pagesBehind ?? ""}|${c.behavior?.map((item) => item.key) ?? ""}|${changeComing(c) ? "coming" : changedPages(c).map((path) => `${changedPageState(c, path)} ${changedKind(c, path)} ${pageForChange(path)?.label}`)}|${changedBehavior(c)}|${JSON.stringify(changeSaid(c))}`;
+  const keyOf = (c) => `${c.id}|${c.at}|${c.label ?? c.text}|${c.landed ?? ""}|${c.uncommitted ?? ""}|${c.pages ?? ""}|${c.pagesBehind ?? ""}|${c.behavior?.map((item) => item.key) ?? ""}|${changeComing(c) ? "coming" : changedPages(c).map((path) => `${changedPageState(c, path)} ${changedKind(c, path)} ${pageForChange(path)?.label}`)}|${changedBehavior(c)}|${JSON.stringify([changeSaid(c), changedRules(c)])}`;
   const keys = new Map(soFar.map((c) => [c, keyOf(c)]));
   const key = [changesDay, changeBehavior, awaitsChanges(), older, ...keys.values()].join("\n");
   if (key !== changesKey) {
@@ -339,10 +339,13 @@ function fillChange(li, c) {
   const from = el("p", "change-from"), card = el("div", "change-card");
   from.append(makerMark(makerOf(c)), el("b", null, makerOf(c)));
   const foot = el("div", "change-foot"), picture = li.classList.contains("last") ? lastPicture(c) : null;
-  foot.append(shownPages(c).length ? pageChips(c, open) : behaviorChips(c), changeTime(c));
+  // One whose only change is in a rule no page reaches has no button
+  foot.append(shownPages(c).length ? pageChips(c, open) : changedBehavior(c) ? behaviorChips(c) : el("div", "change-chips"), changeTime(c));
   if (!prompt) card.append(head);
   const said = open ? null : saidAtRest(c);
   if (said) card.append(said);
+  const rule = open ? null : rulesInCard(c, false);
+  if (rule) card.append(rule);
   if (picture) card.append(picture);
   card.append(foot);
   if (open) card.append(changeBody(c));
@@ -378,6 +381,10 @@ function changeBody(c) {
   body.append(who);
   const said = saidInFull(c);
   if (said) body.append(said);
+  // An example that was run is stronger than a rule that was read
+  if (hasBehavior(c)) body.append(behaviorPanel(c));
+  const rules = rulesInCard(c, true);
+  if (rules) body.append(rules);
   const shares = changedPages(c).map((path) => c.byPage?.[path] ?? {});
   const paths = [...new Set(shares.flatMap((s) => s.files ?? []))];
   if (paths.length) {
@@ -407,7 +414,6 @@ function changeBody(c) {
     body.append(el("p", "eyebrow change-eyebrow", "Code behind it"));
     for (const words of uses) body.append(el("p", "when-file behind-uses", words));
   }
-  if (hasBehavior(c)) body.append(behaviorPanel(c));
   return body;
 }
 

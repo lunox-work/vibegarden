@@ -312,6 +312,7 @@ select,input{border:1px solid var(--line);background:var(--field);padding:7px 10
 .coming-chip{height:26px;border-radius:999px}
 .change-said{margin:0 0 8px;font-size:12.5px;line-height:1.45;color:var(--ink-2);overflow-wrap:anywhere}
 .change-card > .change-said{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
+.change-said.rule-line{font-size:12.5px;line-height:1.45}
 .change-said b{font-weight:600;color:var(--ink)}
 .change-said-all .change-said{margin:0 0 4px}
 .change-said-all .changed-more{font-size:12.5px}
@@ -1201,6 +1202,10 @@ kbd{font:10px ui-monospace,Menlo,monospace;border:1px solid var(--line);border-b
 .changed-group{break-inside:avoid;padding:0 0 12px}
 .changed-group h3{margin:0 0 2px;font-size:13px;font-weight:650;overflow-wrap:anywhere}
 .changed-group ul{list-style:none;margin:0;padding:0}
+.rule-line{margin:0;font-size:13px;line-height:1.4;overflow-wrap:anywhere}
+.changed-group .rule-line{padding:3px 0;color:var(--ink-2)}
+.rule-line .rule-was{color:var(--muted)}
+.rule-line b{font-weight:600;color:var(--ink)}
 .changed-line,.changed-more{display:block;max-width:calc(100% + 8px);margin-left:-8px;padding:3px 8px;border:0;border-radius:6px;background:transparent;color:var(--ink-2);font-size:13px;line-height:1.4;text-align:left;overflow-wrap:anywhere}
 .changed-more{color:var(--muted)}
 .changed-line:focus-visible{background:var(--hover)}
