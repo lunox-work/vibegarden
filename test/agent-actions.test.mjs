@@ -98,8 +98,7 @@ test("the live browser can send a reviewed request about a page and read the age
   // A page is opened from search
   await page.locator("#search").fill("Home");
   await page.locator("#results li").filter({ hasText: "Home" }).first().dispatchEvent("pointerdown");
-  // Details waits behind its button over an open page
-  await page.locator("#detailsToggle").click();
+  // Beside Edit page, over the open page
   await page.getByRole("button", { name: "Ask an agent" }).click({ timeout: 5000 });
   await page.getByLabel("What should change?").fill("Make the greeting ready.");
   await page.getByRole("button", { name: "Review request" }).click();

@@ -8,6 +8,8 @@ Since then (14 December 2026): there is no Sitemap panel. The tree is the sitema
 
 Since then: a dotted vein leads to a pending node. The solid vein still marks reach through links the browser saw ([routes](2026-12-12-tree-routes-design.md), 2026-12-15).
 
+Since then: on 2026-12-17 **Reached** went with the Details panel: the tree's veins alone say it ([a page's history](2026-12-16-page-history-design.md)).
+
 ## Why
 
 The tree's three marks each looked like they said something, but two of them didn't say one thing:

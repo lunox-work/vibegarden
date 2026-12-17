@@ -4,6 +4,8 @@ Status — Built 10 December 2026. Verified on throwaway git repositories (a Vit
 
 Since then: on 2026-12-12 Details lost its tabs ([the stash](../../stash/README.md)); the change behind a page is on **What changed** in the box for the agent at the foot of a page's Details.
 
+Since then: on 2026-12-17 the Details panel was removed; what changed on a page is its [History](2026-12-16-page-history-design.md).
+
 ## Problem
 
 An agent changes an API route, an edge function or a table, and the page that uses it looks untouched: its own files didn't change, so its **Last change** says nothing. The vibecoder only learns of the change when a test breaks. Backend changes need showing, in the same words and marks as a page's own change, without a second tree to learn.

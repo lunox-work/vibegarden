@@ -7,15 +7,16 @@ const JSON_TYPE = "application/json; charset=utf-8";
 const failed = () => ({ status: 500, body: {} });
 export const wantsParts = (accept) => /\bapplication\/x-ndjson\b/.test(accept ?? "");
 
-// run(onPart) → { status, body }. open(status, type) is called once, before
+// run(onPart, gone) → { status, body }; gone() says nobody waits for it any
+// more. open(status, type) is called once, before
 // the first write; write and end may come after the page has gone
-async function answer(run, parts, { open, write, end }) {
+async function answer(run, parts, { open, write, end, gone }) {
   let streaming = false;
   const onPart = (part) => {
     if (!streaming) { streaming = true; open(200, PARTS_TYPE); }
     write(`${JSON.stringify({ part })}\n`);
   };
-  const { status, body } = await Promise.resolve().then(() => run(parts ? onPart : undefined)).catch(failed);
+  const { status, body } = await Promise.resolve().then(() => run(parts ? onPart : undefined, gone)).catch(failed);
   if (!streaming) open(status, JSON_TYPE);
   end(streaming ? `${JSON.stringify({ status, body })}\n` : JSON.stringify(body));
 }
@@ -25,6 +26,7 @@ export const answerNode = (req, res, run) => answer(run, wantsParts(req.headers.
   open: (status, type) => res.writeHead(status, { "content-type": type, "cache-control": "no-store, no-transform" }),
   write: (text) => { if (!res.destroyed) res.write(text); },
   end: (text) => { if (!res.destroyed) res.end(text); },
+  gone: () => res.destroyed,
 });
 
 export const answerWeb = (request, run) => new Promise((respond) => {
@@ -35,5 +37,6 @@ export const answerWeb = (request, run) => new Promise((respond) => {
     open: (status, type) => respond(new Response(stream, { status, headers: { "content-type": type, "cache-control": "no-store, no-transform" } })),
     write: (text) => { if (!gone) controller.enqueue(encoder.encode(text)); },
     end: (text) => { if (!gone) { controller.enqueue(encoder.encode(text)); controller.close(); } },
+    gone: () => gone || !!request.signal?.aborted,
   });
 });

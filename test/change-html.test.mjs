@@ -108,8 +108,26 @@ test("an old version's own packages are installed when asked for, once, with no 
   await on.api.index({ roles: [{ name: "guest" }], nodes: [{ type: "page", role: "guest", path: "/" }] });
   assert.deepEqual(await readdir(join(on.out, "packages")), [], "gone once every page is kept");
 
+  // Without the switch, on the comparison where the person asked for them
+  const asked = await make(withVite("4"), false), query = { id: "c", path: "/", role: "guest" }, graph = { nodes: [], roles: [{ name: "guest" }] };
+  const ask = async (more = {}) => (await asked.api.compare({ header: asked.api.token, search: new URLSearchParams({ ...query, ...more }), graph })).body;
+  assert.deepEqual([(await ask()).before.packages, (await ask()).after.packages], [true, undefined], "the side that had others offers them");
+  assert.match((await ask({ packages: "1" })).before.html ?? "", /Vite 4/);
+  assert.match((await ask()).before.html ?? "", /Vite 4/, "kept, and no one is asked again");
+
   const unlike = await make(withVite("4", "3"), true);
   assert.equal((await unlike.open("/", "guest")).before.reason, "This revision’s lockfile doesn’t match its package.json.");
+});
+
+test("a commit that is only on a page's own history opens too; one nobody waits for any more never starts", async (t) => {
+  const { api, entry, open } = await site(t, { "src/main.js": main("Old", false) }, { "src/main.js": main("New", false) }, () => ({ find: async (id) => (id === "inside" ? { ...entry, id } : null) }));
+  const graph = { nodes: [], roles: [{ name: "guest" }] };
+  const ask = (id, more) => api.compare({ header: api.token, search: new URLSearchParams({ id, path: "/", role: "guest" }), graph, ...more });
+  assert.equal((await ask("nowhere")).status, 404);
+  const left = await ask("inside", { gone: () => true });
+  assert.equal(left.body.after.html, undefined, "nothing was started for it");
+  assert.match((await ask("inside")).body.after.html ?? "", /New/);
+  assert.match((await open("/", "guest")).after.html ?? "", /New/);
 });
 
 test("a version whose predev stops it starts without it", async (t) => {

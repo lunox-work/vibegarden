@@ -37,37 +37,6 @@ function agoLine(c, cls) {
   return line;
 }
 
-// "In the code: src/pages/Pricing.tsx and 2 more files"; a long path
-// breaks after a slash before it breaks inside a name
-function codeLine(c) {
-  const more = c.files > 1 ? ` and ${c.files - 1} more ${c.files === 2 ? "file" : "files"}` : "";
-  const where = el("p", "when-file", "In the code: ");
-  const code = el("code");
-  c.file.split("/").forEach((part, i, all) => { code.append(part + (i < all.length - 1 ? "/" : "")); if (i < all.length - 1) code.append(el("wbr")); });
-  where.append(code);
-  if (more) where.append(more);
-  return where;
-}
-
-// Under a page's heading in Details: when, who, what the commit says, and
-// which of the page's files it was; then the same for the code behind it
-// (behind.js), in the same card
-function whenBlock(page) {
-  const c = lastChangeOf(page), behind = behindPart(page);
-  if (!c && !behind) return null;
-  const box = el("div", "when");
-  if (c) {
-    box.title = changeDate(c);
-    box.append(agoLine(c, "when-line"));
-    const who = changeWho(c);
-    if (who) box.append(el("p", "when-who", who));
-    if (c.subject) box.append(el("q", "when-what", c.subject));
-    box.append(codeLine(c));
-  }
-  if (behind) box.append(behind);
-  return box;
-}
-
 // Beside the hover picture on the tree: the same line, then who
 function peekWhenFill(box, page) {
   box.textContent = "";

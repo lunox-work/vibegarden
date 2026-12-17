@@ -8,7 +8,7 @@
 // Kept quiet on purpose, so a busy agent doesn't turn the tree into
 // fireworks:
 //   - at rest only for a change in the last day; after that only on hover,
-//     in the peek and in Details, like the last change's grey dot
+//     in the peek, like the last change's grey dot
 //   - in its first hour it is brighter, and a bead of light rises along it
 //     now and then, each page on its own beat; never with reduced motion
 //   - never on a pending page, whose dotted heart runs where the vein would
@@ -113,33 +113,6 @@ function behindUses(c) {
   const t = c.through;
   if (!t?.name) return null;
   return t.kind === "table" ? `This page uses the ${t.name} table.` : t.kind === "function" ? `This page uses the ${t.name} function.` : `This page uses ${t.name}.`;
-}
-// "Code behind it changed 12 min ago", kept current by when.js
-function behindLine(c, cls) {
-  const line = el("span", cls);
-  line.dataset.fresh = changeFresh(c);
-  const text = el("span", "ago", `Code behind it changed ${agoText(c.at)}`);
-  text.dataset.at = c.at;
-  text.dataset.lead = "Code behind it changed";
-  line.append(behindMark(), text);
-  return line;
-}
-// In Details, inside the page's change card, under its own change. When the
-// same commit changed both, who and what are said once, above
-function behindPart(page) {
-  const c = behindOf(page);
-  if (!c) return null;
-  const own = lastChangeOf(page), same = own && c.commit && own.commit === c.commit;
-  const part = el("div", "behind");
-  part.title = changeDate(c);
-  part.append(behindLine(c, "when-line"));
-  const who = changeWho(c);
-  if (who && !same) part.append(el("p", "when-who", who));
-  if (c.subject && !same) part.append(el("q", "when-what", c.subject));
-  const uses = behindUses(c);
-  if (uses) part.append(el("p", "when-file behind-uses", uses));
-  part.append(codeLine(c));
-  return part;
 }
 // In the peek, under the page's own lines: "Code behind it", then when and
 // who on their own lines, so the card stays narrow

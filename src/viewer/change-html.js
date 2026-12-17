@@ -10,6 +10,9 @@ const CHANGED_WORDS = {
   progress: (done, total) => `Signed in. Opening the changes that needed it again: ${done} of ${total}…`,
   other: "Opening the other version…",
   looking: "Looking for what changed…",
+  opening: "Opening both versions…",
+  packages: "This version ran with packages that aren’t installed now. Vibegarden can install them apart from your app, for this and other old versions you open.",
+  installing: "Installing that version’s packages, then opening it. The first time can take a few minutes…",
   as: { sketch: () => "Opened without a sign-in: the page as built, with none of your data.", visitor: () => "Opened as a visitor.", signin: (user) => `Opened with ${user}’s sign-in.` },
 };
 // The comparisons the host is opening again, from a snapshot
@@ -26,11 +29,22 @@ function historyReceive(index) {
 // The changes on screen, in this journey: the host takes them first. Told
 // again only once they are others
 let changesWantedFirst = "";
+// Or, with a page open, its own history: the newest, and the first
 function wantChangesShown() {
-  if (!LIVE?.compare || !isOpen("changesPanel")) return;
+  if (!LIVE?.compare) return;
+  if (mode === "replay") {
+    if (!isOpen("historyPanel") || !historyShown?.data.changes.length) return;
+    const ids = historyShown.data.changes.map((c) => c.id);
+    askFirst([...new Set([ids[0], ...ids.slice(-30).reverse()])], { path: historyShown.path, role: replay.target.role });
+    return;
+  }
+  if (!isOpen("changesPanel")) return;
   const list = $("changesList"), frame = list.parentElement.getBoundingClientRect();
   const ids = [...list.querySelectorAll(".change[data-id]")].filter((li) => { const r = li.getBoundingClientRect(); return r.bottom > frame.top && r.top < frame.bottom; }).map((li) => li.dataset.id);
-  const query = String(new URLSearchParams({ first: ids.join(","), role }));
+  askFirst(ids, { role });
+}
+function askFirst(ids, of) {
+  const query = String(new URLSearchParams({ first: ids.join(","), ...of }));
   if (!ids.length || query === changesWantedFirst) return;
   changesWantedFirst = query;
   fetch(`${LIVE.compare.url}?${query}`, { method: "POST", headers: { "X-Vibegarden-Compare": LIVE.compare.token } }).catch(() => {});
@@ -94,17 +108,29 @@ function changedActions(change, sides) {
     box.append(say);
     return box;
   }
+  if (sides.some((s) => s.packages)) {
+    box.append(el("p", "changed-message", CHANGED_WORDS.packages), button("Install them and open", () => { packagesWanted = true; reopenChanged(change); }));
+    return box;
+  }
   if (!sides.some((s) => s.retry)) return null;
   box.append(button("Try again", () => reopenChanged(change)));
   return box;
 }
+// The person asked for old versions' own packages, on one of them
+let packagesWanted = false;
+// The comparison being asked for: let go of once another page or change shows
+let changedAsk = null, changedAsked = 0;
+function changedLeave() { changedAsk?.abort(); changedAsk = null; }
 function renderChangedPage() {
   const change = replay.change;
   $("sizes").hidden = true;
   $("url").textContent = change.path;
   markPoint(replay.steps[replay.i]);
+  markAsk(replay.steps[replay.i]);
   const view = $("view");
   if (view.firstElementChild === change.frame) return;
+  changedLeave();
+  const asking = changedAsk = new AbortController();
   const frame = el("div", "frame changed-page");
   change.frame = frame;
   showFrame(frame, view.firstElementChild);
@@ -115,7 +141,7 @@ function renderChangedPage() {
   const grid = el("div", "changed-grid");
   frame.append(...[changedBy(change)].filter(Boolean), message, grid);
   // One that is ready comes in before this would be read
-  setTimeout(() => { if (!message.textContent) message.textContent = "Opening both versions…"; }, 250);
+  setTimeout(() => { if (!message.textContent) message.textContent = packagesWanted ? CHANGED_WORDS.installing : CHANGED_WORDS.opening; }, 250);
   const user = journeyUser(graph.roles.find((r) => r.name === change.role) ?? { name: change.role });
   // The two frames at once, empty, for one that is still to be opened. Each
   // page takes its own's place as it comes in, then the outlines both
@@ -134,37 +160,68 @@ function renderChangedPage() {
     figures[name].replaceWith(figure);
     figures[name] = figure;
   };
-  const query = new URLSearchParams({ id: change.id, path: change.path, role: change.role });
-  askInParts(`${LIVE.compare.url}?${query}`, { "X-Vibegarden-Compare": LIVE.compare.token }, (part) => {
+  const query = new URLSearchParams({ id: change.id, path: change.path, role: change.role, ...(packagesWanted ? { packages: "1" } : {}) });
+  // Moving quickly from change to change asks only where the person stops
+  const quick = performance.now() - changedAsked < 700;
+  changedAsked = performance.now();
+  new Promise((go) => { if (quick) setTimeout(go, 260); else go(); }).then(() => (asking.signal.aborted ? new Promise(() => {}) : askInParts(`${LIVE.compare.url}?${query}`, { "X-Vibegarden-Compare": LIVE.compare.token }, (part) => {
     if (!frame.isConnected) return;
     for (const name of ["before", "after"]) if (part[name]) put(name, part[name], part.viewport);
     message.textContent = grid.querySelector(".waiting") ? CHANGED_WORDS.other : CHANGED_WORDS.looking;
-  })
+  }, asking.signal)))
     .then(({ ok, body }) => {
       if (!ok) throw new Error();
       const { before, after, viewport, boxes } = body, sides = { before, after };
       if (!frame.isConnected) return;
       // Its HTML came before, and stands
       const there = (side) => side.html || side.shown;
+      // What only moved is outlined where nothing else changed
+      const changes = boxes?.filter((b) => !b.moved) ?? [], lifted = changes.length ? changes : boxes ?? [];
       message.textContent = there(before) && there(after)
         ? boxes === null ? "The visible changes couldn’t be highlighted."
-          : boxes.length ? "Outlines show the visible changes." : "No visible changes in this view."
+          : !boxes.length ? "No visible changes in this view."
+            : !changes.length ? "Outlines show what moved. Nothing else changed in this view."
+              : `Outlines show the visible changes.${changes.length < boxes.length ? " Content that only moved isn’t outlined." : ""}`
         : "Both versions must open to highlight visible changes.";
       const actions = changedActions(change, [before, after]);
       if (actions) grid.before(actions);
       changedSay();
       for (const name of ["before", "after"]) {
         if (!sides[name].shown) put(name, sides[name], viewport);
-        const surface = figures[name].querySelector(".changed-surface");
-        for (const { x, y, w, h } of surface ? boxes ?? [] : []) {
-          const mark = el("span", "changed-mark");
-          mark.setAttribute("aria-hidden", "true");
-          Object.assign(mark.style, { left: `${x}px`, top: `${y}px`, width: `${w}px`, height: `${h}px` });
-          surface.append(mark);
-        }
+        const shownIn = figures[name].querySelector(".changed-window:not([aria-hidden])"), mine = lifted.filter((b) => !b.on || b.on === name);
+        // A side with none of its own is veiled too, so both compare alike
+        if (shownIn && lifted.length) shownIn.append(changeMarks(mine, viewport));
       }
     })
-    .catch(() => { message.textContent = "The historical pages couldn’t be opened."; grid.replaceChildren(); });
+    .catch(() => { if (asking.signal.aborted) return; message.textContent = "The historical pages couldn’t be opened.";
+      // The dev server restarted under it, say: the same question again
+      const box = el("div", "mend-do changed-do"), again = el("button", "copy mend-b primary", "Try again");
+      again.type = "button";
+      again.onclick = () => reopenChanged(change);
+      box.append(again);
+      grid.replaceWith(box);
+    });
+}
+// The changes lifted off the page: a veil over the rest, cut open round each
+// one, and an outline standing over it. Laid over the window and not in the
+// scaled page, so the lines are as fine at any size
+let changeVeils = 0;
+function changeMarks(boxes, viewport) {
+  const layer = el("div", "changed-marks"), id = `changedVeil${changeVeils++}`;
+  layer.setAttribute("aria-hidden", "true");
+  const svg = (name, attributes = {}) => { const e = document.createElementNS("http://www.w3.org/2000/svg", name); for (const [k, v] of Object.entries(attributes)) e.setAttribute(k, v); return e; };
+  const veil = svg("svg", { class: "changed-veil" }), mask = svg("mask", { id, maskUnits: "userSpaceOnUse", x: 0, y: 0, width: "100%", height: "100%" });
+  mask.append(svg("rect", { width: "100%", height: "100%", fill: "#fff" }));
+  veil.append(mask, svg("rect", { class: "changed-dim", width: "100%", height: "100%", mask: `url(#${id})` }));
+  layer.append(veil);
+  for (const { x, y, w, h } of boxes) {
+    const mark = el("span", "changed-mark"), hole = svg("rect", { class: "changed-hole" });
+    const place = { "--l": x / viewport.width, "--t": y / viewport.height, "--r": 1 - (x + w) / viewport.width, "--b": 1 - (y + h) / viewport.height };
+    for (const [k, v] of Object.entries(place)) for (const e of [mark, hole]) e.style.setProperty(k, `${v * 100}%`);
+    mask.append(hole);
+    layer.append(mark);
+  }
+  return layer;
 }
 function changeSide(label, side, viewport, user) {
   const figure = el("figure", "changed-side");
@@ -200,7 +257,7 @@ function changeSide(label, side, viewport, user) {
 
 // Which change this is: who made it and when, its words, and its other pages
 function changedBy({ id, path }) {
-  const c = graph.changes?.find((x) => x.id === id);
+  const c = changeById(id);
   if (!c) return null;
   const box = el("div", "changed-by"), top = el("p", "changed-who"), ago = el("span", "ago", agoText(c.at));
   ago.dataset.at = c.at;
@@ -211,11 +268,21 @@ function changedBy({ id, path }) {
   words.title = words.textContent;
   box.append(makerMark(makerOf(c)), top, words);
   if (changedPages(c).length > 1) {
-    const chips = el("div", "change-chips");
-    for (const other of changedPages(c)) {
+    // This page first. A change to something every page shows names a few,
+    // and the rest when asked
+    const paths = [path, ...changedPages(c).filter((other) => other !== path)], chips = el("div", "change-chips");
+    const chipOf = (other) => {
       const chip = pageChip(c, other);
       if (other === path) chip.setAttribute("aria-current", "page");
-      chips.append(chip);
+      return chip;
+    };
+    const shown = paths.length <= CHIPS + 2 ? paths.length : CHIPS + 1;
+    chips.append(...paths.slice(0, shown).map(chipOf));
+    if (shown < paths.length) {
+      const more = el("button", "change-chip change-more", `${paths.length - shown} more pages`);
+      more.type = "button";
+      more.onclick = () => { const rest = paths.slice(shown).map(chipOf); more.replaceWith(...rest); rest[0].focus(); };
+      chips.append(more);
     }
     box.append(chips);
   }

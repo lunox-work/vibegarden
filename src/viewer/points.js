@@ -43,7 +43,7 @@ function fillPoint(n) {
   // Hidden pages are part of the shape alone until their view shows them.
   b.hidden = hushed(n);
   for (const s of ["observed", "source-only", "blocked"]) b.classList.toggle(s, p.status === s);
-  b.setAttribute("aria-label", [p.label, p.path, p.status === "observed" ? null : `Pending, ${PAGE_SENTENCE[p.status].toLowerCase()}`].filter(Boolean).join(", "));
+  b.setAttribute("aria-label", [p.label, p.path, pendingText(p)].filter(Boolean).join(", "));
   const words = `${p.label}\u0000${p.status}\u0000${p.path}`;
   if (b.dataset.words === words) return;
   b.dataset.words = words;

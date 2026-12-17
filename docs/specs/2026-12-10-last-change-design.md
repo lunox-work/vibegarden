@@ -6,6 +6,8 @@ Since then: tried on a Lovable export through the lab's history index, which run
 
 Since then: on 2026-12-12 the Agent tab became a box at the foot of a page's Details ([the stash](../../stash/README.md)); **What changed** there lists the page's code change and the change behind it, and no test events.
 
+Since then: on 2026-12-17 the Details panel was removed; what changed on a page is its [History](2026-12-16-page-history-design.md).
+
 ## Problem
 
 A vibecoder asks an agent (Claude Code, Lovable, Cursor) for changes all day and loses track of what moved. The garden shows which pages work, but not which of them were touched a minute ago and which have sat still for weeks. The answer is already on disk, in git. Reading it costs no tokens and no network.

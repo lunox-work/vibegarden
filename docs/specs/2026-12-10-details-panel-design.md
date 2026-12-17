@@ -6,6 +6,8 @@ Since then: the CLI's summary names tests by the same sentence (`shownTest`, the
 
 Since then: on 2026-12-12 tests, behaviours and the end-on view were set aside ([the stash](../../stash/README.md)). Details shows a page alone, without tabs: its name, whether the browser opened it, what to do next, its last change, and one box for the agent (**Address**, **Where it is in the code**, **What changed**).
 
+Since then: on 2026-12-17 the Details panel was removed, and what changed became the page's [History](2026-12-16-page-history-design.md).
+
 ## Problem
 
 Details sat open beside every replay and spoke a tester's language: tests by the names written in test files, a **Behaviours** tab most people never opened, and an **Agent** tab of raw facts ("Page type: static", "Needs tests for: happy", "Code src/routes/pricing.tsx:12"). A vibecoder wants to watch the page, see whether it works, and hand anything technical to their coding agent.

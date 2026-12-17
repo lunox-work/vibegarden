@@ -97,6 +97,8 @@ export function createHost({
   garden ??= createGarden({ repo, app, out, appUrl, timings: tooling, ...(preview ? { pictures: false, prompts: false, behavior: false } : {}) });
   const changeHtml = !preview && out && garden.historyDone ? createChangeHtml({
     repo, app, out, history: () => garden.historyDone(),
+    // A commit inside a merge, on a page's own history alone
+    find: (id) => garden.pageHistories?.entry(id) ?? null,
     // The sign-in the garden's own pictures of that user are taken with
     signin: async (who) => {
       const file = (await savedRoles(repo)).find((s) => s.name === who)?.storageState, at = file && await garden.appAddress?.();
@@ -251,6 +253,7 @@ export function createHost({
     const devAction = devTools && /^\/dev\/([a-z]+)$/.exec(rest)?.[1];
     if (devAction) return { type: "dev", action: devAction, method };
     if (behavior && rest === "/behavior") return method === "POST" ? { type: "behavior" } : { type: "not-allowed" };
+    if (garden.pageHistories && rest === "/history") return method === "GET" ? { type: "history" } : { type: "not-allowed" };
     if (changeHtml && rest === "/compare") return method === "POST" ? { type: "change-html" } : { type: "not-allowed" };
     if (rest === "/parts" && frames) return method === "POST" ? { type: "parts" } : { type: "not-allowed" };
     const mendAction = mend && /^\/mend\/(signin|retry|cancel)$/.exec(rest)?.[1];
@@ -282,7 +285,7 @@ export function createHost({
     try { const u = new URL(at); return u.port || (u.protocol === "https:" ? "443" : "80"); } catch { return null; }
   };
   const page = async () => renderHtml((await Promise.all([firstGraph(), trafficReady]))[0], {
-    traffic, live: { events: `${BASE}/events`, media: `${BASE}/media/`, ...(behavior ? { behavior: { url: `${BASE}/behavior`, ...(behaviorEnabled() ? { token: behavior.token } : {}) } } : {}), ...(changeHtml ? { compare: { url: `${BASE}/compare`, token: changeHtml.token } } : {}), ...(frames ? { frame: `${BASE}/frame`, parts: `${BASE}/parts` } : {}), ...(agents ? { agents: { url: `${BASE}/agent`, token: agents.token } } : {}), ...(mend ? { mend: { url: `${BASE}/mend/`, token: mend.token, header: MEND_HEADER } } : {}), ...(take ? { take: { url: `${BASE}/signin/`, token: take.token, header: TAKE_HEADER, appPort: await appPort() } } : {}), ...(dev ? { dev: dev.id } : {}), ...(devTools ? { devTools: { url: `${BASE}/dev/`, token: devTools.token, header: DEV_HEADER, lab: devTools.lab } } : {}) },
+    traffic, live: { events: `${BASE}/events`, media: `${BASE}/media/`, ...(garden.pageHistories ? { history: `${BASE}/history` } : {}), ...(behavior ? { behavior: { url: `${BASE}/behavior`, ...(behaviorEnabled() ? { token: behavior.token } : {}) } } : {}), ...(changeHtml ? { compare: { url: `${BASE}/compare`, token: changeHtml.token } } : {}), ...(frames ? { frame: `${BASE}/frame`, parts: `${BASE}/parts` } : {}), ...(agents ? { agents: { url: `${BASE}/agent`, token: agents.token } } : {}), ...(mend ? { mend: { url: `${BASE}/mend/`, token: mend.token, header: MEND_HEADER } } : {}), ...(take ? { take: { url: `${BASE}/signin/`, token: take.token, header: TAKE_HEADER, appPort: await appPort() } } : {}), ...(dev ? { dev: dev.id } : {}), ...(devTools ? { devTools: { url: `${BASE}/dev/`, token: devTools.token, header: DEV_HEADER, lab: devTools.lab } } : {}) },
   });
   // Answers at once, even while the garden is still growing
   // While a sign-in is wanted, where the bubble hands this browser's over:
@@ -307,6 +310,9 @@ export function createHost({
     if (!preview && ["page", "bubble", "events"].includes(decision.type)) garden.appAt?.(origin);
   };
 
+  // One page's history (page-history.mjs), asked for when the page is opened
+  const historyBody = async (url) => JSON.stringify(await garden.pageHistories.page(url.searchParams.get("path") ?? ""));
+
   // Node's http: Vite's dev server, the proxy. Returns false when the path
   // isn't Vibegarden's, so the request goes on to the app
   function handleNode(req, res) {
@@ -329,7 +335,11 @@ export function createHost({
       return true;
     }
     if (decision.type === "change-html") {
-      answerNode(req, res, (onPart) => changeHtml.compare({ header: req.headers["x-vibegarden-compare"], search: url.searchParams, graph: garden.graph, onPart }));
+      answerNode(req, res, (onPart, gone) => changeHtml.compare({ header: req.headers["x-vibegarden-compare"], search: url.searchParams, graph: garden.graph, onPart, gone }));
+      return true;
+    }
+    if (decision.type === "history") {
+      historyBody(url).then((body) => send(200, "application/json; charset=utf-8", body), () => send(500, "application/json; charset=utf-8", "{}"));
       return true;
     }
     if (decision.type === "dev") {
@@ -423,7 +433,11 @@ export function createHost({
       return answerWeb(request, (onPart) => behavior.respond({ header: request.headers.get("x-vibegarden-behavior"), search: url.searchParams, onPart }));
     }
     if (decision.type === "change-html") {
-      return answerWeb(request, (onPart) => changeHtml.compare({ header: request.headers.get("x-vibegarden-compare"), search: url.searchParams, graph: garden.graph, onPart }));
+      return answerWeb(request, (onPart, gone) => changeHtml.compare({ header: request.headers.get("x-vibegarden-compare"), search: url.searchParams, graph: garden.graph, onPart, gone }));
+    }
+    if (decision.type === "history") {
+      const body = await historyBody(url).catch(() => null);
+      return new Response(head ? null : body ?? "{}", { status: body ? 200 : 500, headers: headers("application/json; charset=utf-8") });
     }
     if (decision.type === "dev") {
       const { status, body } = await devTools.respond({ method: request.method, action: decision.action, header: (name) => request.headers.get(name) }).catch((error) => ({ status: 500, body: { ok: false, message: error.message } }));

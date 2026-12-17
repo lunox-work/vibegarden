@@ -68,6 +68,34 @@ export function whatChanged(files, { owned, parts, calls }) {
   return { pages, shared, parts: partsChanged, pagesBehind, byPage };
 }
 
+// What whatChanged goes by, from a scan: each page's files, the backend parts
+// and which of them each page calls. Null without one; read once for each
+const rulesKept = new WeakMap();
+export function rulesOf(scan) {
+  if (!scan?.ctx) return Promise.resolve(null);
+  if (!rulesKept.has(scan)) rulesKept.set(scan, readRules(scan));
+  return rulesKept.get(scan);
+}
+async function readRules(scan) {
+  const owned = await pageFiles(scan.ctx, scan.routes, scan.app ? `${scan.app}/` : "");
+  const parts = await backendParts(scan.ctx, owned.reached);
+  return { owned, parts, calls: await pageParts(scan.ctx, owned, parts) };
+}
+
+// A commit as a change: files, its share of them; meaning, whatChanged's of
+// those; commits, the ones a merge brought in
+export function commitEntry({ sha, at, subject, title = null, by, commits, files, meaning, remote }) {
+  const said = title ?? subject;
+  const [label, labelFrom] = said && !SAYS_NOTHING.test(said) ? [said, "subject"] : [labelOf({ ...meaning, files: files.map((f) => f.path) }), "files"];
+  const url = commitUrl(remote, sha), sum = (k) => files.reduce((n, f) => n + f[k], 0);
+  return {
+    id: `commit:${sha}`, kind: "commit", at: new Date(at).toISOString(), label, labelFrom,
+    added: sum("added"), removed: sum("removed"), files,
+    ...(commits ? { commits } : {}), by, subject, ...(url ? { url } : {}),
+    ...meaning, recipe: { commit: sha },
+  };
+}
+
 // ---- git
 
 // The current branch's first-parent steps that touch the app, oldest
@@ -264,12 +292,7 @@ export async function buildChanges({ app, scan, dir }) {
   }
 
   // Pages and parts, with today's scan
-  let rules = null;
-  if (scan?.ctx) {
-    const owned = await pageFiles(scan.ctx, scan.routes, scan.app ? `${scan.app}/` : "");
-    const parts = await backendParts(scan.ctx, owned.reached);
-    rules = { owned, parts, calls: await pageParts(scan.ctx, owned, parts) };
-  }
+  const rules = await rulesOf(scan);
   const meaning = (paths) => (rules ? whatChanged(paths, rules) : { pages: [], shared: [], parts: [], pagesBehind: [], byPage: {} });
 
   // A turn's recipe: a base step holding what it started from, directly or
@@ -328,15 +351,7 @@ export async function buildChanges({ app, scan, dir }) {
   const committed = steps.flatMap((s) => {
     const files = s.files.filter((f) => !landed.get(s.sha).has(f.path));
     if (!files.length) return [];
-    const m = meaning(files.map((f) => f.path));
-    const said = s.title ?? s.subject;
-    const [label, labelFrom] = said && !SAYS_NOTHING.test(said) ? [said, "subject"] : [labelOf({ ...m, files: files.map((f) => f.path) }), "files"];
-    return [{
-      id: `commit:${s.sha}`, kind: "commit", at: new Date(s.at).toISOString(), label, labelFrom,
-      added: sum(files, "added"), removed: sum(files, "removed"), files,
-      ...(s.commits ? { commits: s.commits } : {}), by: s.by, subject: s.subject, ...(commitUrl(remote, s.sha) ? { url: commitUrl(remote, s.sha) } : {}),
-      ...m, recipe: { commit: s.sha },
-    }];
+    return [commitEntry({ ...s, files, meaning: meaning(files.map((f) => f.path)), remote })];
   });
   const changes = [...prompted, ...committed];
   // Newest first; commits made in the same second in git's order
