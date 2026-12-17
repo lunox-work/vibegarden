@@ -2,9 +2,10 @@
 // Why a page is pending and what to do about it, in plain words: in the
 // page's own frame when it is open (page.js) and on its label (points.js)
 // "Pending, couldn’t get in": on its label, and beside its title when open,
-// where the live app may cover its frame. Null for a page that was opened
+// where the live app may cover its frame. Null for a page that was opened.
+// A page with a sketch (page.js) was opened, but with a demo login only
 const PENDING_WHY = { "source-only": "found in the code, never opened", blocked: "couldn’t get in" };
-const pendingText = (p) => (p.status === "observed" ? null : `Pending, ${PENDING_WHY[p.status] ?? p.status}`);
+const pendingText = (p) => (p.status === "observed" ? null : `Pending, ${sketchOf(p) ? "opened only with a demo login" : PENDING_WHY[p.status] ?? p.status}`);
 
 // What to do about a pending page, in one line under why it is pending: a
 // command to run, or what to ask the agent for. Null when nothing is. The

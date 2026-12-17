@@ -43,12 +43,15 @@ test("a page with a sketch opens on it, said for what it is, and stays pending",
 
   // A saved file has no sign-in to offer: under the line, what would show it
   assert.match(await view.locator("#view .frame .sketch-note .next").textContent(), /^Next: Sign in once with vibegarden signin admin/);
-  assert.match(await view.locator('.pt[aria-label^="Dashboard,"]').first().getAttribute("aria-label"), /Pending/);
+  // Beside its title and on its point: pending, and how it was seen, not "never opened"
+  assert.equal(await view.locator("#replayPending").textContent(), "Pending, opened only with a demo login");
+  assert.equal(await view.locator('.pt[aria-label^="Dashboard,"]').first().getAttribute("aria-label"), "Dashboard, /dashboard, Pending, opened only with a demo login");
 
   // Another of Admin's pages has no sketch: its note, as before
   await view.goto(`${pathToFileURL(file).href}#open=${encodeURIComponent("p:admin:/settings")}`);
   await view.locator("#view .noshot").waitFor();
   assert.equal(await view.locator("#view .frame.sketched").count(), 0);
+  assert.equal(await view.locator("#replayPending").textContent(), "Pending, found in the code, never opened");
 
   // No leaves for a sketch: leaves are a page observed with a browser
   // picture (pictured, src/viewer/model.js), and a sketch is neither
