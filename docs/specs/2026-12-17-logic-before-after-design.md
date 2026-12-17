@@ -19,8 +19,9 @@ The code is open, in place of the cards, where the value isn't plain: a pattern,
 
 ### Where
 
-- **Over a page's Before and After**, where the rules stand now. Behaviour first, as the stronger evidence, then each rule in its own way.
-- **In the card of the change**, at rest the one line it has now. Opened, each rule has its small cards or a small frame with its pin; the full size is on the page.
+- **Over a page's Before and After**, where the rules stand now, each in its own way.
+- **Behaviour** stays in the card of the change, above its rules, as the stronger evidence. An example's view draws into one place at a time, so it isn't over the page too.
+- **In the card of the change**, at rest the one line it has now. Opened, each rule has its cards and its code: the card has no pictures to pin it on.
 
 ### Pins say where they come from
 

@@ -102,14 +102,27 @@ function logicValue(value, observation) {
   return label ?? (typeof raw === "string" ? (raw || "Empty text") : JSON.stringify(raw));
 }
 
-function logicSide(outcome, name, observe, { status, indices }) {
-  const side = el("div", "logic-side");
-  side.append(el("h4", "logic-side-name", name));
+// One side's outcome as a frame, like a page's: its response status on it,
+// the values that differ from the other side large, the rest quiet under
+// them (docs/specs/2026-12-17-logic-before-after-design.md). status: the
+// status differs, or there is nothing else to show. indices: the values to
+// show large; quiet: the rest
+function logicSide(outcome, name, observe, { status, indices, quiet = [] }) {
+  const side = el("figure", "logic-side"), caption = el("figcaption", "logic-side-name", name);
+  side.append(caption);
   if (outcome.state !== "ready") { side.append(el("p", "logic-small", outcome.reason)); return side; }
-  const list = el("dl", "logic-values");
-  if (status) list.append(el("dt", null, "Response status"), el("dd", null, String(outcome.status)));
-  for (const i of indices) list.append(el("dt", null, observe[i].title), el("dd", null, logicValue(outcome.values[i], observe[i])));
-  side.append(list);
+  const chip = el("span", "logic-status", `Status ${outcome.status}`);
+  chip.dataset.band = String(outcome.status).slice(0, 1);
+  if (status) chip.dataset.changed = "";
+  caption.append(chip);
+  const values = (list, cls) => {
+    if (!list.length) return;
+    const box = el("dl", cls);
+    for (const i of list) box.append(el("dt", null, observe[i].title), el("dd", null, logicValue(outcome.values[i], observe[i])));
+    side.append(box);
+  };
+  values(indices, "logic-values");
+  values(quiet, "logic-values logic-quiet");
   return side;
 }
 
@@ -173,14 +186,15 @@ function renderLogic(view) {
     const observe = data.example.observe;
     const changed = data.state === "changed";
     const status = !observe.length || data.before.status !== data.after.status;
-    const indices = observe.map((_, i) => i).filter((i) => !changed || JSON.stringify(data.before.values[i]) !== JSON.stringify(data.after.values[i]));
+    const differs = (i) => JSON.stringify(data.before.values[i]) !== JSON.stringify(data.after.values[i]);
+    const indices = observe.map((_, i) => i).filter((i) => !changed || differs(i)), quiet = changed ? observe.map((_, i) => i).filter((i) => !differs(i)) : [];
     const heading = el("p", "logic-verdict", logicStatus(data)), pair = el("div", "logic-pair");
     heading.dataset.verdict = data.state;
     if (view.shown !== data.example.id) for (const part of [heading, pair]) part.classList.add("logic-in");
     view.shown = data.example.id;
     const example = el("p", "logic-example", data.example.title);
     example.tabIndex = -1;
-    pair.append(logicSide(data.before, "Before", observe, { status, indices }), logicSide(data.after, "After", observe, { status, indices }));
+    pair.append(logicSide(data.before, "Before", observe, { status, indices, quiet }), logicSide(data.after, "After", observe, { status, indices, quiet }));
     box.append(heading, example, pair);
     const { same, unavailable, changed: count } = data.counts;
     if (same + unavailable + count > 1 && (count || unavailable)) {

@@ -1363,11 +1363,21 @@ button.dev-user-head{cursor:pointer}
 .logic-example,.logic-small{margin:3px 0;color:var(--muted);font-size:11.5px;overflow-wrap:anywhere}
 .logic-example{margin-bottom:6px;color:var(--ink-2)}
 .logic-pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px}
-.logic-side{min-width:0;padding:7px;border:1px solid var(--line);border-radius:7px;background:var(--field);overflow-wrap:anywhere}
-.logic-values{margin:4px 0 0;font-size:11.5px}
+/* Each side's outcome as a frame, like a page's: its status on it, what
+   differs large, the rest quiet */
+.logic-side{min-width:0;margin:0;padding:7px 9px 9px;border:1px solid var(--line);border-radius:8px;background:var(--field);overflow-wrap:anywhere}
+.logic-side > .logic-side-name{display:flex;flex-wrap:wrap;gap:4px 6px;align-items:center;justify-content:space-between;color:var(--muted);font-size:11px;letter-spacing:.02em}
+.logic-status{padding:1px 6px;border-radius:999px;background:var(--chip);color:var(--ink-2);font-size:10.5px;font-weight:600;letter-spacing:0;font-variant-numeric:tabular-nums}
+.logic-status[data-changed][data-band="2"]{background:var(--done-bg);color:var(--green-ink)}
+.logic-status[data-changed]:is([data-band="4"],[data-band="5"]){background:var(--broke-bg);color:var(--red-ink)}
+.logic-values{margin:5px 0 0;font-size:11.5px}
 .logic-values dt{color:var(--muted)}
-.logic-values dd{margin:0 0 3px;color:var(--ink);white-space:pre-wrap}
+.logic-values dd{margin:0 0 4px;color:var(--ink);font-size:16px;font-weight:650;line-height:1.25;white-space:pre-wrap}
+.logic-pair .logic-side:first-child .logic-values:not(.logic-quiet) dd{color:var(--ink-2);font-weight:500}
 .logic-values dd:last-child{margin-bottom:0}
+.logic-values.logic-quiet{margin-top:6px;padding-top:5px;border-top:1px dashed var(--line)}
+.logic-values.logic-quiet dd{color:var(--muted);font-size:11.5px;font-weight:400}
+.logic-kept .logic-values dd{font-size:12.5px;font-weight:500}
 .logic-actions{display:flex;flex-wrap:wrap;gap:4px;margin:6px 0 4px}
 .logic-button.history-button{margin:0;padding:4px 7px;font-size:11.5px;text-align:left}
 .logic-choose{position:relative}
