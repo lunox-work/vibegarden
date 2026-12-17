@@ -74,7 +74,7 @@ npm run preview     # the sample graph as out/preview/sample.html, for checking 
 
 Test files that need a throwaway folder of files make it with `tempFolder` from `test/fixtures/folder.mjs`.
 
-During a small edit, review the diff and check the affected behavior directly when needed. Run a relevant test file with `node --test test/<name>.test.mjs` or open the sample preview for the affected viewer states. The Git hooks and CI handle the routine suite runs.
+During a small edit, review the diff and check the affected behavior directly when needed. Run a relevant test file with `node --test test/<name>.test.mjs` or open the sample preview for the affected viewer states. The npm scripts load `test/fixtures/own-sessions.mjs` first, as does any test file that imports `test/fixtures/folder.mjs`, so saved sign-ins and the owner files of `homeName` go to a temporary folder; for another file alone, add `--import ./test/fixtures/own-sessions.mjs`. The Git hooks and CI handle the routine suite runs.
 
 `npm test` takes three test files at a time, as CI's machines do: more at once only crowds the browsers, and takes as long. It fails any test that runs over three minutes, so a wait that never ends shows up as that test failing rather than a run that never finishes. `test/render.test.mjs`, by far the longest file, runs four of its tests at once (each has its own browser); more starve each other's animations past their waits. A check that something is gone uses `page.evaluate` or `.count()`: a locator's `evaluate` waits Playwright's 30 seconds for an element that isn't there.
 

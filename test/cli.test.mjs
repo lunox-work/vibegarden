@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { mkdtemp, mkdir, writeFile, chmod, readdir, readFile, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { spawn } from "node:child_process";
 import { HELP, USAGE, main, outFor, parseArgs, runJson, setAsideText, shouldOpen, summaryLines, wantsLive } from "../src/cli.mjs";
 import { defaultOut, suitePaths } from "../src/suite-paths.mjs";
@@ -247,6 +247,33 @@ test("listening ports are read from lsof and ss, loopback and every interface on
   assert.deepEqual(parseSs('LISTEN 0 511 127.0.0.1:5173 0.0.0.0:* users:(("node",pid=42,fd=20))\nLISTEN 0 4096 [::]:8080 [::]:*\nLISTEN 0 5 10.0.0.2:22 0.0.0.0:* users:(("sshd",pid=1,fd=3))\n'),
     [{ pid: 42, port: 5173 }]);
   assert.deepEqual([...parseCwds("p42\nfcwd\nn/home/me/app\np7\nfcwd\nn/\n")], [[42, "/home/me/app"], [7, "/"]]);
+});
+
+test("two projects in folders of the same name keep their own output and sign-in folders; the first keeps the plain name, and a moved one keeps its own", async (t) => {
+  const { homeName } = await import("../src/suite-paths.mjs");
+  const { sessionsDir, profileDir } = await import("../src/signin.mjs");
+  const temp = await realpath(await mkdtemp(join(tmpdir(), "vibegarden-names-")));
+  const before = process.env.VIBEGARDEN_SESSIONS;
+  process.env.VIBEGARDEN_SESSIONS = join(temp, "sessions");
+  t.after(async () => { if (before === undefined) delete process.env.VIBEGARDEN_SESSIONS; else process.env.VIBEGARDEN_SESSIONS = before; await rm(temp, { recursive: true, force: true }); });
+  const name = `shop${process.pid}`;
+  const first = join(temp, "work", name), second = join(temp, "clients", name);
+  for (const dir of [first, second]) await mkdir(dir, { recursive: true });
+  assert.equal(homeName(first), name);
+  assert.match(homeName(second), new RegExp(`^${name}-[0-9a-f]{8}$`));
+  assert.equal(homeName(second), homeName(second), "the same name each time");
+  assert.notEqual(defaultOut(first), defaultOut(second));
+  assert.equal(basename(defaultOut(second)), homeName(second));
+  assert.equal(sessionsDir(second), join(temp, "sessions", homeName(second)));
+  assert.equal(profileDir(second), join(temp, "sessions", ".chrome", homeName(second)));
+  assert.equal(sessionsDir(first), join(temp, "sessions", name));
+  assert.match(defaultOut(second, "apps/web"), new RegExp(`${homeName(second)}-apps-web$`));
+  // A project whose folder is gone leaves the name to the next
+  const moved = join(temp, "moved", `cafe${process.pid}`), gone = join(temp, "old", `cafe${process.pid}`);
+  await mkdir(moved, { recursive: true });
+  await mkdir(join(temp, "sessions", ".owners"), { recursive: true });
+  await writeFile(join(temp, "sessions", ".owners", `cafe${process.pid}`), `${gone}\n`);
+  assert.equal(homeName(moved), `cafe${process.pid}`);
 });
 
 test("signin names a journey; every saved sign-in becomes one, and the role config wins", async (t) => {

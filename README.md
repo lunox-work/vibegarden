@@ -215,7 +215,7 @@ Progress goes to stderr and the summary to stdout, so piping the summary keeps i
 | `--json` | Print the run as JSON instead of the summary: the tree's path, the journeys, and each page with its name, journey, status and when it last changed. Opens nothing |
 | `--live` | Keep the live garden running even when no dev server answers |
 | `--port N` | The live garden's port (5199) |
-| `--out <dir>` | Write somewhere other than `~/.vibegarden/<repo>` |
+| `--out <dir>` | Write somewhere other than `~/.vibegarden/<repo>` (`<repo>-1a2b3c4d` when another project in a folder of the same name had it first) |
 | `--app <dir>` | In a monorepo, the app to read. By default, the first workspace with a router (Next.js, React Router, Remix, TanStack, SvelteKit, Nuxt, Astro, Vue Router) |
 | `--config <roles.json>` | Journeys beyond the ones found in the code |
 

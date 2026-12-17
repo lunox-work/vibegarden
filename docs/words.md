@@ -4,7 +4,7 @@ Every piece of text a person reads, in the viewer, the CLI's summary and the ski
 
 | In the data | Shown as | Notes |
 |---|---|---|
-| product | **Vibegarden** | The command is `vibegarden`, with the verbs `signin`, `init` and `traffic`, each run in the app's folder. The app's folder is `.vibegarden/`, output goes to `~/.vibegarden/<repo>` (`~/.vibegarden/<repo>-apps-web` for an app below a monorepo's root), saved sign-ins to `~/.vibegarden/.sessions/<repo>`, the Chrome window's own profile to `~/.vibegarden/.sessions/.chrome/<repo>` |
+| product | **Vibegarden** | The command is `vibegarden`, with the verbs `signin`, `init` and `traffic`, each run in the app's folder. The app's folder is `.vibegarden/`, output goes to `~/.vibegarden/<repo>` (`~/.vibegarden/<repo>-apps-web` for an app below a monorepo's root; `<repo>-1a2b3c4d`, here and for its sign-ins, when another project in a folder of the same name had it first), saved sign-ins to `~/.vibegarden/.sessions/<repo>`, the Chrome window's own profile to `~/.vibegarden/.sessions/.chrome/<repo>` |
 | help | "Vibegarden draws a web app's pages as the branches of a tree, with a picture of each and when it last changed.", then each command with what it does, then the options | `vibegarden --help` and `vibegarden help` (`HELP` in `src/cli.mjs`); each command's own `--help` prints its usage line |
 | summary | "Vibegarden: /home/me/.vibegarden/my-app/index.html", "Journeys: Visitor · Member: Signed in, Owner" | A bare `vibegarden`'s lines on stdout (`summaryLines`); `--json` gives `tree`, `guessed`, `journeys` and `pages` |
 | page count | "13 pages", "1 page" | The footer, and the bubble's line under its heading. A page in two journeys is one page |

@@ -1,12 +1,51 @@
 // Where an app's files are: its suite in the app, its output outside it
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
 
-// The output folder: named after the repository, and for an app below its
-// root after the app's place in it too (shop-apps-web), so two apps in one
-// monorepo keep their pictures apart
-export const defaultOut = (repo, app = null) => join(homedir(), ".vibegarden", basename(resolve(repo)) + (app ? `-${app.split(/[\\/]+/).filter(Boolean).join("-")}` : ""));
+// Where the saved sign-ins are kept (src/signin.mjs). The dot keeps it apart
+// from output folders, which are ~/.vibegarden/<name>
+export const sessionsRoot = () => (process.env.VIBEGARDEN_SESSIONS ? resolve(process.env.VIBEGARDEN_SESSIONS) : join(homedir(), ".vibegarden", ".sessions"));
+
+// The name a project's output folder, saved sign-ins and sign-in profile go
+// by: its folder's name, or for a second project in a folder of the same
+// name, that name and 8 hex of its own real path (shop-1a2b3c4d). Which
+// project has the plain name is kept in <sessions>/.owners/<name>; the
+// first to use a name keeps it, and one whose folder is gone leaves it to
+// the next. Looked at once a project in each process, so the three agree.
+// Spec: docs/specs/2026-12-17-own-folders-design.md
+const homeNames = new Map();
+export function homeName(repo) {
+  const base = basename(resolve(repo));
+  let real;
+  try { real = realpathSync(resolve(repo)); } catch { real = resolve(repo); }
+  const owners = join(sessionsRoot(), ".owners"), key = `${owners}\0${real}`;
+  if (!homeNames.has(key)) homeNames.set(key, nameFor(owners, base, real));
+  return homeNames.get(key);
+}
+function nameFor(owners, base, real) {
+  const file = join(owners, base), own = `${base}-${createHash("sha256").update(real).digest("hex").slice(0, 8)}`;
+  // Twice: two projects claiming a name at once, one finds the other's
+  for (let tries = 0; tries < 2; tries++) {
+    let owner = null;
+    try { owner = readFileSync(file, "utf8").trim(); } catch (error) { if (error.code !== "ENOENT") return base; }
+    if (owner === real) return base;
+    if (owner && existsSync(owner)) return own;
+    try {
+      mkdirSync(owners, { recursive: true, mode: 0o700 });
+      writeFileSync(file, `${real}\n`, { flag: owner ? "w" : "wx", mode: 0o600 });
+      return base;
+    } catch (error) { if (error.code !== "EEXIST") return base; }
+  }
+  return base;
+}
+
+// The output folder: named for the project (homeName), and for an app below
+// its root after the app's place in it too (shop-apps-web), so two apps in
+// one monorepo keep their pictures apart
+export const defaultOut = (repo, app = null) => join(homedir(), ".vibegarden", homeName(repo) + (app ? `-${app.split(/[\\/]+/).filter(Boolean).join("-")}` : ""));
 // The output folder of the app a folder holds, as the scan picks it (a
 // monorepo's root reads its first web workspace): the CLI and every live
 // host name it so, whichever folder they start in

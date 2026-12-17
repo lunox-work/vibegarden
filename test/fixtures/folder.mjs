@@ -2,6 +2,7 @@
 // when the test ends. A file's content is its text, or a value written as
 // JSON. The folder's real path comes back, so it matches what the code
 // under test resolves (macOS keeps its temp folder behind a link)
+import "./own-sessions.mjs";
 import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
