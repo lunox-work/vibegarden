@@ -406,6 +406,60 @@ test("a visitor sent to sign in is offered the page as its user; a sign-in that 
   assert.equal(await page.evaluate(() => vibegardenTest.role), "member");
 });
 
+// Three containers, one with more lines than it shows at first
+const GROUPS = [
+  { name: "Page", before: [0, 0, 1280, 3000], after: [0, 0, 1280, 3000], lines: [{ text: "Background colour changed", before: [[0, 0, 1280, 3000]], after: [[0, 0, 1280, 3000]] }] },
+  { name: "Plans", before: [100, 100, 600, 400], after: [100, 100, 600, 400], lines: [
+    { text: "“Trial” removed", before: [[120, 120, 200, 30]], after: [] }, { text: "Button “Buy” added", before: [], after: [[120, 2400, 200, 40]] },
+    ...["One", "Two", "Three", "Four", "Five", "Six"].map((name, i) => ({ text: `Text “${name}” moved up`, before: [[120, 160 + i * 20, 200, 20]], after: [[120, 180 + i * 20, 200, 20]] })),
+  ] },
+  ...Array.from({ length: 7 }, (_, i) => ({ name: `Card ${i}`, before: [0, 600, 100, 100], after: [0, 600, 100, 100], lines: [{ text: "Colour changed", before: [[0, 600, 100, 100]], after: [[0, 600, 100, 100]] }] })),
+];
+
+test("what changed stands in lines over the two pages, and a line lights its own places and goes to them", async (t) => {
+  const side = { as: "sketch", html: "<p>Page", height: 3000 };
+  const { page } = await viewer(t, () => ({ viewport: { width: 1280, height: 800 }, before: side, after: side, boxes: [{ x: 120, y: 120, w: 200, h: 30 }], groups: GROUPS, kind: "changed" }));
+  const frame = await openFirst(page, "guest"), said = frame.locator(".changed-said");
+  await frame.getByText("Click a change to go to it.").waitFor();
+  assert.deepEqual((await said.locator("h3").allInnerTexts()).slice(0, 3), ["Page", "Plans", "Card 0"]);
+  assert.equal(await said.locator("section").count(), 6);
+  // Removed on Before alone, added on After alone
+  const marks = (which, text) => frame.locator(".changed-side").nth(which).locator(`.changed-mark[data-said="${text}"]`).count();
+  assert.deepEqual([await marks(0, "1.0"), await marks(1, "1.0"), await marks(0, "1.1"), await marks(1, "1.1")], [1, 0, 0, 1]);
+  const seen = () => frame.locator(".changed-mark").evaluateAll((all) => all.filter((m) => getComputedStyle(m).opacity === "1").map((m) => m.dataset.said));
+  assert.ok(!(await seen()).includes("0.0"), "a mark of the whole page waits until it is pointed at");
+  // Five lines, then the rest
+  const plans = said.locator("section").nth(1);
+  assert.equal(await plans.locator(".changed-line").count(), 5);
+  await plans.getByRole("button", { name: "3 more" }).click();
+  assert.equal(await plans.locator(".changed-line").count(), 8);
+  await said.getByRole("button", { name: "3 more places" }).click();
+  assert.equal(await said.locator("section").count(), 9);
+  // A click goes to it, with its places alone lit
+  await plans.getByRole("button", { name: "Button “Buy” added" }).click();
+  await page.waitForFunction(() => { const m = document.querySelector(".changed-mark.lit").getBoundingClientRect(), f = document.querySelector(".changed-page").getBoundingClientRect(); return m.top > f.top && m.bottom < f.bottom; });
+  await page.waitForTimeout(250);
+  assert.deepEqual(await seen(), ["1.1"]);
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+});
+
+test("a change's card says what changed, once for the pages that say the same, with those pages folded under it", async (t) => {
+  const { changes, roles } = withChanges(sampleGraph()), paths = ["/", "/pricing", "/blog", "/docs", "/login"];
+  const one = { ...changes.find((x) => x.pages?.length), pages: paths, pagesBehind: [], byPage: Object.fromEntries(paths.map((p) => [p, { files: [] }])) };
+  const at = Object.fromEntries(roles.map((r) => [r.name, Object.fromEntries(paths.map((p) => [p, p === "/pricing" ? [0, 1] : [0]]))]));
+  const comparisons = { ...readyBut([one], roles, { going: false }), words: { [one.id]: { lines: [{ name: "Header", text: "link “Help” added" }, { name: "Page", text: "“Start” → “Try it free”" }], at } } };
+  const { page } = await viewer(t, () => shown, comparisons, { changes: [one] });
+  await page.evaluate(() => vibegardenTest.setRole("guest"));
+  if (!(await page.locator("#changesPanel").evaluate((p) => p.classList.contains("open")))) await page.locator("#changesToggle").click();
+  const card = page.locator("#changesList .change");
+  assert.equal(await card.locator(".change-said").innerText(), "Header, on 5 pages: link “Help” added");
+  // The one with something of its own, and the rest behind one button
+  assert.deepEqual(await card.locator(".change-chip").allInnerTexts(), ["Pricing", "4 more pages"]);
+  await card.locator(".change-more").click();
+  assert.deepEqual(await card.locator(".change-said").allInnerTexts(), ["Header, on 5 pages: link “Help” added", "Pricing: “Start” → “Try it free”"]);
+  assert.equal(await card.locator("button.change-chip").count(), 5);
+});
+
 test("each side of a comparison shows as it comes in, stays as it is, and the outlines come last, with nothing moved", async (t) => {
   const { page } = await viewer(t, () => shown);
   await page.evaluate(() => {

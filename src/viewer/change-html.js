@@ -11,6 +11,7 @@ const CHANGED_WORDS = {
   other: "Opening the other version…",
   looking: "Looking for what changed…",
   kind: { new: "New page", gone: "Page removed" },
+  said: (lines) => (lines ? "Click a change to go to it." : "Outlines show the visible changes."),
   same: "No visible changes: this page looks the same before and after.",
   unsure: "No visible changes seen. Some of this page couldn’t be seen, so a change there may be missing here.",
   as: { sketch: () => "Opened without a sign-in: the page as built, with none of your data.", visitor: () => "Opened as a visitor.", signin: (user) => `Opened with ${user}’s sign-in.` },
@@ -137,7 +138,7 @@ function renderChangedPage() {
   })
     .then(({ ok, body }) => {
       if (!ok) throw new Error();
-      const { before, after, viewport, boxes, alike, kind } = body, sides = { before, after };
+      const { before, after, viewport, boxes, groups, alike, kind } = body, sides = { before, after };
       if (!frame.isConnected) return;
       // Nothing to outline, known only now that both are in: no before and
       // after, only the page
@@ -153,22 +154,27 @@ function renderChangedPage() {
       const there = (side) => side.html || side.shown;
       message.textContent = CHANGED_WORDS.kind[kind] ?? (there(before) && there(after)
         ? boxes === null ? "The visible changes couldn’t be highlighted."
-          : boxes.length ? "Outlines show the visible changes." : "No visible changes in this view."
+          : boxes.length ? CHANGED_WORDS.said(!!groups) : "No visible changes in this view."
         : "Both versions must open to highlight visible changes.");
       const actions = changedActions(change, [before, after]);
       if (actions) grid.before(actions);
       changedSay();
+      const surfaces = {};
       for (const name of ["before", "after"]) {
         if (!sides[name].shown) put(name, sides[name], viewport);
-        const surface = figures[name].querySelector(".changed-surface");
-        for (const { x, y, w, h } of surface ? boxes ?? [] : []) {
-          const mark = el("span", "changed-mark");
-          mark.setAttribute("aria-hidden", "true");
-          Object.assign(mark.style, { left: `${x}px`, top: `${y}px`, width: `${w}px`, height: `${h}px` });
-          surface.append(mark);
-        }
+        surfaces[name] = figures[name].querySelector(".changed-surface");
       }
-      showFirstMark(frame);
+      // With no lines for them, the places alone
+      const areas = (boxes ?? []).map(({ x, y, w, h }) => [x, y, w, h]);
+      drawSaid(groups ?? [{ name: PAGE_NAME, lines: areas.map((box) => ({ before: [box], after: [box] })) }], surfaces);
+      if (groups) {
+        // What the person has scrolled to stays where it is
+        const high = frame.scrollHeight, panel = saidPanel(groups, frame);
+        grid.before(panel);
+        if (frame.scrollTop > 0) frame.scrollTop += frame.scrollHeight - high;
+      }
+      // The lines say where to go; with none, to the first place
+      if (!groups) showFirstMark(frame);
     })
     .catch(() => { message.textContent = "The historical pages couldn’t be opened."; grid.replaceChildren(); });
 }
@@ -177,11 +183,11 @@ function renderChangedPage() {
 function showFirstMark(frame) {
   // Once the windows have their scale
   requestAnimationFrame(() => requestAnimationFrame(() => {
-    const mark = frame.querySelector(".changed-mark");
+    const mark = [...frame.querySelectorAll(".changed-mark:not(.quiet)")].sort((a, b) => parseFloat(a.style.top) - parseFloat(b.style.top))[0];
     if (!mark || !frame.isConnected || frame.scrollTop > 0) return;
     const at = mark.getBoundingClientRect(), pane = frame.getBoundingClientRect();
     if (Math.min(at.bottom, at.top + 120) <= pane.bottom) return;
-    frame.scrollTo({ top: at.top - pane.top - pane.height / 4, behavior: matchMedia("(prefers-reduced-motion:reduce)").matches ? "auto" : "smooth" });
+    bringIntoView(frame, mark);
   }));
 }
 // signedIn: the side beside it has a line on how it was opened

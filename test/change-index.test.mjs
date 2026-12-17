@@ -47,8 +47,11 @@ test("the index takes every page of every change before it is opened, the same e
   }
   assert.deepEqual(told[0], { done: 0, total: 6 });
   const all = { "/": "ready", "/account": "ready", "/orders": "ready" };
-  assert.deepEqual(said.at(-1), { going: false, pages: { c: { guest: all, member: all } } });
-  assert.deepEqual(said[0], { going: true, pages: {} }, "nothing is ready before it is kept and outlined");
+  assert.deepEqual(said.at(-1).pages, { c: { guest: all, member: all } });
+  // And what changed, once for the pages that say the same
+  assert.deepEqual(said.at(-1).words.c.lines, [{ name: "Page", text: "“Old” → “New”" }]);
+  assert.deepEqual(said.at(-1).words.c.at.guest["/orders"], [0]);
+  assert.deepEqual(said[0], { going: true, pages: {}, words: {} }, "nothing is ready before it is kept and outlined");
   const [first, second] = await Promise.all(outs.map((out) => filesOf(join(out, "compare"))));
   assert.equal(Object.keys(first).filter((f) => f.startsWith("captures/")).length, 12);
   assert.deepEqual(Object.keys(second).sort(), Object.keys(first).sort());
@@ -220,7 +223,7 @@ test("a change one of whose versions can't be opened here is never started, and 
   let api;
   const { asked, open } = await run({ packages: null, before: (made) => { api = made; } });
   assert.equal(asked.filter((line) => /^(?:cold|warm)$/.test(line)).length, 2, "the two versions of the newest change");
-  assert.deepEqual(api.comparisons, { going: false, pages: { c0: { guest: { "/": "ready", "/orders": "ready" } }, c1: { guest: { "/": "none", "/orders": "none" } } } });
+  assert.deepEqual(api.comparisons.pages, { c0: { guest: { "/": "ready", "/orders": "ready" } }, c1: { guest: { "/": "none", "/orders": "none" } } });
   // Opened all the same (an address kept), it says why, with the side that opens
   const { before, after } = await open("c1", "/");
   assert.deepEqual(before, { reason: "This revision uses different dependencies." });

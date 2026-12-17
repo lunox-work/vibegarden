@@ -5,6 +5,7 @@ Since then: a page is compared and shown from top to end, not its first screen a
 Since then: Changes shows a change once it can be opened, and the count at its head is gone ([only what has loaded](2026-12-16-loaded-only-design.md)).
 Since then: only changes with something to show are listed, only comparisons whose two versions can be opened are taken, and the newest are taken beside the tree's pictures ([only what has loaded](2026-12-16-loaded-only-design.md)).
 Since then: a version that ran with other packages has its own installed by default, after everything that opens without them, and a page the change added or removed is opened in the version that has it ([named changes](2026-12-16-named-changes-design.md)).
+Since then: each page's parts are kept beside it, and each comparison keeps what changed in lines ([named changes](2026-12-16-named-changes-design.md)), so every page is taken once more.
 
 The aim: **Open the page** in Changes shows Before and After at once. Until now each comparison started two versions of the app when it was opened, some five seconds. The garden takes them all beforehand, once the tree and its pictures are in, and keeps them.
 
@@ -16,10 +17,11 @@ In the output folder's `compare/` (`src/change-store.mjs`), each file named for 
 |---|---|
 | `captures/<key>.json` | One page of one version: its HTML's hash, or why it didn't open, how it was opened (`as`), and a print of the files it was made from. The key is made of the version (its commit and the files laid over it), the address, the user, the clock and the way it was opened |
 | `html/<hash>.gz` | The frozen page. Its pictures and fonts are references, and the version's port is taken out |
+| `parts/<hash>.gz` | What a person sees on that page, part by part (`src/change-elements.mjs`), under the same name as its HTML |
 | `assets/<hash>` | A picture or font, once however many pages show it |
 | `files/<hash>.json` | Which files a page was made from, once for all the pages made from the same ones |
 | `routes/<key>.json` | The pages one version of the app had, from its routes |
-| `boxes/<key>.json` | The areas to outline between two frozen pages. Two with the same hash have none, and no browser is asked |
+| `boxes/<key>.json` | The areas that differ between two frozen pages, and what changed in lines (`src/change-match.mjs`). Two with the same hash have none, and no browser is asked |
 
 A comparison is put together from these when it is opened. So is one that isn't ready: `compare` takes what is missing, then answers. Both go through the same code, so an entry is the same whoever asked for it.
 

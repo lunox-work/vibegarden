@@ -134,7 +134,7 @@ function renderChanges({ fly = true } = {}) {
   const list = changeBehavior ? entries.filter((c) => c.behavior?.some((item) => item.id === changeBehavior)) : entries;
   changesDay = dayOf(Date.now());
   const { rows: soFar, older } = changesSoFar(list);
-  const keyOf = (c) => `${c.id}|${c.at}|${c.label ?? c.text}|${c.landed ?? ""}|${c.uncommitted ?? ""}|${c.pages ?? ""}|${c.pagesBehind ?? ""}|${c.behavior?.map((item) => item.key) ?? ""}|${changeComing(c) ? "coming" : changedPages(c).map((path) => `${changedPageState(c, path)} ${changedKind(c, path)} ${pageForChange(path)?.label}`)}|${changedBehavior(c)}`;
+  const keyOf = (c) => `${c.id}|${c.at}|${c.label ?? c.text}|${c.landed ?? ""}|${c.uncommitted ?? ""}|${c.pages ?? ""}|${c.pagesBehind ?? ""}|${c.behavior?.map((item) => item.key) ?? ""}|${changeComing(c) ? "coming" : changedPages(c).map((path) => `${changedPageState(c, path)} ${changedKind(c, path)} ${pageForChange(path)?.label}`)}|${changedBehavior(c)}|${JSON.stringify(changeSaid(c))}`;
   const keys = new Map(soFar.map((c) => [c, keyOf(c)]));
   const key = [changesDay, changeBehavior, awaitsChanges(), older, ...keys.values()].join("\n");
   if (key !== changesKey) {
@@ -270,11 +270,13 @@ function pageChip(c, path) {
 function pageChips(c, open) {
   // Those on their way after those that are in
   const coming = (path) => Number(changedPageState(c, path) === "coming");
-  const paths = shownPages(c).sort((a, b) => coming(a) - coming(b)), box = el("div", "change-chips");
-  const shown = open || paths.length <= CHIPS + 1 ? paths : paths.slice(0, CHIPS);
+  // Where the pages only say what they all do, one of them stands for it
+  const own = new Set(ownPages(c)), first = (path) => Number(!own.has(path)), box = el("div", "change-chips");
+  const paths = shownPages(c).sort((a, b) => coming(a) - coming(b) || first(a) - first(b)), most = Math.min(CHIPS, Math.max(1, own.size));
+  const shown = open || paths.length <= (own.size === paths.length ? CHIPS + 1 : 1) ? paths : paths.slice(0, most);
   for (const path of shown) box.append(pageChip(c, path));
   if (shown.length < paths.length) {
-    const more = el("button", "change-chip change-more", `${paths.length - shown.length} more pages`);
+    const more = el("button", "change-chip change-more", `${paths.length - shown.length} more ${paths.length - shown.length === 1 ? "page" : "pages"}`);
     more.type = "button";
     more.onclick = () => openChange(c.id, true);
     box.append(more);
@@ -339,6 +341,8 @@ function fillChange(li, c) {
   const foot = el("div", "change-foot"), picture = li.classList.contains("last") ? lastPicture(c) : null;
   foot.append(shownPages(c).length ? pageChips(c, open) : behaviorChips(c), changeTime(c));
   if (!prompt) card.append(head);
+  const said = open ? null : saidAtRest(c);
+  if (said) card.append(said);
   if (picture) card.append(picture);
   card.append(foot);
   if (open) card.append(changeBody(c));
@@ -372,6 +376,8 @@ function changeBody(c) {
     who.append(el("span", "mid", "·"), see);
   }
   body.append(who);
+  const said = saidInFull(c);
+  if (said) body.append(said);
   const shares = changedPages(c).map((path) => c.byPage?.[path] ?? {});
   const paths = [...new Set(shares.flatMap((s) => s.files ?? []))];
   if (paths.length) {

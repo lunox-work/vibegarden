@@ -310,6 +310,11 @@ select,input{border:1px solid var(--line);background:var(--field);padding:7px 10
 .coming-words{height:38px;margin:0 0 10px auto;border-radius:17px 17px 5px 17px}
 .coming-line{height:10px;margin-bottom:8px}
 .coming-chip{height:26px;border-radius:999px}
+.change-said{margin:0 0 8px;font-size:12.5px;line-height:1.45;color:var(--ink-2);overflow-wrap:anywhere}
+.change-card > .change-said{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
+.change-said b{font-weight:600;color:var(--ink)}
+.change-said-all .change-said{margin:0 0 4px}
+.change-said-all .changed-more{font-size:12.5px}
 .change-alike{margin:10px 0 0;font-size:12px;line-height:1.45;color:var(--muted)}
 .change-coming{--in:30px;margin-top:16px}
 .change-day + .change-coming{margin-top:0}
@@ -1181,10 +1186,25 @@ kbd{font:10px ui-monospace,Menlo,monospace;border:1px solid var(--line);border-b
 .changed-window.arriving iframe{opacity:0}
 @keyframes changed-in{from{opacity:0}}
 .changed-mark{animation:changed-in .25s ease-out}
-@media(prefers-reduced-motion:reduce){.changed-side.waiting .changed-window,.changed-mark{animation:none}.changed-window iframe{transition:none}}
+@media(prefers-reduced-motion:reduce){.changed-side.waiting .changed-window,.changed-mark{animation:none}.changed-mark{transition:none}.changed-window iframe{transition:none}}
 .changed-surface{position:absolute;top:0;left:0;transform-origin:top left}
 .changed-surface iframe{display:block;width:100%;height:100%;border:0;pointer-events:none}
 .changed-mark{position:absolute;box-sizing:border-box;outline:3px solid #7252bc;box-shadow:0 0 0 5px #fff9;background:#9167d825;pointer-events:none}
+/* The part it is in, quietly; and the places of the line pointed at alone */
+.changed-around{position:absolute;box-sizing:border-box;outline:2px dashed #7252bc80;pointer-events:none}
+.changed-mark{transition:opacity .15s ease}
+.changed-mark.quiet,.pointing .changed-mark:not(.lit){opacity:0}
+.changed-mark.whole{outline-offset:-3px;background:none}
+.pointing .changed-mark.lit{opacity:1}
+/* What changed, in lines over the two pages */
+.changed-said{columns:260px;column-gap:20px;margin:0 0 4px}
+.changed-group{break-inside:avoid;padding:0 0 12px}
+.changed-group h3{margin:0 0 2px;font-size:13px;font-weight:650;overflow-wrap:anywhere}
+.changed-group ul{list-style:none;margin:0;padding:0}
+.changed-line,.changed-more{display:block;max-width:calc(100% + 8px);margin-left:-8px;padding:3px 8px;border:0;border-radius:6px;background:transparent;color:var(--ink-2);font-size:13px;line-height:1.4;text-align:left;overflow-wrap:anywhere}
+.changed-more{color:var(--muted)}
+.changed-line:focus-visible{background:var(--hover)}
+@media(hover:hover){.changed-line:hover,.changed-more:hover{background:var(--hover);color:var(--ink)}}
 @media(max-width:680px){.changed-window.absent{aspect-ratio:auto}.changed-side:has(.absent) > .changed-message{display:none}.changed-grid{grid-template-columns:minmax(0,1fr)}.frame.changed-page{padding:10px}}
 
 /* Behaviour examples and their revision history, inside the Changes sheet */

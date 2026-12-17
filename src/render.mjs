@@ -37,6 +37,7 @@ const PARTS = [
   "copy.js", // the copy button, the clipboard, the fallback box
   "page.js", // an open page: its picture at each screen size
   "change-html.js", // the two historical HTML views opened from Changes
+  "said.js", // what changed, in lines: over those two views with its marks, and in a change's card
   "notes.js", // Point and ask: parts of a page picture, notes on them, the request
   "frame.js", // the live app in a frame over an open page's picture
   "agent-actions.js", // requests from a live page

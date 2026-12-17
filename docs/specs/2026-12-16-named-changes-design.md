@@ -1,6 +1,6 @@
 # Changes that say what changed
 
-Status: Part 1 built 16 December 2026 (unreleased). Parts 2 and 3 not built.
+Status: Part 1 built 16 December 2026 and Part 2 on 17 December (unreleased). Part 3 not built.
 
 A change opens as Before and After with boxes over what differs. The boxes don't say what happened, a page that is new is left out, and a rule the page doesn't print (an upload limit) never shows. This design gives every change a kind and says it in a line:
 
@@ -56,13 +56,13 @@ A request for data that has had no answer when the page is frozen marks that sid
 
 ### What is kept of a page
 
-When a page is frozen, its elements are written down beside its HTML: tag, role, accessible name, own text, place and size, parent, and the styles a person can see (font, colour, background, border, spacing, opacity). They are kept by content like the rest of `compare/`. The store's version goes up, so every page is taken once more.
+When a page is frozen, in the same turn, its elements are written down beside its HTML: what each is (a button, a title, a landmark), accessible name, own text, place and size, parent, and the styles a person can see (font, colour, background, border, spacing, opacity). A wrapper with no look of its own isn't one. They are kept by content like the rest of `compare/`. The store's version goes up, so every page is taken once more.
 
 ### Which element is which
 
-The two trees are matched from the top down, each element's children against its counterpart's. Two are the same where they share an id or test id, else the same tag and words, else the same tag and the closest shape, in page order. Ties go to the first, so a run never differs from the last.
+The two trees are matched from the top down, each element's children against its counterpart's. Two are the same where they share an id or test id, else the same kind and words, else the same words as another kind (a text that became a link), else the same kind and the closest words and shape, in page order. Two with no word in common are the same only in the same place between their neighbours. One left over is looked for once more on the whole page, by its words, so something that went into another part moved. Ties go to the first, so a run never differs from the last.
 
-What matched is compared, and what didn't was added or removed. Something that only sits lower because of what is above it isn't a change.
+What matched is compared, and what didn't was added or removed. Something that only sits lower because of what is above it isn't a change. The two pictures have the last word: a style that differs where the element looks the same at its own place is not said.
 
 | Kind | Said as |
 |---|---|
@@ -71,20 +71,22 @@ What matched is compared, and what didn't was added or removed. Something that o
 | Size | "Title larger, 18 → 24 px" |
 | Colour | "Button colour changed" |
 | Space, border, shape | "More space around it", "Corners rounder" |
-| Order among its neighbours | "Moved up" |
+| Order among its neighbours | "Moved up", the fewest that can have moved |
+| A text that is now a link or button, or no longer one | "Now a link" |
+| More than three styles at once | "Restyled" |
 | A picture, canvas or drawing | "Picture changed", from its pixels, each compared at its own place |
 
-A part added or removed whole is said once, not once for everything in it.
+A part added or removed whole is said once, not once for everything in it. The same change on several parts of a container is one line ("'Monthly' and 3 more: colour changed", "6 rows added"), and a colour, font, corner or shadow that changed in at least twelve parts of four containers is one line of the page ("Colour changed all over").
 
 ### The container
 
-Changes are grouped by the nearest part a person would point at: a landmark, section, form, dialog, list item, or a box with its own background, border or shadow. It is named by its heading, else its label, else what it is ("Form"). It has a quiet outline on both sides, and the changes in it have a strong one: what was removed on Before, what was added on After, the rest on both.
+Changes are grouped by the nearest part a person would point at: a landmark, section, form, dialog, list item, or a box with its own background, border or shadow. It is named by its heading, else its label, else what it is ("Form"). A header, footer and sidebar are always named for what they are, so they read the same on every page. A box or list item with neither heading nor label is no container, since "Box" says nothing. It has a quiet outline on both sides, and the changes in it have a strong one: what was removed on Before, what was added on After, the rest on both. A change all over the page, or of the whole page, has its marks only while its line is pointed at.
 
 - The lines stand over the two pages, under the container's name. Pointing at one lights its marks, and a click brings them into view.
 - A container shows five lines, then "4 more".
-- **Redesigned:** where more than half of a container's elements have no counterpart, it says that and lists nothing. A long list there would be noise.
+- **Redesigned:** where more than half of what a container had has no counterpart, and something else came, it says that and lists nothing. A long list there would be noise. More of the same part isn't a redesign, and nor are new words in the same places.
 - **On many pages:** a container with the same changes on several pages, such as a header, is one line in the card, "Header, on 12 pages". Pages with nothing else to show are folded under it.
-- **Differs, but no element says why:** the old outline stays, as "Looks different here". A difference is never hidden because it has no name.
+- **Differs, but no element says why:** it says "Looks different here" over that place, told from the pixels of each element at its own place where nothing that moved or changed is over it. A difference is never hidden because it has no name.
 
 ## Part 3: what the app does differently
 

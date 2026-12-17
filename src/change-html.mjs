@@ -24,7 +24,8 @@ import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { availableParallelism, totalmem } from "node:os";
 import { join } from "node:path";
 import { launchBrowser } from "./browser.mjs";
-import { areasOf, capture, shotOf, versionAt, viewport, whyNot } from "./change-capture.mjs";
+import { areasOf, capture, pixelsBoth, shotOf, versionAt, viewport, whyNot } from "./change-capture.mjs";
+import { changesBetween, inOneLine } from "./change-match.mjs";
 import { createPackages } from "./change-packages.mjs";
 import { clearPrepared, comparisonVersions, setupPrint, sweepCopies, withChangeCopy } from "./change-copy.mjs";
 import { createVersionFiles } from "./change-files.mjs";
@@ -75,7 +76,7 @@ export function addressOf(graph, path, role) {
 // signin(who): the sign-in saved for an account, { cookies, storage }, or
 // null. reads(): the requests that read through POST (settings.reads). push(): `state` or `indexing` changed, for every open page. ready():
 // whether the tree has its leaves (no picture pass under way): until then the
-// index takes the newest changes alone
+// index takes the newest changes alone.
 export function createChangeHtml({ history, repo, app, out, lanes = lanesHere(), signin = async () => null, reads = () => [], push = () => {}, ready = () => true, packages = process.env.VIBEGARDEN_OLD_PACKAGES === "0" ? null : createPackages(out) }) {
   const token = randomUUID(), dir = join(out, "compare"), store = createStore(dir), versionFiles = createVersionFiles(repo, app);
   const pagesOf = createRoutes({ repo, app, out, store });
@@ -115,8 +116,10 @@ export function createChangeHtml({ history, repo, app, out, lanes = lanesHere(),
   // "new" or "gone" (the version that has the page is in),
   // "signin" (a user's sign-in may open it) or "none" (a version can't be
   // opened, so there is no before and after). One not here is on its way.
+  // words: what differs on those ready, for the list: change → { lines: each
+  // container's as { name, text }, once, at: journey → path → which of them }
   // off: the index can't run here, so one is taken when it is opened
-  let settled = {}, settledText = "{}", off = false;
+  let settled = {}, words = {}, settledText = "", off = false;
 
   const signinOf = async (who) => {
     const held = who && await signin(who).catch(() => null);
@@ -317,9 +320,11 @@ export function createChangeHtml({ history, repo, app, out, lanes = lanesHere(),
   async function outline(browser, [{ html: a }, { html: b }]) {
     const pair = await Promise.all([shots(a, browser), shots(b, browser)]).catch(() => null);
     if (pair?.includes(null)) return;
-    const areas = pair && areasOf(...pair);
-    if (areas) await store.setBoxes(a, b, areas);
-    else if (browser.isConnected()) unlike.add(`${a} ${b}`);
+    const pixels = pair && pixelsBoth(...pair);
+    if (pixels) {
+      const areas = areasOf(pixels), parts = areas.length ? await Promise.all([store.parts(a), store.parts(b)]) : [null];
+      await store.setBoxes(a, b, areas, parts.includes(null) ? [] : changesBetween(...parts, { pixels, areas }));
+    } else if (browser.isConnected()) unlike.add(`${a} ${b}`);
   }
 
   // One comparison, for the person waiting for it. shown(sides): each time a
@@ -354,7 +359,7 @@ export function createChangeHtml({ history, repo, app, out, lanes = lanesHere(),
         asked.set(job.key, job);
         if (asked.size > MAX_ASKED) asked.delete(asked.keys().next().value);
       } else asked.delete(job.key);
-      return { sides, boxes: opened(sides) === 2 ? store.boxes(sides[0].html, sides[1].html) : null, alike: alike(sides) };
+      return { sides, boxes: opened(sides) === 2 ? store.boxes(sides[0].html, sides[1].html) : null, groups: opened(sides) === 2 ? store.groups(sides[0].html, sides[1].html) : null, alike: alike(sides) };
     } finally {
       signal.removeEventListener("abort", shut);
       fronts--;
@@ -388,7 +393,7 @@ export function createChangeHtml({ history, repo, app, out, lanes = lanesHere(),
       }
     });
     for (let again = false; ; again = true) {
-      const { sides, boxes, alike } = await open(job, shown);
+      const { sides, boxes, groups, alike } = await open(job, shown);
       await saying;
       const pages = await Promise.all(sides.map(({ html }) => (html ? pageOf(html) : null)));
       // The folder was cleared under it (a reset): taken again, once
@@ -399,7 +404,8 @@ export function createChangeHtml({ history, repo, app, out, lanes = lanesHere(),
         const { html: _, ...rest } = whole;
         return { ...rest, shown: true };
       });
-      return { viewport, before, after, boxes, ...(job.kind ? { kind: job.kind } : {}), ...(alike ? { alike } : {}) };
+      const kind = job.kind ?? (boxes?.length ? "changed" : null);
+      return { viewport, before, after, boxes, ...(boxes?.length && groups?.length ? { groups } : {}), ...(kind ? { kind } : {}), ...(alike ? { alike } : {}) };
     }
   }
 
@@ -452,7 +458,7 @@ export function createChangeHtml({ history, repo, app, out, lanes = lanesHere(),
   let running = null, wantedAgain = null, told = 0;
   let untold = false;
   const tell = (done, total, now = false) => {
-    const next = done < total ? { done, total } : null, text = JSON.stringify(settled);
+    const next = done < total ? { done, total } : null, text = JSON.stringify([settled, words]);
     if (JSON.stringify(next) !== JSON.stringify(indexing) || text !== settledText) untold = true;
     [indexing, settledText] = [next, text];
     // One held back goes with the next look, a moment later
@@ -465,14 +471,28 @@ export function createChangeHtml({ history, repo, app, out, lanes = lanesHere(),
   // their journey: a page it doesn't have opens in the first that does
   const rank = (job) => (job.shown.some(({ role, has }) => role === (has.includes(first.role) ? first.role : has[0])) ? (first.ids.has(job.id) ? 0 : 1) : 2);
   const standing = (job, sides) => (job.kind && sides.some((s) => s.html) ? job.kind : opened(sides) === 2 ? alike(sides) ?? "ready" : job.who && sides.every((s) => s.html || s.signin || s.absent) ? "signin" : "none");
+  // Which of a change's lines a page has: one that several say the same is one
+  function linesFor(said, { id }, [a, b]) {
+    const groups = store.groups(a.html, b.html) ?? [];
+    if (!groups.length) return [];
+    const known = said[id] ??= { lines: [], at: {} };
+    return groups.map((group) => {
+      const line = { name: group.name, text: inOneLine(group) }, at = known.lines.findIndex((x) => x.name === line.name && x.text === line.text);
+      return at >= 0 ? at : known.lines.push(line) - 1;
+    }).filter((at, i, all) => all.indexOf(at) === i);
+  }
   function settle(stands) {
-    const next = {};
+    const next = {}, said = {};
     for (const { job, need, sides } of stands) {
       // A picture on its way may bring the page its address
       if (job.unread || need.length || !outlined(sides) || (job.lost && !ready())) continue;
-      for (const { role, path } of job.shown) ((next[job.id] ??= {})[role] ??= {})[path] = standing(job, sides);
+      const state = standing(job, sides), lines = state === "ready" ? linesFor(said, job, sides) : [];
+      for (const { role, path } of job.shown) {
+        ((next[job.id] ??= {})[role] ??= {})[path] = state;
+        if (lines.length) (said[job.id].at[role] ??= {})[path] = lines;
+      }
     }
-    settled = next;
+    [settled, words] = [next, said];
   }
   // early: for the newest changes, which don't wait for the tree
   const turn = async (early) => { while (!signal.aborted && (fronts || !(early || ready()))) await pause(200); };
@@ -666,7 +686,7 @@ export function createChangeHtml({ history, repo, app, out, lanes = lanesHere(),
     } finally {
       failed.clear();
       pagesOf.clear();
-      settled = {};
+      [settled, words] = [{}, {}];
       await store.load({ again: true });
       if (!closed) ({ signal } = controller = new AbortController());
       clearing = null;
@@ -683,7 +703,7 @@ export function createChangeHtml({ history, repo, app, out, lanes = lanesHere(),
     get indexing() { return indexing; },
     // Which comparisons are ready to open (settled), and whether more are on
     // their way; null where the index can't run
-    get comparisons() { return off ? null : { going: !!running, pages: settled }; },
+    get comparisons() { return off ? null : { going: !!running, pages: settled, words }; },
     close() { closed = true; controller.abort(); unlock(); packages?.clear().catch(() => {}); },
     async compare({ header, search, graph, onPart }) {
       if (header !== token) return { status: 403, body: {} };

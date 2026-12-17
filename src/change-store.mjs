@@ -8,12 +8,12 @@ import { promisify } from "node:util";
 import { gunzip, gzip } from "node:zlib";
 
 // Raised when a page is frozen or compared in another way: older entries go
-const VERSION = 7;
+const VERSION = 8;
 const zip = promisify(gzip), unzip = promisify(gunzip);
 export const digest = (value) => createHash("sha256").update(Buffer.isBuffer(value) || typeof value === "string" ? value : JSON.stringify(value)).digest("hex");
 const ASSET = /vibegarden-asset:([0-9a-f]{64})/g;
 export const assetName = (hash) => `vibegarden-asset:${hash}`;
-const FOLDERS = ["captures", "html", "assets", "boxes", "files", "routes"];
+const FOLDERS = ["captures", "html", "parts", "assets", "boxes", "files", "routes"];
 
 export function createStore(dir) {
   let entries = null, boxes = null, routes = null, loading = null;
@@ -45,7 +45,7 @@ export function createStore(dir) {
       if (again) loading = null;
       loading ??= (async () => {
         await chmod(dir, 0o700).catch(() => {});
-        [entries, boxes, routes] = await Promise.all([readAll("captures"), readAll("boxes"), readAll("routes")]);
+        [entries, boxes, routes] = await Promise.all(["captures", "boxes", "routes"].map(readAll));
         pages.clear();
         for (const [key, entry] of entries) filed(key, entry);
       })();
@@ -70,11 +70,12 @@ export function createStore(dir) {
       entries.set(key, entry);
       filed(key, entry);
     },
-    async set(key, { html = null, assets = new Map(), ...entry }) {
+    async set(key, { html = null, parts = null, assets = new Map(), ...entry }) {
       if (html !== null) {
         const hash = digest(html);
         for (const [name, { type, body }] of assets) await put("assets", name, Buffer.concat([Buffer.from(`${type}\n`), body]));
         await put("html", `${hash}.gz`, await zip(html));
+        if (parts) await put("parts", `${hash}.gz`, await zip(parts));
         entry = { html: hash, ...entry };
       }
       await put("captures", `${key}.json`, `${JSON.stringify(entry)}\n`);
@@ -98,12 +99,16 @@ export function createStore(dir) {
       }
       return text.replace(ASSET, (_, name) => data.get(name));
     },
+    // The parts of a kept page (change-elements.mjs), or null
+    parts: (hash) => readFile(at("parts", `${hash}.gz`)).then(unzip).then(JSON.parse).catch(() => null),
     // Where two pages differ: none between two that are the same
-    boxes: (a, b) => (a === b ? [] : boxes.get(digest([VERSION, a, b])) ?? null),
-    async setBoxes(a, b, areas) {
+    boxes: (a, b) => (a === b ? [] : boxes.get(digest([VERSION, a, b]))?.areas ?? null),
+    // What differs, said (change-match.mjs)
+    groups: (a, b) => (a === b ? [] : boxes.get(digest([VERSION, a, b]))?.groups ?? null),
+    async setBoxes(a, b, areas, groups = []) {
       const key = digest([VERSION, a, b]);
-      await put("boxes", `${key}.json`, `${JSON.stringify(areas)}\n`);
-      boxes.set(key, areas);
+      await put("boxes", `${key}.json`, `${JSON.stringify({ areas, groups })}\n`);
+      boxes.set(key, { areas, groups });
     },
     // The pages each version had (change-routes.mjs)
     routes: (version) => routes.get(digest([VERSION, version])),
@@ -120,6 +125,7 @@ export function createStore(dir) {
         if (html) used.html.add(`${html}.gz`);
         if (files) used.files.add(`${files}.json`);
       }
+      used.parts = used.html;
       for (const name of used.html) {
         const text = await readFile(at("html", name)).then(unzip).then(String, () => "");
         for (const [, asset] of text.matchAll(ASSET)) used.assets.add(asset);

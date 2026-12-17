@@ -1,0 +1,156 @@
+// What changed between two pages, said: each kind, the container it stands
+// under, and what must not be said. No browser: parts as partsIn gives them.
+// docs/specs/2026-12-16-named-changes-design.md
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { changesBetween, inOneLine } from "../src/change-match.mjs";
+
+const STYLE = { f: "Inter", z: 16, w: 400, c: "black", u: "", g: "", i: "", b: [0, 0, 0, 0], bc: "", r: 0, h: "", o: 1, d: [0, 0, 0, 0] };
+// A page from nested [kind, box, { x, n, id, i, ...style }, children]
+function page(...children) {
+  const styles = [], parts = [{ k: "page", p: -1, b: [0, 0, 1280, 800], s: 0 }];
+  const styled = (more) => { const key = JSON.stringify({ ...STYLE, ...more }); if (!styles.includes(key)) styles.push(key); return styles.indexOf(key); };
+  styled({});
+  (function add(list, p) {
+    for (const [k, b, { x, n, id, i, ...style } = {}, inner = []] of list) {
+      const at = parts.length;
+      parts.push({ k, p, b, s: styled(style), ...(x ? { x } : {}), ...(n ? { n } : {}), ...(id ? { id } : {}), ...(i ? { i } : {}) });
+      add(inner, at);
+    }
+  })(children, 0);
+  return { styles: styles.map((s) => JSON.parse(s)), parts };
+}
+const said = (groups) => groups.flatMap((g) => g.lines.map((l) => `${g.name}: ${l.text}`));
+const text = (x, y, more = {}) => ["text", [20, y, 300, 20], { x, ...more }];
+const form = (...inner) => page(["form", [0, 0, 400, 400], {}, [["heading", [20, 10, 300, 30], { x: "Sign up", z: 18 }], ...inner]]);
+const button = (more = {}, b = [20, 100, 120, 40]) => ["button", b, { x: "Start", g: "blue", ...more }];
+
+test("says what was added and what was removed, under the part it is in", () => {
+  const before = form(text("Trial", 50), button()), after = form(button(), ["button", [160, 100, 120, 40], { x: "Later" }]);
+  assert.deepEqual(changesBetween(before, after), [{
+    name: "Sign up", before: [0, 0, 400, 400], after: [0, 0, 400, 400],
+    lines: [{ text: "“Trial” removed", before: [[20, 50, 300, 20]], after: [] }, { text: "Button “Later” added", before: [], after: [[160, 100, 120, 40]] }],
+  }]);
+});
+
+test("a whole part that came is said once, and what it pushed down isn't a change", () => {
+  const rows = (y) => Array.from({ length: 12 }, (_, i) => ["item", [0, y + i * 50, 1280, 50], {}, [text(`Row ${i}`, y + i * 50 + 10)]]);
+  const banner = ["section", [0, 0, 1280, 90], { g: "gold" }, [["heading", [20, 10, 300, 30], { x: "Sale" }], text("Until Friday", 40), button({ x: "See it" }, [20, 60, 90, 20])]];
+  const groups = changesBetween(page(...rows(0)), page(banner, ...rows(90)));
+  assert.deepEqual(said(groups), ["Page: Section “Sale” added"]);
+  assert.deepEqual(groups[0].lines[0].after, [[0, 0, 1280, 90]], "no mark on a row");
+});
+
+test("says words, size, weight, colour, space, border and shape", () => {
+  const one = (was, now) => said(changesBetween(form(text("Hello", 60), button(was)), form(text("Hello", 60), button(now))));
+  assert.deepEqual(one({}, { x: "Try it free" }), ["Sign up: “Start” → “Try it free”"]);
+  assert.deepEqual(one({ z: 18 }, { z: 24 }), ["Sign up: Button larger, 18 → 24 px"]);
+  assert.deepEqual(one({ w: 400 }, { w: 700 }), ["Sign up: Button bolder"]);
+  assert.deepEqual(one({}, { g: "red" }), ["Sign up: Button colour changed"]);
+  assert.deepEqual(one({}, { d: [8, 16, 8, 16] }), ["Sign up: Button: more space inside"]);
+  assert.deepEqual(one({}, { b: [1, 1, 1, 1], bc: "grey grey grey grey" }), ["Sign up: Button border added"]);
+  assert.deepEqual(one({ r: 4 }, { r: 20 }), ["Sign up: Button corners rounder"]);
+  assert.deepEqual(one({}, { h: "0 1px 4px black" }), ["Sign up: Button shadow added"]);
+  assert.deepEqual(one({ o: 1 }, { o: 0.5 }), ["Sign up: Button fainter"]);
+  assert.deepEqual(one({}, { z: 20, w: 700, g: "red", r: 8 }), ["Sign up: Button restyled"], "another style altogether");
+  assert.deepEqual(one({ x: "Start" }, { x: "Go", z: 20 }), ["Sign up: “Start” → “Go”; larger, 16 → 20 px"]);
+  // Two long ones from where they part
+  const long = "We keep your data for as long as your account is open and not a day more than";
+  assert.deepEqual(said(changesBetween(form(text(`${long} thirty days.`, 60)), form(text(`${long} sixty days.`, 60)))), ["Sign up: “…more than thirty days.” → “…more than sixty days.”"]);
+});
+
+test("says more room between two, and not that of those below it", () => {
+  const at = (...ys) => form(...ys.map((y, i) => text(`Line ${i}`, y)));
+  const groups = changesBetween(at(50, 80, 110, 140), at(50, 100, 130, 160));
+  assert.deepEqual(said(groups), ["Sign up: “Line 1”: more space above"]);
+});
+
+test("says which moved among its neighbours, the fewest that can have", () => {
+  const list = (...names) => form(...names.map((name, i) => text(name, 50 + i * 30)));
+  assert.deepEqual(said(changesBetween(list("One", "Two", "Three", "Four"), list("Four", "One", "Two", "Three"))), ["Sign up: “Four” moved up"]);
+  const row = (...names) => form(...names.map((name, i) => ["button", [20 + i * 90, 60, 80, 30], { x: name }]));
+  assert.deepEqual(said(changesBetween(row("One", "Two", "Three"), row("Two", "Three", "One"))), ["Sign up: Button “One” moved right"]);
+});
+
+test("a box put round what was there adds the box alone", () => {
+  const inner = [text("Monthly", 60), text("9 a month", 90)];
+  assert.deepEqual(said(changesBetween(form(...inner), form(["box", [10, 50, 380, 80], { b: [1, 1, 1, 1], bc: "grey" }, inner]))), ["Sign up: Box added"]);
+});
+
+test("words that became a link or stopped being one stay the same words", () => {
+  assert.deepEqual(said(changesBetween(form(text("Our terms", 60)), form(["link", [20, 60, 300, 20], { x: "Our terms" }]))), ["Sign up: “Our terms”: now a link"].map((s) => s.replace("“Our terms”: ", "Link ")));
+  assert.deepEqual(said(changesBetween(form(["link", [20, 60, 300, 20], { x: "Our terms" }]), form(text("Our terms", 60)))), ["Sign up: “Our terms”: no longer a link"]);
+});
+
+test("the same of several is one line", () => {
+  const rows = (c) => form(...["Monthly", "Yearly", "Team", "Trial"].map((name, i) => text(name, 60 + i * 30, { c })));
+  assert.deepEqual(said(changesBetween(rows("black"), rows("grey"))), ["Sign up: “Monthly” and 3 more: colour changed"]);
+  const list = (n) => page(["table", [0, 0, 600, 400], { n: "Plans" }, Array.from({ length: n }, (_, i) => ["row", [0, i * 30, 600, 30], {}, [text(`Plan ${i}`, i * 30)]])]);
+  assert.deepEqual(said(changesBetween(list(5), list(11))), ["Plans: 6 rows added"]);
+});
+
+test("a colour changed all over the page is said once, of the page", () => {
+  const cards = (c) => page(...Array.from({ length: 5 }, (_, i) => ["box", [0, i * 150, 600, 140], { g: "white", r: 4 }, [["heading", [10, i * 150, 300, 30], { x: `Card ${i}`, c }], text(`About ${i}`, i * 150 + 40, { c }), text(`More ${i}`, i * 150 + 70, { c })]]));
+  const groups = changesBetween(cards("black"), cards("navy"));
+  assert.deepEqual(said(groups), ["Page: Colour changed all over"]);
+  assert.equal(groups[0].lines[0].after.length, 15);
+});
+
+test("says redesigned where most of a part gave way to something else", () => {
+  const plans = (...inner) => page(text("About us", 700), ["section", [0, 0, 600, 300], {}, [["heading", [10, 10, 300, 30], { x: "Plans" }], ...inner]]);
+  const lines = (...names) => names.map((name, i) => ["text", [10, 50 + i * 30, 300, 20], { x: name }]);
+  const was = lines("Pay by the month", "Cancel any time", "Ask for help", "Free for schools");
+  const now = [["picture", [10, 50, 300, 80], { i: "a" }], ["field", [10, 140, 300, 30], { n: "Seats" }], ["button", [10, 180, 100, 30], { x: "Buy" }]];
+  assert.deepEqual(said(changesBetween(plans(...was), plans(...now))), ["Plans: Redesigned"]);
+  assert.ok(!said(changesBetween(plans(...was), plans(...was, ...now))).some((s) => /Redesigned/.test(s)), "more of it isn't another design");
+  assert.ok(!said(changesBetween(plans(...was), plans(...lines("Pay once", "Cancel never", "Find help", "Free for all")))).some((s) => /Redesigned/.test(s)), "nor are other words in the same places");
+});
+
+// ---- With the pictures of both ----
+// Two blank pages, painted: [[x, y, w, h, shade], …] each
+function pixels(before, after) {
+  const width = 1280, height = 400, draw = (rects) => {
+    const data = new Uint8Array(width * height * 4).fill(255);
+    for (const [x, y, w, h, shade] of rects) for (let j = y; j < y + h; j++) data.fill(shade, (j * width + x) * 4, (j * width + x + w) * 4);
+    return data;
+  };
+  return { a: draw(before), b: draw(after), width, height };
+}
+const areas = [{ x: 8, y: 8, w: 16, h: 16 }];
+
+test("a style nobody can see isn't said, and a picture is judged by what it shows", () => {
+  const now = [[20, 100, 120, 40, 90]], still = pixels(now, now);
+  assert.deepEqual(said(changesBetween(form(button({ f: "Inter" })), form(button({ f: "Inter Variable", c: "rgb(1, 1, 1)" })), { pixels: still })), []);
+  const drawing = (i) => form(text("Hello", 60), ["picture", [20, 100, 120, 100], { i }]);
+  const other = pixels([[20, 100, 120, 100, 90]], [[20, 100, 120, 100, 160]]);
+  assert.deepEqual(said(changesBetween(drawing("a"), drawing("b"), { pixels: other })), ["Sign up: Picture changed"]);
+  // Moved whole, and the same picture with something else over it
+  const lower = form(text("Hello", 60), ["picture", [20, 130, 120, 100], {}]);
+  assert.deepEqual(said(changesBetween(drawing(), lower, { pixels: pixels([[20, 100, 120, 100, 90]], [[20, 130, 120, 100, 90]]) })), ["Sign up: Picture: more space above"]);
+  assert.deepEqual(said(changesBetween(drawing("a"), drawing("a"), { pixels: other })).filter((s) => /Picture/.test(s)), []);
+});
+
+test("what differs with no name for it is said to look different, never left out", () => {
+  // A shape drawn before the box: no part, and no style of one
+  const box = page(["form", [0, 0, 400, 300], { g: "white" }, [["heading", [20, 10, 300, 30], { x: "Sign up" }], text("Hello", 60)]]);
+  const groups = changesBetween(box, box, { pixels: pixels([], [[200, 150, 64, 64, 40]]), areas });
+  assert.deepEqual(said(groups), ["Sign up: Looks different here"]);
+  const [[x, y, w, h]] = groups[0].lines[0].after;
+  assert.ok(x <= 200 && y <= 152 && x + w >= 264 && y + h >= 208, `${[x, y, w, h]}`);
+  // Nothing at all found: the places themselves
+  assert.deepEqual(changesBetween(page(), page(), { areas }), [{ name: "Page", before: null, after: null, lines: [{ text: "Looks different here", before: [[8, 8, 16, 16]], after: [[8, 8, 16, 16]] }] }]);
+});
+
+test("a header that changed says the same on every page", () => {
+  const site = (link, body) => page(["header", [0, 0, 1280, 60], { n: "Site" }, [["link", [20, 20, 80, 20], { x: "Home" }], ["link", [120, 20, 80, 20], { x: "Plans" }], ...(link ? [["link", [220, 20, 80, 20], { x: link }]] : [])]], text(body, 100));
+  const lines = ["One", "Two", "Three"].map((body) => JSON.stringify(changesBetween(site(null, body), site("Help", body))));
+  assert.equal(new Set(lines).size, 1);
+  assert.deepEqual(said(JSON.parse(lines[0])), ["Header: Link “Help” added"]);
+});
+
+test("says it in one line for the card, and the same each time", () => {
+  const before = form(text("Trial", 50), button(), text("Terms", 200)), after = form(button({ g: "red", x: "Go" }), text("Terms", 200), text("Help", 230));
+  const groups = changesBetween(before, after);
+  assert.deepEqual(changesBetween(before, after), groups);
+  assert.equal(inOneLine(groups[0]), "“Trial” removed; “Start” → “Go”; colour changed; 1 more");
+});

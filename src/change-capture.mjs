@@ -7,6 +7,7 @@
 import { contextOptions } from "./browser.mjs";
 import { guardWrites, isRenewal, readMatcher } from "./guard.mjs";
 import { isTracker } from "./change-outside.mjs";
+import { partsIn } from "./change-elements.mjs";
 import { differingAreas } from "./change-regions.mjs";
 import { pixelsOf } from "./change-shot.mjs";
 import { assetName, digest } from "./change-store.mjs";
@@ -73,6 +74,91 @@ const atRest = (page) => page.evaluate(async () => {
     await frame();
   }
 }).catch(() => {});
+
+// Runs in the page: what it shows, as HTML and rules, and its parts
+// (partsIn), all in one turn, with nothing of the page's between them
+function copyOf(partsOf) {
+  // Nothing of the page's runs from here to the copy
+  for (const [element, keys] of window.__vibegardenEndless ?? []) for (const key of keys) element.style.removeProperty(key);
+  // Laid out afresh: a line measured before its font came in keeps a width
+  // some fraction of a pixel off
+  const { documentElement: page } = document, shown = page.style.display;
+  page.style.display = "none";
+  void page.offsetWidth;
+  page.style.display = shown;
+  void page.offsetWidth;
+  for (const animation of document.getAnimations()) {
+    if (animation.effect?.getTiming().iterations === Infinity) animation.cancel();
+    else try { animation.finish(); } catch {}
+  }
+  const parts = partsOf();
+  const originals = [...document.querySelectorAll("*")];
+  if (originals.length > 5000) throw new Error("This page is too large to compare.");
+  const root = document.documentElement.cloneNode(true);
+  const copies = [root, ...root.querySelectorAll("*")];
+  const rules = [], styles = new Map();
+  // React numbers the ids it makes (useId) in the order things happened to
+  // render, so they are numbered again in the order they stand in the page
+  const made = new Map();
+  const renumbered = (value) => value.replace(/:[rR][0-9a-zA-Z]+:|«[rR][0-9a-zA-Z]+»|\b_[rR]_[0-9a-zA-Z]+_/g, (id) => made.get(id) ?? made.set(id, `:r${made.size.toString(36)}:`).get(id));
+  const skip = "script,style,link,meta,base,iframe,object,embed,template,noscript";
+  function styleOf(source, pseudo) {
+    const style = getComputedStyle(source, pseudo);
+    return [...style].filter((key) => !key.startsWith("-webkit-") && !key.startsWith("--") && !key.startsWith("animation") && !key.startsWith("transition"))
+      .map((key) => [key, style.getPropertyValue(key)]).filter(([, value]) => value)
+      .map(([key, value]) => `${key}:${value.includes("url(") ? renumbered(value) : value};`).join("");
+  }
+  for (let i = 0; i < originals.length; i++) {
+    const source = originals[i], copy = copies[i];
+    // In one order, whichever a script set first
+    const said = [...copy.attributes].sort((a, b) => (a.name < b.name ? -1 : 1));
+    for (const attribute of said) copy.removeAttributeNode(attribute);
+    for (const attribute of said) copy.setAttributeNode(attribute);
+    if (source.closest(skip)) { copy.remove(); continue; }
+    if (source.closest("head")) {
+      if (source.tagName !== "HEAD") copy.remove();
+      continue;
+    }
+    for (const { name } of [...copy.attributes]) {
+      if (/^(?:href|xlink:href)$/i.test(name) && copy.namespaceURI === "http://www.w3.org/2000/svg" && copy.getAttribute(name)?.startsWith("#")) { copy.setAttribute(name, renumbered(copy.getAttribute(name))); continue; }
+      if (/^on|^(?:href|xlink:href|src|srcset|poster|action|formaction|ping|autofocus|srcdoc|nonce|integrity)$/i.test(name)) copy.removeAttribute(name);
+      else if (copy.getAttribute(name).length < 2000) copy.setAttribute(name, renumbered(copy.getAttribute(name)));
+    }
+    copy.removeAttribute("style");
+    // Set on those there when the pictures were asked for, so not on one that came later
+    if (source instanceof HTMLImageElement) copy.removeAttribute("loading");
+    const style = styleOf(source);
+    if (!styles.has(style)) {
+      styles.set(style, styles.size);
+      rules.push(`[data-vg-style="${styles.get(style)}"]{${style}}`);
+    }
+    copy.setAttribute("data-vg-style", String(styles.get(style)));
+    if (source instanceof HTMLImageElement && source.currentSrc) copy.setAttribute("src", source.currentSrc);
+    if (source instanceof HTMLInputElement) {
+      // Never what was typed or what a form carries unseen (a token)
+      if (source.type === "password" || source.type === "hidden") copy.removeAttribute("value");
+      else copy.setAttribute("value", source.value);
+      copy.toggleAttribute("checked", source.checked);
+    }
+    if (source instanceof HTMLTextAreaElement) copy.textContent = source.value;
+    if (source instanceof HTMLOptionElement) copy.toggleAttribute("selected", source.selected);
+    for (const pseudo of ["::before", "::after"]) {
+      if (["none", "normal"].includes(getComputedStyle(source, pseudo).content)) continue;
+      copy.setAttribute("data-vg-pseudo", String(i));
+      rules.push(`[data-vg-pseudo="${i}"]${pseudo}{${styleOf(source, pseudo)}}`);
+    }
+  }
+  function fonts(sheet) {
+    try {
+      for (const rule of sheet.cssRules) {
+        if (rule.type === CSSRule.FONT_FACE_RULE) rules.push(rule.cssText.replace(/url\(["']?([^"'()]+)["']?\)/g, (_, url) => `url("${new URL(url, sheet.href ?? document.baseURI).href}")`));
+        if (rule.styleSheet) fonts(rule.styleSheet);
+      }
+    } catch {}
+  }
+  for (const sheet of document.styleSheets) fonts(sheet);
+  return { html: root.outerHTML, rules: rules.join("\n"), parts };
+}
 
 // as: how the page is opened ("sketch", "visitor", "signin"; null for a
 // visitor's own). away(): where the app tried to send the browser, off itself.
@@ -151,85 +237,8 @@ async function freeze(page, address, at, { as = null, dir = null, away = () => n
     inner: [...document.querySelectorAll("body, body *")].some((e) => e.scrollHeight > e.clientHeight + 8 && e.clientHeight > innerHeight / 2 && e.clientWidth > innerWidth / 3 && /auto|scroll/.test(getComputedStyle(e).overflowY) && e !== document.scrollingElement),
   }));
   frozen();
-  const drawn = await page.evaluate(() => {
-    // Nothing of the page's runs from here to the copy
-    for (const [element, keys] of window.__vibegardenEndless ?? []) for (const key of keys) element.style.removeProperty(key);
-    // Laid out afresh: a line measured before its font came in keeps a width
-    // some fraction of a pixel off
-    const { documentElement: page } = document, shown = page.style.display;
-    page.style.display = "none";
-    void page.offsetWidth;
-    page.style.display = shown;
-    void page.offsetWidth;
-    for (const animation of document.getAnimations()) {
-      if (animation.effect?.getTiming().iterations === Infinity) animation.cancel();
-      else try { animation.finish(); } catch {}
-    }
-    const originals = [...document.querySelectorAll("*")];
-    if (originals.length > 5000) throw new Error("This page is too large to compare.");
-    const root = document.documentElement.cloneNode(true);
-    const copies = [root, ...root.querySelectorAll("*")];
-    const rules = [], styles = new Map();
-    // React numbers the ids it makes (useId) in the order things happened to
-    // render, so they are numbered again in the order they stand in the page
-    const made = new Map();
-    const renumbered = (value) => value.replace(/:[rR][0-9a-zA-Z]+:|«[rR][0-9a-zA-Z]+»|\b_[rR]_[0-9a-zA-Z]+_/g, (id) => made.get(id) ?? made.set(id, `:r${made.size.toString(36)}:`).get(id));
-    const skip = "script,style,link,meta,base,iframe,object,embed,template,noscript";
-    function styleOf(source, pseudo) {
-      const style = getComputedStyle(source, pseudo);
-      return [...style].filter((key) => !key.startsWith("-webkit-") && !key.startsWith("--") && !key.startsWith("animation") && !key.startsWith("transition"))
-        .map((key) => [key, style.getPropertyValue(key)]).filter(([, value]) => value)
-        .map(([key, value]) => `${key}:${value.includes("url(") ? renumbered(value) : value};`).join("");
-    }
-    for (let i = 0; i < originals.length; i++) {
-      const source = originals[i], copy = copies[i];
-      // In one order, whichever a script set first
-      const said = [...copy.attributes].sort((a, b) => (a.name < b.name ? -1 : 1));
-      for (const attribute of said) copy.removeAttributeNode(attribute);
-      for (const attribute of said) copy.setAttributeNode(attribute);
-      if (source.closest(skip)) { copy.remove(); continue; }
-      if (source.closest("head")) {
-        if (source.tagName !== "HEAD") copy.remove();
-        continue;
-      }
-      for (const { name } of [...copy.attributes]) {
-        if (/^(?:href|xlink:href)$/i.test(name) && copy.namespaceURI === "http://www.w3.org/2000/svg" && copy.getAttribute(name)?.startsWith("#")) { copy.setAttribute(name, renumbered(copy.getAttribute(name))); continue; }
-        if (/^on|^(?:href|xlink:href|src|srcset|poster|action|formaction|ping|autofocus|srcdoc|nonce|integrity)$/i.test(name)) copy.removeAttribute(name);
-        else if (copy.getAttribute(name).length < 2000) copy.setAttribute(name, renumbered(copy.getAttribute(name)));
-      }
-      copy.removeAttribute("style");
-      const style = styleOf(source);
-      if (!styles.has(style)) {
-        styles.set(style, styles.size);
-        rules.push(`[data-vg-style="${styles.get(style)}"]{${style}}`);
-      }
-      copy.setAttribute("data-vg-style", String(styles.get(style)));
-      if (source instanceof HTMLImageElement && source.currentSrc) copy.setAttribute("src", source.currentSrc);
-      if (source instanceof HTMLInputElement) {
-        // Never what was typed or what a form carries unseen (a token)
-        if (source.type === "password" || source.type === "hidden") copy.removeAttribute("value");
-        else copy.setAttribute("value", source.value);
-        copy.toggleAttribute("checked", source.checked);
-      }
-      if (source instanceof HTMLTextAreaElement) copy.textContent = source.value;
-      if (source instanceof HTMLOptionElement) copy.toggleAttribute("selected", source.selected);
-      for (const pseudo of ["::before", "::after"]) {
-        if (["none", "normal"].includes(getComputedStyle(source, pseudo).content)) continue;
-        copy.setAttribute("data-vg-pseudo", String(i));
-        rules.push(`[data-vg-pseudo="${i}"]${pseudo}{${styleOf(source, pseudo)}}`);
-      }
-    }
-    function fonts(sheet) {
-      try {
-        for (const rule of sheet.cssRules) {
-          if (rule.type === CSSRule.FONT_FACE_RULE) rules.push(rule.cssText.replace(/url\(["']?([^"'()]+)["']?\)/g, (_, url) => `url("${new URL(url, sheet.href ?? document.baseURI).href}")`));
-          if (rule.styleSheet) fonts(rule.styleSheet);
-        }
-      } catch {}
-    }
-    for (const sheet of document.styleSheets) fonts(sheet);
-    return { html: root.outerHTML, rules: rules.join("\n") };
-  });
+  // As text: the app's own rules on scripts keep no expression out
+  const drawn = await page.evaluate(`(${copyOf})(() => (${partsIn})(${JSON.stringify({ width: viewport.width, tallest: TALLEST })}))`);
   await Promise.all(receiving);
   // A picture by its content, and the version's port, new at every start, out
   const { origin } = new URL(address);
@@ -242,7 +251,9 @@ async function freeze(page, address, at, { as = null, dir = null, away = () => n
   const html = "<!doctype html>" + replaced(drawn.html).replace(/<head[^>]*>/i, (head) =>
     head + `<meta http-equiv="Content-Security-Policy" content="${csp}"><style>${replaced(drawn.rules).replace(/<\/style/gi, "<\\/style")}</style>`);
   if ([...kept.values()].reduce((n, a) => n + a.body.length * 4 / 3, html.length) > 16_000_000) throw new Error("This page is too large to compare.");
-  return { html, assets: kept, asked: [...asked], height: Math.max(viewport.height, Math.min(tall, TALLEST)), ...(inner || tall > TALLEST ? { cut: true } : {}) };
+  // A picture by its content here too
+  const parts = replaced(JSON.stringify(drawn.parts));
+  return { html, parts, assets: kept, asked: [...asked], height: Math.max(viewport.height, Math.min(tall, TALLEST)), ...(inner || tall > TALLEST ? { cut: true } : {}) };
 }
 
 // The sign-in hook as this revision had it, for a signed-in user's page
@@ -272,8 +283,8 @@ async function holdSignin(context, url, { cookies, storage }) {
 // What a version is opened with, read once for each start of it
 export const versionAt = async (url, dir, framework = null) => ({ url, dir, framework, standIn: await standInAt(dir) });
 
-// One page of a running version, as { html, assets, asked, as, height, cut,
-// partial } or { reason, as, signin, retry }. cut: not all of it is in the
+// One page of a running version, as { html, parts, assets, asked, as, height,
+// cut, partial } or { reason, as, signin, retry }. cut: not all of it is in the
 // picture; partial: some of its data didn't load, or hadn't when it was
 // frozen, so it may show an error or "Loading" where a change would be. reads: the requests that read through POST
 // (settings.reads), the only ones let through that aren't a GET. role "guest" for a visitor; held: a saved sign-in to open
@@ -345,11 +356,14 @@ export async function shotOf(browser, html) {
 }
 // A change of shade too slight for the first look, as a new grey is
 const FAINT = { block: 8, channel: 8, pixels: 4, gap: 5 };
-// Where two of them differ. One page longer than the other differs there too
-export function areasOf(before, after) {
-  if (before.equals(after)) return [];
+// Two of them as pixels of one size, the shorter page's end empty
+export function pixelsBoth(before, after) {
   const { width } = viewport, sides = [pixelsOf(before), pixelsOf(after)], size = Math.max(...sides.map((s) => s.length));
   const [a, b] = sides.map((s) => { if (s.length === size) return s; const whole = new Uint8Array(size); whole.set(s); return whole; });
-  const areas = differingAreas(a, b, width, size / 4 / width);
-  return areas.length ? areas : differingAreas(a, b, width, size / 4 / width, FAINT);
+  return { a, b, width, height: size / 4 / width };
+}
+// Where they differ. One page longer than the other differs there too
+export function areasOf({ a, b, width, height }) {
+  const areas = differingAreas(a, b, width, height);
+  return areas.length ? areas : differingAreas(a, b, width, height, FAINT);
 }
