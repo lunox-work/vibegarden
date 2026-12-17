@@ -43,3 +43,19 @@ test("what only sits lower, or in one more wrapper, hasn't changed", async () =>
   assert.deepEqual(changesBetween(before, wrapped), []);
   assert.deepEqual(changesBetween(before, lower).map((g) => [g.name, g.lines.map((l) => l.text)]), [["Page", ["Header added"]]]);
 });
+
+test("a field keeps the words of its own label, and nothing of what is set in it", async () => {
+  const { parts } = await partsOf(`
+    <form>
+      <label for="name">Full name *</label><input id="name" value="Ada">
+      <label>Plan <select><option>Monthly<option selected>Yearly</select></label>
+      <input aria-label="Search">
+      <input placeholder="Email">
+    </form>`);
+  assert.deepEqual(parts.filter((p) => p.k === "field").map(({ x, n, l }) => ({ x, n, l })), [
+    { x: "Ada", n: undefined, l: "Full name *" },
+    { x: "Yearly", n: undefined, l: "Plan" },
+    { x: undefined, n: "Search", l: undefined },
+    { x: "Email", n: undefined, l: undefined },
+  ]);
+});
