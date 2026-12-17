@@ -25,7 +25,8 @@ function historyReceive(index) {
   const line = $("changesIndex");
   line.hidden = !index;
   line.textContent = index ? `Getting before and after ready: ${index.done} of ${index.total}` : "";
-  if (index) wantChangesShown();
+  // The line takes its room from the list: what is on screen once it has settled
+  if (index) { changesToFoot(); wantChangesShown(); }
 }
 // The changes on screen, in this journey: the host takes them first. Told
 // again only once they are others

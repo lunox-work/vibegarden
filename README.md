@@ -85,9 +85,9 @@ A page the garden tried and couldn't open (it got an error, or a signed-in user 
 
 ## When a page last changed
 
-Hovering a page on the tree shows when its code last changed beside its picture ("Changed 5 min ago", by Claude Code, Lovable or whoever committed it, or "Not committed yet"); an open page's **History** has that change's words and its commit. The times come from the repository's git history, read when the garden starts; a file only one page uses counts for that page, a shared one for none.
+Hovering a page on the tree shows when its code last changed beside its picture ("Changed 5 min ago", by Claude Code, Lovable or whoever committed it, or "Not committed yet"); an open page's **Changes** have that change's words and its commit. The times come from the repository's git history, read when the garden starts; a file only one page uses counts for that page, a shared one for none.
 
-When the code behind a page changes (an API route it calls, a Supabase edge function, a table it reads), a thin vein of warm light runs inside that page's branch for a day, and the hover card says when it changed, under "Code behind it". The page's **History** names the route, function or table.
+When the code behind a page changes (an API route it calls, a Supabase edge function, a table it reads), a thin vein of warm light runs inside that page's branch for a day, and the hover card says when it changed, under "Code behind it". The page's **Changes** name the route, function or table.
 
 ## Changes
 
@@ -95,7 +95,7 @@ See what your agent changed, page by page. When something changes, a message und
 
 **Changes** itself, down the left of the tree, reads like a chat under its days, the newest at the foot: every prompt you typed to Claude Code in the app, and under it a button for each page its reply changed: every page that shows what it changed, so a new header counts every page under it. A question, or a change no page shows, stands alone, greyed. Commits no prompt made that changed a page or matched a behaviour example are there too (one built in Lovable, a hand edit), by their subject, under whoever made them. Click a page to see it before and after; click a change's words for its commit, its files and the code behind that changed. A box at the foot takes your next prompt; sending it from the garden is coming soon.
 
-An open page has its own **History** down its left: when it was created, every prompt and commit that changed it since, and the page as it is now. The changes between are folded under one button (“46 changes”); click it to open them, and click any change to see the page before and after it. It looks inside merged branches and follows a file that was renamed, so it goes back to the page's first commit.
+Open a page and **Changes** stays where it is, filtered to that page: when it was created, every prompt and commit that changed it since, the newest at the foot, and **Live**, the page as it is now. Click any change to see the page before and after it, the same view as from the tree. **Timeline**, over the list, shows the same prompts and changes as a timeline, a line or two each. It looks inside merged branches and follows a file that was renamed, so it goes back to the page's first commit.
 
 Once the tree has its leaves, the local garden opens every changed page at both revisions in the background, works out where they differ and keeps the result, so a comparison opens at once; Changes says how far it is (“Getting before and after ready: 120 of 860”). A page you open before its turn is taken first, and each side shows as soon as it is in. The first time takes minutes in an app with a long history, and after that only new changes are opened. `VIBEGARDEN_COMPARE=0` turns this off, and each page is then opened when you ask for it.
 
@@ -235,7 +235,7 @@ It can't save data: anything but a GET, HEAD or OPTIONS request to a local addre
 
 ### Reading the tree
 
-The first screen is the active journey’s sitemap, drawn as a tree. Search is centered above the tree and finds any page by its name or address. Click a page on the tree, or pick it in search, to open its picture. The open page’s title bar shows the journey and gives you a way back to its sitemap. Esc also returns to the tree. The browser’s Back and Forward retrace your steps, each with an address you can share. **History** in the open page's title bar shows or hides the page's timeline. A pending page says why where its picture would be, then what to do next ("Next: Sign in once with vibegarden signin member: the garden then pictures this journey's pages."); in a live garden that is a **Sign in** button instead of a command, which opens the sign-in window for you. The sun/moon button at the right end of the footer switches to night mode, the same garden after dark; the viewer follows your system setting until you choose, and remembers the choice in this browser.
+The first screen is the active journey’s sitemap, drawn as a tree. Search is centered above the tree and finds any page by its name or address. Click a page on the tree, or pick it in search, to open its picture. The open page’s title bar shows the journey and gives you a way back to its sitemap. Esc also returns to the tree. The browser’s Back and Forward retrace your steps, each with an address you can share. **Changes** at the top left shows or hides the list, on the tree and on an open page. A pending page says why where its picture would be, then what to do next ("Next: Sign in once with vibegarden signin member: the garden then pictures this journey's pages."); in a live garden that is a **Sign in** button instead of a command, which opens the sign-in window for you. The sun/moon button at the right end of the footer switches to night mode, the same garden after dark; the viewer follows your system setting until you choose, and remembers the choice in this browser.
 
 ## Limits
 

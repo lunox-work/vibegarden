@@ -1,4 +1,4 @@
-:root{interpolate-size:allow-keywords;--sans:"Overpass",ui-sans-serif,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;view-transition-name:none;--side:288px;--morph:.56s;--sheet:cubic-bezier(.32,.72,0,1);--ease-out:cubic-bezier(.23,1,.32,1);--dock:0px}
+:root{interpolate-size:allow-keywords;--sans:"Overpass",ui-sans-serif,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;view-transition-name:none;--side:288px;--list:clamp(var(--side),25vw,420px);--morph:.56s;--sheet:cubic-bezier(.32,.72,0,1);--ease-out:cubic-bezier(.23,1,.32,1);--dock:0px}
 *{box-sizing:border-box}
 html,body{height:100%;overflow:hidden;overscroll-behavior:none}
 body{margin:0;background:var(--paper);color:var(--ink);font-family:var(--sans);-webkit-font-smoothing:antialiased}
@@ -29,9 +29,9 @@ select,input{border:1px solid var(--line);background:var(--field);padding:7px 10
 .results .none{padding:10px;color:var(--muted);font-size:13px}
 .results mark{background:var(--mark);color:inherit;border-radius:2px}
 .toggles{display:none;gap:4px;position:absolute;z-index:4;left:16px;top:16px;height:36px;align-items:center}
-.toggles button{border:1px solid var(--line);background:var(--panel);box-shadow:0 8px 20px -14px color-mix(in srgb,var(--shade) 60%,transparent);border-radius:999px;padding:6px 13px;font-size:12.5px;transition:background-color .15s ease,color .15s ease,transform .16s var(--ease-out)}
-.toggles button:active{transform:scale(.96)}
-.toggles button[aria-expanded=true]{background:var(--ink);border-color:var(--ink);color:var(--on-ink)}
+.toggles button,.history-toggle{border:1px solid var(--line);background:var(--panel);box-shadow:0 8px 20px -14px color-mix(in srgb,var(--shade) 60%,transparent);border-radius:999px;padding:6px 13px;font-size:12.5px;transition:background-color .15s ease,color .15s ease,transform .16s var(--ease-out)}
+.toggles button:active,.history-toggle:active{transform:scale(.96)}
+:is(.toggles button,.history-toggle)[aria-expanded=true]{background:var(--ink);border-color:var(--ink);color:var(--on-ink)}
 @media(hover:hover){.toggles button[aria-expanded=false]:hover{background:var(--hover)}}
 /* Stage: the tree fills the window; panels float over it */
 .stage{--tree-motion:.64s;--tree-ease:cubic-bezier(.333333,0,.666667,1);position:absolute;z-index:3;inset:0;overflow:hidden;touch-action:none;cursor:grab;user-select:none;-webkit-user-select:none;transform-origin:top left;clip-path:inset(0);transition:transform var(--tree-motion) var(--tree-ease),clip-path .22s var(--ease-out)}
@@ -299,12 +299,16 @@ select,input{border:1px solid var(--line);background:var(--field);padding:7px 10
    short panel, not a tall empty box */
 .panel{position:absolute;z-index:5;top:16px;bottom:auto;max-height:calc(100% - var(--footer-h) - 32px);display:flex;flex-direction:column;background:var(--panel);border:1px solid var(--line);border-radius:9px;box-shadow:0 18px 40px -26px color-mix(in srgb,var(--shade) 50.2%,transparent);visibility:hidden;opacity:0;transition:transform .4s var(--sheet),opacity .22s ease,max-height var(--morph) var(--sheet),height .4s var(--sheet),visibility 0s linear .4s}
 /* Changes: the app's history down the left of the tree, under the row of
-   buttons at the top left (changes.js) */
-.panel.left{left:16px;top:64px;width:clamp(var(--side),32vw,420px);height:calc(100% - var(--footer-h) - 80px);max-height:none;transform:translateX(-14px) scale(.985);transform-origin:left center}
+   buttons at the top left (changes.js), and an open page's own in the same
+   place at the same size (page-history.js). A quarter of the window, so a page
+   beside it on a 1440 px one is still over 1024: the app's own desktop */
+.panel.left{left:16px;top:64px;width:var(--list);height:calc(100% - var(--footer-h) - 80px);max-height:none;transform:translateX(-14px) scale(.985);transform-origin:left center}
 .app[data-mode=replay] #changesPanel,.app:not([data-mode=replay]) #historyPanel{visibility:hidden;opacity:0}
+.app[data-list-stays] .panel.left{transition:none}
 .panel.left .panel-head{align-items:center;padding:10px 8px 9px 16px}
+.panel.left .panel-head > div{min-width:0}
 .panel.left .close{display:block;margin:0}
-.changes-title{margin:0;font-size:15px;font-weight:650}
+.changes-title{margin:0;font-size:15px;font-weight:650;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .changes-hint{margin:1px 0 0;font-size:12px;color:var(--muted)}
 .changes-index{margin:0;padding:7px 16px;border-bottom:1px solid var(--line-2);color:var(--muted);font-size:12px;font-variant-numeric:tabular-nums}
 .changes-index[hidden]{display:none}
@@ -430,7 +434,7 @@ button.change-chip:active{transform:scale(.97)}
 .replay{position:absolute;z-index:2;top:var(--top-gap);left:var(--replay-left);right:var(--replay-right);bottom:calc(16px + var(--footer-h));display:grid;grid-template-rows:auto minmax(0,1fr) auto;gap:12px;opacity:0;visibility:hidden;transition:opacity .28s ease,visibility 0s linear .28s}
 .app[data-mode=replay] .replay{opacity:1;visibility:visible;transition:opacity .36s ease .14s,visibility 0s}
 .replay-head{display:flex;align-items:center;gap:14px;min-width:0;min-height:36px;padding-right:48px}
-.app[data-search-open] .replay-head{visibility:hidden}
+.app[data-search-open] .where{visibility:hidden}
 .replay-pending{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12.5px;color:var(--muted)}
 .replay-pending[hidden]{display:none}
 .where{display:flex;align-items:center;gap:10px;min-width:0}
@@ -637,84 +641,97 @@ kbd{font:10px ui-monospace,Menlo,monospace;border:1px solid var(--line);border-b
 .copybox textarea{width:100%;height:min(300px,50dvh);resize:none;border:1px solid var(--line);border-radius:6px;background:var(--field);padding:10px;font:12px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--ink)}
 .copybox-foot{display:flex;align-items:center;justify-content:space-between;font-size:12.5px;color:var(--muted)}
 .copybox-foot button{border:1px solid var(--line);background:var(--panel);border-radius:999px;padding:5px 13px;font-size:12.5px;color:var(--ink)}
-/* History opens and closes from its button over the open page */
-.history-toggle{flex:none;display:inline-flex;align-items:center;gap:6px;height:30px;padding:0 11px 0 9px;border:1px solid var(--line);border-radius:999px;background:var(--panel);color:var(--ink);font-size:12.5px;transition:background-color .15s ease,color .15s ease,transform .16s var(--ease-out)}
-.history-toggle svg{width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:1.4;stroke-linejoin:round}
+/* An open page's list opens and closes from the button Changes has on the
+   tree, in the same place: the head starts there, over the list */
+.history-toggle{flex:none}
 .history-toggle[hidden]{display:none}
-.history-toggle:active{transform:scale(.96)}
-.history-toggle[aria-expanded=true]{background:var(--ink);border-color:var(--ink);color:var(--on-ink)}
-@media(hover:hover){.history-toggle[aria-expanded=false]:hover{background:var(--hover)}}
-@media(width > 680px){.app[data-history]{--replay-left:calc(var(--side) + 32px)!important}}
+@media(width > 680px){.replay-head{margin-left:calc(16px - var(--replay-left));transition:margin-left .4s var(--sheet)}}
+@media(width > 680px){.app[data-history]{--replay-left:calc(var(--list) + 32px)!important}}
 .replay{transition:opacity .28s ease,visibility 0s linear .28s,right .4s var(--sheet)}
 .app[data-mode=replay] .replay{transition:opacity .36s ease .14s,visibility 0s,left .4s var(--sheet),right .4s var(--sheet)}
 /* The docked tree keeps on its button while the page makes room */
 .app[data-mode=replay][data-making-room] .stage{transition:none}
-/* History: an open page's timeline, down its left (page-history.js). A stem
-   from the change that made the page to the page as it is now, each change a
-   node on it. Folded, the changes between are three buds on the stem; the
-   panel is as tall as what it holds */
-@media(width > 680px){
-  .panel.left.story-panel{top:16px;width:var(--side);height:auto;max-height:calc(100% - var(--footer-h) - 32px)}
-  .app[data-mode=replay] .story-panel.open{transition:transform .4s var(--sheet) .05s,opacity .24s ease .08s,visibility 0s}
+/* An open page's changes (page-history.js): Changes' own rows, each one
+   button, the one shown before and after in the accent */
+.story-bar{container-type:inline-size;display:flex;align-items:center;justify-content:space-between;gap:6px;flex:none;padding:5px 8px 5px 10px}
+.story-since{display:flex;align-items:center;gap:8px;min-width:0;padding:4px 7px 4px 6px;border:0;border-radius:7px;background:transparent;color:inherit;text-align:left;transition:background-color .15s ease,color .15s ease}
+.story-since > span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.story-since:disabled{cursor:default}
+.story-since::after{content:"";flex:none;width:5px;height:5px;margin-right:2px;border:solid currentColor;border-width:1.5px 0 0 1.5px;rotate:45deg;translate:0 1.5px}
+.story-since:disabled::after{display:none}
+/* The list as a timeline: on, it is marked as Edit page is */
+.story-view{flex:none;display:inline-flex;align-items:center;gap:5px;height:25px;padding:0 10px 0 7px;border:1px solid var(--line);border-radius:999px;background:var(--field);color:var(--ink-2);font-size:12px;transition:background-color .15s ease,border-color .15s ease,color .15s ease,transform .16s var(--ease-out)}
+.story-view svg{width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round}
+.story-view:active{transform:scale(.96)}
+.story-view[aria-pressed=true]{background:color-mix(in srgb,var(--accent) 12%,var(--field));border-color:color-mix(in srgb,var(--accent) 50%,transparent);color:var(--accent);font-weight:550}
+.story-item{display:block;width:100%;padding:0;border:0;border-radius:15px;background:transparent;text-align:left}
+.story-item > .prompt-words{width:fit-content;margin-left:auto}
+.story-item .change-card{display:block;transition:background-color .15s ease,border-color .15s ease}
+.story-item .change-foot{align-items:center;margin-top:4px}
+.prompt .story-item .change-foot{margin-top:0}
+.story-where{display:flex;align-items:center;gap:7px;min-width:0;font-size:12px;color:var(--muted)}
+.story-in{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.change-chip.story-see{flex:none;min-height:22px;padding:3px 8px;background:color-mix(in srgb,var(--accent) 11%,transparent);color:var(--accent);transition:background-color .15s ease,color .15s ease}
+.story-item .change-time{margin-left:auto;line-height:22px}
+.story-name{display:block;margin-bottom:1px;font-size:12px;font-weight:650;line-height:1.35;color:var(--green-ink)}
+.story-item[aria-current] .change-label{display:block;max-height:9.8em;overflow:auto}
+.story-row.on .change-card,.change.on > .story-more{border-color:color-mix(in srgb,var(--accent) 45%,var(--line));background:color-mix(in srgb,var(--accent) 8%,var(--field))}
+.story-item[aria-current] .change-chip.story-see{background:var(--accent);color:var(--on-ink)}
+/* Its commit, as the foot of its card */
+.story-row.on .change-card{border-bottom:0;border-bottom-left-radius:0;border-bottom-right-radius:0}
+.story-more{display:flex;flex-wrap:wrap;gap:2px 10px}
+.change > .story-more{margin-left:var(--in);padding:0 12px 10px;border:1px solid;border-top:0;border-radius:0 0 15px 15px}
+/* The page as it is, where Changes has the box for a prompt */
+.story-live{flex:none;margin:0 8px 8px;border:1px solid var(--line);border-radius:12px;background:var(--field);transition:background-color .15s ease,border-color .15s ease}
+.story-live .story-item{position:relative;display:grid;grid-template-columns:minmax(0,1fr) auto;column-gap:10px;padding:9px 12px 9px 32px;border-radius:12px}
+.story-live .story-item::before{content:"";position:absolute;left:13px;top:13px;width:9px;height:9px;box-sizing:border-box;border:2px solid var(--green);border-radius:50%}
+.story-live .story-title{grid-area:2/1/3/3;font-size:13px;line-height:1.4}
+.story-live .story-meta{grid-area:1/2;font-size:11px;line-height:1.5;color:var(--muted);white-space:nowrap}
+.story-live.on{border-color:color-mix(in srgb,var(--green) 45%,var(--line));background:color-mix(in srgb,var(--green) 9%,var(--field))}
+.story-live.on .story-item::before{background:var(--green)}
+@media(hover:hover){
+  .story-since:enabled:hover{background:var(--hover);color:var(--ink)}
+  .story-view[aria-pressed=false]:hover{background:var(--hover);color:var(--ink)}
+  .story-node .story-item:not([aria-current]):hover{background:var(--hover)}
+  .story-node .story-item:not([aria-current]):hover .story-dot{scale:1.2}
+  .story-item:not([aria-current]):hover .change-card{border-color:color-mix(in srgb,var(--accent) 45%,var(--line))}
+  .story-item:not([aria-current]):hover .change-chip.story-see{background:color-mix(in srgb,var(--accent) 20%,transparent)}
+  .story-live:not(.on):hover{background:var(--hover)}
 }
-.story{--stem:21px;position:relative;flex:0 1 auto;min-height:0;display:flex;flex-direction:column;padding:8px 8px 10px}
-/* Each row draws its own length of the stem, from Created's node to Live's */
-.story :is(.story-row,.story-fold,.story-month)::before{content:"";position:absolute;z-index:0;left:calc(var(--stem) - .75px);top:0;bottom:0;width:1.5px;background:var(--rail);pointer-events:none}
-.story > .story-row:first-child::before{top:16px}
-.story > .story-live::before{bottom:auto;height:16px}
-.story > .story-fold::before{top:-1px;bottom:-1px}
-.story.arriving > *{animation:fadeIn .32s var(--ease-out) backwards}
-.story.arriving > :nth-child(2){animation-delay:.07s}
-.story.arriving > :nth-child(n+3){animation-delay:.14s}
-.story-row{position:relative;flex:none;list-style:none;border-radius:8px;transition:background-color .2s ease}
-.story-item{position:relative;display:flex;flex-direction:column;gap:1px;width:100%;padding:8px 10px 8px calc(var(--stem) + 18px);border:0;border-radius:8px;background:transparent;text-align:left;transition:background-color .15s ease}
-.story :is(.story-item,.story-fold):focus-visible{outline-offset:-2px}
-.story-dot{position:absolute;left:calc(var(--stem) - 5px);top:12px;width:10px;height:10px;box-sizing:border-box;border-radius:50%;border:2px solid var(--tick);background:var(--panel);box-shadow:0 0 0 3px var(--panel);transition:border-color .2s ease,background-color .2s ease,scale .26s var(--ease-out),box-shadow .2s ease}
-.story-end .story-dot{left:calc(var(--stem) - 6px);top:10px;width:12px;height:12px;border-color:var(--moss)}
-.story-live .story-dot{border-color:var(--green);background:var(--green)}
-.story-name{font-size:12px;font-weight:650;line-height:1.35;color:var(--ink)}
-.story-live .story-name{color:var(--green-ink)}
-.story-title{font-size:13px;line-height:1.38;color:var(--ink);display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;overflow-wrap:anywhere}
-.story-meta .mid{margin-right:.25em}
-.story-meta{font-size:11.5px;line-height:1.4;color:var(--muted);font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
-@media(hover:hover){.story-item:not([aria-current]):hover{background:var(--hover)}.story-item:not([aria-current]):hover .story-dot{scale:1.15}}
-.story-item:active .story-dot{scale:.9}
-/* The one shown */
-.story-row.on{background:color-mix(in srgb,var(--accent) 10%,transparent)}
-.story-item[aria-current] .story-title{display:block;max-height:9.7em;overflow:auto}
-.story-item[aria-current] .story-dot{border-color:var(--accent);background:var(--accent);box-shadow:0 0 0 3px var(--panel),0 0 0 6px color-mix(in srgb,var(--accent) 26%,transparent)}
-.story-live.on{background:color-mix(in srgb,var(--green) 10%,transparent)}
-.story-live .story-item[aria-current] .story-dot{border-color:var(--green);background:var(--green);box-shadow:0 0 0 3px var(--panel),0 0 0 6px color-mix(in srgb,var(--green) 26%,transparent)}
-.story-more{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 10px;height:auto;margin:0;padding:0 10px 8px calc(var(--stem) + 18px);font-size:11.5px;color:var(--muted);overflow:hidden;transition:height .26s var(--sheet),opacity .2s ease,padding .26s var(--sheet)}
-@starting-style{.story-more{height:0;padding-block:0;opacity:0}}
-.story-more code{font:11px ui-monospace,SFMono-Regular,Menlo,monospace}
-/* The changes folded between: buds on the stem, which close up as they open out */
-.story-fold{position:relative;flex:none;display:flex;align-items:center;gap:8px;margin:1px 0;padding:9px 10px 9px calc(var(--stem) + 18px);border:0;border-radius:8px;background:transparent;color:var(--accent);font-size:12.5px;font-weight:600;text-align:left;transition:background-color .15s ease}
-@media(hover:hover){.story-fold:hover{background:var(--hover)}}
-.story-fold::after{content:"";flex:none;width:6px;height:6px;margin-left:auto;border:solid currentColor;border-width:0 1.6px 1.6px 0;rotate:45deg;translate:0 -2px;transition:rotate .3s var(--sheet),translate .3s var(--sheet)}
-.unfolded .story-fold::after{rotate:225deg;translate:0 2px}
-.story-count{font-variant-numeric:tabular-nums}
-.story-buds{position:absolute;left:calc(var(--stem) - 6px);top:50%;width:12px;height:22px;translate:0 -50%;background:var(--panel);border-radius:6px}
-.story-buds i{position:absolute;left:3.5px;top:8.5px;width:5px;height:5px;border-radius:50%;background:var(--accent);transition:translate .34s var(--sheet),scale .34s var(--sheet),opacity .2s ease}
-.story-buds i:first-child{translate:0 -7px}
-.story-buds i:last-child{translate:0 7px}
-.unfolded .story-buds i{translate:0 0;scale:1.3}
-.unfolded .story-buds i:not(:nth-child(2)){opacity:0}
-.story-list{position:relative;flex:0 1 auto;min-height:0;height:0;margin:0 -8px;padding:0 8px;overflow:hidden;visibility:hidden;overscroll-behavior:contain;scrollbar-width:thin}
-.unfolded .story-list{height:auto;overflow-y:auto;visibility:visible;padding-bottom:14px;mask-image:linear-gradient(#000 calc(100% - 22px),transparent)}
-/* The stem carries on through the fade, into Live */
-.story.unfolded > .story-live::before{top:-24px;height:40px}
-.story-list.moving{overflow:hidden!important}
+/* At its narrowest the bar is words alone: the count and its whole date */
+@container (max-width:310px){.story-view{padding-inline:8px}.story-view svg,.story-since::after{display:none}}
+/* The same changes as a timeline: a stem from the first into Live, whose own
+   mark it ends at, each row drawing its length of it */
+.as-timeline{--stem:18.5px}
+.as-timeline .panel-body{padding-bottom:0}
+.as-timeline .changes{min-height:100%;padding:0}
+.as-timeline .changes::after{content:"";flex:1 0 10px;width:1.5px;margin-left:calc(var(--stem) - .75px);background:var(--rail)}
+.as-timeline .changes:has(.story-say)::after{display:none}
+.as-timeline :is(.story-node,.story-month)::before{content:"";position:absolute;left:calc(var(--stem) - .75px);top:0;bottom:0;width:1.5px;background:var(--rail);pointer-events:none}
+.as-timeline .story-node:first-child::before{top:16px}
+.story-node{position:relative;flex:none;list-style:none;border-radius:9px;transition:background-color .2s ease}
+.story-node .story-item{position:relative;padding:7px 10px 7px calc(var(--stem) + 15px);border-radius:9px;transition:background-color .15s ease}
+.story-node .story-item:focus-visible{outline-offset:-2px}
+.story-dot{position:absolute;left:calc(var(--stem) - 5px);top:11px;width:10px;height:10px;box-sizing:border-box;border:2px solid var(--tick);border-radius:50%;background:var(--panel);box-shadow:0 0 0 3px var(--panel);transition:border-color .2s ease,background-color .2s ease,scale .26s var(--ease-out),box-shadow .2s ease}
+.story-node.prompt .story-dot{border-color:var(--moss);background:var(--moss)}
+.story-node:first-child .story-dot{border-color:var(--green)}
+.story-node .story-title{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;font-size:13px;line-height:1.38;overflow-wrap:anywhere}
+.story-node .story-meta{display:block;margin-top:1px;font-size:11.5px;line-height:1.4;color:var(--muted);font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.story-node .mid{margin-right:.25em}
+.story-node.on{background:color-mix(in srgb,var(--accent) 10%,transparent)}
+.story-node .story-item[aria-current] .story-title{display:block;max-height:9.7em;overflow:auto}
+.story-node .story-item[aria-current] .story-dot{border-color:var(--accent);background:var(--accent);box-shadow:0 0 0 3px var(--panel),0 0 0 6px color-mix(in srgb,var(--accent) 26%,transparent)}
+.story-node > .story-more{padding:0 10px 8px calc(var(--stem) + 15px)}
+.story-month{position:sticky;top:-6px;z-index:1;list-style:none;padding:12px 0 8px calc(var(--stem) + 15px);margin-bottom:-3px;background:linear-gradient(var(--panel) 76%,transparent)}
+.story-month h3{margin:0;font-size:11.5px;line-height:1.3;font-weight:600;color:var(--muted)}
+.as-timeline .story-live{position:relative}
+.as-timeline .story-live::before{content:"";position:absolute;left:calc(var(--stem) - 1.75px);top:-1px;width:1.5px;height:14px;background:var(--rail)}
 /* A very long history: only the rows in view are laid out */
-.story-list.long > .story-row{content-visibility:auto;contain-intrinsic-size:auto 66px}
-.story .story-month{position:sticky;top:0;z-index:1;list-style:none;margin:0 -8px;padding:8px 0 4px calc(var(--stem) + 26px);background:var(--panel)}
-.story .story-month::before{left:calc(var(--stem) + 7.25px)}
-.story-month + .story-row .story-item{padding-top:5px}
-.story-month + .story-row .story-dot{top:9px}
-.story-month h3{margin:0;font-size:11px;line-height:1.3;font-weight:600;color:var(--muted)}
-.story-say{margin:6px 10px 8px;font-size:12.5px;line-height:1.45;color:var(--muted)}
-.story > .copy{align-self:flex-start;margin:2px 10px 8px}
-@media(max-width:680px){.story{flex:1 1 auto}}
+.changes.long > .story-row{content-visibility:auto;contain-intrinsic-size:auto 88px}
+.as-timeline .changes.long > .story-row{contain-intrinsic-size:auto 54px}
+.changes.arriving > *{animation:fadeIn .24s var(--ease-out) backwards}
+.story-say{list-style:none;margin:10px 8px;font-size:12.5px;line-height:1.45;color:var(--muted)}
+.story-say .copy{display:flex;margin-top:8px}
 /* Medium: the directory becomes a drawer */
 @media(max-width:1100px){
   .toggles{display:flex}
