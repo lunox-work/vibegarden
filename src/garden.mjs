@@ -6,6 +6,8 @@
 // the saved sign-ins and saved pictures on it; what else the code says (the
 // app's name and icon, when each page last changed, the settings) lands on
 // the same graph as each is read, and start() resolves once all of it has.
+// The history of changes is never on the graph: `changes` is its newest
+// few, listed right after the tree, and changesPage the older ones.
 // Before any of that, shell is a graph with no pages for a host to paint
 // from. changed(paths) takes file events and publishes the tree again, then
 // what changed in the rest. subscribe(fn) gets { seq, stage, graph }
@@ -25,6 +27,7 @@
 // A picture that failed for what may pass is tried again by itself, and
 // every failed page once more after a change to the code.
 import { execFile, spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import { readdir as listDir, mkdir, readFile, rename, stat, writeFile } from "node:fs/promises";
 import { promisify } from "node:util";
 import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
@@ -93,6 +96,14 @@ const MAX_PAGE_ROWS = 240;
 // How long the read of the dates that comes after one that timed out may
 // take: git status on a large repository or a busy disk
 const DATES_AGAIN_MS = 30000;
+// The newest changes, listed as soon as the tree is out (one short read of
+// git), and the most a page of older ones holds
+export const HEAD_CHANGES = 20;
+export const PAGE_CHANGES = 100;
+// How long the read of the whole history may take before the list says it
+// failed, and offers to try again
+export const HISTORY_MS = 120000;
+export const HISTORY_FAILED = "The app’s history couldn’t be read.";
 const run = promisify(execFile);
 // Of these repository-relative paths, those git ignores (a database the app
 // writes as it serves, its logs): no change to the code. None outside git, or
@@ -112,6 +123,14 @@ function gitIgnored(repo, files) {
 const debug = (...values) => { if (process.env.VIBEGARDEN_DEBUG === "1") console.error("[vibegarden]", ...values); };
 const answers = (url) => fetch(url, { method: "GET", redirect: "manual", signal: AbortSignal.timeout(3000) }).then(() => true, () => false);
 const seconds = (ms) => `${(ms / 1000).toFixed(ms < 10000 ? 2 : 1)} s`;
+// Whether git has a commit to read here: an app with none has no history
+const hasCommit = (repo) => run("git", ["-C", repo, "rev-parse", "--verify", "--quiet", "HEAD"], { timeout: 10000 }).then(() => true, () => false);
+// work, or a failure once ms have passed (the work itself goes on, unheard)
+const within = (work, ms) => new Promise((done, fail) => {
+  const timer = setTimeout(() => fail(new Error(`not done within ${seconds(ms)}`)), ms);
+  timer.unref?.();
+  work.then((value) => { clearTimeout(timer); done(value); }, (error) => { clearTimeout(timer); fail(error); });
+});
 
 // When each stage of growing began and ended, for working on Vibegarden
 // itself (the lab's Dev panel, src/viewer/dev.js). One timeline per start;
@@ -151,6 +170,9 @@ export function createGarden({
   logic: showLogic = true, history: keepHistory = true, prompts: readTranscripts = process.env.VIBEGARDEN_PROMPTS !== "0", historyPollMs = HISTORY_POLL_MS,
   // What reads when each page last changed (git): another in tests
   readDates = readChanges,
+  // What builds the history of changes, and how long the whole of it may
+  // take: others in tests
+  buildHistory = buildChanges, historyMs = HISTORY_MS,
 } = {}) {
   repo = resolve(repo);
   let scan = null, paths = null, settings = {}, settingProblems = [], changes = null, appName = null, icon = null;
@@ -370,29 +392,27 @@ export function createGarden({
     if (appName) graph.title = appName;
     if (icon) graph.icon = icon;
     if (firstCommitDate) graph.firstCommitDate = firstCommitDate;
-    if (history?.changes.length) graph.changes = historyForViewer();
-    // On its way: the viewer keeps Changes open for it. Only where git has
-    // a commit to read, so an app with none never opens an empty list
-    else if (historyUnread && firstCommitDate && keepHistory && historyDir()) graph.readingChanges = true;
     markComing();
   }
-  let logicSettings = null, logicHistory = null, logicApp = null, logicChanges = null;
-  function historyForViewer() {
-    const scenarios = showLogic && settings.behavior;
-    if (!scenarios?.length) return changesForGraph(history);
-    const app = scan?.app || null;
-    if (logicHistory !== history || logicSettings !== scenarios || logicApp !== app) {
-      [logicHistory, logicSettings, logicApp] = [history, scenarios, app];
-      const publicChanges = changesForGraph(history);
-      logicChanges = publicChanges.map((view, i) => {
-        const entry = history.changes[i];
-        const found = scenarios.filter((scenario) => matchesLogic(entry, scenario, app));
-        return found.length ? { ...view, logic: found.map((scenario) => ({
-          id: scenario.id, title: scenario.title, key: logicKey([entry.recipe ?? null, scenario]),
-        })) } : view;
-      });
-    }
-    return logicChanges;
+  // A history as the viewer lists it: no recipes, prompts cut
+  // (changesForGraph), and on each change the logic examples the settings
+  // name for it. Kept for each history until the settings or the app change
+  const views = new WeakMap();
+  function viewed(h) {
+    if (!h) return [];
+    const scenarios = showLogic && settings.behavior?.length ? settings.behavior : null, app = scan?.app || null;
+    const kept = views.get(h);
+    if (kept && kept.scenarios === scenarios && kept.app === app) return kept.rows;
+    const plain = changesForGraph(h);
+    const rows = !scenarios ? plain : plain.map((view, i) => {
+      const entry = h.changes[i];
+      const found = scenarios.filter((scenario) => matchesLogic(entry, scenario, app));
+      return found.length ? { ...view, logic: found.map((scenario) => ({
+        id: scenario.id, title: scenario.title, key: logicKey([entry.recipe ?? null, scenario]),
+      })) } : view;
+    });
+    views.set(h, { scenarios, app, rows });
+    return rows;
   }
   // What the picture browser runs with: a bad value is dropped, logged, and
   // carried on the graph for the summary and the footer
@@ -404,13 +424,17 @@ export function createGarden({
       const read = await loadSettings(found);
       if (of !== scan || gen !== generation) return false;
       // The settings too: the scenarios a change is matched with are among
-      // them (historyForViewer)
+      // them (viewed)
       const had = JSON.stringify([settings, settingProblems]);
       paths = found;
       settings = read.settings;
       settingProblems = read.problems;
       for (const problem of read.problems) log(`settings: ${problem}`, "warn");
-      return had !== JSON.stringify([settings, settingProblems]);
+      const differs = had !== JSON.stringify([settings, settingProblems]);
+      // The logic examples on each change are the settings' (viewed): the
+      // list says so under a new key, with the publish this brings
+      if (differs) setChanges();
+      return differs;
     }, () => `${Object.keys(settings).length} set`);
   }
   // The pages, from the code alone: all the tree needs, with the saved
@@ -421,6 +445,8 @@ export function createGarden({
     const read = await timed(tl, "routes", "Reading the routes", () => scanRepository(repo, { app, readdir }), (s) => `${s.routes.length} pages · ${s.filesScanned} files`);
     if (gen !== generation) return false;
     scan = read;
+    // The app the changes are matched in may be another now
+    setChanges();
     // Read again from the new code, its ways tried again
     demoRead = null;
     demoBroken = false;
@@ -512,6 +538,14 @@ export function createGarden({
     // src/pictures.mjs) and none joins later; the saved pictures; and the
     // addresses the person's browsing gave
     const saved = out && takeOwnPictures ? timed(tl, "saved-pictures", "Reading saved pictures", () => readPictures(out).catch(() => new Map()), (p) => `${p.size} kept`) : null;
+    // And whether git has a commit: the list of changes says it is being
+    // read only where there is something to read. Never waited for
+    commitsRun = (keepHistory && historyDir() ? hasCommit(repo) : Promise.resolve(false)).then((found) => {
+      if (gen !== generation || closed) return false;
+      historyDue = found;
+      tellChanges();
+      return found;
+    });
     const journeysRead = readJourneys(), addressesRead = out && takeOwnPictures ? readAddresses() : null;
     if (!(await readTree(tl))) return dropped();
     await journeysRead;
@@ -529,6 +563,8 @@ export function createGarden({
     const facts = readFacts(tl);
     watchSessions();
     schedulePictures(0);
+    routesSeen = routesPrint();
+    readHead();
     readHistory();
     watchHistory();
     tree.resolve(graph);
@@ -537,51 +573,135 @@ export function createGarden({
   }
 
   // ---- The history of changes ----
-  // Built after the tree is drawn, so it never holds the tree up: Claude
-  // Code's sessions copied into the output folder's changes/ (archive.mjs),
-  // then the history from that copy and git (changes.mjs), on the graph.
-  // Built again after a change to the code, a commit or a new prompt; one
+  // Never on the graph: it is most of what a graph would weigh. The newest
+  // HEAD_CHANGES are read as soon as the tree is out (readHead: one short
+  // read of git) and listed at once; the whole history follows (readHistory):
+  // Claude Code's sessions copied into the output folder's changes/
+  // (archive.mjs), then the history from that copy and git (changes.mjs),
+  // kept there with its recipes. Hosts read `changes` for the list's head and
+  // changesPage for older ones; a snapshot goes out whenever its key changes.
+  // Built again after a commit, a new prompt or a change to the pages; one
   // build at a time, the last asked for always run
-  let history = null, historyUnread = true, historyRun = null, historyAgain = false, historyTimer = null, historySeen = null;
+  let history = null, historyRun = null, historyAgain = false, historyTimer = null, historySeen = null;
+  // The newest changes alone (a limited build: its prompt recipes aren't
+  // trusted), and whether it is newer than the whole history in hand
+  let head = null, headFresh = false, headRun = null, headAgain = false;
+  // Whether git has a commit to read (start), why the whole read failed, and
+  // whether it is being tried again; fullSeq counts the histories that read
+  // differently from the one before
+  let commitsRun = Promise.resolve(false), historyDue = false, historyFailed = null, historyRetrying = false, fullSeq = 0;
   const historyDir = () => (out ? join(out, "changes") : null);
+  // What the list of changes says now: { key, list, more, reading, failed }.
+  // reading: nothing is listed yet and something will be, or a failed read is
+  // being tried again. more: older changes exist, or the whole history is
+  // still to come. key: new whenever any of it is, or the settings' logic
+  // examples, the app, or the whole history in hand
+  let changesNow = null;
+  function changesOf() {
+    const shown = headFresh && head ? head : history ?? head, rows = viewed(shown);
+    const list = rows.slice(0, HEAD_CHANGES);
+    const reading = historyDue && !historyFailed && ((!head && !history) || historyRetrying);
+    const more = rows.length > list.length || (shown === head && !!head?.more) || (historyDue && !historyFailed && !history);
+    const full = !!history && (historyDue || history.changes.length > 0);
+    const key = createHash("sha1").update(JSON.stringify([generation, list, more, reading, historyFailed, full, fullSeq, (showLogic && settings.behavior) || null, scan?.app || null])).digest("hex").slice(0, 16);
+    return { key, list, more, reading, failed: historyFailed };
+  }
+  // Whether it says something else now
+  function setChanges() {
+    const next = changesOf();
+    if (next.key === changesNow?.key) return false;
+    changesNow = next;
+    return true;
+  }
+  // And a snapshot when it does, once there is a tree to send it with
+  const tellChanges = () => { if (setChanges() && graph && !closed) publish(); };
+  function readHead() {
+    if (!keepHistory || !historyDir() || closed) return;
+    if (headRun) { headAgain = true; return; }
+    headRun = (async () => {
+      do {
+        headAgain = false;
+        const gen = generation;
+        // A reset meanwhile reads its own
+        if (!(await commitsRun) || gen !== generation || closed) continue;
+        const reading = timings ? step(timeline, "changes-head", "Reading the newest changes") : null;
+        const built = await buildHistory({ app: repo, scan, dir: historyDir(), limit: HEAD_CHANGES }).catch((error) => { reading?.done(`failed: ${error.message}`, "warn"); throw error; });
+        reading?.done(`${built.changes.length} changes`);
+        if (gen !== generation || closed) continue;
+        head = built;
+        // Listed while the whole history is still being read, or read again
+        headFresh = !history || !!historyRun;
+        tellChanges();
+      } while (headAgain && !closed);
+    })().catch((error) => log(`history: the newest changes: ${String(error?.message ?? error).split("\n")[0]}`, "warn")).finally(() => { headRun = null; });
+  }
   function readHistory() {
     if (!keepHistory || !historyDir() || closed) return historyRun ?? Promise.resolve(history);
     if (historyRun) { historyAgain = true; return historyRun; }
     historyRun = (async () => {
+      let gen = generation;
       try {
         do {
           historyAgain = false;
-          const gen = generation, dir = historyDir(), facts = factsRun;
+          gen = generation;
+          const dir = historyDir();
           const reading = timings ? step(timeline, "history", "Reading the history of changes") : null;
           const parts = reading?.log() ?? null;
           const historyRead = (async () => {
             if (readTranscripts) await timed(parts, "sessions", "copying Claude Code's sessions", () => syncArchive(repo, dir)).catch((error) => log(`history: ${error.message}`, "warn"));
-            return timed(parts, "changes", "commits and prompts into changes", () => buildChanges({ app: repo, scan, dir }), (h) => `${h.changes.length} changes`);
+            return timed(parts, "changes", "commits and prompts into changes", () => buildHistory({ app: repo, scan, dir }), (h) => `${h.changes.length} changes`);
           })();
           historyRead.then((h) => reading?.done(`${h.changes.length} changes`), (error) => reading?.done(`failed: ${error.message}`));
-          // On the graph no sooner than what else the code says: the first
-          // commit's date is among it, read once
-          const [built] = await Promise.all([historyRead, facts]);
-          const date = firstCommitDate ?? await readFirstCommitDate(repo);
+          // A read that never ends is given up on: the list says so, with
+          // what it had, and offers to try again (changesAgain)
+          const built = await within(historyRead, historyMs);
           if (gen !== generation || closed) break;
           await writeChanges(dir, built).catch(() => {});
-          // Only a history the graph shows differently goes out
-          const previous = historyForViewer();
-          const dateChanged = !firstCommitDate && !!date;
+          if (gen !== generation || closed) break;
+          const before = history ? JSON.stringify(viewed(history)) : null;
           history = built;
-          historyUnread = false;
-          if (dateChanged) firstCommitDate = date;
-          if ((JSON.stringify(previous) !== JSON.stringify(historyForViewer()) || dateChanged || graph?.readingChanges) && graph) { build(); publish(); }
+          if (before !== null && before !== JSON.stringify(viewed(built))) fullSeq++;
+          historyFailed = null;
+          // The newest changes are the whole history's from here, unless
+          // another read is already asked for
+          if (!historyAgain) { headFresh = false; historyRetrying = false; }
+          tellChanges();
         } while (historyAgain && !closed);
       } catch (error) {
-        log(`history: ${error.message}`, "warn");
-        // Nothing is coming: the list doesn't wait for it
-        historyUnread = false;
-        if (graph?.readingChanges) { build(); publish(); }
+        log(`history: ${String(error?.message ?? error).split("\n")[0]}`, "warn");
+        // Nothing more is coming: the list keeps what it has and says so
+        if (gen === generation && !closed) { historyFailed = HISTORY_FAILED; historyRetrying = false; tellChanges(); }
       } finally { historyRun = null; }
       return history;
     })();
     return historyRun;
+  }
+  // A read that failed, started again: the list says it is being read
+  function changesAgain() {
+    if (!historyFailed || closed) return false;
+    historyFailed = null;
+    historyRetrying = true;
+    tellChanges();
+    if (!head) readHead();
+    readHistory();
+    return true;
+  }
+  // The changes older than the one with id `before`, n at most, in the
+  // list's order and shape. With the whole history in hand: { list, more,
+  // reading: false }, or null for an id it doesn't hold. While it is still
+  // being read: nothing yet, said at once. Never waits
+  function changesPage({ before, n = PAGE_CHANGES } = {}) {
+    const asked = Math.floor(Number(n)), size = Number.isFinite(asked) ? Math.min(PAGE_CHANGES, Math.max(1, asked)) : PAGE_CHANGES;
+    const coming = { list: [], more: true, reading: true };
+    if (history) {
+      const rows = viewed(history), at = rows.findIndex((c) => c.id === before);
+      if (at >= 0) return { list: rows.slice(at + 1, at + 1 + size), more: at + 1 + size < rows.length, reading: false };
+      // A change newer than the history in hand, which is being read again
+      return historyRun ? coming : null;
+    }
+    // The read failed: the head is all there is until it is tried again
+    if (historyFailed) return viewed(head).some((c) => c.id === before) ? { list: [], more: true, reading: false } : null;
+    return historyDue || historyRun ? coming : null;
   }
   const pageHistories = createPageHistories({ repo, history: async () => { await started; return (historyRun ? await historyRun : null) ?? history; }, scan: () => scan });
   // A commit moves git's HEAD log; a prompt writes its session's transcript
@@ -600,8 +720,20 @@ export function createGarden({
       historySeen = print;
       log("history: a commit or a prompt");
       readHistory();
+      readHead();
     }, historyPollMs);
     historyTimer.unref?.();
+  }
+  // After a change to the code: whether the history would read differently.
+  // It does when git's HEAD moved or a prompt was typed (historyPrint), or
+  // when the pages are others; a file saved with neither leaves it as it is
+  let routesSeen = null;
+  const routesPrint = () => JSON.stringify((scan?.routes ?? []).map((r) => r.path));
+  async function historyMoved() {
+    const routes = routesPrint(), print = await historyPrint().catch(() => historySeen);
+    const moved = routes !== routesSeen || (historySeen !== null && print !== historySeen);
+    [routesSeen, historySeen] = [routes, print];
+    return moved;
   }
 
   // ---- Sign-ins saved outside the garden ----
@@ -980,7 +1112,10 @@ export function createGarden({
         for (const [key, p] of read ? pictures : []) if (p.dropped?.some((d) => { const [method, path] = d.split(" "); return path.startsWith("/") && read(method, path); })) allowed.push(key);
         update.done(`${files.slice(0, 3).join(", ")}${files.length > 3 ? ` and ${files.length - 3} more` : ""}: garden read again`);
         if (allowed.length) retakePages(allowed);
-        if (work.code) { schedulePictures(pictureDelayMs); readHistory(); }
+        if (work.code) {
+          schedulePictures(pictureDelayMs);
+          if (await historyMoved() && gen === generation) { readHistory(); readHead(); }
+        }
       }
       return graph;
     } finally {
@@ -1031,12 +1166,17 @@ export function createGarden({
     // Gone from the snapshots at once, so the new timeline never travels
     // with the old tree
     graph = null;
+    // And the list of changes with it: back where it began, under a new key
+    // Still being read where there was a commit to read: said so, never as
+    // an app with no history, which a page would take for an empty list
+    history = head = null;
+    [headFresh, historyFailed, historyRetrying, fullSeq, routesSeen] = [false, null, false, 0, null];
+    setChanges();
     stage = STAGES.code;
     const tl = timeline = newTimeline(kind);
     await settle(tl);
     if (clean) await clean((id, label, opts) => step(tl, id, label, opts));
-    scan = paths = changes = graph = history = firstCommitDate = null;
-    historyUnread = true;
+    scan = paths = changes = graph = firstCommitDate = null;
     settings = {};
     settingProblems = [];
     pictures = new Map();
@@ -1053,6 +1193,7 @@ export function createGarden({
     noBrowser = false;
     stuck = !out || !takeOwnPictures;
     coming.clear();
+    setChanges();
     begin(tl);
     // The pages aren't read yet: an empty snapshot says so (stage, no graph)
     publish();
@@ -1278,6 +1419,18 @@ export function createGarden({
     // The history of changes as last built, and the build under way, for the
     // CLI's saved file and for tests
     get history() { return history; },
+    // The list of changes for a host: its newest, and whether more exist,
+    // are being read or couldn't be ({ key, list, more, reading, failed })
+    get changes() { return (changesNow ??= changesOf()); },
+    changesPage,
+    // The whole list as the viewer has it, for a saved file: the whole
+    // history when it is read, else its newest changes
+    changesList: () => viewed(history ?? head),
+    changesAgain,
+    // The history in hand with its recipes, never waited for: the whole one
+    // (full), else the newest changes, whose prompt recipes aren't to be
+    // trusted, else null
+    historySoFar: () => (history ? { changes: history.changes, full: true } : head ? { changes: head.changes, full: false } : null),
     // Waits for the tree, which starts the read: never null while one is due
     historyDone: async () => {
       for (let tree = null; tree !== treeRun;) { tree = treeRun; await tree.promise.catch(() => {}); }

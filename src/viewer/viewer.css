@@ -317,15 +317,9 @@ select,input{border:1px solid var(--line);background:var(--field);padding:7px 10
 .changes-older::before{content:"";width:12px;height:12px;border:1.6px solid var(--line);border-top-color:var(--accent);border-radius:50%;animation:older-turn .9s linear infinite}
 @keyframes older-turn{to{rotate:360deg}}
 #changesPanel .panel-body{overflow-anchor:none}
-/* What is on its way (ready.js): its shape in grey, with no words */
-.coming{background:var(--chip) linear-gradient(100deg,transparent 30%,color-mix(in srgb,var(--panel) 65%,transparent) 50%,transparent 70%) 0 0/300% 100%;animation:coming-sheen 1.8s ease-in-out infinite}
-@keyframes coming-sheen{from{background-position:120% 0}to{background-position:-20% 0}}
-.coming{display:block;border-radius:6px}
-.pt.arriving .tag{background:color-mix(in srgb,var(--ink) 20%,transparent);animation:arriving-pulse 1.1s ease-in-out infinite alternate}
-@keyframes arriving-pulse{to{background:color-mix(in srgb,var(--ink) 9%,transparent)}}
-.coming-words{height:38px;margin:0 0 10px auto;border-radius:17px 17px 5px 17px}
-.coming-line{height:10px;margin-bottom:8px}
-.coming-chip{height:26px;border-radius:999px}
+/* Where it stopped, with a button to ask again: no turning mark */
+.changes-older.asks{flex-wrap:wrap;text-align:center}
+.changes-older.asks::before{content:none}
 .change-said{margin:0 0 8px;font-size:12.5px;line-height:1.45;color:var(--ink-2);overflow-wrap:anywhere}
 .change-card > .change-said{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
 .change-said.rule-line{font-size:12.5px;line-height:1.45}
@@ -333,10 +327,7 @@ select,input{border:1px solid var(--line);background:var(--field);padding:7px 10
 .change-said-all .change-said{margin:0 0 4px}
 .change-said-all .changed-more{font-size:12.5px}
 .change-alike{margin:10px 0 0;font-size:12px;line-height:1.45;color:var(--muted)}
-.change-coming{--in:30px;margin-top:16px}
-.change-day + .change-coming{margin-top:0}
-.change.arrived{animation:changed-in .3s ease-out}
-@media(prefers-reduced-motion:reduce){.coming,.pt.arriving .tag{animation:none}.changes-older::before{animation-duration:3s}}
+@media(prefers-reduced-motion:reduce){.changes-older::before{animation-duration:3s}}
 .changes{list-style:none;margin:0;padding:0 2px 8px;display:flex;flex-direction:column}
 /* The day, over its changes, at the top while they scroll under it */
 .change-day{position:sticky;top:-6px;z-index:2;margin:12px -10px 0;padding:14px 0 14px;background:linear-gradient(var(--panel) 68%,transparent);text-align:center;pointer-events:none}
@@ -372,6 +363,7 @@ select,input{border:1px solid var(--line);background:var(--field);padding:7px 10
 .change-chip-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:190px}
 .change-chip.plain{padding-left:10px}
 .change-chip-kind{flex:none;font-size:11px;font-weight:400}
+.change-none{display:inline-flex;align-items:center;min-height:26px;font-size:12px;color:var(--muted)}
 .change-chip.change-more,span.change-chip{padding-left:10px;background:transparent;color:var(--muted);font-weight:500}
 button.change-chip:active{transform:scale(.97)}
 .change-chip[aria-current]{background:var(--accent);color:var(--on-ink)}
@@ -415,6 +407,8 @@ button.change-chip:active{transform:scale(.97)}
 .last-top b{font-weight:650}
 .last-top .ago{font-size:11.5px;color:var(--muted)}
 .last-say{font-size:13.5px;line-height:1.45;color:var(--ink);overflow-wrap:anywhere}
+/* A change no page of which opens: its own words, two lines of them */
+.last-change:not(.quiet) .last-words{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
 .last-page{position:relative;max-width:100%;padding:0;border:0;background:transparent;color:var(--accent);font-weight:600;text-align:left;pointer-events:auto;text-decoration:underline;text-decoration-color:color-mix(in srgb,var(--accent) 35%,transparent);text-underline-offset:3px}
 .last-change .last-hint{margin-top:5px;font-size:12px;color:var(--muted)}
 .last-hint::after{content:"";display:inline-block;width:5px;height:5px;margin-left:6px;border:solid currentColor;border-width:1.4px 1.4px 0 0;rotate:45deg;translate:0 -1.5px;transition:translate .2s var(--ease-out)}
@@ -570,9 +564,6 @@ kbd{font:10px ui-monospace,Menlo,monospace;border:1px solid var(--line);border-b
 .pt .tag{position:absolute;left:calc(50% + 10px);top:50%;transform:translateY(-50%);white-space:nowrap;font-family:var(--sans);font-size:13px;line-height:1;color:var(--ink);padding:4px 5px;border-radius:4px;background:transparent;-webkit-text-stroke:3.5px var(--paper-2);paint-order:stroke fill;text-shadow:0 0 6px var(--paper-2),0 0 12px var(--paper-2);opacity:1;transition:opacity .22s ease,transform .18s var(--ease-out),background-color .25s ease,color .25s ease;pointer-events:none}
 /* A pending page is a bare branch, its label a little muted */
 .pt:is(.source-only,.blocked) .tag{color:color-mix(in srgb,var(--ink) 62%,var(--muted))}
-/* One whose picture is on its way: the room its name will take, in grey */
-.pt.arriving .tag,.pt.arriving:not(.quiet) .tag{color:transparent;-webkit-text-stroke:0;text-shadow:none;pointer-events:none;cursor:default;clip-path:inset(4px 2px round 5px);user-select:none}
-.pt.arriving .more{display:none}
 /* Page status and address show only on hover, focus or selection, on a
    line under the name and outside its box, so the name never moves: the
    wood already says the status, and a tag on every page is noise */
@@ -754,11 +745,9 @@ kbd{font:10px ui-monospace,Menlo,monospace;border:1px solid var(--line);border-b
 .story-node .story-item[aria-current] .story-title{display:block;max-height:9.7em;overflow:auto}
 .story-node .story-item[aria-current] .story-dot{border-color:var(--accent);background:var(--accent);box-shadow:0 0 0 3px var(--panel),0 0 0 6px color-mix(in srgb,var(--accent) 26%,transparent)}
 /* A change with no before and after to open: its words, nothing to press
-   (storyState in ready.js); one on its way is its place on the stem, in grey */
+   (storyState in ready.js) */
 .story-item.still{cursor:default}
 .story-item.still :is(.change-label,.story-title){color:var(--ink-2)}
-.story-coming .story-dot{border-color:var(--chip)}
-.story-coming .coming-line{height:9px;margin:3px 0 7px}
 .story-node > .story-more{padding:0 10px 8px calc(var(--stem) + 15px)}
 .story-month{position:sticky;top:-6px;z-index:1;list-style:none;padding:12px 0 8px calc(var(--stem) + 15px);margin-bottom:-3px;background:linear-gradient(var(--panel) 76%,transparent)}
 .story-month h3{margin:0;font-size:11.5px;line-height:1.3;font-weight:600;color:var(--muted)}

@@ -33,7 +33,7 @@ let historyShown = null, historyDrawn = null, historyFoot = null;
 function savedHistory(path) {
   const all = graph.pageHistories, page = all?.pages[path];
   if (!page) return { created: false, changes: [] };
-  const of = (id) => all.changes.find((c) => c.id === id) ?? graph.changes?.find((c) => c.id === id);
+  const of = (id) => all.changes.find((c) => c.id === id) ?? allChanges().find((c) => c.id === id);
   return { file: page.file, created: page.created, changes: page.ids.map(of).filter(Boolean) };
 }
 async function readPageHistory(path) {
@@ -48,11 +48,12 @@ async function readPageHistory(path) {
 }
 // A change by its id: the app's own, so it reads the same from either list,
 // else as the open page's history has it, which knows commits the app's doesn't
-const changeById = (id) => graph.changes?.find((c) => c.id === id) ?? historyShown?.data.changes.find((c) => c.id === id) ?? null;
+const changeById = (id) => allChanges().find((c) => c.id === id) ?? historyShown?.data.changes.find((c) => c.id === id) ?? null;
 
-// A new graph: read again where a commit or a prompt came in
+// The app's changes moved (a new graph, a new head: changes.js): read again
+// where a commit or a prompt came in. An older page of them is none
 function historyMoved() {
-  const key = (graph.changes ?? []).map((c) => `${c.id}|${c.at}|${c.landed ?? ""}`).join();
+  const key = allChanges().slice(0, 20).map((c) => `${c.id}|${c.at}|${c.landed ?? ""}`).join();
   if (key === historyChangesKey) return;
   const first = historyChangesKey === null;
   historyChangesKey = key;
@@ -141,8 +142,8 @@ function storyWhere(c) {
   if (files.length) return c.labelFrom === "files" ? null : `in ${namesOf(files)}`;
   return parts.length ? `in the ${parts[0].name} ${parts[0].kind === "table" ? "table" : "function"}` : null;
 }
-// The row's one item: a button where its before and after is in, else words
-// alone. Nothing opens onto a comparison still to be taken (ready.js)
+// The row's one item: a button, unless the host found nothing to show before
+// and after (ready.js): then words alone
 function storyItem(c) {
   const open = storyState(c) === "open", item = el(open ? "button" : "div", open ? "story-item" : "story-item still");
   if (open) { item.type = "button"; item.onclick = () => pickChange(c); }
@@ -150,11 +151,9 @@ function storyItem(c) {
   return { item, open: open && !!LIVE?.visual };
 }
 // A change, all of it one button: who, what it says, where, and when, as a
-// card in Changes has them. Before and after is the mark its page buttons have.
-// One whose before and after is on its way is its grey shape
+// card in Changes has them. Before and after is the mark its page buttons have
 function storyChange(li, c) {
   const made = historyShown.data.created && c === historyShown.data.changes[0], prompt = c.kind === "prompt";
-  if (storyState(c) === "coming") return comingRow(c.id, prompt);
   li.classList.add("story-row");
   li.classList.toggle("prompt", prompt);
   li.dataset.id = c.id;
@@ -185,19 +184,10 @@ function timelineWanted() {
 }
 function storyNode(c) {
   const first = c === historyShown.data.changes[0], made = first && historyShown.data.created;
-  const coming = storyState(c) === "coming";
-  const li = el("li", coming ? "story-node story-coming" : "story-row story-node"), { item } = storyItem(c), dot = el("span", "story-dot"), meta = el("span", "story-meta");
+  const li = el("li", "story-row story-node"), { item } = storyItem(c), dot = el("span", "story-dot"), meta = el("span", "story-meta");
   li.classList.toggle("prompt", c.kind === "prompt");
   dot.setAttribute("aria-hidden", "true");
   item.append(dot);
-  // On its way: its place on the stem, in grey
-  if (coming) {
-    const h = hash(c.id);
-    li.setAttribute("aria-hidden", "true");
-    item.append(comingBar("coming-line", `${58 + (h % 30)}%`), comingBar("coming-line", `${30 + (h % 22)}%`));
-    li.append(item);
-    return li;
-  }
   li.dataset.id = c.id;
   if (first) item.append(el("span", "story-name", made ? HISTORY_WORDS.created : HISTORY_WORDS.oldest));
   const day = new Date(c.at).toLocaleDateString(undefined, { day: "numeric", month: "short", ...(first ? { year: "numeric" } : {}) });

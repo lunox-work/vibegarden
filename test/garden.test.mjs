@@ -4,7 +4,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { readdir } from "node:fs/promises";
 import { join } from "node:path";
-import { createGarden, STAGES } from "../src/garden.mjs";
+import { createGarden, HISTORY_FAILED, STAGES } from "../src/garden.mjs";
+import { buildChanges } from "../src/changes.mjs";
 import { putFiles, tempFolder } from "./fixtures/folder.mjs";
 
 const repo = (t, files) => tempFolder(t, "garden", files);
@@ -140,32 +141,6 @@ test("snapshots go out at most every 250 ms, and the last always goes; a late su
   g.subscribe((s) => late.push(s));
   assert.equal(late.length, 1);
   assert.equal(late[0].graph, g.graph);
-});
-
-test("the history of changes: built after the tree, on the graph, kept in the output folder", async (t) => {
-  const { execFileSync } = await import("node:child_process");
-  const { readFile } = await import("node:fs/promises");
-  const root = await repo(t, APP);
-  const git = (...args) => execFileSync("git", ["-C", root, ...args], { env: { ...process.env, GIT_AUTHOR_NAME: "Sam", GIT_AUTHOR_EMAIL: "sam@example.invalid", GIT_COMMITTER_NAME: "Sam", GIT_COMMITTER_EMAIL: "sam@example.invalid" } });
-  git("init", "-q", "-b", "main");
-  git("add", "-A");
-  git("commit", "-qm", "Start the app");
-  await putFiles(root, { "src/pages/P1.tsx": "export default function Projects() { return <h1>Projects</h1>; }\n" });
-  git("commit", "-qam", "Name the projects page");
-  const out = join(root, "..", "out-history");
-  const g = garden(t, root, { out, prompts: false });
-  const first = await g.start();
-  assert.equal(first.changes, undefined, "the tree never waits for the history");
-  assert.equal(first.readingChanges, true, "and says one is coming, so Changes opens with the tree");
-  await g.historyDone();
-  const changes = g.graph.changes;
-  assert.equal(g.graph.readingChanges, undefined);
-  assert.deepEqual(changes.map((c) => c.label), ["Name the projects page", "Start the app"]);
-  assert.deepEqual(changes[0].pages, ["/projects"]);
-  assert.deepEqual(changes[0].byPage, { "/projects": { files: ["src/pages/P1.tsx"] } });
-  assert.ok(changes.every((c) => !("recipe" in c)), "recipes stay in changes.json");
-  const kept = JSON.parse(await readFile(join(out, "changes", "changes.json"), "utf8"));
-  assert.equal(kept.changes[0].recipe.commit.length, 40);
 });
 
 // ---- The tree first, what else the code says after it ----
@@ -357,4 +332,209 @@ test("a reset while the code is first read: the tree waited for is the one the r
   assert.deepEqual(pages(graph), ["/", "/projects"]);
   assert.equal(await reset, g.graph);
   assert.deepEqual(pages(await g.historyDone().then(() => g.graph)), ["/", "/projects"]);
+});
+
+// ---- The changes: off the graph, the newest at once, older ones in pages ----
+// The history's builds, each held until let go: the newest changes (a build
+// with a limit) and the whole history. builds counts them
+const heldHistory = ({ head = false, full = true } = {}) => {
+  const held = { builds: { head: 0, full: 0 } };
+  const gate = (on) => { let open; const waits = on ? new Promise((done) => { open = done; }) : Promise.resolve(); return [waits, open ?? (() => {})]; };
+  let headGate, fullGate;
+  [headGate, held.letHead] = gate(head);
+  [fullGate, held.letFull] = gate(full);
+  held.holdFull = () => { [fullGate, held.letFull] = gate(true); };
+  held.build = async (options) => {
+    held.builds[options.limit ? "head" : "full"]++;
+    await (options.limit ? headGate : fullGate);
+    return buildChanges(options);
+  };
+  return held;
+};
+const labels = (list) => list.map((c) => c.label);
+const numbered = (n) => Array.from({ length: n }, (_, i) => `Change ${String(i + 1).padStart(2, "0")}`);
+
+test("the changes: never on the graph; being read with the tree, the newest 20 listed first, then the whole history, kept with its recipes", async (t) => {
+  const { readFile } = await import("node:fs/promises");
+  const root = await repo(t, APP);
+  await commits(root, ...numbered(23));
+  const out = join(root, "..", "out-history");
+  const history = heldHistory({ head: true });
+  t.after(() => { history.letHead(); history.letFull(); });
+  const g = garden(t, root, { out, prompts: false, buildHistory: history.build });
+  assert.deepEqual(g.changes, { key: g.changes.key, list: [], more: false, reading: false, failed: null }, "nothing is said to be coming before git was asked");
+  assert.equal(g.historySoFar(), null);
+  const keys = [g.changes.key];
+  const first = await g.treeDone();
+  assert.ok(!("changes" in first) && !("readingChanges" in first), "the tree carries no history, and never waits for one");
+  assert.ok(await until(() => g.changes.reading));
+  assert.deepEqual(g.changes, { key: g.changes.key, list: [], more: true, reading: true, failed: null });
+  keys.push(g.changes.key);
+
+  // The newest 20, as soon as they are read: the whole history is still on its way
+  history.letHead();
+  assert.ok(await until(() => g.changes.list.length));
+  const head = g.changes;
+  keys.push(head.key);
+  assert.deepEqual([head.reading, head.more, head.failed], [false, true, null]);
+  assert.deepEqual(labels(head.list), numbered(23).reverse().slice(0, 20));
+  assert.deepEqual(head.list[0].pages, ["/projects"]);
+  assert.deepEqual(head.list[0].byPage, { "/projects": { files: ["src/pages/P1.tsx"] } });
+  assert.ok(head.list.every((c) => !("recipe" in c)), "recipes stay in changes.json");
+  assert.deepEqual([g.historySoFar().full, g.historySoFar().changes[0].recipe.commit.length], [false, 40]);
+  assert.equal(g.history, null);
+  // An older page asked for meanwhile is answered at once: nothing yet
+  const asked = Date.now();
+  assert.deepEqual(g.changesPage({ before: head.list.at(-1).id, n: 100 }), { list: [], more: true, reading: true });
+  assert.ok(Date.now() - asked < 100);
+  assert.deepEqual(labels(g.changesList()), labels(head.list), "the list so far is the newest changes");
+
+  // The whole history
+  history.letFull();
+  await g.historyDone();
+  const whole = g.changes;
+  keys.push(whole.key);
+  assert.equal(new Set(keys).size, keys.length, "each state has its own key");
+  assert.deepEqual([whole.reading, whole.more, whole.failed, labels(whole.list)], [false, true, null, labels(head.list)]);
+  assert.ok(!("changes" in g.graph) && !("readingChanges" in g.graph));
+  assert.deepEqual(labels(g.changesList()), numbered(23).reverse());
+  assert.ok(g.changesList().every((c) => !("recipe" in c)));
+  assert.deepEqual([g.historySoFar().full, g.historySoFar().changes.length], [true, 23]);
+  const kept = JSON.parse(await readFile(join(out, "changes", "changes.json"), "utf8"));
+  assert.equal(kept.changes.length, 23);
+  assert.equal(kept.changes[0].recipe.commit.length, 40);
+  // Older ones, a page at a time
+  const last = whole.list.at(-1).id;
+  const two = g.changesPage({ before: last, n: 2 });
+  assert.deepEqual([labels(two.list), two.more, two.reading], [["Change 03", "Change 02"], true, false]);
+  assert.deepEqual([labels(g.changesPage({ before: two.list.at(-1).id }).list), g.changesPage({ before: two.list.at(-1).id }).more], [["Change 01"], false]);
+  assert.equal(g.changesPage({ before: last, n: 0 }).list.length, 1, "at least one");
+  assert.equal(g.changesPage({ before: last, n: 5000 }).list.length, 3, "at most a hundred");
+  assert.equal(g.changesPage({ before: "commit:nothing" }), null, "a change the garden doesn't know");
+  assert.deepEqual(g.changesPage({ before: g.changesList().at(-1).id }), { list: [], more: false, reading: false });
+});
+
+test("the changes: a logic example the settings name is on the rows it matches, newest and older; settings that land give the list a new key", async (t) => {
+  const root = await repo(t, APP);
+  await commits(root, ...numbered(22));
+  const g = garden(t, root, { prompts: false });
+  await g.start();
+  await g.historyDone();
+  const plain = g.changes;
+  assert.ok(plain.list.every((c) => !c.logic));
+  const seen = [];
+  g.subscribe((s) => seen.push(s));
+  seen.length = 0;
+  const example = { id: "projects", title: "Projects listed", module: "src/lib/projects.ts", watch: ["src/pages"], path: "/api/projects", observe: [], cases: [{ id: "all", title: "All of them" }] };
+  await putFiles(root, { ".vibegarden/tests.json": { settings: { behavior: [example] } } });
+  await g.changed([".vibegarden/tests.json"]);
+  assert.notEqual(g.changes.key, plain.key);
+  assert.equal(seen.length, 1, "told with the one snapshot the settings bring");
+  const row = g.changes.list[0].logic;
+  assert.deepEqual([row.length, row[0].id, row[0].title, typeof row[0].key], [1, "projects", "Projects listed", "string"]);
+  const older = g.changesPage({ before: g.changes.list.at(-1).id }).list;
+  assert.deepEqual(older.map((c) => c.logic?.[0].id), ["projects", "projects"], "and on a page of older ones");
+  assert.ok(g.changesList().every((c) => c.logic?.length === 1));
+});
+
+test("the changes: a read of the whole history that never ends is given up on, the list keeps what it has, and it can be read again", async (t) => {
+  const root = await repo(t, APP);
+  await commits(root, "Start the app", "Name the projects page");
+  const history = heldHistory();
+  t.after(() => history.letFull());
+  const g = garden(t, root, { prompts: false, buildHistory: history.build, historyMs: 150 });
+  await g.treeDone();
+  assert.ok(await until(() => g.changes.failed));
+  const failed = g.changes;
+  assert.deepEqual([failed.failed, failed.reading, failed.more, labels(failed.list)], [HISTORY_FAILED, false, false, ["Name the projects page", "Start the app"]]);
+  assert.equal(HISTORY_FAILED, "The app’s history couldn’t be read.");
+  assert.equal(await g.historyDone(), null, "nothing waits for it any more");
+  assert.deepEqual([g.historySoFar().full, labels(g.changesList())], [false, ["Name the projects page", "Start the app"]]);
+  assert.deepEqual(g.changesPage({ before: failed.list.at(-1).id }), { list: [], more: true, reading: false });
+  assert.equal(g.changesPage({ before: "commit:nothing" }), null);
+
+  // Tried again: said to be reading, with the list still there
+  const seen = [];
+  g.subscribe((s) => seen.push(s));
+  seen.length = 0;
+  history.letFull();
+  history.holdFull();
+  assert.equal(g.changesAgain(), true);
+  assert.deepEqual([g.changes.failed, g.changes.reading, labels(g.changes.list)], [null, true, ["Name the projects page", "Start the app"]]);
+  assert.notEqual(g.changes.key, failed.key);
+  assert.equal(seen.length, 1, "and published");
+  assert.equal(history.builds.full, 2, "the whole history is read again");
+  history.letFull();
+  await g.historyDone();
+  assert.deepEqual([g.changes.failed, g.changes.reading, g.changes.more, g.historySoFar().full], [null, false, false, true]);
+  assert.equal(g.changesAgain(), false, "nothing failed: nothing to read again");
+});
+
+test("the changes: a reset puts the list back where it began, under a new key", async (t) => {
+  const root = await repo(t, APP);
+  await commits(root, "Start the app");
+  const g = garden(t, root, { prompts: false });
+  await g.start();
+  await g.historyDone();
+  const before = g.changes;
+  assert.deepEqual(labels(before.list), ["Start the app"]);
+  const seen = [];
+  g.subscribe((s) => seen.push({ graph: !!s.graph, changes: g.changes }));
+  seen.length = 0;
+  const growing = g.reset();
+  assert.deepEqual([g.changes.list, g.changes.reading, g.changes.more, g.changes.failed], [[], true, true, null], "being read again, never an app with no history");
+  assert.notEqual(g.changes.key, before.key);
+  await growing;
+  assert.deepEqual([seen[0].graph, seen[0].changes.list], [false, []], "said with the reset's first snapshot");
+  await g.historyDone();
+  assert.deepEqual(labels(g.changes.list), ["Start the app"]);
+  assert.notEqual(g.changes.key, before.key, "the same list after a reset is a new one to whoever holds the old");
+});
+
+test("the changes: a file saved with no commit and the same pages doesn't read the history again; a new page or a commit does", async (t) => {
+  const { execFileSync } = await import("node:child_process");
+  const root = await repo(t, APP);
+  await commits(root, "Start the app");
+  const history = heldHistory({ full: false });
+  const g = garden(t, root, { prompts: false, buildHistory: history.build, historyPollMs: 3600000 });
+  await g.start();
+  await g.historyDone();
+  // The first look at git's HEAD is taken as the garden starts
+  await new Promise((r) => setTimeout(r, 300));
+  assert.deepEqual(history.builds, { head: 1, full: 1 });
+  const key = g.changes.key;
+  await putFiles(root, { "src/pages/P0.tsx": `${page}// saved\n` });
+  await g.changed(["src/pages/P0.tsx"]);
+  await g.historyDone();
+  assert.deepEqual(history.builds, { head: 1, full: 1 }, "HEAD and the pages are where they were");
+  assert.equal(g.changes.key, key);
+  // Another page: which changes touch which pages may read differently
+  await putFiles(root, { "src/App.tsx": routes("/", "/projects", "/settings") });
+  await g.changed(["src/App.tsx"]);
+  await g.historyDone();
+  assert.equal(history.builds.full, 2);
+  // And a commit, heard with the file it saved
+  await putFiles(root, { "src/pages/P0.tsx": `${page}// committed\n` });
+  execFileSync("git", ["-C", root, "-c", "user.name=Sam", "-c", "user.email=sam@example.invalid", "commit", "-qam", "Tidy the home page"]);
+  await g.changed(["src/pages/P0.tsx"]);
+  await g.historyDone();
+  assert.equal(history.builds.full, 3);
+  assert.ok(await until(() => g.changes.list.length === 2));
+  assert.deepEqual(labels(g.changes.list), ["Tidy the home page", "Start the app"]);
+});
+
+test("the changes: an app with no commit, and a garden that keeps no history, never say one is being read", async (t) => {
+  const root = await repo(t, APP);
+  for (const options of [{}, { out: null }, { history: false }]) {
+    const g = garden(t, root, { prompts: false, ...options });
+    const said = [g.changes];
+    g.subscribe(() => said.push(g.changes));
+    await g.start();
+    await g.historyDone();
+    await new Promise((r) => setTimeout(r, 100));
+    assert.ok(said.every((c) => !c.reading && !c.more && !c.failed && !c.list.length), JSON.stringify(options));
+    assert.equal(new Set(said.map((c) => c.key)).size, 1, "nothing to tell");
+    assert.equal(g.changesPage({ before: "commit:nothing" }), null);
+    assert.deepEqual(g.changesList(), []);
+  }
 });

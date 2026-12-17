@@ -115,6 +115,7 @@ const devWantsGraph = () => dev.waiting;
 function devFreshGraph(next) {
   dev.waiting = false;
   stage.classList.remove("dev-blank");
+  changesFromGraph(next);
   graph = next;
   liveKey = graphKey(next);
   deriveHeadline();
@@ -123,6 +124,9 @@ function devFreshGraph(next) {
   setRole(graph.roles.some((r) => r.name === role) ? role : openingJourney());
   renderHeadline();
   renderChanges();
+  // The list went with the old run: the newest again, should their message
+  // have come before it did
+  if (LIVE?.changesUrl && !allChanges().length) askChanges().then(changesReceive, (error) => console.warn(error));
   if (trafficOn) renderTraffic();
   // As any new graph does: this browser's sign-in, wanted again
   borrowWatch();

@@ -87,28 +87,30 @@ test("an open page's changes are Changes filtered to it: the same list in the sa
   assert.deepEqual(errors, []);
 });
 
-test("on a page's history only a change whose before and after is in is a button: one on its way is its grey shape, one alike is words alone", async (t) => {
+test("on a page's history a change is a button, one the host hasn't looked at too, and one that looks alike is words alone", async (t) => {
   // The second is a commit inside a merge: on this page's history alone, and
-  // taken for it once the history is open
+  // compared when it is opened
   const sample = withChanges(sampleGraph()), graph = { ...sample, changes: [...sample.changes, ...CHANGES.filter((c, i) => i !== 1)] };
-  const at = (states) => ({ going: true, pages: Object.fromEntries(Object.entries(states).map(([i, state]) => [CHANGES[i].id, Object.fromEntries(graph.roles.map((r) => [r.name, { "/pricing": state }]))])), words: {}, rules: {} });
+  const at = (states) => ({ going: false, pages: Object.fromEntries(Object.entries(states).map(([i, state]) => [CHANGES[i].id, Object.fromEntries(graph.roles.map((r) => [r.name, { "/pricing": state }]))])), words: {}, rules: {} });
   const { page, errors, asked, open, row } = await garden(t, { graph, comparisons: at({ 0: "new", 2: "same", 3: "ready" }) });
   await open("/pricing");
   await row("Compare the plans").waitFor();
   const buttons = () => page.locator("#historyList button.story-item .change-label").allInnerTexts();
-  assert.deepEqual(await buttons(), ["Add a pricing page", "Compare the plans"]);
-  assert.equal(await page.locator(`#historyList .change-coming[data-id="${CHANGES[1].id}"]`).count(), 1, "on its way: grey");
+  assert.deepEqual(await buttons(), ["Add a pricing page", "Tidy the header", "Compare the plans"]);
+  assert.equal(await page.locator("#historyList :is(.change-coming, .coming)").count(), 0, "no grey shape for one not looked at");
+  assert.match(await row("Tidy the header").innerText(), /in Header/);
   assert.equal(await row("Changed pricing").evaluate((x) => x.tagName), "DIV");
   assert.doesNotMatch(await row("Changed pricing").innerText(), /Before and after/);
   await row("Changed pricing").click();
   assert.match(await page.locator("#historyPanel .story-row.on").innerText(), /^Live/, "a click on one alike opens nothing");
-  // Its before and after comes in: a button, the rest as they were
-  await page.evaluate((comparisons) => vibegardenTest.receive({ stage: null, notice: null, comparisons }), at({ 0: "new", 1: "ready", 2: "same", 3: "ready" }));
-  await row("Tidy the header").locator("xpath=self::button").waitFor();
-  assert.deepEqual(await buttons(), ["Add a pricing page", "Tidy the header", "Compare the plans"]);
+  // The host finds it alike too: words alone, the rest as they were
+  await page.evaluate((comparisons) => vibegardenTest.receive({ stage: null, notice: null, comparisons }), at({ 0: "new", 1: "same", 2: "same", 3: "ready" }));
+  await row("Tidy the header").locator("xpath=self::div").waitFor();
+  assert.deepEqual(await buttons(), ["Add a pricing page", "Compare the plans"]);
   // Timeline: the same
   await page.locator("#historyTimeline").click();
-  assert.deepEqual(await page.locator("#historyList button.story-item .story-title").allInnerTexts(), ["Add a pricing page", "Tidy the header", "Compare the plans"]);
+  assert.deepEqual(await page.locator("#historyList button.story-item .story-title").allInnerTexts(), ["Add a pricing page", "Compare the plans"]);
+  assert.equal(await page.locator("#historyList .story-coming").count(), 0);
   assert.deepEqual(asked.visual, []);
   assert.deepEqual(errors, []);
 });

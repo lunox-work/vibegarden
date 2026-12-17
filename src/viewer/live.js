@@ -16,14 +16,18 @@ function applyGraph(next) {
   const growing = !reshapeFx && performance.now() - growStart < GROW_MS, grew = growStart;
   const rolesBefore = JSON.stringify(graph.roles);
   liveKey = graphKey(next);
-  // A restarted dev server reads the history again after the tree: the one
-  // on screen stays until then, so Changes neither empties nor closes
-  if (next.readingChanges && next.name === graph.name && graph.changes?.length) next = { ...next, changes: graph.changes };
+  // A live page starts on a graph with no pages (graph.shell): the first tree
+  // takes its place, on the journey to open on (arriveOnTree in address.js,
+  // from retryHashOpen below), and Changes takes its place beside it
+  const firstTree = !!graph.shell && !next.shell;
+  // A live graph says nothing of the changes (they come on their own, ready.js);
+  // one that carries them, a saved garden's, has the whole list
+  if (next !== graph) changesFromGraph(next);
   graph = next;
   // The tab names the app as its code does now (index.html)
   document.title = `${graph.title ?? graph.name} · Vibegarden`;
   deriveHeadline();
-  renderChanges();
+  renderChanges({ place: firstTree });
   promptCtx = promptContext(graph);
   base = baseOf(graph);
   // The journey on screen gone: start over on another, as a switch would
@@ -154,6 +158,9 @@ function receive(snapshot) {
   // and the agent keep working on this page without a reload
   for (const [name, token] of Object.entries(snapshot.tokens ?? {})) if (LIVE?.[name] && typeof token === "string") LIVE[name].token = token;
   devReceive(snapshot);
+  // The app's changes, before a graph of the same message is drawn beside them
+  if (snapshot.changes) changesReceive(snapshot.changes);
+  else changesNudge();
   const stageChanged = (snapshot.stage ?? null) !== liveStage || (snapshot.notice ?? null) !== liveNotice;
   liveStage = snapshot.stage ?? null;
   liveNotice = snapshot.notice ?? null;
@@ -188,7 +195,7 @@ function connectLive() {
   (function open() {
     const stream = new EventSource(LIVE.events);
     stream.onopen = () => { wait = 1000; };
-    stream.onmessage = (e) => { try { receive(JSON.parse(e.data)); } catch {} };
+    stream.onmessage = (e) => { try { receive(JSON.parse(e.data)); } catch (error) { console.warn(error); } };
     stream.onerror = () => {
       if (stream.readyState !== EventSource.CLOSED) return;
       setTimeout(open, wait);
@@ -219,6 +226,21 @@ function devRestore() {
   if (place.replaying && has(place.selected)) go(place.selected);
   else if (has(place.selected)) select(place.selected);
   if (place.cam) { userMovedCamera = true; camAnim = null; Object.assign(cam, place.cam); positionPoints(); }
+}
+
+// A question to the host with a deadline, answered in JSON. What it throws
+// says what happened in words for the person; `status` where the host answered
+// and refused
+const LATE_WORDS = "That took too long. Try again.";
+async function askJson(url, options = {}, ms = 20000) {
+  try {
+    const response = await fetch(url, { ...options, signal: AbortSignal.timeout(ms) });
+    if (!response.ok) throw Object.assign(new Error("The garden couldn’t answer that. Try again."), { status: response.status });
+    return await response.json();
+  } catch (error) {
+    if (error?.status) throw error;
+    throw new Error(error?.name === "TimeoutError" || error?.name === "AbortError" ? LATE_WORDS : "The garden didn’t answer. Try again.");
+  }
 }
 
 // A question to the host whose answer may come in parts (src/host/parts.mjs):

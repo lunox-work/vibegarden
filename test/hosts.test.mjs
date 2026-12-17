@@ -171,6 +171,8 @@ function readingGarden({ closes = () => {}, ...more } = {}) {
     },
     fail(message) { settle.fail(new Error(message)); },
     grow(graph) { garden.graph = graph; garden.stage = null; settle.done(graph); for (const fn of subscribers) fn(snapshot()); },
+    // A snapshot of the garden as it stands, as a publish sends one
+    tell() { for (const fn of subscribers) fn(snapshot()); },
     subscribe(fn) { subscribers.add(fn); if (garden.graph) fn(snapshot()); return () => subscribers.delete(fn); },
     changed: async () => garden.graph,
     close: closes,
@@ -313,6 +315,116 @@ test("the host routes /vibegarden and keeps media inside the output folder", asy
   assert.equal(host.route({ method: "POST", path: "/vibegarden/", host: "localhost", address: "127.0.0.1" }).type, "not-allowed");
   // Before-and-after is set aside in stash/: a change has no address for now
   for (const path of ["/vibegarden/change/pricing-3f9a", "/vibegarden/changes/pricing-3f9a.vibegarden.json"]) assert.equal(at(path), "missing", path);
+});
+
+// ---------- The list of changes -------------------------------------------------------------------
+const liveIn = (html) => JSON.parse(/const LIVE = (.*);\nconst TRAFFIC = /.exec(html)?.[1] ?? "null");
+
+test("the list of changes: on a stream as it opens and once for each new key, in the page's first frame, and asked for at /vibegarden/changes", async (t) => {
+  const root = await folder(t, APP);
+  const FAILED = "The app’s history couldn’t be read.";
+  const said = (key, more = {}) => ({ key, list: [{ id: "commit:b", label: "Name the pricing page" }, { id: "commit:a", label: "Start the app" }], more: true, reading: false, failed: null, ...more });
+  const asked = [];
+  let again = 0;
+  const garden = readingGarden({
+    changes: said("k1"),
+    changesPage: ({ before, n }) => { asked.push([before, n]); return before === "commit:a" ? { list: [{ id: "commit:0", label: "Before the app" }], more: false, reading: false } : null; },
+    changesAgain: () => { again++; garden.changes = said("k5", { reading: true }); },
+  });
+  const host = createHost({ repo: root, out: join(root, "..", "out-changes"), garden, beatMs: 3600000 });
+  const server = createServer((req, res) => { if (!host.handleNode(req, res)) { res.writeHead(404); res.end(); } });
+  await new Promise((done) => server.listen(0, "127.0.0.1", done));
+  t.after(() => { host.close(); server.close(); });
+  const base = `http://127.0.0.1:${server.address().port}`;
+
+  // Before the tree: the stream's first message has the list, and the page's first frame
+  const stream = events(`${base}/vibegarden/events`);
+  t.after(() => stream.close());
+  const first = await stream.until(() => true, 1000);
+  assert.deepEqual([first.changes, "graph" in first], [said("k1"), false]);
+  const live = liveIn((await get(`${base}/vibegarden/`)).body);
+  assert.deepEqual([live.changes, live.changesUrl], [said("k1"), "/vibegarden/changes"]);
+  // The tree, and snapshots after it: the list isn't sent again under the key the stream has
+  garden.grow(grown());
+  const tree = await stream.until((e) => e.graph);
+  assert.ok(!("changes" in tree) && !("changes" in tree.graph));
+  const snapshots = () => stream.seen.filter((e) => "seq" in e);
+  garden.tell();
+  await stream.until(() => snapshots().length === 2);
+  garden.changes = said("k2", { more: false });
+  garden.tell();
+  garden.tell();
+  await stream.until(() => snapshots().length === 4);
+  assert.deepEqual([first, ...snapshots()].map((e) => e.changes?.key ?? null), ["k1", null, null, "k2", null], "once for each key");
+  assert.deepEqual(snapshots()[2].changes, said("k2", { more: false }));
+  // A stream opened later hears the list with the tree, the Next route's too
+  const late = events(`${base}/vibegarden/events`);
+  t.after(() => late.close());
+  const caught = await late.until(() => true, 1000);
+  assert.deepEqual([caught.changes.key, !!caught.graph], ["k2", true]);
+  const web = await host.handleWeb(new Request("http://localhost:5173/vibegarden/events"), { address: "127.0.0.1" });
+  const reader = web.body.pipeThrough(new TextDecoderStream()).getReader();
+  let text = "";
+  while (!/"graph":/.test(text)) text += (await reader.read()).value ?? "";
+  await reader.cancel();
+  assert.match(text, /"changes":\{"key":"k2"/);
+
+  // Asked for: the list as it stands
+  const json = async (path) => { const answer = await get(`${base}${path}`); return [answer.status, JSON.parse(answer.body)]; };
+  assert.deepEqual(await json("/vibegarden/changes"), [200, said("k2", { more: false })]);
+  assert.equal(again, 0, "nothing failed: nothing is read again");
+  // Older ones, from a change the garden knows; 404 from one it doesn't
+  assert.deepEqual(await json("/vibegarden/changes?before=commit%3Aa&n=7"), [200, { list: [{ id: "commit:0", label: "Before the app" }], more: false, reading: false }]);
+  assert.deepEqual(await json("/vibegarden/changes?before=commit%3Anothing"), [404, {}]);
+  assert.deepEqual(asked, [["commit:a", "7"], ["commit:nothing", undefined]]);
+  const viaWeb = await host.handleWeb(new Request("http://localhost:5173/vibegarden/changes?before=commit%3Anothing"), { address: "127.0.0.1" });
+  assert.deepEqual([viaWeb.status, await viaWeb.text()], [404, "{}"]);
+  const whole = await host.handleWeb(new Request("http://localhost:5173/vibegarden/changes"), { address: "127.0.0.1" });
+  assert.deepEqual([whole.status, (await whole.json()).key], [200, "k2"]);
+  // A read that failed starts again when the list is asked for
+  garden.changes = said("k4", { failed: FAILED });
+  assert.deepEqual(await json("/vibegarden/changes"), [200, said("k5", { reading: true })]);
+  assert.equal(again, 1);
+
+  // Only this machine, and only to read
+  const at = (method, name, address) => host.route({ method, path: "/vibegarden/changes", host: name, address }).type;
+  assert.equal(at("GET", "localhost:5173", "127.0.0.1"), "changes");
+  assert.equal(at("GET", "evil.example:5173", "127.0.0.1"), "refused");
+  assert.equal(at("GET", "localhost:5173", "192.168.1.9"), "refused");
+  assert.equal(at("POST", "localhost:5173", "127.0.0.1"), "not-allowed");
+  assert.equal((await get(`${base}/vibegarden/changes`, { host: "evil.example" })).status, 403);
+});
+
+test("a real garden's changes reach the page off the graph, and no index of the whole history starts", async (t) => {
+  const { execFileSync } = await import("node:child_process");
+  const { ".git/HEAD": _, ...files } = APP;
+  const root = await folder(t, files);
+  const git = (...args) => execFileSync("git", ["-C", root, "-c", "user.name=Sam", "-c", "user.email=sam@example.invalid", "-c", "commit.gpgsign=false", ...args], { stdio: "ignore" });
+  git("init", "-q", "-b", "main");
+  git("add", "-A");
+  git("commit", "-qm", "Start the app");
+  await putFiles(root, { "src/pages/P1.tsx": `${page}// priced\n` });
+  git("commit", "-qam", "Name the pricing page");
+  const host = createHost({ repo: root, out: join(root, "..", "out-changes-real") });
+  const server = createServer((req, res) => { if (!host.handleNode(req, res)) { res.writeHead(404); res.end(); } });
+  await new Promise((done) => server.listen(0, "127.0.0.1", done));
+  t.after(() => { host.close(); server.close(); });
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const stream = events(`${base}/vibegarden/events`);
+  t.after(() => stream.close());
+  const listed = await stream.until((e) => e.changes?.list.length === 2 && !e.changes.more, 20000);
+  assert.deepEqual(listed.changes.list.map((c) => c.label), ["Name the pricing page", "Start the app"]);
+  assert.deepEqual([listed.changes.reading, listed.changes.failed], [false, null]);
+  await host.garden.historyDone();
+  const html = (await get(`${base}/vibegarden/`)).body;
+  assert.ok(!("changes" in graphIn(html)) && !("readingChanges" in graphIn(html)), "the graph carries no history");
+  assert.deepEqual(liveIn(html).changes, host.garden.changes);
+  const older = await get(`${base}/vibegarden/changes?before=${encodeURIComponent(listed.changes.list[1].id)}`);
+  assert.deepEqual([older.status, JSON.parse(older.body)], [200, { list: [], more: false, reading: false }]);
+  // The index looked at the garden every 1.5 s: nothing is compared until a page is opened
+  await new Promise((r) => setTimeout(r, 2000));
+  assert.ok(stream.seen.every((e) => !("changes" in (e.graph ?? {})) && !e.comparisons?.going && !Object.keys(e.comparisons?.pages ?? {}).length));
+  assert.equal(liveIn((await get(`${base}/vibegarden/`)).body).visual?.comparisons?.going ?? false, false);
 });
 
 test("working on Vibegarden itself: pages carry the viewer's fingerprint with VIBEGARDEN_DEV=1 only, never in a preview", async (t) => {

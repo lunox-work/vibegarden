@@ -15,7 +15,7 @@
 // waits for applyGraph (live.js); one the graph never has changes nothing.
 // While it waits the address is left as it is
 let hashTarget = null;
-const openingRole = role;
+let openingRole = role;
 // One write per step, once everything in it has run: a switch of journey on
 // the way to a page never shows an address without the page
 let addressQueued = false, addressPush = false;
@@ -67,13 +67,29 @@ function followAddress() {
     }
   } finally { followingAddress = false; }
 }
-// The address's page or journey, once the graph has it
+// The first tree of a live page, in place of the graph with no pages it
+// started on: the journey to open on is chosen now, as it would have been at
+// the start (openingJourney, core.js), and is the one an address with no
+// hash goes back to. Not while a page is open
+function arriveOnTree() {
+  if (!awaitsTree || graph.shell) return;
+  awaitsTree = false;
+  if (mode !== "tree") return;
+  const name = openingJourney();
+  if (!name) return;
+  openingRole = name;
+  // An address that names a journey or a page has the say (below)
+  if (name !== role && !hashTarget) setRole(name);
+}
+// The address's page or journey, once the graph has it. Called for every
+// new graph (applyGraph, live.js)
 function retryHashOpen() {
+  arriveOnTree();
   const want = hashTarget;
   if (!want) return;
   if (want.kind === "open") {
     const n = graph.nodes.find((x) => x.id === want.value);
-    if (!n || n.coming) return;
+    if (!n) return;
     hashTarget = null;
     if (n.role && n.role !== role) setRole(n.role);
     if (mode !== "replay" || selected !== n.id) choose(n.id);

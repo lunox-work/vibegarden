@@ -8,6 +8,7 @@
 //   /vibegarden/mend/…  a fallen branch mended: Sign in, Cancel, Try again (mend.mjs)
 //   /vibegarden/signin/… this browser's own sign-in, taken with no click (take.mjs)
 //   /vibegarden/seen    a page the person opened, from the bubble (seen.mjs)
+//   /vibegarden/changes the list of changes: its newest, or ?before=<id>&n= for older ones
 //
 // Dev only, and only to this machine: a request is answered when it comes
 // from a loopback address with a Host of localhost, 127.0.0.1 or [::1], so
@@ -37,7 +38,7 @@ import { createDevTools, DEV_HEADER } from "./dev-tools.mjs";
 import { createLogicHistory } from "../logic-history.mjs";
 import { NO_LOG, createWorkLog } from "../work-log.mjs";
 import { answerNode, answerWeb } from "./parts.mjs";
-import { DEMO_WAYS, addressOf, createVisualHistory } from "../visual-history.mjs";
+import { DEMO_WAYS, createVisualHistory } from "../visual-history.mjs";
 import { createFrameProxy, frameSignin } from "./frame.mjs";
 import { createMend, MEND_HEADER } from "./mend.mjs";
 import { createTake, TAKE_HEADER, TAKE_MAX } from "./take.mjs";
@@ -125,42 +126,35 @@ export function createHost({
     ready: () => garden.leafed && !garden.picturing, log: logs.visual,
   }) : null;
   const tellCompared = () => { for (const s of streams) s.write(`data: ${JSON.stringify({ stage: garden.stage, notice: said(), ...comparing() })}\n\n`); };
-  // The history, in the background: the newest changes beside the tree's
-  // pictures, the rest once it has its leaves (visual-history.mjs), and again
-  // as pages, journeys or the list of changes do. Every change's pages
-  // (visual), and its examples (logic), each from the versions it checks out
-  let indexedGraph = null, indexedHistory = null, indexedKey = null;
-  // Which comparisons the viewer may open (src/viewer/ready.js): those
-  // ready, and whether others are coming, from the index or once it has seen
-  // a history or a tree it hasn't yet; and the logic examples' outcomes, the
-  // same way. null where none can be taken beforehand (no pictures to wait
-  // for): one is then taken as it is opened
+  // Which comparisons the viewer may open (src/viewer/ready.js): what the
+  // visual history has looked at so far, and the logic examples' outcomes.
+  // A page of a change that isn't among them hasn't been looked at: it is
+  // compared when the person opens it. No index runs over the whole history
+  // (it planned every comparison of every change, beside the first
+  // pictures). null where there is no visual history
   const comparisons = () => {
-    const known = visual && !garden.stuck ? visual.comparisons : null;
+    const known = visual?.comparisons ?? null;
     if (!known) return null;
-    const unseen = garden.history !== indexedHistory || garden.graph !== indexedGraph, examples = logicEnabled() ? logic.outcomes : null;
-    return { ...known, going: known.going || unseen, ...(examples ? { logic: { ...examples, going: examples.going || unseen } } : {}) };
+    const examples = logicEnabled() ? logic.outcomes : null;
+    return { ...known, ...(examples ? { logic: examples } : {}) };
   };
-  // history: how far the index is, for the Dev panel's dot
-  const comparing = () => ({ visual: visual.state, history: visual.indexing, comparisons: comparisons() });
-  const indexTimer = visual ? setInterval(() => {
-    const { graph, history } = garden;
-    if (!(garden.leafed || garden.picturing) || !graph || !history || (graph === indexedGraph && history === indexedHistory)) return;
-    [indexedGraph, indexedHistory] = [graph, history];
-    const pages = graph.nodes.filter((n) => n.type === "page").map((n) => [n.role, n.path, addressOf(graph, n.path, n.role)]);
-    const key = JSON.stringify([graph.roles.map((r) => [r.name, r.kind, r.user]), pages, history.changes.map((c) => [c.id, c.at, c.recipe, Object.keys(c.byPage ?? {})]), garden.state?.settings?.behavior, garden.state?.settings?.reads]);
-    if (key === indexedKey) { tellCompared(); return; }
-    indexedKey = key;
-    // And the logic examples of the same changes
-    visual.index(graph);
-    logic?.index();
-  }, 1500) : null;
-  indexTimer?.unref();
-  if (visual) garden.onSignedIn?.(() => { visual.signedIn().catch(() => {}).then(() => { if (indexedGraph && garden.graph) visual.index(garden.graph); }); });
+  // history: how far an index is, for the Dev panel's dot. None runs
+  const comparing = () => ({ visual: visual.state, history: null, comparisons: comparisons() });
+  if (visual) garden.onSignedIn?.(() => { visual.signedIn().catch(() => {}); });
   const logic = !preview && out && garden.historyDone ? createLogicHistory({
     repo, out, history: () => garden.historyDone(), push: () => tellCompared(),
     context: () => ({ app: garden.state?.scan?.app || app, scenarios: garden.state?.settings?.behavior ?? [] }), log: logs.logic,
   }) : null;
+  // The logic examples of every change, once the whole history is read and
+  // again whenever the list of changes says something else (its key: the
+  // changes, the settings' examples, the app)
+  let logicSeen = null;
+  if (logic) garden.subscribe(() => {
+    const key = garden.changes?.key ?? null;
+    if (!key || !garden.history || key === logicSeen) return;
+    logicSeen = key;
+    logic.index();
+  });
   // The two logs, each saying why it hasn't begun where that is this host's doing
   const work = () => {
     const [shown, ran] = [logs.visual.view(), logs.logic.view()];
@@ -269,9 +263,9 @@ export function createHost({
   const devTools = tooling && out ? createDevTools({ garden, out, work, app: appProfile, forgetSignins: forget, clearHistoryWith: async (clear) => {
     const pages = () => (visual ? visual.clearWith(clear) : clear());
     try { return await (logic ? logic.clearWith(pages) : pages()); } finally {
-      // The index starts over on the garden that grows next: the same
-      // changes as before are to be taken all the same
-      indexedGraph = indexedHistory = indexedKey = null;
+      // The logic examples start over on the garden that grows next: the
+      // same changes as before are to be run all the same
+      logicSeen = null;
       for (const log of Object.values(logs)) { log.clear(); log.say(null); }
     }
   } }) : null;
@@ -335,8 +329,16 @@ export function createHost({
     if (text === undefined) graphText.set(graph, (text = JSON.stringify(graph)));
     return text;
   };
+  // The list of changes (garden.changes) goes the same way: on a stream as
+  // it opens, and again only under a key that stream hasn't had
+  const changesFor = (sent) => {
+    const changes = garden.changes ?? null;
+    if (!changes || (sent && sent.changes === changes.key)) return {};
+    if (sent) sent.changes = changes.key;
+    return { changes };
+  };
   const eventOf = (s, sent = null) => {
-    const rest = JSON.stringify({ seq: s.seq, stage: s.stage, notice: said(), picturing: s.picturing ?? null, ...(traffic ? { traffic } : {}), ...(dev ? { dev: dev.id } : {}), ...(mend?.state ? { mend: mend.state } : {}), ...(visual ? comparing() : {}), ...tokens(), ...timings() });
+    const rest = JSON.stringify({ seq: s.seq, stage: s.stage, notice: said(), picturing: s.picturing ?? null, ...changesFor(sent), ...(traffic ? { traffic } : {}), ...(dev ? { dev: dev.id } : {}), ...(mend?.state ? { mend: mend.state } : {}), ...(visual ? comparing() : {}), ...tokens(), ...timings() });
     // No graph yet (a start that failed says so with none): the line alone
     if (!s.graph || (sent && sent.has && sent.graph === s.graph)) return `data: ${rest}\n\n`;
     if (sent) { sent.has = true; sent.graph = s.graph; }
@@ -346,7 +348,7 @@ export function createHost({
   // snapshot comes only with a graph (subscribe), and a page drawn from the
   // shell is waiting to hear what the garden is doing: the stage, the
   // notice, and what a page left open through a restart needs anew
-  const hello = () => `data: ${JSON.stringify({ stage: garden.stage ?? null, notice: said(), ...(traffic ? { traffic } : {}), ...(dev ? { dev: dev.id } : {}), ...tokens(), ...timings() })}\n\n`;
+  const hello = (sent = null) => `data: ${JSON.stringify({ stage: garden.stage ?? null, notice: said(), ...changesFor(sent), ...(traffic ? { traffic } : {}), ...(dev ? { dev: dev.id } : {}), ...tokens(), ...timings() })}\n\n`;
   // And every beatMs after, so a stream with nothing to say isn't taken for
   // one that has gone
   let beats = 0;
@@ -363,6 +365,7 @@ export function createHost({
     if (devAction) return { type: "dev", action: devAction, method };
     if (logic && rest === "/logic") return method === "POST" ? { type: "logic" } : { type: "not-allowed" };
     if (garden.pageHistories && rest === "/history") return method === "GET" ? { type: "history" } : { type: "not-allowed" };
+    if (garden.changesPage && rest === "/changes") return method === "GET" ? { type: "changes" } : { type: "not-allowed" };
     if (visual && rest === "/visual") return method === "POST" ? { type: "visual" } : { type: "not-allowed" };
     if (rest === "/parts" && frames) return method === "POST" ? { type: "parts" } : { type: "not-allowed" };
     const mendAction = mend && /^\/mend\/(signin|demo|retry|cancel)$/.exec(rest)?.[1];
@@ -407,7 +410,7 @@ export function createHost({
     return shell;
   }
   const page = async () => renderHtml(await pageGraph(), {
-    traffic, live: { events: `${BASE}/events`, media: `${BASE}/media/`, ...(garden.pageHistories ? { history: `${BASE}/history` } : {}), ...(logic ? { logic: { url: `${BASE}/logic`, ...(logicEnabled() ? { token: logic.token } : {}) } } : {}), ...(visual ? { visual: { url: `${BASE}/visual`, token: visual.token, comparisons: comparisons() } } : {}), ...(frames ? { frame: `${BASE}/frame`, parts: `${BASE}/parts` } : {}), ...(agents ? { agents: { url: `${BASE}/agent`, token: agents.token } } : {}), ...(mend ? { mend: { url: `${BASE}/mend/`, token: mend.token, header: MEND_HEADER } } : {}), ...(take ? { take: { url: `${BASE}/signin/`, token: take.token, header: TAKE_HEADER, appPort: await appPort() } } : {}), ...(dev ? { dev: dev.id } : {}), ...(devTools ? { devTools: { url: `${BASE}/dev/`, token: devTools.token, header: DEV_HEADER } } : {}) },
+    traffic, live: { events: `${BASE}/events`, media: `${BASE}/media/`, ...(garden.pageHistories ? { history: `${BASE}/history` } : {}), ...(garden.changes ? { changes: garden.changes } : {}), ...(garden.changesPage ? { changesUrl: `${BASE}/changes` } : {}), ...(logic ? { logic: { url: `${BASE}/logic`, ...(logicEnabled() ? { token: logic.token } : {}) } } : {}), ...(visual ? { visual: { url: `${BASE}/visual`, token: visual.token, comparisons: comparisons() } } : {}), ...(frames ? { frame: `${BASE}/frame`, parts: `${BASE}/parts` } : {}), ...(agents ? { agents: { url: `${BASE}/agent`, token: agents.token } } : {}), ...(mend ? { mend: { url: `${BASE}/mend/`, token: mend.token, header: MEND_HEADER } } : {}), ...(take ? { take: { url: `${BASE}/signin/`, token: take.token, header: TAKE_HEADER, appPort: await appPort() } } : {}), ...(dev ? { dev: dev.id } : {}), ...(devTools ? { devTools: { url: `${BASE}/dev/`, token: devTools.token, header: DEV_HEADER } } : {}) },
   });
   // Answers at once, even while the garden is still growing
   // While a sign-in is wanted, where the bubble hands this browser's over:
@@ -434,6 +437,19 @@ export function createHost({
 
   // One page's history (page-history.mjs), asked for when the page is opened
   const historyBody = async (url) => JSON.stringify(await garden.pageHistories.page(url.searchParams.get("path") ?? ""));
+  // The list of changes (garden.changes). Asked for as a whole: what the
+  // stream sends, and a read that failed starts again. With ?before=<id>: the
+  // changes older than that one, n at a time (1 to 100), or 404 for an id
+  // the garden doesn't know. Never waits for the history
+  function changesBody(url) {
+    const before = url.searchParams.get("before");
+    if (before === null) {
+      if (garden.changes?.failed) garden.changesAgain?.();
+      return { status: 200, body: JSON.stringify(garden.changes ?? { key: null, list: [], more: false, reading: false, failed: null }) };
+    }
+    const page = garden.changesPage({ before, n: url.searchParams.get("n") ?? undefined });
+    return page ? { status: 200, body: JSON.stringify(page) } : { status: 404, body: "{}" };
+  }
 
   // Node's http: Vite's dev server, the proxy. Returns false when the path
   // isn't Vibegarden's, so the request goes on to the app
@@ -462,6 +478,11 @@ export function createHost({
     }
     if (decision.type === "history") {
       historyBody(url).then((body) => send(200, "application/json; charset=utf-8", body), () => send(500, "application/json; charset=utf-8", "{}"));
+      return true;
+    }
+    if (decision.type === "changes") {
+      try { const { status, body } = changesBody(url); send(status, "application/json; charset=utf-8", body); }
+      catch { send(500, "application/json; charset=utf-8", "{}"); }
       return true;
     }
     if (decision.type === "dev") {
@@ -523,7 +544,7 @@ export function createHost({
     res.writeHead(200, { "content-type": type, "cache-control": "no-store", connection: "keep-alive", "x-accel-buffering": "no" });
     res.write("retry: 2000\n\n");
     const sent = {};
-    if (!garden.graph) res.write(hello());
+    if (!garden.graph) res.write(hello(sent));
     const off = garden.subscribe((snapshot) => res.write(eventOf(snapshot, sent)));
     const beat = setInterval(() => res.write(beatOf()), beatMs);
     const stream = {
@@ -561,6 +582,11 @@ export function createHost({
     if (decision.type === "history") {
       const body = await historyBody(url).catch(() => null);
       return new Response(head ? null : body ?? "{}", { status: body ? 200 : 500, headers: headers("application/json; charset=utf-8") });
+    }
+    if (decision.type === "changes") {
+      let answer;
+      try { answer = changesBody(url); } catch { answer = { status: 500, body: "{}" }; }
+      return new Response(head ? null : answer.body, { status: answer.status, headers: headers("application/json; charset=utf-8") });
     }
     if (decision.type === "dev") {
       const { status, body } = await devTools.respond({ method: request.method, action: decision.action, header: (name) => request.headers.get(name) }).catch((error) => ({ status: 500, body: { ok: false, message: error.message } }));
@@ -618,7 +644,7 @@ export function createHost({
         const write = (text) => controller.enqueue(encoder.encode(text));
         write("retry: 2000\n\n");
         const sent = {};
-        if (!garden.graph) write(hello());
+        if (!garden.graph) write(hello(sent));
         const off = garden.subscribe((snapshot) => write(eventOf(snapshot, sent)));
         const beat = setInterval(() => write(beatOf()), beatMs);
         const close = () => { cleanup(); controller.close(); };
@@ -671,7 +697,6 @@ export function createHost({
       watcher?.close();
       for (const stream of streams) stream.close();
       agents?.close();
-      clearInterval(indexTimer);
       const ended = [() => visual?.close(), () => logic?.close?.(), () => garden.close()].map((end) => { try { return Promise.resolve(end()); } catch (error) { return Promise.reject(error); } });
       frames?.close();
       return (closing = Promise.allSettled(ended).then(() => {}));

@@ -6,8 +6,8 @@
 // src/pictures.mjs), is asked for once. Round the one tree its person
 // stands greyed out with a padlock (people.js). In that journey the ask stands over the
 // tree, with what it needs said under it. Behind it the canvas takes no
-// pointer and the labels no focus (input.js); search still
-// opens every page.
+// pointer (input.js) and the pages keep their names: a press on one leads to
+// the ask (points.js), and search still opens every page.
 const needsSignin = (r) => r?.signin === "none" || r?.signin === "out";
 function taped(name) { return needsSignin(graph.roles.find((r) => r.name === name)); }
 // While the garden is still finding a way in by itself, the ask waits: this
@@ -129,8 +129,8 @@ function renderTapes() {
   const trees = garden ? journeyOrder(graph.roles).filter((r) => taped(r.name)).map((r) => ({ role: r.name, user: journeyUser(r), label: r.label ?? roleLabel(r) })) : [];
   const keyOf = (t) => JSON.stringify([t.role, t.user, t.label, graph.roles.find((r) => r.name === t.role)?.signin, !!LIVE?.mend, tapeUses(t.role), graph.roles.find((r) => r.name === t.role)?.demo?.state ?? null, !!graph.roles.find((r) => r.name === t.role)?.demo?.appData, tapeQuiet(graph.roles.find((r) => r.name === t.role))]);
   const key = JSON.stringify(trees.map(keyOf));
-  // Behind the ask the open tree's labels take no pointer and no focus
-  pointsLayer.inert = asked(role);
+  // Behind the ask the open tree keeps its pages' names, to be read, panned
+  // over and searched; a press on one leads to the ask (tapeFocus)
   app.toggleAttribute("data-taped", asked(role));
   if (tapesBox.dataset.key !== key) {
     tapesBox.dataset.key = key;
@@ -225,6 +225,11 @@ function renderTapes() {
   }
   renderDemoBar();
   positionTapes();
+}
+// A page's name pressed behind the ask (points.js): the ask is what opens
+// this journey's pages, so its first button takes the focus
+function tapeFocus(name) {
+  tapesBox.querySelector(`.tape:not(.going)[data-role="${CSS.escape(name)}"] button`)?.focus();
 }
 // Position the sign-in prompt over the active journey's tree.
 function positionTapes() {

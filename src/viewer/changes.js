@@ -1,5 +1,5 @@
 // ---------- Changes: the app's history down the left of the tree ----------------------------------
-// graph.changes (src/changes.mjs, built by the garden after the tree): every
+// The app's changes (src/changes.mjs, held in ready.js as they come in): every
 // prompt typed to the coding agent, and the commits no prompt explains, as
 // a chat under its days: oldest at the top, the newest at the foot over a
 // box to type the next prompt in. A prompt is the person's bubble; what was
@@ -30,9 +30,9 @@ const seeWords = () => (LIVE?.visual ? "See before and after" : "Open the page")
 let changesKey = null, changeOpen = null;
 let changeLogic = "", logicFilterKey = null;
 const hasChanges = () => listedChanges().length > 0;
-// The garden is still reading the history (src/garden.mjs): the list is
-// open from the start and fills in place, never closed and opened again
-const awaitsChanges = () => !!graph.readingChanges && !hasChanges();
+// The garden is still reading the history (src/garden.mjs) and nothing of it
+// is in yet: one line says so, and the list fills in place
+const awaitsChanges = () => changesHeld.reading && !hasChanges();
 
 // Open the first time on a wide screen, then as the person left it: kept
 // in this browser, and in this page where the browser keeps nothing. An open
@@ -51,20 +51,24 @@ function openChanges(on) {
   if (!narrow()) chooseChanges(on);
   openPanel("changesPanel", on);
   renderLatest();
-  if (on) changesToFoot();
+  if (on) { changesToFoot(); wantOlder(); }
 }
 // The list is the tree's: it steps aside while a page is open. Its button
-// is there whenever there is a history, or one being read. fly: move the camera to the room left
+// is there whenever there is a history, one being read, or one that couldn't
+// be. fly: move the camera to the room left. place: the panel takes its place
+// by the person's kept choice, as at the start, on the first tree and back
+// from a page. Without it (changes coming in) the button may appear, and the
+// panel neither opens nor closes itself while there is something to list
 function showChanges(how) {
   placeChanges(how);
   renderLatest();
 }
-function placeChanges({ fly = true } = {}) {
-  const any = hasChanges() || awaitsChanges(), btn = $("changesToggle");
+function placeChanges({ fly = true, place = true } = {}) {
+  const any = hasChanges() || awaitsChanges() || !!changesHeld.failed, btn = $("changesToggle");
   const shown = any && mode === "tree";
   if (btn.hidden === shown) { btn.hidden = !shown; renderTrail(); }
   // On a phone it is a sheet, opened only by its button
-  const want = shown && (narrow() ? isOpen("changesPanel") : changesWanted());
+  const want = shown && (narrow() || !place ? isOpen("changesPanel") : changesWanted());
   if (want === isOpen("changesPanel")) return;
   setPanel("changesPanel", want);
   if (want) changesToFoot();
@@ -83,17 +87,156 @@ function clearChanges() {
   $("logicFilter")?.remove();
   changesKey = null;
   changeOpen = null;
-  graph = { ...graph, changes: undefined, readingChanges: hasChanges() || awaitsChanges() };
-  renderChanges({ fly: false });
+  olderTurn++; catchTurn++;
+  older = null;
+  changesShown = CHANGES_PAGE;
+  changesEmpty();
+  renderChanges({ fly: false, place: false });
 }
 
-// The history as the list shows it: the changes with something to show,
-// before and after or in how the app behaves, and those that still may
-// (ready.js). A question, a dependency bump, a change that looks the same or
-// whose versions can't be opened here is left out
+// Every change is listed, whether or not it has something to open: a
+// question, a dependency bump and a change that looks the same are there in
+// their words
 const changedPages = (c) => [...new Set([...(c.pages ?? []), ...(c.pagesBehind ?? []), ...Object.values(compared?.pages[c.id] ?? {}).flatMap((at) => Object.keys(at))])];
 // None while a reset waits for its first graph: the ones here went with it
-const listedChanges = () => (devWantsGraph() ? [] : graph.changes ?? []).filter(changeState);
+const listedChanges = () => (devWantsGraph() ? [] : allChanges());
+
+// ---- As they come in ----
+// The newest, from the stream (receive, live.js) or asked for again. The rows
+// in hand stay; where older pages are held under a head that moved, they are
+// read again quietly and swapped in. A message never opens or closes the
+// panel, and never moves the camera
+const CHANGES_PAGE = 100;
+const CHANGES_WORDS = { reading: "Reading the app’s history…", loading: "Loading history…", late: "That took too long. Try again.", again: "Try again" };
+const askChanges = (query = null) => askJson(`${LIVE.changesUrl}${query ? `?${new URLSearchParams(query)}` : ""}`, { cache: "no-store" }, LIVE?.waits?.changes ?? 20000);
+function changesReceive(next) {
+  if (!next || !Array.isArray(next.list)) return;
+  const same = next.key != null && next.key === changesHeld.key;
+  if (!same) {
+    const held = changesMerge(next);
+    renderChanges({ fly: false, place: false });
+    historyMoved();
+    // Nothing older in hand: nothing of an earlier head is still to come
+    if (!held) catchTurn++;
+  }
+  changesAgainNow();
+}
+// What waited on the garden is asked again: older rows from before the head
+// moved, and a page it couldn't give while it read the history
+let changesAsked = 0;
+function changesAgainNow() {
+  if (changesHeld.stale) catchUpChanges();
+  else if (older === "reading") { older = null; olderChanges(); }
+}
+// The same on any word from the garden, a few seconds apart: the answer may
+// be ready though the newest changes, and so their message, stayed the same
+function changesNudge() {
+  if ((changesHeld.stale || older === "reading") && performance.now() - changesAsked > 4000) changesAgainNow();
+}
+// Older rows under a head that moved: read again from the head's last as far
+// back as they went, then swapped in as one. Until then every row stays
+let catchTurn = 0, catching = false;
+async function catchUpChanges() {
+  const head = changesHeld.head, want = changesHeld.rows.length - head.length, tail = changesHeld.tail;
+  if (!LIVE?.changesUrl || !head.length) return;
+  const turn = ++catchTurn;
+  olderTurn++;
+  if (older === "asking") older = null;
+  catching = true;
+  changesAsked = performance.now();
+  try {
+    // An id the garden no longer has (404): once more from the head's last
+    for (let tries = 0; tries < 2; tries++) {
+      const got = [];
+      let before = head.at(-1), more = true;
+      try {
+        while (more && got.length < want && !got.some((c) => c.id === tail)) {
+          const page = await askChanges({ before, n: CHANGES_PAGE });
+          if (turn !== catchTurn) return;
+          // Not read that far yet: asked again when the garden next speaks
+          if (page.reading) return;
+          got.push(...page.list);
+          more = !!page.more && page.list.length > 0;
+          before = page.list.at(-1)?.id;
+        }
+        changesSwap(got, more);
+        renderChanges({ fly: false, place: false });
+        return;
+      } catch (error) {
+        if (turn !== catchTurn) return;
+        if (error.status !== 404) { console.warn(error); return; }
+      }
+    }
+  } finally {
+    if (turn === catchTurn) { catching = false; wantOlder(); }
+  }
+}
+// ---- Older ones, a page at a time ----
+// How many rows are drawn: a long history (a saved garden carries it whole)
+// is drawn a page at a time too, as the list is read back
+let changesShown = CHANGES_PAGE;
+// null; "asking"; "reading", the garden hasn't read that far; "late", the
+// answer didn't come
+let older = null, olderTurn = 0;
+async function olderChanges() {
+  const before = changesHeld.tail;
+  if (!LIVE?.changesUrl || !changesHeld.more || !before || older === "asking" || catching) return;
+  const turn = ++olderTurn;
+  older = "asking";
+  changesAsked = performance.now();
+  drawOlder();
+  try {
+    const page = await askChanges({ before, n: CHANGES_PAGE });
+    if (turn !== olderTurn) return;
+    if (page.reading) older = "reading";
+    else {
+      older = null;
+      changesAdd(page);
+      changesShown += page.list.length;
+    }
+  } catch (error) {
+    if (turn !== olderTurn) return;
+    console.warn(error);
+    // The row it was asked from is no longer in the history: the older rows
+    // are read again from the head's last, and stay until they are
+    if (error.status === 404 && changesHeld.rows.length > changesHeld.head.length) { older = null; changesHeld.stale = true; catchUpChanges(); return; }
+    // The newest themselves have moved, and their message is on its way:
+    // asked again when it comes
+    older = error.status === 404 ? "reading" : "late";
+  }
+  renderChanges({ fly: false, place: false });
+}
+// The history couldn't be read: asked for again, which starts the read
+async function historyAgain(button) {
+  button.disabled = true;
+  try { changesReceive(await askChanges()); }
+  catch (error) { console.warn(error); button.disabled = false; }
+}
+// Near the oldest row drawn: more of what is in hand, else the next page.
+// Not before the list has been put at its foot (setupCompose), where it starts
+function wantOlder() {
+  if (!changesFoot || !isOpen("changesPanel") || mode !== "tree" || changesHeld.failed) return;
+  const scroller = $("changesList").parentElement;
+  if (!scroller.clientHeight || scroller.scrollTop > 320) return;
+  if (listedChanges().length > changesShown) { changesShown += CHANGES_PAGE; renderChanges({ fly: false, place: false }); }
+  else if (older === null) olderChanges();
+}
+// The line over the oldest change drawn: what is on its way, or why it isn't
+function drawOlder(hidden = listedChanges().length > changesShown) {
+  const box = $("changesOlder"), { failed, reading, more } = changesHeld;
+  const act = (words, run) => { const b = el("button", "copy mend-b", words); b.type = "button"; b.onclick = () => run(b); return b; };
+  const say = failed ? [failed, act(CHANGES_WORDS.again, historyAgain)]
+    : older === "late" ? [act(CHANGES_WORDS.late, () => { older = null; olderChanges(); })]
+    : older === "reading" || (reading && hasChanges()) ? [CHANGES_WORDS.reading]
+    // With none listed yet the one line is the hint's, over the list
+    : (more || hidden) && hasChanges() ? [CHANGES_WORDS.loading] : null;
+  const key = JSON.stringify([failed, older, say?.length, say?.[0]?.textContent ?? say?.[0]]);
+  if (box.dataset.says === key) return;
+  box.dataset.says = key;
+  box.hidden = !say;
+  box.classList.toggle("asks", !!failed || older === "late");
+  box.replaceChildren(...(say ?? []));
+}
 
 // The day a change is under: "Today", "Yesterday", "Tuesday", "25 August"
 const dayOf = (at) => new Date(at).toDateString();
@@ -152,30 +295,29 @@ function chatRows(changes, fill) {
   return rows;
 }
 let changesDay = null;
-function renderChanges({ fly = true } = {}) {
+function renderChanges({ fly = true, place = true } = {}) {
   const entries = listedChanges();
   setLogicFilter(entries);
   const list = changeLogic ? entries.filter((c) => c.logic?.some((item) => item.id === changeLogic)) : entries;
   changesDay = dayOf(Date.now());
-  const { rows: soFar, older } = changesSoFar(list);
-  const keyOf = (c) => `${c.id}|${c.at}|${c.label ?? c.text}|${c.landed ?? ""}|${c.uncommitted ?? ""}|${c.pages ?? ""}|${c.pagesBehind ?? ""}|${c.logic?.map((item) => item.key) ?? ""}|${changeComing(c) ? "coming" : changedPages(c).map((path) => `${changedPageState(c, path)} ${changedKind(c, path)} ${pageForChange(path)?.label}`)}|${changedLogic(c)}|${JSON.stringify([changeSaid(c), changedRules(c)])}`;
+  const soFar = list.slice(0, changesShown);
+  const keyOf = (c) => `${c.id}|${c.at}|${c.label ?? c.text}|${c.landed ?? ""}|${c.uncommitted ?? ""}|${c.pages ?? ""}|${c.pagesBehind ?? ""}|${c.logic?.map((item) => item.key) ?? ""}|${changedPages(c).map((path) => `${changedPageState(c, path)} ${changedKind(c, path)} ${pageForChange(path)?.label} ${changedPageState(c, path) === "none" ? noneWhy(c, path) : ""}`)}|${changedLogic(c)}|${JSON.stringify([changeSaid(c), changedRules(c)])}`;
   const keys = new Map(soFar.map((c) => [c, keyOf(c)]));
-  const key = [changesDay, changeLogic, awaitsChanges(), older, ...keys.values()].join("\n");
+  const key = [changesDay, changeLogic, awaitsChanges(), ...keys.values()].join("\n");
   if (key !== changesKey) {
     changesKey = key;
     if (!list.some((c) => c.id === changeOpen)) changeOpen = null;
-    $("changesHint").textContent = awaitsChanges() ? "Reading the app’s history…" : older && soFar.every(changeComing) ? "Getting your latest changes ready…" : LIVE?.visual ? "Click a page to see it before and after." : "Click a page to open it.";
+    $("changesHint").textContent = awaitsChanges() ? CHANGES_WORDS.reading : !soFar.length ? "" : LIVE?.visual ? "Click a page to see it before and after." : "Click a page to open it.";
     const rows = [], last = newestOpen();
     // A row that says the same stays the one on screen, with what is open
     // or in focus in it
     const was = rowsDrawn;
     rowsDrawn = new Map();
     const row = (id, says, make) => {
-      const kept = was.get(id), next = kept?.says === says ? kept : { says, li: make(kept) };
+      const kept = was.get(id), next = kept?.says === says ? kept : { says, li: make() };
       rowsDrawn.set(id, next);
       rows.push(next.li);
     };
-    if (awaitsChanges()) for (let i = 0; i < COMING_ROWS; i++) row(`coming:${i}`, "", () => comingRow(`coming:${i}`, i % 2 === 0));
     let day = null, before = null;
     for (const c of [...soFar].reverse()) {
       if (dayOf(c.at) !== day) {
@@ -187,29 +329,24 @@ function renderChanges({ fly = true } = {}) {
           return li;
         });
       }
-      if (changeComing(c)) {
-        row(c.id, "coming", () => comingRow(c.id, c.kind === "prompt"));
-        before = null;
-        continue;
-      }
       // In a row by the same maker: one name over them all
       const follows = c.kind === "commit" && before?.kind === "commit" && makerOf(before) === makerOf(c);
-      row(c.id, `${keys.get(c)}|${follows}|${c === last}`, (kept) => {
+      row(c.id, `${keys.get(c)}|${follows}|${c === last}`, () => {
         const li = el("li", "change");
         li.classList.toggle("follows", follows);
         li.classList.toggle("last", c === last);
-        li.classList.toggle("arrived", kept?.says === "coming");
         return fillChange(li, c);
       });
       before = c;
     }
     keepChangesPlace(() => {
-      $("changesOlder").hidden = !older;
+      drawOlder(list.length > soFar.length);
       placeRows($("changesList"), rows);
     });
-  }
+  } else drawOlder(list.length > soFar.length);
   renderLastPicture();
-  showChanges({ fly });
+  showChanges({ fly, place });
+  wantOlder();
 }
 let rowsDrawn = new Map();
 // The rows in their order, moving none that is in its place
@@ -275,6 +412,8 @@ function changeTime(c) {
 }
 
 const CHIPS = 3;
+// Of a page whose versions can't be opened, in the open card and on its name
+const noBothWords = (c, path) => { const why = noneWhy(c, path); return `No before and after for ${pageForChange(path)?.label ?? path}${why ? `: ${why}` : "."}`; };
 const UNSURE = "Some of it couldn’t be seen, so a change there may be missing here.";
 // On the button of a page the change brought or took away
 const CHIP_KIND = { new: "New", gone: "Removed" };
@@ -282,16 +421,13 @@ const CHIP_KIND = { new: "New", gone: "Removed" };
 const SPLIT = '<svg viewBox="0 0 16 12" aria-hidden="true"><rect x=".75" y=".75" width="14.5" height="10.5" rx="2"/><path d="M8 .75h5.25a2 2 0 0 1 2 2v6.5a2 2 0 0 1-2 2H8z"/></svg>';
 function pageChip(c, path) {
   const n = changedNode(c, path), state = changedPageState(c, path);
-  if (state === "coming") {
-    const chip = comingBar("coming-chip", `${64 + (hash(path) % 40)}px`);
-    chip.setAttribute("aria-hidden", "true");
-    return chip;
-  }
   const chip = el(state === "open" ? "button" : "span", "change-chip");
   const name = el("span", "change-chip-name", n?.label ?? path);
-  // A page since removed, or renamed: named, with nowhere to go
+  // A page since removed, or renamed, or one with no before and after:
+  // named, with nowhere to go
   if (state !== "open") {
     chip.append(name);
+    if (state === "none") chip.title = noBothWords(c, path);
     return chip;
   }
   chip.type = "button";
@@ -309,11 +445,11 @@ function pageChip(c, path) {
   return chip;
 }
 function pageChips(c, open) {
-  // Those on their way after those that are in
-  const coming = (path) => Number(changedPageState(c, path) === "coming");
+  // Those that are only named after those that open
+  const named = (path) => Number(changedPageState(c, path) !== "open");
   // Where the pages only say what they all do, one of them stands for it
   const own = new Set(ownPages(c)), first = (path) => Number(!own.has(path)), box = el("div", "change-chips");
-  const paths = shownPages(c).sort((a, b) => coming(a) - coming(b) || first(a) - first(b)), most = Math.min(CHIPS, Math.max(1, own.size));
+  const paths = shownPages(c).sort((a, b) => named(a) - named(b) || first(a) - first(b)), most = Math.min(CHIPS, Math.max(1, own.size));
   const shown = open || paths.length <= (own.size === paths.length ? CHIPS + 1 : 1) ? paths : paths.slice(0, most);
   for (const path of shown) box.append(pageChip(c, path));
   if (shown.length < paths.length) {
@@ -325,13 +461,12 @@ function pageChips(c, open) {
   return box;
 }
 
-// One with no page to show, and an example that comes out otherwise
-function logicChips(c) {
-  const box = el("div", "change-chips"), chip = el("button", "change-chip plain", "Behaviour");
+// One with no page to open, and an example that comes out otherwise
+function logicChip(c) {
+  const chip = el("button", "change-chip plain", "Behaviour");
   chip.type = "button";
   chip.onclick = () => openChange(c.id, true);
-  box.append(chip);
-  return box;
+  return chip;
 }
 
 // The last change's first page, as it is now. Today's picture is what the
@@ -380,8 +515,14 @@ function fillChange(li, c) {
   const from = el("p", "change-from"), card = el("div", "change-card");
   from.append(makerMark(makerOf(c)), el("b", null, makerOf(c)));
   const foot = el("div", "change-foot"), picture = li.classList.contains("last") ? lastPicture(c) : null;
-  // One whose only change is in a rule no page reaches has no button
-  foot.append(shownPages(c).length ? pageChips(c, open) : changedLogic(c) ? logicChips(c) : el("div", "change-chips"), changeTime(c));
+  // One whose only change is in a rule no page reaches has no button. One no
+  // page of which opens, and an example that comes out otherwise: Behaviour
+  const chips = shownPages(c).length ? pageChips(c, open) : el("div", "change-chips");
+  if (!openPages(c).length && changedLogic(c)) chips.prepend(logicChip(c));
+  // Nothing of it is on a page: said, where its buttons would be (the head
+  // says so to a screen reader)
+  else if (!changedPages(c).length) { const none = el("span", "change-none", "No pages changed"); none.setAttribute("aria-hidden", "true"); chips.append(none); }
+  foot.append(chips, changeTime(c));
   if (!prompt) card.append(head);
   const said = open ? null : saidAtRest(c);
   if (said) card.append(said);
@@ -402,7 +543,7 @@ function openChange(id, focus = false) {
 }
 const changeRow = (id) => [...$("changesList").children].find((x) => x.dataset.id === id);
 function refillChange(id) {
-  const c = graph.changes?.find((x) => x.id === id), li = changeRow(id);
+  const c = allChanges().find((x) => x.id === id), li = changeRow(id);
   if (c && li) fillChange(li, c);
 }
 
@@ -449,6 +590,7 @@ function changeBody(c) {
   // The pages that use what changed and have no before and after
   const alike = alikePages(c).length;
   if (alike) body.append(el("p", "change-alike", `${alike} ${alike === 1 ? "page uses" : "pages use"} this code and ${alike === 1 ? "shows" : "show"} no visible change.${unsurePages(c) ? ` ${UNSURE}` : ""}`));
+  for (const path of nonePages(c)) body.append(el("p", "change-alike", noBothWords(c, path)));
   // Each part once, however many of the pages use it
   const uses = new Set(shares.flatMap((s, i) => (s.parts ?? []).map((p) => behindUses({ through: p }).replace(/^This page/, shares.length > 1 ? pageForChange(changedPages(c)[i])?.label ?? changedPages(c)[i] : "This page"))));
   if (uses.size) {
@@ -490,6 +632,8 @@ function openChangedPage(n, change) {
 function setupCompose() {
   changesFoot = keepFoot($("changesList"));
   changesToFoot();
+  // Read back to the oldest drawn: older ones come in
+  $("changesList").parentElement.addEventListener("scroll", wantOlder, { passive: true });
   const form = $("changesCompose"), box = $("changesPrompt"), soon = $("changesSoon");
   const fit = () => { box.style.height = "auto"; box.style.height = `${Math.min(box.scrollHeight, 140)}px`; };
   box.addEventListener("input", fit);

@@ -11,7 +11,8 @@ import { join } from "node:path";
 import { createGarden } from "../src/garden.mjs";
 import { readDemo } from "../src/demo/read.mjs";
 import { appContext, walk } from "../src/routes/files.mjs";
-import { PICTURES_FILE, applyPictures, borrowAim, brokenOf, dropShots, pictureKey, readPictures, sketchKey, takePictures, wantedPictures, wantedSketches, withParts } from "../src/pictures.mjs";
+import { launchBrowser } from "../src/browser.mjs";
+import { PICTURES_FILE, PICTURES_STAGE, applyPictures, borrowAim, brokenOf, dropShots, pictureKey, readPictures, sketchKey, takePictures, wantedPictures, wantedSketches, withParts } from "../src/pictures.mjs";
 
 const at = (s) => new Date(Date.UTC(2026, 11, 10, 12, 0, s)).toISOString();
 const pageNode = (path, extra = {}) => ({ id: `route:guest:${path}`, type: "page", role: "guest", path, label: path, status: "source-only", reason: null, evidence: [{ kind: "source", file: "src/App.tsx" }], ...extra });
@@ -140,6 +141,11 @@ test("a pattern page that failed for what may pass is tried again at the address
 test("a heading another page of the journey carries doesn't name a page", () => {
   const g = applyPictures(graphOf(pageNode("/a"), pageNode("/b"), pageNode("/c", { label: "Gather" })), pics(captured("/a", { heading: "Gather" }), captured("/b", { heading: "Gather" })));
   assert.deepEqual(g.nodes.map((n) => n.label), ["/a", "/b", "Gather"]);
+});
+
+test("a heading an address that doesn't exist showed too doesn't name a page", () => {
+  const g = applyPictures(graphOf(pageNode("/a"), pageNode("/b")), pics(captured("/a", { heading: "Tidak ditemukan", anywhere: true }), captured("/b", { heading: "Harga" })));
+  assert.deepEqual(g.nodes.map((n) => [n.label, n.status]), [["/a", "observed"], ["Harga", "observed"]], "still opened: only its name is held back");
 });
 
 test("a page the garden tried and couldn't open is broken, with why; never a Visitor's page for want of a sign-in", () => {
@@ -837,6 +843,95 @@ test("in a real browser: each page at desktop size, a pattern page by a link, an
   assert.deepEqual(posts, [], "the writes guard dropped the beacon");
   const read = await readPictures(out);
   assert.equal(read.size, 0, "nothing kept until the garden writes it");
+});
+
+// An app that answers every address with 200 and draws what it has for one
+// it doesn't know itself, as a single-page app does
+async function everyAddressApp(t, pages, unknown) {
+  const html = (body) => `<!doctype html><html><head><title>t</title></head><body>${body}</body></html>`;
+  const server = createServer((req, res) => { res.writeHead(200, { "content-type": "text/html" }); res.end(html(pages[req.url] ?? unknown)); });
+  await new Promise((done) => server.listen(0, "127.0.0.1", done));
+  t.after(() => server.close());
+  const out = await mkdtemp(join(tmpdir(), "vibegarden-pictures-out-"));
+  t.after(() => rm(out, { recursive: true, force: true }));
+  return { url: `http://127.0.0.1:${server.address().port}`, out };
+}
+
+test("in a real browser: a not-found screen in another language names no page after it, and a real page keeps its own heading", { timeout: 120000 }, async (t) => {
+  const { url, out } = await everyAddressApp(t, { "/": '<h1>Beranda</h1><a href="/harga">Harga</a>', "/harga": "<h1>Daftar harga</h1><p>Tiga paket.</p>" }, "<h1>Halaman tidak ditemukan</h1><p>Kembali ke beranda.</p>");
+  const paths = ["/", "/harga", "/hilang"];
+  const got = await takePictures({ baseUrl: url, targets: paths.map((path) => ({ role: "guest", path, url: path })), out, routes: paths.map((path) => ({ path })) });
+  const by = Object.fromEntries(got.map((e) => [e.path, e]));
+  // No English words say it is a not-found screen, so the page still counts
+  // as opened: only its name is held back
+  assert.deepEqual(paths.map((p) => by[p].status), ["captured", "captured", "captured"]);
+  assert.deepEqual([by["/harga"].heading, by["/harga"].anywhere], ["Daftar harga", undefined]);
+  assert.deepEqual([by["/hilang"].heading, by["/hilang"].anywhere], ["Halaman tidak ditemukan", true], "kept as seen, and marked as what any unknown address shows");
+  const g = applyPictures(graphOf(...paths.map((path) => pageNode(path))), new Map(got.map((e) => [pictureKey(e.role, e.path), e])));
+  const label = Object.fromEntries(g.nodes.map((n) => [n.path, n.label]));
+  assert.deepEqual(label, { "/": "/", "/harga": "Daftar harga", "/hilang": "/hilang" }, "the one page that showed the not-found screen isn't named after it");
+});
+
+test("in a real browser: an app that answers unknown addresses with its home page fails none of its pages", { timeout: 120000 }, async (t) => {
+  const home = '<h1>Acme</h1><a href="/about">About</a>';
+  const { url, out } = await everyAddressApp(t, { "/": home, "/about": "<h1>About us</h1>" }, home);
+  const paths = ["/", "/about", "/start"];
+  const got = await takePictures({ baseUrl: url, targets: paths.map((path) => ({ role: "guest", path, url: path })), out, routes: paths.map((path) => ({ path })) });
+  const by = Object.fromEntries(got.map((e) => [e.path, e]));
+  assert.deepEqual(paths.map((p) => [by[p].status, by[p].reason]), [["captured", undefined], ["captured", undefined], ["captured", undefined]], "the home page for an unknown address is no not-found screen");
+  assert.deepEqual([by["/about"].heading, by["/about"].anywhere], ["About us", undefined]);
+  assert.equal(by["/start"].anywhere, true, "a page that shows what unknown addresses show isn't named after it");
+  const g = applyPictures(graphOf(...paths.map((path) => pageNode(path))), new Map(got.map((e) => [pictureKey(e.role, e.path), e])));
+  assert.deepEqual(g.nodes.map((n) => [n.path, n.status, n.label]), [["/", "observed", "/"], ["/about", "observed", "About us"], ["/start", "observed", "/start"]]);
+});
+
+test("in a real browser: a browser handed to the pass is used and left open, with none of the pass's contexts", { timeout: 120000 }, async (t) => {
+  const { url, out } = await slowApp(t, { "/a": 0, "/b": 0 });
+  const browser = await launchBrowser({ installs: false });
+  t.after(() => browser.close().catch(() => {}));
+  let launched = 0;
+  const targets = [{ role: "guest", path: "/a", url: "/a" }, { role: "member", path: "/b", url: "/b" }];
+  const got = await takePictures({ baseUrl: url, targets, out, routes: [{ path: "/a" }, { path: "/b" }], browser, launch: () => { launched++; return launchBrowser({ installs: false }); } });
+  assert.deepEqual(got.map((e) => `${e.role} ${e.path} ${e.status}`).sort(), ["guest /a captured", "member /b captured"]);
+  assert.equal(launched, 0, "no browser of its own");
+  assert.equal(browser.isConnected(), true, "left open for its owner");
+  assert.equal(browser.contexts().length, 0, "each journey's context is closed");
+  // And again in the same browser
+  const again = await takePictures({ baseUrl: url, targets: targets.slice(0, 1), out, routes: [{ path: "/a" }], browser });
+  assert.deepEqual(again.map((e) => e.status), ["captured"]);
+  assert.equal(browser.contexts().length, 0);
+});
+
+test("in a real browser: a pass stopped by its signal takes no new page, closes its contexts and resolves with what it had", { timeout: 120000 }, async (t) => {
+  const { url, out, seen } = await slowApp(t, { "/a": 0, "/b": 20000, "/c": 20000, "/d": 0 });
+  const browser = await launchBrowser({ installs: false });
+  t.after(() => browser.close().catch(() => {}));
+  const stop = new AbortController(), pictured = [];
+  const paths = ["/a", "/b", "/c", "/d"];
+  const targets = [...paths.map((path) => ({ role: "guest", path, url: path })), { role: "member", path: "/c", url: "/c" }];
+  let stoppedAt = 0;
+  const got = await takePictures({
+    baseUrl: url, targets, out, routes: paths.map((path) => ({ path })), browser, signal: stop.signal, pagesAtOnce: 3,
+    // Stopped while /b and /c are still loading, with /d never begun
+    onPicture: (e) => { pictured.push(`${e.role} ${e.path} ${e.status}`); stoppedAt = Date.now(); setTimeout(() => stop.abort(), 300); },
+  });
+  assert.ok(Date.now() - stoppedAt < 12000, "it ends without waiting for the pages still loading");
+  assert.deepEqual(got.map((e) => `${e.role} ${e.path} ${e.status}`), ["guest /a captured"], "what it had, and nothing said of a page it was stopped under");
+  assert.deepEqual(pictured, ["guest /a captured"]);
+  assert.equal(browser.isConnected(), true);
+  assert.equal(browser.contexts().length, 0, "no context left");
+  assert.deepEqual((await readdir(join(out, "shots"))).filter((f) => f.endsWith(".jpg")).length, 1);
+  const asked = seen.most;
+  // A signal already aborted: nothing is opened at all
+  assert.deepEqual(await takePictures({ baseUrl: url, targets, out, browser, signal: stop.signal, launch: () => { throw new Error("no browser is launched"); } }), []);
+  assert.equal(seen.most, asked);
+  assert.equal(browser.contexts().length, 0);
+});
+
+test("the stage text: every journey's pages, or one user's", () => {
+  assert.equal(PICTURES_STAGE(3, 8), "Taking pictures of the pages… 3 of 8");
+  assert.equal(PICTURES_STAGE(3, 13, "Member"), "Taking pictures of Member’s pages… 3 of 13");
+  assert.equal(PICTURES_STAGE(0, 2, null), "Taking pictures of the pages… 0 of 2");
 });
 
 test("a save to a host in settings.writeHosts is never sent while a picture is taken; a read through POST is", { timeout: 120000 }, async (t) => {

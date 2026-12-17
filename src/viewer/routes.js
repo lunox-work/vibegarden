@@ -78,7 +78,7 @@ function colorLimbs(segments) {
 
 // A shared limb carries dashes if it has no solid line. Prefer the pending
 // page linked from its owner, whose dashes carry that owner's route colour.
-const hasPendingVein = (n) => n.page.status !== "observed" && !hushed(n) && !arriving(n);
+const hasPendingVein = (n) => n.page.status !== "observed" && !hushed(n);
 function pendingOn(w) {
   if (!w.limb) return hasPendingVein(w.node) ? w.node : null;
   const pages = w.pages.filter(hasPendingVein);
@@ -329,8 +329,7 @@ function drawStops(vf, px) {
   ctx.save();
   const r = nodeR();
   const node = (n) => {
-    // No node before its picture is in (ready.js)
-    if (hushed(n) || arriving(n)) return;
+    if (hushed(n)) return;
     const s = n.segment;
     const come = vf === Infinity ? 1 : clamp((vf - s.arc1) / 24, 0, 1);
     if (!come) return;

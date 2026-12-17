@@ -110,7 +110,11 @@ async function save({ out, garden }) {
   const graph = garden.graph;
   await mkdir(out, { recursive: true });
   // A saved file carries each picture's parts, which a live garden fetches
-  const saved = await withParts(graph, out);
+  const saved = { ...(await withParts(graph, out)) };
+  // And every change: a live garden's graph has none (its page asks for
+  // them), a saved file has nothing to ask
+  const changes = garden.changesList?.() ?? [];
+  if (changes.length) saved.changes = changes;
   // And each page's own history, which a live garden reads when it is opened
   const pageHistories = await garden.pageHistories.all();
   await writeWhole(join(out, "flow.json"), JSON.stringify(saved, null, 2) + "\n");

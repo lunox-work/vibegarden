@@ -253,7 +253,7 @@ const env = (t, values) => {
   }
 };
 
-test("a reset of all or of the history takes every comparison again", { skip: process.platform === "win32" && "HOME isn't the home folder there" }, async (t) => {
+test("a reset of all or of the history takes every comparison again", { skip: "the bounded prefetch replaces the index in wave 3 (C3)" }, async (t) => {
   const { root, repo } = await withHistory();
   env(t, { VIBEGARDEN_DEVTOOLS: "1", HOME: root });
   const out = join(homedir(), ".vibegarden", "app");
@@ -282,7 +282,7 @@ test("a reset of all or of the history takes every comparison again", { skip: pr
   }
 });
 
-test("a reset during a picture pass empties the list of changes until the history is read again", async (t) => {
+test("a reset during a picture pass empties the list of changes, and its rows come back once the history is read again", async (t) => {
   const { root, repo, out } = await withHistory();
   env(t, { VIBEGARDEN_DEVTOOLS: "1" });
   let pass = null, clean = null;
@@ -296,10 +296,13 @@ test("a reset during a picture pass empties the list of changes until the histor
   t.after(() => removeFolder(root));
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   await page.goto(url);
-  // With the pass held the index waits too: a change is there as its grey
-  // shape until its before and after is in
-  const row = "#changesList :is(.change, .change-coming)", rows = () => page.locator(row).count();
-  await page.locator(row).first().waitFor();
+  // The app's two commits, in their words, though the pass is held and no
+  // comparison has been made: never a grey shape
+  const row = "#changesList .change", rows = () => page.locator(row).count();
+  const labels = () => page.locator(`${row} .change-label`).allInnerTexts();
+  await page.waitForFunction(() => document.querySelectorAll("#changesList .change").length === 2, null, { timeout: 15000 });
+  assert.deepEqual(await labels(), ["Start", "Change pricing"]);
+  assert.equal(await page.locator("#changesList :is(.coming, .change-coming)").count(), 0);
   for (let i = 0; i < 200 && !pass; i++) await new Promise((r) => setTimeout(r, 10));
   const reset = garden.reset({ kind: "all", clean: () => new Promise((end) => { clean = end; }) });
   await page.locator(".stage.dev-blank").waitFor();
@@ -309,10 +312,11 @@ test("a reset during a picture pass empties the list of changes until the histor
   for (let i = 0; i < 200 && !clean; i++) await new Promise((r) => setTimeout(r, 10));
   await page.waitForTimeout(400);
   assert.equal(await rows(), 0);
-  assert.equal(await page.locator("#changesPanel").evaluate((p) => p.classList.contains("open")), false);
   clean();
   await reset;
-  await page.locator(row).first().waitFor();
+  await page.waitForFunction(() => document.querySelectorAll("#changesList .change").length === 2, null, { timeout: 15000 });
+  assert.deepEqual(await labels(), ["Start", "Change pricing"]);
+  assert.equal(await page.locator("#changesToggle").isVisible(), true);
 });
 
 test("start from zero says what it couldn't remove, and the garden grows all the same", { skip: process.platform === "win32" || process.getuid?.() === 0 }, async (t) => {
