@@ -33,6 +33,7 @@ import { furnishWith, wayNamed } from "./change-demo.mjs";
 import { changesBetween, inOneLine } from "./change-match.mjs";
 import { createPackages } from "./change-packages.mjs";
 import { createRules } from "./change-code.mjs";
+import { pinsOf } from "./change-pins.mjs";
 import { clearPrepared, comparisonVersions, setupPrint, sweepCopies, withChangeCopy } from "./change-copy.mjs";
 import { createVersionFiles } from "./change-files.mjs";
 import { createFit } from "./change-fit.mjs";
@@ -468,7 +469,16 @@ export function createVisualHistory({ history, find = async () => null, repo, ap
       await browser?.close().catch(() => {});
     }
   }
-  const saidRule = ({ name, before, after }) => ({ name, before, after });
+  // What the viewer is given of a rule: what it says, where it is written,
+  // and on a page, its pins (change-pins.mjs) where its part is certain
+  const saidRule = ({ kind, file, name, before, after, code, plain }) => ({ kind, file, name, before, after, ...(code ? { code } : {}), ...(plain === false ? { plain } : {}) });
+  async function pinnedRules(rules, sides) {
+    const kept = sides.every((s) => s.html) && rules.some((rule) => rule.match) ? await Promise.all(sides.map((s) => store.parts(s.html))) : null;
+    return rules.map((rule) => {
+      const pins = kept && rule.match ? pinsOf(rule.match, kept) : null;
+      return { ...saidRule(rule), ...(pins ? { pins } : {}) };
+    });
+  }
   // onPart({ viewport, before }) as a side comes in, and after both the pair
   // whole: a side the page already holds says so (shown) in place of its HTML
   async function body(job, onPart, gone) {
@@ -510,7 +520,8 @@ export function createVisualHistory({ history, find = async () => null, repo, ap
         return { ...rest, shown: true };
       });
       const kind = job.kind ?? (boxes?.length ? "changed" : alike && job.rules.length ? "rule" : null);
-      return { viewport, before, after, boxes, ...(boxes?.length && groups?.length ? { groups } : {}), ...(job.rules.length ? { rules: job.rules.map(saidRule) } : {}), ...(kind ? { kind } : {}), ...(alike ? { alike } : {}) };
+      const rules = job.rules.length ? await pinnedRules(job.rules, sides) : null;
+      return { viewport, before, after, boxes, ...(boxes?.length && groups?.length ? { groups } : {}), ...(rules ? { rules } : {}), ...(kind ? { kind } : {}), ...(alike ? { alike } : {}) };
     }
   }
 
