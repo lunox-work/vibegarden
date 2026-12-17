@@ -175,22 +175,22 @@ function renderChangedPage() {
       if (!frame.isConnected) return;
       // Its HTML came before, and stands
       const there = (side) => side.html || side.shown;
+      // What only moved is outlined where nothing else changed
+      const changes = boxes?.filter((b) => !b.moved) ?? [], lifted = changes.length ? changes : boxes ?? [];
       message.textContent = there(before) && there(after)
         ? boxes === null ? "The visible changes couldn’t be highlighted."
-          : boxes.length ? "Outlines show the visible changes." : "No visible changes in this view."
+          : !boxes.length ? "No visible changes in this view."
+            : !changes.length ? "Outlines show what moved. Nothing else changed in this view."
+              : `Outlines show the visible changes.${changes.length < boxes.length ? " Content that only moved isn’t outlined." : ""}`
         : "Both versions must open to highlight visible changes.";
       const actions = changedActions(change, [before, after]);
       if (actions) grid.before(actions);
       changedSay();
       for (const name of ["before", "after"]) {
         if (!sides[name].shown) put(name, sides[name], viewport);
-        const surface = figures[name].querySelector(".changed-surface");
-        for (const { x, y, w, h } of surface ? boxes ?? [] : []) {
-          const mark = el("span", "changed-mark");
-          mark.setAttribute("aria-hidden", "true");
-          Object.assign(mark.style, { left: `${x}px`, top: `${y}px`, width: `${w}px`, height: `${h}px` });
-          surface.append(mark);
-        }
+        const shownIn = figures[name].querySelector(".changed-window:not([aria-hidden])"), mine = lifted.filter((b) => !b.on || b.on === name);
+        // A side with none of its own is veiled too, so both compare alike
+        if (shownIn && lifted.length) shownIn.append(changeMarks(mine, viewport));
       }
     })
     .catch(() => { if (asking.signal.aborted) return; message.textContent = "The historical pages couldn’t be opened.";
@@ -201,6 +201,27 @@ function renderChangedPage() {
       box.append(again);
       grid.replaceWith(box);
     });
+}
+// The changes lifted off the page: a veil over the rest, cut open round each
+// one, and an outline standing over it. Laid over the window and not in the
+// scaled page, so the lines are as fine at any size
+let changeVeils = 0;
+function changeMarks(boxes, viewport) {
+  const layer = el("div", "changed-marks"), id = `changedVeil${changeVeils++}`;
+  layer.setAttribute("aria-hidden", "true");
+  const svg = (name, attributes = {}) => { const e = document.createElementNS("http://www.w3.org/2000/svg", name); for (const [k, v] of Object.entries(attributes)) e.setAttribute(k, v); return e; };
+  const veil = svg("svg", { class: "changed-veil" }), mask = svg("mask", { id, maskUnits: "userSpaceOnUse", x: 0, y: 0, width: "100%", height: "100%" });
+  mask.append(svg("rect", { width: "100%", height: "100%", fill: "#fff" }));
+  veil.append(mask, svg("rect", { class: "changed-dim", width: "100%", height: "100%", mask: `url(#${id})` }));
+  layer.append(veil);
+  for (const { x, y, w, h } of boxes) {
+    const mark = el("span", "changed-mark"), hole = svg("rect", { class: "changed-hole" });
+    const place = { "--l": x / viewport.width, "--t": y / viewport.height, "--r": 1 - (x + w) / viewport.width, "--b": 1 - (y + h) / viewport.height };
+    for (const [k, v] of Object.entries(place)) for (const e of [mark, hole]) e.style.setProperty(k, `${v * 100}%`);
+    mask.append(hole);
+    layer.append(mark);
+  }
+  return layer;
 }
 function changeSide(label, side, viewport, user) {
   const figure = el("figure", "changed-side");

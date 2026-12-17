@@ -2467,7 +2467,7 @@ test("a page from Changes in a live garden: before and after, under the change t
     asked.push(new URL(route.request().url()).searchParams.get("path"));
     await held;
     const side = (revision) => ({ html: `<!doctype html><p>${revision}`, revision });
-    return route.fulfill({ status: 200, headers, contentType: "application/json", body: JSON.stringify({ before: side("b4b4b4b4"), after: side("af7eaf7e"), viewport: { width: 1280, height: 800 }, boxes: [{ x: 10, y: 10, w: 90, h: 30 }] }) });
+    return route.fulfill({ status: 200, headers, contentType: "application/json", body: JSON.stringify({ before: side("b4b4b4b4"), after: side("af7eaf7e"), viewport: { width: 1280, height: 800 }, boxes: [{ x: 10, y: 10, w: 90, h: 30 }, { x: 10, y: 90, w: 90, h: 30, on: "after" }, { x: 10, y: 200, w: 90, h: 30, on: "before", moved: true }] }) });
   });
   await page.setContent(renderHtml(withChanges(sampleGraph()), { testHooks: true, live: { compare: { url: "http://garden.test/vibegarden/compare", token: "tok" } } }));
   await grown(page);
@@ -2481,7 +2481,9 @@ test("a page from Changes in a live garden: before and after, under the change t
   release();
   await page.waitForFunction(() => document.querySelectorAll(".changed-side iframe").length === 2, null, { timeout: 3000 });
   assert.equal(await page.locator(".changed-side.waiting").count(), 0);
-  assert.equal(await page.locator(".changed-mark").count(), 2);
+  // One on both sides, one on its own side, and what only moved on neither
+  assert.deepEqual(await page.locator(".changed-side").evaluateAll((all) => all.map((s) => s.querySelectorAll(".changed-mark").length)), [1, 2]);
+  assert.equal(await page.locator(".changed-page > .changed-message").innerText(), "Outlines show the visible changes. Content that only moved isn’t outlined.");
   await page.keyboard.press("Escape");
   await modeIs(page, "tree");
 

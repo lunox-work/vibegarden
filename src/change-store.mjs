@@ -9,6 +9,9 @@ import { gunzip, gzip } from "node:zlib";
 
 // Raised when a page is frozen or compared in another way: older entries go
 const VERSION = 5;
+// Raised when only the outlines are worked out in another way: the pages stay
+const OUTLINES = 2;
+const pairKey = (a, b) => digest([VERSION, OUTLINES, a, b]);
 const zip = promisify(gzip), unzip = promisify(gunzip);
 export const digest = (value) => createHash("sha256").update(Buffer.isBuffer(value) || typeof value === "string" ? value : JSON.stringify(value)).digest("hex");
 const ASSET = /vibegarden-asset:([0-9a-f]{64})/g;
@@ -99,15 +102,15 @@ export function createStore(dir) {
       return text.replace(ASSET, (_, name) => data.get(name));
     },
     // Where two pages differ: none between two that are the same
-    boxes: (a, b) => (a === b ? [] : boxes.get(digest([VERSION, a, b])) ?? null),
+    boxes: (a, b) => (a === b ? [] : boxes.get(pairKey(a, b)) ?? null),
     async setBoxes(a, b, areas) {
-      const key = digest([VERSION, a, b]);
+      const key = pairKey(a, b);
       await put("boxes", `${key}.json`, `${JSON.stringify(areas)}\n`);
       boxes.set(key, areas);
     },
     // Only what is used stays: keys of captures, and pairs of pages
     async sweep(keys, pairs) {
-      const used = { captures: new Set([...keys].map((k) => `${k}.json`)), html: new Set(), assets: new Set(), boxes: new Set(pairs.map(([a, b]) => `${digest([VERSION, a, b])}.json`)), files: new Set() };
+      const used = { captures: new Set([...keys].map((k) => `${k}.json`)), html: new Set(), assets: new Set(), boxes: new Set(pairs.map(([a, b]) => `${pairKey(a, b)}.json`)), files: new Set() };
       for (const key of keys) {
         const { html, files } = entries.get(key) ?? {};
         if (html) used.html.add(`${html}.gz`);

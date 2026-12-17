@@ -1134,11 +1134,21 @@ kbd{font:10px ui-monospace,Menlo,monospace;border:1px solid var(--line);border-b
 .changed-window.arriving{background:var(--chip)}
 .changed-window.arriving iframe{opacity:0}
 @keyframes changed-in{from{opacity:0}}
-.changed-mark{animation:changed-in .25s ease-out}
-@media(prefers-reduced-motion:reduce){.changed-side.waiting .changed-window,.changed-mark{animation:none}.changed-window iframe{transition:none}}
+@media(prefers-reduced-motion:reduce){.changed-side.waiting .changed-window,.changed-veil,.changed-mark{animation:none!important}.changed-window iframe{transition:none}}
 .changed-surface{position:absolute;top:0;left:0;transform-origin:top left}
 .changed-surface iframe{display:block;width:100%;height:100%;border:0;pointer-events:none}
-.changed-mark{position:absolute;box-sizing:border-box;outline:3px solid #7252bc;box-shadow:0 0 0 5px #fff9;background:#9167d825;pointer-events:none}
+/* What changed, lifted off the page (change-html.js): the rest under a thin
+   veil, and each change in its own colours, ringed, with a glow and a shadow.
+   One palette by day and night: what is under it is the app's own page */
+.changed-marks{--lift:#5a5fe0;--edge:3px;container-type:size;position:absolute;inset:0;pointer-events:none}
+.changed-veil{position:absolute;inset:0;width:100%;height:100%;animation:changed-in .35s ease-out}
+.changed-dim{fill:#171a33;fill-opacity:.13}
+.changed-mark,.changed-hole{--room:clamp(3px,1cqw,6px);--x0:max(var(--edge),var(--l) - var(--room));--y0:max(var(--edge),var(--t) - var(--room));--x1:max(var(--edge),var(--r) - var(--room));--y1:max(var(--edge),var(--b) - var(--room))}
+.changed-hole{x:var(--x0);y:var(--y0);width:calc(100% - var(--x0) - var(--x1));height:calc(100% - var(--y0) - var(--y1));rx:7px;fill:#000}
+.changed-mark{position:absolute;left:var(--x0);top:var(--y0);right:var(--x1);bottom:var(--y1);border-radius:7px;
+  box-shadow:0 0 0 2px var(--lift),0 0 0 3.5px #fffffff0,0 0 clamp(8px,3cqw,18px) clamp(2px,.8cqw,5px) color-mix(in srgb,var(--lift) 50%,transparent),0 clamp(4px,2cqw,12px) clamp(8px,3.6cqw,22px) -4px #0d102e80;
+  animation:changed-lift .45s var(--ease-out) backwards}
+@keyframes changed-lift{from{opacity:0;scale:.97;box-shadow:0 0 0 2px var(--lift),0 0 0 3.5px #fffffff0,0 0 0 0 transparent,0 0 0 0 #0d102e00}}
 @media(max-width:680px){.changed-grid{grid-template-columns:minmax(0,1fr)}.frame.changed-page{padding:10px}}
 
 /* Behaviour examples and their revision history, inside the Changes sheet */
