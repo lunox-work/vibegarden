@@ -19,25 +19,26 @@ const BASE = "http://garden.test/vibegarden";
 async function garden(t, { viewport = { width: 1440, height: 900 }, saved = false, graph = withChanges(sampleGraph()), answer = () => ({ file: FILE, created: true, changes: CHANGES }) } = {}) {
   const browser = await launchBrowser();
   t.after(() => browser.close());
-  const page = await browser.newPage({ viewport, reducedMotion: "reduce" }), errors = [], asked = { history: [], compare: [], first: [] };
+  const page = await browser.newPage({ viewport, reducedMotion: "reduce" }), errors = [], asked = { history: [], visual: [], first: [] };
   page.on("pageerror", (error) => errors.push(error.message));
-  await page.route(`${BASE}/**`, (route) => {
+  await page.route(`${BASE}/**`, async (route) => {
     const url = new URL(route.request().url()), headers = { "access-control-allow-origin": "*", "access-control-allow-headers": "*" };
     if (route.request().method() === "OPTIONS") return route.fulfill({ status: 204, headers });
     const json = (body, status = 200) => route.fulfill({ status, headers, contentType: "application/json", body: JSON.stringify(body) });
     if (url.pathname.endsWith("/history")) {
       asked.history.push(url.searchParams.get("path"));
-      const body = answer(url.searchParams.get("path"), asked.history.length);
+      const body = await answer(url.searchParams.get("path"), asked.history.length);
       return body ? json(body) : json({}, 500);
     }
     if (url.searchParams.has("first")) { asked.first.push(Object.fromEntries(url.searchParams)); return json({}); }
-    asked.compare.push(url.searchParams.get("id").slice(-1) + (url.searchParams.get("packages") ?? ""));
+    asked.visual.push(url.searchParams.get("id").slice(-1));
     const side = (revision) => ({ html: `<!doctype html><p>${revision}`, revision });
-    const other = { reason: "This revision uses different dependencies.", packages: true };
-    const old = url.searchParams.get("id") === CHANGES[0].id && !url.searchParams.has("packages");
-    return json({ before: old ? other : side("b4b4b4b4"), after: old ? other : side("af7eaf7e"), viewport: { width: 1280, height: 800 }, boxes: old ? null : [] });
+    const body = { before: side("b4b4b4b4"), after: side("af7eaf7e"), viewport: { width: 1280, height: 800 }, boxes: [] };
+    // The oldest ran with other packages: the host says it installs them
+    if (url.searchParams.get("id") !== CHANGES[0].id) return json(body);
+    return route.fulfill({ status: 200, headers, contentType: "application/x-ndjson", body: `${JSON.stringify({ part: { viewport: body.viewport, installing: true } })}\n${JSON.stringify({ status: 200, body })}\n` });
   });
-  await page.setContent(renderHtml(graph, { testHooks: true, live: saved ? null : { history: `${BASE}/history`, compare: { url: `${BASE}/compare`, token: "tok" } } }));
+  await page.setContent(renderHtml(graph, { testHooks: true, live: saved ? null : { history: `${BASE}/history`, visual: { url: `${BASE}/visual`, token: "tok" } } }));
   await page.waitForFunction(() => document.querySelectorAll(".pt").length > 3);
   const open = async (path) => { await page.evaluate((path) => { location.hash = `#open=${encodeURIComponent(vibegardenTest.model.branches.find((b) => b.page.path === path).page.id)}`; }, path); await page.waitForFunction(() => document.querySelector(".app").dataset.mode === "replay"); };
   const rows = () => page.locator("#historyList .change-label").allInnerTexts();
@@ -137,7 +138,7 @@ test("before and after is the same page from either list", async (t) => {
   await row("Its own copy").click();
   assert.equal(await shown(), fromChanges);
   assert.match(fromChanges, /Show yearly prices/);
-  assert.deepEqual(asked.compare.length, 2);
+  assert.deepEqual(asked.visual.length, 2);
   assert.deepEqual(errors, []);
 });
 
@@ -158,11 +159,13 @@ test("a change picked on it shows the page before and after, with its commit; Li
   await page.locator("#historyToggle").click();
   await page.waitForFunction((was) => Math.abs(document.querySelector(".changed-window").getBoundingClientRect().width - was) < 1, beside);
 
-  // An old version whose packages aren't here: the person's click installs them, and the next one's too
+  // An old version whose packages aren't here: installed with nothing to click, and the wait says so
+  await page.evaluate(() => { window.said = []; new MutationObserver(() => { const text = document.querySelector(".changed-page > .changed-message")?.textContent; if (text) said.push(text); }).observe(document.getElementById("view"), { subtree: true, childList: true, characterData: true }); });
   await row("Add a pricing page").click();
-  await page.getByRole("button", { name: "Install them and open" }).click();
-  await page.waitForFunction(() => document.querySelectorAll(".changed-side iframe").length === 2);
-  assert.deepEqual(asked.compare, ["4", "1", "11"]);
+  await page.waitForFunction(() => document.querySelectorAll(".changed-side iframe").length === 2 && said.length > 1);
+  assert.match((await page.evaluate(() => said)).join("\n"), /^Installing that version’s packages/m);
+  assert.equal(await page.locator(".changed-do button").count(), 0);
+  assert.deepEqual(asked.visual, ["4", "1"]);
 
   await page.locator(".story-live .story-item").click();
   assert.equal(await page.locator(".changed-page, .story-more").count(), 0);
@@ -210,6 +213,23 @@ test("a new commit joins the open page's history where it stands; one that can't
   await page.evaluate((graph) => vibegardenTest.applyGraph(graph), { ...graph, changes: [more[1], next, ...graph.changes] });
   await row("Newer still").waitFor();
   assert.equal((await scroll()).top, at, "still where the person left it");
+  assert.deepEqual(errors, []);
+});
+
+test("an answer still on its way when a new commit comes in never replaces the newer one", async (t) => {
+  const graph = withChanges(sampleGraph()), next = change(6, "2026-12-16T12:00:00Z", "Brand new");
+  // The first answer, from before the commit, comes last
+  const later = (ms) => new Promise((r) => setTimeout(r, ms));
+  const { page, errors, open, row } = await garden(t, { graph, answer: async (path, n) => (n === 1 ? (await later(1500), { file: FILE, created: true, changes: CHANGES }) : { file: FILE, created: true, changes: [...CHANGES, next] }) });
+  await open("/pricing");
+  await page.evaluate((graph) => vibegardenTest.applyGraph(graph), { ...graph, changes: [next, ...graph.changes] });
+  await row("Brand new").waitFor();
+  await later(1700);
+  // Opened again: from what was read last
+  await open("/changelog");
+  await open("/pricing");
+  await row("Compare the plans").waitFor();
+  assert.equal(await row("Brand new").count(), 1);
   assert.deepEqual(errors, []);
 });
 

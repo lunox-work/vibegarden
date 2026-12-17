@@ -1,5 +1,5 @@
 # The whole suite, the end-to-end run in it (test/e2e.test.mjs), and the
-# whole run on five apps (test/apps), on every pull request, and on every
+# whole run on six apps (test/apps), on every pull request, and on every
 # push to main, where release.yml calls it before it publishes.
 # Specs: docs/specs/2026-12-13-e2e-ci-design.md,
 # docs/specs/2026-12-13-apps-ci-design.md
@@ -39,7 +39,7 @@ jobs:
       - run: npm test
 
   # Historical handler replay needs Node's network permission support.
-  behavior:
+  logic:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -50,7 +50,7 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npx playwright install --with-deps chromium
-      - run: node --test --test-timeout=180000 test/behavior.test.mjs test/behavior-view.test.mjs
+      - run: node --test --test-timeout=180000 test/logic.test.mjs test/logic-view.test.mjs
 
   # Five apps, simplest first: the rules each must pass, and what each
   # journey ends up as (opened, pending, fallen, in a pot), in the job's

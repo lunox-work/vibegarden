@@ -76,6 +76,56 @@ const memberState = (appPort) => ({
   ],
 });
 
+// An app with an event stream that counts the streams it holds open, and an
+// answer that stops halfway (its server crashed, or restarted)
+async function leavingApp(t) {
+  const app = { open: 0 };
+  const server = createServer((req, res) => {
+    if (req.url === "/events") {
+      app.open++;
+      res.writeHead(200, { "content-type": "text/event-stream" });
+      const tick = setInterval(() => res.write("data: x\n\n"), 20);
+      res.on("close", () => { app.open--; clearInterval(tick); });
+      return;
+    }
+    res.writeHead(200, { "content-type": "application/json", "content-length": "100" });
+    res.write("{");
+    setTimeout(() => res.destroy(), 50);
+  });
+  await new Promise((done) => server.listen(0, "127.0.0.1", done));
+  t.after(() => { server.closeAllConnections(); server.close(); });
+  app.port = server.address().port;
+  return app;
+}
+// Through the proxy at port with this Host: a stream left after its first
+// part, or how an answer ended ("ended", "cut off", or "still waiting")
+const leaveStream = (port, host) => new Promise((done) => {
+  const req = request({ host: "127.0.0.1", port, path: "/events", headers: { host } }, (res) => res.once("data", () => { req.destroy(); done(); }));
+  req.on("error", () => {});
+  req.end();
+});
+const howItEnds = (port, host, path = "/half") => new Promise((done) => {
+  const timer = setTimeout(() => done("still waiting"), 2000);
+  const req = request({ host: "127.0.0.1", port, path, headers: { host } }, (res) => {
+    res.resume();
+    res.on("end", () => { clearTimeout(timer); done("ended"); });
+    res.on("error", () => { clearTimeout(timer); done("cut off"); });
+    res.on("aborted", () => { clearTimeout(timer); done("cut off"); });
+  });
+  req.on("error", () => { clearTimeout(timer); done("cut off"); });
+  req.end();
+});
+
+test("a frame lets go of the app when the browser leaves, and of the browser when the app's answer stops halfway", async (t) => {
+  const app = await leavingApp(t);
+  const { port } = await proxyFor(t, { origin: `http://127.0.0.1:${app.port}` });
+  const host = `guest.localhost:${port}`;
+  for (let i = 0; i < 5; i++) await leaveStream(port, host);
+  await new Promise((r) => setTimeout(r, 300));
+  assert.equal(app.open, 0, "no stream held open for a frame that left");
+  assert.equal(await howItEnds(port, host), "cut off");
+});
+
 test("a journey's host goes to the app with the app's own Host, and its pages carry the seed script", async (t) => {
   const app = await appServer(t);
   const { port, frames } = await proxyFor(t, app);
@@ -127,6 +177,63 @@ test("a saved sign-in is put in place on the journey's first page only", async (
   assert.equal(config.post, SEED_PATH);
   const again = await ask(port, host, "/", { headers: { cookie: `${SEED_COOKIE}=1` } });
   assert.equal(again.headers["set-cookie"], undefined);
+});
+
+// A server that checks the session itself: only its cookie opens /private,
+// and each answer renews it
+async function serverRendered(t) {
+  const seen = [];
+  const server = createServer((req, res) => {
+    const cookie = req.headers.cookie ?? "";
+    seen.push({ url: req.url, cookie });
+    if (req.url === "/renew") { res.writeHead(200, { "content-type": "text/html", "set-cookie": ["session=def; Path=/; Max-Age=3600; HttpOnly", "theme=dark; Path=/"] }); res.end("<head></head>"); return; }
+    if (req.url === "/out") { res.writeHead(200, { "content-type": "text/html", "set-cookie": ["session=; Path=/; Max-Age=0"] }); res.end("<head></head>"); return; }
+    if (req.url === "/home") { res.writeHead(302, { location: "/private" }); res.end(); return; }
+    const signedIn = /(?:^|; )session=(?:abc|def)(?:;|$)/.test(cookie);
+    if (!signedIn && req.url === "/private") { res.writeHead(307, { location: "/login" }); res.end(); return; }
+    res.writeHead(200, { "content-type": "text/html" });
+    res.end(`<head></head>${req.url}`);
+  });
+  await new Promise((done) => server.listen(0, "127.0.0.1", done));
+  t.after(() => server.close());
+  return { origin: `http://127.0.0.1:${server.address().port}`, port: server.address().port, seen };
+}
+
+test("a page the server draws knows the saved sign-in from its first request, over whatever the browser still held", async (t) => {
+  const app = await serverRendered(t);
+  const { file } = await sessions(t, memberState(app.port));
+  const { port } = await proxyFor(t, app, { file });
+  const host = `member.localhost:${port}`, mark = `${SEED_COOKIE}=1; Path=/; SameSite=Lax`;
+  const first = await ask(port, host, "/private", { headers: { cookie: "session=stale; theme=dark" } });
+  assert.equal(first.status, 200, "not sent to sign in");
+  assert.equal(app.seen.at(-1).cookie, "theme=dark; session=abc");
+  assert.deepEqual(first.headers["set-cookie"], ["session=abc; Path=/; HttpOnly; SameSite=Lax", mark]);
+  // A redirect carries them too: the page after it is asked for with them
+  const sent = await ask(port, host, "/home");
+  assert.equal(sent.status, 302);
+  assert.deepEqual(sent.headers["set-cookie"], ["session=abc; Path=/; HttpOnly; SameSite=Lax", mark]);
+  // Once in place, the browser's own go as they are: a sign-out stays one
+  assert.equal((await ask(port, host, "/private", { headers: { cookie: `${SEED_COOKIE}=1` } })).status, 307);
+  // Visitor is never given them
+  assert.equal((await ask(port, `guest.localhost:${port}`, "/private")).status, 307);
+});
+
+test("a cookie the app's server renews in the frame is written into the saved sign-in; one it clears, or another, isn't", async (t) => {
+  const app = await serverRendered(t);
+  const { dir, file } = await sessions(t, memberState(app.port));
+  const kept = [];
+  const frames = createFrameProxy({ target: async () => app.origin, sessions: async () => [{ name: "member", storageState: file }], save: async (...args) => { kept.push(args); } });
+  const port = await frames.start(), host = `member.localhost:${port}`, seeded = { headers: { cookie: `${SEED_COOKIE}=1; session=abc` } };
+  t.after(() => frames.close());
+  await ask(port, host, "/out", seeded);
+  await ask(port, host, "/renew", seeded);
+  for (let i = 0; i < 50 && !kept.length; i++) await new Promise((r) => setTimeout(r, 5));
+  assert.equal(kept.length, 1);
+  assert.deepEqual([kept[0][0], kept[0][2], kept[0][3].map((c) => [c.name, c.value])], ["member", [], [["session", "def"]]]);
+  assert.ok(kept[0][3][0].expires > Date.now() / 1000 + 3000);
+  // A sign-in made anew is put in place over the earlier one
+  await writeFile(join(dir, "member.since"), "later\n");
+  assert.match((await ask(port, host, "/private", seeded)).headers["set-cookie"].at(-1), new RegExp(`^${SEED_COOKIE}=later;`));
 });
 
 test("a sign-in copied from the person's browser is put in place again when it changes, never renews and writes nothing back", async (t) => {
@@ -190,6 +297,9 @@ test("updateSaved changes the app origin's keys in the saved sign-in and leaves 
   assert.deepEqual(state.origins[1], memberState(appPort).origins[1]);
   assert.deepEqual(state.cookies, memberState(appPort).cookies);
   assert.equal(await updateSaved(repo, "member", "http://localhost:9999", [{ name: "x", value: "y" }]), false, "another app's address changes nothing");
+  assert.equal(await updateSaved(repo, "member", `http://localhost:${appPort}`, [], [{ name: "session", value: "new", expires: 99 }, { name: "other", value: "no" }, { name: "unknown", value: "no" }]), true);
+  const renewed = JSON.parse(await readFile(file, "utf8")).cookies;
+  assert.deepEqual(renewed.map((c) => [c.name, c.value, c.expires]), [["session", "new", 99], ["other", "x", -1]], "the app's own cookies, none another site's or new");
   await assert.rejects(updateSaved(repo, "../x", `http://localhost:${appPort}`, []));
 });
 

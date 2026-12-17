@@ -1,7 +1,7 @@
 // The vibegarden command: read the app's pages from its code, write
 // flow.json and the viewer, then keep the garden live beside the app's dev
 // server. Never writes into the scanned repository
-import { readFile, mkdir, realpath, rename, writeFile } from "node:fs/promises";
+import { readFile, mkdir, realpath, rename, stat, writeFile } from "node:fs/promises";
 import { basename, resolve, join, relative, isAbsolute, sep } from "node:path";
 import { spawn } from "node:child_process";
 import { createGarden, STAGES } from "./garden.mjs";
@@ -82,7 +82,10 @@ export { outFor };
 // keep: the garden stays open, to go live with (returned as garden); its
 // pictures wait for appUrl() to name the app
 export async function run(opt, { progress = progressLine(), keep = false, appUrl = null } = {}) {
-  const repo = await realpath(resolve(opt.repo)), name = basename(resolve(opt.repo));
+  // A mistyped folder, said as such rather than as the file system's error
+  const repo = await realpath(resolve(opt.repo)).then(async (path) => ((await stat(path)).isDirectory() ? path : null), (error) => { if (error.code === "ENOENT" || error.code === "ENOTDIR") return null; throw error; });
+  if (!repo) throw new Error(`no folder at ${resolve(opt.repo)}`);
+  const name = basename(resolve(opt.repo));
   const out = await physicalPath(resolve(opt.out || await outFor(opt.repo, opt.app)));
   const fromRepo = relative(repo, out);
   if (!fromRepo || (!isAbsolute(fromRepo) && fromRepo !== ".." && !fromRepo.startsWith(`..${sep}`))) throw new Error("output must be outside the scanned repository");
@@ -128,7 +131,10 @@ function journeysLine(roles) {
 
 export function summaryLines({ out, graph }) {
   const lines = [`Vibegarden: ${join(out, "index.html")}`];
-  if (graph.source?.guessed) lines.push("Pages guessed from paths in the code.");
+  // Only the Home every tree has, with nothing in the code behind it
+  if (graph.nodes && !graph.nodes.some((n) => n.type === "page" && n.evidence?.length)) lines.push(`No pages found in ${graph.name}. Run vibegarden in your app's folder, or pass --app.`);
+  else if (graph.source?.guessed) lines.push("Pages guessed from paths in the code.");
+  if (graph.source?.fileLimit) lines.push(`Stopped at ${graph.source.fileLimit.toLocaleString("en-US")} files, so pages may be missing.`);
   for (const problem of graph.settingProblems ?? []) lines.push(`Setting not used: ${problem}`);
   lines.push(`Journeys: ${journeysLine(graph.roles)}`);
   return lines;
@@ -159,6 +165,7 @@ export function runJson({ out, graph }) {
   return {
     tree: join(out, "index.html"),
     guessed: !!graph.source?.guessed,
+    ...(graph.source?.fileLimit ? { fileLimit: graph.source.fileLimit } : {}),
     journeys: graph.roles.map((r) => ({ name: r.name, label: r.label ?? r.name })),
     pages: graph.nodes.filter((n) => n.type === "page").map((n) => ({ path: n.path, name: n.label, journey: journey(n.role), status: n.status, changed: n.lastChange?.at ?? null })),
   };

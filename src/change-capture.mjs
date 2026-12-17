@@ -5,25 +5,28 @@
 // Specs: docs/specs/2026-12-15-changed-page-comparison-design.md,
 // docs/specs/2026-12-16-history-index-design.md
 import { contextOptions } from "./browser.mjs";
-import { guardWrites } from "./guard.mjs";
+import { guardWrites, isRenewal, readMatcher } from "./guard.mjs";
+import { isTracker } from "./change-outside.mjs";
+import { partsIn } from "./change-elements.mjs";
 import { differingAreas } from "./change-regions.mjs";
 import { pixelsOf } from "./change-shot.mjs";
 import { assetName, digest } from "./change-store.mjs";
 import { readVersion, wayNamed } from "./change-demo.mjs";
 import { moveInside, openDemo, refusalsTo } from "./demo/open.mjs";
 import { inItsPlace } from "./pictures.mjs";
-import { SIGN_IN_GATE } from "./screen.mjs";
+import { SIGN_IN_GATE, SIGNIN_HOST, SIGNIN_PATH } from "./signin-words.mjs";
+import { NO_ROW } from "./work-log.mjs";
 
 export const viewport = { width: 1280, height: 800 };
+// A page is compared and shown from its top to its end, or to here
+const TALLEST = 12000;
 const csp = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; media-src data:; form-action 'none'; base-uri 'none'";
 
 // Why a side didn't open. signin: signing in may open it; retry: it may open
 // on another try
 const stop = (reason, why = {}) => Object.assign(new Error(reason), { why });
-const SIGNIN_PATH = /\/(?:log-?in|sign-?in|auth|sso)\b/i;
 // A file of the packages, from the folder they happen to stand in
 const PACKAGES = /(https?:\/\/[^\s"'()<>/]+)\/@fs\/[^\s"'()<>]*?\/node_modules\//g;
-const SIGNIN_HOST = /(?:^|[.-])(?:accounts?|auth0?|login|signin|sso|clerk|oauth|okta)(?:[.-]|$)/i;
 
 // The document unchanged for a moment, or long enough waited. What moves
 // without end (a pulsing shape drawn by a script) doesn't keep it waiting:
@@ -71,11 +74,97 @@ const atRest = (page) => page.evaluate(async () => {
   }
 }).catch(() => {});
 
+// Runs in the page: what it shows, as HTML and rules, and its parts
+// (partsIn), all in one turn, with nothing of the page's between them
+function copyOf(partsOf) {
+  // Nothing of the page's runs from here to the copy
+  for (const [element, keys] of window.__vibegardenEndless ?? []) for (const key of keys) element.style.removeProperty(key);
+  // Laid out afresh: a line measured before its font came in keeps a width
+  // some fraction of a pixel off
+  const { documentElement: page } = document, shown = page.style.display;
+  page.style.display = "none";
+  void page.offsetWidth;
+  page.style.display = shown;
+  void page.offsetWidth;
+  for (const animation of document.getAnimations()) {
+    if (animation.effect?.getTiming().iterations === Infinity) animation.cancel();
+    else try { animation.finish(); } catch {}
+  }
+  const parts = partsOf();
+  const originals = [...document.querySelectorAll("*")];
+  if (originals.length > 5000) throw new Error("This page is too large to compare.");
+  const root = document.documentElement.cloneNode(true);
+  const copies = [root, ...root.querySelectorAll("*")];
+  const rules = [], styles = new Map();
+  // React numbers the ids it makes (useId) in the order things happened to
+  // render, so they are numbered again in the order they stand in the page
+  const made = new Map();
+  const renumbered = (value) => value.replace(/:[rR][0-9a-zA-Z]+:|«[rR][0-9a-zA-Z]+»|\b_[rR]_[0-9a-zA-Z]+_/g, (id) => made.get(id) ?? made.set(id, `:r${made.size.toString(36)}:`).get(id));
+  const skip = "script,style,link,meta,base,iframe,object,embed,template,noscript";
+  function styleOf(source, pseudo) {
+    const style = getComputedStyle(source, pseudo);
+    return [...style].filter((key) => !key.startsWith("-webkit-") && !key.startsWith("--") && !key.startsWith("animation") && !key.startsWith("transition"))
+      .map((key) => [key, style.getPropertyValue(key)]).filter(([, value]) => value)
+      .map(([key, value]) => `${key}:${value.includes("url(") ? renumbered(value) : value};`).join("");
+  }
+  for (let i = 0; i < originals.length; i++) {
+    const source = originals[i], copy = copies[i];
+    // In one order, whichever a script set first
+    const said = [...copy.attributes].sort((a, b) => (a.name < b.name ? -1 : 1));
+    for (const attribute of said) copy.removeAttributeNode(attribute);
+    for (const attribute of said) copy.setAttributeNode(attribute);
+    if (source.closest(skip)) { copy.remove(); continue; }
+    if (source.closest("head")) {
+      if (source.tagName !== "HEAD") copy.remove();
+      continue;
+    }
+    for (const { name } of [...copy.attributes]) {
+      if (/^(?:href|xlink:href)$/i.test(name) && copy.namespaceURI === "http://www.w3.org/2000/svg" && copy.getAttribute(name)?.startsWith("#")) { copy.setAttribute(name, renumbered(copy.getAttribute(name))); continue; }
+      if (/^on|^(?:href|xlink:href|src|srcset|poster|action|formaction|ping|autofocus|srcdoc|nonce|integrity)$/i.test(name)) copy.removeAttribute(name);
+      else if (copy.getAttribute(name).length < 2000) copy.setAttribute(name, renumbered(copy.getAttribute(name)));
+    }
+    copy.removeAttribute("style");
+    // Set on those there when the pictures were asked for, so not on one that came later
+    if (source instanceof HTMLImageElement) copy.removeAttribute("loading");
+    const style = styleOf(source);
+    if (!styles.has(style)) {
+      styles.set(style, styles.size);
+      rules.push(`[data-vg-style="${styles.get(style)}"]{${style}}`);
+    }
+    copy.setAttribute("data-vg-style", String(styles.get(style)));
+    if (source instanceof HTMLImageElement && source.currentSrc) copy.setAttribute("src", source.currentSrc);
+    if (source instanceof HTMLInputElement) {
+      // Never what was typed or what a form carries unseen (a token)
+      if (source.type === "password" || source.type === "hidden") copy.removeAttribute("value");
+      else copy.setAttribute("value", source.value);
+      copy.toggleAttribute("checked", source.checked);
+    }
+    if (source instanceof HTMLTextAreaElement) copy.textContent = source.value;
+    if (source instanceof HTMLOptionElement) copy.toggleAttribute("selected", source.selected);
+    for (const pseudo of ["::before", "::after"]) {
+      if (["none", "normal"].includes(getComputedStyle(source, pseudo).content)) continue;
+      copy.setAttribute("data-vg-pseudo", String(i));
+      rules.push(`[data-vg-pseudo="${i}"]${pseudo}{${styleOf(source, pseudo)}}`);
+    }
+  }
+  function fonts(sheet) {
+    try {
+      for (const rule of sheet.cssRules) {
+        if (rule.type === CSSRule.FONT_FACE_RULE) rules.push(rule.cssText.replace(/url\(["']?([^"'()]+)["']?\)/g, (_, url) => `url("${new URL(url, sheet.href ?? document.baseURI).href}")`));
+        if (rule.styleSheet) fonts(rule.styleSheet);
+      }
+    } catch {}
+  }
+  for (const sheet of document.styleSheets) fonts(sheet);
+  return { html: root.outerHTML, rules: rules.join("\n"), parts };
+}
+
 // as: how the page is opened ("demo", "visitor", "signin"; null for a
 // visitor's own). away(): where the app tried to send the browser, off itself.
 // inside: reached from the app's start, as a click would. no: how the app
-// would say the page isn't this user's (refusalsTo)
-async function freeze(page, address, at, { as = null, dir = null, away = () => null, inside = false, no = null } = {}) {
+// would say the page isn't this user's (refusalsTo). frozen(): called just
+// before what it shows is copied
+async function freeze(page, address, at, { as = null, dir = null, away = () => null, inside = false, no = null, row = NO_ROW, frozen = () => {} } = {}) {
   const assets = new Map(), kept = new Map(), receiving = [], asked = new Set(), own = new URL(address).origin;
   page.on("request", (request) => { if (request.url().startsWith(`${own}/`)) asked.add(request.url().split("?")[0]); });
   page.on("response", (response) => {
@@ -106,12 +195,16 @@ async function freeze(page, address, at, { as = null, dir = null, away = () => n
     window.setInterval = (fn, ms, ...args) => (ms >= 1000 ? 0 : every.call(window, fn, ms, ...args));
     window.setTimeout = (fn, ms, ...args) => (ms >= 3000 ? 0 : later.call(window, fn, ms, ...args));
   }, Number.isFinite(Date.parse(at)) ? Date.parse(at) : Date.parse("2020-01-01T12:00:00Z"));
+  row.phase("opening", "app");
   const target = new URL(address), within = inside && target.pathname !== "/";
   const response = await page.goto(within ? target.origin : address, { waitUntil: "load", timeout: 12000 });
+  row.note(`${asked.size} of its own files`);
   if ([401, 403].includes(response?.status())) throw stop(`This version answered HTTP ${response.status()}.`, { signin: true });
   if (!response?.ok()) throw stop("The browser couldn’t open this page.", { retry: true });
   // A sign-in check in the app's code may send the browser on after it loads
-  await page.waitForLoadState("networkidle", { timeout: 4000 }).catch(() => {});
+  row.phase("network going quiet", "wait");
+  await page.waitForLoadState("networkidle", { timeout: 4000 }).catch(() => row.note("still loading after 4 s"));
+  row.phase("page standing still", "wait");
   await settled(page);
   if (within && new URL(page.url()).pathname !== target.pathname) {
     const words = () => page.evaluate(() => document.body?.innerText ?? ""), start = await words();
@@ -142,12 +235,16 @@ async function freeze(page, address, at, { as = null, dir = null, away = () => n
   if (instead) throw stop(`This version ${instead}.`, { signin: true });
   // Every picture, those further down too: one still on its way would be in
   // the page on one run and not on the next
+  row.phase("fonts and images", "app");
   await page.evaluate(() => Promise.race([
     Promise.all([document.fonts.ready, ...[...document.images].map((image) => { image.loading = "eager"; return image.decode().catch(() => {}); })]),
     new Promise((done) => setTimeout(done, 2900)),
   ]));
+  row.phase("page standing still", "wait");
   await settled(page);
+  row.phase("animations to their end");
   await atRest(page);
+  row.phase("freezing the page");
   // A version that stopped on an error is no picture of the page: two of
   // them would compare as no change
   const shown = await page.evaluate(() => (document.querySelector("vite-error-overlay") ? "error"
@@ -155,85 +252,16 @@ async function freeze(page, address, at, { as = null, dir = null, away = () => n
   if (shown === "error") throw new Error("This version showed an error from the dev server.");
   // It may have needed someone signed in to draw anything
   if (shown === "blank") throw stop("This version showed a blank page.", { signin: as === "demo" || as === "visitor" });
-  const drawn = await page.evaluate(() => {
-    // Nothing of the page's runs from here to the copy
-    for (const [element, keys] of window.__vibegardenEndless ?? []) for (const key of keys) element.style.removeProperty(key);
-    // Laid out afresh: a line measured before its font came in keeps a width
-    // some fraction of a pixel off
-    const { documentElement: page } = document, shown = page.style.display;
-    page.style.display = "none";
-    void page.offsetWidth;
-    page.style.display = shown;
-    void page.offsetWidth;
-    for (const animation of document.getAnimations()) {
-      if (animation.effect?.getTiming().iterations === Infinity) animation.cancel();
-      else try { animation.finish(); } catch {}
-    }
-    const originals = [...document.querySelectorAll("*")];
-    if (originals.length > 5000) throw new Error("This page is too large to compare.");
-    const root = document.documentElement.cloneNode(true);
-    const copies = [root, ...root.querySelectorAll("*")];
-    const rules = [], styles = new Map();
-    // React numbers the ids it makes (useId) in the order things happened to
-    // render, so they are numbered again in the order they stand in the page
-    const made = new Map();
-    const renumbered = (value) => value.replace(/:[rR][0-9a-zA-Z]+:|«[rR][0-9a-zA-Z]+»|\b_[rR]_[0-9a-zA-Z]+_/g, (id) => made.get(id) ?? made.set(id, `:r${made.size.toString(36)}:`).get(id));
-    const skip = "script,style,link,meta,base,iframe,object,embed,template,noscript";
-    function styleOf(source, pseudo) {
-      const style = getComputedStyle(source, pseudo);
-      return [...style].filter((key) => !key.startsWith("-webkit-") && !key.startsWith("--") && !key.startsWith("animation") && !key.startsWith("transition"))
-        .map((key) => [key, style.getPropertyValue(key)]).filter(([, value]) => value)
-        .map(([key, value]) => `${key}:${value.includes("url(") ? renumbered(value) : value};`).join("");
-    }
-    for (let i = 0; i < originals.length; i++) {
-      const source = originals[i], copy = copies[i];
-      // In one order, whichever a script set first
-      const said = [...copy.attributes].sort((a, b) => (a.name < b.name ? -1 : 1));
-      for (const attribute of said) copy.removeAttributeNode(attribute);
-      for (const attribute of said) copy.setAttributeNode(attribute);
-      if (source.closest(skip)) { copy.remove(); continue; }
-      if (source.closest("head")) {
-        if (source.tagName !== "HEAD") copy.remove();
-        continue;
-      }
-      for (const { name } of [...copy.attributes]) {
-        if (/^(?:href|xlink:href)$/i.test(name) && copy.namespaceURI === "http://www.w3.org/2000/svg" && copy.getAttribute(name)?.startsWith("#")) { copy.setAttribute(name, renumbered(copy.getAttribute(name))); continue; }
-        if (/^on|^(?:href|xlink:href|src|srcset|poster|action|formaction|ping|autofocus|srcdoc|nonce|integrity)$/i.test(name)) copy.removeAttribute(name);
-        else if (copy.getAttribute(name).length < 2000) copy.setAttribute(name, renumbered(copy.getAttribute(name)));
-      }
-      copy.removeAttribute("style");
-      const style = styleOf(source);
-      if (!styles.has(style)) {
-        styles.set(style, styles.size);
-        rules.push(`[data-vg-style="${styles.get(style)}"]{${style}}`);
-      }
-      copy.setAttribute("data-vg-style", String(styles.get(style)));
-      if (source instanceof HTMLImageElement && source.currentSrc) copy.setAttribute("src", source.currentSrc);
-      if (source instanceof HTMLInputElement) {
-        // Never what was typed or what a form carries unseen (a token)
-        if (source.type === "password" || source.type === "hidden") copy.removeAttribute("value");
-        else copy.setAttribute("value", source.value);
-        copy.toggleAttribute("checked", source.checked);
-      }
-      if (source instanceof HTMLTextAreaElement) copy.textContent = source.value;
-      if (source instanceof HTMLOptionElement) copy.toggleAttribute("selected", source.selected);
-      for (const pseudo of ["::before", "::after"]) {
-        if (["none", "normal"].includes(getComputedStyle(source, pseudo).content)) continue;
-        copy.setAttribute("data-vg-pseudo", String(i));
-        rules.push(`[data-vg-pseudo="${i}"]${pseudo}{${styleOf(source, pseudo)}}`);
-      }
-    }
-    function fonts(sheet) {
-      try {
-        for (const rule of sheet.cssRules) {
-          if (rule.type === CSSRule.FONT_FACE_RULE) rules.push(rule.cssText.replace(/url\(["']?([^"'()]+)["']?\)/g, (_, url) => `url("${new URL(url, sheet.href ?? document.baseURI).href}")`));
-          if (rule.styleSheet) fonts(rule.styleSheet);
-        }
-      } catch {}
-    }
-    for (const sheet of document.styleSheets) fonts(sheet);
-    return { html: root.outerHTML, rules: rules.join("\n") };
-  });
+  // How far down it goes, and whether some of it is out of the picture: past
+  // TALLEST, or scrolled inside a shell the size of the window
+  const { tall, inner } = await page.evaluate(() => ({
+    tall: document.documentElement.scrollHeight,
+    inner: [...document.querySelectorAll("body, body *")].some((e) => e.scrollHeight > e.clientHeight + 8 && e.clientHeight > innerHeight / 2 && e.clientWidth > innerWidth / 3 && /auto|scroll/.test(getComputedStyle(e).overflowY) && e !== document.scrollingElement),
+  }));
+  frozen();
+  // As text: the app's own rules on scripts keep no expression out
+  const drawn = await page.evaluate(`(${copyOf})(() => (${partsIn})(${JSON.stringify({ width: viewport.width, tallest: TALLEST })}))`);
+  row.phase("keeping its images");
   await Promise.all(receiving);
   // A picture by its content, and the version's port, new at every start, out
   const { origin } = new URL(address);
@@ -246,7 +274,9 @@ async function freeze(page, address, at, { as = null, dir = null, away = () => n
   const html = "<!doctype html>" + replaced(drawn.html).replace(/<head[^>]*>/i, (head) =>
     head + `<meta http-equiv="Content-Security-Policy" content="${csp}"><style>${replaced(drawn.rules).replace(/<\/style/gi, "<\\/style")}</style>`);
   if ([...kept.values()].reduce((n, a) => n + a.body.length * 4 / 3, html.length) > 16_000_000) throw new Error("This page is too large to compare.");
-  return { html, assets: kept, asked: [...asked] };
+  // A picture by its content here too
+  const parts = replaced(JSON.stringify(drawn.parts));
+  return { html, parts, assets: kept, asked: [...asked], height: Math.max(viewport.height, Math.min(tall, TALLEST)), ...(inner || tall > TALLEST ? { cut: true } : {}) };
 }
 
 // A saved sign-in put in place for the version's own port. The browser still
@@ -272,30 +302,48 @@ export function versionAt(url, dir, framework = null, furnished = null) {
   return { url, dir, framework, demo: async () => furnished?.demo ?? (await read())?.demo ?? null };
 }
 
-// One page of a running version, as { html, assets, asked, as } or { reason, as,
-// signin, retry }. role "guest" for a visitor; held: a saved sign-in to open
-// it with; way: else the way its demo login is tried in (change-demo.mjs), or
-// null for nobody signed in. outside(): what it asks of other sites
+// One page of a running version, as { html, parts, assets, asked, as, height,
+// cut, partial } or { reason, as, signin, retry }. cut: not all of it is in the
+// picture; partial: some of its data didn't load, or hadn't when it was
+// frozen, so it may show an error or "Loading" where a change would be. role
+// "guest" for a visitor; held: a saved sign-in to open it with; way: else the
+// way its demo login is tried in (change-demo.mjs), or null for nobody signed
+// in. reads: the requests that read through POST (settings.reads), the only
+// ones let through that aren't a GET. outside(): what it asks of other sites
 // (change-outside.mjs)
-export async function capture(browser, { url, dir, demo }, { address, at, role, journeys, held = null, way = null, outside = async () => false }) {
+export async function capture(browser, { url, dir, demo }, { address, at, role, journeys, held = null, way = null, reads = [], outside = async () => false, row = NO_ROW }) {
   const made = role === "guest" || held || !way ? null : await demo(), how = made && wayNamed(way);
   // How a signed-in user's page is opened: "demo", "visitor" or "signin"
   const as = role === "guest" ? null : held ? "signin" : how ? "demo" : "visitor";
   const opened = as ? { as } : {};
   let answering = null;
-  let context = null, left = null;
+  let context = null, left = null, partial = false;
+  // Asked for and not answered yet. A stream that has begun to answer has
+  const unanswered = new Set();
+  const isRead = readMatcher(reads), data = (request) => ["fetch", "xhr"].includes(request.resourceType()) && !isTracker(new URL(request.url()));
+  row.phase("a new tab");
   try {
     context = await browser.newContext({ ...contextOptions(), viewport });
-    await guardWrites(context, {}, { blocked: [] });
+    await guardWrites(context, { reads }, { blocked: [] });
+    context.on("request", (request) => { if (data(request)) unanswered.add(request); });
+    // One the page gave up itself, or the browser was kept from, says nothing here
+    context.on("requestfailed", (request) => { unanswered.delete(request); if (data(request) && !/ERR_ABORTED|BLOCKED_BY_CLIENT/.test(request.failure()?.errorText ?? "")) partial = true; });
+    context.on("response", (response) => { unanswered.delete(response.request()); if (response.status() >= 500 && data(response.request())) partial = true; });
     if (held) await holdSignin(context, url, held);
     await context.route("**/*", async (route) => {
       const request = route.request(), target = new URL(request.url());
       if (request.isNavigationRequest() && !request.frame().parentFrame() && /^https?:$/.test(target.protocol) && target.origin !== url.origin) left = target;
-      if ((request.isNavigationRequest() && target.origin !== url.origin) || !["GET", "HEAD", "OPTIONS"].includes(request.method())) return route.abort("blockedbyclient");
+      if (request.isNavigationRequest() && target.origin !== url.origin) return route.abort("blockedbyclient");
+      if (!["GET", "HEAD", "OPTIONS"].includes(request.method()) && !isRead(request.method(), target.pathname)) {
+        // Data may be read so, or a visit counted: there is no telling
+        if (data(request) && !isRenewal(request.method(), request.url(), request.postData() ?? "")) partial = true;
+        return route.abort("blockedbyclient");
+      }
       if (!await outside(route)) return route.fallback();
     });
     if (how) answering = await openDemo(context, made, role, how, { baseUrl: url.href, journeys });
-    return { ...await freeze(await context.newPage(), new URL(address, url).href, at, { as, dir, away: () => left, ...(how ? { inside: !!how.inside, no: refusalsTo(role, journeys, made) } : {}) }), ...opened };
+    const side = await freeze(await context.newPage(), new URL(address, url).href, at, { as, dir, away: () => left, row, frozen: () => { if (unanswered.size) partial = true; }, ...(how ? { inside: !!how.inside, no: refusalsTo(role, journeys, made) } : {}) });
+    return { ...side, ...(partial ? { partial } : {}), ...opened };
   } catch (error) {
     return { ...opened, ...whyNot(error) };
   } finally { answering?.close(); await context?.close().catch(() => {}); }
@@ -307,7 +355,7 @@ export function whyNot(error) {
   return { reason: browserFailed ? "The browser couldn’t finish opening this page." : text.split("\n")[0], ...(signin ? { signin: true } : retry ? { retry: true } : {}) };
 }
 
-// A frozen page as a person looking at its top would see it
+// A frozen page as a person scrolling through it would see it
 export async function shotOf(browser, html) {
   const context = await browser.newContext({ ...contextOptions(), viewport });
   try {
@@ -321,8 +369,20 @@ export async function shotOf(browser, html) {
       Promise.all([document.fonts.ready, ...[...document.images].map((image) => { return image.decode().catch(() => {}); })]),
       new Promise((done) => setTimeout(done, 5000)),
     ]));
-    return await page.screenshot({ animations: "disabled", timeout: 10000 });
+    const tall = await page.evaluate(() => document.documentElement.scrollHeight);
+    return await page.screenshot({ animations: "disabled", timeout: 20000, fullPage: true, clip: { x: 0, y: 0, width: viewport.width, height: Math.max(viewport.height, Math.min(tall, TALLEST)) } });
   } finally { await context.close(); }
 }
-// Where two of them differ
-export const areasOf = (before, after) => (before.equals(after) ? [] : differingAreas(pixelsOf(before), pixelsOf(after), viewport.width, viewport.height));
+// A change of shade too slight for the first look, as a new grey is
+const FAINT = { block: 8, channel: 8, pixels: 4, gap: 5 };
+// Two of them as pixels of one size, the shorter page's end empty
+export function pixelsBoth(before, after) {
+  const { width } = viewport, sides = [pixelsOf(before), pixelsOf(after)], size = Math.max(...sides.map((s) => s.length));
+  const [a, b] = sides.map((s) => { if (s.length === size) return s; const whole = new Uint8Array(size); whole.set(s); return whole; });
+  return { a, b, width, height: size / 4 / width };
+}
+// Where they differ. One page longer than the other differs there too
+export function areasOf({ a, b, width, height }) {
+  const areas = differingAreas(a, b, width, height);
+  return areas.length ? areas : differingAreas(a, b, width, height, FAINT);
+}

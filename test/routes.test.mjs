@@ -28,6 +28,13 @@ test("tsconfig paths survive globs, comments and trailing commas", async () => {
   }`;
   assert.deepEqual(parseJsonc(text).include, ["src/**/*.ts", "http://not-a-comment"]);
   assert.deepEqual(await tsconfigAliases(async (name) => (name === "tsconfig.json" ? text : null)), [{ prefix: "@/", exact: false, targets: ["src/"] }]);
+  // A target written as a string, not a list, is a list of one; a target or
+  // baseUrl of another kind is left out, never the end of the scan
+  const loose = JSON.stringify({ compilerOptions: { baseUrl: 1, paths: { "@/*": "./src/*", "~/*": 5, "#lib": ["lib/index.ts", null] } } });
+  assert.deepEqual(await tsconfigAliases(async (name) => (name === "tsconfig.json" ? loose : null)), [
+    { prefix: "#lib", exact: true, targets: ["lib/index.ts"] },
+    { prefix: "@/", exact: false, targets: ["src/"] },
+  ]);
 });
 
 test("Next.js: app and pages folders, without groups, slots, private folders, intercepts or endpoints", async (t) => {
@@ -177,6 +184,22 @@ test("Remix flat routes: _index, pathless layouts, opting out of nesting, folder
     "app/routes/sitemap[.]xml.ts": "export function loader() {}\n",
   });
   assert.deepEqual(paths(await readRoutes(root)), ["/", "/:splat*", "/login", "/projects/:id/edit", "/settings"]);
+});
+
+test("a pages folder named like build output is an address; build output beside the pages is still left out", async (t) => {
+  const next = await repo(t, {
+    "package.json": pkg("next", "react"),
+    "app/page.tsx": page,
+    "app/vendor/orders/page.tsx": page, "app/build/page.tsx": page, "app/shop/out/page.tsx": page, "app/target/page.tsx": page, "app/coverage/page.tsx": page,
+    "src/pages/dist.tsx": page,
+    // Build output and dependencies at the app's root, and beside its pages
+    "dist/app/stale/page.tsx": page, "build/server/app/old/page.tsx": page, "node_modules/x/app/dep/page.tsx": page, "app/node_modules/y/page.tsx": page,
+  });
+  assert.deepEqual(paths(await readRoutes(next)), ["/", "/build", "/coverage", "/dist", "/shop/out", "/target", "/vendor/orders"]);
+  const pagesDir = await repo(t, { "package.json": pkg("next", "react"), "src/pages/index.tsx": page, "src/pages/dist.tsx": page, "src/pages/vendor/[id].tsx": page });
+  assert.deepEqual(paths(await readRoutes(pagesDir)), ["/", "/dist", "/vendor/:id"]);
+  const svelte = await repo(t, { "package.json": pkg("@sveltejs/kit"), "src/routes/+page.svelte": "", "src/routes/build/+page.svelte": "", "build/+page.svelte": "" });
+  assert.deepEqual(paths(await readRoutes(svelte)), ["/", "/build"]);
 });
 
 test("SvelteKit, Nuxt and Astro read their page files", async (t) => {

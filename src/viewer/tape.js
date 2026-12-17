@@ -36,30 +36,31 @@ const DEMO_WORDS = {
   use: "Use a demo login",
   make: "Make a demo login",
   trying: "Making a demo login…",
-  what: "A demo login is a made-up account. It shows your pages with none of your data, and changes nothing.",
+  // data: the app's own server drew some of its pages (role.demo.appData)
+  what: (data = false) => `A demo login is a made-up account. It shows your pages ${data ? "over the data your app is running on" : "with none of your data"}, and changes nothing.`,
   copy: "Making one runs a private copy of your app for a minute or so. Your own app and its data stay as they are.",
   making: "A private copy of your app is running to make it. This can take a minute or two.",
   stuck: (user) => `A demo login couldn’t get into ${user}’s pages, so they need a real one.`,
-  on: (user) => `You’re seeing ${user}’s pages with a demo login: a made-up account, with none of your data.`,
+  on: (user, data = false) => `You’re seeing ${user}’s pages with a demo login: a made-up account, ${data ? "over the data your app is running on" : "with none of your data"}.`,
   stop: "Stop using it",
   failed: "Couldn’t turn the demo login on. Try again.",
   more: (n) => `${n === 1 ? "1 page needs" : `${n} pages need`} your app’s server. A private copy can try, and your own app stays as it is.`,
   open: (n) => (n === 1 ? "Open that page too" : "Open those pages too"),
   opening: "A private copy of your app is running to open the rest. This can take a minute or two.",
-  line: "Opened with a demo login: a made-up account, with none of your data.",
+  line: (data = false) => `Opened with a demo login: a made-up account, ${data ? "over the data your app is running on" : "with none of your data"}.`,
 };
 const demoUse = (name, on, more = false) => mendCall("demo", { who: name, on, ...(more ? { more } : {}) });
 // The journeys shown with one, each with a line over the lawn that says so
 // and the way to a real sign-in
 function renderDemoBar() {
   const r = graph.roles.find((x) => x.name === role), on = !!garden && r?.signin === "demo";
-  const key = on ? JSON.stringify([r.name, journeyUser(r), !!LIVE?.mend, r.demo?.more ?? 0, !!r.demo?.opening]) : "";
+  const key = on ? JSON.stringify([r.name, journeyUser(r), !!LIVE?.mend, r.demo?.more ?? 0, !!r.demo?.opening, !!r.demo?.appData]) : "";
   if (demoBar.dataset.key === key) return;
   demoBar.dataset.key = key;
   demoBar.hidden = !on;
   demoBar.replaceChildren();
   if (!on) return;
-  demoBar.append(el("p", null, DEMO_WORDS.on(journeyUser(r))));
+  demoBar.append(el("p", null, DEMO_WORDS.on(journeyUser(r), r.demo?.appData)));
   if (!LIVE?.mend) return;
   const { more = 0, opening = false } = r.demo ?? {};
   const name = r.name, say = el("p", "tape-say"), buttons = el("div", "demo-do");
@@ -117,7 +118,7 @@ const tapeUses = (name) => {
 };
 function renderTapes() {
   const trees = garden ? journeyOrder(graph.roles).filter((r) => taped(r.name)).map((r) => ({ role: r.name, user: journeyUser(r), label: r.label ?? roleLabel(r) })) : [];
-  const keyOf = (t) => JSON.stringify([t.role, t.user, t.label, graph.roles.find((r) => r.name === t.role)?.signin, !!LIVE?.mend, tapeUses(t.role), graph.roles.find((r) => r.name === t.role)?.demo?.state ?? null]);
+  const keyOf = (t) => JSON.stringify([t.role, t.user, t.label, graph.roles.find((r) => r.name === t.role)?.signin, !!LIVE?.mend, tapeUses(t.role), graph.roles.find((r) => r.name === t.role)?.demo?.state ?? null, !!graph.roles.find((r) => r.name === t.role)?.demo?.appData]);
   const key = JSON.stringify(trees.map(keyOf));
   // Behind the tape the open tree's labels take no pointer and no focus
   pointsLayer.inert = taped(role);
@@ -160,7 +161,8 @@ function renderTapes() {
             use.disabled = true;
             const answer = await borrowOffer({ use: true, again: true, who: t.role });
             use.disabled = false;
-            if (!answer?.took) mendTell(say, BORROW_WORDS.refused(t.user));
+            if (answer?.is) mendTell(say, MEND_WORDS.other(userNamed(answer.is), t.user));
+            else if (!answer?.took) mendTell(say, BORROW_WORDS.refused(t.user));
           });
           ask.append(use);
         }
@@ -185,7 +187,7 @@ function renderTapes() {
         ask.append(line);
       }
       ask.prepend(el("p", "tape-lead", tapeWords(t, r)));
-      if (LIVE?.mend && r.demo) ask.append(el("p", "tape-why", r.demo.state === "stuck" ? DEMO_WORDS.stuck(t.user) : r.demo.state === "making" ? DEMO_WORDS.making : r.demo.state === "copy" ? `${DEMO_WORDS.what} ${DEMO_WORDS.copy}` : DEMO_WORDS.what));
+      if (LIVE?.mend && r.demo) ask.append(el("p", "tape-why", r.demo.state === "stuck" ? DEMO_WORDS.stuck(t.user) : r.demo.state === "making" ? DEMO_WORDS.making : r.demo.state === "copy" ? `${DEMO_WORDS.what()} ${DEMO_WORDS.copy}` : DEMO_WORDS.what(r.demo.appData)));
       ask.append(say);
       // The ask's own: a press on it never pans the garden or flies into a tree
       for (const type of ["pointerdown", "click", "dblclick"]) ask.addEventListener(type, (e) => e.stopPropagation());

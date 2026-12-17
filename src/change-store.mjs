@@ -8,18 +8,15 @@ import { promisify } from "node:util";
 import { gunzip, gzip } from "node:zlib";
 
 // Raised when a page is frozen or compared in another way: older entries go
-const VERSION = 5;
-// Raised when only the outlines are worked out in another way: the pages stay
-const OUTLINES = 2;
-const pairKey = (a, b) => digest([VERSION, OUTLINES, a, b]);
+const VERSION = 8;
 const zip = promisify(gzip), unzip = promisify(gunzip);
 export const digest = (value) => createHash("sha256").update(Buffer.isBuffer(value) || typeof value === "string" ? value : JSON.stringify(value)).digest("hex");
 const ASSET = /vibegarden-asset:([0-9a-f]{64})/g;
 export const assetName = (hash) => `vibegarden-asset:${hash}`;
-const FOLDERS = ["captures", "html", "assets", "boxes", "files"];
+const FOLDERS = ["captures", "html", "parts", "assets", "boxes", "files", "routes", "rules"];
 
 export function createStore(dir) {
-  let entries = null, boxes = null, loading = null;
+  let entries = null, boxes = null, routes = null, rules = null, loading = null;
   // page → the keys of its captures, whatever the version: what one of them
   // was made from may be what another is (change-files.mjs)
   const pages = new Map(), lists = new Map();
@@ -45,10 +42,10 @@ export function createStore(dir) {
     key: (...parts) => digest([VERSION, ...parts]),
     // Read once; again after the folder was cleared under it (a reset)
     load({ again = false } = {}) {
-      if (again) loading = null;
+      if (again) { loading = null; lists.clear(); }
       loading ??= (async () => {
         await chmod(dir, 0o700).catch(() => {});
-        [entries, boxes] = await Promise.all([readAll("captures"), readAll("boxes")]);
+        [entries, boxes, routes, rules] = await Promise.all(["captures", "boxes", "routes", "rules"].map(readAll));
         pages.clear();
         for (const [key, entry] of entries) filed(key, entry);
       })();
@@ -73,11 +70,12 @@ export function createStore(dir) {
       entries.set(key, entry);
       filed(key, entry);
     },
-    async set(key, { html = null, assets = new Map(), ...entry }) {
+    async set(key, { html = null, parts = null, assets = new Map(), ...entry }) {
       if (html !== null) {
         const hash = digest(html);
         for (const [name, { type, body }] of assets) await put("assets", name, Buffer.concat([Buffer.from(`${type}\n`), body]));
         await put("html", `${hash}.gz`, await zip(html));
+        if (parts) await put("parts", `${hash}.gz`, await zip(parts));
         entry = { html: hash, ...entry };
       }
       await put("captures", `${key}.json`, `${JSON.stringify(entry)}\n`);
@@ -101,21 +99,40 @@ export function createStore(dir) {
       }
       return text.replace(ASSET, (_, name) => data.get(name));
     },
+    // The parts of a kept page (change-elements.mjs), or null
+    parts: (hash) => readFile(at("parts", `${hash}.gz`)).then(unzip).then(JSON.parse).catch(() => null),
     // Where two pages differ: none between two that are the same
-    boxes: (a, b) => (a === b ? [] : boxes.get(pairKey(a, b)) ?? null),
-    async setBoxes(a, b, areas) {
-      const key = pairKey(a, b);
-      await put("boxes", `${key}.json`, `${JSON.stringify(areas)}\n`);
-      boxes.set(key, areas);
+    boxes: (a, b) => (a === b ? [] : boxes.get(digest([VERSION, a, b]))?.areas ?? null),
+    // What differs, said (change-match.mjs)
+    groups: (a, b) => (a === b ? [] : boxes.get(digest([VERSION, a, b]))?.groups ?? null),
+    async setBoxes(a, b, areas, groups = []) {
+      const key = digest([VERSION, a, b]);
+      await put("boxes", `${key}.json`, `${JSON.stringify({ areas, groups })}\n`);
+      boxes.set(key, { areas, groups });
     },
-    // Only what is used stays: keys of captures, and pairs of pages
-    async sweep(keys, pairs) {
-      const used = { captures: new Set([...keys].map((k) => `${k}.json`)), html: new Set(), assets: new Set(), boxes: new Set(pairs.map(([a, b]) => `${pairKey(a, b)}.json`)), files: new Set() };
+    // The pages each version had (change-routes.mjs)
+    routes: (version) => routes.get(digest([VERSION, version])),
+    async setRoutes(version, list) {
+      const key = digest([VERSION, version]);
+      await put("routes", `${key}.json`, `${JSON.stringify(list)}\n`);
+      routes.set(key, list);
+    },
+    // The rules a change made another (change-code.mjs)
+    rules: (key) => rules.get(key),
+    async setRules(key, list) {
+      await put("rules", `${key}.json`, `${JSON.stringify(list)}\n`);
+      rules.set(key, list);
+    },
+    // Only what is used stays: keys of captures, pairs of pages, versions,
+    // and keys of rules
+    async sweep(keys, pairs, versions, ruled = new Set()) {
+      const used = { captures: new Set([...keys].map((k) => `${k}.json`)), html: new Set(), assets: new Set(), boxes: new Set(pairs.map(([a, b]) => `${digest([VERSION, a, b])}.json`)), files: new Set(), routes: new Set([...versions].map((v) => `${digest([VERSION, v])}.json`)), rules: new Set([...ruled].map((k) => `${k}.json`)) };
       for (const key of keys) {
         const { html, files } = entries.get(key) ?? {};
         if (html) used.html.add(`${html}.gz`);
         if (files) used.files.add(`${files}.json`);
       }
+      used.parts = used.html;
       for (const name of used.html) {
         const text = await readFile(at("html", name)).then(unzip).then(String, () => "");
         for (const [, asset] of text.matchAll(ASSET)) used.assets.add(asset);
@@ -126,6 +143,8 @@ export function createStore(dir) {
       for (const key of [...entries.keys()]) if (!used.captures.has(`${key}.json`)) unfiled(key);
       for (const name of [...lists.keys()]) if (!used.files.has(`${name}.json`)) lists.delete(name);
       for (const key of [...boxes.keys()]) if (!used.boxes.has(`${key}.json`)) boxes.delete(key);
+      for (const key of [...rules.keys()]) if (!ruled.has(key)) rules.delete(key);
+      for (const key of [...routes.keys()]) if (!used.routes.has(`${key}.json`)) routes.delete(key);
     },
   };
 }

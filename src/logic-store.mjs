@@ -3,9 +3,10 @@ import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { stableJson } from "./archive.mjs";
 
-export const behaviorKey = (value) => createHash("sha256").update(stableJson(value)).digest("hex");
+export const logicKey = (value) => createHash("sha256").update(stableJson(value)).digest("hex");
 
-export function behaviorStore(out) {
+export function logicStore(out) {
+  // The folder's name since 0.6.1: outcomes people kept are in it
   const dir = join(out, "behavior");
   const file = (kind, key) => join(dir, kind, `${key}.json`);
   return {

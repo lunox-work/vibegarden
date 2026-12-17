@@ -85,16 +85,18 @@ export function bossOf(shapes) {
   return shapes.granted?.size || flags.some((k) => ADMIN_FLAG.test(k) && FLAG.test(k)) ? "admin" : null;
 }
 
-// who: { journey, role, admin, fuller }. role is what a role field says
-// when it declares no values of its own; fuller turns on the flags no rule
-// below knows (the last way tried)
+// who: { journey, role, admin, fuller, fields }. role is what a role field
+// says when it declares no values of its own; fuller turns on the flags no
+// rule below knows (the last way tried); fields, what the code compares this
+// kind of person by besides a role ({ persona: "client" }, src/people.mjs)
 export function demoWho(journey, journeys, shapes, { fuller = false } = {}) {
   const values = roleValues(shapes), starts = [...(shapes.starts ?? [])].filter(([k]) => isRole(k, shapes)).flatMap(([, v]) => v), role = roleAmong(values, journey, journeys, starts);
   // Whoever runs things: Admin, or a journey named for a role that does
-  const admin = journey === "admin" || (!["member", "guest"].includes(journey) && (bossLike(journey) || (!values.some(bossLike) && values.some((v) => same(v, journey)) && !MEMBERS.some((m) => same(m, journey)))));
-  return { journey, journeys, role: role ?? (admin ? journey : "member"), known: values.length > 0, admin, fuller };
+  const { role: within = null, ...fields } = shapes.people?.get(journey) ?? {}, kind = Object.keys(fields).length > 0;
+  const admin = journey === "admin" || (kind && !!within && adminLike(within)) || (!["member", "guest"].includes(journey) && (bossLike(journey) || (!values.some(bossLike) && values.some((v) => same(v, journey)) && !MEMBERS.some((m) => same(m, journey)))));
+  return { journey, journeys, role: (kind && within) || role || (admin ? journey : "member"), known: values.length > 0, admin, fuller, fields };
 }
-const roleFor = (name, values, who, shapes) => roleAmong(values, who.journey, who.journeys, shapes?.starts?.get(snake(name)) ?? []) ?? (who.admin ? values.find(bossLike) ?? null : null);
+const roleFor = (name, values, who, shapes) => (Object.keys(who.fields ?? {}).length ? values.find((v) => same(v, who.role)) : null) ?? roleAmong(values, who.journey, who.journeys, shapes?.starts?.get(snake(name)) ?? []) ?? (who.admin ? values.find(bossLike) ?? null : null);
 
 // ---- A flag ----
 // Keeps a person out, or sends them off to do something first
@@ -235,7 +237,9 @@ export const TENANT = /^(?:organi[sz]ations?|orgs|workspaces|teams|companies|ten
 // A field's value, or undefined for one that can't be made up ("unknown" and
 // not a person): the app then sees what it sees of a field left out
 export function demoValue(name, type, who, shapes, depth = 0) {
-  const key = snake(name);
+  const key = snake(name), told = who.fields?.[name] ?? who.fields?.[camel(name)];
+  // What makes them the kind of person they are, where this is theirs
+  if (told !== undefined && (type.values?.length ? type.values.includes(told) : who.mine && !who.table && ["string", "unknown"].includes(type.t))) return told;
   if (type.t === "user") return { ...demoUser(who, shapes), ...demoKeys(type.keys ?? {}, who, shapes, depth + 1) };
   if (type.t === "session") return { ...demoSession(who, shapes), ...demoKeys(type.keys ?? {}, who, shapes, depth + 1) };
   if (type.t === "boolean") return demoFlag(name, who);
@@ -274,7 +278,8 @@ export function demoKeys(keys, who, shapes, depth = 0) {
 function claims(who, shapes) {
   const out = {};
   if (who.known || who.admin) out.role = who.role;
-  for (const [key, set] of shapes?.compared ?? []) if (ROLE_KEY.test(key) && key !== "role") { const v = roleAmong([...set].sort(), who.journey, who.journeys); if (v) { out[key] = v; out[camel(key)] = v; } }
+  for (const [name, value] of Object.entries(who.fields ?? {})) out[name] = out[snake(name)] = value;
+  for (const [key, set] of shapes?.compared ?? []) if (ROLE_KEY.test(key) && key !== "role" && !(key in out)) { const v = roleAmong([...set].sort(), who.journey, who.journeys); if (v) { out[key] = v; out[camel(key)] = v; } }
   // Claims of their own on a Firebase token: claims.staff === true
   for (const key of (shapes?.reads?.get("claim") ?? new Map()).keys()) if (!(key in out) && ADMIN_FLAG.test(snake(key))) out[key] = who.admin;
   // A claim named by an address of the app's own (Auth0): https://app.example/roles

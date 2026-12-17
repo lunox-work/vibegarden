@@ -183,12 +183,31 @@ function unwrap(node) {
 }
 
 // A config made by a function, as app builders write it: defineConfig(({ mode })
-// => ({ … })), or a function whose one statement returns the object
+// => ({ … })), or a function that works things out first and ends by
+// returning the object, its one return. Returns { config, body }: body, the
+// function's own statements, where a list it names is looked for
 function returned(node) {
-  if (!node || !(ts.isArrowFunction(node) || ts.isFunctionExpression(node))) return node;
-  if (!ts.isBlock(node.body)) return unwrap(node.body);
-  const [only, ...rest] = node.body.statements;
-  return !rest.length && only && ts.isReturnStatement(only) ? unwrap(only.expression) : null;
+  if (!node || !(ts.isArrowFunction(node) || ts.isFunctionExpression(node))) return { config: node, body: [] };
+  if (!ts.isBlock(node.body)) return { config: unwrap(node.body), body: [] };
+  const statements = node.body.statements, last = statements.at(-1);
+  let returns = 0;
+  const count = (n) => { if (ts.isReturnStatement(n)) returns++; if (!ts.isFunctionLike(n) && !ts.isClassLike(n)) ts.forEachChild(n, count); };
+  ts.forEachChild(node.body, count);
+  return returns === 1 && last && ts.isReturnStatement(last) ? { config: unwrap(last.expression), body: statements } : { config: null, body: [] };
+}
+
+// The list a name stands for: a const declared once with a plain list, in
+// the config function or at the top of the file, never assigned again
+function namedList(name, statements, source) {
+  const found = statements.filter(ts.isVariableStatement).flatMap((s) => [...s.declarationList.declarations].map((d) => ({ d, constant: (s.declarationList.flags & ts.NodeFlags.Const) !== 0 })))
+    .filter(({ d }) => ts.isIdentifier(d.name) && d.name.text === name);
+  if (found.length !== 1 || !found[0].constant) return null;
+  const list = unwrap(found[0].d.initializer);
+  if (!list || !ts.isArrayLiteralExpression(list)) return null;
+  let assigned = false;
+  const look = (n) => { if (ts.isBinaryExpression(n) && n.operatorToken.kind === ts.SyntaxKind.EqualsToken && ts.isIdentifier(n.left) && n.left.text === name) assigned = true; ts.forEachChild(n, look); };
+  look(source);
+  return assigned ? null : list;
 }
 
 function propertiesOf(config, key) {
@@ -199,7 +218,11 @@ function propertiesOf(config, key) {
 }
 
 // vite.config with the import and the plugin, or why it can't be done safely
-export function withVitePlugin(text, file, { preview = false } = {}) {
+export function withVitePlugin(text, file, options = {}) {
+  const edit = vitePluginEdit(text, file, options);
+  return !edit.text || readsAsBefore(text, edit.text, file) ? edit : { reason: "the edit wouldn't leave it readable" };
+}
+function vitePluginEdit(text, file, { preview = false } = {}) {
   const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, file.endsWith("ts") ? ts.ScriptKind.TS : ts.ScriptKind.JS);
   if (source.parseDiagnostics.length) return { reason: "it has a syntax error" };
   const imports = source.statements.filter(ts.isImportDeclaration);
@@ -212,7 +235,8 @@ export function withVitePlugin(text, file, { preview = false } = {}) {
   if (/\brequire\s*\(/.test(text) && !source.statements.some(ts.isImportDeclaration)) return { reason: "it uses require" };
   let config = unwrap(exportedConfig(source));
   if (config && ts.isCallExpression(config) && config.expression.getText(source) === "defineConfig") config = unwrap(config.arguments[0]);
-  config = returned(config);
+  const made = returned(config);
+  config = made.config;
   if (!config || !ts.isObjectLiteralExpression(config) || config.properties.some(ts.isSpreadAssignment)) return { reason: "its exported config isn't a plain object" };
   const properties = propertiesOf(config, "plugins");
   const withImport = (next) => {
@@ -229,10 +253,12 @@ export function withVitePlugin(text, file, { preview = false } = {}) {
     const insert = line >= 0 ? `\n${between.slice(line + 1)}${entry},` : ` ${entry},`;
     return { text: withImport(text.slice(0, open) + insert + text.slice(open)) };
   }
-  if (properties.length !== 1 || !ts.isPropertyAssignment(properties[0])) return { reason: "it needs one plugins list" };
-  let list = unwrap(properties[0].initializer);
+  if (properties.length !== 1 || !(ts.isPropertyAssignment(properties[0]) || ts.isShorthandPropertyAssignment(properties[0]))) return { reason: "it needs one plugins list" };
+  let list = ts.isShorthandPropertyAssignment(properties[0]) ? properties[0].name : unwrap(properties[0].initializer);
   // [react(), mode === "development" && tagger()].filter(Boolean): the list is before .filter
   if (ts.isCallExpression(list) && ts.isPropertyAccessExpression(list.expression) && list.expression.name.text === "filter") list = unwrap(list.expression.expression);
+  // const plugins = [react(), …], then plugins.filter(Boolean): that list
+  if (ts.isIdentifier(list)) list = namedList(list.text, [...made.body, ...source.statements], source) ?? list;
   if (!ts.isArrayLiteralExpression(list)) return { reason: "its plugins aren't a plain list" };
   const last = list.elements.at(-1);
   const at = last ? last.end : list.getStart(source) + 1;
@@ -273,7 +299,8 @@ export function withNextBubble(text, { document = false } = {}) {
   if (bodies !== 1) return { reason: bodies ? "it has more than one </body>" : "it has no </body>" };
   if (document) {
     const out = text.replace(/^([ \t]*)<\/body>/m, (whole, indent) => `${indent}  ${DOCUMENT_BUBBLE}\n${whole}`);
-    return { text: out === text ? text.replace("</body>", `${DOCUMENT_BUBBLE}</body>`) : out };
+    const done = out === text ? text.replace("</body>", `${DOCUMENT_BUBBLE}</body>`) : out;
+    return readsAsBefore(text, done, "_document.tsx") ? { text: done } : { reason: "the edit wouldn't leave it readable" };
   }
   const imported = /^import\s+(\w+)\s+from\s+["']next\/script["'];?[ \t]*$/m.exec(text)?.[1];
   if (!imported && /\bScript\b/.test(text)) return { reason: "it already has something named Script" };
@@ -281,27 +308,44 @@ export function withNextBubble(text, { document = false } = {}) {
   // The element before </body>: on a line of its own when </body> is
   let out = text.replace(/^([ \t]*)<\/body>/m, (whole, indent) => `${indent}  ${nextBubbleElement(name)}\n${whole}`);
   if (out === text) out = text.replace("</body>", `${nextBubbleElement(name)}</body>`);
-  if (imported) return { text: out };
-  // The import after the last import statement, else after a directive
-  // ("use client") or at the top
-  const lines = out.split("\n");
-  let at = -1;
-  for (let i = 0; i < lines.length; i++) {
-    if (!/^import\b/.test(lines[i])) continue;
-    let end = i;
-    while (end < lines.length - 1 && !/["'];?\s*$/.test(lines[end])) end++;
-    at = end;
-    i = end;
+  if (!imported) {
+    // The import on the line after the last import statement, else after
+    // the directives ("use client"), else at the top: where the parser
+    // says they end, so a comment after one is no trouble
+    const source = ts.createSourceFile("layout.tsx", out, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+    const imports = source.statements.filter(ts.isImportDeclaration);
+    const directives = [];
+    for (const st of source.statements) {
+      if (!ts.isExpressionStatement(st) || !ts.isStringLiteral(st.expression)) break;
+      directives.push(st);
+    }
+    const last = imports.at(-1) ?? directives.at(-1);
+    if (!last) out = `${NEXT_BUBBLE_IMPORT}\n${out}`;
+    else {
+      const eol = out.indexOf("\n", last.end);
+      out = eol < 0 ? `${out}\n${NEXT_BUBBLE_IMPORT}` : `${out.slice(0, eol + 1)}${NEXT_BUBBLE_IMPORT}\n${out.slice(eol + 1)}`;
+    }
   }
-  if (at < 0) at = /^\s*["']use [a-z]+["'];?\s*$/.test(lines[0] ?? "") ? 0 : -1;
-  lines.splice(at + 1, 0, NEXT_BUBBLE_IMPORT);
-  return { text: lines.join("\n") };
+  return readsAsBefore(text, out, "layout.tsx") ? { text: out } : { reason: "the edit wouldn't leave it readable" };
+}
+
+// Whether an edit leaves a file that read without a syntax error still so:
+// init never writes one it made unreadable (a file broken already is no worse)
+export function readsAsBefore(before, after, file) {
+  // A .ts file may hold <T> casts, which TSX reads as markup; .js reads JSX
+  const kind = /\.tsx$/.test(file) ? ts.ScriptKind.TSX : /\.[cm]?ts$/.test(file) ? ts.ScriptKind.TS : ts.ScriptKind.JSX;
+  const errors = (text) => ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, kind).parseDiagnostics.length;
+  return errors(before) > 0 || errors(after) === 0;
 }
 
 // Next bundles dependencies in route handlers unless the config opts out:
 // serverExternalPackages, which Next 14 and older call
 // experimental.serverComponentsExternalPackages
-export function withNextExternal(text, file, { legacy = false } = {}) {
+export function withNextExternal(text, file, options = {}) {
+  const next = nextExternalEdit(text, file, options);
+  return next === null || readsAsBefore(text, next, file) ? next : null;
+}
+function nextExternalEdit(text, file, { legacy = false } = {}) {
   const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true);
   let config = unwrap(exportedConfig(source));
   if (source.parseDiagnostics.length || !config || !ts.isObjectLiteralExpression(config) || config.properties.some(ts.isSpreadAssignment)) return null;
@@ -330,6 +374,25 @@ export function withNextExternal(text, file, { legacy = false } = {}) {
   }
   const at = config.getStart(source) + 1;
   return text.slice(0, at) + (legacy ? ` ${key}: ["vibegarden"],` : `\n  ${key}: ["vibegarden"],`) + text.slice(at);
+}
+// next.config's export through withVibegarden, in next dev alone: how the
+// garden sketches pages whose sign-in is checked on the server
+// (src/host/next-config.cjs). Asked for as it is needed, since a deployed
+// app is started without its devDependencies. Null when there is no one
+// export to put it round
+export function withNextStandIn(text, file) {
+  if (text.includes("vibegarden/next/config")) return text;
+  const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true);
+  if (source.parseDiagnostics.length) return null;
+  const exported = source.statements.filter((n) => (ts.isExportAssignment(n) && !n.isExportEquals) || (ts.isExpressionStatement(n) && ts.isBinaryExpression(n.expression) && n.expression.operatorToken.kind === ts.SyntaxKind.EqualsToken && n.expression.left.getText(source) === "module.exports"));
+  if (exported.length !== 1) return null;
+  const value = ts.isExportAssignment(exported[0]) ? exported[0].expression : exported[0].expression.right, from = value.getStart(source), said = text.slice(from, value.end);
+  const through = (name) => `process.env.NODE_ENV === "development" ? async (...args) => (await import("vibegarden/next/config")).withVibegarden(${name})(...args) : ${name}`;
+  if (ts.isIdentifier(value)) return text.slice(0, from) + through(said) + text.slice(value.end);
+  const name = ["nextConfig", "appConfig", "nextAppConfig"].find((n) => !new RegExp(`\\b${n}\\b`).test(text));
+  if (!name) return null;
+  const at = exported[0].getStart(source);
+  return `${text.slice(0, at)}const ${name} = ${said};\n\n${text.slice(at, from)}${through(name)}${text.slice(value.end)}`;
 }
 // The major version of Next the app has: the installed one, else its range
 function nextMajor(dir, range) {
@@ -426,9 +489,12 @@ export async function init(argv, { say = console.log, cwd = process.cwd(), run =
     const config = join(dir, name ?? "next.config.mjs");
     const text = name ? await readFile(config, "utf8") : null;
     const legacy = nextMajor(dir, deps.next) < 15;
-    const next = text === null
+    const external = text === null
       ? (legacy ? 'export default { experimental: { serverComponentsExternalPackages: ["vibegarden"] } };\n' : 'export default { serverExternalPackages: ["vibegarden"] };\n')
       : withNextExternal(text, name, { legacy });
+    // A builder's preview is open to others: nobody is stood in for there.
+    // A config it can't go round is left as it is; the rest still works
+    const next = external === null || preview ? external : withNextStandIn(external, name ?? "next.config.mjs") ?? external;
     if (next === null) {
       say(`Couldn't change ${shown(config)} safely. Changed nothing. Add "vibegarden" to ${legacy ? "experimental.serverComponentsExternalPackages" : "serverExternalPackages"}, then run init again.`);
       return { changed: [] };
@@ -573,7 +639,9 @@ export async function init(argv, { say = console.log, cwd = process.cwd(), run =
     await serves(served.origin);
     return open(url);
   };
-  if (deps.next) say("Start Next.js on loopback with next dev --hostname 127.0.0.1.");
+  // localhost, not 127.0.0.1: Next asks itself at localhost, and a sign-in
+  // in its middleware (Clerk) fails every page on 127.0.0.1
+  if (deps.next) say("Start Next.js on loopback with next dev --hostname localhost.");
   else if (await exists(join(dir, "index.html"))) {
     // The bubble is on the app's own pages, which Vite serves from index.html
     if (await opened(served?.href)) say("Opened your app: the Vibegarden bubble is in its bottom right corner.");

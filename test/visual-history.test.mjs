@@ -1,0 +1,576 @@
+// A page before and after a change, opened from Changes in each journey
+// (src/visual-history.mjs), and the page it opens on
+import assert from "node:assert/strict";
+import { chmod, readdir, readFile } from "node:fs/promises";
+import { join } from "node:path";
+import { test } from "node:test";
+import { launchBrowser } from "../src/browser.mjs";
+import { createPackages, samePackages } from "../src/change-packages.mjs";
+import { addressOf } from "../src/visual-history.mjs";
+import { renderHtml } from "../src/render.mjs";
+import { HOOK, SERVED, main, site, VITE } from "./fixtures/change-site.mjs";
+import { tempFolder } from "./fixtures/folder.mjs";
+import { sampleGraph, withChanges } from "./fixtures/sample-graph.mjs";
+import { terminalEnv } from "../src/change-copy.mjs";
+
+// The way the garden's own pictures of this app opened its pages: its hook
+const hooked = () => ({ ways: () => ["hook", "answers"] });
+
+test("a signed-in user's page opens before and after a change with a demo login, and a visitor's as a visitor", async (t) => {
+  const { open, left } = await site(t, { "src/useAuth.js": HOOK, "src/main.js": main("Old") }, { "src/main.js": main("New") }, hooked);
+
+  for (const path of ["/", "/account"]) {
+    const { before, after, boxes } = await open(path, "member");
+    assert.match(before.html ?? before.reason, /<h1[^>]*>Old<\/h1>/);
+    assert.match(after.html ?? after.reason, /<h1[^>]*>New<\/h1>/);
+    assert.match(after.html, /someone@example\.test/);
+    assert.deepEqual([before.as, after.as], ["demo", "demo"]);
+    assert.ok(boxes.length, "the new heading is outlined");
+  }
+
+  const home = await open("/", "guest");
+  assert.match(home.after.html ?? home.after.reason, /Nobody/);
+  assert.equal(home.after.as, undefined);
+  // Sent on by the app's own code, after the page loaded
+  const account = await open("/account", "guest");
+  assert.equal(account.after.reason, "This version sent the browser to /login.");
+  assert.deepEqual(await left(), []);
+});
+
+test("a revision from before the app had its sign-in hook opens all the same, both sides in one way", async (t) => {
+  const { open } = await site(t, { "src/main.js": main("Old", false) }, { "src/useAuth.js": HOOK, "src/main.js": main("New") }, hooked);
+  const { before, after } = await open("/", "member");
+  assert.match(before.html ?? before.reason, /Nobody/);
+  assert.match(after.html ?? after.reason, /someone@example\.test/);
+  assert.deepEqual([before.as, after.as], ["demo", "demo"]);
+});
+
+test("an app whose own server checks the sign-in opens before and after a change run with made-up settings, with none of the app's own", async (t) => {
+  const app = { "package.json": { scripts: { dev: "vite" }, dependencies: { "@supabase/ssr": "0", "@supabase/supabase-js": "2" }, devDependencies: { vite: "5" } }, ".gitignore": "node_modules\n.env\n",
+    "node_modules/.bin/vite": SERVED, "src/server.js": "export const url = process.env.SUPABASE_URL, key = process.env.SECRET_KEY;", ".env": "SUPABASE_URL=http://127.0.0.1:9\nSECRET_KEY=the-real-one\n", "heading.txt": "Old" };
+  let ways = ["answers"];
+  const { open, repo, left } = await site(t, app, { "heading.txt": "New" }, () => ({ ways: () => ways }));
+  // Nobody asked for a copy: the app's own server knows no such user
+  assert.deepEqual((await open("/account", "member")).after, { as: "demo", reason: "This version sent the browser to /login.", signin: true });
+  ways = ["copy"];
+  const { before, after, boxes } = await open("/account", "member");
+  assert.match(before.html ?? before.reason, /<h1[^>]*>Old<\/h1>/);
+  assert.match(after.html ?? after.reason, /<h1[^>]*>New<\/h1>.*someone@example\.test.*no settings file/s);
+  assert.doesNotMatch(after.html, /the-real-one/);
+  assert.ok(boxes.length);
+  assert.match(await readFile(join(repo, ".env"), "utf8"), /the-real-one/, "the app's own file stays");
+  assert.deepEqual(await left(), []);
+});
+
+test("a version that stops on an error says it showed a blank page, never that nothing changed", async (t) => {
+  const { open } = await site(t, { "src/main.js": 'throw new Error("No key");' }, { "src/main.js": 'throw new Error("Still no key");' });
+  const { before, after, boxes } = await open("/", "guest");
+  assert.deepEqual([before.reason, after.reason, boxes], ["This version showed a blank page.", "This version showed a blank page.", null]);
+});
+
+test("only a page with something to outline has a before and after, however far down it is", async (t) => {
+  const page = (more) => `const tall = location.pathname === "/orders" ? "${more}" : "";
+document.body.innerHTML = '<h1 data-line="' + ${JSON.stringify(more)}.length + '">Same</h1><div style="height:2000px"></div><p>' + tall + "</p>";`;
+  const { open, api } = await site(t, { "src/main.js": page("Old") }, { "src/main.js": page("Brand new") });
+  const orders = await open("/orders", "guest");
+  assert.equal(orders.alike, undefined);
+  assert.ok(orders.after.height > 2000);
+  assert.ok(orders.boxes.length && orders.boxes.every((b) => b.y > 800), "outlined below the first screen");
+  // Its code changed, and its HTML, and nothing a person sees
+  const home = await open("/", "guest");
+  assert.notEqual(home.before.html, home.after.html);
+  assert.deepEqual([home.alike, home.boxes], ["same", []]);
+  await api.index({ roles: [{ name: "guest" }], nodes: ["/", "/orders"].map((path) => ({ type: "page", role: "guest", path })) });
+  assert.deepEqual(api.comparisons.pages, { c: { guest: { "/": "same", "/orders": "ready" } } });
+});
+
+test("a list read through POST is compared once settings.reads lets it through, and until then isn't said to be the same", async (t) => {
+  const { createServer } = await import("node:http"), asked = [];
+  const backend = createServer((req, res) => {
+    asked.push(`${req.method} ${req.url}`);
+    res.writeHead(200, { "access-control-allow-origin": "*", "content-type": "application/json" });
+    res.end('["One"]');
+  }).listen(0, "127.0.0.1");
+  await new Promise((done) => backend.once("listening", done));
+  t.after(() => backend.close());
+  const list = (word) => `const list = await fetch("http://127.0.0.1:${backend.address().port}/rpc/list", { method: "POST" }).then((r) => r.json(), () => null);
+document.body.innerHTML = list ? "<h1>${word} " + list[0] + "</h1>" : "<h1>Couldn't load</h1>";`;
+  let reads = [];
+  const { open } = await site(t, { "src/main.js": list("Old") }, { "src/main.js": list("New") }, () => ({ reads: () => reads }));
+  assert.equal((await open("/", "guest")).alike, "unsure");
+  assert.deepEqual(asked, [], "nothing that may save is sent");
+  reads = ["POST /rpc/list"];
+  const { after, boxes, alike } = await open("/", "guest");
+  assert.match(after.html, /New One/);
+  assert.ok(boxes.length);
+  assert.equal(alike, undefined);
+});
+
+test("the app's untracked .env files are there for an old version", async (t) => {
+  const show = 'document.body.textContent = "Key " + await (await fetch("/.env.js")).text();';
+  const { open } = await site(t, { ".gitignore": "node_modules\n.env.js\n", ".env.js": "from the app", "src/main.js": show }, { "src/main.js": show + "\n" });
+  const { after } = await open("/", "guest");
+  assert.match(after.html ?? after.reason, /Key from the app/);
+});
+
+test("a pattern's page opens at an address any journey has for it, its own first", () => {
+  const page = (role, path, more) => ({ type: "page", role, path, ...more });
+  const seen = (at) => ({ evidence: [{ kind: "source" }, { kind: "browser", url: `http://127.0.0.1:1${at}` }] });
+  const roles = [{ name: "guest" }, { name: "member" }, { name: "admin" }];
+  const graph = { roles, nodes: [page("guest", "/blog/:slug"), page("member", "/blog/:slug", seen("/blog/m")), page("admin", "/blog/:slug", { sketch: { url: "http://127.0.0.1:1/blog/a" } }),
+    page("guest", "/posts/:id"), page("admin", "/posts/:id", { sketch: { url: "http://127.0.0.1:1/posts/1" } }), page("guest", "/none/:id")] };
+  assert.deepEqual([["/blog/:slug", "member"], ["/blog/:slug", "guest"], ["/blog/:slug", "admin"], ["/posts/:id", "guest"], ["/none/:id", "guest"], ["/about", "guest"]].map(([path, role]) => addressOf(graph, path, role)),
+    ["/blog/m", "/blog/m", "/blog/m", "/posts/1", "/none/:id", "/about"]);
+});
+
+// npm as far as a version needs it: "ci" puts in the vite the lockfile names,
+// and refuses one that isn't in step with package.json, as npm does
+const NPM = `#!/usr/bin/env node
+const fs = require("node:fs"), { spawnSync } = require("node:child_process"), [, , command, ...args] = process.argv;
+if (command === "ci") {
+  const lock = JSON.parse(fs.readFileSync("package-lock.json", "utf8")), pkg = JSON.parse(fs.readFileSync("package.json", "utf8"));
+  fs.appendFileSync(process.env.TEST_NPM_LOG, JSON.stringify({ args, vite: lock.vite }) + "\\n");
+  if (lock.vite !== pkg.devDependencies.vite) { console.error("npm error code EUSAGE"); process.exit(1); }
+  fs.mkdirSync("node_modules/.bin", { recursive: true });
+  fs.writeFileSync("node_modules/vite.js", "window.VITE = " + JSON.stringify(lock.vite));
+  fs.writeFileSync("node_modules/.bin/vite", process.env.TEST_VITE, { mode: 0o755 });
+} else process.exit(spawnSync("node_modules/.bin/vite", args.slice(args.indexOf("--") + 1), { stdio: "inherit" }).status ?? 1);
+`;
+const withVite = (vite, lock = vite) => ({ "package.json": JSON.stringify({ scripts: { dev: "vite" }, devDependencies: { vite } }), "package-lock.json": JSON.stringify({ vite: lock }) });
+
+test("an old version's own packages are installed unless turned off, once, with no script run, and cleared after", async (t) => {
+  const bin = await tempFolder(t, "fake-npm", { npm: NPM }), log = join(bin, "log");
+  await chmod(join(bin, "npm"), 0o755);
+  const was = { PATH: process.env.PATH, TEST_NPM_LOG: process.env.TEST_NPM_LOG, TEST_VITE: process.env.TEST_VITE };
+  Object.assign(process.env, { PATH: `${bin}:${was.PATH}`, TEST_NPM_LOG: log, TEST_VITE: VITE });
+  t.after(() => { for (const [k, v] of Object.entries(was)) if (v === undefined) delete process.env[k]; else process.env[k] = v; });
+  const page = { "src/main.js": 'await import("/node_modules/vite.js"); document.body.textContent = "Vite " + window.VITE;', "node_modules/vite.js": 'window.VITE = "now"' };
+  const make = async (before, installs) => {
+    const out = await tempFolder(t, "old-packages", {});
+    const made = await site(t, { ...page, ...before }, withVite("5"), () => ({ out, find: async (id) => (id === "inside" ? { ...made.entry, id } : null), packages: installs ? createPackages(out) : null }));
+    return { out, ...made };
+  };
+
+  const off = await (await make(withVite("4"), false)).open("/", "guest");
+  assert.equal(off.before.reason, "This revision uses different dependencies.");
+  assert.match(off.after.html ?? off.after.reason, /Vite now/);
+
+  const on = await make(withVite("4"), true);
+  for (const path of ["/", "/orders"]) {
+    const { before, after } = await on.open(path, "guest");
+    assert.match(before.html ?? before.reason, /Vite 4/);
+    assert.match(after.html ?? after.reason, /Vite now/);
+  }
+  const ran = (await readFile(log, "utf8")).trim().split("\n").map((line) => JSON.parse(line));
+  assert.deepEqual(ran.map((r) => r.vite), ["4"], "one install for both pages");
+  assert.ok(ran[0].args.includes("--ignore-scripts"));
+  assert.equal((await readdir(join(on.out, "packages"))).length, 1);
+  await on.api.index({ roles: [{ name: "guest" }], nodes: [{ type: "page", role: "guest", path: "/" }] });
+  assert.deepEqual(await readdir(join(on.out, "packages")), [], "gone once every page is kept");
+
+  // One only a page's own history has, which the index never takes: installed
+  // for as it is opened, with no click, and the page is told why it waits
+  const alone = await make(withVite("4"), true), graph = { nodes: [], roles: [{ name: "guest" }] };
+  const ask = async () => {
+    const parts = [];
+    await alone.api.compare({ header: alone.api.token, search: new URLSearchParams({ id: "inside", path: "/", role: "guest" }), graph, onPart: (part) => parts.push(part) });
+    return { before: parts.find((part) => part.before)?.before, told: parts.filter((part) => part.installing).length };
+  };
+  const first = await ask(), again = await ask();
+  assert.match(first.before?.html ?? "", /Vite 4/);
+  assert.deepEqual([first.told, again.told], [1, 0], "said once, and not for one that is kept");
+
+  const unlike = await make(withVite("4", "3"), true);
+  assert.equal((await unlike.open("/", "guest")).before.reason, "This revision’s lockfile doesn’t match its package.json.");
+});
+
+test("a commit that is only on a page's own history opens too; one nobody waits for any more never starts", async (t) => {
+  const { api, entry, open } = await site(t, { "src/main.js": main("Old", false) }, { "src/main.js": main("New", false) }, () => ({ find: async (id) => (id === "inside" ? { ...entry, id } : null) }));
+  const graph = { nodes: [], roles: [{ name: "guest" }] };
+  const ask = (id, more) => api.compare({ header: api.token, search: new URLSearchParams({ id, path: "/", role: "guest" }), graph, ...more });
+  assert.equal((await ask("nowhere")).status, 404);
+  const left = await ask("inside", { gone: () => true });
+  assert.equal(left.body.after.html, undefined, "nothing was started for it");
+  assert.match((await ask("inside")).body.after.html ?? "", /New/);
+  assert.match((await open("/", "guest")).after.html ?? "", /New/);
+});
+
+test("a version whose predev stops it starts without it", async (t) => {
+  const { open } = await site(t, { "package.json": { scripts: { predev: "node -e \"process.exit(1)\"", dev: "vite" }, devDependencies: { vite: "5" } }, "src/main.js": main("Old", false) }, { "src/main.js": main("New", false) });
+  const { before, after } = await open("/", "guest");
+  assert.match(before.html ?? before.reason, /Old/);
+  assert.match(after.html ?? after.reason, /New/);
+});
+
+test("a lockfile of a manager that didn't install the app's packages may differ, while the app asks for the same ones", async (t) => {
+  const pkg = (deps, more) => ({ dependencies: deps, ...more });
+  const now = await tempFolder(t, "same-now", { "package.json": pkg({ a: "1" }), "package-lock.json": "{}", "bun.lock": "new", "node_modules/.package-lock.json": "{}" });
+  const then = (files) => tempFolder(t, "same-then", { "package-lock.json": "{}", "bun.lock": "old", ...files });
+  assert.equal(await samePackages(now, await then({ "package.json": pkg({ a: "1" }, { name: "renamed" }) })), true);
+  assert.equal(await samePackages(now, await then({ "package.json": pkg({ a: "2" }) })), false);
+  assert.equal(await samePackages(now, await then({ "package.json": pkg({ a: "1" }), "package-lock.json": '{"b":1}' })), false);
+});
+
+// No hook to answer: the app reads its session itself, so only a real
+// sign-in opens the page
+const session = (heading) => `const who = localStorage.getItem("k7");
+if (location.pathname !== "/" && location.pathname !== "/login" && !who) location.replace("/login");
+else document.body.innerHTML = location.pathname === "/login" ? '<input type="password">' : "<h1>${heading}</h1><p>" + (who ?? "Nobody") + '</p><input type="hidden" value="csrf-1">';
+`;
+
+test("comparisons a sign-in stopped open again by themselves once one is saved, every one of them", async (t) => {
+  let held = null;
+  const told = [];
+  const { open, api } = await site(t, { "src/main.js": session("Old") }, { "src/main.js": session("New") },
+    (it) => ({ signin: async (who) => (who === "member" ? held : null), push: () => told.push(structuredClone(it().state)) }));
+
+  for (const path of ["/account", "/orders"]) {
+    const { before, after } = await open(path, "member");
+    assert.deepEqual(after, { as: "demo", reason: "This version sent the browser to /login.", signin: true });
+    assert.equal(before.signin, true);
+  }
+  // A visitor is sent there by the app as built
+  assert.equal((await open("/account", "guest")).after.as, undefined);
+
+  // A sign-in that doesn't get in: tried once, and said
+  held = { cookies: [], storage: [{ name: "other", value: "x" }] };
+  await api.signedIn();
+  assert.deepEqual((await open("/account", "member")).after, { as: "signin", reason: "This version sent the browser to /login.", signin: true });
+  told.length = 0;
+  await api.signedIn();
+  assert.equal(told.length, 0, "the same sign-in isn't tried twice");
+
+  held = { cookies: [{ name: "sid", value: "1", httpOnly: true }], storage: [{ name: "k7", value: "Sam" }] };
+  await api.signedIn();
+  assert.deepEqual(told.map((s) => [s.done, s.total]), [[0, 2], [1, 2], [2, 2]]);
+  assert.deepEqual(told.at(-1).opened.map((o) => o.path), ["/account", "/orders"]);
+  assert.equal(api.state, null);
+  for (const path of ["/account", "/orders"]) {
+    const asked = Date.now(), { before, after, boxes } = await open(path, "member");
+    assert.ok(Date.now() - asked < 500, "opened already");
+    assert.match(before.html ?? before.reason, /<h1[^>]*>Old<\/h1>/);
+    assert.match(after.html ?? after.reason, /<h1[^>]*>New<\/h1>.*Sam/s);
+    assert.deepEqual([before.as, after.as], ["signin", "signin"]);
+    assert.doesNotMatch(after.html, /csrf-1/);
+    assert.ok(boxes.length);
+  }
+  assert.doesNotMatch((await open("/", "guest")).after.html, /Sam/, "never a visitor's");
+});
+
+// ---------- The page it opens on ----------
+async function viewer(t, answers, comparisons, { changes, live, demo = null } = {}) {
+  const sample = withChanges(sampleGraph()), graph = changes ? { ...sample, changes } : sample;
+  if (demo) graph.roles.find((r) => r.name === "member").demo = demo;
+  const browser = await launchBrowser();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  const asked = { visual: 0, mend: [], first: [] };
+  await page.route("http://garden.test/**", async (route) => {
+    const url = new URL(route.request().url());
+    if (url.searchParams.has("first")) { asked.first.push(Object.fromEntries(url.searchParams)); return route.fulfill({ json: {} }); }
+    if (url.pathname === "/visual") { asked.visual++; asked.change = Object.fromEntries(url.searchParams); return route.fulfill({ json: answers(asked.visual, url.searchParams) }); }
+    if (url.pathname === "/mend/signin" || url.pathname === "/mend/demo") { asked.mend.push(route.request().postDataJSON()); return route.fulfill({ status: 202, json: { ok: true } }); }
+    return url.pathname === "/" ? route.fulfill({ contentType: "text/html", body: renderHtml(graph, { testHooks: true, live: { visual: { url: "/visual", token: "c", ...(comparisons ? { comparisons } : {}) }, mend: { url: "/mend/", header: "x-mend", token: "m" }, ...live } }) }) : route.fulfill({ status: 404 });
+  });
+  await page.goto("http://garden.test/");
+  return { page, asked };
+}
+const openFirst = async (page, role) => {
+  await page.evaluate((r) => vibegardenTest.setRole(r), role);
+  if (!(await page.locator("#changesPanel").evaluate((p) => p.classList.contains("open")))) await page.locator("#changesToggle").click();
+  await page.locator("#changesList button.change-chip:not(.change-more)").last().click();
+  return page.locator(".changed-page");
+};
+const stopped = (as) => { const side = { ...(as ? { as } : {}), reason: "This version sent the browser to /login.", signin: true }; return { viewport: { width: 1280, height: 800 }, before: side, after: side, boxes: null }; };
+const shown = { viewport: { width: 1280, height: 800 }, before: { as: "signin", html: "<p>Old" }, after: { as: "signin", html: "<p>New" }, boxes: [] };
+
+test("a changed page stopped at a sign-in offers one, says how it goes, and shows itself once opened again", async (t) => {
+  const { page, asked } = await viewer(t, (n) => (n === 1 ? stopped("visitor") : shown));
+  const frame = await openFirst(page, "member");
+  await frame.getByRole("button", { name: "Sign in", exact: true }).click();
+  await page.waitForFunction(() => /Chrome window/.test(document.querySelector(".changed-say").textContent));
+  assert.equal(asked.mend[0].who, "member");
+  const change = asked.change;
+  assert.equal(change.role, "member");
+  const say = (visual) => page.evaluate((s) => vibegardenTest.receive({ stage: null, notice: null, visual: s }), visual);
+  await say({ done: 0, total: 2, opened: [], waiting: [change] });
+  assert.match(await frame.locator(".changed-say").textContent(), /0 of 2/);
+  assert.equal(asked.visual, 1);
+  await say({ done: 1, total: 2, opened: [change], waiting: [] });
+  await frame.getByText("No visible changes in this view.").waitFor();
+  assert.equal(await frame.locator(".changed-do").count(), 0);
+  assert.equal(await frame.getByText(/^Opened with Member’s sign-in\.$/).count(), 2);
+});
+
+test("a changed page its app's own server keeps shut offers a demo login as well, made in a copy", async (t) => {
+  const { page, asked } = await viewer(t, (n) => (n === 1 ? stopped("demo") : shown), null, { demo: { state: "copy", opened: 0, of: 4 } });
+  const frame = await openFirst(page, "member");
+  await frame.getByRole("button", { name: "Sign in", exact: true }).waitFor();
+  await frame.getByRole("button", { name: "Make a demo login" }).click();
+  await page.waitForFunction(() => /private copy of your app is running/.test(document.querySelector(".changed-say").textContent));
+  assert.deepEqual(asked.mend, [{ who: "member", on: true }]);
+});
+
+// What the host says of every change but those named: before and after ready
+const readyBut = (changes, roles, { coming = [], none = [], going = true } = {}) => ({ going, pages: Object.fromEntries(changes.filter((c) => !coming.includes(c.id)).map((c) => [c.id,
+  Object.fromEntries(roles.map((r) => [r.name, Object.fromEntries([...(c.pages ?? []), ...(c.pagesBehind ?? [])].filter((p) => !coming.includes(`${c.id} ${p}`)).map((p) => [p, none.includes(c.id) ? "none" : "ready"]))]))])) });
+
+test("Changes shows what can be opened, from the newest back, keeps the place of the rest, and stays where it is read", async (t) => {
+  const { changes, roles } = withChanges(sampleGraph()), paged = changes.filter((c) => c.pages?.length).map((c) => c.id);
+  const { page, asked } = await viewer(t, () => shown, { going: true, pages: {} });
+  const say = (how) => page.evaluate((comparisons) => vibegardenTest.receive({ stage: null, notice: null, comparisons }), readyBut(changes, roles, how));
+  const rows = () => page.locator("#changesList .change").evaluateAll((all) => all.map((li) => li.dataset.id));
+  const coming = () => page.locator("#changesList .change-coming").evaluateAll((all) => all.map((li) => li.dataset.id));
+  const buttons = page.locator("#changesList button.change-chip"), loader = page.locator("#changesOlder");
+  // Nothing to open: no words of a change and no button, only its place
+  assert.equal(await buttons.count(), 0);
+  assert.equal(await page.locator("#changesList .change-coming").first().innerText(), "");
+  assert.deepEqual(await coming(), paged.slice(0, 3).reverse());
+  assert.equal(await page.locator("#changesHint").innerText(), "Getting your latest changes ready…");
+  // The newest two are in: shown at the foot, over them the next few
+  await say({ coming: paged.slice(2) });
+  assert.deepEqual((await rows()).filter((id) => paged.includes(id)), [paged[1], paged[0]]);
+  assert.deepEqual(await coming(), paged.slice(2, 5).reverse());
+  assert.equal(await page.locator("#changesHint").innerText(), "Click a page to see it before and after.");
+  const scroller = page.locator("#changesPanel .panel-body"), gap = () => scroller.evaluate((s) => Math.round(s.scrollHeight - s.scrollTop - s.clientHeight));
+  await page.waitForTimeout(100);
+  assert.ok(await gap() <= 1, "at the newest");
+  // The host hears which are on screen, the awaited ones too
+  assert.ok(asked.first.at(-1).first.split(",").includes(paged[0]));
+  // Read from the top: older ones come in over it and nothing read moves
+  await scroller.evaluate((s) => { s.scrollTop = 0; });
+  await page.waitForTimeout(50);
+  assert.equal(await loader.innerText(), "Loading history…");
+  const inView = () => page.evaluate(() => { const top = document.querySelector("#changesPanel .panel-body").getBoundingClientRect().top; const li = [...document.querySelectorAll("#changesList .change")].find((x) => x.getBoundingClientRect().bottom > top); return [li.dataset.id, li.getBoundingClientRect().top]; });
+  const topOf = (id) => page.evaluate((id) => [...document.querySelectorAll("#changesList .change")].find((li) => li.dataset.id === id).getBoundingClientRect().top, id);
+  // A page of a change still on its way is a place too, after those that are in
+  const two = changes.find((c) => new Set([...(c.pages ?? []), ...(c.pagesBehind ?? [])]).size > 1 && paged.indexOf(c.id) === 2);
+  await say({ coming: [...paged.slice(3), `${two.id} ${two.pages[0]}`] });
+  const row = page.locator(`#changesList .change[data-id="${two.id}"]`);
+  assert.equal(await row.locator("button.change-chip").count(), 1);
+  assert.equal(await row.locator(".coming-chip").count(), 1);
+  // One with no before and after has nothing to show: it leaves the list
+  const [read, before] = await inView();
+  await say({ none: [paged[3]], going: false });
+  assert.ok(Math.abs(await topOf(read) - before) < 2, "what is read stays");
+  // So do a question and a prompt no page shows, never listed
+  assert.deepEqual(await rows(), paged.filter((id) => id !== paged[3]).reverse());
+  assert.equal(await loader.isVisible(), false);
+  assert.deepEqual(await coming(), []);
+  assert.equal(await page.locator(".coming").count(), 0);
+});
+
+test("a page with nothing to outline is left out of its change, and one that changed for another user opens as them", async (t) => {
+  const { changes, roles } = withChanges(sampleGraph()), paged = changes.filter((c) => c.pages?.length);
+  const [first, second] = paged, all = readyBut(changes, roles, { going: false });
+  for (const at of Object.values(all.pages[first.id])) for (const path of Object.keys(at)) at[path] = "same";
+  const two = paged.find((c) => c !== first && new Set([...c.pages, ...(c.pagesBehind ?? [])]).size > 1);
+  for (const at of Object.values(all.pages[two.id])) at[two.pages[0]] = "unsure";
+  const { page } = await viewer(t, () => ({ ...shown, alike: "same" }), all);
+  if (!(await page.locator("#changesPanel").evaluate((p) => p.classList.contains("open")))) await page.locator("#changesToggle").click();
+  const row = (c) => page.locator(`#changesList .change[data-id="${c.id}"]`);
+  assert.equal(await row(first).count(), 0, "a change with no page left isn't listed");
+  assert.equal(await row(two).locator(".change-chip").count(), new Set([...two.pages, ...(two.pagesBehind ?? [])]).size - 1);
+  await row(two).locator(".change-head").click();
+  assert.match(await row(two).locator(".change-body .change-alike").innerText(), /^1 page uses this code and shows no visible change\. Some of it couldn’t be seen/);
+
+  const role = await page.evaluate(() => vibegardenTest.role), path = second.pages[0];
+  const other = withChanges(sampleGraph()).nodes.find((n) => n.type === "page" && n.path === path && n.role !== role).role;
+  for (const [name, at] of Object.entries(all.pages[second.id])) at[path] = name === other ? "ready" : "same";
+  await page.evaluate((comparisons) => vibegardenTest.receive({ stage: null, notice: null, comparisons }), all);
+  await row(second).locator("button.change-chip").first().click();
+  assert.equal(await page.evaluate(() => vibegardenTest.role), other);
+  // Known only once it was opened: the page alone, no before and after
+  await page.locator(".changed-page").getByText("No visible changes: this page looks the same before and after.").waitFor();
+  assert.equal(await page.locator(".changed-side").count(), 1);
+});
+
+test("a change no page shows is listed once an example of it comes out otherwise, and not where it comes out the same", async (t) => {
+  const { changes, roles } = withChanges(sampleGraph()), [a, b, c] = changes.filter((c) => c.pages?.length);
+  const item = (key) => [{ id: "quote", title: "Quote", key }];
+  const { page } = await viewer(t, () => shown, null, { changes: changes.map((x) => ({ ...x, ...(x === a ? { logic: item("a") } : x === b ? { logic: item("b") } : {}) })), live: { logic: { url: "/logic", token: "b" } } });
+  const say = (how) => page.evaluate((comparisons) => vibegardenTest.receive({ stage: null, notice: null, comparisons }), { ...readyBut(changes, roles, { none: [a.id, b.id], going: false }), logic: how });
+  const row = (x, cls = ".change") => page.locator(`#changesList ${cls}[data-id="${x.id}"]`);
+  await say({ going: true, states: {} });
+  assert.deepEqual([await row(a, ".change-coming").count(), await row(b, ".change-coming").count(), await row(c).count()], [1, 1, 1]);
+  await say({ going: false, states: { a: "changed", b: "same" } });
+  assert.deepEqual(await row(a).locator(".change-chip").allInnerTexts(), ["Behaviour"]);
+  assert.equal(await row(b).count(), 0);
+  assert.equal(await page.locator(".change-coming").count(), 0);
+});
+
+test("a page that came or went with a change says so on its button and over its frames, and a removed one opens from Changes alone", async (t) => {
+  const { changes, roles } = withChanges(sampleGraph()), [first, second] = changes.filter((c) => c.pages?.length), all = readyBut(changes, roles, { going: false });
+  const path = first.pages[0], blank = (reason) => ({ reason, absent: true });
+  // New for everyone, and only a signed-in user gets in
+  for (const [name, at] of Object.entries(all.pages[first.id])) at[path] = name === "guest" ? "none" : "new";
+  for (const at of Object.values(all.pages[second.id])) at["/old-plans"] = "gone";
+  const { page, asked } = await viewer(t, (n, query) => (query.get("path") === path
+    ? { ...shown, kind: "new", before: blank("Didn’t exist yet"), boxes: null } : { ...shown, kind: "gone", before: { html: "<p>Old" }, after: blank("No longer a page"), boxes: null }), all);
+  await page.evaluate(() => vibegardenTest.setRole("guest"));
+  if (!(await page.locator("#changesPanel").evaluate((p) => p.classList.contains("open")))) await page.locator("#changesToggle").click();
+  const row = (c) => page.locator(`#changesList .change[data-id="${c.id}"]`), frame = page.locator(".changed-page");
+  await row(second).getByRole("button", { name: "/old-plans, page removed: see before and after" }).click();
+  await frame.getByText("Page removed", { exact: true }).waitFor();
+  assert.equal(await frame.locator(".changed-side").last().locator(".absent").innerText(), "No longer a page");
+  assert.equal(await frame.locator("iframe").count(), 1);
+  assert.deepEqual(asked.change, { id: second.id, path: "/old-plans", role: "guest" });
+  assert.equal(await page.locator("#replayTitle").innerText(), "/old-plans");
+  // A newer tree doesn't have it either, and it stays open
+  await page.evaluate((graph) => vibegardenTest.receive({ stage: null, notice: null, graph }), { ...withChanges(sampleGraph()), firstCommitDate: "2026-11-19" });
+  assert.equal(await frame.count(), 1);
+  await page.goBack();
+  await page.waitForFunction(() => document.querySelector(".app").dataset.mode === "tree");
+
+  await row(first).getByRole("button", { name: /, new page: see before and after$/ }).first().click();
+  await frame.getByText("New page", { exact: true }).waitFor();
+  assert.equal(await frame.locator(".changed-side").first().locator(".absent").innerText(), "Didn’t exist yet");
+  assert.equal(await page.evaluate(() => vibegardenTest.role), "member");
+});
+
+test("a long page shows whole, beside the other, and opens at the first place it changed", async (t) => {
+  const tall = { ...shown, before: { html: "<p>Old", height: 4000 }, after: { html: "<p>New", height: 4200 }, boxes: [{ x: 8, y: 3000, w: 80, h: 24 }] };
+  const { page } = await viewer(t, () => tall);
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  const frame = await openFirst(page, "guest");
+  await page.waitForFunction(() => document.querySelector(".changed-page")?.scrollTop > 0);
+  const [before, after] = await frame.locator(".changed-window").evaluateAll((all) => all.map((w) => { const r = w.getBoundingClientRect(); return { left: r.left, right: r.right, ratio: r.height / r.width }; }));
+  assert.ok(before.right < after.left && after.right < 1440, "side by side");
+  assert.ok(Math.abs(before.ratio - 4000 / 1280) < 0.01 && Math.abs(after.ratio - 4200 / 1280) < 0.01);
+  const [mark, pane] = [await frame.locator(".changed-mark").first().boundingBox(), await frame.boundingBox()];
+  assert.ok(mark.y > pane.y && mark.y + mark.height < pane.y + pane.height, "in view");
+});
+
+test("the last change's message waits for a change that can be opened", async (t) => {
+  const { changes, roles } = withChanges(sampleGraph()), paged = changes.filter((c) => c.pages?.length).map((c) => c.id);
+  const { page } = await viewer(t, () => shown, { going: true, pages: {} });
+  await page.locator("#changesToggle").click();
+  const message = page.locator("#lastChange");
+  assert.equal(await message.isVisible(), false);
+  await page.evaluate((comparisons) => vibegardenTest.receive({ stage: null, notice: null, comparisons }), readyBut(changes, roles, { coming: [paged[0]] }));
+  assert.match(await message.innerText(), /Sign up/);
+  await page.evaluate((comparisons) => vibegardenTest.receive({ stage: null, notice: null, comparisons }), readyBut(changes, roles));
+  assert.match(await message.innerText(), /Pricing/);
+});
+
+test("a visitor sent to sign in is offered the page as its user; a sign-in that doesn't get in, another", async (t) => {
+  const { page } = await viewer(t, (n, query) => stopped(query.get("role") === "guest" ? null : "signin"));
+  const frame = await openFirst(page, "guest");
+  await frame.getByRole("button", { name: "Open as Member" }).click();
+  await frame.getByRole("button", { name: "Sign in again" }).waitFor();
+  assert.equal(await page.evaluate(() => vibegardenTest.role), "member");
+});
+
+// Three containers, one with more lines than it shows at first
+const GROUPS = [
+  { name: "Page", before: [0, 0, 1280, 3000], after: [0, 0, 1280, 3000], lines: [{ text: "Background colour changed", before: [[0, 0, 1280, 3000]], after: [[0, 0, 1280, 3000]] }] },
+  { name: "Plans", before: [100, 100, 600, 400], after: [100, 100, 600, 400], lines: [
+    { text: "“Trial” removed", before: [[120, 120, 200, 30]], after: [] }, { text: "Button “Buy” added", before: [], after: [[120, 2400, 200, 40]] },
+    ...["One", "Two", "Three", "Four", "Five", "Six"].map((name, i) => ({ text: `Text “${name}” moved up`, before: [[120, 160 + i * 20, 200, 20]], after: [[120, 180 + i * 20, 200, 20]] })),
+  ] },
+  ...Array.from({ length: 7 }, (_, i) => ({ name: `Card ${i}`, before: [0, 600, 100, 100], after: [0, 600, 100, 100], lines: [{ text: "Colour changed", before: [[0, 600, 100, 100]], after: [[0, 600, 100, 100]] }] })),
+];
+
+test("what changed stands in lines over the two pages, and a line lights its own places and goes to them", async (t) => {
+  const side = { as: "demo", html: "<p>Page", height: 3000 };
+  const { page } = await viewer(t, () => ({ viewport: { width: 1280, height: 800 }, before: side, after: side, boxes: [{ x: 120, y: 120, w: 200, h: 30 }], groups: GROUPS, kind: "changed" }));
+  const frame = await openFirst(page, "guest"), said = frame.locator(".changed-said");
+  await frame.getByText("Click a change to go to it.").waitFor();
+  assert.deepEqual((await said.locator("h3").allInnerTexts()).slice(0, 3), ["Page", "Plans", "Card 0"]);
+  assert.equal(await said.locator("section").count(), 6);
+  // Removed on Before alone, added on After alone
+  const marks = (which, text) => frame.locator(".changed-side").nth(which).locator(`.changed-mark[data-said="${text}"]`).count();
+  assert.deepEqual([await marks(0, "1.0"), await marks(1, "1.0"), await marks(0, "1.1"), await marks(1, "1.1")], [1, 0, 0, 1]);
+  const seen = () => frame.locator(".changed-mark").evaluateAll((all) => all.filter((m) => getComputedStyle(m).opacity === "1").map((m) => m.dataset.said));
+  assert.ok(!(await seen()).includes("0.0"), "a mark of the whole page waits until it is pointed at");
+  // Five lines, then the rest
+  const plans = said.locator("section").nth(1);
+  assert.equal(await plans.locator(".changed-line").count(), 5);
+  await plans.getByRole("button", { name: "3 more" }).click();
+  assert.equal(await plans.locator(".changed-line").count(), 8);
+  await said.getByRole("button", { name: "3 more places" }).click();
+  assert.equal(await said.locator("section").count(), 9);
+  // A click goes to it, with its places alone lit
+  await plans.getByRole("button", { name: "Button “Buy” added" }).click();
+  await page.waitForFunction(() => { const m = document.querySelector(".changed-mark.lit").getBoundingClientRect(), f = document.querySelector(".changed-page").getBoundingClientRect(); return m.top > f.top && m.bottom < f.bottom; });
+  await page.waitForTimeout(250);
+  assert.deepEqual(await seen(), ["1.1"]);
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+});
+
+test("a change's card says what changed, once for the pages that say the same, with those pages folded under it", async (t) => {
+  const { changes, roles } = withChanges(sampleGraph()), paths = ["/", "/pricing", "/blog", "/docs", "/login"];
+  const one = { ...changes.find((x) => x.pages?.length), pages: paths, pagesBehind: [], byPage: Object.fromEntries(paths.map((p) => [p, { files: [] }])) };
+  const at = Object.fromEntries(roles.map((r) => [r.name, Object.fromEntries(paths.map((p) => [p, p === "/pricing" ? [0, 1] : [0]]))]));
+  const comparisons = { ...readyBut([one], roles, { going: false }), words: { [one.id]: { lines: [{ name: "Header", text: "link “Help” added" }, { name: "Page", text: "“Start” → “Try it free”" }], at } } };
+  const { page } = await viewer(t, () => shown, comparisons, { changes: [one] });
+  await page.evaluate(() => vibegardenTest.setRole("guest"));
+  if (!(await page.locator("#changesPanel").evaluate((p) => p.classList.contains("open")))) await page.locator("#changesToggle").click();
+  const card = page.locator("#changesList .change");
+  assert.equal(await card.locator(".change-said").innerText(), "Header, on 5 pages: link “Help” added");
+  // The one with something of its own, and the rest behind one button
+  assert.deepEqual(await card.locator(".change-chip").allInnerTexts(), ["Pricing", "4 more pages"]);
+  await card.locator(".change-more").click();
+  assert.deepEqual(await card.locator(".change-said").allInnerTexts(), ["Header, on 5 pages: link “Help” added", "Pricing: “Start” → “Try it free”"]);
+  assert.equal(await card.locator("button.change-chip").count(), 5);
+});
+
+test("a rule that changed is said as from the code, over both pages with nothing outlined, and one no page reaches is listed alone", async (t) => {
+  const { changes, roles } = withChanges(sampleGraph()), [a, b] = changes.filter((c) => c.pages?.length);
+  const bare = (c, id) => ({ ...c, id, kind: "commit", label: `Change ${id}`, by: "Sam", pages: [], pagesBehind: [], logic: undefined, byPage: {} }), list = [bare(a, "one"), bare(b, "two")];
+  const rule = { name: "Max upload size", before: "10 MB", after: "100 MB" }, hidden = { name: "Daily emails limit", before: "20", after: "50" };
+  const comparisons = { going: false, pages: { one: Object.fromEntries(roles.map((r) => [r.name, { "/pricing": "rule" }])) }, words: {}, rules: { one: [{ ...rule, pages: ["/pricing"] }], two: [{ ...hidden, pages: [] }] } };
+  const side = { as: "demo", html: "<p>Page", height: 800 };
+  const { page } = await viewer(t, () => ({ viewport: { width: 1280, height: 800 }, before: side, after: side, boxes: [], alike: "same", kind: "rule", rules: [rule] }), comparisons, { changes: list });
+  await page.evaluate(() => vibegardenTest.setRole("guest"));
+  if (!(await page.locator("#changesPanel").evaluate((p) => p.classList.contains("open")))) await page.locator("#changesToggle").click();
+  const card = (id) => page.locator(`#changesList .change[data-id="${id}"]`);
+  assert.equal(await card("one").locator(".rule-line").innerText(), "Max upload size: 10 MB → 100 MB, from the code");
+  assert.equal(await card("two").locator(".rule-line").innerText(), "Daily emails limit: 20 → 50, from the code");
+  assert.equal(await card("two").locator(".change-chip").count(), 0);
+  await card("one").locator("button.change-chip").click();
+  const frame = page.locator(".changed-page");
+  await frame.getByText("This page looks the same. The change is in a rule it follows.").waitFor();
+  assert.equal((await frame.locator(".changed-rules").innerText()).replace(/\n+/g, "\n"), "From the code\nMax upload size: 10 MB → 100 MB");
+  assert.deepEqual([await frame.locator("iframe").count(), await frame.locator(".changed-mark, .changed-around").count()], [2, 0]);
+});
+
+test("each side of a comparison shows as it comes in, stays as it is, and the outlines come last, with nothing moved", async (t) => {
+  const { page } = await viewer(t, () => shown);
+  await page.evaluate(() => {
+    const own = window.fetch;
+    window.fetch = (url, options) => {
+      if (!String(url).includes("/visual?id=")) return own(url, options);
+      const text = new TextEncoder();
+      const body = new ReadableStream({ start(c) {
+        // In pieces of no particular size, as a network gives them
+        window.send = (line, last) => { const bytes = text.encode(JSON.stringify(line) + "\n"); c.enqueue(bytes.slice(0, 9)); c.enqueue(bytes.slice(9)); if (last) c.close(); };
+      } });
+      return Promise.resolve(new Response(body, { headers: { "content-type": "application/x-ndjson; charset=utf-8" } }));
+    };
+  });
+  const frame = await openFirst(page, "guest"), viewport = { width: 1280, height: 800 };
+  await frame.getByText("Opening both versions…").waitFor();
+  const tops = () => frame.locator(".changed-window").evaluateAll((all) => all.map((w) => { const r = w.getBoundingClientRect(); return [Math.round(r.top), Math.round(r.height)]; }));
+  const at = await tops();
+  await page.evaluate((v) => window.send({ part: { viewport: v, after: { html: "<p>New café ☕" } } }), viewport);
+  await frame.getByText("Opening the other version…").waitFor();
+  assert.equal(await frame.locator(".changed-side.waiting figcaption").innerText(), "Before");
+  await frame.locator("iframe").evaluate((f) => { f.mine = true; });
+  assert.deepEqual(await tops(), at);
+  await page.evaluate((v) => window.send({ part: { viewport: v, before: { html: "<p>Old" } } }), viewport);
+  await frame.getByText("Looking for what changed…").waitFor();
+  await page.evaluate((v) => window.send({ status: 200, body: { viewport: v, before: { shown: true }, after: { shown: true }, boxes: [{ x: 8, y: 8, w: 80, h: 24 }] } }, true), viewport);
+  await frame.getByText("Outlines show the visible changes.").waitFor();
+  assert.equal(await frame.locator(".changed-mark").count(), 2);
+  assert.equal(await frame.locator(".changed-side").last().locator("iframe").evaluate((f) => f.mine), true, "not drawn again");
+  assert.equal(await frame.locator(".arriving").count(), 0);
+  assert.deepEqual(await tops(), at);
+  assert.match(await frame.locator("iframe").last().getAttribute("srcdoc"), /café ☕/);
+});
+
+test("a version is started as from a terminal, without what the dev server round the garden keeps for itself", () => {
+  // Next 16 with the garden inside it: TURBOPACK beside --webpack stops a version
+  const env = { PATH: "/bin", AUTH_SECRET: "s", NEXT_PUBLIC_API: "/api", NODE_ENV: "development", TURBOPACK: "auto", NEXT_RUNTIME: "nodejs", __NEXT_DEV_SERVER: "1", NEXT_PRIVATE_WORKER: "1" };
+  assert.deepEqual(terminalEnv(env), { PATH: "/bin", AUTH_SECRET: "s", NEXT_PUBLIC_API: "/api", NODE_ENV: "development" });
+});

@@ -7,7 +7,7 @@ import { createServer, request } from "node:http";
 import { dirname, join } from "node:path";
 import { createServer as createVite, build as viteBuild } from "vite";
 import { createHost, isLoopbackAddress, isLoopbackHost, PREVIEW_NOTICE } from "../src/host/core.mjs";
-import { MEND_HEADER } from "../src/host/mend.mjs";
+import { createMend, MEND_HEADER } from "../src/host/mend.mjs";
 import { TAKE_HEADER } from "../src/host/take.mjs";
 import { SEEN_HEADER } from "../src/host/seen.mjs";
 import { createGarden } from "../src/garden.mjs";
@@ -20,9 +20,9 @@ import * as NEXT_PREVIEW from "../src/host/next-preview.mjs";
 import { startProxy } from "../src/host/proxy.mjs";
 import { BUBBLE_TAG, injectBubble, withBubble } from "../src/host/inject.mjs";
 import { gzipSync } from "node:zlib";
-import { init as realInit, installCommand, DOCUMENT_BUBBLE, NEXT_BUBBLE_IMPORT, nextBubbleElement, nextDocument, olderVersion, packageManager, vibegardenIn, withNextBubble, withNextExternal, withVitePlugin } from "../src/init.mjs";
+import { init as realInit, installCommand, readsAsBefore, DOCUMENT_BUBBLE, NEXT_BUBBLE_IMPORT, nextBubbleElement, nextDocument, olderVersion, packageManager, vibegardenIn, withNextBubble, withNextExternal, withVitePlugin } from "../src/init.mjs";
 import { fileURLToPath } from "node:url";
-import { tempFolder } from "./fixtures/folder.mjs";
+import { putFiles, tempFolder, tempHome } from "./fixtures/folder.mjs";
 
 // ---------- Helpers -------------------------------------------------------------------------------
 const folder = (t, files) => tempFolder(t, "host", files);
@@ -100,6 +100,47 @@ test("only loopback addresses and localhost names are answered", () => {
   for (const host of ["evil.example", "evil.example:5173", "192.168.1.4:5173", "localhost.evil.example", "", undefined]) assert.ok(!isLoopbackHost(host), host);
   for (const a of ["127.0.0.1", "::1", "::ffff:127.0.0.1", "127.0.0.2"]) assert.ok(isLoopbackAddress(a), a);
   for (const a of ["10.0.0.2", "::ffff:192.168.1.4", "", undefined]) assert.ok(!isLoopbackAddress(a), a);
+});
+
+test("the host hears the app's files by where they are in the app, whatever its own folder is called", async (t) => {
+  const page = "export default function P() { return null; }\n";
+  // An app inside a folder called build: the folder's name has no say
+  const outer = await folder(t, {});
+  const root = join(outer, "build", "myapp");
+  await putFiles(root, { "package.json": { name: "a", dependencies: { next: "15" } }, "app/page.tsx": page });
+  const host = createHost({ repo: root, out: join(outer, "out-heard"), batchMs: 10 });
+  t.after(() => host.close());
+  await host.garden.start();
+  const pages = () => host.garden.graph.nodes.filter((n) => n.type === "page").map((n) => n.path).sort();
+  const heard = async (file) => {
+    await putFiles(root, { [file]: page });
+    host.changed(join(root, file));
+    for (let i = 0; i < 100 && !pages().includes(`/${file.split("/").slice(1, -1).join("/")}`); i++) await new Promise((r) => setTimeout(r, 20));
+    return pages();
+  };
+  assert.deepEqual(await heard("app/new/page.tsx"), ["/", "/new"]);
+  // A page under a folder named like build output, inside the pages folder
+  assert.deepEqual(await heard("app/build/page.tsx"), ["/", "/build", "/new"]);
+});
+
+test("a garden that couldn't read the app says why, and the next page asked for tries again", async (t) => {
+  const root = await folder(t, APP);
+  let failing = true;
+  const failingReaddir = async (dir, options) => {
+    const entries = await readdir(dir, options);
+    return failing ? { [Symbol.iterator]() { throw new Error("The disk went away"); } } : entries;
+  };
+  const garden = createGarden({ repo: root, out: join(root, "..", "out-failed"), readdir: failingReaddir, throttleMs: 0 });
+  const host = createHost({ repo: root, out: join(root, "..", "out-failed"), garden });
+  t.after(() => host.close());
+  const ask = () => host.handleWeb(new Request("http://localhost:5173/vibegarden/"), { address: "127.0.0.1" });
+  const down = await ask();
+  assert.equal(down.status, 500);
+  assert.equal(await down.text(), "Vibegarden couldn't read the app: The disk went away. Save a file in the app or reload this page to try again.");
+  failing = false;
+  const up = await ask();
+  assert.equal(up.status, 200);
+  assert.match(await up.text(), /const LIVE =/);
 });
 
 test("the host routes /vibegarden and keeps media inside the output folder", async (t) => {
@@ -253,6 +294,18 @@ function post(url, body, headers = {}) {
     req.end(typeof body === "string" ? body : JSON.stringify(body));
   });
 }
+
+test("two presses of Sign in at once open one window", async () => {
+  let opened = 0;
+  // The app's address takes a moment to find, as the proxy's does
+  const garden = { appAddress: () => new Promise((done) => setTimeout(() => done("http://127.0.0.1:1"), 30)), subscribe() {}, async signedIn() {} };
+  const mend = createMend({ repo: ".", garden, openSignin: async () => { opened++; await new Promise((r) => setTimeout(r, 50)); return { opens: true }; } });
+  const press = () => mend.respond({ method: "POST", action: "signin", header: (name) => (name === MEND_HEADER ? mend.token : "application/json"), text: JSON.stringify({ who: "member", path: "/" }) });
+  const answers = await Promise.all([press(), press()]);
+  assert.deepEqual(answers.map((a) => a.status).sort(), [202, 409]);
+  await mend.running;
+  assert.equal(opened, 1);
+});
 
 test("mending a fallen branch: Sign in opens one window at a time, with the page's token, then everything that failed runs again", async (t) => {
   const root = await folder(t, APP);
@@ -560,8 +613,8 @@ test("Vite: the dev server serves /vibegarden and its stream, a route edit bring
   assert.equal(live.media, "/vibegarden/media/");
   assert.equal(live.frame, "/vibegarden/frame");
   assert.equal(live.parts, "/vibegarden/parts");
-  assert.equal(live.compare.url, "/vibegarden/compare");
-  assert.match(live.compare.token, /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/);
+  assert.equal(live.visual.url, "/vibegarden/visual");
+  assert.match(live.visual.token, /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/);
   assert.equal(live.mend.url, "/vibegarden/mend/");
   assert.equal(live.mend.header, "x-vibegarden-mend");
   assert.equal(live.take.url, "/vibegarden/signin/");
@@ -595,7 +648,7 @@ test("Vite: the dev server serves /vibegarden and its stream, a route edit bring
   assert.deepEqual([icon.status, icon.headers["content-type"], icon.headers["cache-control"]], [200, "image/svg+xml", "private, max-age=31536000, immutable"]);
   assert.match(icon.headers["content-security-policy"], /default-src 'none'.*sandbox/, "a drawing opened by itself runs no script");
   // A page left open through a dev server restart takes the new tokens from the stream
-  assert.deepEqual(first.tokens, { take: live.take.token, mend: live.mend.token, compare: live.compare.token });
+  assert.deepEqual(first.tokens, { take: live.take.token, mend: live.mend.token, visual: live.visual.token });
   await writeFile(join(root, "src/App.tsx"), routes("/", "/pricing", "/settings"));
   const grown = await stream.until((e) => e.graph && pagePaths(e.graph).includes("/settings"));
   assert.deepEqual(pagePaths(grown.graph), ["/", "/pricing", "/settings"]);
@@ -625,6 +678,7 @@ test("Vite: vibegarden({ bubble: false }) leaves the app's pages alone", async (
 });
 
 test("Next: the route answers 404 outside development, and only to this machine in it", async (t) => {
+  await tempHome(t);
   const root = await folder(t, { ...APP, "package.json": { name: "next-app", dependencies: { next: "15" } }, "app/page.tsx": page, "app/pricing/page.tsx": page });
   t.after(async () => { const key = Symbol.for("vibegarden.next.host"); (await globalThis[key])?.close(); delete globalThis[key]; });
   const ask = (path, options = {}, headers = {}) => GET(new Request(`http://localhost:3000${path}`, { headers: { host: "localhost:3000", ...headers } }), { cwd: root, ...options });
@@ -646,6 +700,7 @@ test("Next: the route answers 404 outside development, and only to this machine 
 });
 
 test("Next preview route: any host in development, 404 outside it, and no POST", async (t) => {
+  await tempHome(t);
   const root = await folder(t, { ...APP, "package.json": { name: "next-preview-app", dependencies: { next: "15" } }, "app/page.tsx": page, "app/pricing/page.tsx": page });
   t.after(async () => { const key = Symbol.for("vibegarden.next.preview-host"); (await globalThis[key])?.close(); delete globalThis[key]; });
   const ask = (env) => NEXT_PREVIEW.GET(new Request("https://abc.replit.dev/vibegarden/", { headers: { host: "abc.replit.dev", "x-forwarded-for": "34.1.2.3" } }), { cwd: root, env });
@@ -691,6 +746,58 @@ test("the live garden: pages and websockets pass through to the app; the garden 
   assert.equal(down.status, 502);
   assert.match(down.body, new RegExp(`Your app isn't running at :${appPort}`));
   assert.equal((await get(`${proxy.address}/vibegarden/`)).status, 200, "the garden still answers");
+});
+
+// An app with an event stream that counts the streams it holds open, and an
+// answer that stops halfway (its server crashed, or restarted)
+async function leavingApp(t) {
+  const app = { open: 0 };
+  const server = createServer((req, res) => {
+    if (req.url === "/events") {
+      app.open++;
+      res.writeHead(200, { "content-type": "text/event-stream" });
+      const tick = setInterval(() => res.write("data: x\n\n"), 20);
+      res.on("close", () => { app.open--; clearInterval(tick); });
+      return;
+    }
+    res.writeHead(200, { "content-type": "application/json", "content-length": "100" });
+    res.write("{");
+    setTimeout(() => res.destroy(), 50);
+  });
+  await new Promise((done) => server.listen(0, "127.0.0.1", done));
+  t.after(() => { server.closeAllConnections(); server.close(); });
+  app.port = server.address().port;
+  return app;
+}
+// Through the proxy at port with this Host: a stream left after its first
+// part, or how an answer ended ("ended", "cut off", or "still waiting")
+const leaveStream = (port, host) => new Promise((done) => {
+  const req = request({ host: "127.0.0.1", port, path: "/events", headers: { host } }, (res) => res.once("data", () => { req.destroy(); done(); }));
+  req.on("error", () => {});
+  req.end();
+});
+const howItEnds = (port, host, path = "/half") => new Promise((done) => {
+  const timer = setTimeout(() => done("still waiting"), 2000);
+  const req = request({ host: "127.0.0.1", port, path, headers: { host } }, (res) => {
+    res.resume();
+    res.on("end", () => { clearTimeout(timer); done("ended"); });
+    res.on("error", () => { clearTimeout(timer); done("cut off"); });
+    res.on("aborted", () => { clearTimeout(timer); done("cut off"); });
+  });
+  req.on("error", () => { clearTimeout(timer); done("cut off"); });
+  req.end();
+});
+
+test("the proxy lets go of the app when the browser leaves, and of the browser when the app's answer stops halfway", async (t) => {
+  const root = await folder(t, APP);
+  const app = await leavingApp(t);
+  const proxy = await startProxy({ dir: root, url: `http://127.0.0.1:${app.port}`, port: 0, out: join(root, "..", "out-proxy-leaving") });
+  t.after(() => proxy.close());
+  const port = Number(new URL(proxy.address).port), host = `localhost:${port}`;
+  for (let i = 0; i < 5; i++) await leaveStream(port, host);
+  await new Promise((r) => setTimeout(r, 300));
+  assert.equal(app.open, 0, "no stream held open for a browser that left");
+  assert.equal(await howItEnds(port, host), "cut off");
 });
 
 test("the bubble on a page a server writes: before its last </body>, its length corrected; nothing else touched", async (t) => {
@@ -893,7 +1000,7 @@ test("init opens a running Vite app for the bubble, or says to start it; --no-op
   const next = await folder(t, { ...INSTALLED, "package.json": { name: "nx", dependencies: { next: "15" }, scripts: { dev: "next dev -p 3005" } }, "src/app/page.tsx": page });
   said.length = 0;
   await init([], { cwd: next, say: (l) => said.push(l), open: () => assert.fail("the bubble is Vite only") });
-  assert.ok(said.includes("Start Next.js on loopback with next dev --hostname 127.0.0.1."));
+  assert.ok(said.includes("Start Next.js on loopback with next dev --hostname localhost."));
   assert.equal(said.at(-1), "Open http://localhost:3005/vibegarden while your dev server runs.", "the port its dev script names");
 });
 
@@ -948,6 +1055,17 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
     `import S from "next/script";\nexport default () => <body><S src="/a.js" />${nextBubbleElement("S")}</body>;\n`);
   // A multi-line import: after its end
   assert.match(withNextBubble('import {\n  Inter,\n} from "next/font/google";\nexport default () => <body></body>;\n').text, /from "next\/font\/google";\nimport Script from "next\/script";\n/);
+  // A comment after the last import, and <html> over several lines: the import
+  // goes after that import's line, never inside the markup
+  const commented = 'import { Geist } from "next/font/google";\nimport "./globals.css"; // Tailwind\n\nexport default function RootLayout({ children }) {\n  return (\n    <html\n      lang="en"\n      className={`x`}\n    >\n      <body>{children}</body>\n    </html>\n  );\n}\n';
+  assert.match(withNextBubble(commented).text, /^import "\.\/globals\.css"; \/\/ Tailwind\nimport Script from "next\/script";\n\nexport default/m);
+  // A comment above a directive: the import still goes after the directive
+  assert.match(withNextBubble('// The root\n"use client";\nexport default ({ children }) => <html><body>{children}</body></html>;\n').text, /^"use client";\nimport Script from "next\/script";\n/m);
+  // An edit is made only where the file reads as well after it as before
+  const broken = commented.replace("    <html\n", `    <html\n${NEXT_BUBBLE_IMPORT}\n`);
+  assert.equal(readsAsBefore(commented, broken, "layout.tsx"), false);
+  assert.equal(readsAsBefore(commented, withNextBubble(commented).text, "layout.tsx"), true);
+  assert.equal(readsAsBefore("export default {", "export default { a: 1,", "vite.config.js"), true, "a file broken already is no worse");
   assert.deepEqual(withNextBubble("export default ({ children }) => children;\n"), { reason: "it has no </body>" });
   assert.deepEqual(withNextBubble('import { Script } from "./script";\nexport default () => <body><Script /></body>;\n'), { reason: "it already has something named Script" });
 
@@ -1019,11 +1137,11 @@ test("init writes a vite.config for Vite's vanilla template; Next 14 gets its ow
 
   const next14 = await folder(t, { ...INSTALLED, "package.json": { name: "n", dependencies: { next: "^14.2.3" } }, "app/page.tsx": page, "next.config.mjs": "export default {\n  reactStrictMode: true,\n};\n" });
   await init([], { cwd: next14, say: () => {} });
-  assert.match(await readFile(join(next14, "next.config.mjs"), "utf8"), /^export default \{\n {2}experimental: \{ serverComponentsExternalPackages: \["vibegarden"\] \},\n {2}reactStrictMode: true,/);
+  assert.match(await readFile(join(next14, "next.config.mjs"), "utf8"), /^const nextConfig = \{\n {2}experimental: \{ serverComponentsExternalPackages: \["vibegarden"\] \},\n {2}reactStrictMode: true,\n\};\n\nexport default process\.env\.NODE_ENV === "development" \? /);
   assert.deepEqual((await init([], { cwd: next14, say: () => {} })).changed, []);
   const fresh14 = await folder(t, { ...INSTALLED, "package.json": { name: "m", dependencies: { next: "14.1.0" } }, "app/page.tsx": page });
   await init([], { cwd: fresh14, say: () => {} });
-  assert.equal(await readFile(join(fresh14, "next.config.mjs"), "utf8"), 'export default { experimental: { serverComponentsExternalPackages: ["vibegarden"] } };\n');
+  assert.match(await readFile(join(fresh14, "next.config.mjs"), "utf8"), /^const nextConfig = \{ experimental: \{ serverComponentsExternalPackages: \["vibegarden"\] \} \};\n\nexport default process\.env\.NODE_ENV/);
   assert.equal(withNextExternal('export default { experimental: { ppr: true } };', "next.config.mjs", { legacy: true }), 'export default { experimental: { serverComponentsExternalPackages: ["vibegarden"], ppr: true } };');
 
   // Yarn Plug'n'Play: no node_modules, so a finished install is taken at its word
@@ -1203,8 +1321,18 @@ test("the vite.config edit: a config made by a function, as Lovable's template w
   assert.deepEqual(withVitePlugin(edited, "vite.config.ts"), { unchanged: true });
   // A function whose one statement returns the config
   assert.match(withVitePlugin("export default defineConfig(() => { return { plugins: [a()] }; });", "vite.config.js").text, /plugins: \[a\(\), vibegarden\(\)\]/);
-  // One that works the config out first is left to the person
-  assert.deepEqual(withVitePlugin("export default defineConfig(() => { const p = [a()]; return { plugins: p }; });", "vite.config.js"), { reason: "its exported config isn't a plain object" });
+  // One that works the config out first, its list kept in a const: that list
+  const worked = 'export default defineConfig(async ({ mode }) => {\n  const env = loadEnv(mode, ".");\n  const plugins = [\n    react(),\n    mode === "development" && tagger(),\n  ];\n  if (mode === "analyze") plugins.push(more());\n  return { plugins: plugins.filter(Boolean), define: { a: env.A } };\n});\n';
+  assert.match(withVitePlugin(worked, "vite.config.ts").text, /tagger\(\), vibegarden\(\),\n  \];\n  if \(mode/);
+  assert.match(withVitePlugin("const plugins = [a()];\nexport default { plugins };\n", "vite.config.js").text, /const plugins = \[a\(\), vibegarden\(\)\];/);
+  assert.match(withVitePlugin("export default defineConfig(() => { const p = [a()]; return { plugins: p }; });", "vite.config.js").text, /const p = \[a\(\), vibegarden\(\)\]/);
+  // What can't be read for certain is left to the person: a list that may be
+  // another by the time it is used, or a config with more than one return
+  assert.deepEqual(withVitePlugin("export default defineConfig(() => { let p = [a()]; p = []; return { plugins: p }; });", "vite.config.js"), { reason: "its plugins aren't a plain list" });
+  assert.deepEqual(withVitePlugin("export default defineConfig(() => { const p = more(); return { plugins: p }; });", "vite.config.js"), { reason: "its plugins aren't a plain list" });
+  assert.deepEqual(withVitePlugin("export default defineConfig(({ mode }) => { if (mode === 'x') return { plugins: [] }; return { plugins: [a()] }; });", "vite.config.js"), { reason: "its exported config isn't a plain object" });
+  // A return in a function of its own is that function's
+  assert.match(withVitePlugin("export default defineConfig(() => { const f = () => { return 1; }; return { plugins: [a()] }; });", "vite.config.js").text, /plugins: \[a\(\), vibegarden\(\)\]/);
 });
 
 test("init --preview: the plugin's preview mode, switched both ways by init; Next gets the preview route", async (t) => {

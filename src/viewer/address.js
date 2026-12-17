@@ -24,7 +24,10 @@ let addressQueued = false, addressPush = false;
 let followingAddress = false;
 
 function addressOf() {
-  if (mode === "replay" && selected) return `#open=${encodeURIComponent(selected)}`;
+  // A page in no tree has an address to go Back from. It opens from Changes
+  // alone, so a copy of it leads to the tree
+  const open = mode === "replay" && (selected ?? (replay?.target.removed ? replay.target.id : null));
+  if (open) return `#open=${encodeURIComponent(open)}`;
   if (graph.roles.length > 1 && role) return `#tree=${encodeURIComponent(role)}`;
   return "";
 }
@@ -70,7 +73,7 @@ function retryHashOpen() {
   if (!want) return;
   if (want.kind === "open") {
     const n = graph.nodes.find((x) => x.id === want.value);
-    if (!n) return;
+    if (!n || n.coming) return;
     hashTarget = null;
     if (n.role && n.role !== role) setRole(n.role);
     if (mode !== "replay" || selected !== n.id) choose(n.id);

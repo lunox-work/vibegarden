@@ -1,7 +1,9 @@
 # Behaviour history
 
 Status: built 16 December 2026 (unreleased).
+Since then (17 December 2026): the code calls this the logic history (`src/logic-history.mjs`). The setting is still `settings.behavior`, the folder `behavior/`, and people still read **Behaviour**.
 Since then: examples also run in the background, several at once, and an answer comes in parts ([Ready and as it comes](#ready-and-as-it-comes)).
+Since then: they run beside the before and after index, and a change with no page to show is listed only where an example comes out otherwise ([only what has loaded](2026-12-16-loaded-only-design.md)).
 
 Changes can show a concrete difference in what an app did. One example gives the same request and starting data to the code before and after a prompt or commit. A comparison says what each did and links the result to the change. A person can replay the example, look up when the outcome changed, and keep either result as the outcome they expect.
 

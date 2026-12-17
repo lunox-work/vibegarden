@@ -3,7 +3,7 @@
 // routes; the routes are merged by path in a fixed order. Same commit, same
 // routes. An app no adapter recognises gets no routes here, and the scan
 // falls back to guessing from paths in the code
-import { appContext, byCodeUnit, walk } from "./files.mjs";
+import { appContext, byCodeUnit, ignoredIn, walk } from "./files.mjs";
 import { findApp } from "./detect.mjs";
 import { tsconfigAliases } from "./imports.mjs";
 import { astro, next, nuxt, sveltekit } from "./file-routers.mjs";
@@ -34,9 +34,11 @@ export const FRAMEWORK_NAMES = {
   sveltekit: "SvelteKit", nuxt: "Nuxt", astro: "Astro", "router-code": "router code",
 };
 
-export async function readRoutes(repo, { app = null, readdir } = {}) {
+// fileLimit: how many files were read when the app has more, else null
+export async function readRoutes(repo, { app = null, readdir, limit = 20000 } = {}) {
   const found = await findApp(repo, app);
-  const files = await walk(found.dir, readdir ? { readdir } : {});
+  let fileLimit = null;
+  const files = await walk(found.dir, { readdir, limit, skip: await ignoredIn(found.dir), onLimit: () => { fileLimit = limit; } });
   const ctx = appContext(found.dir, files);
   ctx.aliases = await tsconfigAliases(ctx.read);
   // The aliases a framework sets in a config it generates, which the app's
@@ -73,5 +75,5 @@ export async function readRoutes(repo, { app = null, readdir } = {}) {
     r.evidence.sort((a, b) => byCodeUnit(a.file, b.file) || a.line - b.line);
     r.files.sort(byCodeUnit);
   }
-  return { dir: found.dir, app: found.rel, frameworks: used, detected: found.frameworks, files, ctx, routes, redirects: [...redirects.values()].filter((r) => !byPath.has(r.path)).sort((a, b) => byCodeUnit(a.path, b.path)) };
+  return { dir: found.dir, app: found.rel, frameworks: used, detected: found.frameworks, files, fileLimit, ctx, routes, redirects: [...redirects.values()].filter((r) => !byPath.has(r.path)).sort((a, b) => byCodeUnit(a.path, b.path)) };
 }

@@ -1,7 +1,12 @@
 # Before and after, ready in the background
 
 Status: built 16 December 2026 (unreleased).
-Since then (17 December 2026): signed-in pages open with a [demo login](2026-12-17-demo-login-design.md#before-and-after-a-change), and those that stopped open again once a copy of the app has been used for one, as after a sign-in.
+Since then (17 December 2026): the code calls this the visual history, beside the [logic history](2026-12-16-behavior-history-design.md); the Dev panel resets the two together. The folder is still `compare/`. Signed-in pages open with a [demo login](2026-12-17-demo-login-design.md#before-and-after-a-change), and those that stopped open again once a copy of the app has been used for one, as after a sign-in.
+Since then: a page is compared and shown from top to end, not its first screen alone, and one with nothing to outline has no before and after ([only what has loaded](2026-12-16-loaded-only-design.md)). Requests in `settings.reads` pass, and are part of a capture's key.
+Since then: Changes shows a change once it can be opened, and the count at its head is gone ([only what has loaded](2026-12-16-loaded-only-design.md)).
+Since then: only changes with something to show are listed, only comparisons whose two versions can be opened are taken, and the newest are taken beside the tree's pictures ([only what has loaded](2026-12-16-loaded-only-design.md)).
+Since then: a version that ran with other packages has its own installed by default, after everything that opens without them, and a page the change added or removed is opened in the version that has it ([named changes](2026-12-16-named-changes-design.md)).
+Since then: each page's parts are kept beside it, and each comparison keeps what changed in lines ([named changes](2026-12-16-named-changes-design.md)), so every page is taken once more.
 
 The aim: **Open the page** in Changes shows Before and After at once. Until now each comparison started two versions of the app when it was opened, some five seconds. The garden takes them all beforehand, once the tree and its pictures are in, and keeps them.
 
@@ -13,15 +18,18 @@ In the output folder's `compare/` (`src/change-store.mjs`), each file named for 
 |---|---|
 | `captures/<key>.json` | One page of one version: its HTML's hash, or why it didn't open, how it was opened (`as`), and a print of the files it was made from. The key is made of the version (its commit and the files laid over it), the address, the user, the clock and the way it was opened |
 | `html/<hash>.gz` | The frozen page. Its pictures and fonts are references, and the version's port is taken out |
+| `parts/<hash>.gz` | What a person sees on that page, part by part (`src/change-elements.mjs`), under the same name as its HTML |
 | `assets/<hash>` | A picture or font, once however many pages show it |
 | `files/<hash>.json` | Which files a page was made from, once for all the pages made from the same ones |
-| `boxes/<key>.json` | The areas to outline between two frozen pages. Two with the same hash have none, and no browser is asked |
+| `routes/<key>.json` | The pages one version of the app had, from its routes |
+| `rules/<key>.json` | The rules a change made another, from the code of its two versions |
+| `boxes/<key>.json` | The areas that differ between two frozen pages, and what changed in lines (`src/change-match.mjs`). Two with the same hash have none, and no browser is asked |
 
 A comparison is put together from these when it is opened. So is one that isn't ready: `compare` takes what is missing, then answers. Both go through the same code, so an entry is the same whoever asked for it.
 
 ## Order
 
-`createChangeHtml` (`src/change-html.mjs`) starts once the garden has pictured what it can (`garden.leafed`) and has its history. The comparisons are every change's pages in every journey that has them, newest change first, then by journey and path. A context (owner) opens as its user does, so it shares that user's captures. A page whose path is a pattern (`/blog/:slug`) opens at an address the garden has for it in any journey, its own first (`addressOf`).
+`createVisualHistory` (`src/visual-history.mjs`) starts once the garden has pictured what it can (`garden.leafed`) and has its history. The comparisons are every change's pages in every journey that has them, newest change first, then by journey and path. A context (owner) opens as its user does, so it shares that user's captures. A page whose path is a pattern (`/blog/:slug`) opens at an address the garden has for it in any journey, its own first (`addressOf`).
 
 One start of a version serves every page wanted of it, as the Before of one change and the After of another, and those a sign-in is needed for before it stops. Several versions run at once: for every three cores and four gigabytes of the computer, two versions with five pages open between them, so one is got ready while others are looked at. The next version is the first one still wanted by the newest comparison that isn't ready. The changes on the person's screen, in the journey they are in, come before all others, then the rest of that journey: the viewer names them as the index moves on (`first` on the comparison's address). Outlines are worked out alongside, from one picture of each page however many comparisons it is in (`src/change-shot.mjs`, 64 MB of them at most); two pages whose pictures are the same have none.
 
@@ -68,6 +76,6 @@ A dev server stopped with Ctrl-C ends at once, with no time to tidy. Each versio
 
 ## What a person sees
 
-A line at the head of Changes while it runs: “Getting before and after ready: 120 of 860”. The outlines, words and actions of an open comparison don't change. `VIBEGARDEN_COMPARE=0` turns the index off; a comparison is then taken when it is opened, and kept.
+A change in the list once a page of it can be opened, the newest first, and “Loading history…” over them while older ones are coming ([how](2026-12-16-loaded-only-design.md)). The outlines, words and actions of an open comparison don't change. `VIBEGARDEN_COMPARE=0` turns the index off; a comparison is then taken when it is opened, and kept.
 
 A comparison holds what the page showed, the person's own data where a sign-in opened it, as the garden's pictures do. The files are readable by the person alone and never leave the computer.

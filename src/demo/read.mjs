@@ -4,6 +4,7 @@
 // talk to, and its sign-in hook (src/stand-in.mjs).
 // Spec: docs/specs/2026-12-17-demo-login-design.md
 import ts from "typescript";
+import { journeysOf, readPeople } from "../people.mjs";
 import { readStandIn } from "../stand-in.mjs";
 import { DEMO_EMAIL, DEMO_ID, FUNCTION, demoFlag, demoKeys, demoPerson, demoToken, filledIn } from "./account.mjs";
 import { addressOf, readAddresses } from "./addresses.mjs";
@@ -90,6 +91,10 @@ export async function readDemo(ctx, sources) {
   const pkg = await ctx.read("package.json").then(JSON.parse).catch(() => ({})) ?? {};
   const deps = { ...pkg.dependencies, ...pkg.devDependencies }, has = (re) => Object.keys(deps).some((d) => re.test(d));
   const shapes = await readShapes(ctx, sources);
+  // Who each journey is by what the code compares (src/people.mjs): the
+  // garden gives its own, read with the routes
+  const told = journeysOf(await readPeople(ctx, sources));
+  shapes.people = new Map([...told.accounts.map((a) => [a.name, a.fields]), ["member", told.member]]);
   const found = { local: new Map(), session: new Map(), cookies: new Map(), sessionKeys: new Set(), lists: new Map(), wraps: new Map() };
   const env = {}, asking = [];
   // Whether the app's API puts every answer under data: res.data.data with

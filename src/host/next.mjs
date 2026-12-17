@@ -21,12 +21,13 @@ export const dynamic = "force-dynamic";
 export function nextHandlers({ preview = false } = {}) {
   const key = Symbol.for(preview ? "vibegarden.next.preview-host" : "vibegarden.next.host");
   function hostFor(dir) {
+    // One that couldn't be made isn't kept: the next request tries again
     globalThis[key] ??= (async () => {
       const { repo, app } = await appLocation(dir);
       const host = createHost({ repo, app, out: await outFor(dir), preview });
       host.watchFolder(dir);
       return host;
-    })();
+    })().catch((error) => { delete globalThis[key]; throw error; });
     return globalThis[key];
   }
   async function GET(request, { cwd = process.cwd(), env = process.env.NODE_ENV } = {}) {

@@ -36,7 +36,8 @@ const PARTS = [
   "motion.js", // view-transition morph and sliding highlights
   "copy.js", // the copy button, the clipboard, the fallback box
   "page.js", // an open page: its picture at each screen size
-  "change-html.js", // the two historical HTML views opened from Changes
+  "visual.js", // the two historical HTML views opened from Changes
+  "said.js", // what changed, in lines: over those two views with its marks, and in a change's card
   "notes.js", // Point and ask: parts of a page picture, notes on them, the request
   "frame.js", // the live app in a frame over an open page's picture
   "agent-actions.js", // requests from a live page
@@ -45,7 +46,8 @@ const PARTS = [
   "panels.js", // panels, the free area, the tree and an open page
   "selection.js", // choosing a page, switching journeys
   "search.js", // search and its results
-  "behavior.js", // the replayable examples below a prompt or commit
+  "ready.js", // what has come in: pages pictured, changes to open, and the grey shapes of the rest
+  "logic.js", // the replayable examples below a prompt or commit
   "changes.js", // the app's history down the left of the tree: changes, their prompts and pages
   "page-history.js", // an open page's timeline, down its left
   "latest.js", // the last change, as a message under the Changes button while the list is closed

@@ -1,0 +1,110 @@
+// What a person sees on a page, part by part, taken as it is frozen
+// (change-capture.mjs): its words, controls, pictures, boxes with a look of
+// their own and landmarks, each with its place and the styles that show. A
+// wrapper that only lays things out isn't one, so what stands in it belongs
+// to the part round it, and wrapping something changes nothing here.
+// change-match.mjs compares two of these.
+// Spec: docs/specs/2026-12-16-named-changes-design.md
+
+// Runs in the page, in the same turn as the copy. Self-contained: its source
+// text is sent. Returns { styles, parts }: parts in page order, the first the
+// page itself, each { k: kind, p: parent, b: [x, y, w, h], s: style, x?: its
+// words, n?: its label, id?, i?: a picture's address }
+export function partsIn({ width, tallest }) {
+  const LAND = { HEADER: "header", NAV: "nav", FOOTER: "footer", MAIN: "main", ASIDE: "aside", SECTION: "section", ARTICLE: "article", FORM: "form", DIALOG: "dialog", LI: "item", TABLE: "table", TR: "row" };
+  const ROLE = { banner: "header", navigation: "nav", contentinfo: "footer", main: "main", complementary: "aside", region: "section", form: "form", search: "form", dialog: "dialog", alertdialog: "dialog", listitem: "item", table: "table", row: "row", button: "button", tab: "button", switch: "field", checkbox: "field", radio: "field", combobox: "field", textbox: "field", searchbox: "field", slider: "field", link: "link", heading: "heading", img: "picture" };
+  const PICTURE = new Set(["IMG", "SVG", "CANVAS", "VIDEO", "PICTURE"]), FIELD = new Set(["INPUT", "SELECT", "TEXTAREA"]);
+  const SKIP = new Set(["SCRIPT", "STYLE", "LINK", "META", "BASE", "IFRAME", "OBJECT", "EMBED", "TEMPLATE", "NOSCRIPT", "HEAD", "BR", "WBR", "OPTION", "OPTGROUP", "SOURCE", "TRACK"]);
+  // Words set inside a line of others are part of that line
+  const INLINE = new Set(["SPAN", "B", "STRONG", "EM", "I", "SMALL", "SUP", "SUB", "MARK", "CODE", "U", "S", "ABBR", "TIME", "KBD", "Q", "CITE", "DEL", "INS", "VAR", "FONT"]);
+  const squash = (text) => String(text ?? "").replace(/\s+/g, " ").trim().slice(0, 400);
+  const clear = (colour) => /^rgba\(.*, 0\)$|^transparent$/.test(colour);
+  const px = (value) => Math.round(parseFloat(value) * 10) / 10 || 0;
+  const styles = [], numbers = new Map(), parts = [];
+  function styleOf(css) {
+    const sides = ["Top", "Right", "Bottom", "Left"], border = sides.map((s) => (css[`border${s}Style`] === "none" || clear(css[`border${s}Color`]) ? 0 : px(css[`border${s}Width`])));
+    const style = {
+      f: css.fontFamily.split(",")[0].replace(/["']/g, "").trim(), z: px(css.fontSize), w: Number(css.fontWeight) || 400, c: css.color, u: css.textDecorationLine === "none" ? "" : css.textDecorationLine,
+      g: clear(css.backgroundColor) ? "" : css.backgroundColor, i: css.backgroundImage === "none" ? "" : css.backgroundImage.replace(/url\(["']?([^"')]*)["']?\)/g, "url($1)"),
+      b: border, bc: sides.filter((_, n) => border[n]).map((s) => css[`border${s}Color`]).join(" "), r: px(css.borderTopLeftRadius), h: css.boxShadow === "none" || css.boxShadow.split(/,(?![^(]*\))/).every((one) => /rgba\([^)]*, 0\)/.test(one)) ? "" : css.boxShadow,
+      o: Math.round(css.opacity * 100) / 100, d: sides.map((s) => px(css[`padding${s}`])),
+    };
+    const key = JSON.stringify(style);
+    if (!numbers.has(key)) { numbers.set(key, styles.length); styles.push(style); }
+    return numbers.get(key);
+  }
+  const looks = (css) => !clear(css.backgroundColor) || css.backgroundImage !== "none" || css.boxShadow !== "none"
+    || ["Top", "Right", "Bottom", "Left"].some((s) => css[`border${s}Style`] !== "none" && parseFloat(css[`border${s}Width`]) > 0 && !clear(css[`border${s}Color`]));
+  const inLine = (el) => INLINE.has(el.tagName) && getComputedStyle(el).display === "inline";
+  // The words of a part itself, with those set inside their line
+  function wordsOf(el) {
+    let own = false, text = "";
+    for (const node of el.childNodes) {
+      if (node.nodeType === 3) { text += node.textContent; if (node.textContent.trim()) own = true; }
+      else if (node.tagName === "BR") text += " ";
+      else if (node.nodeType === 1 && inLine(node) && !node.querySelector("*:not(span,b,strong,em,i,small,sup,sub,mark,code,u,s)")) text += node.textContent;
+      // A link in the line is a part of its own
+      else if (node.nodeType === 1 && node.innerText?.trim() && /^inline/.test(getComputedStyle(node).display)) text += "…";
+    }
+    return own ? squash(text) : "";
+  }
+  const idOf = (el) => {
+    const given = el.getAttribute("data-testid") || el.getAttribute("data-test-id") || el.getAttribute("data-test");
+    // An id a library numbered is another on the next page
+    return given || (el.id && !/[:«»]|\d{2}|^(?:_r_|radix|headlessui|mui|react-)/.test(el.id) ? `#${el.id}` : "");
+  };
+  const labelOf = (el) => squash(el.getAttribute("aria-label") || el.getAttribute("alt") || el.getAttribute("title")
+    || (el.getAttribute("aria-labelledby") ?? "").split(/\s+/).map((id) => (id && document.getElementById(id)?.textContent) || "").join(" ")).slice(0, 80);
+
+  // clip: what of the page can be seen here. line: inside words already taken
+  function take(el, parent, clip, line) {
+    const tag = el.tagName.toUpperCase();
+    if (SKIP.has(tag)) return;
+    const css = getComputedStyle(el);
+    if (css.display === "none" || Number(css.opacity) === 0) return;
+    const rect = el.getBoundingClientRect(), contents = css.display === "contents";
+    const x0 = Math.max(rect.left + scrollX, clip[0]), y0 = Math.max(rect.top + scrollY, clip[1]), x1 = Math.min(rect.right + scrollX, clip[2]), y1 = Math.min(rect.bottom + scrollY, clip[3]);
+    const seen = !contents && x1 - x0 > 1 && y1 - y0 > 1 && css.visibility !== "hidden" && !/^rect\(0px,? 0px,? 0px,? 0px\)$/.test(css.clip);
+    const cuts = !contents && el !== document.body && (css.overflowX !== "visible" || css.overflowY !== "visible");
+    if (cuts && !seen && css.visibility !== "hidden") return;
+    const within = cuts ? [x0, y0, x1, y1] : clip;
+    const given = ROLE[el.getAttribute("role")];
+    const text = line ? "" : wordsOf(el);
+    let kind = null, words = "", whole = false;
+    if (PICTURE.has(tag) && tag !== "PICTURE") { kind = "picture"; whole = true; }
+    else if (FIELD.has(tag) && !/^(?:submit|button|reset|hidden)$/.test(el.type)) {
+      kind = "field"; whole = true;
+      words = tag === "SELECT" ? squash(el.selectedOptions[0]?.textContent) : /^(?:checkbox|radio|range|file|color|password)$/.test(el.type) ? "" : squash(el.value || el.placeholder);
+    } else if (tag === "BUTTON" || tag === "SUMMARY" || tag === "INPUT" || given === "button") kind = "button";
+    else if ((tag === "A" && el.hasAttribute("href")) || given === "link") kind = "link";
+    else if (/^H[1-6]$/.test(tag) || given === "heading") kind = "heading";
+    else if (given || LAND[tag]) kind = given ?? LAND[tag];
+    if (["button", "link", "heading"].includes(kind)) {
+      // One round a whole card is a box with things in it
+      if (kind !== "heading" && el.querySelector("h1,h2,h3,h4,h5,h6,p,li,input,table")) kind = "box";
+      else words = tag === "INPUT" ? squash(el.value) : squash(el.innerText);
+    } else if (text && !words) words = text;
+    const held = ["button", "link", "heading"].includes(kind);
+    if (!kind && text) kind = "text";
+    if (!kind && looks(css) && !(line && inLine(el))) kind = "box";
+    // Set in a line of words already taken, or in a button's label
+    if (line && kind !== "picture" && kind !== "link") kind = null;
+    let at = parent;
+    if (kind && seen) {
+      at = parts.length;
+      const label = labelOf(el), id = idOf(el), part = { k: kind, p: parent, b: [x0, y0, x1 - x0, y1 - y0].map((n) => Math.round(n * 10) / 10), s: styleOf(css) };
+      if (words) part.x = words;
+      if (label && label !== words) part.n = label;
+      if (id) part.id = id;
+      if (tag === "IMG" && el.currentSrc) part.i = /^(?:data|blob):/.test(el.currentSrc) ? "here" : el.currentSrc;
+      parts.push(part);
+    }
+    if (whole) return;
+    const root = el.shadowRoot ?? el;
+    for (const child of root.children) take(child, at, within, line || held || (!!text && inLine(child)));
+  }
+  const page = document.documentElement, body = document.body;
+  parts.push({ k: "page", p: -1, b: [0, 0, width, Math.min(tallest, page.scrollHeight)], s: styleOf(getComputedStyle(body)) });
+  for (const child of body.children) take(child, 0, [0, 0, width, tallest], false);
+  return { styles, parts };
+}

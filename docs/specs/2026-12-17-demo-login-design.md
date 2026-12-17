@@ -1,6 +1,7 @@
 # A demo login
 
 Status: built 17 December 2026 (unreleased).
+Since then: the app's own dev server can answer too, as the way `server` ([how](2026-12-17-lunox-tab-design.md#a-stand-in-on-the-server)), so a page its server checks opens with no copy of the app where `vibegarden init` has been run. A copy is offered for what that leaves shut. The made-up person is then shown the data the dev server reads, so the words say "over the data your app is running on" (`appData`) and "none of your data" only where it is true. Each kind of user the code tells apart has a demo login of its own (`shapes.people`). The limits below on a session kept in the app's database, on GraphQL and on reads by POST hold for the browser's ways and a copy, not for this one.
 
 The aim: a person who can't or won't sign in still sees their app's signed-in pages, whatever kind of app it is. The ask over a journey that needs a sign-in offers two ways in: **Sign in**, the person's own account, and **Use a demo login**, a made-up account that exists in Vibegarden's own browser and nowhere else.
 
@@ -41,6 +42,8 @@ Reading code can be wrong, so it is never the last word. For each journey the br
 4. `soft`: a field missing from a made-up answer reads as an empty value that can be read further, and typed lists have one made-up row.
 5. `declared`: `inside`, with nothing but what the app declares.
 6. `fuller`: the last, with every flag the table doesn't know turned on.
+
+`server` stands second where the app's server draws the pages, else just before `fuller`: the browser's answers, and the app's own dev server answering for the garden's requests alone. A page before or after a change can't use it, since it runs on a server of its own; one opened so here has its versions run with made-up settings, once the person uses the demo login.
 
 A page someone was turned away from isn't tried in the ways that fill in more, and being told no ends it: the ways are for getting a page to draw, never for getting past a no.
 

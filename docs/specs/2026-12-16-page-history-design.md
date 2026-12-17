@@ -1,6 +1,7 @@
 # A page's history, from its first commit to now
 
 Status: built 16 December 2026 (unreleased).
+Since then (17 December 2026): an old version's own packages are installed with nothing to click, as [everywhere else](2026-12-16-named-changes-design.md#old-packages-by-default) (An old version with other packages, below).
 
 Since then: an open page's history looks as Changes does and is called that, in the same place, unfolded, with the timeline below as a view of it: [one list](2026-12-17-one-list-design.md).
 
@@ -36,4 +37,4 @@ The Details panel went (17 December 2026): an open page has its History and its 
 
 ## An old version with other packages
 
-Most of a long history ran with packages that aren't installed now. Such a side said so and ended there ([old packages](2026-12-16-old-packages-design.md)). It now offers **Install them and open**: the person's click is the asking that `VIBEGARDEN_OLD_PACKAGES=1` was. Until the page is reloaded, other old versions they open do the same. The index never installs on a click's word.
+Most of a long history ran with packages that aren't installed now. Such a side gets its own ([old packages](2026-12-16-old-packages-design.md)) as it is opened, without being asked for, and the page says “Installing that version’s packages, then opening it. The first time can take a few minutes…”. They are removed a quarter of an hour after the last one opened. With `VIBEGARDEN_OLD_PACKAGES=0` the side says the version used other dependencies, and ends there.

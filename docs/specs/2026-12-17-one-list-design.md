@@ -27,7 +27,7 @@ Opening a page swapped the list down the left for another: higher, narrower, und
 - The changes are no longer folded under a button: asking for the timeline is asking for the list.
 - Only an open page's list has it. In Changes a row can be several pages, each its own button, which a line on a stem has no room for.
 
-**One before and after.** A change opens the same view from either list (`change-html.js`): the same maker, words and pages over it. A change the two lists both have is described from the app's copy, so it reads the same whichever was clicked.
+**One before and after.** A change opens the same view from either list (`visual.js`): the same maker, words and pages over it. A change the two lists both have is described from the app's copy, so it reads the same whichever was clicked.
 
 ## Left out
 

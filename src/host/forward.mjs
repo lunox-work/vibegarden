@@ -11,6 +11,22 @@ export function isLoopbackAddress(address) {
 // The Host header can include a numeric port.
 export const isLoopbackHost = (host) => /^(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/i.test(host ?? "");
 
+// A request to the app on behalf of a browser: the browser leaving (a page
+// closed, an event stream dropped) ends it, so the app doesn't keep
+// answering nobody
+export function tiedTo(upstream, res) {
+  res.on("close", () => { if (!res.writableFinished) upstream.destroy(); });
+  return upstream;
+}
+// The app's answer passed on to the browser: an answer that stops halfway
+// (the app crashed or restarted) ends the browser's too, which would
+// otherwise wait for the rest
+export function passOn(answer, res) {
+  answer.on("error", () => res.destroy());
+  answer.on("close", () => { if (!answer.complete) res.destroy(); });
+  answer.pipe(res);
+}
+
 // A websocket upgrade, written to the app as it came with each header passed
 // through header(name, value) (the Host, an Origin), then both sockets piped
 // together. Either side hanging up, closing or failing closes both: an

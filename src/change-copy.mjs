@@ -6,12 +6,14 @@ import { dirname, join, resolve, sep } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
 import { blobHash, readBlob } from "./archive.mjs";
+import { NO_DEV, OTHER_PACKAGES, devOf } from "./change-fit.mjs";
 import { samePackages } from "./change-packages.mjs";
 import { linkedArgs } from "./demo/copy.mjs";
 import { packageManager } from "./init.mjs";
 import { keptProcess } from "./kept-process.mjs";
 import { LOCKFILES } from "./suite-paths.mjs";
 import { freePort } from "./util.mjs";
+import { NO_ROW } from "./work-log.mjs";
 
 const exec = promisify(execFile);
 const git = (repo, ...args) => exec("git", ["-C", repo, ...args]);
@@ -41,7 +43,10 @@ async function addWorktree(repo, copy, rev) {
 export async function comparisonVersions(repo, recipe) {
   if (recipe?.commit && hash.test(recipe.commit)) {
     const parent = await git(repo, "rev-parse", "--verify", `${recipe.commit}^1`).then(({ stdout }) => stdout.trim(), () => null);
-    return { before: parent ? { rev: parent } : { reason: "There was no earlier commit." }, after: { rev: recipe.commit } };
+    if (parent) return { before: { rev: parent }, after: { rev: recipe.commit } };
+    // A shallow copy ends at a commit that has a parent all the same
+    const cut = await git(repo, "cat-file", "commit", recipe.commit).then(({ stdout }) => /^parent /m.test(stdout.split("\n\n")[0]), () => true);
+    return { before: cut ? { reason: "The commit before it isn’t in this copy of the repository." } : { reason: "There was no earlier commit.", first: true }, after: { rev: recipe.commit } };
   }
   if (recipe?.base && hash.test(recipe.base)) return {
     before: { rev: recipe.base, files: recipe.before }, after: { rev: recipe.base, files: recipe.files },
@@ -77,7 +82,6 @@ async function overlay(path, files, archive) {
 }
 
 const read = (file) => readFile(file).catch(() => null);
-export const OTHER_PACKAGES = "This revision uses different dependencies.";
 // The packages installed now, or, where this version had others, its own
 // (change-packages.mjs) when they may be installed. held: what to release
 async function linkDependencies({ repo, copy, app, packages, held, signal, quiet, prepared }) {
@@ -180,9 +184,11 @@ function devArgs(manager, framework, host, port, more) {
 }
 
 // A version's files alone, nothing started and none of the app's packages
-// borrowed: what a behaviour example runs against (behavior-history.mjs)
+// borrowed: what a logic example runs against (logic-history.mjs)
 // lane: which of the index's, each with a folder of its own name
-export async function withChangeTree({ repo, app, out, version, signal, lane = null, treeRoot = join(out, "worktrees") }, run) {
+// row: where it says what it is doing (src/work-log.mjs)
+export async function withChangeTree({ repo, app, out, version, signal, lane = null, treeRoot = join(out, "worktrees"), row = NO_ROW }, run) {
+  row.phase("checking out its files");
   await mkdir(treeRoot, { recursive: true });
   const name = join(await realpath(treeRoot), `comparison-${process.pid}-`);
   let scratch;
@@ -198,28 +204,37 @@ export async function withChangeTree({ repo, app, out, version, signal, lane = n
     await addWorktree(repo, copy, version.rev)
       .catch(() => { throw new Error("This revision is unavailable."); });
     signal.throwIfAborted();
+    if (Object.keys(version.files ?? {}).length) row.phase("putting back uncommitted files");
     await overlay(copy, version.files, join(out, "changes"));
     const dir = join(copy, app ?? "");
     if (await realpath(dir).catch(() => null) !== dir) throw new Error("This revision has no app folder.");
     return await run(dir, copy);
   } finally {
+    row.phase("removing its files");
     await inTurn(repo, () => git(repo, "worktree", "remove", "--force", copy)).catch(() => {});
     await rm(scratch, { recursive: true, force: true });
   }
 }
 
+// A garden in a Next app runs inside its dev server, which keeps its own
+// choices in the environment (TURBOPACK=auto, and stops a version started
+// with --webpack): a version starts as from a terminal, without them
+const NEXT_OWN = /^(?:TURBOPACK|IS_TURBOPACK_TEST|NEXT_RUNTIME|NEXT_PRIVATE_\w+|__NEXT_\w+)$/;
+export const terminalEnv = (env) => Object.fromEntries(Object.entries(env).filter(([name]) => !NEXT_OWN.test(name)));
+
 // quiet: in the background, behind everything else the machine is doing.
 // furnish: for a demo login an app's own server has to take, what the version
 // is run with in place of the app's settings (change-demo.mjs)
-export async function withChangeCopy({ repo, app, out, version, signal, quiet = false, packages = null, lane = null, furnish = null }, run) {
+export async function withChangeCopy({ repo, app, out, version, signal, quiet = false, packages = null, lane = null, furnish = null, row = NO_ROW }, run) {
   const held = [], prepared = preparedIn(out, lane);
   try {
-    return await withChangeTree({ repo, app, out, version, signal, lane }, async (dir, copy) => {
+    return await withChangeTree({ repo, app, out, version, signal, lane, row }, async (dir, copy) => {
       let server, furnished = null;
       try {
         const pkg = await readFile(join(dir, "package.json"), "utf8").then(JSON.parse, () => null);
-        const framework = /^\s*(vite|next)(?=\s|$)/.exec(pkg?.scripts?.dev ?? "")?.[1];
-        if (!framework) throw new Error("This revision has no supported Vite or Next dev command.");
+        const framework = devOf(pkg);
+        if (!framework) throw new Error(NO_DEV);
+        row.phase(packages ? "its packages" : "linking the packages");
         await linkDependencies({ repo, copy, app, packages, held, signal, quiet, prepared });
         await linkEnv(repo, copy, app);
         const manager = await packageManager(dir), more = await linkedArgs(dir, framework);
@@ -229,9 +244,10 @@ export async function withChangeCopy({ repo, app, out, version, signal, quiet = 
         // Its predev may need what only its maker's machine has (a server key) and
         // stop the dev server before it starts: then once more without it
         for (const bare of pkg.scripts.predev ? [false, true] : [false]) {
+          row.phase(bare ? "its dev server, without its predev" : "starting its dev server", "app");
           server = keptProcess(manager, devArgs(manager, framework, host, port, more), {
             cwd: dir, quiet,
-            env: { ...(furnished?.env ?? process.env), BROWSER: "none", PORT: String(port), VIBEGARDEN_HISTORICAL: "1", ...(bare ? { npm_config_ignore_scripts: "true", npm_config_enable_pre_post_scripts: "false" } : {}) },
+            env: { ...(furnished?.env ?? terminalEnv(process.env)), BROWSER: "none", PORT: String(port), VIBEGARDEN_HISTORICAL: "1", ...(bare ? { npm_config_ignore_scripts: "true", npm_config_enable_pre_post_scripts: "false" } : {}) },
           });
           // Long for a busy machine: a version that is only slow isn't one that failed
           const deadline = Date.now() + 45000;
@@ -250,6 +266,7 @@ export async function withChangeCopy({ repo, app, out, version, signal, quiet = 
         throw new Error("The dev server for this revision took too long to open.");
       } finally {
         if (server) {
+          row.phase("stopping its dev server");
           server.end();
           await Promise.race([server.exited, delay(2000, undefined, { ref: false })]);
           await prepared?.keep().catch(() => {});

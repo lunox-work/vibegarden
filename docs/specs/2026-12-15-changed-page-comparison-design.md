@@ -3,11 +3,13 @@
 Status: Built
 Since then: a page's own button in Changes, and the last change's message, open it in one click, in place of **Open the page**, and it says which change it shows: [See what changed](2026-12-16-see-changes-design.md).
 
+Since then: the whole page is compared, and only a page with something to outline is offered ([2026-12-16](2026-12-16-loaded-only-design.md)).
+
 Since then: comparisons are taken in the background and kept in the output folder, not when they are opened and only while the host runs ([2026-12-16](2026-12-16-history-index-design.md)).
 
 Since then (17 December 2026): signed-in pages open with a [demo login](2026-12-17-demo-login-design.md#before-and-after-a-change), both sides in the same way, in place of the sign-in hook's stand-in.
 
-Since then (17 December 2026): content that only moved is no longer outlined, and the outlines are lifted off the page (What is outlined, below).
+Since then (17 December 2026): what changed is told part by part ([named changes](2026-12-16-named-changes-design.md)), which leaves out content that only moved, and is lifted off the page (What is outlined, below).
 
 **Open the page** in Changes opens the same address in two read-only HTML views, Before and After. Both render at the same viewport size. Outlines on both sides show where pixels differ in the visible viewport. On a narrow screen the panels stack. Ordinary page opens still use the ordinary page viewer.
 
@@ -17,14 +19,11 @@ The host starts the app versions on loopback from temporary worktrees, then open
 
 ## What is outlined
 
-Comparing pixels at the same place outlined everything under a change that altered the page's height. On the lab's app, taking out one button moved the rest by 4 to 8 px and gave seven outlines, one round a whole illustration. `src/change-regions.mjs` now tells moved content apart:
+Comparing pixels at the same place outlined everything under a change that altered the page's height. On the lab's app, taking out one button moved the rest by 4 to 8 px and gave seven outlines, one round a whole illustration. The outlines are now those of the parts that changed, matched between the two pages ([which element is which](2026-12-16-named-changes-design.md#which-element-is-which)): something that only sits lower because of what is above it isn't one. The pixels say whether the pages differ at all, and where when no part says why.
 
-- The steps, up or down, by which enough drawn 8 px blocks are found again pixel for pixel are worked out from the two pictures. A pixel that is the same one such step away, as part of a group that moved by it, only moved. So is what a step takes past the foot of the view, where the last thing drawn over it moved too.
-- What went sideways counts as changed: that is a line of text or a row laid out anew, and matching it would pick letters out of words.
-- Each side is outlined where that side has the change, to the pixel. What came or went is on the other side too where it left an empty gap.
-- Moved content is kept in the answer (`moved`). Where nothing else changed it is outlined, and the page says so, so a change of spacing never reads as no change.
+Finding moved content by its pixels was built first and replaced the same day. It told a 40 px shift apart on one screen, but on a whole page it took 3 s at 4,491 px and 7 s at 10,000 px, against 0.05 and 0.1 s without (a dense made-up page), for each of hundreds of comparisons.
 
-In the viewer the changes stand in their own colours, ringed, with a glow and a shadow, and a thin veil lies over the rest of both sides. The lines are drawn over the window and not in the scaled page, so they are as fine at any size.
+In the viewer the changes stand in their own colours, ringed, with a glow and a shadow, and a thin veil lies over the rest of both sides (`drawSaid` in `src/viewer/said.js`). The lines are drawn over the window and not in the scaled page, so they are as fine at any size.
 
 ## A version that stops at a sign-in
 

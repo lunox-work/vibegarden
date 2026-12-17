@@ -2,7 +2,8 @@
 // write it, each with the real library: what a demo login is tried on
 // (test/demo/run.mjs, npm run test:demo). Every one has pages a visitor is
 // sent away from and, where it knows roles, an admin's page a member is
-// kept out of. {{API}} is the address of a backend that knows nobody.
+// kept out of. members: the kinds of people its code tells apart, each a
+// journey in Member's place. {{API}} is the address of a backend that knows nobody.
 // Spec: docs/specs/2026-12-17-demo-login-design.md
 const html = '<!doctype html><html><head><title>App</title></head><body><div id="root"></div><script type="module" src="/src/main.tsx"></script></body></html>\n';
 const main = (wrap = "<App />", imports = "") => `import { createRoot } from "react-dom/client";\nimport App from "./App";\n${imports}\ncreateRoot(document.getElementById("root")!).render(${wrap});\n`;
@@ -60,7 +61,7 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
     "src/App.tsx": routed("Client", "AdminRoute", { before: `import { useAuth } from "./contexts/AuthContext";
 const Client = ({ children }: any) => { const { profile, loading } = useAuth(); if (loading) return null; if (!profile) return <Navigate to="/login" replace />; if (!profile.onboarding_completed) return <Navigate to="/login?step=1" replace />; return children; };
 const AdminRoute = ({ children }: any) => { const { profile, loading } = useAuth(); if (loading) return null; if (!profile) return <Navigate to="/login" replace />; if (profile.user_type !== "admin") return <Navigate to="/" replace />; return children; };` }),
-  }),
+  }, { members: ["client", "coach"] }),
   app("supabase-roles-table", "Lovable: a user_roles table read through a has_role function, SQL migrations and no generated types", {
     "package.json": react({ "@supabase/supabase-js": "2" }), ...supabase, "src/integrations/supabase/types.ts": "export type Database = any;\n",
     "supabase/migrations/001.sql": "create type public.app_role as enum ('admin', 'moderator', 'user');\ncreate table public.profiles (id uuid primary key references auth.users(id) on delete cascade, display_name text, is_approved boolean not null default false, created_at timestamptz not null default now());\ncreate table public.user_roles (id uuid primary key default gen_random_uuid(), user_id uuid references auth.users(id) not null, role app_role not null, unique (user_id, role));\ncreate function public.has_role(_user_id uuid, _role app_role) returns boolean as $$ select true $$ language sql;\n",

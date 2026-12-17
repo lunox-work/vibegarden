@@ -8,7 +8,7 @@ import { createServer } from "node:http";
 import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { borrowedState, dropBorrowed, opensWith, openSignin, parseSigninArgs, profileDir, saveBorrowed, savedRoles, signin, SIGNIN_CANCELLED, SIGNIN_CLOSED, SIGNIN_NONE } from "../src/signin.mjs";
+import { borrowedState, dropBorrowed, opensWith, openSignin, parseSigninArgs, profileDir, saveBorrowed, savedRoles, signin, someoneElse, SIGNIN_CANCELLED, SIGNIN_CLOSED, SIGNIN_NONE } from "../src/signin.mjs";
 import { isRenewal } from "../src/guard.mjs";
 import { launchBrowser } from "../src/browser.mjs";
 import { createFrameProxy } from "../src/host/frame.mjs";
@@ -269,4 +269,27 @@ test("vibegarden signin opens the garden in the person's own browser where it ca
   assert.deepEqual([ran.opened, ran.windows], [[], ["member"]]);
   assert.equal(parseSigninArgs(["--window", "admin"]).window, true);
   assert.equal(parseSigninArgs([]).window, false);
+});
+
+test("signed in as somebody else: kept for the user the app says it is, asked with the app's own cookies alone", async (t) => {
+  const { repo, sessions } = await setup(t), heard = [];
+  // /client says it is for clients only, which is still a page that opens
+  const app = createServer((req, res) => {
+    const path = new URL(req.url, "http://x").pathname, who = /sid=(\w+)/.exec(req.headers.cookie ?? "")?.[1];
+    if (path === "/api/auth/session") { heard.push(req.headers.cookie ?? ""); res.writeHead(200, { "content-type": "application/json" }); return res.end(who ? JSON.stringify({ user: { email: "someone@example.test", persona: who } }) : "null"); }
+    if (path === "/in") { res.writeHead(302, { "set-cookie": `sid=${new URL(req.url, "http://x").searchParams.get("who")}; Path=/; HttpOnly`, location: "/client" }); return res.end(); }
+    if (!who && path !== "/login") { res.writeHead(302, { location: "/login" }); return res.end(); }
+    res.writeHead(200, { "content-type": "text/html" });
+    res.end(html(path === "/login" ? "<h1>Sign in</h1><input id=who><input type=password>" : who === "client" ? "<h1>Client</h1>" : "<h1>For clients only</h1>"));
+  });
+  await new Promise((done) => app.listen(0, "127.0.0.1", done));
+  t.after(() => new Promise((done) => { app.closeAllConnections(); app.close(() => done()); }));
+  const at = `http://127.0.0.1:${app.address().port}`, people = [{ name: "guest" }, { name: "client", fields: { persona: "client" } }, { name: "recruiter", fields: { persona: "recruiter" } }];
+  const signIn = (who, as) => openSignin({ repo, app: at, who, path: "/client", headless: true, waitMs: 20000, isOther: (state) => someoneElse(state, at, people, who), onPage: async (page) => { await page.context().addCookies([{ name: "theirs", value: "x", domain: "accounts.example.com", path: "/" }]); await page.goto(`${at}/in?who=${as}`); } });
+  assert.deepEqual(await signIn("client", "recruiter"), { file: join(sessions, "recruiter.json"), opens: false, is: "recruiter" });
+  await assert.rejects(stat(join(sessions, "client.json")));
+  assert.deepEqual(await signIn("client", "client"), { file: join(sessions, "client.json"), opens: true });
+  assert.ok(heard.some((c) => c === "sid=recruiter") && heard.every((c) => !c.includes("theirs")), "a provider's cookie is never sent to the app");
+  // A name that is nobody in the code is the person's own choice
+  assert.equal(await someoneElse({ cookies: [{ name: "sid", value: "recruiter", domain: "127.0.0.1" }], origins: [] }, at, people, "boss"), null);
 });

@@ -15,8 +15,11 @@ function applyGraph(next) {
   // A tree still growing in keeps growing, with the new pages in it
   const growing = !reshapeFx && performance.now() - growStart < GROW_MS, grew = growStart;
   const rolesBefore = JSON.stringify(graph.roles);
-  graph = next;
   liveKey = graphKey(next);
+  // A restarted dev server reads the history again after the tree: the one
+  // on screen stays until then, so Changes neither empties nor closes
+  if (next.readingChanges && next.name === graph.name && graph.changes?.length) next = { ...next, changes: graph.changes };
+  graph = next;
   // The tab names the app as its code does now (index.html)
   document.title = `${graph.title ?? graph.name} · Vibegarden`;
   deriveHeadline();
@@ -71,7 +74,7 @@ function refreshTree({ from, camFrom, moved, growing, grew, rolesChanged }, runn
   hotSec = again(hotSec); focusSec = again(focusSec); secFlash = null; selFx = null;
   if (selected && !model.byId.has(selected)) selected = null;
   if (mode === "replay") {
-    const page = replay && model.byId.get(replay.target.id);
+    const page = replay && (replay.target.removed ? replay.target : model.byId.get(replay.target.id));
     if (!page) { replay = null; setMode("tree"); }
     else {
       replay = { ...replay, target: page, steps: [{ node: page, page }], i: 0 };
@@ -163,14 +166,16 @@ function receive(snapshot) {
   else if (snapshot.graph && graphKey(snapshot.graph) !== liveKey) applyGraph(snapshot.graph);
   // The pass is over: the pages no link leads to grow as saplings, held
   // back while it ran (saplingNow in model.js)
-  else if (passing && !liveTaking) applyGraph(graph);
+  // (not after a reset: the graph here is the one that went)
+  else if (passing && !liveTaking && !devWantsGraph()) applyGraph(graph);
   else if (stageChanged) renderHeadline();
   if (Object.hasOwn(snapshot, "traffic") && JSON.stringify(snapshot.traffic) !== JSON.stringify(trafficData)) setTraffic(snapshot.traffic);
   // A sign-in from a page on the ground (mend.js)
   if (Object.hasOwn(snapshot, "mend")) { mendReceive(snapshot.mend); changedSay(); }
-  // Changed pages opened again after a sign-in (change-html.js)
-  if (Object.hasOwn(snapshot, "compare")) changedReceive(snapshot.compare);
-  if (Object.hasOwn(snapshot, "history")) historyReceive(snapshot.history);
+  // Changed pages opened again after a sign-in (visual.js)
+  if (Object.hasOwn(snapshot, "visual")) changedReceive(snapshot.visual);
+  // Which changes can be opened now (ready.js)
+  if (Object.hasOwn(snapshot, "comparisons")) comparedReceive(snapshot.comparisons);
 }
 
 // The stream reconnects by itself after a dropped connection. When the

@@ -43,7 +43,7 @@ export function buildGraph({ repoName, scan, configRoles = [], out = null, lastC
   const roles = names.map((n, i) => [n, i]).sort(([a, i], [b, j]) => rank(a) - rank(b) || i - j).map(([name]) => {
     const config = configured.get(name);
     const kind = kindOf(name);
-    const named = { name, kind, user: config?.user, label: config?.label };
+    const named = { name, kind, user: config?.user ?? scan.roles.find((r) => r.name === name)?.user, label: config?.label };
     return { name, kind, user: roleUser(named), state: roleState(named), label: roleLabel(named), status: "source-only", reason: null };
   });
   const nodes = [];
@@ -59,5 +59,5 @@ export function buildGraph({ repoName, scan, configRoles = [], out = null, lastC
       nodes.push({ id: idFor(role.name, route.path), role: role.name, type: "page", path: route.path, label: title(route.path), status: "source-only", evidence: route.evidence.map((e) => ({ ...e, kind: "source" })), reason: null, ...(lastChange ? { lastChange } : {}), ...(behind ? { behind } : {}) });
     }
   }
-  return { version: 1, name: repoName, generatedAt: new Date().toISOString(), source: { root: repoName, app: scan.app ?? scan.webRoot ?? "", frameworks: scan.frameworks ?? [], guessed: scan.guessed ?? false, filesScanned: scan.filesScanned }, baseUrl: null, out, roles, nodes, edges: [] };
+  return { version: 1, name: repoName, generatedAt: new Date().toISOString(), source: { root: repoName, app: scan.app ?? scan.webRoot ?? "", frameworks: scan.frameworks ?? [], guessed: scan.guessed ?? false, filesScanned: scan.filesScanned, ...(scan.fileLimit ? { fileLimit: scan.fileLimit } : {}) }, baseUrl: null, out, roles, nodes, edges: [] };
 }

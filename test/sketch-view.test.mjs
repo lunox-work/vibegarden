@@ -41,14 +41,26 @@ test("a page with a sketch opens on it, said for what it is, and stays pending",
   assert.equal(await view.locator("#view .frame.sketched img").getAttribute("src"), "shots/sketch-admin-dashboard.png");
   assert.ok(await view.locator("#view .frame").evaluate((f) => f.classList.contains("source-only")), "the page is still pending");
 
+  // Drawn by the app's own server, it can hold the person's data: it says so
+  node("p:admin:/settings").sketch = { screenshot: "shots/sketch-admin-dashboard.png", at: "2026-12-14T10:00:00.000Z", heading: "Settings", appData: true };
+  const theirs = join(out, "theirs.html");
+  await writeFile(theirs, renderHtml(graph, { testHooks: true }));
+  const other = await browser.newPage();
+  await other.goto(`${pathToFileURL(theirs).href}#open=${encodeURIComponent("p:admin:/settings")}`);
+  assert.equal(await other.locator("#view .frame .sketch-note p").first().textContent(), "Opened with a demo login: a made-up account, over the data your app is running on.");
+  await other.close();
+
   // A saved file has no sign-in to offer: under the line, what would show it
   assert.match(await view.locator("#view .frame .sketch-note .next").textContent(), /^Next: Sign in once with vibegarden signin admin/);
-  assert.match(await view.locator('.pt[aria-label^="Dashboard,"]').first().getAttribute("aria-label"), /Pending/);
+  // Beside its title and on its point: pending, and how it was seen, not "never opened"
+  assert.equal(await view.locator("#replayPending").textContent(), "Pending, opened only with a demo login");
+  assert.equal(await view.locator('.pt[aria-label^="Dashboard,"]').first().getAttribute("aria-label"), "Dashboard, /dashboard, Pending, opened only with a demo login");
 
   // Another of Admin's pages has no sketch: its note, as before
   await view.goto(`${pathToFileURL(file).href}#open=${encodeURIComponent("p:admin:/settings")}`);
   await view.locator("#view .noshot").waitFor();
   assert.equal(await view.locator("#view .frame.sketched").count(), 0);
+  assert.equal(await view.locator("#replayPending").textContent(), "Pending, found in the code, never opened");
 
   // No leaves for a sketch: leaves are a page observed with a browser
   // picture (pictured, src/viewer/model.js), and a sketch is neither
@@ -83,8 +95,11 @@ test("where some pages need the app's own server, the bar offers a private copy 
   await page.waitForFunction(() => !document.querySelector("#demoBar .demo-more button").disabled);
   assert.deepEqual(asked, [{ who: "admin", on: true, more: true }]);
 
-  admin.demo.opening = true;
+  assert.match(await page.locator("#demoBar").textContent(), /a made-up account, with none of your data\./);
+
+  Object.assign(admin.demo, { opening: true, appData: true });
   page = await open();
+  assert.match(await page.locator("#demoBar").textContent(), /You’re seeing Admin’s pages with a demo login: a made-up account, over the data your app is running on\./);
   assert.equal(await page.locator("#demoBar .demo-more").textContent(), "A private copy of your app is running to open the rest. This can take a minute or two.");
   assert.equal(await page.getByRole("button", { name: "Stop using it" }).count(), 1);
 });

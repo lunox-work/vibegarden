@@ -21,6 +21,8 @@ function renderHeadline() {
   if (pageCount || !liveStage) line.append(el("span", "n", plural(pageCount, "page")));
   else line.lastChild?.remove();
   if (graph.source?.guessed) line.append(sep(), el("span", "n guessed", "Pages guessed from paths in the code"));
+  // The scan ended before the app's last file (src/routes/files.mjs)
+  if (graph.source?.fileLimit) line.append(sep(), el("span", "n guessed", `Stopped at ${graph.source.fileLimit.toLocaleString("en-US")} files, so pages may be missing`));
   // A setting the picture browser left out, named in full on hover
   const unused = graph.settingProblems ?? [];
   if (unused.length) {

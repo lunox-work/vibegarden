@@ -25,16 +25,20 @@ const hostOf = (url) => url.hostname.toLowerCase();
 // even a DNS lookup. Any local address, not only the app's: its API often
 // listens on another port. A request that could change data to any other
 // host still goes through, and its host is noted as one the guard doesn't
-// cover
-export async function guardWrites(context, { reads = [], writeHosts = [], local = true } = {}, { blocked, quiet = new WeakSet(), uncovered = new Set() }) {
+// cover. harmless(request): one whose writes are undone where it goes
+// (a server function of a page being sketched)
+export async function guardWrites(context, { reads = [], writeHosts = [], local = true } = {}, { blocked, quiet = new WeakSet(), uncovered = new Set(), harmless = null }) {
   const isRead = readMatcher(reads), listed = new Set(writeHosts.map((h) => h.toLowerCase()));
   const covered = (url) => (local && LOCAL_HOSTS.has(url.hostname)) || listed.has(hostOf(url));
   const saves = (request) => !SAFE_METHODS.has(request.method()) && !isRead(request.method(), new URL(request.url()).pathname);
   await context.route(covered, (route) => {
     const request = route.request();
-    if (!saves(request)) return route.fallback();
+    if (!saves(request) || harmless?.(request)) return route.fallback();
     const url = new URL(request.url()), host = hostOf(url);
-    blocked.push({ method: request.method(), path: url.pathname, host: LOCAL_HOSTS.has(url.hostname) ? null : host });
+    const entry = { method: request.method(), path: url.pathname, host: LOCAL_HOSTS.has(url.hostname) ? null : host };
+    // The tab that asked, so a picture can say what its own page went without
+    try { Object.defineProperty(entry, "page", { value: request.frame().page() }); } catch { /* a worker's */ }
+    blocked.push(entry);
     quiet.add(request);
     return route.abort("blockedbyclient");
   });

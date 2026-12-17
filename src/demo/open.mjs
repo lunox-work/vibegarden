@@ -3,21 +3,37 @@
 // (src/change-capture.mjs) both do with a browser context of their own.
 // Spec: docs/specs/2026-12-17-demo-login-design.md
 import { reactIn, standInModule } from "../stand-in.mjs";
+import { STAND_IN_COOKIE } from "../stand-in-server.mjs";
+import { standInWrap } from "../stand-in-wrap.mjs";
 import { bossLike, bossOf, demoWho, roleValues } from "./account.mjs";
 import { answerDemo } from "./answer.mjs";
 
-// The ways a demo login is tried, in their order (the spec's ladder)
+// The ways a demo login is tried, in their order (the spec's ladder).
+// server: the app's own dev server answers as this user too, for what it
+// checks itself (demo.server, src/stand-in-plan.mjs): early where it draws
+// the pages, else once the browser's answers have been tried
 export function waysOf(demo) {
   const hook = !!demo?.standIn;
   // In a copy of the app (copy.mjs) the server decides: its answers hold
   if (demo?.inCopy) return [{ name: "answers" }, { name: "inside", inside: true }];
-  return [{ name: "answers" }, { name: "inside", inside: true }, ...(hook ? [{ name: "hook", hook }] : []), { name: "soft", soft: true }, { name: "declared", inside: true, declared: true }, { name: "fuller", inside: true, hook, fuller: true, soft: true }];
+  const server = demo?.server ? [{ name: "server", server: true }] : [], early = !!demo?.server?.draws;
+  return [{ name: "answers" }, ...(early ? server : []), { name: "inside", inside: true }, ...(hook ? [{ name: "hook", hook }] : []), { name: "soft", soft: true }, { name: "declared", inside: true, declared: true }, ...(early ? [] : server), { name: "fuller", inside: true, hook, fuller: true, soft: true }];
+}
+
+// What the code says of the app (readDemo), with who each journey is as the
+// scan told them apart, and the app's own dev server where it can answer for
+// them (planStandIn)
+export function withServer(demo, plan) {
+  demo.shapes.people = new Map(Object.entries(plan?.people ?? {}));
+  demo.server = plan?.server ? plan : null;
+  return demo;
 }
 
 // Puts a journey's demo login into a context, in one way. Returns what to
 // close() once its pages are done
-export async function openDemo(context, demo, role, way, { baseUrl, journeys, settings = {} }) {
-  const answering = await answerDemo(context, demo, role, { baseUrl, journeys, settings, fuller: !!way.fuller, declared: !!way.declared, soft: !!way.soft });
+export async function openDemo(context, demo, role, way, { baseUrl, journeys, settings = {}, onDrop = () => {} }) {
+  if (way.server) await askServer(context, demo, role, { baseUrl, journeys });
+  const answering = await answerDemo(context, demo, role, { baseUrl, journeys, settings, onDrop, harmless: way.server && demo.server.undone ? (request) => serverFunction(request, baseUrl) : null, fuller: !!way.fuller, declared: !!way.declared, soft: !!way.soft });
   // The hook's file, at any stamp Vite adds (?t=, ?v=), is answered by the
   // stand-in; the stand-in's own import of it isn't
   if (way.hook && demo.standIn) await context.route((url) => url.pathname === demo.standIn.url && !url.search.includes("vibegarden-real"), async (route) => {
@@ -25,6 +41,23 @@ export async function openDemo(context, demo, role, way, { baseUrl, journeys, se
     await route.fulfill({ status: 200, contentType: "text/javascript", body: standInModule(demo.standIn, role, journeys, { fuller: !!way.fuller, react: reactIn(real) }) });
   });
   return answering;
+}
+
+// The garden's own requests, told apart from everyone else's by a cookie the
+// app never sees (src/stand-in-server.mjs), are answered by the dev server as
+// this user; and the app's sign-in code the dev server compiled for the
+// browser is too (src/stand-in-wrap.mjs)
+async function askServer(context, demo, role, { baseUrl, journeys }) {
+  const { server, own, people } = demo.server, asked = demoWho(role, journeys, demo.shapes);
+  const who = { who: role, fields: { ...(people[role] ?? people.member ?? {}), ...(asked.known ? { role: asked.role } : {}) } };
+  await context.addInitScript(`globalThis[Symbol.for("vibegarden.stand-in")] = (${standInWrap})({ as: () => (${JSON.stringify(who)}), own: ${JSON.stringify(own)} });`);
+  await context.addCookies([{ name: STAND_IN_COOKIE, value: server.cookie({ as: who }), url: new URL(baseUrl).origin, httpOnly: true, sameSite: "Lax" }]);
+}
+// A function of the app's server that a page calls as it opens (Next's and
+// Astro's actions, TanStack Start's)
+export function serverFunction(request, baseUrl) {
+  const url = new URL(request.url());
+  return url.origin === new URL(baseUrl).origin && request.method() === "POST" && (!!request.headers()["next-action"] || /^\/(?:_server(?:Fn)?|_actions)\b/.test(url.pathname));
 }
 
 // On to another of the app's pages without leaving it, as a click would

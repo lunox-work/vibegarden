@@ -8,11 +8,15 @@
 // Referer), HMR websockets included, so a code change reloads the frame. A
 // redirect to the app's address comes back to the journey's, and a cookie's
 // Domain is dropped so it stays on the journey's host. A journey's saved
-// sign-in (vibegarden signin) is put in place on its first page: cookies by
-// Set-Cookie, localStorage by src/frame-seed.js, which goes first in every
-// page's <head>. The app refreshes its session in the frame, and the seed
-// script sends each change back here to be written into the saved sign-in,
-// so the frame and the pictures stay on one session. A sign-in copied from
+// sign-in (vibegarden signin) is put in place on its first page: its cookies
+// go to the app with that very request, so a page the server draws, or a
+// check that would redirect, already knows who is asking, and to the browser
+// by Set-Cookie with whatever the app answers, a redirect included;
+// localStorage by src/frame-seed.js, which goes first in every page's
+// <head>. The app refreshes its session in the frame: a cookie its server
+// renews is written into the saved sign-in here, and the seed script sends
+// each change of its storage back for the same, so the frame and the
+// pictures stay on one session. A sign-in copied from
 // the person's own browser (src/host/take.mjs) is theirs to renew: its frame
 // drops every renewal, writes nothing back, and is seeded again whenever
 // the copy changes.
@@ -24,8 +28,8 @@
 import { readFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { createServer, request as httpRequest } from "node:http";
-import { forwardUpgrade, isLoopbackAddress } from "./forward.mjs";
-import { savedOrigin, savedRoles, updateSaved } from "../signin.mjs";
+import { forwardUpgrade, isLoopbackAddress, passOn, tiedTo } from "./forward.mjs";
+import { cookieFits, savedOrigin, savedRoles, savedSince, updateSaved } from "../signin.mjs";
 import { collectParts } from "../elements.mjs";
 import { PART_CAP } from "../notes.mjs";
 
@@ -41,11 +45,28 @@ const seedScript = () => (seedSource ??= readFile(new URL("../frame-seed.js", im
 const attr = (text) => text.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 const readJson = (path) => readFile(path, "utf8").then(JSON.parse, () => null);
 
-// A saved cookie that belongs to the app's host name
-const cookieFits = (cookie, hostname) => {
-  const domain = String(cookie.domain ?? "").replace(/^\./, "");
-  return domain === hostname || (LOOPBACK.has(domain) && LOOPBACK.has(hostname));
-};
+const cookieNames = (header) => String(header ?? "").split(/;\s*/).filter(Boolean).map((part) => [part.split("=")[0].trim(), part]);
+// The browser's Cookie header with the saved ones over it: what the browser
+// would send had they been in it. path: an earlier sign-in's never wins
+function withCookies(header, cookies, path) {
+  const fits = cookies.filter((c) => { const at = c.path || "/"; return at === "/" || path === at || path.startsWith(at.endsWith("/") ? at : `${at}/`); });
+  const names = new Set(fits.map((c) => c.name));
+  return [...cookieNames(header).filter(([name]) => !names.has(name)).map(([, part]) => part), ...fits.map((c) => `${c.name}=${c.value}`)].join("; ");
+}
+// The sign-in's own cookies an answer renews: one it holds, given another
+// value. One taken away (a sign-out in the frame) stays in the saved sign-in
+function renewed(lines, cookies) {
+  const out = [];
+  for (const line of lines ?? []) {
+    const [pair, ...attrs] = line.split(/;\s*/), eq = pair.indexOf("="), name = pair.slice(0, eq), value = pair.slice(eq + 1);
+    const was = cookies.find((c) => c.name === name), attr = (key) => attrs.find((a) => a.toLowerCase().startsWith(`${key}=`))?.slice(key.length + 1);
+    if (!was || !value || value === was.value) continue;
+    const age = attr("max-age"), until = age !== undefined ? Date.now() + Number(age) * 1000 : attr("expires") ? Date.parse(attr("expires")) : null;
+    if (until !== null && !(until > Date.now())) continue;
+    out.push({ name, value, expires: until === null ? -1 : Math.round(until / 1000) });
+  }
+  return out;
+}
 // A saved cookie as a Set-Cookie line for the journey's host: host-only
 function setCookieOf(c) {
   const parts = [`${c.name}=${c.value}`, `Path=${c.path || "/"}`];
@@ -72,9 +93,12 @@ export async function frameSignin(file, appOrigin) {
 
 // target(): the app's origin, or null while it has none. sessions(): the
 // saved sign-ins, as savedRoles gives them
-export function createFrameProxy({ repo, target, sessions = () => savedRoles(repo), save = (name, origin, entries) => updateSaved(repo, name, origin, entries) } = {}) {
+export function createFrameProxy({ repo, target, sessions = () => savedRoles(repo), save = (name, origin, entries, cookies) => updateSaved(repo, name, origin, entries, cookies) } = {}) {
   const parents = new Set();
   const servers = [];
+  // One write into a saved sign-in at a time: each reads it whole first
+  let saving = Promise.resolve();
+  const keep = (...args) => { const done = saving.then(() => save(...args)); saving = done.catch(() => {}); return done; };
   let port = null;
 
   async function journeys() {
@@ -110,7 +134,7 @@ export function createFrameProxy({ repo, target, sessions = () => savedRoles(rep
     let entries;
     try { entries = JSON.parse(Buffer.concat(chunks).toString("utf8")).entries; } catch { return done(400); }
     if (!Array.isArray(entries) || !entries.every((e) => e && typeof e.name === "string" && (e.value === null || typeof e.value === "string"))) return done(400);
-    try { await save(journey.name, app.origin, entries); } catch { return done(500); }
+    try { await keep(journey.name, app.origin, entries); } catch { return done(500); }
     return done(204);
   }
 
@@ -126,24 +150,34 @@ export function createFrameProxy({ repo, target, sessions = () => savedRoles(rep
 
     const headers = { ...req.headers, host: app.host, "accept-encoding": "identity" };
     for (const name of ["origin", "referer"]) if (headers[name]) headers[name] = toApp(headers[name], frameOrigin, app);
+    // The journey's saved sign-in, and whether this browser has it: a
+    // borrowed copy is put in place again each time it changes, the
+    // person's own once, and again after they sign in anew
+    const signin = journey.storageState ? await frameSignin(journey.storageState, app.origin) : { cookies: [], storage: [] };
+    const stamp = journey.borrowed ? createHash("sha256").update(JSON.stringify([signin.cookies.map((c) => [c.name, c.value]), signin.storage])).digest("hex").slice(0, 12)
+      : journey.storageState ? await savedSince(journey.storageState) ?? "1" : null;
+    const seeded = !stamp || cookieNames(req.headers.cookie).some(([, part]) => part === `${SEED_COOKIE}=${stamp}`);
+    if (!seeded && signin.cookies.length) headers.cookie = withCookies(req.headers.cookie, signin.cookies, url.pathname);
     const upstream = httpRequest({ host: app.hostname.replace(/^\[|\]$/g, ""), port: Number(app.port || 80), method: req.method, path: req.url, headers }, async (answer) => {
       const out = { ...answer.headers };
       if (out.location) out.location = toFrame(out.location, frameOrigin, app);
       if (out["set-cookie"]) out["set-cookie"] = out["set-cookie"].map((line) => line.replace(/;\s*domain=[^;]*/gi, ""));
+      if (stamp && seeded && !journey.borrowed) {
+        const fresh = renewed(out["set-cookie"], signin.cookies);
+        if (fresh.length) keep(journey.name, app.origin, [], fresh).catch(() => {});
+      }
+      // Put in place with the first page, or with a redirect from it: the
+      // saved ones first, so one the app renews in the same answer wins
+      const page = /^(?:document|iframe|frame)$/.test(req.headers["sec-fetch-dest"] ?? "") || /^text\/html/i.test(out["content-type"] ?? "");
+      if (!seeded && req.method === "GET" && (page || out.location)) {
+        out["set-cookie"] = [...signin.cookies.map(setCookieOf), ...(out["set-cookie"] ?? []), `${SEED_COOKIE}=${stamp}; Path=/; SameSite=Lax`];
+      }
       const html = req.method === "GET" && /^text\/html/i.test(out["content-type"] ?? "") && !out["content-encoding"];
-      if (!html) { res.writeHead(answer.statusCode ?? 502, answer.statusMessage, out); answer.pipe(res); return; }
+      if (!html) { res.writeHead(answer.statusCode ?? 502, answer.statusMessage, out); passOn(answer, res); return; }
       try {
         const chunks = [];
         for await (const chunk of answer) chunks.push(chunk);
-        const signin = await frameSignin(journey.storageState, app.origin);
-        // A borrowed copy is put in place again each time it changes
-        const stamp = journey.borrowed ? createHash("sha256").update(JSON.stringify([signin.cookies.map((c) => [c.name, c.value]), signin.storage])).digest("hex").slice(0, 12) : "1";
-        const seeded = new RegExp(`(?:^|;\\s*)${SEED_COOKIE}=${stamp}(?:;|$)`).test(req.headers.cookie ?? "");
-        // Its saved cookies once, on the journey's first page
-        if (journey.storageState && !seeded) {
-          out["set-cookie"] = [...(out["set-cookie"] ?? []), ...signin.cookies.map(setCookieOf), `${SEED_COOKIE}=${stamp}; Path=/; SameSite=Lax`];
-        }
-        const config = { journey: journey.name, storage: journey.storageState ? signin.storage : [], seed: journey.storageState ? stamp : null, post: journey.storageState && !journey.borrowed ? SEED_PATH : null, ...(journey.borrowed ? { renew: false } : {}), parents: [...parents], cap: PART_CAP };
+        const config = { journey: journey.name, storage: journey.storageState ? signin.storage : [], seed: stamp, post: journey.storageState && !journey.borrowed ? SEED_PATH : null, ...(journey.borrowed ? { renew: false } : {}), parents: [...parents], cap: PART_CAP };
         // The parts collector the picture browser runs, for Edit page
         const tag = `<script data-vibegarden="${attr(JSON.stringify(config))}">(() => { const collectParts = ${collectParts.toString()};\n${await seedScript()}\n})();</script>`;
         const page = Buffer.concat(chunks).toString("utf8");
@@ -162,6 +196,7 @@ export function createFrameProxy({ repo, target, sessions = () => savedRoles(rep
         res.end();
       }
     });
+    tiedTo(upstream, res);
     upstream.on("error", () => {
       if (res.headersSent) { res.destroy(); return; }
       res.writeHead(502, { "content-type": "text/plain; charset=utf-8" });

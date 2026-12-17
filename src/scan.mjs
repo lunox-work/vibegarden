@@ -13,6 +13,7 @@ import { fileRoutesIn } from "./routes/code-routers.mjs";
 // Test sources, generated route trees and runner configs are not app code
 import { isSource } from "./source-files.mjs";
 import { areaOf } from "./journeys.mjs";
+import { journeysOf, readPeople } from "./people.mjs";
 
 // Ownership and collaboration count only as names in the code, never as
 // words in text a person reads. A name that says the relation by itself
@@ -85,14 +86,18 @@ async function guessRoutes(ctx, sources, prefix) {
   return { routes: [...routes.values()], read: files.length };
 }
 
+// A sign-in library asked who is here, or an app's own code sending a
+// visitor to sign in
+const SIGNIN_CODE = /\.auth\.(?:getUser|getSession|getClaims|signIn\w*|onAuthStateChange)\b|from\s*["'](?:next-auth|@auth\/|@clerk\/|better-auth|firebase\/auth|@auth0\/|@workos-inc\/|@kinde-oss\/|iron-session)|<Navigate\b[^>]{0,120}["'`/](?:log-?in|sign-?in)\b|\bredirect\([^\n;]{0,80}?\/?(?:log-?in|sign-?in)/i;
 // Journeys from names in the code. Only files that mention an owner or a
 // collaborator are parsed, so the guess stays cheap on a large app
-async function guessRoles(ctx, sources, prefix) {
-  const evidence = { guest: [], member: [], owner: [], collaborator: [] };
+async function guessRoles(ctx, sources, prefix, areas = false) {
+  const evidence = { guest: [], member: [], owner: [], collaborator: [] }, library = [];
   for (const file of sources) {
     const content = await ctx.read(file);
     if (!content) continue;
     if (/useSession|signInWithGoogle|storageState|authClient/.test(content)) evidence.member.push({ file: prefix + file, line: 1, kind: "auth-code" });
+    else { const m = SIGNIN_CODE.exec(content); if (m) library.push({ file: prefix + file, line: content.slice(0, m.index).split("\n").length, kind: "auth-code" }); }
     if (!/owner|collaborator/i.test(content)) continue;
     const source = await ctx.parse(file), named = { owner: false, collaborator: false };
     (function visit(node) {
@@ -104,27 +109,41 @@ async function guessRoles(ctx, sources, prefix) {
     })(source);
   }
   const roles = [{ name: "guest", kind: "account", evidence: evidence.guest }];
+  // In an app with an area of its own for an account (/admin), the library
+  // may sign in nobody else: Member then waits for a visitor the browser
+  // sees stopped somewhere else (build in garden.mjs)
+  if (!evidence.member.length && !areas) evidence.member = library;
   if (evidence.member.length) roles.push({ name: "member", kind: "account", evidence: evidence.member.slice(0, 4) });
   if (evidence.owner.length) roles.push({ name: "owner", kind: "context", evidence: evidence.owner.slice(0, 4) });
   if (evidence.collaborator.length) roles.push({ name: "collaborator", kind: "context", evidence: evidence.collaborator.slice(0, 4) });
   return roles;
 }
 
-export async function scanRepository(repo, { app = null, readdir } = {}) {
-  const found = await readRoutes(repo, { app, readdir });
+export async function scanRepository(repo, { app = null, readdir, limit } = {}) {
+  const found = await readRoutes(repo, { app, readdir, limit });
   const prefix = found.app ? `${found.app}/` : "";
   const sources = found.files.filter(isSource);
   let routes = found.routes, guessed = false;
   if (!routes.length) { routes = (await guessRoutes(found.ctx, sources, prefix)).routes; guessed = true; }
   if (!routes.some((r) => r.path === "/")) routes.push({ path: "/", evidence: [], files: [] });
   routes.sort((a, b) => byCodeUnit(a.path, b.path));
-  const roles = await guessRoles(found.ctx, sources, prefix);
   // An account per area, after the accounts and before the contexts
   const areas = new Map();
   for (const r of routes) { const name = areaOf(r.path); if (name && !areas.has(name)) areas.set(name, r); }
-  const at = roles.filter((r) => r.kind === "account").length;
+  const roles = await guessRoles(found.ctx, sources, prefix, areas.size > 0);
+  // The kinds of people the code tells apart (src/people.mjs), each an
+  // account. Where everyone who signs in is one of them, none is Member
+  const people = await readPeople(found.ctx, sources, prefix), told = journeysOf(people);
+  if (told.kinds && roles[1]?.name === "member") roles.splice(1, 1);
+  // A plain user among the roles it names is Member, whatever else it has
+  if (told.ordinary && roles[1]?.name !== "member") roles.splice(1, 0, { name: "member", kind: "account", evidence: told.ordinary.slice(0, 4) });
+  const last = () => roles.filter((r) => r.kind === "account").length;
+  roles.splice(last(), 0, ...told.accounts.filter((a) => !areas.has(a.name)).map((a) => ({ ...a, kind: "account" })));
+  const at = last();
   roles.splice(at, 0, ...[...areas].filter(([name]) => !roles.some((r) => r.name === name)).map(([name, r]) => ({ name, kind: "account", evidence: r.evidence.slice(0, 1).map((e) => ({ ...e, kind: "account-area" })) })));
-  const scan = { app: found.app, webRoot: found.app, frameworks: found.frameworks, guessed, filesScanned: sources.length, routes, redirects: found.redirects, roles };
+  for (const role of roles) if (role.kind === "account" && role.name !== "guest") role.fields ??= areas.has(role.name) ? told.accounts.find((a) => a.name === role.name)?.fields ?? told.area(role.name) : told.member;
+  const scan = { app: found.app, webRoot: found.app, frameworks: found.frameworks, guessed, filesScanned: sources.length, ...(found.fileLimit ? { fileLimit: found.fileLimit } : {}), routes, redirects: found.redirects, roles };
+  Object.defineProperty(scan, "people", { value: people, enumerable: false });
   // The app's files and parse cache, for reading its tests next; never saved
   Object.defineProperty(scan, "ctx", { value: found.ctx, enumerable: false });
   // Its own source files, for a demo login (src/demo/read.mjs)

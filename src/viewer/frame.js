@@ -2,19 +2,21 @@
 // In a live garden whose app answers, an open page shows the running app in
 // a frame, signed in as the open journey (src/host/frame.mjs gives each its
 // own host name), laid out at the picked screen size. The page's picture
-// stays underneath until the app's page says it started, and stays alone
-// when it never does. A view, not evidence: the frame never changes a
+// stays underneath until the app's page says it started. Past 5 s the
+// picture is the page again while the frame loads out of sight, as a first
+// compile can take; the frame goes when its page came and never said it
+// started (an error page, a browser that can't reach *.localhost) or at 60 s. A view, not evidence: the frame never changes a
 // status or a count. Edit page holds the frame still under a layer
 // and reads the parts on screen from the app (frame-seed.js), placed in the
 // code by the host; while it can't, Edit page keeps to the picture.
 // Spec: docs/specs/2026-12-12-live-frame-design.md,
 // docs/specs/2026-12-12-live-edit-page-design.md
 const FRAME_WIDTHS = { tablet: 768, phone: 390 };
-const FRAME_WAIT_MS = 5000;
+const FRAME_WAIT_MS = 5000, FRAME_GIVE_UP_MS = 60000;
 const FRAME_ASK_MS = 10000;
 const PARTS_WAIT_MS = 3000;
 const SAVES_LINE = "This is your app, live: what you do here saves.";
-const liveFrame = { info: null, asking: null, at: 0, key: null, wrap: null, iframe: null, origin: null, timer: null, fresh: false, node: null, parts: null, shown: null, view: null, failed: null, asks: 0 };
+const liveFrame = { info: null, asking: null, at: 0, key: null, wrap: null, iframe: null, origin: null, timer: null, giveUp: null, fresh: false, node: null, parts: null, shown: null, view: null, failed: null, asks: 0 };
 
 // What the host says: the frame proxy's port (null while the app has no
 // address) and each journey it can show. Asked again now and then, and
@@ -75,6 +77,7 @@ function withLiveFrame(f, node) {
     return liveFrame.wrap;
   }
   clearTimeout(liveFrame.timer);
+  clearTimeout(liveFrame.giveUp);
   liveFrame.fresh = false;
   const layer = el("div", "live");
   const iframe = el("iframe");
@@ -84,14 +87,24 @@ function withLiveFrame(f, node) {
   f.append(layer);
   f.classList.add("live-wait");
   Object.assign(liveFrame, { key, wrap: f, iframe, origin, parts: null, shown: null });
-  // Never heard from: the picture stays, and the frame goes
+  // Not heard from in 5 s: the picture again, the frame loading out of sight
+  const waiting = () => liveFrame.iframe === iframe && !f.classList.contains("live-on");
   liveFrame.timer = setTimeout(() => {
-    if (liveFrame.iframe !== iframe || f.classList.contains("live-on")) return;
-    layer.remove();
+    if (!waiting()) return;
     f.classList.remove("live-wait");
+    f.classList.add("live-late");
+  }, FRAME_WAIT_MS);
+  // Never heard from: the frame goes, 5 s after its page came or at 60 s
+  const gone = () => {
+    if (!waiting()) return;
+    clearTimeout(liveFrame.timer);
+    layer.remove();
+    f.classList.remove("live-wait", "live-late");
     f.classList.add("live-gone");
     markLive();
-  }, FRAME_WAIT_MS);
+  };
+  liveFrame.giveUp = setTimeout(gone, FRAME_GIVE_UP_MS);
+  iframe.addEventListener("load", () => { if (!waiting()) return; clearTimeout(liveFrame.giveUp); liveFrame.giveUp = setTimeout(gone, FRAME_WAIT_MS); });
   new ResizeObserver(sizeLiveFrame).observe(layer);
   requestAnimationFrame(sizeLiveFrame);
   return f;
@@ -195,7 +208,8 @@ addEventListener("message", (e) => {
   if (typeof e.data.path === "string" && wrap?.isConnected) $("url").textContent = urlOf(e.data.path) || e.data.path;
   if (e.data.type === "started" && wrap) {
     clearTimeout(liveFrame.timer);
-    wrap.classList.remove("live-wait");
+    clearTimeout(liveFrame.giveUp);
+    wrap.classList.remove("live-wait", "live-late");
     wrap.classList.add("live-on");
     markLive();
     if (replay && mode === "replay") markPoint(replay.steps[replay.i]);

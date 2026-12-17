@@ -150,3 +150,38 @@ test("an open page shows the live app as its journey, at its size, and falls bac
   assert.equal(await tab.locator(".frame iframe").count(), 0);
   assert.equal(await tab.isVisible("#liveMark"), false);
 });
+
+test("a page slow to answer, as on a first compile, keeps to its picture after 5 s and comes on live when it starts", { timeout: 60000 }, async (t) => {
+  const base = await mkdtemp(join(tmpdir(), "vibegarden-live-frame-slow-"));
+  const root = join(base, "frame-app");
+  for (const [file, text] of Object.entries(APP)) { await mkdir(join(root, file, ".."), { recursive: true }); await writeFile(join(root, file), text); }
+  // Its page answers after 7 s; the rest at once
+  const app = createServer((req, res) => {
+    const answer = () => { res.writeHead(200, { "content-type": "text/html; charset=utf-8" }); res.end(APP_PAGE); };
+    if (req.url === "/pricing") setTimeout(answer, 7000); else answer();
+  });
+  await new Promise((done) => app.listen(0, "127.0.0.1", done));
+  t.after(() => new Promise((done) => { app.closeAllConnections(); app.close(() => done()); }));
+  const proxy = await startProxy({ dir: root, url: `http://localhost:${app.address().port}`, port: 0, out: join(base, "out") });
+  t.after(() => proxy.close());
+  const deadline = Date.now() + 10000;
+  while (!proxy.host.garden.graph && Date.now() < deadline) await new Promise((done) => setTimeout(done, 50));
+  const id = proxy.host.garden.graph.nodes.find((n) => n.type === "page" && n.role === "guest" && n.path === "/pricing").id;
+
+  const browser = await launchBrowser({ installs: false });
+  t.after(() => browser.close());
+  t.after(() => removeFolder(base));
+  const tab = await browser.newPage({ viewport: { width: 1280, height: 860 } });
+  await tab.goto(`${proxy.address}/vibegarden/#open=${encodeURIComponent(id)}`);
+  await tab.waitForSelector(".frame .live iframe");
+  await tab.waitForTimeout(5600);
+  // Past 5 s: the picture's note, free to use, with the frame still loading out of sight
+  assert.equal(await tab.locator(".frame iframe").count(), 1, "the frame keeps loading");
+  assert.equal(await tab.isVisible(".frame .live iframe"), false);
+  assert.equal(await tab.isVisible(".frame .noshot"), true);
+  assert.equal(await tab.$eval(".frame .live", (l) => getComputedStyle(l).pointerEvents), "none");
+  assert.equal(await tab.isVisible("#liveMark"), false);
+  // Its page answers at 7 s and says it started: the app comes on
+  await tab.waitForSelector(".frame.live-on iframe", { timeout: 10000 });
+  assert.equal(await tab.isVisible("#liveMark"), true);
+});

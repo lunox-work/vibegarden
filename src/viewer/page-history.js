@@ -3,7 +3,7 @@
 // the same place, under the same days, from the change that made the page
 // to the newest at the foot. What differs is what a click is for. Every one
 // is about this page, so a card is one button, and shows the page before and
-// after it (change-html.js). Where Changes has the box for a prompt, this has
+// after it (visual.js). Where Changes has the box for a prompt, this has
 // Live, the page as it is. Timeline, over the list, draws the same changes
 // as nodes on a stem, a line or two each. The page's history goes further back than Changes
 // (src/page-history.mjs), and isn't on the graph: a live garden is asked for
@@ -11,16 +11,20 @@
 // Spec: docs/specs/2026-12-17-one-list-design.md
 const HISTORY_WORDS = {
   title: (name) => `Changes to ${name}`,
-  hint: () => (LIVE?.compare ? "Click a change to see it before and after." : "Click a change to see its commit."),
+  hint: () => (LIVE?.visual ? "Click a change to see it before and after." : "Click a change to see its commit."),
   // n: how many after the first
   since: (day, n, created) => (!n ? `${created ? "Created" : "1 change, from"} ${day}` : created ? `${n} change${n === 1 ? "" : "s"} since ${day}` : `${n + 1} changes, from ${day}`),
   top: "Go to the oldest", both: "Before and after", created: "Created", oldest: "Oldest change here", live: "Live", now: "The page as it is now",
   none: "No file in the app makes this page alone, so it has no changes of its own.",
+  gone: "This page isn’t in your app today, so it has no changes here.",
   loading: "Reading its changes…", failed: "Its changes couldn’t be read.",
 };
 const hasHistory = () => !!(LIVE?.history || graph.pageHistories);
-// path → { file, created, changes } as read, and what is being read
+// path → { file, created, changes } as read, and what is being read. Read
+// again from nothing when the app's history moves (historyAge): an answer
+// asked for before that is never kept
 const historyRead = new Map();
+let historyAge = 0;
 let historyTurn = 0, historyPick = null, historyChangesKey = null;
 // What the panel shows: { path, data }
 let historyShown = null, historyDrawn = null, historyFoot = null;
@@ -35,10 +39,11 @@ function savedHistory(path) {
 async function readPageHistory(path) {
   if (historyRead.has(path)) return historyRead.get(path);
   if (!LIVE?.history) return savedHistory(path);
+  const age = historyAge;
   const answer = await fetch(`${LIVE.history}?${new URLSearchParams({ path })}`, { cache: "no-store" });
   if (!answer.ok) throw new Error();
   const data = await answer.json();
-  historyRead.set(path, data);
+  if (age === historyAge) historyRead.set(path, data);
   return data;
 }
 // A change by its id: the app's own, so it reads the same from either list,
@@ -53,6 +58,7 @@ function historyMoved() {
   historyChangesKey = key;
   if (first) return;
   historyRead.clear();
+  historyAge++;
   renderHistory();
 }
 
@@ -144,13 +150,13 @@ function storyChange(li, c) {
   li.dataset.id = c.id;
   const item = el("button", "story-item"), from = el("span", "change-from"), card = el("span", "change-card"), foot = el("span", "change-foot"), where = el("span", "story-where");
   item.type = "button";
-  item.title = LIVE?.compare ? seeWords() : changeDate(c);
+  item.title = LIVE?.visual ? seeWords() : changeDate(c);
   const words = el("span", prompt ? "change-label prompt-words" : "change-label", storyTitle(c, made));
   from.append(makerMark(makerOf(c)), el("b", null, makerOf(c)));
   if (made) card.append(el("span", "story-name", HISTORY_WORDS.created));
   if (!prompt) card.append(words);
-  if (LIVE?.compare) { const see = el("span", "change-chip story-see"); see.innerHTML = SPLIT; where.append(see); }
-  const said = storyWhere(c) ?? (LIVE?.compare ? HISTORY_WORDS.both : null);
+  if (LIVE?.visual) { const see = el("span", "change-chip story-see"); see.innerHTML = SPLIT; where.append(see); }
+  const said = storyWhere(c) ?? (LIVE?.visual ? HISTORY_WORDS.both : null);
   if (said) where.append(el("span", "story-in", said));
   foot.append(where, changeTime(c));
   card.append(foot);
@@ -176,7 +182,7 @@ function storyNode(c) {
   li.classList.toggle("prompt", c.kind === "prompt");
   li.dataset.id = c.id;
   item.type = "button";
-  item.title = LIVE?.compare ? seeWords() : changeDate(c);
+  item.title = LIVE?.visual ? seeWords() : changeDate(c);
   dot.setAttribute("aria-hidden", "true");
   item.append(dot);
   if (first) item.append(el("span", "story-name", made ? HISTORY_WORDS.created : HISTORY_WORDS.oldest));
@@ -254,7 +260,7 @@ function drawHistory(fresh, { follow = true } = {}) {
   const { path, data } = historyShown, { changes } = data, list = $("historyList"), since = $("historySince"), timeline = timelineWanted();
   const key = JSON.stringify([path, timeline, data.created, dayOf(Date.now()), changes.map((c) => [c.id, c.at, c.uncommitted])]);
   if (key !== historyDrawn) {
-    if (!changes.length) sayHistory(HISTORY_WORDS.none);
+    if (!changes.length) sayHistory(replay?.target.removed ? HISTORY_WORDS.gone : HISTORY_WORDS.none);
     else {
       $("historyHint").textContent = HISTORY_WORDS.hint();
       $("historyBar").hidden = false;
@@ -274,7 +280,7 @@ function drawHistory(fresh, { follow = true } = {}) {
 }
 
 // ---- The one shown ----
-const storyPicked = () => (LIVE?.compare ? replay?.change?.id : historyPick) ?? null;
+const storyPicked = () => (LIVE?.visual ? replay?.change?.id : historyPick) ?? null;
 // Its commit, its lines, and where it is on the web
 function storyMore(c) {
   const more = el("p", "story-more change-who"), shas = c.kind === "prompt" ? c.landed ?? [] : [c.id.slice("commit:".length)];
@@ -319,7 +325,7 @@ function markHistory({ follow = false, jump = true } = {}) {
 function pickChange(c) {
   if (!replay || (storyPicked() ?? null) === (c?.id ?? null)) return;
   if (narrow()) openPanel("historyPanel", false);
-  if (!LIVE?.compare) { historyPick = c?.id ?? null; markHistory(); return; }
+  if (!LIVE?.visual) { historyPick = c?.id ?? null; markHistory(); return; }
   const { target } = replay;
   replay.change = c ? { id: c.id, path: target.path, role: target.role } : null;
   renderSnapshot();

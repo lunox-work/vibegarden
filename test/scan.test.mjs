@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
+import { join } from "node:path";
 import { test } from "node:test";
+import { promisify } from "node:util";
 import { scanRepository } from "../src/scan.mjs";
 import { tempFolder } from "./fixtures/folder.mjs";
 
@@ -77,4 +80,35 @@ test("an area of the app named for an account (/admin) makes that account a jour
   const roles = (await scanRepository(root)).roles;
   assert.deepEqual(roles.map((r) => [r.name, r.kind]), [["guest", "account"], ["member", "account"], ["admin", "account"], ["staff", "account"], ["owner", "context"]]);
   assert.deepEqual(roles.find((r) => r.name === "admin").evidence, [{ file: "src/routes.ts", line: 1, kind: "account-area" }]);
+});
+
+// ---------- What is read --------------------------------------------------------------------------
+const git = (dir, ...args) => promisify(execFile)("git", ["-C", dir, ...args]);
+const paths = (scan) => scan.routes.map((r) => r.path);
+const ROUTER = {
+  "package.json": { dependencies: { "react-router-dom": "6" } },
+  "src/App.tsx": 'import { Route } from "react-router-dom";\nexport const App = () => <><Route path="/" element={<A />} /><Route path="/pricing" element={<A />} /></>;\n',
+};
+const many = (folder, n) => Object.fromEntries(Array.from({ length: n }, (_, i) => [`${folder}/${i}.json`, "{}"]));
+
+test("what git ignores isn't read, so a large ignored folder never crowds the app out", async (t) => {
+  const root = await repo(t, { ...ROUTER, ".gitignore": "data/\n*.local.tsx\n", ...many("data", 12), "src/Old.local.tsx": 'export const Old = () => <Route path="/old" element={<A />} />;\n' });
+  await git(root, "init", "-q");
+  const scan = await scanRepository(root, { limit: 10 });
+  assert.deepEqual(paths(scan), ["/", "/pricing"]);
+  assert.equal(scan.fileLimit, undefined, "every file that counts was read");
+});
+
+test("a file git tracks is read whatever .gitignore says, and so is an app inside an ignored folder", async (t) => {
+  const root = await repo(t, { ...ROUTER, ".gitignore": "src/\nsandbox/\n", ...Object.fromEntries(Object.entries(ROUTER).map(([file, text]) => [`sandbox/app/${file}`, text])) });
+  await git(root, "init", "-q");
+  await git(root, "add", "-f", "src/App.tsx");
+  assert.deepEqual(paths(await scanRepository(root)), ["/", "/pricing"]);
+  assert.deepEqual(paths(await scanRepository(join(root, "sandbox", "app"))), ["/", "/pricing"]);
+});
+
+test("a scan that stops at its limit says so, and one that just fits doesn't", async (t) => {
+  const root = await repo(t, { ...ROUTER, ...many("data", 3), "zz/empty/.keep": "" });
+  assert.equal((await scanRepository(root, { limit: 4 })).fileLimit, 4);
+  assert.equal((await scanRepository(root, { limit: 6 })).fileLimit, undefined);
 });

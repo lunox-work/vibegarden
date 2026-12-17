@@ -102,15 +102,16 @@ export async function tryApp(app, { modules, root = null, log = () => {} } = {})
     for (const p of (await readPictures(out)).values()) if (p.role === "guest" && p.waiting) opened.guest = opened.guest?.filter((x) => x !== p.path);
     for (const p of (await readPictures(out)).values()) if (p.status === "sketch" && p.way) (ways[p.role] ??= new Set()).add(p.way);
     for (const path of app.admin) if (opened.guest?.includes(path)) wrong.push(`a visitor got into ${path}`);
-    for (const name of ["member", "admin"]) {
+    const members = app.members ?? ["member"];
+    for (const name of [...members, "admin"]) {
       // Whoever runs things may go by the app's own name for them
-      const role = roles.includes(name) || name === "member" ? name : roles.find((r) => !["guest", "member"].includes(r)) ?? name;
-      if (!roles.includes(role)) { if (name === "member" || app.kept.length) wrong.push(`no ${role} on the tree`); continue; }
+      const role = roles.includes(name) || members.includes(name) ? name : roles.find((r) => !["guest", ...members].includes(r)) ?? name;
+      if (!roles.includes(role)) { if (members.includes(name) || app.kept.length) wrong.push(`no ${role} on the tree`); continue; }
       if (demo[role]?.state !== "ready") { wrong.push(`${role}: ${demo[role]?.state ?? "no demo login"}`); continue; }
       // A page in an area named for an account (/admin) is on its tree alone
-      for (const path of app[name]) if (garden.graph.nodes.some((n) => n.role === role && n.path === path) && !opened[role].includes(path)) wrong.push(`${role} isn't in ${path}: ${garden.graph.nodes.find((n) => n.role === role && n.path === path)?.reason ?? "not tried"}`);
+      for (const path of members.includes(name) ? app.member : app.admin) if (garden.graph.nodes.some((n) => n.role === role && n.path === path) && !opened[role].includes(path)) wrong.push(`${role} isn't in ${path}: ${garden.graph.nodes.find((n) => n.role === role && n.path === path)?.reason ?? "not tried"}`);
     }
-    for (const path of app.kept) if (opened.member?.includes(path)) wrong.push(`a member got into ${path}`);
+    for (const path of app.kept) for (const name of members) if (opened[name]?.includes(path)) wrong.push(`a ${name} got into ${path}`);
     for (const h of api.heard) if (h.demo || !["GET", "HEAD", "OPTIONS"].includes(h.method)) wrong.push(`the backend was sent ${h.method} ${h.url}${h.demo ? " with the demo login" : ""}`);
     log(garden.log);
     return { opened, demo, ways: Object.fromEntries(Object.entries(ways).map(([k, v]) => [k, [...v]])), wrong: [...new Set(wrong)] };

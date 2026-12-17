@@ -78,6 +78,35 @@ test("changes: a route and the app's settings each bring one snapshot; other out
   assert.equal(seen.length, 2, "dependencies, build output and outside paths change nothing");
 });
 
+// A folder listing that fails while it is read, until told to stop: a
+// start that ends with an error nothing foresaw
+const failingOnce = () => {
+  const disk = { failing: true };
+  disk.readdir = async (dir, options) => {
+    const entries = await readdir(dir, options);
+    return disk.failing ? { [Symbol.iterator]() { throw new Error("The disk went away"); } } : entries;
+  };
+  return disk;
+};
+
+test("a start that failed is tried again on the next change to a file, and when it is asked for again", async (t) => {
+  const root = await repo(t, APP);
+  const disk = failingOnce();
+  const g = garden(t, root, { readdir: disk.readdir });
+  await assert.rejects(g.start(), /The disk went away/);
+  assert.equal(g.failure, "The disk went away");
+  disk.failing = false;
+  await g.changed([join(root, "src/App.tsx")]);
+  assert.deepEqual(pages(g.graph), ["/", "/projects"]);
+  assert.equal(g.failure, null);
+
+  const again = failingOnce();
+  const h = garden(t, root, { readdir: again.readdir });
+  await assert.rejects(h.start());
+  again.failing = false;
+  assert.deepEqual(pages(await h.start()), ["/", "/projects"]);
+});
+
 test("changes during an update are merged into the next one", async (t) => {
   const root = await repo(t, APP);
   const g = garden(t, root);
@@ -127,8 +156,10 @@ test("the history of changes: built after the tree, on the graph, kept in the ou
   const g = garden(t, root, { out, prompts: false });
   const first = await g.start();
   assert.equal(first.changes, undefined, "the tree never waits for the history");
+  assert.equal(first.readingChanges, true, "and says one is coming, so Changes opens with the tree");
   await g.historyDone();
   const changes = g.graph.changes;
+  assert.equal(g.graph.readingChanges, undefined);
   assert.deepEqual(changes.map((c) => c.label), ["Name the projects page", "Start the app"]);
   assert.deepEqual(changes[0].pages, ["/projects"]);
   assert.deepEqual(changes[0].byPage, { "/projects": { files: ["src/pages/P1.tsx"] } });

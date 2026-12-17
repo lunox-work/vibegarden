@@ -94,6 +94,8 @@ async function sheetLook() {
   const answer = await borrowOffer({ use: true });
   s.busy = false;
   if (sheet !== s) return;
+  // Another user's: kept for them, and the app stays here to sign out of
+  if (answer?.is) { mendTell(s.say, MEND_WORDS.other(userNamed(answer.is), userNamed(s.who))); return; }
   if (answer?.took) { closeSheet({ done: true }); return; }
   // Signed in here since the sheet opened, judged, and still kept out:
   // said, so the sheet isn't a wait for nothing (said nothing before the
@@ -140,7 +142,7 @@ async function sheetFromHash() {
   const name = m[1];
   if (!sheetFor(name) || !taped(name)) return;
   const answer = await (borrowAsking ?? borrowOffer({ use: true }));
-  if (answer?.took || !taped(name)) return;
+  if ((answer?.took && !answer.is) || !taped(name)) return;
   openSheet(name);
 }
 addEventListener("hashchange", sheetFromHash);
