@@ -677,7 +677,10 @@ export function createVisualHistory({ history, find = async () => null, repo, ap
     // leaves, none older than the newest in hand
     const toRead = (stands) => {
       const ids = ready() ? null : newest(stands), last = !ids || ids.size < EARLY ? changes.length : changes.findLastIndex((c) => ids.has(c.id)) + 1;
-      return changes.slice(0, last).filter((c) => c.unread && !reading.has(c.id));
+      // Those on the person's screen are read first
+      const ranked = new Map();
+      for (const { job, rank } of stands) ranked.set(job.id, Math.min(rank, ranked.get(job.id) ?? 2));
+      return changes.slice(0, last).filter((c) => c.unread && !reading.has(c.id)).sort((a, b) => (ranked.get(a.id) ?? 2) - (ranked.get(b.id) ?? 2));
     };
     try {
       while (!signal.aborted && !broken) {
@@ -718,7 +721,9 @@ export function createVisualHistory({ history, find = async () => null, repo, ap
         }
         // Nothing to do until the tree has its leaves. What waits for an
         // install waits for the rest to be read too: one of them may not
-        const doing = now.filter((s) => (s.need.length || !outlined(s.sides)) && !(s.late && reading.size));
+        // What is on the person's screen and still to be read goes before the rest
+        const firstUnread = stands.some((s) => s.rank === 0 && s.job.unread);
+        const doing = now.filter((s) => (s.need.length || !outlined(s.sides)) && !(s.late && reading.size) && !(firstUnread && s.rank > 0));
         if (!doing.length && !work.size) {
           while (!signal.aborted && !wantedAgain && first === shown && !ready()) await pause(300);
           continue;
