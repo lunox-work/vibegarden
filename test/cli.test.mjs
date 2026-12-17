@@ -45,7 +45,7 @@ test("piped CLI output never opens a browser", async (t) => {
 });
 
 test("the summary says where the tree is and names the journeys by who", () => {
-  const graph = { roles: [{ name: "member", label: "Signed in", status: "source-only" }], nodes: [] };
+  const graph = { roles: [{ name: "member", label: "Signed in", status: "source-only" }], nodes: [{ type: "page", role: "member", path: "/", evidence: [{ kind: "source", file: "app/page.tsx", line: 1 }] }] };
   assert.deepEqual(summaryLines({ out: "/o", graph }), ["Vibegarden: /o/index.html", "Journeys: Member: Signed in"]);
   // Journeys grouped by who, as the viewer's picker shows them
   const roles = [{ name: "guest" }, { name: "owner", kind: "context" }, { name: "member" }, { name: "newcomer", user: "New account", state: "Signed in" }];
@@ -105,9 +105,21 @@ test("the app's settings are read from its .vibegarden folder, else the output f
 
 test("--app picks the app in a monorepo, and guessed pages are said in the summary", () => {
   assert.equal(parseArgs(["repo", "--app", "apps/web"]).app, "apps/web");
-  const graph = { source: { guessed: true }, roles: [{ name: "guest", label: "Visitor", status: "source-only" }], nodes: [] };
+  const graph = { name: "shop", source: { guessed: true }, roles: [{ name: "guest", label: "Visitor", status: "source-only" }], nodes: [{ type: "page", role: "guest", path: "/pricing", evidence: [{ kind: "source", file: "src/App.tsx", line: 3 }] }] };
   assert.ok(summaryLines({ out: "/o", graph }).includes("Pages guessed from paths in the code."));
   assert.ok(!summaryLines({ out: "/o", graph: { ...graph, source: { guessed: false, frameworks: ["next"] } } }).some((l) => l.startsWith("Pages guessed")));
+  // No page at all: said plainly, with where to run it instead
+  const none = summaryLines({ out: "/o", graph: { ...graph, nodes: [{ type: "page", role: "guest", path: "/", evidence: [] }] } });
+  assert.ok(none.includes("No pages found in shop. Run vibegarden in your app's folder, or pass --app."), none.join("\n"));
+  assert.ok(!none.some((l) => l.startsWith("Pages guessed")));
+});
+
+test("a folder that isn't there is said so, not as a file system error", async (t) => {
+  const temp = await realpath(await mkdtemp(join(tmpdir(), "vibegarden-nofolder-")));
+  t.after(() => rm(temp, { recursive: true, force: true }));
+  await assert.rejects(main([join(temp, "nothing"), "--no-open", "--out", join(temp, "out")]), { message: `no folder at ${join(temp, "nothing")}` });
+  await writeFile(join(temp, "a-file"), "x");
+  await assert.rejects(main([join(temp, "a-file"), "--no-open", "--out", join(temp, "out")]), { message: `no folder at ${join(temp, "a-file")}` });
 });
 
 test("an app's old .flow-tree folder is read until it has a .vibegarden one", async (t) => {
