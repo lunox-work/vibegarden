@@ -116,7 +116,13 @@ function ensureApp(config, { install = !supervised() } = {}) {
   if (install) ensureInstall();
 }
 
-const lockHash = () => { try { return createHash("sha256").update(readFileSync(join(APP, "package-lock.json"))).digest("hex").slice(0, 12); } catch { return "none"; } };
+// The lockfile and package.json together: a builder installs with bun, so its
+// npm lockfile can lag behind package.json, and the install follows both
+const lockHash = () => {
+  const hash = createHash("sha256");
+  for (const file of ["package-lock.json", "package.json"]) { try { hash.update(readFileSync(join(APP, file))); } catch { hash.update("none"); } }
+  return hash.digest("hex").slice(0, 12);
+};
 const installedHash = () => { try { return readFileSync(join(APP, "node_modules", ".lab-lock"), "utf8").trim(); } catch { return null; } };
 
 // One install per lockfile, kept: the clone's node_modules is swapped by
@@ -134,10 +140,17 @@ function swapInstall(want, have) {
   else rmSync(modules, { recursive: true, force: true });
   const cached = join(INSTALLS, want);
   if (existsSync(cached)) { renameSync(cached, modules); console.log(`Packages for this lockfile (${want}) were already installed.`); return true; }
-  console.log(`Installing the app's packages for lockfile ${want} (npm ci, no install scripts)…`);
+  console.log(`Installing the app's packages for lockfile ${want} (no install scripts)…`);
   const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^npm_/i.test(k)));
-  const out = spawnSync("npm", ["ci", "--ignore-scripts", "--legacy-peer-deps", "--no-audit", "--no-fund", "--loglevel=error"], { cwd: APP, env, stdio: "inherit" });
-  if (out.status !== 0) stop(`npm ci exited with ${out.status}.`);
+  const flags = ["--ignore-scripts", "--legacy-peer-deps", "--no-audit", "--no-fund", "--loglevel=error"];
+  let out = spawnSync("npm", ["ci", ...flags], { cwd: APP, env, stdio: ["ignore", "inherit", "pipe"], encoding: "utf8" });
+  // A lockfile out of step with package.json (or none): npm install from what
+  // it has, writing neither file, so the clone stays clean
+  if (out.status !== 0 && /in sync|package-lock\.json or npm-shrinkwrap/.test(out.stderr)) {
+    console.log("The lockfile is out of step with package.json: installing with npm install, nothing saved…");
+    out = spawnSync("npm", ["install", "--no-save", ...flags], { cwd: APP, env, stdio: "inherit" });
+  } else if (out.stderr) process.stderr.write(out.stderr);
+  if (out.status !== 0) stop(`Installing the app's packages exited with ${out.status}.`);
   writeFileSync(join(modules, ".lab-lock"), `${want}\n`);
   return true;
 }

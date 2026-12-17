@@ -9,14 +9,17 @@
 // stand-in and its committed hosted project is never called.
 // One process per start: the lab restarts it to load an edited engine.
 // Once init has put the plugin in the app's config, the app's own copy runs.
-import { readFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { readFileSync, realpathSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { options } from "../args.mjs";
 
 const argv = process.argv.slice(2);
 const { opt } = options(argv);
-const app = resolve(opt("--app") ?? "");
+// Its real path: Vite resolves modules to real paths, and a root reached
+// through a link would serve them untransformed
+const app = realpathSync(resolve(opt("--app") ?? ""));
 const port = Number(opt("--port", "5240"));
 const backend = opt("--backend", "http://127.0.0.1:5241");
 
@@ -37,6 +40,18 @@ const { default: vibegarden } = await import("../../src/host/vite.mjs");
 // this checkout): adding it here too would serve /vibegarden twice
 const ownConfig = ["vite.config.ts", "vite.config.js", "vite.config.mts", "vite.config.mjs"].map((f) => { try { return readFileSync(join(app, f), "utf8"); } catch { return ""; } }).join("\n");
 const hasPlugin = /from\s+["']vibegarden\/vite["']/.test(ownConfig);
+// An app's own plugins may write generated files as Vite starts (Lovable's
+// MCP plugin bundles a Supabase edge function from the env, so the stand-in's
+// project id lands in it). The lab never runs them, and a changed file would
+// stop at, step and reset --keep, so what the start changed is put back
+const changed = () => { try { return new Set(execFileSync("git", ["diff", "--name-only"], { encoding: "utf8" }).split("\n").filter(Boolean)); } catch { return new Set(); } };
+const before = changed();
+const putBack = () => {
+  const files = [...changed()].filter((f) => !before.has(f));
+  if (!files.length) return;
+  execFileSync("git", ["checkout", "--", ...files]);
+  console.log(`[lab] put back what the app's own plugins wrote as it started: ${files.join(", ")}`);
+};
 const server = await createServer({
   root: app,
   clearScreen: false,
@@ -45,6 +60,7 @@ const server = await createServer({
 });
 await server.listen();
 server.printUrls();
+putBack();
 const stop = () => server.close().finally(() => process.exit(0));
 process.on("SIGTERM", stop);
 process.on("SIGINT", stop);
