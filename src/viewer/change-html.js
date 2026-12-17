@@ -4,16 +4,17 @@
 // is saved the host opens every comparison it had stopped again
 // (src/change-html.mjs), and the open page shows its own as it comes in.
 const CHANGED_WORDS = {
+  make: () => `Or make a demo login: a made-up account, with none of your data. ${DEMO_WORDS.copy}`,
   signin: (user) => `Sign in to open this page as ${user}. Other changes that stopped at a sign-in open again too.`,
   again: (user) => `${user}’s sign-in doesn’t open this version.`,
-  saved: "Signed in. Opening the changes that needed it again…",
-  progress: (done, total) => `Signed in. Opening the changes that needed it again: ${done} of ${total}…`,
+  saved: "Opening the changes that stopped at a sign-in again…",
+  progress: (done, total) => `Opening the changes that stopped at a sign-in again: ${done} of ${total}…`,
   other: "Opening the other version…",
   looking: "Looking for what changed…",
   opening: "Opening both versions…",
   packages: "This version ran with packages that aren’t installed now. Vibegarden can install them apart from your app, for this and other old versions you open.",
   installing: "Installing that version’s packages, then opening it. The first time can take a few minutes…",
-  as: { sketch: () => "Opened without a sign-in: the page as built, with none of your data.", visitor: () => "Opened as a visitor.", signin: (user) => `Opened with ${user}’s sign-in.` },
+  as: { demo: () => DEMO_WORDS.line, visitor: () => "Opened as a visitor.", signin: (user) => `Opened with ${user}’s sign-in.` },
 };
 // The comparisons the host is opening again, from a snapshot
 let changedAgain = null;
@@ -106,6 +107,17 @@ function changedActions(change, sides) {
       b.disabled = false;
       if (!answer.ok) mendTell(say, answer.message ?? MEND_WORDS.noWindow);
     }));
+    // An app whose own server keeps it shut: a demo login made in a copy of
+    // it opens its earlier versions as well
+    const made = graph.roles.find((x) => x.name === who);
+    if (made?.demo?.state === "copy" || (made?.demo?.more && !made.demo.opening)) {
+      box.append(button(DEMO_WORDS.make, async (b) => {
+        b.disabled = true;
+        const answer = await demoUse(who, true, !!made.demo.more);
+        mendTell(say, answer.ok ? DEMO_WORDS.making : DEMO_WORDS.failed, answer.ok);
+        if (!answer.ok) b.disabled = false;
+      }, false), el("p", "changed-message", CHANGED_WORDS.make()));
+    }
     box.append(say);
     return box;
   }

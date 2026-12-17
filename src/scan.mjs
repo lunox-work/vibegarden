@@ -13,7 +13,6 @@ import { fileRoutesIn } from "./routes/code-routers.mjs";
 // Test sources, generated route trees and runner configs are not app code
 import { isSource } from "./source-files.mjs";
 import { areaOf } from "./journeys.mjs";
-import { readStandIn } from "./stand-in.mjs";
 
 // Ownership and collaboration count only as names in the code, never as
 // words in text a person reads. A name that says the relation by itself
@@ -125,10 +124,10 @@ export async function scanRepository(repo, { app = null, readdir } = {}) {
   for (const r of routes) { const name = areaOf(r.path); if (name && !areas.has(name)) areas.set(name, r); }
   const at = roles.filter((r) => r.kind === "account").length;
   roles.splice(at, 0, ...[...areas].filter(([name]) => !roles.some((r) => r.name === name)).map(([name, r]) => ({ name, kind: "account", evidence: r.evidence.slice(0, 1).map((e) => ({ ...e, kind: "account-area" })) })));
-  // The app's sign-in hook, for sketches of signed-in pages (src/stand-in.mjs)
-  const standIn = await readStandIn(found.ctx, sources).catch(() => null);
-  const scan = { app: found.app, webRoot: found.app, frameworks: found.frameworks, guessed, filesScanned: sources.length, routes, roles, standIn };
+  const scan = { app: found.app, webRoot: found.app, frameworks: found.frameworks, guessed, filesScanned: sources.length, routes, redirects: found.redirects, roles };
   // The app's files and parse cache, for reading its tests next; never saved
   Object.defineProperty(scan, "ctx", { value: found.ctx, enumerable: false });
+  // Its own source files, for a demo login (src/demo/read.mjs)
+  Object.defineProperty(scan, "sources", { value: sources, enumerable: false });
   return scan;
 }

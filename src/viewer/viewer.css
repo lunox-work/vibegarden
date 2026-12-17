@@ -228,7 +228,20 @@ select,input{border:1px solid var(--line);background:var(--field);padding:7px 10
    it would cover a tree's sign). Without a host there is no button: the
    tape on the ground says it, and the command is inside the tree */
 .tape.tiny .tape-ask{display:none}
-.tape-use{padding:5px 12px;font-size:12.5px}
+.tape-use,.tape-demo{padding:5px 12px;font-size:12.5px}
+.tape-lead{margin:0 0 3px;font:600 13px/1.35 var(--sans);color:var(--ink);text-wrap:balance}
+.tape-go,.tape-demo{align-self:stretch;justify-content:center;padding-block:7px;font-size:13px}
+/* A journey shown with its demo login: said over the lawn, with the way to
+   a real sign-in */
+.demo-bar{position:absolute;left:var(--free-x,50%);top:64px;translate:-50% 0;transition:left .3s var(--sheet);z-index:3;display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:6px 12px;box-sizing:border-box;width:max-content;max-width:min(720px,calc(var(--free-w,100vw) - 32px));padding:8px 14px;background:var(--paper-2);border:1px solid var(--line);border-radius:12px}
+/* Clear of the last change (latest.js), which sits to its left */
+@media(min-width:681px) and (max-width:1360px){.app:has(.last-change:not([hidden])) .demo-bar{left:auto;right:16px;translate:none;max-width:calc(100vw - 320px)}}
+.demo-bar[hidden],.app[data-mode=replay] .demo-bar,.app[data-nursery] .demo-bar{display:none}
+.demo-bar p{margin:0;font:12.5px/1.4 var(--sans);color:var(--ink-2);text-wrap:balance}
+.demo-more{flex-basis:100%;display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:6px 12px}
+.demo-more .copy.mend-b{margin:0}
+.demo-do{display:flex;flex-wrap:wrap;justify-content:center;gap:6px}
+.demo-do .copy.mend-b{margin:0}
 /* The sign-in sheet (sheet.js): the app's own sign-in page in a frame over
    the garden, with the separate window as the quiet way out */
 .sheet{position:absolute;z-index:40;left:50%;top:50%;translate:-50% -50%;display:flex;flex-direction:column;width:min(460px,calc(100% - 24px));height:min(640px,calc(100% - 88px));overflow:hidden;background:var(--paper-2);border:1px solid var(--line);border-radius:16px;box-shadow:0 2px 6px -3px color-mix(in srgb,var(--shade) 30%,transparent),0 30px 70px -28px color-mix(in srgb,var(--shade) 70%,transparent);animation:sheet-in .28s var(--ease-out) both}
@@ -463,8 +476,10 @@ button.crumb:active{transform:scale(.97)}
 .noshot h3{margin:0;font-family:var(--sans);font-weight:400;font-size:clamp(26px,3.4vw,40px);line-height:1.05;letter-spacing:-.015em}
 .noshot p{max-width:36ch;margin:0;color:var(--muted);font-size:13px;line-height:1.5}
 .frame.blocked .noshot h3,.frame.source-only .noshot h3{color:var(--muted)}
-/* A sketch (page.js): the line over it, and the picture under it, a
-   little faded, so it never reads as a page the browser saw */
+/* A page opened with a demo login (page.js): the line over its picture, the
+   picture a little faded while nobody chose the demo login (sketched) */
+.frame.demo{display:flex;flex-direction:column}
+.frame.demo>img{flex:1;min-height:0;height:auto}
 .frame.sketched{display:flex;flex-direction:column}
 .frame.sketched img{flex:1;min-height:0;height:auto;opacity:.82}
 .sketch-note{display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:6px 12px;padding:10px 16px;text-align:center}

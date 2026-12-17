@@ -6,9 +6,11 @@
 // first, and none that another version shows from the same files
 // (change-files.mjs); one the person opens is taken at once, by the same code.
 //
-// A signed-in user's page opens without a sign-in first, as a sketch does
-// (stand-in.mjs). Where a version stops at a sign-in all the same, both
-// sides are opened again with the one saved for that user. With none saved,
+// A signed-in user's page opens with a demo login first (src/demo/), in the
+// way that opened it for the garden, then in others; both sides in the same
+// way, so what differs is the change and not how it was opened. Where a
+// version stops at a sign-in all the same, both sides are opened again with
+// the one saved for that user. With none saved,
 // or one that doesn't get in, the page offers Sign in, and once a sign-in is
 // saved (signedIn) every comparison stopped so is opened again, those the
 // person had opened first. A visitor sent to sign in is the app as built.
@@ -20,6 +22,7 @@ import { availableParallelism, totalmem } from "node:os";
 import { join } from "node:path";
 import { launchBrowser } from "./browser.mjs";
 import { areasOf, capture, shotOf, versionAt, viewport, whyNot } from "./change-capture.mjs";
+import { furnishWith, wayNamed } from "./change-demo.mjs";
 import { createPackages } from "./change-packages.mjs";
 import { OTHER_PACKAGES, clearPrepared, comparisonVersions, setupPrint, sweepCopies, withChangeCopy } from "./change-copy.mjs";
 import { createVersionFiles } from "./change-files.mjs";
@@ -32,6 +35,8 @@ const TABS = 4, TRIES = 2, MAX_ASKED = 40, MAX_FIRST = 60, MAX_SEEN = 200, FRONT
 // For every three cores and four gigabytes the index has five pages open, and
 // two versions running: one is got ready while others are looked at
 const lanesHere = () => Math.max(1, Math.min(4, Math.floor(availableParallelism() / 3), Math.floor(totalmem() / 4e9)));
+// Where nothing is known yet of which opens the app's pages
+export const DEMO_WAYS = ["answers", "inside", "hook"];
 const NO_ADDRESS = "The browser has no concrete address for this page.";
 // The clock a change's pages are opened with: the first of its month. One for
 // many changes, so what one left is what the next began with, and never ahead
@@ -41,7 +46,7 @@ const pause = (ms) => new Promise((done) => { setTimeout(done, ms).unref?.(); })
 const opened = (sides) => sides.filter((side) => side.html).length;
 
 // Where a page is opened: a pattern's (/blog/:slug) at an address the garden
-// has for it, this journey's own first, then any journey's, a sketch's last.
+// has for it, this journey's own first, then any journey's, a demo login's last.
 // The pattern itself when it has none
 export function addressOf(graph, path, role) {
   if (!/[:*[\]]/.test(path)) return path;
@@ -53,9 +58,10 @@ export function addressOf(graph, path, role) {
 }
 
 // signin(who): the sign-in saved for an account, { cookies, storage }, or
-// null. push(): `state` or `indexing` changed, for every open page. ready():
+// null. ways(who, path): the ways a demo login is tried in there, best first
+// (change-demo.mjs). push(): `state` or `indexing` changed, for every open page. ready():
 // whether the index may work now (no picture pass under way)
-export function createChangeHtml({ history, find = async () => null, repo, app, out, lanes = lanesHere(), signin = async () => null, push = () => {}, ready = () => true, packages = process.env.VIBEGARDEN_OLD_PACKAGES === "1" ? createPackages(out) : null }) {
+export function createChangeHtml({ history, find = async () => null, repo, app, out, lanes = lanesHere(), signin = async () => null, ways = () => DEMO_WAYS, push = () => {}, ready = () => true, packages = process.env.VIBEGARDEN_OLD_PACKAGES === "1" ? createPackages(out) : null }) {
   const token = randomUUID(), dir = join(out, "compare"), store = createStore(dir), versionFiles = createVersionFiles(repo, app);
   const outside = createOutside(), controller = new AbortController();
   const { signal } = controller;
@@ -135,34 +141,44 @@ export function createChangeHtml({ history, find = async () => null, repo, app, 
     return job;
   }
   const sketching = process.env.VIBEGARDEN_SKETCH !== "0";
-  const openedAs = (job, held) => [job.address, job.at, job.who, job.who ? job.journeys : null, held ? "signin" : sketching ? "open" : "visitor"];
+  // How a page is opened, in turn while a side stops at a sign-in: { way },
+  // a demo login's or null for nobody signed in, then { held }, the person's
+  // own. With one saved, a demo login is tried in one way only
+  const NOBODY = { way: null, held: null };
+  function attempts(job, held) {
+    if (!job.who) return [NOBODY];
+    const named = sketching ? ways(job.who, job.path).slice(0, held ? 1 : undefined) : [];
+    return [...(named.length ? named.map((way) => ({ way, held: null })) : [NOBODY]), ...(held ? [{ way: null, held }] : [])];
+  }
+  const openedAs = (job, { way, held }) => [job.address, job.at, job.who, job.who ? job.journeys : null, held ? "signin" : way ? `demo ${way}` : sketching && !job.who ? "open" : "visitor"];
   // Worked out once: every pass of the index asks for them all
-  function keysOf(job, version, held) {
-    const known = (job.keys ??= new Map()), name = `${held ? "signin" : ""} ${version.key}`;
-    if (!known.has(name)) known.set(name, { key: store.key(version.key, ...openedAs(job, held)), page: store.key(...openedAs(job, held)) });
+  function keysOf(job, version, how) {
+    const known = (job.keys ??= new Map()), as = openedAs(job, how), name = `${as.at(-1)} ${version.key}`;
+    if (!known.has(name)) known.set(name, { key: store.key(version.key, ...as), page: store.key(...as) });
     return known.get(name);
   }
-  const keyOf = (job, version, held) => keysOf(job, version, held).key;
+  const keyOf = (job, version, how) => keysOf(job, version, how).key;
 
   // Where a comparison stands with the sign-in now saved: its two sides, or
   // the captures it still needs. tries: how often one that may pass is taken.
   // install: a version that had other packages is taken with those
   function look(job, held, tries, install = false) {
     const need = [];
-    const pair = (held) => job.versions.map((version) => {
+    const pair = (how) => job.versions.map((version) => {
       if (version.reason) return { reason: version.reason };
-      const key = keyOf(job, version, held), kept = store.get(key), miss = failed.get(key);
+      const { held, way } = how, key = keyOf(job, version, how), kept = store.get(key), miss = failed.get(key);
       if (kept && (kept.html || (kept.setup === setup && !(install && kept.reason === OTHER_PACKAGES)))) return kept;
       if (miss && miss.print === (held?.print ?? null) && (!miss.side.retry || miss.tries >= tries(key))) return miss.side;
-      need.push({ key, version, job, held, page: keysOf(job, version, held).page });
+      need.push({ key, version, job, held, way, page: keysOf(job, version, how).page });
       return null;
     });
-    let sides = pair(null);
-    if (job.who && held && sides.some((s) => s?.signin)) {
-      // Both sides with it, so what differs is the change, not who looks.
+    let sides = null;
+    for (const how of attempts(job, held)) {
+      // Both sides in it, so what differs is the change, not who looks.
       // Asked for as soon as one stopped, while its version still runs
-      const again = pair(held);
-      if (!need.length && opened(again) >= opened(sides)) sides = again;
+      const now = pair(how);
+      if (!sides || (!need.length && (how.held ? opened(now) >= opened(sides) : opened(now) > opened(sides)))) sides = now;
+      if (!now.some((s) => s?.signin)) break;
     }
     return { sides, need };
   }
@@ -230,16 +246,16 @@ export function createChangeHtml({ history, find = async () => null, repo, app, 
       const place = quiet ? null : placeOf();
       let next = start;
       try {
-        await withChangeCopy({ repo, app, out, signal, version: start.want.version, quiet, packages: from, lane: lane ?? `opened${place}` }, async (url, folder, framework) => {
-          const version = await versionAt(url, folder, framework);
+        await withChangeCopy({ repo, app, out, signal, version: start.want.version, quiet, packages: from, lane: lane ?? `opened${place}`, furnish: copied(start.want) ? furnishWith(start.want.job.journeys) : null }, async (url, folder, framework, furnished) => {
+          const version = versionAt(url, folder, framework, furnished);
           const round = () => Promise.all(Array.from({ length: Math.min(TABS, queue.length + 1) }, async () => {
             for (;;) {
               const drawn = next ?? await draw();
               next = null;
               if (!drawn) return;
-              const { want, done } = drawn, { job, held } = want;
+              const { want, done } = drawn, { job, held, way } = want;
               if (quiet) await seat();
-              const shoot = () => capture(browser, version, { address: job.address, at: job.at, role: job.who ?? "guest", journeys: job.journeys, held, outside });
+              const shoot = () => capture(browser, version, { address: job.address, at: job.at, role: job.who ?? "guest", journeys: job.journeys, held, way, outside });
               // A version's first page waits for its packages to be prepared. With
               // the person waiting, one that ran out of time is opened again while
               // the version still runs
@@ -264,9 +280,11 @@ export function createChangeHtml({ history, find = async () => null, repo, app, 
     }
     await Promise.all(others);
   }
+  // A version run with made-up settings is a start of its own
+  const copied = ({ way }) => !!wayNamed(way)?.copy, startOf = (want) => `${want.version.key}${copied(want) ? " copy" : ""}`;
   const byVersion = (wanted) => {
     const groups = new Map();
-    for (const want of wanted) (groups.get(want.version.key) ?? groups.set(want.version.key, new Map()).get(want.version.key)).set(want.key, want);
+    for (const want of wanted) (groups.get(startOf(want)) ?? groups.set(startOf(want), new Map()).get(startOf(want))).set(want.key, want);
     return [...groups.values()].map((group) => [...group.values()]);
   };
   // Pairs that couldn't be compared, said so when they are opened
@@ -444,10 +462,10 @@ export function createChangeHtml({ history, find = async () => null, repo, app, 
           const keys = new Set(), pairs = [];
           for (const job of seen.values()) {
             const held = await signinOf(job.who), { sides: [a, b] } = look(job, held, () => 0);
-            for (const version of job.versions) if (version.key) for (const by of [null, held]) keys.add(keyOf(job, version, by));
+            for (const version of job.versions) if (version.key) for (const how of attempts(job, held)) keys.add(keyOf(job, version, how));
             if (a?.html && b?.html) pairs.push([a.html, b.html]);
           }
-          for (const job of jobs) for (const version of job.versions) if (version.key) for (const held of [null, helds.get(job.who)]) keys.add(keyOf(job, version, held));
+          for (const job of jobs) for (const version of job.versions) if (version.key) for (const how of attempts(job, helds.get(job.who))) keys.add(keyOf(job, version, how));
           for (const { sides: [a, b] } of stands) if (a.html && b.html) pairs.push([a.html, b.html]);
           if (jobs.length && !fronts) await store.sweep(keys, pairs);
           // Every page they were for is kept
@@ -468,12 +486,12 @@ export function createChangeHtml({ history, find = async () => null, repo, app, 
           begin(() => outline(here, sides).finally(() => drawing.delete(pair)));
         }
         for (const wanted of byVersion(ordered(stands).flatMap((s) => s.need))) {
-          const { key } = wanted[0].version;
+          const key = startOf(wanted[0]);
           if (!free.length) break;
           if (busy.has(key)) continue;
           busy.add(key);
           const lane = free.shift();
-          const more = async () => (!here.isConnected() ? [] : byVersion((await survey()).flatMap((s) => s.need)).find((group) => group[0].version.key === key) ?? []);
+          const more = async () => (!here.isConnected() ? [] : byVersion((await survey()).flatMap((s) => s.need)).find((group) => startOf(group[0]) === key) ?? []);
           begin(() => takeVersion(here, wanted, { lane, turn, more }).finally(() => { busy.delete(key); free.unshift(lane); }));
         }
         // A page kept meanwhile may have made a pair to outline
@@ -501,7 +519,7 @@ export function createChangeHtml({ history, find = async () => null, repo, app, 
     return running;
   }
 
-  // ---- A sign-in saved ----
+  // ---- A sign-in saved, or a demo login made ----
   // The garden's own, this browser's, a terminal's. Those the person had
   // opened are opened again first; the index, asked after it, does the rest
   let pending = new Map(), reopened = null;
@@ -523,7 +541,7 @@ export function createChangeHtml({ history, find = async () => null, repo, app, 
     await prepare();
     for (const job of [...asked.values()]) {
       const held = await signinOf(job.who);
-      if (held && look(job, held, () => 0).need.length) pending.set(job.key, job);
+      if (look(job, held, () => 0).need.length) pending.set(job.key, job);
     }
     if (!pending.size || reopened) return reopened;
     reopened = reopen().finally(() => { reopened = null; reopening = null; });

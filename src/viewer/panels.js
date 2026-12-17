@@ -30,6 +30,9 @@ function measureFree() {
     if (mode === "tree" && isOpen("changesPanel")) { const p = $("changesPanel"); free.x0 = p.offsetLeft + p.offsetWidth; }
   }
   stage.style.setProperty("--pb", `${AH - free.y1}px`);
+  // The line over the lawn (tape.js) keeps to the room left
+  app.style.setProperty("--free-x", `${(free.x0 + free.x1) / 2}px`);
+  app.style.setProperty("--free-w", `${free.x1 - free.x0}px`);
 }
 // Fit the actual crown and roots inside the button. Measure in layout
 // coordinates so the open page's own entrance transform does not skew the fit.

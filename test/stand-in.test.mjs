@@ -4,7 +4,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { appContext, walk } from "../src/routes/files.mjs";
 import { isSource } from "../src/source-files.mjs";
-import { STAND_IN_USER, readStandIn, roleFor, roleValuesIn, standInModule } from "../src/stand-in.mjs";
+import { DEMO_ID } from "../src/demo/account.mjs";
+import { readStandIn, standInModule } from "../src/stand-in.mjs";
 import { tempFolder } from "./fixtures/folder.mjs";
 
 const VITE_APP = { "package.json": { dependencies: { react: "18", "@supabase/supabase-js": "2" }, devDependencies: { vite: "5" } } };
@@ -45,11 +46,10 @@ test("a context's hook: its object's keys, the roles the app compares with, and 
   assert.deepEqual(s.exports, ["AuthProvider", "useAuth"]);
   assert.equal(s.shape.kind, "object");
   assert.deepEqual(Object.keys(s.shape.keys), ["user", "session", "role", "loading", "refresh"], "the default's keys, then the provider's");
-  assert.deepEqual(s.roleValues, ["admin", "user"]);
 
   const journeys = ["guest", "member", "admin"];
   const admin = await load(standInModule(s, "admin", journeys));
-  assert.deepEqual(admin.useAuth().user, STAND_IN_USER);
+  assert.equal(admin.useAuth().user.id, DEMO_ID);
   assert.equal(admin.useAuth().session.user.email, "someone@example.test");
   assert.equal(admin.useAuth().role, "admin");
   assert.equal(admin.useAuth().loading, false);
@@ -67,10 +67,10 @@ test("a hook that keeps the session in state is answered with the session; useUs
     "src/integrations/supabase/client.ts": 'import { createClient } from "@supabase/supabase-js";\nexport const supabase = createClient("http://127.0.0.1:54321", "anon");\n',
     "src/hooks/useSession.ts": 'import { useEffect, useState } from "react";\nimport { supabase } from "../integrations/supabase/client";\nexport function useSession() {\n  const [session, setSession] = useState(null);\n  useEffect(() => { supabase.auth.getSession().then(({ data }) => setSession(data.session)); }, []);\n  return session;\n}\n',
   });
-  assert.deepEqual([s.hook, s.shape.kind, s.roleValues], ["useSession", "direct", []]);
+  assert.deepEqual([s.hook, s.shape.kind], ["useSession", "direct"]);
   const m = await load(standInModule(s, "member", ["guest", "member"]));
-  assert.equal(m.useSession().user.id, STAND_IN_USER.id);
-  assert.equal(m.useSession().access_token, "", "no token: the backend answers as it answers a visitor");
+  assert.equal(m.useSession().user.id, DEMO_ID);
+  assert.equal(m.useSession().access_token.split(".").length, 3, "a token the app can read who it names from");
 
   const u = await standInOf(t, {
     "src/lib/auth.ts": 'import { useState } from "react";\nimport { getAuth, onAuthStateChanged } from "firebase/auth";\nexport const useUser = () => {\n  const [user, setUser] = useState(null);\n  onAuthStateChanged(getAuth(), setUser);\n  return user;\n};\n',
@@ -83,7 +83,7 @@ test("a hook that builds its object itself", async (t) => {
     "src/hooks/useAuth.ts": 'import { useState } from "react";\nimport { supabase } from "@/lib/supabase";\nexport function useAuth() {\n  const [user, setUser] = useState(null);\n  const [isLoading, setLoading] = useState(true);\n  supabase.auth.getUser().then(({ data }) => { setUser(data.user); setLoading(false); });\n  return { user, isLoading, isAuthenticated: !!user, signOut: () => supabase.auth.signOut() };\n}\n',
   });
   const value = (await load(standInModule(s, "member"))).useAuth();
-  assert.deepEqual([value.user.id, value.isLoading, value.isAuthenticated, typeof value.signOut], [STAND_IN_USER.id, false, true, "function"]);
+  assert.deepEqual([value.user.id, value.isLoading, value.isAuthenticated, typeof value.signOut], [DEMO_ID, false, true, "function"]);
   assert.equal("role" in value, false, "no role the app doesn't have");
 });
 
@@ -104,13 +104,4 @@ test("with two hooks, the one the app calls most", async (t) => {
     "src/pages/B.tsx": "useSession();\n",
   });
   assert.equal(s.hook, "useAuth");
-});
-
-test("a journey's role: its own name when the app compares one with it, else the value no journey is named for", () => {
-  assert.equal(roleFor("admin", ["admin", "user"], ["guest", "member", "admin"]), "admin");
-  assert.equal(roleFor("member", ["admin", "user"], ["guest", "member", "admin"]), "user");
-  assert.equal(roleFor("member", ["admin", "editor", "viewer"], ["guest", "member", "admin"]), "editor", "more than one left: the first");
-  assert.equal(roleFor("member", ["admin", "editor", "user"], ["guest", "member", "admin"]), "user");
-  assert.equal(roleFor("member", [], ["guest", "member"]), null);
-  assert.deepEqual(roleValuesIn(['if (role === "admin") {}', '"editor" !== profile.role', "type UserRole = 'owner' | 'viewer' | null", 'role: "authenticated"']), ["admin", "editor", "owner", "viewer"]);
 });

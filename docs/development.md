@@ -67,6 +67,7 @@ Without `--published` the checkout is packed under a one-off version (`0.5.1-try
 npm test            # everything, including real-browser tests (pre-push and CI)
 npm run test:unit   # CLI, scan, routes, engine, graph, journeys and last change (pre-commit)
 node --test test/e2e.test.mjs   # a whole run on a small app, sign-in included (about 25 s)
+npm run test:demo   # demo logins on twenty small apps, one per sign-in service and pattern (needs their packages once, in out/demo/packages)
 npm run test:apps   # the whole run on five apps, then their report (a few minutes); -- spa monorepo for some
 npm run preview     # the sample graph as out/preview/sample.html, for checking by eye the states a real app can't give
 ```
@@ -75,7 +76,7 @@ Test files that need a throwaway folder of files make it with `tempFolder` from 
 
 During a small edit, review the diff and check the affected behavior directly when needed. Run a relevant test file with `node --test test/<name>.test.mjs` or open the sample preview for the affected viewer states. The Git hooks and CI handle the routine suite runs.
 
-`npm test` fails any test that runs over three minutes, so a wait that never ends shows up as that test failing rather than a run that never finishes. `test/render.test.mjs`, by far the longest file, runs four of its tests at once (each has its own browser); more starve each other's animations past their waits. A check that something is gone uses `page.evaluate` or `.count()`: a locator's `evaluate` waits Playwright's 30 seconds for an element that isn't there.
+`npm test` takes three test files at a time, as CI's machines do: more at once only crowds the browsers, and takes as long. It fails any test that runs over three minutes, so a wait that never ends shows up as that test failing rather than a run that never finishes. `test/render.test.mjs`, by far the longest file, runs four of its tests at once (each has its own browser); more starve each other's animations past their waits. A check that something is gone uses `page.evaluate` or `.count()`: a locator's `evaluate` waits Playwright's 30 seconds for an element that isn't there.
 
 `test/e2e.test.mjs` runs the path a person takes, on a small app it writes and serves itself (`test/fixtures/e2e-app.mjs`): `vibegarden --json`, then the live garden through `startProxy`, its pictures, the tree as the Visitor sees it (pages in leaf, Dashboard fallen for want of a sign-in, a page with no picture fallen, a page no link leads to growing as a sapling), Member greyed out under a padlock, and **Sign in** from it, through **Use a separate window**. The sign-in window is the real one, headless, and the test types the email and password where a person would; then the pictures are taken again and Dashboard is opened on Member's tree. Two more runs sign in without it: a browser already signed in to the app, whose sign-in the garden takes with no click, and one that isn't, typing into the app's own sign-in over the garden. Sign-ins and output go to throwaway folders. A change to the scan, the pictures, sign-in, the host or the card that breaks a person's path fails here ([spec](specs/2026-12-13-e2e-ci-design.md)).
 
@@ -102,7 +103,7 @@ The tests in `stash/test/` belong to the work set aside on 2026-12-12 and don't 
 | [Product](../LUNOX.md) | What Vibegarden is, the ideal user journey, what is built, what is missing and the technical limits. Kept by hand: agents read it, never edit it |
 | [Architecture](architecture.md) | The pipeline, the modules, `flow.json`, the viewer's parts, lasting decisions, testing and gotchas |
 | [Viewer rules](viewer-rules.md) | Tree marks, journeys, page states and the nursery |
-| [Sign-in rules](sign-in-rules.md) | Sign-in, session copying and sketches |
+| [Sign-in rules](sign-in-rules.md) | Sign-in, session copying and demo logins |
 | [Words people see](words.md) | Viewer, CLI and skill wording |
 | [The stash](../stash/README.md) | Work set aside on 2026-12-12 (tests as leaves, the replay, run history, a change before and after, the hooks): what is there, where each part plugged in, and how to bring one back |
 | [Skill](../skills/vibegarden/SKILL.md) | The agent workflow |

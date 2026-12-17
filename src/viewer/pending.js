@@ -19,6 +19,7 @@ function nextStep(node) {
   const r = graph.roles.find((x) => x.name === node.role) ?? { name: node.role };
   // A journey that needs a sign-in: every pending page of it waits for that
   if (node.status !== "observed" && needsSignin(r)) return SIGNIN_NEXT(signinName(r));
+  if (node.status !== "observed" && r.signin === "demo") return node.path.includes(":") && !node.reason ? "No page the demo login opened links here yet." : `Sign in as ${journeyUser(r)} to see it: the demo login couldn’t open it.`;
   // Sent to another page: the Note says where
   if (node.status === "blocked" && node.reason && node.reason !== "Sign-in gate") return null;
   if (node.status === "source-only") {

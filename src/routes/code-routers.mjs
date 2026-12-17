@@ -67,45 +67,128 @@ function componentOf(node, file, imports, has, aliases) {
   return found;
 }
 
+// Where a route only sends the browser on, or null for one that shows a
+// page: <Navigate to="/new" replace /> (or <Redirect>) as its whole element,
+// a wrapper's only child among them, redirect: "/new", or a loader or
+// beforeEnter that does nothing but redirect. One that decides first
+// (user ? <Home /> : <Navigate to="/login" />) shows a page
+export function redirectTo(node) {
+  while (node && (ts.isParenthesizedExpression(node) || ts.isJsxExpression(node) || ts.isAsExpression(node))) node = node.expression;
+  if (!node) return null;
+  if (ts.isJsxElement(node) || ts.isJsxFragment(node)) {
+    if (ts.isJsxElement(node) && isNavigate(node.openingElement)) return navigateTo(node.openingElement);
+    const inside = node.children.filter((c) => !(ts.isJsxText(c) && !c.text.trim()) && !(ts.isJsxExpression(c) && !c.expression));
+    return inside.length === 1 ? redirectTo(inside[0]) : null;
+  }
+  return ts.isJsxSelfClosingElement(node) && isNavigate(node) ? navigateTo(node) : null;
+}
+const isNavigate = (el) => /^(?:Navigate|Redirect)$/.test(el.tagName.getText());
+function navigateTo(el) {
+  const a = el.attributes.properties.find((x) => ts.isJsxAttribute(x) && /^(?:to|href)$/.test(x.name.getText()));
+  const value = a?.initializer && ts.isJsxExpression(a.initializer) ? a.initializer.expression : a?.initializer;
+  return text(value) ?? "";
+}
+// A function whose only work is a redirect: () => redirect("/new"),
+// function Page() { redirect("/new") }, () => <Navigate to="/new" />
+export function redirectOnly(fn) {
+  if (!fn || !(ts.isArrowFunction(fn) || ts.isFunctionExpression(fn) || ts.isFunctionDeclaration(fn) || ts.isMethodDeclaration(fn)) || !fn.body) return null;
+  let does = fn.body;
+  if (ts.isBlock(does)) {
+    if (does.statements.length !== 1) return null;
+    const [only] = does.statements;
+    does = ts.isReturnStatement(only) || ts.isExpressionStatement(only) || ts.isThrowStatement(only) ? only.expression : null;
+  }
+  if (!does) return null;
+  if (ts.isCallExpression(does) && /^(?:redirect|permanentRedirect)$/.test(does.expression.getText())) {
+    const [a] = does.arguments, to = a && ts.isObjectLiteralExpression(a) ? a.properties.find((p) => ts.isPropertyAssignment(p) && p.name.getText() === "to")?.initializer : a;
+    return text(to) ?? "";
+  }
+  return redirectTo(does);
+}
+
+// Addresses an app keeps by name in one place: const ROUTES = { home: "/" },
+// const LOGIN_PATH = "/login". Name as it is written where it is used
+// (ROUTES.app.home) → address; a name two files give is neither's
+const NAMES = /(?:const|enum)\s+\w*(?:path|route|url|link|page)\w*\s*(?::[^=]+)?[={]/i;
+async function pathNames({ files, read, parse }) {
+  const names = new Map(), twice = new Set();
+  const add = (name, path) => { if (names.has(name) && names.get(name) !== path) twice.add(name); names.set(name, path); };
+  for (const file of sources(files)) {
+    const content = await read(file);
+    if (!content || !NAMES.test(content)) continue;
+    const hold = (name, node) => {
+      while (node && (ts.isAsExpression(node) || ts.isSatisfiesExpression?.(node) || ts.isParenthesizedExpression(node))) node = node.expression;
+      if (node && ts.isCallExpression(node) && /^Object\.freeze$/.test(node.expression.getText())) node = node.arguments[0];
+      if (!node) return;
+      const at = text(node);
+      if (at != null) { if (/^(?:\/|\*$)/.test(at)) add(name, at); } else if (ts.isObjectLiteralExpression(node)) for (const p of node.properties) if (ts.isPropertyAssignment(p) && (ts.isIdentifier(p.name) || ts.isStringLiteral(p.name))) hold(`${name}.${p.name.text}`, p.initializer);
+    };
+    for (const st of (await parse(file)).statements) {
+      if (ts.isVariableStatement(st)) for (const d of st.declarationList.declarations) if (ts.isIdentifier(d.name)) hold(d.name.text, d.initializer);
+      if (ts.isEnumDeclaration(st)) for (const m of st.members) hold(`${st.name.text}.${m.name.getText()}`, m.initializer);
+    }
+  }
+  for (const name of twice) names.delete(name);
+  return names;
+}
+
 const PREFILTER = /<Route\b|createBrowserRouter|createHashRouter|createMemoryRouter|useRoutes|createRouter|RouteObject|RouteRecordRaw|\broutes\s*[:=]/;
 export const routerCode = {
   name: "router-code",
   async read({ files, read, parse, has, aliases }) {
-    const routes = [];
+    const routes = [], named = await pathNames({ files, read, parse });
+    const textOf = (node) => text(node) ?? named.get(node ? node.getText().replace(/\s/g, "") : "") ?? null;
     for (const file of sources(files)) {
       const content = await read(file);
+      // Base44 lists its pages in pages.config.js, each at its own name:
+      // export const PAGES = { "Dashboard": Dashboard, … }
+      if (content && /(?:^|\/)pages\.config\.[cm]?[jt]sx?$/.test(file)) {
+        const source = await parse(file), imports = importsOf(source);
+        for (const st of source.statements) if (ts.isVariableStatement(st)) for (const d of st.declarationList.declarations) if (ts.isIdentifier(d.name) && /^pages$/i.test(d.name.text) && d.initializer && ts.isObjectLiteralExpression(d.initializer)) {
+          for (const p of d.initializer.properties) if ((ts.isPropertyAssignment(p) || ts.isShorthandPropertyAssignment(p)) && (ts.isIdentifier(p.name) || ts.isStringLiteral(p.name))) routes.push({ path: joinPath(p.name.text), file, line: lineOf(source, p), kind: "router-code", component: componentOf(ts.isPropertyAssignment(p) ? p.initializer : p.name, file, imports, has, aliases) });
+        }
+        continue;
+      }
       if (!content || !PREFILTER.test(content)) continue;
       const source = await parse(file), imports = importsOf(source);
       // layouts: the components of the routes it sits inside, which show
       // round it on the page (a header, a sidebar)
-      const add = (path, node, component, layouts = []) => {
+      const add = (path, node, component, layouts = [], redirect = null) => {
         const clean = cleanRoutePath(path);
-        if (clean != null) routes.push({ path: joinPath(clean), file, line: lineOf(source, node), kind: "router-code", component, ...(layouts.length ? { layouts } : {}) });
+        if (clean != null) routes.push({ path: joinPath(clean), file, line: lineOf(source, node), kind: "router-code", component, ...(layouts.length ? { layouts } : {}), ...(redirect !== null ? { redirect } : {}) });
       };
       const childPath = (base, path) => (path.startsWith("/") ? path : joinPath(base, path));
       const attr = (el, name) => el.attributes.properties.find((a) => ts.isJsxAttribute(a) && a.name.getText() === name);
-      const attrText = (a) => (!a?.initializer ? null : text(a.initializer) ?? (ts.isJsxExpression(a.initializer) ? text(a.initializer.expression) : null));
+      const attrText = (a) => (!a?.initializer ? null : text(a.initializer) ?? (ts.isJsxExpression(a.initializer) ? textOf(a.initializer.expression) : null));
       function jsxRoute(el, children, base, layouts) {
         const path = attrText(attr(el, "path")), index = !!attr(el, "index");
         const own = path != null ? childPath(base, path) : base;
         const component = componentOf(attr(el, "element") ?? attr(el, "Component") ?? attr(el, "component"), file, imports, has, aliases);
-        if (path != null || index) add(own, el, component, layouts);
+        const element = attr(el, "element")?.initializer, shown = attr(el, "Component") ?? attr(el, "component");
+        // Wouter's <Route path="/old"><Redirect to="/new" /></Route>
+        const held = !element && !shown ? children.filter((c) => !(ts.isJsxText(c) && !c.text.trim())) : [];
+        const redirect = redirectTo(element) ?? (held.length === 1 ? redirectTo(held[0]) : null) ?? (!element && !shown ? redirectOnly(attr(el, "loader")?.initializer?.expression) : null);
+        if (path != null || index) add(own, el, component, layouts, redirect);
         // A route with children is their layout, with a path or without
         const inside = component && children.length ? [...layouts, component] : layouts;
         for (const child of children) visit(child, own, inside);
       }
       const prop = (obj, name) => obj.properties.find((p) => (ts.isPropertyAssignment(p) || ts.isShorthandPropertyAssignment(p) || ts.isMethodDeclaration(p)) && p.name?.getText() === name);
-      const isRouteObject = (el) => ts.isObjectLiteralExpression(el) && (prop(el, "path") || prop(el, "index")) && ["element", "Component", "component", "children", "lazy", "name", "redirect", "loader"].some((k) => prop(el, k));
+      // A layout with no path of its own: { Component: Shell, children: [ … ] }
+      const isLayout = (el) => ts.isObjectLiteralExpression(el) && !!prop(el, "children") && ["element", "Component", "component", "loader", "errorElement", "ErrorBoundary", "lazy"].some((k) => prop(el, k));
+      const isRouteObject = (el) => isLayout(el) || ts.isObjectLiteralExpression(el) && (prop(el, "path") || prop(el, "index")) && ["element", "Component", "component", "children", "lazy", "name", "redirect", "loader"].some((k) => prop(el, k));
       function objectRoutes(array, base, layouts = []) {
         for (const el of array.elements) {
           if (!isRouteObject(el)) continue;
-          const pathProp = prop(el, "path"), path = pathProp && ts.isPropertyAssignment(pathProp) ? text(pathProp.initializer) : null;
+          const pathProp = prop(el, "path"), path = pathProp && ts.isPropertyAssignment(pathProp) ? textOf(pathProp.initializer) : null;
           const index = !!prop(el, "index");
           const own = path != null ? childPath(base, path) : base;
           const target = ["element", "Component", "component", "lazy"].map((k) => prop(el, k)).find(Boolean);
           const component = componentOf(target, file, imports, has, aliases);
-          if (path != null || index) add(own, el, component, layouts);
+          const value = (name) => { const p = prop(el, name); return p && ts.isPropertyAssignment(p) ? p.initializer : p && ts.isMethodDeclaration(p) ? p : null; };
           const children = prop(el, "children");
+          const redirect = redirectTo(value("element")) ?? (value("redirect") && !target ? text(value("redirect")) ?? "" : null) ?? (!target ? redirectOnly(value("loader")) ?? redirectOnly(value("beforeEnter")) : null);
+          if (path != null || index) add(own, el, component, layouts, redirect);
           if (children && ts.isPropertyAssignment(children) && ts.isArrayLiteralExpression(children.initializer)) objectRoutes(children.initializer, own, component ? [...layouts, component] : layouts);
         }
       }

@@ -18,6 +18,25 @@ createServer((req, res) => {
   });
 }).listen(port, "127.0.0.1");
 `;
+// One whose own server checks who is signed in, with Supabase: it asks the
+// address in its settings, and draws what it found, and whether a .env file
+// was there
+export const SERVED = `#!/usr/bin/env node
+const { createServer } = require("node:http"), { existsSync, readFileSync } = require("node:fs");
+const port = Number(process.argv[process.argv.indexOf("--port") + 1]);
+createServer(async (req, res) => {
+  const path = new URL(req.url, "http://x").pathname, held = /sb-[^=]*-auth-token=([^;]*)/.exec(req.headers.cookie || "");
+  let user = null;
+  if (held) try {
+    const { access_token } = JSON.parse(Buffer.from(decodeURIComponent(held[1]).replace(/^base64-/, ""), "base64url"));
+    const answer = await fetch(process.env.SUPABASE_URL + "/auth/v1/user", { headers: { authorization: "Bearer " + access_token, apikey: "anon" } });
+    if (answer.ok) user = await answer.json();
+  } catch {}
+  if (path !== "/login" && !user) { res.writeHead(302, { location: "/login" }); return res.end(); }
+  res.writeHead(200, { "content-type": "text/html" });
+  res.end(path === "/login" ? "<form>Sign in<input type=password></form>" : "<main><h1>" + readFileSync("heading.txt", "utf8") + "</h1><p>" + user.email + "</p><p>" + (existsSync(".env") ? "has" : "no") + " settings file, key " + process.env.SECRET_KEY + "</p></main>");
+}).listen(port, "127.0.0.1");
+`;
 // The app's own sign-in hook: nobody is signed in
 export const HOOK = `const supabase = { auth: { getSession: () => null } };
 export function useAuth() { return { user: supabase.auth.getSession(), loading: false }; }
