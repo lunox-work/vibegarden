@@ -240,6 +240,8 @@ test("Changes says how far the index is, and which changes are on screen, and no
   const { page, asked } = await viewer(t, () => shown);
   // Open from the start on a wide screen
   assert.ok(await page.locator("#changesPanel").evaluate((p) => p.classList.contains("open")));
+  // Once the footer and the panel have come to their size
+  await page.waitForTimeout(700);
   const line = page.locator("#changesIndex");
   assert.equal(await line.isVisible(), false);
   await page.evaluate(() => vibegardenTest.receive({ stage: null, notice: null, history: { done: 120, total: 860 } }));

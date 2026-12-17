@@ -1,8 +1,8 @@
 // ---------- Panels and modes ------------------------------------------------------------------
 // The tree itself is the sitemap: every page on it is a button, and search
 // finds them. Changes, the app's history, is down the left of the tree
-// (changes.js), and an open page's own, History, down the left of it
-// (page-history.js); on a phone each is a sheet
+// (changes.js), and of an open page, filtered to that page (page-history.js):
+// two panels that look like one list in one place; on a phone each is a sheet
 const PANELS = ["changesPanel", "historyPanel"];
 const narrow = () => innerWidth <= 680, medium = () => innerWidth <= 1100;
 const isOpen = (id) => $(id).classList.contains("open");
@@ -51,7 +51,14 @@ function setMode(next) {
   if (next === mode) return;
   clearRouteHover();
   const duration = reduceMotion ? 0 : parseFloat(getComputedStyle(stage).getPropertyValue("--tree-motion")) * 1000;
-  // The page's room is measured with its History beside it
+  // The list stands where it stood, and what is in it changes: no panel
+  // leaves as another comes in
+  if (!narrow() && PANELS.some(isOpen)) {
+    app.setAttribute("data-list-stays", "");
+    clearTimeout(setMode.after);
+    setMode.after = setTimeout(() => app.removeAttribute("data-list-stays"), 80);
+  }
+  // The page's room is measured with its changes beside it
   if (next === "replay") roomForHistory();
   const dock = next === "replay" ? placeTreeDock() : null;
   mode = next;

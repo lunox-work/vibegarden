@@ -3,7 +3,7 @@
 // of that page beside its label, and under it when the page's code last
 // changed (when.js). It is a hint and nothing more: no pointer
 // events, hidden from screen readers (the buttons carry their own labels;
-// History says when), only for a pointer that hovers, and only once the
+// its own changes say when), only for a pointer that hovers, and only once the
 // picture has loaded. A page with a change and no picture shows the change
 // alone; anything with neither shows nothing. It waits a moment before
 // showing, so sweeping across the tree doesn't flicker

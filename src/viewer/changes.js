@@ -32,18 +32,20 @@ let changeBehavior = "", behaviorFilterKey = null;
 const hasChanges = () => listedChanges().length > 0;
 
 // Open the first time on a wide screen, then as the person left it: kept
-// in this browser, and in this page where the browser keeps nothing
+// in this browser, and in this page where the browser keeps nothing. An open
+// page's own changes (page-history.js) are the same list, filtered: one choice
 let changesChoice = null;
 function changesWanted() {
   let kept = changesChoice;
   try { kept = localStorage.getItem(CHANGES_KEY) ?? kept; } catch {}
   return kept ? kept === "open" : !medium();
 }
+function chooseChanges(on) {
+  changesChoice = on ? "open" : "closed";
+  try { localStorage.setItem(CHANGES_KEY, changesChoice); } catch {}
+}
 function openChanges(on) {
-  if (!narrow()) {
-    changesChoice = on ? "open" : "closed";
-    try { localStorage.setItem(CHANGES_KEY, changesChoice); } catch {}
-  }
+  if (!narrow()) chooseChanges(on);
   openPanel("changesPanel", on);
   renderLatest();
   if (on) changesToFoot();
@@ -126,6 +128,27 @@ function setBehaviorFilter(entries) {
   }));
   filter.value = changeBehavior;
 }
+// Changes as a chat, oldest first, each under its day: the rows of both lists.
+// fill draws one into its row
+function chatRows(changes, fill) {
+  const rows = [];
+  let day = null, before = null;
+  for (const c of changes) {
+    if (dayOf(c.at) !== day) {
+      day = dayOf(c.at);
+      before = null;
+      const li = el("li", "change-day");
+      li.append(el("h3", null, dayText(c.at)));
+      rows.push(li);
+    }
+    const li = el("li", "change");
+    // In a row by the same maker: one name over them all
+    li.classList.toggle("follows", c.kind === "commit" && before?.kind === "commit" && makerOf(before) === makerOf(c));
+    rows.push(fill(li, c));
+    before = c;
+  }
+  return rows;
+}
 let changesDay = null;
 function renderChanges({ fly = true } = {}) {
   const entries = listedChanges();
@@ -137,41 +160,42 @@ function renderChanges({ fly = true } = {}) {
     changesKey = key;
     if (!list.some((c) => c.id === changeOpen)) changeOpen = null;
     $("changesHint").textContent = LIVE?.compare ? "Click a page to see it before and after." : "Click a page to open it.";
-    const rows = [], last = lastListed();
-    let day = null, before = null;
-    for (const c of [...list].reverse()) {
-      if (dayOf(c.at) !== day) {
-        day = dayOf(c.at);
-        before = null;
-        const li = el("li", "change-day");
-        li.append(el("h3", null, dayText(c.at)));
-        rows.push(li);
-      }
-      const li = el("li", "change");
-      // In a row by the same maker: one name over them all
-      li.classList.toggle("follows", c.kind === "commit" && before?.kind === "commit" && makerOf(before) === makerOf(c));
-      li.classList.toggle("last", c === last);
-      rows.push(fillChange(li, c));
-      before = c;
-    }
-    $("changesList").replaceChildren(...rows);
+    const last = lastListed();
+    $("changesList").replaceChildren(...chatRows([...list].reverse(), (li, c) => { li.classList.toggle("last", c === last); return fillChange(li, c); }));
     changesToFoot();
   } else renderLastPicture();
   showChanges({ fly });
 }
 // Midnight: "Today" is yesterday
-setInterval(() => { if (changesDay && changesDay !== dayOf(Date.now())) renderChanges({ fly: false }); }, 60e3);
-// The list keeps to its foot, the newest, as a chat does, until the person
-// scrolls up to read; it goes back once they scroll down to it again
-let changesAtFoot = true, changesFootTop = null;
-function changesToFoot() {
-  if (!changesAtFoot) return;
-  const scroller = $("changesList").parentElement;
-  const put = () => { scroller.scrollTop = scroller.scrollHeight; changesFootTop = scroller.scrollTop; };
-  put();
-  requestAnimationFrame(() => { if (changesAtFoot) put(); });
+setInterval(() => { if (changesDay && changesDay !== dayOf(Date.now())) { renderChanges({ fly: false }); renderHistory(); } }, 60e3);
+// A list keeps to its foot, the newest, as a chat does, until the person
+// scrolls up to read; it goes back once they scroll down to it again.
+// to: at the foot, if it keeps to it (again: from now on). leave: it doesn't
+function keepFoot(list) {
+  const scroller = list.parentElement;
+  let at = true, top = null;
+  const put = () => { scroller.scrollTop = scroller.scrollHeight; top = scroller.scrollTop; };
+  const to = ({ again = false } = {}) => {
+    if (again) at = true;
+    if (!at) return;
+    put();
+    requestAnimationFrame(() => { if (at) put(); });
+  };
+  // A scroll where the list was put (the panel changing size) is not the
+  // person's: only one that moves it says where they are
+  scroller.addEventListener("scroll", () => {
+    if (scroller.scrollTop === top) return;
+    at = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 24;
+  }, { passive: true });
+  // The panel grows into place as it opens, and the list as its words
+  // settle in their font: the foot follows both
+  const follow = new ResizeObserver(() => to());
+  follow.observe(scroller);
+  follow.observe(list);
+  return { to, leave: () => { at = false; }, at: () => at };
 }
-
+let changesFoot = null;
+const changesToFoot = () => changesFoot?.to();
 
 // When, beside the day it is under: "5 min ago" within a day, kept current
 // by when.js, else the time alone
@@ -362,18 +386,8 @@ function openChangedPage(n, change) {
 // The box for the next prompt, at the foot of the list. Sending is not
 // built yet: Send stays blocked and says so
 function setupCompose() {
-  const scroller = $("changesList").parentElement;
-  // A scroll where the list was put (the panel changing size) is not the
-  // person's: only one that moves it says where they are
-  scroller.addEventListener("scroll", () => {
-    if (scroller.scrollTop === changesFootTop) return;
-    changesAtFoot = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 24;
-  }, { passive: true });
-  // The panel grows into place as it opens, and the list as its words
-  // settle in their font: the foot follows both
-  const follow = new ResizeObserver(() => changesToFoot());
-  follow.observe(scroller);
-  follow.observe($("changesList"));
+  changesFoot = keepFoot($("changesList"));
+  changesToFoot();
   const form = $("changesCompose"), box = $("changesPrompt"), soon = $("changesSoon");
   const fit = () => { box.style.height = "auto"; box.style.height = `${Math.min(box.scrollHeight, 140)}px`; };
   box.addEventListener("input", fit);

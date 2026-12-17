@@ -1,5 +1,5 @@
 // ---------- Selection -------------------------------------------------------------------------
-// Choosing a page opens it: its picture in the main view, its History beside it
+// Choosing a page opens it: its picture in the main view, its changes beside it
 function choose(id, { during = null, change = null } = {}) {
   // The tree owns its enter animation. Moving between open pages uses the
   // frame's view transition.
