@@ -9,8 +9,10 @@
 //                                  be judged by, for a whole journey's
 //                                  (the tape, src/viewer/tape.js)
 //   POST /vibegarden/mend/retry    { role, paths }: those pages pictured again, first
-//   POST /vibegarden/mend/demo     { who, on }: that journey shown with its
-//                                  demo login (src/demo/), or no longer
+//   POST /vibegarden/mend/demo     { who, on, more }: that journey shown with
+//                                  its demo login (src/demo/), or no longer;
+//                                  more: a copy of the app for the pages it
+//                                  couldn't open without one
 //   POST /vibegarden/mend/cancel   {}: the waiting Chrome window closed; the
 //                                  sign-in ends with nothing said
 //
@@ -79,9 +81,9 @@ export function createMend({ repo, garden, push = () => {}, openSignin = openSig
   }
 
   // Only a demo login that opened a page is turned on (demoOf)
-  async function demo({ who, on }) {
-    if (typeof who !== "string" || !NAME.test(who) || who === "guest" || typeof on !== "boolean") return { status: 400, body: { ok: false } };
-    return await garden.useDemo?.(who, on) ? { status: 200, body: { ok: true } } : { status: 409, body: { ok: false } };
+  async function demo({ who, on, more = false }) {
+    if (typeof who !== "string" || !NAME.test(who) || who === "guest" || typeof on !== "boolean" || typeof more !== "boolean") return { status: 400, body: { ok: false } };
+    return await garden.useDemo?.(who, on, { more }) ? { status: 200, body: { ok: true } } : { status: 409, body: { ok: false } };
   }
 
   // action: "signin", "demo", "cancel" or "retry"; header(name) reads a request header; text

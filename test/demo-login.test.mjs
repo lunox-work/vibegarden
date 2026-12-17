@@ -3,13 +3,15 @@
 // it may never do
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { demoText, topPlan, DEMO_ID, bossOf, demoPerson, demoRow, demoToken, demoWho, isDemo } from "../src/demo/account.mjs";
+import { demoFlag, demoText, topPlan, DEMO_ID, bossOf, demoPerson, demoRow, demoToken, demoWho, isDemo } from "../src/demo/account.mjs";
 import { answerFor } from "../src/demo/answer.mjs";
 import { DEMO_SECRET, authJsCookie, canCopy, madeUp, serverOf } from "../src/demo/copy.mjs";
 import { keyKind, readDemo } from "../src/demo/read.mjs";
 import { answerAppwrite, answerPocketBase, createConvex } from "../src/demo/services.mjs";
 import { answerSupabase } from "../src/demo/supabase.mjs";
-import { bossWanted, refusalOf, sketchKey, wantedCopies } from "../src/pictures.mjs";
+import { refusalOf } from "../src/demo/open.mjs";
+import { applyPictures, bossWanted, pictureKey, sketchKey, wantedCopies, wantedSketches } from "../src/pictures.mjs";
+import { demoRoles, setDemo } from "../src/signin.mjs";
 import { appContext, walk } from "../src/routes/files.mjs";
 import { isSource } from "../src/source-files.mjs";
 import { tempFolder } from "./fixtures/folder.mjs";
@@ -153,7 +155,69 @@ test("whoever runs things joins the tree once a demo login is turned away from p
 test("made-up ids are known again wherever they turn up", () => {
   assert.ok(isDemo(`/api/users/${DEMO_ID}`));
   assert.equal(isDemo("/api/users/42"), false);
-  assert.equal(typeof wantedCopies, "function");
+});
+
+// Member's pages as the browser's answers left them: two opened, one the
+// app's server kept shut, one the app itself sent them from
+test("where the browser's answers open some pages, a copy of the app is offered for those its server kept shut, and takes those alone", () => {
+  const at = "2026-01-01T00:00:00.000Z", paths = ["/home", "/clients", "/projects", "/staff"];
+  const graph = () => ({ roles: [{ name: "guest", kind: "account" }, { name: "member", kind: "account" }], nodes: [...paths, "/login"].flatMap((path) => ["guest", "member"].map((role) => ({ type: "page", role, path, label: path, status: "source-only", evidence: [] }))) });
+  const shown = (path, more) => [sketchKey("member", path), { role: "member", path, status: "sketch", at, url: `http://localhost:1${path}`, screenshot: `shots/sketch${path.slice(1)}.jpg`, ...more }];
+  const pictures = new Map([
+    ...paths.map((path) => [pictureKey("guest", path), { role: "guest", path, status: "redirected", landed: "/login", signin: true, at }]),
+    shown("/home"), shown("/clients"),
+    shown("/projects", { screenshot: undefined, away: true, reason: "Said this user may not open it" }),
+    shown("/staff", { screenshot: undefined, away: true, landed: "/home", reason: "Went to /home instead" }),
+  ]);
+  const grown = (more = {}) => applyPictures(graph(), pictures, { saved: new Set(), demos: new Set(["member"]), copies: true, ...more }), member = (g) => g.roles[1];
+  const pages = (list) => list.map((t) => t.path).sort();
+
+  let g = grown();
+  assert.equal(member(g).demo.state, "ready");
+  assert.equal(member(g).demo.more, 1, "not the one the app sent them from");
+  assert.deepEqual(wantedCopies(g, pictures, new Set(["member"])), [], "only once asked for");
+  assert.equal(member(grown({ copies: false })).demo.more, undefined, "an app with no server of its own to ask");
+
+  const more = new Set(["member"]);
+  g = grown({ more });
+  assert.equal(member(g).demo.opening, true);
+  assert.deepEqual(pages(wantedCopies(g, pictures, new Set(["member"]), { more })), ["/projects"]);
+
+  // Opened from the copy: nothing left to offer, the others as they were
+  pictures.set(...shown("/projects", { copy: true }));
+  g = grown({ more });
+  assert.deepEqual([member(g).demo.state, member(g).demo.more, member(g).demo.copy], ["ready", undefined, undefined]);
+  assert.deepEqual(wantedCopies(g, pictures, new Set(["member"]), { more }), []);
+  assert.ok(!pages(wantedSketches(g, pictures)).includes("/projects"), "not taken again without the copy");
+  // Its code changed: the copy's page is the copy's again
+  g.nodes.find((n) => n.role === "member" && n.path === "/projects").lastChange = { at: "2026-02-01T00:00:00.000Z" };
+  assert.deepEqual(pages(wantedCopies(g, pictures, new Set(["member"]), { more })), ["/projects"]);
+
+  // Not opened there either: said so, and not offered again
+  pictures.set(...shown("/projects", { copy: true, screenshot: undefined, reason: "Sign-in gate" }));
+  assert.equal(member(grown({ more })).demo.more, undefined);
+});
+
+test("the choice of a demo login, and of a copy for the rest, is kept beside the sign-ins", async (t) => {
+  const sessions = process.env.VIBEGARDEN_SESSIONS, repo = await tempFolder(t, "demo-choice");
+  process.env.VIBEGARDEN_SESSIONS = repo;
+  t.after(() => { if (sessions === undefined) delete process.env.VIBEGARDEN_SESSIONS; else process.env.VIBEGARDEN_SESSIONS = sessions; });
+  await setDemo(repo, "member", true);
+  await setDemo(repo, "admin", true, { more: true });
+  assert.deepEqual([await demoRoles(repo), await demoRoles(repo, { more: true })], [["admin", "member"], ["admin"]]);
+  await setDemo(repo, "admin", false);
+  assert.deepEqual([await demoRoles(repo), await demoRoles(repo, { more: true })], [["member"], []]);
+});
+
+test("a list the app turns a person away without is filled on the record of theirs it is in, and a flag for starting up stays off", async (t) => {
+  const demo = await demoOf(t, {
+    "src/types.ts": "export interface Database { public: { Tables: { user_preferences: { Row: { user_id: string; setup_completed_at: string | null; goals: string[]; diets: string[] } } } } }",
+    "src/Kitchen.tsx": "export function Kitchen({ preferences }) { const done = preferences?.setup_completed_at && preferences.goals.length > 0; return done ? preferences.diets.map((d) => d) : null; }",
+  });
+  const row = demoRow("user_preferences", member(demo), demo.shapes);
+  assert.equal(row.goals.length, 1);
+  assert.deepEqual(row.diets, [], "one the app only lists stays empty");
+  for (const flag of ["booting", "isHydrating", "checkingSession"]) assert.equal(demoFlag(flag, { ...member(demo), fuller: true }), false, flag);
 });
 
 test("the plan a demo login is on is the app's own with the most in it", () => {

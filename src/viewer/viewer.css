@@ -238,7 +238,9 @@ select,input{border:1px solid var(--line);background:var(--field);padding:7px 10
 @media(min-width:681px) and (max-width:1360px){.app:has(.last-change:not([hidden])) .demo-bar{left:auto;right:16px;translate:none;max-width:calc(100vw - 320px)}}
 .demo-bar[hidden],.app[data-mode=replay] .demo-bar,.app[data-nursery] .demo-bar{display:none}
 .demo-bar p{margin:0;font:12.5px/1.4 var(--sans);color:var(--ink-2);text-wrap:balance}
-.demo-do{display:flex;gap:6px}
+.demo-more{flex-basis:100%;display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:6px 12px}
+.demo-more .copy.mend-b{margin:0}
+.demo-do{display:flex;flex-wrap:wrap;justify-content:center;gap:6px}
 .demo-do .copy.mend-b{margin:0}
 /* The sign-in sheet (sheet.js): the app's own sign-in page in a frame over
    the garden, with the separate window as the quiet way out */

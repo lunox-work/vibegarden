@@ -43,14 +43,17 @@ const DEMO_WORDS = {
   on: (user) => `You’re seeing ${user}’s pages with a demo login: a made-up account, with none of your data.`,
   stop: "Stop using it",
   failed: "Couldn’t turn the demo login on. Try again.",
+  more: (n) => `${n === 1 ? "1 page needs" : `${n} pages need`} your app’s server. A private copy can try, and your own app stays as it is.`,
+  open: (n) => (n === 1 ? "Open that page too" : "Open those pages too"),
+  opening: "A private copy of your app is running to open the rest. This can take a minute or two.",
   line: "Opened with a demo login: a made-up account, with none of your data.",
 };
-const demoUse = (name, on) => mendCall("demo", { who: name, on });
+const demoUse = (name, on, more = false) => mendCall("demo", { who: name, on, ...(more ? { more } : {}) });
 // The journeys shown with one, each with a line over the lawn that says so
 // and the way to a real sign-in
 function renderDemoBar() {
   const r = graph.roles.find((x) => x.name === role), on = !!garden && r?.signin === "demo";
-  const key = on ? JSON.stringify([r.name, journeyUser(r), !!LIVE?.mend]) : "";
+  const key = on ? JSON.stringify([r.name, journeyUser(r), !!LIVE?.mend, r.demo?.more ?? 0, !!r.demo?.opening]) : "";
   if (demoBar.dataset.key === key) return;
   demoBar.dataset.key = key;
   demoBar.hidden = !on;
@@ -58,6 +61,7 @@ function renderDemoBar() {
   if (!on) return;
   demoBar.append(el("p", null, DEMO_WORDS.on(journeyUser(r))));
   if (!LIVE?.mend) return;
+  const { more = 0, opening = false } = r.demo ?? {};
   const name = r.name, say = el("p", "tape-say"), buttons = el("div", "demo-do");
   say.setAttribute("aria-live", "polite");
   const button = (text, cls, onclick) => { const b = el("button", `copy mend-b ${cls}`, text); b.type = "button"; b.addEventListener("click", async () => { b.disabled = true; await onclick(); b.disabled = false; }); return b; };
@@ -65,7 +69,14 @@ function renderDemoBar() {
     button("Sign in", "", async () => { if (sheetFor(name)) openSheet(name); else await tapeWindow(name, say); }),
     button(DEMO_WORDS.stop, "quiet", () => demoUse(name, false)),
   );
-  demoBar.append(buttons, say);
+  demoBar.append(buttons);
+  if (more) {
+    const rest = el("div", "demo-more");
+    rest.append(el("p", null, opening ? DEMO_WORDS.opening : DEMO_WORDS.more(more)));
+    if (!opening) rest.append(button(DEMO_WORDS.open(more), "", async () => { if (!(await demoUse(name, true, true)).ok) mendTell(say, DEMO_WORDS.failed); }));
+    demoBar.append(rest);
+  }
+  demoBar.append(say);
 }
 const demoBar = $("demoBar");
 for (const type of ["pointerdown", "click", "dblclick"]) demoBar.addEventListener(type, (e) => e.stopPropagation());

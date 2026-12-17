@@ -8,19 +8,22 @@ import { launchBrowser } from "../src/browser.mjs";
 import { createPackages, samePackages } from "../src/change-packages.mjs";
 import { addressOf } from "../src/change-html.mjs";
 import { renderHtml } from "../src/render.mjs";
-import { HOOK, main, site, VITE } from "./fixtures/change-site.mjs";
+import { HOOK, SERVED, main, site, VITE } from "./fixtures/change-site.mjs";
 import { tempFolder } from "./fixtures/folder.mjs";
 import { sampleGraph, withChanges } from "./fixtures/sample-graph.mjs";
 
-test("a signed-in user's page opens before and after a change, with no sign-in shared, and a visitor's as a visitor", async (t) => {
-  const { open, left } = await site(t, { "src/useAuth.js": HOOK, "src/main.js": main("Old") }, { "src/main.js": main("New") });
+// The way the garden's own pictures of this app opened its pages: its hook
+const hooked = () => ({ ways: () => ["hook", "answers"] });
+
+test("a signed-in user's page opens before and after a change with a demo login, and a visitor's as a visitor", async (t) => {
+  const { open, left } = await site(t, { "src/useAuth.js": HOOK, "src/main.js": main("Old") }, { "src/main.js": main("New") }, hooked);
 
   for (const path of ["/", "/account"]) {
     const { before, after, boxes } = await open(path, "member");
     assert.match(before.html ?? before.reason, /<h1[^>]*>Old<\/h1>/);
     assert.match(after.html ?? after.reason, /<h1[^>]*>New<\/h1>/);
     assert.match(after.html, /someone@example\.test/);
-    assert.deepEqual([before.as, after.as], ["sketch", "sketch"]);
+    assert.deepEqual([before.as, after.as], ["demo", "demo"]);
     assert.ok(boxes.length, "the new heading is outlined");
   }
 
@@ -33,12 +36,29 @@ test("a signed-in user's page opens before and after a change, with no sign-in s
   assert.deepEqual(await left(), []);
 });
 
-test("a revision from before the app had its sign-in hook opens as a visitor, and says so on its side alone", async (t) => {
-  const { open } = await site(t, { "src/main.js": main("Old", false) }, { "src/useAuth.js": HOOK, "src/main.js": main("New") });
+test("a revision from before the app had its sign-in hook opens all the same, both sides in one way", async (t) => {
+  const { open } = await site(t, { "src/main.js": main("Old", false) }, { "src/useAuth.js": HOOK, "src/main.js": main("New") }, hooked);
   const { before, after } = await open("/", "member");
   assert.match(before.html ?? before.reason, /Nobody/);
   assert.match(after.html ?? after.reason, /someone@example\.test/);
-  assert.deepEqual([before.as, after.as], ["visitor", "sketch"]);
+  assert.deepEqual([before.as, after.as], ["demo", "demo"]);
+});
+
+test("an app whose own server checks the sign-in opens before and after a change run with made-up settings, with none of the app's own", async (t) => {
+  const app = { "package.json": { scripts: { dev: "vite" }, dependencies: { "@supabase/ssr": "0", "@supabase/supabase-js": "2" }, devDependencies: { vite: "5" } }, ".gitignore": "node_modules\n.env\n",
+    "node_modules/.bin/vite": SERVED, "src/server.js": "export const url = process.env.SUPABASE_URL, key = process.env.SECRET_KEY;", ".env": "SUPABASE_URL=http://127.0.0.1:9\nSECRET_KEY=the-real-one\n", "heading.txt": "Old" };
+  let ways = ["answers"];
+  const { open, repo, left } = await site(t, app, { "heading.txt": "New" }, () => ({ ways: () => ways }));
+  // Nobody asked for a copy: the app's own server knows no such user
+  assert.deepEqual((await open("/account", "member")).after, { as: "demo", reason: "This version sent the browser to /login.", signin: true });
+  ways = ["copy"];
+  const { before, after, boxes } = await open("/account", "member");
+  assert.match(before.html ?? before.reason, /<h1[^>]*>Old<\/h1>/);
+  assert.match(after.html ?? after.reason, /<h1[^>]*>New<\/h1>.*someone@example\.test.*no settings file/s);
+  assert.doesNotMatch(after.html, /the-real-one/);
+  assert.ok(boxes.length);
+  assert.match(await readFile(join(repo, ".env"), "utf8"), /the-real-one/, "the app's own file stays");
+  assert.deepEqual(await left(), []);
 });
 
 test("a version that stops on an error says it showed a blank page, never that nothing changed", async (t) => {
@@ -148,7 +168,7 @@ test("a lockfile of a manager that didn't install the app's packages may differ,
 
 // No hook to answer: the app reads its session itself, so only a real
 // sign-in opens the page
-const session = (heading) => `const who = localStorage.getItem("session");
+const session = (heading) => `const who = localStorage.getItem("k7");
 if (location.pathname !== "/" && location.pathname !== "/login" && !who) location.replace("/login");
 else document.body.innerHTML = location.pathname === "/login" ? '<input type="password">' : "<h1>${heading}</h1><p>" + (who ?? "Nobody") + '</p><input type="hidden" value="csrf-1">';
 `;
@@ -161,7 +181,7 @@ test("comparisons a sign-in stopped open again by themselves once one is saved, 
 
   for (const path of ["/account", "/orders"]) {
     const { before, after } = await open(path, "member");
-    assert.deepEqual(after, { as: "visitor", reason: "This version sent the browser to /login.", signin: true });
+    assert.deepEqual(after, { as: "demo", reason: "This version sent the browser to /login.", signin: true });
     assert.equal(before.signin, true);
   }
   // A visitor is sent there by the app as built
@@ -175,7 +195,7 @@ test("comparisons a sign-in stopped open again by themselves once one is saved, 
   await api.signedIn();
   assert.equal(told.length, 0, "the same sign-in isn't tried twice");
 
-  held = { cookies: [{ name: "sid", value: "1", httpOnly: true }], storage: [{ name: "session", value: "Sam" }] };
+  held = { cookies: [{ name: "sid", value: "1", httpOnly: true }], storage: [{ name: "k7", value: "Sam" }] };
   await api.signedIn();
   assert.deepEqual(told.map((s) => [s.done, s.total]), [[0, 2], [1, 2], [2, 2]]);
   assert.deepEqual(told.at(-1).opened.map((o) => o.path), ["/account", "/orders"]);
@@ -193,8 +213,9 @@ test("comparisons a sign-in stopped open again by themselves once one is saved, 
 });
 
 // ---------- The page it opens on ----------
-async function viewer(t, answers) {
+async function viewer(t, answers, demo = null) {
   const graph = withChanges(sampleGraph());
+  if (demo) graph.roles.find((r) => r.name === "member").demo = demo;
   const browser = await launchBrowser();
   t.after(() => browser.close());
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
@@ -203,7 +224,7 @@ async function viewer(t, answers) {
     const url = new URL(route.request().url());
     if (url.searchParams.has("first")) { asked.first.push(Object.fromEntries(url.searchParams)); return route.fulfill({ json: {} }); }
     if (url.pathname === "/compare") { asked.compare++; asked.change = Object.fromEntries(url.searchParams); return route.fulfill({ json: answers(asked.compare, url.searchParams) }); }
-    if (url.pathname === "/mend/signin") { asked.mend.push(route.request().postDataJSON()); return route.fulfill({ status: 202, json: { ok: true } }); }
+    if (url.pathname === "/mend/signin" || url.pathname === "/mend/demo") { asked.mend.push(route.request().postDataJSON()); return route.fulfill({ status: 202, json: { ok: true } }); }
     return url.pathname === "/" ? route.fulfill({ contentType: "text/html", body: renderHtml(graph, { testHooks: true, live: { compare: { url: "/compare", token: "c" }, mend: { url: "/mend/", header: "x-mend", token: "m" } } }) }) : route.fulfill({ status: 404 });
   });
   await page.goto("http://garden.test/");
@@ -234,6 +255,15 @@ test("a changed page stopped at a sign-in offers one, says how it goes, and show
   await frame.getByText("No visible changes in this view.").waitFor();
   assert.equal(await frame.locator(".changed-do").count(), 0);
   assert.equal(await frame.getByText(/^Opened with Member’s sign-in\.$/).count(), 2);
+});
+
+test("a changed page its app's own server keeps shut offers a demo login as well, made in a copy", async (t) => {
+  const { page, asked } = await viewer(t, (n) => (n === 1 ? stopped("demo") : shown), { state: "copy", opened: 0, of: 4 });
+  const frame = await openFirst(page, "member");
+  await frame.getByRole("button", { name: "Sign in", exact: true }).waitFor();
+  await frame.getByRole("button", { name: "Make a demo login" }).click();
+  await page.waitForFunction(() => /private copy of your app is running/.test(document.querySelector(".changed-say").textContent));
+  assert.deepEqual(asked.mend, [{ who: "member", on: true }]);
 });
 
 test("Changes says how far the index is, and which changes are on screen, and nothing once it is whole", async (t) => {

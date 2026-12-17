@@ -98,7 +98,7 @@ const roleFor = (name, values, who, shapes) => roleAmong(values, who.journey, wh
 
 // ---- A flag ----
 // Keeps a person out, or sends them off to do something first
-const SHUT = /(?:^|_)(?:banned?|block(?:ed|s)?|suspend(?:ed)?|disabled|deleted|archived|locked|deactivated|inactive|expired|revoked|rejected|cancell?ed|pending|anonymous|guest|demo|test|hidden|private|error|failed|loading|fetching|initiali[sz]ing|refreshing|submitting|empty)(?:_|$)|(?:^|_)(?:must|needs?|requires?|should|force|first|new)(?:_|$)|_required$|^cancel_at|not_/;
+const SHUT = /(?:^|_)(?:banned?|block(?:ed|s)?|suspend(?:ed)?|disabled|deleted|archived|locked|deactivated|inactive|expired|revoked|rejected|cancell?ed|pending|anonymous|guest|demo|test|hidden|private|error|failed|loading|fetching|initiali[sz]ing|boot(?:ing|strapping)|hydrating|restoring|resolving|checking|waiting|starting|syncing|processing|busy|refreshing|submitting|empty)(?:_|$)|(?:^|_)(?:must|needs?|requires?|should|force|first|new)(?:_|$)|_required$|^cancel_at|not_/;
 // Whose it is to have: an admin's alone
 const ADMIN_FLAG = /(?:^|_)(?:admin|superuser|super_user|staff|moderator|owner|manager|root|editor|internal)(?:_|$)/;
 const MEMBER_FLAG = /^is_?(?:user|member|customer|student|client)$/;
@@ -242,8 +242,10 @@ export function demoValue(name, type, who, shapes, depth = 0) {
   if (type.t === "number") return Math.max(demoNumber(name), type.min ?? -Infinity);
   if (type.t === "date") return NEVER.test(key) ? null : END.test(key) ? FUTURE : PAST;
   if (type.t === "string") return demoText(name, who, shapes, type);
-  // A list the code turns away a person without
-  const use = type.t === "array" && who.mine && !who.declared ? shapes?.reads?.get("$person")?.get(name) ?? shapes?.reads?.get("$person")?.get(camel(name)) : null;
+  // A list the code turns away a person without, on them or on the record of
+  // theirs it is in (their preferences)
+  const readOff = (on) => shapes?.reads?.get(on)?.get(name) ?? shapes?.reads?.get(on)?.get(camel(name));
+  const use = type.t === "array" && who.mine && !who.declared ? [readOff("$person"), who.table && readOff(thing(who.table))].find((u) => u?.filled) : null;
   if (type.t === "array" && ((use?.filled && depth < 2) || type.min > 0)) { const of = type.of ?? { t: "unknown" }, one = of.t === "object" ? demoKeys(of.keys ?? {}, who, shapes, depth + 1) : demoValue(name.replace(/s$/, ""), of, who, shapes, depth + 1); return [one === undefined || one === FUNCTION ? "Example" : one]; }
   const some = type.t === "array" && type.of?.t === "object" && depth < 4;
   // A team or workspace of theirs, which an app asks for before anything
@@ -319,7 +321,7 @@ export function rowType(name, who, shapes) {
 // A row of a table for this person. given: the values it was asked for by
 // ({ user_id: … }), which it must have
 export function demoRow(table, asked, shapes, given = {}) {
-  const who = { ...asked, mine: true };
+  const who = { ...asked, mine: true, table };
   const columns = columnsOf(table, shapes);
   // A table nothing in the code describes: all that is asked of a person
   const row = Object.keys(columns).length || !/profile|user|account|member|customer/i.test(table) ? {} : demoPerson(who, shapes);

@@ -34,11 +34,13 @@ import { readChanges, readFirstCommitDate, redirectFree } from "./last-change.mj
 import { addressesInCode } from "./code-addresses.mjs";
 import { readAppName } from "./app-name.mjs";
 import { readIcon } from "./icon.mjs";
+import { COPY, COPY_INSIDE } from "./change-demo.mjs";
+import { DEMO_WAYS } from "./change-html.mjs";
 import { borrowOff, demoRoles, savedRoles, sessionsDir, setDemo } from "./signin.mjs";
-import { canCopy, startCopy, sweepDemoCopies } from "./demo/copy.mjs";
+import { canCopy, inCopy, startCopy, sweepDemoCopies } from "./demo/copy.mjs";
 import { bossOf } from "./demo/account.mjs";
 import { readDemo } from "./demo/read.mjs";
-import { PICTURES_STAGE, applyPictures, borrowAim, doors, dropShots, keptFrom, keyOf, pictureKey, readPictures, retryable, sketchKey, stoppedAtSignin, takePictures as takePicturesInBrowser, wantedCopies, wantedPictures, wantedSketches, bossWanted, writePictures } from "./pictures.mjs";
+import { PICTURES_STAGE, applyPictures, borrowAim, doors, dropShots, isSketch, keptFrom, keyOf, pictureKey, readPictures, retryable, sketchKey, stoppedAtSignin, takePictures as takePicturesInBrowser, wantedCopies, wantedPictures, wantedSketches, bossWanted, writePictures } from "./pictures.mjs";
 import { isLocalUrl } from "./util.mjs";
 import { syncArchive } from "./archive.mjs";
 import { buildChanges, changesForGraph, writeChanges } from "./changes.mjs";
@@ -127,11 +129,11 @@ export function createGarden({
   // Those shown with a demo login, when theirs works (src/demo/); what the
   // app's code says of it, read once for each reading of the code and only
   // when one is to be tried; and the ways that open its pages
-  let demosOn = new Set(), demoRead = null, demoBroken = false, demoWays = new Map(), demoBoss = null, signsIn = false;
+  let demosOn = new Set(), demosMore = new Set(), demoRead = null, demoBroken = false, demoWays = new Map(), demoBoss = null, signsIn = false;
   // Whether a copy of the app may be run for one its own server keeps out
   // (src/demo/copy.mjs), when the last one ended, and what stops the one
   // running now
-  let copyable = false, copyEnded = 0, copying = null;
+  let copyable = false, copyFailed = 0, copyEnded = 0, copying = null;
   const demoOf = () => (demoRead ??= sketching && scan?.ctx ? readDemo(scan.ctx, scan.sources).then((read) => { demoBoss = bossOf(read.shapes); return read; }).catch((error) => { log(`demo login: ${error.message}`, "warn"); demoBroken = true; return null; }) : Promise.resolve(null));
   const borrowedOf = (saved) => new Set(saved.filter((s) => s.borrowed).map((s) => s.name));
   const sameSet = (a, b) => a.size === b.size && [...a].every((x) => b.has(x));
@@ -140,7 +142,7 @@ export function createGarden({
     signedInAs = new Set(saved.map((s) => s.name));
     borrowedAs = borrowedOf(saved);
     borrowingOff = await borrowOff(repo).catch(() => false);
-    demosOn = new Set(await demoRoles(repo).catch(() => []));
+    await readDemos();
     journeys = [...configRoles, ...saved.filter((s) => !configRoles.some((c) => c.name === s.name)).map(({ name }) => ({ name }))];
   }
   // Pictures asked for again, taken first in the next pass
@@ -234,7 +236,7 @@ export function createGarden({
     // Whoever runs things, where only being turned away tells of them
     const boss = sketching ? bossWanted(fresh, pictures, demoBoss) : null;
     if (boss) fresh = drawn([...(joined.length ? joined : fresh.roles.filter((r) => r.kind === "account").map((r) => ({ name: r.name }))), { name: boss }]);
-    graph = applyPictures(fresh, pictures, { saved: signedInAs, borrowed: borrowedAs, demos: sketching && takeOwnPictures && !noBrowser ? demosOn : null, copies: copyable });
+    graph = applyPictures(fresh, pictures, { saved: signedInAs, borrowed: borrowedAs, demos: sketching && takeOwnPictures && !noBrowser ? demosOn : null, copies: copyable, more: demosMore });
     // Addresses that only lead to another page: no pages, and said
     if (scan?.redirects?.length) graph.redirects = scan.redirects.map(({ path, to }) => ({ path, to }));
     if (borrowingOff) graph.borrowing = "off";
@@ -287,6 +289,7 @@ export function createGarden({
     demoWays = new Map();
     const pkg = await Promise.resolve(scan.ctx?.read("package.json")).then(JSON.parse).catch(() => null);
     copyable = sketching && canCopy(pkg);
+    copyFailed = 0;
     signsIn = sketching && ((scan.routes ?? []).some((r) => /(?:^|\/)(?:log-?in|sign-?in)(?:\/|$)/i.test(r.path)) || Object.keys({ ...pkg?.dependencies }).some((d) => /^(?:@clerk\/|@auth0\/|@supabase\/|firebase$|better-auth$|next-auth$|@convex-dev\/auth$|appwrite$|pocketbase$|@base44\/|@descope\/|@kinde|@stackframe\/|@workos)/.test(d)));
     const appDir = scan.app ? join(repo, scan.app) : repo;
     [appName, icon] = await Promise.all([readAppName(appDir).catch(() => null), readIcon(appDir, { out }).catch(() => null)]);
@@ -467,9 +470,9 @@ export function createGarden({
       // Pages only a copy of the app opens, for the journeys asked for: a
       // changed one waits a minute from the last copy, so an agent at work
       // doesn't start one after another
-      let copies = sketching ? wantedCopies(graph, pictures, demosOn) : [];
+      let copies = sketching ? wantedCopies(graph, pictures, demosOn, { more: demosMore }) : [];
       const resting = copyEnded + COPY_REST_MS - Date.now();
-      if (copies.some((t) => t.url) && resting > 0 && !graph.roles.some((r) => r.demo?.state === "making")) { copies = []; schedulePictures(resting); }
+      if (copies.some((t) => t.url) && resting > 0 && !graph.roles.some((r) => r.demo?.state === "making" || r.demo?.opening)) { copies = []; schedulePictures(resting); }
       if (!targets.some((t) => t.url) && !copies.some((t) => t.url)) { leafed = true; step(tl, "pictures-none", "Pictures: every page has a current one", { mark: true }); return; }
       const asking = step(tl, "app", "Waiting for the app to answer", { detail: baseUrl });
       if (!(await answers(baseUrl))) { asking.done(`not answering at ${baseUrl}: trying again in ${seconds(pictureRetryMs)}`); log(`pictures: the app isn't answering at ${baseUrl}`, "warn"); schedulePictures(pictureRetryMs); return; }
@@ -576,12 +579,14 @@ export function createGarden({
           if (!read) throw new Error("the code couldn’t be read");
           copy = await startCopy({ repo, app: scan?.app ?? null, out, ctx: scan.ctx, sources: scan.sources, demo: read, journeys: graph.roles.map((r) => r.name), signal: stop.signal });
           starting.done();
+          copyFailed = 0;
           servedAt = copy.url;
-          await takePictures({ ...options, baseUrl: copy.url, targets: copies, sessions: {}, ways: new Map(), demo: { ...read, supabaseRefs: [], cookiesFor: copy.cookiesFor, inCopy: true } });
+          await takePictures({ ...options, baseUrl: copy.url, targets: copies, sessions: {}, ways: new Map(), demo: inCopy(read, copy) });
         } catch (error) {
           starting.done(`stopped: ${error.message.split("\n")[0]}`);
-          // Not offered again until the code changes, unless the person stopped it
-          if (!stop.signal.aborted && !gone()) { log(`demo login: ${error.message.split("\n")[0]}`, "warn"); copyable = false; }
+          // A busy machine may only have been slow: tried twice, then not
+          // offered again until the code changes, unless the person stopped it
+          if (!stop.signal.aborted && !gone()) { log(`demo login: ${error.message.split("\n")[0]}`, "warn"); if (++copyFailed > 1) copyable = false; else again = true; }
         } finally {
           servedAt = null;
           copying = null;
@@ -592,9 +597,11 @@ export function createGarden({
         if (!gone()) {
           build();
           for (const r of graph.roles) if (demosOn.has(r.name) && r.demo?.state === "stuck") await setDemo(repo, r.name, false);
-          demosOn = new Set(await demoRoles(repo).catch(() => []));
+          await readDemos();
           build();
           publish();
+          // Versions of those pages before and after a change may open so too
+          for (const heard of signinHeard) heard();
         }
       }
       desktop?.done(lapsText(laps, laps.length, laps.length));
@@ -781,19 +788,36 @@ export function createGarden({
   // A journey shown with its demo login, or no longer: what it opened is
   // kept already, so the tree changes at once. Only one that works is
   // turned on. Returns whether it was done
-  async function useDemo(who, on) {
+  async function readDemos() { demosOn = new Set(await demoRoles(repo).catch(() => [])); demosMore = new Set(await demoRoles(repo, { more: true }).catch(() => [])); }
+  // more: the pages it didn't open here too, in a private copy of the app
+  async function useDemo(who, on, { more = false } = {}) {
     if (closed || !graph) return false;
     const role = graph.roles.find((r) => r.name === who);
-    if (!role || (on && !["ready", "copy"].includes(role.demo?.state))) return false;
+    if (!role || (on && !["ready", "copy"].includes(role.demo?.state)) || (more && !role.demo?.more)) return false;
     if (!on) copying?.abort();
-    await setDemo(repo, who, on);
+    await setDemo(repo, who, on, { more: more || demosMore.has(who) || (!role.demo?.copy && [...pictures.values()].some((p) => isSketch(p) && p.role === who && p.copy && p.screenshot)) });
     if (sessionsTimer) sessionsSeen = await sessionsPrint().catch(() => sessionsSeen);
-    demosOn = new Set(await demoRoles(repo).catch(() => []));
-    log(`demo login for ${who}: ${on ? "on" : "off"}`);
+    await readDemos();
+    log(`demo login for ${who}: ${on ? (more ? "on, and a copy of the app for the rest" : "on") : "off"}`);
     build();
     publish();
     schedulePictures(0);
     return true;
+  }
+
+  // The ways a demo login is tried in for a page before or after a change
+  // (src/change-html.mjs), best first: the one that opened it here, then
+  // those that opened this journey's others, most first. One whose server
+  // takes only a copy's is opened so once the person has asked for one. A
+  // page this user was turned away from is tried once
+  function demoWaysFor(who, path) {
+    const mine = [...pictures.values()].filter((p) => isSketch(p) && p.role === who), kept = pictures.get(sketchKey(who, path));
+    const copied = demosOn.has(who) && mine.some((p) => p.copy && p.screenshot);
+    if (copied && (kept ? kept.copy : !mine.some((p) => p.screenshot && !p.copy))) return kept && !kept.screenshot ? [COPY] : [COPY, COPY_INSIDE];
+    const worked = new Map();
+    for (const p of mine) if (p.screenshot && p.way && !p.copy) worked.set(p.way, (worked.get(p.way) ?? 0) + 1);
+    const first = kept?.screenshot && !kept.copy ? [kept.way] : [], most = [...worked].sort(([a, n], [b, m]) => m - n || (a < b ? -1 : 1)).map(([way]) => way);
+    return [...new Set([...first, ...most, ...DEMO_WAYS])].filter(Boolean).slice(0, kept?.away && !kept.screenshot ? 1 : DEMO_WAYS.length);
   }
 
   // ---- Addresses from the person's own browsing ----
@@ -860,6 +884,7 @@ export function createGarden({
     // The pages a visitor was stopped at, for judging a sign-in
     keptFrom: () => keptFrom(pictures),
     useDemo,
+    demoWaysFor,
     reset,
     retakePictures,
     // The picture browser was made ready after the garden began (the

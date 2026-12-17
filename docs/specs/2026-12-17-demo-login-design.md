@@ -29,7 +29,7 @@ Swapping the hook stays as the second way in, for a provider this doesn't know a
 
 No model is asked, nothing is random and no clock is read. `readShapes` reads what the app itself declares, best source first: Supabase's generated types, SQL migrations, Prisma, Drizzle, then TypeScript types, then the values the code compares a field with. `demoValue(name, type)` then gives each field one value by a fixed table: a role is the journey's, a flag that lets a person in (`onboarding_completed`, `is_verified`) is true, one that keeps them out (`is_banned`, `must_change_password`) is false, an end date is far off. The values are in one place and tested one by one.
 
-What an app declares is often not enough, so two more readings fill the gaps. `src/demo/reads.mjs` notes each field the code reads off a thing and how (`.map` means a list, `toFixed` a number, `format(new Date(…))` a date). `src/demo/addresses.mjs` follows each address the app asks (`/api/dashboard`, a tRPC procedure, a Convex function) to what the code does with the answer, so an address with no declared type is answered with the fields its page reads. Lists are empty unless they are about the person (their roles, their workspaces). A plan is one the app names, the one with the most in it.
+What an app declares is often not enough, so two more readings fill the gaps. `src/demo/reads.mjs` notes each field the code reads off a thing and how (`.map` means a list, `toFixed` a number, `format(new Date(…))` a date). `src/demo/addresses.mjs` follows each address the app asks (`/api/dashboard`, a tRPC procedure, a Convex function) to what the code does with the answer, so an address with no declared type is answered with the fields its page reads. Lists are empty unless they are about the person (their roles, their workspaces), or stand on a record of theirs and the app sends away whoever has none (`preferences.goals.length > 0`). A plan is one the app names, the one with the most in it.
 
 ## Nothing is said to work until a page opened
 
@@ -44,7 +44,7 @@ Reading code can be wrong, so it is never the last word. For each journey the br
 
 A page someone was turned away from isn't tried in the ways that fill in more, and being told no ends it: the ways are for getting a page to draw, never for getting past a no.
 
-A screen counts as the page only when it isn't one of these: a sign-in form or "Sign in to continue", an error (the dev server's, the app's, or a bare exception), a blank main part, a refusal ("You don't have access"), an account on hold ("Waiting for approval"), or the same short screen at two unrelated addresses, whatever language it is in. A refusal is also known by the app's own names for those who run things ("Producers only"). A visitor who is only ever shown a spinner, or the app's error screen because its backend isn't running, has seen no page either: in an app with a sign-in, Member joins the tree all the same.
+A screen counts as the page only when it isn't one of these: a sign-in form or "Sign in to continue", an error (the dev server's, the app's, or a bare exception), a blank main part, the app's loading screen ("Setting the table…", with no title of the page's own), a refusal ("You don't have access"), an account on hold ("Waiting for approval"), or the same short screen at two unrelated addresses, whatever language it is in. A refusal is also known by the app's own names for those who run things ("Producers only"). A visitor who is only ever shown a spinner, or the app's error screen because its backend isn't running, has seen no page either: in an app with a sign-in, Member joins the tree all the same.
 
 `role.demo.state` says where it stands:
 
@@ -68,7 +68,17 @@ An app may have pages for a manager and no `/admin` area to say so. When a demo 
 
 ## An app whose server does the checking
 
-Next.js middleware, server components and the like decide before the browser has a page, so there is nothing to answer in the browser. The person's running app is left alone: pressing **Make a demo login** copies the code to a private folder in the output folder, without its `.env` files or databases, links its packages, and starts the copy on a free port with made-up settings (`src/demo/copy.mjs`). Its sign-in service is a small local server that answers as above, and its session cookies are made with the copy's own made-up secrets: Supabase SSR, Auth.js (v4 and v5), Clerk and a token the app signs itself (jose, jsonwebtoken). The pages are pictured and the copy is stopped and deleted. It starts only when asked for, at most once a minute after that for changed pages.
+Next.js middleware, server components and the like decide before the browser has a page, so there is nothing to answer in the browser. The person's running app is left alone: pressing **Make a demo login** copies the code to a private folder in the output folder, without its `.env` files or databases, links its packages, and starts the copy on a free port with made-up settings (`src/demo/copy.mjs`). Its sign-in service is a small local server that answers as above, and its session cookies are made with the copy's own made-up secrets: Supabase SSR, Auth.js (v4 and v5), Clerk and a token the app signs itself (jose, jsonwebtoken). The pages are pictured and the copy is stopped and deleted. It starts only when asked for, at most once a minute after that for changed pages. A copy that fails to start is tried once more, since a busy computer may only have been slow.
+
+## Where the browser opens some pages and the server keeps others
+
+Some apps check the sign-in in both places. Lovable's new apps (TanStack Start, since May 2026) let the browser decide who sees a page, but ask their own server for its data with the person's token, so a demo login opens the dashboard and is refused on the projects page. The journey is then `ready`, with `more`, the number of pages a copy may open. A page the app itself sent this person on from is not among them: that is the app's own no.
+
+The bar says how many pages need the app's server and offers **Open those pages too**. Pressed, a copy runs for those pages alone and the others stay as the browser drew them. The choice is kept beside the demo login's. In a copy the app's own server is handed the made-up token, since that server was started to accept it; no other address is.
+
+## Before and after a change
+
+Each version of a page in Changes opens with a demo login made from that version's own code, in the way that opened the page for the garden, then in the ways that opened the journey's others (`demoWaysFor` in `src/garden.mjs`, three at most). Both sides always use the same way, so what differs is the change. A page whose demo login needed a copy runs its versions with the same made-up settings, from the worktree Changes uses, with the app's `.env` files and databases taken out first (`src/change-demo.mjs`), and only once the person has asked for a copy. A saved sign-in comes last, when a side still stops.
 
 ## What it knows
 
@@ -79,12 +89,13 @@ Answered in the browser: Supabase, Firebase (Auth and Firestore), Clerk, Auth0, 
 - **A session the app's server looks up in its own database** (Better Auth or Auth.js with a database, Lucia, Rails or Django sessions). There is nothing a made-up cookie could match. The same goes for a server that takes the session and then looks the person up among its own users. Those need **Sign in**.
 - **Pages that need a real record.** `/orders/:id` is opened only when a page links to one, and lists are empty.
 - **A Member is given no special permissions.** A page that asks for one (`invoices:read`) stays shut, as it would for a new account.
+- **A page whose data is asked for with a POST.** Only reads reach a server, in a copy too.
 - **GraphQL.** Its questions carry their own shape, and that isn't read yet.
 - **An app whose hosted backend answers a visitor with an error on every page** may show its own error screen.
 
 ## What it may never do
 
-- It holds no session. A token it shows is one no server accepts, and it is taken off every request for data that is sent on to a backend, which then answers as it answers a visitor. A live socket to a backend is opened and left silent. The app's own dev server may see the made-up cookies when it serves a page.
+- It holds no session. The browser takes its token off every request for data it sends on to a backend, which then answers as it answers a visitor. No real server accepts that token. A live socket to a backend is opened and left silent. The app's own dev server may see the made-up cookies when it serves a page, and may pass them to its sign-in service to check, which turns them down.
 - It changes nothing. Every request but a read is answered or dropped in the browser.
 - It never lets a Member into an Admin's pages: a question about a role is answered by the journey's role.
 - It shows none of the person's data, and every picture made with it says it was.
@@ -93,7 +104,7 @@ Answered in the browser: Supabase, Firebase (Auth and Firestore), Clerk, Auth0, 
 
 ## What the person sees
 
-Over a journey that needs a sign-in: "Member’s pages need a sign-in.", **Sign in**, and **Use a demo login** over "A demo login is a made-up account. It shows your pages with none of your data, and changes nothing." Once used, the tree comes into leaf and a bar says "You’re seeing Member’s pages with a demo login: a made-up account, with none of your data." with **Sign in** and **Stop using it**. Each page says it was opened with one. The words are in [Words people see](../words.md).
+Over a journey that needs a sign-in: "Member’s pages need a sign-in.", **Sign in**, and **Use a demo login** over "A demo login is a made-up account. It shows your pages with none of your data, and changes nothing." Once used, the tree comes into leaf and a bar says "You’re seeing Member’s pages with a demo login: a made-up account, with none of your data." with **Sign in** and **Stop using it**, and **Open those pages too** where a copy may open the rest. Each page says it was opened with one. The words are in [Words people see](../words.md).
 
 The choice is kept beside the saved sign-ins, so it holds the next time the garden opens. Pages stay pending in the evidence: a page opened with a demo login is `sketch`, never `captured`.
 

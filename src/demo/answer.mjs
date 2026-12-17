@@ -225,11 +225,12 @@ export async function answerDemo(context, demo, journey, { baseUrl, journeys = [
     socket.onMessage((text) => { try { for (const said of convex(JSON.parse(String(text)))) socket.send(JSON.stringify(said)); } catch { /* not its protocol */ } });
   });
 
-  // On to the backend, as a visitor: the made-up token and cookies off
+  // On to the backend, as a visitor: the made-up token and cookies off. The
+  // server of a copy of the app is the one it was made up for
   async function forward(route, url, headers, { empty, patch, only }) {
-    const sent = { ...headers };
-    if (sent.authorization?.includes(MARK)) { if (isSupabase(url) && sent.apikey) sent.authorization = `Bearer ${sent.apikey}`; else delete sent.authorization; }
-    if (sent.cookie) { const kept = sent.cookie.split(/;\s*/).filter((c) => !cookies.some((d) => c.startsWith(`${d.name}=`))); if (kept.length) sent.cookie = kept.join("; "); else delete sent.cookie; }
+    const sent = { ...headers }, ours = demo.inCopy && url.origin === app.origin;
+    if (!ours && sent.authorization?.includes(MARK)) { if (isSupabase(url) && sent.apikey) sent.authorization = `Bearer ${sent.apikey}`; else delete sent.authorization; }
+    if (!ours && sent.cookie) { const kept = sent.cookie.split(/;\s*/).filter((c) => !cookies.some((d) => c.startsWith(`${d.name}=`))); if (kept.length) sent.cookie = kept.join("; "); else delete sent.cookie; }
     if (!empty && !patch) return route.fallback({ headers: sent });
     let response = null;
     try { response = await route.fetch({ headers: sent, timeout: 8000 }); } catch { return empty ? reply(route, empty) : route.abort(); }

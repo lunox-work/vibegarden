@@ -35,7 +35,7 @@ import { devMode, devToolsOn, watchViewer } from "./dev.mjs";
 import { createDevTools, DEV_HEADER } from "./dev-tools.mjs";
 import { createBehaviorHistory } from "../behavior-history.mjs";
 import { answerNode, answerWeb } from "./parts.mjs";
-import { addressOf, createChangeHtml } from "../change-html.mjs";
+import { DEMO_WAYS, addressOf, createChangeHtml } from "../change-html.mjs";
 import { createFrameProxy, frameSignin } from "./frame.mjs";
 import { createMend, MEND_HEADER } from "./mend.mjs";
 import { createTake, TAKE_HEADER, TAKE_MAX } from "./take.mjs";
@@ -106,6 +106,8 @@ export function createHost({
       const { cookies, storage } = await frameSignin(file, new URL(at).origin);
       return cookies.length || storage.length ? { cookies, storage } : null;
     },
+    // And, before that one, the ways its demo login opens pages
+    ways: (who, path) => garden.demoWaysFor?.(who, path) ?? DEMO_WAYS,
     push: () => { for (const s of streams) s.write(`data: ${JSON.stringify({ stage: garden.stage, notice, ...comparing() })}\n\n`); },
     ready: () => garden.leafed && !garden.picturing,
   }) : null;

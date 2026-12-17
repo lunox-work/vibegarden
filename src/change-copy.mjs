@@ -7,6 +7,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
 import { blobHash, readBlob } from "./archive.mjs";
 import { samePackages } from "./change-packages.mjs";
+import { linkedArgs } from "./demo/copy.mjs";
 import { packageManager } from "./init.mjs";
 import { keptProcess } from "./kept-process.mjs";
 import { LOCKFILES } from "./suite-paths.mjs";
@@ -172,9 +173,9 @@ export async function sweepCopies(repo, out) {
   if (swept) await inTurn(repo, () => git(repo, "worktree", "prune")).catch(() => {});
 }
 
-function devArgs(manager, framework, port) {
-  const flags = ["--host", "127.0.0.1", "--port", String(port), "--strictPort"];
-  if (framework === "next") flags.splice(0, flags.length, "--hostname", "127.0.0.1", "--port", String(port));
+function devArgs(manager, framework, host, port, more) {
+  const flags = ["--host", host, "--port", String(port), "--strictPort"];
+  if (framework === "next") flags.splice(0, flags.length, "--hostname", host, "--port", String(port), ...more);
   return ["run", "dev", ...(manager === "npm" ? ["--"] : []), ...flags];
 }
 
@@ -207,26 +208,30 @@ export async function withChangeTree({ repo, app, out, version, signal, lane = n
   }
 }
 
-// quiet: in the background, behind everything else the machine is doing
-export async function withChangeCopy({ repo, app, out, version, signal, quiet = false, packages = null, lane = null }, run) {
+// quiet: in the background, behind everything else the machine is doing.
+// furnish: for a demo login an app's own server has to take, what the version
+// is run with in place of the app's settings (change-demo.mjs)
+export async function withChangeCopy({ repo, app, out, version, signal, quiet = false, packages = null, lane = null, furnish = null }, run) {
   const held = [], prepared = preparedIn(out, lane);
   try {
     return await withChangeTree({ repo, app, out, version, signal, lane }, async (dir, copy) => {
-      let server;
+      let server, furnished = null;
       try {
         const pkg = await readFile(join(dir, "package.json"), "utf8").then(JSON.parse, () => null);
         const framework = /^\s*(vite|next)(?=\s|$)/.exec(pkg?.scripts?.dev ?? "")?.[1];
         if (!framework) throw new Error("This revision has no supported Vite or Next dev command.");
         await linkDependencies({ repo, copy, app, packages, held, signal, quiet, prepared });
         await linkEnv(repo, copy, app);
-        const manager = await packageManager(dir);
+        const manager = await packageManager(dir), more = await linkedArgs(dir, framework);
+        // Next asks itself at localhost for what a middleware lets through
+        const host = furnish && framework === "next" ? "localhost" : "127.0.0.1", port = await freePort(), url = new URL(`http://${host}:${port}/`);
+        furnished = await furnish?.({ dir, copy, home: dirname(copy), url: url.origin, framework }) ?? null;
         // Its predev may need what only its maker's machine has (a server key) and
         // stop the dev server before it starts: then once more without it
         for (const bare of pkg.scripts.predev ? [false, true] : [false]) {
-          const port = await freePort(), url = new URL(`http://127.0.0.1:${port}/`);
-          server = keptProcess(manager, devArgs(manager, framework, port), {
+          server = keptProcess(manager, devArgs(manager, framework, host, port, more), {
             cwd: dir, quiet,
-            env: { ...process.env, BROWSER: "none", PORT: String(port), VIBEGARDEN_HISTORICAL: "1", ...(bare ? { npm_config_ignore_scripts: "true", npm_config_enable_pre_post_scripts: "false" } : {}) },
+            env: { ...(furnished?.env ?? process.env), BROWSER: "none", PORT: String(port), VIBEGARDEN_HISTORICAL: "1", ...(bare ? { npm_config_ignore_scripts: "true", npm_config_enable_pre_post_scripts: "false" } : {}) },
           });
           // Long for a busy machine: a version that is only slow isn't one that failed
           const deadline = Date.now() + 45000;
@@ -236,7 +241,7 @@ export async function withChangeCopy({ repo, app, out, version, signal, quiet = 
             const response = stopped ? null : await fetch(url, { redirect: "manual", signal: AbortSignal.any([signal, AbortSignal.timeout(1500)]) }).catch(() => null);
             if (response) {
               await response.body?.cancel().catch(() => {});
-              return await run(url, dir, framework);
+              return await run(url, dir, framework, furnished);
             }
           }
           if (!stopped) break;
@@ -249,6 +254,7 @@ export async function withChangeCopy({ repo, app, out, version, signal, quiet = 
           await Promise.race([server.exited, delay(2000, undefined, { ref: false })]);
           await prepared?.keep().catch(() => {});
         }
+        furnished?.close();
       }
     });
   } finally { for (const release of held) await release(); }

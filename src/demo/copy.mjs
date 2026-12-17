@@ -158,10 +158,11 @@ const clerkUser = (who) => ({
 // ---- The copy ----
 const LEFT = /^(?:node_modules|\.git|\.next|\.nuxt|\.output|\.svelte-kit|\.astro|\.turbo|\.vercel|\.netlify|\.vibegarden|coverage|test-results|playwright-report)$/;
 const HELD = /^\.env(?:\.|$)|\.(?:db|sqlite3?|db3|mdb)(?:-\w+)?$|^(?:\.npmrc|\.netrc)$|service-?account.*\.json$|\.(?:pem|p12|key)$/i;
+export const isHeld = (name) => HELD.test(name);
 async function copyCode(from, to) {
   await cp(from, to, {
     recursive: true, mode: constants.COPYFILE_FICLONE, verbatimSymlinks: true,
-    filter: (path) => path === from || (!LEFT.test(basename(path)) && !HELD.test(basename(path))),
+    filter: (path) => path === from || (!LEFT.test(basename(path)) && !isHeld(basename(path))),
   });
 }
 // The packages as the app has them, each linked, so what the copy prepares
@@ -178,27 +179,18 @@ async function linkPackages(from, to) {
 
 // Starts the app's copy for these journeys: { url, cookiesFor(who), close }.
 // Throws with what stopped it
-export async function startCopy({ repo, app = null, out, ctx, sources, demo, journeys, signal }) {
-  const dir = app ? join(repo, app) : repo, pkg = JSON.parse(await readFile(join(dir, "package.json"), "utf8")), serve = serverOf(pkg);
-  if (!serve) throw new Error("This app’s server can’t be run as a copy");
+// What an app is run with so that everything it asks is made up: { env, args,
+// cookiesFor, close }. dir: where it runs from, its packages in place; home:
+// a folder of its own for what programs keep; ctx and sources: its code, as
+// read before its .env files were left out or taken away. Used for the
+// private copy below and, once the person has asked for one, for a version
+// of the app from before or after a change (src/change-copy.mjs)
+export async function furnish({ dir, home, url, framework, ctx, sources, demo, journeys }) {
   const whos = journeys.filter((j) => j !== "guest").map((j) => demoWho(j, journeys, demo.shapes));
-  await mkdir(join(out, "demo"), { recursive: true, mode: 0o700 });
-  const scratch = await mkdtemp(join(await realpath(join(out, "demo")), `copy-${process.pid}-`)), root = join(scratch, "app");
   const keys = demo.uses.clerk ? generateKeyPairSync("rsa", { modulusLength: 2048, publicKeyEncoding: { type: "spki", format: "pem" }, privateKeyEncoding: { type: "pkcs8", format: "pem" } }) : null;
   const answers = await answering(whos, demo.shapes, keys?.publicKey);
-  let server = null;
-  const close = async () => {
-    server?.end();
-    if (server) await Promise.race([server.exited, delay(2000, undefined, { ref: false })]);
-    answers.close();
-    await rm(scratch, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }).catch(() => {});
-  };
   try {
-    await copyCode(repo, root);
-    for (const folder of new Set(["", app ?? ""])) await linkPackages(join(repo, folder), join(root, folder));
-    signal?.throwIfAborted();
-    const port = await freePort(), url = `http://${serve.host}:${port}`, at = { answers: answers.url, url };
-    const { names, shown } = await settingsOf(ctx, sources), env = {};
+    const at = { answers: answers.url, url }, { names, shown } = await settingsOf(ctx, sources), env = {};
     for (const name of names) env[name] = shown[name] && !/SUPABASE\w*URL$/.test(name) && !/^https?:\/\/(?:localhost|127\.0\.0\.1)/.test(shown[name]) ? shown[name] : IS_PUBLIC.test(name) && !shown[name] && !/SUPABASE/.test(name) ? shown[name] ?? "" : madeUp(name, at);
     // Read by Auth.js, Clerk and settings checks whether or not the app names them
     Object.assign(env, { AUTH_SECRET: DEMO_SECRET, NEXTAUTH_SECRET: DEMO_SECRET, NEXTAUTH_URL: url, AUTH_TRUST_HOST: "true", SKIP_ENV_VALIDATION: "1" });
@@ -206,25 +198,8 @@ export async function startCopy({ repo, app = null, out, ctx, sources, demo, jou
     // else it would be the one on this computer
     for (const [name, value] of Object.entries({ DATABASE_URL: madeUp("DATABASE_URL", at), PGHOST: "127.0.0.1", PGPORT: "9", MYSQL_HOST: "127.0.0.1", MYSQL_TCP_PORT: "9", REDIS_URL: madeUp("REDIS_URL", at), MONGODB_URI: madeUp("MONGODB_URI", at) })) env[name] ??= value;
     if (keys) Object.assign(env, { CLERK_SECRET_KEY: madeUp("CLERK_SECRET_KEY", at), CLERK_JWT_KEY: keys.publicKey, CLERK_API_URL: answers.url, CLERK_TELEMETRY_DISABLED: "1", NEXT_PUBLIC_CLERK_TELEMETRY_DISABLED: "1" });
-    const installed = async (name) => Number.parseInt(await readFile(join(root, app ?? "", "node_modules", name, "package.json"), "utf8").then((t) => JSON.parse(t).version, () => "0"), 10);
-    const args = serve.args(port);
-    // Next 16 serves with Turbopack, which takes no linked package
-    if (serve.framework === "next" && await installed("next") >= 16) args.push("--webpack");
     const needed = Object.fromEntries(["PATH", "LANG", "LC_ALL", "TMPDIR", "SHELL", "SystemRoot", "ComSpec", "PATHEXT"].filter((k) => process.env[k]).map((k) => [k, process.env[k]]));
-    const bin = join(root, app ?? "", "node_modules", ".bin", serve.bin);
-    server = keptProcess(process.platform === "win32" ? `${bin}.cmd` : bin, args, {
-      cwd: join(root, app ?? ""), quiet: true,
-      env: { ...needed, ...env, HOME: scratch, USERPROFILE: scratch, NODE_ENV: "development", PORT: String(port), BROWSER: "none", NEXT_TELEMETRY_DISABLED: "1", ASTRO_TELEMETRY_DISABLED: "1", NUXT_TELEMETRY_DISABLED: "1", VIBEGARDEN_DEMO: "1" },
-    });
-    for (const end = Date.now() + OPEN_MS; ;) {
-      signal?.throwIfAborted();
-      const stopped = await Promise.race([server.exited, delay(250, null)]);
-      if (stopped) throw new Error("The copy of the app stopped before it opened");
-      const response = await fetch(url, { redirect: "manual", signal: AbortSignal.timeout(20000) }).catch(() => null);
-      if (response) { await response.body?.cancel().catch(() => {}); break; }
-      if (Date.now() > end) throw new Error("The copy of the app took too long to open");
-    }
-    const auth = Math.max(await installed("next-auth"), await installed("@auth/core") ? 5 : 0);
+    const auth = Math.max(await installedAt(dir, "next-auth"), await installedAt(dir, "@auth/core") ? 5 : 0);
     const cookiesFor = (who) => {
       const claims = { sub: DEMO_ID, id: DEMO_ID, name: DEMO_NAME, email: DEMO_EMAIL, picture: null, role: who.role, isAdmin: who.admin, iat: 1767225600, exp: 4070908800, jti: "vibegarden-demo" };
       const all = sessionCookies("127", who, demo.shapes);
@@ -237,7 +212,48 @@ export async function startCopy({ repo, app = null, out, ctx, sources, demo, jou
       for (const [name, value] of Object.entries(demo.seedsFor(who).cookies)) all.push({ name, value: /^[\w-]+\.[\w-]+\.[\w-]+$/.test(value) ? signed(value, { user: demoPerson(who, demo.shapes), userId: DEMO_ID, expiresAt: "2099-01-01T00:00:00.000Z" }) : value });
       return all;
     };
-    return { url, cookiesFor, close };
+    return {
+      env: { ...needed, ...env, HOME: home, USERPROFILE: home, NODE_ENV: "development", BROWSER: "none", NEXT_TELEMETRY_DISABLED: "1", ASTRO_TELEMETRY_DISABLED: "1", NUXT_TELEMETRY_DISABLED: "1", VIBEGARDEN_DEMO: "1" },
+      args: await linkedArgs(dir, framework), cookiesFor, close: () => answers.close(),
+    };
+  } catch (error) { answers.close(); throw error; }
+}
+const installedAt = async (dir, name) => Number.parseInt(await readFile(join(dir, "node_modules", name, "package.json"), "utf8").then((t) => JSON.parse(t).version, () => "0"), 10);
+// Next 16 serves with Turbopack, which takes no linked package
+export const linkedArgs = async (dir, framework) => (framework === "next" && await installedAt(dir, "next") >= 16 ? ["--webpack"] : []);
+// What its demo login opens the pages of an app run so with
+export const inCopy = (demo, furnished) => ({ ...demo, supabaseRefs: [], cookiesFor: furnished.cookiesFor, inCopy: true });
+
+// The app run once more from a private copy of its code: { url, cookiesFor, close }
+export async function startCopy({ repo, app = null, out, ctx, sources, demo, journeys, signal }) {
+  const dir = app ? join(repo, app) : repo, pkg = JSON.parse(await readFile(join(dir, "package.json"), "utf8")), serve = serverOf(pkg);
+  if (!serve) throw new Error("This app’s server can’t be run as a copy");
+  await mkdir(join(out, "demo"), { recursive: true, mode: 0o700 });
+  const scratch = await mkdtemp(join(await realpath(join(out, "demo")), `copy-${process.pid}-`)), root = join(scratch, "app"), home = join(root, app ?? "");
+  let server = null, furnished = null;
+  const close = async () => {
+    server?.end();
+    if (server) await Promise.race([server.exited, delay(2000, undefined, { ref: false })]);
+    furnished?.close();
+    await rm(scratch, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }).catch(() => {});
+  };
+  try {
+    await copyCode(repo, root);
+    for (const folder of new Set(["", app ?? ""])) await linkPackages(join(repo, folder), join(root, folder));
+    signal?.throwIfAborted();
+    const port = await freePort(), url = `http://${serve.host}:${port}`;
+    furnished = await furnish({ dir: home, home: scratch, url, framework: serve.framework, ctx, sources, demo, journeys });
+    const bin = join(home, "node_modules", ".bin", serve.bin);
+    server = keptProcess(process.platform === "win32" ? `${bin}.cmd` : bin, [...serve.args(port), ...furnished.args], { cwd: home, quiet: true, env: { ...furnished.env, PORT: String(port) } });
+    for (const end = Date.now() + OPEN_MS; ;) {
+      signal?.throwIfAborted();
+      const stopped = await Promise.race([server.exited, delay(250, null)]);
+      if (stopped) throw new Error("The copy of the app stopped before it opened");
+      const response = await fetch(url, { redirect: "manual", signal: AbortSignal.timeout(20000) }).catch(() => null);
+      if (response) { await response.body?.cancel().catch(() => {}); break; }
+      if (Date.now() > end) throw new Error("The copy of the app took too long to open");
+    }
+    return { url, cookiesFor: furnished.cookiesFor, close };
   } catch (error) { await close(); throw error; }
 }
 // What Clerk's tokens call one that is a browser's session

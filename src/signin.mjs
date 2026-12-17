@@ -107,16 +107,20 @@ export async function dropBorrowed(repo, who) {
 // The journeys the person chose a demo login for (src/demo/): a mark by the
 // journey's name and nothing else, since a demo login holds no session
 const DEMO = ".demo";
-export async function demoRoles(repo) {
-  const names = await readdir(sessionsDir(repo)).catch(() => []);
-  return names.filter((n) => n.endsWith(DEMO) && NAME.test(n.slice(0, -DEMO.length))).map((n) => n.slice(0, -DEMO.length)).sort();
+// more: only those they also asked a private copy of the app for, to open
+// the pages the demo login couldn't without one
+const MORE = "more";
+export async function demoRoles(repo, { more = false } = {}) {
+  const dir = sessionsDir(repo), names = (await readdir(dir).catch(() => [])).filter((n) => n.endsWith(DEMO) && NAME.test(n.slice(0, -DEMO.length)));
+  const asked = more ? await Promise.all(names.map((n) => readFile(join(dir, n), "utf8").then((t) => t === MORE, () => false))) : null;
+  return names.filter((_, i) => !asked || asked[i]).map((n) => n.slice(0, -DEMO.length)).sort();
 }
-export async function setDemo(repo, who, on) {
+export async function setDemo(repo, who, on, { more = false } = {}) {
   if (!NAME.test(who) || who === "guest") throw new Error(`${who} can't name a sign-in`);
   const dir = sessionsDir(repo), file = join(dir, `${who}${DEMO}`);
   if (!on) { await rm(file, { force: true }); return; }
   await mkdir(dir, { recursive: true, mode: 0o700 });
-  await writeFile(file, "", { mode: 0o600 });
+  await writeFile(file, more ? MORE : "", { mode: 0o600 });
 }
 // "Don't use it": the garden takes no sign-in from the browser for this app
 export const borrowOff = (repo) => stat(join(sessionsDir(repo), NO_BORROW)).then(() => true, () => false);
