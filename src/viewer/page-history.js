@@ -20,8 +20,11 @@ const HISTORY_WORDS = {
   loading: "Reading its changes…", failed: "Its changes couldn’t be read.",
 };
 const hasHistory = () => !!(LIVE?.history || graph.pageHistories);
-// path → { file, created, changes } as read, and what is being read
+// path → { file, created, changes } as read, and what is being read. Read
+// again from nothing when the app's history moves (historyAge): an answer
+// asked for before that is never kept
 const historyRead = new Map();
+let historyAge = 0;
 let historyTurn = 0, historyPick = null, historyChangesKey = null;
 // What the panel shows: { path, data }
 let historyShown = null, historyDrawn = null, historyFoot = null;
@@ -36,10 +39,11 @@ function savedHistory(path) {
 async function readPageHistory(path) {
   if (historyRead.has(path)) return historyRead.get(path);
   if (!LIVE?.history) return savedHistory(path);
+  const age = historyAge;
   const answer = await fetch(`${LIVE.history}?${new URLSearchParams({ path })}`, { cache: "no-store" });
   if (!answer.ok) throw new Error();
   const data = await answer.json();
-  historyRead.set(path, data);
+  if (age === historyAge) historyRead.set(path, data);
   return data;
 }
 // A change by its id: the app's own, so it reads the same from either list,
@@ -54,6 +58,7 @@ function historyMoved() {
   historyChangesKey = key;
   if (first) return;
   historyRead.clear();
+  historyAge++;
   renderHistory();
 }
 

@@ -28,7 +28,7 @@
 import { readFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { createServer, request as httpRequest } from "node:http";
-import { forwardUpgrade, isLoopbackAddress } from "./forward.mjs";
+import { forwardUpgrade, isLoopbackAddress, passOn, tiedTo } from "./forward.mjs";
 import { cookieFits, savedOrigin, savedRoles, savedSince, updateSaved } from "../signin.mjs";
 import { collectParts } from "../elements.mjs";
 import { PART_CAP } from "../notes.mjs";
@@ -173,7 +173,7 @@ export function createFrameProxy({ repo, target, sessions = () => savedRoles(rep
         out["set-cookie"] = [...signin.cookies.map(setCookieOf), ...(out["set-cookie"] ?? []), `${SEED_COOKIE}=${stamp}; Path=/; SameSite=Lax`];
       }
       const html = req.method === "GET" && /^text\/html/i.test(out["content-type"] ?? "") && !out["content-encoding"];
-      if (!html) { res.writeHead(answer.statusCode ?? 502, answer.statusMessage, out); answer.pipe(res); return; }
+      if (!html) { res.writeHead(answer.statusCode ?? 502, answer.statusMessage, out); passOn(answer, res); return; }
       try {
         const chunks = [];
         for await (const chunk of answer) chunks.push(chunk);
@@ -196,6 +196,7 @@ export function createFrameProxy({ repo, target, sessions = () => savedRoles(rep
         res.end();
       }
     });
+    tiedTo(upstream, res);
     upstream.on("error", () => {
       if (res.headersSent) { res.destroy(); return; }
       res.writeHead(502, { "content-type": "text/plain; charset=utf-8" });

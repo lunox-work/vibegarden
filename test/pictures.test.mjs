@@ -505,6 +505,35 @@ test("a visitor stopped at sign-in makes Member a journey that needs one; a save
   assert.deepEqual(calls.at(-1), ["member /pricing"]);
 });
 
+test("a page taken again on request (Try again, a sign-in) leaves none of its old picture's files behind", async (t) => {
+  const { repo, out } = await fixture(t);
+  const url = await appServer(t);
+  // A stand-in browser naming each picture afresh, as the real one does
+  let n = 0;
+  const take = async ({ targets, out, onPicture, onProgress }) => {
+    await mkdir(join(out, "shots"), { recursive: true });
+    onProgress(0, targets.length, "pages");
+    for (const [i, t] of targets.entries()) {
+      const shot = `shots/live-${t.role}-${n++}-desktop.jpg`;
+      await writeFile(join(out, shot), "jpg");
+      onPicture({ role: t.role, path: t.path, status: "captured", at: new Date().toISOString(), url: `http://localhost${t.url}`, screenshot: shot, heading: null, summary: "", profiles: { desktop: shot }, outcomes: { desktop: { status: "captured" } }, links: [] });
+      onProgress(i + 1, targets.length, "pages");
+    }
+  };
+  const g = createGarden({ repo, out, appUrl: url, pictures: true, takePictures: take, throttleMs: 0 });
+  t.after(() => g.close());
+  await g.start();
+  await settle(g);
+  const files = async () => (await readdir(join(out, "shots"))).sort();
+  assert.deepEqual(await files(), ["live-guest-0-desktop.jpg", "live-guest-1-desktop.jpg"]);
+  assert.equal(g.retakePages([pictureKey("guest", "/pricing")]), 1);
+  await settle(g);
+  const named = (await readPictures(out)).get(pictureKey("guest", "/pricing")).screenshot;
+  assert.equal(named, "shots/live-guest-2-desktop.jpg");
+  for (let i = 0; i < 100 && (await files()).length > 2; i++) await new Promise((r) => setTimeout(r, 20));
+  assert.deepEqual(await files(), ["live-guest-0-desktop.jpg", "live-guest-2-desktop.jpg"], "the picture it replaced went");
+});
+
 test("a sign-in saved outside the garden (a terminal, a reset) is picked up with no click", async (t) => {
   const { repo, out } = await fixture(t);
   const url = await appServer(t);
@@ -598,6 +627,61 @@ test("a change to the code gives every failed page one more try", async (t) => {
   await settle(g);
   assert.deepEqual(calls.at(-1), ["/pricing"]);
   assert.equal(pricing().status, "observed");
+});
+
+test("an app with more pages than one pass takes is pictured whole, pass after pass, with no edit", async (t) => {
+  const { repo, out } = await fixture(t);
+  const paths = Array.from({ length: 130 }, (_, i) => (i ? `/p${i}` : "/"));
+  await writeFile(join(repo, "src/App.tsx"), `import { Routes, Route } from "react-router-dom";\nimport A from "./pages/A";\nexport const App = () => (<Routes>\n${paths.map((p) => `  <Route path="${p}" element={<A />} />`).join("\n")}\n</Routes>);\n`);
+  const calls = [];
+  const g = createGarden({ repo, out, appUrl: await appServer(t), pictures: true, takePictures: fakeBrowser(calls), throttleMs: 0, pictureDelayMs: 0 });
+  t.after(() => g.close());
+  await g.start();
+  for (let i = 0; i < 200 && g.graph.nodes.some((n) => n.type === "page" && n.status !== "observed"); i++) await new Promise((r) => setTimeout(r, 20));
+  assert.equal(g.graph.nodes.filter((n) => n.type === "page" && n.status === "observed").length, 130);
+  assert.deepEqual(calls.map((c) => c.length), [60, 60, 10], "60 a pass, each taking pages no pass took before");
+});
+
+// An app that writes a file in its own folder each time a page is asked for
+// (a SQLite database, a log), with one page that fails: each retake writes
+// the file, and the write must not retake the page again
+async function writingApp(t, { ignored }) {
+  const { repo, out } = await fixture(t);
+  if (ignored) {
+    await writeFile(join(repo, ".gitignore"), "data/\n");
+    execFileSync("git", ["-C", repo, "init", "-q"]);
+  }
+  await mkdir(join(repo, "data"), { recursive: true });
+  const url = await appServer(t), capture = fakeBrowser([]);
+  let tries = 0, g;
+  const takePictures = async (opts) => {
+    const failing = opts.targets.filter((t) => t.path === "/pricing");
+    for (const t of failing) {
+      tries++;
+      await writeFile(join(repo, "data/dev.db"), `row ${tries}\n`, { flag: "a" });
+      g.changed([join(repo, "data/dev.db")]);
+      opts.onPicture({ role: t.role, path: t.path, status: "failed", reason: "Showed the app's not-found page", at: new Date().toISOString() });
+    }
+    await capture({ ...opts, targets: opts.targets.filter((t) => !failing.includes(t)) });
+  };
+  g = createGarden({ repo, out, appUrl: url, pictures: true, takePictures, throttleMs: 0, pictureDelayMs: 0 });
+  t.after(() => g.close());
+  await g.start();
+  await settle(g);
+  const before = tries;
+  // One edit to code no page owns: every failed page gets a try
+  await writeFile(join(repo, "src/App.tsx"), `${await readFile(join(repo, "src/App.tsx"), "utf8")}// edited\n`);
+  await g.changed([join(repo, "src/App.tsx")]);
+  await new Promise((r) => setTimeout(r, 1500));
+  return tries - before;
+}
+
+test("a file git ignores that the app writes as it serves is no change: a failing page isn't retaken for it", async (t) => {
+  assert.equal(await writingApp(t, { ignored: true }), 1, "the edit's one try, and none for the writes");
+});
+
+test("a failing page is retaken for a change elsewhere at most three times while it fails the same way", async (t) => {
+  assert.equal(await writingApp(t, { ignored: false }), 3);
 });
 
 test("in a real browser: a page that sends the browser to a sign-in form says so", { timeout: 60000 }, async (t) => {

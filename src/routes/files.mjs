@@ -7,8 +7,7 @@ import { join, relative, sep } from "node:path";
 import { promisify } from "node:util";
 import ts from "typescript";
 
-import { SKIP_DIRS } from "../source-files.mjs";
-export { SKIP_DIRS };
+import { skippedFolder } from "../source-files.mjs";
 export const byCodeUnit = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 
 const exec = promisify(execFile);
@@ -24,10 +23,9 @@ export async function ignoredIn(root) {
   return new Set(whole ? [] : listed.split("\0").filter(Boolean).map((path) => path.replace(/\/$/, "")));
 }
 
-// Every file under root as a "/" path relative to it. Hidden folders
-// (.git, .next, .svelte-kit, .vibegarden), SKIP_DIRS and the paths in skip
-// are left out. onLimit() when there are more files than limit, the rest
-// not read
+// Every file under root as a "/" path relative to it, without the folders
+// that hold no app code (skippedFolder) and the paths in skip. onLimit()
+// when there are more files than limit, the rest not read
 export async function walk(root, { limit = 20000, readdir = fsReaddir, skip = new Set(), onLimit = () => {} } = {}) {
   const found = [];
   let full = false;
@@ -40,7 +38,7 @@ export async function walk(root, { limit = 20000, readdir = fsReaddir, skip = ne
       const path = relative(root, join(dir, entry.name)).split(sep).join("/");
       if (skip.has(path)) continue;
       if (entry.isDirectory()) {
-        if (!entry.name.startsWith(".") && !SKIP_DIRS.has(entry.name)) await at(join(dir, entry.name));
+        if (!skippedFolder(path)) await at(join(dir, entry.name));
       } else if (entry.isFile()) {
         if (found.length >= limit) { full = true; onLimit(); return; }
         found.push(path);

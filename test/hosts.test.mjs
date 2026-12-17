@@ -7,7 +7,7 @@ import { createServer, request } from "node:http";
 import { dirname, join } from "node:path";
 import { createServer as createVite, build as viteBuild } from "vite";
 import { createHost, isLoopbackAddress, isLoopbackHost, PREVIEW_NOTICE } from "../src/host/core.mjs";
-import { MEND_HEADER } from "../src/host/mend.mjs";
+import { createMend, MEND_HEADER } from "../src/host/mend.mjs";
 import { TAKE_HEADER } from "../src/host/take.mjs";
 import { SEEN_HEADER } from "../src/host/seen.mjs";
 import { createGarden } from "../src/garden.mjs";
@@ -20,9 +20,9 @@ import * as NEXT_PREVIEW from "../src/host/next-preview.mjs";
 import { startProxy } from "../src/host/proxy.mjs";
 import { BUBBLE_TAG, injectBubble, withBubble } from "../src/host/inject.mjs";
 import { gzipSync } from "node:zlib";
-import { init as realInit, installCommand, DOCUMENT_BUBBLE, NEXT_BUBBLE_IMPORT, nextBubbleElement, nextDocument, olderVersion, packageManager, vibegardenIn, withNextBubble, withNextExternal, withVitePlugin } from "../src/init.mjs";
+import { init as realInit, installCommand, readsAsBefore, DOCUMENT_BUBBLE, NEXT_BUBBLE_IMPORT, nextBubbleElement, nextDocument, olderVersion, packageManager, vibegardenIn, withNextBubble, withNextExternal, withVitePlugin } from "../src/init.mjs";
 import { fileURLToPath } from "node:url";
-import { tempFolder, tempHome } from "./fixtures/folder.mjs";
+import { putFiles, tempFolder, tempHome } from "./fixtures/folder.mjs";
 
 // ---------- Helpers -------------------------------------------------------------------------------
 const folder = (t, files) => tempFolder(t, "host", files);
@@ -100,6 +100,47 @@ test("only loopback addresses and localhost names are answered", () => {
   for (const host of ["evil.example", "evil.example:5173", "192.168.1.4:5173", "localhost.evil.example", "", undefined]) assert.ok(!isLoopbackHost(host), host);
   for (const a of ["127.0.0.1", "::1", "::ffff:127.0.0.1", "127.0.0.2"]) assert.ok(isLoopbackAddress(a), a);
   for (const a of ["10.0.0.2", "::ffff:192.168.1.4", "", undefined]) assert.ok(!isLoopbackAddress(a), a);
+});
+
+test("the host hears the app's files by where they are in the app, whatever its own folder is called", async (t) => {
+  const page = "export default function P() { return null; }\n";
+  // An app inside a folder called build: the folder's name has no say
+  const outer = await folder(t, {});
+  const root = join(outer, "build", "myapp");
+  await putFiles(root, { "package.json": { name: "a", dependencies: { next: "15" } }, "app/page.tsx": page });
+  const host = createHost({ repo: root, out: join(outer, "out-heard"), batchMs: 10 });
+  t.after(() => host.close());
+  await host.garden.start();
+  const pages = () => host.garden.graph.nodes.filter((n) => n.type === "page").map((n) => n.path).sort();
+  const heard = async (file) => {
+    await putFiles(root, { [file]: page });
+    host.changed(join(root, file));
+    for (let i = 0; i < 100 && !pages().includes(`/${file.split("/").slice(1, -1).join("/")}`); i++) await new Promise((r) => setTimeout(r, 20));
+    return pages();
+  };
+  assert.deepEqual(await heard("app/new/page.tsx"), ["/", "/new"]);
+  // A page under a folder named like build output, inside the pages folder
+  assert.deepEqual(await heard("app/build/page.tsx"), ["/", "/build", "/new"]);
+});
+
+test("a garden that couldn't read the app says why, and the next page asked for tries again", async (t) => {
+  const root = await folder(t, APP);
+  let failing = true;
+  const failingReaddir = async (dir, options) => {
+    const entries = await readdir(dir, options);
+    return failing ? { [Symbol.iterator]() { throw new Error("The disk went away"); } } : entries;
+  };
+  const garden = createGarden({ repo: root, out: join(root, "..", "out-failed"), readdir: failingReaddir, throttleMs: 0 });
+  const host = createHost({ repo: root, out: join(root, "..", "out-failed"), garden });
+  t.after(() => host.close());
+  const ask = () => host.handleWeb(new Request("http://localhost:5173/vibegarden/"), { address: "127.0.0.1" });
+  const down = await ask();
+  assert.equal(down.status, 500);
+  assert.equal(await down.text(), "Vibegarden couldn't read the app: The disk went away. Save a file in the app or reload this page to try again.");
+  failing = false;
+  const up = await ask();
+  assert.equal(up.status, 200);
+  assert.match(await up.text(), /const LIVE =/);
 });
 
 test("the host routes /vibegarden and keeps media inside the output folder", async (t) => {
@@ -253,6 +294,18 @@ function post(url, body, headers = {}) {
     req.end(typeof body === "string" ? body : JSON.stringify(body));
   });
 }
+
+test("two presses of Sign in at once open one window", async () => {
+  let opened = 0;
+  // The app's address takes a moment to find, as the proxy's does
+  const garden = { appAddress: () => new Promise((done) => setTimeout(() => done("http://127.0.0.1:1"), 30)), subscribe() {}, async signedIn() {} };
+  const mend = createMend({ repo: ".", garden, openSignin: async () => { opened++; await new Promise((r) => setTimeout(r, 50)); return { opens: true }; } });
+  const press = () => mend.respond({ method: "POST", action: "signin", header: (name) => (name === MEND_HEADER ? mend.token : "application/json"), text: JSON.stringify({ who: "member", path: "/" }) });
+  const answers = await Promise.all([press(), press()]);
+  assert.deepEqual(answers.map((a) => a.status).sort(), [202, 409]);
+  await mend.running;
+  assert.equal(opened, 1);
+});
 
 test("mending a fallen branch: Sign in opens one window at a time, with the page's token, then everything that failed runs again", async (t) => {
   const root = await folder(t, APP);
@@ -695,6 +748,58 @@ test("the live garden: pages and websockets pass through to the app; the garden 
   assert.equal((await get(`${proxy.address}/vibegarden/`)).status, 200, "the garden still answers");
 });
 
+// An app with an event stream that counts the streams it holds open, and an
+// answer that stops halfway (its server crashed, or restarted)
+async function leavingApp(t) {
+  const app = { open: 0 };
+  const server = createServer((req, res) => {
+    if (req.url === "/events") {
+      app.open++;
+      res.writeHead(200, { "content-type": "text/event-stream" });
+      const tick = setInterval(() => res.write("data: x\n\n"), 20);
+      res.on("close", () => { app.open--; clearInterval(tick); });
+      return;
+    }
+    res.writeHead(200, { "content-type": "application/json", "content-length": "100" });
+    res.write("{");
+    setTimeout(() => res.destroy(), 50);
+  });
+  await new Promise((done) => server.listen(0, "127.0.0.1", done));
+  t.after(() => { server.closeAllConnections(); server.close(); });
+  app.port = server.address().port;
+  return app;
+}
+// Through the proxy at port with this Host: a stream left after its first
+// part, or how an answer ended ("ended", "cut off", or "still waiting")
+const leaveStream = (port, host) => new Promise((done) => {
+  const req = request({ host: "127.0.0.1", port, path: "/events", headers: { host } }, (res) => res.once("data", () => { req.destroy(); done(); }));
+  req.on("error", () => {});
+  req.end();
+});
+const howItEnds = (port, host, path = "/half") => new Promise((done) => {
+  const timer = setTimeout(() => done("still waiting"), 2000);
+  const req = request({ host: "127.0.0.1", port, path, headers: { host } }, (res) => {
+    res.resume();
+    res.on("end", () => { clearTimeout(timer); done("ended"); });
+    res.on("error", () => { clearTimeout(timer); done("cut off"); });
+    res.on("aborted", () => { clearTimeout(timer); done("cut off"); });
+  });
+  req.on("error", () => { clearTimeout(timer); done("cut off"); });
+  req.end();
+});
+
+test("the proxy lets go of the app when the browser leaves, and of the browser when the app's answer stops halfway", async (t) => {
+  const root = await folder(t, APP);
+  const app = await leavingApp(t);
+  const proxy = await startProxy({ dir: root, url: `http://127.0.0.1:${app.port}`, port: 0, out: join(root, "..", "out-proxy-leaving") });
+  t.after(() => proxy.close());
+  const port = Number(new URL(proxy.address).port), host = `localhost:${port}`;
+  for (let i = 0; i < 5; i++) await leaveStream(port, host);
+  await new Promise((r) => setTimeout(r, 300));
+  assert.equal(app.open, 0, "no stream held open for a browser that left");
+  assert.equal(await howItEnds(port, host), "cut off");
+});
+
 test("the bubble on a page a server writes: before its last </body>, its length corrected; nothing else touched", async (t) => {
   assert.equal(withBubble("<html><body><p>Hi</p></body></html>"), `<html><body><p>Hi</p>${BUBBLE_TAG}</body></html>`);
   assert.equal(withBubble("<!doctype html><p>no body"), `<!doctype html><p>no body${BUBBLE_TAG}`);
@@ -950,6 +1055,17 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
     `import S from "next/script";\nexport default () => <body><S src="/a.js" />${nextBubbleElement("S")}</body>;\n`);
   // A multi-line import: after its end
   assert.match(withNextBubble('import {\n  Inter,\n} from "next/font/google";\nexport default () => <body></body>;\n').text, /from "next\/font\/google";\nimport Script from "next\/script";\n/);
+  // A comment after the last import, and <html> over several lines: the import
+  // goes after that import's line, never inside the markup
+  const commented = 'import { Geist } from "next/font/google";\nimport "./globals.css"; // Tailwind\n\nexport default function RootLayout({ children }) {\n  return (\n    <html\n      lang="en"\n      className={`x`}\n    >\n      <body>{children}</body>\n    </html>\n  );\n}\n';
+  assert.match(withNextBubble(commented).text, /^import "\.\/globals\.css"; \/\/ Tailwind\nimport Script from "next\/script";\n\nexport default/m);
+  // A comment above a directive: the import still goes after the directive
+  assert.match(withNextBubble('// The root\n"use client";\nexport default ({ children }) => <html><body>{children}</body></html>;\n').text, /^"use client";\nimport Script from "next\/script";\n/m);
+  // An edit is made only where the file reads as well after it as before
+  const broken = commented.replace("    <html\n", `    <html\n${NEXT_BUBBLE_IMPORT}\n`);
+  assert.equal(readsAsBefore(commented, broken, "layout.tsx"), false);
+  assert.equal(readsAsBefore(commented, withNextBubble(commented).text, "layout.tsx"), true);
+  assert.equal(readsAsBefore("export default {", "export default { a: 1,", "vite.config.js"), true, "a file broken already is no worse");
   assert.deepEqual(withNextBubble("export default ({ children }) => children;\n"), { reason: "it has no </body>" });
   assert.deepEqual(withNextBubble('import { Script } from "./script";\nexport default () => <body><Script /></body>;\n'), { reason: "it already has something named Script" });
 

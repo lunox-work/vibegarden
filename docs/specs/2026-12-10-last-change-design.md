@@ -6,6 +6,8 @@ Since then: tried on a Lovable export through the lab's history index, which run
 
 Since then: on 2026-12-12 the Agent tab became a box at the foot of a page's Details ([the stash](../../stash/README.md)); **What changed** there lists the page's code change and the change behind it, and no test events.
 
+Since then: on 2026-12-17 a git that is there but too slow or failing is told apart from no git (`failed` on `readChanges`'s result). A live garden keeps the dates it had through such a read, and reads once more in the background with 30 s to finish, publishing the dates when they land.
+
 Since then: on 2026-12-17 the Details panel was removed; what changed on a page is its [History](2026-12-16-page-history-design.md).
 
 ## Problem

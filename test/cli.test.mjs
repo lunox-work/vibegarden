@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { mkdtemp, mkdir, writeFile, chmod, readdir, readFile, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { spawn } from "node:child_process";
 import { HELP, USAGE, main, outFor, parseArgs, runJson, setAsideText, shouldOpen, summaryLines, wantsLive } from "../src/cli.mjs";
 import { defaultOut, suitePaths } from "../src/suite-paths.mjs";
@@ -45,7 +45,7 @@ test("piped CLI output never opens a browser", async (t) => {
 });
 
 test("the summary says where the tree is and names the journeys by who", () => {
-  const graph = { roles: [{ name: "member", label: "Signed in", status: "source-only" }], nodes: [] };
+  const graph = { roles: [{ name: "member", label: "Signed in", status: "source-only" }], nodes: [{ type: "page", role: "member", path: "/", evidence: [{ kind: "source", file: "app/page.tsx", line: 1 }] }] };
   assert.deepEqual(summaryLines({ out: "/o", graph }), ["Vibegarden: /o/index.html", "Journeys: Member: Signed in"]);
   // Journeys grouped by who, as the viewer's picker shows them
   const roles = [{ name: "guest" }, { name: "owner", kind: "context" }, { name: "member" }, { name: "newcomer", user: "New account", state: "Signed in" }];
@@ -111,9 +111,21 @@ test("a scan that stopped at its limit is said in the summary and in --json", ()
 
 test("--app picks the app in a monorepo, and guessed pages are said in the summary", () => {
   assert.equal(parseArgs(["repo", "--app", "apps/web"]).app, "apps/web");
-  const graph = { source: { guessed: true }, roles: [{ name: "guest", label: "Visitor", status: "source-only" }], nodes: [] };
+  const graph = { name: "shop", source: { guessed: true }, roles: [{ name: "guest", label: "Visitor", status: "source-only" }], nodes: [{ type: "page", role: "guest", path: "/pricing", evidence: [{ kind: "source", file: "src/App.tsx", line: 3 }] }] };
   assert.ok(summaryLines({ out: "/o", graph }).includes("Pages guessed from paths in the code."));
   assert.ok(!summaryLines({ out: "/o", graph: { ...graph, source: { guessed: false, frameworks: ["next"] } } }).some((l) => l.startsWith("Pages guessed")));
+  // No page at all: said plainly, with where to run it instead
+  const none = summaryLines({ out: "/o", graph: { ...graph, nodes: [{ type: "page", role: "guest", path: "/", evidence: [] }] } });
+  assert.ok(none.includes("No pages found in shop. Run vibegarden in your app's folder, or pass --app."), none.join("\n"));
+  assert.ok(!none.some((l) => l.startsWith("Pages guessed")));
+});
+
+test("a folder that isn't there is said so, not as a file system error", async (t) => {
+  const temp = await realpath(await mkdtemp(join(tmpdir(), "vibegarden-nofolder-")));
+  t.after(() => rm(temp, { recursive: true, force: true }));
+  await assert.rejects(main([join(temp, "nothing"), "--no-open", "--out", join(temp, "out")]), { message: `no folder at ${join(temp, "nothing")}` });
+  await writeFile(join(temp, "a-file"), "x");
+  await assert.rejects(main([join(temp, "a-file"), "--no-open", "--out", join(temp, "out")]), { message: `no folder at ${join(temp, "a-file")}` });
 });
 
 test("an app's old .flow-tree folder is read until it has a .vibegarden one", async (t) => {
@@ -253,6 +265,33 @@ test("listening ports are read from lsof and ss, loopback and every interface on
   assert.deepEqual(parseSs('LISTEN 0 511 127.0.0.1:5173 0.0.0.0:* users:(("node",pid=42,fd=20))\nLISTEN 0 4096 [::]:8080 [::]:*\nLISTEN 0 5 10.0.0.2:22 0.0.0.0:* users:(("sshd",pid=1,fd=3))\n'),
     [{ pid: 42, port: 5173 }]);
   assert.deepEqual([...parseCwds("p42\nfcwd\nn/home/me/app\np7\nfcwd\nn/\n")], [[42, "/home/me/app"], [7, "/"]]);
+});
+
+test("two projects in folders of the same name keep their own output and sign-in folders; the first keeps the plain name, and a moved one keeps its own", async (t) => {
+  const { homeName } = await import("../src/suite-paths.mjs");
+  const { sessionsDir, profileDir } = await import("../src/signin.mjs");
+  const temp = await realpath(await mkdtemp(join(tmpdir(), "vibegarden-names-")));
+  const before = process.env.VIBEGARDEN_SESSIONS;
+  process.env.VIBEGARDEN_SESSIONS = join(temp, "sessions");
+  t.after(async () => { if (before === undefined) delete process.env.VIBEGARDEN_SESSIONS; else process.env.VIBEGARDEN_SESSIONS = before; await rm(temp, { recursive: true, force: true }); });
+  const name = `shop${process.pid}`;
+  const first = join(temp, "work", name), second = join(temp, "clients", name);
+  for (const dir of [first, second]) await mkdir(dir, { recursive: true });
+  assert.equal(homeName(first), name);
+  assert.match(homeName(second), new RegExp(`^${name}-[0-9a-f]{8}$`));
+  assert.equal(homeName(second), homeName(second), "the same name each time");
+  assert.notEqual(defaultOut(first), defaultOut(second));
+  assert.equal(basename(defaultOut(second)), homeName(second));
+  assert.equal(sessionsDir(second), join(temp, "sessions", homeName(second)));
+  assert.equal(profileDir(second), join(temp, "sessions", ".chrome", homeName(second)));
+  assert.equal(sessionsDir(first), join(temp, "sessions", name));
+  assert.match(defaultOut(second, "apps/web"), new RegExp(`${homeName(second)}-apps-web$`));
+  // A project whose folder is gone leaves the name to the next
+  const moved = join(temp, "moved", `cafe${process.pid}`), gone = join(temp, "old", `cafe${process.pid}`);
+  await mkdir(moved, { recursive: true });
+  await mkdir(join(temp, "sessions", ".owners"), { recursive: true });
+  await writeFile(join(temp, "sessions", ".owners", `cafe${process.pid}`), `${gone}\n`);
+  assert.equal(homeName(moved), `cafe${process.pid}`);
 });
 
 test("signin names a journey; every saved sign-in becomes one, and the role config wins", async (t) => {

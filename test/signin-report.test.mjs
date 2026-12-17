@@ -18,7 +18,9 @@ async function borrow(t, { opens = async () => true, aim = { who: "member", path
   const dir = await mkdtemp(join(tmpdir(), "vibegarden-report-")), was = process.env.VIBEGARDEN_SESSIONS;
   process.env.VIBEGARDEN_SESSIONS = dir;
   t.after(async () => { if (was === undefined) delete process.env.VIBEGARDEN_SESSIONS; else process.env.VIBEGARDEN_SESSIONS = was; await rm(dir, { recursive: true, force: true }); });
-  const again = { n: 0 }, log = createSigninLog(), take = createTake({ repo: join(dir, "app"), log, opens, garden: { graph: { roles }, state: { scan: { roles } }, borrowAim: () => aim, appAddress: async () => app, signedIn: async () => { again.n++; } } });
+  // The app's folder never appears: its sign-ins' is dir/app, and an app
+  // folder made meanwhile would change its name (homeName)
+  const again = { n: 0 }, log = createSigninLog(), take = createTake({ repo: join(dir, "code", "app"), log, opens, garden: { graph: { roles }, state: { scan: { roles } }, borrowAim: () => aim, appAddress: async () => app, signedIn: async () => { again.n++; } } });
   const offer = (cookie, body = {}, action = "take") => take.respond({ method: "POST", action, origin: "http://localhost:5173", header: (name) => ({ [TAKE_HEADER]: take.token, "content-type": "application/json", cookie })[name], text: JSON.stringify({ storage: {}, seen: [], ...body }) });
   return { log, take, offer, again, said: () => log.view().tries.map((x) => [x.way, x.state, x.outcome, x.why, x.n]) };
 }

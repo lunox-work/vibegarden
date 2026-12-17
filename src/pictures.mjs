@@ -162,7 +162,10 @@ export const retryable = (p) => p?.status === "failed" && p.retry === true && (p
 // guesses: route path → addresses in the code (addressesInCode), tried
 // last, each once a journey (tried: pictureKey → the addresses tried); a
 // target from one carries guess: true
-export function wantedPictures(graph, pictures, { roles = ["guest"], max = MAX_PICTURES, again = null, sessionAt = {}, shared = null, addresses = null, guesses = null, tried = null } = {}) {
+// taken: pictureKeys a pass since the last change took already, wanted
+// after the rest, so an app with more pages than a pass takes is pictured
+// whole pass by pass
+export function wantedPictures(graph, pictures, { roles = ["guest"], max = MAX_PICTURES, again = null, sessionAt = {}, shared = null, addresses = null, guesses = null, tried = null, taken = null } = {}) {
   if (!graph) return [];
   const all = [];
   // An address for a pattern page: where a picture of it was taken, its
@@ -193,7 +196,8 @@ export function wantedPictures(graph, pictures, { roles = ["guest"], max = MAX_P
       const guess = url ? null : guesses?.get(page.path)?.find((g) => !tried?.get(pictureKey(role, page.path))?.has(g)) ?? null;
       (own ? targets : later).push({ role, path: page.path, url: url ?? guess, label: page.label, ...(guess ? { guess: true } : {}) });
     }
-    all.push(...[...targets, ...later].slice(0, max));
+    const fresh = (t) => Number(!!taken?.has(pictureKey(t.role, t.path)));
+    all.push(...[...targets.sort((a, b) => fresh(a) - fresh(b)), ...later].slice(0, max));
   }
   return all;
 }

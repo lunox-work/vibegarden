@@ -45,6 +45,7 @@ Open problems found on real-app runs ([first run](runs/2026-12-05-first-real-run
 
 ## Live host
 
+- **On Linux, the proxy and the Next.js host stop hearing an app whose own folder is deleted and made again.** They watch the app's folder with Node's recursive `fs.watch`, which on Linux (`node:22-slim`) went quiet after the folder itself was removed and recreated, with no error to catch; changes then reach the garden only after a restart. Its subfolders coming and going are heard, and macOS hears all of it. Seen in a scratch check on 2026-12-17. *Proposed:* watch the folder's parent for the folder coming back, and watch it again.
 - **A dev server bound to `::1` alone may not be found on Linux.** The host looks for the app and forwards to it at `localhost`. Where `localhost` resolves to `::1` first, a server started on `localhost` (Vite's default) listens on `::1`, but in a Debian container (`node:22-bookworm`) a connection to `localhost` tried only `127.0.0.1` and was refused. Seen in Vibegarden's own test on 2026-12-13; the test's servers now listen on `127.0.0.1`. *Proposed:* probe and forward to `127.0.0.1` and `[::1]` both, and keep the one that answers.
 
 ## Writes guard

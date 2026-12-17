@@ -24,8 +24,7 @@
 // Spec: docs/specs/2026-12-13-sign-in-tape-design.md
 import { createHash } from "node:crypto";
 import { chmod, mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
-import { homedir } from "node:os";
-import { basename, join, resolve } from "node:path";
+import { join, resolve } from "node:path";
 import { optionalImport } from "./optional.mjs";
 import { roleLabel, roleUser } from "./journeys.mjs";
 import { snapshot } from "./screen.mjs";
@@ -34,18 +33,17 @@ import { firstLine } from "./util.mjs";
 import { dropRenewals, guardWrites } from "./guard.mjs";
 import { contextOptions } from "./browser.mjs";
 import { loadSettings } from "./settings.mjs";
-import { defaultOut, suitePaths } from "./suite-paths.mjs";
+import { defaultOut, homeName, sessionsRoot, suitePaths } from "./suite-paths.mjs";
 
 const SIGNIN_USAGE = "vibegarden signin [who] [--window] [--url http://localhost:PORT] [--session-path /api/auth/session]";
 const NAME = /^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$/;
 
-// The dot keeps it apart from output folders, which are ~/.vibegarden/<repo>
-const sessionsRoot = () => process.env.VIBEGARDEN_SESSIONS ? resolve(process.env.VIBEGARDEN_SESSIONS) : join(homedir(), ".vibegarden", ".sessions");
-export const sessionsDir = (repo) => join(sessionsRoot(), basename(resolve(repo)));
+// Each project's own folder under sessionsRoot, named as its output folder is (homeName)
+export const sessionsDir = (repo) => join(sessionsRoot(), homeName(repo));
 // The Chrome window's own profile for this app: beside the saved sign-ins,
 // never in the folder the garden reads them from (sessionsPrint in
 // src/garden.mjs), so nothing Chrome writes there is taken for a sign-in
-export const profileDir = (repo) => join(sessionsRoot(), ".chrome", basename(resolve(repo)));
+export const profileDir = (repo) => join(sessionsRoot(), ".chrome", homeName(repo));
 
 // Every sign-in saved for this app, as roles: { name, storageState }, and
 // borrowed: true for one taken from the person's own browser
@@ -66,8 +64,8 @@ export const savedSince = (file) => readFile(file.replace(/\.json$/, SINCE), "ut
 // browser's", and the Chrome window's own profile, which may still be signed
 // in to a provider. Returns how many sign-ins there were
 export async function forgetSignins(repo) {
-  // Its own folder alone, never the one every app's are in
-  const name = basename(resolve(repo));
+  // Its own folder alone (homeName), never the one every app's are in
+  const name = homeName(repo);
   if (!name || name === ".chrome") throw new Error(`Won't remove the sign-ins of ${repo}`);
   const saved = await savedRoles(repo);
   await Promise.all([sessionsDir(repo), profileDir(repo)].map((dir) => rm(dir, { recursive: true, force: true, maxRetries: 3 })));

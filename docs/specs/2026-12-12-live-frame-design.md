@@ -12,6 +12,8 @@ Since then: the frame is no longer shrunk to fit. It is laid out at the room the
 
 Since then: a journey whose sign-in is a copy of the person's own browser's ([sign-in tape](2026-12-13-sign-in-tape-design.md)) is seeded again whenever the copy changes, writes nothing back, and never renews: `frame-seed.js` fails a refresh grant as if offline, so the person's session is theirs alone to renew.
 
+Since then: on 2026-12-17 the frame no longer goes at 5 s, which dropped a page on a first compile. At 5 s the picture is the page again, and the frame keeps loading out of sight (`live-late`). It comes on if its page says it started, and goes 5 s after its page came without saying so (an error page, a browser that can't reach `*.localhost`), or at 60 s.
+
 Since then (14 December 2026): there is no Sitemap panel. The tree is the sitemap, its pages buttons and found by search, and a journey is picked by its tree in the garden and named in the trail of where you are.
 
 This is the first of three parts. The second drops the tablet and phone pictures, which the frame makes unnecessary, and keeps the desktop picture as the fallback. The third moves **Edit page** into the frame, so a person points at parts of the real page instead of a picture's saved map. Each gets its own spec once this one is built.

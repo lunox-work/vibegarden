@@ -43,7 +43,9 @@ const said = (error) => {
 
 export function createMend({ repo, garden, push = () => {}, openSignin = openSigninWindow, log = NO_SIGNIN_LOG } = {}) {
   const token = randomBytes(16).toString("hex");
-  let state = null, running = null, stop = null;
+  // starting: a sign-in between its press and its window, while the app's
+  // address is looked for, so a second press then is refused too
+  let state = null, running = null, stop = null, starting = false;
   const set = (next) => { state = next; push(); };
   // A garden grown again from nothing (the Dev panel's reset)
   // starts with nothing said about a sign-in that was over before it
@@ -53,8 +55,10 @@ export function createMend({ repo, garden, push = () => {}, openSignin = openSig
   async function signin({ who, path, paths = [] }) {
     if (typeof who !== "string" || !NAME.test(who) || who === "guest") return { status: 400, body: { ok: false, message: `${who} can't name a sign-in: use lowercase letters, digits and dashes, like member or admin` } };
     if (!pageOfApp(path) || !Array.isArray(paths) || paths.length > 8 || !paths.every(pageOfApp)) return { status: 400, body: { ok: false } };
-    if (running) return { status: 409, body: { ok: false, message: "A sign-in is already waiting in its Chrome window." } };
-    const app = await garden.appAddress?.();
+    if (running || starting) return { status: 409, body: { ok: false, message: "A sign-in is already waiting in its Chrome window." } };
+    starting = true;
+    let app;
+    try { app = await garden.appAddress?.(); } finally { starting = false; }
     if (!app) return { status: 409, body: { ok: false, message: NOT_RUNNING } };
     set({ who, path, state: "waiting", opens: null, message: null });
     stop = new AbortController();

@@ -23,6 +23,7 @@
 import { createReadStream, watch } from "node:fs";
 import { readFile, realpath, stat } from "node:fs/promises";
 import { extname, join, relative, sep } from "node:path";
+import { unheard } from "../source-files.mjs";
 import { Readable, pipeline } from "node:stream";
 import { createGarden } from "../garden.mjs";
 import { renderHtml } from "../render.mjs";
@@ -87,8 +88,6 @@ async function openMedia(out, decision, range) {
 // appLocation lives with the other paths
 export { appLocation } from "../suite-paths.mjs";
 
-// Paths a host's own watcher never passes on
-const NOISE = /(?:^|[\\/])(?:node_modules|\.git|\.next|dist|build|\.turbo|\.cache)(?:[\\/]|$)/;
 
 export function createHost({
   repo, app = null, out, garden = null, batchMs = 50,
@@ -178,7 +177,9 @@ export function createHost({
   // File events arrive in bursts (a save, a checkout): passed on together
   let batch = new Set(), timer = null;
   function changed(path) {
-    if (!path || NOISE.test(path)) return;
+    // What can't change the garden isn't passed on: judged inside the
+    // repository, so the folders it sits in have no say (unheard)
+    if (!path || unheard(relative(repo, path).split(sep).join("/"), app)) return;
     batch.add(path);
     timer ??= setTimeout(() => { timer = null; const paths = [...batch]; batch = new Set(); garden.changed(paths).catch(() => {}); }, batchMs);
   }
@@ -189,7 +190,8 @@ export function createHost({
     let unsubscribe;
     // A reset's first snapshot has no graph yet: wait for one that does
     const first = new Promise((done) => { unsubscribe = garden.subscribe((snapshot) => { if (snapshot.graph) done(snapshot.graph); }); });
-    return Promise.race([first, started]).finally(unsubscribe);
+    // A start that failed is tried again (garden.start)
+    return Promise.race([first, garden.start()]).finally(unsubscribe);
   }
 
   let traffic = null, trafficWatcher = null, closed = false;
@@ -372,6 +374,9 @@ export function createHost({
   const agentHeaders = { "referrer-policy": "no-referrer", "x-content-type-options": "nosniff" };
   const TEXT = { failed: [500, "Vibegarden couldn't read the app."], refused: [403, "Vibegarden answers only on this machine, at localhost."], "not-allowed": [405, "Vibegarden only shows the garden here."], missing: [404, "Not found."] };
 
+  // The garden's page when the app couldn't be read: why, and what tries again
+  const pageFailed = () => (garden.failure ? `Vibegarden couldn't read the app: ${garden.failure.replace(/[.\s]+$/, "")}. Save a file in the app or reload this page to try again.` : TEXT.failed[1]);
+
   // A page of the garden, or the bubble on one of the app's, was asked for
   // at this address: the app answers there, so its pictures can be taken.
   // The garden takes the first address it is given, and an appUrl over all
@@ -443,7 +448,7 @@ export function createHost({
       })().then(({ status, body }) => send(status, "application/json; charset=utf-8", JSON.stringify(body)), () => send(500, "application/json; charset=utf-8", JSON.stringify({ ok: false })));
       return true;
     }
-    if (decision.type === "page") { page().then((html) => send(200, "text/html; charset=utf-8", html), () => send(TEXT.failed[0], "text/plain; charset=utf-8", TEXT.failed[1])); return true; }
+    if (decision.type === "page") { page().then((html) => send(200, "text/html; charset=utf-8", html), () => send(TEXT.failed[0], "text/plain; charset=utf-8", pageFailed())); return true; }
     if (decision.type === "status") { statusBody().then((body) => send(200, "application/json; charset=utf-8", body), () => send(TEXT.failed[0], "text/plain; charset=utf-8", TEXT.failed[1])); return true; }
     if (decision.type === "parts") {
       (async () => {
@@ -529,7 +534,7 @@ export function createHost({
     }
     if (decision.type === "page") {
       try { return new Response(head ? null : await page(), { headers: headers("text/html; charset=utf-8") }); }
-      catch { return text(TEXT.failed); }
+      catch { return text([TEXT.failed[0], pageFailed()]); }
     }
     if (decision.type === "status") {
       try { return new Response(head ? null : await statusBody(), { headers: headers("application/json; charset=utf-8") }); }

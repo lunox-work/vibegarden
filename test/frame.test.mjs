@@ -76,6 +76,56 @@ const memberState = (appPort) => ({
   ],
 });
 
+// An app with an event stream that counts the streams it holds open, and an
+// answer that stops halfway (its server crashed, or restarted)
+async function leavingApp(t) {
+  const app = { open: 0 };
+  const server = createServer((req, res) => {
+    if (req.url === "/events") {
+      app.open++;
+      res.writeHead(200, { "content-type": "text/event-stream" });
+      const tick = setInterval(() => res.write("data: x\n\n"), 20);
+      res.on("close", () => { app.open--; clearInterval(tick); });
+      return;
+    }
+    res.writeHead(200, { "content-type": "application/json", "content-length": "100" });
+    res.write("{");
+    setTimeout(() => res.destroy(), 50);
+  });
+  await new Promise((done) => server.listen(0, "127.0.0.1", done));
+  t.after(() => { server.closeAllConnections(); server.close(); });
+  app.port = server.address().port;
+  return app;
+}
+// Through the proxy at port with this Host: a stream left after its first
+// part, or how an answer ended ("ended", "cut off", or "still waiting")
+const leaveStream = (port, host) => new Promise((done) => {
+  const req = request({ host: "127.0.0.1", port, path: "/events", headers: { host } }, (res) => res.once("data", () => { req.destroy(); done(); }));
+  req.on("error", () => {});
+  req.end();
+});
+const howItEnds = (port, host, path = "/half") => new Promise((done) => {
+  const timer = setTimeout(() => done("still waiting"), 2000);
+  const req = request({ host: "127.0.0.1", port, path, headers: { host } }, (res) => {
+    res.resume();
+    res.on("end", () => { clearTimeout(timer); done("ended"); });
+    res.on("error", () => { clearTimeout(timer); done("cut off"); });
+    res.on("aborted", () => { clearTimeout(timer); done("cut off"); });
+  });
+  req.on("error", () => { clearTimeout(timer); done("cut off"); });
+  req.end();
+});
+
+test("a frame lets go of the app when the browser leaves, and of the browser when the app's answer stops halfway", async (t) => {
+  const app = await leavingApp(t);
+  const { port } = await proxyFor(t, { origin: `http://127.0.0.1:${app.port}` });
+  const host = `guest.localhost:${port}`;
+  for (let i = 0; i < 5; i++) await leaveStream(port, host);
+  await new Promise((r) => setTimeout(r, 300));
+  assert.equal(app.open, 0, "no stream held open for a frame that left");
+  assert.equal(await howItEnds(port, host), "cut off");
+});
+
 test("a journey's host goes to the app with the app's own Host, and its pages carry the seed script", async (t) => {
   const app = await appServer(t);
   const { port, frames } = await proxyFor(t, app);
