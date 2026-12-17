@@ -2493,11 +2493,15 @@ test("a page from Changes in a live garden: before and after, under the change t
   await page.waitForFunction(() => document.querySelector("#replayTitle").textContent === "Sign up", null, { timeout: 3000 });
   const other = page.locator(".changed-by .change-chip");
   assert.equal(await other.first().getAttribute("aria-current"), "page");
+  // Quick steps are asked for only where the person stops, a moment later:
+  // stop here until it is, so the next step can't pass this one by
+  const until = async (n) => { for (let i = 0; i < 60 && asked.length < n; i++) await page.waitForTimeout(50); };
+  await until(2);
+  assert.deepEqual(asked, ["/pricing", "/signup"]);
   await other.nth(1).click();
   await page.waitForFunction(() => document.querySelector("#replayTitle").textContent === "Verify email", null, { timeout: 3000 });
   await page.waitForFunction(() => document.querySelector(".changed-by [aria-current]")?.textContent === "Verify email", null, { timeout: 3000 });
-  // Quick steps are asked for only where the person stops, a moment later
-  for (let i = 0; i < 60 && asked.length < 3; i++) await page.waitForTimeout(50);
+  await until(3);
   assert.deepEqual(asked, ["/pricing", "/signup", "/signup/verify"]);
   assert.deepEqual(errors, []);
 });
