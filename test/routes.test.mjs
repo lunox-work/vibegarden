@@ -3,7 +3,8 @@ import { test } from "node:test";
 import { readdir } from "node:fs/promises";
 import { readRoutes } from "../src/routes/index.mjs";
 import { scanRepository } from "../src/scan.mjs";
-import { bracketSegment, routeMatcher } from "../src/routes/paths.mjs";
+import { bracketSegment, isPattern, paramIn, routeMatcher } from "../src/routes/paths.mjs";
+import { shapeOf } from "../src/change-routes.mjs";
 import { parseJsonc, tsconfigAliases } from "../src/routes/imports.mjs";
 import { tempFolder } from "./fixtures/folder.mjs";
 
@@ -17,6 +18,23 @@ test("bracket segments and pattern matching", () => {
   assert.ok(routeMatcher("/projects/:id").test("/projects/42"));
   assert.ok(!routeMatcher("/projects/:id").test("/projects/42/settings"));
   assert.ok(routeMatcher("/docs/:slug*").test("/docs/a/b/c"));
+});
+
+test("a parameter may share its segment with fixed text", () => {
+  assert.deepEqual(["@[user]", "[lang]-[slug]", "post-[id=integer]", "[[lang]].html"].map(bracketSegment), ["@:user", ":lang-:slug", "post-:id", ":lang.html"]);
+  assert.deepEqual(["@:user", ":lang-:slug", ":id", ":slug*", "plain", "12:30"].map(paramIn), ["part", "part", "all", "rest", null, null]);
+  const at = routeMatcher("/profile/@:user");
+  assert.ok(at.test("/profile/@ada"));
+  assert.ok(!at.test("/profile/ada"), "the fixed text has to be there");
+  assert.ok(!at.test("/profile/@"), "and something for the parameter");
+  assert.ok(!at.test("/profile/@ada/posts"));
+  assert.ok(routeMatcher("/:lang-:slug").test("/en-hello") && !routeMatcher("/:lang-:slug").test("/hello"));
+  assert.ok(routeMatcher("/files/:name.json").test("/files/a.json"), "a segment that starts with its one parameter is still that parameter whole");
+  assert.deepEqual(["/profile/@:user", "/profile", "/a/:id"].map(isPattern), [true, false, true]);
+  // A renamed parameter leaves the page where it was; other fixed text is another page
+  assert.equal(shapeOf("/profile/@:user"), shapeOf("/profile/@:name"));
+  assert.notEqual(shapeOf("/profile/@:user"), shapeOf("/profile/:user"));
+  assert.equal(shapeOf("/blog/:id/:rest*"), "/blog/:/:*");
 });
 
 test("tsconfig paths survive globs, comments and trailing commas", async () => {
@@ -103,6 +121,97 @@ test("React Router: <Route> trees with layouts, index and relative children, rou
   // What shows round a page: the layouts it sits inside, outermost first
   const layouts = Object.fromEntries(read.routes.map((r) => [r.path, r.layouts ?? []]));
   assert.deepEqual(layouts, { "/": [], "/admin": [], "/admin/audit": ["src/pages/Users.tsx"], "/projects": ["src/components/Layout.tsx"], "/projects/:id": ["src/components/Layout.tsx", "src/pages/Projects.tsx"] });
+});
+
+test("React Router: routes a component declares under a path ending in /* are at that path, not at the root", async (t) => {
+  const routesIn = (...lines) => ['import { Routes, Route } from "react-router-dom";', ...lines].join("\n");
+  const root = await repo(t, {
+    "package.json": pkg("react-router-dom", "react", "vite"),
+    "src/main.tsx": 'import App from "./App";\nrender(<App />);\n',
+    "src/App.tsx": routesIn(
+      'import Home from "./pages/Home";',
+      'import Protected from "./components/Protected";',
+      'import Settings from "./settings/Settings";',
+      "export default function App() {",
+      "  return (",
+      "    <Routes>",
+      '      <Route path="/" element={<Home />} />',
+      '      <Route path="settings/*" element={<Protected><Settings /></Protected>} />',
+      "    </Routes>",
+      "  );",
+      "}",
+    ),
+    // The mounted component renders its routes from another file
+    "src/settings/Settings.tsx": 'import Shell from "../components/Shell";\nimport SettingsRoutes from "./SettingsRoutes";\nexport default function Settings() { return <Shell><SettingsRoutes /></Shell>; }\n',
+    "src/settings/SettingsRoutes.tsx": routesIn(
+      'import { lazy } from "react";',
+      'import Overview from "./Overview";',
+      'import Profile from "./Profile";',
+      'import Billing from "./Billing";',
+      'const Team = lazy(() => import("./Team"));',
+      "export default function SettingsRoutes() {",
+      "  return (",
+      "    <Routes>",
+      "      <Route index element={<Overview />} />",
+      '      <Route path="profile" element={<Profile />} />',
+      '      <Route path="/billing" element={<Billing />} />',
+      '      <Route path="team/*" element={<Team />} />',
+      "    </Routes>",
+      "  );",
+      "}",
+    ),
+    "src/settings/Team.tsx": routesIn(
+      'import Member from "./Member";',
+      'export default function Team() { return <Routes><Route path=":member" element={<Member />} /></Routes>; }',
+    ),
+    "src/settings/Overview.tsx": page, "src/settings/Profile.tsx": page, "src/settings/Billing.tsx": page, "src/settings/Member.tsx": page,
+    "src/pages/Home.tsx": page, "src/components/Protected.tsx": page, "src/components/Shell.tsx": page,
+  });
+  const read = await readRoutes(root);
+  assert.deepEqual(paths(read), ["/", "/settings", "/settings/billing", "/settings/profile", "/settings/team/:member"], "none of them at the root, and the /* itself is no page beside them");
+  const profile = read.routes.find((r) => r.path === "/settings/profile");
+  assert.deepEqual(profile.evidence, [{ file: "src/settings/SettingsRoutes.tsx", line: 11, kind: "router-code" }]);
+  assert.deepEqual(profile.files, ["src/settings/Profile.tsx"]);
+  assert.deepEqual(profile.layouts, ["src/settings/Settings.tsx"], "the component that mounts them shows round them");
+  assert.deepEqual(read.routes.find((r) => r.path === "/settings/team/:member").files, ["src/settings/Member.tsx"]);
+});
+
+test("React Router: a component with routes is at every path that mounts it, and at the root only when it is rendered there too", async (t) => {
+  const routesIn = (...lines) => ['import { Routes, Route } from "react-router-dom";', ...lines].join("\n");
+  const prefs = routesIn('import Theme from "./Theme";', 'export default function Prefs() { return <Routes><Route path="/" element={<Theme />} /><Route path="theme" element={<Theme />} /></Routes>; }');
+  const app = (extra = "") => routesIn(
+    'import Prefs from "./Prefs";',
+    'import Help from "./Help";',
+    "export default function App() {",
+    "  return (",
+    "    <>",
+    "      <Routes>",
+    '        <Route path="account/*" element={<Prefs />} />',
+    '        <Route path="settings/*" Component={Prefs} />',
+    '        <Route path="help/*" element={<Help />} />',
+    "      </Routes>",
+    `      ${extra}`,
+    "    </>",
+    "  );",
+    "}",
+  );
+  const files = {
+    "package.json": pkg("react-router-dom", "react", "vite"),
+    "src/Prefs.tsx": prefs, "src/Theme.tsx": page,
+    // A mounted component with no routes of its own keeps its /* as today
+    "src/Help.tsx": page,
+  };
+  const twice = await readRoutes(await repo(t, { ...files, "src/App.tsx": app() }));
+  assert.deepEqual(paths(twice), ["/account", "/account/theme", "/help/:splat*", "/settings", "/settings/theme"]);
+  // Rendered bare beside the routes as well: its routes are at the root too
+  const bare = await readRoutes(await repo(t, { ...files, "src/App.tsx": app("<Prefs />") }));
+  assert.deepEqual(paths(bare), ["/", "/account", "/account/theme", "/help/:splat*", "/settings", "/settings/theme", "/theme"]);
+  // Named by another file that is at the root, in a route that doesn't end in /*
+  const other = await readRoutes(await repo(t, { ...files, "src/App.tsx": app(), "src/Embedded.tsx": routesIn('import Prefs from "./Prefs";', 'export const Embedded = () => <Routes><Route path="/prefs" element={<Prefs />} /></Routes>;') }));
+  assert.deepEqual(paths(other), ["/", "/account", "/account/theme", "/help/:splat*", "/prefs", "/settings", "/settings/theme", "/theme"]);
+  // Route objects mount the same way
+  const objects = await readRoutes(await repo(t, { ...files, "src/App.tsx": ['import { createBrowserRouter } from "react-router-dom";', 'import Prefs from "./Prefs";', "export const router = createBrowserRouter([", '  { path: "/", element: <p>Home</p> },', '  { path: "/me/*", element: <Prefs /> },', '  { path: "/lazy/*", lazy: () => import("./Prefs") },', "]);"].join("\n") }));
+  assert.deepEqual(paths(objects), ["/", "/lazy", "/lazy/theme", "/me", "/me/theme"]);
 });
 
 test("React Router: a page loaded lazily in a const is its route's file", async (t) => {
@@ -208,6 +317,9 @@ test("SvelteKit, Nuxt and Astro read their page files", async (t) => {
     "src/routes/+page.svelte": "", "src/routes/(app)/projects/[id=integer]/+page.svelte": "", "src/routes/blog/[...rest]/+page.svelte": "", "src/routes/api/+server.ts": "",
   });
   assert.deepEqual(paths(await readRoutes(svelte)), ["/", "/blog/:rest*", "/projects/:id"]);
+  // A parameter inside a segment, beside fixed text
+  const inside = await repo(t, { "package.json": pkg("@sveltejs/kit"), "src/routes/+page.svelte": "", "src/routes/profile/@[user]/+page.svelte": "", "src/routes/[lang]-[slug]/+page.svelte": "" });
+  assert.deepEqual(paths(await readRoutes(inside)), ["/", "/:lang-:slug", "/profile/@:user"]);
   const nuxt = await repo(t, { "package.json": pkg("nuxt"), "pages/index.vue": "", "pages/users/[id].vue": "", "pages/(admin)/audit.vue": "" });
   assert.deepEqual(paths(await readRoutes(nuxt)), ["/", "/audit", "/users/:id"]);
   const astro = await repo(t, { "package.json": pkg("astro"), "src/pages/index.astro": "", "src/pages/blog/[...slug].md": "", "src/pages/rss.xml.ts": "", "src/pages/_draft.astro": "", "src/pages/404.astro": "", "src/pages/500.md": "" });

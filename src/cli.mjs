@@ -79,9 +79,11 @@ async function writeWhole(path, text) {
 // server took over its tree
 export { outFor };
 
-// keep: the garden stays open, to go live with (returned as garden); its
-// pictures wait for appUrl() to name the app
-export async function run(opt, { progress = progressLine(), keep = false, appUrl = null } = {}) {
+// What a run needs before anything is read: the folder and the output
+// folder checked, the role config's journeys, and the garden that will read
+// the app, not yet started. keep: the garden is the live one; its pictures
+// wait for appUrl() to name the app
+async function prepare(opt, { progress = progressLine(), keep = false, appUrl = null } = {}) {
   // A mistyped folder, said as such rather than as the file system's error
   const repo = await realpath(resolve(opt.repo)).then(async (path) => ((await stat(path)).isDirectory() ? path : null), (error) => { if (error.code === "ENOENT" || error.code === "ENOTDIR") return null; throw error; });
   if (!repo) throw new Error(`no folder at ${resolve(opt.repo)}`);
@@ -98,20 +100,33 @@ export async function run(opt, { progress = progressLine(), keep = false, appUrl
   const live = keep ? { appUrl, timings: (await import("./host/dev.mjs")).devToolsOn() } : {};
   const garden = createGarden({ repo, app: opt.app, out, name, configRoles: configured, ...live,
     onStage: (text) => { if (Object.values(STAGES).includes(text)) progress.say(text); } });
+  return { out, garden };
+}
+
+// flow.json and the viewer, from a garden that has read the code
+async function save({ out, garden }) {
+  // The saved file carries the history of changes, built after the tree
+  await garden.historyDone();
+  const graph = garden.graph;
+  await mkdir(out, { recursive: true });
+  // A saved file carries each picture's parts, which a live garden fetches
+  const saved = await withParts(graph, out);
+  // And each page's own history, which a live garden reads when it is opened
+  const pageHistories = await garden.pageHistories.all();
+  await writeWhole(join(out, "flow.json"), JSON.stringify(saved, null, 2) + "\n");
+  await writeWhole(join(out, "index.html"), renderHtml({ ...saved, ...(pageHistories ? { pageHistories } : {}) }));
+  return { out, graph };
+}
+
+// keep: the garden stays open, to go live with (returned as garden); its
+// pictures wait for appUrl() to name the app
+export async function run(opt, options = {}) {
+  const made = await prepare(opt, options), { garden } = made, { keep = false } = options;
   try {
     await garden.start();
-    // The saved file carries the history of changes, built after the tree
-    await garden.historyDone();
-    const graph = garden.graph;
-    await mkdir(out, { recursive: true });
-    // A saved file carries each picture's parts, which a live garden fetches
-    const saved = await withParts(graph, out);
-    // And each page's own history, which a live garden reads when it is opened
-    const pageHistories = await garden.pageHistories.all();
-    await writeWhole(join(out, "flow.json"), JSON.stringify(saved, null, 2) + "\n");
-    await writeWhole(join(out, "index.html"), renderHtml({ ...saved, ...(pageHistories ? { pageHistories } : {}) }));
+    const result = await save(made);
     if (!keep) garden.close();
-    return keep ? { out, graph, garden } : { out, graph };
+    return keep ? { ...result, garden } : result;
   } catch (error) {
     garden.close();
     throw error;
@@ -188,8 +203,9 @@ export function readyPictures(garden, { launch = null, say = (line) => process.s
 }
 
 // The live garden in front of the running app, until stopped. A port that
-// already serves a garden is opened, not fought over. live: the run's garden
-// and the holder its appUrl reads
+// already serves a garden is opened, not fought over: false then, and the
+// run's garden is left to its caller. live: the holder the garden's appUrl
+// reads, and where a stop is noted
 async function goLive(opt, dir, { out, garden }, live, app) {
   const { startProxy, servesGarden, findApp } = await import("./host/proxy.mjs");
   const target = app ?? await findApp(null, dir);
@@ -198,23 +214,34 @@ async function goLive(opt, dir, { out, garden }, live, app) {
   try {
     proxy = await startProxy({ dir, url: target.origin, port: opt.port, out, garden, say: (line) => console.log(line) });
   } catch (error) {
-    garden.close();
+    // No garden of this run's opens the app's pages: the one already open does
+    live.origin = null;
     if (error.code !== "EADDRINUSE") throw error;
     const address = `http://localhost:${opt.port}/vibegarden/`;
     if (!(await servesGarden(`http://localhost:${opt.port}`))) throw new Error(`Port ${opt.port} is busy. Choose another with --port.`);
     console.log(`Live garden: ${address} (already open)`);
     if (shouldOpen(opt)) openFile(address);
-    return;
+    return false;
   }
   // Its pictures start now that the app's address is known
   garden.appAt?.(target.origin);
   if (process.env.VIBEGARDEN_PICTURES !== "0") readyPictures(garden);
   console.log("Stop it with Ctrl-C.");
   if (shouldOpen(opt)) openFile(`${proxy.address}/vibegarden/`);
-  const stop = () => proxy.close().then(() => process.exit(0));
+  // The work in flight is given a moment to end (an old version's worktree
+  // is removed, not left behind), and the command exits either way
+  const stop = async () => {
+    live.stopped = true;
+    await Promise.race([proxy.close().catch(() => {}), new Promise((done) => setTimeout(done, STOP_MS))]);
+    process.exit(0);
+  };
   process.once("SIGINT", stop);
   process.once("SIGTERM", stop);
+  return true;
 }
+const STOP_MS = 3000;
+
+const firstLine = (error) => String(error?.message ?? error).split("\n")[0].trim();
 
 // `vibegarden`
 async function tree(argv) {
@@ -222,27 +249,52 @@ async function tree(argv) {
   if (opt.help) { console.log(HELP); return; }
   if (opt.version) { console.log(JSON.parse(await readFile(new URL("../package.json", import.meta.url), "utf8")).version); return; }
   const dir = opt.app ? join(resolve(opt.repo), opt.app) : resolve(opt.repo);
-  const goingLive = wantsLive(opt), live = { origin: null };
-  const result = await run(opt, { keep: goingLive, appUrl: () => live.origin });
-  if (opt.json) console.log(JSON.stringify(runJson(result), null, 2));
-  else for (const line of summaryLines(result)) console.log(line);
-  if (goingLive) {
+  // A run for an agent, a pipe or CI: the tree is read and saved, and it ends
+  if (!wantsLive(opt)) {
+    const result = await run(opt);
+    if (opt.json) console.log(JSON.stringify(runJson(result), null, 2));
+    else for (const line of summaryLines(result)) console.log(line);
+    if (shouldOpen(opt)) openFile(join(result.out, "index.html"));
+    return;
+  }
+  // A live run: the garden starts reading and nothing waits for it. The
+  // proxy and the browser open at once, on the garden's shell; the summary
+  // and the saved files follow as the code and its history are read
+  const live = { origin: null, stopped: false };
+  const made = await prepare(opt, { keep: true, appUrl: () => live.origin }), { garden, out } = made;
+  const started = garden.start();
+  started.catch(() => {});
+  const summary = async () => { for (const line of summaryLines({ out, graph: await started })) console.log(line); };
+  try {
     const { runningApp, servesGarden } = await import("./host/proxy.mjs");
     const app = await runningApp(dir);
     // The app's own dev server serves the garden already (after init): that
     // one is opened, and no second garden pictures the same pages
-    if (app && await servesGarden(app.origin)) {
-      result.garden.close();
+    const elsewhere = app && await servesGarden(app.origin);
+    if (elsewhere) {
       const address = `${app.origin}/vibegarden/`;
       console.log(`Live garden: ${address} (already open)`);
       if (shouldOpen(opt)) openFile(address);
+    } else if ((opt.live || app) && await goLive(opt, dir, made, live, app)) {
+      // In the background, beside the live garden. A failure is said in one
+      // line and the garden stays up: its page says the same, and a saved
+      // file tries again
+      (async () => { await summary(); await save(made); })().catch((error) => { if (!live.stopped) console.error(`vibegarden: ${firstLine(error)}`); });
       return;
     }
-    if (opt.live || app) return goLive(opt, dir, result, live, app);
-    result.garden.close();
+    // No garden of this run's stays: the tree is saved as a run that isn't
+    // live saves it
+    await started;
+    await save(made);
+    await summary();
+    await garden.close();
+    if (elsewhere || opt.live || app) return;
     console.log("Start your dev server and run vibegarden again to keep this tree live at /vibegarden.");
+    if (shouldOpen(opt)) openFile(join(out, "index.html"));
+  } catch (error) {
+    garden.close();
+    throw error;
   }
-  if (shouldOpen(opt)) openFile(join(result.out, "index.html"));
 }
 
 // Commands set aside on 2026-12-12 (stash/README.md). Refused by name, so

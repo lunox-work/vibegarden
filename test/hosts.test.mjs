@@ -11,6 +11,7 @@ import { createMend, MEND_HEADER } from "../src/host/mend.mjs";
 import { TAKE_HEADER } from "../src/host/take.mjs";
 import { SEEN_HEADER } from "../src/host/seen.mjs";
 import { createGarden } from "../src/garden.mjs";
+import { buildGraph } from "../src/graph.mjs";
 import { savedRoles, SIGNIN_CANCELLED, SIGNIN_CLOSED } from "../src/signin.mjs";
 import { rm, stat } from "node:fs/promises";
 import { basename } from "node:path";
@@ -134,6 +135,13 @@ test("a garden that couldn't read the app says why, and the next page asked for 
   const host = createHost({ repo: root, out: join(root, "..", "out-failed"), garden });
   t.after(() => host.close());
   const ask = () => host.handleWeb(new Request("http://localhost:5173/vibegarden/"), { address: "127.0.0.1" });
+  // Asked for before the failure is known: the shell, at once. Why nothing
+  // grew comes on the stream (the test below)
+  const early = await ask();
+  assert.equal(early.status, 200);
+  assert.match(await early.text(), /"shell":true/);
+  for (let i = 0; i < 400 && !garden.failure; i++) await new Promise((r) => setTimeout(r, 5));
+  assert.equal(garden.failure, "The disk went away");
   const down = await ask();
   assert.equal(down.status, 500);
   assert.equal(await down.text(), "Vibegarden couldn't read the app: The disk went away. Save a file in the app or reload this page to try again.");
@@ -141,6 +149,146 @@ test("a garden that couldn't read the app says why, and the next page asked for 
   const up = await ask();
   assert.equal(up.status, 200);
   assert.match(await up.text(), /const LIVE =/);
+});
+
+// A garden still reading the code, for what a host answers meanwhile: it
+// has a shell and no graph until grow() gives it one. fail() ends the start
+// under way as a scan that couldn't read the app does
+function readingGarden({ closes = () => {}, ...more } = {}) {
+  const subscribers = new Set();
+  let started = null, settle = null, seq = 0;
+  const snapshot = () => ({ seq: ++seq, stage: garden.stage, graph: garden.graph, picturing: null });
+  const garden = {
+    graph: null, stage: "Reading the code…", failure: null, state: {}, starts: 0,
+    shell: { ...buildGraph({ repoName: "garden-app", scan: { routes: [], roles: [{ name: "guest", kind: "account" }] } }), shell: true },
+    start() {
+      if (started && !garden.failure) return started;
+      garden.starts++;
+      garden.failure = null;
+      const run = (started = new Promise((done, fail) => { settle = { done, fail }; }));
+      run.catch((error) => { if (started === run) garden.failure = error.message; });
+      return run;
+    },
+    fail(message) { settle.fail(new Error(message)); },
+    grow(graph) { garden.graph = graph; garden.stage = null; settle.done(graph); for (const fn of subscribers) fn(snapshot()); },
+    subscribe(fn) { subscribers.add(fn); if (garden.graph) fn(snapshot()); return () => subscribers.delete(fn); },
+    changed: async () => garden.graph,
+    close: closes,
+    ...more,
+  };
+  return garden;
+}
+const grown = () => buildGraph({ repoName: "garden-app", scan: { routes: [{ path: "/", evidence: [], files: [] }, { path: "/pricing", evidence: [], files: [] }], roles: [{ name: "guest", kind: "account" }] } });
+const graphIn = (html) => JSON.parse(/<script type="application\/json" id="data">(.*?)<\/script>/s.exec(html)?.[1] ?? "null");
+
+test("before the tree: the page answers at once with the garden's shell, and the stream with what the garden is doing", async (t) => {
+  const root = await folder(t, APP);
+  const garden = readingGarden();
+  const host = createHost({ repo: root, out: join(root, "..", "out-shell"), garden, beatMs: 40 });
+  const server = createServer((req, res) => { if (!host.handleNode(req, res)) { res.writeHead(404); res.end(); } });
+  await new Promise((done) => server.listen(0, "127.0.0.1", done));
+  t.after(() => { host.close(); server.close(); });
+  const base = `http://127.0.0.1:${server.address().port}`;
+  assert.equal(garden.starts, 1, "the garden was asked to start");
+
+  const began = Date.now();
+  const html = await get(`${base}/vibegarden/`);
+  assert.equal(html.status, 200);
+  assert.ok(Date.now() - began < 1000, "the page never waits for the code to be read");
+  const shell = graphIn(html.body);
+  assert.equal(shell.shell, true);
+  assert.deepEqual([shell.name, shell.roles.map((r) => r.name), pagePaths(shell)], ["garden-app", ["guest"], []]);
+  const viaWeb = await host.handleWeb(new Request("http://localhost:5173/vibegarden/"), { address: "127.0.0.1" });
+  assert.equal(graphIn(await viaWeb.text()).shell, true, "the Next route's page too");
+  assert.equal(garden.starts, 1, "a page asked for while the code is read starts nothing again");
+
+  // The stream's first message comes as it opens, with no graph to send
+  const stream = events(`${base}/vibegarden/events`);
+  t.after(() => stream.close());
+  const first = await stream.until(() => true, 1000);
+  assert.deepEqual([first.stage, first.notice, "graph" in first], ["Reading the code…", null, false]);
+  assert.equal(stream.seen.indexOf(first), 0);
+  // And one every beat after, so a quiet stream isn't taken for a lost one
+  const beat = await stream.until((e) => e.beat > 1, 2000);
+  assert.deepEqual(Object.keys(beat).sort(), ["beat", "notice", "stage"]);
+  assert.equal(beat.stage, "Reading the code…");
+  // The Next route's stream says the same as it opens, and beats
+  const web = await host.handleWeb(new Request("http://localhost:5173/vibegarden/events"), { address: "127.0.0.1" });
+  const reader = web.body.pipeThrough(new TextDecoderStream()).getReader();
+  let text = "";
+  while (!/"beat":/.test(text)) text += (await reader.read()).value ?? "";
+  await reader.cancel();
+  const said = text.split("\n\n").filter((b) => b.startsWith("data: ")).map((b) => JSON.parse(b.slice(6)));
+  assert.deepEqual([said[0].stage, said[0].notice, "graph" in said[0], "beat" in said[0]], ["Reading the code…", null, false, false]);
+
+  // The tree, when the code is read: on the stream, and in the next page
+  garden.grow(grown());
+  const tree = await stream.until((e) => e.graph);
+  assert.deepEqual([pagePaths(tree.graph), tree.stage, tree.notice], [["/", "/pricing"], null, null]);
+  assert.deepEqual(pagePaths(graphIn((await get(`${base}/vibegarden/`)).body)), ["/", "/pricing"]);
+});
+
+test("a start that failed is said on every open stream until a tree comes; a page asked for then tries again", async (t) => {
+  const root = await folder(t, APP);
+  const garden = readingGarden();
+  const host = createHost({ repo: root, out: join(root, "..", "out-shell-failed"), garden, beatMs: 40 });
+  const server = createServer((req, res) => { if (!host.handleNode(req, res)) { res.writeHead(404); res.end(); } });
+  await new Promise((done) => server.listen(0, "127.0.0.1", done));
+  t.after(() => { host.close(); server.close(); });
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const words = "Vibegarden couldn't read the app: The disk went away. Save a file in the app or reload this page to try again.";
+  const stream = events(`${base}/vibegarden/events`);
+  t.after(() => stream.close());
+  assert.equal((await stream.until(() => true, 1000)).notice, null);
+  garden.fail("The disk went away.");
+  const told = await stream.until((e) => e.notice);
+  assert.deepEqual([told.notice, "graph" in told], [words, false]);
+  // A stream opened after it hears it in its first message
+  const late = events(`${base}/vibegarden/events`);
+  t.after(() => late.close());
+  assert.equal((await late.until(() => true, 1000)).notice, words);
+  // The app's own notice waits behind it
+  host.setNotice("Your app isn't running at :5173");
+  assert.equal((await late.until((e) => e.beat)).notice, words);
+
+  // The page: the failure is known, so it starts again and says why when that fails too
+  const asked = get(`${base}/vibegarden/`);
+  for (let i = 0; i < 200 && garden.starts < 2; i++) await new Promise((r) => setTimeout(r, 5));
+  assert.equal(garden.starts, 2);
+  garden.fail("The disk went away.");
+  const down = await asked;
+  assert.deepEqual([down.status, down.body], [500, words]);
+  // And the tree when it is read: the failure's line goes, the app's shows
+  const again = get(`${base}/vibegarden/`);
+  for (let i = 0; i < 200 && garden.starts < 3; i++) await new Promise((r) => setTimeout(r, 5));
+  garden.grow(grown());
+  assert.equal((await again).status, 200);
+  const tree = await stream.until((e) => e.graph);
+  assert.equal(tree.notice, "Your app isn't running at :5173");
+});
+
+test("closing: the host's close settles once the garden's work in flight has ended, and the proxy's after it", async (t) => {
+  const root = await folder(t, APP);
+  const slowly = () => { const ended = { done: false }; return [ended, () => new Promise((done) => setTimeout(() => { ended.done = true; done(); }, 150))]; };
+  const [first, closeFirst] = slowly();
+  // historyDone: a garden with a history has a visual history, closed too
+  const host = createHost({ repo: root, out: join(root, "..", "out-close"), garden: readingGarden({ closes: closeFirst, historyDone: () => new Promise(() => {}) }) });
+  const closing = host.close();
+  assert.ok(closing instanceof Promise);
+  assert.equal(first.done, false);
+  assert.equal(host.close(), closing, "closed once");
+  assert.equal(await closing, undefined);
+  assert.equal(first.done, true, "the garden's close was waited for");
+  // A garden whose close throws or fails still lets the host close
+  await createHost({ repo: root, out: join(root, "..", "out-close"), garden: readingGarden({ closes: () => { throw new Error("no"); } }) }).close();
+  await createHost({ repo: root, out: join(root, "..", "out-close"), garden: readingGarden({ closes: () => Promise.reject(new Error("no")) }) }).close();
+
+  const [second, closeSecond] = slowly();
+  const proxy = await startProxy({ dir: root, url: "http://localhost:9", port: 0, out: join(root, "..", "out-close-proxy"), garden: readingGarden({ closes: closeSecond }) });
+  assert.match((await get(`${proxy.address}/vibegarden/`)).body, /"shell":true/, "the proxy's page before the tree");
+  await proxy.close();
+  assert.equal(second.done, true, "the proxy closes after its host has");
+  await assert.rejects(get(`${proxy.address}/vibegarden/`), "and answers no more");
 });
 
 test("the host routes /vibegarden and keeps media inside the output folder", async (t) => {
@@ -275,9 +423,10 @@ test("preview mode: any host may read the garden, nothing may act on it, and the
   t.after(() => stream.close());
   await stream.until((e) => e.graph && e.notice === PREVIEW_NOTICE);
   host.setNotice("Your app isn't running at :5173");
-  await stream.until((e) => e.notice === "Your app isn't running at :5173");
+  const down = await stream.until((e) => e.notice === "Your app isn't running at :5173");
   host.setNotice(null);
-  await stream.until((e) => !e.graph && e.notice === PREVIEW_NOTICE, 2000);
+  // (one said after it: the stream's first message carries no graph either)
+  await stream.until((e) => !e.graph && e.notice === PREVIEW_NOTICE && stream.seen.indexOf(e) > stream.seen.indexOf(down), 2000);
 });
 
 // A POST with a body and headers
@@ -324,6 +473,7 @@ test("mending a fallen branch: Sign in opens one window at a time, with the page
   await new Promise((done) => server.listen(0, "127.0.0.1", done));
   t.after(() => { host.close(); server.close(); });
   const base = `http://127.0.0.1:${server.address().port}`;
+  await host.garden.start();
   const page = (await get(`${base}/vibegarden/`)).body;
   assert.match(page, new RegExp(host.mend.token), "the page carries the token");
   const json = { "content-type": "application/json", [MEND_HEADER]: host.mend.token };
@@ -422,6 +572,7 @@ test("this browser's sign-in: handed over by the garden's page, kept only when i
   await new Promise((done) => server.listen(0, "127.0.0.1", done));
   t.after(() => { host.close(); server.close(); });
   const base = `http://127.0.0.1:${server.address().port}`;
+  await garden.start();
   const html = (await get(`${base}/vibegarden/`)).body;
   assert.match(html, new RegExp(host.take.token), "the page carries the token");
   const settle = async () => { for (let i = 0; i < 400 && (garden.picturing || !garden.graph); i++) { await garden.picturing; await new Promise((r) => setTimeout(r, 5)); } };
@@ -640,7 +791,8 @@ test("Vite: the dev server serves /vibegarden and its stream, a route edit bring
 
   const stream = events(`${base}/vibegarden/events`);
   t.after(() => stream.close());
-  const first = await stream.until((e) => e.graph && e.stage === null);
+  // (the tree comes first, and what else is read from the code, the icon among it, on a graph after)
+  const first = await stream.until((e) => e.graph?.icon && e.stage === null);
   assert.deepEqual(pagePaths(first.graph), ["/", "/pricing"]);
   // The app's icon, too big to travel in a snapshot: served beside the pictures
   assert.match(first.graph.icon, /^shots\/icon-[0-9a-f]{12}\.svg$/);
@@ -684,6 +836,9 @@ test("Next: the route answers 404 outside development, and only to this machine 
   const ask = (path, options = {}, headers = {}) => GET(new Request(`http://localhost:3000${path}`, { headers: { host: "localhost:3000", ...headers } }), { cwd: root, ...options });
   assert.equal((await ask("/vibegarden/", { env: "production" })).status, 404);
   assert.equal((await ask("/vibegarden/", { env: "test" })).status, 404);
+  assert.equal((await ask("/vibegarden/", { env: "development" })).status, 200, "at once, before the code is read");
+  // The tree, once the garden has read the code
+  await (await globalThis[Symbol.for("vibegarden.next.host")]).garden.start();
   const ok = await ask("/vibegarden/", { env: "development" });
   assert.equal(ok.status, 200);
   assert.match(await ok.text(), /Pricing/);
@@ -705,6 +860,9 @@ test("Next preview route: any host in development, 404 outside it, and no POST",
   t.after(async () => { const key = Symbol.for("vibegarden.next.preview-host"); (await globalThis[key])?.close(); delete globalThis[key]; });
   const ask = (env) => NEXT_PREVIEW.GET(new Request("https://abc.replit.dev/vibegarden/", { headers: { host: "abc.replit.dev", "x-forwarded-for": "34.1.2.3" } }), { cwd: root, env });
   assert.equal((await ask("production")).status, 404);
+  assert.equal((await ask("development")).status, 200, "at once, before the code is read");
+  // The tree, once the garden has read the code
+  await (await globalThis[Symbol.for("vibegarden.next.preview-host")]).garden.start();
   const ok = await ask("development");
   assert.equal(ok.status, 200);
   assert.match(await ok.text(), /Pricing/);

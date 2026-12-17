@@ -2,10 +2,15 @@
 // current as files change. Everything else is a host around it: the CLI,
 // the Vite plugin, the Next route and the proxy.
 //
-// start() reads the pages and when each last changed, and publishes the
-// graph. changed(paths) takes file events and publishes one snapshot per
-// change. subscribe(fn) gets { seq, stage, graph } snapshots: the whole
-// graph, at most four a second, the last one always sent.
+// start() reads the pages and publishes the tree at once (treeDone), with
+// the saved sign-ins and saved pictures on it; what else the code says (the
+// app's name and icon, when each page last changed, the settings) lands on
+// the same graph as each is read, and start() resolves once all of it has.
+// Before any of that, shell is a graph with no pages for a host to paint
+// from. changed(paths) takes file events and publishes the tree again, then
+// what changed in the rest. subscribe(fn) gets { seq, stage, graph }
+// snapshots: the whole graph, at most four a second, the last one always
+// sent.
 //
 // Once the tree is drawn, and whenever the code changes, pages without a
 // current picture are pictured in the background while the app answers at
@@ -144,6 +149,8 @@ export function createGarden({
   // The history of changes, kept in the output folder; prompts: read Claude
   // Code's transcripts for it (never in a builder's preview)
   logic: showLogic = true, history: keepHistory = true, prompts: readTranscripts = process.env.VIBEGARDEN_PROMPTS !== "0", historyPollMs = HISTORY_POLL_MS,
+  // What reads when each page last changed (git): another in tests
+  readDates = readChanges,
 } = {}) {
   repo = resolve(repo);
   let scan = null, paths = null, settings = {}, settingProblems = [], changes = null, appName = null, icon = null;
@@ -220,14 +227,32 @@ export function createGarden({
   // What the last start ended with when it failed: the next change to a file,
   // or the next time the garden is asked for, starts again (begin)
   let failed = null;
+  // The tree of the start under way or done: settled once the first graph
+  // from the code is published, well before the start itself is (treeDone)
+  let treeRun = null;
+  // What is read after the tree (readFacts), for the code as last read:
+  // never rejects. A picture pass and the history wait for it
+  let factsRun = Promise.resolve();
   function begin(tl) {
-    const run = start(tl);
+    const again = !!failed, before = treeRun;
+    const tree = treeRun = {};
+    tree.promise = new Promise((resolve, reject) => Object.assign(tree, { resolve, reject }));
+    tree.promise.catch(() => {});
+    // A start a reset dropped before this one began: its tree is this one's
+    before?.resolve(tree.promise);
+    const run = start(tl, tree);
     started = run;
     failed = null;
+    // Tried again after a start that failed: said to whoever heard it fail
+    if (again) publish();
     run.catch((error) => {
+      tree.reject(error);
       if (started !== run) return;
       failed = error;
       log(`couldn't read the app: ${String(error?.message ?? error).split("\n")[0]}`, "error");
+      // Nothing is being read any more: a host already showing the shell
+      // hears it, and asks why (failure)
+      setStage(null);
     });
     return run;
   }
@@ -372,80 +397,142 @@ export function createGarden({
   // What the picture browser runs with: a bad value is dropped, logged, and
   // carried on the graph for the summary and the footer
   async function readSettings(tl = null) {
-    await timed(tl, "settings", "Reading the browser settings", async () => {
-      paths = await suitePaths(repo, out, null, scan?.app || null);
-      const read = await loadSettings(paths);
+    const of = scan, gen = generation;
+    // Whether the graph says something else now (the settings, their problems)
+    return timed(tl, "settings", "Reading the browser settings", async () => {
+      const found = await suitePaths(repo, out, null, of?.app || null);
+      const read = await loadSettings(found);
+      if (of !== scan || gen !== generation) return false;
+      // The settings too: the scenarios a change is matched with are among
+      // them (historyForViewer)
+      const had = JSON.stringify([settings, settingProblems]);
+      paths = found;
       settings = read.settings;
       settingProblems = read.problems;
       for (const problem of read.problems) log(`settings: ${problem}`, "warn");
+      return had !== JSON.stringify([settings, settingProblems]);
     }, () => `${Object.keys(settings).length} set`);
   }
-  // When each page, and the code behind it, last changed comes from git
-  async function readCode(tl = null) {
-    scan = await timed(tl, "routes", "Reading the routes", () => scanRepository(repo, { app, readdir }), (s) => `${s.routes.length} pages · ${s.filesScanned} files`);
+  // The pages, from the code alone: all the tree needs, with the saved
+  // sign-ins and pictures (start). No git here, and no browser. False when a
+  // reset began meanwhile, whose own reading it is now
+  async function readTree(tl = null) {
+    const gen = generation;
+    const read = await timed(tl, "routes", "Reading the routes", () => scanRepository(repo, { app, readdir }), (s) => `${s.routes.length} pages · ${s.filesScanned} files`);
+    if (gen !== generation) return false;
+    scan = read;
     // Read again from the new code, its ways tried again
     demoRead = null;
     demoBroken = false;
     demoWays = new Map();
-    const pkg = await Promise.resolve(scan.ctx?.read("package.json")).then(JSON.parse).catch(() => null);
+    const pkg = await Promise.resolve(read.ctx?.read("package.json")).then(JSON.parse).catch(() => null);
+    if (scan !== read) return false;
     runsAsCopy = canCopy(pkg);
     copyable = sketching && runsAsCopy;
     copyFailed = 0;
-    signsIn = sketching && ((scan.routes ?? []).some((r) => /(?:^|\/)(?:log-?in|sign-?in)(?:\/|$)/i.test(r.path)) || Object.keys({ ...pkg?.dependencies }).some((d) => /^(?:@clerk\/|@auth0\/|@supabase\/|firebase$|better-auth$|next-auth$|@convex-dev\/auth$|appwrite$|pocketbase$|@base44\/|@descope\/|@kinde|@stackframe\/|@workos)/.test(d)));
-    const appDir = scan.app ? join(repo, scan.app) : repo;
-    [appName, icon] = await timed(tl, "name", "Reading the app's name and icon", () => Promise.all([readAppName(appDir).catch(() => null), readIcon(appDir, { out }).catch(() => null)]));
-    stillPages = await timed(tl, "redirects", "Finding the pages that can't redirect", () => redirectFree(scan), (s) => `${s.size} pictured with no wait for one`);
-    codeGuesses = await timed(tl, "addresses", "Finding addresses for pattern pages", () => addressesInCode(scan), (g) => `${g.size} with one in the code`);
-    let read;
-    [read, firstCommitDate] = await timed(tl, "git", "Reading git history (last change, code behind)",
-      () => Promise.all([readChanges(scan), readFirstCommitDate(repo)]),
-      ([c]) => `${c.pages.size} pages dated · ${c.behind.size} with code behind · ${c.shared.size} with shared code${c.failed ? " · git too slow, read again in the background" : ""}`);
-    // Git too slow or failing: the dates the garden had stay until a read
-    // with longer to finish lands
-    datesFailed = !!read.failed;
-    if (!datesFailed || !changes) changes = read;
-    if (datesFailed) datesAgain();
+    signsIn = sketching && ((read.routes ?? []).some((r) => /(?:^|\/)(?:log-?in|sign-?in)(?:\/|$)/i.test(r.path)) || Object.keys({ ...pkg?.dependencies }).some((d) => /^(?:@clerk\/|@auth0\/|@supabase\/|firebase$|better-auth$|next-auth$|@convex-dev\/auth$|appwrite$|pocketbase$|@base44\/|@descope\/|@kinde|@stackframe\/|@workos)/.test(d)));
+    return true;
+  }
+  // What else the code says, read once the tree is out and all at once: the
+  // app's name and icon, the pages that can't redirect, addresses for pattern
+  // pages, the settings, and from git when each page, and the code behind it,
+  // last changed. Each lands on the graph by itself, published when the graph
+  // says something else for it; one that fails is logged and the rest go on.
+  // One read for code since read again, or before a reset, is dropped
+  const datesPrint = (c) => JSON.stringify([[...(c?.pages ?? [])], [...(c?.behind ?? [])]]);
+  function readFacts(tl = null) {
+    const of = scan, gen = generation;
+    const live = () => of === scan && gen === generation;
+    const land = (redraw) => { if (redraw && graph && !closed && live()) { build(); publish(); } };
+    const fact = (id, reading) => reading.then(land, (error) => log(`${id}: ${String(error?.message ?? error).split("\n")[0]}`, "warn"));
+    const appDir = of.app ? join(repo, of.app) : repo;
+    const landDates = (read) => {
+      if (!live()) return read;
+      const had = datesPrint(changes);
+      // Git too slow or failing: the dates the garden had stay until a read
+      // with longer to finish lands
+      datesFailed = !!read.failed;
+      if (!datesFailed || !changes) changes = read;
+      if (datesFailed) datesAgain();
+      land(had !== datesPrint(changes));
+      return read;
+    };
+    const landFirstDate = (date) => {
+      if (!live() || !date || date === firstCommitDate) return;
+      firstCommitDate = date;
+      land(true);
+    };
+    const run = Promise.all([
+      fact("name", timed(tl, "name", "Reading the app's name and icon", () => Promise.all([readAppName(appDir).catch(() => null), readIcon(appDir, { out }).catch(() => null)])).then(([named, drawn]) => {
+        if (!live()) return false;
+        const redraw = named !== appName || JSON.stringify(drawn) !== JSON.stringify(icon);
+        [appName, icon] = [named, drawn];
+        return redraw;
+      })),
+      fact("redirects", timed(tl, "redirects", "Finding the pages that can't redirect", () => redirectFree(of), (s) => `${s.size} pictured with no wait for one`).then((still) => { if (live()) stillPages = still; return false; })),
+      fact("addresses", timed(tl, "addresses", "Finding addresses for pattern pages", () => addressesInCode(of), (g) => `${g.size} with one in the code`).then((guesses) => { if (live()) codeGuesses = guesses; return false; })),
+      fact("settings", readSettings(tl)),
+      fact("git", timed(tl, "git", "Reading git history (last change, code behind)",
+        () => Promise.all([Promise.resolve(readDates(of)).then(landDates), readFirstCommitDate(repo).then(landFirstDate)]),
+        ([c]) => `${c.pages.size} pages dated · ${c.behind.size} with code behind · ${c.shared.size} with shared code${c.failed ? " · git too slow, read again in the background" : ""}`).then(() => false)),
+    ]).then(() => {});
+    factsRun = run;
+    return run;
   }
   // The dates read once more after a read that failed, published when they
   // land. One at a time: one that finishes for code read since is dropped,
-  // and the read starts again for the new code if that failed too
+  // and the read starts again for the new code if that failed too. A picture
+  // judged current with no dates may be older than its page's code: a pass
+  // follows
   let datesFailed = false, datesReading = null;
   function datesAgain() {
     if (datesReading || closed) return;
     const forScan = scan;
-    datesReading = readChanges(forScan, { timeoutMs: DATES_AGAIN_MS }).then((read) => {
+    datesReading = Promise.resolve(readDates(forScan, { timeoutMs: DATES_AGAIN_MS })).then((read) => {
       datesReading = null;
       if (closed) return;
       if (forScan !== scan) { if (datesFailed) datesAgain(); return; }
       if (read.failed) { log("git: too slow to date the pages, even with 30 s", "warn"); return; }
       datesFailed = false;
       changes = read;
-      if (graph) { build(); publish(); }
-    });
+      if (graph) { build(); publish(); schedulePictures(0); }
+    }, (error) => { datesReading = null; log(`git: ${String(error?.message ?? error).split("\n")[0]}`, "warn"); });
   }
 
-  async function start(tl = timeline) {
+  async function start(tl = timeline, tree = treeRun) {
     log(STAGES.code);
     onStage(STAGES.code);
     stage = STAGES.code;
     const gen = generation;
+    // A reset began meanwhile: this start's tree is the one that grows now
+    // (begin hands it on where the reset hasn't started again yet)
+    const dropped = () => { if (treeRun !== tree) tree.resolve(treeRun.promise); return graph; };
+    // Beside the scan, which takes the time: the saved sign-ins, so no
+    // journey with one is ever drawn as needing it (signinOf in
+    // src/pictures.mjs) and none joins later; the saved pictures; and the
+    // addresses the person's browsing gave
     const saved = out && takeOwnPictures ? timed(tl, "saved-pictures", "Reading saved pictures", () => readPictures(out).catch(() => new Map()), (p) => `${p.size} kept`) : null;
-    await readCode(tl);
-    await readJourneys();
+    const journeysRead = readJourneys(), addressesRead = out && takeOwnPictures ? readAddresses() : null;
+    if (!(await readTree(tl))) return dropped();
+    await journeysRead;
     if (out) sweepDemoCopies(out).catch(() => {});
-    // The settings are in the app's folder, which reading the code finds
-    await readSettings(tl);
-    if (saved) { pictures = await saved; noteOpened(); }
-    if (out && takeOwnPictures) addresses = await readAddresses();
-    if (gen !== generation) return graph;
+    const kept = await saved, browsed = await addressesRead;
+    if (gen !== generation) return dropped();
+    if (kept) { pictures = kept; noteOpened(); }
+    if (browsed) addresses = browsed;
     await timed(tl, "draw", "Building the graph", async () => build(), () => `${graph.nodes.length} nodes`);
     expect(pictured);
     step(tl, "tree", "Tree drawn (pages)", { mark: true });
     setStage(null);
+    // The tree is out. The rest lands on it as it is read; the pictures and
+    // the history start now, and wait for what they need of it themselves
+    const facts = readFacts(tl);
     watchSessions();
     schedulePictures(0);
     readHistory();
     watchHistory();
+    tree.resolve(graph);
+    await facts;
     return graph;
   }
 
@@ -464,7 +551,7 @@ export function createGarden({
       try {
         do {
           historyAgain = false;
-          const gen = generation, dir = historyDir();
+          const gen = generation, dir = historyDir(), facts = factsRun;
           const reading = timings ? step(timeline, "history", "Reading the history of changes") : null;
           const parts = reading?.log() ?? null;
           const historyRead = (async () => {
@@ -472,7 +559,10 @@ export function createGarden({
             return timed(parts, "changes", "commits and prompts into changes", () => buildChanges({ app: repo, scan, dir }), (h) => `${h.changes.length} changes`);
           })();
           historyRead.then((h) => reading?.done(`${h.changes.length} changes`), (error) => reading?.done(`failed: ${error.message}`));
-          const [built, date] = await Promise.all([historyRead, firstCommitDate ?? readFirstCommitDate(repo)]);
+          // On the graph no sooner than what else the code says: the first
+          // commit's date is among it, read once
+          const [built] = await Promise.all([historyRead, facts]);
+          const date = firstCommitDate ?? await readFirstCommitDate(repo);
           if (gen !== generation || closed) break;
           await writeChanges(dir, built).catch(() => {});
           // Only a history the graph shows differently goes out
@@ -594,6 +684,12 @@ export function createGarden({
     const sketchTried = new Set();
     const moreSketches = () => sketching && !demoBroken && !!graph && wantedSketches(graph, pictures, { by: standIn?.by }).some((t) => t.url && !sketchTried.has(sketchKey(t.role, t.path)));
     picturing = (async () => {
+      // What a pass judges by is read after the tree (readFacts): the dates
+      // a kept picture is current or stale by, the settings its browser runs
+      // with, the pages it needn't wait at. A pass with none of them would
+      // call every kept picture current. The dates' own time limit bounds it
+      for (let facts = null; facts !== factsRun;) { facts = factsRun; await facts; }
+      if (gone() || !graph) return;
       const baseUrl = await appAddress();
       if (!baseUrl) return;
       const accounts = new Set(graph.roles.filter((r) => r.kind !== "context").map((r) => r.name));
@@ -857,22 +953,32 @@ export function createGarden({
         const update = step(tl, "update", `Changed: ${what}`, { detail: files.slice(0, 3).join(", ") });
         const parts = timings ? update.log() : null;
         log(`changed: ${what}`);
-        if (work.code) { await readCode(parts); taken.clear(); }
-        await readSettings(parts);
+        if (work.code) {
+          // The tree first, as when the garden began: then what else the
+          // code says, each published when the graph says something else
+          const read = await readTree(parts);
+          // A reset meanwhile grows its own garden
+          if (!read || gen !== generation) { update.done("dropped: a reset began"); break; }
+          taken.clear();
+          const had = new Set(graph?.nodes.map((n) => n.id));
+          await timed(parts, "draw", "Building the graph", async () => build());
+          // A page just written is pictured next: it waits for that to be shown
+          expect((p) => pictured(p) && !had.has(p.id));
+          publish();
+          await readFacts(parts);
+          if (gen !== generation) { update.done("dropped: a reset began"); break; }
+          // The change may have fixed a page that failed
+          retryFailed();
+        } else {
+          await readSettings(parts);
+          if (gen !== generation) { update.done("dropped: a reset began"); break; }
+          await timed(parts, "draw", "Building the graph", async () => build());
+          publish();
+        }
         // A request the guard dropped from a page may be let through now
         const read = work.settings && readMatcher(settings.reads);
         for (const [key, p] of read ? pictures : []) if (p.dropped?.some((d) => { const [method, path] = d.split(" "); return path.startsWith("/") && read(method, path); })) allowed.push(key);
-        // A reset meanwhile grows its own garden
-        if (gen !== generation) { update.done("dropped: a reset began"); break; }
-        const had = new Set(graph?.nodes.map((n) => n.id));
-        await timed(parts, "draw", "Building the graph", async () => build());
-        if (gen !== generation) { update.done("dropped: a reset began"); break; }
-        // A page just written is pictured next: it waits for that to be shown
-        if (work.code) expect((p) => pictured(p) && !had.has(p.id));
-        // The change may have fixed a page that failed
-        if (work.code) retryFailed();
         update.done(`${files.slice(0, 3).join(", ")}${files.length > 3 ? ` and ${files.length - 3} more` : ""}: garden read again`);
-        publish();
         if (allowed.length) retakePages(allowed);
         if (work.code) { schedulePictures(pictureDelayMs); readHistory(); }
       }
@@ -1102,6 +1208,14 @@ export function createGarden({
 
   return {
     start() { return !started || failed ? begin() : started; },
+    // A graph to paint from before the code is read: this app's name, a
+    // visitor's journey and no pages. No I/O; name is every later graph's
+    get shell() { return { ...buildGraph({ repoName: name, scan: { routes: [], roles: [{ name: "guest", kind: "account" }] }, configRoles }), shell: true }; },
+    // The first graph from the code, once it is published: every journey's
+    // pages, with the saved sign-ins and pictures. start() goes on to what
+    // else the code says. Starts the garden if nothing has. Rejects when the
+    // code can't be read
+    treeDone() { if (!started || failed) begin(); return treeRun.promise; },
     // Why the last start failed, in one line, or null
     get failure() { return failed ? String(failed.message ?? failed).split("\n")[0] : null; },
     seenPath,
@@ -1164,7 +1278,11 @@ export function createGarden({
     // The history of changes as last built, and the build under way, for the
     // CLI's saved file and for tests
     get history() { return history; },
-    historyDone: () => historyRun ?? Promise.resolve(history),
+    // Waits for the tree, which starts the read: never null while one is due
+    historyDone: async () => {
+      for (let tree = null; tree !== treeRun;) { tree = treeRun; await tree.promise.catch(() => {}); }
+      return historyRun ?? history;
+    },
     // Each page's own, read when one is asked for (page-history.mjs)
     pageHistories,
     // Settles once a history build under way has stopped writing to out

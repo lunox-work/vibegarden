@@ -184,12 +184,14 @@ export async function startProxy({ dir = process.cwd(), url = null, port = 5199,
   say(`Your app, through the same address: ${address} → ${target.origin}`);
   return {
     address, target, host,
-    close: () => new Promise((done) => {
+    // Settled once the host's work in flight has ended too (host.close)
+    close: async () => {
       clearInterval(health);
-      host.close();
-      server.close(() => done());
+      const ended = host.close();
+      const shut = new Promise((done) => { server.close(() => done()); });
       server.closeAllConnections?.();
       for (const socket of sockets) socket.destroy();
-    }),
+      await Promise.all([ended, shut]);
+    },
   };
 }

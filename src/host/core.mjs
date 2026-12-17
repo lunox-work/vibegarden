@@ -55,7 +55,9 @@ const TYPES = { ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg"
 // when a page's Edit page opens, never carried by a snapshot
 const PARTS_FILE = /\.parts\.json$/;
 const typeOf = (file) => (PARTS_FILE.test(file) ? "application/json; charset=utf-8" : TYPES[extname(file).toLowerCase()]);
-const HEARTBEAT_MS = 25000;
+// How often every open stream hears from the host, with nothing else to
+// say: the viewer tells a quiet garden from one it has lost touch with
+const BEAT_MS = 5000;
 
 import { isLoopbackAddress, isLoopbackHost } from "./forward.mjs";
 export { isLoopbackAddress, isLoopbackHost };
@@ -90,7 +92,7 @@ export { appLocation } from "../suite-paths.mjs";
 
 
 export function createHost({
-  repo, app = null, out, garden = null, batchMs = 50,
+  repo, app = null, out, garden = null, batchMs = 50, beatMs = BEAT_MS,
   agentOptions = process.env.VIBEGARDEN_AGENTS === "1" ? {} : null, appUrl, preview = false, openSignin = undefined, signinOpens = undefined,
 } = {}) {
   // Its own pictures only of an app on this machine: never in a builder's preview
@@ -122,7 +124,7 @@ export function createHost({
     push: () => tellCompared(),
     ready: () => garden.leafed && !garden.picturing, log: logs.visual,
   }) : null;
-  const tellCompared = () => { for (const s of streams) s.write(`data: ${JSON.stringify({ stage: garden.stage, notice, ...comparing() })}\n\n`); };
+  const tellCompared = () => { for (const s of streams) s.write(`data: ${JSON.stringify({ stage: garden.stage, notice: said(), ...comparing() })}\n\n`); };
   // The history, in the background: the newest changes beside the tree's
   // pictures, the rest once it has its leaves (visual-history.mjs), and again
   // as pages, journeys or the list of changes do. Every change's pages
@@ -170,10 +172,24 @@ export function createHost({
   };
   const logicEnabled = () => Boolean(logic && garden.state?.settings?.behavior?.length);
   const agents = agentOptions && !preview ? createAgentActions({ repo, app, out, garden, ...agentOptions }) : null;
-  const started = garden.start();
-  started.catch(() => {});
   const streams = new Set();
   let notice = preview ? PREVIEW_NOTICE : null;
+  // The garden's page when the app couldn't be read: why, and what tries again
+  const pageFailed = () => (garden.failure ? `Vibegarden couldn't read the app: ${garden.failure.replace(/[.\s]+$/, "")}. Save a file in the app or reload this page to try again.` : TEXT.failed[1]);
+  // The line every open page shows in its footer. A start that failed, with
+  // no tree to show, says so there: a page that opened on the shell hears
+  // why nothing grew. It goes when a graph arrives
+  const said = () => (!garden.graph && garden.failure ? pageFailed() : notice);
+  // The line alone, to every open page: it keeps its tree
+  const tell = () => { for (const s of streams) s.write(`data: ${JSON.stringify({ stage: garden.stage, notice: said() })}\n\n`); };
+  // The garden is asked to start and never waited for: the page and the
+  // stream answer at once (page, hello). A start that fails is said on
+  // every open stream
+  let watched = null;
+  const begin = () => {
+    const run = garden.start();
+    if (run !== watched) { watched = run; Promise.resolve(run).catch(() => { if (!closed) tell(); }); }
+  };
 
   // File events arrive in bursts (a save, a checkout): passed on together
   let batch = new Set(), timer = null;
@@ -195,20 +211,31 @@ export function createHost({
     return Promise.race([first, garden.start()]).finally(unsubscribe);
   }
 
-  let traffic = null, trafficWatcher = null, closed = false;
+  // The first graph, whenever it comes: a start that failed is not tried
+  // again from here
+  const graphArrives = () => (garden.graph ? Promise.resolve(garden.graph) : new Promise((done) => {
+    let off = null;
+    off = garden.subscribe((snapshot) => { if (snapshot.graph) { off?.(); done(snapshot.graph); } });
+    if (garden.graph) off?.();
+  }));
+
+  // The measured traffic is read once the tree says which app it is of. No
+  // page waits for it: one drawn before it was read gets it on the stream
+  let traffic = null, trafficWatcher = null, closed = false, closing = null;
+  begin();
   const trafficReady = out ? (async () => {
-    await firstGraph();
+    await graphArrives();
     const file = await trafficPath(out, repo, garden.state.scan?.app ?? app);
     if (closed) return;
     trafficWatcher = watchTraffic(file, (summary) => {
       traffic = summary;
-      for (const stream of streams) stream.write(`data: ${JSON.stringify({ stage: garden.stage, notice, traffic })}\n\n`);
+      for (const stream of streams) stream.write(`data: ${JSON.stringify({ stage: garden.stage, notice: said(), traffic })}\n\n`);
     });
     await trafficWatcher.ready;
   })().catch(() => {}) : Promise.resolve();
   // Working on Vibegarden itself (dev.mjs): pages carry the viewer code's
   // fingerprint, and a save that changes it tells every open page
-  const dev = working ? watchViewer((id) => { for (const s of streams) s.write(`data: ${JSON.stringify({ stage: garden.stage, notice, dev: id })}\n\n`); }) : null;
+  const dev = working ? watchViewer((id) => { for (const s of streams) s.write(`data: ${JSON.stringify({ stage: garden.stage, notice: said(), dev: id })}\n\n`); }) : null;
   // And the Dev panel: its actions (dev-tools.mjs), with every snapshot
   // carrying when each stage began and ended
   // The token too: a restarted host (the lab after an engine edit) has a new
@@ -282,7 +309,7 @@ export function createHost({
   const PARTS_MAX = 2 * 1024 * 1024, MEND_MAX = 16 * 1024;
   // A fallen branch mended from the garden (mend.mjs): never in a
   // builder's preview, which has no window to open on this machine
-  const mend = preview ? null : createMend({ repo, garden, openSignin, push: () => { for (const s of streams) s.write(`data: ${JSON.stringify({ stage: garden.stage, notice, mend: mend.state })}\n\n`); }, log: signins });
+  const mend = preview ? null : createMend({ repo, garden, openSignin, push: () => { for (const s of streams) s.write(`data: ${JSON.stringify({ stage: garden.stage, notice: said(), mend: mend.state })}\n\n`); }, log: signins });
   // This browser's own sign-in (take.mjs): never in a builder's preview,
   // whose visitors aren't the person at this machine
   const take = preview || process.env.VIBEGARDEN_BORROW === "0" ? null : createTake({ repo, garden, opens: signinOpens, log: signins });
@@ -309,11 +336,21 @@ export function createHost({
     return text;
   };
   const eventOf = (s, sent = null) => {
-    const rest = JSON.stringify({ seq: s.seq, stage: s.stage, notice, picturing: s.picturing ?? null, ...(traffic ? { traffic } : {}), ...(dev ? { dev: dev.id } : {}), ...(mend?.state ? { mend: mend.state } : {}), ...(visual ? comparing() : {}), ...tokens(), ...timings() });
-    if (sent && sent.has && sent.graph === s.graph) return `data: ${rest}\n\n`;
+    const rest = JSON.stringify({ seq: s.seq, stage: s.stage, notice: said(), picturing: s.picturing ?? null, ...(traffic ? { traffic } : {}), ...(dev ? { dev: dev.id } : {}), ...(mend?.state ? { mend: mend.state } : {}), ...(visual ? comparing() : {}), ...tokens(), ...timings() });
+    // No graph yet (a start that failed says so with none): the line alone
+    if (!s.graph || (sent && sent.has && sent.graph === s.graph)) return `data: ${rest}\n\n`;
     if (sent) { sent.has = true; sent.graph = s.graph; }
     return `data: {"graph":${textOf(s.graph)},${rest.slice(1)}\n\n`;
   };
+  // A stream's first message, written as it opens. The garden's own first
+  // snapshot comes only with a graph (subscribe), and a page drawn from the
+  // shell is waiting to hear what the garden is doing: the stage, the
+  // notice, and what a page left open through a restart needs anew
+  const hello = () => `data: ${JSON.stringify({ stage: garden.stage ?? null, notice: said(), ...(traffic ? { traffic } : {}), ...(dev ? { dev: dev.id } : {}), ...tokens(), ...timings() })}\n\n`;
+  // And every beatMs after, so a stream with nothing to say isn't taken for
+  // one that has gone
+  let beats = 0;
+  const beatOf = () => `data: ${JSON.stringify({ stage: garden.stage ?? null, notice: said(), beat: ++beats })}\n\n`;
 
   function route({ method, path, host, address }) {
     if (path !== BASE && !path.startsWith(BASE + "/")) return null;
@@ -356,7 +393,20 @@ export function createHost({
     if (!at) return null;
     try { const u = new URL(at); return u.port || (u.protocol === "https:" ? "443" : "80"); } catch { return null; }
   };
-  const page = async () => renderHtml((await Promise.all([firstGraph(), trafficReady]))[0], {
+  // The graph a page is drawn from, at once: the garden's, else its shell
+  // (the app's name, Visitor, no pages) while the code is read, and the
+  // stream brings the tree. A start known to have failed is tried again and
+  // waited for, so the page says why when it fails again. Only a garden
+  // with no shell waits for its first graph
+  function pageGraph() {
+    if (garden.graph) return garden.graph;
+    if (garden.failure) return firstGraph();
+    const { shell } = garden;
+    if (!shell) return firstGraph();
+    begin();
+    return shell;
+  }
+  const page = async () => renderHtml(await pageGraph(), {
     traffic, live: { events: `${BASE}/events`, media: `${BASE}/media/`, ...(garden.pageHistories ? { history: `${BASE}/history` } : {}), ...(logic ? { logic: { url: `${BASE}/logic`, ...(logicEnabled() ? { token: logic.token } : {}) } } : {}), ...(visual ? { visual: { url: `${BASE}/visual`, token: visual.token, comparisons: comparisons() } } : {}), ...(frames ? { frame: `${BASE}/frame`, parts: `${BASE}/parts` } : {}), ...(agents ? { agents: { url: `${BASE}/agent`, token: agents.token } } : {}), ...(mend ? { mend: { url: `${BASE}/mend/`, token: mend.token, header: MEND_HEADER } } : {}), ...(take ? { take: { url: `${BASE}/signin/`, token: take.token, header: TAKE_HEADER, appPort: await appPort() } } : {}), ...(dev ? { dev: dev.id } : {}), ...(devTools ? { devTools: { url: `${BASE}/dev/`, token: devTools.token, header: DEV_HEADER } } : {}) },
   });
   // Answers at once, even while the garden is still growing
@@ -374,9 +424,6 @@ export function createHost({
   let bubbleScript = null;
   const agentHeaders = { "referrer-policy": "no-referrer", "x-content-type-options": "nosniff" };
   const TEXT = { failed: [500, "Vibegarden couldn't read the app."], refused: [403, "Vibegarden answers only on this machine, at localhost."], "not-allowed": [405, "Vibegarden only shows the garden here."], missing: [404, "Not found."] };
-
-  // The garden's page when the app couldn't be read: why, and what tries again
-  const pageFailed = () => (garden.failure ? `Vibegarden couldn't read the app: ${garden.failure.replace(/[.\s]+$/, "")}. Save a file in the app or reload this page to try again.` : TEXT.failed[1]);
 
   // A page of the garden, or the bubble on one of the app's, was asked for
   // at this address: the app answers there, so its pictures can be taken.
@@ -476,8 +523,9 @@ export function createHost({
     res.writeHead(200, { "content-type": type, "cache-control": "no-store", connection: "keep-alive", "x-accel-buffering": "no" });
     res.write("retry: 2000\n\n");
     const sent = {};
+    if (!garden.graph) res.write(hello());
     const off = garden.subscribe((snapshot) => res.write(eventOf(snapshot, sent)));
-    const beat = setInterval(() => res.write(": still here\n\n"), HEARTBEAT_MS);
+    const beat = setInterval(() => res.write(beatOf()), beatMs);
     const stream = {
       write: (text) => res.write(text),
       close: () => { off(); clearInterval(beat); streams.delete(stream); res.end(); },
@@ -570,8 +618,9 @@ export function createHost({
         const write = (text) => controller.enqueue(encoder.encode(text));
         write("retry: 2000\n\n");
         const sent = {};
+        if (!garden.graph) write(hello());
         const off = garden.subscribe((snapshot) => write(eventOf(snapshot, sent)));
-        const beat = setInterval(() => write(": still here\n\n"), HEARTBEAT_MS);
+        const beat = setInterval(() => write(beatOf()), beatMs);
         const close = () => { cleanup(); controller.close(); };
         const stream = { write, close };
         cleanup = () => {
@@ -607,9 +656,14 @@ export function createHost({
       if (text === notice) return;
       notice = text;
       // No graph: the page keeps its tree and changes only the line
-      for (const s of streams) s.write(`data: ${JSON.stringify({ stage: garden.stage, notice })}\n\n`);
+      tell();
     },
+    // Everything is told to stop at once; the promise settles when the work
+    // in flight has ended (the history's read, a comparison's old versions
+    // and their worktrees, a copy of the app), so a command that exits after
+    // it leaves nothing behind. Never rejects
     close() {
+      if (closing) return closing;
       closed = true;
       trafficWatcher?.close();
       dev?.close();
@@ -618,10 +672,9 @@ export function createHost({
       for (const stream of streams) stream.close();
       agents?.close();
       clearInterval(indexTimer);
-      visual?.close();
-      logic?.close();
+      const ended = [() => visual?.close(), () => logic?.close?.(), () => garden.close()].map((end) => { try { return Promise.resolve(end()); } catch (error) { return Promise.reject(error); } });
       frames?.close();
-      garden.close();
+      return (closing = Promise.allSettled(ended).then(() => {}));
     },
   };
 }

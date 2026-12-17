@@ -4,14 +4,14 @@
 // (VIBEGARDEN_OLD_PACKAGES=0 turns it off). No package's install script ever
 // runs.
 // Spec: docs/specs/2026-12-16-old-packages-design.md
-import { cp, mkdir, readFile, readdir, rm, stat, statfs } from "node:fs/promises";
-import { join } from "node:path";
+import { cp, mkdir, readFile, readdir, rename, rm, stat, statfs, writeFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
 import { digest } from "./change-store.mjs";
 import { onPath, packageManager } from "./init.mjs";
 import { keptProcess } from "./kept-process.mjs";
 import { LOCKFILES } from "./suite-paths.mjs";
 
-const KEEP = 3, FREE = 2e9, LONGEST = 5 * 60_000, AGAIN = 5 * 60_000;
+const KEEP = 3, FREE = 2e9, LONGEST = 5 * 60_000, AGAIN = 5 * 60_000, DAY = 24 * 60 * 60_000;
 const read = (file) => readFile(file).catch(() => null);
 const manifest = async (text) => JSON.parse(String(await text ?? "{}"));
 const wants = (pkg) => [pkg.dependencies, pkg.devDependencies, pkg.optionalDependencies, pkg.peerDependencies, pkg.overrides, pkg.resolutions, pkg.pnpm]
@@ -48,13 +48,58 @@ const UNLIKE = /\bEUSAGE\b|ERR_PNPM_OUTDATED_LOCKFILE|lockfile needs to be updat
 // What a manager reads beside the two
 const BESIDE = [".npmrc", ".yarnrc", ".yarnrc.yml", ".yarn/releases", ".yarn/plugins", ".yarn/patches", "bunfig.toml", "pnpm-workspace.yaml", "patches"];
 
+// Whether a pnpm-workspace.yaml names folders of the app's own: `packages:`
+// with at least one entry. An empty list (`packages: []`, or nothing under
+// it) is an app by itself that only keeps pnpm's settings there
+export function workspaceFolders(text) {
+  const lines = String(text ?? "").split(/\r?\n/), at = lines.findIndex((line) => /^packages\s*:/.test(line));
+  if (at < 0) return false;
+  const bare = (line) => line.replace(/\s+#.*$/, "").trim();
+  const inline = bare(lines[at].replace(/^packages\s*:/, ""));
+  if (inline) return /[^\s[\],]/.test(inline) && !/^(?:null|~)$/.test(inline);
+  for (const line of lines.slice(at + 1)) {
+    if (!line.trim() || /^\s*#/.test(line)) continue;
+    // The next key of the file ends the list; a list may sit at its key's depth
+    if (/^[^\s-]/.test(line)) return false;
+    const item = bare(line);
+    if (/^-\s*\S/.test(item)) return true;
+    // A list in brackets on a line of its own
+    if (item !== "-") return /[^\s[\],]/.test(item);
+  }
+  return false;
+}
+
 const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (error) { return error.code === "EPERM"; } };
 
-export function createPackages(out, { has = onPath } = {}) {
+// start: what runs a manager (a test gives its own)
+export function createPackages(out, { has = onPath, start = keptProcess } = {}) {
   const root = join(out, "packages");
   // key → { dir, users, at, ready }: folders are this process's own, so
   // nobody else's garden uses or removes one
   const sets = new Map(), failed = new Map();
+
+  // The installs that can't succeed however often they are tried (a lockfile
+  // that doesn't match its package.json), kept for a day so the next garden
+  // doesn't pay for each again. Beside the packages folder, where the sweep
+  // below would remove it. One that may work next time is never written
+  const known = join(out, "packages-failed.json");
+  const kept = async () => {
+    const all = await readFile(known, "utf8").then(JSON.parse).catch(() => null);
+    return Object.entries(all && typeof all === "object" && !Array.isArray(all) ? all : {})
+      .filter(([, e]) => typeof e?.reason === "string" && Number.isFinite(e.at) && Date.now() - e.at < DAY);
+  };
+  const recalled = (async () => {
+    for (const [key, { reason, at }] of await kept()) failed.set(key, { error: no(reason), at });
+  })();
+  let saving = Promise.resolve();
+  const remember = (key, error, at) => (saving = saving.then(async () => {
+    // Another garden with the same output folder may have written since
+    const all = { ...Object.fromEntries(await kept()), [key]: { reason: error.message, at } };
+    const part = `${known}.${process.pid}.tmp`;
+    await mkdir(dirname(known), { recursive: true });
+    await writeFile(part, JSON.stringify(all), { mode: 0o600 });
+    await rename(part, known);
+  }).catch(() => {}));
 
   // Those of a garden that has ended
   const swept = (async () => {
@@ -80,7 +125,7 @@ export function createPackages(out, { has = onPath } = {}) {
     }
     const berry = manager === "yarn" && /^__metadata:/m.test(String(lock));
     const { NODE_ENV: _, ...env } = process.env;
-    const { child, exited, end } = keptProcess(manager, INSTALL[berry ? "berry" : manager], {
+    const { child, exited, end } = start(manager, INSTALL[berry ? "berry" : manager], {
       cwd: dir, quiet, heard: true,
       env: { ...env, CI: "1", npm_config_ignore_scripts: "true", YARN_ENABLE_SCRIPTS: "false", YARN_NODE_LINKER: "node-modules" },
     });
@@ -102,9 +147,9 @@ export function createPackages(out, { has = onPath } = {}) {
   // The folder's node_modules as that version had them, until release()
   async function take(from, options) {
     const pkg = await manifest(read(join(from, "package.json")));
-    const workspace = String(await read(join(from, "pnpm-workspace.yaml")) ?? "");
+    const workspace = workspaceFolders(await read(join(from, "pnpm-workspace.yaml")));
     const local = wants(pkg).slice(0, 4).flat().some(([, v]) => /^(?:file|link|portal|workspace):/.test(v));
-    if (pkg.workspaces || /^packages:/m.test(workspace) || local) throw no("This revision’s packages include folders of its own, which can’t be installed apart from it.");
+    if (pkg.workspaces || workspace || local) throw no("This revision’s packages include folders of its own, which can’t be installed apart from it.");
     const locks = [];
     for (const [name, manager] of LOCKFILES) {
       const lock = await read(join(from, name));
@@ -128,6 +173,7 @@ export function createPackages(out, { has = onPath } = {}) {
   async function one(from, pkg, lock, options) {
     const beside = await Promise.all([".npmrc", "pnpm-workspace.yaml"].map((file) => read(join(from, file)).then((b) => String(b ?? ""))));
     const key = digest([lock.name, digest(lock.lock), wants(pkg), beside]).slice(0, 24);
+    await recalled;
     const before = failed.get(key);
     // The index leaves one that failed for a while; a person asking doesn't wait
     if (before && (!before.error.why.retry || (options.quiet && Date.now() - before.at < AGAIN))) throw before.error;
@@ -145,7 +191,11 @@ export function createPackages(out, { has = onPath } = {}) {
     const release = async () => { if (held) { held = false; set.users--; set.at = Date.now(); await trim(KEEP); } };
     try { await set.ready; } catch (error) {
       if (sets.get(key) === set) sets.delete(key);
-      if (error.why) failed.set(key, { error, at: Date.now() });
+      if (error.why) {
+        const at = Date.now();
+        failed.set(key, { error, at });
+        if (error.why.retry === false) await remember(key, error, at);
+      }
       await rm(set.dir, { recursive: true, force: true }).catch(() => {});
       throw error;
     }

@@ -1,6 +1,7 @@
 // Start one version of the app from a detached worktree. The browser only
 // sees its loopback port, and the worktree is removed after the HTML is taken.
-import { execFile } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
+import { rmSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { dirname, join, resolve, sep } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -42,6 +43,8 @@ async function addWorktree(repo, copy, rev) {
 
 export async function comparisonVersions(repo, recipe) {
   if (recipe?.commit && hash.test(recipe.commit)) {
+    // The history read it with the commit (changes.mjs): no git call for it
+    if (typeof recipe.parent === "string" && hash.test(recipe.parent)) return { before: { rev: recipe.parent }, after: { rev: recipe.commit } };
     const parent = await git(repo, "rev-parse", "--verify", `${recipe.commit}^1`).then(({ stdout }) => stdout.trim(), () => null);
     if (parent) return { before: { rev: parent }, after: { rev: recipe.commit } };
     // A shallow copy ends at a commit that has a parent all the same
@@ -174,7 +177,30 @@ export async function sweepCopies(repo, out) {
   for (const name of await readdir(join(out, "prepared")).catch(() => [])) {
     if (!alive(Number(name.split("-")[0]))) await rm(join(out, "prepared", name), { recursive: true, force: true }).catch(() => {});
   }
-  if (swept) await inTurn(repo, () => git(repo, "worktree", "prune")).catch(() => {});
+  // At every start: a garden that was stopped as it removed a version leaves
+  // git listing a worktree whose folder is gone
+  await inTurn(repo, () => git(repo, "worktree", "prune")).catch(() => {});
+}
+
+// The versions checked out now. A process that ends while `git worktree
+// remove` is still going leaves the worktree behind, so what is left is
+// removed as the process exits: there only synchronous code runs. No signal
+// is listened for, which would take away Node's own exit on it
+const live = new Set();
+let onExit = false;
+export function removeLiveWorktrees() {
+  for (const tree of [...live]) {
+    live.delete(tree);
+    try { execFileSync("git", ["-C", tree.repo, "worktree", "remove", "--force", tree.copy], { stdio: "ignore", timeout: 10_000 }); } catch {}
+    try { rmSync(tree.scratch, { recursive: true, force: true }); } catch {}
+    // Where the removal didn't get to it, git forgets a folder that is gone
+    try { execFileSync("git", ["-C", tree.repo, "worktree", "prune"], { stdio: "ignore", timeout: 10_000 }); } catch {}
+  }
+}
+function keepLive(tree) {
+  live.add(tree);
+  if (!onExit) { onExit = true; process.on("exit", removeLiveWorktrees); }
+  return tree;
 }
 
 function devArgs(manager, framework, host, port, more) {
@@ -198,7 +224,7 @@ export async function withChangeTree({ repo, app, out, version, signal, lane = n
     await rm(scratch, { recursive: true, force: true });
     await mkdir(scratch);
   }
-  const copy = join(scratch, "app");
+  const copy = join(scratch, "app"), tree = keepLive({ repo, copy, scratch });
   try {
     signal.throwIfAborted();
     await addWorktree(repo, copy, version.rev)
@@ -213,6 +239,7 @@ export async function withChangeTree({ repo, app, out, version, signal, lane = n
     row.phase("removing its files");
     await inTurn(repo, () => git(repo, "worktree", "remove", "--force", copy)).catch(() => {});
     await rm(scratch, { recursive: true, force: true });
+    live.delete(tree);
   }
 }
 

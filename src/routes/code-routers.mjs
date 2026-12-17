@@ -133,12 +133,31 @@ async function pathNames({ files, read, parse }) {
 }
 
 const PREFILTER = /<Route\b|createBrowserRouter|createHashRouter|createMemoryRouter|useRoutes|createRouter|RouteObject|RouteRecordRaw|\broutes\s*[:=]/;
+const PARSED = /\.[cm]?[jt]sx?$/;
+const isRouteTag = (el) => /(?:^|\.)Route$/.test(el.tagName.getText());
+// A route that hands the rest of the address to the component it renders
+// (React Router's descendant routes): path="settings/*", path="*"
+const isSplat = (path) => path === "*" || path.endsWith("/*");
+// How far a mounted component is followed through what it renders, and how
+// deep one mount may sit inside another
+const REACH_DEPTH = 3, REACH_FILES = 150, MOUNT_DEPTH = 6;
+const SHOWS = ["element", "Component", "component"];
+const prop = (obj, name) => obj.properties.find((p) => (ts.isPropertyAssignment(p) || ts.isShorthandPropertyAssignment(p) || ts.isMethodDeclaration(p)) && p.name?.getText() === name);
+// A layout with no path of its own: { Component: Shell, children: [ … ] }
+const isLayout = (el) => ts.isObjectLiteralExpression(el) && !!prop(el, "children") && ["element", "Component", "component", "loader", "errorElement", "ErrorBoundary", "lazy"].some((k) => prop(el, k));
+const isRouteObject = (el) => isLayout(el) || ts.isObjectLiteralExpression(el) && (prop(el, "path") || prop(el, "index")) && ["element", "Component", "component", "children", "lazy", "name", "redirect", "loader"].some((k) => prop(el, k));
+const attr = (el, name) => el.attributes.properties.find((a) => ts.isJsxAttribute(a) && a.name.getText() === name);
+
 export const routerCode = {
   name: "router-code",
   async read({ files, read, parse, has, aliases }) {
-    const routes = [], named = await pathNames({ files, read, parse });
+    const routes = [], named = await pathNames({ files, read, parse }), all = sources(files);
     const textOf = (node) => text(node) ?? named.get(node ? node.getText().replace(/\s/g, "") : "") ?? null;
-    for (const file of sources(files)) {
+    const attrText = (a) => (!a?.initializer ? null : text(a.initializer) ?? (ts.isJsxExpression(a.initializer) ? textOf(a.initializer.expression) : null));
+    // Each file's routes as it declares them, from "/", and the components
+    // it mounts under a path ending in /*
+    const local = new Map();
+    for (const file of all) {
       const content = await read(file);
       // Base44 lists its pages in pages.config.js, each at its own name:
       // export const PAGES = { "Dashboard": Dashboard, … }
@@ -150,16 +169,21 @@ export const routerCode = {
         continue;
       }
       if (!content || !PREFILTER.test(content)) continue;
-      const source = await parse(file), imports = importsOf(source);
+      const source = await parse(file), imports = importsOf(source), mine = { routes: [], mounts: [] };
       // layouts: the components of the routes it sits inside, which show
       // round it on the page (a header, a sidebar)
-      const add = (path, node, component, layouts = [], redirect = null) => {
+      const add = (path, node, component, layouts = [], redirect = null, mount = null) => {
         const clean = cleanRoutePath(path);
-        if (clean != null) routes.push({ path: joinPath(clean), file, line: lineOf(source, node), kind: "router-code", component, ...(layouts.length ? { layouts } : {}), ...(redirect !== null ? { redirect } : {}) });
+        if (clean != null) mine.routes.push({ path: clean, line: lineOf(source, node), component, layouts, redirect, mount });
+      };
+      // written: the path as the route spells it; own: where that is
+      const mountOf = (written, own, component, layouts, redirect) => {
+        if (written == null || !isSplat(written) || !component || redirect !== null) return null;
+        const mount = { base: own.replace(/\/?\*$/, "") || "/", component, layouts, targets: [] };
+        mine.mounts.push(mount);
+        return mount;
       };
       const childPath = (base, path) => (path.startsWith("/") ? path : joinPath(base, path));
-      const attr = (el, name) => el.attributes.properties.find((a) => ts.isJsxAttribute(a) && a.name.getText() === name);
-      const attrText = (a) => (!a?.initializer ? null : text(a.initializer) ?? (ts.isJsxExpression(a.initializer) ? textOf(a.initializer.expression) : null));
       function jsxRoute(el, children, base, layouts) {
         const path = attrText(attr(el, "path")), index = !!attr(el, "index");
         const own = path != null ? childPath(base, path) : base;
@@ -168,15 +192,12 @@ export const routerCode = {
         // Wouter's <Route path="/old"><Redirect to="/new" /></Route>
         const held = !element && !shown ? children.filter((c) => !(ts.isJsxText(c) && !c.text.trim())) : [];
         const redirect = redirectTo(element) ?? (held.length === 1 ? redirectTo(held[0]) : null) ?? (!element && !shown ? redirectOnly(attr(el, "loader")?.initializer?.expression) : null);
-        if (path != null || index) add(own, el, component, layouts, redirect);
+        const mount = mountOf(path, own, component, layouts, redirect);
+        if (path != null || index) add(own, el, component, layouts, redirect, mount);
         // A route with children is their layout, with a path or without
         const inside = component && children.length ? [...layouts, component] : layouts;
         for (const child of children) visit(child, own, inside);
       }
-      const prop = (obj, name) => obj.properties.find((p) => (ts.isPropertyAssignment(p) || ts.isShorthandPropertyAssignment(p) || ts.isMethodDeclaration(p)) && p.name?.getText() === name);
-      // A layout with no path of its own: { Component: Shell, children: [ … ] }
-      const isLayout = (el) => ts.isObjectLiteralExpression(el) && !!prop(el, "children") && ["element", "Component", "component", "loader", "errorElement", "ErrorBoundary", "lazy"].some((k) => prop(el, k));
-      const isRouteObject = (el) => isLayout(el) || ts.isObjectLiteralExpression(el) && (prop(el, "path") || prop(el, "index")) && ["element", "Component", "component", "children", "lazy", "name", "redirect", "loader"].some((k) => prop(el, k));
       function objectRoutes(array, base, layouts = []) {
         for (const el of array.elements) {
           if (!isRouteObject(el)) continue;
@@ -188,18 +209,117 @@ export const routerCode = {
           const value = (name) => { const p = prop(el, name); return p && ts.isPropertyAssignment(p) ? p.initializer : p && ts.isMethodDeclaration(p) ? p : null; };
           const children = prop(el, "children");
           const redirect = redirectTo(value("element")) ?? (value("redirect") && !target ? text(value("redirect")) ?? "" : null) ?? (!target ? redirectOnly(value("loader")) ?? redirectOnly(value("beforeEnter")) : null);
-          if (path != null || index) add(own, el, component, layouts, redirect);
+          const mount = mountOf(path, own, component, layouts, redirect);
+          if (path != null || index) add(own, el, component, layouts, redirect, mount);
           if (children && ts.isPropertyAssignment(children) && ts.isArrayLiteralExpression(children.initializer)) objectRoutes(children.initializer, own, component ? [...layouts, component] : layouts);
         }
       }
       function visit(node, base, layouts = []) {
-        if (ts.isJsxElement(node) && /(?:^|\.)Route$/.test(node.openingElement.tagName.getText())) return jsxRoute(node.openingElement, node.children, base, layouts);
-        if (ts.isJsxSelfClosingElement(node) && /(?:^|\.)Route$/.test(node.tagName.getText())) return jsxRoute(node, [], base, layouts);
+        if (ts.isJsxElement(node) && isRouteTag(node.openingElement)) return jsxRoute(node.openingElement, node.children, base, layouts);
+        if (ts.isJsxSelfClosingElement(node) && isRouteTag(node)) return jsxRoute(node, [], base, layouts);
         if (ts.isArrayLiteralExpression(node) && node.elements.some(isRouteObject)) return objectRoutes(node, base, layouts);
         ts.forEachChild(node, (child) => visit(child, base, layouts));
       }
       visit(source, "/");
+      if (mine.routes.length || mine.mounts.length) local.set(file, mine);
     }
+
+    // The files one file's code names. rendered: as a tag outside every
+    // route, so shown wherever the file is. outside: anywhere but as the
+    // component of a route ending in /*
+    const uses = new Map();
+    async function usesOf(file) {
+      if (uses.has(file)) return uses.get(file);
+      const found = { rendered: new Set(), outside: new Set() };
+      uses.set(file, found);
+      const source = PARSED.test(file) ? await parse(file) : null;
+      if (!source) return found;
+      const imports = importsOf(source);
+      const fileOf = (spec) => (spec ? resolveImport(file, spec, has, aliases) : null);
+      const note = (hit, where, tag) => { if (!hit || hit === file) return; if (where !== "splat") found.outside.add(hit); if (tag && !where) found.rendered.add(hit); };
+      // where: null outside every route, else the kind of route whose component this is
+      (function walk(node, where) {
+        if (ts.isImportDeclaration(node)) return;
+        if (ts.isExportDeclaration(node)) return void (node.moduleSpecifier && note(fileOf(text(node.moduleSpecifier)), where));
+        if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && lazyModule(node.initializer)) return;
+        if (ts.isPropertyAccessExpression(node)) return walk(node.expression, where);
+        if (ts.isPropertyAssignment(node)) return walk(node.initializer, where);
+        if (ts.isJsxAttribute(node)) return void (node.initializer && walk(node.initializer, where));
+        const el = ts.isJsxElement(node) ? node.openingElement : ts.isJsxSelfClosingElement(node) ? node : null;
+        if (el && isRouteTag(el)) {
+          const path = attrText(attr(el, "path")), kind = path != null && isSplat(path) ? "splat" : "route";
+          for (const a of el.attributes.properties) if (ts.isJsxAttribute(a) && a.initializer) walk(a.initializer, SHOWS.includes(a.name.getText()) ? kind : where);
+          if (ts.isJsxElement(node)) for (const child of node.children) walk(child, where);
+          return;
+        }
+        if (ts.isObjectLiteralExpression(node) && isRouteObject(node)) {
+          const at = prop(node, "path"), path = at && ts.isPropertyAssignment(at) ? textOf(at.initializer) : null, kind = path != null && isSplat(path) ? "splat" : "route";
+          for (const p of node.properties) {
+            const inside = [...SHOWS, "lazy"].includes(p.name?.getText()) ? kind : where;
+            if (ts.isShorthandPropertyAssignment(p)) walk(p.name, inside);
+            else ts.forEachChild(p, (child) => { if (child !== p.name) walk(child, inside); });
+          }
+          return;
+        }
+        if (el) note(fileOf(imports.get(el.tagName.getText())), where, true);
+        else if (ts.isIdentifier(node)) note(fileOf(imports.get(node.text)), where);
+        else if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword) note(fileOf(text(node.arguments[0])), where);
+        ts.forEachChild(node, (child) => walk(child, where));
+      })(source, null);
+      return found;
+    }
+    // A mounted component and what it renders, a few files deep: where its
+    // own <Routes> may be declared
+    async function reachOf(component) {
+      const seen = new Set([component]);
+      let level = [component];
+      for (let depth = 0; depth < REACH_DEPTH && level.length; depth++) {
+        const next = [];
+        for (const file of level) for (const hit of (await usesOf(file)).rendered) if (!seen.has(hit) && seen.size < REACH_FILES) { seen.add(hit); next.push(hit); }
+        level = next;
+      }
+      return seen;
+    }
+    const reached = new Set();
+    for (const [file, mine] of local) for (const mount of mine.mounts) {
+      const reach = await reachOf(mount.component);
+      for (const hit of reach) reached.add(hit);
+      mount.targets = [...reach].filter((hit) => hit !== file && local.has(hit));
+    }
+    // Whether a file's routes are at the root too: no mount reaches it, or
+    // something at the root names it outside a route ending in /*
+    const atRoot = new Map();
+    async function rootToo(file, trail = []) {
+      if (!reached.has(file)) return true;
+      if (atRoot.has(file)) return atRoot.get(file);
+      if (trail.includes(file)) return false;
+      const stem = posix.basename(file).replace(/\.[^.]+$/, ""), name = stem === "index" ? posix.basename(posix.dirname(file)) : stem;
+      let yes = false;
+      for (const other of all) {
+        if (other === file || !(await read(other))?.includes(name) || !(await usesOf(other)).outside.has(file)) continue;
+        if (await rootToo(other, [...trail, file])) { yes = true; break; }
+      }
+      // A no found part-way round a loop of files is not the last word
+      if (yes || !trail.length) atRoot.set(file, yes);
+      return yes;
+    }
+    const emitted = new Set();
+    function emit(file, base, around, chain) {
+      const key = `${file}\0${base}`;
+      if (emitted.has(key) || chain.length > MOUNT_DEPTH) return;
+      emitted.add(key);
+      const mine = local.get(file);
+      for (const r of mine.routes) {
+        // The mounted component's own routes stand for a path ending in /*
+        if (r.mount?.targets.length) continue;
+        const layouts = [...around, ...r.layouts];
+        routes.push({ path: joinPath(base, r.path), file, line: r.line, kind: "router-code", component: r.component, ...(layouts.length ? { layouts } : {}), ...(r.redirect !== null ? { redirect: r.redirect } : {}) });
+      }
+      for (const mount of mine.mounts) for (const target of mount.targets) {
+        if (!chain.includes(target)) emit(target, joinPath(base, mount.base), [...around, ...mount.layouts, ...(mount.component !== target ? [mount.component] : [])], [...chain, file]);
+      }
+    }
+    for (const file of local.keys()) if (await rootToo(file)) emit(file, "/", [], []);
     return routes;
   },
 };
@@ -265,11 +385,12 @@ export const reactRouterFramework = {
 
 // TanStack Router file routes: the id passed to createFileRoute (or
 // getRouteApi) names folders, not only the address: "(group)" and "_layout"
-// segments add no path, "posts_" opts out of nesting, and "$id" is a parameter
+// segments add no path, "posts_" opts out of nesting, "$id" is a parameter,
+// and so is "{$id}" with fixed text beside it in its segment
 const FILE_ROUTE = /^(?:create(?:Lazy)?FileRoute|getRouteApi)$/;
 function fileRoutePath(id) {
   const parts = id.split("/").filter((p) => p && !/^\(.*\)$/.test(p) && !p.startsWith("_") && p !== "index")
-    .map((p) => (p === "$" ? ":splat*" : p.replace(/_$/, "").replace(/^\$/, ":")));
+    .map((p) => (p === "$" ? ":splat*" : p.replace(/_$/, "").replace(/^\$/, ":").replace(/\{\$(\w+)\}/g, ":$1")));
   return joinPath(...parts);
 }
 export async function fileRoutesIn(file, source) {

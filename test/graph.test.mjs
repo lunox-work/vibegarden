@@ -40,11 +40,15 @@ test("a page carries its last change and the code behind it, read from git", () 
 test("pages are named from their path", () => {
   assert.deepEqual(["/", "/settings/billing", "/projects/:id", "/categories/:slug", "/r/:roomId/f/:folderId", "/docs/:slug*", "/:id", "/status"].map(title),
     ["Home", "Billing", "Project", "Category", "Folder", "Doc", "Id", "Status"]);
+  // A parameter beside fixed text in its segment is named by itself, and sits under the page before it
+  assert.deepEqual(["/profile/@:user", "/u/@:userId", "/posts/:lang-:slug", "/profile/@:user/posts", "/profile/@:user/:postId"].map(title), ["User", "User", "Lang", "Posts", "Post"]);
 });
 
 test("a concrete address belongs to its own route, else the first pattern it matches", () => {
   const route = routeResolver([{ path: "/items/new" }, { path: "/items/:id" }, { path: "/docs/:slug*" }]);
   assert.deepEqual(["/items/new", "/items/42", "/docs/a/b", "/nowhere"].map(route), ["/items/new", "/items/:id", "/docs/:slug*", "/nowhere"]);
+  const profile = routeResolver([{ path: "/profile" }, { path: "/profile/@:user" }]);
+  assert.deepEqual(["/profile/@ada", "/profile/ada"].map(profile), ["/profile/@:user", "/profile/ada"]);
 });
 
 test("a page in an account's area (/admin) is in that account's journey alone", () => {

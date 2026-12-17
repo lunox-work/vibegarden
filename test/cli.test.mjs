@@ -360,6 +360,64 @@ test("a run kept for the live garden keeps its garden open, with the --config jo
   assert.equal(plain.garden, undefined);
 });
 
+// A live run from the command itself: --live with no dev server answering,
+// on a free port, in a repository with commits
+test("a live run opens its garden before the code is read: Live garden first, the shell at once, then the summary and the saved tree with its changes", async (t) => {
+  const { execFileSync } = await import("node:child_process");
+  const { createServer } = await import("node:http");
+  const temp = await realpath(await mkdtemp(join(tmpdir(), "vibegarden-live-")));
+  const repo = join(temp, "app"), out = join(temp, "out");
+  await mkdir(join(repo, "src", "pages"), { recursive: true });
+  await writeFile(join(repo, "package.json"), JSON.stringify({ name: "live", dependencies: { "react-router-dom": "6" } }));
+  await writeFile(join(repo, "src", "App.tsx"), 'import { Routes, Route } from "react-router-dom";\nimport Home from "./pages/Home";\nexport const App = () => (<Routes><Route path="/" element={<Home />} /></Routes>);\n');
+  await writeFile(join(repo, "src", "pages", "Home.tsx"), "export default function Home() { return null; }\n");
+  const git = (...args) => execFileSync("git", ["-c", "user.name=Tester", "-c", "user.email=tester@example.com", "-c", "commit.gpgsign=false", ...args], { cwd: repo, stdio: "ignore" });
+  git("init", "-q", "-b", "main");
+  git("add", "-A");
+  git("commit", "-qm", "Start the app");
+  await writeFile(join(repo, "src", "pages", "Home.tsx"), "export default function Home() { return <h1>Home</h1>; }\n");
+  git("commit", "-qam", "Name the home page");
+  // A port nothing holds, for the garden; the app's own (none answers) is Vite's
+  const free = createServer();
+  await new Promise((done) => free.listen(0, "127.0.0.1", done));
+  const port = free.address().port;
+  await new Promise((done) => free.close(done));
+
+  const child = spawn(process.execPath, [join(process.cwd(), "bin/vibegarden.mjs"), repo, "--live", "--no-open", "--port", String(port), "--out", out], { stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, CI: "1", VIBEGARDEN_PICTURES: "0" } });
+  let stdout = "", stderr = "";
+  const exited = new Promise((done) => child.on("close", done));
+  t.after(async () => { child.kill("SIGKILL"); await exited; await removeFolder(temp); });
+  child.stderr.on("data", (c) => { stderr += c; });
+  // Each line as it is printed, and the page as it was when the garden said it was live
+  let early = null;
+  child.stdout.on("data", (c) => {
+    stdout += c;
+    if (!early && /^Live garden: /m.test(stdout)) early = fetch(`http://localhost:${port}/vibegarden/`).then((r) => r.text(), () => "");
+  });
+  const until = async (test, what) => { for (let i = 0; i < 1200; i++) { if (await test()) return; await new Promise((r) => setTimeout(r, 50)); } assert.fail(`${what}\n${stdout}\n${stderr}`); };
+  await until(() => /^Journeys: /m.test(stdout), "no summary");
+  const lines = stdout.split("\n");
+  const at = (start) => lines.findIndex((l) => l.startsWith(start));
+  assert.equal(lines[at("Live garden: ")], `Live garden: http://localhost:${port}/vibegarden/`);
+  assert.ok(at("Live garden: ") < at("Vibegarden: ") && at("Stop it with Ctrl-C.") < at("Vibegarden: "), `the garden is live before the summary:\n${stdout}`);
+  assert.equal(lines[at("Vibegarden: ")], `Vibegarden: ${join(out, "index.html")}`);
+  assert.equal(lines[at("Journeys: ")], "Journeys: Visitor");
+  assert.match(await early, /Vibegarden<\/title>/, "the page answered as soon as the garden said where it is");
+
+  // The saved tree follows, with the history of changes on it
+  const saved = async () => JSON.parse(await readFile(join(out, "flow.json"), "utf8").catch(() => "null"));
+  await until(async () => (await saved()) && (await readdir(out)).includes("index.html"), "nothing was saved");
+  const flow = await saved();
+  assert.deepEqual(flow.nodes.filter((n) => n.type === "page").map((n) => n.path), ["/"]);
+  assert.deepEqual(flow.changes.map((c) => c.label), ["Name the home page", "Start the app"]);
+  assert.match(await readFile(join(out, "index.html"), "utf8"), /Name the home page/);
+
+  // Stopped: the garden closes what it had open and the command ends by itself
+  child.kill("SIGTERM");
+  assert.equal(await Promise.race([exited, new Promise((r) => setTimeout(() => r("still running"), 8000))]), 0);
+  assert.equal(stderr.split("\n").filter((l) => l.startsWith("vibegarden:")).join("\n"), "", "nothing failed");
+});
+
 test("output folder: named after the repository, and the app's place in it below the root, as the live hosts name it", async () => {
   const repo = await mkdtemp(join(tmpdir(), "vg-mono-"));
   await mkdir(join(repo, ".git"));

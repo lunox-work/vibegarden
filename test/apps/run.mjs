@@ -66,7 +66,8 @@ function watchGarden(garden) {
         if ("stage" in s) state.stage = s.stage;
         if ("picturing" in s) state.picturing = s.picturing;
         if (s.mend) state.mend = s.mend;
-        state.at = Date.now();
+        // (the host's beat every few seconds says nothing new)
+        if (!("beat" in s)) state.at = Date.now();
       }
     }
   })().catch(() => {});
