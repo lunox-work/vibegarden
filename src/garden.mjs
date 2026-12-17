@@ -42,6 +42,7 @@ import { PICTURES_STAGE, applyPictures, borrowAim, doors, dropShots, keptFrom, k
 import { isLocalUrl } from "./util.mjs";
 import { syncArchive } from "./archive.mjs";
 import { buildChanges, changesForGraph, writeChanges } from "./changes.mjs";
+import { createPageHistories } from "./page-history.mjs";
 import { promptsPrint } from "./transcripts.mjs";
 
 export const STAGES = { code: "Reading the code…" };
@@ -358,6 +359,7 @@ export function createGarden({
     })();
     return historyRun;
   }
+  const pageHistories = createPageHistories({ repo, history: async () => { await started; return (historyRun ? await historyRun : null) ?? history; }, scan: () => scan });
   // A commit moves git's HEAD log; a prompt writes its session's transcript
   let gitDir = null;
   async function historyPrint() {
@@ -881,6 +883,8 @@ export function createGarden({
     // CLI's saved file and for tests
     get history() { return history; },
     historyDone: () => historyRun ?? Promise.resolve(history),
+    // Each page's own, read when one is asked for (page-history.mjs)
+    pageHistories,
     // Settles once a history build under way has stopped writing to out
     close() { closed = true; copying?.abort(); clearTimeout(timer); clearTimeout(pictureTimer); clearInterval(sessionsTimer); clearInterval(historyTimer); timer = null; subscribers.clear(); return Promise.all([historyRun, copying && picturing]).then(() => {}); },
   };

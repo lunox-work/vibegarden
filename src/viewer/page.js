@@ -2,8 +2,8 @@
 // Choosing a page opens its picture: the one the garden took at the chosen
 // screen size, or a plain note saying there is none (never a made-up page).
 // The open page is held as `replay`, a walk of one step, in the shape the
-// stashed test replay used (stash/src/viewer/replay.js), so notes, Details
-// and the rest read it the same way when that comes back
+// stashed test replay used (stash/src/viewer/replay.js), so notes and the
+// rest read it the same way when that comes back
 const shotOf = (n) => n.evidence?.find((e) => e.screenshot)?.screenshot ?? null;
 // Desktop is pictured; tablet and phone are the live frame's (frame.js),
 // or an older picture taken at that size
@@ -49,8 +49,7 @@ function pictureFrame(step) {
     empty.append(el("code", null, node.path), el("h3", null, node.label));
     const note = sized.note ?? (missing && hasSizes(node) && screenSize !== "desktop" ? `The ${SIZES[screenSize].toLowerCase()} picture is missing.` : null) ?? noteOf(node);
     empty.append(el("p", null, note));
-    const next = sized.note ? null : nextLine(node);
-    if (next) empty.append(next);
+    if (!sized.note) empty.append(...[noteLine(node), nextLine(node)].filter(Boolean));
     // The sign-in or Try again it names, as buttons in a live garden (mend.js)
     const mend = sized.note ? null : mendActions(node);
     if (mend) empty.append(mend);
@@ -76,7 +75,8 @@ function sketchFrame(f, node, noShot) {
   const note = el("div", "sketch-note");
   note.append(el("p", null, DEMO_WORDS.line));
   const mend = mendActions(node);
-  if (mend) note.append(mend);
+  // What the buttons do, where there are none (a saved file)
+  note.append(...[noteLine(node), mend ?? nextLine(node)].filter(Boolean));
   const img = el("img");
   const r = graph.roles.find((x) => x.name === node.role) ?? { name: node.role };
   img.alt = `${journeyUser(r)}’s ${node.label}, opened with a demo login`;
@@ -90,7 +90,11 @@ function renderReplay() {
   renderSnapshot();
 }
 function renderSnapshot() {
+  const pending = pendingText(replay.steps[replay.i].node);
+  $("replayPending").textContent = pending ?? "";
+  $("replayPending").hidden = !pending;
   if (replay.change) { renderChangedPage(); return; }
+  changedLeave();
   const step = replay.steps[replay.i];
   // A page with no other size to show opens at desktop
   if (screenSize !== "desktop" && !hasSizes(step.node) && !liveCan(step.node)) screenSize = "desktop";
@@ -132,10 +136,15 @@ for (const b of $("sizes").querySelectorAll("button")) b.onclick = () => {
   screenSize = b.dataset.size;
   renderSnapshot();
 };
+// Ask an agent for the open page, where agents are on (agent-actions.js)
+const pageAsk = $("pageAsk");
+function markAsk(s) { pageAsk.hidden = !LIVE?.agents || !!replay.change || s.node.type !== "page"; }
+pageAsk.onclick = () => openAgent(replay.steps[replay.i].node, pageAsk);
 function markReplayStep() {
   const s = replay.steps[replay.i];
   markSizes(s);
   markPoint(s);
+  markAsk(s);
   $("url").textContent = replay.change?.path ?? (urlOf(s.page.path) || s.page.path);
   markLive();
 }

@@ -2,6 +2,8 @@
 
 Status: built 16 December 2026 (unreleased), off unless asked for.
 
+Since then: **Install them and open** on a comparison is the switch for the old versions a person opens, the index left as it was: [a page's history](2026-12-16-page-history-design.md).
+
 [Before and after](2026-12-16-history-index-design.md) starts an old version of the app with the packages installed now. Where that version had others, it didn't open: “This revision uses different dependencies.” With `VIBEGARDEN_OLD_PACKAGES=1` the garden installs the ones it had.
 
 ## Which versions can use what is installed

@@ -1,6 +1,6 @@
 // A sketch in the viewer: a pending page of a journey that needs a sign-in
 // opens on its sketch, under the line that says what it is, and stays
-// pending everywhere else: no leaves on the tree, Pending in Details.
+// pending everywhere else: no leaves on the tree, Pending on its label.
 // Spec: docs/specs/2026-12-14-sketch-without-signin-design.md
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -36,16 +36,14 @@ test("a page with a sketch opens on it, said for what it is, and stays pending",
 
   await view.goto(`${pathToFileURL(file).href}#open=${encodeURIComponent("p:admin:/dashboard")}`);
   await view.locator("#view .frame.sketched img").waitFor();
-  assert.equal(await view.locator("#view .frame .sketch-note p").textContent(), LINE);
+  assert.equal(await view.locator("#view .frame .sketch-note p").first().textContent(), LINE);
   assert.equal(await view.locator("#view .frame.sketched img").getAttribute("alt"), "Admin’s Dashboard, opened with a demo login");
   assert.equal(await view.locator("#view .frame.sketched img").getAttribute("src"), "shots/sketch-admin-dashboard.png");
   assert.ok(await view.locator("#view .frame").evaluate((f) => f.classList.contains("source-only")), "the page is still pending");
 
-  // Details: Pending, then the line
-  await view.locator("#detailsToggle").click();
-  const details = view.locator("#detailPanel");
-  await details.getByText(LINE).waitFor();
-  assert.ok((await details.innerText()).indexOf("Pending") < (await details.innerText()).indexOf(LINE));
+  // A saved file has no sign-in to offer: under the line, what would show it
+  assert.match(await view.locator("#view .frame .sketch-note .next").textContent(), /^Next: Sign in once with vibegarden signin admin/);
+  assert.match(await view.locator('.pt[aria-label^="Dashboard,"]').first().getAttribute("aria-label"), /Pending/);
 
   // Another of Admin's pages has no sketch: its note, as before
   await view.goto(`${pathToFileURL(file).href}#open=${encodeURIComponent("p:admin:/settings")}`);

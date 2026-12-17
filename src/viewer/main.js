@@ -1,6 +1,4 @@
 // ---------- Start -------------------------------------------------------------------------------
-// Every screen opens on the tree alone: Details waits behind its button
-setPanel("detailPanel", false);
 renderChanges({ fly: false });
 const viewerResize = new ResizeObserver(resize);
 viewerResize.observe(stage);
@@ -10,6 +8,7 @@ resize();
 setRole(role);
 setupTraffic();
 setupCompose();
+setupHistory();
 requestAnimationFrame(frame);
 setupDev();
 connectLive();

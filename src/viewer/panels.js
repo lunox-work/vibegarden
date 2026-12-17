@@ -1,8 +1,9 @@
 // ---------- Panels and modes ------------------------------------------------------------------
-// Details holds the open page, beside it, or a sheet on a phone. The tree
-// itself is the sitemap: every page on it is a button, and search finds them.
-// Changes, the app's history, is down the left of the tree (changes.js)
-const PANELS = ["detailPanel", "changesPanel"];
+// The tree itself is the sitemap: every page on it is a button, and search
+// finds them. Changes, the app's history, is down the left of the tree
+// (changes.js), and an open page's own, History, down the left of it
+// (page-history.js); on a phone each is a sheet
+const PANELS = ["changesPanel", "historyPanel"];
 const narrow = () => innerWidth <= 680, medium = () => innerWidth <= 1100;
 const isOpen = (id) => $(id).classList.contains("open");
 function openPanel(id, on = true) {
@@ -11,25 +12,14 @@ function openPanel(id, on = true) {
   measureFree();
   if (mode === "tree" && !userMovedCamera) flyTo(treeView);
 }
-// Details starts closed beside an open page, so the page gets the room. The
-// Details button over the page (or the dock's, on a phone) opens it, and it
-// stays open or closed from page to page until it is toggled again
-let detailsWanted = false;
-function openDetails(on = true) {
-  if (mode === "replay") detailsWanted = on;
-  openPanel("detailPanel", on);
-}
 function setPanel(id, on) {
   const p = $(id);
   p.classList.toggle("open", on);
   p.inert = !on;
   for (const b of document.querySelectorAll(`[data-panel="${id}"]`)) b.setAttribute("aria-expanded", String(on));
-  // Marked on the app, since a :has() rule doesn't restyle the open page in time
-  if (id === "detailPanel") { $("detailsToggle").setAttribute("aria-expanded", String(on)); app.toggleAttribute("data-details", on); }
 }
 // The free area is where the tree may be framed, in the coordinates of the
-// full-size stage: under the search, over the footer, right of Changes and
-// left of Details.
+// full-size stage: under the search, over the footer, right of Changes.
 function measureFree() {
   const AW = app.clientWidth, AH = app.clientHeight, find = $("find");
   free = { x0: 0, x1: AW, y0: find.offsetTop + find.offsetHeight + 6, y1: $("summary").offsetTop };
@@ -37,7 +27,6 @@ function measureFree() {
     const open = PANELS.map($).find((p) => p.classList.contains("open"));
     if (open) free.y1 = open.offsetTop;
   } else {
-    if (mode === "tree" && isOpen("detailPanel")) free.x1 = $("detailPanel").offsetLeft;
     if (mode === "tree" && isOpen("changesPanel")) { const p = $("changesPanel"); free.x0 = p.offsetLeft + p.offsetWidth; }
   }
   stage.style.setProperty("--pb", `${AH - free.y1}px`);
@@ -65,6 +54,8 @@ function setMode(next) {
   if (next === mode) return;
   clearRouteHover();
   const duration = reduceMotion ? 0 : parseFloat(getComputedStyle(stage).getPropertyValue("--tree-motion")) * 1000;
+  // The page's room is measured with its History beside it
+  if (next === "replay") roomForHistory();
   const dock = next === "replay" ? placeTreeDock() : null;
   mode = next;
   app.dataset.mode = mode;
@@ -80,11 +71,10 @@ function setMode(next) {
     // Written once this step is done (address.js), so a switch of journey
     // on the way to a page never shows an address without it
     noteAddress();
-    setPanel("detailPanel", false);
     if (selected) select(null);
-  // Details waits behind its button until asked for; on a phone the open
-  // page fills the screen and Details waits in the dock
-  } else setPanel("detailPanel", detailsWanted && !narrow());
+  }
+  placeHistory();
+  if (mode === "tree") changedLeave();
   showChanges({ fly: false });
   measureFree();
   userMovedCamera = false;

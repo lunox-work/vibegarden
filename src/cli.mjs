@@ -103,8 +103,10 @@ export async function run(opt, { progress = progressLine(), keep = false, appUrl
     await mkdir(out, { recursive: true });
     // A saved file carries each picture's parts, which a live garden fetches
     const saved = await withParts(graph, out);
+    // And each page's own history, which a live garden reads when it is opened
+    const pageHistories = await garden.pageHistories.all();
     await writeWhole(join(out, "flow.json"), JSON.stringify(saved, null, 2) + "\n");
-    await writeWhole(join(out, "index.html"), renderHtml(saved));
+    await writeWhole(join(out, "index.html"), renderHtml({ ...saved, ...(pageHistories ? { pageHistories } : {}) }));
     if (!keep) garden.close();
     return keep ? { out, graph, garden } : { out, graph };
   } catch (error) {

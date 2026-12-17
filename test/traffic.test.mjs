@@ -107,12 +107,10 @@ test("a live garden picks up a public import and exposes the counts by keyboard"
   await links.locator("summary").click();
   await links.getByText("51 requests", { exact: true }).waitFor({ timeout: 3000 });
   await links.getByText("32 requests", { exact: true }).waitFor({ timeout: 3000 });
-  // A page is opened from search
-  await page.locator("#search").fill("Malaysia");
-  await page.locator("#results li").filter({ hasText: "Malaysia" }).first().dispatchEvent("pointerdown");
-  // A page's counts are in Details, which waits behind its button in a replay
-  await page.locator("#detailsToggle").click();
-  await page.locator("#trafficPage").getByText("6,898 requests").waitFor({ timeout: 3000 });
+  // Each page's own count is under Pages
+  const pages = panel.locator("details").filter({ has: page.locator("summary", { hasText: /^Pages$/ }) });
+  await pages.locator("summary").click();
+  await pages.locator("li").filter({ hasText: "Malaysia" }).getByText("6,898 requests", { exact: true }).waitFor({ timeout: 3000 });
   assert.equal(host.garden.graph, before);
 
   const file = await trafficPath(out, repo, host.garden.state.scan.app);
