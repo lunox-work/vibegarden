@@ -7,7 +7,8 @@
 // Each file's time is its modified time while it has changes not committed
 // (the agent working now), else its last commit's. Outside git there are no
 // times: file dates alone would say a fresh clone changed everything.
-// Any failure means no times, never a failed run.
+// Any failure means no times, never a failed run; a git that is there but
+// too slow or failing says so (`failed`), apart from no git at all.
 import { spawn, execFile } from "node:child_process";
 import { stat } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
@@ -18,7 +19,10 @@ import { backendParts, pageParts } from "./behind.mjs";
 import { SOURCE, isSource } from "./source-files.mjs";
 
 const exec = promisify(execFile);
-const MAX_COMMITS = 5000, TIMEOUT_MS = 3000;
+const MAX_COMMITS = 5000;
+const TIMEOUT_MS = 3000;
+// Not a git repository, or no git: no dates, and nothing went wrong
+const NO_GIT = /not a git repository/i;
 // Literal pathspecs: a Next.js folder like [id] is a name, not a glob
 const GIT = ["-c", "core.quotePath=false", "--no-optional-locks", "--literal-pathspecs"];
 
@@ -250,7 +254,8 @@ function lastCommits(dir, paths, deadline) {
     if (!want.size) return done(found);
     const git = spawn("git", [...GIT, "-C", dir, "log", "--relative", "--name-only", "--no-merges", `-n${MAX_COMMITS}`,
       "--format=%x1e%h%x1f%ct%x1f%an%x1f%ae%x1f%B%x1d", "--", ...paths], { stdio: ["ignore", "pipe", "ignore"] });
-    const timer = setTimeout(() => git.kill(), Math.max(0, deadline - Date.now()));
+    // Stopped at the deadline: the dates found so far, marked cut short
+    const timer = setTimeout(() => { found.cut = true; git.kill(); }, Math.max(0, deadline - Date.now()));
     let buffer = "", finished = false;
     const finish = () => { if (finished) return; finished = true; clearTimeout(timer); git.kill(); done(found); };
     const take = (record) => {
@@ -299,12 +304,14 @@ export async function readLastChanges(scan, options) {
 // to the backend parts its own files call (src/behind.mjs), with `through`
 // naming the part; `shared`, route path → the newest change to the code the
 // page shows but doesn't own (sharedFiles), for its pictures alone. Empty
-// maps outside git or on any failure
+// maps outside git or on any failure; `failed: true` when git is there but
+// timed out or failed, so a caller can keep the dates it had
 export async function readChanges(scan, { timeoutMs = TIMEOUT_MS } = {}) {
   const pages = new Map(), behind = new Map(), shared = new Map();
   const ctx = scan?.ctx;
   if (!ctx) return { pages, behind, shared };
   const deadline = Date.now() + timeoutMs;
+  let failed = false;
   try {
     const dir = ctx.root, prefix = scan.app ? `${scan.app}/` : "";
     const [{ stdout: repoPrefix }, owned, remote] = await Promise.all([
@@ -324,6 +331,7 @@ export async function readChanges(scan, { timeoutMs = TIMEOUT_MS } = {}) {
       if (s) fileTimes.set(f, s.mtimeMs);
     }));
     const commits = await lastCommits(dir, all.filter((f) => !fileTimes.has(f)), deadline);
+    if (commits.cut) failed = true;
     // The newest change among some files, in a lastChange's shape
     const newest = (files) => {
       let best = null;
@@ -357,8 +365,9 @@ export async function readChanges(scan, { timeoutMs = TIMEOUT_MS } = {}) {
       const change = newest(files);
       if (change) shared.set(path, { at: change.at, file: change.file });
     }
-  } catch {
-    return { pages: new Map(), behind: new Map(), shared: new Map() };
+  } catch (error) {
+    const none = error?.code === "ENOENT" || NO_GIT.test(String(error?.stderr ?? ""));
+    return { pages: new Map(), behind: new Map(), shared: new Map(), ...(none ? {} : { failed: true }) };
   }
-  return { pages, behind, shared };
+  return { pages, behind, shared, ...(failed ? { failed } : {}) };
 }

@@ -151,6 +151,52 @@ test("outside git there are no times, and the garden carries them onto every jou
   for (const p of pages) assert.equal(p.lastChange?.subject, "First pages", `${p.role} ${p.path}`);
 });
 
+// A git whose status takes 4 s while `slow` is there, as on a large repo or
+// a busy disk: past the 3 s a read is given
+async function slowGit(t) {
+  const bin = await mkdtemp(join(tmpdir(), "vibegarden-slow-git-"));
+  const { stdout: real } = await exec("which", ["git"]);
+  await writeFile(join(bin, "git"), `#!/bin/sh\ncase "$*" in *status*) [ -f ${bin}/slow ] && sleep 4;; esac\nexec ${real.trim()} "$@"\n`, { mode: 0o755 });
+  const path = process.env.PATH;
+  process.env.PATH = `${bin}:${path}`;
+  t.after(async () => { process.env.PATH = path; await rm(bin, { recursive: true, force: true }); });
+  return { on: () => writeFile(join(bin, "slow"), ""), off: () => rm(join(bin, "slow"), { force: true }) };
+}
+const until = async (ok, ms) => { for (const end = Date.now() + ms; Date.now() < end; await new Promise((r) => setTimeout(r, 100))) if (ok()) return true; return ok(); };
+
+test("a slow git says so, apart from no git at all; the garden keeps the dates it had, and reads a first that timed out again", { timeout: 60000 }, async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "vibegarden-no-git-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  for (const [path, text] of Object.entries(ROUTER_APP)) { await mkdir(dirname(join(root, path)), { recursive: true }); await writeFile(join(root, path), text); }
+  assert.equal((await readChanges(await scanRepository(root))).failed, undefined, "outside git, nothing failed");
+
+  const app = await gitApp(t, ROUTER_APP);
+  await app.commit("First pages", "2026-11-20T10:00:00Z");
+  const git = await slowGit(t);
+  await git.on();
+  assert.equal((await readChanges(await scanRepository(app.root))).failed, true);
+
+  // A first read that timed out: no dates yet, then one more read with
+  // longer to finish brings them
+  const out = await mkdtemp(join(tmpdir(), "vibegarden-last-change-out-"));
+  t.after(() => rm(out, { recursive: true, force: true }));
+  const garden = createGarden({ repo: app.root, out, lastRun: false, throttleMs: 0 });
+  t.after(() => garden.close());
+  const dated = () => garden.graph.nodes.filter((n) => n.type === "page" && n.lastChange).length;
+  const seen = [];
+  garden.subscribe((s) => seen.push(s));
+  await garden.start();
+  assert.equal(dated(), 0);
+  assert.ok(await until(() => dated() >= 2, 15000), "the dates come in the background");
+  assert.ok(seen.at(-1).graph.nodes.some((n) => n.lastChange), "and go out to the viewer");
+
+  // A later read that times out keeps the dates the garden had
+  await app.append("src/pages/Pricing.tsx", "// seats\n");
+  await garden.changed([join(app.root, "src/pages/Pricing.tsx")]);
+  assert.ok(dated() >= 2, "the last good dates stay");
+  await git.off();
+});
+
 test("who made a commit: agents by their marks, anyone else by name", () => {
   const c = (author, email, body = "") => whoMade({ author, email, body });
   assert.equal(c("gpt-engineer-app[bot]", "159125892+gpt-engineer-app[bot]@users.noreply.github.com"), "Lovable");

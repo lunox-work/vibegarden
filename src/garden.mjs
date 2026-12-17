@@ -78,6 +78,9 @@ export const SESSIONS_POLL_MS = 1000;
 // How often git's HEAD and Claude Code's sessions are looked at for a new
 // commit or prompt, which changes the history (src/changes.mjs)
 export const HISTORY_POLL_MS = 5000;
+// How long the read of the dates that comes after one that timed out may
+// take: git status on a large repository or a busy disk
+const DATES_AGAIN_MS = 30000;
 const run = promisify(execFile);
 // Of these repository-relative paths, those git ignores (a database the app
 // writes as it serves, its logs): no change to the code. None outside git, or
@@ -335,9 +338,32 @@ export function createGarden({
     [appName, icon] = await Promise.all([readAppName(appDir).catch(() => null), readIcon(appDir, { out }).catch(() => null)]);
     stillPages = await redirectFree(scan);
     codeGuesses = await addressesInCode(scan);
-    [changes, firstCommitDate] = await timed(tl, "git", "Reading git history (last change, code behind)",
+    let read;
+    [read, firstCommitDate] = await timed(tl, "git", "Reading git history (last change, code behind)",
       () => Promise.all([readChanges(scan), readFirstCommitDate(repo)]),
-      ([c]) => `${c.pages.size} pages dated · ${c.behind.size} with code behind · ${c.shared.size} with shared code`);
+      ([c]) => `${c.pages.size} pages dated · ${c.behind.size} with code behind · ${c.shared.size} with shared code${c.failed ? " · git too slow, read again in the background" : ""}`);
+    // Git too slow or failing: the dates the garden had stay until a read
+    // with longer to finish lands
+    datesFailed = !!read.failed;
+    if (!datesFailed || !changes) changes = read;
+    if (datesFailed) datesAgain();
+  }
+  // The dates read once more after a read that failed, published when they
+  // land. One at a time: one that finishes for code read since is dropped,
+  // and the read starts again for the new code if that failed too
+  let datesFailed = false, datesReading = null;
+  function datesAgain() {
+    if (datesReading || closed) return;
+    const forScan = scan;
+    datesReading = readChanges(forScan, { timeoutMs: DATES_AGAIN_MS }).then((read) => {
+      datesReading = null;
+      if (closed) return;
+      if (forScan !== scan) { if (datesFailed) datesAgain(); return; }
+      if (read.failed) { log("git: too slow to date the pages, even with 30 s", "warn"); return; }
+      datesFailed = false;
+      changes = read;
+      if (graph) { build(); publish(); }
+    });
   }
 
   async function start(tl = timeline) {
