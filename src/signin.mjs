@@ -121,8 +121,10 @@ export async function dropBorrowed(repo, who) {
   return true;
 }
 // The journeys the person chose a demo login for (src/demo/): a mark by the
-// journey's name and nothing else, since a demo login holds no session
-const DEMO = ".demo";
+// journey's name and nothing else, since a demo login holds no session.
+// One that opened a page is used without being chosen, unless the person
+// stopped using it: then a mark of its own (NO_DEMO) keeps it off
+const DEMO = ".demo", NO_DEMO = ".no-demo";
 // more: only those they also asked a private copy of the app for, to open
 // the pages the demo login couldn't without one
 const MORE = "more";
@@ -134,9 +136,21 @@ export async function demoRoles(repo, { more = false } = {}) {
 export async function setDemo(repo, who, on, { more = false } = {}) {
   if (!NAME.test(who) || who === "guest") throw new Error(`${who} can't name a sign-in`);
   const dir = sessionsDir(repo), file = join(dir, `${who}${DEMO}`);
+  await rm(join(dir, `${who}${NO_DEMO}`), { force: true });
   if (!on) { await rm(file, { force: true }); return; }
   await mkdir(dir, { recursive: true, mode: 0o700 });
   await writeFile(file, more ? MORE : "", { mode: 0o600 });
+}
+// The journeys whose demo login the person stopped using
+export async function demoStopped(repo) {
+  return (await readdir(sessionsDir(repo)).catch(() => [])).filter((n) => n.endsWith(NO_DEMO) && NAME.test(n.slice(0, -NO_DEMO.length))).map((n) => n.slice(0, -NO_DEMO.length)).sort();
+}
+export async function stopDemo(repo, who) {
+  if (!NAME.test(who) || who === "guest") throw new Error(`${who} can't name a sign-in`);
+  const dir = sessionsDir(repo);
+  await setDemo(repo, who, false);
+  await mkdir(dir, { recursive: true, mode: 0o700 });
+  await writeFile(join(dir, `${who}${NO_DEMO}`), "", { mode: 0o600 });
 }
 // "Don't use it": the garden takes no sign-in from the browser for this app
 export const borrowOff = (repo) => stat(join(sessionsDir(repo), NO_BORROW)).then(() => true, () => false);

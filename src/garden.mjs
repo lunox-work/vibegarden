@@ -37,7 +37,7 @@ import { readAppName } from "./app-name.mjs";
 import { readIcon } from "./icon.mjs";
 import { COPY, COPY_INSIDE } from "./change-demo.mjs";
 import { DEMO_WAYS } from "./visual-history.mjs";
-import { borrowOff, demoRoles, savedRoles, sessionsDir, setDemo } from "./signin.mjs";
+import { borrowOff, demoRoles, demoStopped, savedRoles, sessionsDir, setDemo, stopDemo } from "./signin.mjs";
 import { canCopy, inCopy, startCopy, sweepDemoCopies } from "./demo/copy.mjs";
 import { bossOf } from "./demo/account.mjs";
 import { withServer } from "./demo/open.mjs";
@@ -165,10 +165,12 @@ export function createGarden({
   // Those whose sign-in is a copy of the person's own browser's, and
   // whether the person said not to take it (src/host/take.mjs)
   let borrowedAs = new Set(), borrowingOff = false;
-  // Those shown with a demo login, when theirs works (src/demo/); what the
+  // Those the person chose a demo login for, and those whose one they
+  // stopped using: any other that works is used too (demoOf in
+  // src/pictures.mjs). Shown with one, when theirs works (src/demo/); what the
   // app's code says of it, read once for each reading of the code and only
   // when one is to be tried; and the ways that open its pages
-  let demosOn = new Set(), demosMore = new Set(), demoRead = null, demoBroken = false, demoWays = new Map(), demoBoss = null, signsIn = false;
+  let demosOn = new Set(), demosMore = new Set(), demosStopped = new Set(), demoRead = null, demoBroken = false, demoWays = new Map(), demoBoss = null, signsIn = false;
   // Whether a copy of the app may be run for one its own server keeps out
   // (src/demo/copy.mjs), and whether it could at all (runsAsCopy); how many
   // failed, when the last one ended, and what stops the one running now
@@ -280,7 +282,7 @@ export function createGarden({
   }
   // A journey the garden opens pages of now: a visitor's, one with a saved
   // sign-in, or one whose demo login is on
-  const pictured = (p) => p.role === "guest" || signedInAs.has(p.role) || (sketching && demosOn.has(p.role));
+  const pictured = (p) => p.role === "guest" || signedInAs.has(p.role) || (sketching && (demosOn.has(p.role) || graph?.roles.find((r) => r.name === p.role)?.signin === "demo"));
   // The pages a journey opened at some time, by pictureKey: kept apart from
   // the pictures, since a page taken again loses its entry first
   const openedOnce = new Set();
@@ -330,7 +332,7 @@ export function createGarden({
     // Whoever runs things, where only being turned away tells of them
     const boss = sketching ? bossWanted(fresh, pictures, demoBoss) : null;
     if (boss) fresh = drawn([...(joined.length ? joined : fresh.roles.filter((r) => r.kind === "account").map((r) => ({ name: r.name }))), { name: boss }]);
-    graph = applyPictures(fresh, pictures, { saved: signedInAs, borrowed: borrowedAs, demos: sketching && takeOwnPictures && !noBrowser ? demosOn : null, copies: copyable, more: demosMore });
+    graph = applyPictures(fresh, pictures, { saved: signedInAs, borrowed: borrowedAs, demos: sketching && takeOwnPictures && !noBrowser && !demoBroken ? demosOn : null, copies: copyable, more: demosMore, stopped: demosStopped });
     // Addresses that only lead to another page: no pages, and said
     if (scan?.redirects?.length) graph.redirects = scan.redirects.map(({ path, to }) => ({ path, to }));
     if (borrowingOff) graph.borrowing = "off";
@@ -1025,14 +1027,16 @@ export function createGarden({
   // A journey shown with its demo login, or no longer: what it opened is
   // kept already, so the tree changes at once. Only one that works is
   // turned on. Returns whether it was done
-  async function readDemos() { demosOn = new Set(await demoRoles(repo).catch(() => [])); demosMore = new Set(await demoRoles(repo, { more: true }).catch(() => [])); }
+  async function readDemos() { demosOn = new Set(await demoRoles(repo).catch(() => [])); demosMore = new Set(await demoRoles(repo, { more: true }).catch(() => [])); demosStopped = new Set(await demoStopped(repo).catch(() => [])); }
   // more: the pages it didn't open here too, in a private copy of the app
   async function useDemo(who, on, { more = false } = {}) {
     if (closed || !graph) return false;
     const role = graph.roles.find((r) => r.name === who);
     if (!role || (on && !["ready", "copy"].includes(role.demo?.state)) || (more && !role.demo?.more)) return false;
     if (!on) copying?.abort();
-    await setDemo(repo, who, on, { more: more || demosMore.has(who) || (!role.demo?.copy && [...pictures.values()].some((p) => isSketch(p) && p.role === who && p.copy && p.screenshot)) });
+    // Stopped by the person: kept off, though it works
+    if (!on) await stopDemo(repo, who);
+    else await setDemo(repo, who, on, { more: more || demosMore.has(who) || (!role.demo?.copy && [...pictures.values()].some((p) => isSketch(p) && p.role === who && p.copy && p.screenshot)) });
     if (sessionsTimer) sessionsSeen = await sessionsPrint().catch(() => sessionsSeen);
     await readDemos();
     log(`demo login for ${who}: ${on ? (more ? "on, and a copy of the app for the rest" : "on") : "off"}`);
