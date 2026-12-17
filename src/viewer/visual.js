@@ -204,10 +204,11 @@ function renderChangedPage() {
       // With no lines for them, the places alone
       const areas = (boxes ?? []).map(({ x, y, w, h }) => [x, y, w, h]);
       drawSaid(groups ?? [{ name: PAGE_NAME, lines: areas.map((box) => ({ before: [box], after: [box] })) }], surfaces);
+      if (rules) drawRulePins(rules, surfaces);
       if (groups || rules) {
         // What the person has scrolled to stays where it is
         const high = frame.scrollHeight, panel = saidPanel(groups ?? [], frame);
-        if (rules) panel.append(rulesPanel(rules));
+        if (rules) panel.append(rulesPanel(rules, frame));
         grid.before(panel);
         if (frame.scrollTop > 0) frame.scrollTop += frame.scrollHeight - high;
       }

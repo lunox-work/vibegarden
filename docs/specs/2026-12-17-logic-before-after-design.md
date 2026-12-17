@@ -27,7 +27,7 @@ The code is open, in place of the cards, where the value isn't plain: a pattern,
 No browser saw a rule, so a pin is never an outline. It is dashed, with "from the code" on it, and never counted as a visible change. A pin goes only where the part is certain:
 
 - **A field rule** (required, min, max, length, pattern, file types): a field whose label is the rule's label.
-- **A link rule**: a link or button, as the code says, with the same words.
+- **A link rule**: a link or button with the same words. A component may draw a button as a link, so the words tell them apart, not the kind.
 - **A redirect**: the top edge of the page, with where it leads.
 - **A limit**: never pinned. Nothing in the code says which part it limits.
 
@@ -64,7 +64,7 @@ Kept rules are read once more: the store's version for rules goes up.
 - **A part is out of view in a tall frame:** pointing at the rule scrolls both frames to it.
 - **Units differ, or a side isn't a number:** no bar; the two values.
 - **A behaviour side that is unavailable:** its frame says why, as now.
-- **At 390 px:** cards and code put Before over After, as the frames already do.
+- **At 390 px:** the two cards stay side by side, small enough to. The code is Before over After at every width, as a diff reads.
 
 ## How it is checked
 
