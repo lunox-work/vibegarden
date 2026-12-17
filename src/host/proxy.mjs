@@ -6,7 +6,7 @@
 import { readFile, realpath, stat } from "node:fs/promises";
 import { createServer, request as httpRequest } from "node:http";
 import { connect } from "node:net";
-import { forwardUpgrade } from "./forward.mjs";
+import { forwardUpgrade, passOn, tiedTo } from "./forward.mjs";
 import { join, resolve, sep } from "node:path";
 import { listeners } from "./listeners.mjs";
 import { appLocation, BASE, createHost, isLoopbackAddress, isLoopbackHost } from "./core.mjs";
@@ -146,10 +146,10 @@ export async function startProxy({ dir = process.cwd(), url = null, port = 5199,
     // A page gets the bubble, asked of the app uncompressed so it can be
     const headers = { ...req.headers, host: target.host };
     if (injectBubble(req, res)) delete headers["accept-encoding"];
-    const upstream = httpRequest({ host: targetHost, port: targetPort, method: req.method, path: req.url, headers }, (answer) => {
+    const upstream = tiedTo(httpRequest({ host: targetHost, port: targetPort, method: req.method, path: req.url, headers }, (answer) => {
       res.writeHead(answer.statusCode ?? 502, answer.statusMessage, answer.headers);
-      answer.pipe(res);
-    });
+      passOn(answer, res);
+    }), res);
     upstream.on("error", () => {
       if (res.headersSent) { res.destroy(); return; }
       res.writeHead(502, { "content-type": "text/html; charset=utf-8" });
