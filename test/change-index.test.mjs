@@ -3,6 +3,7 @@
 // is the same each time
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
+import { existsSync } from "node:fs";
 import { readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -31,10 +32,11 @@ async function filesOf(dir) {
 
 test("the index takes every page of every change before it is opened, the same each time, and a later garden starts from it", async (t) => {
   const { repo, entry } = await site(t, { "src/main.js": restless("Old") }, { "src/main.js": restless("New") });
+  const said = [];
   const graph = { roles: [{ name: "guest" }, { name: "member" }], nodes: ["guest", "member"].flatMap((role) => ["/", "/account", "/orders"].map((path) => ({ type: "page", role, path }))) };
   const log = createWorkLog();
   const garden = (out, push) => {
-    const api = createVisualHistory({ repo, out, log, history: async () => ({ changes: [entry] }), push: () => push?.(api.indexing) });
+    const api = createVisualHistory({ repo, out, log, history: async () => ({ changes: [entry] }), push: () => { push?.(api.indexing); said.push(structuredClone(api.comparisons)); } });
     t.after(() => api.close());
     return api;
   };
@@ -56,6 +58,12 @@ test("the index takes every page of every change before it is opened, the same e
   }
   assert.ok(rows.some((r) => r.label.startsWith("outlines ") && /area/.test(r.detail)));
   assert.ok(rows.every((r) => r.end !== null));
+  const all = { "/": "ready", "/account": "ready", "/orders": "ready" };
+  assert.deepEqual(said.at(-1).pages, { c: { guest: all, member: all } });
+  // And what changed, once for the pages that say the same
+  assert.deepEqual(said.at(-1).words.c.lines, [{ name: "Page", text: "“Old” → “New”" }]);
+  assert.deepEqual(said.at(-1).words.c.at.guest["/orders"], [0]);
+  assert.deepEqual(said[0], { going: true, pages: {}, words: {}, rules: {} }, "nothing is ready before it is kept and outlined");
   const [first, second] = await Promise.all(outs.map((out) => filesOf(join(out, "compare"))));
   assert.equal(Object.keys(first).filter((f) => f.startsWith("captures/")).length, 12);
   assert.deepEqual(Object.keys(second).sort(), Object.keys(first).sort());
@@ -149,7 +157,7 @@ async function history(t, steps, more = {}) {
     const open = async (id, path) => (await api.compare({ header: api.token, search: new URLSearchParams({ id, path, role: "guest" }), graph })).body;
     return { out, open, asked: (await readFile(asked, "utf8")).split("\n").filter(Boolean) };
   };
-  return { run };
+  return { run, repo };
 }
 const pagesAsked = (asked) => asked.filter((url) => /^\/src\/(?:home|orders)\.js$/.test(url)).length;
 
@@ -212,6 +220,73 @@ test("a change made while the index runs is taken in the same run", async (t) =>
   assert.equal((await readdir(join(out, "compare", "captures"))).length, 4);
 });
 
+test("the folder is cleared with the index stopped and its servers ended, and the next index takes everything again", async (t) => {
+  const { entry, repo } = await site(t, { "src/main.js": main("Old", false) }, { "src/main.js": main("New", false) });
+  const out = await tempFolder(t, "index-clear", {}), graph = { roles: [{ name: "guest" }], nodes: ["/", "/orders"].map((path) => ({ type: "page", role: "guest", path })) };
+  // The index's own waits don't keep a process alive: a host's server does
+  const alive = setInterval(() => {}, 1000);
+  t.after(() => clearInterval(alive));
+  // As in a reset: the garden has no tree, so the index would wait for one
+  let grown = true, taken = () => {};
+  const some = new Promise((done) => { taken = done; });
+  const api = createVisualHistory({ repo, out, lanes: 1, history: async () => ({ changes: [entry] }), ready: () => grown });
+  t.after(() => api.close());
+  const index = api.index(graph), opening = api.compare({ header: api.token, search: new URLSearchParams({ id: "c", path: "/orders", role: "guest" }), graph, onPart: taken }).catch(() => {});
+  await Promise.race([some, opening]);
+  grown = false;
+  await api.clearWith(async () => {
+    assert.deepEqual(await readdir(join(out, "worktrees")), [], "no version left running");
+    await api.index(graph);
+    await rm(out, { recursive: true });
+  });
+  await Promise.all([index, opening]);
+  assert.ok(!existsSync(out), "nothing is written after it");
+  assert.equal(api.indexing, null);
+  grown = true;
+  await api.index(graph);
+  assert.equal((await readdir(join(out, "compare", "captures"))).length, 4);
+});
+
+test("a change one of whose versions can't be opened here is never started, and has no before and after", async (t) => {
+  const pkg = (n) => JSON.stringify({ scripts: { dev: "vite" }, devDependencies: { vite: String(n) } }), lock = (n) => `{"lockfileVersion":3,"n":${n}}`, page = (n) => `document.body.textContent = ${n};`;
+  // The packages change in the second step: the first ran with others
+  const { run } = await history(t, [
+    { "src/main.js": page(1), "package.json": pkg(4), "package-lock.json": lock(4) },
+    { "src/main.js": page(2), "package.json": pkg(5), "package-lock.json": lock(5) }, { "src/main.js": page(3) },
+  ]);
+  let api;
+  const { asked, open } = await run({ packages: null, before: (made) => { api = made; } });
+  assert.equal(asked.filter((line) => /^(?:cold|warm)$/.test(line)).length, 2, "the two versions of the newest change");
+  assert.deepEqual(api.comparisons.pages, { c0: { guest: { "/": "ready", "/orders": "ready" } }, c1: { guest: { "/": "none", "/orders": "none" } } });
+  // Opened all the same (an address kept), it says why, with the side that opens
+  const { before, after } = await open("c1", "/");
+  assert.deepEqual(before, { reason: "This revision uses different dependencies." });
+  assert.ok(after.html);
+});
+
+test("while the tree gets its leaves the newest changes are taken alone, and a page with no address yet is still on its way", async (t) => {
+  const { entry, repo } = await site(t, { "src/main.js": main("Old", false) }, { "src/main.js": main("New", false) });
+  const out = await tempFolder(t, "index-early", {}), alive = setInterval(() => {}, 1000);
+  t.after(() => clearInterval(alive));
+  const page = (path, more) => ({ type: "page", role: "guest", path, ...more }), roles = [{ name: "guest" }];
+  const older = Array.from({ length: 7 }, (_, i) => ({ ...entry, id: `c${i}`, at: `202${5 - i}-01-01T00:00:00Z`, byPage: { "/": [] } }));
+  const changes = [{ ...entry, byPage: { "/blog/:slug": [] } }, ...older];
+  let leafed = false;
+  const api = createVisualHistory({ repo, out, history: async () => ({ changes }), ready: () => leafed });
+  t.after(() => api.close());
+  const index = api.index({ roles, nodes: [page("/"), page("/blog/:slug")] }), ids = () => Object.keys(api.comparisons.pages);
+  const until = async (met) => { for (let left = 300; !met(); left--) { assert.ok(left, "in time"); await new Promise((r) => setTimeout(r, 100)); } };
+  await until(() => ids().length === 5);
+  await new Promise((r) => setTimeout(r, 1200));
+  assert.deepEqual(ids().sort(), ["c0", "c1", "c2", "c3", "c4"]);
+  assert.equal(api.comparisons.going, true);
+  leafed = true;
+  api.index({ roles, nodes: [page("/"), page("/blog/:slug", { evidence: [{ kind: "browser", url: "http://localhost/blog/one" }] })] });
+  await index;
+  assert.deepEqual(ids().sort(), ["c", ...older.map((c) => c.id)]);
+  assert.deepEqual(api.comparisons.pages.c, { guest: { "/blog/:slug": "ready" } });
+});
+
 test("the changes on the person's screen are taken first", async (t) => {
   const { run } = await history(t, [1, 2, 3, 4].map((n) => ({ "src/main.js": `document.body.innerHTML = "<h1>${n}</h1>" + location.pathname; await import("/src/n${n}.js").catch(() => {});` })));
   const order = (asked) => asked.filter((url) => /^\/src\/n\d/.test(url)).map((url) => url[6]).filter((n, i, all) => all.indexOf(n) === i).join("");
@@ -219,4 +294,23 @@ test("the changes on the person's screen are taken first", async (t) => {
   assert.match(order((await run({ lanes: 1 })).asked), /^(?:34|43)/);
   const { asked } = await run({ lanes: 1, before: (api) => api.compare({ header: api.token, search: new URLSearchParams({ first: "c2", role: "guest" }) }) });
   assert.match(order(asked), /^(?:12|21)/);
+});
+
+test("what opens with the packages here is taken before anything is installed, and installs leave a place free", async (t) => {
+  const step = (n, pkg) => ({ "src/main.js": `await import("/src/n${n}.js").catch(() => {}); document.body.textContent = ${n};`, "package.json": JSON.stringify({ scripts: { dev: "vite" }, devDependencies: { vite: String(pkg) } }), "package-lock.json": `{"lockfileVersion":3,"n":${pkg}}` });
+  // The two before the last ran with others than those installed
+  const { run, repo } = await history(t, [step(1, 5), step(2, 5), step(3, 6), step(4, 7), step(5, 5)]);
+  let running = 0, most = 0;
+  const taken = [];
+  const packages = {
+    async take(from) { running++; most = Math.max(most, running); taken.push(from); await new Promise((done) => setTimeout(done, 300)); return { modules: join(repo, "node_modules"), release: async () => { running--; } }; },
+    clear: async () => {},
+  };
+  let api;
+  const { asked } = await run({ lanes: 1, packages, before: async (made) => { api = made; } });
+  const order = asked.filter((url) => /^\/src\/n\d/.test(url)).map((url) => url[6]).filter((n, i, all) => all.indexOf(n) === i).join("");
+  assert.match(order, /^(?:12|21)/);
+  assert.equal(taken.length, 2);
+  assert.equal(most, 1);
+  assert.deepEqual(new Set(Object.values(api.comparisons.pages).flatMap((at) => Object.values(at.guest))), new Set(["ready"]));
 });

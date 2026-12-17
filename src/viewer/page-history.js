@@ -16,6 +16,7 @@ const HISTORY_WORDS = {
   since: (day, n, created) => (!n ? `${created ? "Created" : "1 change, from"} ${day}` : created ? `${n} change${n === 1 ? "" : "s"} since ${day}` : `${n + 1} changes, from ${day}`),
   top: "Go to the oldest", both: "Before and after", created: "Created", oldest: "Oldest change here", live: "Live", now: "The page as it is now",
   none: "No file in the app makes this page alone, so it has no changes of its own.",
+  gone: "This page isn’t in your app today, so it has no changes here.",
   loading: "Reading its changes…", failed: "Its changes couldn’t be read.",
 };
 const hasHistory = () => !!(LIVE?.history || graph.pageHistories);
@@ -254,7 +255,7 @@ function drawHistory(fresh, { follow = true } = {}) {
   const { path, data } = historyShown, { changes } = data, list = $("historyList"), since = $("historySince"), timeline = timelineWanted();
   const key = JSON.stringify([path, timeline, data.created, dayOf(Date.now()), changes.map((c) => [c.id, c.at, c.uncommitted])]);
   if (key !== historyDrawn) {
-    if (!changes.length) sayHistory(HISTORY_WORDS.none);
+    if (!changes.length) sayHistory(replay?.target.removed ? HISTORY_WORDS.gone : HISTORY_WORDS.none);
     else {
       $("historyHint").textContent = HISTORY_WORDS.hint();
       $("historyBar").hidden = false;

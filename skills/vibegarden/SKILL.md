@@ -15,7 +15,7 @@ allowed-tools:
 
 # Vibegarden
 
-Vibegarden draws a web app's pages as the branches of a tree. The tree comes from the framework's routes, with no model and nothing run. Each page says when its code last changed, and when the code behind it changed, read from git. A list down the left, **Changes**, shows every prompt typed to Claude Code in the app (from its sessions on this computer, never sent anywhere; `VIBEGARDEN_PROMPTS=0` turns that off), whether each changed the code and the pages it changed, and the commits no prompt made. In a local live garden, **Open the page** in Changes opens before and after HTML and outlines visible differences when both revisions can run; the garden takes them all in the background once the tree has its leaves (`VIBEGARDEN_COMPARE=0` turns that off). A live garden also takes a picture of each page while the app runs.
+Vibegarden draws a web app's pages as the branches of a tree. The tree comes from the framework's routes, with no model and nothing run. Each page says when its code last changed, and when the code behind it changed, read from git. A list down the left, **Changes**, shows the prompts typed to Claude Code in the app (from its sessions on this computer, never sent anywhere; `VIBEGARDEN_PROMPTS=0` turns that off) and the commits no prompt made, with the pages each changed. A local live garden lists only those with something to show: a page that looks different, a rule read from the code that changed (a limit, a form field's rules, where a link leads; said as “from the code”), or a behaviour example that comes out otherwise. A page a change added or removed says **New** or **Removed**, from the routes of both revisions. A revision that used other packages than those installed now has its own installed from its lockfile into the output folder while they are needed: a download from the app's registry, with no install scripts run (`VIBEGARDEN_OLD_PACKAGES=0` turns that off, and most such changes are then left out). In a local live garden, **Open the page** in Changes opens before and after HTML when both revisions can run, outlines what differs and says it in lines (“Title larger, 18 → 24 px”); the garden takes them in the background, the newest changes first (`VIBEGARDEN_COMPARE=0` turns that off). A live garden also takes a picture of each page while the app runs.
 
 ## Where you are
 
@@ -61,7 +61,7 @@ Journeys: Visitor · Member: Signed in, Owner
 `--json` gives the same as data: `tree`, `journeys`, and each page's `path`, `name`, `journey`, `status` and `changed` (when its code last changed).
 
 1. The path to the tree, and the live garden's address when one is running.
-2. How many pages, in which journeys. Say when the pages were guessed from paths in the code ("Pages guessed from paths in the code.").
+2. How many pages, in which journeys. Say when the pages were guessed from paths in the code ("Pages guessed from paths in the code."), and when the scan stopped before the last file ("Stopped at 20,000 files, so pages may be missing.").
 3. What is pending: pages no browser has opened yet, and what would open them (a running dev server, a sign-in).
 4. The pages whose code changed most recently, when the user asked what changed.
 

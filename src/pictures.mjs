@@ -146,7 +146,8 @@ const changedAt = (page) => Math.max(timeOf(page.lastChange?.at), timeOf(page.be
 export const RETRY_TRIES = 3;
 export const retryable = (p) => p?.status === "failed" && p.retry === true && (p.tries ?? 1) < RETRY_TRIES;
 
-// The pages to picture now: per journey, in tree order, each with the
+// The pages to picture now: per journey, Home first (every way to a page
+// starts there), then the most recently changed, each with the
 // address to open (null for a pattern page no picture has an address for);
 // at most max a journey, since the journeys are pictured side by side
 // again: keys (pictureKey) wanted whatever their picture, as the pages that
@@ -176,8 +177,8 @@ export function wantedPictures(graph, pictures, { roles = ["guest"], max = MAX_P
   const pathOf = (url) => (url ? new URL(url).pathname : null);
   for (const role of roles) {
     const targets = [], later = [];
-    for (const page of graph.nodes) {
-      if (page.type !== "page" || page.role !== role) continue;
+    const soonness = (page) => (page.path === "/" ? Infinity : changedAt(page));
+    for (const page of graph.nodes.filter((n) => n.type === "page" && n.role === role).sort((a, b) => (soonness(a) === soonness(b) ? 0 : soonness(b) - soonness(a)))) {
       const picture = pictures.get(pictureKey(role, page.path));
       const seen = timeOf(picture?.at);
       // A picture kept before links were, pictured again once for them

@@ -1,10 +1,10 @@
 #!/bin/sh
-# A push needs everything CI runs to pass first: npm test, about a minute.
+# A push needs everything CI runs to pass first: npm test, a few minutes.
 log="$(git rev-parse --git-dir)/vibegarden-pre-push.log"
 # Git hands a hook its own repository, index and author; the tests make
 # repositories of their own, which must not inherit them
 unset $(git rev-parse --local-env-vars) GIT_AUTHOR_NAME GIT_AUTHOR_EMAIL GIT_AUTHOR_DATE GIT_COMMITTER_NAME GIT_COMMITTER_EMAIL GIT_COMMITTER_DATE
-echo "Checking before the push: npm test, what CI runs (about a minute)"
+echo "Checking before the push: npm test, what CI runs (a few minutes)"
 npm test > "$log" 2>&1 || {
   grep -E "^not ok|^# (pass|fail)" "$log"
   echo "npm test failed, so nothing was pushed. The whole output is in $log"

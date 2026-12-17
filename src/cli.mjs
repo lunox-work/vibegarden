@@ -129,6 +129,7 @@ function journeysLine(roles) {
 export function summaryLines({ out, graph }) {
   const lines = [`Vibegarden: ${join(out, "index.html")}`];
   if (graph.source?.guessed) lines.push("Pages guessed from paths in the code.");
+  if (graph.source?.fileLimit) lines.push(`Stopped at ${graph.source.fileLimit.toLocaleString("en-US")} files, so pages may be missing.`);
   for (const problem of graph.settingProblems ?? []) lines.push(`Setting not used: ${problem}`);
   lines.push(`Journeys: ${journeysLine(graph.roles)}`);
   return lines;
@@ -159,6 +160,7 @@ export function runJson({ out, graph }) {
   return {
     tree: join(out, "index.html"),
     guessed: !!graph.source?.guessed,
+    ...(graph.source?.fileLimit ? { fileLimit: graph.source.fileLimit } : {}),
     journeys: graph.roles.map((r) => ({ name: r.name, label: r.label ?? r.name })),
     pages: graph.nodes.filter((n) => n.type === "page").map((n) => ({ path: n.path, name: n.label, journey: journey(n.role), status: n.status, changed: n.lastChange?.at ?? null })),
   };

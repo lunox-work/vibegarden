@@ -31,11 +31,12 @@ async function garden(t, { viewport = { width: 1440, height: 900 }, saved = fals
       return body ? json(body) : json({}, 500);
     }
     if (url.searchParams.has("first")) { asked.first.push(Object.fromEntries(url.searchParams)); return json({}); }
-    asked.visual.push(url.searchParams.get("id").slice(-1) + (url.searchParams.get("packages") ?? ""));
+    asked.visual.push(url.searchParams.get("id").slice(-1));
     const side = (revision) => ({ html: `<!doctype html><p>${revision}`, revision });
-    const other = { reason: "This revision uses different dependencies.", packages: true };
-    const old = url.searchParams.get("id") === CHANGES[0].id && !url.searchParams.has("packages");
-    return json({ before: old ? other : side("b4b4b4b4"), after: old ? other : side("af7eaf7e"), viewport: { width: 1280, height: 800 }, boxes: old ? null : [] });
+    const body = { before: side("b4b4b4b4"), after: side("af7eaf7e"), viewport: { width: 1280, height: 800 }, boxes: [] };
+    // The oldest ran with other packages: the host says it installs them
+    if (url.searchParams.get("id") !== CHANGES[0].id) return json(body);
+    return route.fulfill({ status: 200, headers, contentType: "application/x-ndjson", body: `${JSON.stringify({ part: { viewport: body.viewport, installing: true } })}\n${JSON.stringify({ status: 200, body })}\n` });
   });
   await page.setContent(renderHtml(graph, { testHooks: true, live: saved ? null : { history: `${BASE}/history`, visual: { url: `${BASE}/visual`, token: "tok" } } }));
   await page.waitForFunction(() => document.querySelectorAll(".pt").length > 3);
@@ -158,11 +159,13 @@ test("a change picked on it shows the page before and after, with its commit; Li
   await page.locator("#historyToggle").click();
   await page.waitForFunction((was) => Math.abs(document.querySelector(".changed-window").getBoundingClientRect().width - was) < 1, beside);
 
-  // An old version whose packages aren't here: the person's click installs them, and the next one's too
+  // An old version whose packages aren't here: installed with nothing to click, and the wait says so
+  await page.evaluate(() => { window.said = []; new MutationObserver(() => { const text = document.querySelector(".changed-page > .changed-message")?.textContent; if (text) said.push(text); }).observe(document.getElementById("view"), { subtree: true, childList: true, characterData: true }); });
   await row("Add a pricing page").click();
-  await page.getByRole("button", { name: "Install them and open" }).click();
-  await page.waitForFunction(() => document.querySelectorAll(".changed-side iframe").length === 2);
-  assert.deepEqual(asked.visual, ["4", "1", "11"]);
+  await page.waitForFunction(() => document.querySelectorAll(".changed-side iframe").length === 2 && said.length > 1);
+  assert.match((await page.evaluate(() => said)).join("\n"), /^Installing that version’s packages/m);
+  assert.equal(await page.locator(".changed-do button").count(), 0);
+  assert.deepEqual(asked.visual, ["4", "1"]);
 
   await page.locator(".story-live .story-item").click();
   assert.equal(await page.locator(".changed-page, .story-more").count(), 0);

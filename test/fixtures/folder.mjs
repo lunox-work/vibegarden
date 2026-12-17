@@ -27,3 +27,16 @@ export async function tempFolder(t, name, files = {}) {
   await putFiles(root, files);
   return root;
 }
+
+// A throwaway home folder while a test runs, for code that picks its own
+// output folder under ~/.vibegarden (the Next route), so none is left in
+// the person's
+export async function tempHome(t) {
+  const home = await tempFolder(t, "home");
+  for (const name of ["HOME", "USERPROFILE"]) {
+    const before = process.env[name];
+    process.env[name] = home;
+    t.after(() => { if (before === undefined) delete process.env[name]; else process.env[name] = before; });
+  }
+  return home;
+}

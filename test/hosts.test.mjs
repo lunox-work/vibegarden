@@ -22,7 +22,7 @@ import { BUBBLE_TAG, injectBubble, withBubble } from "../src/host/inject.mjs";
 import { gzipSync } from "node:zlib";
 import { init as realInit, installCommand, DOCUMENT_BUBBLE, NEXT_BUBBLE_IMPORT, nextBubbleElement, nextDocument, olderVersion, packageManager, vibegardenIn, withNextBubble, withNextExternal, withVitePlugin } from "../src/init.mjs";
 import { fileURLToPath } from "node:url";
-import { tempFolder } from "./fixtures/folder.mjs";
+import { tempFolder, tempHome } from "./fixtures/folder.mjs";
 
 // ---------- Helpers -------------------------------------------------------------------------------
 const folder = (t, files) => tempFolder(t, "host", files);
@@ -625,6 +625,7 @@ test("Vite: vibegarden({ bubble: false }) leaves the app's pages alone", async (
 });
 
 test("Next: the route answers 404 outside development, and only to this machine in it", async (t) => {
+  await tempHome(t);
   const root = await folder(t, { ...APP, "package.json": { name: "next-app", dependencies: { next: "15" } }, "app/page.tsx": page, "app/pricing/page.tsx": page });
   t.after(async () => { const key = Symbol.for("vibegarden.next.host"); (await globalThis[key])?.close(); delete globalThis[key]; });
   const ask = (path, options = {}, headers = {}) => GET(new Request(`http://localhost:3000${path}`, { headers: { host: "localhost:3000", ...headers } }), { cwd: root, ...options });
@@ -646,6 +647,7 @@ test("Next: the route answers 404 outside development, and only to this machine 
 });
 
 test("Next preview route: any host in development, 404 outside it, and no POST", async (t) => {
+  await tempHome(t);
   const root = await folder(t, { ...APP, "package.json": { name: "next-preview-app", dependencies: { next: "15" } }, "app/page.tsx": page, "app/pricing/page.tsx": page });
   t.after(async () => { const key = Symbol.for("vibegarden.next.preview-host"); (await globalThis[key])?.close(); delete globalThis[key]; });
   const ask = (env) => NEXT_PREVIEW.GET(new Request("https://abc.replit.dev/vibegarden/", { headers: { host: "abc.replit.dev", "x-forwarded-for": "34.1.2.3" } }), { cwd: root, env });

@@ -6,6 +6,7 @@ import { dirname, join, resolve, sep } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
 import { blobHash, readBlob } from "./archive.mjs";
+import { NO_DEV, OTHER_PACKAGES, devOf } from "./change-fit.mjs";
 import { samePackages } from "./change-packages.mjs";
 import { linkedArgs } from "./demo/copy.mjs";
 import { packageManager } from "./init.mjs";
@@ -42,7 +43,10 @@ async function addWorktree(repo, copy, rev) {
 export async function comparisonVersions(repo, recipe) {
   if (recipe?.commit && hash.test(recipe.commit)) {
     const parent = await git(repo, "rev-parse", "--verify", `${recipe.commit}^1`).then(({ stdout }) => stdout.trim(), () => null);
-    return { before: parent ? { rev: parent } : { reason: "There was no earlier commit." }, after: { rev: recipe.commit } };
+    if (parent) return { before: { rev: parent }, after: { rev: recipe.commit } };
+    // A shallow copy ends at a commit that has a parent all the same
+    const cut = await git(repo, "cat-file", "commit", recipe.commit).then(({ stdout }) => /^parent /m.test(stdout.split("\n\n")[0]), () => true);
+    return { before: cut ? { reason: "The commit before it isn’t in this copy of the repository." } : { reason: "There was no earlier commit.", first: true }, after: { rev: recipe.commit } };
   }
   if (recipe?.base && hash.test(recipe.base)) return {
     before: { rev: recipe.base, files: recipe.before }, after: { rev: recipe.base, files: recipe.files },
@@ -78,7 +82,6 @@ async function overlay(path, files, archive) {
 }
 
 const read = (file) => readFile(file).catch(() => null);
-export const OTHER_PACKAGES = "This revision uses different dependencies.";
 // The packages installed now, or, where this version had others, its own
 // (change-packages.mjs) when they may be installed. held: what to release
 async function linkDependencies({ repo, copy, app, packages, held, signal, quiet, prepared }) {
@@ -229,8 +232,8 @@ export async function withChangeCopy({ repo, app, out, version, signal, quiet = 
       let server, furnished = null;
       try {
         const pkg = await readFile(join(dir, "package.json"), "utf8").then(JSON.parse, () => null);
-        const framework = /^\s*(vite|next)(?=\s|$)/.exec(pkg?.scripts?.dev ?? "")?.[1];
-        if (!framework) throw new Error("This revision has no supported Vite or Next dev command.");
+        const framework = devOf(pkg);
+        if (!framework) throw new Error(NO_DEV);
         row.phase(packages ? "its packages" : "linking the packages");
         await linkDependencies({ repo, copy, app, packages, held, signal, quiet, prepared });
         await linkEnv(repo, copy, app);

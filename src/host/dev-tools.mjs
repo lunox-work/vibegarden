@@ -73,13 +73,24 @@ export async function outputState(out) {
 // gone, and how many there were
 export function createDevTools({ garden, out, outRoot, clearHistoryWith = (clear) => clear(), work = () => ({}), app = async () => ({}), forgetSignins = async () => 0 } = {}) {
   const token = randomBytes(16).toString("hex");
-  let busy = null;
+  let busy = null, failure = null;
 
   async function clearOutput(addStep) {
-    const s = addStep("clear", "Removing Vibegarden's output", { detail: out.replace(homedir(), "~") });
-    const { files, bytes } = await measure(out);
-    await clearHistoryWith(() => rm(out, { recursive: true, force: true }));
-    s.done(`${files} files, ${size(bytes)}`);
+    const stopping = addStep("stop-history", "Stopping the visual and logic history");
+    await clearHistoryWith(async () => {
+      stopping.done();
+      const s = addStep("clear", "Removing Vibegarden's output", { detail: out.replace(homedir(), "~") });
+      const { files, bytes } = await measure(out);
+      // Something else may still write there (git, another garden): tried
+      // again, then said, and the garden grows all the same
+      try {
+        await rm(out, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+        s.done(`${files} files, ${size(bytes)}`);
+      } catch (error) {
+        s.done(`failed: ${error.message}`);
+        failure = `Couldn't remove all of ${out.replace(homedir(), "~")}: ${error.message}`;
+      }
+    });
     const auth = addStep("signins", "Forgetting the sign-ins");
     const n = await forgetSignins();
     auth.done(n ? `${n} forgotten` : "none were saved");
@@ -107,7 +118,7 @@ export function createDevTools({ garden, out, outRoot, clearHistoryWith = (clear
   // Answered once what was saved is gone; what follows grows on its own.
   // Each may give a line to show
   const resets = {
-    all: () => garden.reset({ kind: "all", clean: clearOutput }).then(() => null, () => null),
+    all: () => garden.reset({ kind: "all", clean: clearOutput }).then(() => null, (error) => { failure ??= `Couldn't start from zero: ${error.message}`; return null; }),
     tree: () => garden.reset({ kind: "tree", clean: clearPictures }).then(() => null, () => null),
     history: clearHistory,
     auth: async () => {
@@ -120,9 +131,10 @@ export function createDevTools({ garden, out, outRoot, clearHistoryWith = (clear
     const refused = action === "auth" ? null : removable(out, outRoot);
     if (refused) return { status: 400, body: { ok: false, message: refused } };
     busy = action;
+    failure = null;
     try {
       const message = await resets[action]();
-      return { status: 200, body: { ok: true, ...(message ? { message } : {}) } };
+      return failure ? { status: 500, body: { ok: false, message: failure } } : { status: 200, body: { ok: true, ...(message ? { message } : {}) } };
     } finally { busy = null; }
   }
 

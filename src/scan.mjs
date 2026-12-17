@@ -119,8 +119,8 @@ async function guessRoles(ctx, sources, prefix, areas = false) {
   return roles;
 }
 
-export async function scanRepository(repo, { app = null, readdir } = {}) {
-  const found = await readRoutes(repo, { app, readdir });
+export async function scanRepository(repo, { app = null, readdir, limit } = {}) {
+  const found = await readRoutes(repo, { app, readdir, limit });
   const prefix = found.app ? `${found.app}/` : "";
   const sources = found.files.filter(isSource);
   let routes = found.routes, guessed = false;
@@ -142,7 +142,7 @@ export async function scanRepository(repo, { app = null, readdir } = {}) {
   const at = last();
   roles.splice(at, 0, ...[...areas].filter(([name]) => !roles.some((r) => r.name === name)).map(([name, r]) => ({ name, kind: "account", evidence: r.evidence.slice(0, 1).map((e) => ({ ...e, kind: "account-area" })) })));
   for (const role of roles) if (role.kind === "account" && role.name !== "guest") role.fields ??= areas.has(role.name) ? told.accounts.find((a) => a.name === role.name)?.fields ?? told.area(role.name) : told.member;
-  const scan = { app: found.app, webRoot: found.app, frameworks: found.frameworks, guessed, filesScanned: sources.length, routes, redirects: found.redirects, roles };
+  const scan = { app: found.app, webRoot: found.app, frameworks: found.frameworks, guessed, filesScanned: sources.length, ...(found.fileLimit ? { fileLimit: found.fileLimit } : {}), routes, redirects: found.redirects, roles };
   Object.defineProperty(scan, "people", { value: people, enumerable: false });
   // The app's files and parse cache, for reading its tests next; never saved
   Object.defineProperty(scan, "ctx", { value: found.ctx, enumerable: false });

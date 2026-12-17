@@ -86,8 +86,8 @@ function formatExample(scenario, { id, title }) {
 }
 
 // log: where the Dev panel hears of each comparison, version and example
-// (src/work-log.mjs)
-export function createLogicHistory({ repo, out, context, history, log = NO_LOG }) {
+// (src/work-log.mjs). push(): what `outcomes` says changed, for every open page
+export function createLogicHistory({ repo, out, context, history, log = NO_LOG, push = () => {} }) {
   const token = randomBytes(24).toString("hex");
   const store = logicStore(out);
   // What is being asked for: key → { promise, controller, tell }
@@ -277,31 +277,41 @@ export function createLogicHistory({ repo, out, context, history, log = NO_LOG }
   // ---- In the background ----
   // Every example of every change it matches, newest change first, so that
   // one opened is ready. What the person asks for goes before it
-  const tried = new Set();
-  let indexing = null, background = null, again = false;
+  const tried = new Map();
+  let indexing = null, background = null, again = false, told = 0;
+  // How each came out: the example's key in the history (garden.mjs) →
+  // "changed", "same" or "unavailable". One not here is still to be looked at
+  let outcomes = {};
   async function build(signal) {
-    const { scenarios, app } = context();
+    const { scenarios, app } = context(), next = {};
     const changes = (await history())?.changes ?? [], wanted = changes.flatMap((entry) => scenarios.filter((s) => matchesLogic(entry, s, app)).map((scenario) => ({ entry, scenario })));
     for (const [i, { entry, scenario }] of wanted.entries()) {
       if (signal.aborted) return;
       log.say(`${i} of ${wanted.length} comparisons ready.`);
       const key = logicKey([entry.recipe ?? null, app, scenario]);
-      if (tried.has(key)) continue;
-      const row = log.row(scenario.title, { detail: changeName(entry) });
-      try {
-        row.phase("finding its versions");
-        const said = await compare(await comparisonVersions(repo, entry.recipe), app, scenario, false, null, signal, { quiet: true, row });
-        const missed = said.counts.unavailable;
-        // All of it known from before: counted, no row of its own
-        if (!signal.aborted && !missed && !row.deep) { row.discard(); log.count("kept from before"); }
-        else {
-          row.done(signal.aborted ? "stopped" : [changeName(entry), countsOf(said)].filter(Boolean).join(" · "), missed ? "warn" : null);
-          log.count("comparisons made");
-        }
-      } catch (error) { row.done(`${changeName(entry)} · ${String(error?.message ?? error).split("\n")[0]}`, "warn"); throw error; }
-      // An unavailable one isn't kept on disk: not tried again by itself
-      if (!signal.aborted) tried.add(key);
+      if (!tried.has(key)) {
+        const row = log.row(scenario.title, { detail: changeName(entry) });
+        let said;
+        try {
+          row.phase("finding its versions");
+          said = await compare(await comparisonVersions(repo, entry.recipe), app, scenario, false, null, signal, { quiet: true, row });
+          const missed = said.counts.unavailable;
+          // All of it known from before: counted, no row of its own
+          if (!signal.aborted && !missed && !row.deep) { row.discard(); log.count("kept from before"); }
+          else {
+            row.done(signal.aborted ? "stopped" : [changeName(entry), countsOf(said)].filter(Boolean).join(" · "), missed ? "warn" : null);
+            log.count("comparisons made");
+          }
+        } catch (error) { row.done(`${changeName(entry)} · ${String(error?.message ?? error).split("\n")[0]}`, "warn"); throw error; }
+        // An unavailable one isn't kept on disk: not tried again by itself
+        if (signal.aborted) return;
+        tried.set(key, said.counts.changed ? "changed" : said.counts.unavailable ? "unavailable" : "same");
+      }
+      const name = logicKey([entry.recipe ?? null, scenario]);
+      next[name] = outcomes[name] = tried.get(key);
+      if (Date.now() - told >= 1000) { told = Date.now(); push(); }
     }
+    outcomes = next;
     log.say(wanted.length ? `All ${wanted.length} comparisons are done.` : "No change in the history touches the files of a logic example.");
   }
   function index() {
@@ -313,7 +323,7 @@ export function createLogicHistory({ repo, out, context, history, log = NO_LOG }
         background = new AbortController();
         await build(background.signal).catch((error) => { if (!background.signal.aborted) log.say(`Stopped: ${String(error?.message ?? error).split("\n")[0]}`); });
       }
-    })().finally(() => { indexing = background = null; });
+    })().finally(() => { indexing = background = null; push(); });
     return indexing;
   }
   const abort = () => { background?.abort(); for (const { controller } of active.values()) controller.abort(); };
@@ -322,6 +332,9 @@ export function createLogicHistory({ repo, out, context, history, log = NO_LOG }
     token, index,
     // Why none could run here, or null
     get unsupported() { return supported() ? null : NEEDS_NODE; },
+    // How the examples came out, and whether more are being looked at. None
+    // can be where Node can't run them
+    get outcomes() { return { going: !!indexing, states: outcomes }; },
     close() { closed = true; abort(); },
     async clearWith(clear) {
       clearing = true;
@@ -329,6 +342,7 @@ export function createLogicHistory({ repo, out, context, history, log = NO_LOG }
       try {
         await Promise.all([indexing, ...[...active.values()].map((a) => a.promise)]);
         tried.clear();
+        outcomes = {};
         return await clear();
       } finally { clearing = false; }
     },

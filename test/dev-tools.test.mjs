@@ -6,7 +6,7 @@ import { execFileSync } from "node:child_process";
 import { createServer } from "node:http";
 import { launchBrowser } from "../src/browser.mjs";
 import { existsSync } from "node:fs";
-import { mkdtemp, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdtemp, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { createGarden } from "../src/garden.mjs";
@@ -41,7 +41,7 @@ async function appServer(t) {
 async function fixture() {
   const root = await mkdtemp(join(tmpdir(), "vibegarden-dev-"));
   const files = {
-    "package.json": JSON.stringify({ dependencies: { "react-router-dom": "6", vite: "5" } }),
+    "package.json": JSON.stringify({ scripts: { dev: "vite" }, dependencies: { "react-router-dom": "6", vite: "5" } }),
     "src/App.tsx": 'import { Routes, Route } from "react-router-dom";\nimport A from "./pages/A";\nimport B from "./pages/B";\nexport const App = () => (<Routes>\n  <Route path="/" element={<A />} />\n  <Route path="/pricing" element={<B />} />\n</Routes>);\n',
     "src/pages/A.tsx": "export default function A() { return null; }\n",
     "src/pages/B.tsx": "export default function B() { return null; }\n",
@@ -311,6 +311,27 @@ test("a reset during a picture pass empties the list of changes until the histor
   clean();
   await reset;
   await page.locator("#changesList .change").first().waitFor();
+});
+
+test("start from zero says what it couldn't remove, and the garden grows all the same", { skip: process.platform === "win32" || process.getuid?.() === 0 }, async (t) => {
+  const { root, repo, out } = await fixture();
+  const g = createGarden({ repo, out, pictures: false });
+  t.after(() => g.close());
+  const held = join(out, "held");
+  t.after(async () => { await chmod(held, 0o700); await removeFolder(root); });
+  await g.start();
+  await g.historyDone();
+  await mkdir(held, { recursive: true });
+  await writeFile(join(held, "file"), "x");
+  await chmod(held, 0o500);
+  const tools = createDevTools({ garden: g, out, outRoot: join(out, "..") });
+  const { status, body } = await tools.respond({ method: "POST", action: "all", header: () => tools.token });
+  assert.equal(status, 500);
+  assert.match(body.message, /^Couldn't remove all of /);
+  const clear = g.timeline.steps.find((s) => s.id === "clear");
+  assert.match(clear.detail, /^failed: /);
+  assert.ok(clear.end !== null);
+  assert.ok(g.graph, "the tree is back");
 });
 
 test("the Dev panel is off by default: VIBEGARDEN_DEVTOOLS=1 from a checkout turns it on, and only the page's token uses it", async (t) => {

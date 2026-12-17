@@ -103,6 +103,12 @@ test("the app's settings are read from its .vibegarden folder, else the output f
   assert.equal((await suitePaths(repo, out, join(temp, "mine.json"))).user, join(temp, "mine.json"), "--tests still wins");
 });
 
+test("a scan that stopped at its limit is said in the summary and in --json", () => {
+  const graph = { source: { guessed: false, fileLimit: 20000 }, roles: [{ name: "guest", label: "Visitor", kind: "account" }], nodes: [] };
+  assert.ok(summaryLines({ out: "/o", graph }).includes("Stopped at 20,000 files, so pages may be missing."));
+  assert.equal(runJson({ out: "/o", graph }).fileLimit, 20000);
+});
+
 test("--app picks the app in a monorepo, and guessed pages are said in the summary", () => {
   assert.equal(parseArgs(["repo", "--app", "apps/web"]).app, "apps/web");
   const graph = { source: { guessed: true }, roles: [{ name: "guest", label: "Visitor", status: "source-only" }], nodes: [] };

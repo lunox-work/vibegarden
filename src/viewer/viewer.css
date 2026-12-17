@@ -310,8 +310,32 @@ select,input{border:1px solid var(--line);background:var(--field);padding:7px 10
 .panel.left .close{display:block;margin:0}
 .changes-title{margin:0;font-size:15px;font-weight:650;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .changes-hint{margin:1px 0 0;font-size:12px;color:var(--muted)}
-.changes-index{margin:0;padding:7px 16px;border-bottom:1px solid var(--line-2);color:var(--muted);font-size:12px;font-variant-numeric:tabular-nums}
-.changes-index[hidden]{display:none}
+/* Over the oldest change drawn, while older ones are on their way */
+.changes-older{display:flex;align-items:center;justify-content:center;gap:8px;margin:0;padding:8px 0 10px;color:var(--muted);font-size:12px}
+.changes-older[hidden]{display:none}
+.changes-older::before{content:"";width:12px;height:12px;border:1.6px solid var(--line);border-top-color:var(--accent);border-radius:50%;animation:older-turn .9s linear infinite}
+@keyframes older-turn{to{rotate:360deg}}
+#changesPanel .panel-body{overflow-anchor:none}
+/* What is on its way (ready.js): its shape in grey, with no words */
+.coming{background:var(--chip) linear-gradient(100deg,transparent 30%,color-mix(in srgb,var(--panel) 65%,transparent) 50%,transparent 70%) 0 0/300% 100%;animation:coming-sheen 1.8s ease-in-out infinite}
+@keyframes coming-sheen{from{background-position:120% 0}to{background-position:-20% 0}}
+.coming{display:block;border-radius:6px}
+.pt.arriving .tag{background:color-mix(in srgb,var(--ink) 20%,transparent);animation:arriving-pulse 1.1s ease-in-out infinite alternate}
+@keyframes arriving-pulse{to{background:color-mix(in srgb,var(--ink) 9%,transparent)}}
+.coming-words{height:38px;margin:0 0 10px auto;border-radius:17px 17px 5px 17px}
+.coming-line{height:10px;margin-bottom:8px}
+.coming-chip{height:26px;border-radius:999px}
+.change-said{margin:0 0 8px;font-size:12.5px;line-height:1.45;color:var(--ink-2);overflow-wrap:anywhere}
+.change-card > .change-said{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
+.change-said.rule-line{font-size:12.5px;line-height:1.45}
+.change-said b{font-weight:600;color:var(--ink)}
+.change-said-all .change-said{margin:0 0 4px}
+.change-said-all .changed-more{font-size:12.5px}
+.change-alike{margin:10px 0 0;font-size:12px;line-height:1.45;color:var(--muted)}
+.change-coming{--in:30px;margin-top:16px}
+.change-day + .change-coming{margin-top:0}
+.change.arrived{animation:changed-in .3s ease-out}
+@media(prefers-reduced-motion:reduce){.coming,.pt.arriving .tag{animation:none}.changes-older::before{animation-duration:3s}}
 .changes{list-style:none;margin:0;padding:0 2px 8px;display:flex;flex-direction:column}
 /* The day, over its changes, at the top while they scroll under it */
 .change-day{position:sticky;top:-6px;z-index:2;margin:12px -10px 0;padding:14px 0 14px;background:linear-gradient(var(--panel) 68%,transparent);text-align:center;pointer-events:none}
@@ -326,7 +350,6 @@ select,input{border:1px solid var(--line);background:var(--field);padding:7px 10
 /* The person's side: a prompt, dark, at the right */
 .change.prompt > .change-head{display:flex;justify-content:flex-end}
 .change .prompt-words{max-width:86%;padding:8px 13px;border-radius:17px 17px 5px 17px;background:var(--moss);color:var(--on-ink);white-space:pre-wrap;-webkit-line-clamp:3;transition:background-color .15s ease}
-.change.quiet .prompt-words{background:var(--chip-2);color:var(--muted)}
 /* The maker's side: their mark and name once, then a card for each change */
 .maker{flex:none;display:grid;place-items:center;width:22px;height:22px;border-radius:30%;background:var(--ink-2);color:var(--on-ink);font-size:11px;font-weight:650;line-height:1}
 .maker.known{background:color-mix(in srgb,#D97757 14%,var(--field))}
@@ -347,13 +370,13 @@ select,input{border:1px solid var(--line);background:var(--field);padding:7px 10
 .change-chip svg path{fill:currentColor;stroke:none}
 .change-chip-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:190px}
 .change-chip.plain{padding-left:10px}
+.change-chip-kind{flex:none;font-size:11px;font-weight:400}
 .change-chip.change-more,span.change-chip{padding-left:10px;background:transparent;color:var(--muted);font-weight:500}
 button.change-chip:active{transform:scale(.97)}
 .change-chip[aria-current]{background:var(--accent);color:var(--on-ink)}
 .logic-filter{max-width:55%;margin-inline:auto 6px;padding:4px 7px;border:1px solid var(--line);border-radius:8px;background:var(--field);color:var(--ink);font:inherit;font-size:12px}
 @media(hover:hover){
   .change .prompt-words:hover{background:color-mix(in srgb,var(--moss) 88%,var(--panel))}
-  .change.quiet .prompt-words:hover{background:var(--chip-hover)}
   .change-card > .change-head:hover .change-label{text-decoration:underline;text-decoration-color:var(--tick);text-underline-offset:3px}
   button.change-chip:not([aria-current]):hover{background:color-mix(in srgb,var(--accent) 20%,transparent)}
   .change-chip.change-more:hover{background:var(--hover);color:var(--ink)}
@@ -429,6 +452,8 @@ button.change-chip:active{transform:scale(.97)}
 @keyframes soon-said{25%{color:var(--accent)}}
 .compose-send{padding:5px 13px;border:0;border-radius:999px;background:var(--chip);color:var(--muted);font-size:12.5px;cursor:not-allowed}
 .panel.open{visibility:visible;opacity:1;transform:none;transition-delay:0s}
+/* As the viewer starts, a panel that is open is simply there (main.js) */
+.app[data-starting] .panel{transition:none}
 .close{display:none}
 /* Replay: the main view while a node is open */
 .replay{position:absolute;z-index:2;top:var(--top-gap);left:var(--replay-left);right:var(--replay-right);bottom:calc(16px + var(--footer-h));display:grid;grid-template-rows:auto minmax(0,1fr) auto;gap:12px;opacity:0;visibility:hidden;transition:opacity .28s ease,visibility 0s linear .28s}
@@ -542,6 +567,9 @@ kbd{font:10px ui-monospace,Menlo,monospace;border:1px solid var(--line);border-b
 .pt .tag{position:absolute;left:calc(50% + 10px);top:50%;transform:translateY(-50%);white-space:nowrap;font-family:var(--sans);font-size:13px;line-height:1;color:var(--ink);padding:4px 5px;border-radius:4px;background:transparent;-webkit-text-stroke:3.5px var(--paper-2);paint-order:stroke fill;text-shadow:0 0 6px var(--paper-2),0 0 12px var(--paper-2);opacity:1;transition:opacity .22s ease,transform .18s var(--ease-out),background-color .25s ease,color .25s ease;pointer-events:none}
 /* A pending page is a bare branch, its label a little muted */
 .pt:is(.source-only,.blocked) .tag{color:color-mix(in srgb,var(--ink) 62%,var(--muted))}
+/* One whose picture is on its way: the room its name will take, in grey */
+.pt.arriving .tag,.pt.arriving:not(.quiet) .tag{color:transparent;-webkit-text-stroke:0;text-shadow:none;pointer-events:none;cursor:default;clip-path:inset(4px 2px round 5px);user-select:none}
+.pt.arriving .more{display:none}
 /* Page status and address show only on hover, focus or selection, on a
    line under the name and outside its box, so the name never moves: the
    wood already says the status, and a tag on every page is noise */
@@ -654,6 +682,7 @@ kbd{font:10px ui-monospace,Menlo,monospace;border:1px solid var(--line);border-b
 /* An open page's changes (page-history.js): Changes' own rows, each one
    button, the one shown before and after in the accent */
 .story-bar{container-type:inline-size;display:flex;align-items:center;justify-content:space-between;gap:6px;flex:none;padding:5px 8px 5px 10px}
+.story-bar[hidden]{display:none}
 .story-since{display:flex;align-items:center;gap:8px;min-width:0;padding:4px 7px 4px 6px;border:0;border-radius:7px;background:transparent;color:inherit;text-align:left;transition:background-color .15s ease,color .15s ease}
 .story-since > span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .story-since:disabled{cursor:default}
@@ -1220,6 +1249,7 @@ button.dev-user-head{cursor:pointer}
 .changed-do{margin:0 0 14px}
 .changed-do .changed-message{margin:0}
 .changed-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.changed-grid.one{grid-template-columns:minmax(0,1fr)}
 .changed-side{margin:0;min-width:0}
 .changed-side figcaption{display:flex;align-items:baseline;justify-content:space-between;gap:8px;margin:0 0 8px;font-weight:650}
 .changed-side figcaption code{color:var(--muted);font-size:11px;font-weight:400}
@@ -1227,15 +1257,17 @@ button.dev-user-head{cursor:pointer}
 .changed-window{position:relative;width:100%;overflow:hidden;aspect-ratio:1280/800;background:white;border-radius:5px}
 .changed-side.waiting .changed-window{background:var(--chip);animation:changed-wait 1.8s ease-in-out infinite alternate}
 @keyframes changed-wait{to{opacity:.45}}
+.changed-window.absent{display:grid;place-items:center;background:transparent;box-shadow:inset 0 0 0 1px var(--line)}
+.changed-window.absent p{margin:0;padding:12px;color:var(--muted);font-size:13px;text-align:center}
 /* A page comes in over the grey it was awaited on, and the outlines after */
 .changed-window iframe{transition:opacity .25s ease-out}
 .changed-window.arriving{background:var(--chip)}
 .changed-window.arriving iframe{opacity:0}
 @keyframes changed-in{from{opacity:0}}
-@media(prefers-reduced-motion:reduce){.changed-side.waiting .changed-window,.changed-veil,.changed-mark{animation:none!important}.changed-window iframe{transition:none}}
+@media(prefers-reduced-motion:reduce){.changed-side.waiting .changed-window,.changed-veil,.changed-mark{animation:none!important}.changed-mark,.changed-hole,.changed-veil,.changed-window iframe{transition:none}}
 .changed-surface{position:absolute;top:0;left:0;transform-origin:top left}
 .changed-surface iframe{display:block;width:100%;height:100%;border:0;pointer-events:none}
-/* What changed, lifted off the page (visual.js): the rest under a thin
+/* What changed, lifted off the page (said.js): the rest under a thin
    veil, and each change in its own colours, ringed, with a glow and a shadow.
    One palette by day and night: what is under it is the app's own page */
 .changed-marks{--lift:#5a5fe0;--edge:3px;container-type:size;position:absolute;inset:0;pointer-events:none}
@@ -1247,7 +1279,25 @@ button.dev-user-head{cursor:pointer}
   box-shadow:0 0 0 2px var(--lift),0 0 0 3.5px #fffffff0,0 0 clamp(8px,3cqw,18px) clamp(2px,.8cqw,5px) color-mix(in srgb,var(--lift) 50%,transparent),0 clamp(4px,2cqw,12px) clamp(8px,3.6cqw,22px) -4px #0d102e80;
   animation:changed-lift .45s var(--ease-out) backwards}
 @keyframes changed-lift{from{opacity:0;scale:.97;box-shadow:0 0 0 2px var(--lift),0 0 0 3.5px #fffffff0,0 0 0 0 transparent,0 0 0 0 #0d102e00}}
-@media(max-width:680px){.changed-grid{grid-template-columns:minmax(0,1fr)}.frame.changed-page{padding:10px}}
+/* The part it is in, quietly; and the places of the line pointed at alone */
+.changed-around{position:absolute;left:var(--l);top:var(--t);right:var(--r);bottom:var(--b);border-radius:7px;outline:1px dashed color-mix(in srgb,var(--lift) 60%,transparent)}
+.changed-mark,.changed-hole,.changed-veil{transition:opacity .15s ease}
+.changed-mark.quiet,.changed-hole.quiet,.pointing .changed-mark:not(.lit),.pointing .changed-hole:not(.lit),.changed-marks.clear .changed-veil{opacity:0}
+.pointing .changed-mark.lit,.pointing .changed-hole.lit,.pointing .changed-marks.clear .changed-veil{opacity:1}
+/* What changed, in lines over the two pages */
+.changed-said{columns:260px;column-gap:20px;margin:0 0 4px}
+.changed-group{break-inside:avoid;padding:0 0 12px}
+.changed-group h3{margin:0 0 2px;font-size:13px;font-weight:650;overflow-wrap:anywhere}
+.changed-group ul{list-style:none;margin:0;padding:0}
+.rule-line{margin:0;font-size:13px;line-height:1.4;overflow-wrap:anywhere}
+.changed-group .rule-line{padding:3px 0;color:var(--ink-2)}
+.rule-line .rule-was{color:var(--muted)}
+.rule-line b{font-weight:600;color:var(--ink)}
+.changed-line,.changed-more{display:block;max-width:calc(100% + 8px);margin-left:-8px;padding:3px 8px;border:0;border-radius:6px;background:transparent;color:var(--ink-2);font-size:13px;line-height:1.4;text-align:left;overflow-wrap:anywhere}
+.changed-more{color:var(--muted)}
+.changed-line:focus-visible{background:var(--hover)}
+@media(hover:hover){.changed-line:hover,.changed-more:hover{background:var(--hover);color:var(--ink)}}
+@media(max-width:680px){.changed-window.absent{aspect-ratio:auto}.changed-side:has(.absent) > .changed-message{display:none}.changed-grid{grid-template-columns:minmax(0,1fr)}.frame.changed-page{padding:10px}}
 
 /* Logic examples and their revision history, inside the Changes sheet */
 .logic-panel{min-width:0;margin-top:12px;padding-top:3px;border-top:1px solid var(--line)}

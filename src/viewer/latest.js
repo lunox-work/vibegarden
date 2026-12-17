@@ -7,7 +7,11 @@
 const SEEN_KEY = "vibegarden:changes-seen";
 let seenChange = null;
 try { seenChange = localStorage.getItem(SEEN_KEY); } catch {}
-const lastListed = () => listedChanges().find((c) => changedPages(c).length) ?? null;
+// The newest that can be opened; and it alone where no newer one changed
+// how a page looks, as far as is known, listed or not: today's picture is
+// what that one left
+const lastListed = () => listedChanges().find((c) => !changeComing(c) && openPages(c).length) ?? null;
+const newestOpen = () => { const c = (graph.changes ?? []).find((x) => changedPages(x).some((path) => !["same", "gone"].includes(changedPageState(x, path)) && !ruledPage(x, path))); return c && openPages(c).length ? c : null; };
 function markChangesSeen() {
   const c = lastListed();
   if (!c || c.id === seenChange) return;
@@ -17,7 +21,7 @@ function markChangesSeen() {
 // How many changes came in since the last one seen. None to count from (a
 // first visit, another app on this address): the newest alone is new
 function newChanges() {
-  const list = listedChanges().filter((c) => changedPages(c).length);
+  const list = listedChanges().filter((c) => openPages(c).length);
   const at = list.findIndex((c) => c.id === seenChange);
   return at < 0 ? Math.min(1, list.length) : at;
 }
@@ -39,14 +43,14 @@ function renderLatest() {
   }
   box.hidden = !on;
   if (!on) return;
-  const key = `${c.id}|${c.at}|${changedPages(c)}|${fresh > 0}|${role}`;
+  const key = `${c.id}|${c.at}|${openPages(c).map((path) => [path, changedKind(c, path)])}|${fresh > 0}|${role}`;
   if (key === latestKey) return;
   latestKey = key;
   box.classList.toggle("quiet", !fresh);
   box.replaceChildren(...latestParts(c, !fresh));
 }
 function latestParts(c, quiet) {
-  const paths = changedPages(c), first = pageForChange(paths[0]);
+  const paths = openPages(c), first = changedNode(c, paths[0]);
   // The whole message is one button, under the pages' own
   const open = el("button", "last-open");
   open.type = "button";
@@ -55,7 +59,8 @@ function latestParts(c, quiet) {
   const ago = el("span", "ago", agoText(c.at));
   ago.dataset.at = c.at;
   ago.dataset.bare = "";
-  const say = el("p", "last-say", quiet ? `${makerOf(c)} edited ` : "Edited ");
+  const kinds = new Set(paths.map((path) => changedKind(c, path))), did = kinds.size > 1 ? "Edited" : { new: "Added", gone: "Removed" }[[...kinds][0]] ?? "Edited";
+  const say = el("p", "last-say", quiet ? `${makerOf(c)} ${did.toLowerCase()} ` : `${did} `);
   const named = paths.length > 2 ? paths.slice(0, 1) : paths;
   named.forEach((path, i) => {
     if (i) say.append(" and ");
@@ -89,7 +94,7 @@ function latestParts(c, quiet) {
 }
 function openLatest(c, path) {
   markChangesSeen();
-  const n = pageForChange(path);
+  const n = changedNode(c, path) ?? removedPage(c, path);
   if (n) openChangedPage(n, c);
   else { openChange(c.id); openChanges(true); }
 }

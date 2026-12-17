@@ -127,8 +127,10 @@ test("the history of changes: built after the tree, on the graph, kept in the ou
   const g = garden(t, root, { out, prompts: false });
   const first = await g.start();
   assert.equal(first.changes, undefined, "the tree never waits for the history");
+  assert.equal(first.readingChanges, true, "and says one is coming, so Changes opens with the tree");
   await g.historyDone();
   const changes = g.graph.changes;
+  assert.equal(g.graph.readingChanges, undefined);
   assert.deepEqual(changes.map((c) => c.label), ["Name the projects page", "Start the app"]);
   assert.deepEqual(changes[0].pages, ["/projects"]);
   assert.deepEqual(changes[0].byPage, { "/projects": { files: ["src/pages/P1.tsx"] } });
