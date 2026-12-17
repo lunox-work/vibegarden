@@ -10,5 +10,5 @@
 - The app's own database answers the dev server with what it holds. Wherever a page was opened so, the words say "over the data your app is running on", never "none of your data".
 - A user who doesn't run things never opens the pages of one who does. A screen that says no is taken at its word.
 - A copy of the app runs only when the person presses for one, in a private folder, without the app's `.env` files or databases and with made-up settings, and is deleted afterwards. Once they have, the versions of its pages before and after a change are run the same way, from the worktrees Changes uses.
-- Its pages stay pending in the evidence (`sketch`, never `captured`), and every picture says it was opened with one. The person chooses to show a tree with it, and a real sign-in always takes its place.
-- It is offered only once it was seen to open a page. One that opened none says so.
+- Its pages stay pending in the evidence (`sketch`, never `captured`), and every picture says it was opened with one. A tree is shown with it once it was seen to open a page, with no click, unless the person stopped using it, and a real sign-in always takes its place. A copy of the app is still only run when the person presses for one.
+- It is used or offered only once it was seen to open a page. One that opened none says so, and only then, or once the person stopped using it, is the person asked to sign in.

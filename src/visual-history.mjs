@@ -33,6 +33,7 @@ import { furnishWith, wayNamed } from "./change-demo.mjs";
 import { changesBetween, inOneLine } from "./change-match.mjs";
 import { createPackages } from "./change-packages.mjs";
 import { createRules } from "./change-code.mjs";
+import { pinsOf } from "./change-pins.mjs";
 import { clearPrepared, comparisonVersions, setupPrint, sweepCopies, withChangeCopy } from "./change-copy.mjs";
 import { createVersionFiles } from "./change-files.mjs";
 import { createFit } from "./change-fit.mjs";
@@ -43,7 +44,7 @@ import { createStore, digest } from "./change-store.mjs";
 import { areaOf, journeyOrder } from "./journeys.mjs";
 import { NO_LOG, changeName } from "./work-log.mjs";
 
-const TABS = 4, TRIES = 2, MAX_ASKED = 40, MAX_FIRST = 60, MAX_SEEN = 200, FRONTS = 2, PAGES = 5, VERSIONS = 2, OUTLINES = 2;
+const TABS = 4, TRIES = 2, MAX_ASKED = 40, MAX_FIRST = 60, MAX_SEEN = 200, MAX_HISTORIES = 12, FRONTS = 2, PAGES = 5, VERSIONS = 2, OUTLINES = 2;
 // While the tree still gets its leaves: how many of the newest changes are
 // taken, and how many versions run for them
 const EARLY = 5, EARLY_VERSIONS = 2;
@@ -92,9 +93,10 @@ export function addressOf(graph, path, role) {
 // page. ready(): whether the tree has its leaves (no picture pass under way):
 // until then the index takes the newest changes alone. scan(): the app's code
 // as last scanned. find(id): a change the history doesn't list, a commit
-// inside a merge. log: where the Dev panel hears of each version, page and
+// inside a merge. pageChanges(path): every change on one page's own history,
+// as find has each. log: where the Dev panel hears of each version, page and
 // outline (src/work-log.mjs)
-export function createVisualHistory({ history, find = async () => null, repo, app, out, lanes = lanesHere(), signin = async () => null, ways = () => DEMO_WAYS, reads = () => [], push = () => {}, ready = () => true, scan = () => null, log = NO_LOG, packages = process.env.VIBEGARDEN_OLD_PACKAGES === "0" ? null : createPackages(out) }) {
+export function createVisualHistory({ history, find = async () => null, pageChanges = async () => [], repo, app, out, lanes = lanesHere(), signin = async () => null, ways = () => DEMO_WAYS, reads = () => [], push = () => {}, ready = () => true, scan = () => null, log = NO_LOG, packages = process.env.VIBEGARDEN_OLD_PACKAGES === "0" ? null : createPackages(out) }) {
   // compare/: the folder's name since 0.6.1, with every page taken so far
   const token = randomUUID(), dir = join(out, "compare"), store = createStore(dir), versionFiles = createVersionFiles(repo, app);
   const pagesOf = createRoutes({ repo, app, out, store }), rulesOf = createRules({ repo, app, out, store, scan });
@@ -122,6 +124,10 @@ export function createVisualHistory({ history, find = async () => null, repo, ap
   const leave = () => { const next = waiting.shift(); if (next) next(); else seats++; };
   // The changes on the person's screen, and the journey: the index's first
   let first = { role: null, path: null, ids: new Set() };
+  // The pages whose own history the person opened, the latest last: the
+  // index takes the commits inside merges on them as well, on those pages
+  // alone, so each is a button on that history once it is in
+  const histories = new Set();
   // Comparisons the person opened that stopped at a sign-in
   const asked = new Map();
   // Those the person opened that the index doesn't take itself (a commit
@@ -468,7 +474,16 @@ export function createVisualHistory({ history, find = async () => null, repo, ap
       await browser?.close().catch(() => {});
     }
   }
-  const saidRule = ({ name, before, after }) => ({ name, before, after });
+  // What the viewer is given of a rule: what it says, where it is written,
+  // and on a page, its pins (change-pins.mjs) where its part is certain
+  const saidRule = ({ kind, file, name, before, after, code, plain }) => ({ kind, file, name, before, after, ...(code ? { code } : {}), ...(plain === false ? { plain } : {}) });
+  async function pinnedRules(rules, sides) {
+    const kept = sides.every((s) => s.html) && rules.some((rule) => rule.match) ? await Promise.all(sides.map((s) => store.parts(s.html))) : null;
+    return rules.map((rule) => {
+      const pins = kept && rule.match ? pinsOf(rule.match, kept) : null;
+      return { ...saidRule(rule), ...(pins ? { pins } : {}) };
+    });
+  }
   // onPart({ viewport, before }) as a side comes in, and after both the pair
   // whole: a side the page already holds says so (shown) in place of its HTML
   async function body(job, onPart, gone) {
@@ -510,7 +525,8 @@ export function createVisualHistory({ history, find = async () => null, repo, ap
         return { ...rest, shown: true };
       });
       const kind = job.kind ?? (boxes?.length ? "changed" : alike && job.rules.length ? "rule" : null);
-      return { viewport, before, after, boxes, ...(boxes?.length && groups?.length ? { groups } : {}), ...(job.rules.length ? { rules: job.rules.map(saidRule) } : {}), ...(kind ? { kind } : {}), ...(alike ? { alike } : {}) };
+      const rules = job.rules.length ? await pinnedRules(job.rules, sides) : null;
+      return { viewport, before, after, boxes, ...(boxes?.length && groups?.length ? { groups } : {}), ...(rules ? { rules } : {}), ...(kind ? { kind } : {}), ...(alike ? { alike } : {}) };
     }
   }
 
@@ -539,9 +555,11 @@ export function createVisualHistory({ history, find = async () => null, repo, ap
       return now.length ? now : order.filter((role) => !area || !accounts.has(area) || role === area);
     };
     // Two that open alike (an owner's and a member's) are one
-    async function jobsOf(entry, between, ruled) {
+    // only: one page of it, for a change on that page's own history alone
+    async function jobsOf(entry, between, ruled, only = null) {
       const jobs = new Map(), paths = Object.keys(entry.byPage ?? {}).filter((path) => path.startsWith("/") && order.some((role) => has.has(`${role} ${path}`)));
-      const pages = [...new Set([...paths, ...pagesBeside(entry, graph, between ?? new Map()), ...ruled.flatMap((rule) => rule.pages).filter((path) => order.some((role) => has.has(`${role} ${path}`)))])].sort().map((path) => ({ path, has: journeysOf(path) }));
+      const pages = [...new Set([...paths, ...pagesBeside(entry, graph, between ?? new Map()), ...ruled.flatMap((rule) => rule.pages).filter((path) => order.some((role) => has.has(`${role} ${path}`)))])]
+        .filter((path) => !only || path === only).sort().map((path) => ({ path, has: journeysOf(path) }));
       for (const role of order) for (const page of pages) {
         if (!page.has.includes(role)) continue;
         const job = await jobOf({ entry, path: page.path, role, graph, between, ruled });
@@ -552,15 +570,29 @@ export function createVisualHistory({ history, find = async () => null, repo, ap
       return [...jobs.values()];
     }
     const changes = [];
-    for (const entry of (await history())?.changes ?? []) {
+    const planOf = async (entry, only = null) => {
       const versions = await versionsOf(entry.recipe), between = pagesOf.known(versions), ruled = between ? await rulesOf.known(entry, versions) : undefined;
-      const change = { id: entry.id, versions, unread: !between || !ruled, rules: ruled ?? [], jobs: await jobsOf(entry, ruled ? between : null, ruled ?? []) };
+      // A page's own commit says no rule of the change: its rules are the list's
+      const own = (rules) => (only ? [] : rules);
+      const change = { id: entry.id, versions, unread: !between || !ruled, rules: own(ruled ?? []), jobs: await jobsOf(entry, ruled ? between : null, ruled ?? [], only) };
       change.read = async () => {
         const [between, ruled] = await Promise.all([pagesOf.between(versions, signal), rulesOf.between(entry, versions)]);
-        [change.jobs, change.rules] = [await jobsOf(entry, between, ruled), ruled];
+        [change.jobs, change.rules] = [await jobsOf(entry, between, ruled, only), own(ruled)];
         change.unread = false;
       };
       changes.push(change);
+    };
+    const listed = (await history())?.changes ?? [];
+    for (const entry of listed) await planOf(entry);
+    // The open pages' own histories: what the list's changes don't take of
+    // that page, a commit inside a merge most often, after the list's own
+    const taken = new Map(listed.map((c) => [c.id, c]));
+    for (const path of histories) {
+      if (!order.some((role) => has.has(`${role} ${path}`))) continue;
+      for (const entry of await pageChanges(path).catch(() => [])) {
+        if (!entry?.recipe || Object.hasOwn(taken.get(entry.id)?.byPage ?? {}, path)) continue;
+        await planOf(entry, path);
+      }
     }
     return changes;
   }
@@ -782,9 +814,10 @@ export function createVisualHistory({ history, find = async () => null, repo, ap
     }
   }
   // There is a tree and a history, or one of them moved on
+  let indexed = null;
   function index(graph) {
     if (closed || clearing) return Promise.resolve();
-    wantedAgain = graph;
+    wantedAgain = indexed = graph;
     running ??= (async () => {
       while (wantedAgain && !signal.aborted) {
         const now = wantedAgain;
@@ -870,6 +903,12 @@ export function createVisualHistory({ history, find = async () => null, repo, ap
       // where its own history is open
       if (search.has("first")) {
         first = { role: search.get("role"), path: search.get("path"), ids: new Set(search.get("first").split(",").slice(0, MAX_FIRST)) };
+        // A page's own history newly open: its commits are planned too
+        if (first.path && !histories.has(first.path)) {
+          histories.add(first.path);
+          if (histories.size > MAX_HISTORIES) histories.delete(histories.values().next().value);
+          if (indexed && !clearing && !closed) { index(indexed); push(); }
+        }
         return { status: 200, body: {} };
       }
       const id = search.get("id"), path = search.get("path"), role = search.get("role");

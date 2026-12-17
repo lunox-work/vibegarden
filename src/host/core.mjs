@@ -106,6 +106,8 @@ export function createHost({
     repo, app, out, history: () => garden.historyDone(),
     // A commit inside a merge, on a page's own history alone
     find: (id) => garden.pageHistories?.entry(id) ?? null,
+    // And those of a page whose history the person opened, taken beforehand
+    pageChanges: (path) => garden.pageHistories?.changesOf(path) ?? [],
     // The sign-in the garden's own pictures of that user are taken with
     signin: async (who) => {
       const file = (await savedRoles(repo)).find((s) => s.name === who)?.storageState, at = file && await garden.appAddress?.();
@@ -125,22 +127,21 @@ export function createHost({
   // pictures, the rest once it has its leaves (visual-history.mjs), and again
   // as pages, journeys or the list of changes do. Every change's pages
   // (visual), and its examples (logic), each from the versions it checks out
-  const indexes = visual && process.env.VIBEGARDEN_COMPARE !== "0";
   let indexedGraph = null, indexedHistory = null, indexedKey = null;
   // Which comparisons the viewer may open (src/viewer/ready.js): those
   // ready, and whether others are coming, from the index or once it has seen
   // a history or a tree it hasn't yet; and the logic examples' outcomes, the
-  // same way. null where none are taken beforehand (no index, no pictures to
-  // wait for): one is then taken as it is opened
+  // same way. null where none can be taken beforehand (no pictures to wait
+  // for): one is then taken as it is opened
   const comparisons = () => {
-    const known = indexes && !garden.stuck ? visual.comparisons : null;
+    const known = visual && !garden.stuck ? visual.comparisons : null;
     if (!known) return null;
     const unseen = garden.history !== indexedHistory || garden.graph !== indexedGraph, examples = logicEnabled() ? logic.outcomes : null;
     return { ...known, going: known.going || unseen, ...(examples ? { logic: { ...examples, going: examples.going || unseen } } : {}) };
   };
   // history: how far the index is, for the Dev panel's dot
   const comparing = () => ({ visual: visual.state, history: visual.indexing, comparisons: comparisons() });
-  const indexTimer = indexes ? setInterval(() => {
+  const indexTimer = visual ? setInterval(() => {
     const { graph, history } = garden;
     if (!(garden.leafed || garden.picturing) || !graph || !history || (graph === indexedGraph && history === indexedHistory)) return;
     [indexedGraph, indexedHistory] = [graph, history];
@@ -153,7 +154,7 @@ export function createHost({
     logic?.index();
   }, 1500) : null;
   indexTimer?.unref();
-  if (visual) garden.onSignedIn?.(() => { visual.signedIn().catch(() => {}).then(() => { if (indexes && indexedGraph && garden.graph) visual.index(garden.graph); }); });
+  if (visual) garden.onSignedIn?.(() => { visual.signedIn().catch(() => {}).then(() => { if (indexedGraph && garden.graph) visual.index(garden.graph); }); });
   const logic = !preview && out && garden.historyDone ? createLogicHistory({
     repo, out, history: () => garden.historyDone(), push: () => tellCompared(),
     context: () => ({ app: garden.state?.scan?.app || app, scenarios: garden.state?.settings?.behavior ?? [] }), log: logs.logic,
@@ -162,9 +163,9 @@ export function createHost({
   const work = () => {
     const [shown, ran] = [logs.visual.view(), logs.logic.view()];
     const early = !garden.graph ? "Waiting for the tree." : !garden.leafed ? "Waiting for every page to have its picture." : !garden.history ? "Waiting for the history of changes." : null;
-    shown.status = !visual ? "Not in this garden." : !indexes ? "The index is off (VIBEGARDEN_COMPARE=0): a comparison is taken when it is opened." : early ?? shown.status ?? "About to begin.";
+    shown.status = !visual ? "Not in this garden." : early ?? shown.status ?? "About to begin.";
     ran.status = !logic ? "Not in this garden." : !logicEnabled() ? "No logic examples: the app's .vibegarden settings name none." : logic.unsupported
-      ?? (!indexes ? "The index is off (VIBEGARDEN_COMPARE=0): an example runs when it is opened." : early ?? ran.status ?? "Waiting for the visual history to be done.");
+      ?? early ?? ran.status ?? "Waiting for the visual history to be done.";
     return { ...(garden.timelineRows ? { garden: garden.timelineRows } : {}), visual: shown, logic: ran };
   };
   const logicEnabled = () => Boolean(logic && garden.state?.settings?.behavior?.length);

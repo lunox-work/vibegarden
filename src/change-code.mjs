@@ -14,6 +14,10 @@ import { isSource } from "./source-files.mjs";
 
 // A change of more files than this is a rewrite, and its rules no news
 const MAX_FILES = 400, MAX_USERS = 60;
+// How rules are read: up by one when what is kept of a rule changes, so
+// those kept before are read again (2: the code that holds each, and what it
+// is on the page)
+const READ = 2;
 const byText = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 
 // Many files of a version at once: path → its text, or null
@@ -111,7 +115,7 @@ export function createRules({ repo, app, out, store, scan = () => null }) {
   async function keyOf(entry, versions) {
     const now = versions.some((v) => v.reason) ? null : await reach();
     if (!now) return {};
-    const key = store.key(versions.map((v) => v.key), (entry.files ?? []).map(({ path }) => [path, now.importers.get(path.slice(prefix.length)) ?? []]));
+    const key = store.key(READ, versions.map((v) => v.key), (entry.files ?? []).map(({ path }) => [path, now.importers.get(path.slice(prefix.length)) ?? []]));
     asked.add(key);
     return { now, key };
   }

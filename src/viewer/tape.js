@@ -10,6 +10,14 @@
 // opens every page.
 const needsSignin = (r) => r?.signin === "none" || r?.signin === "out";
 function taped(name) { return needsSignin(graph.roles.find((r) => r.name === name)); }
+// While the garden is still finding a way in by itself, the ask waits: this
+// browser's own sign-in is taken with no click (borrow.js), and a demo login
+// that opens a page is used with none (demoOf in src/pictures.mjs). A line
+// says so and the tree stays open; the ask comes once neither got in, or
+// once the garden is at rest with the demo login still untried (a sign-in
+// taken back leaves nothing under way to try it)
+const tapeQuiet = (r) => !!LIVE?.mend && r?.demo?.state === "trying" && !!(liveStage || liveTaking);
+const asked = (name) => taped(name) && !tapeQuiet(graph.roles.find((r) => r.name === name));
 // A sign-in asked for: the app's own sign-in over the garden where it can
 // (sheet.js), else the Chrome window; a saved file opens the ask, with the
 // command to copy
@@ -44,6 +52,7 @@ const DEMO_WORDS = {
   on: (user, data = false) => `You’re seeing ${user}’s pages with a demo login: a made-up account, ${data ? "over the data your app is running on" : "with none of your data"}.`,
   stop: "Stop using it",
   failed: "Couldn’t turn the demo login on. Try again.",
+  quiet: (user) => `Opening ${user}’s pages…`,
   more: (n) => `${n === 1 ? "1 page needs" : `${n} pages need`} your app’s server. A private copy can try, and your own app stays as it is.`,
   open: (n) => (n === 1 ? "Open that page too" : "Open those pages too"),
   opening: "A private copy of your app is running to open the rest. This can take a minute or two.",
@@ -118,11 +127,11 @@ const tapeUses = (name) => {
 };
 function renderTapes() {
   const trees = garden ? journeyOrder(graph.roles).filter((r) => taped(r.name)).map((r) => ({ role: r.name, user: journeyUser(r), label: r.label ?? roleLabel(r) })) : [];
-  const keyOf = (t) => JSON.stringify([t.role, t.user, t.label, graph.roles.find((r) => r.name === t.role)?.signin, !!LIVE?.mend, tapeUses(t.role), graph.roles.find((r) => r.name === t.role)?.demo?.state ?? null, !!graph.roles.find((r) => r.name === t.role)?.demo?.appData]);
+  const keyOf = (t) => JSON.stringify([t.role, t.user, t.label, graph.roles.find((r) => r.name === t.role)?.signin, !!LIVE?.mend, tapeUses(t.role), graph.roles.find((r) => r.name === t.role)?.demo?.state ?? null, !!graph.roles.find((r) => r.name === t.role)?.demo?.appData, tapeQuiet(graph.roles.find((r) => r.name === t.role))]);
   const key = JSON.stringify(trees.map(keyOf));
-  // Behind the tape the open tree's labels take no pointer and no focus
-  pointsLayer.inert = taped(role);
-  app.toggleAttribute("data-taped", taped(role));
+  // Behind the ask the open tree's labels take no pointer and no focus
+  pointsLayer.inert = asked(role);
+  app.toggleAttribute("data-taped", asked(role));
   if (tapesBox.dataset.key !== key) {
     tapesBox.dataset.key = key;
     // Each journey's button is built again only when its own words change,
@@ -137,6 +146,16 @@ function renderTapes() {
       box.dataset.role = t.role;
       box.dataset.key = keyOf(t);
       if (was) box.classList.add("kept");
+      // Still finding a way in: said, with nothing to press
+      if (tapeQuiet(r)) {
+        box.classList.add("quiet");
+        const ask = el("div", "tape-ask"), line = el("p", "tape-why tape-wait", DEMO_WORDS.quiet(t.user));
+        line.setAttribute("role", "status");
+        ask.append(line);
+        box.append(ask);
+        if (was) was.replaceWith(box); else tapesBox.append(box);
+        continue;
+      }
       box.setAttribute("role", "group");
       box.setAttribute("aria-label", `${t.label}: needs a sign-in`);
       const ask = el("div", "tape-ask");

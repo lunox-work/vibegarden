@@ -101,9 +101,10 @@ function changedActions(change, sides) {
       if (!answer.ok) mendTell(say, answer.message ?? MEND_WORDS.noWindow);
     }));
     // An app whose own server keeps it shut: a demo login made in a copy of
-    // it opens its earlier versions as well
+    // it opens its earlier versions as well. So does one on by default whose
+    // pages its own server drew, once the person asks (demoWaysFor)
     const made = graph.roles.find((x) => x.name === who);
-    if (made?.demo?.state === "copy" || (made?.demo?.more && !made.demo.opening)) {
+    if (made?.demo?.state === "copy" || (made?.demo?.more && !made.demo.opening) || (made?.demo?.auto && made.demo.appData)) {
       box.append(button(DEMO_WORDS.make, async (b) => {
         b.disabled = true;
         const answer = await demoUse(who, true, !!made.demo.more);
@@ -203,10 +204,11 @@ function renderChangedPage() {
       // With no lines for them, the places alone
       const areas = (boxes ?? []).map(({ x, y, w, h }) => [x, y, w, h]);
       drawSaid(groups ?? [{ name: PAGE_NAME, lines: areas.map((box) => ({ before: [box], after: [box] })) }], surfaces);
+      if (rules) drawRulePins(rules, surfaces);
       if (groups || rules) {
         // What the person has scrolled to stays where it is
         const high = frame.scrollHeight, panel = saidPanel(groups ?? [], frame);
-        if (rules) panel.append(rulesPanel(rules));
+        if (rules) panel.append(rulesPanel(rules, frame));
         grid.before(panel);
         if (frame.scrollTop > 0) frame.scrollTop += frame.scrollHeight - high;
       }

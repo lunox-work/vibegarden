@@ -40,10 +40,26 @@ function changedPageState(c, path) {
   const n = changedNode(c, path);
   if (!n) return removedPage(c, path) ? "open" : journeysSaying(c, path, ["none", ...ALIKE]).length ? "none" : "gone";
   if (!LIVE?.visual || !compared) return "open";
-  const at = compared.pages[c.id]?.[n.role]?.[path];
-  // A commit inside a merge is on its page's History alone: the host takes it
-  // as it is opened
-  return at === "none" || ALIKE.includes(at) ? at : !at && compared.going && graph.changes?.some((x) => x.id === c.id) ? "coming" : "open";
+  return comparedState(c, n.role, path);
+}
+// Where the host has one journey's page of a change. A button only once both
+// versions are in and outlined: never one that would open on "Opening both
+// versions…" or an install. One it hasn't settled is on its way while the
+// index runs, and has nothing to open once it has stopped. A commit inside a
+// merge is taken for the pages whose History was opened (src/visual-history.mjs)
+function comparedState(c, who, path) {
+  const at = compared.pages[c.id]?.[who]?.[path];
+  if (at) return at === "none" || ALIKE.includes(at) ? at : "open";
+  const planned = graph.changes?.some((x) => x.id === c.id) || (historyShown?.path === path && historyShown.data.changes.some((x) => x.id === c.id));
+  return compared.going && planned ? "coming" : "none";
+}
+// A change on the open page's History: "open", "coming", or null, nothing to
+// open (no visible change, or a version that can't be opened)
+function storyState(c) {
+  const target = replay?.target;
+  if (!LIVE?.visual || !compared || !target) return "open";
+  const state = comparedState(c, target.role, target.path);
+  return state === "open" || state === "coming" ? state : null;
 }
 // One that looks alike and follows another rule: a button too, though today's
 // picture says nothing of the change
@@ -90,6 +106,7 @@ function comparedReceive(next) {
     [compared, comparedText] = [next ?? null, text];
     renderChanges({ fly: false });
     changedChipsAgain();
+    if (mode === "replay" && historyShown) drawHistory(false, { follow: false });
   }
   if (next?.going) wantChangesShown();
 }

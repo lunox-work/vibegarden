@@ -360,6 +360,27 @@ test("Changes shows what can be opened, from the newest back, keeps the place of
   assert.equal(await page.locator(".coming").count(), 0);
 });
 
+test("a changed page is a button only once its before and after is in: grey while it comes, left out where the index stopped short of it", async (t) => {
+  const { changes, roles } = withChanges(sampleGraph()), pagesOf = (c) => [...new Set([...(c.pages ?? []), ...(c.pagesBehind ?? [])])];
+  const two = changes.find((c) => pagesOf(c).length > 1), path = pagesOf(two)[0];
+  const { page, asked } = await viewer(t, () => shown, readyBut(changes, roles, { coming: [`${two.id} ${path}`] }));
+  if (!(await page.locator("#changesPanel").evaluate((p) => p.classList.contains("open")))) await page.locator("#changesToggle").click();
+  const row = page.locator(`#changesList .change[data-id="${two.id}"]`), its = row.locator(`button.change-chip[title$=": ${path}"]`);
+  await row.locator(".change-head").click();
+  assert.equal(await row.locator(".coming-chip").count(), 1);
+  assert.equal(await its.count(), 0, "nothing to click while it comes");
+  // The index ended without it: it never opens on "Opening both versions…"
+  await page.evaluate((comparisons) => vibegardenTest.receive({ stage: null, notice: null, comparisons }), readyBut(changes, roles, { coming: [`${two.id} ${path}`], going: false }));
+  assert.equal(await row.locator(".coming-chip").count(), 0);
+  assert.equal(await its.count(), 0);
+  assert.ok(await row.locator("button.change-chip").count() > 0, "its other pages stay");
+  // In: a button
+  await page.evaluate((comparisons) => vibegardenTest.receive({ stage: null, notice: null, comparisons }), readyBut(changes, roles, { going: false }));
+  await its.click();
+  await page.locator(".changed-side iframe").first().waitFor();
+  assert.equal(asked.visual, 1);
+});
+
 test("a page with nothing to outline is left out of its change, and one that changed for another user opens as them", async (t) => {
   const { changes, roles } = withChanges(sampleGraph()), paged = changes.filter((c) => c.pages?.length);
   const [first, second] = paged, all = readyBut(changes, roles, { going: false });
@@ -518,21 +539,54 @@ test("a change's card says what changed, once for the pages that say the same, w
 test("a rule that changed is said as from the code, over both pages with nothing outlined, and one no page reaches is listed alone", async (t) => {
   const { changes, roles } = withChanges(sampleGraph()), [a, b] = changes.filter((c) => c.pages?.length);
   const bare = (c, id) => ({ ...c, id, kind: "commit", label: `Change ${id}`, by: "Sam", pages: [], pagesBehind: [], logic: undefined, byPage: {} }), list = [bare(a, "one"), bare(b, "two")];
-  const rule = { name: "Max upload size", before: "10 MB", after: "100 MB" }, hidden = { name: "Daily emails limit", before: "20", after: "50" };
+  const at = (text, value, line = 3) => ({ file: "src/limits.ts", line, text, mark: [text.indexOf(value), text.indexOf(value) + value.length] });
+  const rule = { kind: "limit", file: "src/upload.ts", name: "Max upload size", before: "10 MB", after: "100 MB", code: { before: at("export const MAX_UPLOAD_SIZE = 10 * 1024 * 1024;", "10 * 1024 * 1024"), after: at("export const MAX_UPLOAD_SIZE = 100 * 1024 * 1024;", "100 * 1024 * 1024") } };
+  const hidden = { kind: "limit", name: "Daily emails limit", before: "20", after: "50" };
   const comparisons = { going: false, pages: { one: Object.fromEntries(roles.map((r) => [r.name, { "/pricing": "rule" }])) }, words: {}, rules: { one: [{ ...rule, pages: ["/pricing"] }], two: [{ ...hidden, pages: [] }] } };
+  // On the page: a field's rule pinned on both, and a pattern that reads better as code
+  const field = { kind: "field", name: "Full name max length", before: "40", after: "60", pins: { before: [100, 300, 400, 40], after: [100, 300, 400, 40] }, code: { before: at("<input maxLength={40} />", "40", 12), after: at("<input maxLength={60} />", "60", 12) } };
+  const pattern = { kind: "field", name: "Code pattern", before: "[a-z]+", after: "[a-z0-9]+", plain: false, code: { before: at('<input pattern="[a-z]+" />', '"[a-z]+"'), after: null } };
   const side = { as: "demo", html: "<p>Page", height: 800 };
-  const { page } = await viewer(t, () => ({ viewport: { width: 1280, height: 800 }, before: side, after: side, boxes: [], alike: "same", kind: "rule", rules: [rule] }), comparisons, { changes: list });
+  const { page } = await viewer(t, () => ({ viewport: { width: 1280, height: 800 }, before: side, after: side, boxes: [], alike: "same", kind: "rule", rules: [rule, field, pattern] }), comparisons, { changes: list });
   await page.evaluate(() => vibegardenTest.setRole("guest"));
   if (!(await page.locator("#changesPanel").evaluate((p) => p.classList.contains("open")))) await page.locator("#changesToggle").click();
   const card = (id) => page.locator(`#changesList .change[data-id="${id}"]`);
   assert.equal(await card("one").locator(".rule-line").innerText(), "Max upload size: 10 MB → 100 MB, from the code");
   assert.equal(await card("two").locator(".rule-line").innerText(), "Daily emails limit: 20 → 50, from the code");
   assert.equal(await card("two").locator(".change-chip").count(), 0);
+  // Opened, a card has its two values, and no page to pin them on
+  await card("two").locator(".change-head").click();
+  assert.deepEqual(await card("two").locator(".rule-value").allInnerTexts(), ["20", "50"]);
+  assert.equal(await card("two").locator(".rule-ratio").innerText(), "×2.5");
+  assert.equal(await card("two").locator(".rule-code").count(), 0, "no code where none was read");
   await card("one").locator("button.change-chip").click();
   const frame = page.locator(".changed-page");
   await frame.getByText("This page looks the same. The change is in a rule it follows.").waitFor();
-  assert.equal((await frame.locator(".changed-rules").innerText()).replace(/\n+/g, "\n"), "From the code\nMax upload size: 10 MB → 100 MB");
+  const rules = frame.locator(".changed-rules");
   assert.deepEqual([await frame.locator("iframe").count(), await frame.locator(".changed-mark, .changed-around").count()], [2, 0]);
+  // A limit: two cards to scale, its code folded
+  const limit = rules.locator(".rule-item").nth(0);
+  assert.deepEqual(await limit.locator(".rule-value").allInnerTexts(), ["10 MB", "100 MB"]);
+  assert.equal(await limit.locator(".rule-ratio").innerText(), "×10");
+  assert.deepEqual(await limit.locator(".rule-bar i").evaluateAll((bars) => bars.map((b) => b.style.width)), ["10%", "100%"]);
+  assert.equal(await limit.locator(".rule-code").evaluate((d) => d.open), false);
+  await limit.locator(".rule-code summary").click();
+  assert.deepEqual(await limit.locator(".rule-code-at").allInnerTexts(), ["src/limits.ts, line 3", "src/limits.ts, line 3"]);
+  assert.deepEqual(await limit.locator(".rule-code mark").allInnerTexts(), ["10 * 1024 * 1024", "100 * 1024 * 1024"]);
+  // A field: its line lights its tags on both pages, which say where they come from
+  const pinned = rules.locator(".rule-item").nth(1);
+  assert.equal(await pinned.locator(".rule-card").count(), 0);
+  assert.deepEqual(await frame.locator(".rule-pin b").allInnerTexts(), ["40", "60"]);
+  assert.equal(await frame.locator(".rule-pins.few").count(), 2, "few enough to show at rest");
+  assert.equal(await pinned.locator("button").getAttribute("aria-label"), "Full name max length: 40 → 60, from the code: show it on the pages");
+  await pinned.locator("button").hover();
+  assert.equal(await frame.locator(".rule-pin.lit").count(), 2);
+  assert.equal(await frame.evaluate((f) => f.classList.contains("pinning")), true);
+  // A pattern: its code open, the side not read saying so
+  const code = rules.locator(".rule-item").nth(2);
+  assert.equal(await code.locator(".rule-card").count(), 0);
+  assert.equal(await code.locator(".rule-code").evaluate((d) => d.open), true);
+  assert.equal(await code.locator(".rule-code-none").innerText(), "This version’s code couldn’t be read.");
 });
 
 test("each side of a comparison shows as it comes in, stays as it is, and the outlines come last, with nothing moved", async (t) => {

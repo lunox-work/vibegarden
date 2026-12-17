@@ -1106,9 +1106,9 @@ test("the garden sketches a journey that needs a sign-in after the real pictures
   // The code signs someone in, so Member is there from the start: the first pass sketches it, after the real pictures
   const page = (role, path) => g.graph.nodes.find((n) => n.type === "page" && n.role === role && n.path === path);
   assert.deepEqual(calls, [{ targets: ["guest /", "guest /pricing", "sketch member /", "sketch member /pricing"], standIn: "/src/useAuth.tsx" }]);
-  assert.equal(page("member", "/pricing").status, "source-only", "still pending");
-  assert.equal(page("member", "/pricing").sketch.heading, "Plans");
-  assert.equal(page("member", "/pricing").label, "Pricing", "a sketch's heading names nothing");
+  // It opened a page, so it is used with no click, drawn as a demo login's
+  assert.equal(g.graph.roles.find((r) => r.name === "member").signin, "demo", "on by default");
+  assert.equal(page("member", "/pricing").evidence.at(-1).demo, true);
   const kept = JSON.parse(await readFile(join(out, PICTURES_FILE), "utf8")).pages;
   assert.deepEqual(kept.filter((p) => p.role === "member").map((p) => [p.path, p.status]), [["/", "sketch"], ["/pricing", "sketch"]]);
 
