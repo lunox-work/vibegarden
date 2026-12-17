@@ -30,6 +30,7 @@ import { matchesBehavior } from "./behavior-config.mjs";
 import { behaviorKey } from "./behavior-store.mjs";
 import { loadSettings } from "./settings.mjs";
 import { defaultOut, suitePaths } from "./suite-paths.mjs";
+import { unheard } from "./source-files.mjs";
 import { readChanges, readFirstCommitDate, redirectFree } from "./last-change.mjs";
 import { addressesInCode } from "./code-addresses.mjs";
 import { readAppName } from "./app-name.mjs";
@@ -56,9 +57,6 @@ export const SNAPSHOT_MS = 250;
 export const ADDRESSES_FILE = "addresses.json";
 const MAX_ADDRESSES = 200;
 
-// Paths that never change the garden: dependencies, version control and
-// build output
-const IGNORED = /(?:^|\/)(?:node_modules|\.git|dist|build|\.next|\.nuxt|\.svelte-kit|\.output|\.turbo|\.vercel|\.cache)(?:\/|$)/;
 // The files the picture browser's settings are read from (settings.mjs)
 const SETTINGS_FILE = /(?:^|\/)\.(?:vibegarden|flow-tree)\/[^/]+\.json$/;
 // Files git ignores that still change the app: its environment, and the
@@ -668,7 +666,8 @@ export function createGarden({
     const heard = [];
     for (const p of changedPaths) {
       const rel = (isAbsolute(p) ? relative(repo, p) : p).split(sep).join("/");
-      if (!rel || rel.startsWith("../") || IGNORED.test(rel)) continue;
+      // Dependencies, version control and build output never change it (unheard)
+      if (!rel || rel.startsWith("../") || unheard(rel, scan?.app ?? app)) continue;
       queued ??= { files: [] };
       queued.files.push(rel);
       heard.push(rel);

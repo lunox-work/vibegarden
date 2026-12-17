@@ -5,12 +5,11 @@ import { readdir as fsReaddir, readFile } from "node:fs/promises";
 import { join, relative, sep } from "node:path";
 import ts from "typescript";
 
-import { SKIP_DIRS } from "../source-files.mjs";
-export { SKIP_DIRS };
+import { skippedFolder } from "../source-files.mjs";
 export const byCodeUnit = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 
-// Every file under root as a "/" path relative to it. Hidden folders
-// (.git, .next, .svelte-kit, .vibegarden) and SKIP_DIRS are left out
+// Every file under root as a "/" path relative to it, without the folders
+// that hold no app code (skippedFolder)
 export async function walk(root, { limit = 20000, readdir = fsReaddir } = {}) {
   const found = [];
   async function at(dir) {
@@ -20,7 +19,8 @@ export async function walk(root, { limit = 20000, readdir = fsReaddir } = {}) {
     for (const entry of entries) {
       if (found.length >= limit) return;
       if (entry.isDirectory()) {
-        if (!entry.name.startsWith(".") && !SKIP_DIRS.has(entry.name)) await at(join(dir, entry.name));
+        const path = join(dir, entry.name);
+        if (!skippedFolder(relative(root, path).split(sep).join("/"))) await at(path);
       } else if (entry.isFile()) found.push(relative(root, join(dir, entry.name)).split(sep).join("/"));
     }
   }

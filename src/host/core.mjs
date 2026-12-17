@@ -23,6 +23,7 @@
 import { createReadStream, watch } from "node:fs";
 import { readFile, realpath, stat } from "node:fs/promises";
 import { extname, join, relative, sep } from "node:path";
+import { unheard } from "../source-files.mjs";
 import { Readable, pipeline } from "node:stream";
 import { createGarden } from "../garden.mjs";
 import { renderHtml } from "../render.mjs";
@@ -84,8 +85,6 @@ async function openMedia(out, decision, range) {
 // appLocation lives with the other paths
 export { appLocation } from "../suite-paths.mjs";
 
-// Paths a host's own watcher never passes on
-const NOISE = /(?:^|[\\/])(?:node_modules|\.git|\.next|dist|build|\.turbo|\.cache)(?:[\\/]|$)/;
 
 export function createHost({
   repo, app = null, out, garden = null, batchMs = 50,
@@ -143,7 +142,9 @@ export function createHost({
   // File events arrive in bursts (a save, a checkout): passed on together
   let batch = new Set(), timer = null;
   function changed(path) {
-    if (!path || NOISE.test(path)) return;
+    // What can't change the garden isn't passed on: judged inside the
+    // repository, so the folders it sits in have no say (unheard)
+    if (!path || unheard(relative(repo, path).split(sep).join("/"), app)) return;
     batch.add(path);
     timer ??= setTimeout(() => { timer = null; const paths = [...batch]; batch = new Set(); garden.changed(paths).catch(() => {}); }, batchMs);
   }

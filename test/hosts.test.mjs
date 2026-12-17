@@ -22,7 +22,7 @@ import { BUBBLE_TAG, injectBubble, withBubble } from "../src/host/inject.mjs";
 import { gzipSync } from "node:zlib";
 import { init as realInit, installCommand, readsAsBefore, DOCUMENT_BUBBLE, NEXT_BUBBLE_IMPORT, nextBubbleElement, nextDocument, olderVersion, packageManager, vibegardenIn, withNextBubble, withNextExternal, withVitePlugin } from "../src/init.mjs";
 import { fileURLToPath } from "node:url";
-import { tempFolder } from "./fixtures/folder.mjs";
+import { putFiles, tempFolder } from "./fixtures/folder.mjs";
 
 // ---------- Helpers -------------------------------------------------------------------------------
 const folder = (t, files) => tempFolder(t, "host", files);
@@ -100,6 +100,27 @@ test("only loopback addresses and localhost names are answered", () => {
   for (const host of ["evil.example", "evil.example:5173", "192.168.1.4:5173", "localhost.evil.example", "", undefined]) assert.ok(!isLoopbackHost(host), host);
   for (const a of ["127.0.0.1", "::1", "::ffff:127.0.0.1", "127.0.0.2"]) assert.ok(isLoopbackAddress(a), a);
   for (const a of ["10.0.0.2", "::ffff:192.168.1.4", "", undefined]) assert.ok(!isLoopbackAddress(a), a);
+});
+
+test("the host hears the app's files by where they are in the app, whatever its own folder is called", async (t) => {
+  const page = "export default function P() { return null; }\n";
+  // An app inside a folder called build: the folder's name has no say
+  const outer = await folder(t, {});
+  const root = join(outer, "build", "myapp");
+  await putFiles(root, { "package.json": { name: "a", dependencies: { next: "15" } }, "app/page.tsx": page });
+  const host = createHost({ repo: root, out: join(outer, "out-heard"), batchMs: 10 });
+  t.after(() => host.close());
+  await host.garden.start();
+  const pages = () => host.garden.graph.nodes.filter((n) => n.type === "page").map((n) => n.path).sort();
+  const heard = async (file) => {
+    await putFiles(root, { [file]: page });
+    host.changed(join(root, file));
+    for (let i = 0; i < 100 && !pages().includes(`/${file.split("/").slice(1, -1).join("/")}`); i++) await new Promise((r) => setTimeout(r, 20));
+    return pages();
+  };
+  assert.deepEqual(await heard("app/new/page.tsx"), ["/", "/new"]);
+  // A page under a folder named like build output, inside the pages folder
+  assert.deepEqual(await heard("app/build/page.tsx"), ["/", "/build", "/new"]);
 });
 
 test("the host routes /vibegarden and keeps media inside the output folder", async (t) => {
