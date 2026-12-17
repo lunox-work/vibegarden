@@ -168,7 +168,8 @@ function receive(snapshot) {
   // back while it ran (saplingNow in model.js)
   // (not after a reset: the graph here is the one that went)
   else if (passing && !liveTaking && !devWantsGraph()) applyGraph(graph);
-  else if (stageChanged) renderHeadline();
+  // (and the tape, which stays quiet only while the garden is at work)
+  else if (stageChanged) { renderHeadline(); if (graph) renderTapes(); }
   if (Object.hasOwn(snapshot, "traffic") && JSON.stringify(snapshot.traffic) !== JSON.stringify(trafficData)) setTraffic(snapshot.traffic);
   // A sign-in from a page on the ground (mend.js)
   if (Object.hasOwn(snapshot, "mend")) { mendReceive(snapshot.mend); changedSay(); }

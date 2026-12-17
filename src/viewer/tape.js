@@ -13,8 +13,10 @@ function taped(name) { return needsSignin(graph.roles.find((r) => r.name === nam
 // While the garden is still finding a way in by itself, the ask waits: this
 // browser's own sign-in is taken with no click (borrow.js), and a demo login
 // that opens a page is used with none (demoOf in src/pictures.mjs). A line
-// says so and the tree stays open; the ask comes once neither got in
-const tapeQuiet = (r) => !!LIVE?.mend && r?.demo?.state === "trying";
+// says so and the tree stays open; the ask comes once neither got in, or
+// once the garden is at rest with the demo login still untried (a sign-in
+// taken back leaves nothing under way to try it)
+const tapeQuiet = (r) => !!LIVE?.mend && r?.demo?.state === "trying" && !!(liveStage || liveTaking);
 const asked = (name) => taped(name) && !tapeQuiet(graph.roles.find((r) => r.name === name));
 // A sign-in asked for: the app's own sign-in over the garden where it can
 // (sheet.js), else the Chrome window; a saved file opens the ask, with the
@@ -125,7 +127,7 @@ const tapeUses = (name) => {
 };
 function renderTapes() {
   const trees = garden ? journeyOrder(graph.roles).filter((r) => taped(r.name)).map((r) => ({ role: r.name, user: journeyUser(r), label: r.label ?? roleLabel(r) })) : [];
-  const keyOf = (t) => JSON.stringify([t.role, t.user, t.label, graph.roles.find((r) => r.name === t.role)?.signin, !!LIVE?.mend, tapeUses(t.role), graph.roles.find((r) => r.name === t.role)?.demo?.state ?? null, !!graph.roles.find((r) => r.name === t.role)?.demo?.appData]);
+  const keyOf = (t) => JSON.stringify([t.role, t.user, t.label, graph.roles.find((r) => r.name === t.role)?.signin, !!LIVE?.mend, tapeUses(t.role), graph.roles.find((r) => r.name === t.role)?.demo?.state ?? null, !!graph.roles.find((r) => r.name === t.role)?.demo?.appData, tapeQuiet(graph.roles.find((r) => r.name === t.role))]);
   const key = JSON.stringify(trees.map(keyOf));
   // Behind the ask the open tree's labels take no pointer and no focus
   pointsLayer.inert = asked(role);
