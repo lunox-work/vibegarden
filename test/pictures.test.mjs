@@ -592,6 +592,19 @@ test("a change to the code gives every failed page one more try", async (t) => {
   assert.equal(pricing().status, "observed");
 });
 
+test("an app with more pages than one pass takes is pictured whole, pass after pass, with no edit", async (t) => {
+  const { repo, out } = await fixture(t);
+  const paths = Array.from({ length: 130 }, (_, i) => (i ? `/p${i}` : "/"));
+  await writeFile(join(repo, "src/App.tsx"), `import { Routes, Route } from "react-router-dom";\nimport A from "./pages/A";\nexport const App = () => (<Routes>\n${paths.map((p) => `  <Route path="${p}" element={<A />} />`).join("\n")}\n</Routes>);\n`);
+  const calls = [];
+  const g = createGarden({ repo, out, appUrl: await appServer(t), pictures: true, takePictures: fakeBrowser(calls), throttleMs: 0, pictureDelayMs: 0 });
+  t.after(() => g.close());
+  await g.start();
+  for (let i = 0; i < 200 && g.graph.nodes.some((n) => n.type === "page" && n.status !== "observed"); i++) await new Promise((r) => setTimeout(r, 20));
+  assert.equal(g.graph.nodes.filter((n) => n.type === "page" && n.status === "observed").length, 130);
+  assert.deepEqual(calls.map((c) => c.length), [60, 60, 10], "60 a pass, each taking pages no pass took before");
+});
+
 // An app that writes a file in its own folder each time a page is asked for
 // (a SQLite database, a log), with one page that fails: each retake writes
 // the file, and the write must not retake the page again

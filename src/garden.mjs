@@ -138,6 +138,9 @@ export function createGarden({
   // that didn't open the page (pictureKey → addresses)
   let codeGuesses = new Map();
   const guessesTried = new Map();
+  // The pages a pass took since the last change to the code: while one with
+  // an address is left, another pass follows (wantedPictures' taken)
+  const taken = new Set();
   // The role config's journeys, then each saved sign-in it doesn't name
   let journeys = configRoles;
   // The names with a saved sign-in: a signed-in user's journey without one
@@ -495,7 +498,9 @@ export function createGarden({
       // A sign-in saved during this pass ends it: what is left is taken in
       // the next pass, with the new sign-in
       const epoch = signinEpoch, outdated = () => epoch !== signinEpoch;
-      const wanted = wantedPictures(graph, pictures, { roles: ["guest", ...Object.keys(sessions)].filter((r) => accounts.has(r) || r === "guest"), again: stale, sessionAt, shared: changes?.shared, addresses, guesses: codeGuesses, tried: guessesTried });
+      const wantedNow = () => wantedPictures(graph, pictures, { roles: ["guest", ...Object.keys(sessions)].filter((r) => accounts.has(r) || r === "guest"), again: stale, sessionAt, shared: changes?.shared, addresses, guesses: codeGuesses, tried: guessesTried, taken });
+      const wanted = wantedNow();
+      for (const t of wanted) if (t.url) taken.add(pictureKey(t.role, t.path));
       const asked = (t) => Number(!first.has(pictureKey(t.role, t.path)));
       // Sketches of the pages of a journey that needs a sign-in, after
       // every real picture (src/demo/)
@@ -648,6 +653,13 @@ export function createGarden({
       if (gotAddress && !gone()) { log("pictures: a pattern page has an address from another journey"); again = true; }
       // A guess that didn't open its page: the next one, while any are left
       else if (!gone() && [...guessing.keys()].some((key) => !pictures.has(key))) again = true;
+      // More pages than a pass takes: the next ones, until every page with
+      // an address was taken once. A pass a sign-in ended leaves what it
+      // didn't reach to the next
+      else if (!gone()) {
+        if (outdated()) { for (const t of wanted) if (!pictures.has(pictureKey(t.role, t.path))) taken.delete(pictureKey(t.role, t.path)); }
+        else if (wantedNow().some((t) => t.url && !t.guess && !taken.has(pictureKey(t.role, t.path)))) { log("pictures: more pages than one pass takes, the next ones"); again = true; }
+      }
       await writing;
       if (!gone()) { leafed = true; step(tl, "pictures-done", "Pictures done", { mark: true }); }
     })().catch((error) => {
@@ -708,7 +720,7 @@ export function createGarden({
         const what = [work.code && "code", work.settings && "browser settings"].filter(Boolean).join(", ");
         const update = step(tl, "update", `Changed: ${what}`);
         log(`changed: ${what}`);
-        if (work.code) await readCode();
+        if (work.code) { await readCode(); taken.clear(); }
         await readSettings();
         // A reset meanwhile grows its own garden
         if (gen !== generation) { update.done("dropped: a reset began"); break; }
@@ -780,6 +792,7 @@ export function createGarden({
     openedOnce.clear();
     stale.clear();
     staleTries.clear();
+    taken.clear();
     pictureStage = null;
     noBrowser = false;
     begin(tl);
@@ -800,6 +813,7 @@ export function createGarden({
     pictures = new Map();
     openedOnce.clear();
     staleTries.clear();
+    taken.clear();
     pictureStage = null;
     noBrowser = false;
     build();
