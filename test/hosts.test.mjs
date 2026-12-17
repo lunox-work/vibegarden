@@ -893,7 +893,7 @@ test("init opens a running Vite app for the bubble, or says to start it; --no-op
   const next = await folder(t, { ...INSTALLED, "package.json": { name: "nx", dependencies: { next: "15" }, scripts: { dev: "next dev -p 3005" } }, "src/app/page.tsx": page });
   said.length = 0;
   await init([], { cwd: next, say: (l) => said.push(l), open: () => assert.fail("the bubble is Vite only") });
-  assert.ok(said.includes("Start Next.js on loopback with next dev --hostname 127.0.0.1."));
+  assert.ok(said.includes("Start Next.js on loopback with next dev --hostname localhost."));
   assert.equal(said.at(-1), "Open http://localhost:3005/vibegarden while your dev server runs.", "the port its dev script names");
 });
 

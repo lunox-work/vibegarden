@@ -617,7 +617,9 @@ export async function init(argv, { say = console.log, cwd = process.cwd(), run =
     await serves(served.origin);
     return open(url);
   };
-  if (deps.next) say("Start Next.js on loopback with next dev --hostname 127.0.0.1.");
+  // localhost, not 127.0.0.1: Next asks itself at localhost, and a sign-in
+  // in its middleware (Clerk) fails every page on 127.0.0.1
+  if (deps.next) say("Start Next.js on loopback with next dev --hostname localhost.");
   else if (await exists(join(dir, "index.html"))) {
     // The bubble is on the app's own pages, which Vite serves from index.html
     if (await opened(served?.href)) say("Opened your app: the Vibegarden bubble is in its bottom right corner.");

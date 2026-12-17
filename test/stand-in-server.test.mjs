@@ -37,6 +37,8 @@ test("the line put before a library: only names it answers for, types left alone
   assert.match(out, /\nimport type \{ User \} from "@supabase\/supabase-js";\nconst a = 1;\n$/);
   assert.equal(withStandIn(out), null);
   assert.equal(withStandIn('import { useState } from "react";\n'), null);
+  // One after another import on the same line is the app's too
+  assert.match(withStandIn('import { redirect } from "next/navigation"; import { auth } from "@clerk/nextjs/server";\n'), /^import \{ redirect \} from "next\/navigation"; import \{ auth as __vg0 \} from "@clerk\/nextjs\/server"; const auth = /);
   assert.match(withStandIn('import { PrismaClient, Prisma } from "../generated/prisma/client";\n'), /import \{ PrismaClient as __vg0, Prisma \} from .*const PrismaClient = /);
   // An app's own functions, by their file; not one a server action exports
   const own = withStandIn("export const getSession = cache(async () => null);\nexport async function requireUser() {}\nexport function getUserById() {}\n", { key: "lib/s.ts" });

@@ -17,9 +17,10 @@ const LIBS = { ...STAND_IN_LIBS, ...DATABASE_LIBS };
 const names = Object.keys(LIBS).map((n) => n.replace(/[/-]/g, "\\$&")).join("|");
 // Cheap enough to ask of every file: one that may have something to answer
 export const MENTIONS = new RegExp(`["'](?:${names})["']|\\bPrismaClient\\b|${OWN_EXPORT.source}`);
+// An import at the start of a line, or after another on the same line
 // Prisma's client where the app generates it into a folder of its own
-const PRISMA = /^([ \t]*)import\s+\{([^}]*\bPrismaClient\b[^}]*)\}\s*from\s*(["'])([.@~#][^"']*)\3[ \t]*;?/gm;
-const IMPORT = new RegExp(`^([ \\t]*)import\\s+(?!type\\b)(?:([\\w$]+)\\s*,?\\s*)?(?:\\{([^}]*)\\}\\s*)?from\\s*(["'])(${names})\\4[ \\t]*;?`, "gm");
+const PRISMA = /(?<=^|;)([ \t]*)import\s+\{([^}]*\bPrismaClient\b[^}]*)\}\s*from\s*(["'])([.@~#][^"']*)\3[ \t]*;?/gm;
+const IMPORT = new RegExp(`(?<=^|;)([ \\t]*)import\\s+(?!type\\b)(?:([\\w$]+)\\s*,?\\s*)?(?:\\{([^}]*)\\}\\s*)?from\\s*(["'])(${names})\\4[ \\t]*;?`, "gm");
 const through = (lib, name, real) => `(globalThis[Symbol.for("vibegarden.stand-in")]?.wrap(${JSON.stringify(lib)}, ${JSON.stringify(name)}, ${real}) ?? ${real})`;
 
 export function withStandIn(text, { key = null } = {}) {

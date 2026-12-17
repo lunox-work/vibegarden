@@ -218,7 +218,7 @@ Each can be shipped alone.
 
 ## 9. Not known yet
 
-- The server stand-in was tried on Next.js 16 with Auth.js and 15 with Better Auth and an edge middleware (Turbopack and webpack), SvelteKit and a React app with Supabase, and Drizzle and Prisma on a real Postgres. Not tried: Next.js 14, TanStack Start, React Router's framework mode, Nuxt, Clerk.
+- The server stand-in was tried on Next.js 16 with Auth.js and 15 with Better Auth and an edge middleware (Turbopack and webpack), SvelteKit and a React app with Supabase, and Drizzle and Prisma on a real Postgres. Not tried: Next.js 14, TanStack Start, React Router's framework mode, Nuxt. Clerk was tried later, on Next.js 16 with its servers answered on this machine (known issues).
 - How often the guards in real apps name a persona plainly enough to read. Phase 1 lists them without using them, which will show it before phase 3 depends on it.
 
 ## 10. Decided
