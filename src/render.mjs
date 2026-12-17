@@ -38,6 +38,7 @@ const PARTS = [
   "page.js", // an open page: its picture at each screen size
   "visual.js", // the two historical HTML views opened from Changes
   "said.js", // what changed, in lines: over those two views with its marks, and in a change's card
+  "rule-views.js", // a rule from the code, before and after: tags on the pages, two cards, its code
   "notes.js", // Point and ask: parts of a page picture, notes on them, the request
   "frame.js", // the live app in a frame over an open page's picture
   "agent-actions.js", // requests from a live page

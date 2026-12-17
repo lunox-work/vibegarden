@@ -5,7 +5,7 @@
 // brings them into view; in the card of the change (changes.js) a container
 // that changed the same on several pages is one line
 // (docs/specs/2026-12-16-named-changes-design.md). The rules a change made
-// another stand beside them, read from the code and drawn nowhere
+// another stand beside them, read from the code (rule-views.js)
 const SAID_LINES = 5, SAID_GROUPS = 6, SAID_WIDE = 3, SAID_MANY = 12, SAID_IN_CARD = 8;
 const calm = () => matchMedia("(prefers-reduced-motion:reduce)").matches;
 // A pane scrolled so that a part of it is in view, a quarter down
@@ -104,40 +104,6 @@ function saidPanel(groups, frame) {
   panel.append(...boxes.slice(0, most));
   if (most < boxes.length) panel.append(moreButton(`${boxes.length - most} more places`, (button) => { button.replaceWith(...boxes.slice(most)); boxes[most].querySelector("button").focus({ preventScroll: true }); }));
   return panel;
-}
-
-// ---- The rules ----
-// No browser saw one, so a rule has no outline and says where it comes from
-const RULES_FROM = "From the code";
-function ruleLine({ name, before, after }) {
-  const line = el("p", "rule-line", `${name}: `), was = el("span", "rule-was", before), now = el("b", null, after);
-  line.append(was, " → ", now);
-  return line;
-}
-// Over the two pages of one it is on
-function rulesPanel(rules) {
-  const box = el("section", "changed-group changed-rules");
-  box.append(el("h3", null, RULES_FROM), ...rules.map(ruleLine));
-  return box;
-}
-// In the card: the first at rest, all of them opened, with their pages
-function rulesInCard(c, open) {
-  const rules = changedRules(c);
-  if (!rules.length) return null;
-  if (!open) {
-    const line = ruleLine(rules[0]);
-    line.classList.add("change-said");
-    line.append(`, ${RULES_FROM.toLowerCase()}`, ...(rules.length > 1 ? [` and ${rules.length - 1} more`] : []));
-    return line;
-  }
-  const box = el("div", "change-said-all");
-  box.append(el("p", "eyebrow change-eyebrow", `Rules, ${RULES_FROM.toLowerCase()}`), ...rules.map((rule) => {
-    const line = ruleLine(rule), on = rule.pages.filter((path) => shownPages(c).includes(path));
-    line.classList.add("change-said");
-    if (on.length && shownPages(c).length > 1) line.append(`, on ${on.length > 2 ? `${on.length} pages` : on.map((path) => pageForChange(path)?.label ?? path).join(" and ")}`);
-    return line;
-  }));
-  return box;
 }
 
 // ---- In the card of the change ----
