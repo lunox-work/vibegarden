@@ -19,6 +19,9 @@
 //                              arguments; count, a column set to the number
 //                              of rows kept. Other arguments are ignored. A
 //                              function with no file is refused
+//   GET /functions/v1/<name>   an edge function read by GET: the JSON in
+//                              <seed>/functions/<name>.json, whatever the
+//                              query. One with no file is refused
 //   /auth/v1/*                 a lab sign-in, so the garden's Sign in can be
 //                              tried: any email with any password signs in
 //                              (POST /auth/v1/token), and Continue with Google
@@ -33,7 +36,7 @@
 //                              a refused socket is retried with a console
 //                              error each time, which would read as page errors
 //   anything else              refused with 403 and a JSON error: writes,
-//                              other functions, edge functions, storage
+//                              other functions, other edge functions, storage
 // Other filters, ordering and embedded selects are ignored: a seed row
 // carries its embedded rows under the keys the app's selects name. Each
 // request is one line in --log, so a check can prove what a page asked for.
@@ -183,6 +186,11 @@ function answer(req, body) {
     return [200, all, range];
   }
   if (path.startsWith("/auth/v1/")) return auth(req, url, body);
+  // An edge function read by GET: a fixed answer from its seed file
+  const edge = path.match(/^\/functions\/v1\/([\w-]+)$/);
+  if (edge && req.method === "GET") {
+    try { return [200, JSON.parse(readFileSync(join(seed, "functions", `${edge[1]}.json`), "utf8"))]; } catch {}
+  }
   return [403, { code: "lab_read_only", message: `The lab's stand-in answers reads only: ${req.method} ${path}` }];
 }
 
