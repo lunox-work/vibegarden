@@ -18,7 +18,7 @@ import { basename } from "node:path";
 import vibegarden from "../src/host/vite.mjs";
 import { GET } from "../src/host/next.mjs";
 import * as NEXT_PREVIEW from "../src/host/next-preview.mjs";
-import { startProxy } from "../src/host/proxy.mjs";
+import { MISSES, startProxy } from "../src/host/proxy.mjs";
 import { BUBBLE_TAG, injectBubble, withBubble } from "../src/host/inject.mjs";
 import { gzipSync } from "node:zlib";
 import { init as realInit, installCommand, readsAsBefore, DOCUMENT_BUBBLE, NEXT_BUBBLE_IMPORT, nextBubbleElement, nextDocument, olderVersion, packageManager, vibegardenIn, withNextBubble, withNextExternal, withVitePlugin } from "../src/init.mjs";
@@ -1180,6 +1180,107 @@ test("the live garden: pages and websockets pass through to the app; the garden 
   assert.equal(down.status, 502);
   assert.match(down.body, new RegExp(`Your app isn't running at :${appPort}`));
   assert.equal((await get(`${proxy.address}/vibegarden/`)).status, 200, "the garden still answers");
+});
+
+// A server on a port of its own, and a port nothing answers on
+const serving = async (handler) => { const s = createServer(handler); await new Promise((done) => s.listen(0, "127.0.0.1", done)); return s; };
+const stopped = (server) => new Promise((done) => { server.closeAllConnections(); server.close(done); });
+async function freePort() {
+  const s = await serving(() => {});
+  const { port } = s.address();
+  await stopped(s);
+  return port;
+}
+// The notices a stream has heard, each once as it changed
+const notices = (stream) => stream.seen.map((e) => e.notice ?? null).filter((n, i, all) => i === 0 || n !== all[i - 1]);
+
+test("the live garden moves to the app when it comes up on another port: no restart, the garden asks the new address, and the notice goes", async (t) => {
+  const root = await folder(t, APP);
+  const dead = await freePort();
+  const live = { origin: `http://localhost:${dead}` }, moves = [], said = [], looked = [];
+  let found = null;
+  const garden = createGarden({ repo: root, out: join(root, "..", "out-moving"), appUrl: () => live.origin, pictures: false });
+  const proxy = await startProxy({
+    dir: root, at: new URL(live.origin), port: 0, out: join(root, "..", "out-moving"), garden, healthMs: 30, say: (line) => said.push(line),
+    running: async (dir) => { looked.push(dir); return found; },
+    onTarget: (origin) => { moves.push(origin); live.origin = origin; },
+  });
+  t.after(() => proxy.close());
+  const stream = events(`${proxy.address}/vibegarden/events`);
+  t.after(() => stream.close());
+  // The first pick never answered: said from the first check, and looked for at once
+  await stream.until((e) => e.notice === `Your app isn't running at :${dead}`);
+  assert.ok(looked.length >= 1 && looked.every((dir) => dir === root), "the app is looked for in its own folder");
+  assert.equal((await get(`${proxy.address}/pricing`)).status, 502);
+  assert.equal(await garden.appAddress(), `http://localhost:${dead}`);
+  assert.deepEqual(moves, []);
+
+  const app = await serving((req, res) => { res.writeHead(200, { "content-type": "text/plain" }); res.end(`app saw ${req.url} for ${req.headers.host}`); });
+  t.after(() => stopped(app));
+  const appPort = app.address().port;
+  found = new URL(`http://localhost:${appPort}`);
+  await stream.until((e) => e.notice === null && moves.length > 0);
+  assert.deepEqual(moves, [`http://localhost:${appPort}`], "onTarget hears the move, once");
+  assert.equal(proxy.target.origin, `http://localhost:${appPort}`);
+  assert.equal(await garden.appAddress(), `http://localhost:${appPort}`, "the garden asks the app where it is now");
+  assert.equal((await get(`${proxy.address}/pricing`)).body, `app saw /pricing for localhost:${appPort}`, "and so does the proxy, with no restart");
+  assert.equal(said.at(-1), `Your app, through the same address: ${proxy.address} → http://localhost:${appPort}`);
+  // An app that answers is not looked for
+  const before = looked.length;
+  await tick(120);
+  assert.equal(looked.length, before);
+
+  // A proxy told its address stays on it, and one with no onTarget tells its own garden
+  const named = await startProxy({ dir: root, url: `http://localhost:${dead}`, port: 0, out: join(root, "..", "out-named"), healthMs: 30, garden: readingGarden(), running: async () => assert.fail("a named address is never left") });
+  await tick(120);
+  assert.equal(named.target.port, String(dead));
+  await named.close();
+  const told = [];
+  const own = await startProxy({ dir: root, at: new URL(`http://localhost:${dead}`), port: 0, out: join(root, "..", "out-own"), healthMs: 30, garden: readingGarden({ appAt: (origin) => told.push(origin) }), running: async () => found });
+  assert.equal(own.target.port, String(appPort), "moved by the first check");
+  assert.ok(told.includes(`http://localhost:${appPort}`));
+  // The proxy's own port is never taken for the app
+  found = new URL(own.address);
+  await stopped(app);
+  await tick(30 * (MISSES + 3));
+  assert.equal(own.target.port, String(appPort));
+  await own.close();
+});
+
+test("an app that misses one check is not said to be down; three in a row are, and one answer clears it", async (t) => {
+  assert.equal(MISSES, 3);
+  const root = await folder(t, APP);
+  let app = await serving((req, res) => res.end("app"));
+  const port = app.address().port, down = `Your app isn't running at :${port}`;
+  // The checks are this test's to make: the proxy's own come an hour apart
+  const proxy = await startProxy({ dir: root, url: `http://localhost:${port}`, port: 0, out: join(root, "..", "out-misses"), garden: readingGarden(), healthMs: 3600000 });
+  t.after(async () => { await proxy.close(); await stopped(app); });
+  const stream = events(`${proxy.address}/vibegarden/events`);
+  t.after(() => stream.close());
+  await stream.until((e) => "notice" in e);
+  assert.deepEqual(notices(stream), [null]);
+  // The proxy's own check, run when asked: what its timer runs
+  const check = proxy.check;
+  await stopped(app);
+  await check();
+  await check();
+  await tick();
+  assert.deepEqual(notices(stream), [null], "two misses say nothing");
+  app = createServer((req, res) => res.end("app"));
+  await new Promise((done) => app.listen(port, "127.0.0.1", done));
+  await check();
+  await stopped(app);
+  await check();
+  await check();
+  await tick();
+  assert.deepEqual(notices(stream), [null], "an answer between them starts the count again");
+  await check();
+  await stream.until((e) => e.notice === down);
+  app = createServer((req, res) => res.end("app"));
+  await new Promise((done) => app.listen(port, "127.0.0.1", done));
+  await check();
+  await stream.until((e) => e.notice === null && stream.seen.some((s) => s.notice === down) && stream.seen.indexOf(e) > stream.seen.findIndex((s) => s.notice === down));
+  assert.deepEqual(notices(stream), [null, down, null], "one answer clears it");
 });
 
 // An app with an event stream that counts the streams it holds open, and an

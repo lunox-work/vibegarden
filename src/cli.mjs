@@ -209,14 +209,17 @@ export function readyPictures(garden, { launch = null, say = (line) => process.s
 // The live garden in front of the running app, until stopped. A port that
 // already serves a garden is opened, not fought over: false then, and the
 // run's garden is left to its caller. live: the holder the garden's appUrl
-// reads, and where a stop is noted
+// reads, and where a stop is noted. The app's address is not fixed for the
+// run: a dev server that comes up on another port is moved to (startProxy),
+// and the garden asks the new one
 async function goLive(opt, dir, { out, garden }, live, app) {
   const { startProxy, servesGarden, findApp } = await import("./host/proxy.mjs");
   const target = app ?? await findApp(null, dir);
   live.origin = target.origin;
   let proxy;
   try {
-    proxy = await startProxy({ dir, url: target.origin, port: opt.port, out, garden, say: (line) => console.log(line) });
+    proxy = await startProxy({ dir, at: target, port: opt.port, out, garden, say: (line) => console.log(line),
+      onTarget: (origin) => { live.origin = origin; garden.appAt?.(origin); } });
   } catch (error) {
     // No garden of this run's opens the app's pages: the one already open does
     live.origin = null;
@@ -228,7 +231,7 @@ async function goLive(opt, dir, { out, garden }, live, app) {
     return false;
   }
   // Its pictures start now that the app's address is known
-  garden.appAt?.(target.origin);
+  garden.appAt?.(live.origin);
   if (process.env.VIBEGARDEN_PICTURES !== "0") readyPictures(garden);
   console.log("Stop it with Ctrl-C.");
   if (shouldOpen(opt)) openFile(`${proxy.address}/vibegarden/`);

@@ -160,7 +160,19 @@ run("git", ["clone", "--quiet", "--no-checkout", join(LAB, "upstream.git"), app]
 run("git", ["checkout", "--quiet", "--detach", labConfig.pin], { quiet: true });
 // Builders install with bun, which doesn't hold to peer ranges; the binaries
 // the app needs come as optional packages, so no install script runs
-run("npm", ["ci", "--ignore-scripts", "--legacy-peer-deps", "--no-audit", "--no-fund", "--loglevel=error"]);
+// A lockfile out of step with package.json (or none): npm install from what
+// it has, saving nothing, as the lab does (scripts/lab.mjs)
+{
+  const flags = ["--ignore-scripts", "--legacy-peer-deps", "--no-audit", "--no-fund", "--loglevel=error"];
+  const ci = spawnSync("npm", ["ci", ...flags], { cwd: app, env: cleanEnv, stdio: ["ignore", "inherit", "pipe"], encoding: "utf8" });
+  if (ci.status !== 0 && /in sync|package-lock\.json or npm-shrinkwrap/.test(ci.stderr ?? "")) {
+    console.log("The lockfile is out of step with package.json: installing with npm install, nothing saved…");
+    run("npm", ["install", "--no-save", ...flags]);
+  } else {
+    if (ci.stderr) process.stderr.write(ci.stderr);
+    if (ci.status !== 0) stop(`npm ci exited with ${ci.status}.`);
+  }
+}
 // npx keeps what it fetched and may run that instead of the version tried
 const npxCache = join(run("npm", ["config", "get", "cache"], { cwd: root, quiet: true }), "_npx");
 for (const dir of existsSync(npxCache) ? readdirSync(npxCache) : []) {
@@ -182,7 +194,9 @@ const [appPort, backendPort] = [await freePort(), await freePort()];
 const APP = `http://127.0.0.1:${appPort}`;
 background(process.execPath, [join(root, "scripts", "lab", "backend.mjs"), "--port", String(backendPort), "--seed", join(root, "lab", "seed")], { cwd: root, env: cleanEnv });
 const standIn = { VITE_SUPABASE_URL: `http://127.0.0.1:${backendPort}`, VITE_SUPABASE_PUBLISHABLE_KEY: "lab-anon-key", VITE_SUPABASE_PROJECT_ID: "lab" };
-const dev = background("npm", ["run", "dev", "--", "--host", "127.0.0.1", "--port", String(appPort), "--strictPort"], { cwd: app, env: { ...cleanEnv, ...standIn, BROWSER: "none" } });
+// The dev script alone: what the app runs before it (a predev that needs the
+// builder's own tools, bunx) is left out, as install scripts are
+const dev = background("npm", ["run", "--ignore-scripts", "dev", "--", "--host", "127.0.0.1", "--port", String(appPort), "--strictPort"], { cwd: app, env: { ...cleanEnv, ...standIn, BROWSER: "none" } });
 const up = await waitFor(APP, 60, dev);
 check(up, `the app answers at ${APP}`, `its last lines:\n${dev.tail()}`);
 if (up) {

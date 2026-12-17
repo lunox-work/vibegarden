@@ -334,6 +334,112 @@ test("going live readies the picture browser, and a garden that found none takes
   assert.deepEqual(said, ["Couldn't get the browser ready: Couldn't install Chromium: the installer exited with 1. The garden has no pictures until it is: stop it and run vibegarden again to try once more."]);
 });
 
+test("the running app is its own server whatever its home answers, never a port that serves no pages", async (t) => {
+  const { runningApp } = await import("../src/host/proxy.mjs");
+  const { createServer } = await import("node:http");
+  const dir = await realpath(await mkdtemp(join(tmpdir(), "vibegarden-status-")));
+  await writeFile(join(dir, "package.json"), JSON.stringify({ scripts: { dev: "next dev" } }));
+  const listen = async (status) => { const s = createServer((req, res) => { res.statusCode = status; res.end(); }); await new Promise((r) => s.listen(0, "127.0.0.1", r)); return s; };
+  const servers = { missing: await listen(404), broken: await listen(500), signin: await listen(401), frame: await listen(421), socket: await listen(426), fine: await listen(204) };
+  t.after(async () => { for (const s of Object.values(servers)) await new Promise((r) => s.close(r)); await rm(dir, { recursive: true, force: true }); });
+  const at = (name) => servers[name].address().port;
+  const own = (...names) => names.map((name) => ({ pid: 1, port: at(name), cwd: dir, command: "node next dev" }));
+  for (const name of ["missing", "broken", "signin"]) assert.equal((await runningApp(dir, { servers: own(name) }))?.port, String(at(name)), `a home that answers ${name} is still the app`);
+  assert.equal((await runningApp(dir, { servers: own("frame", "missing") })).port, String(at("missing")));
+  assert.equal((await runningApp(dir, { servers: own("missing", "fine") })).port, String(at("fine")), "a good answer comes first");
+  assert.equal(await runningApp(dir, { servers: own("frame", "socket") }), null, "a live frame's port and a websocket's are not the app");
+  // The folder is still what decides: the same answer from another app's folder is not taken
+  assert.equal(await runningApp(dir, { servers: [{ pid: 1, port: at("missing"), cwd: "/elsewhere/other-app", command: "node next dev" }] }), null);
+  assert.equal(await runningApp(dir, { servers: [{ pid: 1, port: at("missing"), cwd: `${dir}-other`, command: "node next dev" }] }), null, "nor from a folder that only begins with the same name");
+});
+
+// ---------- init and a next.config whose export is wrapped ------------------------------------------
+const OWN = JSON.parse(await readFile(new URL("../package.json", import.meta.url), "utf8")).version;
+async function nextApp(t, config, more = {}) {
+  const dir = await realpath(await mkdtemp(join(tmpdir(), "vibegarden-next-init-")));
+  t.after(() => removeFolder(dir));
+  const files = {
+    "package.json": JSON.stringify({ name: "wrapped", dependencies: { next: "15" }, devDependencies: { vibegarden: `^${OWN}` } }, null, 2) + "\n",
+    "node_modules/vibegarden/package.json": JSON.stringify({ name: "vibegarden", version: OWN, exports: { "./package.json": "./package.json" } }),
+    "tsconfig.json": "{}", "next.config.ts": config,
+    "app/page.tsx": "export default function Page() { return null; }\n",
+    "app/layout.tsx": "export default function RootLayout({ children }: { children: React.ReactNode }) {\n  return (\n    <html>\n      <body>{children}</body>\n    </html>\n  );\n}\n",
+    ...more,
+  };
+  for (const [name, text] of Object.entries(files)) { await mkdir(join(dir, name, ".."), { recursive: true }); await writeFile(join(dir, name), text); }
+  return dir;
+}
+const initIn = async (dir) => {
+  const { init } = await import("../src/init.mjs");
+  const said = [];
+  const done = await init([], { cwd: dir, say: (l) => said.push(l), browser: async () => {}, open: async () => assert.fail("init opened a window in a test"), running: async () => null, serves: async () => true, run: () => assert.fail("nothing to install") });
+  return { said, changed: done.changed.map((path) => path.slice(dir.length + 1)).sort() };
+};
+
+test("init sets up a next.config whose export is wrapped: withX(config), withX(options)(config), plugins.reduce(fn, config)", async (t) => {
+  const { withNextExternal } = await import("../src/init.mjs");
+  const shapes = {
+    "withX(config)": 'import withMDX from "@next/mdx";\nimport type { NextConfig } from "next";\n\nconst nextConfig: NextConfig = {\n  reactStrictMode: true,\n};\n\nexport default withMDX(nextConfig);\n',
+    "withX(options)(config)": 'import analyzer from "@next/bundle-analyzer";\n\nconst nextConfig = {\n  images: { unoptimized: true },\n};\n\nexport default analyzer({ enabled: process.env.ANALYZE === "true" })(nextConfig);\n',
+    "plugins.reduce(fn, config)": 'import withA from "a";\nimport withB from "b";\n\nconst plugins = [withA, withB];\nconst nextConfig = {\n  poweredByHeader: false,\n};\n\nexport default plugins.reduce((config, plugin) => plugin(config), nextConfig);\n',
+  };
+  for (const [shape, config] of Object.entries(shapes)) {
+    const dir = await nextApp(t, config);
+    const first = await initIn(dir);
+    const after = await readFile(join(dir, "next.config.ts"), "utf8");
+    assert.match(after, /const nextConfig(?:: NextConfig)? = \{\n {2}serverExternalPackages: \["vibegarden"\],\n/, `${shape}: the line is in the object the wrapper is handed`);
+    assert.ok(!first.said.some((l) => /Couldn't change/.test(l)), first.said.join("\n"));
+    assert.ok(first.said.includes("Set up next.config.ts for Vibegarden"), shape);
+    assert.deepEqual(first.changed, ["app/layout.tsx", "app/vibegarden/[[...path]]/route.ts", "next.config.ts"], shape);
+    // What the app wrote is all still there, wrappers and all
+    for (const line of config.split("\n").filter((l) => l && !/^export default|^const nextConfig/.test(l))) assert.ok(after.includes(line), `${shape}: ${line}`);
+    assert.deepEqual((await initIn(dir)).changed, [], `${shape}: a second run changes nothing`);
+  }
+  // Wrappers inside wrappers, a config written where it is handed over, and Next 14's key
+  assert.equal(withNextExternal('module.exports = withA(withB({ images: {} }), { silent: true });\n', "next.config.js"), 'module.exports = withA(withB({\n  serverExternalPackages: ["vibegarden"], images: {} }), { silent: true });\n');
+  assert.equal(withNextExternal('const c = { experimental: { ppr: true } };\nmodule.exports = withA(c);\n', "next.config.js", { legacy: true }), 'const c = { experimental: { serverComponentsExternalPackages: ["vibegarden"], ppr: true } };\nmodule.exports = withA(c);\n');
+  // A wrapper's own options are never taken for the config
+  assert.equal(withNextExternal('import config from "./config";\nexport default withA(config, { silent: true });\n', "next.config.ts"), null);
+  assert.equal(withNextExternal('import config from "./config";\nexport default withA({ enabled: true })(config);\n', "next.config.ts"), null);
+  assert.equal(withNextExternal('const a = b;\nconst b = a;\nexport default withA(a);\n', "next.config.ts"), null);
+});
+
+test("init leaves a next.config that names vibegarden alone, and one it can't change still gets the route, the bubble and the one line to add", async (t) => {
+  const { withNextExternal } = await import("../src/init.mjs");
+  // Named already, in a config made in a way init can't follow
+  const named = 'const base = { serverExternalPackages: ["sharp", "vibegarden"] };\n\nexport default async function config() {\n  return { ...base };\n}\n';
+  assert.equal(withNextExternal(named, "next.config.ts"), named);
+  assert.equal(withNextExternal('export default withA({ serverExternalPackages: ["vibegarden"] });\n', "next.config.ts"), 'export default withA({ serverExternalPackages: ["vibegarden"] });\n');
+  const has = await nextApp(t, named);
+  const kept = await initIn(has);
+  assert.equal(await readFile(join(has, "next.config.ts"), "utf8"), named, "left as it is");
+  assert.ok(!kept.said.some((l) => /Couldn't change/.test(l)), kept.said.join("\n"));
+  assert.deepEqual(kept.changed, ["app/layout.tsx", "app/vibegarden/[[...path]]/route.ts"]);
+
+  // A config a function works out: not changed, and nothing waits for it
+  const made = 'import { PHASE_DEVELOPMENT_SERVER } from "next/constants";\n\nexport default async function config(phase: string) {\n  const base = await load(phase);\n  return { ...base, reactStrictMode: phase === PHASE_DEVELOPMENT_SERVER };\n}\n';
+  assert.equal(withNextExternal(made, "next.config.ts"), null);
+  const dir = await nextApp(t, made);
+  const first = await initIn(dir);
+  assert.equal(await readFile(join(dir, "next.config.ts"), "utf8"), made, "the config is left as it is");
+  assert.deepEqual(first.changed, ["app/layout.tsx", "app/vibegarden/[[...path]]/route.ts"], "the route and the bubble are written all the same");
+  assert.match(await readFile(join(dir, "app/vibegarden/[[...path]]/route.ts"), "utf8"), /vibegarden\/next/);
+  assert.match(await readFile(join(dir, "app/layout.tsx"), "utf8"), /\/vibegarden\/bubble\.js/);
+  const lines = first.said.filter((l) => /Couldn't change/.test(l));
+  assert.deepEqual(lines, ['Couldn\'t change next.config.ts safely, so it is left as it is. Add this line to the config it exports:\n\n  serverExternalPackages: ["vibegarden"],'], "one line to add, said once");
+  assert.ok(!first.said.some((l) => /run init again|Changed nothing/.test(l)), first.said.join("\n"));
+  assert.equal(first.said.at(-1), "Open http://localhost:3000/vibegarden while your dev server runs.");
+  // Next 14 is told its own key
+  const old = await nextApp(t, made, { "package.json": JSON.stringify({ name: "wrapped", dependencies: { next: "^14.2.0" }, devDependencies: { vibegarden: `^${OWN}` } }, null, 2) + "\n" });
+  assert.ok((await initIn(old)).said.some((l) => l.endsWith('\n\n  experimental: { serverComponentsExternalPackages: ["vibegarden"] },')));
+  // Once the person has added the line, init has nothing to say about it
+  await writeFile(join(dir, "next.config.ts"), made.replace("return { ...base,", 'return { ...base, serverExternalPackages: ["vibegarden"],'));
+  const second = await initIn(dir);
+  assert.deepEqual(second.changed, []);
+  assert.ok(!second.said.some((l) => /Couldn't change/.test(l)));
+  assert.ok(second.said.includes("Vibegarden is already set up here. Changed nothing."));
+});
+
 test("server.port is read past the blocks inside server", async () => {
   const { serverPort } = await import("../src/host/proxy.mjs");
   assert.equal(serverPort('export default { server: { proxy: { "/api": { target: "http://localhost:8787" } }, port: 5190 } };'), 5190);

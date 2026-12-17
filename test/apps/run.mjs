@@ -6,6 +6,11 @@
 // fallen to the ground, or growing as a sapling by the trunk. The sorting is read from the viewer's
 // own model, so the report says what a person sees.
 //
+// The run also times what a person waits for, from the moment the garden is
+// started (report.timings, in milliseconds): the first page answering, the
+// first tree with pages on the stream, the first changes listed, Visitor's
+// pictures done, and the garden settled after every sign-in.
+//
 // Every check is a rule in the app's report (report.json in its folder under
 // out/apps, or VIBEGARDEN_APPS_OUT), written whether the run passes or not;
 // scripts/apps-report.mjs turns the reports into a table for CI.
@@ -44,10 +49,21 @@ async function until(what, check, ms) {
   }
 }
 
+// A journey's pictures have ended, however they went (role.filling.state):
+// queued and taking are still on their way
+const ENDED = ["done", "stopped", "needs-signin"];
+const fillingOf = (graph, name) => graph?.roles?.find((r) => r.name === name)?.filling ?? null;
+// The journeys still on their way, as "Member taking"
+const underWay = (graph) => (graph?.roles ?? []).filter((r) => r.filling && !ENDED.includes(r.filling.state)).map((r) => `${roleLabel(r)} ${r.filling.state}`);
+
 // The garden's snapshots as they come: the latest graph, stage, pictures
-// under way and sign-in, and when the last one came
-function watchGarden(garden) {
-  const state = { graph: null, stage: undefined, picturing: null, mend: null, at: Date.now() };
+// under way, changes and sign-in, and when the last one came. times says
+// how long after `began` each first came: the tree (a graph with pages; the
+// shell has none), the changes (a list with something in it) and Visitor's
+// pictures done
+function watchGarden(garden, began = Date.now()) {
+  const state = { graph: null, stage: undefined, picturing: null, changes: null, mend: null, at: Date.now(), times: { tree: null, changes: null, visitor: null } };
+  const first = (key) => { state.times[key] ??= Date.now() - began; };
   const stop = new AbortController();
   (async () => {
     const response = await fetch(`${garden}/events`, { signal: stop.signal });
@@ -63,10 +79,15 @@ function watchGarden(garden) {
         if (!data) continue;
         const s = JSON.parse(data);
         if (s.graph) state.graph = s.graph;
+        if (s.changes) state.changes = s.changes;
+        if (s.graph?.nodes?.some((n) => n.type === "page")) first("tree");
+        if (s.changes?.list?.length) first("changes");
+        if (fillingOf(s.graph, "guest")?.state === "done") first("visitor");
         if ("stage" in s) state.stage = s.stage;
         if ("picturing" in s) state.picturing = s.picturing;
         if (s.mend) state.mend = s.mend;
-        // (the host's beat every few seconds says nothing new)
+        // (the host's beat every few seconds says nothing new: it carries
+        // the stage and the notice again, and its count)
         if (!("beat" in s)) state.at = Date.now();
       }
     }
@@ -80,11 +101,12 @@ const pagesOf = (graph, role) => graph.nodes.filter((n) => n.type === "page" && 
 // (docs/sign-in-rules.md), so it opens nothing here
 const realOpen = (p) => p.status === "observed" && !p.evidence?.some((e) => e.demo);
 const shotOf = (p) => p.evidence?.find((e) => e.screenshot)?.screenshot ?? null;
-// The garden has finished growing: no stage, no picture under way, nothing
-// new for a while, and what the caller waits for is there
+// The garden has finished growing: no stage, no picture under way, every
+// journey's pictures ended (done, stopped, or waiting for a sign-in),
+// nothing new for a while, and what the caller waits for is there
 const settled = (watch, ready) => () => {
   const s = watch.state;
-  return s.graph && s.stage === null && !s.picturing && Date.now() - s.at > QUIET_MS && ready(s.graph) ? s.graph : null;
+  return s.graph && s.stage === null && !s.picturing && !underWay(s.graph).length && Date.now() - s.at > QUIET_MS && ready(s.graph) ? s.graph : null;
 };
 
 // Each journey's pages as the tree draws them, read from the viewer's
@@ -165,15 +187,18 @@ async function startGarden(t, app, root, out, hook) {
     const { createServer } = await import("vite");
     const { default: vibegarden } = await import("../../src/host/vite.mjs");
     const server = await createServer({ root, configFile: false, logLevel: "silent", ...app.vite?.(root), plugins: [vibegarden({ out, openSignin: hook }), ...(app.vite?.(root).plugins ?? [])], server: { port: 0, host: "127.0.0.1", strictPort: false } });
+    const began = Date.now();
     await server.listen();
     t.after(() => server.close());
     const origin = server.resolvedUrls.local[0].replace(/\/$/, "");
-    return { origin, garden: `${origin}/vibegarden` };
+    return { origin, garden: `${origin}/vibegarden`, began };
   }
   const origin = await app.serve(t, root);
+  // The garden starts here: the app is already answering
+  const began = Date.now();
   const proxy = await startProxy({ dir: root, url: origin, port: 0, out, openSignin: hook });
   t.after(() => proxy.close());
-  return { origin, garden: `${proxy.address}/vibegarden` };
+  return { origin, garden: `${proxy.address}/vibegarden`, began };
 }
 
 export async function runApp(t, app) {
@@ -181,7 +206,7 @@ export async function runApp(t, app) {
   await rm(folder, { recursive: true, force: true });
   await mkdir(folder, { recursive: true });
   const started = Date.now();
-  const report = { name: app.name, title: app.title, stack: app.stack, host: app.host, pages: 0, rules: [], journeys: {}, seconds: 0 };
+  const report = { name: app.name, title: app.title, stack: app.stack, host: app.host, pages: 0, rules: [], journeys: {}, timings: { shell: null, shellPage: null, tree: null, changes: null, visitor: null, settled: null }, seconds: 0 };
   const rule = (name, ok, detail = null) => { report.rules.push({ name, ok: !!ok, detail }); return !!ok; };
   // Every page of every journey: an account's area is on its own journey alone
   const expectedPaths = [...new Set(Object.values(app.expected).flatMap((j) => Object.values(j).flatMap((v) => (Array.isArray(v) ? v : Object.keys(v)))))].sort();
@@ -213,13 +238,23 @@ export async function runApp(t, app) {
     const type = app.type ?? typeSignin;
     let windows = 0, typed = null;
     const hook = (options) => { windows++; return openSignin({ ...options, headless: true, waitMs: SIGNIN_MS, onPage: (page) => { type(page, typed ?? options.who).catch(() => {}); } }); };
-    const { garden } = await startGarden(t, app, root, out, hook);
-    watch = watchGarden(garden);
+    const { garden, began } = await startGarden(t, app, root, out, hook);
+    watch = watchGarden(garden, began);
     t.after(() => watch.close());
+    // The first page, asked for at once: it answers before the code is
+    // read (the shell, a graph with no pages), or with the tree where the
+    // scan was already over
+    const firstPage = fetch(`${garden}/`).then(async (answer) => {
+      const text = await answer.text();
+      if (!answer.ok) return;
+      report.timings.shell = Date.now() - began;
+      report.timings.shellPage = /"shell":true/.test(text) ? "shell" : "tree";
+    }, () => {});
 
     // The Visitor's pictures
     let graph = await until("the Visitor's pictures", settled(watch, (g) => pagesOf(g, "guest").some((p) => realOpen(p))), pass);
     rule("Pictures are taken as the Visitor", pagesOf(graph, "guest").some((p) => shotOf(p)));
+    await firstPage;
 
     // The tree in a browser: drawn, a label for every page, no errors
     browser = await launchBrowser();
@@ -322,7 +357,11 @@ export async function runApp(t, app) {
     // Settled once no picture waits for another try (a page that failed for
     // what may pass is tried three times, 15 s apart, before it falls)
     const tryingAgain = () => { try { return JSON.parse(readFileSync(join(out, PICTURES_FILE), "utf8")).pages.some(retryable); } catch { return false; } };
-    graph = await until("the garden to settle", settled(watch, () => !tryingAgain()), 120000).catch(() => watch.state.graph);
+    const rested = await until("the garden to settle", settled(watch, () => !tryingAgain()), 120000).catch(() => null);
+    if (rested) report.timings.settled = Date.now() - began;
+    graph = rested ?? watch.state.graph;
+    const s = watch.state;
+    rule("The garden settles, every journey's pictures ended", rested, [s.stage && `stage “${s.stage}”`, s.picturing && "pictures under way", ...underWay(s.graph), tryingAgain() && "a picture waits for another try"].filter(Boolean).join("; ") || null);
     for (const { who, path, text } of app.says ?? []) { const p = kept().find((x) => x.role === who && x.path === path && x.status === "captured"); rule(`${path} as ${roleUser({ name: who })} says “${text}”`, p?.summary?.includes(text), p?.summary ?? "no picture"); }
     rule("No errors in the garden's page", !errors.length, errors.join("; ") || null);
 
@@ -355,6 +394,9 @@ export async function runApp(t, app) {
   } catch (error) {
     rule("The run finishes", false, String(error?.message ?? error).split("\n")[0]);
   } finally {
+    if (watch) Object.assign(report.timings, watch.state.times);
+    const untimed = Object.entries(report.timings).filter(([, v]) => v === null).map(([k]) => k);
+    rule("The first page, the tree, the changes, Visitor's pictures and the settled garden are timed", !untimed.length, untimed.length ? `never came: ${untimed.join(", ")}` : null);
     watch?.close();
     await browser?.close().catch(() => {});
     report.seconds = Math.round((Date.now() - started) / 1000);

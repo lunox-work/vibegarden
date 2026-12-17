@@ -5,6 +5,8 @@ Since then: it is on unless `VIBEGARDEN_OLD_PACKAGES=0`, and versions that run w
 
 Since then (17 December 2026): a version the index doesn't take, opened from [a page's history](2026-12-16-page-history-design.md), gets its own as it is opened, with nothing to click. They go a quarter of an hour after the last one opened.
 
+Since then (18 December 2026): packages are installed only for a comparison a person opens; what the garden compares beforehand never installs any. An install that can’t succeed however often it is tried (a lockfile that doesn’t match its `package.json`, an install that leaves no packages) is remembered for a day in `packages-failed.json` in the output folder, by the same key as the set, so the next garden doesn’t pay for it again; one that may pass is never written there. A `pnpm-workspace.yaml` whose `packages:` list is empty or missing is no workspace ([a garden that grows in the open](2026-12-18-incremental-garden-design.md)).
+
 [Before and after](2026-12-16-history-index-design.md) starts an old version of the app with the packages installed now. Where that version had others, it didn't open: “This revision uses different dependencies.” With `VIBEGARDEN_OLD_PACKAGES=1` the garden installs the ones it had.
 
 ## Which versions can use what is installed
