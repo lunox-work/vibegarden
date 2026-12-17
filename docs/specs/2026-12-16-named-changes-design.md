@@ -1,6 +1,7 @@
 # Changes that say what changed
 
 Status: built 16 and 17 December 2026 (unreleased).
+Since then (17 December 2026): `src/change-html.mjs` is `src/visual-history.mjs` and the viewer's `change-html.js` is `visual.js`, the names the visual history goes by, and the changes on the person's screen are read before the rest.
 
 A change opens as Before and After with boxes over what differs. The boxes don't say what happened, a page that is new is left out, and a rule the page doesn't print (an upload limit) never shows. This design gives every change a kind and says it in a line:
 
