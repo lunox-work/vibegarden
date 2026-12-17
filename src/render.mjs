@@ -42,13 +42,14 @@ const PARTS = [
   "frame.js", // the live app in a frame over an open page's picture
   "agent-actions.js", // requests from a live page
   "mend.js", // the card of a page on the ground: Sign in, Try again, Ask an agent
-  "details.js", // the Details panel
+  "pending.js", // why a page is pending, and what to do next
   "panels.js", // panels, the free area, the tree and an open page
   "selection.js", // choosing a page, switching journeys
   "search.js", // search and its results
   "ready.js", // what has come in: pages pictured, changes to open, and the grey shapes of the rest
   "behavior.js", // the replayable examples below a prompt or commit
   "changes.js", // the app's history down the left of the tree: changes, their prompts and pages
+  "page-history.js", // an open page's timeline, down its left
   "latest.js", // the last change, as a message under the Changes button while the list is closed
   "headline.js", // the footer line
   "live.js", // a live page: snapshots from the event stream, applyGraph

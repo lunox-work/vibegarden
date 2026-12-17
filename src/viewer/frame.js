@@ -4,7 +4,7 @@
 // own host name), laid out at the picked screen size. The page's picture
 // stays underneath until the app's page says it started, and stays alone
 // when it never does. A view, not evidence: the frame never changes a
-// status, a count or Details. Edit page holds the frame still under a layer
+// status or a count. Edit page holds the frame still under a layer
 // and reads the parts on screen from the app (frame-seed.js), placed in the
 // code by the host; while it can't, Edit page keeps to the picture.
 // Spec: docs/specs/2026-12-12-live-frame-design.md,

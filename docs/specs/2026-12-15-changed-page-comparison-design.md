@@ -7,11 +7,21 @@ Since then: the whole page is compared, and only a page with something to outlin
 
 Since then: comparisons are taken in the background and kept in the output folder, not when they are opened and only while the host runs ([2026-12-16](2026-12-16-history-index-design.md)).
 
+Since then (17 December 2026): what changed is told part by part ([named changes](2026-12-16-named-changes-design.md)), which leaves out content that only moved, and is lifted off the page (What is outlined, below).
+
 **Open the page** in Changes opens the same address in two read-only HTML views, Before and After. Both render at the same viewport size. Outlines on both sides show where pixels differ in the visible viewport. On a narrow screen the panels stack. Ordinary page opens still use the ordinary page viewer.
 
 The local host resolves the selected entry against the history it built. A commit is compared with its first parent. An archived prompt is compared by applying its two file overlays to the same base commit. A shell-only prompt can use the first parent and the commit attributed to it. If an exact starting revision or an archived file is missing, the affected side says why, as it does when the version shows a blank page or a dev server error. The app’s untracked `.env` files are linked into each worktree. A version whose `predev` script stops it is started once more without that script.
 
 The host starts the app versions on loopback from temporary worktrees, then opens them in a guarded browser, in the journey the page was opened from. For a signed-in user it answers the sign-in hook that revision had, as a [sketch](2026-12-14-sketch-without-signin-design.md) does, so the page shows as built with none of the person’s data. A revision with no such hook (or with `VIBEGARDEN_SKETCH=0`) opens as a visitor. Each side says which. It freezes each rendered document into sandboxed HTML with embedded assets, and compares the visible viewport of the frozen documents. A saved sign-in goes to a historical app only when a version stops without one (next section). The host fixes the viewport, browser clock and comparison thresholds for both sides. The date is the first of the selected change’s month, for both. External data and machine-installed dependencies may still affect what a historical app can render.
+
+## What is outlined
+
+Comparing pixels at the same place outlined everything under a change that altered the page's height. On the lab's app, taking out one button moved the rest by 4 to 8 px and gave seven outlines, one round a whole illustration. The outlines are now those of the parts that changed, matched between the two pages ([which element is which](2026-12-16-named-changes-design.md#which-element-is-which)): something that only sits lower because of what is above it isn't one. The pixels say whether the pages differ at all, and where when no part says why.
+
+Finding moved content by its pixels was built first and replaced the same day. It told a 40 px shift apart on one screen, but on a whole page it took 3 s at 4,491 px and 7 s at 10,000 px, against 0.05 and 0.1 s without (a dense made-up page), for each of hundreds of comparisons.
+
+In the viewer the changes stand in their own colours, ringed, with a glow and a shadow, and a thin veil lies over the rest of both sides (`drawSaid` in `src/viewer/said.js`). The lines are drawn over the window and not in the scaled page, so they are as fine at any size.
 
 ## A version that stops at a sign-in
 

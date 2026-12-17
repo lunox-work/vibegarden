@@ -1,0 +1,53 @@
+// ---------- A pending page ------------------------------------------------------------------------
+// Why a page is pending and what to do about it, in plain words: in the
+// page's own frame when it is open (page.js) and on its label (points.js)
+// "Pending, couldn’t get in": on its label, and beside its title when open,
+// where the live app may cover its frame. Null for a page that was opened.
+// One opened from Changes may be in no tree today (removedPage, ready.js)
+const PENDING_WHY = { "source-only": "found in the code, never opened", blocked: "couldn’t get in" };
+const pendingText = (p) => (p.removed ? "Not in your app today" : p.status === "observed" ? null : `Pending, ${PENDING_WHY[p.status] ?? p.status}`);
+
+// What to do about a pending page, in one line under why it is pending: a
+// command to run, or what to ask the agent for. Null when nothing is. The
+// garden pictures Visitor pages, and a signed-in journey's once its sign-in
+// is saved (src/pictures.mjs); a page with a :part in its address is opened
+// at the first address a pictured page links to
+const signinName = (r) => (r.kind === "context" ? String(r.user ?? "member").toLowerCase() : r.name);
+// In a live garden the sign-in is a button beside the line (mend.js), so
+// the line names no command
+const SIGNIN_NEXT = (name) => (LIVE?.mend ? "Sign in once: the garden then pictures this journey's pages." : `Sign in once with vibegarden signin ${name}: the garden then pictures this journey's pages.`);
+function nextStep(node) {
+  const r = graph.roles.find((x) => x.name === node.role) ?? { name: node.role };
+  // A journey that needs a sign-in: every pending page of it waits for that
+  if (node.status !== "observed" && needsSignin(r)) return SIGNIN_NEXT(signinName(r));
+  // Sent to another page: the Note says where
+  if (node.status === "blocked" && node.reason && node.reason !== "Sign-in gate") return null;
+  if (node.status === "source-only") {
+    // The picture was tried and failed: the Note says why
+    if (node.reason) return null;
+    if (r.name !== "guest") return SIGNIN_NEXT(signinName(r));
+    if (node.path.includes(":")) return "No pictured page links here yet. Ask your agent for a page that does.";
+    return "Start your dev server and open /vibegarden: the garden opens this page and takes its picture.";
+  }
+  if (node.status !== "blocked") return null;
+  if (r.name === "guest") return graph.roles.length > 1 ? "Visitors are sent to sign in here. Switch to a signed-in journey to see it." : SIGNIN_NEXT("member");
+  // A signed-in journey sent to sign in: the page needs another account,
+  // or the saved sign-in has run out
+  return LIVE?.mend ? "Ask your agent which account can open it, or sign in again." : `Ask your agent which account can open it, or sign in again with vibegarden signin ${signinName(r)}.`;
+}
+function nextLine(node, cls = "next") {
+  const text = nextStep(node);
+  if (!text) return null;
+  const p = el("p", cls);
+  p.append(el("strong", null, "Next: "), text);
+  return p;
+}
+
+// The Note, for a page that went elsewhere or failed. "Sign-in gate" is what
+// Next says in plain words
+function noteLine(node) {
+  if (node.status === "observed" || !node.reason || node.reason === "Sign-in gate") return null;
+  const p = el("p", "mend-lead");
+  p.append(el("strong", null, "Note: "), node.reason);
+  return p;
+}

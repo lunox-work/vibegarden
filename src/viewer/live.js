@@ -31,6 +31,7 @@ function applyGraph(next) {
   else refreshRole({ from, camFrom, moved, growing, grew, rolesChanged: JSON.stringify(graph.roles) !== rolesBefore });
   renderHeadline();
   if (trafficOn) renderTraffic();
+  historyMoved();
   retryHashOpen();
   // A journey that needs a sign-in, and this browser may hold it (borrow.js)
   borrowWatch();
@@ -38,7 +39,7 @@ function applyGraph(next) {
 
 // The same journey, newer: the tree moves into its new shape while
 // everything around it stays as it is. Labels keep their buttons, the
-// Sitemap its rows, an open page its frame and Details, and the camera its
+// Sitemap its rows, an open page its frame, and the camera its
 // place when the user put it there. Only what changed is redrawn
 const pageKey = (n) => (n ? JSON.stringify(n) : "");
 function refreshRole(how) {
@@ -74,11 +75,11 @@ function refreshTree({ from, camFrom, moved, growing, grew, rolesChanged }, runn
   if (selected && !model.byId.has(selected)) selected = null;
   if (mode === "replay") {
     const page = replay && (replay.target.removed ? replay.target : model.byId.get(replay.target.id));
-    if (!page) { replay = null; setMode("tree"); renderDetail(); }
+    if (!page) { replay = null; setMode("tree"); }
     else {
       replay = { ...replay, target: page, steps: [{ node: page, page }], i: 0 };
       // Its own picture or words changed: drawn again, in the same frame
-      if (pageKey(page) !== openKey) { renderSnapshot(); renderDetail({ fade: false }); }
+      if (pageKey(page) !== openKey) renderSnapshot();
       else markReplayStep();
     }
   }
@@ -202,7 +203,7 @@ let devReloading = false;
 function devReload() {
   if (devReloading) return;
   devReloading = true;
-  const place = { role, selected, replaying: mode === "replay", details: isOpen("detailPanel"), cam: userMovedCamera ? { x: cam.x, y: cam.y, k: cam.k } : null };
+  const place = { role, selected, replaying: mode === "replay", cam: userMovedCamera ? { x: cam.x, y: cam.y, k: cam.k } : null };
   try { sessionStorage.setItem(DEV_PLACE, JSON.stringify(place)); } catch {}
   location.reload();
 }
@@ -215,15 +216,14 @@ function devRestore() {
   const has = (id) => id && model?.byId?.has(id);
   if (place.replaying && has(place.selected)) go(place.selected);
   else if (has(place.selected)) select(place.selected);
-  if (!place.replaying && place.details) setPanel("detailPanel", true);
   if (place.cam) { userMovedCamera = true; camAnim = null; Object.assign(cam, place.cam); positionPoints(); }
 }
 
 // A question to the host whose answer may come in parts (src/host/parts.mjs):
 // onPart for each, then the whole, { ok, body }. A host that answers at once
 // has none
-async function askInParts(url, headers, onPart) {
-  const response = await fetch(url, { method: "POST", headers: { ...headers, Accept: "application/x-ndjson, application/json" } });
+async function askInParts(url, headers, onPart, signal = null) {
+  const response = await fetch(url, { method: "POST", signal, headers: { ...headers, Accept: "application/x-ndjson, application/json" } });
   if (!/x-ndjson/.test(response.headers.get("content-type") ?? "") || !response.body) return { ok: response.ok, body: await response.json() };
   const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
   let pieces = [];

@@ -1,11 +1,11 @@
 // ---------- Selection -------------------------------------------------------------------------
-// Choosing a page opens it: its picture in the main view, Details beside it
+// Choosing a page opens it: its picture in the main view, its History beside it.
 // page: one in no tree today, opened from Changes (removedPage, ready.js)
 function choose(id, { during = null, change = null, page = null } = {}) {
   // Nothing to show of it yet (ready.js)
   if (!change && arriving(model?.info?.get(id))) return;
   // The tree owns its enter animation. Moving between open pages uses the
-  // frame and Details view transitions.
+  // frame's view transition.
   const transition = mode === "tree" ? (run) => run() : morph;
   transition(() => { during?.(); go(id, change, page); });
 }
@@ -19,7 +19,7 @@ function go(id, change = null, page = null) {
   setMode("replay");
   noteAddress(true);
   renderReplay();
-  renderDetail();
+  renderHistory();
 }
 function select(id) {
   const prevPage = selectedPage();
@@ -63,7 +63,6 @@ function setRole(name, { keep = false, from = null } = {}) {
   reshapeFx = null;
   buildSections();
   selected = null; selFx = null; replay = null;
-  if (mode === "tree" && isOpen("detailPanel")) { setPanel("detailPanel", false); measureFree(); }
   hotSec = null; focusSec = null; secFlash = null; muteA = 0; lit.clear(); muteStyle.textContent = "";
   stage.classList.remove("on-section"); delete stage.dataset.section;
   renderTrail();
@@ -73,7 +72,6 @@ function setRole(name, { keep = false, from = null } = {}) {
   setMode("tree");
   noteAddress();
   applySearch();
-  renderDetail();
   // Which page each change opens is the journey's
   if (compared) renderChanges({ fly: false });
   userMovedCamera = false;

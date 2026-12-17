@@ -12,36 +12,56 @@ const calm = () => matchMedia("(prefers-reduced-motion:reduce)").matches;
 const bringIntoView = (pane, part) => pane.scrollTo({ top: pane.scrollTop + part.getBoundingClientRect().top - pane.getBoundingClientRect().top - pane.clientHeight / 4, behavior: calm() ? "auto" : "smooth" });
 
 // ---- Over the two pages ----
-// surfaces: { before, after }, each what a side's marks are laid on, or null.
-// A container has a quiet outline, what changed in it a strong one; a line
-// with places all over, or about the whole page, has them only while it is
-// pointed at
-function drawSaid(groups, surfaces) {
-  const lay = (cls, side, [x, y, w, h], key = null) => {
-    if (!surfaces[side]) return;
-    const mark = el("span", cls);
-    mark.setAttribute("aria-hidden", "true");
-    if (key) mark.dataset.said = key;
-    Object.assign(mark.style, { left: `${x}px`, top: `${y}px`, width: `${w}px`, height: `${h}px` });
-    surfaces[side].append(mark);
-  };
-  for (const side of ["before", "after"]) for (const [g, group] of groups.entries()) {
-    if (group[side] && group.name !== PAGE_NAME) lay("changed-around", side, group[side]);
-    for (const [l, line] of group.lines.entries()) for (const box of line[side]) lay(`changed-mark${line[side].length > SAID_MANY ? " quiet" : mostOf(surfaces[side], box) ? " quiet whole" : ""}`, side, box, `${g}.${l}`);
+// windows: { before, after }, each the window a side's page is in, or null.
+// What changed is lifted off the page: a veil over the rest, cut open round
+// each place, and an outline standing over it. Laid over the window and not in
+// the scaled page, so the lines are as fine at any size. A container has a
+// quiet outline; a line with places all over, or about the whole page, has
+// them only while it is pointed at
+let saidVeils = 0;
+const svgEl = (name, attributes = {}) => { const e = document.createElementNS("http://www.w3.org/2000/svg", name); for (const [k, v] of Object.entries(attributes)) e.setAttribute(k, v); return e; };
+function drawSaid(groups, windows) {
+  const layers = [];
+  for (const side of ["before", "after"]) {
+    const page = windows[side]?.querySelector(".changed-surface");
+    if (!page) continue;
+    const width = parseFloat(page.style.width), height = parseFloat(page.style.height), id = `saidVeil${saidVeils++}`;
+    const layer = el("div", "changed-marks"), veil = svgEl("svg", { class: "changed-veil" }), mask = svgEl("mask", { id, maskUnits: "userSpaceOnUse", x: 0, y: 0, width: "100%", height: "100%" });
+    layer.setAttribute("aria-hidden", "true");
+    mask.append(svgEl("rect", { width: "100%", height: "100%", fill: "#fff" }));
+    veil.append(mask, svgEl("rect", { class: "changed-dim", width: "100%", height: "100%", mask: `url(#${id})` }));
+    layer.append(veil);
+    const place = (part, [x, y, w, h]) => { for (const [k, v] of Object.entries({ "--l": x / width, "--t": y / height, "--r": 1 - (x + w) / width, "--b": 1 - (y + h) / height })) part.style.setProperty(k, `${v * 100}%`); return part; };
+    for (const [g, group] of groups.entries()) {
+      if (group[side] && group.name !== PAGE_NAME) layer.append(place(el("span", "changed-around"), group[side]));
+      for (const [l, line] of group.lines.entries()) for (const box of line[side]) {
+        const how = line[side].length > SAID_MANY || box[2] * box[3] > 0.4 * width * height ? " quiet" : "";
+        const mark = place(el("span", `changed-mark${how}`), box), hole = place(svgEl("rect", { class: `changed-hole${how}` }), box);
+        mark.dataset.said = hole.dataset.said = `${g}.${l}`;
+        mask.append(hole);
+        layer.append(mark);
+      }
+    }
+    windows[side].append(layer);
+    layers.push(layer);
   }
+  // A side with none of its own is veiled too, so both compare alike. With
+  // nothing lifted on either, the pages stand clear until a line is pointed at
+  if (!layers.some((layer) => layer.querySelector(".changed-mark:not(.quiet)"))) for (const layer of layers) layer.classList.add("clear");
 }
-const mostOf = (surface, [, , w, h]) => !!surface && w * h > 0.4 * parseFloat(surface.style.width) * parseFloat(surface.style.height);
+const higher = (a, b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top;
 // What the host calls the page itself
 const PAGE_NAME = "Page";
 function saidPanel(groups, frame) {
   const panel = el("div", "changed-said");
   const marksOf = (key) => frame.querySelectorAll(`.changed-mark[data-said="${key}"]`);
+  const placesOf = (key) => frame.querySelectorAll(`.changed-marks [data-said="${key}"]`);
   // held: the one clicked or in focus, lit while the pointer is elsewhere
   let lit = null, held = null;
   const light = (key) => {
-    if (lit) for (const mark of marksOf(lit)) mark.classList.remove("lit");
+    if (lit) for (const mark of placesOf(lit)) mark.classList.remove("lit");
     lit = key;
-    if (key) for (const mark of marksOf(key)) mark.classList.add("lit");
+    if (key) for (const mark of placesOf(key)) mark.classList.add("lit");
     frame.classList.toggle("pointing", !!key && marksOf(key).length > 0);
   };
   function lineButton({ text }, key) {
@@ -53,7 +73,7 @@ function saidPanel(groups, frame) {
     button.onblur = () => light(held = null);
     button.onclick = () => {
       light(held = key);
-      const first = [...marksOf(key)].sort((a, b) => parseFloat(a.style.top) - parseFloat(b.style.top))[0];
+      const first = [...marksOf(key)].sort(higher)[0];
       if (first) bringIntoView(frame, first);
     };
     item.append(button);

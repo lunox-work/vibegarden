@@ -41,7 +41,9 @@ function changedPageState(c, path) {
   if (!n) return removedPage(c, path) ? "open" : journeysSaying(c, path, ["none", ...ALIKE]).length ? "none" : "gone";
   if (!LIVE?.compare || !compared) return "open";
   const at = compared.pages[c.id]?.[n.role]?.[path];
-  return at === "none" || ALIKE.includes(at) ? at : !at && compared.going ? "coming" : "open";
+  // A commit inside a merge is on its page's History alone: the host takes it
+  // as it is opened
+  return at === "none" || ALIKE.includes(at) ? at : !at && compared.going && graph.changes?.some((x) => x.id === c.id) ? "coming" : "open";
 }
 // One that looks alike and follows another rule: a button too, though today's
 // picture says nothing of the change

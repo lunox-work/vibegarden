@@ -3,6 +3,8 @@
 Status: built 16 December 2026 (unreleased). It changes how [Changes](2026-12-14-changes-design.md) reads and how a [change on a page](2026-12-15-changed-page-comparison-design.md) is reached; what a change is, and where it comes from, stays as it was.
 Since then: a change is listed, and named in the message, once a page of it can be opened ([only what has loaded](2026-12-16-loaded-only-design.md)). A question, and a change with nothing to show, is no longer listed.
 
+Since then: an open page has its own timeline down its left, which a page opened from Changes opens on: [a page's history](2026-12-16-page-history-design.md).
+
 ## Why
 
 Someone who builds by prompting can see what an agent did to a page, before and after, by clicking on it. That is the point of Changes, and nothing said so: the pages were a number beside a log, and the comparison was four clicks down (the change, the page under it, **Open the page**), past file names and line counts. Every row weighed the same, 1,300 of them on the lab's app, each repeating "5 months ago" and git's mark. With the list closed, nothing said anything had changed at all.

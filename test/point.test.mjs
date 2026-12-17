@@ -178,7 +178,7 @@ async function openPricing(page) {
   const pt = page.locator('.pt[aria-label^="Pricing,"]');
   await pt.waitFor({ state: "attached" });
   await pt.dispatchEvent("click");
-  await page.waitForFunction(() => document.querySelector("#detail h2")?.textContent === "Pricing", null, { timeout: 3000 });
+  await page.waitForFunction(() => document.getElementById("replayTitle").textContent === "Pricing", null, { timeout: 3000 });
   await pt.dispatchEvent("click");
   await page.waitForFunction(() => document.querySelector(".app").dataset.mode === "replay", null, { timeout: 3000 });
   await page.locator(".frame img").evaluate((img) => img.complete || new Promise((r) => { img.onload = r; }));
@@ -223,8 +223,7 @@ test("Point and ask: hover names a part, a click pins a note, Wider part moves i
   await page.mouse.click(where.x, where.y);
   const card = page.locator(".note-card");
   assert.equal(await card.locator("strong").textContent(), "Note 1");
-  // By its part and inside the picture's frame: details.js has a placeCard
-  // too, so a same-named function here would be replaced and leave it unplaced
+  // By its part and inside the picture's frame
   const cardBox = await card.boundingBox(), frameBox = await card.evaluate((n) => n.offsetParent.getBoundingClientRect().toJSON());
   assert.ok(cardBox.y >= frameBox.y && cardBox.y + cardBox.height <= frameBox.y + frameBox.height && Math.abs(cardBox.x - where.x) < 120, `the note card sits by its part: ${JSON.stringify(cardBox)} in ${JSON.stringify(frameBox)}`);
   assert.equal(await card.locator(".note-part").textContent(), "PlanCard · Button “Choose Team”");

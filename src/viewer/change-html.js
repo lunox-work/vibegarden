@@ -15,6 +15,8 @@ const CHANGED_WORDS = {
   rule: (alike) => (alike === "unsure" ? "No visible changes seen. The change is in a rule this page follows." : "This page looks the same. The change is in a rule it follows."),
   same: "No visible changes: this page looks the same before and after.",
   unsure: "No visible changes seen. Some of this page couldn’t be seen, so a change there may be missing here.",
+  opening: "Opening both versions…",
+  installing: "Installing that version’s packages, then opening it. The first time can take a few minutes…",
   as: { sketch: () => "Opened without a sign-in: the page as built, with none of your data.", visitor: () => "Opened as a visitor.", signin: (user) => `Opened with ${user}’s sign-in.` },
 };
 // The comparisons the host is opening again, from a snapshot
@@ -23,11 +25,20 @@ const changedIs = (change) => (c) => c.id === change.id && c.path === change.pat
 // The changes on screen, in this journey: the host takes them first, and
 // with the list closed this journey's. Told again only once they are others
 let changesWantedFirst = "";
+// Or, with a page open, its own history: the newest, and the first
 function wantChangesShown() {
   if (!LIVE?.compare) return;
+  if (mode === "replay") {
+    if (!isOpen("historyPanel") || !historyShown?.data.changes.length) return;
+    const ids = historyShown.data.changes.map((c) => c.id);
+    askFirst([...new Set([ids[0], ...ids.slice(-30).reverse()])], { path: historyShown.path, role: replay.target.role });
+    return;
+  }
   const list = $("changesList"), frame = list.parentElement.getBoundingClientRect();
-  const ids = !isOpen("changesPanel") ? [] : [...list.querySelectorAll("[data-id]")].filter((li) => { const r = li.getBoundingClientRect(); return r.bottom > frame.top && r.top < frame.bottom; }).map((li) => li.dataset.id);
-  const query = String(new URLSearchParams({ first: ids.join(","), role }));
+  askFirst(!isOpen("changesPanel") ? [] : [...list.querySelectorAll("[data-id]")].filter((li) => { const r = li.getBoundingClientRect(); return r.bottom > frame.top && r.top < frame.bottom; }).map((li) => li.dataset.id), { role });
+}
+function askFirst(ids, of) {
+  const query = String(new URLSearchParams({ first: ids.join(","), ...of }));
   if (query === changesWantedFirst) return;
   changesWantedFirst = query;
   fetch(`${LIVE.compare.url}?${query}`, { method: "POST", headers: { "X-Vibegarden-Compare": LIVE.compare.token } }).catch(() => {});
@@ -95,13 +106,19 @@ function changedActions(change, sides) {
   box.append(button("Try again", () => reopenChanged(change)));
   return box;
 }
+// The comparison being asked for: let go of once another page or change shows
+let changedAsk = null, changedAsked = 0;
+function changedLeave() { changedAsk?.abort(); changedAsk = null; }
 function renderChangedPage() {
   const change = replay.change;
   $("sizes").hidden = true;
   $("url").textContent = change.path;
   markPoint(replay.steps[replay.i]);
+  markAsk(replay.steps[replay.i]);
   const view = $("view");
   if (view.firstElementChild === change.frame) return;
+  changedLeave();
+  const asking = changedAsk = new AbortController();
   const frame = el("div", "frame changed-page");
   change.frame = frame;
   showFrame(frame, view.firstElementChild);
@@ -112,7 +129,7 @@ function renderChangedPage() {
   const grid = el("div", "changed-grid");
   frame.append(...[changedBy(change)].filter(Boolean), message, grid);
   // One that is ready comes in before this would be read
-  setTimeout(() => { if (!message.textContent) message.textContent = "Opening both versions…"; }, 250);
+  setTimeout(() => { if (!message.textContent) message.textContent = CHANGED_WORDS.opening; }, 250);
   const user = journeyUser(graph.roles.find((r) => r.name === change.role) ?? { name: change.role });
   // The two frames at once, empty, for one that is still to be opened. Each
   // page takes its own's place as it comes in, then the outlines both
@@ -132,11 +149,17 @@ function renderChangedPage() {
     figures[name] = figure;
   };
   const query = new URLSearchParams({ id: change.id, path: change.path, role: change.role });
-  askInParts(`${LIVE.compare.url}?${query}`, { "X-Vibegarden-Compare": LIVE.compare.token }, (part) => {
+  let cameOrWent;
+  // Moving quickly from change to change asks only where the person stops
+  const quick = performance.now() - changedAsked < 700;
+  changedAsked = performance.now();
+  new Promise((go) => { if (quick) setTimeout(go, 260); else go(); }).then(() => (asking.signal.aborted ? new Promise(() => {}) : askInParts(`${LIVE.compare.url}?${query}`, { "X-Vibegarden-Compare": LIVE.compare.token }, (part) => {
     if (!frame.isConnected) return;
     for (const name of ["before", "after"]) if (part[name]) put(name, part[name], part.viewport);
-    message.textContent = CHANGED_WORDS.kind[part.kind] ?? (grid.querySelector(".waiting") ? CHANGED_WORDS.other : CHANGED_WORDS.looking);
-  })
+    // A page that came or went has nothing to compare: so it says to the end
+    cameOrWent ??= part.kind;
+    message.textContent = part.installing ? CHANGED_WORDS.installing : CHANGED_WORDS.kind[cameOrWent] ?? (grid.querySelector(".waiting") ? CHANGED_WORDS.other : CHANGED_WORDS.looking);
+  }, asking.signal)))
     .then(({ ok, body }) => {
       if (!ok) throw new Error();
       const { before, after, viewport, boxes, groups, rules, alike, kind } = body, sides = { before, after };
@@ -163,7 +186,7 @@ function renderChangedPage() {
       const surfaces = {};
       for (const name of ["before", "after"]) {
         if (!sides[name].shown) put(name, sides[name], viewport);
-        surfaces[name] = figures[name].querySelector(".changed-surface");
+        surfaces[name] = figures[name].querySelector(".changed-window:not([aria-hidden], .absent)");
       }
       // With no lines for them, the places alone
       const areas = (boxes ?? []).map(({ x, y, w, h }) => [x, y, w, h]);
@@ -178,14 +201,21 @@ function renderChangedPage() {
       // The lines say where to go; with none, to the first place
       if (!groups) showFirstMark(frame);
     })
-    .catch(() => { message.textContent = "The historical pages couldn’t be opened."; grid.replaceChildren(); });
+    .catch(() => { if (asking.signal.aborted) return; message.textContent = "The historical pages couldn’t be opened.";
+      // The dev server restarted under it, say: the same question again
+      const box = el("div", "mend-do changed-do"), again = el("button", "copy mend-b primary", "Try again");
+      again.type = "button";
+      again.onclick = () => reopenChanged(change);
+      box.append(again);
+      grid.replaceWith(box);
+    });
 }
 // A change further down the page: brought into view, unless the person has
 // begun to scroll
 function showFirstMark(frame) {
   // Once the windows have their scale
   requestAnimationFrame(() => requestAnimationFrame(() => {
-    const mark = [...frame.querySelectorAll(".changed-mark:not(.quiet)")].sort((a, b) => parseFloat(a.style.top) - parseFloat(b.style.top))[0];
+    const mark = [...frame.querySelectorAll(".changed-mark:not(.quiet)")].sort(higher)[0];
     if (!mark || !frame.isConnected || frame.scrollTop > 0) return;
     const at = mark.getBoundingClientRect(), pane = frame.getBoundingClientRect();
     if (Math.min(at.bottom, at.top + 120) <= pane.bottom) return;
@@ -236,7 +266,7 @@ function changeSide(label, side, viewport, user, signedIn) {
 
 // Which change this is: who made it and when, its words, and its other pages
 function changedBy({ id, path }) {
-  const c = graph.changes?.find((x) => x.id === id);
+  const c = changeById(id);
   if (!c) return null;
   const box = el("div", "changed-by"), top = el("p", "changed-who"), ago = el("span", "ago", agoText(c.at));
   ago.dataset.at = c.at;
@@ -249,21 +279,31 @@ function changedBy({ id, path }) {
   if (shownPages(c).some((other) => other !== path)) box.append(changedChips(c, path));
   return box;
 }
-function changedChips(c, path) {
-  const chips = el("div", "change-chips");
-  for (const other of changedPages(c).filter((x) => x === path || shownPages(c).includes(x))) {
+// This page first. A change to something every page shows names a few, and the
+// rest when asked (all)
+function changedChips(c, path, all = false) {
+  const chips = el("div", "change-chips"), shown = new Set(shownPages(c)), paths = [path, ...changedPages(c).filter((x) => x !== path && shown.has(x))];
+  const few = all || paths.length <= CHIPS + 2 ? paths.length : CHIPS + 1;
+  for (const other of paths.slice(0, few)) {
     const chip = pageChip(c, other);
     if (other === path) chip.setAttribute("aria-current", "page");
     chips.append(chip);
+  }
+  if (all) chips.dataset.all = "";
+  if (few < paths.length) {
+    const more = el("button", "change-chip change-more", `${paths.length - few} more pages`);
+    more.type = "button";
+    more.onclick = () => { const whole = changedChips(c, path, true); chips.replaceWith(whole); whole.children[few].focus(); };
+    chips.append(more);
   }
   return chips;
 }
 // More of its pages can be opened now
 function changedChipsAgain() {
   const change = replay?.change, was = change?.frame?.querySelector(".changed-by .change-chips");
-  const c = was && graph.changes?.find((x) => x.id === change.id);
+  const c = was && changeById(change.id);
   if (!c) return;
-  const now = changedChips(c, change.path);
+  const now = changedChips(c, change.path, "all" in was.dataset);
   if (now.innerHTML === was.innerHTML) return;
   const at = [...was.children].indexOf(document.activeElement);
   was.replaceWith(now);

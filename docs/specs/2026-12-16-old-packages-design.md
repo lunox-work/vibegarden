@@ -3,6 +3,8 @@
 Status: built 16 December 2026 (unreleased).
 Since then: it is on unless `VIBEGARDEN_OLD_PACKAGES=0`, and versions that run with the packages here are taken first ([named changes](2026-12-16-named-changes-design.md#old-packages-by-default)). "Why it is asked for" below is what it was before.
 
+Since then (17 December 2026): a version the index doesn't take, opened from [a page's history](2026-12-16-page-history-design.md), gets its own as it is opened, with nothing to click. They go a quarter of an hour after the last one opened.
+
 [Before and after](2026-12-16-history-index-design.md) starts an old version of the app with the packages installed now. Where that version had others, it didn't open: “This revision uses different dependencies.” With `VIBEGARDEN_OLD_PACKAGES=1` the garden installs the ones it had.
 
 ## Which versions can use what is installed

@@ -47,7 +47,7 @@ function fillPoint(n) {
   b.disabled = arriving(n);
   b.ariaHidden = arriving(n) ? "true" : null;
   for (const s of ["observed", "source-only", "blocked"]) b.classList.toggle(s, p.status === s);
-  b.setAttribute("aria-label", [p.label, p.path, p.status === "observed" ? null : `Pending, ${PAGE_SENTENCE[p.status].toLowerCase()}`].filter(Boolean).join(", "));
+  b.setAttribute("aria-label", [p.label, p.path, pendingText(p)].filter(Boolean).join(", "));
   const words = `${p.label}\u0000${p.status}\u0000${p.path}`;
   if (b.dataset.words === words) return;
   b.dataset.words = words;

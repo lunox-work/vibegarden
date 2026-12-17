@@ -1,5 +1,5 @@
 // The viewer in a real browser: the sitemap drawn as a tree, a page opened
-// on its picture, Details, the journeys, search, night mode, a live garden
+// on its picture, the journeys, search, night mode, a live garden
 // growing, and when each page's code last changed. (The viewer's tests of
 // leaves, the replay player, the end-on view and the tube map are set aside
 // in stash/test/render.test.mjs)
@@ -29,7 +29,7 @@ async function newPage(t, options = {}) {
 }
 // The tree has grown and its page points are shown.
 const grown = (page) => page.waitForFunction(() => document.querySelectorAll(".pt").length && [...document.querySelectorAll(".pt")].every((b) => b.style.opacity === ""), null, { timeout: 5000 });
-const heading = (page, text) => page.waitForFunction((t) => document.querySelector("#detail h2")?.textContent === t, text, { timeout: 3000 });
+const heading = (page, text) => page.waitForFunction((t) => document.getElementById("replayTitle").textContent === t, text, { timeout: 3000 });
 async function pickJourney(page, name) {
   const state = page.getByRole("combobox", { name: "State", exact: true });
   const selector = await state.locator(`option[value="${name}"]`).count() ? state : page.getByRole("combobox", { name: "Person", exact: true });
@@ -45,20 +45,12 @@ async function fillSearch(page, value) {
   await page.locator("#search").fill(value);
 }
 
-// Details starts closed over an open page; its button opens it, and it
-// stays open from one page to the next
-async function showDetails(page) {
-  if (await page.locator("#detailPanel").evaluate((p) => p.classList.contains("open"))) return;
-  await page.locator("#detailsToggle").click();
-  await page.waitForFunction(() => document.getElementById("detailPanel").classList.contains("open"), null, { timeout: 3000 });
-}
 const modeIs = (page, m) => page.waitForFunction((m) => document.querySelector(".app").dataset.mode === m, m, { timeout: 3000 });
-// A page on the tree: one press opens it, and Details beside it
+// A page on the tree: one press opens it
 async function openPage(page, label) {
   await page.locator(`.pt[aria-label^="${label},"]`).dispatchEvent("click");
   await heading(page, label);
   await modeIs(page, "replay");
-  await showDetails(page);
 }
 // A page picked by its exact name through search, the way a person finds
 // one, from the tree or beside an open page; the field empties after, so
@@ -116,7 +108,6 @@ test("the tree draws; a page opens from the tree and search; journeys switch", a
   assert.equal(await page.locator("#pagesPanel, #outline").count(), 0);
   assert.equal(await page.getByRole("button", { name: "Sitemap", exact: true }).count(), 0);
   assert.equal(await page.locator("#headLine").textContent(), `${pageCount(graph)} pages`);
-  assert.equal(await page.locator("#detail .empty").textContent(), "Pick a page to open it.");
   // A page the browser opened is named by its label and address; a pending one says why
   assert.equal(await page.locator('.pt[aria-label^="Pricing,"]').getAttribute("aria-label"), "Pricing, /pricing");
   assert.equal(await page.locator('.pt[aria-label^="Enterprise,"]').getAttribute("aria-label"), "Enterprise, /pricing/enterprise, Pending, found in the code, never opened");
@@ -128,22 +119,19 @@ test("the tree draws; a page opens from the tree and search; journeys switch", a
   assert.equal(await page.locator("#replayTitle").textContent(), "Pricing");
   assert.equal(await page.locator("#url").textContent(), "localhost:5175/pricing");
   assert.equal(await page.locator("#stage").evaluate((s) => s.inert), true, "the tree is out of reach under an open page");
-  // Details waits behind its button, then stays as last chosen
-  assert.equal(await page.locator("#detailsToggle").getAttribute("aria-expanded"), "false");
-  await showDetails(page);
-  assert.equal(await page.locator("#detailsToggle").getAttribute("aria-expanded"), "true");
-  assert.equal(await page.locator("#detail .reason").first().textContent(), "Opened in the browser");
-  assert.equal(await page.locator("#detail .agent-lead, #detail .agent p").first().textContent(), "What your coding agent needs to work on this page.");
+  assert.equal(await page.locator("#replayPending").isVisible(), false, "nothing said of a page that opened");
+  // Nothing beside it: no Details, and the page takes the window to its edge
+  assert.equal(await page.getByRole("button", { name: "Details" }).count(), 0);
+  assert.ok(await page.locator("#replay").evaluate((r) => innerWidth - r.getBoundingClientRect().right <= 16), "the page takes the width");
   // A pending page says why and what to do next
   await pick(page, "Enterprise");
   await heading(page, "Enterprise");
-  assert.equal(await page.locator("#detail .status").textContent(), "Pending");
-  assert.equal(await page.locator("#detail .reason").first().textContent(), "Found in the code, never opened");
-  assert.equal(await page.locator("#detail .next").textContent(), "Next: Sign in once with vibegarden signin member: the garden then pictures this journey's pages.");
+  assert.equal(await page.locator("#view .noshot .next").textContent(), "Next: Sign in once with vibegarden signin member: the garden then pictures this journey's pages.");
   assert.equal(await page.locator("#view .noshot p").first().textContent(), "Pending: found in the code, never opened.");
   await pick(page, "Billing");
   await heading(page, "Billing");
-  assert.equal(await page.locator("#detail .next").textContent(), "Next: Ask your agent which account can open it, or sign in again with vibegarden signin member.");
+  assert.equal(await page.locator("#replayPending").textContent(), "Pending, couldn’t get in");
+  assert.equal(await page.locator("#view .noshot .next").textContent(), "Next: Ask your agent which account can open it, or sign in again with vibegarden signin member.");
   // Back to the sitemap: the house button, then the tree button
   await page.locator("#home").click();
   await modeIs(page, "tree");
@@ -175,8 +163,7 @@ test("the tree draws; a page opens from the tree and search; journeys switch", a
   assert.equal(await page.locator('.pt[aria-label^="Dashboard,"]').getAttribute("aria-label"), "Dashboard, /dashboard, Pending, couldn’t get in");
   await pick(page, "Dashboard");
   await heading(page, "Dashboard");
-  await showDetails(page);
-  assert.equal(await page.locator("#detail .next").textContent(), "Next: Visitors are sent to sign in here. Switch to a signed-in journey to see it.");
+  assert.equal(await page.locator("#view .noshot .next").textContent(), "Next: Visitors are sent to sign in here. Switch to a signed-in journey to see it.");
   assert.equal(await page.locator("#headLine").textContent(), `${pageCount(graph)} pages`, "a page in two journeys is one page");
   assert.deepEqual(errors, []);
 });
@@ -487,7 +474,6 @@ test("nothing a person reads names a test, a leaf, a result or a recording", asy
   for (const label of ["Sign up", "Enterprise", "Billing", "Project"]) {
     await pick(page, label);
     await heading(page, label);
-    await showDetails(page);
     await check(label);
   }
   assert.deepEqual(errors, []);
@@ -532,12 +518,6 @@ test("a phone keeps search above the tree and the summary above the dock", async
   const point = page.locator("#pointAsk");
   assert.equal(await point.getAttribute("aria-label"), "Edit page");
 
-  await page.getByRole("button", { name: "Details", exact: true }).tap();
-  const detailsPanel = page.locator("#detailPanel");
-  await detailsPanel.waitFor({ state: "visible" });
-  assert.equal(await detailsPanel.locator(".reason").first().textContent(), "Opened in the browser");
-  await detailsPanel.getByRole("button", { name: "Close details" }).tap();
-  await detailsPanel.waitFor({ state: "hidden" });
   await modeIs(page, "replay");
   await page.locator(".timeline").getByRole("button", { name: "Back to the sitemap" }).tap();
   await modeIs(page, "tree");
@@ -660,7 +640,7 @@ test("a page is found by its node: hovered, clicked and focused there, never on 
   if (pair.near <= 26) assert.ok(pair.heldA && pair.heldB, "the lit node holds halfway to its neighbour");
   assert.ok(pair.deep, "on another node's centre, that node wins");
   await page.mouse.click(pair.px, pair.py);
-  await page.waitForFunction((t) => document.querySelector("#detail h2")?.textContent === t, pair.label, { timeout: 3000 });
+  await page.waitForFunction((t) => document.getElementById("replayTitle").textContent === t, pair.label, { timeout: 3000 });
   await page.keyboard.press("Escape");
   await page.waitForFunction(() => document.querySelector(".app").dataset.mode === "tree" && !document.getElementById("stage").inert, null, { timeout: 3000 });
   // A click on the bare wood opens nothing (a sapling by the trunk, a button
@@ -797,7 +777,7 @@ test("an empty journey says so instead of drawing", async (t) => {
   const errors = [];
   page.on("pageerror", (e) => errors.push(e.message));
   await page.setContent(renderHtml(graph));
-  assert.match(await page.locator("#detail").textContent(), /no pages yet/);
+  assert.equal(await page.locator("#headLine").textContent(), "0 pages");
   assert.deepEqual(errors, []);
 });
 
@@ -927,21 +907,10 @@ test("each mark means one thing: wood for a page in the code, leaves for a pictu
   assert.equal(marks["/onboarding"].line, false, "a redirect has neither leaves nor a vein");
   assert.equal(marks["/settings/notifications"].entry, true, "reached from Dashboard, not its parent Settings");
   assert.equal(marks["/settings/security"].entry, false);
-  // Details says how a person gets there
-  await openPage(page, "Notifications");
-  const reached = () => page.locator("#detail .facts dt:text-is('Reached') + dd").textContent();
-  assert.equal(await reached(), "From Dashboard");
-  await pick(page, "Changelog");
-  await heading(page, "Changelog");
-  assert.equal(await reached(), "Only by its address: no page links here");
-  await pick(page, "Home");
-  await heading(page, "Home");
-  assert.equal(await reached(), "Where a visit starts");
-  await pick(page, "Onboarding");
-  await heading(page, "Onboarding");
-  assert.equal(await page.locator("#detail .facts dt:text-is('Reached')").count(), 0, "a page without a picture says nothing of reach");
-  assert.equal(await page.locator("#detail .facts dt:text-is('Note') + dd").textContent(), "Went to /dashboard instead");
-  assert.equal(await page.locator("#detail p.next").count(), 0, "no sign-in hint under a redirect");
+  // Its frame says why a page is pending, whatever else it has to say
+  await openPage(page, "Onboarding");
+  assert.equal(await page.locator("#view .noshot .mend-lead").textContent(), "Note: Went to /dashboard instead");
+  assert.equal(await page.locator("#view .noshot .next").count(), 0, "no sign-in hint under a redirect");
   assert.deepEqual(errors, []);
 });
 
@@ -1849,10 +1818,9 @@ test("a journey that needs a sign-in is taped: one Sign in for its whole tree, n
   assert.equal(await page.evaluate(() => document.getElementById("stage").dataset.section ?? null), null, "but lights nothing");
   // The Sitemap still opens its pages, and a pending one has the button and says to sign in
   await pick(page, "Pricing");
-  await showDetails(page);
-  await page.waitForFunction(() => document.querySelector("#detail .next")?.textContent === "Next: Sign in once: the garden then pictures this journey's pages.", null, { timeout: 3000 });
+  await page.waitForFunction(() => document.querySelector("#view .noshot .next")?.textContent === "Next: Sign in once: the garden then pictures this journey's pages.", null, { timeout: 3000 });
   assert.equal(await page.locator("#view .noshot .mend-do button").textContent(), "Sign in");
-  await page.locator("#detail .mend-do").getByRole("button", { name: "Sign in", exact: true }).click();
+  await page.locator("#view .noshot .mend-do").getByRole("button", { name: "Sign in", exact: true }).click();
   for (let i = 0; i < 50 && asked.length < 2; i++) await page.waitForTimeout(20);
   assert.deepEqual(asked[1], { action: "signin", token: "tok", body: { who: "member", path: "/pricing" } });
   await page.locator("#home").click();
@@ -1864,9 +1832,8 @@ test("a journey that needs a sign-in is taped: one Sign in for its whole tree, n
   assert.deepEqual(await page.evaluate(() => [vibegardenTest.model.ground.filter((f) => f.lie.kind === "fallen").map((f) => f.page.path), document.getElementById("points").inert]), [["/legal/terms"], false], "only the page that errored is on the ground");
   assert.deepEqual(await tapes(), [["member", true, "Member · Signed in: needs a sign-in"]], "inside another tree its bands are put away");
   await pick(page, "Billing");
-  await showDetails(page);
-  await page.waitForFunction(() => document.querySelector("#detail .next")?.textContent === "Next: Visitors are sent to sign in here. Switch to a signed-in journey to see it.", null, { timeout: 3000 });
-  assert.equal(await page.locator("#detail .mend-do").count(), 0);
+  await page.waitForFunction(() => document.querySelector("#view .noshot .next")?.textContent === "Next: Visitors are sent to sign in here. Switch to a signed-in journey to see it.", null, { timeout: 3000 });
+  assert.equal(await page.locator("#view .noshot .mend-do").count(), 0);
   await page.locator("#home").click();
   await modeIs(page, "tree");
 
@@ -1945,16 +1912,15 @@ test("in a live garden, a page a signed-in journey is kept out of has Sign in ag
   for (let i = 0; i < 50 && asked.length < 2; i++) await page.waitForTimeout(20);
   assert.deepEqual(asked[1], { action: "retry", token: "tok", body: { role: "member", paths: ["/legal/terms"] } });
   // A page the journey never opened: Next names no command, and Sign in is
-  // a button beside it, in Details and in the page's empty frame
+  // a button under it, in the page's empty frame
   await page.keyboard.press("Escape");
   await pick(page, "Enterprise");
-  await showDetails(page);
-  await page.waitForFunction(() => document.querySelector("#detail .next")?.textContent === "Next: Sign in once: the garden then pictures this journey's pages.", null, { timeout: 3000 });
+  await page.waitForFunction(() => document.querySelector("#view .noshot .next")?.textContent === "Next: Sign in once: the garden then pictures this journey's pages.", null, { timeout: 3000 });
   assert.equal(await page.locator("#view .noshot .mend-do button").textContent(), "Sign in");
-  await page.locator("#detail .mend-do").getByRole("button", { name: "Sign in", exact: true }).click();
+  await page.locator("#view .noshot .mend-do").getByRole("button", { name: "Sign in", exact: true }).click();
   for (let i = 0; i < 50 && asked.length < 3; i++) await page.waitForTimeout(20);
   assert.deepEqual(asked[2], { action: "signin", token: "tok", body: { who: "member", path: "/pricing/enterprise" } });
-  await page.waitForFunction(() => document.querySelector("#detail .mend-say")?.textContent === "Sign in in the Chrome window that just opened…", null, { timeout: 2000 });
+  await page.waitForFunction(() => document.querySelector("#view .noshot .mend-say")?.textContent === "Sign in in the Chrome window that just opened…", null, { timeout: 2000 });
   assert.deepEqual(errors, []);
 });
 
@@ -2203,7 +2169,7 @@ function png(w, h, [r, g, b] = [200, 210, 220]) {
   return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk("IHDR", head), chunk("IDAT", deflateSync(Buffer.concat(Array(h).fill(row)))), chunk("IEND", Buffer.alloc(0))]);
 }
 
-test("a page's last change shows beside its picture, alone without one, in Details, and stays current", async (t) => {
+test("a page's last change shows beside its picture, alone without one, and stays current", async (t) => {
   const graph = sampleGraph();
   const dir = await mkdtemp(join(tmpdir(), "vibegarden-when-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
@@ -2249,30 +2215,14 @@ test("a page's last change shows beside its picture, alone without one, in Detai
   await hover("Enterprise");
   assert.equal(await peek.evaluate((e) => e.classList.contains("on")), false);
 
-  // Details says when, who, what and where; the timeline under it has the commit
-  await page.mouse.move(4, 4);
-  await openPage(page, "Sign up");
-  const when = page.locator("#detail .when");
-  assert.equal(await when.locator(".ago").textContent(), "Changed 1 hour ago");
-  assert.equal(await when.locator(".when-who").textContent(), "by Claude Code");
-  assert.equal(await when.locator(".when-what").textContent(), "Let people sign up with a magic link");
-  assert.equal(await when.locator(".when-file").textContent(), "In the code: src/routes/signup.tsx");
-  // What changed: a timeline, with the commit and a link to it
-  const signup = graph.nodes.find((n) => n.id === "p:member:/signup").lastChange;
-  const change = page.locator("#detail .agent .tl-item").first();
-  assert.match(await change.innerText(), /^Changed 1 hour ago\s+Code changed by Claude Code\s+“?Let people sign up with a magic link”?\s+src\/routes\/signup\.tsx · commit [0-9a-f]+\s+See the commit$/);
-  assert.ok((await change.innerText()).includes(`commit ${signup.commit}`));
-  assert.equal(await change.locator("a").getAttribute("href"), signup.url);
-  assert.equal(await change.locator("a").getAttribute("target"), "_blank");
-
   // Two hours on, the words move with the clock
+  await hover("Sign up");
   await page.clock.fastForward("02:00:00");
-  await page.waitForFunction(() => document.querySelector("#detail .when .ago")?.textContent === "Changed 3 hours ago", null, { timeout: 3000 });
-  assert.equal(await change.locator(".ago").textContent(), "Changed 3 hours ago", "the timeline moves with the clock too");
+  await page.waitForFunction(() => document.querySelector(".peek .peek-ago .ago")?.textContent === "Changed 3 hours ago", null, { timeout: 3000 });
   assert.deepEqual(errors, []);
 });
 
-test("the code behind a page shows as a vein inside its wood for a day, in the peek, in Details and on the timeline", async (t) => {
+test("the code behind a page shows as a vein inside its wood for a day, and in the peek", async (t) => {
   const graph = withBackendChanges(sampleGraph());
   const dir = await mkdtemp(join(tmpdir(), "vibegarden-behind-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
@@ -2321,23 +2271,9 @@ test("the code behind a page shows as a vein inside its wood for a day, in the p
   assert.equal(await peek.locator(".peek-behind").getAttribute("data-fresh"), "hour");
   assert.deepEqual(await peek.locator(".peek-behind ~ .peek-who").allTextContents(), ["Changed 38 min ago", "by Claude Code"]);
 
-  // Details: in the same card, under the page's own change
-  await page.mouse.move(4, 4);
-  await openPage(page, "Sign up");
-  const behind = page.locator("#detail .when .behind");
-  assert.equal(await behind.locator(".ago").textContent(), "Code behind it changed 38 min ago");
-  assert.equal(await behind.locator(".when-who").textContent(), "by Claude Code");
-  assert.equal(await behind.locator(".when-what").textContent(), "Send magic links from an edge function");
-  assert.equal(await behind.locator(".behind-uses").textContent(), "This page uses the send-magic-link function.");
-  assert.equal(await behind.locator(".when-file:not(.behind-uses)").textContent(), "In the code: supabase/functions/send-magic-link/index.ts");
-  // What changed, newest first: the code behind it before the page's own change
-  const items = await page.locator("#detail .agent .tl-item.code").allInnerTexts();
-  assert.match(items[0], /^Changed 38 min ago\s+Code behind it changed by Claude Code\s+“?Send magic links from an edge function”?\s+This page uses the send-magic-link function\. supabase\/functions\/send-magic-link\/index\.ts · commit [0-9a-f]+$/);
-  assert.match(items[1], /Code changed by Claude Code/);
-
   // The words move with the clock
   await page.clock.fastForward("02:00:00");
-  await page.waitForFunction(() => document.querySelector("#detail .when .behind .ago")?.textContent === "Code behind it changed 2 hours ago", null, { timeout: 3000 });
+  await page.waitForFunction(() => document.querySelector(".peek .peek-behind ~ .peek-who .ago")?.textContent === "Changed 2 hours ago", null, { timeout: 3000 });
   assert.deepEqual(errors, []);
 });
 
@@ -2553,7 +2489,7 @@ test("a page from Changes in a live garden: before and after, under the change t
     asked.push(new URL(route.request().url()).searchParams.get("path"));
     await held;
     const side = (revision) => ({ html: `<!doctype html><p>${revision}`, revision });
-    return route.fulfill({ status: 200, headers, contentType: "application/json", body: JSON.stringify({ before: side("b4b4b4b4"), after: side("af7eaf7e"), viewport: { width: 1280, height: 800 }, boxes: [{ x: 10, y: 10, w: 90, h: 30 }] }) });
+    return route.fulfill({ status: 200, headers, contentType: "application/json", body: JSON.stringify({ before: side("b4b4b4b4"), after: side("af7eaf7e"), viewport: { width: 1280, height: 800 }, boxes: [{ x: 10, y: 10, w: 90, h: 110 }], groups: [{ name: "Plan card", before: [0, 0, 300, 200], after: [0, 0, 300, 200], lines: [{ text: "Title larger, 18 → 24 px", before: [[10, 10, 90, 30]], after: [[10, 10, 90, 30]] }, { text: "Button added", before: [], after: [[10, 90, 90, 30]] }] }] }) });
   });
   await page.setContent(renderHtml(withChanges(sampleGraph()), { testHooks: true, live: { compare: { url: "http://garden.test/vibegarden/compare", token: "tok" } } }));
   await grown(page);
@@ -2567,7 +2503,16 @@ test("a page from Changes in a live garden: before and after, under the change t
   release();
   await page.waitForFunction(() => document.querySelectorAll(".changed-side iframe").length === 2, null, { timeout: 3000 });
   assert.equal(await page.locator(".changed-side.waiting").count(), 0);
-  assert.equal(await page.locator(".changed-mark").count(), 2);
+  // One on both sides, one on its own side, each cut out of the veil over the rest
+  assert.deepEqual(await page.locator(".changed-side").evaluateAll((all) => all.map((s) => s.querySelectorAll(".changed-mark").length)), [1, 2]);
+  assert.deepEqual(await page.locator(".changed-side").evaluateAll((all) => all.map((s) => s.querySelectorAll(".changed-veil .changed-hole").length)), [1, 2]);
+  assert.equal(await page.locator(".changed-page > .changed-message").innerText(), "Click a change to go to it.");
+  const shown = () => page.locator(".changed-mark, .changed-hole").evaluateAll((all) => all.filter((m) => getComputedStyle(m).opacity === "1").map((m) => m.dataset.said));
+  assert.equal((await shown()).length, 6);
+  // A line pointed at keeps its own place alone, and the rest goes under the veil
+  await page.locator(".changed-line", { hasText: "Button added" }).hover();
+  assert.deepEqual(await shown(), ["0.1", "0.1"]);
+  await page.mouse.move(0, 0);
   await page.keyboard.press("Escape");
   await modeIs(page, "tree");
 
@@ -2577,9 +2522,15 @@ test("a page from Changes in a live garden: before and after, under the change t
   await page.waitForFunction(() => document.querySelector("#replayTitle").textContent === "Sign up", null, { timeout: 3000 });
   const other = page.locator(".changed-by .change-chip");
   assert.equal(await other.first().getAttribute("aria-current"), "page");
+  // Quick steps are asked for only where the person stops, a moment later:
+  // stop here until it is, so the next step can't pass this one by
+  const until = async (n) => { for (let i = 0; i < 60 && asked.length < n; i++) await page.waitForTimeout(50); };
+  await until(2);
+  assert.deepEqual(asked, ["/pricing", "/signup"]);
   await other.nth(1).click();
   await page.waitForFunction(() => document.querySelector("#replayTitle").textContent === "Verify email", null, { timeout: 3000 });
   await page.waitForFunction(() => document.querySelector(".changed-by [aria-current]")?.textContent === "Verify email", null, { timeout: 3000 });
+  await until(3);
   assert.deepEqual(asked, ["/pricing", "/signup", "/signup/verify"]);
   assert.deepEqual(errors, []);
 });

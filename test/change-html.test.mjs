@@ -126,7 +126,8 @@ test("an old version's own packages are installed unless turned off, once, with 
   const page = { "src/main.js": 'await import("/node_modules/vite.js"); document.body.textContent = "Vite " + window.VITE;', "node_modules/vite.js": 'window.VITE = "now"' };
   const make = async (before, installs) => {
     const out = await tempFolder(t, "old-packages", {});
-    return { out, ...await site(t, { ...page, ...before }, withVite("5"), () => ({ out, packages: installs ? createPackages(out) : null })) };
+    const made = await site(t, { ...page, ...before }, withVite("5"), () => ({ out, find: async (id) => (id === "inside" ? { ...made.entry, id } : null), packages: installs ? createPackages(out) : null }));
+    return { out, ...made };
   };
 
   const off = await (await make(withVite("4"), false)).open("/", "guest");
@@ -146,8 +147,31 @@ test("an old version's own packages are installed unless turned off, once, with 
   await on.api.index({ roles: [{ name: "guest" }], nodes: [{ type: "page", role: "guest", path: "/" }] });
   assert.deepEqual(await readdir(join(on.out, "packages")), [], "gone once every page is kept");
 
+  // One only a page's own history has, which the index never takes: installed
+  // for as it is opened, with no click, and the page is told why it waits
+  const alone = await make(withVite("4"), true), graph = { nodes: [], roles: [{ name: "guest" }] };
+  const ask = async () => {
+    const parts = [];
+    await alone.api.compare({ header: alone.api.token, search: new URLSearchParams({ id: "inside", path: "/", role: "guest" }), graph, onPart: (part) => parts.push(part) });
+    return { before: parts.find((part) => part.before)?.before, told: parts.filter((part) => part.installing).length };
+  };
+  const first = await ask(), again = await ask();
+  assert.match(first.before?.html ?? "", /Vite 4/);
+  assert.deepEqual([first.told, again.told], [1, 0], "said once, and not for one that is kept");
+
   const unlike = await make(withVite("4", "3"), true);
   assert.equal((await unlike.open("/", "guest")).before.reason, "This revision’s lockfile doesn’t match its package.json.");
+});
+
+test("a commit that is only on a page's own history opens too; one nobody waits for any more never starts", async (t) => {
+  const { api, entry, open } = await site(t, { "src/main.js": main("Old", false) }, { "src/main.js": main("New", false) }, () => ({ find: async (id) => (id === "inside" ? { ...entry, id } : null) }));
+  const graph = { nodes: [], roles: [{ name: "guest" }] };
+  const ask = (id, more) => api.compare({ header: api.token, search: new URLSearchParams({ id, path: "/", role: "guest" }), graph, ...more });
+  assert.equal((await ask("nowhere")).status, 404);
+  const left = await ask("inside", { gone: () => true });
+  assert.equal(left.body.after.html, undefined, "nothing was started for it");
+  assert.match((await ask("inside")).body.after.html ?? "", /New/);
+  assert.match((await open("/", "guest")).after.html ?? "", /New/);
 });
 
 test("a version whose predev stops it starts without it", async (t) => {
