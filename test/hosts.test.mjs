@@ -7,7 +7,7 @@ import { createServer, request } from "node:http";
 import { dirname, join } from "node:path";
 import { createServer as createVite, build as viteBuild } from "vite";
 import { createHost, isLoopbackAddress, isLoopbackHost, PREVIEW_NOTICE } from "../src/host/core.mjs";
-import { MEND_HEADER } from "../src/host/mend.mjs";
+import { createMend, MEND_HEADER } from "../src/host/mend.mjs";
 import { TAKE_HEADER } from "../src/host/take.mjs";
 import { SEEN_HEADER } from "../src/host/seen.mjs";
 import { createGarden } from "../src/garden.mjs";
@@ -294,6 +294,18 @@ function post(url, body, headers = {}) {
     req.end(typeof body === "string" ? body : JSON.stringify(body));
   });
 }
+
+test("two presses of Sign in at once open one window", async () => {
+  let opened = 0;
+  // The app's address takes a moment to find, as the proxy's does
+  const garden = { appAddress: () => new Promise((done) => setTimeout(() => done("http://127.0.0.1:1"), 30)), subscribe() {}, async signedIn() {} };
+  const mend = createMend({ repo: ".", garden, openSignin: async () => { opened++; await new Promise((r) => setTimeout(r, 50)); return { opens: true }; } });
+  const press = () => mend.respond({ method: "POST", action: "signin", header: (name) => (name === MEND_HEADER ? mend.token : "application/json"), text: JSON.stringify({ who: "member", path: "/" }) });
+  const answers = await Promise.all([press(), press()]);
+  assert.deepEqual(answers.map((a) => a.status).sort(), [202, 409]);
+  await mend.running;
+  assert.equal(opened, 1);
+});
 
 test("mending a fallen branch: Sign in opens one window at a time, with the page's token, then everything that failed runs again", async (t) => {
   const root = await folder(t, APP);
