@@ -123,6 +123,26 @@ test("the host hears the app's files by where they are in the app, whatever its 
   assert.deepEqual(await heard("app/build/page.tsx"), ["/", "/build", "/new"]);
 });
 
+test("a garden that couldn't read the app says why, and the next page asked for tries again", async (t) => {
+  const root = await folder(t, APP);
+  let failing = true;
+  const failingReaddir = async (dir, options) => {
+    const entries = await readdir(dir, options);
+    return failing ? { [Symbol.iterator]() { throw new Error("The disk went away"); } } : entries;
+  };
+  const garden = createGarden({ repo: root, out: join(root, "..", "out-failed"), readdir: failingReaddir, throttleMs: 0 });
+  const host = createHost({ repo: root, out: join(root, "..", "out-failed"), garden });
+  t.after(() => host.close());
+  const ask = () => host.handleWeb(new Request("http://localhost:5173/vibegarden/"), { address: "127.0.0.1" });
+  const down = await ask();
+  assert.equal(down.status, 500);
+  assert.equal(await down.text(), "Vibegarden couldn't read the app: The disk went away. Save a file in the app or reload this page to try again.");
+  failing = false;
+  const up = await ask();
+  assert.equal(up.status, 200);
+  assert.match(await up.text(), /const LIVE =/);
+});
+
 test("the host routes /vibegarden and keeps media inside the output folder", async (t) => {
   const root = await folder(t, APP);
   const host = createHost({ repo: root, out: join(root, "..", "out-route") });

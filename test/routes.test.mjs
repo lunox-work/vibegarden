@@ -28,6 +28,13 @@ test("tsconfig paths survive globs, comments and trailing commas", async () => {
   }`;
   assert.deepEqual(parseJsonc(text).include, ["src/**/*.ts", "http://not-a-comment"]);
   assert.deepEqual(await tsconfigAliases(async (name) => (name === "tsconfig.json" ? text : null)), [{ prefix: "@/", exact: false, targets: ["src/"] }]);
+  // A target written as a string, not a list, is a list of one; a target or
+  // baseUrl of another kind is left out, never the end of the scan
+  const loose = JSON.stringify({ compilerOptions: { baseUrl: 1, paths: { "@/*": "./src/*", "~/*": 5, "#lib": ["lib/index.ts", null] } } });
+  assert.deepEqual(await tsconfigAliases(async (name) => (name === "tsconfig.json" ? loose : null)), [
+    { prefix: "#lib", exact: true, targets: ["lib/index.ts"] },
+    { prefix: "@/", exact: false, targets: ["src/"] },
+  ]);
 });
 
 test("Next.js: app and pages folders, without groups, slots, private folders, intercepts or endpoints", async (t) => {

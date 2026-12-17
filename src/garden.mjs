@@ -177,6 +177,20 @@ export function createGarden({
   // failed the same way each time (STALE_TRIES)
   const staleTries = new Map();
   let graph = null, stage = null, seq = 0, started = null, closed = false;
+  // What the last start ended with when it failed: the next change to a file,
+  // or the next time the garden is asked for, starts again (begin)
+  let failed = null;
+  function begin(tl) {
+    const run = start(tl);
+    started = run;
+    failed = null;
+    run.catch((error) => {
+      if (started !== run) return;
+      failed = error;
+      log(`couldn't read the app: ${String(error?.message ?? error).split("\n")[0]}`, "error");
+    });
+    return run;
+  }
   // A reset ends the work under way: a picture pass of an older generation
   // stops between pages and its results are dropped
   let generation = 0, timeline = newTimeline("start");
@@ -661,8 +675,10 @@ export function createGarden({
   // of milliseconds on a typical app)
   let queued = null, running = null;
   function changed(changedPaths) {
-    // Before start() there is no garden to keep current
+    // Before start() there is no garden to keep current; after one that
+    // failed, the change may be its fix
     if (!started) return Promise.resolve(graph);
+    if (failed) return begin().then(() => graph);
     const heard = [];
     for (const p of changedPaths) {
       const rel = (isAbsolute(p) ? relative(repo, p) : p).split(sep).join("/");
@@ -766,7 +782,7 @@ export function createGarden({
     staleTries.clear();
     pictureStage = null;
     noBrowser = false;
-    started = start(tl);
+    begin(tl);
     // The pages aren't read yet: an empty snapshot says so (stage, no graph)
     publish();
     return started;
@@ -899,7 +915,9 @@ export function createGarden({
   }
 
   return {
-    start() { started ??= start(); return started; },
+    start() { return !started || failed ? begin() : started; },
+    // Why the last start failed, in one line, or null
+    get failure() { return failed ? String(failed.message ?? failed).split("\n")[0] : null; },
     seenPath,
     retakePages,
     signedIn,

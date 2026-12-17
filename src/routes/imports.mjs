@@ -35,16 +35,19 @@ export async function tsconfigAliases(read) {
     let config;
     try { config = parseJsonc(text); } catch { continue; }
     const options = config?.compilerOptions ?? {};
-    const baseUrl = (options.baseUrl ?? ".").replace(/^\.\/?/, "");
-    const paths = options.paths ?? {};
-    const aliases = Object.entries(paths).map(([key, targets]) => {
+    const baseUrl = (typeof options.baseUrl === "string" ? options.baseUrl : ".").replace(/^\.\/?/, "");
+    const paths = options.paths && typeof options.paths === "object" ? options.paths : {};
+    // A target written as a string is a list of one; anything else is left out
+    const aliases = Object.entries(paths).map(([key, given]) => {
       const exact = !key.endsWith("*");
+      const targets = (Array.isArray(given) ? given : [given]).filter((t) => typeof t === "string");
       return {
         prefix: exact ? key : key.slice(0, -1), exact,
         targets: targets.map((t) => posix.join(baseUrl, exact ? t : t.slice(0, -1)).replace(/^\.\//, "") + (exact || !t.endsWith("/*") ? "" : "/")).map((t) => t.replace(/\/\/$/, "/")),
       };
     });
-    if (aliases.length) return aliases.sort((a, b) => b.prefix.length - a.prefix.length);
+    const usable = aliases.filter((a) => a.targets.length);
+    if (usable.length) return usable.sort((a, b) => b.prefix.length - a.prefix.length);
   }
   return [];
 }
