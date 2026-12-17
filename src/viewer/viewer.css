@@ -221,7 +221,7 @@ select,input{border:1px solid var(--line);background:var(--field);padding:7px 10
 .tape-why,.tape-say{margin:0;font:12px/1.4 var(--sans);color:var(--muted);text-wrap:balance}
 .tape-say{color:var(--ink-2)}
 .tape-say:empty{display:none}
-.tape-say.waiting::before{content:"";display:inline-block;width:6px;height:6px;margin-right:6px;border-radius:50%;background:var(--accent);vertical-align:1px;animation:growing-dot 1.4s ease-in-out infinite}
+.tape-say.waiting::before,.tape-wait::before{content:"";display:inline-block;width:6px;height:6px;margin-right:6px;border-radius:50%;background:var(--accent);vertical-align:1px;animation:growing-dot 1.4s ease-in-out infinite}
 .tape-ask .mend-line{width:100%;box-sizing:border-box}
 /* A tree drawn small: in the garden's view the ask is the button alone,
    and what it says while a sign-in waits (none on a phone's garden, where
@@ -229,6 +229,7 @@ select,input{border:1px solid var(--line);background:var(--field);padding:7px 10
    tape on the ground says it, and the command is inside the tree */
 .tape.tiny .tape-ask{display:none}
 .tape-use,.tape-demo{padding:5px 12px;font-size:12.5px}
+.tape.quiet .tape-ask{padding:7px 14px;pointer-events:none}
 .tape-lead{margin:0 0 3px;font:600 13px/1.35 var(--sans);color:var(--ink);text-wrap:balance}
 .tape-go,.tape-demo{align-self:stretch;justify-content:center;padding-block:7px;font-size:13px}
 /* A journey shown with its demo login: said over the lawn, with the way to
@@ -263,7 +264,7 @@ select,input{border:1px solid var(--line);background:var(--field);padding:7px 10
 @media(prefers-reduced-motion:reduce){.sheet{animation:none}.sheet-say.waiting::before{animation:none}}
 /* Behind the tape the open tree's labels step back */
 .app[data-taped] .points{opacity:.55}
-@media(prefers-reduced-motion:reduce){.tape,.tape.going{animation:none}.tape-say.waiting::before{animation:none}}
+@media(prefers-reduced-motion:reduce){.tape,.tape.going{animation:none}.tape-say.waiting::before,.tape-wait::before{animation:none}}
 .app .stage.dragging{cursor:grabbing}
 /* The paper glow and grain sit on the app, not the stage, so they stay put
    while the tree shrinks into its button and grows back */

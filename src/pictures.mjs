@@ -251,11 +251,12 @@ function sketchTargets(graph, pictures, role, wants) {
 // The pictures onto a fresh graph: each page's status and picture, then the
 // links between pictured pages as edges, and how each page is reached
 // demos: the journeys the person chose a demo login for; copies: whether a
-// copy of the app may be run for one; more: those they asked one for (demoOf)
-export function applyPictures(graph, pictures, { saved = null, borrowed = null, demos = null, copies = false, more = null } = {}) {
+// copy of the app may be run for one; more: those they asked one for;
+// stopped: those whose demo login they stopped using (demoOf)
+export function applyPictures(graph, pictures, { saved = null, borrowed = null, demos = null, copies = false, more = null, stopped = null } = {}) {
   if (!graph) return graph;
   signinOf(graph, pictures, saved, borrowed);
-  demoOf(graph, pictures, demos, copies, more);
+  demoOf(graph, pictures, demos, copies, more, stopped);
   if (!pictures?.size) { sketchesOf(graph, pictures); return graph; }
   const named = [];
   for (const page of graph.nodes) {
@@ -310,9 +311,11 @@ const shownAs = (graph, pictures, page) => {
 // "making": they asked, and that is under way. A ready one may have pages
 // it couldn't open that a copy might: more, how many, and opening, once the
 // person has asked for one. appData: the app's own server answered for some,
-// so what its database holds may show in them. The person's choice (demos) turns a ready one on:
-// role.signin is then "demo", and the pages are drawn from what it opened.
-// demos left out: no demo login here (no browser, or turned off).
+// so what its database holds may show in them. A ready one is on: role.signin
+// is then "demo", and the pages are drawn from what it opened. The person
+// chose it (demos), or it is on by default (auto), unless they stopped
+// using it (stopped). demos left out: no demo login here (no browser, or
+// turned off).
 // Spec: docs/specs/2026-12-17-demo-login-design.md
 const DEMO_STATE = "Demo login", DIDNT_MOVE = "Didn’t move to this page";
 // A page the demo login couldn't open in the garden's browser and a copy of
@@ -320,7 +323,7 @@ const DEMO_STATE = "Demo login", DIDNT_MOVE = "Didn’t move to this page";
 // from to another page of the app, which is the app's own no
 const serverKept = (p) => !p.screenshot && !p.copy && !(p.landed && !SIGNIN_PATH.test(p.landed)) && p.reason !== DIDNT_MOVE;
 
-export function demoOf(graph, pictures, demos = null, copies = false, asked = null) {
+export function demoOf(graph, pictures, demos = null, copies = false, asked = null, stopped = null) {
   for (const role of graph.roles ?? []) {
     delete role.demo;
     if (!demos) continue;
@@ -335,8 +338,9 @@ export function demoOf(graph, pictures, demos = null, copies = false, asked = nu
     const sent = tried.map((p) => p.reason).filter(Boolean), often = [...new Set(sent)].sort((a, b) => sent.filter((x) => x === b).length - sent.filter((x) => x === a).length || (a < b ? -1 : 1))[0];
     // Opened from a copy alone; or here, with some left that a copy may open
     const here = tried.some((p) => p.screenshot && !p.copy), more = state === "ready" && here && copies && !left ? tried.filter(serverKept).length : 0;
-    role.demo = { state, opened, of: pages.length, ...(tried.some((p) => p.screenshot && p.way === "server") ? { appData: true } : {}), ...(copied && !here ? { copy: true } : {}), ...(more ? { more, ...(asked?.has(role.name) && demos.has(role.name) ? { opening: true } : {}) } : {}), ...(state === "stuck" && often ? { why: often } : {}) };
-    if (state === "ready" && demos.has(role.name)) Object.assign(role, { signin: "demo", state: DEMO_STATE, label: roleLabel({ ...role, label: DEMO_STATE }) });
+    const auto = state === "ready" && !demos.has(role.name) && !stopped?.has(role.name);
+    role.demo = { state, opened, of: pages.length, ...(tried.some((p) => p.screenshot && p.way === "server") ? { appData: true } : {}), ...(copied && !here ? { copy: true } : {}), ...(more ? { more, ...(asked?.has(role.name) && demos.has(role.name) ? { opening: true } : {}) } : {}), ...(state === "stuck" && often ? { why: often } : {}), ...(auto ? { auto } : {}) };
+    if (state === "ready" && (demos.has(role.name) || auto)) Object.assign(role, { signin: "demo", state: DEMO_STATE, label: roleLabel({ ...role, label: DEMO_STATE }) });
   }
 }
 

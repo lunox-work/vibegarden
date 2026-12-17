@@ -101,9 +101,10 @@ function changedActions(change, sides) {
       if (!answer.ok) mendTell(say, answer.message ?? MEND_WORDS.noWindow);
     }));
     // An app whose own server keeps it shut: a demo login made in a copy of
-    // it opens its earlier versions as well
+    // it opens its earlier versions as well. So does one on by default whose
+    // pages its own server drew, once the person asks (demoWaysFor)
     const made = graph.roles.find((x) => x.name === who);
-    if (made?.demo?.state === "copy" || (made?.demo?.more && !made.demo.opening)) {
+    if (made?.demo?.state === "copy" || (made?.demo?.more && !made.demo.opening) || (made?.demo?.auto && made.demo.appData)) {
       box.append(button(DEMO_WORDS.make, async (b) => {
         b.disabled = true;
         const answer = await demoUse(who, true, !!made.demo.more);

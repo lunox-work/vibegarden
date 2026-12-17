@@ -16,7 +16,7 @@ import { refusalOf, waysOf, withServer } from "../src/demo/open.mjs";
 import { COPY, COPY_INSIDE } from "../src/change-demo.mjs";
 import { createGarden } from "../src/garden.mjs";
 import { applyPictures, bossWanted, pictureKey, sketchKey, wantedCopies, wantedSketches } from "../src/pictures.mjs";
-import { demoRoles, setDemo } from "../src/signin.mjs";
+import { demoRoles, demoStopped, setDemo, stopDemo } from "../src/signin.mjs";
 import { appContext, walk } from "../src/routes/files.mjs";
 import { isSource } from "../src/source-files.mjs";
 import { tempFolder } from "./fixtures/folder.mjs";
@@ -219,6 +219,34 @@ test("the choice of a demo login, and of a copy for the rest, is kept beside the
   assert.deepEqual([await demoRoles(repo), await demoRoles(repo, { more: true })], [["admin", "member"], ["admin"]]);
   await setDemo(repo, "admin", false);
   assert.deepEqual([await demoRoles(repo), await demoRoles(repo, { more: true })], [["member"], []]);
+});
+
+test("a demo login that opened a page is used with no click, until the person stops using it", () => {
+  const at = "2026-01-01T00:00:00.000Z";
+  const graph = () => ({ roles: [{ name: "guest", kind: "account" }, { name: "member", kind: "account" }], nodes: ["/home", "/login"].flatMap((path) => ["guest", "member"].map((role) => ({ type: "page", role, path, label: path, status: "source-only", evidence: [] }))) });
+  const visitor = [pictureKey("guest", "/home"), { role: "guest", path: "/home", status: "redirected", landed: "/login", signin: true, at }];
+  const shown = (more) => new Map([visitor, [sketchKey("member", "/home"), { role: "member", path: "/home", status: "sketch", at, url: "http://localhost:1/home", screenshot: "shots/home.jpg", ...more }]]);
+  const member = (pictures, more = {}) => applyPictures(graph(), pictures, { saved: new Set(), demos: new Set(), ...more }).roles[1];
+
+  const on = member(shown());
+  assert.deepEqual([on.signin, on.demo.state, on.demo.auto], ["demo", "ready", true]);
+  assert.equal(member(shown(), { demos: new Set(["member"]) }).demo.auto, undefined, "chosen, not by default");
+  const off = member(shown(), { stopped: new Set(["member"]) });
+  assert.deepEqual([off.signin, off.demo.state, off.demo.auto], ["none", "ready", undefined], "stopped: offered again, not used");
+  assert.equal(member(new Map([visitor])).signin, "none", "not before it opened a page");
+  assert.equal(member(shown({ screenshot: undefined, reason: "Sign-in gate" }), { copies: true }).demo.state, "copy", "a copy only when asked for");
+  assert.equal(member(shown(), { saved: new Set(["member"]) }).signin, "ok", "a sign-in that gets in comes first");
+});
+
+test("stopping a demo login is kept, and choosing one again clears it", async (t) => {
+  const sessions = process.env.VIBEGARDEN_SESSIONS, repo = await tempFolder(t, "demo-stopped");
+  process.env.VIBEGARDEN_SESSIONS = repo;
+  t.after(() => { if (sessions === undefined) delete process.env.VIBEGARDEN_SESSIONS; else process.env.VIBEGARDEN_SESSIONS = sessions; });
+  await setDemo(repo, "member", true);
+  await stopDemo(repo, "member");
+  assert.deepEqual([await demoRoles(repo), await demoStopped(repo)], [[], ["member"]]);
+  await setDemo(repo, "member", true);
+  assert.deepEqual([await demoRoles(repo), await demoStopped(repo)], [["member"], []]);
 });
 
 test("a list the app turns a person away without is filled on the record of theirs it is in, and a flag for starting up stays off", async (t) => {
