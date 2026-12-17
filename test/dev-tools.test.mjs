@@ -284,7 +284,7 @@ test("a reset of all or of the history takes every comparison again", { skip: pr
 
 test("a reset during a picture pass empties the list of changes until the history is read again", async (t) => {
   const { root, repo, out } = await withHistory();
-  env(t, { VIBEGARDEN_DEVTOOLS: "1", VIBEGARDEN_COMPARE: "0" });
+  env(t, { VIBEGARDEN_DEVTOOLS: "1" });
   let pass = null, clean = null;
   const garden = createGarden({
     repo, out, appUrl: await appServer(t), pictures: true, prompts: false, throttleMs: 0, timings: true,
@@ -296,8 +296,10 @@ test("a reset during a picture pass empties the list of changes until the histor
   t.after(() => removeFolder(root));
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   await page.goto(url);
-  const rows = () => page.locator("#changesList .change").count();
-  await page.locator("#changesList .change").first().waitFor();
+  // With the pass held the index waits too: a change is there as its grey
+  // shape until its before and after is in
+  const row = "#changesList :is(.change, .change-coming)", rows = () => page.locator(row).count();
+  await page.locator(row).first().waitFor();
   for (let i = 0; i < 200 && !pass; i++) await new Promise((r) => setTimeout(r, 10));
   const reset = garden.reset({ kind: "all", clean: () => new Promise((end) => { clean = end; }) });
   await page.locator(".stage.dev-blank").waitFor();
@@ -310,7 +312,7 @@ test("a reset during a picture pass empties the list of changes until the histor
   assert.equal(await page.locator("#changesPanel").evaluate((p) => p.classList.contains("open")), false);
   clean();
   await reset;
-  await page.locator("#changesList .change").first().waitFor();
+  await page.locator(row).first().waitFor();
 });
 
 test("start from zero says what it couldn't remove, and the garden grows all the same", { skip: process.platform === "win32" || process.getuid?.() === 0 }, async (t) => {
@@ -377,7 +379,7 @@ test("the Dev panel is off by default: VIBEGARDEN_DEVTOOLS=1 from a checkout tur
 
 test("the Dev panel: the tree and the history in a tab each, visual and logic apart, lunox at the right, and the resets under them", async (t) => {
   const { root, repo, out } = await withHistory();
-  env(t, { VIBEGARDEN_DEVTOOLS: "1", VIBEGARDEN_COMPARE: "0" });
+  env(t, { VIBEGARDEN_DEVTOOLS: "1" });
   const garden = createGarden({ repo, out, appUrl: await appServer(t), pictures: true, prompts: false, takePictures: fakeBrowser([]), throttleMs: 0, timings: true });
   const url = await served(t, createHost({ repo, out, garden })), browser = await launchBrowser();
   t.after(() => browser.close());
@@ -402,7 +404,7 @@ test("the Dev panel: the tree and the history in a tab each, visual and logic ap
 
 test("a reset of auth forgets the sign-ins and what was seen signed in, and nothing else; all forgets them too", async (t) => {
   const { root, repo, out } = await fixture(), sessions = join(root, "sessions");
-  env(t, { VIBEGARDEN_DEVTOOLS: "1", VIBEGARDEN_COMPARE: "0", VIBEGARDEN_SESSIONS: sessions });
+  env(t, { VIBEGARDEN_DEVTOOLS: "1", VIBEGARDEN_SESSIONS: sessions });
   const save = async () => {
     await mkdir(join(sessions, "app"), { recursive: true });
     await mkdir(join(sessions, ".chrome", "app"), { recursive: true });
@@ -460,7 +462,7 @@ test("a request the settings come to let through has its page taken again", asyn
 
 test("the lunox tab: who got in and how, what was tried and why not, and what the app is built on", async (t) => {
   const { root, repo, out } = await fixture();
-  env(t, { VIBEGARDEN_DEVTOOLS: "1", VIBEGARDEN_COMPARE: "0", VIBEGARDEN_SESSIONS: join(root, "sessions") });
+  env(t, { VIBEGARDEN_DEVTOOLS: "1", VIBEGARDEN_SESSIONS: join(root, "sessions") });
   await writeFile(join(repo, "src", "auth.tsx"), 'export const useSession = () => useContext(X);\nexport const Gate = () => { const { session } = useSession(); if (session.user.role !== "recruiter") return <Navigate to="/login" />; };\n');
   const garden = createGarden({ repo, out, appUrl: await appServer(t), pictures: true, prompts: false, takePictures: fakeBrowser([]), throttleMs: 0 });
   const url = await served(t, createHost({ repo, out, garden })), browser = await launchBrowser();

@@ -158,6 +158,11 @@ export function createPageHistories({ repo, history, scan }) {
       return all ? pageHistoryFor(path, all, all.listed) : { created: false, changes: [] };
     },
     async entry(id) { return (await read().catch(() => null))?.entries.get(id) ?? null; },
+    // Every change on one page's history, whole, oldest first
+    async changesOf(path) {
+      const all = await read().catch(() => null), page = all?.pages.get(path);
+      return page ? page.ids.map((id) => all.entries.get(id) ?? all.listed.get(id)).filter(Boolean) : [];
+    },
     // Every page's, for a saved file: ids, and the changes its graph lacks
     async all() {
       const all = await read().catch(() => null);

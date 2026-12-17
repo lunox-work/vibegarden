@@ -360,6 +360,27 @@ test("Changes shows what can be opened, from the newest back, keeps the place of
   assert.equal(await page.locator(".coming").count(), 0);
 });
 
+test("a changed page is a button only once its before and after is in: grey while it comes, left out where the index stopped short of it", async (t) => {
+  const { changes, roles } = withChanges(sampleGraph()), pagesOf = (c) => [...new Set([...(c.pages ?? []), ...(c.pagesBehind ?? [])])];
+  const two = changes.find((c) => pagesOf(c).length > 1), path = pagesOf(two)[0];
+  const { page, asked } = await viewer(t, () => shown, readyBut(changes, roles, { coming: [`${two.id} ${path}`] }));
+  if (!(await page.locator("#changesPanel").evaluate((p) => p.classList.contains("open")))) await page.locator("#changesToggle").click();
+  const row = page.locator(`#changesList .change[data-id="${two.id}"]`), its = row.locator(`button.change-chip[title$=": ${path}"]`);
+  await row.locator(".change-head").click();
+  assert.equal(await row.locator(".coming-chip").count(), 1);
+  assert.equal(await its.count(), 0, "nothing to click while it comes");
+  // The index ended without it: it never opens on "Opening both versions…"
+  await page.evaluate((comparisons) => vibegardenTest.receive({ stage: null, notice: null, comparisons }), readyBut(changes, roles, { coming: [`${two.id} ${path}`], going: false }));
+  assert.equal(await row.locator(".coming-chip").count(), 0);
+  assert.equal(await its.count(), 0);
+  assert.ok(await row.locator("button.change-chip").count() > 0, "its other pages stay");
+  // In: a button
+  await page.evaluate((comparisons) => vibegardenTest.receive({ stage: null, notice: null, comparisons }), readyBut(changes, roles, { going: false }));
+  await its.click();
+  await page.locator(".changed-side iframe").first().waitFor();
+  assert.equal(asked.visual, 1);
+});
+
 test("a page with nothing to outline is left out of its change, and one that changed for another user opens as them", async (t) => {
   const { changes, roles } = withChanges(sampleGraph()), paged = changes.filter((c) => c.pages?.length);
   const [first, second] = paged, all = readyBut(changes, roles, { going: false });
