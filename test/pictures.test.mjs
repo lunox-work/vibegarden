@@ -592,6 +592,48 @@ test("a change to the code gives every failed page one more try", async (t) => {
   assert.equal(pricing().status, "observed");
 });
 
+// An app that writes a file in its own folder each time a page is asked for
+// (a SQLite database, a log), with one page that fails: each retake writes
+// the file, and the write must not retake the page again
+async function writingApp(t, { ignored }) {
+  const { repo, out } = await fixture(t);
+  if (ignored) {
+    await writeFile(join(repo, ".gitignore"), "data/\n");
+    execFileSync("git", ["-C", repo, "init", "-q"]);
+  }
+  await mkdir(join(repo, "data"), { recursive: true });
+  const url = await appServer(t), capture = fakeBrowser([]);
+  let tries = 0, g;
+  const takePictures = async (opts) => {
+    const failing = opts.targets.filter((t) => t.path === "/pricing");
+    for (const t of failing) {
+      tries++;
+      await writeFile(join(repo, "data/dev.db"), `row ${tries}\n`, { flag: "a" });
+      g.changed([join(repo, "data/dev.db")]);
+      opts.onPicture({ role: t.role, path: t.path, status: "failed", reason: "Showed the app's not-found page", at: new Date().toISOString() });
+    }
+    await capture({ ...opts, targets: opts.targets.filter((t) => !failing.includes(t)) });
+  };
+  g = createGarden({ repo, out, appUrl: url, pictures: true, takePictures, throttleMs: 0, pictureDelayMs: 0 });
+  t.after(() => g.close());
+  await g.start();
+  await settle(g);
+  const before = tries;
+  // One edit to code no page owns: every failed page gets a try
+  await writeFile(join(repo, "src/App.tsx"), `${await readFile(join(repo, "src/App.tsx"), "utf8")}// edited\n`);
+  await g.changed([join(repo, "src/App.tsx")]);
+  await new Promise((r) => setTimeout(r, 1500));
+  return tries - before;
+}
+
+test("a file git ignores that the app writes as it serves is no change: a failing page isn't retaken for it", async (t) => {
+  assert.equal(await writingApp(t, { ignored: true }), 1, "the edit's one try, and none for the writes");
+});
+
+test("a failing page is retaken for a change elsewhere at most three times while it fails the same way", async (t) => {
+  assert.equal(await writingApp(t, { ignored: false }), 3);
+});
+
 test("in a real browser: a page that sends the browser to a sign-in form says so", { timeout: 60000 }, async (t) => {
   const html = (body) => `<!doctype html><html><head><title>t</title></head><body>${body}</body></html>`;
   const server = createServer((req, res) => {

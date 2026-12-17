@@ -19,7 +19,7 @@
 // seen within a second and does the same, so nothing waits on a click.
 // A picture that failed for what may pass is tried again by itself, and
 // every failed page once more after a change to the code.
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { readdir as listDir, mkdir, readFile, rename, stat, writeFile } from "node:fs/promises";
 import { promisify } from "node:util";
 import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
@@ -61,6 +61,13 @@ const MAX_ADDRESSES = 200;
 const IGNORED = /(?:^|\/)(?:node_modules|\.git|dist|build|\.next|\.nuxt|\.svelte-kit|\.output|\.turbo|\.vercel|\.cache)(?:\/|$)/;
 // The files the picture browser's settings are read from (settings.mjs)
 const SETTINGS_FILE = /(?:^|\/)\.(?:vibegarden|flow-tree)\/[^/]+\.json$/;
+// Files git ignores that still change the app: its environment, and the
+// garden's settings
+const READ_IF_IGNORED = /(?:^|\/)\.env(?:\.[^/]*)?$|(?:^|\/)\.(?:vibegarden|flow-tree)\//;
+// How often a change elsewhere retakes a page that keeps failing the same
+// way. An app that writes a file in its folder as it serves would retake it
+// for ever; its own code changing retakes it whatever this says
+export const STALE_TRIES = 3;
 
 // A page's code saved, its picture retaken once the dev server has had a
 // moment to pick the change up; an app not answering is asked again later
@@ -74,6 +81,21 @@ export const SESSIONS_POLL_MS = 1000;
 // commit or prompt, which changes the history (src/changes.mjs)
 export const HISTORY_POLL_MS = 5000;
 const run = promisify(execFile);
+// Of these repository-relative paths, those git ignores (a database the app
+// writes as it serves, its logs): no change to the code. None outside git, or
+// when git fails or is slow
+function gitIgnored(repo, files) {
+  return new Promise((done) => {
+    let said = "";
+    const git = spawn("git", ["-C", repo, "check-ignore", "--stdin", "-z"], { stdio: ["pipe", "pipe", "ignore"] });
+    const timer = setTimeout(() => git.kill(), 2000);
+    git.stdout.on("data", (chunk) => { said += chunk; });
+    git.on("error", () => { clearTimeout(timer); done(new Set()); });
+    git.on("close", (code) => { clearTimeout(timer); done(code === 0 ? new Set(said.split("\0").filter(Boolean)) : new Set()); });
+    git.stdin.on("error", () => {});
+    git.stdin.end(`${files.join("\0")}\0`);
+  });
+}
 const debug = (...values) => { if (process.env.VIBEGARDEN_DEBUG === "1") console.error("[vibegarden]", ...values); };
 const answers = (url) => fetch(url, { method: "GET", redirect: "manual", signal: AbortSignal.timeout(3000) }).then(() => true, () => false);
 const seconds = (ms) => `${(ms / 1000).toFixed(ms < 10000 ? 2 : 1)} s`;
@@ -153,6 +175,9 @@ export function createGarden({
   // Pages that failed, wanted again after a change to the code, which may
   // have fixed them
   const stale = new Set();
+  // key → { why, n }: how often a change elsewhere retook a failed page that
+  // failed the same way each time (STALE_TRIES)
+  const staleTries = new Map();
   let graph = null, stage = null, seq = 0, started = null, closed = false;
   // A reset ends the work under way: a picture pass of an older generation
   // stops between pages and its results are dropped
@@ -644,10 +669,9 @@ export function createGarden({
     for (const p of changedPaths) {
       const rel = (isAbsolute(p) ? relative(repo, p) : p).split(sep).join("/");
       if (!rel || rel.startsWith("../") || IGNORED.test(rel)) continue;
-      queued ??= { code: false, settings: false };
+      queued ??= { files: [] };
+      queued.files.push(rel);
       heard.push(rel);
-      if (SETTINGS_FILE.test(rel)) queued.settings = true;
-      else queued.code = true;
     }
     if (heard.length) log(`files: ${heard.slice(0, 5).join(", ")}${heard.length > 5 ? ` and ${heard.length - 5} more` : ""}`);
     if (queued && !running) running = drain();
@@ -659,19 +683,22 @@ export function createGarden({
       while (queued && !closed) {
         const work = queued;
         queued = null;
+        const ignored = await gitIgnored(repo, work.files.filter((f) => !READ_IF_IGNORED.test(f)));
+        const files = work.files.filter((f) => !ignored.has(f));
+        if (ignored.size) log(`files git ignores, not read again: ${[...ignored].slice(0, 3).join(", ")}${ignored.size > 3 ? ` and ${ignored.size - 3} more` : ""}`);
+        if (!files.length) continue;
+        work.settings = files.some((f) => SETTINGS_FILE.test(f));
+        work.code = files.some((f) => !SETTINGS_FILE.test(f));
         const tl = timeline, gen = generation;
         const what = [work.code && "code", work.settings && "browser settings"].filter(Boolean).join(", ");
         const update = step(tl, "update", `Changed: ${what}`);
         log(`changed: ${what}`);
-        if (work.code) {
-          await readCode();
-          // The change may have fixed a page that failed
-          for (const [key, p] of pictures) if (p.status === "failed") stale.add(key);
-        }
+        if (work.code) await readCode();
         await readSettings();
         // A reset meanwhile grows its own garden
         if (gen !== generation) { update.done("dropped: a reset began"); break; }
         build();
+        if (work.code) retryFailed();
         update.done("garden read again");
         publish();
         if (work.code) { schedulePictures(pictureDelayMs); readHistory(); }
@@ -679,6 +706,22 @@ export function createGarden({
       return graph;
     } finally {
       running = null;
+    }
+  }
+
+  // The change may have fixed a page that failed: each gets another try,
+  // up to STALE_TRIES while it fails the same way with the same code
+  function retryFailed() {
+    for (const key of staleTries.keys()) if (pictures.get(key)?.status !== "failed") staleTries.delete(key);
+    for (const [key, p] of pictures) {
+      if (p.status !== "failed") continue;
+      const page = graph?.nodes.find((n) => n.type === "page" && n.role === p.role && n.path === p.path);
+      const why = JSON.stringify([p.reason, page?.lastChange?.at, page?.behind?.at]);
+      const tries = staleTries.get(key);
+      const n = tries?.why === why ? tries.n + 1 : 1;
+      if (n > STALE_TRIES) continue;
+      staleTries.set(key, { why, n });
+      stale.add(key);
     }
   }
 
@@ -721,6 +764,7 @@ export function createGarden({
     guessesTried.clear();
     openedOnce.clear();
     stale.clear();
+    staleTries.clear();
     pictureStage = null;
     noBrowser = false;
     started = start(tl);
@@ -740,6 +784,7 @@ export function createGarden({
     if (clean) await clean((id, label, opts) => step(tl, id, label, opts));
     pictures = new Map();
     openedOnce.clear();
+    staleTries.clear();
     pictureStage = null;
     noBrowser = false;
     build();
