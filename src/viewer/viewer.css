@@ -493,6 +493,8 @@ button.crumb:active{transform:scale(.97)}
 .frame .live iframe{position:absolute;top:0;left:50%;border:0;background:#fff;transform-origin:top center;opacity:0;transition:opacity .3s ease}
 .frame .live:is([data-size=tablet],[data-size=phone]) iframe{box-shadow:0 0 0 1px var(--line-2),0 10px 28px -12px color-mix(in srgb,var(--shade) 45%,transparent)}
 .frame.live-on .live iframe{opacity:1}
+/* Past 5 s without a word from the app: out of sight while it loads */
+.frame.live-late .live{visibility:hidden;pointer-events:none}
 .frame.live-on > :not(.live){visibility:hidden}
 /* The saves line shows for a while over the app, then stays as the Live marker's tooltip */
 .live-note{position:absolute;left:12px;bottom:10px;margin:0;font-size:11px;color:var(--muted);background:var(--chrome);border:1px solid var(--line-2);border-radius:999px;padding:3px 10px;pointer-events:none;opacity:0}
