@@ -14,7 +14,7 @@ import { sampleGraph } from "./fixtures/sample-graph.mjs";
 
 // A 1 × 1 PNG
 const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64");
-const LINE = "A sketch made without a sign-in: the page as built, with none of your data.";
+const LINE = "Opened with a demo login: a made-up account, with none of your data.";
 
 test("a page with a sketch opens on it, said for what it is, and stays pending", { timeout: 60000 }, async (t) => {
   const out = await mkdtemp(join(tmpdir(), "vibegarden-sketch-view-"));
@@ -37,7 +37,7 @@ test("a page with a sketch opens on it, said for what it is, and stays pending",
   await view.goto(`${pathToFileURL(file).href}#open=${encodeURIComponent("p:admin:/dashboard")}`);
   await view.locator("#view .frame.sketched img").waitFor();
   assert.equal(await view.locator("#view .frame .sketch-note p").textContent(), LINE);
-  assert.equal(await view.locator("#view .frame.sketched img").getAttribute("alt"), "Sketch of Admin’s Dashboard");
+  assert.equal(await view.locator("#view .frame.sketched img").getAttribute("alt"), "Admin’s Dashboard, opened with a demo login");
   assert.equal(await view.locator("#view .frame.sketched img").getAttribute("src"), "shots/sketch-admin-dashboard.png");
   assert.ok(await view.locator("#view .frame").evaluate((f) => f.classList.contains("source-only")), "the page is still pending");
 

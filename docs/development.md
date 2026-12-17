@@ -67,6 +67,7 @@ Without `--published` the checkout is packed under a one-off version (`0.5.1-try
 npm test            # everything, including real-browser tests (pre-push and CI)
 npm run test:unit   # CLI, scan, routes, engine, graph, journeys and last change (pre-commit)
 node --test test/e2e.test.mjs   # a whole run on a small app, sign-in included (about 25 s)
+npm run test:demo   # demo logins on twenty small apps, one per sign-in service and pattern (needs their packages once, in out/demo/packages)
 npm run test:apps   # the whole run on five apps, then their report (a few minutes); -- spa monorepo for some
 npm run preview     # the sample graph as out/preview/sample.html, for checking by eye the states a real app can't give
 ```
@@ -102,7 +103,7 @@ The tests in `stash/test/` belong to the work set aside on 2026-12-12 and don't 
 | [Product](../LUNOX.md) | What Vibegarden is, the ideal user journey, what is built, what is missing and the technical limits. Kept by hand: agents read it, never edit it |
 | [Architecture](architecture.md) | The pipeline, the modules, `flow.json`, the viewer's parts, lasting decisions, testing and gotchas |
 | [Viewer rules](viewer-rules.md) | Tree marks, journeys, page states and the nursery |
-| [Sign-in rules](sign-in-rules.md) | Sign-in, session copying and sketches |
+| [Sign-in rules](sign-in-rules.md) | Sign-in, session copying and demo logins |
 | [Words people see](words.md) | Viewer, CLI and skill wording |
 | [The stash](../stash/README.md) | Work set aside on 2026-12-12 (tests as leaves, the replay, run history, a change before and after, the hooks): what is there, where each part plugged in, and how to bring one back |
 | [Skill](../skills/vibegarden/SKILL.md) | The agent workflow |

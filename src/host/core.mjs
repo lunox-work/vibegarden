@@ -253,7 +253,7 @@ export function createHost({
     if (behavior && rest === "/behavior") return method === "POST" ? { type: "behavior" } : { type: "not-allowed" };
     if (changeHtml && rest === "/compare") return method === "POST" ? { type: "change-html" } : { type: "not-allowed" };
     if (rest === "/parts" && frames) return method === "POST" ? { type: "parts" } : { type: "not-allowed" };
-    const mendAction = mend && /^\/mend\/(signin|retry|cancel)$/.exec(rest)?.[1];
+    const mendAction = mend && /^\/mend\/(signin|demo|retry|cancel)$/.exec(rest)?.[1];
     if (mendAction) return { type: "mend", action: mendAction, method };
     const takeAction = take && /^\/signin\/(take|drop)$/.exec(rest)?.[1];
     if (takeAction) return { type: "take", action: takeAction, method };

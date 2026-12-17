@@ -146,6 +146,7 @@ function nextStep(node) {
   const r = graph.roles.find((x) => x.name === node.role) ?? { name: node.role };
   // A journey that needs a sign-in: every pending page of it waits for that
   if (node.status !== "observed" && needsSignin(r)) return SIGNIN_NEXT(signinName(r));
+  if (node.status !== "observed" && r.signin === "demo") return node.path.includes(":") && !node.reason ? "No page the demo login opened links here yet." : `Sign in as ${journeyUser(r)} to see it: the demo login couldn’t open it.`;
   // Sent to another page: Note, below, says where
   if (node.status === "blocked" && node.reason && node.reason !== "Sign-in gate") return null;
   if (node.status === "source-only") {
@@ -197,8 +198,8 @@ function renderPage(wrap, node) {
   const pending = node.status !== "observed";
   head(wrap, node.label, pending ? "missing" : "observed", pending ? "Pending" : null);
   wrap.append(el("p", "reason", PAGE_SENTENCE[node.status] ?? node.status));
-  // A sketch to look at meanwhile (page.js), said for what it is
-  if (sketchOf(node)) wrap.append(el("p", "reason sketch-line", SKETCH_LINE));
+  // Seen with a demo login (tape.js), said for what it is
+  if (sketchOf(node) || demoShot(node)) wrap.append(el("p", "reason sketch-line", DEMO_WORDS.line));
   // What mends it, or signs in for it (mend.js), in one block with the line
   // that says why: Next, or the Note when Next has nothing to add
   const next = nextLine(node), mend = mendActions(node);

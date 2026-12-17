@@ -9,6 +9,8 @@ import { mkdtemp, mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createGarden } from "../src/garden.mjs";
+import { readDemo } from "../src/demo/read.mjs";
+import { appContext, walk } from "../src/routes/files.mjs";
 import { PICTURES_FILE, applyPictures, borrowAim, brokenOf, dropShots, pictureKey, readPictures, sketchKey, takePictures, wantedPictures, wantedSketches, withParts } from "../src/pictures.mjs";
 
 const at = (s) => new Date(Date.UTC(2026, 11, 10, 12, 0, s)).toISOString();
@@ -105,9 +107,9 @@ test("this browser's sign-in goes to the first signed-in user while it has none,
     [pictureKey("guest", "/dashboard"), { role: "guest", path: "/dashboard", status: "redirected", landed: "/auth", at: at(10) }],
     [pictureKey("guest", "/projects/:id"), { role: "guest", path: "/projects/:id", status: "redirected", landed: "/auth", at: at(10) }],
   ]);
-  assert.deepEqual(borrowAim(graph("none"), p), { who: "member", paths: ["/dashboard"] });
-  assert.deepEqual(borrowAim(graph("out"), p), { who: "member", paths: ["/dashboard"] }, "its own sign-in ran out");
-  assert.deepEqual(borrowAim(graph("ok", { borrowed: true }), p), { who: "member", paths: ["/dashboard"] });
+  assert.deepEqual(borrowAim(graph("none"), p), { who: "member", paths: ["/dashboard"], kept: ["/dashboard"] });
+  assert.deepEqual(borrowAim(graph("out"), p), { who: "member", paths: ["/dashboard"], kept: ["/dashboard"] }, "its own sign-in ran out");
+  assert.deepEqual(borrowAim(graph("ok", { borrowed: true }), p), { who: "member", paths: ["/dashboard"], kept: ["/dashboard"] });
   assert.equal(borrowAim(graph("ok"), p), null, "one made in a window of its own that gets in is the person's");
   assert.equal(borrowAim(graph("none"), new Map([[pictureKey("guest", "/auth"), { role: "guest", path: "/auth", status: "gate", at: at(10) }]])), null, "the sign-in page alone judges nothing");
 });
@@ -119,7 +121,7 @@ test("another signed-in user takes this browser's sign-in by name, judged by its
     nodes: [page("member", "/"), page("member", "/dashboard"), ...["/", "/dashboard", "/login", "/admin/users", "/admin", "/admin/:id"].map((p) => page("admin", p))],
     edges: [],
   });
-  assert.deepEqual(borrowAim(graph("none"), new Map(), "admin"), { who: "admin", paths: ["/admin", "/admin/users", "/", "/dashboard"] });
+  assert.deepEqual(borrowAim(graph("none"), new Map(), "admin"), { who: "admin", paths: ["/admin", "/admin/users", "/", "/dashboard"], kept: [] });
   const stopped = new Map([[pictureKey("admin", "/dashboard"), { role: "admin", path: "/dashboard", status: "redirected", landed: "/login", at: at(10) }]]);
   assert.deepEqual(borrowAim(graph("out"), stopped, "admin").paths, ["/dashboard", "/admin", "/admin/users", "/"], "its own pages stopped at sign-in first");
   assert.equal(borrowAim(graph("ok"), new Map(), "admin"), null, "one made in a window of its own is the person's");
@@ -451,7 +453,7 @@ test("a visitor stopped at sign-in makes Member a journey that needs one; a save
     for (const t of sent) opts.onPicture({ role: t.role, path: t.path, status: "redirected", landed: "/login", signin: true, at: new Date().toISOString() });
     await capture({ ...opts, targets: opts.targets.filter((t) => !sent.includes(t)) });
   };
-  const g = createGarden({ repo, out, appUrl: url, pictures: true, takePictures, throttleMs: 0 });
+  const g = createGarden({ repo, out, appUrl: url, pictures: true, takePictures, throttleMs: 0, sketches: false });
   t.after(() => g.close());
   await g.start();
   assert.deepEqual(g.graph.roles.map((r) => r.name), ["guest"], "no sign-in in the code, and none seen yet");
@@ -508,7 +510,7 @@ test("a sign-in saved outside the garden (a terminal, a reset) is picked up with
     for (const t of sent) opts.onPicture({ role: t.role, path: t.path, status: "redirected", landed: "/login", signin: true, at: new Date().toISOString() });
     await capture({ ...opts, targets: opts.targets.filter((t) => !sent.includes(t)) });
   };
-  const g = createGarden({ repo, out, appUrl: url, pictures: true, takePictures, throttleMs: 0, sessionsPollMs: 20 });
+  const g = createGarden({ repo, out, appUrl: url, pictures: true, takePictures, throttleMs: 0, sessionsPollMs: 20, sketches: false });
   t.after(() => g.close());
   await g.start();
   await settle(g);
@@ -930,7 +932,7 @@ function signinApp(t) {
   const hits = [];
   const shell = '<!doctype html><html><head><title>t</title></head><body><div id="root"></div><script type="module" src="/src/main.js"></script></body></html>';
   const files = {
-    "/src/main.js": 'import { useAuth } from "/src/hooks/useAuth.js?t=1";\nconst { user, role } = useAuth();\nconst root = document.getElementById("root");\nif (!user) location.replace("/login");\nelse if (location.pathname === "/admin" && role !== "admin") root.innerHTML = "<p>Admins only</p>";\nelse root.innerHTML = `<h1>${location.pathname === "/admin" ? "Admin" : "Your account"}</h1><p>${user.email}</p><a href="/projects/7">A project</a>`;\n',
+    "/src/main.js": 'import { useAuth } from "/src/hooks/useAuth.js?t=1";\nconst { user, role } = useAuth();\nconst root = document.getElementById("root");\nif (!user) location.replace("/login");\nelse if (location.pathname === "/admin" && role !== "admin") root.innerHTML = "<p>Admins only</p>";\nelse root.innerHTML = `<h1>${location.pathname === "/admin" ? "Admin" : location.pathname.startsWith("/projects/") ? "Project 7" : "Your account"}</h1><p>${user.email}</p><a href="/projects/7">A project</a>`;\n',
     "/src/hooks/useAuth.js": 'export const KEY = "sb-auth-token";\nexport function useAuth() { return { user: JSON.parse(localStorage.getItem(KEY) ?? "null"), role: null }; }\n',
   };
   const server = createServer((req, res) => {
@@ -948,16 +950,22 @@ test("in a real browser: a sketch answers the app's sign-in hook in its own cont
   const app = await signinApp(t);
   const out = await mkdtemp(join(tmpdir(), "vibegarden-pictures-out-"));
   t.after(() => rm(out, { recursive: true, force: true }));
-  const standIn = { file: "src/hooks/useAuth.js", url: "/src/hooks/useAuth.js", hook: "useAuth", exports: ["KEY", "useAuth"], shape: { kind: "object", keys: { user: { kind: "literal", value: null }, role: { kind: "literal", value: null } } }, roleValues: ["admin", "user"] };
+  const repo = join(out, "app");
+  await mkdir(join(repo, "src/hooks"), { recursive: true });
+  await writeFile(join(repo, "package.json"), JSON.stringify({ devDependencies: { vite: "6" } }));
+  await writeFile(join(repo, "src/hooks/useAuth.js"), 'export const KEY = "sb-auth-token";\nexport function useAuth() { return { user: JSON.parse(localStorage.getItem(KEY) ?? "null"), role: null }; }\n');
+  await writeFile(join(repo, "src/admin.js"), 'export const allowed = (role) => role === "admin" || role === "user";\n');
+  const files = await walk(repo), demo = await readDemo(appContext(repo, files), files.filter((f) => /\.js$/.test(f)));
+  assert.equal(demo.standIn.hook, "useAuth");
   const got = await takePictures({
-    baseUrl: app.url, out, standIn, journeys: ["guest", "member", "admin"],
+    baseUrl: app.url, out, demo, journeys: ["guest", "member", "admin"],
     routes: [{ path: "/account" }, { path: "/admin" }, { path: "/login" }, { path: "/projects/:id" }],
     targets: [
       { role: "guest", path: "/account", url: "/account" },
-      { role: "member", path: "/account", url: "/account", sketch: true },
+      { role: "member", path: "/account", url: "/account", sketch: true, kept: true },
       { role: "member", path: "/admin", url: "/admin", sketch: true },
       { role: "member", path: "/projects/:id", url: null, sketch: true },
-      { role: "admin", path: "/admin", url: "/admin", sketch: true },
+      { role: "admin", path: "/admin", url: "/admin", sketch: true, kept: true },
     ],
   });
   const by = Object.fromEntries(got.map((e) => [`${e.role} ${e.path}`, e]));
@@ -965,11 +973,10 @@ test("in a real browser: a sketch answers the app's sign-in hook in its own cont
   assert.deepEqual([by["member /account"].status, by["member /account"].heading], ["sketch", "Your account"]);
   assert.match(by["member /account"].screenshot, /^shots\/sketch-member-[\w-]+-desktop\.jpg$/);
   await stat(join(out, by["member /account"].screenshot));
-  assert.equal("links" in by["member /account"], false, "a sketch keeps no links: it is no evidence of where a person can click");
-  assert.equal("parts" in by["member /account"], false);
+  assert.deepEqual(by["member /account"].links, ["/projects/:id"], "its links are kept for a journey shown with its demo login");
   assert.equal(by["member /projects/:id"].status, "sketch", "a pattern page gets its address from a sketch's link");
   assert.equal(by["member /projects/:id"].url, `${app.url}/projects/7`);
-  assert.deepEqual([by["member /admin"].status, by["member /admin"].heading], ["sketch", null], "Member is given the role no journey is named for: the app's own answer");
+  assert.deepEqual([by["member /admin"].status, by["member /admin"].reason, by["member /admin"].screenshot], ["sketch", "Said this user may not open it", undefined], "Member is given the role no journey is named for: the app's own answer, and no picture of it");
   assert.deepEqual([by["admin /admin"].status, by["admin /admin"].heading], ["sketch", "Admin"]);
   assert.ok(app.hits.includes("/src/hooks/useAuth.js?vibegarden-real"), "the stand-in passes on the real module's other exports");
 });
@@ -984,7 +991,7 @@ test("the garden sketches a journey that needs a sign-in after the real pictures
   t.after(() => { if (was === undefined) delete process.env.VIBEGARDEN_SESSIONS; else process.env.VIBEGARDEN_SESSIONS = was; });
   const calls = [], capture = fakeBrowser([]);
   const takePictures = async (opts) => {
-    calls.push({ targets: opts.targets.map((t) => `${t.sketch ? "sketch " : ""}${t.role} ${t.path}`), standIn: opts.standIn?.url ?? null });
+    calls.push({ targets: opts.targets.map((t) => `${t.sketch ? "sketch " : ""}${t.role} ${t.path}`), standIn: opts.demo?.standIn?.url ?? null });
     // A visitor is sent to sign in at /pricing
     for (const t of opts.targets.filter((t) => t.role === "guest" && t.path === "/pricing")) opts.onPicture({ role: t.role, path: t.path, status: "redirected", landed: "/login", signin: true, at: new Date().toISOString() });
     for (const t of opts.targets.filter((t) => t.sketch)) {
@@ -1025,10 +1032,10 @@ test("the garden sketches a journey that needs a sign-in after the real pictures
   await assert.rejects(stat(join(out, "shots/sketch-member-8-desktop.jpg")));
 });
 
-test("VIBEGARDEN_SKETCH=0, or no sign-in hook in the code: no sketches", async (t) => {
-  for (const [hook, sketches] of [[true, false], [false, true]]) {
+test("VIBEGARDEN_SKETCH=0: no demo login is tried, and none is offered", async (t) => {
+  for (const sketches of [true, false]) {
     const { repo, out } = await fixture(t);
-    if (hook) await writeFile(join(repo, "src/useAuth.tsx"), 'import { createContext, useContext } from "react";\nconst Ctx = createContext({ user: null });\nsupabase.auth.getSession();\nexport const useAuth = () => useContext(Ctx);\n');
+    await writeFile(join(repo, "src/useAuth.tsx"), 'import { createContext, useContext } from "react";\nconst Ctx = createContext({ user: null });\nsupabase.auth.getSession();\nexport const useAuth = () => useContext(Ctx);\n');
     const url = await appServer(t);
     const calls = [];
     const g = createGarden({ repo, out, appUrl: url, pictures: true, sketches, takePictures: async (opts) => { calls.push(opts.targets.filter((t) => t.sketch).length); await fakeBrowser([])(opts); }, throttleMs: 0, configRoles: [{ name: "member" }] });
@@ -1036,6 +1043,7 @@ test("VIBEGARDEN_SKETCH=0, or no sign-in hook in the code: no sketches", async (
     await g.start();
     await settle(g);
     assert.equal(g.graph.roles.find((r) => r.name === "member").signin, "none");
-    assert.ok(calls.length && calls.every((n) => n === 0), hook ? "turned off" : "no hook to answer");
+    assert.equal(calls.some((n) => n > 0), sketches);
+    assert.equal(!!g.graph.roles.find((r) => r.name === "member").demo, sketches);
   }
 });

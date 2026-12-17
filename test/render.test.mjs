@@ -1688,7 +1688,7 @@ test("this browser's own sign-in is handed over with no click for a journey that
   await page.evaluate((g) => vibegardenTest.receive({ graph: g }), ranOut);
   await page.waitForFunction(() => document.querySelectorAll("iframe[hidden][sandbox]").length === 1, null, { timeout: 3000 });
   assert.deepEqual(await page.evaluate(() => { const f = document.querySelector("iframe[hidden][sandbox]"); return [f.src, f.getAttribute("sandbox")]; }), ["http://garden.test/", "allow-scripts allow-same-origin"]);
-  assert.equal(await page.locator(".tape .tape-why").textContent(), "Member’s sign-in ran out.");
+  assert.equal(await page.locator(".tape .tape-lead").textContent(), "Member’s sign-in ran out.");
   await page.evaluate((g) => vibegardenTest.receive({ graph: g }), got);
   await page.waitForFunction(() => !document.querySelector(".tape"), null, { timeout: 4000 });
   const before = asked.length;
@@ -1826,7 +1826,7 @@ test("a journey that needs a sign-in is taped: one Sign in for its whole tree, n
   // In the garden: tape on Member's tree alone, with its one button
   const tapes = () => page.evaluate(() => [...document.querySelectorAll(".tape")].map((b) => [b.dataset.role, b.hidden, b.getAttribute("aria-label")]));
   assert.deepEqual(await tapes(), [["member", false, "Member · Signed in: needs a sign-in"]]);
-  assert.equal(await page.locator(".tape .tape-why").textContent(), "Member’s pages need a sign-in.");
+  assert.equal(await page.locator(".tape .tape-lead").textContent(), "Member’s pages need a sign-in.");
   assert.equal(await page.locator(".tape-band").count(), 0, "the tape is on the ground alone: nothing printed across the tree");
   assert.deepEqual(await page.evaluate(() => [vibegardenTest.taped("member"), vibegardenTest.taped("guest")]), [true, false]);
   await page.locator('.tape[data-role="member"] .tape-go').click();
@@ -1877,7 +1877,7 @@ test("a journey that needs a sign-in is taped: one Sign in for its whole tree, n
 
   // A sign-in that ran out: taped again, and its pages stay on the tree
   await page.evaluate((g) => vibegardenTest.receive({ graph: g }), sampleGraph({ needs: { member: "out" } }));
-  await page.waitForFunction(() => document.querySelector(".tape .tape-why")?.textContent === "Member’s sign-in ran out.", null, { timeout: 3000 });
+  await page.waitForFunction(() => document.querySelector(".tape .tape-lead")?.textContent === "Member’s sign-in ran out.", null, { timeout: 3000 });
   await page.evaluate(() => vibegardenTest.enterTree("member"));
   await page.waitForFunction(() => vibegardenTest.model.root.page.role === "member", null, { timeout: 3000 });
   assert.deepEqual(await page.evaluate(() => vibegardenTest.model.ground.filter((f) => f.lie.kind === "fallen").map((f) => f.page.path)), ["/legal/terms"]);
@@ -1911,7 +1911,7 @@ test("a saved garden gives a taped journey's command, with Copy", async (t) => {
   await tape.locator(".mend-command").waitFor({ timeout: 4000 });
   assert.equal(await tape.locator(".mend-command").textContent(), "vibegarden signin admin");
   assert.equal(await tape.locator("button").textContent(), "Copy");
-  assert.equal(await tape.locator(".tape-why").textContent(), "Admin’s pages need a sign-in.");
+  assert.equal(await tape.locator(".tape-lead").textContent(), "Admin’s pages need a sign-in.");
   assert.deepEqual(errors, []);
 });
 

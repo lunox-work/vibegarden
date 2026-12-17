@@ -352,7 +352,9 @@ test("this browser's sign-in: handed over by the garden's page, kept only when i
     passes.push({ targets: opts.targets.map((x) => `${x.role} ${x.path}`), borrowed: opts.borrowed });
     for (const x of opts.targets) {
       const at = new Date().toISOString();
-      if (x.role === "guest" && x.path === "/dashboard") opts.onPicture({ role: x.role, path: x.path, status: "redirected", landed: "/login", signin: true, at });
+      // A demo login's page is never a real one
+      if (x.sketch) opts.onPicture({ role: x.role, path: x.path, status: "sketch", reason: "Went to /login instead", landed: "/login", at });
+      else if (x.role === "guest" && x.path === "/dashboard") opts.onPicture({ role: x.role, path: x.path, status: "redirected", landed: "/login", signin: true, at });
       else opts.onPicture({ role: x.role, path: x.path, status: "captured", at, screenshot: `shots/${x.role}${x.path.replace(/\W/g, "-")}.png`, profiles: {}, outcomes: {}, links: [] });
     }
   };
@@ -409,7 +411,8 @@ test("this browser's sign-in: handed over by the garden's page, kept only when i
   assert.deepEqual((await savedRoles(root)).map((r) => [r.name, r.borrowed]), [["member", true]]);
   assert.equal((await stat(join(kept, "member.json"))).mode & 0o777, 0o600, "private to this user");
   assert.ok(!JSON.stringify(answer.body).includes("access_token"), "nothing of it comes back");
-  for (let i = 0; i < 200 && passes.length < 2; i++) await new Promise((r) => setTimeout(r, 5));
+  // Its pages were tried with a demo login before: the pass after that one
+  for (let i = 0; i < 400 && !passes.at(-1).borrowed.length; i++) await new Promise((r) => setTimeout(r, 5));
   await settle();
   assert.equal(journey("member").signin, "ok");
   assert.equal(journey("member").borrowed, true, "said on the journey");

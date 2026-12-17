@@ -44,9 +44,9 @@ export const TAKE_MAX = 1024 * 1024;
 const NAME = /^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$/;
 const MAX_KEYS = 500;
 
-async function opensInBrowser(state, hrefs, settings) {
+async function opensInBrowser(state, hrefs, settings, kept) {
   const { chromium } = await optionalImport("playwright");
-  return opensWith(chromium, state, hrefs, { renewals: false, settings });
+  return opensWith(chromium, state, hrefs, { renewals: false, settings, kept });
 }
 
 export function createTake({ repo, garden, opens = opensInBrowser } = {}) {
@@ -81,7 +81,7 @@ export function createTake({ repo, garden, opens = opensInBrowser } = {}) {
     if (checking) return { status: 409, body: { ok: false, busy: true } };
     const hrefs = aim.paths.map((p) => new URL(p, app).href);
     checking = (async () => {
-      if (!(await opens(state, hrefs, garden.state?.settings ?? {}).catch(() => false))) {
+      if (!(await opens(state, hrefs, garden.state?.settings ?? {}, aim.kept ?? []).catch(() => false))) {
         if (!refused.includes(judged)) refused.push(judged);
         if (refused.length > 20) refused.shift();
         return no({ who: aim.who });

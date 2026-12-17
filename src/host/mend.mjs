@@ -9,6 +9,8 @@
 //                                  be judged by, for a whole journey's
 //                                  (the tape, src/viewer/tape.js)
 //   POST /vibegarden/mend/retry    { role, paths }: those pages pictured again, first
+//   POST /vibegarden/mend/demo     { who, on }: that journey shown with its
+//                                  demo login (src/demo/), or no longer
 //   POST /vibegarden/mend/cancel   {}: the waiting Chrome window closed; the
 //                                  sign-in ends with nothing said
 //
@@ -52,7 +54,7 @@ export function createMend({ repo, garden, push = () => {}, openSignin = openSig
     set({ who, path, state: "waiting", opens: null, message: null });
     stop = new AbortController();
     const { signal } = stop;
-    running = openSignin({ repo, app, who, path, also: paths, settings: garden.state?.settings ?? null, signal })
+    running = openSignin({ repo, app, who, path, also: paths, settings: garden.state?.settings ?? null, kept: garden.keptFrom?.() ?? [], signal })
       .then(async ({ opens }) => {
         set({ who, path, state: "done", opens, message: null });
         await garden.signedIn?.();
@@ -76,7 +78,13 @@ export function createMend({ repo, garden, push = () => {}, openSignin = openSig
     return { status: n ? 200 : 404, body: { ok: n > 0, n } };
   }
 
-  // action: "signin", "cancel" or "retry"; header(name) reads a request header; text
+  // Only a demo login that opened a page is turned on (demoOf)
+  async function demo({ who, on }) {
+    if (typeof who !== "string" || !NAME.test(who) || who === "guest" || typeof on !== "boolean") return { status: 400, body: { ok: false } };
+    return await garden.useDemo?.(who, on) ? { status: 200, body: { ok: true } } : { status: 409, body: { ok: false } };
+  }
+
+  // action: "signin", "demo", "cancel" or "retry"; header(name) reads a request header; text
   // is the body
   async function respond({ method, action, header, text }) {
     if (method !== "POST") return { status: 405, body: { ok: false } };
@@ -87,6 +95,7 @@ export function createMend({ repo, garden, push = () => {}, openSignin = openSig
     try { body = JSON.parse(text); } catch { return { status: 400, body: { ok: false } }; }
     if (!body || typeof body !== "object") return { status: 400, body: { ok: false } };
     if (action === "signin") return signin(body);
+    if (action === "demo") return demo(body);
     if (action === "retry") return retry(body);
     if (action === "cancel") return cancel();
     return { status: 404, body: { ok: false } };

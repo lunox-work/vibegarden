@@ -8,6 +8,11 @@ Open problems found on real-app runs ([first run](runs/2026-12-05-first-real-run
 
 - **No Signed-in journey from the code for Supabase sign-in.** The scan's sign-in evidence is session hooks (`useSession`, `authClient`, `signInWithGoogle`), so an app that signs in with `supabase.auth` gets no Signed-in journey from the code. A live garden adds Member once its browser sees a visitor sent to sign in ([sign-in tape](specs/2026-12-13-sign-in-tape-design.md)), so the gap is a static run before any picture, and an app none of whose pages turns a visitor away. *Proposed:* count `supabase.auth`, `signInWithPassword`, `onAuthStateChange` and protected-route components as sign-in evidence.
 
+## Demo logins
+
+- **No way into an app whose server looks the person up among its own users.** The copy of the app takes the made-up session, then finds nobody by that id. *Proposed:* give the copy a small database of its own, made from the app's schema, with the made-up person in it.
+- **Slow on an app whose dev server sends thousands of files.** Each page is opened without the browser's cache, and Bolt's template leaves its icon library in some 2,000 files, so a demo login can take over a minute to be ready. *Proposed:* keep the app's own modules from one page to the next.
+
 ## History of changes
 
 - **Edits made through the shell aren't seen turn by turn.** Claude Code records hunks and backups for its own edit tools only, so a turn that edited with `sed` or a heredoc shows only in the next commit, which then stands as the change and takes the turns' prompts. On this repository, whose sessions edit mostly through the shell, every step is a commit change. *Proposed:* none in the transcript; a hook that notes the working tree's state at each prompt would see them.

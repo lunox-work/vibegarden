@@ -73,10 +73,13 @@ function lastChange() {
   }
   return window[key];
 }
-export function watchQuiet(page) {
+// ready: what a live list waits on is answered here, at once (a demo
+// login's Firestore, src/demo/firebase.mjs), so its open request isn't a wait
+const LIVE_LIST = /\/Listen\/channel\?.*\bRID=rpc\b/;
+export function watchQuiet(page, { ready = false } = {}) {
   const open = new Set();
   let last = Date.now();
-  page.on("request", (r) => { if (!OPEN_KINDS.has(r.resourceType())) { open.add(r); last = Date.now(); } });
+  page.on("request", (r) => { if (!OPEN_KINDS.has(r.resourceType()) && !(ready && LIVE_LIST.test(r.url()))) { open.add(r); last = Date.now(); } });
   const end = (r) => { if (open.delete(r)) last = Date.now(); };
   // An event stream fetched (a chat's answer, live updates) is a
   // connection kept open too, once it answers

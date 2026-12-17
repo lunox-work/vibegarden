@@ -7,7 +7,24 @@ import { appContext, byCodeUnit, walk } from "./files.mjs";
 import { findApp } from "./detect.mjs";
 import { tsconfigAliases } from "./imports.mjs";
 import { astro, next, nuxt, sveltekit } from "./file-routers.mjs";
-import { reactRouterFramework, routerCode, tanstack } from "./code-routers.mjs";
+import ts from "typescript";
+import { reactRouterFramework, redirectOnly, routerCode, tanstack } from "./code-routers.mjs";
+
+// A page's file that does nothing but send the browser on: Next's
+// export default function Page() { redirect("/new") }, and the same in a
+// component a router names. Where to, or null
+async function fileRedirect(ctx, file) {
+  const text = await ctx.read(file);
+  // Only a short file can be one, so a large page is never parsed for it
+  if (!text || text.length > 1500 || !/redirect\s*\(|<Navigate\b|<Redirect\b/i.test(text)) return null;
+  const source = await ctx.parse(file);
+  const named = (name) => source.statements.find((s) => ts.isFunctionDeclaration(s) && s.name?.text === name) ?? source.statements.filter(ts.isVariableStatement).flatMap((s) => [...s.declarationList.declarations]).find((d) => d.name.getText() === name)?.initializer;
+  for (const s of source.statements) {
+    if (ts.isFunctionDeclaration(s) && ts.getCombinedModifierFlags(s) & ts.ModifierFlags.Default) return redirectOnly(s);
+    if (ts.isExportAssignment(s)) return redirectOnly(ts.isIdentifier(s.expression) ? named(s.expression.text) : s.expression);
+  }
+  return null;
+}
 
 const ADAPTERS = [next, reactRouterFramework, tanstack, sveltekit, nuxt, astro, routerCode];
 
@@ -31,13 +48,17 @@ export async function readRoutes(repo, { app = null, readdir } = {}) {
   for (const alias of framed) if (!ctx.aliases.some((a) => a.prefix === alias.prefix)) ctx.aliases.push(alias);
   ctx.aliases.sort((a, b) => b.prefix.length - a.prefix.length);
   const prefix = found.rel ? `${found.rel}/` : "";
-  const byPath = new Map();
+  const byPath = new Map(), redirects = new Map();
   const used = [];
   for (const adapter of ADAPTERS) {
     if (!found.frameworks.includes(adapter.name)) continue;
     const routes = await adapter.read(ctx);
     if (routes.length) used.push(adapter.name);
     for (const r of routes) {
+      // An address that only leads to another is no page: kept apart, with
+      // where it leads, unless another route shows something there
+      const to = r.redirect ?? (r.component && r.kind !== "route-config" ? await fileRedirect(ctx, r.component) : null);
+      if (to !== null && r.path !== "/") { if (!redirects.has(r.path)) redirects.set(r.path, { path: r.path, to: to || null, evidence: [{ file: prefix + r.file, line: r.line, kind: r.kind }] }); continue; }
       const entry = byPath.get(r.path) ?? { path: r.path, evidence: [], files: [] };
       const evidence = { file: prefix + r.file, line: r.line, kind: r.kind };
       if (!entry.evidence.some((e) => e.file === evidence.file && e.line === evidence.line)) entry.evidence.push(evidence);
@@ -52,5 +73,5 @@ export async function readRoutes(repo, { app = null, readdir } = {}) {
     r.evidence.sort((a, b) => byCodeUnit(a.file, b.file) || a.line - b.line);
     r.files.sort(byCodeUnit);
   }
-  return { dir: found.dir, app: found.rel, frameworks: used, detected: found.frameworks, files, ctx, routes };
+  return { dir: found.dir, app: found.rel, frameworks: used, detected: found.frameworks, files, ctx, routes, redirects: [...redirects.values()].filter((r) => !byPath.has(r.path)).sort((a, b) => byCodeUnit(a.path, b.path)) };
 }
