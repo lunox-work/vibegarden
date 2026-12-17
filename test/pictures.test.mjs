@@ -672,7 +672,11 @@ async function writingApp(t, { ignored }) {
   // One edit to code no page owns: every failed page gets a try
   await writeFile(join(repo, "src/App.tsx"), `${await readFile(join(repo, "src/App.tsx"), "utf8")}// edited\n`);
   await g.changed([join(repo, "src/App.tsx")]);
-  await new Promise((r) => setTimeout(r, 1500));
+  // Until no page has been retaken for over a second: a busy machine is slower
+  for (let last = -1, quiet = 0, until = Date.now() + 10000; quiet < 3 && Date.now() < until;) {
+    await new Promise((r) => setTimeout(r, 400));
+    [quiet, last] = tries === last ? [quiet + 1, last] : [0, tries];
+  }
   return tries - before;
 }
 
