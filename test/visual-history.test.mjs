@@ -1,12 +1,12 @@
 // A page before and after a change, opened from Changes in each journey
-// (src/change-html.mjs), and the page it opens on
+// (src/visual-history.mjs), and the page it opens on
 import assert from "node:assert/strict";
 import { chmod, readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
 import { launchBrowser } from "../src/browser.mjs";
 import { createPackages, samePackages } from "../src/change-packages.mjs";
-import { addressOf } from "../src/change-html.mjs";
+import { addressOf } from "../src/visual-history.mjs";
 import { renderHtml } from "../src/render.mjs";
 import { HOOK, main, site, VITE } from "./fixtures/change-site.mjs";
 import { tempFolder } from "./fixtures/folder.mjs";
@@ -198,13 +198,13 @@ async function viewer(t, answers) {
   const browser = await launchBrowser();
   t.after(() => browser.close());
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
-  const asked = { compare: 0, mend: [], first: [] };
+  const asked = { visual: 0, mend: [], first: [] };
   await page.route("http://garden.test/**", async (route) => {
     const url = new URL(route.request().url());
     if (url.searchParams.has("first")) { asked.first.push(Object.fromEntries(url.searchParams)); return route.fulfill({ json: {} }); }
-    if (url.pathname === "/compare") { asked.compare++; asked.change = Object.fromEntries(url.searchParams); return route.fulfill({ json: answers(asked.compare, url.searchParams) }); }
+    if (url.pathname === "/visual") { asked.visual++; asked.change = Object.fromEntries(url.searchParams); return route.fulfill({ json: answers(asked.visual, url.searchParams) }); }
     if (url.pathname === "/mend/signin") { asked.mend.push(route.request().postDataJSON()); return route.fulfill({ status: 202, json: { ok: true } }); }
-    return url.pathname === "/" ? route.fulfill({ contentType: "text/html", body: renderHtml(graph, { testHooks: true, live: { compare: { url: "/compare", token: "c" }, mend: { url: "/mend/", header: "x-mend", token: "m" } } }) }) : route.fulfill({ status: 404 });
+    return url.pathname === "/" ? route.fulfill({ contentType: "text/html", body: renderHtml(graph, { testHooks: true, live: { visual: { url: "/visual", token: "c" }, mend: { url: "/mend/", header: "x-mend", token: "m" } } }) }) : route.fulfill({ status: 404 });
   });
   await page.goto("http://garden.test/");
   return { page, asked };
@@ -226,10 +226,10 @@ test("a changed page stopped at a sign-in offers one, says how it goes, and show
   assert.equal(asked.mend[0].who, "member");
   const change = asked.change;
   assert.equal(change.role, "member");
-  const say = (compare) => page.evaluate((s) => vibegardenTest.receive({ stage: null, notice: null, compare: s }), compare);
+  const say = (visual) => page.evaluate((s) => vibegardenTest.receive({ stage: null, notice: null, visual: s }), visual);
   await say({ done: 0, total: 2, opened: [], waiting: [change] });
   assert.match(await frame.locator(".changed-say").textContent(), /0 of 2/);
-  assert.equal(asked.compare, 1);
+  assert.equal(asked.visual, 1);
   await say({ done: 1, total: 2, opened: [change], waiting: [] });
   await frame.getByText("No visible changes in this view.").waitFor();
   assert.equal(await frame.locator(".changed-do").count(), 0);
@@ -268,7 +268,7 @@ test("each side of a comparison shows as it comes in, stays as it is, and the ou
   await page.evaluate(() => {
     const own = window.fetch;
     window.fetch = (url, options) => {
-      if (!String(url).includes("/compare?id=")) return own(url, options);
+      if (!String(url).includes("/visual?id=")) return own(url, options);
       const text = new TextEncoder();
       const body = new ReadableStream({ start(c) {
         // In pieces of no particular size, as a network gives them

@@ -31,7 +31,7 @@ function buildReplay(id) {
 // A sketch: the page drawn by the garden's own browser with the app's
 // sign-in answered by Vibegarden (src/stand-in.mjs). A guess, never what
 // the browser saw: the page stays pending, and its frame says so over it
-const SKETCH_LINE = "A sketch made without a sign-in: the page as built, with none of your data.";
+const SKETCH_LINE = "A sketch made without a sign-in: the page as someone made up would see it.";
 const sketchOf = (n) => (n?.type === "page" && n.status !== "observed" && n.sketch?.screenshot ? n.sketch : null);
 const noteOf = (n) => n.status === "blocked" ? "Pending: the browser couldn’t get in." : n.status === "source-only" ? "Pending: found in the code, never opened." : "The browser opened this page but saved no picture.";
 // The page's frame: the live app over its picture (frame.js), or its

@@ -2,13 +2,13 @@
 // From the change that created the page to the page as it is now, oldest at
 // the top (src/page-history.mjs). It opens folded: Created, one button with
 // how many changes are under it, and Live. The button opens them in place. A
-// click on any shows the page before and after it (change-html.js); Live is
+// click on any shows the page before and after it (visual.js); Live is
 // the page as it is. The history isn't on the graph: a live garden is asked
 // for one page's when it opens, a saved file carries them all.
 // Spec: docs/specs/2026-12-16-page-history-design.md
 const HISTORY_KEY = "vibegarden:history";
 const HISTORY_WORDS = {
-  hint: () => (LIVE?.compare ? "Click a change for before and after." : "Click a change to see its commit."),
+  hint: () => (LIVE?.visual ? "Click a change for before and after." : "Click a change to see its commit."),
   created: "Created", oldest: "Oldest change here", live: "Live", now: "The page as it is now",
   count: (n) => `${n} change${n === 1 ? "" : "s"}`,
   none: "No file in the app makes this page alone, so it has no history of its own.",
@@ -244,7 +244,7 @@ function foldHistory(open, { still = false } = {}) {
 }
 
 // ---- The one shown ----
-const storyPicked = () => (LIVE?.compare ? replay?.change?.id : historyPick) ?? null;
+const storyPicked = () => (LIVE?.visual ? replay?.change?.id : historyPick) ?? null;
 // Its commit, its lines, and where it is on the web
 function storyMore(c) {
   const more = el("p", "story-more"), shas = c.kind === "prompt" ? c.landed ?? [] : [c.id.slice("commit:".length)];
@@ -290,7 +290,7 @@ function markHistory({ follow = false, jump = true } = {}) {
 function pickChange(c) {
   if (!replay || (storyPicked() ?? null) === (c?.id ?? null)) return;
   if (narrow()) openPanel("historyPanel", false);
-  if (!LIVE?.compare) { historyPick = c?.id ?? null; markHistory(); return; }
+  if (!LIVE?.visual) { historyPick = c?.id ?? null; markHistory(); return; }
   const { target } = replay;
   replay.change = c ? { id: c.id, path: target.path, role: target.role } : null;
   renderSnapshot();

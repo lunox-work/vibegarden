@@ -1,12 +1,12 @@
 // Every page of every change before and after, taken in the background
-// (src/change-html.mjs): in what order, how often each is opened, and that it
+// (src/visual-history.mjs): in what order, how often each is opened, and that it
 // is the same each time
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
-import { createChangeHtml } from "../src/change-html.mjs";
+import { createVisualHistory } from "../src/visual-history.mjs";
 import { main, site, VITE } from "./fixtures/change-site.mjs";
 import { tempFolder } from "./fixtures/folder.mjs";
 import { createWorkLog } from "../src/work-log.mjs";
@@ -34,7 +34,7 @@ test("the index takes every page of every change before it is opened, the same e
   const graph = { roles: [{ name: "guest" }, { name: "member" }], nodes: ["guest", "member"].flatMap((role) => ["/", "/account", "/orders"].map((path) => ({ type: "page", role, path }))) };
   const log = createWorkLog();
   const garden = (out, push) => {
-    const api = createChangeHtml({ repo, out, log, history: async () => ({ changes: [entry] }), push: () => push?.(api.indexing) });
+    const api = createVisualHistory({ repo, out, log, history: async () => ({ changes: [entry] }), push: () => push?.(api.indexing) });
     t.after(() => api.close());
     return api;
   };
@@ -81,7 +81,7 @@ test("an index cleared part way stops, forgets what it kept, and takes every pag
   const out = await tempFolder(t, "index-cleared", {}), dir = join(out, "compare");
   let kept = null;
   const some = new Promise((go) => { kept = go; });
-  const log = createWorkLog(), api = createChangeHtml({ repo, out, log: { ...log, count: (name) => { if (name === "pages kept") kept(); } }, history: async () => ({ changes: [entry] }) });
+  const log = createWorkLog(), api = createVisualHistory({ repo, out, log: { ...log, count: (name) => { if (name === "pages kept") kept(); } }, history: async () => ({ changes: [entry] }) });
   t.after(() => api.close());
   const under = api.index(graph);
   await some;
@@ -142,7 +142,7 @@ async function history(t, steps, more = {}) {
   const run = async (options = {}) => {
     const out = await tempFolder(t, "history-out", {});
     await writeFile(asked, "");
-    const api = createChangeHtml({ repo, out, history: async () => ({ changes }), ...more, ...options });
+    const api = createVisualHistory({ repo, out, history: async () => ({ changes }), ...more, ...options });
     t.after(() => api.close());
     await options.before?.(api);
     await api.index(graph);
@@ -199,7 +199,7 @@ test("a change made while the index runs is taken in the same run", async (t) =>
   const out = await tempFolder(t, "index-more", {}), page = (path) => ({ type: "page", role: "guest", path }), totals = new Set();
   let changes = [{ ...entry, byPage: { "/": [] } }], moved = false;
   const graph = { roles: [{ name: "guest" }], nodes: [page("/"), page("/orders")] };
-  const api = createChangeHtml({ repo, out, history: async () => ({ changes }), push: () => {
+  const api = createVisualHistory({ repo, out, history: async () => ({ changes }), push: () => {
     if (api.indexing) totals.add(api.indexing.total);
     if (moved) return;
     moved = true;

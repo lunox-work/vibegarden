@@ -159,7 +159,7 @@ async function startGarden(t, app, root, out, hook) {
   if (app.host === "vite") {
     const { createServer } = await import("vite");
     const { default: vibegarden } = await import("../../src/host/vite.mjs");
-    const server = await createServer({ root, configFile: false, logLevel: "silent", plugins: [vibegarden({ out, openSignin: hook })], server: { port: 0, host: "127.0.0.1", strictPort: false } });
+    const server = await createServer({ root, configFile: false, logLevel: "silent", ...app.vite?.(root), plugins: [vibegarden({ out, openSignin: hook }), ...(app.vite?.(root).plugins ?? [])], server: { port: 0, host: "127.0.0.1", strictPort: false } });
     await server.listen();
     t.after(() => server.close());
     const origin = server.resolvedUrls.local[0].replace(/\/$/, "");
@@ -206,8 +206,8 @@ export async function runApp(t, app) {
 
     // The live garden, with sign-in windows the run types into
     const type = app.type ?? typeSignin;
-    let windows = 0;
-    const hook = (options) => { windows++; return openSignin({ ...options, headless: true, waitMs: SIGNIN_MS, onPage: (page) => { type(page, options.who).catch(() => {}); } }); };
+    let windows = 0, typed = null;
+    const hook = (options) => { windows++; return openSignin({ ...options, headless: true, waitMs: SIGNIN_MS, onPage: (page) => { type(page, typed ?? options.who).catch(() => {}); } }); };
     const { garden } = await startGarden(t, app, root, out, hook);
     watch = watchGarden(garden);
     t.after(() => watch.close());
@@ -280,14 +280,36 @@ export async function runApp(t, app) {
         }
       } finally { await own.close().catch(() => {}); }
     }
-    for (const { who, path } of app.signins) {
-      if (taken.has(who)) continue;
-      const name = roleLabel({ name: who });
+    const kept = () => { try { return JSON.parse(readFileSync(join(out, PICTURES_FILE), "utf8")).pages; } catch { return []; } };
+    // Each kind of user's pages drawn before anyone signs in, where the app
+    // lets that user see them; still no page is said to have opened
+    if (app.sketches) {
+      const drawn = () => Object.fromEntries(Object.keys(app.sketches).map((who) => [who, kept().filter((p) => p.role === who && p.status === "sketch" && p.screenshot).map((p) => p.path).sort()]));
+      await until("the sketches", settled(watch, () => JSON.stringify(drawn()) === JSON.stringify(app.sketches)), pass).catch(() => {});
+      const got = drawn();
+      for (const [who, want] of Object.entries(app.sketches)) rule(`${roleUser({ name: who })}'s pages are drawn with nobody signed in`, JSON.stringify(got[who]) === JSON.stringify(want) && !pagesOf(watch.state.graph, who).some((p) => p.status === "observed"), `drew ${got[who].join(", ") || "none"}`);
+    }
+    // as: somebody else's account typed in, which is kept for that user; its
+    // pictures are then waited for at opens
+    for (const { who: user, as = null, path: from, opens = null } of app.signins) {
+      if (taken.has(user)) continue;
+      if (as) {
+        typed = as;
+        await fetch(`${garden}/mend/signin`, { method: "POST", headers: { "content-type": "application/json", "x-vibegarden-mend": token }, body: JSON.stringify({ who: user, path: from }) });
+        const ended = await until(`${as}'s sign-in`, () => (watch.state.mend?.who === user && watch.state.mend.state !== "waiting" ? watch.state.mend : null), SIGNIN_MS + 30000).catch((e) => ({ message: e.message }));
+        typed = null;
+        rule(`${roleUser({ name: as })}'s account in ${roleUser({ name: user })}'s window is kept for ${roleUser({ name: as })}`, ended.is === as, ended.message ?? `said ${ended.is ?? "nothing of whose it is"}`);
+        graph = await until(`${as}'s pictures`, settled(watch, (g) => pagesOf(g, as).some((p) => p.path === opens && p.status === "observed")), pass).catch(() => watch.state.graph);
+        rule(`${opens} is pictured as ${roleUser({ name: as })}, and nothing as ${roleUser({ name: user })}`, !!shotOf(pagesOf(graph, as).find((p) => p.path === opens) ?? {}) && !pagesOf(graph, user).some((p) => p.status === "observed"));
+        continue;
+      }
+      const who = user, path = from, name = roleLabel({ name: who });
       // One sign-in at a time: the last one has finished, however it went
       await until("the last sign-in to finish", () => watch.state.mend?.state !== "waiting", SIGNIN_MS + 30000).catch(() => {});
+      const before = watch.state.mend;
       const asked = await fetch(`${garden}/mend/signin`, { method: "POST", headers: { "content-type": "application/json", "x-vibegarden-mend": token }, body: JSON.stringify({ who, path }) });
       if (!rule(`Signs in as ${name} from ${path}`, asked.status === 202, asked.status === 202 ? null : `the host answered ${asked.status}`)) continue;
-      const mend = await until(`${name}'s sign-in`, () => (watch.state.mend?.who === who && watch.state.mend.state !== "waiting" ? watch.state.mend : null), SIGNIN_MS + 30000).catch((e) => ({ state: "failed", message: e.message }));
+      const mend = await until(`${name}'s sign-in`, () => (watch.state.mend !== before && watch.state.mend?.who === who && watch.state.mend.state !== "waiting" ? watch.state.mend : null), SIGNIN_MS + 30000).catch((e) => ({ state: "failed", message: e.message }));
       if (!rule(`Signed in as ${name}, and ${path} opens with it`, mend.state === "done" && mend.opens === true, mend.message ?? (mend.opens === false ? `${path} didn't open with the sign-in` : null))) continue;
       graph = await until(`${name}'s pictures`, settled(watch, (g) => pagesOf(g, who).some((p) => p.path === path && p.status === "observed")), pass).catch(() => watch.state.graph);
       rule(`${path} is pictured as ${name}`, !!shotOf(pagesOf(graph, who).find((p) => p.path === path) ?? {}));
@@ -296,6 +318,7 @@ export async function runApp(t, app) {
     // what may pass is tried three times, 15 s apart, before it falls)
     const tryingAgain = () => { try { return JSON.parse(readFileSync(join(out, PICTURES_FILE), "utf8")).pages.some(retryable); } catch { return false; } };
     graph = await until("the garden to settle", settled(watch, () => !tryingAgain()), 120000).catch(() => watch.state.graph);
+    for (const { who, path, text } of app.says ?? []) { const p = kept().find((x) => x.role === who && x.path === path && x.status === "captured"); rule(`${path} as ${roleUser({ name: who })} says “${text}”`, p?.summary?.includes(text), p?.summary ?? "no picture"); }
     rule("No errors in the garden's page", !errors.length, errors.join("; ") || null);
 
     // Every picture is there to see

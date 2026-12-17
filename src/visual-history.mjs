@@ -1,10 +1,11 @@
-// A page before and after a change. Each side is a page of one version of the
-// app: the version started from its own worktree (change-copy.mjs), the page
-// opened and frozen (change-capture.mjs), and what it showed kept
-// (change-store.mjs). The index takes them all in the background once the
-// tree has its leaves, a few versions at a time, those on the person's screen
-// first, and none that another version shows from the same files
-// (change-files.mjs); one the person opens is taken at once, by the same code.
+// The visual history: a page before and after a change. Each side is a page of
+// one version of the app: the version started from its own worktree
+// (change-copy.mjs), the page opened and frozen (change-capture.mjs), and
+// what it showed kept (change-store.mjs). The index takes them all in the
+// background once the tree has its leaves, a few versions at a time, those on
+// the person's screen first, and none that another version shows from the same
+// files (change-files.mjs); one the person opens is taken at once, by the same
+// code. What the code did, not how it looks, is logic-history.mjs.
 //
 // A signed-in user's page opens without a sign-in first, as a sketch does
 // (stand-in.mjs). Where a version stops at a sign-in all the same, both
@@ -60,7 +61,8 @@ export function addressOf(graph, path, role) {
 // null. push(): `state` or `indexing` changed, for every open page. ready():
 // whether the index may work now (no picture pass under way). log: where the
 // Dev panel hears of each version, page and outline (src/work-log.mjs)
-export function createChangeHtml({ history, find = async () => null, repo, app, out, lanes = lanesHere(), signin = async () => null, push = () => {}, ready = () => true, log = NO_LOG, packages = process.env.VIBEGARDEN_OLD_PACKAGES === "1" ? createPackages(out) : null }) {
+export function createVisualHistory({ history, find = async () => null, repo, app, out, lanes = lanesHere(), signin = async () => null, push = () => {}, ready = () => true, log = NO_LOG, packages = process.env.VIBEGARDEN_OLD_PACKAGES === "1" ? createPackages(out) : null }) {
+  // compare/: the folder's name since 0.6.1, with every page taken so far
   const token = randomUUID(), dir = join(out, "compare"), store = createStore(dir), versionFiles = createVersionFiles(repo, app);
   // Ended and begun again by a reset (clearWith), for good by close()
   let outside = createOutside(), controller = new AbortController(), { signal } = controller, closed = false;

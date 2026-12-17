@@ -4,7 +4,7 @@
 // a chat under its days: oldest at the top, the newest at the foot over a
 // box to type the next prompt in. A prompt is the person's bubble; what was
 // done is its maker's card, with a button for each page it changed that
-// opens the page before and after (change-html.js). A card opens to the
+// opens the page before and after (visual.js). A card opens to the
 // rest: who, the commit, the files, the code behind
 // (docs/specs/2026-12-16-see-changes-design.md, and for what a change is
 // docs/specs/2026-12-14-changes-design.md). The list draws nothing on the
@@ -24,11 +24,11 @@ function makerMark(name) {
   else mark.textContent = [...name][0].toUpperCase();
   return mark;
 }
-// Before and after needs the local host (src/change-html.mjs): a saved
+// Before and after needs the local host (src/visual-history.mjs): a saved
 // garden and a builder's preview open the page as it is now
-const seeWords = () => (LIVE?.compare ? "See before and after" : "Open the page");
+const seeWords = () => (LIVE?.visual ? "See before and after" : "Open the page");
 let changesKey = null, changeOpen = null;
-let changeBehavior = "", behaviorFilterKey = null;
+let changeLogic = "", logicFilterKey = null;
 const hasChanges = () => listedChanges().length > 0;
 
 // Open the first time on a wide screen, then as the person left it: kept
@@ -68,14 +68,14 @@ function placeChanges({ fly = true } = {}) {
   if (mode === "tree" && !userMovedCamera) flyTo(treeView);
 }
 
-// A fresh run (the Dev panel's start from zero): the list goes with the
-// tree, and comes back as the history is read again
+// A new run (a reset in the Dev panel): the list goes with the tree, and
+// comes back as the history is read again
 function clearChanges() {
-  behaviorViews.clear();
-  behaviorChoices.clear();
-  changeBehavior = "";
-  behaviorFilterKey = null;
-  $("behaviorFilter")?.remove();
+  logicViews.clear();
+  logicChoices.clear();
+  changeLogic = "";
+  logicFilterKey = null;
+  $("logicFilter")?.remove();
   changesKey = null;
   changeOpen = null;
   historyReceive(null);
@@ -91,7 +91,7 @@ function clearChanges() {
 // left out)
 const changedPages = (c) => [...new Set([...(c.pages ?? []), ...(c.pagesBehind ?? [])])];
 // None while a reset waits for its first graph: the ones here went with it
-const listedChanges = () => (devWantsGraph() ? [] : graph.changes ?? []).filter((c) => c.kind === "prompt" || changedPages(c).length || hasBehavior(c));
+const listedChanges = () => (devWantsGraph() ? [] : graph.changes ?? []).filter((c) => c.kind === "prompt" || changedPages(c).length || hasLogic(c));
 
 // The day a change is under: "Today", "Yesterday", "Tuesday", "25 August"
 const dayOf = (at) => new Date(at).toDateString();
@@ -102,22 +102,22 @@ function dayText(at, now = new Date()) {
   if (days < 7) return d.toLocaleDateString(undefined, { weekday: "long" });
   return d.toLocaleDateString(undefined, { day: "numeric", month: "long", ...(d.getFullYear() === now.getFullYear() ? {} : { year: "numeric" }) });
 }
-function setBehaviorFilter(entries) {
-  let filter = $("behaviorFilter");
+function setLogicFilter(entries) {
+  let filter = $("logicFilter");
   const options = new Map();
-  if (LIVE?.behavior) {
-    for (const entry of entries) for (const item of entry.behavior ?? []) options.set(item.id, item.title);
+  if (LIVE?.logic) {
+    for (const entry of entries) for (const item of entry.logic ?? []) options.set(item.id, item.title);
   }
   const key = JSON.stringify([...options]);
-  if (behaviorFilterKey === key) return;
-  behaviorFilterKey = key;
-  if (!options.has(changeBehavior)) changeBehavior = "";
+  if (logicFilterKey === key) return;
+  logicFilterKey = key;
+  if (!options.has(changeLogic)) changeLogic = "";
   if (!options.size) { filter?.remove(); return; }
   if (!filter) {
-    filter = el("select", "behavior-filter");
-    filter.id = "behaviorFilter";
+    filter = el("select", "logic-filter");
+    filter.id = "logicFilter";
     filter.setAttribute("aria-label", "Filter changes by behaviour");
-    filter.onchange = () => { changeBehavior = filter.value; renderChanges({ fly: false }); };
+    filter.onchange = () => { changeLogic = filter.value; renderChanges({ fly: false }); };
     const head = $("changesPanel").querySelector(".panel-head");
     head.insertBefore(filter, head.lastElementChild);
   }
@@ -126,19 +126,19 @@ function setBehaviorFilter(entries) {
     option.value = value;
     return option;
   }));
-  filter.value = changeBehavior;
+  filter.value = changeLogic;
 }
 let changesDay = null;
 function renderChanges({ fly = true } = {}) {
   const entries = listedChanges();
-  setBehaviorFilter(entries);
-  const list = changeBehavior ? entries.filter((c) => c.behavior?.some((item) => item.id === changeBehavior)) : entries;
+  setLogicFilter(entries);
+  const list = changeLogic ? entries.filter((c) => c.logic?.some((item) => item.id === changeLogic)) : entries;
   changesDay = dayOf(Date.now());
-  const key = [changesDay, changeBehavior, ...list.map((c) => `${c.id}|${c.at}|${c.label ?? c.text}|${c.landed ?? ""}|${c.uncommitted ?? ""}|${c.pages ?? ""}|${c.pagesBehind ?? ""}|${c.behavior?.map((item) => item.key) ?? ""}`)].join("\n");
+  const key = [changesDay, changeLogic, ...list.map((c) => `${c.id}|${c.at}|${c.label ?? c.text}|${c.landed ?? ""}|${c.uncommitted ?? ""}|${c.pages ?? ""}|${c.pagesBehind ?? ""}|${c.logic?.map((item) => item.key) ?? ""}`)].join("\n");
   if (key !== changesKey) {
     changesKey = key;
     if (!list.some((c) => c.id === changeOpen)) changeOpen = null;
-    $("changesHint").textContent = LIVE?.compare ? "Click a page to see it before and after." : "Click a page to open it.";
+    $("changesHint").textContent = LIVE?.visual ? "Click a page to see it before and after." : "Click a page to open it.";
     const rows = [], last = lastListed();
     let day = null, before = null;
     for (const c of [...list].reverse()) {
@@ -194,7 +194,7 @@ function pageChip(c, path) {
   // A page since removed, or renamed: named, with nowhere to go
   if (!n) { chip.append(name); return chip; }
   chip.type = "button";
-  if (LIVE?.compare) chip.innerHTML = SPLIT;
+  if (LIVE?.visual) chip.innerHTML = SPLIT;
   else chip.classList.add("plain");
   chip.append(name);
   chip.title = `${seeWords()}: ${path}`;
@@ -219,7 +219,7 @@ function pageChips(c, open) {
 }
 
 // One that changed no page but matched an example: what there is to open
-function behaviorChips(c) {
+function logicChips(c) {
   const box = el("div", "change-chips"), chip = el("button", "change-chip plain", "Behaviour");
   chip.type = "button";
   chip.onclick = () => openChange(c.id, true);
@@ -264,7 +264,7 @@ function fillChange(li, c) {
   li.classList.toggle("prompt", prompt);
   // A prompt that changed no page is quieter: a question, a look around,
   // code no page shows
-  li.classList.toggle("quiet", prompt && !paths.length && !hasBehavior(c));
+  li.classList.toggle("quiet", prompt && !paths.length && !hasLogic(c));
   const head = el("button", "change-head");
   head.type = "button";
   head.title = changeDate(c);
@@ -273,11 +273,11 @@ function fillChange(li, c) {
   // One that changed no page says so to a screen reader alone
   if (!paths.length) head.append(el("span", "sr", ". No pages changed"));
   head.onclick = () => openChange(open ? null : c.id, true);
-  if (!paths.length && !hasBehavior(c)) { li.replaceChildren(head); return li; }
+  if (!paths.length && !hasLogic(c)) { li.replaceChildren(head); return li; }
   const from = el("p", "change-from"), card = el("div", "change-card");
   from.append(makerMark(makerOf(c)), el("b", null, makerOf(c)));
   const foot = el("div", "change-foot"), picture = li.classList.contains("last") ? lastPicture(c) : null;
-  foot.append(paths.length ? pageChips(c, open) : behaviorChips(c), changeTime(c));
+  foot.append(paths.length ? pageChips(c, open) : logicChips(c), changeTime(c));
   if (!prompt) card.append(head);
   if (picture) card.append(picture);
   card.append(foot);
@@ -338,7 +338,7 @@ function changeBody(c) {
     body.append(el("p", "eyebrow change-eyebrow", "Code behind it"));
     for (const words of uses) body.append(el("p", "when-file behind-uses", words));
   }
-  if (hasBehavior(c)) body.append(behaviorPanel(c));
+  if (hasLogic(c)) body.append(logicPanel(c));
   return body;
 }
 
@@ -358,7 +358,7 @@ function openChangedPage(n, change) {
   lightChangedPage(null);
   if (narrow()) openPanel("changesPanel", false);
   if (n.role && n.role !== role) setRole(n.role);
-  choose(n.id, LIVE?.compare ? { change: { id: change.id, path: n.path, role: n.role } } : {});
+  choose(n.id, LIVE?.visual ? { change: { id: change.id, path: n.path, role: n.role } } : {});
 }
 
 // The box for the next prompt, at the foot of the list. Sending is not

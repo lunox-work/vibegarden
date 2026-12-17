@@ -331,6 +331,25 @@ export function withNextExternal(text, file, { legacy = false } = {}) {
   const at = config.getStart(source) + 1;
   return text.slice(0, at) + (legacy ? ` ${key}: ["vibegarden"],` : `\n  ${key}: ["vibegarden"],`) + text.slice(at);
 }
+// next.config's export through withVibegarden, in next dev alone: how the
+// garden sketches pages whose sign-in is checked on the server
+// (src/host/next-config.cjs). Asked for as it is needed, since a deployed
+// app is started without its devDependencies. Null when there is no one
+// export to put it round
+export function withNextStandIn(text, file) {
+  if (text.includes("vibegarden/next/config")) return text;
+  const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true);
+  if (source.parseDiagnostics.length) return null;
+  const exported = source.statements.filter((n) => (ts.isExportAssignment(n) && !n.isExportEquals) || (ts.isExpressionStatement(n) && ts.isBinaryExpression(n.expression) && n.expression.operatorToken.kind === ts.SyntaxKind.EqualsToken && n.expression.left.getText(source) === "module.exports"));
+  if (exported.length !== 1) return null;
+  const value = ts.isExportAssignment(exported[0]) ? exported[0].expression : exported[0].expression.right, from = value.getStart(source), said = text.slice(from, value.end);
+  const through = (name) => `process.env.NODE_ENV === "development" ? async (...args) => (await import("vibegarden/next/config")).withVibegarden(${name})(...args) : ${name}`;
+  if (ts.isIdentifier(value)) return text.slice(0, from) + through(said) + text.slice(value.end);
+  const name = ["nextConfig", "appConfig", "nextAppConfig"].find((n) => !new RegExp(`\\b${n}\\b`).test(text));
+  if (!name) return null;
+  const at = exported[0].getStart(source);
+  return `${text.slice(0, at)}const ${name} = ${said};\n\n${text.slice(at, from)}${through(name)}${text.slice(value.end)}`;
+}
 // The major version of Next the app has: the installed one, else its range
 function nextMajor(dir, range) {
   try {
@@ -426,9 +445,12 @@ export async function init(argv, { say = console.log, cwd = process.cwd(), run =
     const config = join(dir, name ?? "next.config.mjs");
     const text = name ? await readFile(config, "utf8") : null;
     const legacy = nextMajor(dir, deps.next) < 15;
-    const next = text === null
+    const external = text === null
       ? (legacy ? 'export default { experimental: { serverComponentsExternalPackages: ["vibegarden"] } };\n' : 'export default { serverExternalPackages: ["vibegarden"] };\n')
       : withNextExternal(text, name, { legacy });
+    // A builder's preview is open to others: nobody is stood in for there.
+    // A config it can't go round is left as it is; the rest still works
+    const next = external === null || preview ? external : withNextStandIn(external, name ?? "next.config.mjs") ?? external;
     if (next === null) {
       say(`Couldn't change ${shown(config)} safely. Changed nothing. Add "vibegarden" to ${legacy ? "experimental.serverComponentsExternalPackages" : "serverExternalPackages"}, then run init again.`);
       return { changed: [] };

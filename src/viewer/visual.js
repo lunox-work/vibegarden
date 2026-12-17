@@ -2,7 +2,7 @@
 // A side that stopped at a sign-in has a button for one: the app's own
 // sign-in over the garden (sheet.js) or the Chrome window (mend.js). Once it
 // is saved the host opens every comparison it had stopped again
-// (src/change-html.mjs), and the open page shows its own as it comes in.
+// (src/visual-history.mjs), and the open page shows its own as it comes in.
 const CHANGED_WORDS = {
   signin: (user) => `Sign in to open this page as ${user}. Other changes that stopped at a sign-in open again too.`,
   again: (user) => `${user}’s sign-in doesn’t open this version.`,
@@ -19,7 +19,7 @@ const CHANGED_WORDS = {
 let changedAgain = null;
 const changedIs = (change) => (c) => c.id === change.id && c.path === change.path && c.role === change.role;
 // How many comparisons are ready, at the head of Changes while the host
-// takes them (src/change-html.mjs)
+// takes them (src/visual-history.mjs)
 function historyReceive(index) {
   const line = $("changesIndex");
   line.hidden = !index;
@@ -31,7 +31,7 @@ function historyReceive(index) {
 let changesWantedFirst = "";
 // Or, with a page open, its own history: the newest, and the first
 function wantChangesShown() {
-  if (!LIVE?.compare) return;
+  if (!LIVE?.visual) return;
   if (mode === "replay") {
     if (!isOpen("historyPanel") || !historyShown?.data.changes.length) return;
     const ids = historyShown.data.changes.map((c) => c.id);
@@ -47,7 +47,7 @@ function askFirst(ids, of) {
   const query = String(new URLSearchParams({ first: ids.join(","), ...of }));
   if (!ids.length || query === changesWantedFirst) return;
   changesWantedFirst = query;
-  fetch(`${LIVE.compare.url}?${query}`, { method: "POST", headers: { "X-Vibegarden-Compare": LIVE.compare.token } }).catch(() => {});
+  fetch(`${LIVE.visual.url}?${query}`, { method: "POST", headers: { "X-Vibegarden-Visual": LIVE.visual.token } }).catch(() => {});
 }
 function reopenChanged(change) {
   if (replay?.change !== change) return;
@@ -164,7 +164,7 @@ function renderChangedPage() {
   // Moving quickly from change to change asks only where the person stops
   const quick = performance.now() - changedAsked < 700;
   changedAsked = performance.now();
-  new Promise((go) => { if (quick) setTimeout(go, 260); else go(); }).then(() => (asking.signal.aborted ? new Promise(() => {}) : askInParts(`${LIVE.compare.url}?${query}`, { "X-Vibegarden-Compare": LIVE.compare.token }, (part) => {
+  new Promise((go) => { if (quick) setTimeout(go, 260); else go(); }).then(() => (asking.signal.aborted ? new Promise(() => {}) : askInParts(`${LIVE.visual.url}?${query}`, { "X-Vibegarden-Visual": LIVE.visual.token }, (part) => {
     if (!frame.isConnected) return;
     for (const name of ["before", "after"]) if (part[name]) put(name, part[name], part.viewport);
     message.textContent = grid.querySelector(".waiting") ? CHANGED_WORDS.other : CHANGED_WORDS.looking;

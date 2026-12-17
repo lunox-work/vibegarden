@@ -6,12 +6,12 @@ import { test } from "node:test";
 import { launchBrowser } from "../src/browser.mjs";
 import { createGarden } from "../src/garden.mjs";
 import { createHost } from "../src/host/core.mjs";
-import { behaviorFixture, quote } from "./fixtures/behavior.mjs";
+import { logicFixture, quote } from "./fixtures/logic.mjs";
 
 const skip = process.allowedNodeEnvironmentFlags.has("--allow-net") ? false : "Historical execution needs Node 25 or later";
 
 async function openFixture(t) {
-  const { repo, out, commit } = await behaviorFixture(t);
+  const { repo, out, commit } = await logicFixture(t);
   await commit("Restyle checkout", { "app/page.tsx": "export default function Home() { return <main className='green'>Checkout</main>; }\n" });
   await commit("Raise the free delivery minimum", { "api/quote.mjs": quote(35) });
   const garden = createGarden({ repo, out, pictures: false, prompts: false });
@@ -26,13 +26,13 @@ async function openFixture(t) {
 
 test("live Changes shows backend-only evidence, a saved outcome and history at desktop, tablet and phone widths", { skip }, async (t) => {
   const { host, url } = await openFixture(t);
-  const denied = await fetch(`${url}behavior`, { method: "POST" });
+  const denied = await fetch(`${url}logic`, { method: "POST" });
   assert.equal(denied.status, 403);
-  const deniedWeb = await host.handleWeb(new Request(`${url}behavior`, { method: "POST" }));
+  const deniedWeb = await host.handleWeb(new Request(`${url}logic`, { method: "POST" }));
   assert.equal(deniedWeb.status, 403);
   const browser = await launchBrowser();
   t.after(() => browser.close());
-  const screenshots = process.env.VIBEGARDEN_BEHAVIOR_PREVIEW;
+  const screenshots = process.env.VIBEGARDEN_LOGIC_PREVIEW;
   if (screenshots) await mkdir(screenshots, { recursive: true });
 
   for (const width of [1440, 1000, 390]) {
@@ -47,11 +47,11 @@ test("live Changes shows backend-only evidence, a saved outcome and history at d
       assert.equal(await panel.locator(".change").count(), 2);
     }
     await page.getByRole("button", { name: /Raise the free delivery minimum/ }).click();
-    const evidence = panel.locator(".behavior-panel");
+    const evidence = panel.locator(".logic-panel");
     await evidence.getByText("Behaviour changed", { exact: true }).waitFor();
-    assert.match(await evidence.locator(".behavior-example").innerText(), /total 30/);
-    assert.equal(await evidence.locator(".behavior-pair .behavior-side").first().locator("dd").innerText(), "Free delivery");
-    assert.equal(await evidence.locator(".behavior-pair .behavior-side").last().locator("dd").innerText(), "$5 delivery");
+    assert.match(await evidence.locator(".logic-example").innerText(), /total 30/);
+    assert.equal(await evidence.locator(".logic-pair .logic-side").first().locator("dd").innerText(), "Free delivery");
+    assert.equal(await evidence.locator(".logic-pair .logic-side").last().locator("dd").innerText(), "$5 delivery");
     if (width === 1440) {
       await evidence.getByText("Other examples", { exact: true }).click();
       await evidence.getByRole("button", { name: /total 40.*Matched/ }).click();
@@ -68,7 +68,7 @@ test("live Changes shows backend-only evidence, a saved outcome and history at d
     }
     await evidence.getByRole("button", { name: "Find when this changed" }).click();
     await evidence.getByText(/Changed here/).waitFor();
-    assert.equal(await evidence.locator(".behavior-timeline-row[data-transition]").count(), 1);
+    assert.equal(await evidence.locator(".logic-timeline-row[data-transition]").count(), 1);
     assert.equal(await evidence.getByText("After differs from the kept outcome", { exact: true }).count(), 1);
     assert.ok(await panel.evaluate((p) => p.scrollWidth <= p.clientWidth + 1), `the ${width}px panel fits its contents`);
     assert.deepEqual(errors, []);

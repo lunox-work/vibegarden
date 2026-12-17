@@ -14,7 +14,7 @@ import { sampleGraph } from "./fixtures/sample-graph.mjs";
 
 // A 1 × 1 PNG
 const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64");
-const LINE = "A sketch made without a sign-in: the page as built, with none of your data.";
+const LINE = "A sketch made without a sign-in: the page as someone made up would see it.";
 
 test("a page with a sketch opens on it, said for what it is, and stays pending", { timeout: 60000 }, async (t) => {
   const out = await mkdtemp(join(tmpdir(), "vibegarden-sketch-view-"));

@@ -33,15 +33,17 @@ import { agentResponse } from "./agent-http.mjs";
 import { status } from "../status.mjs";
 import { devMode, devToolsOn, watchViewer } from "./dev.mjs";
 import { createDevTools, DEV_HEADER } from "./dev-tools.mjs";
-import { createBehaviorHistory } from "../behavior-history.mjs";
+import { createLogicHistory } from "../logic-history.mjs";
 import { NO_LOG, createWorkLog } from "../work-log.mjs";
 import { answerNode, answerWeb } from "./parts.mjs";
-import { addressOf, createChangeHtml } from "../change-html.mjs";
+import { addressOf, createVisualHistory } from "../visual-history.mjs";
 import { createFrameProxy, frameSignin } from "./frame.mjs";
 import { createMend, MEND_HEADER } from "./mend.mjs";
 import { createTake, TAKE_HEADER, TAKE_MAX } from "./take.mjs";
 import { createSeen, SEEN_HEADER, SEEN_MAX } from "./seen.mjs";
-import { borrowOff, savedRoles } from "../signin.mjs";
+import { borrowOff, forgetSignins, savedRoles } from "../signin.mjs";
+import { NO_SIGNIN_LOG, createSigninLog, followSaved, signinReport } from "../signin-report.mjs";
+import { readAppProfile } from "../app-profile.mjs";
 import { resolveParts } from "../elements.mjs";
 
 export const BASE = "/vibegarden";
@@ -95,10 +97,13 @@ export function createHost({
   // Its own pictures only of an app on this machine: never in a builder's preview
   const working = devMode() && !preview;
   const tooling = devToolsOn() && !preview;
-  garden ??= createGarden({ repo, app, out, appUrl, timings: tooling, ...(preview ? { pictures: false, prompts: false, behavior: false } : {}) });
+  garden ??= createGarden({ repo, app, out, appUrl, timings: tooling, ...(preview ? { pictures: false, prompts: false, logic: false } : {}) });
   // What the work after the tree does, for the Dev panel (work-log.mjs)
-  const logs = tooling ? { compare: createWorkLog(), behavior: createWorkLog() } : { compare: NO_LOG, behavior: NO_LOG };
-  const changeHtml = !preview && out && garden.historyDone ? createChangeHtml({
+  const logs = tooling ? { visual: createWorkLog(), logic: createWorkLog() } : { visual: NO_LOG, logic: NO_LOG };
+  // How each user was got in as, for its lunox tab (signin-report.mjs)
+  const signins = tooling ? createSigninLog() : NO_SIGNIN_LOG, followSignins = tooling ? followSaved(signins) : null;
+  if (followSignins) garden.subscribe((s) => followSignins(s.graph, garden.pictures ?? new Map()));
+  const visual = !preview && out && garden.historyDone ? createVisualHistory({
     repo, app, out, history: () => garden.historyDone(),
     // A commit inside a merge, on a page's own history alone
     find: (id) => garden.pageHistories?.entry(id) ?? null,
@@ -110,12 +115,13 @@ export function createHost({
       return cookies.length || storage.length ? { cookies, storage } : null;
     },
     push: () => { for (const s of streams) s.write(`data: ${JSON.stringify({ stage: garden.stage, notice, ...comparing() })}\n\n`); },
-    ready: () => garden.leafed && !garden.picturing, log: logs.compare,
+    ready: () => garden.leafed && !garden.picturing, log: logs.visual,
   }) : null;
-  const comparing = () => ({ compare: changeHtml.state, history: changeHtml.indexing });
-  // Every change before and after, in the background once the tree has its
-  // leaves, and again as pages, journeys or the history change
-  const indexes = changeHtml && process.env.VIBEGARDEN_COMPARE !== "0";
+  const comparing = () => ({ visual: visual.state, history: visual.indexing });
+  // The history, in the background once the tree has its leaves, and again as
+  // pages, journeys or the list of changes do. One pass: every change's pages
+  // (visual), then its examples (logic), each from the versions it checks out
+  const indexes = visual && process.env.VIBEGARDEN_COMPARE !== "0";
   let indexedGraph = null, indexedHistory = null, indexedKey = null;
   const indexTimer = indexes ? setInterval(() => {
     const { graph, history } = garden;
@@ -125,25 +131,24 @@ export function createHost({
     const key = JSON.stringify([graph.roles.map((r) => [r.name, r.kind, r.user]), pages, history.changes.map((c) => [c.id, c.at, c.recipe, Object.keys(c.byPage ?? {})]), garden.state?.settings?.behavior]);
     if (key === indexedKey) return;
     indexedKey = key;
-    // Then the behaviour examples of the same changes
-    changeHtml.index(graph).then(() => behavior?.index());
+    visual.index(graph).then(() => logic?.index());
   }, 1500) : null;
   indexTimer?.unref();
-  if (changeHtml) garden.onSignedIn?.(() => { changeHtml.signedIn().catch(() => {}).then(() => { if (indexes && garden.leafed && garden.graph) changeHtml.index(garden.graph); }); });
-  const behavior = !preview && out && garden.historyDone ? createBehaviorHistory({
+  if (visual) garden.onSignedIn?.(() => { visual.signedIn().catch(() => {}).then(() => { if (indexes && garden.leafed && garden.graph) visual.index(garden.graph); }); });
+  const logic = !preview && out && garden.historyDone ? createLogicHistory({
     repo, out, history: () => garden.historyDone(),
-    context: () => ({ app: garden.state?.scan?.app || app, scenarios: garden.state?.settings?.behavior ?? [] }), log: logs.behavior,
+    context: () => ({ app: garden.state?.scan?.app || app, scenarios: garden.state?.settings?.behavior ?? [] }), log: logs.logic,
   }) : null;
   // The two logs, each saying why it hasn't begun where that is this host's doing
   const work = () => {
-    const [compare, behaved] = [logs.compare.view(), logs.behavior.view()];
+    const [shown, ran] = [logs.visual.view(), logs.logic.view()];
     const early = !garden.graph ? "Waiting for the tree." : !garden.leafed ? "Waiting for every page to have its picture." : !garden.history ? "Waiting for the history of changes." : null;
-    compare.status = !changeHtml ? "Not in this garden." : !indexes ? "The index is off (VIBEGARDEN_COMPARE=0): a comparison is taken when it is opened." : early ?? compare.status ?? "About to begin.";
-    behaved.status = !behavior ? "Not in this garden." : !behaviorEnabled() ? "No behaviour examples: the app's .vibegarden settings name none." : behavior.unsupported
-      ?? (!indexes ? "The index is off (VIBEGARDEN_COMPARE=0): an example runs when it is opened." : early ?? behaved.status ?? "Waiting for the before and after index to be done.");
-    return { ...(garden.timelineRows ? { garden: garden.timelineRows } : {}), compare, behavior: behaved };
+    shown.status = !visual ? "Not in this garden." : !indexes ? "The index is off (VIBEGARDEN_COMPARE=0): a comparison is taken when it is opened." : early ?? shown.status ?? "About to begin.";
+    ran.status = !logic ? "Not in this garden." : !logicEnabled() ? "No logic examples: the app's .vibegarden settings name none." : logic.unsupported
+      ?? (!indexes ? "The index is off (VIBEGARDEN_COMPARE=0): an example runs when it is opened." : early ?? ran.status ?? "Waiting for the visual history to be done.");
+    return { ...(garden.timelineRows ? { garden: garden.timelineRows } : {}), visual: shown, logic: ran };
   };
-  const behaviorEnabled = () => Boolean(behavior && garden.state?.settings?.behavior?.length);
+  const logicEnabled = () => Boolean(logic && garden.state?.settings?.behavior?.length);
   const agents = agentOptions && !preview ? createAgentActions({ repo, app, out, garden, ...agentOptions }) : null;
   const started = garden.start();
   started.catch(() => {});
@@ -186,15 +191,39 @@ export function createHost({
   // The token too: a restarted host (the lab after an engine edit) has a new
   // one, and a page left open picks it up from the stream it reconnects to,
   // which a page on another site can't read
-  const timings = () => (devTools ? { timeline: garden.timeline, tasks: devTools.tasks, devToken: devTools.token } : {});
-  const devTools = tooling && out ? createDevTools({ garden, out, work, clearWith: async (clear) => {
-    const pages = () => (changeHtml ? changeHtml.clearWith(clear) : clear());
-    const cleared = await (behavior ? behavior.clearWith(pages) : pages());
+  const timings = () => (devTools ? { timeline: garden.timeline, devToken: devTools.token } : {});
+  // What the app is built on, read once for each reading of its code, and
+  // how each of its users was got in as
+  let profiled = null;
+  async function appProfile() {
+    const scan = garden.state?.scan, { graph } = garden;
+    if (!scan?.ctx || !graph) return { status: "Reading the code…" };
+    if (profiled?.scan !== scan) profiled = { scan, profile: readAppProfile({ repo, scan }) };
+    const profile = await profiled.profile.catch((error) => ({ lines: [], people: [], server: false, problem: error.message }));
+    const address = await garden.appAddress?.(), frame = address && frames ? await frames.journeys(address) : [];
+    return { profile, users: signinReport({
+      graph, pictures: garden.pictures, log: signins.view(), plan: await garden.standIn?.() ?? null, sketching: process.env.VIBEGARDEN_SKETCH !== "0",
+      usable: Object.fromEntries(frame.map((j) => [j.name, j.usable])),
+    }) };
+  }
+  // Every sign-in forgotten: one being made or judged is stopped first, so
+  // it isn't saved after all
+  async function forget() {
+    take?.forget();
+    await mend?.forget();
+    const n = await forgetSignins(repo);
+    signins.clear();
+    followSignins?.clear();
+    return n;
+  }
+  const devTools = tooling && out ? createDevTools({ garden, out, work, app: appProfile, forgetSignins: forget, clearHistoryWith: async (clear) => {
+    const pages = () => (visual ? visual.clearWith(clear) : clear());
+    const cleared = await (logic ? logic.clearWith(pages) : pages());
     // The same changes as before are to be taken all the same
     indexedGraph = indexedHistory = indexedKey = null;
     for (const log of Object.values(logs)) { log.clear(); log.say(null); }
     return cleared;
-  }, push: () => { for (const s of streams) s.write(`data: ${JSON.stringify({ stage: garden.stage, notice, ...timings() })}\n\n`); } }) : null;
+  } }) : null;
   // The live frame's proxy (frame.mjs), started the first time a page asks
   // for it: never in a builder's preview, whose garden isn't on this machine
   const frames = preview ? null : createFrameProxy({ repo, target: () => garden.appAddress?.() ?? null });
@@ -229,10 +258,10 @@ export function createHost({
   const PARTS_MAX = 2 * 1024 * 1024, MEND_MAX = 16 * 1024;
   // A fallen branch mended from the garden (mend.mjs): never in a
   // builder's preview, which has no window to open on this machine
-  const mend = preview ? null : createMend({ repo, garden, openSignin, push: () => { for (const s of streams) s.write(`data: ${JSON.stringify({ stage: garden.stage, notice, mend: mend.state })}\n\n`); } });
+  const mend = preview ? null : createMend({ repo, garden, openSignin, push: () => { for (const s of streams) s.write(`data: ${JSON.stringify({ stage: garden.stage, notice, mend: mend.state })}\n\n`); }, log: signins });
   // This browser's own sign-in (take.mjs): never in a builder's preview,
   // whose visitors aren't the person at this machine
-  const take = preview || process.env.VIBEGARDEN_BORROW === "0" ? null : createTake({ repo, garden, opens: signinOpens });
+  const take = preview || process.env.VIBEGARDEN_BORROW === "0" ? null : createTake({ repo, garden, opens: signinOpens, log: signins });
   // The pages the person opens, from the bubble (seen.mjs): never in a
   // builder's preview either
   const seen = preview ? null : createSeen({ garden });
@@ -241,7 +270,7 @@ export function createHost({
   // stream it reconnects to (which a page on another site can't read), so
   // its Sign in and this browser's sign-in keep working without a reload
   const tokens = () => {
-    const t = { ...(take ? { take: take.token } : {}), ...(mend ? { mend: mend.token } : {}), ...(agents ? { agents: agents.token } : {}), ...(changeHtml ? { compare: changeHtml.token } : {}), ...(behaviorEnabled() ? { behavior: behavior.token } : {}) };
+    const t = { ...(take ? { take: take.token } : {}), ...(mend ? { mend: mend.token } : {}), ...(agents ? { agents: agents.token } : {}), ...(visual ? { visual: visual.token } : {}), ...(logicEnabled() ? { logic: logic.token } : {}) };
     return Object.keys(t).length ? { tokens: t } : {};
   };
   // The graph is the bulk of a snapshot, and most snapshots in a picture
@@ -256,7 +285,7 @@ export function createHost({
     return text;
   };
   const eventOf = (s, sent = null) => {
-    const rest = JSON.stringify({ seq: s.seq, stage: s.stage, notice, picturing: s.picturing ?? null, ...(traffic ? { traffic } : {}), ...(dev ? { dev: dev.id } : {}), ...(mend?.state ? { mend: mend.state } : {}), ...(changeHtml ? comparing() : {}), ...tokens(), ...timings() });
+    const rest = JSON.stringify({ seq: s.seq, stage: s.stage, notice, picturing: s.picturing ?? null, ...(traffic ? { traffic } : {}), ...(dev ? { dev: dev.id } : {}), ...(mend?.state ? { mend: mend.state } : {}), ...(visual ? comparing() : {}), ...tokens(), ...timings() });
     if (sent && sent.has && sent.graph === s.graph) return `data: ${rest}\n\n`;
     if (sent) { sent.has = true; sent.graph = s.graph; }
     return `data: {"graph":${textOf(s.graph)},${rest.slice(1)}\n\n`;
@@ -271,9 +300,9 @@ export function createHost({
     if (callback) return { type: "agent-callback", provider: callback[1] };
     const devAction = devTools && /^\/dev\/([a-z]+)$/.exec(rest)?.[1];
     if (devAction) return { type: "dev", action: devAction, method };
-    if (behavior && rest === "/behavior") return method === "POST" ? { type: "behavior" } : { type: "not-allowed" };
+    if (logic && rest === "/logic") return method === "POST" ? { type: "logic" } : { type: "not-allowed" };
     if (garden.pageHistories && rest === "/history") return method === "GET" ? { type: "history" } : { type: "not-allowed" };
-    if (changeHtml && rest === "/compare") return method === "POST" ? { type: "change-html" } : { type: "not-allowed" };
+    if (visual && rest === "/visual") return method === "POST" ? { type: "visual" } : { type: "not-allowed" };
     if (rest === "/parts" && frames) return method === "POST" ? { type: "parts" } : { type: "not-allowed" };
     const mendAction = mend && /^\/mend\/(signin|retry|cancel)$/.exec(rest)?.[1];
     if (mendAction) return { type: "mend", action: mendAction, method };
@@ -304,7 +333,7 @@ export function createHost({
     try { const u = new URL(at); return u.port || (u.protocol === "https:" ? "443" : "80"); } catch { return null; }
   };
   const page = async () => renderHtml((await Promise.all([firstGraph(), trafficReady]))[0], {
-    traffic, live: { events: `${BASE}/events`, media: `${BASE}/media/`, ...(garden.pageHistories ? { history: `${BASE}/history` } : {}), ...(behavior ? { behavior: { url: `${BASE}/behavior`, ...(behaviorEnabled() ? { token: behavior.token } : {}) } } : {}), ...(changeHtml ? { compare: { url: `${BASE}/compare`, token: changeHtml.token } } : {}), ...(frames ? { frame: `${BASE}/frame`, parts: `${BASE}/parts` } : {}), ...(agents ? { agents: { url: `${BASE}/agent`, token: agents.token } } : {}), ...(mend ? { mend: { url: `${BASE}/mend/`, token: mend.token, header: MEND_HEADER } } : {}), ...(take ? { take: { url: `${BASE}/signin/`, token: take.token, header: TAKE_HEADER, appPort: await appPort() } } : {}), ...(dev ? { dev: dev.id } : {}), ...(devTools ? { devTools: { url: `${BASE}/dev/`, token: devTools.token, header: DEV_HEADER, lab: devTools.lab } } : {}) },
+    traffic, live: { events: `${BASE}/events`, media: `${BASE}/media/`, ...(garden.pageHistories ? { history: `${BASE}/history` } : {}), ...(logic ? { logic: { url: `${BASE}/logic`, ...(logicEnabled() ? { token: logic.token } : {}) } } : {}), ...(visual ? { visual: { url: `${BASE}/visual`, token: visual.token } } : {}), ...(frames ? { frame: `${BASE}/frame`, parts: `${BASE}/parts` } : {}), ...(agents ? { agents: { url: `${BASE}/agent`, token: agents.token } } : {}), ...(mend ? { mend: { url: `${BASE}/mend/`, token: mend.token, header: MEND_HEADER } } : {}), ...(take ? { take: { url: `${BASE}/signin/`, token: take.token, header: TAKE_HEADER, appPort: await appPort() } } : {}), ...(dev ? { dev: dev.id } : {}), ...(devTools ? { devTools: { url: `${BASE}/dev/`, token: devTools.token, header: DEV_HEADER } } : {}) },
   });
   // Answers at once, even while the garden is still growing
   // While a sign-in is wanted, where the bubble hands this browser's over:
@@ -349,12 +378,12 @@ export function createHost({
         () => send(500, "text/plain; charset=utf-8", "Vibegarden couldn't handle the action.", agentHeaders));
       return true;
     }
-    if (decision.type === "behavior") {
-      answerNode(req, res, (onPart) => behavior.respond({ header: req.headers["x-vibegarden-behavior"], search: url.searchParams, onPart }));
+    if (decision.type === "logic") {
+      answerNode(req, res, (onPart) => logic.respond({ header: req.headers["x-vibegarden-logic"], search: url.searchParams, onPart }));
       return true;
     }
-    if (decision.type === "change-html") {
-      answerNode(req, res, (onPart, gone) => changeHtml.compare({ header: req.headers["x-vibegarden-compare"], search: url.searchParams, graph: garden.graph, onPart, gone }));
+    if (decision.type === "visual") {
+      answerNode(req, res, (onPart, gone) => visual.compare({ header: req.headers["x-vibegarden-visual"], search: url.searchParams, graph: garden.graph, onPart, gone }));
       return true;
     }
     if (decision.type === "history") {
@@ -448,11 +477,11 @@ export function createHost({
       });
       return new Response(body, { status, headers: { ...headers(type), ...agentHeaders } });
     }
-    if (decision.type === "behavior") {
-      return answerWeb(request, (onPart) => behavior.respond({ header: request.headers.get("x-vibegarden-behavior"), search: url.searchParams, onPart }));
+    if (decision.type === "logic") {
+      return answerWeb(request, (onPart) => logic.respond({ header: request.headers.get("x-vibegarden-logic"), search: url.searchParams, onPart }));
     }
-    if (decision.type === "change-html") {
-      return answerWeb(request, (onPart, gone) => changeHtml.compare({ header: request.headers.get("x-vibegarden-compare"), search: url.searchParams, graph: garden.graph, onPart, gone }));
+    if (decision.type === "visual") {
+      return answerWeb(request, (onPart, gone) => visual.compare({ header: request.headers.get("x-vibegarden-visual"), search: url.searchParams, graph: garden.graph, onPart, gone }));
     }
     if (decision.type === "history") {
       const body = await historyBody(url).catch(() => null);
@@ -562,8 +591,8 @@ export function createHost({
       for (const stream of streams) stream.close();
       agents?.close();
       clearInterval(indexTimer);
-      changeHtml?.close();
-      behavior?.close();
+      visual?.close();
+      logic?.close();
       frames?.close();
       garden.close();
     },

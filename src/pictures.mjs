@@ -34,8 +34,12 @@ import { DEV_ERROR, failureOf, notFoundProbe, snapshot, watchAnswers, watchQuiet
 import { routeResolver } from "./graph.mjs";
 import { recordElements } from "./elements.mjs";
 import { dropRenewals, guardWrites } from "./guard.mjs";
+import { stateAt } from "./signin.mjs";
+import { SESSION_PATHS, SIGNIN_PATH, elsewhere } from "./signin-words.mjs";
 import { standInModule } from "./stand-in.mjs";
-import { firstLine, hasFile, shortHash, timeOf } from "./util.mjs";
+import { STAND_IN_COOKIE } from "./stand-in-server.mjs";
+import { standInWrap } from "./stand-in-wrap.mjs";
+import { LOCAL_HOSTS, firstLine, hasFile, shortHash, timeOf } from "./util.mjs";
 import { NO_LOG } from "./work-log.mjs";
 
 export const PICTURES_FILE = "pictures.json";
@@ -47,6 +51,8 @@ const MAX_PICTURES = 60;
 // tree, and every branch of it, grows at once, and the dev server is never
 // asked for more than this
 const PAGES_AT_ONCE = 4;
+// The most requests the guard dropped that a picture names
+const MAX_DROPPED = 8;
 export const pictureKey = (role, path) => `${role} ${path}`;
 // An app that checks its session once it has rendered sends a visitor to
 // sign in a moment after the page went quiet: a page is watched this long
@@ -196,8 +202,10 @@ export function wantedPictures(graph, pictures, { roles = ["guest"], max = MAX_P
 // sign-in (needsSignin), with no sketch yet or one older than its code, at
 // most max a journey. A pattern page is opened at the address a picture of
 // it in any journey was taken at, else at the first a sketch links to.
+// by: how sketches are made now (src/stand-in-plan.mjs): one made another
+// way is made again.
 // Never a state of a user (Owner), which isn't pictured
-export function wantedSketches(graph, pictures, { max = MAX_PICTURES } = {}) {
+export function wantedSketches(graph, pictures, { max = MAX_PICTURES, by = null } = {}) {
   if (!graph) return [];
   const all = [];
   for (const role of graph.roles ?? []) {
@@ -206,7 +214,7 @@ export function wantedSketches(graph, pictures, { max = MAX_PICTURES } = {}) {
     for (const page of graph.nodes) {
       if (page.type !== "page" || page.role !== role.name || page.status === "observed") continue;
       const sketch = pictures.get(sketchKey(role.name, page.path));
-      if (sketch && timeOf(sketch.at) >= changedAt(page)) continue;
+      if (sketch && timeOf(sketch.at) >= changedAt(page) && (!by || sketch.by === by)) continue;
       const known = sketch?.url ?? [...pictures.values()].find((p) => p.path === page.path && p.url && (p.status === "captured" || isSketch(p)))?.url ?? null;
       targets.push({ role: role.name, path: page.path, url: page.path.includes(":") ? (known ? new URL(known).pathname : null) : page.path, label: page.label, sketch: true });
     }
@@ -277,9 +285,6 @@ export function sketchesOf(graph, pictures) {
   }
 }
 
-// A sign-in page's address, for a redirect kept before the browser looked
-// for a password field where it landed
-const SIGNIN_PATH = /(?:^|\/)(?:log-?in|sign-?in|auth)(?:\/|$)/i;
 // What a picture kept of a page stopped at sign-in: a gate, or sent to one
 export const stoppedAtSignin = (p) => p?.status === "gate" || (p?.status === "redirected" && (!!p.signin || SIGNIN_PATH.test(p.landed ?? "")));
 
@@ -456,12 +461,17 @@ async function movesBefore(page, until) {
 // journeys: every journey's name, for the role the stand-in gives
 // log: where each page says what it is doing (src/work-log.mjs)
 export async function takePictures({ baseUrl, targets, out, root = null, settings = {}, sessions = {}, borrowed = [], routes = [], standIn = null, journeys = [], onPicture = () => {}, onProgress = () => {}, onTaking = () => {}, stopped = () => false, launch = launchBrowser, pagesAtOnce = PAGES_AT_ONCE, log = NO_LOG }) {
+  // The hook alone, as a caller with no plan gives it
+  if (standIn?.url) standIn = { hook: standIn };
   if (!standIn) targets = targets.filter((t) => !t.sketch);
   if (!targets.length) return [];
   await mkdir(join(out, "shots"), { recursive: true });
   const routeFor = routeResolver(routes.length ? routes : targets.map((t) => ({ path: t.path })));
   const watch = { blocked: [], uncovered: new Set() };
-  const guard = (context) => guardWrites(context, { reads: settings.reads ?? [], writeHosts: settings.writeHosts ?? [] }, watch);
+  // A function of the app's server that a page being sketched calls as it
+  // opens: let through where all it saves is undone
+  const functions = (request) => new URL(request.url()).origin === new URL(baseUrl).origin && request.method() === "POST" && (!!request.headers()["next-action"] || /^\/(?:_server(?:Fn)?|_actions)\b/.test(new URL(request.url()).pathname));
+  const guard = (context, sketching) => guardWrites(context, { reads: settings.reads ?? [], writeHosts: settings.writeHosts ?? [] }, { ...watch, harmless: sketching && standIn?.undone ? functions : null });
   const stamp = Date.now().toString(36);
   const fileFor = (role, path, size, sketch = false) => `shots/${sketch ? "sketch" : "live"}-${role}-${shortHash(path)}-${stamp}-${size}.jpg`.replace(/[^a-z0-9_./-]/gi, "-");
   const browser = await launch({ installs: false });
@@ -496,8 +506,9 @@ export async function takePictures({ baseUrl, targets, out, root = null, setting
     // Sent elsewhere: to sign in when a password field or a gate stands
     // where it landed
     const redirected = async (s) => {
-      const signin = s.gate || await page.locator("input[type=password]:visible").count().then((n) => n > 0, () => false);
-      return { role, path: target.path, status: "redirected", landed: s.path, ...(signin ? { signin: true } : {}), at };
+      const away = elsewhere(s.url, baseUrl);
+      const signin = away?.signin || s.gate || await page.locator("input[type=password]:visible").count().then((n) => n > 0, () => false);
+      return { role, path: target.path, status: "redirected", landed: away?.at ?? s.path, ...(signin ? { signin: true } : {}), at };
     };
     let shot = null, parts = null;
     try {
@@ -511,6 +522,7 @@ export async function takePictures({ baseUrl, targets, out, root = null, setting
         if (await movesBefore(page, loadedAt + REDIRECT_WAIT_MS)) { row.note("it moved"); await settle(); }
       }
       const s = await reading();
+      if (elsewhere(s.url, baseUrl)) return await redirected(s);
       const failed = failureOf(s, answered.get(s.path), await probed());
       if (failed) return { role, path: target.path, status: "failed", reason: failed, ...opened, ...(/^Answered HTTP 5/.test(failed) || failed === DEV_ERROR ? { retry: true } : {}), at };
       if (s.gate) return { role, path: target.path, status: "gate", at };
@@ -542,10 +554,10 @@ export async function takePictures({ baseUrl, targets, out, root = null, setting
       entry.links = [...links].sort();
       // It left while its picture was taken: what it showed was the
       // moment before, so it counts as sent where it went
-      if (routeFor(pathOf(page.url())) !== target.path) {
+      if (routeFor(pathOf(page.url())) !== target.path || elsewhere(page.url(), baseUrl)) {
         await settle();
         const later = await reading();
-        if (routeFor(later.path) !== target.path) {
+        if (routeFor(later.path) !== target.path || elsewhere(later.url, baseUrl)) {
           await Promise.all([shot, parts].filter(Boolean).map((f) => unlink(join(out, f)).catch(() => {})));
           return later.gate ? { role, path: target.path, status: "gate", at } : await redirected(later);
         }
@@ -564,11 +576,12 @@ export async function takePictures({ baseUrl, targets, out, root = null, setting
   // evidence of where a person can click. Its links still give a pattern
   // page of the same sketches an address
   async function sketch(role, target, { page, answered, settle, opening, reading, probed }, found, row, at, opened) {
-    const none = (reason) => ({ role, path: target.path, status: "sketch", reason, ...opened, at });
+    const by = standIn.by ? { by: standIn.by } : {}, none = (reason) => ({ role, path: target.path, status: "sketch", reason, ...opened, ...by, at });
     try {
       await opening(opened.url);
       await settle();
-      const s = await reading();
+      const s = await reading(), away = elsewhere(s.url, baseUrl);
+      if (away) return none(`Went to ${away.at} instead`);
       const failed = failureOf(s, answered.get(s.path), await probed());
       if (failed) return none(failed);
       if (s.gate) return none("Sign-in gate");
@@ -583,10 +596,36 @@ export async function takePictures({ baseUrl, targets, out, root = null, setting
         try { u = new URL(href); } catch { continue; }
         if (u.origin === new URL(baseUrl).origin) { const path = u.pathname.replace(/\/+$/, "") || "/"; found(routeFor(path), path); }
       }
-      return { role, path: target.path, status: "sketch", at, url: s.url, screenshot: shot, heading: s.heading || null, summary: s.text.slice(0, 180) };
+      return { role, path: target.path, status: "sketch", at, url: s.url, screenshot: shot, heading: s.heading || null, summary: s.text.slice(0, 180), ...by };
     } catch (error) {
       return none(firstLine(error));
     }
+  }
+
+  // Someone made up, signed in, for a whole context: the app's hook, its
+  // sign-in library in the browser, what either asks over the network, and,
+  // where the dev server can tell the garden's requests apart, its server
+  async function standFor(context, role) {
+    const { hook = null, server = null, own = {}, people = {} } = standIn, fields = people[role] ?? people.member ?? {}, who = { who: role, fields };
+    const { supabaseAnswer, session } = standInWrap({ as: () => who }), local = (url) => LOCAL_HOSTS.has(url.hostname);
+    await context.addInitScript(`globalThis[Symbol.for("vibegarden.stand-in")] = (${standInWrap})({ as: () => (${JSON.stringify(who)}), own: ${JSON.stringify(own)} });`);
+    if (server) await context.addCookies([{ name: STAND_IN_COOKIE, value: server.cookie({ as: who }), url: new URL(baseUrl).origin, httpOnly: true, sameSite: "Lax" }]);
+    // Who is signed in, asked of the app's session endpoint
+    await context.route((url) => local(url) && SESSION_PATHS.includes(url.pathname), async (route) => {
+      if (route.request().method() !== "GET") return route.fallback();
+      // The app's own answer where its server gave one for this person
+      const said = server ? await route.fetch().then((r) => r.json(), () => null).catch(() => null) : null;
+      return route.fulfill({ json: said?.user ? said : session(who) });
+    });
+    await context.route((url) => /\/(?:auth|rest)\/v1\//.test(url.pathname), async (route) => {
+      const request = route.request(), headers = request.headers();
+      const answer = supabaseAnswer(who, { url: request.url(), method: request.method(), body: request.postData(), accept: headers.accept ?? "" });
+      if (answer && request.method() !== "OPTIONS") return route.fulfill({ status: answer.status, json: answer.body, headers: { "access-control-allow-origin": "*", "access-control-expose-headers": "*" } });
+      return route.fallback(headers.apikey ? { headers: { ...headers, authorization: `Bearer ${headers.apikey}` } } : undefined);
+    });
+    if (!hook) return;
+    const body = standInModule(hook, role, journeys, fields);
+    await context.route((url) => url.pathname === hook.url && !url.search.includes("vibegarden-real"), (route) => route.fulfill({ status: 200, contentType: "text/javascript", body }));
   }
 
   // One journey: its own context, its sign-in, and a tab for each of its
@@ -598,19 +637,18 @@ export async function takePictures({ baseUrl, targets, out, root = null, setting
     // The saved sign-in as this journey began with it, so a renewal is
     // only written over that one, never over one saved meanwhile
     const savedText = typeof storageState === "string" && !borrowed.includes(role) ? await readFile(storageState, "utf8").catch(() => null) : null;
-    const context = await browser.newContext({ ...(storageState ? { storageState } : {}), ...contextOptions(settings) });
+    const context = await browser.newContext({ ...(storageState ? { storageState: await savedAt(storageState, baseUrl) } : {}), ...contextOptions(settings) });
     const idle = [], workers = new Set();
     let failure = null, allIn = true;
     const tab = async () => idle.pop() ?? (async () => { const page = await context.newPage(); return { page, answered: watchAnswers(page, baseUrl), quiet: watchQuiet(page) }; })();
     try {
-      await guard(context);
+      await guard(context, sketching);
       // A copy of the person's own sign-in: theirs to renew, never ours
       if (storageState && borrowed.includes(role)) await dropRenewals(context);
       // The hook's file, at any stamp Vite adds (?t=, ?v=), is answered by
       // the stand-in; the stand-in's own import of it isn't
       if (sketching) {
-        const body = standInModule(standIn, role, journeys);
-        await context.route((url) => url.pathname === standIn.url && !url.search.includes("vibegarden-real"), (route) => route.fulfill({ status: 200, contentType: "text/javascript", body }));
+        await standFor(context, role);
       }
       const mine = targets.filter((t) => t.role === role && !!t.sketch === sketching);
       // A pattern page waits for an address a pictured page links to: the
@@ -660,7 +698,12 @@ export async function takePictures({ baseUrl, targets, out, root = null, setting
             row = log.row(`${role} ${target.path}${sketching ? " · sketch" : ""}`, { detail: held > 50 ? `waited ${(held / 1000).toFixed(2)} s for one of the ${most} tabs open at once` : null });
             row.phase("a new tab");
             t = await tab();
+            const before = watch.blocked.length;
             const entry = await picture(role, target, t, notFound, found, row);
+            // What the guard dropped of this page's: it may have been a read,
+            // and the picture short of what it would have shown
+            const dropped = [...new Set(watch.blocked.slice(before).filter((b) => b.page === t.page && !/^\/(?:__nextjs|_next\/|@vite|__vite)/.test(b.path)).map((b) => `${b.method} ${b.host ?? ""}${b.path}`))];
+            if (dropped.length && (entry.status === "captured" || isSketch(entry))) entry.dropped = dropped.slice(0, MAX_DROPPED);
             if (entry.status !== "captured") allIn = false;
             done.push(entry);
             row.phase("onto the tree");
@@ -690,7 +733,7 @@ export async function takePictures({ baseUrl, targets, out, root = null, setting
       // app while its pages were pictured: saved as renewed, since a
       // refresh token is often good once. Only when every page got in, so
       // a signed-out state is never kept in place of a good one
-      if (savedText && allIn && !stopped()) await keepRenewed(storageState, context, savedText);
+      if (savedText && allIn && !stopped()) await keepRenewed(storageState, context, savedText, baseUrl);
     } finally {
       await context.close().catch(() => {});
     }
@@ -710,17 +753,24 @@ export async function takePictures({ baseUrl, targets, out, root = null, setting
   return done;
 }
 
+// A saved sign-in, a file or the state itself, for the address the app is
+// opened at. A file that can't be read is the browser's to refuse
+async function savedAt(saved, baseUrl) {
+  if (typeof saved !== "string") return stateAt(saved, baseUrl);
+  try { return stateAt(JSON.parse(await readFile(saved, "utf8")), baseUrl); } catch { return saved; }
+}
+
 // The state a context holds now, written over the saved file it began with
 // (savedText) when it differs (0600, whole, under a temporary name). Only
 // a renewal: the file is still the one the pass began with, and every
 // cookie and stored key it held is still there with a value (a sign-out
 // takes them away; a renewal changes them)
-async function keepRenewed(file, context, savedText) {
+async function keepRenewed(file, context, savedText, baseUrl) {
   try {
     const now = await context.storageState({ indexedDB: true });
     const before = await readFile(file, "utf8");
     if (before !== savedText) return;
-    const was = JSON.parse(before);
+    const was = stateAt(JSON.parse(before), baseUrl);
     const has = (list, name) => list?.some((e) => e.name === name && e.value);
     if (!(was.cookies ?? []).every((c) => has(now.cookies, c.name))) return;
     for (const o of was.origins ?? []) if (!(o.localStorage ?? []).every((e) => has(now.origins?.find((x) => x.origin === o.origin)?.localStorage, e.name))) return;

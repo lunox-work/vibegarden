@@ -1,6 +1,6 @@
-// npm run test:apps [-- app…]: Vibegarden's whole run on the five apps in
+// npm run test:apps [-- app…]: Vibegarden's whole run on the six apps in
 // test/apps, or on the ones named (brochure, starter, spa, next-saas,
-// monorepo), then their report (scripts/apps-report.mjs). Exits with the
+// monorepo, server), then their report (scripts/apps-report.mjs). Exits with the
 // run's code. Spec: docs/specs/2026-12-13-apps-ci-design.md
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";

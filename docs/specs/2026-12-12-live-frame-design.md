@@ -4,6 +4,8 @@ Status: built 12 December 2026 (unreleased).
 
 Since then: `frame-seed.js` posts `started` once the page has loaded and drawn (2.5 s after its HTML at the latest), not as soon as its scripts ran ([growing tree](2026-12-12-growing-tree-design.md)). The second part is built ([desktop pictures](2026-12-12-desktop-pictures-design.md)): the garden no longer takes tablet and phone pictures, and those sizes say "Start your app to see it at tablet and phone sizes." without a frame.
 
+Since then: a saved sign-in's cookies go to the app with the frame's first request and are set on any first answer, a redirect's too, not on the first HTML page alone, and one the app renews is written back ([lunox tab](2026-12-17-lunox-tab-design.md)).
+
 Since then: the third part is built ([Edit page on the live page](2026-12-12-live-edit-page-design.md)): **Edit page** holds the frame still and points at the parts the running app shows, at every size; the picture and its parts are its fallback.
 
 Since then: the frame is no longer shrunk to fit. It is laid out at the room there is, never wider: Desktop fills the frame, and Tablet and Phone keep their width while it fits and fill the frame when not, so a narrow window shows the app's own narrow layout instead of its desktop one made small.

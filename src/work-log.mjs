@@ -1,8 +1,8 @@
 // What the background work did and where its time went, for the Dev panel
 // (src/viewer/dev.js, only with VIBEGARDEN_DEVTOOLS=1): the pages of a
-// picture pass (pictures.mjs), the versions and pages of the before and
-// after index (change-html.mjs), the runs of the behaviour examples
-// (behavior-history.mjs). Everywhere else the work gets NO_LOG, which keeps
+// picture pass (pictures.mjs), the versions and pages of the visual
+// history (visual-history.mjs), the runs of the logic examples
+// (logic-history.mjs). Everywhere else the work gets NO_LOG, which keeps
 // nothing, so it says what it does without asking whether anyone listens.
 //
 // A log holds rows, newest last. A row is one piece of work: its phases, one

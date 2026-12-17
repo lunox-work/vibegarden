@@ -1,12 +1,12 @@
 // Working on Vibegarden: the garden's timeline, a reset that grows it again
-// from nothing, retaking its pictures, and the Dev panel's host actions
+// from nothing, and the Dev panel: what it resets and what it shows
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { execFileSync } from "node:child_process";
 import { createServer } from "node:http";
 import { launchBrowser } from "../src/browser.mjs";
 import { existsSync } from "node:fs";
-import { mkdtemp, mkdir, readdir, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { createGarden } from "../src/garden.mjs";
@@ -14,6 +14,7 @@ import { createHost } from "../src/host/core.mjs";
 import { createDevTools, removable } from "../src/host/dev-tools.mjs";
 import { devToolsOn } from "../src/host/dev.mjs";
 import { PICTURES_FILE, takePictures } from "../src/pictures.mjs";
+import { forgetSignins } from "../src/signin.mjs";
 import { NO_LOG, createWorkLog } from "../src/work-log.mjs";
 import { removeFolder } from "./fixtures/folder.mjs";
 
@@ -73,7 +74,6 @@ test("the garden's timeline: each stage timed, the tree as a moment, then the pi
   for (const s of tl.steps) assert.ok(s.end !== null && s.end >= s.start, `${s.id} ended`);
   assert.equal(tl.steps.find((s) => s.id === "routes").detail, "2 pages · 3 files");
   assert.match(tl.steps.find((s) => s.id === "desktop").detail, /^2 of 2 · [\d.]+ s each · slowest \/\S* [\d.]+ s$/);
-  assert.equal(tl.fresh, true);
 });
 
 test("a log of work: phases one after another, rows under a row, totals, and the oldest finished let go", () => {
@@ -160,12 +160,12 @@ test("a reset grows the garden from nothing on a new timeline; the clean step ru
   const seen = [];
   g.subscribe((s) => seen.push({ graph: !!s.graph, stage: s.stage }));
   let cleanedWhile = null;
-  await g.reset({ kind: "zero", clean: async (step) => { const s = step("clear", "Removing"); cleanedWhile = g.picturing; await rm(out, { recursive: true, force: true }); s.done("gone"); } });
+  await g.reset({ kind: "all", clean: async (step) => { const s = step("clear", "Removing"); cleanedWhile = g.picturing; await rm(out, { recursive: true, force: true }); s.done("gone"); } });
   await settle(g);
   assert.equal(cleanedWhile, null, "no picture pass while cleaning");
   const tl = g.timeline;
   assert.notEqual(tl.run, first);
-  assert.equal(tl.kind, "zero");
+  assert.equal(tl.kind, "all");
   assert.equal(ids(tl)[0], "clear");
   assert.ok(seen.some((s) => !s.graph && s.stage === "Reading the code…"), "an empty snapshot while the code is read again");
   assert.deepEqual(calls, [["/", "/pricing"], ["/", "/pricing"]], "every page pictured again");
@@ -173,7 +173,16 @@ test("a reset grows the garden from nothing on a new timeline; the clean step ru
   assert.equal(g.graph.nodes.filter((n) => n.type === "page" && n.status === "observed").length, 2);
 });
 
-test("retaking the pictures keeps the tree and takes every page again on a timeline of its own", async (t) => {
+// What was saved before a reset, by what it is: each a file of its own
+const SAVED = {
+  prompts: "changes/sessions/s.json", visual: "compare/captures/v.json", answers: "behavior/runs/r.json", kept: "behavior/kept/k.json", addresses: "addresses.json",
+};
+async function save(out) {
+  for (const file of Object.values(SAVED)) { await mkdir(join(out, file, ".."), { recursive: true }); await writeFile(join(out, file), "{}"); }
+}
+const left = (out) => Object.keys(SAVED).filter((name) => existsSync(join(out, SAVED[name])));
+
+test("each reset in the Dev panel removes its own part, and what can't be made again goes with all alone", async (t) => {
   const { root, repo, out } = await fixture();
   const calls = [];
   const g = createGarden({ repo, out, appUrl: await appServer(t), pictures: true, takePictures: fakeBrowser(calls), throttleMs: 0 });
@@ -182,42 +191,44 @@ test("retaking the pictures keeps the tree and takes every page again on a timel
   await g.start();
   await settle(g);
   const tools = createDevTools({ garden: g, out, outRoot: join(out, "..") });
-  const res = await tools.respond({ method: "POST", action: "pictures", header: () => tools.token });
-  assert.equal(res.status, 200);
-  await settle(g);
-  assert.equal(calls.length, 2);
-  const tl = g.timeline;
-  assert.equal(tl.kind, "pictures");
-  assert.equal(tl.fresh, false);
-  assert.equal(tl.steps[0].id, "clear");
-  assert.match(tl.steps[0].detail, /^2 pictures and pictures\.json$/);
-  assert.equal((await readdir(join(out, "shots"))).length, 2, "the old pictures went");
-});
+  const ask = (action, method = "POST", token = tools.token) => tools.respond({ method, action, header: () => token });
+  assert.equal((await ask("all", "POST", "wrong")).status, 403);
+  assert.equal((await ask("state", "GET")).body.output.pictures, 2);
+  for (const gone of ["zero", "restart", "pictures", "lab", "constructor"]) assert.equal((await ask(gone)).status, 405, gone);
 
-test("the Dev panel's actions: a token, start from zero only inside the output root, the state", async (t) => {
-  const { root, repo, out } = await fixture();
-  const g = createGarden({ repo, out, appUrl: await appServer(t), pictures: true, takePictures: fakeBrowser([]), throttleMs: 0 });
-  t.after(() => g.close());
-  t.after(() => removeFolder(root));
-  await g.start();
+  // The tree: its pictures, and the pages read and taken again
+  await save(out);
+  const { run } = g.timeline;
+  assert.deepEqual(await ask("tree"), { status: 200, body: { ok: true } });
   await settle(g);
-  const tools = createDevTools({ garden: g, out, outRoot: join(out, "..") });
-  assert.equal((await tools.respond({ method: "POST", action: "zero", header: () => "wrong" })).status, 403);
-  const before = await tools.respond({ method: "GET", action: "state", header: () => tools.token });
-  assert.equal(before.body.output.pictures, 2);
-  assert.equal(before.body.lab, null);
-  assert.equal((await tools.respond({ method: "POST", action: "zero", header: () => tools.token })).status, 200);
+  assert.notEqual(g.timeline.run, run);
+  assert.equal(g.timeline.kind, "tree");
+  assert.match(g.timeline.steps.find((s) => s.id === "clear").detail, /^2 pictures and pictures\.json$/);
+  assert.equal(calls.length, 2);
+  assert.equal((await readdir(join(out, "shots"))).length, 2, "the old pictures went");
+  assert.deepEqual(left(out), Object.keys(SAVED));
+
+  // The history, visual and logic: the tree isn't touched
+  const tree = g.timeline.run, pictures = await readFile(join(out, PICTURES_FILE), "utf8");
+  assert.deepEqual(await ask("history"), { status: 200, body: { ok: true, message: "Removed 2 files, 0 KB." } });
+  assert.deepEqual(left(out), ["prompts", "kept", "addresses"]);
+  assert.equal(g.timeline.run, tree);
+  assert.equal(await readFile(join(out, PICTURES_FILE), "utf8"), pictures);
+
+  // All of it
+  await save(out);
+  assert.deepEqual(await ask("all"), { status: 200, body: { ok: true } });
   await settle(g);
-  assert.equal(g.timeline.kind, "zero");
+  assert.equal(g.timeline.kind, "all");
   assert.match(g.timeline.steps.find((s) => s.id === "clear").detail, /^\d+ files, /);
-  assert.equal((await tools.respond({ method: "POST", action: "history", header: () => tools.token })).status, 400, "the history index is the lab's");
+  assert.deepEqual(left(out), []);
 
   assert.match(removable("/somewhere/else", join(out, "..")), /Won't remove/);
   assert.match(removable(join(out, "..", ".sessions"), join(out, "..")), /Won't remove/);
   assert.equal(removable(out, join(out, "..")), null);
-  // The real root: a temporary folder is refused
+  // The real root: a temporary folder is refused, whatever is reset
   const real = createDevTools({ garden: g, out });
-  assert.equal((await real.respond({ method: "POST", action: "zero", header: () => real.token })).status, 400);
+  for (const action of ["all", "tree", "history"]) assert.equal((await real.respond({ method: "POST", action, header: () => real.token })).status, 400);
 });
 
 // The app with two commits, so there is a history of changes
@@ -242,7 +253,7 @@ const env = (t, values) => {
   }
 };
 
-test("start from zero takes every comparison again, not the pictures alone", { skip: process.platform === "win32" && "HOME isn't the home folder there" }, async (t) => {
+test("a reset of all or of the history takes every comparison again", { skip: process.platform === "win32" && "HOME isn't the home folder there" }, async (t) => {
   const { root, repo } = await withHistory();
   env(t, { VIBEGARDEN_DEVTOOLS: "1", HOME: root });
   const out = join(homedir(), ".vibegarden", "app");
@@ -253,17 +264,22 @@ test("start from zero takes every comparison again, not the pictures alone", { s
   const ask = async (action, method = "GET") => (await fetch(`${url}dev/${action}`, { method, headers: { "x-vibegarden-dev": token } })).json();
   const done = async () => {
     for (let i = 0; i < 300; i++) {
-      const { compare } = await ask("work");
-      if (/^All [1-9]/.test(compare.status)) return compare.status;
+      const { visual } = await ask("work");
+      if (/^All [1-9]/.test(visual.status)) return visual.status;
       await new Promise((r) => setTimeout(r, 100));
     }
     return null;
   };
   const first = await done();
   assert.ok(first);
-  assert.deepEqual(await ask("zero", "POST"), { ok: true });
-  assert.doesNotMatch((await ask("work")).compare.status, /^All/);
-  assert.equal(await done(), first);
+  for (const action of ["all", "history"]) {
+    assert.equal((await ask(action, "POST")).ok, true);
+    const { visual } = await ask("work");
+    assert.doesNotMatch(visual.status, /^All/);
+    assert.deepEqual(visual.counts, {}, "counted from nothing");
+    assert.equal(await done(), first);
+    assert.notDeepEqual((await ask("work")).visual.counts, {}, `${action}: its versions were opened again`);
+  }
 });
 
 test("a reset during a picture pass empties the list of changes until the history is read again", async (t) => {
@@ -283,7 +299,7 @@ test("a reset during a picture pass empties the list of changes until the histor
   const rows = () => page.locator("#changesList .change").count();
   await page.locator("#changesList .change").first().waitFor();
   for (let i = 0; i < 200 && !pass; i++) await new Promise((r) => setTimeout(r, 10));
-  const reset = garden.reset({ kind: "zero", clean: () => new Promise((end) => { clean = end; }) });
+  const reset = garden.reset({ kind: "all", clean: () => new Promise((end) => { clean = end; }) });
   await page.locator(".stage.dev-blank").waitFor();
   assert.equal(await rows(), 0);
   // The pass ends while the tree is still blank: what it was drawn on is gone
@@ -330,10 +346,126 @@ test("the Dev panel is off by default: VIBEGARDEN_DEVTOOLS=1 from a checkout tur
   const state = await ask(dev, "/dev/state", { headers: { "x-vibegarden-dev": token } });
   assert.equal(state.status, 200);
   assert.ok((await state.json()).output);
-  // What the before and after index and the behaviour examples did
+  // What the visual and logic history did
   assert.equal((await ask(dev, "/dev/work")).status, 403);
   const work = await (await ask(dev, "/dev/work", { headers: { "x-vibegarden-dev": token } })).json();
-  assert.ok(Array.isArray(work.compare.rows) && Array.isArray(work.behavior.rows) && work.garden.run);
-  assert.equal(work.behavior.status, "No behaviour examples: the app's .vibegarden settings name none.");
-  assert.equal((await ask(dev, "/dev/zero", { method: "GET", headers: { "x-vibegarden-dev": token } })).status, 405);
+  assert.ok(Array.isArray(work.visual.rows) && Array.isArray(work.logic.rows) && work.garden.run);
+  assert.equal(work.logic.status, "No logic examples: the app's .vibegarden settings name none.");
+  assert.equal((await ask(dev, "/dev/all", { method: "GET", headers: { "x-vibegarden-dev": token } })).status, 405);
+});
+
+test("the Dev panel: the tree and the history in a tab each, visual and logic apart, lunox at the right, and the resets under them", async (t) => {
+  const { root, repo, out } = await withHistory();
+  env(t, { VIBEGARDEN_DEVTOOLS: "1", VIBEGARDEN_COMPARE: "0" });
+  const garden = createGarden({ repo, out, appUrl: await appServer(t), pictures: true, prompts: false, takePictures: fakeBrowser([]), throttleMs: 0, timings: true });
+  const url = await served(t, createHost({ repo, out, garden })), browser = await launchBrowser();
+  t.after(() => browser.close());
+  t.after(() => removeFolder(root));
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } }), asked = [];
+  await page.route("**/dev/{all,tree,history,auth}", (route) => { asked.push(new URL(route.request().url()).pathname.split("/").at(-1)); return route.fulfill({ json: { ok: true, message: "Removed 2 files, 1 KB." } }); });
+  await page.goto(url);
+  await page.locator("#devOpen").click();
+  const panel = page.locator("#devPanel");
+  assert.deepEqual(await panel.locator(".dev-tab").allTextContents(), ["tree", "history", "lunox"]);
+  await panel.getByRole("button", { name: "history" }).first().click();
+  assert.deepEqual(await panel.locator(".dev-part-name").allTextContents(), ["visual", "logic"]);
+  const resets = panel.getByRole("group", { name: "reset vibegarden" });
+  assert.deepEqual(await resets.getByRole("button").allTextContents(), ["all", "tree", "history", "auth"]);
+  for (const name of ["all", "tree", "history", "auth"]) {
+    await resets.getByRole("button", { name }).click();
+    await page.waitForFunction(() => [...document.querySelectorAll("#devPanel .dev-toolbar .dev-btn")].every((b) => !b.disabled));
+  }
+  assert.deepEqual(asked, ["all", "tree", "history", "auth"]);
+  assert.match(await panel.locator(".dev-note").textContent(), /^Removed 2 files/);
+});
+
+test("a reset of auth forgets the sign-ins and what was seen signed in, and nothing else; all forgets them too", async (t) => {
+  const { root, repo, out } = await fixture(), sessions = join(root, "sessions");
+  env(t, { VIBEGARDEN_DEVTOOLS: "1", VIBEGARDEN_COMPARE: "0", VIBEGARDEN_SESSIONS: sessions });
+  const save = async () => {
+    await mkdir(join(sessions, "app"), { recursive: true });
+    await mkdir(join(sessions, ".chrome", "app"), { recursive: true });
+    await mkdir(join(sessions, "another"), { recursive: true });
+    await writeFile(join(sessions, "app", "member.json"), JSON.stringify({ cookies: [{ name: "session", value: "s3cret-value", domain: "localhost", path: "/" }], origins: [] }));
+    await writeFile(join(sessions, "another", "member.json"), "{}");
+  };
+  await save();
+  const calls = [];
+  const garden = createGarden({ repo, out, appUrl: await appServer(t), pictures: true, prompts: false, takePictures: fakeBrowser(calls), throttleMs: 0, timings: true });
+  const host = createHost({ repo, out, garden }), url = await served(t, host);
+  t.after(() => removeFolder(root));
+  const token = /"devTools":\{"url":"[^"]+","token":"([0-9a-f]+)"/.exec(await (await fetch(url)).text())[1];
+  const ask = async (action, method = "GET") => (await fetch(`${url}dev/${action}`, { method, headers: { "x-vibegarden-dev": token } })).json();
+  await settle(garden);
+  const member = async () => (await ask("app")).users.find((u) => u.who === "member");
+  assert.deepEqual([(await member()).state, (await member()).pages.opened], ["in", 2]);
+  assert.doesNotMatch(JSON.stringify(await ask("app")), /s3cret-value/, "never a value");
+
+  // auth: theirs alone, and the pages seen with them
+  const { run } = garden.timeline, visitor = garden.pictures.get("guest /").screenshot;
+  assert.deepEqual(await ask("auth", "POST"), { ok: true, message: "Forgot 1 sign-in. Trying again from none." });
+  assert.equal(existsSync(join(sessions, "app")), false);
+  assert.equal(existsSync(join(sessions, ".chrome", "app")), false);
+  assert.ok(existsSync(join(sessions, "another", "member.json")), "another app's stay");
+  assert.equal(garden.timeline.run, run, "the tree isn't grown again");
+  assert.deepEqual([...garden.pictures.keys()], ["guest /", "guest /pricing"]);
+  assert.deepEqual((await readdir(join(out, "shots"))).filter((f) => f.startsWith("live-member")), []);
+  assert.equal(garden.pictures.get("guest /").screenshot, visitor);
+  assert.equal((await ask("auth", "POST")).message, "No sign-in was saved. Trying again from none.");
+
+  // all: with everything else
+  await save();
+  const tools = createDevTools({ garden, out, outRoot: join(out, ".."), forgetSignins: () => forgetSignins(repo) });
+  assert.equal((await tools.respond({ method: "POST", action: "all", header: () => tools.token })).status, 200);
+  await settle(garden);
+  assert.equal(existsSync(join(sessions, "app")), false);
+  assert.equal(garden.timeline.steps.find((s) => s.id === "signins").detail, "1 forgotten");
+});
+
+test("a request the settings come to let through has its page taken again", async (t) => {
+  const { root, repo, out } = await fixture(), calls = [], take = fakeBrowser(calls);
+  const dropping = (options) => take({ ...options, onPicture: (p) => options.onPicture({ ...p, links: [], ...(p.path === "/pricing" ? { dropped: ["POST /pricing"] } : {}) }) });
+  const g = createGarden({ repo, out, appUrl: await appServer(t), pictures: true, prompts: false, takePictures: dropping, throttleMs: 0 });
+  t.after(() => g.close());
+  t.after(() => removeFolder(root));
+  await g.start();
+  await settle(g);
+  const settings = async (reads) => { await mkdir(join(repo, ".vibegarden"), { recursive: true }); await writeFile(join(repo, ".vibegarden", "tests.json"), JSON.stringify({ settings: { reads } })); await g.changed([".vibegarden/tests.json"]); await new Promise((r) => setTimeout(r, 50)); await g.picturing; };
+  await settings(["POST /other"]);
+  assert.equal(calls.length, 1);
+  await settings(["POST /pricing"]);
+  assert.deepEqual(calls, [["/", "/pricing"], ["/pricing"]]);
+});
+
+test("the lunox tab: who got in and how, what was tried and why not, and what the app is built on", async (t) => {
+  const { root, repo, out } = await fixture();
+  env(t, { VIBEGARDEN_DEVTOOLS: "1", VIBEGARDEN_COMPARE: "0", VIBEGARDEN_SESSIONS: join(root, "sessions") });
+  await writeFile(join(repo, "src", "auth.tsx"), 'export const useSession = () => useContext(X);\nexport const Gate = () => { const { session } = useSession(); if (session.user.role !== "recruiter") return <Navigate to="/login" />; };\n');
+  const garden = createGarden({ repo, out, appUrl: await appServer(t), pictures: true, prompts: false, takePictures: fakeBrowser([]), throttleMs: 0 });
+  const url = await served(t, createHost({ repo, out, garden })), browser = await launchBrowser();
+  t.after(() => browser.close());
+  t.after(() => removeFolder(root));
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  await page.goto(url);
+  await settle(garden);
+  await page.locator("#devOpen").click();
+  const panel = page.locator("#devPanel"), tab = panel.locator(".dev-tab", { hasText: "lunox" });
+  await tab.click();
+  const member = panel.locator(".dev-user", { hasText: "Member" });
+  await member.locator(".dev-try").first().waitFor();
+  assert.match(await panel.locator(".dev-doing").textContent(), /^Member and Recruiter: nothing to see yet\.$/);
+  assert.match(await member.textContent(), /nothing got in/);
+  assert.match(await member.textContent(), /stand-in not possible here.*Vibegarden isn't part of the app's dev server, and its sign-in is its own/);
+  assert.match(await panel.locator(".dev-facts").first().textContent(), /frameworkVite 5package\.json.*renderedin the browser/);
+  assert.match(await panel.locator(".dev-facts").last().textContent(), /rolerecruitersrc\/auth\.tsx:2/);
+  // What the person building the app sees, and nothing for them to run
+  assert.match(await member.locator(".dev-user-sees").textContent(), /^\d+ bare branches and a padlock\. Only Sign in, until someone does\.$/);
+  assert.doesNotMatch(await panel.locator(".dev-view").textContent(), /vibegarden signin|settings|--window/);
+  // At the right, with copy, apart from the other two
+  const [history, lunox, copy] = await Promise.all([panel.locator(".dev-tab", { hasText: "history" }), tab, panel.locator(".dev-tabs .dev-btn")].map((l) => l.boundingBox()));
+  assert.ok(lunox.x - (history.x + history.width) > 100 && copy.x - (lunox.x + lunox.width) < 12);
+  // A user opened or closed by hand stays so
+  await member.locator(".dev-user-head").click();
+  await member.locator(".dev-try").first().waitFor({ state: "detached" });
+  assert.equal(await member.locator(".dev-user-head").getAttribute("aria-expanded"), "false");
 });

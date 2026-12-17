@@ -11,7 +11,7 @@ import { pixelsOf } from "./change-shot.mjs";
 import { assetName, digest } from "./change-store.mjs";
 import { appContext, walk } from "./routes/files.mjs";
 import { isSource } from "./source-files.mjs";
-import { SIGN_IN_GATE } from "./screen.mjs";
+import { SIGN_IN_GATE, SIGNIN_HOST, SIGNIN_PATH } from "./signin-words.mjs";
 import { readStandIn, standInModule } from "./stand-in.mjs";
 import { NO_ROW } from "./work-log.mjs";
 
@@ -21,10 +21,8 @@ const csp = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-
 // Why a side didn't open. signin: signing in may open it; retry: it may open
 // on another try
 const stop = (reason, why = {}) => Object.assign(new Error(reason), { why });
-const SIGNIN_PATH = /\/(?:log-?in|sign-?in|auth|sso)\b/i;
 // A file of the packages, from the folder they happen to stand in
 const PACKAGES = /(https?:\/\/[^\s"'()<>/]+)\/@fs\/[^\s"'()<>]*?\/node_modules\//g;
-const SIGNIN_HOST = /(?:^|[.-])(?:accounts?|auth0?|login|signin|sso|clerk|oauth|okta)(?:[.-]|$)/i;
 
 // The document unchanged for a moment, or long enough waited. What moves
 // without end (a pulsing shape drawn by a script) doesn't keep it waiting:

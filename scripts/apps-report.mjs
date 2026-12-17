@@ -1,4 +1,4 @@
-// The five apps' run (test/apps) as one Markdown report: a table of every
+// The six apps' run (test/apps) as one Markdown report: a table of every
 // app and journey, then each app's rules and the pages that ended pending,
 // fallen to the ground or growing as a sapling, with why. CI appends it to the job's
 // summary; locally it prints.
@@ -24,7 +24,7 @@ reports.sort((a, b) => (ORDER.indexOf(a.name) + 1 || 99) - (ORDER.indexOf(b.name
 
 const code = (s) => `\`${s}\``;
 const list = (paths) => (paths.length ? paths.map(code).join(", ") : "–");
-const lines = ["## Vibegarden on five apps", ""];
+const lines = ["## Vibegarden on six apps", ""];
 if (!reports.length) {
   lines.push(`No reports in ${folder}: the run didn't start.`);
 } else {

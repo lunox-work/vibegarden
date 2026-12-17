@@ -180,7 +180,7 @@ function devArgs(manager, framework, port) {
 }
 
 // A version's files alone, nothing started and none of the app's packages
-// borrowed: what a behaviour example runs against (behavior-history.mjs)
+// borrowed: what a logic example runs against (logic-history.mjs)
 // lane: which of the index's, each with a folder of its own name
 // row: where it says what it is doing (src/work-log.mjs)
 export async function withChangeTree({ repo, app, out, version, signal, lane = null, treeRoot = join(out, "worktrees"), row = NO_ROW }, run) {

@@ -17,8 +17,8 @@ export const delivery = {
   vary: { query: "total", values: [30, 40] },
 };
 
-export async function behaviorFixture(t) {
-  const root = await tempFolder(t, "behavior");
+export async function logicFixture(t) {
+  const root = await tempFolder(t, "logic");
   const repo = join(root, "app"), out = join(root, "out");
   await putFiles(repo, {
     "package.json": { name: "checkout-demo", private: true, type: "module", dependencies: { next: "16" } },

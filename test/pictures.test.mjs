@@ -984,7 +984,7 @@ test("the garden sketches a journey that needs a sign-in after the real pictures
   t.after(() => { if (was === undefined) delete process.env.VIBEGARDEN_SESSIONS; else process.env.VIBEGARDEN_SESSIONS = was; });
   const calls = [], capture = fakeBrowser([]);
   const takePictures = async (opts) => {
-    calls.push({ targets: opts.targets.map((t) => `${t.sketch ? "sketch " : ""}${t.role} ${t.path}`), standIn: opts.standIn?.url ?? null });
+    calls.push({ targets: opts.targets.map((t) => `${t.sketch ? "sketch " : ""}${t.role} ${t.path}`), standIn: opts.standIn?.hook?.url ?? null });
     // A visitor is sent to sign in at /pricing
     for (const t of opts.targets.filter((t) => t.role === "guest" && t.path === "/pricing")) opts.onPicture({ role: t.role, path: t.path, status: "redirected", landed: "/login", signin: true, at: new Date().toISOString() });
     for (const t of opts.targets.filter((t) => t.sketch)) {
@@ -999,11 +999,9 @@ test("the garden sketches a journey that needs a sign-in after the real pictures
   t.after(() => g.close());
   await g.start();
   await settle(g);
-  // The first pass found a visitor sent to sign in: Member joins, and the next pass sketches it
-  for (let i = 0; i < 200 && calls.length < 2; i++) await new Promise((r) => setTimeout(r, 5));
-  await settle(g);
+  // The code signs someone in, so Member is there from the start: the first pass sketches it, after the real pictures
   const page = (role, path) => g.graph.nodes.find((n) => n.type === "page" && n.role === role && n.path === path);
-  assert.deepEqual(calls.at(-1), { targets: ["sketch member /pricing", "sketch member /"], standIn: "/src/useAuth.tsx" }, "the page a visitor can't open first");
+  assert.deepEqual(calls, [{ targets: ["guest /", "guest /pricing", "sketch member /", "sketch member /pricing"], standIn: "/src/useAuth.tsx" }]);
   assert.equal(page("member", "/pricing").status, "source-only", "still pending");
   assert.equal(page("member", "/pricing").sketch.heading, "Plans");
   assert.equal(page("member", "/pricing").label, "Pricing", "a sketch's heading names nothing");

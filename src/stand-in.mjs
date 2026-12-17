@@ -167,15 +167,21 @@ export function roleValuesIn(texts) {
 
 // The app's sign-in hook, or null: { file, url, hook, exports, shape,
 // roleValues }. ctx is the scan's (src/routes/files.mjs), its files
-// relative to the app's folder, which is the Vite root
-export async function readStandIn(ctx, sources) {
+// relative to the app's folder, which is the Vite root. say(why) hears why
+// there is none
+export async function readStandIn(ctx, sources, say = () => {}) {
   const pkg = await ctx.read("package.json");
-  if (!pkg || !VITE.test(pkg)) return null;
-  const candidates = [];
+  if (!pkg || !VITE.test(pkg)) { say("only a Vite app's hook can be swapped in the browser"); return null; }
+  const candidates = [], near = [];
   for (const file of sources) {
     if (!/\.[cm]?[jt]sx?$/.test(file) || /(?:^|\/)(?:test|tests|__tests__|e2e|__mocks__)\//.test(file) || /\.(?:test|spec)\./.test(file)) continue;
     const text = await ctx.read(file);
-    if (!text || !SIGNIN_SOURCE.test(text) || !HOOKS.some((h) => text.includes(h))) continue;
+    if (!text || !HOOKS.some((h) => text.includes(h))) continue;
+    if (!SIGNIN_SOURCE.test(text)) {
+      const hook = HOOKS.find((h) => new RegExp(`export\\s+(?:async\\s+)?(?:function|const)\\s+${h}\\b`).test(text));
+      if (hook) near.push(`${hook} in ${file} reads no sign-in library Vibegarden knows (Supabase, Clerk, Firebase)`);
+      continue;
+    }
     const source = await ctx.parse(file);
     if (!source) continue;
     const exports = exportedNames(source);
@@ -183,9 +189,10 @@ export async function readStandIn(ctx, sources) {
       if (!exports.has(hook)) continue;
       const shape = hookShape(source, hook);
       if (shape) { candidates.push({ file, hook, exports: [...exports].sort(), shape }); break; }
+      near.unshift(`what ${hook} in ${file} returns couldn't be read`);
     }
   }
-  if (!candidates.length) return null;
+  if (!candidates.length) { say(near[0] ?? `no ${HOOKS.slice(0, -1).join(", ")} or ${HOOKS.at(-1)} was found that reads Supabase, Clerk or Firebase`); return null; }
   // The one the app calls most, then the first by path
   const texts = [];
   for (const file of sources) { const t = await ctx.read(file); if (t) texts.push(t); }
@@ -211,9 +218,10 @@ const SIGNED_IN = /^(?:isSignedIn|signedIn|isAuthenticated|authenticated|isLogge
 // The module the browser is handed for the hook's file: the real module's
 // exports, with the hook and each provider overridden. It imports nothing
 // but the real file, so it needs no address from Vite's dependency cache.
-// journeys: every journey's name, for the role (roleFor)
-export function standInModule(standIn, journey, journeys = []) {
-  const role = roleFor(journey, standIn.roleValues, journeys);
+// journeys: every journey's name, for the role (roleFor); fields: what the
+// app compares, when the code said (src/people.mjs)
+export function standInModule(standIn, journey, journeys = [], fields = {}) {
+  const role = fields.role ?? roleFor(journey, standIn.roleValues, journeys), { role: _, ...more } = fields;
   const lines = [];
   if (standIn.shape.kind === "direct") lines.push(`const value = ${standIn.hook === "useSession" ? "session" : "user"};`);
   else {
@@ -223,6 +231,7 @@ export function standInModule(standIn, journey, journeys = []) {
       else if (key === "session") value = "session";
       else if (LOADING.test(key)) value = "false";
       else if (SIGNED_IN.test(key)) value = "true";
+      else if (key in more) value = JSON.stringify(more[key]);
       else if (key === "role" || key === "userRole") value = JSON.stringify(role);
       else if (key === "isAdmin") value = String(role === "admin");
       else if (v.kind === "literal") value = JSON.stringify(v.value);
@@ -236,7 +245,7 @@ export function standInModule(standIn, journey, journeys = []) {
   return [
     `// Vibegarden: a stand-in for ${standIn.file}, in the garden's own browser only`,
     `export * from ${JSON.stringify(`${standIn.url}?vibegarden-real`)};`,
-    `const user = ${JSON.stringify(STAND_IN_USER)};`,
+    `const user = ${JSON.stringify(Object.keys(fields).length ? { ...STAND_IN_USER, ...more, app_metadata: { ...fields }, user_metadata: { ...STAND_IN_USER.user_metadata, ...fields } } : STAND_IN_USER)};`,
     `const session = { user, access_token: "", token_type: "bearer", expires_at: 4102444800 };`,
     ...lines,
     `export function ${standIn.hook}() { return value; }`,

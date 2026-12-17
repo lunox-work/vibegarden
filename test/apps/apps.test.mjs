@@ -1,4 +1,4 @@
-// Vibegarden's whole run on five small apps, simplest first, each built by
+// Vibegarden's whole run on six small apps, simplest first, each built by
 // its own file here and checked by test/apps/run.mjs. Outside `npm test`:
 // run with `npm run test:apps`, as CI does in a job of its own. Names after
 // it run those apps alone: `npm run test:apps -- spa monorepo`.
@@ -12,8 +12,9 @@ import starter from "./starter.mjs";
 import spa from "./spa.mjs";
 import nextSaas from "./next-saas.mjs";
 import monorepo from "./monorepo.mjs";
+import server from "./server.mjs";
 
-export const APPS = [brochure, starter, spa, nextSaas, monorepo];
+export const APPS = [brochure, starter, spa, nextSaas, monorepo, server];
 const only = (process.env.VIBEGARDEN_APPS ?? "").split(/[\s,]+/).filter(Boolean);
 
 // One run at a time in a reports folder: two would remove each other's

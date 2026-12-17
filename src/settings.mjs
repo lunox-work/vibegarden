@@ -13,7 +13,7 @@
 // the default stands in for it. A missing or unreadable file gives none
 import { readFile } from "node:fs/promises";
 import { basename } from "node:path";
-import { behaviorProblem } from "./behavior-config.mjs";
+import { logicProblem } from "./logic-config.mjs";
 import { firstLine } from "./util.mjs";
 
 const isObj = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
@@ -28,7 +28,7 @@ const READ_PATTERN = /^(?:(?:GET|HEAD|POST|PUT|PATCH|DELETE|OPTIONS) )?\/[^\s?#]
 // A host name only: the guard matches the request's host, whatever its port
 const HOST_NAME = /^(?=.{1,253}$)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$/i;
 const SETTINGS = {
-  behavior: behaviorProblem,
+  behavior: logicProblem, // the key apps already have
   timezone: (v) => (ZONES.has(v) ? null : "timezone must be an IANA time zone name, like Asia/Jakarta"),
   locale: (v) => (nonEmpty(v) && accepts(() => Intl.getCanonicalLocales(v)) ? null : "locale must be a language tag, like id-ID"),
   reads: (v) => (Array.isArray(v) && v.every((r) => typeof r === "string" && READ_PATTERN.test(r)) ? null : 'reads must be a list of "/path" or "METHOD /path", with an uppercase method and no query'),

@@ -3,36 +3,36 @@ import { test } from "node:test";
 import { readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { archiveBlob } from "../src/archive.mjs";
-import { behaviorExamples, behaviorProblem, matchesBehavior } from "../src/behavior-config.mjs";
-import { createBehaviorHistory } from "../src/behavior-history.mjs";
+import { logicExamples, logicProblem, matchesLogic } from "../src/logic-config.mjs";
+import { createLogicHistory } from "../src/logic-history.mjs";
 import { createWorkLog } from "../src/work-log.mjs";
-import { behaviorFixture, delivery, quote } from "./fixtures/behavior.mjs";
+import { logicFixture, delivery, quote } from "./fixtures/logic.mjs";
 
 const supportsPermissions = process.allowedNodeEnvironmentFlags.has("--allow-net");
 const skip = supportsPermissions ? false : "Historical execution needs Node 25 or later";
 const entryFor = (commit) => ({ id: `commit:${commit}`, kind: "commit", recipe: { commit }, files: [{ path: "api/quote.mjs" }] });
 function history(t, { repo, out, log }, changes, scenario = delivery) {
-  const host = createBehaviorHistory({ repo, out, log, history: () => ({ changes }), context: () => ({ app: null, scenarios: [scenario] }) });
+  const host = createLogicHistory({ repo, out, log, history: () => ({ changes }), context: () => ({ app: null, scenarios: [scenario] }) });
   t.after(() => host.close());
   const ask = (entry, fields = {}, header = host.token, onPart) => host.respond({ header, onPart, search: new URLSearchParams({ change: entry.id, scenario: scenario.id, ...fields }) });
   return Object.assign(ask, { host });
 }
 
-test("behavior settings validate relative paths, distinct scenarios and deterministic variants", () => {
-  assert.equal(behaviorProblem([delivery]), null);
-  assert.match(behaviorProblem([delivery, delivery]), /distinct/);
-  assert.match(behaviorProblem([{ ...delivery, module: "../outside.mjs" }]), /app-relative/);
-  assert.match(behaviorProblem([{ ...delivery, path: "//outside.test" }]), /local request path/);
-  assert.match(behaviorProblem([{ ...delivery, watch: ["../secret"] }]), /app-relative/);
-  assert.match(behaviorProblem([{ ...delivery, clock: "2026-01-01" }]), /UTC timestamp/);
-  assert.match(behaviorProblem([{ ...delivery, cases: [{ ...delivery.cases[0], body: {} }] }]), /write method/);
-  assert.deepEqual(behaviorExamples(delivery).map((item) => item.query.total), [10, 30, 40]);
-  assert.equal(matchesBehavior({ files: [{ path: "apps/web/api/quote.mjs" }] }, delivery, "apps/web"), true);
-  assert.equal(matchesBehavior({ files: [{ path: "apps/other/api/quote.mjs" }] }, delivery, "apps/web"), false);
+test("logic settings validate relative paths, distinct scenarios and deterministic variants", () => {
+  assert.equal(logicProblem([delivery]), null);
+  assert.match(logicProblem([delivery, delivery]), /distinct/);
+  assert.match(logicProblem([{ ...delivery, module: "../outside.mjs" }]), /app-relative/);
+  assert.match(logicProblem([{ ...delivery, path: "//outside.test" }]), /local request path/);
+  assert.match(logicProblem([{ ...delivery, watch: ["../secret"] }]), /app-relative/);
+  assert.match(logicProblem([{ ...delivery, clock: "2026-01-01" }]), /UTC timestamp/);
+  assert.match(logicProblem([{ ...delivery, cases: [{ ...delivery.cases[0], body: {} }] }]), /write method/);
+  assert.deepEqual(logicExamples(delivery).map((item) => item.query.total), [10, 30, 40]);
+  assert.equal(matchesLogic({ files: [{ path: "apps/web/api/quote.mjs" }] }, delivery, "apps/web"), true);
+  assert.equal(matchesLogic({ files: [{ path: "apps/other/api/quote.mjs" }] }, delivery, "apps/web"), false);
 });
 
 test("a matching change reports the Node requirement on older hosts", { skip: supportsPermissions }, async (t) => {
-  const fixture = await behaviorFixture(t);
+  const fixture = await logicFixture(t);
   const entry = entryFor(await fixture.commit("Raise the minimum", { "api/quote.mjs": quote(35) }));
   const ask = history(t, fixture, [entry]);
   const { body } = await ask(entry);
@@ -41,7 +41,7 @@ test("a matching change reports the Node requirement on older hosts", { skip: su
 });
 
 test("the distinguishing example replays identically, has an exact Git transition and keeps an outcome across opens", { skip }, async (t) => {
-  const fixture = await behaviorFixture(t);
+  const fixture = await logicFixture(t);
   const changed = entryFor(await fixture.commit("Raise the free delivery minimum", { "api/quote.mjs": quote(35) }));
   const control = await fixture.commit("Restyle checkout", { "app/page.tsx": "export default function Home() { return <main className='green'>Checkout</main>; }\n" });
   const controlEntry = { ...entryFor(control), files: [{ path: "app/page.tsx" }] };
@@ -72,7 +72,7 @@ test("the distinguishing example replays identically, has an exact Git transitio
 });
 
 test("unavailable revisions stay in the range and a prompt overlay runs its own code", { skip }, async (t) => {
-  const fixture = await behaviorFixture(t);
+  const fixture = await logicFixture(t);
   const gap = await fixture.commit("Introduce missing dependency", { "api/quote.mjs": 'import "./unavailable.mjs";\n' });
   const restored = entryFor(await fixture.commit("Restore checkout", { "api/quote.mjs": quote(35) }));
   const { hash } = await archiveBlob(join(fixture.out, "changes"), quote(25));
@@ -93,7 +93,7 @@ test("unavailable revisions stay in the range and a prompt overlay runs its own 
 });
 
 test("runs reject network access and withhold outcomes that vary between fresh processes", { skip }, async (t) => {
-  const fixture = await behaviorFixture(t);
+  const fixture = await logicFixture(t);
   const outgoing = entryFor(await fixture.commit("Call another service", {
     "api/quote.mjs": 'export async function GET() { await fetch("http://127.0.0.1:43291"); return Response.json({fee: 1}); }\n',
   }));
@@ -109,7 +109,7 @@ test("runs reject network access and withhold outcomes that vary between fresh p
 });
 
 test("a write compares its in-memory effect and redirect target with the same request body", { skip }, async (t) => {
-  const fixture = await behaviorFixture(t);
+  const fixture = await logicFixture(t);
   const save = (destination, name) => `export async function POST(request, { fixture }) {
     fixture.orders.push({ label: (await request.json()).label + ${JSON.stringify(name)} });
     return Response.redirect("http://localhost" + ${JSON.stringify(destination)}, 303);
@@ -120,7 +120,7 @@ test("a write compares its in-memory effect and redirect target with the same re
     observe: [{ title: "Saved label", pointer: "/orders/0/label", source: "fixture" }, { title: "Next page", pointer: "/location", source: "headers" }],
     cases: [{ id: "save", title: "Save an order", body: { label: "Order" }, fixture: { orders: [] } }],
   };
-  assert.equal(behaviorProblem([scenario]), null);
+  assert.equal(logicProblem([scenario]), null);
   const { body } = await history(t, fixture, [entry], scenario)(entry);
   assert.equal(body.state, "changed");
   assert.equal(body.before.status, 303);
@@ -130,7 +130,7 @@ test("a write compares its in-memory effect and redirect target with the same re
 });
 
 test("a comparison and a history say what they know as they go, and nothing said is taken back", { skip }, async (t) => {
-  const fixture = await behaviorFixture(t);
+  const fixture = await logicFixture(t);
   await fixture.commit("Keep the minimum", { "notes.txt": "1" });
   const entry = entryFor(await fixture.commit("Raise the minimum", { "api/quote.mjs": quote(35) }));
   const ask = history(t, fixture, [entry]), parts = [];
@@ -153,7 +153,7 @@ test("a comparison and a history say what they know as they go, and nothing said
 });
 
 test("the Dev panel hears of each comparison, its versions and examples, and only counts what was kept", { skip }, async (t) => {
-  const fixture = await behaviorFixture(t), log = createWorkLog();
+  const fixture = await logicFixture(t), log = createWorkLog();
   const broken = { ...entryFor(await fixture.commit("Break it", { "api/quote.mjs": "export const nothing = 1;\n" })), label: "Break it" };
   const raised = { ...entryFor(await fixture.commit("Raise the minimum", { "api/quote.mjs": quote(35) })), label: "Raise the minimum" };
   await history(t, { ...fixture, log }, [broken]).host.index();
@@ -178,7 +178,7 @@ test("the Dev panel hears of each comparison, its versions and examples, and onl
 });
 
 test("examples run in the background are there when opened, and give way to one asked for", { skip }, async (t) => {
-  const fixture = await behaviorFixture(t);
+  const fixture = await logicFixture(t);
   const entries = [entryFor(await fixture.commit("Raise the minimum", { "api/quote.mjs": quote(35) })), entryFor(await fixture.commit("Lower it", { "api/quote.mjs": quote(20) }))].reverse();
   const ask = history(t, fixture, entries), indexing = ask.host.index();
   const [a, b] = await Promise.all([ask(entries[1]), ask(entries[1])]);

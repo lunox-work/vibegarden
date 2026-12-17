@@ -108,7 +108,8 @@ function renderTapes() {
             use.disabled = true;
             const answer = await borrowOffer({ use: true, again: true, who: t.role });
             use.disabled = false;
-            if (!answer?.took) mendTell(say, BORROW_WORDS.refused(t.user));
+            if (answer?.is) mendTell(say, MEND_WORDS.other(userNamed(answer.is), t.user));
+            else if (!answer?.took) mendTell(say, BORROW_WORDS.refused(t.user));
           });
           ask.append(use);
         }

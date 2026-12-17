@@ -6,13 +6,13 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { randomBytes } from "node:crypto";
 import { comparisonVersions, withChangeTree } from "./change-copy.mjs";
-import { behaviorExamples, matchesBehavior } from "./behavior-config.mjs";
-import { behaviorKey, behaviorStore } from "./behavior-store.mjs";
+import { logicExamples, matchesLogic } from "./logic-config.mjs";
+import { logicKey, logicStore } from "./logic-store.mjs";
 import { stableJson } from "./archive.mjs";
 import { NO_LOG, NO_ROW, changeName } from "./work-log.mjs";
 
 const exec = promisify(execFile);
-const worker = fileURLToPath(new URL("./behavior-worker.mjs", import.meta.url));
+const worker = fileURLToPath(new URL("./logic-worker.mjs", import.meta.url));
 const runner = [2, process.version, process.platform, process.arch];
 const HISTORY_LIMIT = 12;
 const WORKER_MS = 12000;
@@ -77,8 +77,8 @@ function inputOf(scenario, example) {
   return { ...observationOf(scenario), example: input };
 }
 
-function behaviorCaseKey(scenario, example) {
-  return behaviorKey([scenario.id, example.id, inputOf(scenario, example)]);
+function logicCaseKey(scenario, example) {
+  return logicKey([scenario.id, example.id, inputOf(scenario, example)]);
 }
 
 function formatExample(scenario, { id, title }) {
@@ -87,9 +87,9 @@ function formatExample(scenario, { id, title }) {
 
 // log: where the Dev panel hears of each comparison, version and example
 // (src/work-log.mjs)
-export function createBehaviorHistory({ repo, out, context, history, log = NO_LOG }) {
+export function createLogicHistory({ repo, out, context, history, log = NO_LOG }) {
   const token = randomBytes(24).toString("hex");
-  const store = behaviorStore(out);
+  const store = logicStore(out);
   // What is being asked for: key → { promise, controller, tell }
   const active = new Map();
   let closed = false, clearing = false;
@@ -122,7 +122,7 @@ export function createBehaviorHistory({ repo, out, context, history, log = NO_LO
     const rest = (reason) => { row.done(reason, "warn"); for (const i of results.keys()) if (!results[i]) say(i, unavailable(reason)); return results; };
     if (!version.rev || !supported()) return rest(version.reason ?? NEEDS_NODE);
     const identity = { rev: version.rev, files: version.files ?? {} };
-    const keys = examples.map((example) => behaviorKey([runner, app ?? null, identity, inputOf(scenario, example)]));
+    const keys = examples.map((example) => logicKey([runner, app ?? null, identity, inputOf(scenario, example)]));
     row.phase("looking for kept answers");
     if (!replay) await Promise.all(keys.map(async (key, i) => {
       const result = (await store.read("runs", key))?.result;
@@ -195,8 +195,8 @@ export function createBehaviorHistory({ repo, out, context, history, log = NO_LO
   }
 
   async function compare(versions, app, scenario, replay, selected, signal, { quiet = false, onPart, row = NO_ROW } = {}) {
-    const examples = replay && selected ? [selected] : behaviorExamples(scenario);
-    const kept = await Promise.all(examples.map((example) => store.read("kept", behaviorCaseKey(scenario, example))));
+    const examples = replay && selected ? [selected] : logicExamples(scenario);
+    const kept = await Promise.all(examples.map((example) => store.read("kept", logicCaseKey(scenario, example))));
     const sides = [versions.before, versions.after].map(() => examples.map(() => null));
     let told = 0;
     row.phase("its two versions", "rows");
@@ -263,7 +263,7 @@ export function createBehaviorHistory({ repo, out, context, history, log = NO_LO
       const [result] = await collect(versions[side], scenario, [example], { app, signal, row: row.row(`${side} · ${versionName(versions[side])}`) });
       if (!ready(result)) return { reason: result.reason };
       signal.throwIfAborted();
-      await store.put("kept", behaviorCaseKey(scenario, example), {
+      await store.put("kept", logicCaseKey(scenario, example), {
         expected: result, input: inputOf(scenario, example), title: example.title,
         source: { change: entry.id, side, version: versions[side] },
       });
@@ -281,11 +281,11 @@ export function createBehaviorHistory({ repo, out, context, history, log = NO_LO
   let indexing = null, background = null, again = false;
   async function build(signal) {
     const { scenarios, app } = context();
-    const changes = (await history())?.changes ?? [], wanted = changes.flatMap((entry) => scenarios.filter((s) => matchesBehavior(entry, s, app)).map((scenario) => ({ entry, scenario })));
+    const changes = (await history())?.changes ?? [], wanted = changes.flatMap((entry) => scenarios.filter((s) => matchesLogic(entry, s, app)).map((scenario) => ({ entry, scenario })));
     for (const [i, { entry, scenario }] of wanted.entries()) {
       if (signal.aborted) return;
       log.say(`${i} of ${wanted.length} comparisons ready.`);
-      const key = behaviorKey([entry.recipe ?? null, app, scenario]);
+      const key = logicKey([entry.recipe ?? null, app, scenario]);
       if (tried.has(key)) continue;
       const row = log.row(scenario.title, { detail: changeName(entry) });
       try {
@@ -302,7 +302,7 @@ export function createBehaviorHistory({ repo, out, context, history, log = NO_LO
       // An unavailable one isn't kept on disk: not tried again by itself
       if (!signal.aborted) tried.add(key);
     }
-    log.say(wanted.length ? `All ${wanted.length} comparisons are done.` : "No change in the history touches the files of a behaviour example.");
+    log.say(wanted.length ? `All ${wanted.length} comparisons are done.` : "No change in the history touches the files of a logic example.");
   }
   function index() {
     again = true;
@@ -339,12 +339,12 @@ export function createBehaviorHistory({ repo, out, context, history, log = NO_LO
       const scenario = scenarios.find((item) => item.id === id);
       const entries = (await history())?.changes ?? [];
       const entry = entries.find((item) => item.id === change);
-      if (!scenario || !entry || !matchesBehavior(entry, scenario, app)) return { status: 404, body: { reason: "This change has no matching example." } };
-      const example = behaviorExamples(scenario).find((item) => item.id === search.get("case"));
+      if (!scenario || !entry || !matchesLogic(entry, scenario, app)) return { status: 404, body: { reason: "This change has no matching example." } };
+      const example = logicExamples(scenario).find((item) => item.id === search.get("case"));
       const valid = (["compare", "replay"].includes(action) && (!search.has("case") || example)) || (example && (action === "timeline" || (action === "keep" && ["before", "after"].includes(side))));
       if (!valid) return { status: 400, body: { reason: "Choose an example to continue." } };
       if (closed || clearing) return { status: 409, body: { reason: "The garden is restarting. Try again when it is ready." } };
-      const key = behaviorKey([action, change, entry.recipe ?? null, app, scenario, example ?? null, side]);
+      const key = logicKey([action, change, entry.recipe ?? null, app, scenario, example ?? null, side]);
       // Asked for twice at once: run once, and both hear of it
       const under = active.get(key);
       if (under) {

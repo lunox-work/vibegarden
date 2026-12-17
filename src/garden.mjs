@@ -26,8 +26,8 @@ import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { scanRepository } from "./scan.mjs";
 import { buildGraph, routeResolver } from "./graph.mjs";
 import { areaOf } from "./journeys.mjs";
-import { matchesBehavior } from "./behavior-config.mjs";
-import { behaviorKey } from "./behavior-store.mjs";
+import { matchesLogic } from "./logic-config.mjs";
+import { logicKey } from "./logic-store.mjs";
 import { loadSettings } from "./settings.mjs";
 import { defaultOut, suitePaths } from "./suite-paths.mjs";
 import { readChanges, readFirstCommitDate, redirectFree } from "./last-change.mjs";
@@ -35,7 +35,10 @@ import { addressesInCode } from "./code-addresses.mjs";
 import { readAppName } from "./app-name.mjs";
 import { readIcon } from "./icon.mjs";
 import { borrowOff, savedRoles, sessionsDir } from "./signin.mjs";
-import { PICTURES_STAGE, applyPictures, borrowAim, dropShots, keyOf, pictureKey, readPictures, retryable, sketchKey, stoppedAtSignin, takePictures as takePicturesInBrowser, wantedPictures, wantedSketches, writePictures } from "./pictures.mjs";
+import { readMatcher } from "./guard.mjs";
+import { planStandIn } from "./stand-in-plan.mjs";
+import { standInServer } from "./stand-in-server.mjs";
+import { PICTURES_STAGE, applyPictures, borrowAim, dropShots, keyOf, needsSignin, pictureKey, readPictures, retryable, sketchKey, stoppedAtSignin, takePictures as takePicturesInBrowser, wantedPictures, wantedSketches, writePictures } from "./pictures.mjs";
 import { isLocalUrl } from "./util.mjs";
 import { syncArchive } from "./archive.mjs";
 import { buildChanges, changesForGraph, writeChanges } from "./changes.mjs";
@@ -77,15 +80,15 @@ const seconds = (ms) => `${(ms / 1000).toFixed(ms < 10000 ? 2 : 1)} s`;
 
 // When each stage of growing began and ended, for working on Vibegarden
 // itself (the lab's Dev panel, src/viewer/dev.js). One timeline per start;
-// a reset begins a new one (fresh: the garden grows again from nothing),
+// a reset begins a new one (the garden grows again from nothing),
 // later work (a code change, a picture pass) adds steps to the current one.
 // Times are milliseconds from the timeline's start. A step may hold a log of
 // what it did (log(), work-log.mjs: each page of a picture pass), asked for
 // by itself (timelineRows), since every snapshot carries the timeline. Past
 // MAX_STEPS the oldest go, after those the garden began with
 const MAX_STEPS = 120, FIRST_STEPS = 30;
-export function newTimeline(kind = "start", { fresh = true } = {}) {
-  return { run: `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`, kind, fresh, at: Date.now(), t0: performance.now(), steps: [] };
+export function newTimeline(kind = "start") {
+  return { run: `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`, kind, at: Date.now(), t0: performance.now(), steps: [] };
 }
 export function timelineStep(tl, id, label, { detail = null, mark = false, onChange = () => {} } = {}) {
   const start = performance.now() - tl.t0;
@@ -100,7 +103,7 @@ export function timelineStep(tl, id, label, { detail = null, mark = false, onCha
     log(max) { const log = createWorkLog({ max, t0: tl.t0, at: tl.at }); Object.defineProperty(s, "log", { value: log }); return log; },
   };
 }
-export const timelineView = (tl) => ({ run: tl.run, kind: tl.kind, fresh: tl.fresh, at: tl.at, now: performance.now() - tl.t0, steps: tl.steps.map((s) => ({ ...s })) });
+export const timelineView = (tl) => ({ run: tl.run, kind: tl.kind, at: tl.at, now: performance.now() - tl.t0, steps: tl.steps.map((s) => ({ ...s })) });
 // What each step that keeps a log did, by the step's n
 export const timelineRows = (tl) => ({ run: tl.run, steps: Object.fromEntries(tl.steps.filter((s) => s.log).map((s) => [s.n, s.log.view()])) });
 
@@ -110,7 +113,7 @@ export function createGarden({
   sessionsPollMs = SESSIONS_POLL_MS, timings = false,
   // The history of changes, kept in the output folder; prompts: read Claude
   // Code's transcripts for it (never in a builder's preview)
-  behavior: showBehavior = true, history: keepHistory = true, prompts: readTranscripts = process.env.VIBEGARDEN_PROMPTS !== "0", historyPollMs = HISTORY_POLL_MS,
+  logic: showLogic = true, history: keepHistory = true, prompts: readTranscripts = process.env.VIBEGARDEN_PROMPTS !== "0", historyPollMs = HISTORY_POLL_MS,
 } = {}) {
   repo = resolve(repo);
   let scan = null, paths = null, settings = {}, settingProblems = [], changes = null, appName = null, icon = null;
@@ -137,6 +140,20 @@ export function createGarden({
     borrowedAs = borrowedOf(saved);
     borrowingOff = await borrowOff(repo).catch(() => false);
     journeys = [...configRoles, ...saved.filter((s) => !configRoles.some((c) => c.name === s.name)).map(({ name }) => ({ name }))];
+  }
+  // How signed-in pages can be sketched with nobody signed in, for the code
+  // as it was last read (src/stand-in-plan.mjs). The dev server's part is
+  // this process's own, so a garden beside the app has none
+  let standIn = null, standInOf = null;
+  async function planned() {
+    const of = scan;
+    if (standInOf === of) return standIn;
+    const made = await planStandIn({ scan: of, state: standInServer(null, { make: false }) }).catch((error) => { log(`stand-in: ${error.message}`, "warn"); return null; });
+    if (scan !== of) return standIn;
+    [standIn, standInOf] = [made, of];
+    if (made?.server) for (const key of Object.keys(made.server.own)) delete made.server.own[key];
+    if (made?.server) Object.assign(made.server.own, made.own);
+    return standIn;
   }
   // Pictures asked for again, taken first in the next pass
   const first = new Set();
@@ -179,7 +196,7 @@ export function createGarden({
   // and its progress line, shown in the footer once the stages are done
   let pictures = new Map(), picturing = null, again = false, pictureTimer = null, pictureStage = null, pictureUrl = null, noBrowser = false;
   // Every page that can be pictured has been, once: what waits for the tree
-  // and its leaves may begin (the index of changes, src/change-html.mjs)
+  // and its leaves may begin (the index of changes, src/visual-history.mjs)
   let leafed = false;
   // The pages a journey opened at some time, by pictureKey: kept apart from
   // the pictures, since a page taken again loses its entry first
@@ -237,23 +254,23 @@ export function createGarden({
     if (firstCommitDate) graph.firstCommitDate = firstCommitDate;
     if (history?.changes.length) graph.changes = historyForViewer();
   }
-  let behaviorSettings = null, behaviorHistory = null, behaviorApp = null, behaviorChanges = null;
+  let logicSettings = null, logicHistory = null, logicApp = null, logicChanges = null;
   function historyForViewer() {
-    const scenarios = showBehavior && settings.behavior;
+    const scenarios = showLogic && settings.behavior;
     if (!scenarios?.length) return changesForGraph(history);
     const app = scan?.app || null;
-    if (behaviorHistory !== history || behaviorSettings !== scenarios || behaviorApp !== app) {
-      [behaviorHistory, behaviorSettings, behaviorApp] = [history, scenarios, app];
+    if (logicHistory !== history || logicSettings !== scenarios || logicApp !== app) {
+      [logicHistory, logicSettings, logicApp] = [history, scenarios, app];
       const publicChanges = changesForGraph(history);
-      behaviorChanges = publicChanges.map((view, i) => {
+      logicChanges = publicChanges.map((view, i) => {
         const entry = history.changes[i];
-        const found = scenarios.filter((scenario) => matchesBehavior(entry, scenario, app));
-        return found.length ? { ...view, behavior: found.map((scenario) => ({
-          id: scenario.id, title: scenario.title, key: behaviorKey([entry.recipe ?? null, scenario]),
+        const found = scenarios.filter((scenario) => matchesLogic(entry, scenario, app));
+        return found.length ? { ...view, logic: found.map((scenario) => ({
+          id: scenario.id, title: scenario.title, key: logicKey([entry.recipe ?? null, scenario]),
         })) } : view;
       });
     }
-    return behaviorChanges;
+    return logicChanges;
   }
   // What the picture browser runs with: a bad value is dropped, logged, and
   // carried on the graph for the summary and the footer
@@ -366,7 +383,7 @@ export function createGarden({
   // vibegarden signin in a terminal, a lab reset, a sign-in removed by hand:
   // picked up within a second, as one the garden's own Sign in saved is.
   // What the folder holds, by name and time, is all that is compared
-  let sessionsTimer = null, sessionsSeen = null, sessionsLooking = false, signinEpoch = 0;
+  let sessionsTimer = null, sessionsSeen = null, sessionsLooking = false, signinEpoch = 0, signingOut = false;
   async function sessionsPrint() {
     const dir = sessionsDir(repo);
     // A sign-in being written or checked (.tmp, .check) isn't one yet
@@ -375,7 +392,7 @@ export function createGarden({
     return names.map((n, i) => `${n}@${times[i]}`).join("|");
   }
   async function lookAtSessions() {
-    if (sessionsLooking || closed) return;
+    if (sessionsLooking || signingOut || closed) return;
     sessionsLooking = true;
     try {
       const print = await sessionsPrint();
@@ -422,7 +439,7 @@ export function createGarden({
   }
   async function runPictures() {
     pictureTimer = null;
-    if (closed || !graph) return;
+    if (closed || !graph || signingOut) return;
     if (picturing) { again = true; return; }
     const gen = generation, tl = timeline, gone = () => closed || gen !== generation;
     holding?.done();
@@ -433,7 +450,7 @@ export function createGarden({
     // during it (Member, once a visitor is sent to sign in) is sketched in
     // one more pass, and a page just tried never makes another
     const sketchTried = new Set();
-    const moreSketches = () => !!scan?.standIn && sketching && !!graph && wantedSketches(graph, pictures).some((t) => t.url && !sketchTried.has(sketchKey(t.role, t.path)));
+    const moreSketches = () => !!standIn?.possible && sketching && !!graph && wantedSketches(graph, pictures, { by: standIn.by }).some((t) => t.url && !sketchTried.has(sketchKey(t.role, t.path)));
     picturing = (async () => {
       const baseUrl = await appAddress();
       if (!baseUrl) return;
@@ -452,7 +469,9 @@ export function createGarden({
       const asked = (t) => Number(!first.has(pictureKey(t.role, t.path)));
       // Sketches of the pages of a journey that needs a sign-in, after
       // every real picture (src/stand-in.mjs)
-      const sketches = scan?.standIn && sketching ? wantedSketches(graph, pictures) : [];
+      if (sketching && graph.roles.some((r) => r.name !== "guest" && needsSignin(r))) await planned();
+      if (gone()) return;
+      const sketches = standIn?.possible && sketching ? wantedSketches(graph, pictures, { by: standIn.by }) : [];
       const targets = [...wanted.sort((a, b) => asked(a) - asked(b)).map((t) => ({ ...t, wait: !stillPages.has(t.path) })), ...sketches];
       for (const t of sketches) sketchTried.add(sketchKey(t.role, t.path));
       first.clear();
@@ -487,7 +506,7 @@ export function createGarden({
       const takingNow = (done, total) => ({ page: [...inFlight.values()].at(-1) ?? null, pages: [...inFlight.values()], done, total });
       await takePictures({
         baseUrl, targets, out, root: scan?.app ? [repo, join(repo, scan.app)] : repo, settings, sessions, borrowed: [...borrowedAs], routes: scan?.routes ?? [],
-        standIn: sketches.length ? scan.standIn : null, journeys: graph.roles.map((r) => r.name), log: pages,
+        standIn: sketches.length ? standIn : null, journeys: graph.roles.map((r) => r.name), log: pages,
         stopped: () => gone() || outdated(),
         onTaking: ({ role, path, tab = role }) => {
           if (gone()) return;
@@ -610,7 +629,7 @@ export function createGarden({
       while (queued && !closed) {
         const work = queued;
         queued = null;
-        const tl = timeline, gen = generation;
+        const tl = timeline, gen = generation, allowed = [];
         const what = [work.code && "code", work.settings && "browser settings"].filter(Boolean).join(", ");
         const update = step(tl, "update", `Changed: ${what}`, { detail: work.files.slice(0, 3).join(", ") });
         const parts = timings ? update.log() : null;
@@ -621,12 +640,16 @@ export function createGarden({
           for (const [key, p] of pictures) if (p.status === "failed") stale.add(key);
         }
         await readSettings(parts);
+        // A request the guard dropped from a page may be let through now
+        const read = work.settings && readMatcher(settings.reads);
+        for (const [key, p] of read ? pictures : []) if (p.dropped?.some((d) => { const [method, path] = d.split(" "); return path.startsWith("/") && read(method, path); })) allowed.push(key);
         // A reset meanwhile grows its own garden
         if (gen !== generation) { update.done("dropped: a reset began"); break; }
         await timed(parts, "draw", "Building the graph", async () => build());
         if (gen !== generation) { update.done("dropped: a reset began"); break; }
         update.done(`${work.files.slice(0, 3).join(", ")}${work.files.length > 3 ? ` and ${work.files.length - 3} more` : ""}: garden read again`);
         publish();
+        if (allowed.length) retakePages(allowed);
         if (work.code) { schedulePictures(pictureDelayMs); readHistory(); }
       }
       return graph;
@@ -637,14 +660,13 @@ export function createGarden({
 
   // Ends the work under way: the picture pass stops between pages, a file
   // update finishes. Timed on tl when there was something to wait for
-  // history: wait for the history being built too, before the output folder
-  // is cleared (a reset); a picture retake leaves it alone
-  async function settle(tl, { history: wait = false } = {}) {
+  // (the history being read included: the output folder may be cleared next)
+  async function settle(tl) {
     clearTimeout(pictureTimer);
     pictureTimer = null;
     queued = null;
     again = false;
-    const building = wait ? historyRun : null;
+    const building = historyRun;
     if (!picturing && !running && !building) return;
     const waiting = step(tl, "stop", "Stopping the work under way", { detail: [picturing && "a picture pass", running && "a file update", building && "the history"].filter(Boolean).join(", ") });
     await Promise.allSettled([picturing, running, building]);
@@ -654,7 +676,7 @@ export function createGarden({
   // Working on Vibegarden: the garden grows again from nothing, as when the
   // dev server started, on a new timeline. clean(step) runs in between, with
   // nothing else running, to remove what the garden saved (dev-tools.mjs)
-  async function reset({ kind = "restart", clean = null } = {}) {
+  async function reset({ kind = "all", clean = null } = {}) {
     if (closed) return graph;
     generation++;
     leafed = false;
@@ -664,7 +686,7 @@ export function createGarden({
     graph = null;
     stage = STAGES.code;
     const tl = timeline = newTimeline(kind);
-    await settle(tl, { history: true });
+    await settle(tl);
     if (clean) await clean((id, label, opts) => step(tl, id, label, opts));
     scan = paths = changes = graph = history = firstCommitDate = null;
     settings = {};
@@ -674,30 +696,14 @@ export function createGarden({
     guessesTried.clear();
     openedOnce.clear();
     stale.clear();
+    // The sign-ins may have gone with it
+    sessionsSeen = null;
     pictureStage = null;
     noBrowser = false;
     started = start(tl);
     // The pages aren't read yet: an empty snapshot says so (stage, no graph)
     publish();
     return started;
-  }
-  // The pictures alone, taken again from nothing on a timeline of their own;
-  // the tree stays. clean(step) removes the saved ones first
-  async function retakePictures({ clean = null } = {}) {
-    if (closed) return;
-    await started;
-    generation++;
-    const tl = timeline = newTimeline("pictures", { fresh: false });
-    log("retaking the pictures");
-    await settle(tl);
-    if (clean) await clean((id, label, opts) => step(tl, id, label, opts));
-    pictures = new Map();
-    openedOnce.clear();
-    pictureStage = null;
-    noBrowser = false;
-    build();
-    publish();
-    schedulePictures(0);
   }
 
   // The pages keyed (pictureKey) taken again, first, in the next pass: their
@@ -736,6 +742,36 @@ export function createGarden({
     log(`signed in: ${graph.roles.map((r) => r.name).join(", ")}`);
     for (const heard of signinHeard) heard();
     if (!retakePages(broken)) { publish(); schedulePictures(0); }
+  }
+
+  // Working on Vibegarden: every sign-in forgotten, by clean(), with no
+  // picture being taken; and with them what was seen signed in, the pictures
+  // and sketches of every user but Visitor. The tree and Visitor's stay
+  async function signedOut(clean) {
+    if (closed) return null;
+    signingOut = true;
+    let result;
+    try {
+      signinEpoch++;
+      await started;
+      while (picturing) await picturing;
+      result = await clean();
+      const gone = [...pictures].filter(([, p]) => p.role !== "guest");
+      for (const [key] of gone) pictures.delete(key);
+      for (const key of [...openedOnce]) if (!key.startsWith("guest ")) openedOnce.delete(key);
+      if (out && gone.length) {
+        await writePictures(out, new Map(pictures));
+        for (const [, p] of gone) await dropShots(out, p, null);
+      }
+      if (sessionsTimer) sessionsSeen = await sessionsPrint().catch(() => sessionsSeen);
+      await readJourneys();
+    } finally { signingOut = false; }
+    log("sign-ins forgotten");
+    build();
+    publish();
+    for (const heard of signinHeard) heard();
+    schedulePictures(0);
+    return result;
   }
 
   // ---- Addresses from the person's own browsing ----
@@ -777,8 +813,9 @@ export function createGarden({
     seenPath,
     retakePages,
     signedIn,
+    signedOut,
     // fn runs each time a sign-in was saved, for what else waits on one
-    // (the historical pages, src/change-html.mjs)
+    // (the historical pages, src/visual-history.mjs)
     onSignedIn(fn) { signinHeard.add(fn); },
     changed,
     subscribe(fn) {
@@ -800,7 +837,6 @@ export function createGarden({
     // is judged by ({ who, paths }), or null (borrowAim in pictures.mjs)
     borrowAim: (who = null) => (graph && !closed ? borrowAim(graph, pictures, who) : null),
     reset,
-    retakePictures,
     // The picture browser was made ready after the garden began (the
     // person's own command installed it): a garden that found none takes
     // its pictures now
@@ -817,6 +853,10 @@ export function createGarden({
     // The picture pass under way, for tests and hosts that wait on it
     get picturing() { return picturing; },
     get leafed() { return leafed; },
+    // How its signed-in pages are sketched, or why they can't be
+    standIn: () => (scan?.ctx ? planned() : Promise.resolve(null)),
+    // What each page showed, by pictureKey and sketchKey, for the Dev panel
+    get pictures() { return pictures; },
     get graph() { return graph; },
     get stage() { return shownStage(); },
     get state() { return { scan, settings, paths, lastChanges: changes?.pages, behindChanges: changes?.behind, sharedChanges: changes?.shared, addresses: new Map(addresses) }; },

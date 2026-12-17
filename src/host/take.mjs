@@ -37,23 +37,33 @@
 // Spec: docs/specs/2026-12-13-sign-in-tape-design.md
 import { randomBytes } from "node:crypto";
 import { optionalImport } from "../optional.mjs";
-import { borrowOff, borrowedState, dropBorrowed, opensWith, saveBorrowed, savedPrint, setBorrowOff, signinPrint } from "../signin.mjs";
+import { roleUser } from "../journeys.mjs";
+import { NO_SIGNIN_LOG } from "../signin-report.mjs";
+import { borrowOff, borrowedState, dropBorrowed, opensWith, saveBorrowed, savedPrint, setBorrowOff, signinPrint, whose } from "../signin.mjs";
 
 export const TAKE_HEADER = "x-vibegarden-take";
 export const TAKE_MAX = 1024 * 1024;
 const NAME = /^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$/;
 const MAX_KEYS = 500;
 
-async function opensInBrowser(state, hrefs, settings) {
+async function opensInBrowser(state, hrefs, settings, onTry) {
   const { chromium } = await optionalImport("playwright");
-  return opensWith(chromium, state, hrefs, { renewals: false, settings });
+  return opensWith(chromium, state, hrefs, { renewals: false, settings, onTry });
 }
+// What a browser handed over, by name alone
+const heldIn = (state) => {
+  const names = [...state.cookies.map((c) => c.name), ...state.origins.flatMap((o) => o.localStorage.map((e) => e.name))];
+  return `it holds ${names.slice(0, 4).join(", ")}${names.length > 4 ? ` and ${names.length - 4} more` : ""}`;
+};
 
-export function createTake({ repo, garden, opens = opensInBrowser } = {}) {
+// log: each try and how it came out (src/signin-report.mjs)
+export function createTake({ repo, garden, opens = opensInBrowser, log = NO_SIGNIN_LOG } = {}) {
   const token = randomBytes(16).toString("hex");
-  // The prints that didn't get in, newest last, and the check under way
-  const refused = [];
+  // The prints that didn't get in for a user, newest last, each with the
+  // one it was instead ({ is }), and the check under way
+  let refused = new Map(), forgotten = 0;
   let checking = null;
+  const refuse = (judged, more = {}) => { refused.set(judged, more); if (refused.size > 20) refused.delete(refused.keys().next().value); };
   const no = (extra = {}) => ({ status: 200, body: { ok: true, took: false, ...extra } });
 
   async function take({ storage = {}, seen = [], use = false, again = false, who = null }, { cookie = "" }) {
@@ -61,15 +71,16 @@ export function createTake({ repo, garden, opens = opensInBrowser } = {}) {
     if (!storage || typeof storage !== "object" || Array.isArray(storage) || !Array.isArray(seen)) return { status: 400, body: { ok: false } };
     const entries = Object.entries(storage);
     if (entries.length > MAX_KEYS || !entries.every(([, v]) => typeof v === "string") || seen.length > MAX_KEYS || !seen.every((n) => typeof n === "string")) return { status: 400, body: { ok: false } };
-    if (use !== true && await borrowOff(repo)) return no({ off: true });
     // Another user than the first: asked for by name, or already a copy
     const roles = garden.graph?.roles ?? [], first = roles.find((r) => r.kind !== "context" && r.name !== "guest")?.name;
+    const asked = who ?? first, wanted = roles.find((r) => r.name === asked)?.signin !== "ok";
+    if (use !== true && await borrowOff(repo)) { if (asked && wanted) log.say(asked, "browser", "off", "turned off", "someone chose not to use this browser's sign-in"); return no({ off: true }); }
     if (who && who !== first && use !== true && !roles.find((r) => r.name === who)?.borrowed) return no();
     const aim = garden.borrowAim?.(who);
     const app = aim && await garden.appAddress?.();
-    if (!app) return no();
+    if (!app) { if (asked && wanted) log.say(asked, "browser", "off", aim ? "the app isn't answering" : "no page to judge it by", aim ? null : "no page has stopped a visitor at a sign-in yet"); return no(); }
     const state = borrowedState({ app, cookie, seen, storage });
-    if (!state.cookies.length && !state.origins.length) return no();
+    if (!state.cookies.length && !state.origins.length) { if (wanted) log.say(aim.who, "browser", "no", "none here", "this browser keeps nothing for the app"); return no(); }
     const print = signinPrint(state, app);
     // The copy the garden already holds: nothing to do while it gets in
     const role = garden.graph?.roles?.find((r) => r.name === aim.who);
@@ -77,19 +88,36 @@ export function createTake({ repo, garden, opens = opensInBrowser } = {}) {
     // Refused once by these pages: judged again only by others, as the
     // garden finds more pages a visitor is stopped at
     const judged = `${print} ${aim.paths.join(" ")}`;
-    if (again !== true && refused.includes(judged)) return no({ who: aim.who });
+    if (again !== true && refused.has(judged)) return no({ who: aim.who, ...refused.get(judged) });
     if (checking) return { status: 409, body: { ok: false, busy: true } };
     const hrefs = aim.paths.map((p) => new URL(p, app).href);
+    const began = forgotten, tried = [], attempt = log.begin(aim.who, "browser", `opening ${aim.paths.join(", ")}`);
     checking = (async () => {
-      if (!(await opens(state, hrefs, garden.state?.settings ?? {}).catch(() => false))) {
-        if (!refused.includes(judged)) refused.push(judged);
-        if (refused.length > 20) refused.shift();
+      const opened = await opens(state, hrefs, garden.state?.settings ?? {}, (t) => tried.push(t)).catch((error) => { tried.push({ path: "the browser", why: String(error?.message ?? error).split("\n")[0] }); return false; });
+      // Forgotten while it was judged: it isn't kept after all
+      if (began !== forgotten) { attempt.done("off", "forgotten", "the sign-ins were reset while it was tried"); return no(); }
+      if (!opened) {
+        attempt.done("no", "didn't get in", [...tried.map((t) => `${t.path}: ${t.why}`), heldIn(state)].join("; "));
+        refuse(judged);
         return no({ who: aim.who });
       }
-      await saveBorrowed(repo, aim.who, state);
+      // Whose it is, where the app says: kept for that user, not for the
+      // one it was asked for
+      const people = garden.state?.scan?.roles ?? [], is = await whose(state, app, people), holder = is && people.some((r) => r.name === aim.who && r.fields) && roles.find((r) => r.name === is);
+      if (began !== forgotten) { attempt.done("off", "forgotten", "the sign-ins were reset while it was tried"); return no(); }
+      const keeper = holder && holder.name !== aim.who ? holder.name : aim.who;
+      if (keeper !== aim.who) {
+        attempt.done("no", `is a ${roleUser(holder)}'s`, "kept for that user instead");
+        // Not judged again for this user: offered every few seconds, it
+        // would have that one's pages taken again each time
+        refuse(judged, { is: keeper });
+        if (holder.signin === "ok" && !holder.borrowed) return no({ who: aim.who, is: keeper });
+        log.say(keeper, "browser", "in", "got in", `the app says this browser's sign-in is a ${roleUser(holder)}'s`);
+      } else attempt.done("in", "got in", [tried.length ? `opened ${tried.at(-1).path}` : null, is ? "the app says it is theirs" : null].filter(Boolean).join("; ") || null);
+      await saveBorrowed(repo, keeper, state);
       if (use === true) await setBorrowOff(repo, false);
       await garden.signedIn?.();
-      return { status: 200, body: { ok: true, took: true, who: aim.who } };
+      return { status: 200, body: { ok: true, took: true, who: keeper, ...(keeper !== aim.who ? { is: keeper } : {}) } };
     })().finally(() => { checking = null; });
     return checking;
   }
@@ -123,6 +151,9 @@ export function createTake({ repo, garden, opens = opensInBrowser } = {}) {
 
   return {
     token, respond,
+    // The sign-ins were reset: one being judged isn't kept, and one refused
+    // before is judged afresh
+    forget() { forgotten++; refused = new Map(); },
     // For tests and hosts that wait on it
     get checking() { return checking; },
   };

@@ -4,7 +4,7 @@
 import { execFileSync } from "node:child_process";
 import { chmod, readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { createChangeHtml } from "../../src/change-html.mjs";
+import { createVisualHistory } from "../../src/visual-history.mjs";
 import { tempFolder } from "./folder.mjs";
 
 export const VITE = `#!/usr/bin/env node
@@ -30,7 +30,7 @@ else document.body.innerHTML = "<h1>${heading}</h1><p>" + (user ? user.email : "
 `;
 
 export async function site(t, before, after, options = () => ({})) {
-  const repo = await tempFolder(t, "change-html", {
+  const repo = await tempFolder(t, "visual", {
     "package.json": { scripts: { dev: "vite" }, devDependencies: { vite: "5" } },
     ".gitignore": "node_modules\n",
     "index.html": '<!doctype html><body><script type="module" src="/src/main.js"></script></body>',
@@ -41,9 +41,9 @@ export async function site(t, before, after, options = () => ({})) {
   git("init", "-q"); git("add", "."); git("commit", "-qm", "Before");
   for (const [file, text] of Object.entries(after)) await writeFile(join(repo, file), text);
   git("add", "."); git("commit", "-qm", "After");
-  const out = await tempFolder(t, "change-html-out", {});
+  const out = await tempFolder(t, "visual-out", {});
   const entry = { id: "c", at: "2026-01-01T00:00:00Z", recipe: { commit: git("rev-parse", "HEAD") }, byPage: { "/": [], "/account": [], "/orders": [] } };
-  const api = createChangeHtml({ repo, out, history: async () => ({ changes: [entry] }), ...options(() => api) });
+  const api = createVisualHistory({ repo, out, history: async () => ({ changes: [entry] }), ...options(() => api) });
   t.after(() => api.close());
   const graph = { nodes: [], roles: [{ name: "guest" }, { name: "member" }] };
   const open = async (path, role) => (await api.compare({ header: api.token, search: new URLSearchParams({ id: "c", path, role }), graph })).body;

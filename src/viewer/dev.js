@@ -3,40 +3,47 @@
 // checkout of the repository (devToolsOn in src/host/dev.mjs), off by
 // default, the lab included. A floating bubble at the bottom right, or
 // Shift+D, grows into a terminal-like panel for debugging the whole experience: each stage's
-// timing as a live waterfall (reading the code, the pictures at each size,
-// the history index), each step open to what it did: a page of a picture
-// pass, a version and a page of the before and after index, a behaviour
-// example, every one with its phases and why the long ones were long
-// (src/work-log.mjs, asked for while the panel is open). Actions under it: start from zero (the output
-// folder removed, the garden grown from the code as on a first run),
-// restart, retake pictures, the lab's history index, the whole lab reset.
-// A reset blanks the tree, and the new run's first graph grows from the
-// ground as on a first visit. Never in a saved file or for a vibecoder, so
-// its words are a developer's and stay out of the Words people see table.
+// timing as a live waterfall (reading the code, the pictures at each size),
+// each step open to what it did: a page of a picture pass, and the history in
+// its two parts, visual (each version and page of it) and logic (each
+// example), every one with its phases and why the long ones were long
+// (src/work-log.mjs, asked for while the panel is open). Apart from those, at
+// the right, lunox: what the app is built on, who uses it, and how the garden
+// got in as each of them, try by try (src/app-profile.mjs,
+// src/signin-report.mjs). Under it, Reset Vibegarden: all of it (the output
+// folder and the sign-ins removed, everything grown as on a first run), the
+// tree with its pictures, or the history; and at the right the sign-ins alone. Visual and logic
+// are reset together: one pass over the same changes builds both, the second
+// waiting on the first. A reset of the tree blanks it, and the new run's first
+// graph grows from the ground as on a first visit. Never in a saved file or
+// for a vibecoder, so its words are a developer's and stay out of the Words
+// people see table.
 const DEV_KEYS = { open: "vibegarden:dev-panel", tab: "vibegarden:dev-tab" };
 const DEV_TABS = [
-  { id: "garden", label: "garden" },
-  { id: "compare", label: "before and after" },
-  { id: "behavior", label: "behaviour" },
-  { id: "lab", label: "lab" },
+  { id: "tree", label: "tree" },
+  { id: "history", label: "history" },
+  { id: "lunox", label: "lunox", end: true },
+];
+// The history's two parts, each said on its own
+const DEV_HISTORY = [
+  { id: "visual", label: "visual", what: "over versions and pages, some side by side", none: "No version has been opened since this garden began. What was kept from before is shown without one." },
+  { id: "logic", label: "logic", what: "over versions and examples, some side by side", none: "No example has been run since this garden began." },
 ];
 // Whose time a phase was, by its kind
 const DEV_PHASES = { app: "the app answering", wait: "held on purpose", work: "Vibegarden's own work" };
 const DEV_ACTIONS = [
-  { id: "zero", icon: "sprout", label: "start from zero", wipes: true, what: "Remove ~/.vibegarden/<app> (pictures, the history of changes and its copy of the prompts, the saved garden; sign-ins stay), then grow the garden and its history from the code, git and the prompts as on a first run" },
-  { id: "restart", icon: "restart", label: "restart", what: "Grow it again from the code, keeping what it saved: a dev server restart" },
-  { id: "pictures", icon: "camera", label: "retake pictures", what: "Remove the garden's own pictures and take every page again at all three sizes; the tree stays" },
-  { id: "history", icon: "history", label: "rebuild history", lab: true, what: "The lab's history index from nothing: its second clone and its answer removed, every commit read again" },
-  { id: "lab", icon: "flask", label: "reset lab", lab: true, wipes: true, what: "npm run lab -- reset: the app back to its pinned commit, output and sign-ins removed, the app restarted" },
+  { id: "all", icon: "restart", label: "all", wipes: true, what: "As if Vibegarden had never run on this app: remove ~/.vibegarden/<app> (the pictures, the visual and logic history, the copy of the prompts) and every saved sign-in, then grow all of it again" },
+  { id: "tree", icon: "sprout", label: "tree", what: "Remove the garden's own pictures, then grow the tree from the code and take every page again; the history stays" },
+  { id: "history", icon: "history", label: "history", what: "Remove the visual and logic history, then build both again from every change; the tree, the copy of the prompts and the outcomes you kept stay" },
+  { id: "auth", icon: "key", label: "auth", end: true, what: "Forget every saved sign-in of this app's, the sign-in window's own Chrome profile, and what was seen signed in, then try again from none. This browser's own sign-in isn't touched, so it may be taken again" },
 ];
-const DEV_KINDS = { zero: "from zero", pictures: "pictures", restart: "restart", start: "start", history: "history" };
+const DEV_KINDS = { all: "all reset", tree: "tree reset", start: "start" };
 // The panel's icons, 16 px on a 24 grid, drawn in the text's colour
 const DEV_ICONS = {
   sprout: '<path d="M12 21v-9"/><path d="M12 12c0-4 3-6.5 7.5-6.5 0 4.5-3 6.5-7.5 6.5Z" fill="currentColor" fill-opacity=".28"/><path d="M12 14.5C12 11 9.5 9 5 9c0 3.5 2.5 5.5 7 5.5Z" fill="currentColor" fill-opacity=".28"/><path d="M7 21h10"/>',
   restart: '<path d="M20 12a8 8 0 1 1-2.4-5.7"/><path d="M20 4v4.5h-4.5"/>',
-  camera: '<path d="M4 8.5A1.5 1.5 0 0 1 5.5 7h2l1.6-2.2h5.8L16.5 7h2A1.5 1.5 0 0 1 20 8.5v9a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 17.5Z"/><circle cx="12" cy="13" r="3.4" fill="currentColor" fill-opacity=".28"/>',
   history: '<path d="M3.5 12a8.5 8.5 0 1 0 2.6-6.1"/><path d="M3.5 4v4h4"/><path d="M12 8v4.3l2.8 1.8"/>',
-  flask: '<path d="M9.5 3.5h5"/><path d="M10.5 3.5v5.2L5.2 18a1.8 1.8 0 0 0 1.6 2.6h10.4a1.8 1.8 0 0 0 1.6-2.6l-5.3-9.3V3.5"/><path d="M7.4 15h9.2l1.7 3.2a.9.9 0 0 1-.8 1.4H6.5a.9.9 0 0 1-.8-1.4Z" fill="currentColor" stroke="none" fill-opacity=".45"/>',
+  key: '<circle cx="8" cy="15.5" r="4"/><path d="m11 12.5 8.5-8.5M16 7.5l3 3M13.5 10l2 2"/>',
   copy: '<rect x="8.5" y="8.5" width="11" height="11" rx="2"/><path d="M15.5 8.5V6.5a2 2 0 0 0-2-2h-7a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h2"/>',
   check: '<path d="m5 12.5 4.5 4.5L19 7.5"/>',
   close: '<path d="m6.5 6.5 11 11M17.5 6.5l-11 11"/>',
@@ -51,12 +58,13 @@ function devIcon(name, size = 16) {
 
 // Everything the panel knows, in one place
 const dev = {
-  run: null, waiting: false, // the timeline's run; a new fresh run blanks the tree until its first graph
-  timeline: null, tasks: null, got: 0, // from the last snapshot, and when it came (performance.now)
+  run: null, waiting: false, // the timeline's run; a new run blanks the tree until its first graph
+  timeline: null, got: 0, // from the last snapshot, and when it came (performance.now)
   state: null, busy: null, note: "", // the output folder, an action under way, and its answer
-  indexing: false, // the before and after index is under way
+  indexing: false, // the visual history is under way
   work: null, workPrint: null, workGot: 0, asking: false, // what each step did, as last drawn, when it came, and a question for it out
-  tab: "garden", opened: new Map(), // the tab shown, and the rows opened or closed by hand
+  app: null, appPrint: null, askingApp: false, // the app and its users, for lunox, asked for while it is shown
+  tab: "tree", opened: new Map(), // the tab shown, and the rows opened or closed by hand
   held: false, // a press under way in the view: it isn't redrawn under the pointer
   tick: null, poll: null,
   ui: null, // the panel's parts, once built
@@ -82,26 +90,26 @@ async function devFetch(action, method = "POST") {
 }
 
 // ---- From live.js
-// Each snapshot's timelines; a new fresh run blanks the tree
+// Each snapshot's timeline; a new run blanks the tree
 function devReceive(snapshot) {
   if (!LIVE?.devTools) return;
   if (Object.hasOwn(snapshot, "history")) { dev.indexing = !!snapshot.history; devDot(); }
   if (!snapshot.timeline) return;
   if (snapshot.devToken) LIVE.devTools.token = snapshot.devToken; // a restarted host has a new one
   const tl = snapshot.timeline;
-  if (dev.run && tl.run !== dev.run && tl.fresh) {
+  if (dev.run && tl.run !== dev.run) {
     dev.waiting = true;
     stage.classList.add("dev-blank");
     // An open page goes with the tree it was on, and its history with it
     if (mode === "replay") toTree();
     clearChanges();
   }
-  Object.assign(dev, { run: tl.run, timeline: tl, tasks: snapshot.tasks ?? null, got: performance.now() });
+  Object.assign(dev, { run: tl.run, timeline: tl, got: performance.now() });
   devDot();
   devRender();
 }
 // The closed bubble shows a run under way with a dot
-function devDot() { dev.ui?.button.classList.toggle("running", dev.indexing || devRunning(dev.timeline) || devRunning(dev.tasks)); }
+function devDot() { dev.ui?.button.classList.toggle("running", dev.indexing || devRunning(dev.timeline)); }
 const devWantsGraph = () => dev.waiting;
 // The first graph of a new run: drawn as a first visit draws it
 function devFreshGraph(next) {
@@ -138,7 +146,8 @@ function devSetOpen(open) {
   devAskWork();
   // What was done every second, the folder, which takes a walk, every third
   let n = 0;
-  dev.poll = setInterval(() => { devAskWork(); if (++n % 3 === 0) devRefresh(); }, 1000);
+  devAskApp();
+  dev.poll = setInterval(() => { devAskWork(); devAskApp(); if (++n % 3 === 0) devRefresh(); }, 1000);
 }
 async function devAskWork() {
   if (dev.asking) return;
@@ -155,6 +164,17 @@ async function devAskWork() {
   } catch {} finally { dev.asking = false; }
   if (news) devRender();
 }
+async function devAskApp() {
+  if (dev.askingApp || dev.tab !== "lunox") return;
+  dev.askingApp = true;
+  let news = false;
+  try {
+    const said = await devFetch("app", "GET");
+    const print = JSON.stringify(said);
+    if (said.ok && print !== dev.appPrint) { news = true; Object.assign(dev, { app: said, appPrint: print }); }
+  } catch {} finally { dev.askingApp = false; }
+  if (news) devRender();
+}
 async function devRefresh() {
   try { dev.state = await devFetch("state", "GET"); } catch { dev.state = null; }
   devRender({ timings: false });
@@ -166,11 +186,11 @@ async function devAct(action) {
     const r = await devFetch(action);
     dev.note = r.message ?? (r.ok ? "" : "That didn't work.");
   } catch (error) {
-    // The lab reset restarts this server: the stream reconnects by itself
-    dev.note = action === "lab" ? "Resetting the lab: the app restarts, and this page picks it up again." : `That didn't work: ${error.message}`;
+    dev.note = `That didn't work: ${error.message}`;
   }
   dev.busy = null;
   devRefresh();
+  devAskApp();
 }
 // ---- Small parts
 function devButton(label, onClick, { cls = "dev-btn", icon } = {}) {
@@ -224,10 +244,9 @@ function devWorkText(title, log) {
 }
 const devLogs = () => (dev.work?.garden && dev.work.garden.run === dev.timeline?.run ? dev.work.garden.steps : {});
 const DEV_TEXT = {
-  garden: () => devTimelineText("garden", dev.timeline, devLogs()),
-  compare: () => devWorkText("before and after", dev.work?.compare),
-  behavior: () => devWorkText("behaviour", dev.work?.behavior),
-  lab: () => devTimelineText("lab", dev.tasks),
+  tree: () => devTimelineText("tree", dev.timeline, devLogs()),
+  history: () => DEV_HISTORY.flatMap(({ id, label }, i) => [...(i ? [""] : []), ...devWorkText(label, dev.work?.[id])]),
+  lunox: () => devLunoxText(),
 };
 // Ticks for a span: about four, on round numbers
 function devTicks(span) {
@@ -367,9 +386,7 @@ function devKpiRow(cells) {
   return kpi;
 }
 // The moments that matter most, large: when the tree was drawn, when every
-// picture was taken, and how long it all took. A run that only retakes
-// pictures has no tree to time
-const DEV_KPIS = { pictures: ["pictures", "total"], history: ["total"] };
+// picture was taken, and how long it all took
 function devKpis(tl, all) {
   const at = (id) => tl.steps.find((s) => s.id === id)?.start;
   const running = all.some((s) => s.end === null);
@@ -377,20 +394,20 @@ function devKpis(tl, all) {
     tree: at("tree"), pictures: at("pictures-done") ?? at("pictures-none"),
     total: running ? devNow(tl) : Math.max(0, ...all.map((s) => s.end ?? s.start)),
   };
-  return devKpiRow((DEV_KPIS[tl.kind] ?? ["tree", "pictures", "total"]).map((name) => {
+  return devKpiRow(["tree", "pictures", "total"].map((name) => {
     const ms = value[name], live = name === "total" && running;
     return { name, live, waiting: ms == null, value: ms == null ? "…" : `${devDur(ms)}${live ? "…" : ""}` };
   }));
 }
-// The garden growing, then what came later, newest first
-function devGarden() {
+// The tree growing, then what came later, newest first
+function devTree() {
   const tl = dev.timeline;
   if (!tl?.steps.length) return [el("p", "dev-dim", "No timeline yet: it comes with the next snapshot.")];
   const logs = devLogs(), [start, ...later] = devStretches(tl), pass = tl.steps.findLast((s) => s.id === "desktop" && logs[s.n]);
   const name = (title, at) => `${title} · ${devClock(at)}`;
   return [
     devKpis(tl, start), devTotals(pass && logs[pass.n], "over the pages, some side by side"),
-    devWaterfall(name(`garden · ${DEV_KINDS[tl.kind] ?? tl.kind}`, tl.at), tl, start, { total: false, logs }),
+    devWaterfall(name(`tree · ${DEV_KINDS[tl.kind] ?? tl.kind}`, tl.at), tl, start, { total: false, logs }),
     ...later.reverse().map((all) => devWaterfall(name("later", tl.at + all[0].start), tl, all, { logs })),
   ].filter(Boolean);
 }
@@ -415,14 +432,105 @@ function devWorkView(log, { what, none }) {
   parts.push(box);
   return parts;
 }
-const DEV_VIEWS = {
-  garden: devGarden,
-  compare: () => devWorkView(dev.work?.compare, { what: "over versions and pages, some side by side", none: "No version has been opened since this garden began. What was kept from before is shown without one." }),
-  behavior: () => devWorkView(dev.work?.behavior, { what: "over versions and examples, some side by side", none: "No example has been run since this garden began." }),
-  lab: () => devStretches(dev.tasks).reverse().map((all) => devWaterfall(`lab · ${DEV_KINDS[dev.tasks.kind] ?? dev.tasks.kind} · ${devClock(dev.tasks.at + all[0].start)}`, dev.tasks, all)),
-};
-const devTabIs = (id) => (id === "lab" ? !!dev.tasks : true);
-const devTabRuns = (id) => ({ garden: devRunning(dev.timeline), compare: devWorking(dev.work?.compare), behavior: devWorking(dev.work?.behavior), lab: devRunning(dev.tasks) })[id];
+// Its two parts one under the other, each with its name over it
+const devHistory = () => DEV_HISTORY.map(({ id, label, what, none }) => {
+  const part = el("section", "dev-part");
+  part.append(el("h2", "dev-part-name", label), ...devWorkView(dev.work?.[id], { what, none }));
+  return part;
+});
+
+// ---- lunox: the app, its users, and how the garden got in as each
+const DEV_WAYS = { saved: "saved sign-in", browser: "this browser's sign-in", window: "sign-in window", standIn: "stand-in" };
+const DEV_STATES = { in: "in", no: "no", sketch: "sketch", off: "off" };
+const devPages = (u) => (u.pages.sketched && !u.pages.opened ? `${u.pages.sketched} of ${u.pages.all} sketched` : `${u.pages.opened} of ${u.pages.all} pages${u.pages.sketched ? `, ${u.pages.sketched} sketched` : ""}`);
+const devTryWhen = (t) => [t.at ? devClock(t.at) : null, t.end && t.end - t.at >= 100 ? devDur(t.end - t.at) : null, t.n > 1 ? `${t.n} times` : null].filter(Boolean).join(" · ");
+const devMark = (state) => el("i", `dev-mark${state ? ` s-${DEV_STATES[state] ?? "off"}` : ""}`);
+// What stands out, in a sentence
+function devLunoxLead({ users }) {
+  const own = users.filter((u) => u.kind !== "context" && u.who !== "guest"), named = (state) => own.filter((u) => u.state === state).map((u) => u.name);
+  if (!own.length) return "Nobody signs in to this app, as far as its code says.";
+  const and = (list) => (list.length > 1 ? `${list.slice(0, -1).join(", ")} and ${list.at(-1)}` : list[0]);
+  const [got, drawn, none] = [named("in"), named("sketch"), named("no")];
+  return [got.length && `${and(got)}: the real pages.`, drawn.length && `${and(drawn)}: pages drawn by a stand-in.`, none.length && `${and(none)}: nothing to see yet.`].filter(Boolean).join(" ");
+}
+function devBlock(title, end = null) {
+  const box = el("section", "dev-block"), head = el("h3", "dev-h");
+  head.append(el("span", "", title));
+  if (end) head.append(el("span", "dev-h-end", end));
+  box.append(head);
+  return box;
+}
+function devFacts(profile) {
+  const box = devBlock("the app"), list = el("dl", "dev-facts");
+  for (const l of profile.lines) {
+    const value = el("dd", l.value ? "" : "unknown", l.value ?? (l.id === "door" ? "none found" : "not found"));
+    if (l.value && !l.sure) value.append(el("em", "", " named in package.json, use not seen"));
+    if (l.where.length) value.append(el("small", "", l.where.join(", ")));
+    list.append(el("dt", "", l.label), value);
+  }
+  if (profile.problem) box.append(el("p", "dev-dim", `The code couldn't be read: ${profile.problem}`));
+  box.append(list);
+  return box;
+}
+// Who the code tells apart, which the users come from
+function devPeople(people) {
+  if (!people.length) return null;
+  const box = devBlock("who the code tells apart"), list = el("dl", "dev-facts");
+  for (const p of people) { const value = el("dd", "", p.values.join(", ")); value.append(el("small", "", p.where.join(", "))); list.append(el("dt", "", p.name), value); }
+  box.append(list);
+  return box;
+}
+function devTry(t) {
+  const li = el("li", "dev-try"), said = el("span", "dev-try-said");
+  said.append(el("b", "", DEV_WAYS[t.way] ?? t.way), document.createTextNode(` ${t.outcome}`));
+  if (t.why) said.append(el("small", "", t.why));
+  li.append(devMark(t.state), said, el("span", "dev-try-when", devTryWhen(t)));
+  return li;
+}
+function devUser(u) {
+  const key = `user:${u.who}`, has = !!(u.tried.length || u.bare.length || u.missing.length), open = has && devIsRowOpen(key, u.state === "no");
+  const li = el("li", "dev-user"), head = el(has ? "button" : "div", `dev-user-head${has ? " dev-opens" : ""}`);
+  if (has) {
+    head.type = "button";
+    head.dataset.key = key;
+    head.setAttribute("aria-expanded", String(open));
+    head.addEventListener("click", () => { dev.opened.set(key, !open); devRender(); });
+  }
+  head.append(devMark(u.state), el("strong", "", u.name), el("span", "dev-user-how", u.how), el("span", "dev-user-pages", devPages(u)));
+  li.append(head, el("p", "dev-user-sees", u.sees));
+  if (!open) return li;
+  const body = el("div", "dev-user-body");
+  if (u.tried.length) { const tries = el("ol", "dev-tries"); tries.append(...u.tried.toReversed().map(devTry)); body.append(tries); }
+  const said = (name, rows) => { if (!rows.length) return; const p = el("p", "dev-user-pages-said"); p.append(el("b", "", name), document.createTextNode(` ${rows.slice(0, 8).join(", ")}${rows.length > 8 ? ` and ${rows.length - 8} more` : ""}`)); body.append(p); };
+  said("bare", u.bare.map((s) => `${s.path} (${s.why})`));
+  said("may be short of data", u.missing.map((m) => `${m.path} (${m.requests.join(", ")} held back)`));
+  li.append(body);
+  return li;
+}
+function devLunox() {
+  const said = dev.app;
+  if (!said) return [el("p", "dev-dim", "Asking the host…")];
+  if (said.status) return [el("p", "dev-doing live", said.status)];
+  const users = devBlock("what the person building it sees, as each user"), list = el("ul", "dev-users");
+  list.append(...said.users.map(devUser));
+  users.append(list);
+  return [el("p", "dev-doing", devLunoxLead(said)), users, devFacts(said.profile), devPeople(said.profile.people)].filter(Boolean);
+}
+function devLunoxText() {
+  const said = dev.app;
+  if (!said?.users) return [said?.status ?? "Nothing yet."];
+  const { profile, users } = said, row = (a, b, c) => `  ${a.padEnd(14)} ${b}${c ? `  (${c})` : ""}`;
+  return [
+    devLunoxLead(said), "", "the app", ...profile.lines.map((l) => row(l.label, l.value ?? (l.id === "door" ? "none found" : "not found"), l.where.join(", "))),
+    ...(profile.people.length ? ["", "who the code tells apart", ...profile.people.map((p) => row(p.name, p.values.join(", "), p.where.join(", ")))] : []),
+    "", "what the person building it sees, as each user",
+    ...users.flatMap((u) => [`  ${u.name} · ${u.how} · ${devPages(u)}`, `    ${u.sees}`,
+      ...u.tried.map((t) => `    ${DEV_WAYS[t.way] ?? t.way}: ${[t.outcome, t.why, devTryWhen(t)].filter(Boolean).join(" · ")}`),
+      ...u.bare.map((s) => `    bare: ${s.path} ${s.why}`), ...u.missing.map((m) => `    may be short of data: ${m.path}, ${m.requests.join(", ")} held back`)]),
+  ];
+}
+const DEV_VIEWS = { tree: devTree, history: devHistory, lunox: devLunox };
+const devTabRuns = (id) => (id === "lunox" ? false : id === "tree" ? devRunning(dev.timeline) : DEV_HISTORY.some((part) => devWorking(dev.work?.[part.id])));
 
 // ---- Drawing: the status line and actions update in place, the timings redraw
 // The output folder in one quiet line: where, then what it holds
@@ -454,10 +562,8 @@ function devRender({ timings = true } = {}) {
     b.classList.toggle("busy", busy === a.id);
     b.disabled = !!busy;
   }
-  note.textContent = dev.note || (busy ? `busy: ${DEV_ACTIONS.find((a) => a.id === busy)?.label ?? busy}` : "");
-  if (!devTabIs(dev.tab)) dev.tab = "garden";
+  note.textContent = dev.note || (busy ? `resetting: ${busy}` : "");
   for (const b of dev.ui.tabs) {
-    b.hidden = !devTabIs(b.dataset.tab);
     b.setAttribute("aria-pressed", String(b.dataset.tab === dev.tab));
     b.classList.toggle("running", !!devTabRuns(b.dataset.tab));
   }
@@ -497,27 +603,31 @@ function setupDev() {
   close.addEventListener("click", () => { devSetOpen(false); button.focus(); });
   title.append(name, close);
 
-  const actions = DEV_ACTIONS.filter((a) => !a.lab || LIVE.devTools.lab).map((a) => {
-    const b = devButton(a.label, () => devAct(a.id), { cls: `dev-btn${a.wipes ? " wipes" : ""}`, icon: a.icon });
+  const actions = DEV_ACTIONS.map((a) => {
+    const b = devButton(a.label, () => devAct(a.id), { cls: `dev-btn${a.wipes ? " wipes" : ""}${a.end ? " end" : ""}`, icon: a.icon });
     b.dataset.action = a.id;
     b.title = a.what;
     return b;
   });
-  // The output folder and what to do with it sit under the view: read often,
+  // The output folder and what resets it sit under the view: read often,
   // acted on now and then
   const foot = el("div", "dev-foot");
   const status = el("p", "dev-status");
   const note = el("p", "dev-note");
   note.setAttribute("role", "status");
-  foot.append(note, status, devToolbar(...actions));
+  const resets = devToolbar(...actions), over = el("h3", "dev-h", "reset vibegarden");
+  over.id = "devReset";
+  resets.setAttribute("role", "group");
+  resets.setAttribute("aria-labelledby", over.id);
+  foot.append(status, over, resets, note);
   const view = el("div", "dev-view");
   view.addEventListener("pointerdown", () => { dev.held = true; });
   for (const type of ["pointerup", "pointercancel"]) addEventListener(type, () => { if (dev.held) setTimeout(() => { dev.held = false; devRender(); }, 0); });
-  const tabs = DEV_TABS.map(({ id, label }) => {
-    const b = el("button", "dev-tab", label);
+  const tabs = DEV_TABS.map(({ id, label, end }) => {
+    const b = el("button", `dev-tab${end ? " end" : ""}`, label);
     b.type = "button";
     b.dataset.tab = id;
-    b.addEventListener("click", () => { dev.tab = id; getSelection()?.removeAllRanges(); view.scrollTop = 0; try { localStorage.setItem(DEV_KEYS.tab, id); } catch {} devRender(); });
+    b.addEventListener("click", () => { dev.tab = id; getSelection()?.removeAllRanges(); view.scrollTop = 0; try { localStorage.setItem(DEV_KEYS.tab, id); } catch {} devRender(); devAskApp(); });
     return b;
   });
   const bar = el("div", "dev-tabs");

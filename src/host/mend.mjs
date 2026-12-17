@@ -18,9 +18,12 @@
 // requests. One sign-in at a time. Never in a builder's preview, whose
 // garden isn't on this machine. The sign-in's progress rides on the
 // snapshots as `mend`: { who, path, state: "waiting" | "done" | "failed",
-// opens, message }. Spec: docs/specs/2026-12-12-ground-design.md
+// opens, is, message }, is the user the app took the person for when that
+// isn't who, and whose sign-in it then is. Spec: docs/specs/2026-12-12-ground-design.md
 import { randomBytes } from "node:crypto";
-import { openSignin as openSigninWindow, SIGNIN_CANCELLED, SIGNIN_CLOSED, SIGNIN_NONE } from "../signin.mjs";
+import { NO_SIGNIN_LOG } from "../signin-report.mjs";
+import { roleUser } from "../journeys.mjs";
+import { openSignin as openSigninWindow, someoneElse, SIGNIN_CANCELLED, SIGNIN_CLOSED, SIGNIN_NONE } from "../signin.mjs";
 
 export const MEND_HEADER = "x-vibegarden-mend";
 const NAME = /^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$/;
@@ -34,11 +37,11 @@ const said = (error) => {
   return [SIGNIN_NONE, SIGNIN_CLOSED, NOT_RUNNING].includes(line) || /^Couldn't install /.test(line) ? line : null;
 };
 
-export function createMend({ repo, garden, push = () => {}, openSignin = openSigninWindow } = {}) {
+export function createMend({ repo, garden, push = () => {}, openSignin = openSigninWindow, log = NO_SIGNIN_LOG } = {}) {
   const token = randomBytes(16).toString("hex");
   let state = null, running = null, stop = null;
   const set = (next) => { state = next; push(); };
-  // A garden grown again from nothing (the Dev panel's start from zero)
+  // A garden grown again from nothing (the Dev panel's reset)
   // starts with nothing said about a sign-in that was over before it
   garden.subscribe?.((s) => { if (!s.graph && state && state.state !== "waiting") set(null); });
 
@@ -51,12 +54,21 @@ export function createMend({ repo, garden, push = () => {}, openSignin = openSig
     if (!app) return { status: 409, body: { ok: false, message: NOT_RUNNING } };
     set({ who, path, state: "waiting", opens: null, message: null });
     stop = new AbortController();
-    const { signal } = stop;
-    running = openSignin({ repo, app, who, path, also: paths, settings: garden.state?.settings ?? null, signal })
-      .then(async ({ opens }) => {
-        set({ who, path, state: "done", opens, message: null });
+    const { signal } = stop, attempt = log.begin(who, "window", `waiting for a person to sign in, from ${path}`), tried = [];
+    const why = () => (tried.length ? tried.slice(-1 - paths.length).map((t) => `${t.path}: ${t.why}`).join("; ") : null);
+    const isOther = (held) => someoneElse(held, app, garden.state?.scan?.roles ?? [], who);
+    running = openSignin({ repo, isOther, app, who, path, also: paths, settings: garden.state?.settings ?? null, signal, onTry: (t) => tried.push(t) })
+      .then(async ({ opens, is = null }) => {
+        if (is) attempt.done("no", `is a ${roleUser(garden.graph?.roles?.find((r) => r.name === is) ?? { name: is })}'s`, "kept for that user instead");
+        else if (opens === false) attempt.done("no", "signed in, but it doesn't get in", why());
+        else attempt.done("in", "got in", tried.length ? `opened ${tried.at(-1).path}` : null);
+        set({ who, path, state: "done", opens, ...(is ? { is } : {}), message: null });
         await garden.signedIn?.();
-      }, (error) => set(signal.aborted || error?.message === SIGNIN_CANCELLED ? null : { who, path, state: "failed", opens: null, message: said(error) }))
+      }, (error) => {
+        if (signal.aborted || error?.message === SIGNIN_CANCELLED) attempt.done("off", "cancelled");
+        else attempt.done("no", error?.message === SIGNIN_CLOSED ? "closed before a sign-in" : error?.message === SIGNIN_NONE ? "no sign-in in five minutes" : "couldn't open", error?.message === SIGNIN_CLOSED || error?.message === SIGNIN_NONE ? null : String(error?.message ?? error).split("\n")[0]);
+        set(signal.aborted || error?.message === SIGNIN_CANCELLED ? null : { who, path, state: "failed", opens: null, message: said(error) });
+      })
       .finally(() => { running = null; stop = null; });
     return { status: 202, body: { ok: true } };
   }
@@ -94,6 +106,8 @@ export function createMend({ repo, garden, push = () => {}, openSignin = openSig
 
   return {
     token, respond,
+    // The sign-ins are being reset: one under way is cancelled first
+    async forget() { if (running) { stop?.abort(); await running; } if (state) set(null); },
     get state() { return state; },
     // For tests and hosts that wait on it
     get running() { return running; },

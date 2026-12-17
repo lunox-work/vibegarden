@@ -557,8 +557,8 @@ test("Vite: the dev server serves /vibegarden and its stream, a route edit bring
   assert.equal(live.media, "/vibegarden/media/");
   assert.equal(live.frame, "/vibegarden/frame");
   assert.equal(live.parts, "/vibegarden/parts");
-  assert.equal(live.compare.url, "/vibegarden/compare");
-  assert.match(live.compare.token, /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/);
+  assert.equal(live.visual.url, "/vibegarden/visual");
+  assert.match(live.visual.token, /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/);
   assert.equal(live.mend.url, "/vibegarden/mend/");
   assert.equal(live.mend.header, "x-vibegarden-mend");
   assert.equal(live.take.url, "/vibegarden/signin/");
@@ -592,7 +592,7 @@ test("Vite: the dev server serves /vibegarden and its stream, a route edit bring
   assert.deepEqual([icon.status, icon.headers["content-type"], icon.headers["cache-control"]], [200, "image/svg+xml", "private, max-age=31536000, immutable"]);
   assert.match(icon.headers["content-security-policy"], /default-src 'none'.*sandbox/, "a drawing opened by itself runs no script");
   // A page left open through a dev server restart takes the new tokens from the stream
-  assert.deepEqual(first.tokens, { take: live.take.token, mend: live.mend.token, compare: live.compare.token });
+  assert.deepEqual(first.tokens, { take: live.take.token, mend: live.mend.token, visual: live.visual.token });
   await writeFile(join(root, "src/App.tsx"), routes("/", "/pricing", "/settings"));
   const grown = await stream.until((e) => e.graph && pagePaths(e.graph).includes("/settings"));
   assert.deepEqual(pagePaths(grown.graph), ["/", "/pricing", "/settings"]);
@@ -1016,11 +1016,11 @@ test("init writes a vite.config for Vite's vanilla template; Next 14 gets its ow
 
   const next14 = await folder(t, { ...INSTALLED, "package.json": { name: "n", dependencies: { next: "^14.2.3" } }, "app/page.tsx": page, "next.config.mjs": "export default {\n  reactStrictMode: true,\n};\n" });
   await init([], { cwd: next14, say: () => {} });
-  assert.match(await readFile(join(next14, "next.config.mjs"), "utf8"), /^export default \{\n {2}experimental: \{ serverComponentsExternalPackages: \["vibegarden"\] \},\n {2}reactStrictMode: true,/);
+  assert.match(await readFile(join(next14, "next.config.mjs"), "utf8"), /^const nextConfig = \{\n {2}experimental: \{ serverComponentsExternalPackages: \["vibegarden"\] \},\n {2}reactStrictMode: true,\n\};\n\nexport default process\.env\.NODE_ENV === "development" \? /);
   assert.deepEqual((await init([], { cwd: next14, say: () => {} })).changed, []);
   const fresh14 = await folder(t, { ...INSTALLED, "package.json": { name: "m", dependencies: { next: "14.1.0" } }, "app/page.tsx": page });
   await init([], { cwd: fresh14, say: () => {} });
-  assert.equal(await readFile(join(fresh14, "next.config.mjs"), "utf8"), 'export default { experimental: { serverComponentsExternalPackages: ["vibegarden"] } };\n');
+  assert.match(await readFile(join(fresh14, "next.config.mjs"), "utf8"), /^const nextConfig = \{ experimental: \{ serverComponentsExternalPackages: \["vibegarden"\] \} \};\n\nexport default process\.env\.NODE_ENV/);
   assert.equal(withNextExternal('export default { experimental: { ppr: true } };', "next.config.mjs", { legacy: true }), 'export default { experimental: { serverComponentsExternalPackages: ["vibegarden"], ppr: true } };');
 
   // Yarn Plug'n'Play: no node_modules, so a finished install is taken at its word
