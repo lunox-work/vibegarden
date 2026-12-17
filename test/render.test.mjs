@@ -1807,6 +1807,9 @@ test("a journey that needs a sign-in is taped: one Sign in for its whole tree, n
   assert.equal(await page.evaluate(() => vibegardenTest.role), "member", "the button doesn't fly into the tree");
   await page.evaluate(() => vibegardenTest.receive({ mend: { who: "member", path: "/onboarding", state: "failed", opens: null, message: "No signed-in local session was detected within five minutes" } }));
   assert.equal(await page.locator(".tape .tape-say").textContent(), "No signed-in local session was detected within five minutes");
+  // Somebody else's account: said by their names, and whose it is now
+  await page.evaluate(() => vibegardenTest.receive({ mend: { who: "member", path: "/onboarding", state: "done", opens: false, is: "recruiter", message: null } }));
+  assert.equal(await page.locator(".tape .tape-say").textContent(), "That’s Recruiter’s sign-in, so it’s kept for Recruiter. Sign in again as Member.");
 
   // Inside the taped tree: the tape stays, nothing behind it takes a pointer or focus
   assert.deepEqual(await tapes(), [["member", false, "Member · Signed in: needs a sign-in"]]);
@@ -2468,7 +2471,7 @@ test("a page from Changes in a live garden: before and after, under the change t
   const asked = [];
   let release;
   const held = new Promise((r) => { release = r; });
-  await page.route("http://garden.test/vibegarden/compare?*", async (route) => {
+  await page.route("http://garden.test/vibegarden/visual?*", async (route) => {
     const headers = { "access-control-allow-origin": "*", "access-control-allow-headers": "*" };
     if (route.request().method() === "OPTIONS") return route.fulfill({ status: 204, headers });
     asked.push(new URL(route.request().url()).searchParams.get("path"));
@@ -2476,7 +2479,7 @@ test("a page from Changes in a live garden: before and after, under the change t
     const side = (revision) => ({ html: `<!doctype html><p>${revision}`, revision });
     return route.fulfill({ status: 200, headers, contentType: "application/json", body: JSON.stringify({ before: side("b4b4b4b4"), after: side("af7eaf7e"), viewport: { width: 1280, height: 800 }, boxes: [{ x: 10, y: 10, w: 90, h: 30 }, { x: 10, y: 90, w: 90, h: 30, on: "after" }, { x: 10, y: 200, w: 90, h: 30, on: "before", moved: true }] }) });
   });
-  await page.setContent(renderHtml(withChanges(sampleGraph()), { testHooks: true, live: { compare: { url: "http://garden.test/vibegarden/compare", token: "tok" } } }));
+  await page.setContent(renderHtml(withChanges(sampleGraph()), { testHooks: true, live: { visual: { url: "http://garden.test/vibegarden/visual", token: "tok" } } }));
   await grown(page);
   assert.match(await page.locator("#lastChange").innerText(), /See before and after/);
   // The message itself is the button

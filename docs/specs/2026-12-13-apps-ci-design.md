@@ -1,6 +1,7 @@
 # Five apps in continuous integration
 
 Status: built 13 December 2026 (unreleased). Adds to [a whole run in CI](2026-12-13-e2e-ci-design.md).
+Since then: a sixth app, rendered on its server with three kinds of user ([lunox tab](2026-12-17-lunox-tab-design.md), section 8).
 
 ## Why
 

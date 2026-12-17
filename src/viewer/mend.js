@@ -25,11 +25,12 @@ const MEND_WORDS = {
   waiting: "Sign in in the Chrome window that just opened…",
   done: "Signed in. Taking the pictures again…",
   stillOut: "Signed in, but this account still can’t open it.",
+  other: (is, user) => `That’s ${is}’s sign-in, so it’s kept for ${is}. Sign in again as ${user}.`,
   noWindow: "Couldn’t open the sign-in window.",
   retrying: "Taking its picture again…",
 };
 // The sign-in under way or last finished, from the host: { who, path,
-// state, opens, message }
+// state, opens, is, message }
 let mendLive = null;
 const mendCard = el("div", "mend");
 mendCard.setAttribute("role", "group");
@@ -162,9 +163,11 @@ function mendActions(n) {
   if (live) mendTell(say, mendSaid(mendLive), mendLive.state === "waiting");
   return box;
 }
+const userNamed = (name) => journeyUser(graph.roles.find((x) => x.name === name) ?? { name });
 function mendSaid(s) {
   if (s.state === "waiting") return MEND_WORDS.waiting;
   if (s.state === "failed") return s.message ?? MEND_WORDS.noWindow;
+  if (s.is) return MEND_WORDS.other(userNamed(s.is), userNamed(s.who));
   return s.opens === false ? MEND_WORDS.stillOut : MEND_WORDS.done;
 }
 

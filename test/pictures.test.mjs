@@ -1007,11 +1007,9 @@ test("the garden sketches a journey that needs a sign-in after the real pictures
   t.after(() => g.close());
   await g.start();
   await settle(g);
-  // The first pass found a visitor sent to sign in: Member joins, and the next pass sketches it
-  for (let i = 0; i < 200 && calls.length < 2; i++) await new Promise((r) => setTimeout(r, 5));
-  await settle(g);
+  // The code signs someone in, so Member is there from the start: the first pass sketches it, after the real pictures
   const page = (role, path) => g.graph.nodes.find((n) => n.type === "page" && n.role === role && n.path === path);
-  assert.deepEqual(calls.at(-1), { targets: ["sketch member /pricing", "sketch member /"], standIn: "/src/useAuth.tsx" }, "the page a visitor can't open first");
+  assert.deepEqual(calls, [{ targets: ["guest /", "guest /pricing", "sketch member /", "sketch member /pricing"], standIn: "/src/useAuth.tsx" }]);
   assert.equal(page("member", "/pricing").status, "source-only", "still pending");
   assert.equal(page("member", "/pricing").sketch.heading, "Plans");
   assert.equal(page("member", "/pricing").label, "Pricing", "a sketch's heading names nothing");

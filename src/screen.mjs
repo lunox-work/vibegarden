@@ -1,9 +1,9 @@
 // What a browser's screen showed, and whether it counts as its page opened.
 // A sign-in gate, the app's own not-found screen and an HTTP error never do
+import { asksForSignin } from "./signin-words.mjs";
 import { shortHash } from "./util.mjs";
+import { NO_ROW } from "./work-log.mjs";
 
-// A page whose text offers only a provider sign-in is a gate, not content
-export const SIGN_IN_GATE = /continue with (?:google|github|apple|microsoft)|sign in with (?:your )?(?:google|github|apple|microsoft)(?: account)?/i;
 const NOT_FOUND = /\b404\b|not found|could ?n[o']t (?:be )?find|does ?n[o']t exist|no such page/i;
 const compact = (s) => s.replace(/\s+/g, " ").trim();
 
@@ -19,8 +19,11 @@ function normalizedPath(url, base) {
 function readScreen() {
   const shown = (e) => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0 && getComputedStyle(e).visibility !== "hidden"; };
   const body = document.body;
+  // What the page itself says: its main part, without header, footer and menus
+  let own = (document.querySelector("main,[role=main]") ?? body)?.innerText ?? "";
+  for (const e of document.querySelectorAll("nav,header,footer")) if (e.innerText) own = own.replace(e.innerText, " ");
   return {
-    text: body ? body.innerText.slice(0, 1200) : "",
+    text: body ? body.innerText.slice(0, 1200) : "", own: own.slice(0, 1200),
     heading: document.querySelector("h1,h2,[role=heading]")?.innerText ?? "",
     dialog: [...document.querySelectorAll("[role=dialog]")].find(shown)?.innerText ?? "",
     selected: [...document.querySelectorAll('[role="tab"][aria-selected="true"]')].map((e) => e.textContent ?? ""),
@@ -34,12 +37,12 @@ export async function snapshot(page) {
   let seen = await page.evaluate(readScreen).catch(() => null);
   if (!seen) {
     await page.waitForLoadState("domcontentloaded", { timeout: 5000 }).catch(() => {});
-    seen = await page.evaluate(readScreen).catch(() => ({ text: "", heading: "", dialog: "", selected: [], overlay: false }));
+    seen = await page.evaluate(readScreen).catch(() => ({ text: "", own: "", heading: "", dialog: "", selected: [], overlay: false }));
   }
   const url = page.url();
   const text = compact(seen.text), heading = compact(seen.heading), dialog = compact(seen.dialog), selected = seen.selected.map(compact);
-  const gate = SIGN_IN_GATE.test(text);
-  return { url, path: new URL(url).pathname.replace(/\/+$/, "") || "/", heading, text, dialog, selected, gate, overlay: !!seen.overlay, key: shortHash([heading, dialog, selected.join("|"), text.slice(0, 500)].join("|"), 12) };
+  const path = new URL(url).pathname.replace(/\/+$/, "") || "/", gate = asksForSignin({ text, own: compact(seen.own), path });
+  return { url, path, heading, text, dialog, selected, gate, overlay: !!seen.overlay, key: shortHash([heading, dialog, selected.join("|"), text.slice(0, 500)].join("|"), 12) };
 }
 
 // The last HTTP status each address answered with. A server's error page
@@ -73,21 +76,34 @@ function lastChange() {
   }
   return window[key];
 }
+// waited: after a settle() that ran out, what it was still waiting on, else
+// null. loaded(): what the page asked for since begin(), and the slowest of
+// it. Both in words, for the Dev panel (src/work-log.mjs).
 // ready: what a live list waits on is answered here, at once (a demo
 // login's Firestore, src/demo/firebase.mjs), so its open request isn't a wait
+const nameOf = (url) => { try { const u = new URL(url); return (/^(?:localhost|127\.|\[)/.test(u.hostname) ? u.pathname : u.host + u.pathname).slice(0, 90); } catch { return "a request"; } };
 const LIVE_LIST = /\/Listen\/channel\?.*\bRID=rpc\b/;
 export function watchQuiet(page, { ready = false } = {}) {
-  const open = new Set();
-  let last = Date.now();
-  page.on("request", (r) => { if (!OPEN_KINDS.has(r.resourceType()) && !(ready && LIVE_LIST.test(r.url()))) { open.add(r); last = Date.now(); } });
-  const end = (r) => { if (open.delete(r)) last = Date.now(); };
+  const open = new Map();
+  let last = Date.now(), asked = 0, slowest = null;
+  page.on("request", (r) => { if (!OPEN_KINDS.has(r.resourceType()) && !(ready && LIVE_LIST.test(r.url()))) { open.set(r, Date.now()); asked++; last = Date.now(); } });
+  const end = (r) => {
+    const began = open.get(r);
+    if (!open.delete(r)) return;
+    last = Date.now();
+    if (!slowest || last - began > slowest.ms) slowest = { url: r.url(), ms: last - began };
+  };
   // An event stream fetched (a chat's answer, live updates) is a
   // connection kept open too, once it answers
   page.on("response", (response) => { if (/^text\/event-stream\b/i.test(response.headers()["content-type"] ?? "")) end(response.request()); });
   page.on("requestfinished", end);
   page.on("requestfailed", end);
   return {
+    waited: null,
+    begin() { asked = 0; slowest = null; },
+    loaded: () => (asked ? `${asked} request${asked === 1 ? "" : "s"}${slowest ? `, slowest ${nameOf(slowest.url)} ${(slowest.ms / 1000).toFixed(2)} s` : ""}` : null),
     async settle({ quietMs = QUIET_MS, maxMs = SETTLE_MS } = {}) {
+      this.waited = null;
       const until = Date.now() + maxMs;
       while (Date.now() < until) {
         // A page moving on between two looks changed
@@ -95,6 +111,8 @@ export function watchQuiet(page, { ready = false } = {}) {
         if (!open.size && Date.now() - Math.max(changed, last) >= quietMs) return true;
         await new Promise((done) => setTimeout(done, 50));
       }
+      const left = [...open.keys()].map((r) => nameOf(r.url()));
+      this.waited = `never went quiet in ${maxMs / 1000} s: ${left.length ? `still loading ${[...new Set(left)].slice(0, 3).join(", ")}${left.length > 3 ? ` and ${left.length - 3} more` : ""}` : "the page kept changing"}`;
       return false;
     },
   };
@@ -104,10 +122,15 @@ export function watchQuiet(page, { ready = false } = {}) {
 // not-found screen. An address nobody declared shows what that screen
 // looks like; a route showing the same screen was not opened either.
 // Routes named for the not-found page itself keep it
-export async function notFoundProbe(page, baseUrl, quiet = watchQuiet(page)) {
+export async function notFoundProbe(page, baseUrl, quiet = watchQuiet(page), row = NO_ROW) {
   try {
+    row.phase("opening", "app");
+    quiet.begin();
     await page.goto(new URL(`/__vibegarden-no-such-page-${Date.now().toString(36)}`, baseUrl).href, { waitUntil: "domcontentloaded", timeout: 15000 });
+    row.note(quiet.loaded());
+    row.phase("going quiet", "wait");
     await quiet.settle();
+    row.note(quiet.waited);
     const probe = await snapshot(page);
     return NOT_FOUND.test(`${probe.heading} ${probe.text.slice(0, 300)}`) ? probe : null;
   } catch { return null; /* no probe: only HTTP errors count */ }

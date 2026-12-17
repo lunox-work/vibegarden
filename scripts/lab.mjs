@@ -393,7 +393,7 @@ async function start(config) {
   const backend = `http://127.0.0.1:${backendPort}`;
   const startBackend = () => run("stand-in backend", ["scripts/lab/backend.mjs", "--port", String(backendPort), "--seed", SEED, "--log", join(LAB, "backend.log")]);
   startBackend();
-  const startApp = () => run("app", ["scripts/lab/serve.mjs", "--app", APP, "--port", String(appPort), "--backend", backend], { VIBEGARDEN_DEV: "1", VIBEGARDEN_LAB: LAB });
+  const startApp = () => run("app", ["scripts/lab/serve.mjs", "--app", APP, "--port", String(appPort), "--backend", backend], { VIBEGARDEN_DEV: "1" });
   let restarting = Promise.resolve();
   const restartApp = (why) => {
     restarting = restarting.then(async () => {

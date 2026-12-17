@@ -19,7 +19,7 @@ const BASE = "http://garden.test/vibegarden";
 async function garden(t, { viewport = { width: 1440, height: 900 }, saved = false, graph = withChanges(sampleGraph()), answer = () => ({ file: FILE, created: true, changes: CHANGES }) } = {}) {
   const browser = await launchBrowser();
   t.after(() => browser.close());
-  const page = await browser.newPage({ viewport, reducedMotion: "reduce" }), errors = [], asked = { history: [], compare: [], first: [] };
+  const page = await browser.newPage({ viewport, reducedMotion: "reduce" }), errors = [], asked = { history: [], visual: [], first: [] };
   page.on("pageerror", (error) => errors.push(error.message));
   await page.route(`${BASE}/**`, (route) => {
     const url = new URL(route.request().url()), headers = { "access-control-allow-origin": "*", "access-control-allow-headers": "*" };
@@ -31,13 +31,13 @@ async function garden(t, { viewport = { width: 1440, height: 900 }, saved = fals
       return body ? json(body) : json({}, 500);
     }
     if (url.searchParams.has("first")) { asked.first.push(Object.fromEntries(url.searchParams)); return json({}); }
-    asked.compare.push(url.searchParams.get("id").slice(-1) + (url.searchParams.get("packages") ?? ""));
+    asked.visual.push(url.searchParams.get("id").slice(-1) + (url.searchParams.get("packages") ?? ""));
     const side = (revision) => ({ html: `<!doctype html><p>${revision}`, revision });
     const other = { reason: "This revision uses different dependencies.", packages: true };
     const old = url.searchParams.get("id") === CHANGES[0].id && !url.searchParams.has("packages");
     return json({ before: old ? other : side("b4b4b4b4"), after: old ? other : side("af7eaf7e"), viewport: { width: 1280, height: 800 }, boxes: old ? null : [] });
   });
-  await page.setContent(renderHtml(graph, { testHooks: true, live: saved ? null : { history: `${BASE}/history`, compare: { url: `${BASE}/compare`, token: "tok" } } }));
+  await page.setContent(renderHtml(graph, { testHooks: true, live: saved ? null : { history: `${BASE}/history`, visual: { url: `${BASE}/visual`, token: "tok" } } }));
   await page.waitForFunction(() => document.querySelectorAll(".pt").length > 3);
   const open = async (path) => { await page.evaluate((path) => { location.hash = `#open=${encodeURIComponent(vibegardenTest.model.branches.find((b) => b.page.path === path).page.id)}`; }, path); await page.waitForFunction(() => document.querySelector(".app").dataset.mode === "replay"); };
   const rows = () => page.locator("#historyList .change-label").allInnerTexts();
@@ -137,7 +137,7 @@ test("before and after is the same page from either list", async (t) => {
   await row("Its own copy").click();
   assert.equal(await shown(), fromChanges);
   assert.match(fromChanges, /Show yearly prices/);
-  assert.deepEqual(asked.compare.length, 2);
+  assert.deepEqual(asked.visual.length, 2);
   assert.deepEqual(errors, []);
 });
 
@@ -162,7 +162,7 @@ test("a change picked on it shows the page before and after, with its commit; Li
   await row("Add a pricing page").click();
   await page.getByRole("button", { name: "Install them and open" }).click();
   await page.waitForFunction(() => document.querySelectorAll(".changed-side iframe").length === 2);
-  assert.deepEqual(asked.compare, ["4", "1", "11"]);
+  assert.deepEqual(asked.visual, ["4", "1", "11"]);
 
   await page.locator(".story-live .story-item").click();
   assert.equal(await page.locator(".changed-page, .story-more").count(), 0);

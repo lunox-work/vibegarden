@@ -560,8 +560,8 @@ test("Vite: the dev server serves /vibegarden and its stream, a route edit bring
   assert.equal(live.media, "/vibegarden/media/");
   assert.equal(live.frame, "/vibegarden/frame");
   assert.equal(live.parts, "/vibegarden/parts");
-  assert.equal(live.compare.url, "/vibegarden/compare");
-  assert.match(live.compare.token, /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/);
+  assert.equal(live.visual.url, "/vibegarden/visual");
+  assert.match(live.visual.token, /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/);
   assert.equal(live.mend.url, "/vibegarden/mend/");
   assert.equal(live.mend.header, "x-vibegarden-mend");
   assert.equal(live.take.url, "/vibegarden/signin/");
@@ -595,7 +595,7 @@ test("Vite: the dev server serves /vibegarden and its stream, a route edit bring
   assert.deepEqual([icon.status, icon.headers["content-type"], icon.headers["cache-control"]], [200, "image/svg+xml", "private, max-age=31536000, immutable"]);
   assert.match(icon.headers["content-security-policy"], /default-src 'none'.*sandbox/, "a drawing opened by itself runs no script");
   // A page left open through a dev server restart takes the new tokens from the stream
-  assert.deepEqual(first.tokens, { take: live.take.token, mend: live.mend.token, compare: live.compare.token });
+  assert.deepEqual(first.tokens, { take: live.take.token, mend: live.mend.token, visual: live.visual.token });
   await writeFile(join(root, "src/App.tsx"), routes("/", "/pricing", "/settings"));
   const grown = await stream.until((e) => e.graph && pagePaths(e.graph).includes("/settings"));
   assert.deepEqual(pagePaths(grown.graph), ["/", "/pricing", "/settings"]);
@@ -893,7 +893,7 @@ test("init opens a running Vite app for the bubble, or says to start it; --no-op
   const next = await folder(t, { ...INSTALLED, "package.json": { name: "nx", dependencies: { next: "15" }, scripts: { dev: "next dev -p 3005" } }, "src/app/page.tsx": page });
   said.length = 0;
   await init([], { cwd: next, say: (l) => said.push(l), open: () => assert.fail("the bubble is Vite only") });
-  assert.ok(said.includes("Start Next.js on loopback with next dev --hostname 127.0.0.1."));
+  assert.ok(said.includes("Start Next.js on loopback with next dev --hostname localhost."));
   assert.equal(said.at(-1), "Open http://localhost:3005/vibegarden while your dev server runs.", "the port its dev script names");
 });
 
@@ -1019,11 +1019,11 @@ test("init writes a vite.config for Vite's vanilla template; Next 14 gets its ow
 
   const next14 = await folder(t, { ...INSTALLED, "package.json": { name: "n", dependencies: { next: "^14.2.3" } }, "app/page.tsx": page, "next.config.mjs": "export default {\n  reactStrictMode: true,\n};\n" });
   await init([], { cwd: next14, say: () => {} });
-  assert.match(await readFile(join(next14, "next.config.mjs"), "utf8"), /^export default \{\n {2}experimental: \{ serverComponentsExternalPackages: \["vibegarden"\] \},\n {2}reactStrictMode: true,/);
+  assert.match(await readFile(join(next14, "next.config.mjs"), "utf8"), /^const nextConfig = \{\n {2}experimental: \{ serverComponentsExternalPackages: \["vibegarden"\] \},\n {2}reactStrictMode: true,\n\};\n\nexport default process\.env\.NODE_ENV === "development" \? /);
   assert.deepEqual((await init([], { cwd: next14, say: () => {} })).changed, []);
   const fresh14 = await folder(t, { ...INSTALLED, "package.json": { name: "m", dependencies: { next: "14.1.0" } }, "app/page.tsx": page });
   await init([], { cwd: fresh14, say: () => {} });
-  assert.equal(await readFile(join(fresh14, "next.config.mjs"), "utf8"), 'export default { experimental: { serverComponentsExternalPackages: ["vibegarden"] } };\n');
+  assert.match(await readFile(join(fresh14, "next.config.mjs"), "utf8"), /^const nextConfig = \{ experimental: \{ serverComponentsExternalPackages: \["vibegarden"\] \} \};\n\nexport default process\.env\.NODE_ENV/);
   assert.equal(withNextExternal('export default { experimental: { ppr: true } };', "next.config.mjs", { legacy: true }), 'export default { experimental: { serverComponentsExternalPackages: ["vibegarden"], ppr: true } };');
 
   // Yarn Plug'n'Play: no node_modules, so a finished install is taken at its word
@@ -1203,8 +1203,18 @@ test("the vite.config edit: a config made by a function, as Lovable's template w
   assert.deepEqual(withVitePlugin(edited, "vite.config.ts"), { unchanged: true });
   // A function whose one statement returns the config
   assert.match(withVitePlugin("export default defineConfig(() => { return { plugins: [a()] }; });", "vite.config.js").text, /plugins: \[a\(\), vibegarden\(\)\]/);
-  // One that works the config out first is left to the person
-  assert.deepEqual(withVitePlugin("export default defineConfig(() => { const p = [a()]; return { plugins: p }; });", "vite.config.js"), { reason: "its exported config isn't a plain object" });
+  // One that works the config out first, its list kept in a const: that list
+  const worked = 'export default defineConfig(async ({ mode }) => {\n  const env = loadEnv(mode, ".");\n  const plugins = [\n    react(),\n    mode === "development" && tagger(),\n  ];\n  if (mode === "analyze") plugins.push(more());\n  return { plugins: plugins.filter(Boolean), define: { a: env.A } };\n});\n';
+  assert.match(withVitePlugin(worked, "vite.config.ts").text, /tagger\(\), vibegarden\(\),\n  \];\n  if \(mode/);
+  assert.match(withVitePlugin("const plugins = [a()];\nexport default { plugins };\n", "vite.config.js").text, /const plugins = \[a\(\), vibegarden\(\)\];/);
+  assert.match(withVitePlugin("export default defineConfig(() => { const p = [a()]; return { plugins: p }; });", "vite.config.js").text, /const p = \[a\(\), vibegarden\(\)\]/);
+  // What can't be read for certain is left to the person: a list that may be
+  // another by the time it is used, or a config with more than one return
+  assert.deepEqual(withVitePlugin("export default defineConfig(() => { let p = [a()]; p = []; return { plugins: p }; });", "vite.config.js"), { reason: "its plugins aren't a plain list" });
+  assert.deepEqual(withVitePlugin("export default defineConfig(() => { const p = more(); return { plugins: p }; });", "vite.config.js"), { reason: "its plugins aren't a plain list" });
+  assert.deepEqual(withVitePlugin("export default defineConfig(({ mode }) => { if (mode === 'x') return { plugins: [] }; return { plugins: [a()] }; });", "vite.config.js"), { reason: "its exported config isn't a plain object" });
+  // A return in a function of its own is that function's
+  assert.match(withVitePlugin("export default defineConfig(() => { const f = () => { return 1; }; return { plugins: [a()] }; });", "vite.config.js").text, /plugins: \[a\(\), vibegarden\(\)\]/);
 });
 
 test("init --preview: the plugin's preview mode, switched both ways by init; Next gets the preview route", async (t) => {

@@ -1,7 +1,7 @@
 # Before and after, ready in the background
 
 Status: built 16 December 2026 (unreleased).
-Since then (17 December 2026): signed-in pages open with a [demo login](2026-12-17-demo-login-design.md#before-and-after-a-change), and those that stopped open again once a copy of the app has been used for one, as after a sign-in.
+Since then (17 December 2026): the code calls this the visual history, beside the [logic history](2026-12-16-behavior-history-design.md); the Dev panel resets the two together. The folder is still `compare/`. Signed-in pages open with a [demo login](2026-12-17-demo-login-design.md#before-and-after-a-change), and those that stopped open again once a copy of the app has been used for one, as after a sign-in.
 
 The aim: **Open the page** in Changes shows Before and After at once. Until now each comparison started two versions of the app when it was opened, some five seconds. The garden takes them all beforehand, once the tree and its pictures are in, and keeps them.
 
@@ -21,7 +21,7 @@ A comparison is put together from these when it is opened. So is one that isn't 
 
 ## Order
 
-`createChangeHtml` (`src/change-html.mjs`) starts once the garden has pictured what it can (`garden.leafed`) and has its history. The comparisons are every change's pages in every journey that has them, newest change first, then by journey and path. A context (owner) opens as its user does, so it shares that user's captures. A page whose path is a pattern (`/blog/:slug`) opens at an address the garden has for it in any journey, its own first (`addressOf`).
+`createVisualHistory` (`src/visual-history.mjs`) starts once the garden has pictured what it can (`garden.leafed`) and has its history. The comparisons are every change's pages in every journey that has them, newest change first, then by journey and path. A context (owner) opens as its user does, so it shares that user's captures. A page whose path is a pattern (`/blog/:slug`) opens at an address the garden has for it in any journey, its own first (`addressOf`).
 
 One start of a version serves every page wanted of it, as the Before of one change and the After of another, and those a sign-in is needed for before it stops. Several versions run at once: for every three cores and four gigabytes of the computer, two versions with five pages open between them, so one is got ready while others are looked at. The next version is the first one still wanted by the newest comparison that isn't ready. The changes on the person's screen, in the journey they are in, come before all others, then the rest of that journey: the viewer names them as the index moves on (`first` on the comparison's address). Outlines are worked out alongside, from one picture of each page however many comparisons it is in (`src/change-shot.mjs`, 64 MB of them at most); two pages whose pictures are the same have none.
 

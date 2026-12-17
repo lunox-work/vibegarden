@@ -16,15 +16,27 @@
 // a sign-in window opens (src/signin.mjs): a test passes its own, headless
 import { appLocation, BASE, createHost } from "./core.mjs";
 import { outFor } from "../suite-paths.mjs";
+import { relative } from "node:path";
 import { injectBubble } from "./inject.mjs";
+import { runAs, standInServer } from "../stand-in-server.mjs";
+import { withStandIn } from "../stand-in-transform.mjs";
 
 export default function vibegarden({ out = null, preview = false, bubble = true, openSignin = undefined } = {}) {
-  let host = null;
+  let host = null, standIn = null, root = null;
   return {
     name: "vibegarden",
     apply: (_config, { command }) => command === "serve" && process.env.VIBEGARDEN_HISTORICAL !== "1",
     async configureServer(server) {
       const { repo, app } = await appLocation(server.config.root);
+      // The garden's own requests, for someone made up where they say so.
+      // Never in a builder's preview, which others can reach
+      if (!preview) {
+        root = server.config.root;
+        standIn = standInServer("vite");
+        const { loadEnv } = await import("vite").catch(() => ({}));
+        standIn.env = () => ({ ...process.env, ...(loadEnv && server.config.envDir !== false ? loadEnv(server.config.mode, server.config.envDir ?? root, "") : {}) });
+        server.middlewares.use((req, res, next) => runAs(standIn, req, next));
+      }
       host = createHost({ repo, app, out: out ?? await outFor(server.config.root), preview: preview === true, openSignin });
       server.middlewares.use((req, res, next) => {
         if (host.handleNode(req, res)) return;
@@ -48,6 +60,16 @@ export default function vibegarden({ out = null, preview = false, bubble = true,
           if (local) server.config.logger.info(`  ➜  Vibegarden: ${new URL(BASE + "/", local).href}`);
         };
       }
+    },
+    // The line that answers for the app's sign-in library, on its own code
+    transform: {
+      order: "pre",
+      handler(code, id) {
+        const file = id.split("?")[0];
+        if (!standIn || id.includes("node_modules") || id.includes("\0") || !/\.[cm]?[jt]sx?$/.test(file)) return null;
+        const made = withStandIn(code, { key: relative(root, file).replace(/\\/g, "/") });
+        return made ? { code: made, map: null } : null;
+      },
     },
     transformIndexHtml() {
       return bubble === false ? [] : [{ tag: "script", attrs: { src: `${BASE}/bubble.js`, defer: true }, injectTo: "body" }];

@@ -168,8 +168,9 @@ function procedure(name, who, demo) {
 
 // Puts journey's demo login into a context. fuller: the last way tried
 // (demoWho). The app's hook is swapped, and its pages reached from inside,
-// by whoever opens them (src/pictures.mjs)
-export async function answerDemo(context, demo, journey, { baseUrl, journeys = [], fuller = false, declared = false, soft = false, settings = {} }) {
+// by whoever opens them (src/pictures.mjs). harmless(request): one that may
+// save and is let through all the same; onDrop(entry): one that isn't
+export async function answerDemo(context, demo, journey, { baseUrl, journeys = [], fuller = false, declared = false, soft = false, settings = {}, harmless = null, onDrop = () => {} }) {
   const who = { ...demoWho(journey, journeys, demo.shapes, { fuller }), declared, rows: soft }, { shapes } = demo;
   const named = (name) => namedShape(name, shapes), app = new URL(baseUrl), fire = createFirebase(who, shapes, named);
   const local = (h) => /^(?:localhost|127\.0\.0\.1|\[::1\])$/.test(h), reads = readMatcher(settings.reads ?? []);
@@ -203,6 +204,7 @@ export async function answerDemo(context, demo, journey, { baseUrl, journeys = [
       }
       const read = READS.has(request.method());
       if (type !== "fetch" && type !== "xhr" && (read || (type !== "other" && type !== "ping"))) return await route.fallback();
+      if (harmless?.(request)) return await route.fallback();
       const headers = await request.allHeaders(), text = request.postData() ?? undefined;
       // A stream, and the parts a server draws (Next's, React Router's)
       if (/text\/(?:event-stream|x-component)/.test(headers.accept ?? "") || headers.rsc || url.searchParams.has("_rsc") || /\.data$|\/__manifest$/.test(url.pathname)) return await route.fallback();
@@ -210,7 +212,12 @@ export async function answerDemo(context, demo, journey, { baseUrl, journeys = [
       try { body = text === undefined ? undefined : JSON.parse(text); } catch {}
       const answer = await answerFor({ method: request.method(), url, headers, body, text }, spec, who, fire);
       if (!answer) return await route.fallback();
-      if (answer.drop) return await route.abort("blockedbyclient");
+      if (answer.drop) {
+        const entry = { method: request.method(), path: url.pathname, host: local(url.hostname) ? null : url.hostname };
+        try { Object.defineProperty(entry, "page", { value: request.frame().page() }); } catch { /* a worker's */ }
+        onDrop(entry);
+        return await route.abort("blockedbyclient");
+      }
       if (!answer.forward) return await reply(route, answer);
       return await forward(route, url, headers, answer);
     } catch { return route.abort().catch(() => {}); }

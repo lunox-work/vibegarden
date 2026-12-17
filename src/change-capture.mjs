@@ -12,7 +12,8 @@ import { assetName, digest } from "./change-store.mjs";
 import { readVersion, wayNamed } from "./change-demo.mjs";
 import { moveInside, openDemo, refusalsTo } from "./demo/open.mjs";
 import { inItsPlace } from "./pictures.mjs";
-import { SIGN_IN_GATE } from "./screen.mjs";
+import { SIGN_IN_GATE, SIGNIN_HOST, SIGNIN_PATH } from "./signin-words.mjs";
+import { NO_ROW } from "./work-log.mjs";
 
 export const viewport = { width: 1280, height: 800 };
 const csp = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; media-src data:; form-action 'none'; base-uri 'none'";
@@ -20,10 +21,8 @@ const csp = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-
 // Why a side didn't open. signin: signing in may open it; retry: it may open
 // on another try
 const stop = (reason, why = {}) => Object.assign(new Error(reason), { why });
-const SIGNIN_PATH = /\/(?:log-?in|sign-?in|auth|sso)\b/i;
 // A file of the packages, from the folder they happen to stand in
 const PACKAGES = /(https?:\/\/[^\s"'()<>/]+)\/@fs\/[^\s"'()<>]*?\/node_modules\//g;
-const SIGNIN_HOST = /(?:^|[.-])(?:accounts?|auth0?|login|signin|sso|clerk|oauth|okta)(?:[.-]|$)/i;
 
 // The document unchanged for a moment, or long enough waited. What moves
 // without end (a pulsing shape drawn by a script) doesn't keep it waiting:
@@ -75,7 +74,7 @@ const atRest = (page) => page.evaluate(async () => {
 // visitor's own). away(): where the app tried to send the browser, off itself.
 // inside: reached from the app's start, as a click would. no: how the app
 // would say the page isn't this user's (refusalsTo)
-async function freeze(page, address, at, { as = null, dir = null, away = () => null, inside = false, no = null } = {}) {
+async function freeze(page, address, at, { as = null, dir = null, away = () => null, inside = false, no = null, row = NO_ROW } = {}) {
   const assets = new Map(), kept = new Map(), receiving = [], asked = new Set(), own = new URL(address).origin;
   page.on("request", (request) => { if (request.url().startsWith(`${own}/`)) asked.add(request.url().split("?")[0]); });
   page.on("response", (response) => {
@@ -106,12 +105,16 @@ async function freeze(page, address, at, { as = null, dir = null, away = () => n
     window.setInterval = (fn, ms, ...args) => (ms >= 1000 ? 0 : every.call(window, fn, ms, ...args));
     window.setTimeout = (fn, ms, ...args) => (ms >= 3000 ? 0 : later.call(window, fn, ms, ...args));
   }, Number.isFinite(Date.parse(at)) ? Date.parse(at) : Date.parse("2020-01-01T12:00:00Z"));
+  row.phase("opening", "app");
   const target = new URL(address), within = inside && target.pathname !== "/";
   const response = await page.goto(within ? target.origin : address, { waitUntil: "load", timeout: 12000 });
+  row.note(`${asked.size} of its own files`);
   if ([401, 403].includes(response?.status())) throw stop(`This version answered HTTP ${response.status()}.`, { signin: true });
   if (!response?.ok()) throw stop("The browser couldn’t open this page.", { retry: true });
   // A sign-in check in the app's code may send the browser on after it loads
-  await page.waitForLoadState("networkidle", { timeout: 4000 }).catch(() => {});
+  row.phase("network going quiet", "wait");
+  await page.waitForLoadState("networkidle", { timeout: 4000 }).catch(() => row.note("still loading after 4 s"));
+  row.phase("page standing still", "wait");
   await settled(page);
   if (within && new URL(page.url()).pathname !== target.pathname) {
     const words = () => page.evaluate(() => document.body?.innerText ?? ""), start = await words();
@@ -142,12 +145,16 @@ async function freeze(page, address, at, { as = null, dir = null, away = () => n
   if (instead) throw stop(`This version ${instead}.`, { signin: true });
   // Every picture, those further down too: one still on its way would be in
   // the page on one run and not on the next
+  row.phase("fonts and images", "app");
   await page.evaluate(() => Promise.race([
     Promise.all([document.fonts.ready, ...[...document.images].map((image) => { image.loading = "eager"; return image.decode().catch(() => {}); })]),
     new Promise((done) => setTimeout(done, 2900)),
   ]));
+  row.phase("page standing still", "wait");
   await settled(page);
+  row.phase("animations to their end");
   await atRest(page);
+  row.phase("freezing the page");
   // A version that stopped on an error is no picture of the page: two of
   // them would compare as no change
   const shown = await page.evaluate(() => (document.querySelector("vite-error-overlay") ? "error"
@@ -234,6 +241,7 @@ async function freeze(page, address, at, { as = null, dir = null, away = () => n
     for (const sheet of document.styleSheets) fonts(sheet);
     return { html: root.outerHTML, rules: rules.join("\n") };
   });
+  row.phase("keeping its images");
   await Promise.all(receiving);
   // A picture by its content, and the version's port, new at every start, out
   const { origin } = new URL(address);
@@ -277,13 +285,14 @@ export function versionAt(url, dir, framework = null, furnished = null) {
 // it with; way: else the way its demo login is tried in (change-demo.mjs), or
 // null for nobody signed in. outside(): what it asks of other sites
 // (change-outside.mjs)
-export async function capture(browser, { url, dir, demo }, { address, at, role, journeys, held = null, way = null, outside = async () => false }) {
+export async function capture(browser, { url, dir, demo }, { address, at, role, journeys, held = null, way = null, outside = async () => false, row = NO_ROW }) {
   const made = role === "guest" || held || !way ? null : await demo(), how = made && wayNamed(way);
   // How a signed-in user's page is opened: "demo", "visitor" or "signin"
   const as = role === "guest" ? null : held ? "signin" : how ? "demo" : "visitor";
   const opened = as ? { as } : {};
   let answering = null;
   let context = null, left = null;
+  row.phase("a new tab");
   try {
     context = await browser.newContext({ ...contextOptions(), viewport });
     await guardWrites(context, {}, { blocked: [] });
@@ -295,7 +304,7 @@ export async function capture(browser, { url, dir, demo }, { address, at, role, 
       if (!await outside(route)) return route.fallback();
     });
     if (how) answering = await openDemo(context, made, role, how, { baseUrl: url.href, journeys });
-    return { ...await freeze(await context.newPage(), new URL(address, url).href, at, { as, dir, away: () => left, ...(how ? { inside: !!how.inside, no: refusalsTo(role, journeys, made) } : {}) }), ...opened };
+    return { ...await freeze(await context.newPage(), new URL(address, url).href, at, { as, dir, away: () => left, row, ...(how ? { inside: !!how.inside, no: refusalsTo(role, journeys, made) } : {}) }), ...opened };
   } catch (error) {
     return { ...opened, ...whyNot(error) };
   } finally { answering?.close(); await context?.close().catch(() => {}); }

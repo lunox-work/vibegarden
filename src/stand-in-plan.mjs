@@ -1,0 +1,54 @@
+// Whether the app's own dev server can answer for a demo login (src/demo/),
+// from how it signs people in, where it checks that, and where its data is:
+// what opens a page whose sign-in is checked on the server with no private
+// copy of the app. Asked once for each reading of the code, before the first
+// demo login.
+//
+// Gives { server, own, people, undone, draws, databases, by, how, why }:
+//   server    the dev server's state, when its own requests can be answered
+//             for (src/stand-in-server.mjs); null with why otherwise
+//   own       what the app's own sign-in functions return (src/stand-in-own.mjs)
+//   people    what each journey's person is: { recruiter: { persona: … } }
+//   undone    whether all a page saves as it is drawn is undone or never sent
+//   draws     whether the pages are drawn on the server
+//   by        a print of all this: a page opened another way is opened again
+import { createHash } from "node:crypto";
+import { isSource } from "./source-files.mjs";
+import { UNDONE } from "./stand-in-db.mjs";
+import { ownNamesIn, readOwn } from "./stand-in-own.mjs";
+import { databaseIsLocal } from "./stand-in-server.mjs";
+
+const LIBRARIES = [["next-auth", "Auth.js"], ["@auth/sveltekit", "Auth.js"], ["better-auth", "Better Auth"], ["@supabase/ssr", "Supabase"], ["@supabase/supabase-js", "Supabase"], ["@clerk/nextjs", "Clerk"], ["@clerk/clerk-react", "Clerk"]];
+// Packages a page's writes could go out through, that can't be undone
+const OTHERS = [["mongodb", "MongoDB"], ["mongoose", "MongoDB"], ["mysql2", "MySQL"], ["mysql", "MySQL"], ["@neondatabase/serverless", "Neon"], ["@vercel/postgres", "Postgres"], ["@aws-sdk/client-dynamodb", "DynamoDB"], ["firebase-admin", "Firestore"], ["typeorm", "TypeORM"], ["sequelize", "Sequelize"], ["knex", "Knex"], ["@libsql/client", "SQLite"], ["@planetscale/database", "MySQL"]];
+const PRISMA_ADAPTERS = /^@prisma\/adapter-/;
+const DRAWS = new Set(["next", "@sveltejs/kit", "@tanstack/react-start", "@tanstack/solid-start", "@react-router/dev", "@remix-run/dev", "nuxt", "astro"]);
+
+export async function planStandIn({ scan, state = null, read = readOwn }) {
+  const { ctx } = scan;
+  let pkg = {};
+  try { pkg = JSON.parse(await ctx.read("package.json") ?? "{}"); } catch { /* none */ }
+  const deps = Object.keys({ ...pkg.dependencies, ...pkg.devDependencies });
+  const library = LIBRARIES.find(([name]) => deps.includes(name)) ?? null;
+  const people = Object.fromEntries(scan.roles.filter((r) => r.fields).map((r) => [r.name, r.fields]));
+  // Member too, always: one can join later, when a visitor is seen stopped,
+  // and a journey the code doesn't name stands for an ordinary person
+  people.member ??= Object.values(people)[0] ?? {};
+  const others = OTHERS.filter(([name]) => deps.includes(name)), databases = deps.filter((d) => UNDONE.has(d) || PRISMA_ADAPTERS.test(d));
+  // A database whose writes can't be undone: only this machine's own
+  const far = others.length > 0 && !databaseIsLocal(state?.env?.() ?? process.env);
+  let why = !state ? "Vibegarden isn't part of the app's dev server, so what that checks can't be answered"
+    : far ? `its data is in ${others[0][1]}, on another machine: what a page saves there as it is drawn couldn't be undone` : null;
+  let own = {};
+  if (state && !library && !far) {
+    const files = [];
+    for (const f of ctx.files.filter(isSource)) { const text = await ctx.read(f); if (text && ownNamesIn(text).length) files.push(f); }
+    own = await read({ dir: ctx.root, files, people });
+  }
+  const functions = Object.keys(own);
+  if (!why && !library && !functions.length) why = "how the app's server knows who is signed in wasn't found in its code";
+  const server = why ? null : state;
+  const how = functions.length ? `the app's own ${functions.map((k) => k.split("#")[1]).slice(0, 2).join(" and ")}` : library?.[1] ?? null;
+  const by = createHash("sha1").update(JSON.stringify([!!server, functions, people, library?.[0]])).digest("hex").slice(0, 10);
+  return { server, own, people, undone: !!server && !others.length, draws: deps.some((d) => DRAWS.has(d)), databases, by, how, why };
+}

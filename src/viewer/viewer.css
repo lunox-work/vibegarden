@@ -350,7 +350,7 @@ select,input{border:1px solid var(--line);background:var(--field);padding:7px 10
 .change-chip.change-more,span.change-chip{padding-left:10px;background:transparent;color:var(--muted);font-weight:500}
 button.change-chip:active{transform:scale(.97)}
 .change-chip[aria-current]{background:var(--accent);color:var(--on-ink)}
-.behavior-filter{max-width:55%;margin-inline:auto 6px;padding:4px 7px;border:1px solid var(--line);border-radius:8px;background:var(--field);color:var(--ink);font:inherit;font-size:12px}
+.logic-filter{max-width:55%;margin-inline:auto 6px;padding:4px 7px;border:1px solid var(--line);border-radius:8px;background:var(--field);color:var(--ink);font:inherit;font-size:12px}
 @media(hover:hover){
   .change .prompt-words:hover{background:color-mix(in srgb,var(--moss) 88%,var(--panel))}
   .change.quiet .prompt-words:hover{background:var(--chip-hover)}
@@ -1013,26 +1013,54 @@ kbd{font:10px ui-monospace,Menlo,monospace;border:1px solid var(--line);border-b
 .dev-panel button{font:inherit;color:inherit}
 .dev-panel :focus-visible{outline:2px solid var(--t-acc);outline-offset:1px}
 /* Title bar: name, close */
+.dev-title,.dev-tabs,.dev-foot{flex:none}
 .dev-title{display:flex;align-items:center;gap:14px;padding:0 6px 0 14px;height:36px;border-bottom:1px solid var(--t-line)}
 .dev-name{font-weight:600;white-space:nowrap;letter-spacing:-.01em}
 .dev-prompt{color:var(--t-acc)}
 .dev-close{display:grid;place-items:center;margin-left:auto;width:26px;height:26px;padding:0;border:0;border-radius:6px;background:transparent;color:var(--t-dim)}
 @media(hover:hover){.dev-close:hover{background:var(--t-hi);color:var(--t-fg)}}
 .dev-icon{flex:none;display:block}
+/* What to look at: a dot where something is under way */
+.dev-tabs{display:flex;align-items:center;flex-wrap:wrap;gap:2px;padding:6px 14px 6px 8px;border-bottom:1px solid var(--t-line)}
+.dev-tab{height:26px;padding:0 9px;border:0;border-radius:6px;background:transparent;color:var(--t-dim) !important}
+.dev-tab[aria-pressed=true]{background:var(--t-hi);color:var(--t-fg) !important}
+.dev-tab.running::after{content:"";display:inline-block;width:6px;height:6px;margin-left:6px;vertical-align:2px;border-radius:50%;background:var(--t-acc)}
+@media(hover:hover){.dev-tab:hover{color:var(--t-fg) !important}}
+.dev-tab.end{margin-left:auto}
+.dev-tabs .dev-btn{margin-left:6px}
 /* The view scrolls; the footer stays */
 .dev-view{flex:1;min-height:0;overflow:auto;padding:14px 14px 12px;display:flex;flex-direction:column;gap:16px}
-.dev-dim{margin:0;color:var(--t-dim)}
+.dev-dim,.dev-doing{margin:0;color:var(--t-dim)}
+.dev-doing{color:var(--t-fg)}
+.dev-doing.live{color:var(--t-acc)}
 .dev-block{display:flex;flex-direction:column;gap:8px}
 .dev-h{display:flex;justify-content:space-between;gap:12px;margin:0;font-size:10.5px;font-weight:500;letter-spacing:.08em;text-transform:uppercase;color:var(--t-dim)}
 .dev-h-end{color:var(--t-fg);letter-spacing:0;text-transform:none;font-size:11.5px}
+/* The history's two parts, visual then logic */
+.dev-part{display:flex;flex-direction:column;gap:12px}
+.dev-part + .dev-part{padding-top:16px;border-top:1px solid var(--t-line)}
+.dev-part-name{margin:0;font-size:13px;font-weight:600;letter-spacing:-.01em}
 /* The numbers that matter, large */
-.dev-kpis{display:grid;grid-auto-columns:1fr;grid-auto-flow:column;gap:8px}
+.dev-kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(96px,1fr));gap:8px}
 .dev-kpi{display:flex;flex-direction:column;gap:3px;padding:10px 12px;border-radius:8px;background:var(--t-hi)}
 .dev-kpi strong{font-size:20px;font-weight:600;letter-spacing:-.03em;line-height:1.1}
 .dev-kpi.live{background:color-mix(in srgb,var(--t-acc) 18%,transparent)}
 .dev-kpi.live strong{color:var(--t-acc)}
 .dev-kpi span{color:var(--t-dim);font-size:10.5px;letter-spacing:.06em;text-transform:uppercase}
 .dev-kpi.waiting strong{color:var(--t-dim)}
+/* Where the time went: one bar shared out, then each phase. A phase's colour
+   says whose time it was: the app's, held on purpose, Vibegarden's own */
+.dev-view{--p-app:var(--t-acc);--p-wait:var(--t-amber);--p-work:var(--t-ok)}
+.dev-share{display:flex;gap:1px;height:8px;border-radius:2px;overflow:hidden}
+.dev-share i{flex:0 1 0;min-width:1px}
+.dev-shares{list-style:none;display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:2px 20px;margin:0;padding:0;font-size:11px}
+.dev-shares li{display:flex;align-items:baseline;gap:7px;min-width:0}
+.dev-shares span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dev-shares em{margin-left:auto;font-style:normal;color:var(--t-dim);white-space:nowrap}
+.dev-dot{flex:none;display:inline-block;width:7px;height:7px;border-radius:2px;background:var(--t-dim)}
+:is(.dev-dot,.dev-share i,.dev-bar).p-app{background:var(--p-app)}
+:is(.dev-dot,.dev-share i,.dev-bar).p-wait{background:var(--p-wait)}
+:is(.dev-dot,.dev-share i,.dev-bar).p-work{background:var(--p-work)}
 /* Waterfall: an axis, a bar per step, moments as hairlines */
 .dev-steps{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:minmax(0,1.3fr) minmax(120px,1fr) 64px;column-gap:12px}
 .dev-step,.dev-axis{display:contents}
@@ -1041,16 +1069,26 @@ kbd{font:10px ui-monospace,Menlo,monospace;border:1px solid var(--line);border-b
 .dev-ticks i{position:absolute;bottom:3px;translate:-50% 0;font-style:normal;font-size:10px;color:var(--t-dim);white-space:nowrap}
 .dev-ticks i:first-child{translate:0 0}
 .dev-ticks i:last-child:not(:first-child){translate:-100% 0}
-.dev-label{display:flex;flex-direction:column;justify-content:center;min-width:0;padding:4px 0}
+.dev-label{position:relative;display:flex;flex-direction:column;justify-content:center;min-width:0;padding:4px 0 4px calc(14px * (1 + var(--depth,0)))}
+button.dev-label{border:0;background:transparent;text-align:left;cursor:pointer}
+.dev-opens::before{content:"";position:absolute;top:10px;left:calc(14px * var(--depth,0) + 2px);border:solid transparent;border-width:3.5px 0 3.5px 5px;border-left-color:var(--t-dim)}
+.dev-opens[aria-expanded=true]::before{rotate:90deg}
+.dev-said{grid-column:1 / -1;padding:3px 0 3px calc(14px * (1 + var(--depth,0)));font-size:10.5px;color:var(--t-dim)}
+.dev-step.phase .dev-name-text{color:var(--t-dim)}
+.dev-step.phase .dev-label small{white-space:normal;overflow-wrap:anywhere}
+.dev-step.warn .dev-name-text,.dev-step.warn .dev-label small{color:var(--t-red)}
 .dev-name-text,.dev-label small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .dev-label small{font-size:10.5px;color:var(--t-dim)}
 .dev-track{position:relative;min-height:26px}
 .dev-step > *{border-top:1px solid color-mix(in srgb,var(--t-line) 60%,transparent)}
 @media(hover:hover){.dev-step:hover > *{background:var(--t-hi)}}
-.dev-bar{position:absolute;top:50%;height:8px;translate:0 -50%;border-radius:2px;background:color-mix(in srgb,var(--t-acc) 60%,transparent)}
-.dev-step.running .dev-bar{background:var(--t-acc);background-image:linear-gradient(90deg,transparent,rgb(255 255 255 / .45),transparent);background-size:40px 100%;background-repeat:no-repeat;animation:dev-sheen 1.1s linear infinite}
+.dev-bar{position:absolute;top:50%;height:8px;translate:0 -50%;border-radius:2px;background:color-mix(in srgb,var(--t-fg) 45%,transparent)}
+.dev-bar:is(.p-app,.p-wait,.p-work){border-radius:0}
+.dev-bar.p-rows{height:2px;background:var(--t-dim)}
+.dev-step.running .dev-bar:not(.p-app,.p-wait,.p-work,.p-rows){background-color:var(--t-acc)}
+.dev-step.running .dev-bar.on:not(.p-rows){background-image:linear-gradient(90deg,transparent,rgb(255 255 255 / .45),transparent);background-size:40px 100%;background-repeat:no-repeat;animation:dev-sheen 1.1s linear infinite}
 @keyframes dev-sheen{from{background-position:-40px 0}to{background-position:calc(100% + 40px) 0}}
-@media(prefers-reduced-motion:reduce){.dev-step.running .dev-bar{animation:none}}
+@media(prefers-reduced-motion:reduce){.dev-step.running .dev-bar.on:not(.p-rows){animation:none}}
 .dev-ms{position:absolute;top:0;bottom:0;width:0;border-left:1px dashed color-mix(in srgb,var(--t-amber) 55%,transparent)}
 .dev-time{display:flex;align-items:center;justify-content:flex-end}
 .dev-step.running .dev-time{color:var(--t-acc)}
@@ -1059,12 +1097,39 @@ kbd{font:10px ui-monospace,Menlo,monospace;border:1px solid var(--line);border-b
 .dev-moments b{color:var(--t-amber);font-weight:400;font-size:9px}
 .dev-moments em{font-style:normal;color:var(--t-fg)}
 /* Footer: the output folder and the actions */
+/* lunox: facts with where each was read, and a row a user, opened to its tries */
+.dev-view{--s-in:var(--t-ok);--s-no:var(--t-red);--s-demo:var(--t-amber);--s-off:var(--t-dim)}
+.dev-facts{display:grid;grid-template-columns:minmax(84px,max-content) minmax(0,1fr);gap:7px 16px;margin:0}
+.dev-facts dt{color:var(--t-dim)}
+.dev-facts dd{margin:0;overflow-wrap:anywhere}
+.dev-facts dd.unknown,.dev-facts em{color:var(--t-dim);font-style:normal}
+.dev-facts small,.dev-try small{display:block;font-size:10.5px;color:var(--t-dim);overflow-wrap:anywhere}
+.dev-users,.dev-tries{list-style:none;margin:0;padding:0}
+.dev-user{border-top:1px solid color-mix(in srgb,var(--t-line) 60%,transparent)}
+.dev-user-head{position:relative;display:grid;grid-template-columns:auto minmax(72px,max-content) minmax(0,1fr) auto;align-items:baseline;gap:9px;width:100%;padding:7px 0 7px 14px;border:0;background:transparent;text-align:left}
+button.dev-user-head{cursor:pointer}
+.dev-user-head.dev-opens::before{top:12px}
+.dev-user-head strong{font-weight:600}
+.dev-user-how{overflow-wrap:break-word}
+.dev-user-pages{color:var(--t-dim);white-space:nowrap}
+@media(hover:hover){button.dev-user-head:hover{background:var(--t-hi)}}
+.dev-mark{flex:none;display:inline-block;width:7px;height:7px;border-radius:50%;box-shadow:inset 0 0 0 1px var(--t-dim)}
+.dev-mark.s-in{background:var(--s-in);box-shadow:none}
+.dev-mark.s-no{background:var(--s-no);box-shadow:none}
+.dev-mark.s-demo{background:var(--s-demo);box-shadow:none}
+.dev-user-body{display:flex;flex-direction:column;gap:8px;padding:2px 0 12px 30px}
+.dev-try{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:baseline;gap:9px;padding:3px 0}
+.dev-try b,.dev-user-pages-said b{font-weight:500;color:var(--t-dim)}
+.dev-try-when{font-size:10.5px;color:var(--t-dim);white-space:nowrap}
+.dev-user-pages-said{margin:0;font-size:11px;overflow-wrap:anywhere}
+.dev-user-sees{margin:-3px 0 8px;padding-left:30px;color:var(--t-dim);font-size:11px;line-height:1.5}
 .dev-foot{display:flex;flex-direction:column;gap:8px;padding:10px 14px 12px;border-top:1px solid var(--t-line);background:var(--t-bg-2)}
 .dev-status{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 12px;margin:0;font-size:11px}
 .dev-path{color:var(--t-fg)}
 .dev-held{color:var(--t-dim)}
 .dev-toolbar{display:flex;flex-wrap:wrap;gap:6px}
 .dev-btn{display:inline-flex;align-items:center;gap:7px;height:30px;padding:0 12px 0 10px;border:0;border-radius:7px;background:var(--t-hi);transition:background-color .12s,color .12s,opacity .12s}
+.dev-btn.end{margin-left:auto}
 .dev-btn .dev-icon{opacity:.85}
 .dev-btn.wipes{background:var(--t-amber);color:var(--t-solid) !important;font-weight:600}
 .dev-btn.wipes .dev-icon{opacity:1}
@@ -1085,6 +1150,7 @@ kbd{font:10px ui-monospace,Menlo,monospace;border:1px solid var(--line);border-b
   .dev-steps{grid-template-columns:minmax(0,1fr) auto}
   .dev-axis > span:first-child{display:none}
   .dev-step > .dev-label{grid-column:1 / -1;padding-bottom:0}
+  .dev-step > .dev-track{margin-left:14px}
   .dev-step > .dev-track{min-height:18px;border-top:0}
   .dev-step > .dev-time{border-top:0;min-width:56px}
   .dev-kpi{padding:8px 10px}
@@ -1169,7 +1235,7 @@ kbd{font:10px ui-monospace,Menlo,monospace;border:1px solid var(--line);border-b
 @media(prefers-reduced-motion:reduce){.changed-side.waiting .changed-window,.changed-veil,.changed-mark{animation:none!important}.changed-window iframe{transition:none}}
 .changed-surface{position:absolute;top:0;left:0;transform-origin:top left}
 .changed-surface iframe{display:block;width:100%;height:100%;border:0;pointer-events:none}
-/* What changed, lifted off the page (change-html.js): the rest under a thin
+/* What changed, lifted off the page (visual.js): the rest under a thin
    veil, and each change in its own colours, ringed, with a glow and a shadow.
    One palette by day and night: what is under it is the app's own page */
 .changed-marks{--lift:#5a5fe0;--edge:3px;container-type:size;position:absolute;inset:0;pointer-events:none}
@@ -1183,43 +1249,43 @@ kbd{font:10px ui-monospace,Menlo,monospace;border:1px solid var(--line);border-b
 @keyframes changed-lift{from{opacity:0;scale:.97;box-shadow:0 0 0 2px var(--lift),0 0 0 3.5px #fffffff0,0 0 0 0 transparent,0 0 0 0 #0d102e00}}
 @media(max-width:680px){.changed-grid{grid-template-columns:minmax(0,1fr)}.frame.changed-page{padding:10px}}
 
-/* Behaviour examples and their revision history, inside the Changes sheet */
-.behavior-panel{min-width:0;margin-top:12px;padding-top:3px;border-top:1px solid var(--line)}
-.behavior-name,.behavior-side-name{margin:0;font-size:12px;font-weight:650;overflow-wrap:anywhere}
-.behavior-select{width:100%;margin:0 0 4px;padding:5px 7px;border:1px solid var(--line);border-radius:6px;background:var(--field);color:var(--ink);font:inherit;font-size:12px}
-.behavior-verdict{margin:6px 0 2px;color:var(--ink);font-size:12px;font-weight:600}
-.behavior-verdict[data-verdict=changed]{color:var(--accent)}
-.behavior-example,.behavior-small{margin:3px 0;color:var(--muted);font-size:11.5px;overflow-wrap:anywhere}
-.behavior-example{margin-bottom:6px;color:var(--ink-2)}
-.behavior-pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px}
-.behavior-side{min-width:0;padding:7px;border:1px solid var(--line);border-radius:7px;background:var(--field);overflow-wrap:anywhere}
-.behavior-values{margin:4px 0 0;font-size:11.5px}
-.behavior-values dt{color:var(--muted)}
-.behavior-values dd{margin:0 0 3px;color:var(--ink);white-space:pre-wrap}
-.behavior-values dd:last-child{margin-bottom:0}
-.behavior-actions{display:flex;flex-wrap:wrap;gap:4px;margin:6px 0 4px}
-.behavior-button.history-button{margin:0;padding:4px 7px;font-size:11.5px;text-align:left}
-.behavior-choose{position:relative}
-.behavior-choose summary{cursor:pointer;list-style:none}
-.behavior-choose summary::-webkit-details-marker{display:none}
-.behavior-keep-options{display:flex;flex-wrap:wrap;gap:4px;margin-top:4px}
-.behavior-button[aria-disabled=true]{opacity:.58;cursor:wait}
-.behavior-progress{margin-block:6px}
-.behavior-kept{margin:6px 0;font-size:11.5px;color:var(--ink-2)}
-.behavior-kept summary{cursor:pointer;margin-bottom:4px}
-.behavior-timeline{margin-top:9px;padding-top:6px;border-top:1px solid var(--line)}
-.behavior-timeline-rows{list-style:none;margin:6px 0 0;padding:0;display:grid;gap:2px}
-.behavior-timeline-row{display:grid;grid-template-columns:auto minmax(0,1fr);gap:0 7px;padding:4px 5px;border-inline-start:2px solid var(--line);font-size:11.5px}
-.behavior-timeline-row[data-transition]{border-inline-start-color:var(--accent);background:var(--field)}
-.behavior-revision{font:10.5px ui-monospace,monospace;color:var(--muted);align-self:center}
-.behavior-revision-title{overflow-wrap:anywhere}
-.behavior-timeline-outcome{grid-column:2}
-@keyframes behavior-in{from{opacity:0}}
-.behavior-in,.behavior-in .behavior-timeline-outcome{animation:behavior-in .2s ease-out}
-.behavior-timeline-row.behavior-in{animation:none}
-.behavior-so{font-variant-numeric:tabular-nums}
-@media(prefers-reduced-motion:reduce){.behavior-in,.behavior-in .behavior-timeline-outcome{animation:none}}
-.behavior-other{margin:6px 0;color:var(--ink-2);font-size:11.5px}
-.behavior-other summary{cursor:pointer}
-.behavior-example-list{list-style:none;margin:5px 0;padding:0;display:grid;gap:4px;justify-items:start}
-.behavior-jump{padding:0;border:0;background:none;color:var(--accent);font:inherit;text-align:left;text-decoration:underline;text-underline-offset:2px}
+/* Logic examples and their revision history, inside the Changes sheet */
+.logic-panel{min-width:0;margin-top:12px;padding-top:3px;border-top:1px solid var(--line)}
+.logic-name,.logic-side-name{margin:0;font-size:12px;font-weight:650;overflow-wrap:anywhere}
+.logic-select{width:100%;margin:0 0 4px;padding:5px 7px;border:1px solid var(--line);border-radius:6px;background:var(--field);color:var(--ink);font:inherit;font-size:12px}
+.logic-verdict{margin:6px 0 2px;color:var(--ink);font-size:12px;font-weight:600}
+.logic-verdict[data-verdict=changed]{color:var(--accent)}
+.logic-example,.logic-small{margin:3px 0;color:var(--muted);font-size:11.5px;overflow-wrap:anywhere}
+.logic-example{margin-bottom:6px;color:var(--ink-2)}
+.logic-pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px}
+.logic-side{min-width:0;padding:7px;border:1px solid var(--line);border-radius:7px;background:var(--field);overflow-wrap:anywhere}
+.logic-values{margin:4px 0 0;font-size:11.5px}
+.logic-values dt{color:var(--muted)}
+.logic-values dd{margin:0 0 3px;color:var(--ink);white-space:pre-wrap}
+.logic-values dd:last-child{margin-bottom:0}
+.logic-actions{display:flex;flex-wrap:wrap;gap:4px;margin:6px 0 4px}
+.logic-button.history-button{margin:0;padding:4px 7px;font-size:11.5px;text-align:left}
+.logic-choose{position:relative}
+.logic-choose summary{cursor:pointer;list-style:none}
+.logic-choose summary::-webkit-details-marker{display:none}
+.logic-keep-options{display:flex;flex-wrap:wrap;gap:4px;margin-top:4px}
+.logic-button[aria-disabled=true]{opacity:.58;cursor:wait}
+.logic-progress{margin-block:6px}
+.logic-kept{margin:6px 0;font-size:11.5px;color:var(--ink-2)}
+.logic-kept summary{cursor:pointer;margin-bottom:4px}
+.logic-timeline{margin-top:9px;padding-top:6px;border-top:1px solid var(--line)}
+.logic-timeline-rows{list-style:none;margin:6px 0 0;padding:0;display:grid;gap:2px}
+.logic-timeline-row{display:grid;grid-template-columns:auto minmax(0,1fr);gap:0 7px;padding:4px 5px;border-inline-start:2px solid var(--line);font-size:11.5px}
+.logic-timeline-row[data-transition]{border-inline-start-color:var(--accent);background:var(--field)}
+.logic-revision{font:10.5px ui-monospace,monospace;color:var(--muted);align-self:center}
+.logic-revision-title{overflow-wrap:anywhere}
+.logic-timeline-outcome{grid-column:2}
+@keyframes logic-in{from{opacity:0}}
+.logic-in,.logic-in .logic-timeline-outcome{animation:logic-in .2s ease-out}
+.logic-timeline-row.logic-in{animation:none}
+.logic-so{font-variant-numeric:tabular-nums}
+@media(prefers-reduced-motion:reduce){.logic-in,.logic-in .logic-timeline-outcome{animation:none}}
+.logic-other{margin:6px 0;color:var(--ink-2);font-size:11.5px}
+.logic-other summary{cursor:pointer}
+.logic-example-list{list-style:none;margin:5px 0;padding:0;display:grid;gap:4px;justify-items:start}
+.logic-jump{padding:0;border:0;background:none;color:var(--accent);font:inherit;text-align:left;text-decoration:underline;text-underline-offset:2px}

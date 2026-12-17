@@ -32,7 +32,7 @@ function buildReplay(id) {
 // login (src/demo/) nobody chose yet: the page stays pending, and its frame
 // says so over it. One in a journey shown with its demo login is the page's
 // picture, under the same line
-const demoShot = (n) => n?.type === "page" && !!n.evidence?.some((e) => e.demo);
+const demoShot = (n) => (n?.type === "page" && n.evidence?.find((e) => e.demo)) || null;
 const sketchOf = (n) => (n?.type === "page" && n.status !== "observed" && n.sketch?.screenshot ? n.sketch : null);
 const noteOf = (n) => n.status === "blocked" ? "Pending: the browser couldn’t get in." : n.status === "source-only" ? "Pending: found in the code, never opened." : "The browser opened this page but saved no picture.";
 // The page's frame: the live app over its picture (frame.js), or its
@@ -56,7 +56,7 @@ function pictureFrame(step) {
     return [empty];
   };
   if (sized.shot) {
-    if (demoShot(node)) { f.classList.add("demo"); const note = el("div", "sketch-note"); note.append(el("p", null, DEMO_WORDS.line)); f.append(note); }
+    if (demoShot(node)) { f.classList.add("demo"); const note = el("div", "sketch-note"); note.append(el("p", null, DEMO_WORDS.line(demoShot(node).appData))); f.append(note); }
     // A picture that has gone missing falls back to the note
     const img = el("img");
     img.alt = `Picture of ${node.label}`;
@@ -73,7 +73,7 @@ function pictureFrame(step) {
 function sketchFrame(f, node, noShot) {
   f.classList.add("sketched");
   const note = el("div", "sketch-note");
-  note.append(el("p", null, DEMO_WORDS.line));
+  note.append(el("p", null, DEMO_WORDS.line(node.sketch.appData)));
   const mend = mendActions(node);
   // What the buttons do, where there are none (a saved file)
   note.append(...[noteLine(node), mend ?? nextLine(node)].filter(Boolean));

@@ -16,6 +16,10 @@
       "types": "./src/host/next.d.mts",
       "default": "./src/host/next.mjs"
     },
+    "./next/config": {
+      "types": "./src/host/next-config.d.ts",
+      "default": "./src/host/next-config.cjs"
+    },
     "./next/preview": {
       "types": "./src/host/next-preview.d.mts",
       "default": "./src/host/next-preview.mjs"
@@ -24,7 +28,7 @@
   },
   "scripts": {
     "test": "node --test --test-concurrency=3 --test-timeout=180000 test/*.test.mjs",
-    "test:unit": "node --test test/transcripts.test.mjs test/archive.test.mjs test/behavior.test.mjs test/parts.test.mjs test/change-regions.test.mjs test/change-shot.test.mjs test/change-outside.test.mjs test/changes.test.mjs test/page-history.test.mjs test/cli.test.mjs test/scan.test.mjs test/routes.test.mjs test/garden.test.mjs test/graph.test.mjs test/journeys.test.mjs test/skill.test.mjs test/install.test.mjs test/optional.test.mjs test/notes.test.mjs test/last-change.test.mjs test/frame.test.mjs test/icon.test.mjs test/app-name.test.mjs test/stand-in.test.mjs test/demo-login.test.mjs",
+    "test:unit": "node --test test/transcripts.test.mjs test/archive.test.mjs test/logic.test.mjs test/parts.test.mjs test/change-regions.test.mjs test/change-shot.test.mjs test/change-outside.test.mjs test/changes.test.mjs test/page-history.test.mjs test/cli.test.mjs test/scan.test.mjs test/routes.test.mjs test/garden.test.mjs test/graph.test.mjs test/journeys.test.mjs test/skill.test.mjs test/install.test.mjs test/optional.test.mjs test/notes.test.mjs test/last-change.test.mjs test/frame.test.mjs test/signin-report.test.mjs test/app-profile.test.mjs test/icon.test.mjs test/app-name.test.mjs test/stand-in.test.mjs test/people.test.mjs test/demo-login.test.mjs",
     "test:apps": "node scripts/apps.mjs",
     "test:demo": "node test/demo/run.mjs",
     "prepare": "node scripts/hooks.mjs",

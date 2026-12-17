@@ -2,6 +2,9 @@
 // every time, with the fields, role and lists that app asks for, and what
 // it may never do
 import assert from "node:assert/strict";
+import { createServer } from "node:http";
+import { mkdir, writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import { test } from "node:test";
 import { demoFlag, demoText, topPlan, DEMO_ID, bossOf, demoPerson, demoRow, demoToken, demoWho, isDemo } from "../src/demo/account.mjs";
 import { answerFor } from "../src/demo/answer.mjs";
@@ -9,7 +12,9 @@ import { DEMO_SECRET, authJsCookie, canCopy, madeUp, serverOf } from "../src/dem
 import { keyKind, readDemo } from "../src/demo/read.mjs";
 import { answerAppwrite, answerPocketBase, createConvex } from "../src/demo/services.mjs";
 import { answerSupabase } from "../src/demo/supabase.mjs";
-import { refusalOf } from "../src/demo/open.mjs";
+import { refusalOf, waysOf, withServer } from "../src/demo/open.mjs";
+import { COPY, COPY_INSIDE } from "../src/change-demo.mjs";
+import { createGarden } from "../src/garden.mjs";
 import { applyPictures, bossWanted, pictureKey, sketchKey, wantedCopies, wantedSketches } from "../src/pictures.mjs";
 import { demoRoles, setDemo } from "../src/signin.mjs";
 import { appContext, walk } from "../src/routes/files.mjs";
@@ -150,6 +155,13 @@ test("whoever runs things joins the tree once a demo login is turned away from p
   assert.equal(bossWanted(graph, pictures([home, { path: "/team", away: true, landed: "/login" }]), "admin"), null, "sent to sign in");
   assert.equal(bossWanted(graph, pictures([{ path: "/team", away: true, landed: "/home" }]), "admin"), null, "a login that opened nothing");
   assert.equal(bossWanted(graph, pictures([home, { path: "/team", away: true, landed: "/home" }]), null), null, "an app that names nobody");
+  // Two kinds of user, each with a page of their own: neither says there is a boss
+  const two = { roles: ["guest", "recruiter", "client"].map((name) => ({ name, kind: "account" })), nodes: ["recruiter", "client"].flatMap((role) => ["/home", "/jobs"].map((path) => ({ type: "page", role, path }))) };
+  const away = { role: "client", path: "/jobs", status: "sketch", away: true, landed: "/home" }, in_ = (role, path) => ({ role, path, status: "sketch", screenshot: "s.jpg" });
+  const of = (...entries) => new Map(entries.map((p) => [p.status === "sketch" ? sketchKey(p.role, p.path) : pictureKey(p.role, p.path), p]));
+  assert.equal(bossWanted(two, of(in_("client", "/home"), away), "admin"), null, "the recruiter hasn't been to it yet");
+  assert.equal(bossWanted(two, of(in_("client", "/home"), away, { role: "recruiter", path: "/jobs", status: "captured", screenshot: "r.jpg" }), "admin"), null, "opened for real by the recruiter");
+  assert.equal(bossWanted(two, of(in_("client", "/home"), away, { ...away, role: "recruiter" }), "admin"), "admin", "nobody's here");
 });
 
 test("made-up ids are known again wherever they turn up", () => {
@@ -246,4 +258,57 @@ test("of two ordinary kinds of user, Member is one and the other has a journey o
   const demo = await demoOf(t, { "src/types.ts": 'export interface Profile { account_type: "shipper" | "carrier" }\nexport const ships = (p: Profile) => p.account_type === "shipper";\n' });
   const who = demoWho("member", ["guest", "member"], demo.shapes);
   assert.deepEqual([bossOf(demo.shapes), demoRow("profiles", who, demo.shapes).account_type, demoRow("profiles", demoWho("shipper", ["guest", "member", "shipper"], demo.shapes), demo.shapes).account_type], ["shipper", "carrier", "shipper"]);
+});
+
+test("the app's own dev server is one of the ways: early where it draws the pages, late where it doesn't, never in a copy", () => {
+  const names = (demo) => waysOf(demo).map((w) => w.name);
+  assert.deepEqual(names({}), ["answers", "inside", "soft", "declared", "fuller"]);
+  assert.deepEqual(names({ server: { draws: true } }), ["answers", "server", "inside", "soft", "declared", "fuller"]);
+  assert.deepEqual(names({ server: { draws: false }, standIn: {} }), ["answers", "inside", "hook", "soft", "declared", "server", "fuller"]);
+  assert.deepEqual(names({ server: { draws: true }, inCopy: true }), ["answers", "inside"]);
+});
+
+test("each kind of person the code tells apart is answered as that kind, and a role within one is kept", async (t) => {
+  const demo = withServer(await demoOf(t, { "src/types.ts": 'export interface Profile { persona: "recruiter" | "client"; role: "admin" | "user" }\nexport const ok = (p: Profile) => p.persona === "client" || p.role === "admin";\n' }),
+    { server: null, people: { recruiter: { persona: "recruiter", role: "admin" }, client: { persona: "client", role: "user" } } });
+  const journeys = ["guest", "recruiter", "client"], who = (name) => demoWho(name, journeys, demo.shapes), row = (name) => demoRow("profiles", who(name), demo.shapes);
+  assert.equal(demo.server, null, "a dev server that can't answer is no way");
+  assert.deepEqual([row("recruiter").persona, row("recruiter").role, who("recruiter").admin], ["recruiter", "admin", true]);
+  assert.deepEqual([row("client").persona, row("client").role, who("client").admin], ["client", "user", false]);
+});
+
+test("a page the dev server let the demo login into has its versions run with made-up settings, once the person uses it", async (t) => {
+  const root = await tempFolder(t, "demo-versions", {
+    "app/package.json": { scripts: { dev: "next dev" }, dependencies: { next: "15", react: "18", "next-auth": "5" } },
+    "app/app/page.tsx": "export default function Home() { return null; }\n",
+    "app/app/dashboard/page.tsx": 'import { redirect } from "next/navigation";\nimport { auth } from "@/auth";\nexport default async function Dashboard() { if (!(await auth())) redirect("/login"); return null; }\n',
+    "app/app/login/page.tsx": "export default function Login() { return null; }\n",
+    "app/auth.ts": 'import NextAuth from "next-auth";\nexport const { auth, handlers } = NextAuth({ providers: [] });\n',
+  });
+  process.env.VIBEGARDEN_SESSIONS = join(root, "sessions");
+  t.after(() => { delete process.env.VIBEGARDEN_SESSIONS; });
+  const server = createServer((_, res) => res.end("ok"));
+  await new Promise((done) => server.listen(0, "127.0.0.1", done));
+  t.after(() => server.close());
+  // A visitor is sent to sign in; as a demo login the page opens, by the app's own server
+  const takePictures = async ({ targets, out, onPicture }) => {
+    await mkdir(join(out, "shots"), { recursive: true });
+    for (const [i, t] of targets.entries()) {
+      const shot = `shots/${t.sketch ? "sketch" : "live"}-${t.role}-${i}-desktop.jpg`, at = new Date().toISOString(), url = `http://localhost${t.url}`;
+      await writeFile(join(out, shot), "jpg");
+      if (t.sketch) onPicture({ role: t.role, path: t.path, status: "sketch", way: "server", at, url, screenshot: shot, heading: "Dashboard", summary: "", links: [] });
+      else if (t.path === "/dashboard") onPicture({ role: t.role, path: t.path, status: "redirected", landed: "/login", at });
+      else onPicture({ role: t.role, path: t.path, status: "captured", at, url, screenshot: shot, heading: null, summary: "", profiles: { desktop: shot }, outcomes: { desktop: { status: "captured" } }, links: [] });
+    }
+  };
+  const garden = createGarden({ repo: join(root, "app"), out: join(root, "out"), appUrl: `http://127.0.0.1:${server.address().port}`, takePictures, history: false, throttleMs: 0 });
+  t.after(() => garden.close());
+  await garden.start();
+  const member = () => garden.graph.roles.find((r) => r.name === "member");
+  for (let i = 0; i < 400 && member()?.demo?.state !== "ready"; i++) await new Promise((r) => setTimeout(r, 10));
+  assert.deepEqual([member().demo.state, member().demo.appData], ["ready", true]);
+  assert.ok(!garden.demoWaysFor("member", "/dashboard").includes("server"), "a version runs on a server of its own");
+  assert.ok(!garden.demoWaysFor("member", "/dashboard").includes(COPY), "nothing is run before the person uses it");
+  assert.equal(await garden.useDemo("member", true), true);
+  assert.deepEqual(garden.demoWaysFor("member", "/dashboard"), [COPY, COPY_INSIDE]);
 });

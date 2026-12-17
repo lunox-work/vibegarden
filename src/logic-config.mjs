@@ -1,6 +1,6 @@
 // Explicit scenarios in the app's Vibegarden settings. Paths are relative
 // to the app, while a Changes entry names files from the repository root.
-import { behaviorKey } from "./behavior-store.mjs";
+import { logicKey } from "./logic-store.mjs";
 
 const object = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
 const text = (v, max = 100) => typeof v === "string" && v.trim().length > 0 && v.length <= max;
@@ -14,7 +14,7 @@ const method = /^(GET|HEAD|POST|PUT|PATCH|DELETE)$/;
 const address = /^\/(?![/\\])[^\\\s#]*$/;
 const pointer = /^(?:\/(?:[^~/]|~[01])*)*$/;
 
-export function behaviorProblem(scenarios) {
+export function logicProblem(scenarios) {
   if (!Array.isArray(scenarios) || scenarios.length > 20) return "behavior must be a list of up to 20 scenarios";
   for (const [i, scenario] of scenarios.entries()) {
     const field = `behavior[${i}]`;
@@ -46,7 +46,7 @@ export function behaviorProblem(scenarios) {
   return distinct(scenarios) ? null : "behavior scenario ids must be distinct";
 }
 
-export function matchesBehavior(change, scenario, app) {
+export function matchesLogic(change, scenario, app) {
   const prefix = app ? `${app.replaceAll("\\", "/")}/` : "";
   return [scenario.module, ...(scenario.watch ?? [])].some((path) =>
     change.files?.some((f) => f.path === prefix + path || f.path.startsWith(`${prefix}${path}/`)));
@@ -54,11 +54,11 @@ export function matchesBehavior(change, scenario, app) {
 
 // Extend the first example by replacing a single input. Explicit examples
 // come first, then the variants in their declared order.
-export function behaviorExamples(scenario) {
+export function logicExamples(scenario) {
   const { cases, vary } = scenario;
   if (!vary) return cases;
   return [...cases, ...vary.values.map((value) => ({
-    ...cases[0], id: `variant-${behaviorKey([vary.query, value]).slice(0, 16)}`, title: `${cases[0].title} · ${vary.label ?? vary.query} ${value}`,
+    ...cases[0], id: `variant-${logicKey([vary.query, value]).slice(0, 16)}`, title: `${cases[0].title} · ${vary.label ?? vary.query} ${value}`,
     query: { ...cases[0].query, [vary.query]: value },
   }))];
 }
