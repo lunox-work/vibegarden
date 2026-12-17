@@ -199,7 +199,11 @@ function propertiesOf(config, key) {
 }
 
 // vite.config with the import and the plugin, or why it can't be done safely
-export function withVitePlugin(text, file, { preview = false } = {}) {
+export function withVitePlugin(text, file, options = {}) {
+  const edit = vitePluginEdit(text, file, options);
+  return !edit.text || readsAsBefore(text, edit.text, file) ? edit : { reason: "the edit wouldn't leave it readable" };
+}
+function vitePluginEdit(text, file, { preview = false } = {}) {
   const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, file.endsWith("ts") ? ts.ScriptKind.TS : ts.ScriptKind.JS);
   if (source.parseDiagnostics.length) return { reason: "it has a syntax error" };
   const imports = source.statements.filter(ts.isImportDeclaration);
@@ -273,7 +277,8 @@ export function withNextBubble(text, { document = false } = {}) {
   if (bodies !== 1) return { reason: bodies ? "it has more than one </body>" : "it has no </body>" };
   if (document) {
     const out = text.replace(/^([ \t]*)<\/body>/m, (whole, indent) => `${indent}  ${DOCUMENT_BUBBLE}\n${whole}`);
-    return { text: out === text ? text.replace("</body>", `${DOCUMENT_BUBBLE}</body>`) : out };
+    const done = out === text ? text.replace("</body>", `${DOCUMENT_BUBBLE}</body>`) : out;
+    return readsAsBefore(text, done, "_document.tsx") ? { text: done } : { reason: "the edit wouldn't leave it readable" };
   }
   const imported = /^import\s+(\w+)\s+from\s+["']next\/script["'];?[ \t]*$/m.exec(text)?.[1];
   if (!imported && /\bScript\b/.test(text)) return { reason: "it already has something named Script" };
@@ -281,27 +286,44 @@ export function withNextBubble(text, { document = false } = {}) {
   // The element before </body>: on a line of its own when </body> is
   let out = text.replace(/^([ \t]*)<\/body>/m, (whole, indent) => `${indent}  ${nextBubbleElement(name)}\n${whole}`);
   if (out === text) out = text.replace("</body>", `${nextBubbleElement(name)}</body>`);
-  if (imported) return { text: out };
-  // The import after the last import statement, else after a directive
-  // ("use client") or at the top
-  const lines = out.split("\n");
-  let at = -1;
-  for (let i = 0; i < lines.length; i++) {
-    if (!/^import\b/.test(lines[i])) continue;
-    let end = i;
-    while (end < lines.length - 1 && !/["'];?\s*$/.test(lines[end])) end++;
-    at = end;
-    i = end;
+  if (!imported) {
+    // The import on the line after the last import statement, else after
+    // the directives ("use client"), else at the top: where the parser
+    // says they end, so a comment after one is no trouble
+    const source = ts.createSourceFile("layout.tsx", out, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+    const imports = source.statements.filter(ts.isImportDeclaration);
+    const directives = [];
+    for (const st of source.statements) {
+      if (!ts.isExpressionStatement(st) || !ts.isStringLiteral(st.expression)) break;
+      directives.push(st);
+    }
+    const last = imports.at(-1) ?? directives.at(-1);
+    if (!last) out = `${NEXT_BUBBLE_IMPORT}\n${out}`;
+    else {
+      const eol = out.indexOf("\n", last.end);
+      out = eol < 0 ? `${out}\n${NEXT_BUBBLE_IMPORT}` : `${out.slice(0, eol + 1)}${NEXT_BUBBLE_IMPORT}\n${out.slice(eol + 1)}`;
+    }
   }
-  if (at < 0) at = /^\s*["']use [a-z]+["'];?\s*$/.test(lines[0] ?? "") ? 0 : -1;
-  lines.splice(at + 1, 0, NEXT_BUBBLE_IMPORT);
-  return { text: lines.join("\n") };
+  return readsAsBefore(text, out, "layout.tsx") ? { text: out } : { reason: "the edit wouldn't leave it readable" };
+}
+
+// Whether an edit leaves a file that read without a syntax error still so:
+// init never writes one it made unreadable (a file broken already is no worse)
+export function readsAsBefore(before, after, file) {
+  // A .ts file may hold <T> casts, which TSX reads as markup; .js reads JSX
+  const kind = /\.tsx$/.test(file) ? ts.ScriptKind.TSX : /\.[cm]?ts$/.test(file) ? ts.ScriptKind.TS : ts.ScriptKind.JSX;
+  const errors = (text) => ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, kind).parseDiagnostics.length;
+  return errors(before) > 0 || errors(after) === 0;
 }
 
 // Next bundles dependencies in route handlers unless the config opts out:
 // serverExternalPackages, which Next 14 and older call
 // experimental.serverComponentsExternalPackages
-export function withNextExternal(text, file, { legacy = false } = {}) {
+export function withNextExternal(text, file, options = {}) {
+  const next = nextExternalEdit(text, file, options);
+  return next === null || readsAsBefore(text, next, file) ? next : null;
+}
+function nextExternalEdit(text, file, { legacy = false } = {}) {
   const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true);
   let config = unwrap(exportedConfig(source));
   if (source.parseDiagnostics.length || !config || !ts.isObjectLiteralExpression(config) || config.properties.some(ts.isSpreadAssignment)) return null;

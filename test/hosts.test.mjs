@@ -20,7 +20,7 @@ import * as NEXT_PREVIEW from "../src/host/next-preview.mjs";
 import { startProxy } from "../src/host/proxy.mjs";
 import { BUBBLE_TAG, injectBubble, withBubble } from "../src/host/inject.mjs";
 import { gzipSync } from "node:zlib";
-import { init as realInit, installCommand, DOCUMENT_BUBBLE, NEXT_BUBBLE_IMPORT, nextBubbleElement, nextDocument, olderVersion, packageManager, vibegardenIn, withNextBubble, withNextExternal, withVitePlugin } from "../src/init.mjs";
+import { init as realInit, installCommand, readsAsBefore, DOCUMENT_BUBBLE, NEXT_BUBBLE_IMPORT, nextBubbleElement, nextDocument, olderVersion, packageManager, vibegardenIn, withNextBubble, withNextExternal, withVitePlugin } from "../src/init.mjs";
 import { fileURLToPath } from "node:url";
 import { tempFolder } from "./fixtures/folder.mjs";
 
@@ -948,6 +948,17 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
     `import S from "next/script";\nexport default () => <body><S src="/a.js" />${nextBubbleElement("S")}</body>;\n`);
   // A multi-line import: after its end
   assert.match(withNextBubble('import {\n  Inter,\n} from "next/font/google";\nexport default () => <body></body>;\n').text, /from "next\/font\/google";\nimport Script from "next\/script";\n/);
+  // A comment after the last import, and <html> over several lines: the import
+  // goes after that import's line, never inside the markup
+  const commented = 'import { Geist } from "next/font/google";\nimport "./globals.css"; // Tailwind\n\nexport default function RootLayout({ children }) {\n  return (\n    <html\n      lang="en"\n      className={`x`}\n    >\n      <body>{children}</body>\n    </html>\n  );\n}\n';
+  assert.match(withNextBubble(commented).text, /^import "\.\/globals\.css"; \/\/ Tailwind\nimport Script from "next\/script";\n\nexport default/m);
+  // A comment above a directive: the import still goes after the directive
+  assert.match(withNextBubble('// The root\n"use client";\nexport default ({ children }) => <html><body>{children}</body></html>;\n').text, /^"use client";\nimport Script from "next\/script";\n/m);
+  // An edit is made only where the file reads as well after it as before
+  const broken = commented.replace("    <html\n", `    <html\n${NEXT_BUBBLE_IMPORT}\n`);
+  assert.equal(readsAsBefore(commented, broken, "layout.tsx"), false);
+  assert.equal(readsAsBefore(commented, withNextBubble(commented).text, "layout.tsx"), true);
+  assert.equal(readsAsBefore("export default {", "export default { a: 1,", "vite.config.js"), true, "a file broken already is no worse");
   assert.deepEqual(withNextBubble("export default ({ children }) => children;\n"), { reason: "it has no </body>" });
   assert.deepEqual(withNextBubble('import { Script } from "./script";\nexport default () => <body><Script /></body>;\n'), { reason: "it already has something named Script" });
 
