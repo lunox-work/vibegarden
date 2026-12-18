@@ -40,12 +40,22 @@ async function host(t, html, routes) {
 }
 const grown = (page) => page.waitForFunction(() => document.querySelectorAll(".pt").length > 3);
 const until = async (page, what, words) => { for (let i = 0; i < 200 && !(await what()); i++) await page.waitForTimeout(25); assert.ok(await what(), words); };
+// Whether a button was held at any moment from now on: what is seen right
+// after a click on a slow machine may already be after its deadline, so the
+// page itself watches for it. name: its words, where the selector has others
+const watchHeld = (page, selector, name = null) => page.evaluate(([selector, name]) => {
+  window.heldWatch?.disconnect();
+  const held = () => [...document.querySelectorAll(selector)].some((b) => (!name || b.textContent.trim() === name) && b.disabled);
+  window.heldSeen = held();
+  window.heldWatch = new MutationObserver(() => { if (held()) window.heldSeen = true; });
+  window.heldWatch.observe(document, { subtree: true, childList: true, attributes: true, attributeFilter: ["disabled"] });
+}, [selector, name]);
+const wasHeld = (page) => page.evaluate(() => window.heldSeen);
 const said = (page, selector, words) => page.waitForFunction(([selector, words]) => document.querySelector(selector)?.textContent === words, [selector, words], { timeout: 5000 });
 
 test("a sign-in window, a retry and a cancel the host never answers end with the sentence, and their buttons can be pressed again", async (t) => {
   const asked = [];
-  // Long enough that a slow machine still sees the button held right after the click
-  const live = { mend: { url: "/mend/", token: "tok", header: "x-vibegarden-mend" }, waits: { mend: 1500 } };
+  const live = { mend: { url: "/mend/", token: "tok", header: "x-vibegarden-mend" }, waits: { mend: 300 } };
   // Member's journey alone, so Billing lies on the ground with its card
   const { page, errors, left, base } = await host(t, () => renderHtml(sampleGraph({ roles: ["member"] }), { testHooks: true, live }), ({ url }) => { asked.push(url.pathname); });
   await page.goto(`${base}/`);
@@ -55,8 +65,9 @@ test("a sign-in window, a retry and a cancel the host never answers end with the
   const card = page.locator(".mend.on");
   await card.waitFor({ timeout: 3000 });
   const signIn = card.getByRole("button", { name: "Sign in again", exact: true });
+  await watchHeld(page, ".mend.on button", "Sign in again");
   await signIn.click();
-  assert.equal(await signIn.isDisabled(), true, "held while it is asked");
+  assert.equal(await wasHeld(page), true, "held while it is asked");
   await said(page, ".mend .mend-say", LATE);
   assert.equal(await signIn.isDisabled(), false);
   assert.equal(await card.locator(".mend-cancel").count(), 0, "nothing to cancel");
@@ -87,7 +98,7 @@ test("a sign-in window, a retry and a cancel the host never answers end with the
 
 test("this browser's sign-in the host never answers about ends, and its button can be pressed again", async (t) => {
   const asked = [];
-  const live = { take: { url: "/signin/", token: "tk", header: "x-vibegarden-take" }, mend: { url: "/mend/", token: "tok", header: "x-vibegarden-mend" }, waits: { take: 1500 } };
+  const live = { take: { url: "/signin/", token: "tk", header: "x-vibegarden-take" }, mend: { url: "/mend/", token: "tok", header: "x-vibegarden-mend" }, waits: { take: 300 } };
   // The person said not to use it: theirs to turn back on, on the tape
   const graph = { ...sampleGraph({ needs: { member: "none" } }), borrowing: "off" };
   const { page, errors, left, base } = await host(t, () => renderHtml(graph, { testHooks: true, live }), ({ url, body }) => { asked.push({ path: url.pathname, body }); });
@@ -98,8 +109,9 @@ test("this browser's sign-in the host never answers about ends, and its button c
   const use = page.locator(".tape .tape-use");
   await use.waitFor({ timeout: 3000 });
   assert.equal(asked.length, 0, "nothing handed over unasked");
+  await watchHeld(page, ".tape .tape-use");
   await use.click();
-  assert.equal(await use.isDisabled(), true);
+  assert.equal(await wasHeld(page), true, "held while it is asked");
   await until(page, async () => !(await use.isDisabled()), "the button comes back");
   assert.equal(asked.length, 1);
   assert.equal(asked[0].body.use, true);
