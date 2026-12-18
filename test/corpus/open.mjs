@@ -16,7 +16,7 @@ import { dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
 import { demoToken } from "../../src/demo/account.mjs";
-import { DEMO_SECRET, madeUp, serverOf, settingsOf } from "../../src/demo/copy.mjs";
+import { DEMO_SECRET, devCommand, madeUp, settingsOf, warmUp } from "../../src/demo/copy.mjs";
 import { createGarden } from "../../src/garden.mjs";
 import { keptProcess } from "../../src/kept-process.mjs";
 import { readPictures } from "../../src/pictures.mjs";
@@ -82,8 +82,8 @@ async function settled(garden, until) {
 // Returns { opened, demo, ways, wrong, late, more }
 export async function tryApp(app, { modules = null, root = null, log = () => {}, serve = null, gardenOptions = {}, deadlineMs = 300000, copies = false, onGarden = null, inspect = null, sessions = undefined, keepLate = false } = {}) {
   const base = await realpath(await mkdtemp(join(tmpdir(), "vibegarden-demo-")));
-  const api = await backend(), repo = root ?? join(base, app.name), until = Date.now() + deadlineMs;
-  let dev = null, garden = null;
+  const api = await backend(), repo = root ?? join(base, app.name);
+  let dev = null, garden = null, until = Infinity;
   try {
     for (const [file, text] of Object.entries(root ? {} : app.files)) {
       await mkdir(dirname(join(repo, file)), { recursive: true });
@@ -91,6 +91,8 @@ export async function tryApp(app, { modules = null, root = null, log = () => {},
     }
     if (!root) await symlink(modules, join(repo, "node_modules"));
     dev = serve ? await serve({ repo, api, base }) : await viteFor(app, { repo, modules, root, api, base });
+    // The clock starts once the app answers (a Next.js app warmed first)
+    until = Date.now() + deadlineMs;
     if (sessions !== null) process.env.VIBEGARDEN_SESSIONS = sessions ?? join(base, "sessions");
     const out = join(base, "out");
     garden = createGarden({ repo, out, appUrl: dev.url, history: false, ...gardenOptions });
@@ -142,19 +144,21 @@ export async function tryApp(app, { modules = null, root = null, log = () => {},
 
 // ---- The app's own dev server, for the corpus ----
 
-// What serves the app: { bin, args, host, env }, or null when its package
-// has no dev script. A server that draws its pages is started as a private
-// copy of the app is (serverOf); plain Vite and Create React App by their
-// own command; anything else by its dev script, told the port
-export function devCommand(pkg, port) {
-  const serve = serverOf(pkg);
-  if (serve) return { bin: serve.bin, args: serve.args(port), host: serve.host, env: {} };
-  const dev = pkg?.scripts?.dev ?? "";
-  if (/(?:^|&&\s*|;\s*)vite(?:\s+(?:dev|serve))?(?:\s+-[^&;|]*)?\s*$/.test(dev)) return { bin: "vite", args: ["--host", "127.0.0.1", "--port", String(port), "--strictPort"], host: "127.0.0.1", env: {} };
-  if (/react-scripts\s+start/.test(dev) || (!dev && /react-scripts\s+start/.test(pkg?.scripts?.start ?? ""))) return { bin: "react-scripts", args: ["start"], host: "127.0.0.1", env: { HOST: "127.0.0.1", BROWSER: "none" } };
-  if (dev) return { bin: null, args: ["run", "dev", "--", "--port", String(port)], host: "localhost", env: {} };
-  return null;
-}
+// What serves the app (src/demo/copy.mjs, where a copy of it is started too)
+export { devCommand };
+// Whether the dev script, or one of the dev:… scripts it runs, runs a .ts
+// file with plain node, which a Node older than 22.18 can't
+export const runsTs = (pkg) => Object.entries(pkg?.scripts ?? {}).some(([name, script]) => (name === "dev" || name.startsWith("dev:")) && /(?:^|[\s;&|])node\s+(?:-\S+\s+)*[^\s;&|-][^\s;&|]*\.[cm]?ts(?:\s|$|[;&|])/.test(script));
+// The addresses a dev server says it serves at, on this machine: those on a
+// "Local:" line first (Vite's, Next's), where a script starts more than one.
+// others: false for those alone
+const LOCAL_ADDRESS = /\bhttps?:\/\/(?:localhost|127\.0\.0\.1|\[::1\]):\d+/g;
+export const announced = (text, { others = true } = {}) => {
+  const lines = String(text ?? "").replace(/\x1b\[[0-9;]*m/g, "").split("\n"), local = (l) => /\bLocal:/i.test(l);
+  return [...new Set([...lines.filter(local), ...(others ? lines.filter((l) => !local(l)) : [])].flatMap((l) => [...l.matchAll(LOCAL_ADDRESS)].map((m) => m[0])))];
+};
+// How long a script's other servers are waited past for one on a "Local:" line
+const OTHERS_MS = 30000;
 
 // A Clerk key that names a host no request reaches
 const CLERK_KEY = `pk_test_${Buffer.from("clerk.example.test$").toString("base64")}`;
@@ -181,26 +185,56 @@ export const startLine = (text) => {
 
 // A serve for tryApp: the app's own dev server. scan: the app as tier 0 read
 // it. answers: where a Supabase address points (the backend that knows
-// nobody, unless given). Throws "didn't start: <first line>"
-export function devServer({ dir, workspace = dir, scan, answers = null, startMs = START_MS }) {
+// nobody, unless given). manager: [command, first args] that runs its dev
+// script (fetch.mjs managerCommand). tsx: tsx's loader, given to a dev
+// script that runs a .ts file with plain node. env: more settings. Its own
+// address is PORT, and the tool's own
+// option only where the script runs it itself (devCommand); where the
+// dev script names its own port, the address it says it serves at is used.
+// A Next.js app's home page, then each page with an address of its own
+// that scan read (12 at most), is asked for once (warmUp) before it is
+// given back, so the deadline isn't spent on Next compiling them. Gives
+// { url, close, said, ms, warm: { ms, pages }, stopped }, stopped() saying
+// why, once the server stopped by itself. Throws "didn't start: <first line>"
+const WARM = { pages: 12, ms: 240000 };
+export function devServer({ dir, workspace = dir, scan, answers = null, startMs = START_MS, manager = ["npm", []], tsx = null, env: more = {} }) {
   return async ({ api, base }) => {
-    const pkg = JSON.parse(await readFile(join(dir, "package.json"), "utf8"));
+    const t = Date.now(), pkg = JSON.parse(await readFile(join(dir, "package.json"), "utf8"));
     const port = await freePort(), how = devCommand(pkg, port);
     if (!how) throw new Error("didn't start: it has no dev script");
-    const url = `http://${how.host}:${port}`, home = join(base, "home");
+    let url = `http://${how.host}:${port}`;
+    const home = join(base, "home");
     await mkdir(home, { recursive: true });
-    const env = { ...await madeUpEnv({ scan, answers: answers ?? api.url, url, home }), ...how.env, PORT: String(port) };
-    const bin = how.bin ? [join(dir, "node_modules", ".bin", how.bin), join(workspace, "node_modules", ".bin", how.bin)].find(existsSync) : "npm";
+    const env = { ...await madeUpEnv({ scan, answers: answers ?? api.url, url, home }), ...how.env, PORT: String(port), ...more };
+    if (tsx && runsTs(pkg)) env.NODE_OPTIONS = [env.NODE_OPTIONS, `--import=${tsx}`].filter(Boolean).join(" ");
+    const bin = how.bin ? [join(dir, "node_modules", ".bin", how.bin), join(workspace, "node_modules", ".bin", how.bin)].find(existsSync) : manager[0];
     if (!bin) throw new Error(`didn't start: no ${how.bin} in its packages`);
-    const server = keptProcess(bin, how.args, { cwd: dir, env, heard: true });
+    const args = how.bin ? how.args : [...manager[1], "run", "dev"];
+    const server = keptProcess(bin, args, { cwd: dir, env, heard: true });
     let said = "";
     for (const s of [server.child.stdout, server.child.stderr]) s?.on("data", (c) => { said = (said + c).slice(-40000); });
-    const close = async () => { server.end(); await Promise.race([server.exited, delay(3000)]); };
+    let closing = false, ended = null;
+    server.exited.then((how) => { if (!closing) ended = how ?? {}; });
+    const close = async () => { closing = true; server.end(); await Promise.race([server.exited, delay(3000)]); };
+    const stoppedBy = () => (ended ? startLine(said) || `exited with ${ended.code}` : null);
+    const serves = async (at) => { const response = await fetch(at, { redirect: "manual", signal: AbortSignal.timeout(30000) }).catch(() => null); await response?.body?.cancel().catch(() => {}); return !!response; };
     for (const end = Date.now() + startMs; ;) {
       const stopped = await Promise.race([server.exited, delay(500, null)]);
       if (stopped) throw new Error(`didn't start: ${startLine(said) || `exited with ${stopped.code}`}`);
-      const response = await fetch(url, { redirect: "manual", signal: AbortSignal.timeout(30000) }).catch(() => null);
-      if (response) { await response.body?.cancel().catch(() => {}); return { url, close, said: () => said }; }
+      let up = await serves(url);
+      // A script that runs something else may serve where it says, not at
+      // PORT: on a "Local:" line, else, after a while, anywhere it says
+      if (!up && !how.bin) for (const at of announced(said, { others: Date.now() - t > OTHERS_MS })) if (await serves(at)) { url = at; up = true; break; }
+      if (up) {
+        const ms = Date.now() - t, next = how.bin === "next" || (!how.bin && !!(pkg.dependencies?.next ?? pkg.devDependencies?.next));
+        let warm = null;
+        if (next) {
+          const w = Date.now(), paths = ["/", ...new Set((scan?.routes ?? []).map((r) => r.path).filter((p) => typeof p === "string" && p !== "/" && !/[:[*]/.test(p)))].slice(0, WARM.pages + 1);
+          for (const path of paths) if (Date.now() - w < WARM.ms) await warmUp(new URL(path, url).href, { ms: Math.min(60000, WARM.ms - (Date.now() - w)) });
+          warm = { ms: Date.now() - w, pages: paths.length };
+        }
+        return { url, close, said: () => said, ms, warm, stopped: stoppedBy };
+      }
       if (Date.now() > end) { await close(); throw new Error(`didn't start: no answer within ${Math.round(startMs / 1000)} s${startLine(said) ? `: ${startLine(said)}` : ""}`); }
     }
   };

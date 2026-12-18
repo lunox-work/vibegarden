@@ -2006,3 +2006,9 @@ test("init --preview: the plugin's preview mode, switched both ways by init; Nex
   await init([], { cwd: next, say: () => {} });
   assert.match(await routeText(), /import\("vibegarden\/next"\)[\s\S]*export const POST = GET;/);
 });
+
+test("the Vite plugin's middlewares come before any other plugin's, wherever init put it in the list", () => {
+  // A framework that serves every address itself (TanStack Start) would
+  // otherwise answer /vibegarden, and draw its pages before runAs
+  assert.equal(vibegarden().enforce, "pre");
+});

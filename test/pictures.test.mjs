@@ -1830,6 +1830,9 @@ test("a demo login is never judged by a page the app gave no answer for, and suc
   // The same pages, answered: sent to sign in is a try, and a verdict
   const sent = withSketches(visitor(), sketched("member", "/", { screenshot: null, reason: "Went to /login instead" }), sketched("member", "/account", { screenshot: null, reason: "Went to /login instead" }));
   assert.deepEqual(judged(sent).roles[1].demo, { state: "stuck", opened: 0, of: 2, why: "Went to /login instead" });
+  // A garden beside an app whose server checks: the ask names vibegarden init
+  assert.equal(judged(sent, { inside: true }).roles[1].demo.init, true);
+  assert.equal(judged(withSketches(visitor(), refused("/"), refused("/account")), { inside: true }).roles[1].demo.init, undefined, "only once none got in");
   // A page that timed out is a try like any other: only no answer at all isn't
   const slow = withSketches(visitor(), sketched("member", "/account", { screenshot: null, reason: "page.goto: Timeout 15000ms exceeded.", retry: true }), sketched("member", "/", { screenshot: null, reason: "Went to /login instead" }));
   assert.equal(judged(slow).roles[1].demo.state, "stuck");

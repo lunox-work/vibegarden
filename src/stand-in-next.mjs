@@ -35,7 +35,8 @@ export async function prepareNext(config, { dir, loader }) {
   const at = major > 15 || (major === 15 && minor >= 3) ? "top" : process.env.TURBOPACK ? "experimental" : null;
   if (at) {
     const had = at === "top" ? config.turbopack : config.experimental?.turbo, rules = { ...had?.rules }, turbo = { ...had, rules };
-    if (major >= 16) {
+    // 15.6, which came out only as canaries of 16, takes 16's rules
+    if (major >= 16 || (major === 15 && minor >= 6)) {
       // A rule of the app's own for the same files is left alone
       for (const ext of ["ts", "tsx", "js", "jsx", "mjs"]) rules[`*.${ext}`] ??= { condition: { all: [{ not: "foreign" }, { content: MENTIONS }] }, loaders: [use] };
     } else {

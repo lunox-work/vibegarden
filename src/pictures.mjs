@@ -279,11 +279,12 @@ function sketchTargets(graph, pictures, role, wants) {
 // links between pictured pages as edges, and how each page is reached
 // demos: the journeys the person chose a demo login for; copies: whether a
 // copy of the app may be run for one; more: those they asked one for;
-// stopped: those whose demo login they stopped using (demoOf)
-export function applyPictures(graph, pictures, { saved = null, borrowed = null, demos = null, copies = false, more = null, stopped = null } = {}) {
+// stopped: those whose demo login they stopped using; inside: the garden
+// inside the app's dev server could try where this one couldn't (demoOf)
+export function applyPictures(graph, pictures, { saved = null, borrowed = null, demos = null, copies = false, more = null, stopped = null, inside = false } = {}) {
   if (!graph) return graph;
   signinOf(graph, pictures, saved, borrowed);
-  demoOf(graph, pictures, demos, copies, more, stopped);
+  demoOf(graph, pictures, demos, copies, more, stopped, inside);
   if (!pictures?.size) { sketchesOf(graph, pictures); return graph; }
   for (const page of graph.nodes) {
     if (page.type !== "page") continue;
@@ -345,7 +346,9 @@ const DEMO_STATE = "Demo login", DIDNT_MOVE = "Didn’t move to this page";
 // from to another page of the app, which is the app's own no
 const serverKept = (p) => !p.screenshot && !p.copy && !(p.landed && !SIGNIN_PATH.test(p.landed)) && p.reason !== DIDNT_MOVE;
 
-export function demoOf(graph, pictures, demos = null, copies = false, asked = null, stopped = null) {
+// inside: a stuck one is marked init, where the garden inside the app's
+// dev server (vibegarden init) could try what this garden can't
+export function demoOf(graph, pictures, demos = null, copies = false, asked = null, stopped = null, inside = false) {
   for (const role of graph.roles ?? []) {
     delete role.demo;
     delete role.ranOut;
@@ -368,7 +371,7 @@ export function demoOf(graph, pictures, demos = null, copies = false, asked = nu
     // Opened from a copy alone; or here, with some left that a copy may open
     const here = tried.some((p) => p.screenshot && !p.copy), more = state === "ready" && here && copies && !left ? tried.filter(serverKept).length : 0;
     const auto = state === "ready" && !demos.has(role.name) && !stopped?.has(role.name);
-    role.demo = { state, opened, of: pages.length, ...(tried.some((p) => p.screenshot && p.way === "server") ? { appData: true } : {}), ...(copied && !here ? { copy: true } : {}), ...(more ? { more, ...(asked?.has(role.name) && demos.has(role.name) ? { opening: true } : {}) } : {}), ...(state === "stuck" && often ? { why: often } : {}), ...(auto ? { auto } : {}) };
+    role.demo = { state, opened, of: pages.length, ...(tried.some((p) => p.screenshot && p.way === "server") ? { appData: true } : {}), ...(copied && !here ? { copy: true } : {}), ...(more ? { more, ...(asked?.has(role.name) && demos.has(role.name) ? { opening: true } : {}) } : {}), ...(state === "stuck" && often ? { why: often } : {}), ...(state === "stuck" && inside ? { init: true } : {}), ...(auto ? { auto } : {}) };
     // A sign-in that ran out (the garden never renews one) is stood in for
     // the same way, and said: ranOut. A fresh one takes its place
     if (state === "ready" && (demos.has(role.name) || auto)) Object.assign(role, { signin: "demo", state: DEMO_STATE, label: roleLabel({ ...role, label: DEMO_STATE }), ...(role.signin === "out" ? { ranOut: true } : {}) });

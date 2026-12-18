@@ -490,7 +490,7 @@ export function createGarden({
     const boss = sketching ? bossWanted(fresh, pictures, demoBoss) : null;
     if (boss) fresh = drawn([...(joined.length ? joined : fresh.roles.filter((r) => r.kind === "account").map((r) => ({ name: r.name }))), { name: boss }]);
     const laid = doubted.size ? new Map([...pictures].filter(([, p]) => !doubted.has(p.role) || isSketch(p))) : pictures;
-    graph = applyPictures(fresh, laid, { saved: signedInAs, borrowed: borrowedAs, demos: sketching && takeOwnPictures && !noBrowser && !demoBroken ? demosOn : null, copies: copyable, more: demosMore, stopped: demosStopped });
+    graph = applyPictures(fresh, laid, { saved: signedInAs, borrowed: borrowedAs, demos: sketching && takeOwnPictures && !noBrowser && !demoBroken ? demosOn : null, copies: copyable, more: demosMore, stopped: demosStopped, inside: !!standIn?.inside });
     // Addresses that only lead to another page: no pages, and said
     if (scan?.redirects?.length) graph.redirects = scan.redirects.map(({ path, to }) => ({ path, to }));
     if (borrowingOff) graph.borrowing = "off";

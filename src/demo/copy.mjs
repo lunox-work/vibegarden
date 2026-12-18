@@ -52,6 +52,42 @@ export function serverOf(pkg) {
   return null;
 }
 
+// What serves the app, by its dev script: { bin, args, host, env }, or null
+// when its package has none. Whoever runs it also gives the port as PORT.
+// The tool's own option for it is added only where the script runs that
+// tool itself (serverOf, plain Vite, Create React App, which reads PORT):
+// bin null runs the dev script as it is, with nothing added, since an
+// option given to a script that runs something else (run-p, a server of
+// its own) is refused or lost
+export function devCommand(pkg, port) {
+  const serve = serverOf(pkg);
+  if (serve) return { bin: serve.bin, args: serve.args(port), host: serve.host, env: {} };
+  const dev = pkg?.scripts?.dev ?? "";
+  if (/(?:^|&&\s*|;\s*)vite(?:\s+(?:dev|serve))?(?:\s+-[^&;|]*)?\s*$/.test(dev)) return { bin: "vite", args: ["--host", "127.0.0.1", "--port", String(port), "--strictPort"], host: "127.0.0.1", env: {} };
+  if (/react-scripts\s+start/.test(dev) || (!dev && /react-scripts\s+start/.test(pkg?.scripts?.start ?? ""))) return { bin: "react-scripts", args: ["start"], host: "127.0.0.1", env: { HOST: "127.0.0.1", BROWSER: "none" } };
+  if (dev) return { bin: null, args: [], host: "localhost", env: {} };
+  return null;
+}
+
+// Next.js compiles a page the first time it is asked for, which on a large
+// app takes longer than a picture waits: its home page is asked for once,
+// before anything is timed. Redirects are followed on the app's own address
+// alone. { ms, status }; never throws
+export async function warmUp(url, { ms = 120000, signal = null } = {}) {
+  const t = Date.now(), origin = new URL(url).origin, stop = signal ? AbortSignal.any([signal, AbortSignal.timeout(ms)]) : AbortSignal.timeout(ms);
+  let at = url, status = null;
+  for (let hop = 0; hop < 4; hop++) {
+    const response = await fetch(at, { redirect: "manual", signal: stop }).catch(() => null);
+    if (!response) break;
+    status = response.status;
+    await response.arrayBuffer().catch(() => {});
+    const next = response.status >= 300 && response.status < 400 ? response.headers.get("location") : null;
+    if (!next || new URL(next, at).origin !== origin) break;
+    at = new URL(next, at).href;
+  }
+  return { ms: Date.now() - t, status };
+}
+
 // Whether a copy could let a demo login in: the app's server draws its
 // pages, and what it asks about a sign-in is something a copy can answer.
 // A session kept as a row is, where the copy can have the database it is in
@@ -71,6 +107,8 @@ export function madeUp(name, { answers, url, database = null }) {
   if (/MONGO/.test(name)) return `mongodb://${NOWHERE}/demo`;
   if (/REDIS|KV_/.test(name) && /URL|URI/.test(name)) return /REST/.test(name) ? `http://${NOWHERE}` : `redis://${NOWHERE}`;
   if (/PORT$/.test(name)) return "9";
+  // A level a settings check takes from a list (zod's enum): every logger has info
+  if (/LOG(?:GING)?_LEVEL$/.test(name)) return "info";
   if (/(?:URL|URI|ENDPOINT|HOST|ORIGIN)$/.test(name)) return `http://${NOWHERE}`;
   if (/EMAIL|_FROM$/.test(name)) return DEMO_EMAIL;
   if (/WEBHOOK/.test(name)) return "whsec_dmliZWdhcmRlbi1kZW1v";
@@ -284,6 +322,8 @@ export async function startCopy({ repo, app = null, out, ctx, sources, demo, jou
       if (response) { await response.body?.cancel().catch(() => {}); break; }
       if (Date.now() > end) throw new Error("The copy of the app took too long to open");
     }
+    // Its first page compiled before its pictures wait on it
+    if (serve.framework === "next") await warmUp(url, { ms: OPEN_MS, signal });
     return { url, cookiesFor: furnished.cookiesFor, database: furnished.database, noDatabase: furnished.noDatabase ?? null, close };
   } catch (error) { await close(); throw error; }
 }

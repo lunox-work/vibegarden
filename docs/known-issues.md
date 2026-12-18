@@ -105,6 +105,11 @@ Open problems found on real-app runs ([first run](runs/2026-12-05-first-real-run
 
 ## Vibegarden's own tests
 
+- **The corpus's garden inside a dev server pictures every page.** With `--init`, the default, the garden measured is the one `vibegarden init` puts in the app's dev server, which has no limit on the pages pictured for a journey, where the garden beside the app has 12 in the corpus, so a large app runs out of time sooner with it. *Proposed:* a limit the host reads from its environment, for the corpus alone, or a longer deadline with `--init`.
+- **A corpus app whose dev script starts its own database runs it against the made-up address.** A Next.js app whose `dev` starts a local Postgres and then its migrations (`run-p db-server dev:*`) stops once the migrations reach the made-up `DATABASE_URL`, which nothing listens at. *Proposed:* keep a database address on this machine that the app's own dev script serves.
+- **A corpus app with Prisma has no generated client.** Packages install with no scripts, so `prisma generate` never runs and every page that reaches the database, and the garden's route behind the app's middleware, fails with "Cannot find module '.prisma/client/default'". *Proposed:* run `prisma generate` alone, from the app's own Prisma, after the install.
+- **A corpus app's own checker can stop its dev server.** One Vite app's config runs a type and lint checker that crashes on the ESLint its lockfile installs ("Invalid Options"), a few seconds after the server is up. It is recorded as `didn't start: it stopped: …`, and is the app's own.
+
 - **The app suite has no app whose old versions start.** Its six apps have one commit each, so before and after, older changes by the page and an app going down mid-run are tested only in the unit files, never on a whole garden. *Proposed:* a seventh app with a few commits and a dev server that can be stopped.
 - **A viewer check that samples an animation halfway misses on a very busy machine.** "night mode … blends the tree and panels on a switch" (the trunk had already reached its night colour) failed once on 2026-12-11, in a full run that took 230–250 s because other work was using the processor. It doesn't run with reduced motion. *Proposed:* poll for the halfway state instead of sampling after a fixed wait.
 

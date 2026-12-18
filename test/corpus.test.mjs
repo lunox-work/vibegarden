@@ -5,9 +5,9 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
-import { installApp, lockOf } from "./corpus/fetch.mjs";
+import { installApp, installCommands, installEnv, lockOf, managerCommand, namedManager, relaxEngine } from "./corpus/fetch.mjs";
 import { listPath, listProblems, pick } from "./corpus/list.mjs";
-import { devCommand, startLine } from "./corpus/open.mjs";
+import { announced, devCommand, runsTs, startLine } from "./corpus/open.mjs";
 import { libraryOf, rowOf } from "./corpus/read.mjs";
 import { appOutcome, runFailures, userOutcome } from "./corpus/record.mjs";
 import { compare, reasonKind, reportText, summarise } from "./corpus/report.mjs";
@@ -69,6 +69,39 @@ test("a run that didn't install is an outcome with its reason, never a crash", a
   assert.deepEqual(s.reasons[0].ids, ["a01"]);
 });
 
+test("starting more apps: the manager the app names, through corepack; pnpm's engine check passed over and said; tsx for a .ts file; the address a script says", async (t) => {
+  const dir = await tempFolder(t, "corpus-named", { "package.json": JSON.stringify({ packageManager: "pnpm@10.34.10+sha512.abc", scripts: { dev: "run-p env dev:*", "dev:app": "node --watch server.ts", "build": "node build.ts" } }), "web/package.json": "{}" });
+  assert.deepEqual(namedManager(dir), { name: "pnpm", version: "10.34.10" });
+  assert.deepEqual(namedManager(dir, "web"), { name: "pnpm", version: "10.34.10" }, "a workspace's own field");
+  assert.deepEqual(managerCommand("pnpm", namedManager(dir)), ["corepack", ["pnpm@10.34.10"]]);
+  assert.deepEqual(managerCommand("npm", namedManager(dir)), ["npm", []], "only the manager it names");
+  const [first] = installCommands("pnpm", "/c", namedManager(dir));
+  assert.equal(first[0], "corepack");
+  assert.deepEqual(first[1].slice(0, 3), ["pnpm@10.34.10", "install", "--frozen-lockfile"]);
+  assert.ok(first[1].includes("--ignore-scripts"));
+  assert.deepEqual(installEnv("pnpm", "/c"), { env: { npm_config_engine_strict: "false" }, passed: ["engine-strict=false"] });
+  assert.ok(first[1].includes("--config.engine-strict=false"), "on the command too: a workspace's own setting wins over the environment's");
+  assert.deepEqual(installEnv("npm", "/c").passed, []);
+  assert.deepEqual(installCommands("yarn", "/c", { name: "yarn", version: "4.5.0" }), [["corepack", ["yarn@4.5.0", "install", "--mode=skip-build"]]]);
+  assert.equal(installEnv("yarn", "/c", { name: "yarn", version: "4.5.0" }).env.YARN_NODE_LINKER, "node-modules");
+  assert.equal(runsTs(JSON.parse(await readFile(join(dir, "package.json"), "utf8"))), true);
+  assert.equal(runsTs({ scripts: { dev: "cross-env NODE_ENV=development MOCKS=true node index.ts" } }), true);
+  assert.equal(runsTs({ scripts: { dev: "node server.js", build: "node build.ts" } }), false, "a script dev doesn't run");
+  assert.equal(runsTs({ scripts: { dev: "tsx watch server.ts" } }), false, "one that runs it with tsx already");
+  // A workspace's own engineStrict, which every pnpm its scripts run reads: off for the run, then put back
+  const yaml = "packages: []\nengineStrict: true\nsideEffectsCache: false\n";
+  const ws = await tempFolder(t, "corpus-ws", { "pnpm-workspace.yaml": yaml });
+  const relaxed = await relaxEngine(ws);
+  assert.deepEqual(relaxed.passed, ["engineStrict: false in pnpm-workspace.yaml"]);
+  assert.match(await readFile(join(ws, "pnpm-workspace.yaml"), "utf8"), /^engineStrict: false$/m);
+  await relaxed.undo();
+  assert.equal(await readFile(join(ws, "pnpm-workspace.yaml"), "utf8"), yaml);
+  assert.deepEqual((await relaxEngine(dir)).passed, [], "nothing to relax");
+  assert.deepEqual(announced("\x1b[32m  ➜  Local:\x1b[0m   http://localhost:5174/\n  Network: http://192.168.1.2:5174/\nready on http://127.0.0.1:3000"), ["http://localhost:5174", "http://127.0.0.1:3000"]);
+  assert.deepEqual(announced("Preview at http://localhost:3030\n  ➜  Local:   http://localhost:3000/"), ["http://localhost:3000", "http://localhost:3030"], "a Local: line first, where a script starts more than one server");
+  assert.deepEqual(announced("Preview at http://localhost:3030", { others: false }), [], "the others only once waited past");
+});
+
 test("the report: users that got in by cell and way, reasons most frequent first, controls, and what changed", () => {
   const user = (who, outcome, more = {}) => ({ who, outcome, got: outcome === "none" ? null : outcome === "in" ? "in" : "demo", way: outcome === "none" ? null : "answers", opened: 1, of: 2, tried: [{ way: "demo", outcome: "opened none of 2 pages", why: "/a: asks to sign in" }], ...more });
   const runs = [
@@ -107,7 +140,7 @@ test("the grid's cell and the command that serves an app, from what was read", (
   assert.deepEqual(devCommand({ scripts: { dev: "vite" } }, 4000).args, ["--host", "127.0.0.1", "--port", "4000", "--strictPort"]);
   assert.equal(devCommand({ scripts: { dev: "vite --port 3000" } }, 1).bin, "vite");
   assert.equal(devCommand({ scripts: { dev: "next dev --turbopack" }, dependencies: { next: "15" } }, 1).bin, "next");
-  assert.deepEqual(devCommand({ scripts: { dev: "concurrently \"vite\" \"node server\"" } }, 9).args, ["run", "dev", "--", "--port", "9"]);
+  assert.deepEqual(devCommand({ scripts: { dev: "concurrently \"vite\" \"node server\"" } }, 9).args, [], "PORT alone for a script that runs something else");
   assert.equal(devCommand({ scripts: {} }, 1), null);
   assert.equal(startLine("\x1b[31mready\x1b[0m\nError: Cannot find module 'x'\n    at foo"), "Error: Cannot find module 'x'");
   assert.equal(startLine("[TypeScript] Found 0 errors. Watching for file changes.\nError: Invalid Options:\n- Unknown options: x"), "Error: Invalid Options:");

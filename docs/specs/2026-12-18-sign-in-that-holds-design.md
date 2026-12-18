@@ -1,6 +1,6 @@
 # A sign-in that holds
 
-Status: plan, 18 December 2026. A, B, C, D1, D2 and D4 are built; D3 is being finished. E added 19 December, not built.
+Status: plan, 18 December 2026. A, B, C, D1, D2 and D4 are built; D3 is being finished. E added 19 December; E4 and E5 built 19 December, the rest not built.
 
 The aim: a garden gets into an app's signed-in pages without a person wherever that can be done honestly, says truthfully when it didn't, and leaves a record of why. Today each way in exists ([sign-in rules](../sign-in-rules.md), [demo login](2026-12-17-demo-login-design.md), [lunox tab](2026-12-17-lunox-tab-design.md)), but nothing measures how often they work on real apps, a failure leaves no trace, and one check was found saying "got in" for a browser that held no sign-in.
 
@@ -327,9 +327,28 @@ From the first run's `no-start`, `no-install` and `timed-out`:
 
 These are the corpus's own, in `test/corpus/`; whatever of them `vibegarden` itself needs to start a copy (`src/demo/copy.mjs`) is moved there with a unit check.
 
+As built (19 December):
+
+- **The manager the app names.** `namedManager` reads `packageManager` (the app's folder's, else the repository's); the install runs `corepack <manager>@<version>`, and the dev script is run by the same. Yarn 2 and on gets its own options (`--mode=skip-build`, the `node-modules` linker). The record keeps `install.version` and `install.corepack`.
+- **pnpm's engine check.** `npm_config_engine_strict=false` alone didn't reach it: the app that didn't install turns it on in its `pnpm-workspace.yaml`, which wins over the environment. So pnpm also gets `--config.engine-strict=false`, and since a dev script's own `pnpm` calls (through `run-p`, which runs them by `npm_execpath`) read the workspace again, the clone's `engineStrict: true` is set to false for the run and put back (`relaxEngine`). Each is said in `install.passed`.
+- **The port.** `devCommand` moved to `src/demo/copy.mjs`: the tool's own option only where the dev script runs Next, Vite or Create React App itself; any other script is run as it is, with `PORT` alone, and where it doesn't take `PORT` the address it prints is used (`announced`). Of the two that "refused an option", one did (`run-p`, given `--port`); the other was the app's own: a checker in its Vite config that crashes on the ESLint its lockfile installs, whatever the corpus passes. A server that stops by itself during a run is now `didn't start`, with its line (`it stopped: …`), where before it ran out of time.
+- **`.ts` scripts.** A `dev` or `dev:…` script that runs `node <file>.ts` gets `NODE_OPTIONS=--import=<tsx's loader>`, tsx installed once in `out/corpus/cache/tools` (`runsTs`, `tsxLoader`).
+- **Warm-up.** The deadline now starts once the app answers, where before the dev server's start counted against it. A Next.js app is then asked for its home page and each page with an address of its own that tier 0 read (12 at most), before the clock; `start.ms`, `start.warmMs` and `start.warmed` keep that apart. `warmUp` is in `src/demo/copy.mjs`, and `startCopy` asks a Next copy for its home page before its pictures, within the copy's 90 s.
+- **A setting from a list.** `madeUp` gives a `…LOG_LEVEL` setting `info`, which the settings check of a Next.js × Clerk app took for real once its `--port` was no longer passed.
+
+Unit checks: `test/corpus.test.mjs` (the manager, the engine check, `runsTs`, `announced`), `test/demo-login.test.mjs` (`devCommand`, `warmUp`, `madeUp`).
+
 ### E5. The garden inside the copy's dev server
 
 The most frequent reason in the first run (5 apps) was that the demo login waited on what only the garden inside the app's dev server can answer: the `server` way, which `vibegarden init` sets up. A corpus app is a throwaway clone, so tier 1 runs `vibegarden init` in it before starting it (`--init`, on by default; `--no-init` measures without), and records which ways got in with it. The person's own app is never changed this way: for them, the ask where `needs-dev-server` is the reason says so and names `vibegarden init`, in [Words people see](../words.md).
+
+As built (19 December):
+
+- **In the clone.** `test/corpus/inside.mjs`: `initClone` copies this checkout into the clone's `node_modules/vibegarden` (its `files`, with its own packages linked: a link to the checkout itself is outside `node_modules`, so Next bundles it as the app's code and it fails), runs `init` there with nothing installed, no browser readied and nothing opened, records `init.changed` (or `init.said`, why it changed nothing: a Nuxt app, a pages-only Next app), and puts every file back afterwards.
+- **The garden measured is the one inside the dev server**, read as the viewer reads it: its page for the tokens, its snapshots, `/vibegarden/mend/demo` to turn a ready demo login on (or ask for a copy), its pictures and sign-in log from its output folder in the dev server's own `HOME`, and the controls offered to `/vibegarden/signin/take`. Its browser is launched in the dev server, so the corpus's fence can't reach it: `test/corpus/fence.mjs`, preloaded there, gives every browser it launches a resolver that looks up no name but this machine's. A Vite app is given the local backend's address for Supabase there, not the made-up one on `supabase.co`, which that browser can no longer reach. The ways that got in are in each user's `way` (`server` among them), as before.
+- **A demo login still `trying` once its journey's pictures ended is idle**, not work under way: the first runs waited for it until the deadline.
+- **The person's own app.** `planStandIn` says `inside` where a garden beside a Vite or Next.js app whose server draws its pages could only be answered from inside its dev server; a demo login that then got into none of a journey's pages is marked `role.demo.init`, and its ask reads "A demo login couldn’t get into Member’s pages from beside your app. Run vibegarden init in your app’s folder to put the garden in your app, where it can try again." ([Words people see](../words.md)). Nothing else changes for them.
+- **Found on the way:** `withVibegarden` gave Next 15.6 (its canaries before 16) Next 15's Turbopack rules, which it refuses ("rule.loaders is not iterable"): 15.6 now gets 16's.
 
 ### E6. Sessions the copy can sign itself
 

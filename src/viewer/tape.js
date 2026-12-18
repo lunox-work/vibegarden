@@ -82,6 +82,8 @@ const DEMO_WORDS = {
   copy: "Making one runs a private copy of your app for a minute or so. Your own app and its data stay as they are.",
   making: "A private copy of your app is running to make it. This can take a minute or two.",
   stuck: (user) => `A demo login couldn’t get into ${user}’s pages, so they need a real one.`,
+  // role.demo.init: only the garden inside the app's dev server could try
+  stuckInit: (user) => `A demo login couldn’t get into ${user}’s pages from beside your app. Run vibegarden init in your app’s folder to put the garden in your app, where it can try again.`,
   on: (user, data = false) => `You’re seeing ${user}’s pages with a demo login: a made-up account, ${data ? "over the data your app is running on" : "with none of your data"}.`,
   // Its sign-in ran out (role.ranOut): the demo login stands in until a
   // fresh one is handed over
@@ -283,7 +285,7 @@ function renderTapes() {
       // Where its pictures are, under what it needs: waiting behind another
       // journey's, or stopped and why
       if (filling === "queued" || filling === "stopped") ask.querySelector(".tape-lead").after(el("p", `tape-why tape-fill ${filling}`, filling === "queued" ? FILL_WORDS.queued : FILL_WORDS.stopped(r.filling.why)));
-      if (LIVE?.mend && r.demo && !demoIdle(r)) ask.append(el("p", "tape-why", r.demo.state === "stuck" ? DEMO_WORDS.stuck(t.user) : r.demo.state === "making" ? DEMO_WORDS.making : r.demo.state === "copy" ? `${DEMO_WORDS.what()} ${DEMO_WORDS.copy}` : DEMO_WORDS.what(r.demo.appData)));
+      if (LIVE?.mend && r.demo && !demoIdle(r)) ask.append(el("p", "tape-why", r.demo.state === "stuck" ? (r.demo.init ? DEMO_WORDS.stuckInit : DEMO_WORDS.stuck)(t.user) : r.demo.state === "making" ? DEMO_WORDS.making : r.demo.state === "copy" ? `${DEMO_WORDS.what()} ${DEMO_WORDS.copy}` : DEMO_WORDS.what(r.demo.appData)));
       ask.append(say);
       // The ask's own: a press on it never pans the garden or flies into a tree
       for (const type of ["pointerdown", "click", "dblclick"]) ask.addEventListener(type, (e) => e.stopPropagation());

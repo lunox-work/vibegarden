@@ -317,3 +317,13 @@ test("a sign-in saved at 127.0.0.1 gets in when the app is opened at localhost, 
   const kept = JSON.parse(await readFile(file, "utf8"));
   assert.deepEqual(kept.origins.map((o) => [o.origin, o.localStorage[0].value]), [[`http://localhost:${port}`, "renewed"]]);
 });
+
+test("a garden beside an app whose server draws its pages says only the one inside its dev server could answer, where init can put it there", async () => {
+  const scanOf = (deps) => ({ roles: [], ctx: { root: "/app", files: [], read: async (f) => (f === "package.json" ? JSON.stringify({ dependencies: deps }) : null) } });
+  const next = await planStandIn({ scan: scanOf({ next: "15", "next-auth": "5" }) });
+  assert.equal(next.server, null);
+  assert.equal(next.inside, true);
+  assert.match(next.why, /isn't part of the app's dev server/);
+  assert.equal((await planStandIn({ scan: scanOf({ nuxt: "3" }) })).inside, false, "no dev server init can go in");
+  assert.equal((await planStandIn({ scan: scanOf({ vite: "6", react: "18" }) })).inside, false, "pages drawn in the browser: nothing for a server to answer");
+});
