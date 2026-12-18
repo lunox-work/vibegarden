@@ -1,6 +1,6 @@
 # A sign-in that holds
 
-Status: plan, 18 December 2026. A to D are built. E added 19 December; of it, E1 to E7 are built.
+Status: plan, 18 December 2026. A to D are built. E added 19 December, and built: E8's first run is the score ([run](../runs/2026-12-19-sign-in-corpus-loop.md)); its aims are not met yet.
 
 The aim: a garden gets into an app's signed-in pages without a person wherever that can be done honestly, says truthfully when it didn't, and leaves a record of why. Today each way in exists ([sign-in rules](../sign-in-rules.md), [demo login](2026-12-17-demo-login-design.md), [lunox tab](2026-12-17-lunox-tab-design.md)), but nothing measures how often they work on real apps, a failure leaves no trace, and one check was found saying "got in" for a browser that held no sign-in.
 
@@ -411,6 +411,8 @@ As built (19 December 2026):
 ### E8. A list that stands for the apps people make
 
 The list grows from 26 to about 60 apps, weighted to what app builders and coding agents make: Vite × Supabase, Next.js × Supabase, Next.js × Clerk, Firebase, Next.js × Auth.js, Better Auth. Candidates come from `npm run corpus -- find`, are read, and added to the untracked list by hand or by the agent doing E, with `expect` left unset. The first run on it is the new score.
+
+*As built (19 December 2026):* 61 apps, 35 added: Vite × Supabase 7, Next.js × Supabase 7, Next.js × Clerk 6, Firebase 4, Next.js × Auth.js 4, Better Auth 4, from `find` (now only a `package.json` itself, from 100 hits) and GitHub's repository search, each pinned, with `expect` unset. Tier 2 on the 25 Supabase apps, tier 1 on the rest. Its run is the score: 14 apps stopped and no cell meets its aim but Next.js × its own session ([the run](../runs/2026-12-19-sign-in-corpus-loop.md)). The garden inside a Next.js dev server that the app's middleware answers first stopped 11 of the 14.
 
 ### Order for E
 
