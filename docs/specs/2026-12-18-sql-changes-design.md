@@ -69,7 +69,7 @@ Anything else is not guessed: the line reads "Projects: who can read changed" an
 - **Said:** the eight kinds in the first table.
 - **Skipped without a word:** indexes, comments, `SET`, extensions, `ANALYZE`. They decide nothing a person meets.
 - **Kept as a gap:** every other statement, such as a `DO` block, an insert outside storage buckets, a grant, a trigger, or a file that does not parse (MySQL or SQLite in a Prisma or Drizzle folder). The change says "3 statements not read", and each opens on its file and line.
-- **Parser missing:** when the parser is not installed and cannot be installed (offline, or in an app builder's preview where nothing installs), a change with migrations says "The database setup changed. It couldn't be read here." The gap stays visible.
+- **Parser missing:** when the parser is not installed (a garden set up before this, a setup that was offline, or an app builder's preview where nothing installs), a change with migrations says "The database setup changed. It couldn't be read here." The gap stays visible, and the lines are read once the parser is there: a missing parser's answer is never kept.
 
 ## Pages
 
@@ -84,13 +84,13 @@ Supabase lines take their pages from what `src/behind.mjs` already knows: the pa
 | `src/change-sql.mjs` | Takes a change's new statements and the older version's statements, pairs a drop with a create, looks back by name and returns the lines. No git, no browser. | the two above |
 | `src/change-code.mjs` | Beside the rules, reads the migration files of both versions out of git (as `textsAt` does) and hands them to `change-sql.mjs`. Lines are kept with the rules in `<out>/compare/rules/`, so the store's `READ` number goes up by one. | the above |
 
-A line has the shape `{ kind: "sql", what, table, name, before, after, now, file, line, sql: { before, after }, pages }`, where `now` is true when no Before was found. `src/viewer/rule-views.js` gains the "Now" form for a line with no Before and the "from the migrations" source; its cards and code fold are reused.
+A line has a rule's shape, so it passes through `src/visual-history.mjs` untouched: `{ kind: "sql", file, name, before, after, code: { before, after }, plain, on }`. `before` or `after` is null where there is none (a line with no Before says Now), `code` holds each side's statement with its file and line, `plain: false` opens the fold where no words were certain, and `on` names the table, function or bucket its pages come from (`"table:projects"`). A statement not read is `{ kind: "sql-unread", file, name, code }` and a missing parser `{ kind: "sql-missing", file, name }`. `src/viewer/rule-views.js` draws the three kinds under "From the migrations"; its cards and code fold are reused.
 
 The regexes in `src/behind.mjs` that find tables and functions in migrations stay. That file runs in the first scan, which must not wait on an install, and leaving it keeps this work clear of the `incremental-garden` branch.
 
 ## Package
 
-`libpg-query` (MIT, PostgreSQL's own parser built to WebAssembly, no install script) joins `OPTIONAL` in `src/optional.mjs` at `^18.3.0`, installed into `~/.vibegarden/.runtime` on first need as Playwright is. It goes into `devDependencies` in the same commit, since `test/optional.test.mjs` compares the two. Reading seven statements took 5 ms and 3 MB in a trial.
+`libpg-query` (MIT, PostgreSQL's own parser built to WebAssembly, no install script) joins `OPTIONAL` in `src/optional.mjs` at `^18.3.0`, installed into `~/.vibegarden/.runtime` as Playwright is: by `vibegarden init` at setup, or by a bare `vibegarden` at a terminal on first need. A garden in the app's dev server never installs anything itself, the parser included; there it loads the parser or says it is missing. It goes into `devDependencies` in the same commit, since `test/optional.test.mjs` compares the two. Reading seven statements took 5 ms and 3 MB in a trial.
 
 ## Words
 
