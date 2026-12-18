@@ -5,20 +5,24 @@
 // of a single journey), opens it, in one scene:
 // - the bed turns the short way round until the stone is in front, and in
 //   a garden the lens turns with it, so the lawn and the people go round
-//   as one. As the camera flies down onto the stone, the lawn contracts
-//   around it and the rest of the garden recedes. The seedlings branch
-//   out and come into leaf side by side across the stone's front;
+//   as one. The tree burrows into the ground where it stands, soil
+//   thrown up round its foot, and the rest of the garden shrinks with it
+//   as the camera flies down onto the stone and the lawn contracts round
+//   it. The stone's seedlings sink into the soil each in a little burst,
+//   and their young trees push up out of the ground in a fenced plot;
 // - then their pages get nodes and labels: each grown sapling is a tree
 //   like any other.
 // Esc, f, the trail, a wheel out past it or a click off the saplings go
-// back the same way round: they shrink as the camera pulls out and the
-// bed (and the lens) turns back.
-// Spec: docs/specs/2026-12-15-paved-nursery-design.md
+// back the same way round: the young trees burrow, the seedlings come
+// back up on the bed and the tree pushes up out of the ground as the
+// camera pulls out and the bed (and the lens) turns back.
+// Spec: docs/specs/2026-12-15-paved-nursery-design.md,
+// docs/specs/2026-12-18-burrow-design.md
 // The move in (dir 1) or out (dir -1): { dir, t0, then }
 let bedFx = null;
 // The stone under the pointer or the keyboard: its group's key
 let bedHot = null;
-const BED_MOVE_MS = reduceMotion ? 0 : 720;
+const BED_MOVE_MS = reduceMotion ? 0 : 1100;
 const bedLabel = (o) => `${o.name}: ${plural(o.pages, "helper page")}: each page is a button`;
 const bedWords = (g) => `${g.name} · ${plural(g.pages, "page")}`;
 
@@ -47,7 +51,15 @@ function bedProgress(now) {
 const bedEase = (p) => smooth(0, 1, p);
 // Let the plot start turning before its seedlings grow into the cleared view.
 const bedTurnE = (p) => smooth(0, 0.7, p);
-const bedGrowth = (p) => clamp((p - 0.125) / 0.875, 0, 1);
+// The plot's ground and fence come in the first part of the move, so the
+// young trees have somewhere to push up through
+const bedGrowth = (p) => clamp((p - 0.12) / 0.5, 0, 1);
+// When in the move each thing burrows (the tree, the stone's seedlings) or
+// pushes up (the young trees), from and to: see burrowAt
+const BURROW = { tree: [0, 0.5], seed: [0.1, 0.34], rise: [0.5, 0.94] };
+// The seedlings move to their cells under the ground, between sinking and
+// rising
+const bedSeat = (p) => smooth(0.34, 0.5, p);
 const bedGrowE = (p) => bedEase(bedGrowth(p));
 // How much the open stone glows.
 const bedGlow = (now) => (bedOpenOn(model) ? bedEase(bedProgress(now)) : 0);
@@ -65,7 +77,7 @@ function bedProjection(angle) {
 // Once a frame, for the tree shown and the frame drawn of it
 function bedPose(m, now) {
   if (!m || m.empty || !m.bed) return false;
-  const open = bedOpenOn(m) ? bedOpen : null, p = open ? bedProgress(now) : 0, grow = bedGrowE(p);
+  const open = bedOpenOn(m) ? bedOpen : null, p = open ? bedProgress(now) : 0, grow = bedSeat(p);
   bedA = open ? open.a * bedTurnE(p) : 0;
   const project = open ? bedProjection(open.a - bedA) : null;
   if (open && garden) lensA = open.lens0 + bedA;
@@ -414,23 +426,76 @@ function positionStones() {
 // young tree not at all: that comes only as its stone opens and it grows
 const isSprout = (n) => !!n && !!saplingOf(n) && !inOpenBed(n);
 
-// Each plant has its own growth front along the wood. A short stagger lets
-// adjacent trees unfold in turn, while every tree lands with the plot.
-function plotGrowth(fs, progress) {
-  const pages = new Map();
-  for (const [i, f] of fs.entries()) {
-    const lag = Math.min(i * 0.045, 0.14), t = clamp((progress - lag) / (1 - lag), 0, 1);
-    const { made, scale } = f.lie, { nodes, k0 } = made;
-    const trunk = f.segment, start = trunk.arc0 + trunk.len * 0.67;
-    const end = Math.max(...nodes.map(([n]) => Math.max(n.arc1, n.crown.twigsGrown))) + trunk.len * 0.35;
-    const stage = {
-      front: lerp(start, end, smooth(0.03, 0.83, t)), arcScale: k0 / scale,
-      bark: smooth(0.05, 0.27, t), leaves: smooth(0.24, 0.96, t),
-      seedLeaves: 1 - smooth(0.32, 0.66, t),
-    };
-    for (const [n] of nodes) pages.set(n, stage);
+// How far under the ground something that burrows over [a, b] of the move
+// is at progress p, 0 standing to 1 gone (rises: the other way round), and
+// how long since it began to move, in progress, whichever way the move
+// goes: so soil is thrown up as it starts down and as it breaks the ground
+// coming up. At rest it moves no more (age Infinity)
+function burrowAt(p, [a, b], rises = false) {
+  const t = smooth(a, b, p), dir = bedFx?.dir ?? 0;
+  return { down: rises ? 1 - t : t, age: dir > 0 ? p - a : dir < 0 ? b - p : Infinity };
+}
+// Draws what draw() draws sunk `down` (in world units) into the ground at
+// foot: moved down and cut off at the ground's line through foot
+function sunk(foot, down, draw) {
+  if (down <= 0) { draw(); return; }
+  const y = cam.y;
+  worldTransform();
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(foot.x - 1e5, foot.y, 2e5, 1e5);
+  ctx.clip();
+  cam.y = y + down;
+  try { draw(); } finally { cam.y = y; ctx.restore(); worldTransform(); }
+}
+// The hole something burrows through, r across at the ground, open while
+// it is part way down: dark earth behind, its front lip after (front)
+function drawBurrowHole(foot, r, down, front, px) {
+  const open = smooth(0, 0.12, down) * (1 - smooth(0.88, 1, down));
+  if (open <= 0) return;
+  const rx = r * lerp(0.7, 1, open), ry = rx * ISO, was = ctx.globalAlpha;
+  ctx.save();
+  if (!front) {
+    ctx.globalAlpha = was * open;
+    ctx.fillStyle = col("soil");
+    ctx.beginPath(); ctx.ellipse(foot.x, foot.y, rx * 1.25, ry * 1.25, 0, 0, TAU); ctx.fill();
+    ctx.fillStyle = col("plotDark");
+    ctx.beginPath(); ctx.ellipse(foot.x, foot.y, rx, ry, 0, 0, TAU); ctx.fill();
+  } else {
+    // The near half of the rim, in front of the wood going down
+    ctx.globalAlpha = was * open;
+    ctx.strokeStyle = col("soilLit");
+    ctx.lineWidth = Math.max(rx * 0.3, px);
+    ctx.lineCap = "round";
+    ctx.beginPath(); ctx.ellipse(foot.x, foot.y, rx * 1.1, ry * 1.1, 0, Math.PI * 1.04, Math.PI * 1.96); ctx.stroke();
   }
-  return pages;
+  ctx.restore();
+}
+// Soil thrown up from foot by something burrowing: clods flung out and up
+// that fall back, and a puff of dust, `size` the height they reach. Each
+// clod leaves at its own time in the first `span` of the move and is in
+// the air for SPRAY_LIFE of it
+const SPRAY_LIFE = 0.3;
+function drawSoilSpray(foot, size, age, key, count, span, px) {
+  if (!(age >= 0) || age > span + SPRAY_LIFE || reduceMotion) return;
+  const was = ctx.globalAlpha, all = span + SPRAY_LIFE, k = age / all;
+  ctx.save();
+  ctx.globalAlpha = was * 0.22 * (1 - k);
+  ctx.fillStyle = col("soilLit");
+  const pr = size * lerp(0.35, 1.3, smooth(0, 1, k));
+  ctx.beginPath(); ctx.ellipse(foot.x, foot.y + size * 0.12 * k, pr, pr * ISO, 0, 0, TAU); ctx.fill();
+  for (let i = 0; i < count; i++) {
+    const h = hash(`${key}:${i}`), r1 = (h % 1000) / 1000, r2 = ((h >>> 10) % 1000) / 1000, r3 = ((h >>> 20) % 1000) / 1000, r4 = ((h >>> 5) % 997) / 997;
+    const t = (age - r1 * span * 0.7) / SPRAY_LIFE;
+    if (t <= 0 || t >= 1) continue;
+    const side = r2 * 2 - 1, depth = (r3 - 0.5) * size * 0.9 * ISO;
+    const x = foot.x + side * size * 0.85 * t, y = foot.y + depth * t + size * (0.55 + r4 * 0.9) * (2.2 * t - 2.4 * t * t);
+    const r = Math.max(size * (0.035 + 0.05 * r4), 0.9 * px);
+    ctx.globalAlpha = was * (1 - smooth(0.72, 0.95, t));
+    ctx.fillStyle = col(i % 4 === 3 ? "plotDark" : i % 2 ? "soil" : "plotLit");
+    ctx.beginPath(); ctx.ellipse(x, y, r, r * 0.8, r4 * TAU, 0, TAU); ctx.fill();
+  }
+  ctx.restore();
 }
 // The tree drawn as a few trees of its own, each the same model with its
 // own pages, cached on the model until a sapling moves: the tree without
@@ -454,12 +519,11 @@ function treeLayers(m) {
   model = m;
   try { for (const n of m.branches) crownOf(n); } finally { model = was; }
   const part = (keep) => ({ ...m, branches: m.branches.filter(keep), segments: m.segments.filter((s) => keep(s.node ?? s.owner)), ground: m.ground.filter(keep), crownMerge: null, layers: null });
-  const opened = up.size ? part((n) => up.has(n)) : null;
-  if (opened) {
-    opened.allWood = new Path2D();
-    for (const n of opened.branches) if (n.secPath) opened.allWood.addPath(n.secPath);
-  }
-  return (m.layers = { key, main: part((n) => !rest.has(n) && !up.has(n)), up: opened, back, front, growing });
+  const wooded = (t) => { t.allWood = new Path2D(); for (const n of t.branches) if (n.secPath) t.allWood.addPath(n.secPath); return t; };
+  const opened = up.size ? wooded(part((n) => up.has(n))) : null;
+  // Each young tree alone too, to push up out of the ground at its own foot
+  const each = new Map(growing.map((f) => { const own = new Set(offUnder(f)); return [f, wooded(part((n) => own.has(n)))]; }));
+  return (m.layers = { key, main: part((n) => !rest.has(n) && !up.has(n)), up: opened, each, back, front, growing });
 }
 // The tree without what lies on the ground or stands by the trunk: its
 // fallen branches and saplings, wood, leaves, lines and nodes. For the
@@ -513,8 +577,10 @@ function nurseryTurfPose(bed, px, inGarden, p) {
   };
 }
 
-// Keep the selected plot in its own place while the main tree, people,
-// and other plots recede into the contracting lawn.
+// The main tree burrows into the lawn where it stands, as the lawn, the
+// people and the other plots shrink round it; the open stone's seedlings
+// sink into its soil and its young trees push up out of the plot's ground
+// (burrowAt). Spec: docs/specs/2026-12-18-burrow-design.md
 function drawTreeLayers(now, m, inGarden) {
   if (mode !== "tree") {
     model = standingTree(m);
@@ -527,15 +593,14 @@ function drawTreeLayers(now, m, inGarden) {
   const turf = open ? nurseryTurfPose(m.bed, px, inGarden, p) : null;
   if (turf) drawNurseryTurf(m.bed, turf, px, inGarden);
   const ground = !inGarden, rest = { ground: false, shadow: false, roots: false, bed: false, marks: false };
-  const scale = 1 - smooth(0, 0.76, p);
+  const scale = 1 - smooth(0.25, 0.8, p);
   if (scale > 0.015) {
     const camera = turf ? { ...cam } : null;
+    // The scene shrinks round the trunk's foot, which stays where it
+    // stands on the contracting lawn
     if (camera) {
-      const recede = smooth(0.06, 0.57, p), away = bedOpen.a >= 0 ? -1 : 1;
-      const x = turf.x + away * turf.rx * 0.29 * recede;
-      const y = turf.y + turf.ry * 0.45 * recede;
-      cam.x = (camera.x - x) / scale;
-      cam.y = (camera.y - y) / scale;
+      cam.x = (camera.x - turf.x) / scale;
+      cam.y = (camera.y - turf.y) / scale;
       cam.k = camera.k * scale;
     }
     try {
@@ -544,9 +609,17 @@ function drawTreeLayers(now, m, inGarden) {
       else {
         drawTree(now, { ground: ground && !open, roots: ground, omitPlot: open, wood: false, marks: false });
         drawSprouts(L.back, now);
+        const R = L.main.root, foot = R.from ?? { x: 0, y: 0 }, b = burrowAt(p, BURROW.tree);
+        const tall = Math.max(m.bounds.maxY - foot.y, 1), hole = Math.max(R.r ?? 0, 4) * 2.4;
+        worldTransform();
+        if (open) drawBurrowHole(foot, hole, b.down, false, 1 / cam.k);
         model = L.main;
-        drawTree(now, { ...rest, quiet: !!open });
+        sunk(foot, open ? b.down * tall * 1.04 : 0, () => drawTree(now, { ...rest, quiet: !!open }));
         model = m;
+        if (open) {
+          drawBurrowHole(foot, hole, b.down, true, 1 / cam.k);
+          drawSoilSpray(foot, tall * 0.26, b.age, "burrow:tree", 64, BURROW.tree[1] - BURROW.tree[0], 1 / cam.k);
+        }
         drawSprouts(L.front, now);
         if (!open) drawTree(now, { ...rest, wood: false, marks: true });
       }
@@ -562,17 +635,42 @@ function drawTreeLayers(now, m, inGarden) {
   ctx.globalAlpha = 1;
   drawBed(m, now, px, { only: open });
   drawPlotGround(m, now, px, "back");
-  const phase = bedGrowth(p);
-  if (phase <= 0) { drawSprouts(L.growing, now); drawPlotGround(m, now, px, "front"); return; }
-  const growth = phase < 1 ? plotGrowth(L.growing, phase) : null;
-  try {
-    model = L.up;
-    drawTree(now, { ...rest, growth, quiet: !!growth, marks: !growth });
-  } finally { model = m; }
-  worldTransform();
-  if (growth) for (const f of L.growing) {
-    const stage = growth.get(f);
-    if (stage.seedLeaves > 0) drawSprout(f, 1, 1 / cam.k, now, 1 - stage.bark, stage.seedLeaves);
+  const seed = burrowAt(p, BURROW.seed), rise = burrowAt(p, BURROW.rise, true);
+  // Back to front, so the nearer stand over the farther
+  const plants = [...L.growing].sort((a, b) => b.lie.foot.y - a.lie.foot.y);
+  if (seed.down < 1) for (const f of plants) {
+    // A seedling at rest on its stone, sinking into a little burst of soil
+    const F = f.lie.foot, h = Math.hypot(f.pos.x - F.x, f.pos.y - F.y);
+    ctx.save();
+    ctx.globalAlpha = 1 - smooth(0.5, 1, seed.down);
+    drawSaplingFoot(f, 1, px);
+    ctx.restore();
+    drawBurrowHole(F, h * 0.24, seed.down, false, px);
+    ctx.save();
+    ctx.beginPath(); ctx.rect(F.x - 1e5, F.y, 2e5, 1e5); ctx.clip();
+    ctx.translate(0, -seed.down * h * 1.05);
+    drawSprout(f, 1, px, now);
+    ctx.restore();
+    drawBurrowHole(F, h * 0.24, seed.down, true, px);
+    drawSoilSpray(F, h * 0.5, seed.age, `burrow:seed:${f.page.path}`, 12, BURROW.seed[1] - BURROW.seed[0], px);
   }
+  if (rise.down < 1) {
+    if (rise.down <= 0) {
+      try {
+        model = L.up;
+        drawTree(now, { ...rest, marks: !bedFx, quiet: !!bedFx });
+      } finally { model = m; }
+      worldTransform();
+    } else for (const f of plants) {
+      const F = f.lie.foot, tall = Math.max(f.lie.box.y1 - f.lie.box.y0, 1), hole = Math.max(f.segment.r0 ?? 0, px * 2) * 3;
+      worldTransform();
+      drawBurrowHole(F, hole, rise.down, false, px);
+      model = L.each.get(f);
+      try { sunk(F, rise.down * tall * 1.04, () => drawTree(now, { ...rest, quiet: true })); } finally { model = m; }
+      drawBurrowHole(F, hole, rise.down, true, px);
+      drawSoilSpray(F, tall * 0.26, rise.age, `burrow:rise:${f.page.path}`, 28, BURROW.rise[1] - BURROW.rise[0], px);
+    }
+  }
+  worldTransform();
   drawPlotGround(m, now, px, "front");
 }

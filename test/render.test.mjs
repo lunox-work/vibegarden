@@ -1349,25 +1349,27 @@ test("the camera and seedling move together on the way in and out", async (t) =>
     return { zoom: T.cam.k, size: seedling.lie.scale, moving: T.bedMoving, rooted };
   });
   const rest = await pose();
+  // The move takes 1.1 s; under the ground, between sinking and pushing up,
+  // the seedling moves to its cell and takes its size there (bedSeat)
   await page.locator('.stone[data-key="path:changelog"]').dispatchEvent("click");
-  await page.clock.fastForward(360);
+  await page.clock.fastForward(460);
   const comingIn = await pose();
-  await page.clock.fastForward(400);
+  await page.clock.fastForward(680);
   const open = await pose();
-  assert.ok(comingIn.moving && !open.moving, "opens in under 760 ms");
+  assert.ok(comingIn.moving && !open.moving, "opens in under 1.15 s");
   assert.ok(rest.zoom < comingIn.zoom && comingIn.zoom < open.zoom, "the camera is moving in");
   assert.ok(rest.size < comingIn.size && comingIn.size < open.size, "the seedling grows during the zoom");
   assert.ok(comingIn.rooted, "its foot stays inside the soil as it turns and rounds out");
 
   await page.keyboard.press("Escape");
-  await page.clock.fastForward(360);
+  await page.clock.fastForward(640);
   const comingOut = await pose();
   assert.ok(comingOut.moving);
   assert.ok(rest.zoom < comingOut.zoom && comingOut.zoom < open.zoom, "the camera is moving out");
   assert.ok(rest.size < comingOut.size && comingOut.size < open.size, "the seedling shrinks during the zoom");
   assert.ok(comingOut.rooted, "its foot stays inside the same soil as the move reverses");
-  await page.clock.fastForward(400);
-  assert.deepEqual(await pose(), rest, "back at rest in under 760 ms");
+  await page.clock.fastForward(500);
+  assert.deepEqual(await pose(), rest, "back at rest in under 1.15 s");
   assert.deepEqual(errors, []);
 });
 
