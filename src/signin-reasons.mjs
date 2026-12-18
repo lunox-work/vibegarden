@@ -57,11 +57,13 @@ const BY_WORDS = [
   [/asks? to sign in|asked to sign in|sign-in gate|sign-in form/i, "sign-in-page"],
   [SIGNIN_AT, "sign-in-page"],
   [/went to [^\s;,]*\/(?:log-?in|sign-?in|auth)\b/i, "sign-in-page"],
+  // A dev sign-in's door that set no cookie and no storage
+  [/left nothing for the app/i, "no-session-here"],
   [/blank|still loading|was loading/i, "blank"],
   [/not.?found|\b404\b/i, "not-found"],
   [/didn't answer in time|took too long|timed? ?out|ran out of time/i, "timed-out"],
   [/sent to |went to /i, "sent-away"],
-  [/didn't load|error|HTTP 5\d\d|crash/i, "app-error"],
+  [/didn't load|error|HTTP 5\d\d|answered 5\d\d|crash/i, "app-error"],
   [/no sign-in form/i, "no-form"],
 ];
 export function reasonFromWords(words) {

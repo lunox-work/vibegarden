@@ -19,6 +19,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { demoWho } from "../../src/demo/account.mjs";
 import { readDemo } from "../../src/demo/read.mjs";
 import { createGarden } from "../../src/garden.mjs";
+import { NO_LAST_WAYS } from "../../src/signin-ways.mjs";
 import { createTake } from "../../src/host/take.mjs";
 import { optionalImport } from "../../src/optional.mjs";
 import { dropBorrowed, forgetSignins, openSignin } from "../../src/signin.mjs";
@@ -157,7 +158,7 @@ export async function signinApp({ garden, out, url, dir, entry, stand, view, log
 
   await row("saved", "in, with no try", async () => {
     await garden.close();
-    second = createGarden({ repo: dir, app: entry.app ?? null, out, appUrl: url, history: false, launch: view.launch, pictureLimit: 12 });
+    second = createGarden({ repo: dir, app: entry.app ?? null, out, appUrl: url, history: false, launch: view.launch, pictureLimit: 12, lastWays: NO_LAST_WAYS });
     await second.start();
     await settled(second);
     current = second;

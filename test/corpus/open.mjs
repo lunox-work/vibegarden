@@ -16,8 +16,9 @@ import { dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
 import { demoToken } from "../../src/demo/account.mjs";
-import { DEMO_SECRET, madeUp, serverOf, settingsOf } from "../../src/demo/copy.mjs";
+import { CLERK_KEY, DEMO_SECRET, madeUp, serverOf, settingsOf } from "../../src/demo/copy.mjs";
 import { createGarden } from "../../src/garden.mjs";
+import { NO_LAST_WAYS } from "../../src/signin-ways.mjs";
 import { keptProcess } from "../../src/kept-process.mjs";
 import { readPictures } from "../../src/pictures.mjs";
 import { freePort } from "../../src/util.mjs";
@@ -97,7 +98,9 @@ export async function tryApp(app, { modules = null, root = null, log = () => {},
     dev = serve ? await serve({ repo, api, base }) : await viteFor(app, { repo, modules, root, api, base });
     if (sessions !== null) process.env.VIBEGARDEN_SESSIONS = sessions ?? join(base, "sessions");
     const out = join(base, "out");
-    garden = createGarden({ repo, out, appUrl: dev.url, history: false, ...gardenOptions });
+    // A fresh output folder, and no memory of last time's way (E7): what
+    // gets in is found as on a first run, never steered by an earlier one
+    garden = createGarden({ repo, out, appUrl: dev.url, history: false, ...gardenOptions, lastWays: NO_LAST_WAYS });
     onGarden?.(garden);
     await garden.start();
     let late = !await settled(garden, until);
@@ -160,8 +163,6 @@ export function devCommand(pkg, port) {
   return null;
 }
 
-// A Clerk key that names a host no request reaches
-const CLERK_KEY = `pk_test_${Buffer.from("clerk.example.test$").toString("base64")}`;
 // What the app is started with: only what a program needs to run, a HOME of
 // its own, and a made-up value for every setting it names (src/demo/copy.mjs
 // madeUp): a Supabase address is the stand-in's, a database's an address

@@ -35,6 +35,7 @@ import { routeResolver } from "./graph.mjs";
 import { recordElements } from "./elements.mjs";
 import { dropRenewals, guardWrites } from "./guard.mjs";
 import { moveInside, openDemo, refusalsTo, serverFunction, waysOf } from "./demo/open.mjs";
+import { NO_LAST_WAYS, probeWays } from "./signin-ways.mjs";
 import { roleLabel } from "./journeys.mjs";
 import { stateAt } from "./signin.mjs";
 import { SIGNIN_PATH, elsewhere } from "./signin-words.mjs";
@@ -637,6 +638,8 @@ async function movesBefore(page, until) {
 // { status: "sketch" }, with a screenshot only when the page opened at its
 // own address. demo: what its code says of the app (readDemo). ways: role →
 // the ways that open its pages, best first, kept from one pass to the next.
+// lastWay: the way that opened each one's last time, kept in the output
+// folder (src/signin-ways.mjs): tried first, and learned or forgotten.
 // journeys: every journey's name, for the role the demo login has.
 // log: where each page says what it is doing (src/work-log.mjs).
 // browser: a browser to use, or a function giving one, left open after the
@@ -645,7 +648,7 @@ async function movesBefore(page, until) {
 // signal: an AbortSignal. Once it aborts no new page is taken, the pass's
 // contexts are closed under the pages still open, whose results are
 // dropped, and the pass resolves with the entries it had
-export async function takePictures({ baseUrl, targets, out, root = null, settings = {}, sessions = {}, borrowed = [], routes = [], redirects = [], demo = null, ways = new Map(), journeys = [], onPicture = () => {}, onProgress = () => {}, onTaking = () => {}, stopped = () => false, launch = launchBrowser, browser: given = null, signal = null, pagesAtOnce = PAGES_AT_ONCE, log = NO_LOG }) {
+export async function takePictures({ baseUrl, targets, out, root = null, settings = {}, sessions = {}, borrowed = [], routes = [], redirects = [], demo = null, ways = new Map(), lastWay = NO_LAST_WAYS, journeys = [], onPicture = () => {}, onProgress = () => {}, onTaking = () => {}, stopped = () => false, launch = launchBrowser, browser: given = null, signal = null, pagesAtOnce = PAGES_AT_ONCE, log = NO_LOG }) {
   if (!demo) targets = targets.filter((t) => !t.sketch);
   if (!targets.length || signal?.aborted) return [];
   const aborted = () => !!signal?.aborted, halted = () => aborted() || stopped();
@@ -956,21 +959,24 @@ export async function takePictures({ baseUrl, targets, out, root = null, setting
       const all = waysOf(demo);
       let order = ways.get(role)?.map((name) => all.find((w) => w.name === name)).filter(Boolean) ?? null, works = !!order?.length;
       if (!works) {
-        const probes = probesOf(queue), tally = [], theirs = new Set(mine.filter((t) => t.kept).map((t) => t.path));
+        const probes = probesOf(queue), theirs = new Set(mine.filter((t) => t.kept).map((t) => t.path));
         // Sent on to another of the app's signed-in pages, or told this one
         // is for someone else: signed in, and no other way changes that
         const told = (r) => r.refused || (r.away && theirs.has(routeFor(r.entry.landed)) && !OTHER_DOOR.test(r.entry.landed) && !STEP.test(r.entry.landed));
-        for (const way of probes.length ? all : []) {
-          if (halted()) return;
+        // The way that opened them last time first (src/signin-ways.mjs)
+        const remembered = probes.length ? await lastWay.first(role).catch(() => null) : null;
+        const probed = await probeWays(probes.length ? all : [], remembered, async (way) => {
+          if (halted()) return null;
           const got = await Promise.all(probes.map((t) => inWay(way, t)));
           for (const [i, r] of got.entries()) wallAt(r, probes[i].path);
           const good = got.filter((r) => r.score === 2 && !(r.said && wall(r.said))).length, knows = got.filter(told).length;
-          tally.push({ way, good: good + knows / 10 });
-          if (good === probes.length || (good + knows === probes.length && (way.inside || good))) break;
-        }
-        order = tally.filter((x) => x.good).sort((a, b) => b.good - a.good || all.indexOf(a.way) - all.indexOf(b.way)).map((x) => x.way);
+          return { good: good + knows / 10, full: good === probes.length || (good + knows === probes.length && (way.inside || good)) };
+        });
+        if (!probed) return;
+        if (probed.remembered === "failed") lastWay.forget(role);
+        order = probed.tally.filter((x) => x.good).sort((a, b) => b.good - a.good || all.indexOf(a.way) - all.indexOf(b.way)).map((x) => x.way);
         works = order.length > 0;
-        if (works) ways.set(role, order.map((w) => w.name));
+        if (works) { ways.set(role, order.map((w) => w.name)); lastWay.learn(role, order[0].name); }
         else order = all.slice(0, 1);
       }
       const one = async () => {

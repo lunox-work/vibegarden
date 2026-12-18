@@ -137,3 +137,13 @@ test("a copy goes once the browser it came from is signed out, and only then", a
   Object.assign(member, { borrowed: false });
   assert.equal((await offer("", { ended: true })).body.signedOut, undefined);
 });
+
+test("the sign-in logs' report reads its reasons from the list, and a dev sign-in's have theirs", async () => {
+  const { reasonOf } = await import("../scripts/signin-report.mjs");
+  for (const name of REASON_NAMES) assert.equal(reasonOf({ reason: name, outcome: "got in" }), name);
+  assert.equal(reasonOf({ reason: "not-a-reason", outcome: "got in" }), "got in");
+  assert.equal(reasonFor({ state: "no", outcome: "didn't get in", why: "opening /dev/sign-in left nothing for the app" }), "no-session-here");
+  assert.equal(reasonFor({ state: "no", outcome: "didn't get in", why: "/dev/sign-in answered 404" }), "not-found");
+  assert.equal(reasonFor({ state: "no", outcome: "didn't get in", why: "/dev/sign-in answered 500" }), "app-error");
+  assert.equal(reasonFor({ state: "in", outcome: "got in", why: "opened /home" }), "in");
+});

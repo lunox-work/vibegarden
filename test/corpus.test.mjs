@@ -195,3 +195,16 @@ test("the tracked score holds counts only", async () => {
   for (const cell of Object.values(score.cells)) for (const n of [cell.apps, cell.users, cell.got, ...Object.values(cell.ways)]) assert.ok(Number.isInteger(n) && n >= 0);
   for (const [reason, n] of Object.entries(score.reasons)) { assert.ok(isReason(reason), reason); assert.ok(Number.isInteger(n)); }
 });
+
+test("every corpus garden starts with no memory of last time's way", async () => {
+  // E7 keeps the way that last got each user in (<out>/signin/ways.json)
+  // and tries it first: a corpus run is found as a first run is
+  const { NO_LAST_WAYS } = await import("../src/signin-ways.mjs");
+  assert.equal(await NO_LAST_WAYS.first("member"), null);
+  for (const file of ["open.mjs", "signin.mjs"]) {
+    const text = await readFile(new URL(`./corpus/${file}`, import.meta.url), "utf8");
+    const calls = text.match(/createGarden\(\{[^\n]*\}\)/g) ?? [];
+    assert.ok(calls.length, `${file} makes a garden`);
+    for (const call of calls) assert.match(call, /lastWays: NO_LAST_WAYS \}\)$/, `${file}: ${call}`);
+  }
+});

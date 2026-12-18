@@ -46,16 +46,20 @@ export const sessionsDir = (repo) => join(sessionsRoot(), homeName(repo));
 export const profileDir = (repo) => join(sessionsRoot(), ".chrome", homeName(repo));
 
 // Every sign-in saved for this app, as roles: { name, storageState }, and
-// borrowed: true for one taken from the person's own browser
+// borrowed: true for one taken from the person's own browser, dev: true for
+// one the app made through a dev sign-in the person set (src/dev-signin.mjs)
 export async function savedRoles(repo) {
   const dir = sessionsDir(repo);
   const names = await readdir(dir).catch(() => []);
   return names.filter((file) => file.endsWith(".json") && NAME.test(file.slice(0, -5))).sort()
-    .map((file) => ({ name: file.slice(0, -5), storageState: join(dir, file), ...(names.includes(`${file.slice(0, -5)}${BORROWED}`) ? { borrowed: true } : {}) }));
+    .map((file) => ({ name: file.slice(0, -5), storageState: join(dir, file), ...(names.includes(`${file.slice(0, -5)}${BORROWED}`) ? { borrowed: true } : names.includes(`${file.slice(0, -5)}${DEV}`) ? { dev: true } : {}) }));
 }
 
 // ---- This browser's sign-in ----
 const BORROWED = ".borrowed", NO_BORROW = ".no-borrow";
+// Beside a sign-in a dev sign-in made (src/dev-signin.mjs): another one
+// saved in its place takes its mark away
+const DEV = ".dev";
 // When a sign-in the person made was saved, beside it: the live frame puts
 // each one in place once, and a renewal written into the file isn't a new one
 const SINCE = ".since";
@@ -112,6 +116,7 @@ export async function saveBorrowed(repo, who, state) {
   await writeFile(tmp, JSON.stringify(state, null, 2), { mode: 0o600 });
   await rename(tmp, file);
   await rm(join(dir, `${who}${SINCE}`), { force: true });
+  await rm(join(dir, `${who}${DEV}`), { force: true });
   await writeFile(join(dir, `${who}${BORROWED}`), `${new Date().toISOString()}\n`, { mode: 0o600 });
   return file;
 }
@@ -547,6 +552,7 @@ export async function openSignin({ repo, app, who = "member", path = null, also 
     const at = join(dir, `${name}.json`);
     await rename(tmp, at);
     await rm(join(dir, `${name}${BORROWED}`), { force: true });
+    await rm(join(dir, `${name}${DEV}`), { force: true });
     await writeFile(join(dir, `${name}${SINCE}`), `${Date.now().toString(36)}\n`, { mode: 0o600 });
     return at;
   };
