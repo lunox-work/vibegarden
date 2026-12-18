@@ -1285,6 +1285,8 @@ export function createGarden({
         if (end === "down") {
           for (const t of plan.wanted) { const key = pictureKey(t.role, t.path); if (!pictures.has(key)) taken.delete(key); else if (pictures.get(key).status === "failed") stale.add(key); }
           schedulePictures(pictureRetryMs);
+          // What was pictured before it stopped is saved before the pass ends
+          await writing;
           return;
         }
         // Visitor's pages that didn't load are taken once more straight
