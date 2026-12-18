@@ -548,11 +548,17 @@ test("the settings tab: who got in and how, what was tried and why not, and what
   assert.equal(await panel.locator(".dev-doing").count(), 0);
   assert.match(await member.textContent(), /nothing got in/);
   assert.match(await member.textContent(), /demo login waiting for the app and its pictures.*Vibegarden isn't part of the app's dev server/);
-  assert.match(await panel.locator(".dev-facts").first().textContent(), /frameworkVite 5.*renderedin the browser/);
-  assert.match(await panel.locator(".dev-facts").last().textContent(), /rolerecruiter/);
+  const facts = panel.locator(".dev-facts:not(.dev-signins)");
+  assert.match(await facts.first().textContent(), /frameworkVite 5.*renderedin the browser/);
+  assert.match(await facts.last().textContent(), /rolerecruiter/);
   // What the person building the app sees, and nothing for them to run
   assert.match(await member.locator(".dev-user-head").getAttribute("title"), /\d+ bare branches and a padlock\. Sign in, while a demo login is being made\.$/);
-  assert.doesNotMatch(await panel.locator(".dev-view").textContent(), /vibegarden signin|settings|--window/);
+  const dev = panel.locator(".dev-block", { has: page.locator(".dev-signins") });
+  assert.doesNotMatch((await panel.locator(".dev-view").textContent()).replace(await dev.textContent(), ""), /vibegarden signin|settings|--window/);
+  // But for a dev sign-in, none set: the setting, and with no door in the
+  // code, what to ask a coding agent for
+  assert.match(await dev.textContent(), /Membernone set.*no door in the code: ask your coding agent Add a sign-in for development only.*in \.vibegarden\/tests\.json \{"settings":\{"devSignin":\{"member":\{"open":"\/dev\/sign-in\?as=member"\}/);
+  assert.doesNotMatch(await dev.textContent(), /vibegarden signin|--window/);
   // The three together as one strip
   const [history, lunox] = await Promise.all([panel.locator(".dev-tab", { hasText: "history" }), tab].map((l) => l.boundingBox()));
   assert.ok(lunox.x - (history.x + history.width) < 4);

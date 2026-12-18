@@ -18,13 +18,13 @@ import { roleUser } from "./journeys.mjs";
 import { SIGNIN_PATH } from "./signin-words.mjs";
 
 const MOST = 120;
-export const WAYS = { saved: "saved sign-in", browser: "this browser's sign-in", window: "sign-in window", demo: "demo login" };
+export const WAYS = { saved: "saved sign-in", dev: "dev sign-in", browser: "this browser's sign-in", window: "sign-in window", demo: "demo login" };
 export const NO_SIGNIN_LOG = Object.freeze({ begin: () => ({ done() {} }), say() {}, note() {}, clear() {}, view: () => null });
 export const SIGNIN_LOG = join("signin", "log.jsonl");
 
 // The file a garden's log is written to, one finished try a line:
 // { at, ms, who, way, state, outcome, why, pages: [{ path, why }], n, app }.
-// way: saved, browser, window, or the demo login's own (answers, server,
+// way: saved, dev (a dev sign-in the person set), browser, window, or the demo login's own (answers, server,
 // inside, hook, soft, declared, fuller, copy; demo for one that opened
 // none). n: how many times this user's way has given this answer in a row;
 // the same answer again is written once more only when n doubles. app:
@@ -155,7 +155,7 @@ export function followSaved(log, { busy = () => false } = {}) {
       const before = said.get(role.name);
       said.set(role.name, answer);
       if (answer === "none") { log.say(role.name, "saved", "no", before ? "forgotten" : "none saved"); continue; }
-      const way = role.borrowed ? "browser" : "saved", stopped = stoppedOf(pictures, role.name);
+      const way = role.borrowed ? "browser" : role.dev ? "dev" : "saved", stopped = stoppedOf(pictures, role.name);
       if (answer === "ok") log.say(role.name, way, "in", "got in", `opened ${(mine.find((p) => p.status === "captured" && pictures.get(pictureKey("guest", p.path))?.status !== "captured") ?? mine.find((p) => p.status === "captured"))?.path ?? "a page"}`, mine.map((p) => ({ path: p.path, why: p.status === "captured" ? null : p.status })));
       else log.say(role.name, way, "no", stopped.some((p) => p.opened) ? "ran out" : "didn't get in", stopped[0] ? whereTo(stopped[0]) : null, stopped.map((p) => ({ path: p.path, why: whereTo(p).slice(p.path.length + 1) })));
     }
@@ -222,7 +222,7 @@ export function signinReport({ graph, pictures = new Map(), log = null, plan = n
           : { state: "demo", outcome: `${used ? "in use: " : ""}opened ${drew.length} of ${made.length} pages`, why: [openedBy(drew), server].filter(Boolean).join("; ") || null }) });
     }
     if (usable[who] === false) user.tried.push({ who, way: "saved", n: 1, at: null, end: null, state: "no", outcome: "can't be used in the live frame", why: "it is kept in IndexedDB alone" });
-    const kept = role.borrowed ? WAYS.browser : WAYS.saved;
+    const kept = role.borrowed ? WAYS.browser : role.dev ? WAYS.dev : WAYS.saved;
     const ready = demo?.state === "ready", as = `${article(name)}, made up, ${demo?.appData ? "over the data the app is running on" : "with none of anyone's data"}`;
     user.state = got ? "in" : ready ? "demo" : "no";
     user.how = got ? kept : used ? "demo login" : ready ? "demo login, offered" : role.signin === "out" ? `${kept}, no longer gets in` : "nothing got in";
