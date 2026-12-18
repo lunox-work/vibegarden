@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { PROVIDER_NAMES, providerTarget, runProvider } from "./providers.mjs";
 import { NOTE_LIMIT, cleanNote, notesPrompt, promptContext } from "../notes.mjs";
+import { nodeOf, pageById, pageIn } from "../pages.mjs";
 
 const recent = 20;
 const short = (value, max = 8000) => typeof value === "string" ? value.slice(0, max) : "";
@@ -8,7 +9,7 @@ const remote = (provider) => provider === "lovable" || provider === "replit";
 
 function taskPrompt({ garden, node, request }) {
   const role = garden.graph.roles.find((item) => item.name === node.role);
-  const references = new Set((node.evidence ?? []).filter((item) => item.file).map((item) => `${item.file}:${item.line ?? 1}`));
+  const references = new Set((nodeOf(node).evidence ?? []).filter((item) => item.file).map((item) => `${item.file}:${item.line ?? 1}`));
   const lines = [
     request,
     "",
@@ -26,9 +27,8 @@ function taskPrompt({ garden, node, request }) {
 // pictures in this garden's output folder are named for a local agent
 function notesTask({ garden, notes, out, provider }) {
   if (!Array.isArray(notes) || !notes.length || notes.length > NOTE_LIMIT) return { error: `Pin between 1 and ${NOTE_LIMIT} notes.` };
-  const pages = new Set(garden.graph.nodes.filter((n) => n.type === "page").map((n) => n.id));
   const clean = notes.map(cleanNote);
-  if (clean.some((n) => !n || !pages.has(n.node))) return { error: "A note's page isn't in this garden any more. Pin it again." };
+  if (clean.some((n) => !n || !pageById(garden.graph, n.node))) return { error: "A note's page isn't in this garden any more. Pin it again." };
   const local = provider === "claude" && out;
   const graph = { ...garden.graph, out: local ? out : "" };
   const context = promptContext(graph);
@@ -103,8 +103,10 @@ export function createAgentActions({ garden, repo, app, out, run = runProvider, 
     if (action === "prepare") {
       if (!Object.hasOwn(PROVIDER_NAMES, provider)) return { error: "Choose an agent." };
       const request = short(input.request, 4000).trim();
-      const node = garden.graph?.nodes.find((item) => item.id === input.node);
-      if (!request || node?.type !== "page") return { error: "Choose a page and describe the change." };
+      // The page as the journey it was asked from sees it
+      const found = pageById(garden.graph, input.node), asked = typeof input.role === "string" ? input.role : found?.role;
+      const node = found && ((asked && pageIn(garden.graph, asked, found.page.path)) || found.page);
+      if (!request || !node) return { error: "Choose a page and describe the change." };
       const target = providerTarget(provider, short(input.target, 500).trim());
       const draft = { id: randomUUID(), provider, target, origin, nodeId: node.id, prompt: taskPrompt({ garden, node, request }), expires: Date.now() + 15 * 60 * 1000 };
       save(pending, draft.id, draft);
@@ -122,7 +124,7 @@ export function createAgentActions({ garden, repo, app, out, run = runProvider, 
       }
       if (active) return { error: "Another agent is still running in this garden." };
       if (pending.get(id) !== draft) return jobs.has(id) ? view(jobs.get(id)) : { error: "Review a new request." };
-      const node = garden.graph?.nodes.find((item) => item.id === draft.nodeId);
+      const node = pageById(garden.graph, draft.nodeId)?.page;
       if (!node) return { error: "That page changed. Review a new request." };
       pending.delete(id);
       const job = { id, origin, provider: draft.provider, nodeId: node.id, status: "running" };

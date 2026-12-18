@@ -108,7 +108,7 @@ function openTimeline(on) {
 function fillAppMenu() {
   $("appMenuName").textContent = String(graph.title ?? graph.name ?? "").trim();
   const date = graph.firstCommitDate, parsed = typeof date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(date) ? Date.parse(date) : NaN;
-  const pages = new Set(graph.nodes.filter((n) => n.type === "page").map((n) => n.path)).size;
+  const pages = new Set(pageNodes(graph).map((n) => n.path)).size;
   $("appMenuSince").textContent = [SHELL_WORDS.pages(pages), Number.isFinite(parsed) ? SHELL_WORDS.since(appCommitFormat.format(parsed)) : null].filter(Boolean).join(" · ");
   fillUsers();
 }

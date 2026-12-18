@@ -78,8 +78,8 @@ function layoutGarden() {
     renderSigns();
     return;
   }
-  // The people and the lawn are sized by the whole tree, whichever shows
-  const tree = buildTree(role, null, null, true);
+  // The people and the lawn are sized by the tree, the same whoever looks
+  const tree = model;
   const now = moveStart(), users = gardenUsers(), old = garden?.people ?? [];
   const open = graph.roles.find((r) => r.name === role);
   if (open) lastState.set(journeyUser(open), role);
@@ -189,13 +189,13 @@ function personAt(sx, sy) {
   }
   return null;
 }
-// Switching journeys turns the lens and reshapes the tree in one move.
+// Switching journeys turns the lens; the tree stays as it is but for its marks.
 function enterTree(name) {
   if (name === role) return;
   noteAddress(true);
   keepJourney(name);
   setGardenHot(null);
-  setRole(name, { keep: true, from: onScreen() });
+  setRole(name, { keep: true });
   const left = lensTw ? lensTw.t0 + lensTw.dur - moveStart() : 0;
   flyTo(fitView, left > 200 ? left : undefined);
 }

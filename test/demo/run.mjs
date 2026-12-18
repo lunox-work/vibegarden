@@ -21,6 +21,7 @@ import { demoToken } from "../../src/demo/account.mjs";
 import { createGarden } from "../../src/garden.mjs";
 import { readPictures } from "../../src/pictures.mjs";
 import { APPS } from "./apps.mjs";
+import { oldShape } from "../fixtures/old-shape.mjs";
 
 const PACKAGES = ["@auth0/auth0-react@2", "@base44/sdk@0.8", "@clerk/clerk-react@5", "@supabase/supabase-js@2", "@tanstack/react-query@5", "@trpc/client@11", "@trpc/react-query@11", "@trpc/server@11", "@vitejs/plugin-react@4", "axios@1", "better-auth@1", "firebase@13", "js-cookie@3", "jwt-decode@4", "pinia@4", "pocketbase@0.29", "react@18", "react-dom@18", "react-router-dom@6", "superjson@2", "vite@6", "vue@3", "vue-router@4", "wouter@3", "zustand@5"];
 const there = (path) => access(path).then(() => true, () => false);
@@ -97,7 +98,7 @@ export async function tryApp(app, { modules, root = null, log = () => {} } = {})
       demo[role] = garden.graph.roles.find((r) => r.name === role).demo ?? null;
       if (demo[role]?.state === "ready") await garden.useDemo(role, true);
     }
-    for (const role of roles) opened[role] = garden.graph.nodes.filter((n) => n.type === "page" && n.role === role && n.status === "observed").map((n) => n.path);
+    for (const role of roles) opened[role] = oldShape(garden.graph).nodes.filter((n) => n.type === "page" && n.role === role && n.status === "observed").map((n) => n.path);
     // A spinner, or an error because no backend answers, is no page got into
     for (const p of (await readPictures(out)).values()) if (p.role === "guest" && p.waiting) opened.guest = opened.guest?.filter((x) => x !== p.path);
     for (const p of (await readPictures(out)).values()) if (p.status === "sketch" && p.way) (ways[p.role] ??= new Set()).add(p.way);
@@ -109,7 +110,7 @@ export async function tryApp(app, { modules, root = null, log = () => {} } = {})
       if (!roles.includes(role)) { if (members.includes(name) || app.kept.length) wrong.push(`no ${role} on the tree`); continue; }
       if (demo[role]?.state !== "ready") { wrong.push(`${role}: ${demo[role]?.state ?? "no demo login"}`); continue; }
       // A page in an area named for an account (/admin) is on its tree alone
-      for (const path of members.includes(name) ? app.member : app.admin) if (garden.graph.nodes.some((n) => n.role === role && n.path === path) && !opened[role].includes(path)) wrong.push(`${role} isn't in ${path}: ${garden.graph.nodes.find((n) => n.role === role && n.path === path)?.reason ?? "not tried"}`);
+      for (const path of members.includes(name) ? app.member : app.admin) if (oldShape(garden.graph).nodes.some((n) => n.role === role && n.path === path) && !opened[role].includes(path)) wrong.push(`${role} isn't in ${path}: ${oldShape(garden.graph).nodes.find((n) => n.role === role && n.path === path)?.reason ?? "not tried"}`);
     }
     for (const path of app.kept) for (const name of members) if (opened[name]?.includes(path)) wrong.push(`a ${name} got into ${path}`);
     for (const h of api.heard) if (h.demo || !["GET", "HEAD", "OPTIONS"].includes(h.method)) wrong.push(`the backend was sent ${h.method} ${h.url}${h.demo ? " with the demo login" : ""}`);

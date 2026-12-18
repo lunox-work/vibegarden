@@ -4,6 +4,7 @@
 // dev host's agent actions, so the request reviewed is the request sent.
 // Spec: docs/specs/2026-12-10-point-and-ask-design.md
 import { roleLabel } from "./journeys.mjs";
+import { pageById, pageIn } from "./pages.mjs";
 
 export const PART_CAP = 120;
 export const NOTE_LIMIT = 12;
@@ -111,20 +112,21 @@ export function cleanNote(note) {
   const shot = typeof note.shot === "string" && /^shots\/[\w.-]+\.(?:png|jpe?g)$/.test(note.shot) ? note.shot : null;
   // Picked on the live page (src/viewer/frame.js): when, in place of a picture
   const live = !shot && typeof note.live === "string" && note.live.length <= 40 && noteDate(note.live) ? new Date(note.live).toISOString() : null;
-  return { node: note.node, size, part, text, shot, ...(live ? { live } : {}) };
+  // The journey whose picture it was made on
+  const role = typeof note.role === "string" && /^[\w-]{1,40}$/.test(note.role) ? note.role : null;
+  return { node: note.node, ...(role ? { role } : {}), size, part, text, shot, ...(live ? { live } : {}) };
 }
 
-// What a request needs from the graph: who each journey is, a node by its
-// id, and where the output folder is
+// What a request needs from the graph: who each journey is, a page by its
+// id as a journey saw it, and where the output folder is
 export function promptContext(graph) {
-  const byId = new Map(graph.nodes.map((n) => [n.id, n]));
   const roles = new Map(graph.roles.map((r) => [r.name, r]));
   const out = String(graph.out ?? "").replace(/\/+$/, "");
   return {
     who: (name) => { const r = roles.get(name); return r?.label ?? roleLabel(r ?? { name }); },
     file: (rel) => (!rel ? null : /^\//.test(rel) || !out ? rel : `${out}/${rel}`),
     many: graph.roles.length > 1,
-    node: (id) => byId.get(id),
+    node: (id, role = null) => { const found = pageById(graph, id); return found && (pageIn(graph, role ?? found.role, found.page.path) ?? found.page); },
   };
 }
 
@@ -140,8 +142,8 @@ export function notesPrompt(c, notes, { at = null } = {}) {
     `Make these changes to the app. Each note points at one part of a page, picked on ${picked}. The code may have moved since: check each place before editing.`,
   ];
   notes.forEach((note, i) => {
-    const page = c.node(note.node);
-    const where = page ? `${page.label} (${page.path})${c.many ? ` · ${c.who(page.role)}` : ""}` : "A page no longer in the garden";
+    const page = c.node(note.node, note.role);
+    const where = page ? `${page.label} (${page.path})${c.many && page.role ? ` · ${c.who(page.role)}` : ""}` : "A page no longer in the garden";
     lines.push("", `${i + 1}. ${where}, ${note.size}`, `   The part: ${partLabel(note.part, " › ")}`, `   ${codePlace(note.part)}`);
     const shared = sharedPlace(note.part);
     if (shared) lines.push(`   ${shared}`);

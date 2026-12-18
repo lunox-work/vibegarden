@@ -5,7 +5,7 @@ Since then (15 December): the viewer opens on the active journey’s interactive
 
 Since then (14 December): choosing someone no longer turns the ring or walks them in. The people stay where they stand and the lens goes round the tree to stand behind them, going in as it goes round, in one move; the lawn turns under it with the people on it, while the tree, its ground and the placard face the lens. In a person's view a pointer on anyone shows their plank, and an unlocked plank under the pointer says "Click to see the app as Visitor" (not for the person whose view is open). The points below that this changes are updated.
 
-Since then: a person's view moves the tree into their own shape, their pages alone; one shape is everyone's view only ([own shapes](2026-12-14-own-shapes-design.md), 14 December 2026).
+Since then (18 December): every view is this one tree again, the same shape whoever looks, with only its marks changing ([one node per page](2026-12-18-one-node-per-page-design.md)); the own shapes of 14 December are gone.
 
 ## Why
 

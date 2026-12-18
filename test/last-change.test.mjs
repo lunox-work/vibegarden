@@ -10,6 +10,7 @@ import { promisify } from "node:util";
 import { scanRepository } from "../src/scan.mjs";
 import { readLastChanges, readChanges, redirectFree, whoMade, commitUrl, lastCommits } from "../src/last-change.mjs";
 import { createGarden } from "../src/garden.mjs";
+import { oldShape } from "./fixtures/old-shape.mjs";
 
 const exec = promisify(execFile);
 
@@ -146,7 +147,7 @@ test("outside git there are no times, and the garden carries them onto every jou
   const garden = createGarden({ repo: app.root, out, lastRun: false });
   const graph = await garden.start();
   garden.close();
-  const pages = graph.nodes.filter((n) => n.type === "page");
+  const pages = oldShape(graph).nodes.filter((n) => n.type === "page");
   assert.ok(pages.length >= 2);
   for (const p of pages) assert.equal(p.lastChange?.subject, "First pages", `${p.role} ${p.path}`);
 });
@@ -189,14 +190,14 @@ test("a slow git says so, apart from no git at all; the garden keeps the dates i
   t.after(() => rm(out, { recursive: true, force: true }));
   const garden = createGarden({ repo: app.root, out, lastRun: false, throttleMs: 0 });
   t.after(() => garden.close());
-  const dated = () => garden.graph.nodes.filter((n) => n.type === "page" && n.lastChange).length;
+  const dated = () => oldShape(garden.graph).nodes.filter((n) => n.type === "page" && n.lastChange).length;
   const seen = [];
   garden.subscribe((s) => seen.push(s));
   await garden.start();
   assert.equal(dated(), 0);
   // The second read has 30 s; on a busy machine it can need most of them
   assert.ok(await until(() => dated() >= 2, 60000), "the dates come in the background");
-  assert.ok(seen.at(-1).graph.nodes.some((n) => n.lastChange), "and go out to the viewer");
+  assert.ok(oldShape(seen.at(-1).graph).nodes.some((n) => n.lastChange), "and go out to the viewer");
 
   // A later read that times out keeps the dates the garden had
   await app.append("src/pages/Pricing.tsx", "// seats\n");
@@ -381,6 +382,7 @@ import Home from "./pages/Home";
 import Pricing from "./pages/Pricing";
 import Projects from "./pages/Projects";
 import Project from "./pages/Project";
+import { oldShape } from "./fixtures/old-shape.mjs";
 export default function App() { return <Routes><Route path="/" element={<Home />} /><Route path="/pricing" element={<Pricing />} /><Route path="/projects" element={<Projects />} /><Route path="/projects/:id" element={<Project />} /></Routes>; }
 `,
   "src/lib/supabase.ts": "export const supabase = {} as any;\n",

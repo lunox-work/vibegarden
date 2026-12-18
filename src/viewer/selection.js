@@ -48,12 +48,12 @@ const journeyUser = (r) => r.user ?? roleUser({ name: r.name, kind: r.kind }), j
 
 // Switching journeys rebuilds the model and starts over on the full tree.
 // keep: another view of an app already grown (enterTree). It doesn't grow
-// again and the camera stays where it is: the tree on screen (from) moves
-// into the new journey's (changeShape, reshape.js).
-function setRole(name, { keep = false, from = null } = {}) {
+// again and the camera stays where it is: the tree keeps its shape, every
+// page in its place, and only its marks change to the new journey's
+// (docs/specs/2026-12-18-one-node-per-page-design.md).
+function setRole(name, { keep = false } = {}) {
   // Another journey is seen on the whole tree, never with a stone open
   dropBed();
-  const was = name !== role ? model : null;
   role = name;
   model = buildModel(role);
   // Grown afresh, the ring is laid out afresh, as big as the tree needs now
@@ -67,7 +67,6 @@ function setRole(name, { keep = false, from = null } = {}) {
   renderTrail();
   if (!keep) growStart = performance.now();
   buildPoints();
-  if (keep && garden) changeShape(from ?? was);
   setMode("tree");
   noteAddress();
   applySearch();
@@ -98,7 +97,7 @@ function switchTrailJourney(name, pick) {
     if (!name || name === role || !graph.roles.some((r) => r.name === name)) return;
     const focused = document.activeElement === pick;
     const path = mode === "replay" ? replay?.target.path : null;
-    const page = path && graph.nodes.find((n) => n.type === "page" && n.role === name && n.path === path);
+    const page = path && pageIn(graph, name, path);
     enterTree(name);
     if (page) go(page.id);
     if (focused) focusTrailPicker(pick.getAttribute("aria-label"));

@@ -240,8 +240,8 @@ test("the viewer opens on an interactive journey and switches directly between j
       const T = vibegardenTest, n = T.model.root, at = T.nodeOnScreen(n);
       return { fit: T.cam.k === T.fitView().k, node: T.nodeAt(at.x, at.y)?.page.id, home: n.page.id, whole: T.model.whole };
     });
-    assert.deepEqual(start, { fit: true, node: start.home, home: start.home, whole: false });
-    assert.equal(await page.locator('.pt[aria-label^="Team,"]').count(), 0);
+    assert.deepEqual(start, { fit: true, node: start.home, home: start.home, whole: true });
+    assert.equal(await page.locator('.pt[aria-label^="Team,"]:visible').count(), 0);
     await pickJourney(page, "member");
     assert.equal(await page.locator('.pt[aria-label^="Team,"]').count(), 1);
     assert.deepEqual((await journeyChoice(page)).states, ["Signed in", "Owner"]);
@@ -440,7 +440,7 @@ test("person and state switching work on the sitemap and open pages", async (t) 
   assert.equal((await journeyChoice(page)).person, "member");
   await pickJourney(page, "guest");
   await modeIs(page, "replay");
-  assert.equal(await page.locator("#view .frame").getAttribute("data-node"), "p:guest:/pricing");
+  assert.equal(await page.locator("#view .frame").getAttribute("data-node"), "p:/pricing");
   await toSitemap(page);
   await modeIs(page, "tree");
   assert.equal((await journeyChoice(page)).person, "guest");
@@ -918,36 +918,29 @@ test("a continuing route keeps its colour through a fork", async (t) => {
 });
 
 // Spec: docs/specs/2026-12-14-one-tree-design.md
-test("changing view moves the leaves with the wood: a page in leaf stays in leaf, with no outlines, and its leaves change at most once, halfway", async (t) => {
+test("changing view keeps the leaves: a page in leaf stays in leaf, with no outlines", async (t) => {
   const { page, errors } = await newPage(t);
   await page.setContent(renderHtml(sampleGraph(), { testHooks: true }));
   await grown(page);
   // Once the leaves have swept up the tree
   await page.waitForFunction(() => vibegardenTest.model.branches.filter((n) => !n.page.absent && n.page.evidence?.some((e) => e.screenshot)).every((n) => vibegardenTest.leafGrowth(n.page.id) === 1), null, { timeout: 8000 });
-  // Into a person's view for the first time: their pages have ids of their
-  // own, and none starts bare or grows in behind outlines
+  // Into a person's view for the first time: the same pages, none starting
+  // bare or growing in behind outlines
   const seen = await page.evaluate(async () => {
     const T = vibegardenTest;
     const before = new Set(T.model.branches.filter((n) => T.leafGrowth(n.page.id) === 1).map((n) => n.page.path));
     T.choosePerson(T.garden.people.find((p) => !p.roles.includes(T.role) && !p.locked));
     const pictured = (n) => before.has(n.page.path) && n.page.evidence?.some((e) => e.screenshot);
-    const crowns = [0.05, 0.2, 0.45, 0.55, 0.8, 0.95].map((e) => T.crownsAt(e));
     let bare = 0, lead = 0;
     const t0 = performance.now();
     await new Promise((done) => { const f = () => {
       for (const n of T.model.branches) if (pictured(n)) { if (T.leafGrowth(n.page.id) < 1) bare++; if (T.leafLead(n.page.id)) lead++; }
       performance.now() - t0 < 1500 ? requestAnimationFrame(f) : done(); }; requestAnimationFrame(f); });
-    return { bare, lead, crowns, kept: T.model.branches.filter(pictured).length };
+    return { bare, lead, kept: T.model.branches.filter(pictured).length };
   });
   assert.ok(seen.kept > 3, `pages in leaf in both views: ${seen.kept}`);
   assert.equal(seen.bare, 0, "a page pictured in both views keeps its leaves");
   assert.equal(seen.lead, 0, "no outlines ahead of the green on a change of view");
-  // Each page's leaves, their greens and sides, are the same on every frame
-  // of each half of the move
-  const [a, b, c, d, e, f] = seen.crowns;
-  assert.ok(a && Object.keys(a).length, "the move has frames");
-  for (const path of Object.keys(a)) if (path in b && path in c) assert.ok(a[path] === b[path] && b[path] === c[path], `${path}: unchanged in the first half`);
-  for (const path of Object.keys(f)) if (path in d && path in e) assert.ok(d[path] === e[path] && e[path] === f[path], `${path}: unchanged in the second half`);
   assert.deepEqual(errors, []);
 });
 
@@ -1655,59 +1648,51 @@ test("the app tag sits flush on the trunk and leaves the exposed route vein clic
   assert.deepEqual(errors, []);
 });
 
-// Spec: docs/specs/2026-12-14-own-shapes-design.md
-test("shared branches keep their order when switching journeys", async (t) => {
+// Spec: docs/specs/2026-12-18-one-node-per-page-design.md
+test("every page stands in the same place whoever looks", async (t) => {
   const base = sampleGraph({ roles: ["guest", "member"] });
   // Visitor lacks most of the dashboard, so its branches weigh otherwise
   const graph = { ...base, nodes: base.nodes.filter((n) => !(n.role === "guest" && n.path.startsWith("/dashboard/"))) };
   const { page, errors } = await newPage(t, { reducedMotion: "reduce" });
   await page.setContent(renderHtml(graph, { testHooks: true }));
   await grown(page);
-  // The pages under Home, left to right across the tree
-  const across = () => page.evaluate(() => [...vibegardenTest.model.info.values()].filter((n) => n.depth === 1 && !n.off).sort((x, y) => x.theta - y.theta).map((n) => n.page.path));
-  const guest = await across();
+  // Each page's place on the tree, and which lie on the ground (a fallen
+  // piece lies as its leaves let it, and those are the journey's)
+  const places = () => page.evaluate(() => {
+    const info = vibegardenTest.model.info, lies = (n) => { for (let k = n; k; k = k.parent && info.get(k.parent.id)) if (k.off) return k.off; return null; };
+    return Object.fromEntries([...info.values()].map((n) => [n.page.path, lies(n) ?? [Math.round(n.pos.x * 10), Math.round(n.pos.y * 10)]]));
+  });
+  const absent = () => page.evaluate(() => vibegardenTest.model.pages.filter((p) => p.absent).map((p) => p.path).sort());
+  const guest = await places(), guestAbsent = await absent();
+  const camera = await page.evaluate(() => ({ ...vibegardenTest.cam }));
   await pickJourney(page, "member");
-  const member = await across();
-  const shared = member.filter((path) => guest.includes(path));
-  assert.ok(shared.length > 4);
-  assert.deepEqual(shared, guest.filter((path) => member.includes(path)));
+  assert.deepEqual(await places(), guest, "the same tree");
+  // (it fits the tree again, whose fallen pieces lie a little otherwise)
+  const now = await page.evaluate(() => ({ ...vibegardenTest.cam }));
+  assert.ok(Math.abs(now.k / camera.k - 1) < 0.01 && Math.hypot(now.x - camera.x, now.y - camera.y) < 2, "the camera stays");
+  assert.ok(guestAbsent.length > 2 && guestAbsent.every((p) => p.startsWith("/dashboard/")), "Visitor's tree keeps the dashboard's places");
+  assert.deepEqual(await absent(), [], "Member has them all");
   assert.deepEqual(errors, []);
 });
 
-test("journey changes move shared seedlings with their plots and fade the rest", async (t) => {
+test("a journey change leaves the seedlings and their plots where they are", async (t) => {
   const { page, errors } = await newPage(t);
   const graph = withNursery(sampleGraph({ roles: ["member", "guest", "admin"] }));
   const absent = { guest: new Set(["/status", "/verify-email", "/forgot-password"]), member: new Set(["/privacy"]) };
   graph.nodes = graph.nodes.filter((n) => !absent[n.role]?.has(n.path));
   await page.setContent(renderHtml(graph, { testHooks: true }));
   await grown(page);
-  const motion = await page.evaluate(() => {
-    const T = vibegardenTest;
-    const snapshot = (m) => {
-      const plots = new Map(m.bed.rings.flatMap((ring) => ring.stones.filter((s) => s.key).map((s) => [s.key, { ...s, r0: ring.r0, r1: ring.r1 }])));
-      const seeds = Object.fromEntries(m.ground.filter((f) => f.lie.kind === "sapling").map((f) => {
-        const { a, r, group } = f.lie.bed, plot = plots.get(group);
-        const seated = a >= plot.a0 && a <= plot.a1 && r > plot.r0 && r < plot.r1;
-        return [f.page.path, { ...f.lie.foot, seated, alpha: f.fade ?? 1 }];
-      }));
-      return { help: plots.get("kind:Help").r0, status: plots.get("path:status")?.alpha ?? 1, seeds };
-    };
-    const from = snapshot(T.model);
-    T.enterTree("guest");
-    const [first, before, after, last] = [0.001, 0.499, 0.501, 0.999].map((e) => snapshot(T.nurseryAt(e)));
-    return { from, first, before, after, last, to: snapshot(T.model) };
+  const ground = () => page.evaluate(() => {
+    const m = vibegardenTest.model;
+    const plots = m.bed.rings.flatMap((ring) => ring.stones.filter((s) => s.key).map((s) => [s.key, Math.round(s.a0 * 1000), Math.round(ring.r0)]));
+    const seeds = Object.fromEntries(m.ground.filter((f) => f.lie.kind === "sapling").map((f) => [f.page.path, [Math.round(f.lie.foot.x * 10), Math.round(f.lie.foot.y * 10)]]));
+    return { plots, seeds };
   });
-  const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
-  const reset = "/reset-password";
-  assert.ok(distance(motion.from.seeds[reset], motion.to.seeds[reset]) > 2, "the fixture moves this seedling");
-  assert.ok(distance(motion.from.seeds[reset], motion.first.seeds[reset]) < 0.1, "the seedling starts from its visible position");
-  assert.ok(distance(motion.last.seeds[reset], motion.to.seeds[reset]) < 0.1, "the seedling lands in its new plot");
-  assert.ok(Math.abs(motion.before.help - motion.after.help) < 0.1, "the shared plot moves through the halfway point");
-  for (const frame of [motion.first, motion.before, motion.after, motion.last]) {
-    assert.ok(Object.values(frame.seeds).every((n) => n.seated), "seedlings stay within their plots");
-  }
-  assert.ok(motion.first.seeds["/privacy"].alpha < 0.01 && motion.last.seeds["/privacy"].alpha > 0.99, "a newly visible seedling fades in");
-  assert.ok(motion.first.status > 0.99 && motion.last.status < 0.01 && motion.last.seeds["/status"].alpha < 0.01, "the departing plot and its seedling fade out together");
+  const member = await ground();
+  assert.ok(Object.keys(member.seeds).length > 3, "the fixture has seedlings");
+  await page.evaluate(() => vibegardenTest.enterTree("guest"));
+  assert.equal(await page.evaluate(() => vibegardenTest.reshaping), false, "nothing moves");
+  assert.deepEqual(await ground(), member, "the same seedlings in the same plots");
 
   await page.waitForFunction(() => !vibegardenTest.reshaping);
   await page.locator('.stone[data-key="kind:Sign-in"]').dispatchEvent("click");
@@ -1727,16 +1712,20 @@ test("an account's area is in its own journey's tree alone: Admin's pages aren't
   const graph = { ...base, nodes: base.nodes.filter((n) => !(n.role === "member" && n.path === "/dashboard/team/roles")) };
   await page.setContent(renderHtml(graph, { testHooks: true }));
   await grown(page);
-  // Member's own tree hasn't Roles at all
+  // On Member's tree Roles only keeps its place: not Member's page, no label
   const labels = () => page.evaluate(() => vibegardenTest.model.branches.filter((b) => !b.page.absent).map((b) => b.page.path));
   assert.equal(await page.evaluate(() => vibegardenTest.model.root.page.role), "member");
   assert.ok(!(await labels()).includes("/dashboard/team/roles"), "not on Member's tree");
-  assert.equal(await page.locator('.pt[aria-label^="Roles,"]').count(), 0, "no label for it");
+  assert.equal(await page.locator('.pt[aria-label^="Roles,"]:visible').count(), 0, "no label for it");
+  // Not drawn: its wood is hidden, though it keeps its place
+  assert.deepEqual(await page.evaluate(() => vibegardenTest.model.segments.filter((s) => s.node?.page.path === "/dashboard/team/roles").map((s) => s.hidden)), [true], "its wood isn't drawn");
+  assert.equal(await page.evaluate(() => vibegardenTest.model.segments.find((s) => s.node?.page.path === "/dashboard/team").hidden), false, "Member's own page above it is");
+  // Search finds it, says whose it is, and goes to them
   await fillSearch(page, "roles");
-  assert.equal(await page.locator("#results [role=option]").filter({ hasText: "Roles" }).count(), 0, "nor in its search");
-  await fillSearch(page, "");
-  await pickJourney(page, "admin");
-  await page.waitForFunction(() => vibegardenTest.model.root.page.role === "admin", null, { timeout: 3000 });
+  const result = page.locator("#results [role=option]").filter({ hasText: "Roles" });
+  assert.equal(await result.locator("small").textContent(), "Admin’s page", "search says whose it is");
+  await result.dispatchEvent("pointerdown");
+  await page.waitForFunction(() => vibegardenTest.role === "admin" && vibegardenTest.model.byId.get(vibegardenTest.selected)?.path === "/dashboard/team/roles", null, { timeout: 3000 });
   assert.ok((await labels()).includes("/dashboard/team/roles"), "on Admin's tree");
   assert.deepEqual(errors, []);
 });
@@ -2117,7 +2106,9 @@ test("a retry the garden refuses says so, and the button can be pressed again", 
   assert.deepEqual(errors, []);
 });
 
-test("a journey's saplings are planted once its own pictures are in, while another journey's are still being taken", async (t) => {
+// A sapling is the same whoever looks: planted once every journey's
+// pictures are in (docs/specs/2026-12-18-one-node-per-page-design.md)
+test("saplings are planted once every journey's pictures are in, whoever looks", async (t) => {
   const { page, errors } = await newPage(t, { reducedMotion: "reduce" });
   const base = sampleGraph({ roles: ["guest", "member"] });
   const off = () => page.evaluate(() => [...vibegardenTest.model.info.values()].find((n) => n.page.path === "/changelog")?.off ?? null);
@@ -2128,16 +2119,23 @@ test("a journey's saplings are planted once its own pictures are in, while anoth
   assert.equal(await off(), null, "held back while its own pictures are due");
   await page.evaluate(() => vibegardenTest.receive({ stage: "Taking pictures of the pages… 1 of 5", picturing: { role: "guest", pages: [], done: 1, total: 5, nos: 0 } }));
   assert.equal(await off(), null);
-  // Visitor's are in and Member's have begun: the pass goes on, and Visitor's saplings are planted
+  // Visitor's are in and Member's have begun: held back still, for Visitor
+  // as for Member, since Member's pictures may yet reach it
   await page.evaluate((g) => vibegardenTest.receive({ stage: "Taking pictures of Member’s pages… 1 of 5", picturing: { role: "member", pages: [], done: 1, total: 5, nos: 0 }, graph: g }), filled(base, { guest: "done", member: "taking" }));
-  await page.waitForFunction(() => [...vibegardenTest.model.info.values()].find((n) => n.page.path === "/changelog")?.off === "sapling", null, { timeout: 5000 });
-  // Member's own are still held back
+  await page.waitForTimeout(200);
+  assert.equal(await off(), null, "Visitor's tree waits for Member's pictures");
   await pickJourney(page, "member");
-  assert.equal(await off(), null, "Member's wait for Member's pictures");
-  // A graph that doesn't say goes by the pass, as before: held while it runs, planted when it ends
+  assert.equal(await off(), null, "and so does Member's");
+  // Every journey's in: planted, whoever looks
+  await page.evaluate((g) => vibegardenTest.receive({ stage: null, picturing: null, graph: g }), filled(base, { guest: "done", member: "done" }));
+  await page.waitForFunction(() => [...vibegardenTest.model.info.values()].find((n) => n.page.path === "/changelog")?.off === "sapling", null, { timeout: 5000 });
+  await pickJourney(page, "guest");
+  assert.equal(await off(), "sapling", "the same on Visitor's tree");
+  // A graph that doesn't say goes by the pass: one planted stays planted
+  // while it runs
   await page.evaluate((g) => vibegardenTest.receive({ stage: "Taking pictures of the pages… 2 of 5", picturing: { pages: [], done: 2, total: 5 }, graph: { ...g, title: "Same" } }), base);
   await page.waitForTimeout(200);
-  assert.equal(await off(), null);
+  assert.equal(await off(), "sapling");
   await page.evaluate(() => vibegardenTest.receive({ stage: null, picturing: null }));
   await page.waitForFunction(() => [...vibegardenTest.model.info.values()].find((n) => n.page.path === "/changelog")?.off === "sapling", null, { timeout: 5000 });
   assert.deepEqual(errors, []);
@@ -2425,7 +2423,7 @@ test("a page the browser opened comes into leaf after the wood grows; a pending 
   await page.evaluate((id) => vibegardenTest.receive({ stage: "Taking pictures of the pages… 1 of 2", picturing: { page: id, done: 1, total: 2 } }), id);
   await page.waitForFunction((id) => vibegardenTest.leafOutline(id) === 1, id, { timeout: 3000 });
   assert.equal(await growth("/pricing/enterprise"), 0, "outlines only while its picture is taken");
-  const next = { ...graph, nodes: graph.nodes.map((n) => (n.id === id ? { ...n, status: "observed", evidence: [...n.evidence, { kind: "browser", url: "http://localhost:5175/pricing/enterprise", screenshot: "shots/member-pricing-enterprise.png" }] } : n)) };
+  const next = { ...graph, nodes: graph.nodes.map((n) => (n.path === "/pricing/enterprise" ? { ...n, status: "observed", evidence: [...n.evidence, { kind: "browser", url: "http://localhost:5175/pricing/enterprise", screenshot: "shots/member-pricing-enterprise.png" }] } : n)) };
   await page.evaluate((g) => vibegardenTest.receive({ stage: null, picturing: null, graph: g }), next);
   await page.waitForFunction((id) => vibegardenTest.leafGrowth(id) === 1 && vibegardenTest.leafOutline(id) === 0, id, { timeout: 4000 });
   assert.deepEqual(errors, []);
@@ -2435,8 +2433,8 @@ test("a page the browser opened comes into leaf after the wood grows; a pending 
 // its name from the code, a hollow node, and a press that opens it on what a
 // page without a picture shows. Nothing says it was opened
 test("a page with no picture yet has its name and opens on a click, as pending, and as opened once its picture is in", async (t) => {
-  const full = sampleGraph({ roles: ["guest"] }), id = full.nodes.find((n) => n.path === "/pricing").id;
-  const waiting = { ...full, nodes: full.nodes.map((n) => (n.id === id ? { ...n, status: "source-only", reason: null, evidence: n.evidence.filter((e) => e.kind !== "browser"), reach: null } : n)) };
+  const full = sampleGraph({ roles: ["guest"] }), was = full.nodes.find((n) => n.path === "/pricing").id, id = was.replace(/^([^:]+):[^:]+:/, "$1:");
+  const waiting = { ...full, nodes: full.nodes.map((n) => (n.id === was ? { ...n, status: "source-only", reason: null, evidence: n.evidence.filter((e) => e.kind !== "browser"), reach: null } : n)) };
   const { page, errors } = await newPage(t, { reducedMotion: "reduce" });
   await page.setContent(renderHtml(waiting, { testHooks: true }));
   await grown(page);
@@ -2479,8 +2477,8 @@ test("a page with no picture yet has its name and opens on a click, as pending, 
 // In a live garden its journey is being pictured: the line says so, not to
 // start a dev server that is running
 test("a page never tried says its picture is coming while a live garden takes its journey's pictures", async (t) => {
-  const full = sampleGraph({ roles: ["guest"] }), id = full.nodes.find((n) => n.path === "/pricing").id;
-  const waiting = { ...full, nodes: full.nodes.map((n) => (n.id === id ? { ...n, status: "source-only", reason: null, evidence: n.evidence.filter((e) => e.kind !== "browser"), reach: null } : n)) };
+  const full = sampleGraph({ roles: ["guest"] }), was = full.nodes.find((n) => n.path === "/pricing").id, id = was.replace(/^([^:]+):[^:]+:/, "$1:");
+  const waiting = { ...full, nodes: full.nodes.map((n) => (n.id === was ? { ...n, status: "source-only", reason: null, evidence: n.evidence.filter((e) => e.kind !== "browser"), reach: null } : n)) };
   const { page, errors } = await newPage(t, { reducedMotion: "reduce" });
   await page.setContent(renderHtml(filled(waiting, { guest: "taking" }), { testHooks: true, live: { mend: { url: "http://garden.test/vibegarden/mend/", token: "tok", header: "x-vibegarden-mend" } } }));
   await grown(page);

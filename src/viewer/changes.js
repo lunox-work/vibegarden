@@ -682,7 +682,7 @@ function pageForChange(path) {
   if (pagesForChange.graph !== graph || pagesForChange.role !== role) {
     const at = new Map(), order = [role, ...journeyOrder(graph.roles).map((r) => r.name)].reverse();
     const byRole = new Map(order.map((name) => [name, []]));
-    for (const n of graph.nodes) if (n.type === "page") byRole.get(n.role)?.push(n);
+    for (const name of byRole.keys()) byRole.get(name).push(...pagesOf(graph, name));
     for (const name of new Set(order)) for (const n of byRole.get(name)) at.set(n.path, n);
     for (const n of byRole.get(role) ?? []) at.set(n.path, n);
     pagesForChange = { graph, role, at };

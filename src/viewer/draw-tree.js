@@ -214,6 +214,7 @@ function drawWood(fr, px, growth) {
   // stem carries on from another their light runs on as one, with no band
   const lit = new Path2D();
   for (const s of model.segments) {
+    if (s.hidden) continue;
     const n = swayPage(s), stage = growth?.get(n);
     const f = grownOf(s, stage?.front ?? fr), a = stage?.bark ?? 1;
     if (f <= 0 || !a) continue;

@@ -1,7 +1,6 @@
 // ---------- Reshape: one tree into another ------------------------------------------------------
-// A view changing (another person's tree, or the whole one) and a live
-// garden's new snapshot both move the tree. A live garden's new snapshot moves the tree into its new shape instead of
-// growing it again. A page in both trees slides to its new place and girth;
+// A live garden's new snapshot moves the tree into its new shape instead of
+// growing it again (another person's view keeps the shape: model.js). A page in both trees slides to its new place and girth;
 // one only in the new tree grows out of the page it hangs from, and one only
 // in the old tree draws back into it, its leaves falling as it goes. The
 // camera moves in step.
@@ -35,23 +34,6 @@ function startReshape(from, camFrom, { running = null, camWas = null, keepGrowin
   Object.assign(cam, camFrom);
   // A tree still growing in is drawn whole as it moves
   if (!keepGrowing && now - growStart < GROW_MS) growStart = -Infinity;
-}
-
-// The tree on screen now, to move from
-const onScreen = () => reshapeFx?.last ?? model;
-
-// Tree `from` with its pages under the ids tree `to` knows them by: two
-// journeys have their own id for the same path
-function sameIds(from, to) {
-  if (!from || from.empty || !to || to.empty) return from;
-  const id = new Map(to.all.map((p) => [p.path, p.id])), of = (p) => id.get(p.path) ?? p.id;
-  return { ...from, orig: from.orig ?? from, info: new Map([...from.info.values()].map((n) => [of(n.page), { ...n, page: { ...n.page, id: of(n.page) }, parent: n.parent ? { ...n.parent, id: of(n.parent) } : null }])) };
-}
-
-// Move from tree `from` into the model now in place: another view of the
-// app. The growth front keeps moving if the garden is still growing in.
-function changeShape(from) {
-  startReshape(sameIds(from, model), { ...cam }, { keepGrowing: true });
 }
 
 // Where a page not in tree m sits there: at the nearest page above it that
@@ -146,7 +128,7 @@ function blendFrame(fx, now) {
   for (const [id, a] of fx.from.info) {
     if (fx.to.info.has(id) || !a.parent) continue;
     const pb = anchorIn(fx.to, fx.from, id);
-    shape.extra.push({ ...a.page, ghost: true });
+    shape.extra.push(copyOf(a.page, { ghost: true }));
     shape.pos.set(id, { x: lerp(a.pos.x, pb.x, e), y: lerp(a.pos.y, pb.y, e) });
     shape.weight.set(id, lerp(a.weight, 0, e));
     shape.theta.set(id, a.theta);
@@ -159,7 +141,7 @@ function blendFrame(fx, now) {
       shape.rest.set(id, a.lie.rest);
     }
   }
-  const m = buildModel(fx.name, shape, fx.to.whole);
+  const m = buildModel(fx.name, shape);
   m.frame = true;
   // Its pages' twigs and leaves are laid out as in the old tree until
   // halfway, then as in the new, so they move with the wood
@@ -169,10 +151,8 @@ function blendFrame(fx, now) {
 }
 
 // What tree t counted and chose for the page at path (crownOf, leaves.js),
-// worked out on t's own pages: a tree under other ids (sameIds) keeps them
-// as orig
+// worked out on t's own pages
 function crownPlan(t, path) {
-  t = t.orig ?? t;
   const n = (t.byPath ??= new Map(t.branches.map((k) => [k.page.path, k]))).get(path);
   if (!n) return null;
   if (!n.crown) { const was = model; model = t; try { crownOf(n); } finally { model = was; } }

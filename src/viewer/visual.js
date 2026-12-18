@@ -65,9 +65,9 @@ function changedActions(change, sides) {
   change.heard = mendLive?.state === "waiting" ? null : JSON.stringify(mendLive);
   if (stopped.length && change.role === "guest") {
     // A visitor sent to sign in is the app as built: the page is somebody's
-    const r = journeyOrder(graph.roles).find((x) => x.kind !== "context" && x.name !== "guest" && graph.nodes.some((n) => n.type === "page" && n.role === x.name && n.path === change.path));
+    const r = journeyOrder(graph.roles).find((x) => x.kind !== "context" && x.name !== "guest" && !!pageIn(graph, x.name, change.path));
     if (!r) return null;
-    const n = graph.nodes.find((x) => x.type === "page" && x.role === r.name && x.path === change.path);
+    const n = pageIn(graph, r.name, change.path);
     box.append(button(`Open as ${journeyUser(r)}`, () => openChangedPage(n, change)));
     return box;
   }

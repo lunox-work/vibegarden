@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { createGarden, HISTORY_FAILED, STAGES } from "../src/garden.mjs";
 import { buildChanges } from "../src/changes.mjs";
 import { putFiles, tempFolder } from "./fixtures/folder.mjs";
+import { oldShape } from "./fixtures/old-shape.mjs";
 
 const repo = (t, files) => tempFolder(t, "garden", files);
 const page = "export default function Page() { return null; }\n";
@@ -22,7 +23,7 @@ const APP = {
   "src/App.tsx": routes("/", "/projects"),
   "src/pages/P0.tsx": page, "src/pages/P1.tsx": page, "src/pages/P2.tsx": page,
 };
-const pages = (g) => [...new Set(g.nodes.filter((n) => n.type === "page").map((n) => n.path))].sort();
+const pages = (g) => [...new Set(oldShape(g).nodes.filter((n) => n.type === "page").map((n) => n.path))].sort();
 const garden = (t, root, options = {}) => {
   const g = createGarden({ repo: root, out: join(root, "..", "out-" + Math.random().toString(36).slice(2)), throttleMs: 0, ...options });
   t.after(() => g.close());
@@ -40,7 +41,7 @@ test("start says it is reading the code, then publishes the pages", async (t) =>
   assert.deepEqual(seen.map((s) => s.stage), [null]);
   assert.deepEqual(pages(seen[0].graph), ["/", "/projects"]);
   assert.equal(final, g.graph);
-  assert.ok(final.nodes.every((n) => n.type === "page" && n.status === "source-only"), "found in the code: no browser has opened one yet");
+  assert.ok(oldShape(final).nodes.every((n) => n.type === "page" && n.status === "source-only"), "found in the code: no browser has opened one yet");
   assert.deepEqual(final.edges, []);
 });
 
@@ -187,7 +188,7 @@ test("the shell: a graph to paint from before anything is read, under the name e
   const shell = g.shell;
   assert.equal(shell.shell, true);
   assert.deepEqual(shell.roles.map((r) => r.name), ["guest"]);
-  assert.deepEqual(shell.nodes, []);
+  assert.deepEqual(oldShape(shell).nodes, []);
   assert.equal(g.graph, null, "nothing was read for it");
   const built = await g.start();
   assert.equal(shell.name, "my-app");
@@ -213,12 +214,12 @@ test("the tree is published right after the scan, while the dates are still bein
   assert.ok(await until(() => dates.calls === 1));
   await new Promise((r) => setTimeout(r, 100));
   assert.equal(started, false, "start is still reading");
-  assert.equal(g.graph.nodes.some((n) => n.lastChange), false);
+  assert.equal(oldShape(g.graph).nodes.some((n) => n.lastChange), false);
   dates.release();
   const final = await whole;
   assert.equal(final, g.graph);
   assert.notEqual(final, tree, "the dates landed as an update to the graph");
-  assert.deepEqual(final.nodes.filter((n) => n.lastChange).map((n) => n.path), ["/projects"]);
+  assert.deepEqual(oldShape(final).nodes.filter((n) => n.lastChange).map((n) => n.path), ["/projects"]);
   assert.equal(seen.at(-1).graph, final, "and went out");
   assert.equal(await g.treeDone(), tree);
 });
@@ -271,7 +272,7 @@ test("a kept picture older than its page's code is taken again once the dates la
   const g = garden(t, root, { out, appUrl, pictures: true, sketches: false, takePictures: taking(calls), readDates: dates.read });
   t.after(() => dates.release());
   const tree = await g.treeDone();
-  assert.ok(tree.nodes.every((n) => n.status === "observed"), "the kept pictures are on the first graph");
+  assert.ok(oldShape(tree).nodes.every((n) => n.status === "observed"), "the kept pictures are on the first graph");
   assert.ok(await until(() => !!g.picturing), "a pass began with the tree");
   await new Promise((r) => setTimeout(r, 200));
   assert.deepEqual(calls, [], "nothing is judged current or stale without the dates");
@@ -560,7 +561,7 @@ test("where no pictures are taken no journey says where its lane is, nothing wai
   const g = garden(t, root, { pictures: false, history: false, launch: async () => ({ close: async () => {}, on() {}, isConnected: () => true, mine: true }) });
   const graph = await g.start();
   assert.equal(graph.roles.some((r) => "filling" in r), false);
-  assert.equal(graph.nodes.some((n) => "coming" in n), false);
+  assert.equal(oldShape(graph).nodes.some((n) => "coming" in n), false);
   assert.deepEqual([g.firstLeafed, g.leafed, g.picturing], [false, false, null]);
   assert.equal(g.retryJourney("guest"), false);
   assert.equal("stuck" in g, false);

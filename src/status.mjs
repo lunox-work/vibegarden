@@ -9,7 +9,9 @@
 // person opened (src/host/seen.mjs). A page on another site can't read
 // this file: it is sent with no CORS header, and only to a Host of this
 // machine
-const pagesOf = (graph) => new Set((graph?.nodes ?? []).filter((n) => n.type === "page").map((n) => n.path)).size;
+import { pageNodes } from "./pages.mjs";
+
+const pagesOf = (graph) => new Set(pageNodes(graph).map((n) => n.path)).size;
 
 // graph: the garden's current graph, or null while it is still growing
 export function status({ graph = null, stage = null, signin = null, take = null, seen = null } = {}) {
