@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { scanRepository } from "../src/scan.mjs";
 import { site } from "./fixtures/change-site.mjs";
+import { ASIDE } from "../src/visual-history.mjs";
 
 // The routes as the scan reads them, and a page that answers where it has no
 // route as missing() does
@@ -37,6 +38,19 @@ test("a page whose route came or went with the change is new or gone however it 
     assert.deepEqual(await open("/never", "guest"), {});
     assert.deepEqual(api.comparisons.pages, { c: { guest: { "/": "same", "/orders": "new", "/broken": "none", "/old": "gone" } } });
   }
+});
+
+test("of the pages a change removed that no tree has today, a few are compared beforehand and the rest when they are opened", async (t) => {
+  const old = Array.from({ length: ASIDE + 3 }, (_, i) => `/old${i + 1}`);
+  const { open, api, entry } = await site(t, { ...ROUTER, "src/App.tsx": routes("/", ...old), "src/main.js": answering("", "/", ...old) }, { "src/App.tsx": routes("/"), "src/main.js": answering("", "/") });
+  entry.byPage = { "/": [] };
+  await api.prefetch({ graph: { roles: [{ name: "guest" }], nodes: [{ type: "page", role: "guest", path: "/" }] }, changes: [entry], role: "guest", full: true });
+  assert.equal(ASIDE, 4);
+  assert.deepEqual(api.comparisons.pages, { c: { guest: { "/": "same", ...Object.fromEntries(old.slice(0, ASIDE).map((path) => [path, "gone"])) } } });
+  assert.deepEqual(api.comparisons.prefetch, { c: { state: "done", why: null } });
+  const last = await open(old.at(-1), "guest");
+  assert.equal(last.kind, "gone");
+  assert.match(last.before.html ?? last.before.reason, /Page \/old7/);
 });
 
 test("a page still waiting for its data is never said to be the same", async (t) => {

@@ -18,7 +18,7 @@ import { basename } from "node:path";
 import vibegarden from "../src/host/vite.mjs";
 import { GET } from "../src/host/next.mjs";
 import * as NEXT_PREVIEW from "../src/host/next-preview.mjs";
-import { MISSES, startProxy } from "../src/host/proxy.mjs";
+import { MISSES, SILENT, asked, startProxy } from "../src/host/proxy.mjs";
 import { BUBBLE_TAG, injectBubble, withBubble } from "../src/host/inject.mjs";
 import { gzipSync } from "node:zlib";
 import { init as realInit, installCommand, readsAsBefore, DOCUMENT_BUBBLE, NEXT_BUBBLE_IMPORT, nextBubbleElement, nextDocument, olderVersion, packageManager, vibegardenIn, withNextBubble, withNextExternal, withVitePlugin } from "../src/init.mjs";
@@ -1232,7 +1232,9 @@ test("the live garden moves to the app when it comes up on another port: no rest
   assert.equal((await get(`${proxy.address}/pricing`)).body, `app saw /pricing for localhost:${appPort}`, "and so does the proxy, with no restart");
   assert.equal(said.at(-1), `Your app, through the same address: ${proxy.address} → http://localhost:${appPort}`);
   assert.equal(stream.seen[0].app, `http://localhost:${dead}`);
-  assert.equal(stream.seen.at(-1).app, `http://localhost:${appPort}`, "an open page hears the app's new address");
+  // (the last message that names it: one of the app's traffic, which names no
+  // address, comes once the tree is read, after the move on a busy machine)
+  assert.equal(stream.seen.findLast((e) => "app" in e)?.app, `http://localhost:${appPort}`, "an open page hears the app's new address");
   // An app that answers is not looked for
   const before = looked.length;
   await tick(120);
@@ -1327,6 +1329,58 @@ test("an app that misses one check is not said to be down; three in a row are, a
   await check();
   await stream.until((e) => e.notice === null && stream.seen.some((s) => s.notice === down) && stream.seen.indexOf(e) > stream.seen.findIndex((s) => s.notice === down));
   assert.deepEqual(notices(stream), [null, down, null], "one answer clears it");
+});
+
+test("an app that gives no word in time is not taken for one that stopped: a held-up loop still hears it, and only five silent checks in a row say it is down", async (t) => {
+  assert.equal(SILENT, 5);
+  // A connection made while this process was held up is heard, not timed out
+  const listening = await serving((req, res) => res.end("app"));
+  t.after(() => stopped(listening));
+  const word = asked("127.0.0.1", listening.address().port);
+  for (const end = Date.now() + 700; Date.now() < end;);
+  assert.equal(await word, "up", "the connection came in while the loop was held up");
+  assert.equal(await asked("127.0.0.1", await freePort()), "refused");
+
+  const root = await folder(t, APP), port = await freePort(), origin = `http://localhost:${port}`, heard = [];
+  let says = "up";
+  const garden = readingGarden({ appGone: () => heard.push("down"), appBack: () => heard.push("back") });
+  const proxy = await startProxy({ dir: root, url: origin, port: 0, out: join(root, "..", "out-silent"), garden, healthMs: 3600000, ask: async () => says });
+  t.after(() => proxy.close());
+  const stream = events(`${proxy.address}/vibegarden/events`);
+  t.after(() => stream.close());
+  await stream.until((e) => "notice" in e);
+  const gone = () => heard.filter((what) => what === "down").length;
+  // A busy machine: four checks in a row hear nothing, then one answers
+  says = "silent";
+  for (let i = 0; i < SILENT - 1; i++) await proxy.check();
+  says = "up";
+  await proxy.check();
+  await tick();
+  assert.deepEqual([notices(stream), gone()], [[null], 0], "never said to be down, and no lane is cut");
+  // Silent and refused together: three refusals are the app's own word
+  for (const said of ["silent", "refused", "silent", "refused"]) { says = said; await proxy.check(); }
+  assert.equal(gone(), 0);
+  says = "refused";
+  await proxy.check();
+  await stream.until((e) => e.notice === `Your app isn't running at :${port}`);
+  assert.equal(gone(), 1);
+  says = "up";
+  await proxy.check();
+  await stream.until((e) => e.notice === null && stream.seen.some((x) => x.notice));
+  // Nothing at all for five checks: it is down
+  says = "silent";
+  for (let i = 0; i < SILENT - 1; i++) await proxy.check();
+  assert.equal(gone(), 1);
+  await proxy.check();
+  assert.equal(gone(), 2);
+  // An app that never answered is said to be down from the first refusal, not from a silence
+  says = "silent";
+  const fresh = await startProxy({ dir: root, url: origin, port: 0, out: join(root, "..", "out-silent-first"), garden: readingGarden({ appGone: () => heard.push("first down") }), healthMs: 3600000, ask: async () => says });
+  t.after(() => fresh.close());
+  assert.equal(heard.includes("first down"), false);
+  says = "refused";
+  await fresh.check();
+  assert.equal(heard.includes("first down"), true);
 });
 
 // An app with an event stream that counts the streams it holds open, and an

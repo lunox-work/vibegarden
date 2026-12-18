@@ -18,6 +18,10 @@ const HEALTH_MS = 2000;
 // Checks in a row an app that was answering may miss before the garden says
 // it isn't running: one slow moment (a restart, a busy machine) is not that
 export const MISSES = 3;
+// And checks in a row that heard nothing at all, neither a connection nor a
+// refusal, before it does: on a busy machine a connection to an app that is
+// running can take longer than a check waits
+export const SILENT = 5;
 
 function localTarget(value) {
   const url = new URL(value);
@@ -27,14 +31,28 @@ function localTarget(value) {
   return url;
 }
 
-// Whether something answers on a port
-export const answers = (host, port) => new Promise((done) => {
-  const socket = connect({ host, port });
-  const end = (ok) => { socket.destroy(); done(ok); };
-  socket.setTimeout(500, () => end(false));
-  socket.once("connect", () => end(true));
-  socket.once("error", () => end(false));
+// What a port says when asked: "up" (it took the connection), "refused"
+// (nothing listens there: its own word, said at once) or "silent" (no word
+// in time). A wait that ran out while this process was held up gives the
+// loop one more turn first: the connection may be made already, only not
+// heard yet, and a timer is heard before it. `localhost` is asked at both
+// of its addresses, each by itself: a server listens on one of them, and
+// Node's own pick between the two gives up on the right one when its turn
+// comes late
+const askedAt = (host, port, ms) => new Promise((done) => {
+  const socket = connect({ host, port, autoSelectFamily: false });
+  let over = false;
+  const end = (said) => { if (over) return; over = true; socket.destroy(); done(said); };
+  socket.setTimeout(ms, () => setImmediate(() => end("silent")));
+  socket.once("connect", () => end("up"));
+  socket.once("error", (error) => end(error?.code === "ETIMEDOUT" ? "silent" : "refused"));
 });
+export async function asked(host, port, ms = 500) {
+  const words = await Promise.all((host === "localhost" ? ["127.0.0.1", "::1"] : [host]).map((at) => askedAt(at, port, ms)));
+  return words.includes("up") ? "up" : words.every((word) => word === "refused") ? "refused" : "silent";
+}
+// Whether something answers on a port
+export const answers = (host, port) => asked(host, port).then((said) => said === "up");
 
 // Whether a Vibegarden answers at this origin's /vibegarden/: the app's own
 // dev server after `vibegarden init`, or the live garden's proxy
@@ -179,8 +197,9 @@ const downPage = (target) => `<!doctype html><meta charset="utf-8"><title>App no
 // it, else findApp), and looked for again while it isn't answering: a dev
 // server that came up on another port is moved to, with no restart.
 // onTarget(origin) hears every move; without one the host's garden is told.
-// running: how the app is looked for again (runningApp); healthMs: how often
-export async function startProxy({ dir = process.cwd(), url = null, at = null, port = 5199, out = null, say = () => {}, openSignin = undefined, garden = null, onTarget = null, running = runningApp, healthMs = HEALTH_MS } = {}) {
+// running: how the app is looked for again (runningApp); healthMs: how often;
+// ask: how its port is asked (asked), for tests
+export async function startProxy({ dir = process.cwd(), url = null, at = null, port = 5199, out = null, say = () => {}, openSignin = undefined, garden = null, onTarget = null, running = runningApp, healthMs = HEALTH_MS, ask = asked } = {}) {
   const { repo, app } = await appLocation(dir);
   const appDir = app ? join(repo, app) : resolve(dir);
   let target = url || !at ? await findApp(url, appDir) : localTarget(String(at));
@@ -224,11 +243,13 @@ export async function startProxy({ dir = process.cwd(), url = null, at = null, p
 
   // The garden says when the app is down, and stops saying it when it's
   // back. An app that was answering is said to be down after MISSES checks
-  // in a row found nothing, and one answer clears it; an app that never
-  // answered is said so from the first check. While it is said, every check
-  // looks for the app again and moves to where it answers now
-  let address = null, closed = false, checking = false, everUp = false, down = false, misses = 0;
-  const up = () => answers(hostOf(target), portOf(target));
+  // in a row were refused, or SILENT in a row got no answer of either kind
+  // (a busy machine alone is not an app that stopped: the lane in hand
+  // would be cut for it), and one answer clears it; an app that never
+  // answered is said so from the first refusal. While it is said, every
+  // check looks for the app again and moves to where it answers now
+  let address = null, closed = false, checking = false, everUp = false, down = false, misses = 0, refusals = 0;
+  const up = () => ask(hostOf(target), portOf(target));
   // A garden that has the method hears it, with where the app is now
   // (appGone, or appDown as one may name it; appBack)
   const told = (...names) => { try { const heard = names.map((n) => host.garden?.[n]).find((f) => typeof f === "function"); if (heard) Promise.resolve(heard.call(host.garden, target.origin)).catch(() => {}); } catch {} };
@@ -246,17 +267,22 @@ export async function startProxy({ dir = process.cwd(), url = null, at = null, p
     if (checking || closed) return;
     checking = true;
     try {
-      let ok = await up();
-      if (!ok && (down || !everUp) && await moved()) ok = await up();
+      let word = await up();
+      if (word !== "up" && (down || !everUp) && await moved()) word = await up();
       if (closed) return;
+      const ok = word === "up";
       // The garden is told at the moment the answer changes: it stops asking
       // an app that is gone, and takes up what it left when the app is back
       const was = down;
       // Back is said at every answer: a garden that found the app gone by
       // itself, sooner than three misses here, takes it up at once (it does
       // nothing where it never thought the app down)
-      if (ok) { misses = 0; down = false; everUp = true; host.setNotice(null); told("appBack"); }
-      else if (++misses >= MISSES || !everUp) { down = true; host.setNotice(downText(target)); if (!was) told("appGone", "appDown"); }
+      if (ok) { misses = 0; refusals = 0; down = false; everUp = true; host.setNotice(null); told("appBack"); }
+      else {
+        misses++;
+        if (word === "refused") refusals++;
+        if (refusals >= MISSES || misses >= SILENT || (!everUp && word === "refused")) { down = true; host.setNotice(downText(target)); if (!was) told("appGone", "appDown"); }
+      }
     } finally { checking = false; }
   };
   try {

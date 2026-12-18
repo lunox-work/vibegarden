@@ -875,9 +875,12 @@ export function createGarden({
 
   // ---- The garden's own pictures ----
   const stillTrying = (p) => retryable(p) && !!p.url && (p.role === "guest" || signedInAs.has(p.role)) && !stoppedLane(p.role) && !!graph?.nodes.some((n) => n.type === "page" && n.role === p.role && n.path === p.path);
+  // Whether the pass that is scheduled starts at once (not after a hold)
+  let pictureSoon = false;
   function schedulePictures(delay) {
     if (closed || !out || !takeOwnPictures || noBrowser) return;
     clearTimeout(pictureTimer);
+    pictureSoon = !delay;
     pictureTimer = setTimeout(runPictures, delay);
     pictureTimer.unref?.();
   }
@@ -910,6 +913,7 @@ export function createGarden({
   // keeps a journey not yet tried waiting
   async function runPictures() {
     pictureTimer = null;
+    pictureSoon = false;
     if (closed || !graph || signingOut) return;
     if (picturing) { again = true; return; }
     const gen = generation, tl = timeline, gone = () => closed || gen !== generation;
@@ -924,6 +928,8 @@ export function createGarden({
     const moreSketches = () => sketching && !demoBroken && !!graph && wantedSketches(graph, pictures, { by: standIn?.by }).some((t) => t.url && !sketchTried.has(sketchKey(t.role, t.path)) && !stoppedLane(t.role));
     // Whether every lane had its turn: false for a pass that ended early
     let whole = false;
+    // Where the app was looked for this pass, once it is known
+    let baseUrl = null;
     picturing = (async () => {
       // What a pass judges by is read after the tree (readFacts): the dates
       // a kept picture is current or stale by, the settings its browser runs
@@ -931,7 +937,7 @@ export function createGarden({
       // call every kept picture current. The dates' own time limit bounds it
       for (let facts = null; facts !== factsRun;) { facts = factsRun; await facts; }
       if (gone() || !graph) return;
-      const baseUrl = await appAddress();
+      baseUrl = await appAddress();
       if (!baseUrl) { appIs(false); return; }
       // The app is asked once a lane has something to take, and once a pass
       let answered = false;
@@ -1400,6 +1406,12 @@ export function createGarden({
       }
       // And a lane that failed: tried again after the same hold
       else if (held.length && !noBrowser) holdPictures(timeline, `${seconds(pictureRetryMs)}, then ${held.join(", ")} again: ${laneFails.get(held[0])?.why ?? "it failed"}`);
+      // The app isn't answering: whatever is still wanted, it is asked
+      // again after the hold set where that was found (or set here, for a
+      // pass a host's appGone found with no lane in hand), or as soon as a
+      // host says it is back. Never at once: a pass that only asks would
+      // follow itself for as long as the app is away
+      else if (gen === generation && appDown) { if (baseUrl && !pictureTimer) schedulePictures(pictureRetryMs); }
       else if (gen === generation && moreSketches()) schedulePictures(0);
     });
     return picturing;
@@ -1827,6 +1839,13 @@ export function createGarden({
     get log() { return logLines.slice(); },
     // The picture pass under way, for tests and hosts that wait on it
     get picturing() { return picturing; },
+    // Whether a journey's pictures are being taken or are still owed: a pass
+    // under way or about to begin, or lanes put off while the app isn't
+    // answering. What waits for the lanes (the newest changes' before and
+    // after) waits for this
+    get lanesPending() { return !closed && !!out && takeOwnPictures && !noBrowser && !!started && (!!picturing || appDown || (!!pictureTimer && pictureSoon)); },
+    // Whether the app isn't answering, its journeys' pictures put off
+    get appAway() { return !closed && !!out && takeOwnPictures && !noBrowser && !!started && appDown; },
     // Every lane has ended, once; and Visitor's has, or wanted nothing
     get leafed() { return leafed; },
     get firstLeafed() { return firstLeafed; },

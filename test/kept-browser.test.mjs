@@ -170,7 +170,10 @@ test("a check of an app that never answers ends within its time, is busy meanwhi
   const { origin, asked } = await app(t), { kept, browser } = await realBrowser(t);
   const a = await taking(t, { origin, kept, opensMs: 1500 });
   const began = Date.now(), first = a.offer("session=x");
-  while (!asked.length) await sleep(10);
+  // Not for ever: on a machine too busy to get a tab to the app within the
+  // check's time the app is never asked, and the test says so and ends
+  while (!asked.length && Date.now() - began < 20000) await sleep(10);
+  assert.equal(asked.length, 1, "the check asked the app within its time");
   assert.deepEqual(await a.offer("session=x"), { status: 409, body: { ok: false, busy: true } }, "a second offer during it is busy");
   assert.deepEqual(await a.offer("session=other"), { status: 409, body: { ok: false, busy: true } });
   assert.deepEqual(await first, { status: 200, body: { ok: true, took: false, retry: true, reason: TAKE_LATE } });

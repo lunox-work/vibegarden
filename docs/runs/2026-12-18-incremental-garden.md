@@ -70,9 +70,43 @@ What they found wrong, and what was changed for it the same day:
 | A failed comparison said its reason three times in maintainer's words; the pictures sat below a long list | Once, over both pages, in sentences that say what follows; five lines first |
 | The sign-in card covered the tree, and its page names did nothing | A clear corner; a name opens the page pending, with the same buttons |
 
-Measured after those changes: the scan of that Vite app with the old reader and the new, 270 to 310 ms of processor time before and 460 to 540 ms after (730 to 780 ms and 820 to 840 ms on the other, whose 54 routes are the same); one loose install with real npm, 3.4 s, and its set found again by a second process in 10 ms. The apps themselves were not grown again from zero after the changes, so the right-hand column is what the code and its tests say, not a second measurement.
+Measured after those changes: the scan of that Vite app with the old reader and the new, 270 to 310 ms of processor time before and 460 to 540 ms after (730 to 780 ms and 820 to 840 ms on the other, whose 54 routes are the same); one loose install with real npm, 3.4 s, and its set found again by a second process in 10 ms. The apps themselves were not grown again from zero after the changes, so the right-hand column is what the code and its tests say, not a second measurement; that came next, in [Confirmed on real apps](#confirmed-on-real-apps).
 
 Still open from these runs, each in [known issues](../known-issues.md): a before and after on Next can still run out of its 90 seconds on a busy machine; signed-in journeys end later than Visitor's, since each waits for the one in front (the second journey's first picture came at 205 s on one app); the whole graph still goes out with each picture; pattern pages can share a name with their list page; the app suite has no app whose old versions start, so before and after, paging and an app going down are tested only in the unit files.
+
+## Confirmed on real apps
+
+The changes in the table above were then run on the same apps, grown from zero, by three more runs on a machine shared between them (load average 4 to 99; every time is an upper bound). What held, as measured:
+
+| What | Measured |
+|---|---|
+| A Vite app with 60 commits (load 15 to 23) | Listening 1.5 s, the page 2.5 s, the tree with 29 of 29 names 3.5 s, the newest 20 changes 3.7 s, Visitor's pictures 3.7 to 21.3 s, all three journeys ended 119.0 s. Its 29 pages match its route table; none of the 16 that didn't exist is left |
+| A Next app with 275 commits (load 27 to 83) | "Live garden" printed 4.0 s, the tree with 21 of 21 names 6.9 s, 25 changes 7.7 s, Visitor's pictures 8.3 to 58.0 s, every journey ended 314.8 s. After `init` a strict type-check passes and the app starts |
+| A SvelteKit app with 261 commits (load 5) | "Live garden" 1.0 s, the tree 1.4 s, the changes 1.65 s, Visitor's 9 of 9 pictures 4.5 s, the second journey in need of a sign-in 12.2 s, the newest change's before and after ready 21.7 s |
+| The dev server stopped for 25 s in the second journey's pictures | The journey began again with nothing pressed, 1.2 to 2.9 s after the app answered on both Vite apps and 9 to 14 s after on the Next app (twice), and ended as in an undisturbed run. No journey was left on "needs a real sign-in" |
+| An open page with the app stopped | "Your app isn’t running. This is the picture the garden saved." 4.6 to 5.2 s after the stop, no frame, no Edit page; live again 1.2 to 7.4 s after the start |
+| A version that needs its own packages (a Vite app with 118 commits, load 11 to 16) | Both pages in 25.5 s, the install included; the same comparison after a restart in 18.8 s with nothing installed again; a version with a stale lockfile in 18.5 s, with its line said once |
+| Before and after on the Next app | 39.1 s and 47.3 s at load 21 to 28. With the machine made busier it ran out at 90.8 s; Try again then took 13.1 s, the build kept |
+| Page names | One set of names a run, there from the first tree, the same across runs and a restart |
+| The app suite | 6 of 6 apps and every rule in 322 s at load 16 to 25 (207 s at load 4 to 10) |
+
+What these runs found wrong was changed the same day and run again on the app where it was seen, on a quiet machine (load average 1 to 5), so part of each gain in time is the machine's:
+
+| Found | After the change, on the same app |
+|---|---|
+| With the app stopped while a journey still wanted a demo login, the garden asked the dead port 130 to 600 times a second: 10,079 asks in 25 s on one Vite app, 17,942 in 31 s on the other when started before its dev server, 5,383 on the Next app, 5,083 on the app suite's single-page app; 43 to 118 % of a core | 2, 4, 3 and 1 asks, 15 s apart; under 10 % of a core. The journeys began again when the app answered and ended as before |
+| The five compared beforehand started in the outage and ran beside the journeys taken up again (57 to 91 s), and lost their time | They wait for the app and for every journey; the newest alone goes straight after Visitor's pictures. On the Vite app with 116 commits: the newest compared in 10.3 s, the other four after the last journey in 3.6 s each |
+| The first ready-made before and after came at 86.6 s, and the fifth at 218.3 s, on the app suite's single-page app with 32 commits (load 43 to 99; 14.2 s before the wait was added) | 7.4 s and 36.2 s |
+| A change whose older version named 42 pages that never existed took the whole 90 s (43 pages) and ended the five | 5 pages in 8.6 s: of the pages no tree has today, four are compared beforehand. Its card still lists the 42 as removed |
+| A one-page change left for its packages ended "failed" with a programmer's sentence | "left", with "This version’s packages aren’t installed here. Opening it installs them." |
+| At 1000 px the ask for a sign-in stood under the last change's message (193 × 17 px covered) | No overlap at 1440, 1000 and 390 |
+| A reload on a comparison of a change older than the newest 20 lost who made it, when and its words | There 0.2 s after the reload, at 1440 and 1000 |
+| A run that found the garden already open printed "Visitor: Waiting its turn" | "Journeys: Visitor · Member: needs a sign-in …", with no state of a walk it doesn't take |
+| `--port` on a port held by a dev server on `::1` started the garden beside it | "Port N is busy. Choose another with --port.", exit 1 |
+
+Two changes were not seen on a real app. On a very busy machine (load 27 to 83) an app that was running had been taken for stopped five times in one run, which cut the journey in hand each time (828 s for what took 315 s); a connection refused now counts after three checks and one that gets no word in time after five, and each loopback address is asked by itself. That was checked against an event loop held for 600 ms (stopped before, running after), not under that load. And a before and after that runs out of its 90 seconds now keeps the side that came in and says "This version took too long to open, so the garden stopped." for the other; that was checked with a stand-in dev server only.
+
+What is still open from these runs is in [known issues](../known-issues.md).
 
 ## Notes
 

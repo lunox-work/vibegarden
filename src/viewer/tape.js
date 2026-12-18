@@ -315,17 +315,24 @@ function positionTapes() {
 // Where the ask stands: in the room the tree leaves (free, panels.js), at
 // the place where it covers the fewest of the pages' names and nodes, and
 // none where it can: the top corners first, then the sides. It stays where it
-// is while that place is clear, so a pan or a new page never makes it jump
+// is while that place is clear, so a pan or a new page never makes it jump.
+// The last change's message (latest.js) holds the top left while Changes is
+// closed: the ask is never under it. A top place it reaches starts below
+// it, and it counts as a name would for every other place
 const TAPE_EDGE = 16;
 function tapePlace(box) {
   const ask = box.querySelector(".tape-ask"), w = ask?.offsetWidth || 264, h = ask?.offsetHeight || 96;
   const x0 = free.x0 + TAPE_EDGE + w / 2, x1 = free.x1 - TAPE_EDGE - w / 2, y0 = free.y0 + TAPE_EDGE + h / 2, y1 = free.y1 - TAPE_EDGE - h / 2;
   const mx = (free.x0 + free.x1) / 2, my = (y0 + y1) / 2;
+  const said = $("lastChange"), note = said && !said.hidden && said.offsetWidth ? { x0: said.offsetLeft, x1: said.offsetLeft + said.offsetWidth, y0: said.offsetTop, y1: said.offsetTop + said.offsetHeight } : null;
+  // The top, at x: below the message where it would stand under it there
+  // (on a phone the message is at the foot, and the top is clear of it)
+  const top = (x) => (note && note.x1 > x - w / 2 - 6 && note.x0 < x + w / 2 + 6 && note.y1 > y0 - h / 2 - 6 && note.y0 < y0 + h / 2 + 6 ? Math.max(y0, Math.min(note.y1 + 10 + h / 2, y1)) : y0);
   // No room for a corner (a phone): over the top, in the middle
-  if (x1 - x0 < 40) return { x: mx, y: Math.min(y0, Math.max(y0, y1)) };
-  const spots = [[x1, y0], [x0, y0], [x1, my], [x0, my], [mx, y0], [x1, y1], [x0, y1]];
+  if (x1 - x0 < 40) return { x: mx, y: Math.min(top(mx), Math.max(y0, y1)) };
+  const spots = [[x1, top(x1)], [x0, top(x0)], [x1, my], [x0, my], [mx, top(mx)], [x1, y1], [x0, y1]];
   // Each shown name's box and each node, on screen (labelPass, points.js)
-  const marks = [];
+  const marks = note ? [note] : [];
   for (const n of model.branches) {
     if (!n.el || n.el.hidden) continue;
     const p = toScreen(n.segment.to.x, n.segment.to.y);

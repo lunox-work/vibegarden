@@ -315,6 +315,22 @@ function changedBy({ id, path }) {
   if (shownPages(c).some((other) => other !== path)) box.append(changedChips(c, path));
   return box;
 }
+// A change no list held when its comparison was opened (a reload on one
+// older than the list's newest): its head, and which change each side is of,
+// go in once the page's own history or an older page of changes knows it
+function changedByAgain() {
+  const change = replay?.change, frame = change?.frame;
+  if (!frame?.isConnected || frame.querySelector(":scope > .changed-by")) return;
+  const head = changedBy(change);
+  if (!head) return;
+  frame.prepend(head);
+  if (frame.querySelector(".changed-grid.one")) return;
+  for (const caption of frame.querySelectorAll(".changed-side figcaption")) {
+    const which = caption.querySelector(".changed-which");
+    if (!which || caption.querySelector(".changed-of")) continue;
+    which.after(...[...sideCaption(which.textContent, null, change).children].slice(1));
+  }
+}
 // This page first. A change to something every page shows names a few, and the
 // rest when asked (all)
 function changedChips(c, path, all = false) {

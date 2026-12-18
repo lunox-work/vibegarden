@@ -2,7 +2,7 @@
 
 Status: built 18 December 2026 (unreleased).
 
-Since then: re-measured the same day on four other real apps and the app suite, and changed where they showed it wrong; see [After the re-measure](#after-the-re-measure).
+Since then: re-measured the same day on four other real apps and the app suite, and changed where they showed it wrong; see [After the re-measure](#after-the-re-measure). Those changes were then run on the same apps, and what that found was changed too; see [After the runs on real apps](#after-the-runs-on-real-apps), which changes when the prefetch waits.
 
 One command, one tree at once, the latest changes right after it, everything else arriving in the background, and no wait without an end. Before this, a bare `vibegarden` read the code, the dates and the whole history before it opened the browser, the list of changes waited for a background index of every comparison, every journey was pictured in one pass, so one slow sign-in held them all, and several waits had no end. What was measured before is in [the run note](../runs/2026-12-18-incremental-garden.md).
 
@@ -142,7 +142,7 @@ Three more runs on 2026-12-18, on two Vite apps, a Next and a SvelteKit app and 
 
 **Before and after.** The prefetch picks only changes with a page Visitor's browser opened at an address, waits while any journey's pictures are being taken (`busy`, ten minutes at most), and ends at the first change that takes too long. A page with no address that its journey is sent away from says so ("Visitors are sent to /login, so there is no before and after for Visitor."). A version's dev server counts as started when its port takes a connection; the page being compared is then asked for once and waited for, and what Next compiled is kept for the lane beside Vite's (`.next/cache`, `.next/dev/cache`), through a failed try too. A dev server that stopped says its first error line. Fonts are waited for a little longer, an asset is matched by its decoded path, what wasn't kept is never asked for from the frozen page, and "font changed" is not said of a page frozen without its fonts (store version 9: every kept comparison is taken once more).
 
-**An old version's packages.** A lockfile out of step with its `package.json` no longer ends the comparison: the packages are installed from `package.json` into the kept set and the page says they may differ. Sets are kept across gardens under `<out>/packages/<key>`, installed and removed under a lock file, the newest three and those used in the last 14 days. A version is compared with the lockfile HEAD has, so `init`'s uncommitted edit doesn't make every version another. A failed install says the installer's last error line. More in [an old version's own packages](2026-12-16-old-packages-design.md).
+**An old version's packages.** A lockfile out of step with its `package.json` no longer ends the comparison: the packages are installed from `package.json` into the kept set and the page says they may differ. Sets are kept across gardens under `<out>/packages/<key>`, installed and removed under a lock file: at most three not in use, none of them unused for 14 days. A version is compared with the lockfile HEAD has, so `init`'s uncommitted edit doesn't make every version another. A failed install says the installer's last error line. More in [an old version's own packages](2026-12-16-old-packages-design.md).
 
 **The scan.** A component is followed through files that only re-export it, and a route file named only from inside a mount stays under that mount: on one of the apps 16 pages that don't exist went and 18 real ones came, an improvement.
 
@@ -151,5 +151,23 @@ Three more runs on 2026-12-18, on two Vite apps, a Next and a SvelteKit app and 
 **The viewer.** The newest change's picture stands over its row of buttons, and only once a comparison is known. "Loading history…" shows only while a page is fetched. A failed side says why once, over both pages; five lines come first and the rest behind one button; nothing is outlined until a line is pointed at. A journey's ask stands in a clear corner, its pages open pending with the same buttons, and a stopped lane's pages say so with **Try again**. Page names are there on the first paint. "Lost touch" also comes after two refused reconnects. A reload during a comparison comes back to it. An automatic offer of this browser's sign-in is made once a load, not once a page.
 
 Each cross-file handover above (the loose packages, `whole`, `page.heading`, `app`, the app gone and back) has a test with both ends real in `test/contracts.test.mjs`.
+
+The open ends are in [known issues](../known-issues.md).
+
+## After the runs on real apps
+
+The changes above were run on the two Vite apps, the Next app, the SvelteKit app and the app suite's apps ([the run](../runs/2026-12-18-incremental-garden.md#confirmed-on-real-apps)). Most held. What didn't, and what was decided:
+
+**An app that isn't answering is asked once a hold.** A lane cut by an outage left sketches wanted, and the pass that found the app down scheduled another at once, some 400 asks a second for as long as it was away. A pass that ends with the app down now leaves the next ask to the hold it set (`pictureRetryMs`), or to the host's `appBack`.
+
+**When the prefetch waits.** `busy` is `garden.lanesPending`: a pass under way or about to begin, or lanes put off while the app isn't answering (it was `garden.picturing`, false through an outage, so the five began then and ran beside the lanes taken up again). `away` is `garden.appAway`, the app not answering. The newest change of the five waits for `away` alone and is compared once Visitor's pictures are in, beside the next journey's, since it is the one a person looks at first; the other four wait for `busy`. This replaces "waits while any journey's pictures are being taken" above for the newest one.
+
+**A change with dozens of pages no tree has today.** Beforehand at most four of them are opened (`ASIDE`), the rest when they are opened: on one app an older version's scan named 42 pages that never existed, and opening each took the change's whole 90 seconds.
+
+**The proxy's check.** A refusal is the app's own word that it is gone, three in a row as before. No word at all, neither a connection nor a refusal, counts only after five checks in a row (`SILENT`), a timer that ran out while the process was held up gives the loop one more turn before it is believed, and `localhost` is asked at `127.0.0.1` and `::1` both. The look at `--port` asks the same way, so a dev server on `::1` alone is "Port … is busy".
+
+**A comparison out of time keeps the side that is in.** The answer says `shown` for it and "This version took too long to open, so the garden stopped." for the other (`LATE_ONE`).
+
+**Smaller.** A one-page change left for its packages ends "left", not "failed". The ask for a sign-in is never under the last change's message. A reload on a change the list doesn't hold gets its head once the page's own history knows the change. A run that finds the app's garden already open prints its journeys without where their pictures are. With `VIBEGARDEN_DEBUG=1` an opened comparison says when each side is in and how it ended.
 
 The open ends are in [known issues](../known-issues.md).

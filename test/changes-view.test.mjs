@@ -58,6 +58,36 @@ async function endpoint(page, state) {
 }
 const until = async (check, what) => { for (let i = 0; i < 100; i++) { if (await check()) return; await new Promise((r) => setTimeout(r, 50)); } assert.fail(`never: ${what}`); };
 
+// ---------- The ask for a sign-in, beside the last change's message ---------------------------
+test("the ask for a sign-in never stands under the last change's message, with Changes closed, at 1440, 1000 and 390", async (t) => {
+  for (const [width, height] of [[1440, 900], [1000, 800], [390, 844]]) {
+    const { page, errors } = await newPage(t, { viewport: { width, height }, reducedMotion: "reduce" });
+    await page.setContent(renderHtml(sampleGraph({ needs: { member: "none" } }), { testHooks: true }));
+    await grown(page);
+    await page.getByRole("combobox", { name: "Person", exact: true }).selectOption("member", { timeout: 3000 }).catch(() => page.getByRole("combobox", { name: "State", exact: true }).selectOption("member"));
+    await page.waitForFunction(() => vibegardenTest.role === "member" && !vibegardenTest.reshaping, null, { timeout: 10000 });
+    const ask = page.locator('.tape[data-role="member"] .tape-ask');
+    await ask.waitFor({ timeout: 4000 });
+    // The corner the message will take: the ask is there, with nothing under it yet
+    await page.evaluate(() => { document.querySelector('.tape[data-role="member"]')._spot = 1; });
+    await feed(page, said("k1", withChanges(sampleGraph()).changes));
+    if (await panelOpen(page)) await page.locator("#changesToggle").click();
+    await page.locator("#lastChange").waitFor({ timeout: 3000 });
+    assert.equal(await panelOpen(page), false);
+    // Placed again, as a pan or a new page places it
+    await page.setViewportSize({ width: width - 2, height });
+    await page.waitForTimeout(400);
+    const over = await page.evaluate(() => {
+      const a = document.querySelector('.tape[data-role="member"] .tape-ask').getBoundingClientRect(), b = document.getElementById("lastChange").getBoundingClientRect();
+      return { ask: [a.left, a.top, a.width, a.height].map(Math.round), message: [b.left, b.top, b.width, b.height].map(Math.round), w: Math.min(a.right, b.right) - Math.max(a.left, b.left), h: Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) };
+    });
+    assert.ok(over.w <= 0 || over.h <= 0, `at ${width}: the ask ${over.ask} is under the message ${over.message}`);
+    assert.equal(await ask.isVisible(), true);
+    assert.deepEqual(errors, []);
+    await page.context().browser().close();
+  }
+});
+
 // ---------- The list ----------------------------------------------------------------------------
 test("the history of changes: every prompt and change under its day, each with a button for every page it changed, opening to its commit and files", async (t) => {
   const { page, errors } = await newPage(t, { reducedMotion: "reduce" });
@@ -734,5 +764,33 @@ test("a reload during a before and after comes back to it: the address names the
   await page.keyboard.press("Escape");
   await modeIs(page, "tree");
   await until(async () => !new URL(page.url()).hash.includes("change="), "no change in the address");
+  assert.deepEqual(errors, []);
+});
+
+test("a reload on a change older than the list's newest gets who, when and its words once the page's own history knows it", async (t) => {
+  const { page, errors } = await newPage(t, { reducedMotion: "reduce" });
+  const { changes, ...graph } = withChanges(sampleGraph());
+  const old = changes.find((c) => (c.pages ?? []).includes("/pricing") || Object.keys(c.byPage ?? {}).includes("/pricing")) ?? changes[0];
+  let history = () => {};
+  const read = new Promise((go) => { history = go; });
+  await page.route("http://garden.test/vibegarden/**", async (route) => {
+    const url = new URL(route.request().url()), headers = { "access-control-allow-origin": "*", "access-control-allow-headers": "*" };
+    if (route.request().method() === "OPTIONS") return route.fulfill({ status: 204, headers });
+    if (url.pathname.endsWith("/history")) { await read; return route.fulfill({ status: 200, headers, contentType: "application/json", body: JSON.stringify({ file: "src/pages/Pricing.tsx", created: false, changes: [old] }) }); }
+    if (url.pathname.endsWith("/visual")) return new Promise(() => {});
+    // The list after the reload: its newest, which this change is older than
+    return route.fulfill({ status: 200, contentType: "text/html", body: renderHtml(graph, { testHooks: true, live: { changes: said("k0", changes.filter((c) => c.id !== old.id)), visual: VISUAL, history: "http://garden.test/vibegarden/history" } }) });
+  });
+  const node = graph.nodes.find((n) => n.type === "page" && n.role === "guest" && n.path === "/pricing");
+  await page.goto(`http://garden.test/vibegarden/#open=${encodeURIComponent(node.id)}&change=${encodeURIComponent(old.id)}`);
+  await modeIs(page, "replay");
+  await page.locator(".changed-page").waitFor({ timeout: 3000 });
+  assert.equal(await page.locator(".changed-by").count(), 0, "not known yet");
+  history();
+  await page.locator(".changed-page .changed-by").waitFor({ timeout: 3000 });
+  const words = old.kind === "prompt" ? old.text : old.label;
+  assert.ok((await page.locator(".changed-by").innerText()).includes(words), "who, when and its words");
+  assert.equal(await page.locator(".changed-page > :first-child").evaluate((first) => first.className), "changed-by", "at the top, where it stands for any other change");
+  assert.equal(await page.locator(".changed-side figcaption .changed-of").first().innerText(), words, "and each side says which change");
   assert.deepEqual(errors, []);
 });

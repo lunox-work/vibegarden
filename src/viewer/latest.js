@@ -42,13 +42,18 @@ function renderLatest() {
     // The button's width moves what stands beside it
     placeLead();
   }
+  const was = box.hidden;
   box.hidden = !on;
-  if (!on) return;
+  // The ask for a sign-in keeps clear of it (tapePlace, tape.js): placed
+  // again once the message is there, gone, or another size
+  const moved = () => requestAnimationFrame(() => positionTapes());
+  if (!on) { if (!was) moved(); return; }
   const key = `${c.id}|${c.at}|${openPages(c).map((path) => [path, changedKind(c, path)])}|${fresh > 0}|${role}`;
-  if (key === latestKey) return;
+  if (key === latestKey) { if (was) moved(); return; }
   latestKey = key;
   box.classList.toggle("quiet", !fresh);
   box.replaceChildren(...latestParts(c, !fresh));
+  moved();
 }
 function latestParts(c, quiet) {
   const paths = openPages(c), first = paths.length ? changedNode(c, paths[0]) : null;

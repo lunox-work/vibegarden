@@ -52,6 +52,8 @@ const changeById = (id) => allChanges().find((c) => c.id === id) ?? historyShown
 // The app's changes moved (a new graph, a new head: changes.js): read again
 // where a commit or a prompt came in. An older page of them is none
 function historyMoved() {
+  // An open before and after of a change the lists know only now (visual.js)
+  changedByAgain();
   const key = allChanges().slice(0, 20).map((c) => `${c.id}|${c.at}|${c.landed ?? ""}`).join();
   if (key === historyChangesKey) return;
   const first = historyChangesKey === null;
@@ -97,6 +99,8 @@ function renderHistory() {
     if (turn !== historyTurn || replay?.target.path !== path) return;
     historyShown = { path, data };
     drawHistory(another);
+    // An open before and after of a change only this history knows (visual.js)
+    changedByAgain();
   };
   if (historyRead.has(path)) { show(historyRead.get(path)); return; }
   if (!LIVE?.history) { show(savedHistory(path)); return; }

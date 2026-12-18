@@ -145,8 +145,10 @@ export function createHost({
     push: () => tellCompared(),
     // Visitor's pictures are in: the other journeys' may still be taken
     ready: () => !!garden.firstLeafed,
-    // A journey's pictures are being taken: the newest changes wait for them
-    busy: () => !!garden.picturing, log: logs.visual,
+    // A journey's pictures are being taken, or are owed (a pass about to
+    // begin, lanes put off while the app isn't answering): the newest
+    // changes but the very newest wait for them, and all of them for the app
+    busy: () => !!(garden.lanesPending ?? garden.picturing), away: () => !!garden.appAway, log: logs.visual,
   }) : null;
   const tellCompared = () => { for (const s of streams) s.write(`data: ${JSON.stringify({ stage: garden.stage, notice: said(), ...appSaid(), ...comparing() })}\n\n`); };
   // Which comparisons the viewer may open (src/viewer/ready.js): what the

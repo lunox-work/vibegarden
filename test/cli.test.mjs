@@ -62,6 +62,11 @@ test("the summary never calls a journey Signed in when nobody is: it says what t
   assert.equal(journeysLine([{ name: "guest", filling: { state: "done" } }, { name: "member", signin: "ok", filling: { state: "stopped", why: "It took too long, so the garden stopped." } }, { name: "admin", signin: "ok", filling: { state: "queued" } }, { name: "staff", signin: "none", filling: { state: "stopped" } }]),
     "Visitor · Member: Stopped · Admin: Waiting its turn · Staff: needs a sign-in");
   assert.equal(journeysLine([{ name: "guest", filling: { state: "stopped" } }, { name: "member", state: "Paid plan", signin: "none" }]), "Visitor: Stopped · Member: Paid plan (needs a sign-in)");
+  // A run that takes no pictures itself (it found this app's garden already open) says nothing of lanes that will never run
+  const waiting = [{ name: "guest", filling: { state: "queued" } }, { name: "member", signin: "ok", filling: { state: "stopped" } }, { name: "admin", signin: "none", filling: { state: "queued" } }];
+  assert.equal(journeysLine(waiting), "Visitor: Waiting its turn · Member: Stopped · Admin: needs a sign-in");
+  assert.equal(journeysLine(waiting, { lanes: false }), "Visitor · Member: Signed in · Admin: needs a sign-in");
+  assert.deepEqual(summaryLines({ out: "/o", graph: { name: "a", roles: waiting } }, { saved: false, lanes: false }), ["Journeys: Visitor · Member: Signed in · Admin: needs a sign-in"]);
   // A live run's summary leaves the file's line to the moment it is saved
   const graph = { roles, nodes: [{ type: "page", role: "guest", path: "/", evidence: [{ kind: "source", file: "a.tsx", line: 1 }] }] };
   assert.deepEqual(summaryLines({ out: "/o", graph }, { saved: false }), ["Journeys: Visitor · Member: needs a sign-in, Owner · Admin: needs a sign-in"]);
@@ -656,7 +661,7 @@ test("a port that holds another app's garden is left to it: this garden takes th
   await new Promise((done) => held.listen(0, "127.0.0.1", done));
   const port = held.address().port;
   const children = [];
-  t.after(async () => { for (const c of children) c.kill("SIGKILL"); await new Promise((r) => held.close(r)); held.closeAllConnections?.(); await removeFolder(temp); });
+  t.after(async () => { for (const c of children) c.kill("SIGKILL"); held.closeAllConnections?.(); if (held.listening) await new Promise((r) => held.close(r)); await removeFolder(temp); });
   const run = (n) => {
     const child = spawn(process.execPath, [join(process.cwd(), "bin/vibegarden.mjs"), repo, "--live", "--no-open", "--port", String(port), "--out", join(temp, `out-${n}`)], { stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, CI: "1", VIBEGARDEN_PICTURES: "0" } });
     children.push(child);
@@ -700,6 +705,17 @@ test("a port that holds another app's garden is left to it: this garden takes th
   const busy = run(4);
   assert.equal(await busy.exited, 1, busy.stdout);
   assert.match(busy.stderr, new RegExp(`Port ${port} is busy\\. Choose another with --port\\.`));
+  // Nor is a dev server that listens on the other loopback address alone (::1, as Vite's does on some machines)
+  await new Promise((r) => held.close(r));
+  const six = createServer((req, res) => { res.writeHead(404); res.end(); });
+  const bound = await new Promise((done) => { six.once("error", () => done(false)); six.listen(port, "::1", () => done(true)); });
+  if (bound) {
+    t.after(() => new Promise((r) => { six.closeAllConnections?.(); six.close(r); }));
+    const other6 = run(5);
+    await until(() => other6.code !== undefined, "went live on a port a dev server holds", other6);
+    assert.equal(other6.code, 1, other6.stdout);
+    assert.match(other6.stderr, new RegExp(`Port ${port} is busy\\. Choose another with --port\\.`));
+  }
 });
 
 test("output folder: named after the repository, and the app's place in it below the root, as the live hosts name it", async () => {

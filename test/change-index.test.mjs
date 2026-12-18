@@ -8,8 +8,8 @@ import { existsSync } from "node:fs";
 import { readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
-import { LATE, PREFETCH, createVisualHistory } from "../src/visual-history.mjs";
-import { main, site } from "./fixtures/change-site.mjs";
+import { LATE, LATE_ONE, PREFETCH, createVisualHistory } from "../src/visual-history.mjs";
+import { main, site, VITE } from "./fixtures/change-site.mjs";
 import { tempFolder } from "./fixtures/folder.mjs";
 import { createWorkLog } from "../src/work-log.mjs";
 
@@ -171,30 +171,38 @@ test("only a change with a page Visitor’s browser opened at an address is pick
   assert.equal(api.comparisons.why.lost.guest["/items/:id"], away);
 });
 
-test("it waits while any journey’s pictures are taken, and goes on by itself where they never end", async (t) => {
+test("the newest change is compared once Visitor’s pictures are in; the others wait while any journey’s pictures are taken or owed, all of them while the app isn’t answering, and it goes on by itself where that never ends", async (t) => {
   const { repo, entry } = await site(t, { "src/main.js": main("Old", false) }, { "src/main.js": main("New", false) });
-  const graph = { roles: [{ name: "guest" }, { name: "member" }], nodes: [seen("guest", "/"), unseen("member", "/")] }, change = { ...entry, byPage: { "/": [] } };
+  const graph = { roles: [{ name: "guest" }, { name: "member" }], nodes: [seen("guest", "/"), unseen("member", "/")] }, change = { ...entry, byPage: { "/": [] } }, older = { ...change, id: "d1" };
   // Its own waits don't keep a process alive: a host's server does
   const alive = setInterval(() => {}, 1000);
   t.after(() => clearInterval(alive));
-  let taking = true;
-  const said = [], api = createVisualHistory({ repo, out: await tempFolder(t, "ahead-lanes", {}), history: async () => ({ changes: [change] }), busy: () => taking, push: () => said.push(structuredClone(api.comparisons)) });
+  let taking = true, gone = true;
+  const said = [], api = createVisualHistory({ repo, out: await tempFolder(t, "ahead-lanes", {}), history: async () => ({ changes: [change, older] }), busy: () => taking, away: () => gone, push: () => said.push(structuredClone(api.comparisons)) });
   t.after(() => api.close());
-  const run = api.prefetch({ graph, changes: [change], role: "guest", full: true });
+  const run = api.prefetch({ graph, changes: [change, older], role: "guest", full: true });
   await pause(1500);
-  assert.deepEqual([said, api.comparisons.going], [[], false], "nothing is begun, and nothing is said to be going");
+  assert.deepEqual([said, api.comparisons.going], [[], false], "the app isn’t answering: nothing is begun, and nothing is said to be going");
   // A comparison somebody opens doesn't wait for them
   const { body } = await api.compare({ header: api.token, search: new URLSearchParams({ id: "c", path: "/", role: "guest" }), graph });
   assert.match(body.after.html ?? body.after.reason, /New/);
   assert.equal(api.comparisons.prefetch, undefined);
+  // The app answers, a journey's pictures still being taken: the newest alone
+  gone = false;
+  for (const end = Date.now() + 60000; Date.now() < end && !api.comparisons.prefetch?.c;) await pause(50);
+  assert.deepEqual(api.comparisons.prefetch, { c: { state: "done", why: null } });
+  await pause(800);
+  assert.deepEqual([api.comparisons.going, Object.keys(api.comparisons.prefetch)], [true, ["c"]], "the next waits for the pictures");
   taking = false;
   await run;
-  assert.deepEqual([said.some((now) => now.going), api.comparisons.going, api.comparisons.prefetch], [true, false, { c: { state: "done", why: null } }]);
-  // Pictures that never end: after its wait it goes on
-  const late = createVisualHistory({ repo, out: await tempFolder(t, "ahead-lanes-on", {}), history: async () => ({ changes: [change] }), busy: () => true, lanesMs: 400 });
-  t.after(() => late.close());
-  await late.prefetch({ graph, changes: [change], role: "guest", full: true });
-  assert.deepEqual(late.comparisons.pages, { c: { guest: { "/": "ready" } } });
+  assert.deepEqual([said.some((now) => now.going), api.comparisons.going, api.comparisons.prefetch], [true, false, { c: { state: "done", why: null }, d1: { state: "done", why: null } }]);
+  // Pictures that never end, an app that never answers: after its wait it goes on
+  for (const [name, never] of [["on", { busy: () => true }], ["away", { away: () => true }]]) {
+    const late = createVisualHistory({ repo, out: await tempFolder(t, `ahead-lanes-${name}`, {}), history: async () => ({ changes: [change, older] }), ...never, lanesMs: 400 });
+    t.after(() => late.close());
+    await late.prefetch({ graph, changes: [change, older], role: "guest", full: true });
+    assert.deepEqual(late.comparisons.pages, { c: { guest: { "/": "ready" } }, d1: { guest: { "/": "ready" } } });
+  }
 });
 
 // A dev server that never opens, and says each time it was started
@@ -240,6 +248,27 @@ test("a version that never opens ends at the deadline, before and on demand: sai
   }
   assert.ok(await starts() > begun, `tried again when it is opened (${begun} before, ${await starts()} after)`);
   assert.deepEqual(api.comparisons.pages, {}, "and not remembered as one with no before and after");
+});
+
+test("a comparison that runs out of time keeps the side that came in: the other says it took too long, with Try again", async (t) => {
+  const log = join(await tempFolder(t, "one-side", {}), "log");
+  await writeFile(log, "");
+  // A dev server that never opens where the version has hang.txt: After's
+  const vite = `#!/usr/bin/env node\nrequire("node:fs").appendFileSync(${JSON.stringify(log)}, "start\\n");\nif (require("node:fs").existsSync("hang.txt")) setInterval(() => {}, 1000); else {\n${VITE.split("\n").slice(1).join("\n")}\n}\n`;
+  const made = await site(t, { "src/main.js": main("Old", false), "node_modules/.bin/vite": vite }, { "src/main.js": main("New", false), "hang.txt": "" }, () => ({ compareMs: 25000 }));
+  const { api, repo } = made, graph = { roles: [{ name: "guest" }], nodes: pagesFor("guest", "/") };
+  // Run once before anything is timed (see the test above)
+  const first = spawn(join(repo, "node_modules/.bin/vite"), ["--port", "0"], { stdio: "ignore", cwd: await tempFolder(t, "one-side-first", {}) });
+  first.on("error", () => {});
+  for (const end = Date.now() + 120000; Date.now() < end && !(await readFile(log, "utf8"));) await new Promise((r) => setTimeout(r, 100));
+  first.kill("SIGKILL");
+  const parts = [];
+  const { body } = await api.compare({ header: api.token, search: new URLSearchParams({ id: "c", path: "/", role: "guest" }), graph, onPart: (part) => parts.push(part) });
+  assert.ok(parts.some((part) => /Old/.test(part.before?.html ?? "")), "Before came in, and was shown");
+  assert.equal(LATE_ONE, "This version took too long to open, so the garden stopped.");
+  assert.deepEqual({ before: body.before, after: body.after, boxes: body.boxes }, { before: { shown: true }, after: { reason: LATE_ONE, retry: true }, boxes: null }, "the page keeps Before, and After says why");
+  assert.deepEqual(await made.left(), [], "no version left running");
+  assert.deepEqual(api.comparisons.pages, {}, "not remembered as one with no before and after");
 });
 
 test("closing settles once what was under way has ended, with no version left running", async (t) => {

@@ -141,7 +141,8 @@ test("a garden hears the app go and come back by the names its hosts call (garde
   const proxySource = await readFile(new URL("../src/host/proxy.mjs", import.meta.url), "utf8"), hostSource = await readFile(new URL("../src/host/core.mjs", import.meta.url), "utf8");
   assert.match(proxySource, /told\("appGone"/);
   assert.match(proxySource, /told\("appBack"\)/);
-  assert.match(hostSource, /busy: \(\) => !!garden\.picturing/, "the newest changes wait while garden.picturing is under way");
+  assert.match(hostSource, /busy: \(\) => !!\(garden\.lanesPending \?\? garden\.picturing\), away: \(\) => !!garden\.appAway/, "the newest changes wait while a journey's pictures are taken or owed, and while the app is away");
+  for (const name of ["lanesPending", "appAway"]) assert.equal(typeof real[name], "boolean", `garden.${name}`);
 
   // A proxy in front of an app: its page, in a browser, names the app's address
   const app = createServer((req, res) => res.end("app"));

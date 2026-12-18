@@ -1570,6 +1570,36 @@ test("the app stops during a journey's pages: nothing is held against its demo l
   assert.ok(lane(g, "member"), "and every journey says where it is again");
 });
 
+test("while the app isn't answering, with a demo login still to try, it is asked once a hold and never in a loop", async (t) => {
+  const { repo, out, take, calls, how } = await gatedFixture(t);
+  const app = await stoppableApp(t);
+  how.member = async (opts, n) => {
+    if (n === 1) { await app.stop(); for (const x of opts.targets) opts.onPicture(sketchOf(x, { reason: REFUSED, retry: true })); return; }
+    for (const x of opts.targets) opts.onPicture(sketchOf(x, { reason: "Went to /login instead" }));
+  };
+  const g = createGarden({ repo, out, appUrl: app.url, pictures: true, takePictures: take, throttleMs: 0, pictureRetryMs: 400 });
+  t.after(() => g.close());
+  const asks = () => g.log.filter((l) => /isn't answering/.test(l.text)).length;
+  await g.start();
+  assert.ok(await waitFor(() => calls.length === 2));
+  await quiet(g);
+  assert.equal(g.lanesPending, true, "Member's lane is still owed: nothing that waits for the lanes begins");
+  // Member's sketches are still wanted, and the app is gone: the next ask is
+  // a hold away
+  await new Promise((r) => setTimeout(r, 150));
+  await quiet(g);
+  assert.equal(asks(), 0, "not asked again at once");
+  assert.equal(calls.length, 2);
+  // One ask each hold
+  await new Promise((r) => setTimeout(r, 1000));
+  await quiet(g);
+  assert.ok(asks() >= 1 && asks() <= 4, `asked ${asks()} times in 1.15 s of a 0.4 s hold`);
+  assert.equal(g.lanesPending, true);
+  await app.start();
+  assert.ok(await waitFor(() => calls.length === 3 && g.leafed && !g.picturing), "the garden's own hold finds it again");
+  assert.equal(g.lanesPending, false);
+});
+
 test("a host that says the app is gone cuts the lane in hand, which runs again when it says the app is back", async (t) => {
   const { repo, out } = await fixture(t);
   await signedInAs(t, out, "member");

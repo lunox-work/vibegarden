@@ -126,10 +126,12 @@ async function history(t, steps, more = {}) {
   }
   const commits = git("rev-list", "HEAD").split("\n").slice(0, -1);
   const changes = commits.map((commit, i) => ({ id: `c${i}`, at: `2026-01-${20 - i}T00:00:00Z`, recipe: { commit }, byPage: { "/": [], "/orders": [] } }));
-  const graph = { roles: [{ name: "guest" }], nodes: pagesFor("guest", "/", "/orders") };
-  const run = async (options = {}) => {
+  const both = { roles: [{ name: "guest" }], nodes: pagesFor("guest", "/", "/orders") };
+  const run = async ({ pages = null, ...options } = {}) => {
     const out = await tempFolder(t, "history-out", {});
     await writeFile(asked, "");
+    // pages: the tree's, where it isn't both
+    const graph = pages ? { roles: [{ name: "guest" }], nodes: pagesFor("guest", ...pages) } : both;
     const api = createVisualHistory({ repo, out, history: async () => ({ changes }), ...more, ...options });
     t.after(() => api.close());
     await api.prefetch({ graph, changes, role: "guest", full: true });
@@ -226,4 +228,8 @@ test("nothing is installed for a change compared beforehand: it keeps its button
   assert.ok(before.html && after.html);
   assert.equal(api.comparisons.pages.c0.guest["/"], "ready");
   assert.equal(api.comparisons.prefetch.c0, undefined, "looked at now: no longer left");
+  // A change with one page says the same: left, not failed
+  const one = await run({ packages, pages: ["/"] });
+  assert.deepEqual(one.api.comparisons.prefetch, { c0: left, c1: left, c2: left, c3: { state: "done", why: null } });
+  assert.deepEqual(one.api.comparisons.pages, { c3: { guest: { "/": "ready" } } });
 });

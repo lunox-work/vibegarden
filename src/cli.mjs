@@ -142,16 +142,19 @@ export async function run(opt, options = {}) {
 // the browser shows for it where that is something else: a journey with no
 // sign-in that gets in "needs a sign-in" (never "Signed in", which nobody
 // is), and one whose pictures wait or stopped says so, as its plank does
-function shownState(r, state) {
+function shownState(r, state, lanes) {
   if (r.signin === "none" || r.signin === "out") return state === "Signed in" ? "needs a sign-in" : `${state} (needs a sign-in)`;
-  const lane = r.filling?.state === "stopped" ? "Stopped" : r.filling?.state === "queued" ? "Waiting its turn" : null;
+  const lane = !lanes ? null : r.filling?.state === "stopped" ? "Stopped" : r.filling?.state === "queued" ? "Waiting its turn" : null;
   if (!lane) return state;
   return state === "Signed in" || state === "Signed out" ? lane : `${state} (${lane})`;
 }
-export function journeysLine(roles) {
+// lanes: false for a run that takes no pictures itself (it found the app's
+// garden already open, or no app to open): where its pictures are is left
+// out, since none of its lanes will ever run
+export function journeysLine(roles, { lanes = true } = {}) {
   const byUser = new Map();
   for (const r of journeyOrder(roles)) {
-    const user = r.user ?? roleUser({ name: r.name, kind: r.kind }), state = shownState(r, r.state ?? roleState({ name: r.name, kind: r.kind }));
+    const user = r.user ?? roleUser({ name: r.name, kind: r.kind }), state = shownState(r, r.state ?? roleState({ name: r.name, kind: r.kind }), lanes);
     byUser.set(user, [...(byUser.get(user) ?? []), state]);
   }
   return [...byUser].map(([user, states]) => states.length === 1 && states[0] === "Signed out" ? user : `${user}: ${states.join(", ")}`).join(" · ");
@@ -162,14 +165,14 @@ export const savedLine = (out) => `Vibegarden: ${join(out, "index.html")}`;
 
 // saved: false for a garden that hasn't written its file yet (a live run):
 // the file's line is left out, and printed when it is written (savedLine)
-export function summaryLines({ out, graph }, { saved = true } = {}) {
+export function summaryLines({ out, graph }, { saved = true, lanes = true } = {}) {
   const lines = saved ? [savedLine(out)] : [];
   // Only the Home every tree has, with nothing in the code behind it
   if (graph.nodes && !graph.nodes.some((n) => n.type === "page" && n.evidence?.length)) lines.push(`No pages found in ${graph.name}. Run vibegarden in your app's folder, or pass --app.`);
   else if (graph.source?.guessed) lines.push("Pages guessed from paths in the code.");
   if (graph.source?.fileLimit) lines.push(`Stopped at ${graph.source.fileLimit.toLocaleString("en-US")} files, so pages may be missing.`);
   for (const problem of graph.settingProblems ?? []) lines.push(`Setting not used: ${problem}`);
-  lines.push(`Journeys: ${journeysLine(graph.roles)}`);
+  lines.push(`Journeys: ${journeysLine(graph.roles, { lanes })}`);
   return lines;
 }
 
@@ -242,14 +245,15 @@ async function goLive(opt, dir, { out, garden }, live, app, saving = null) {
   };
   // The port is looked at before anything is started on it: a garden whose
   // port was taken would have to be closed, and this one is still wanted
+  // (at both of localhost's addresses: a dev server may hold ::1 alone)
   let port = opt.port;
-  if (await answers("127.0.0.1", port)) {
+  if (await answers("localhost", port)) {
     const there = `http://localhost:${port}`;
     if (await ownGardenAt(there, dir)) return openThere(`${there}/vibegarden/`);
     if (!(await servesGarden(there))) throw busy();
     // Another app's garden: the next port nothing holds, the app's own aside
     const last = Math.min(65535, opt.port + PORTS_ON);
-    do { port++; } while (port <= last && (String(port) === target.port || await answers("127.0.0.1", port)));
+    do { port++; } while (port <= last && (String(port) === target.port || await answers("localhost", port)));
     if (port > last) throw busy();
   }
   live.origin = target.origin;
@@ -357,10 +361,10 @@ async function tree(argv) {
       return;
     }
     // No garden of this run's stays: the tree is saved as a run that isn't
-    // live saves it
+    // live saves it, and none of its journeys' pictures will be taken
     await start();
     await save(made);
-    await summary();
+    await summary({ lanes: false });
     await garden.close();
     if (elsewhere || opt.live || app) return;
     console.log("Start your dev server and run vibegarden again to keep this tree live at /vibegarden.");
