@@ -40,7 +40,7 @@ import { promisify } from "node:util";
 import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { scanRepository } from "./scan.mjs";
 import { buildGraph, routeResolver } from "./graph.mjs";
-import { areaOf } from "./journeys.mjs";
+import { areaOf, journeyOrder } from "./journeys.mjs";
 import { matchesLogic } from "./logic-config.mjs";
 import { logicKey } from "./logic-store.mjs";
 import { loadSettings } from "./settings.mjs";
@@ -1780,6 +1780,16 @@ export function createGarden({
     return [...new Set([...first, ...most, ...DEMO_WAYS])].filter(Boolean).slice(0, kept?.away && !kept.screenshot ? 1 : DEMO_WAYS.length);
   }
 
+  // The signed-in journeys whose newest changes are compared beforehand, as
+  // Visitor's are (src/visual-history.mjs): those whose demo login is on and
+  // for which the person asked for a copy of the app, in the tree's order.
+  // A copy for each side of each change is the cost, so never unasked
+  function comparedAhead() {
+    if (!graph || !sketching) return [];
+    return journeyOrder(graph.roles).map((r) => r.name).filter((who) => who !== "guest" && demosOn.has(who)
+      && (demosMore.has(who) || [...pictures.values()].some((p) => isSketch(p) && p.role === who && p.copy && p.screenshot)));
+  }
+
   // ---- Addresses from the person's own browsing ----
   async function readAddresses() {
     try {
@@ -1881,6 +1891,7 @@ export function createGarden({
     keptFrom: () => keptFrom(pictures),
     useDemo,
     demoWaysFor,
+    comparedAhead,
     reset,
     // The picture browser was made ready after the garden began (the
     // person's own command installed it): a garden that found none takes

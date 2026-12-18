@@ -22,6 +22,11 @@ export const viewport = { width: 1280, height: 800 };
 const TALLEST = 12000;
 const csp = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; media-src data:; form-action 'none'; base-uri 'none'";
 
+// A side whose requests for data failed (an error from its server, or no
+// answer at all) shows an error or an empty state where the change may be:
+// it isn't kept, and is tried again (known issue: a page that can't show its
+// data compares as it stood)
+export const NO_DATA = "This version couldn’t load this page’s data, so it isn’t compared as it stood.";
 // Why a side didn't open. signin: signing in may open it; retry: it may open
 // on another try
 const stop = (reason, why = {}) => Object.assign(new Error(reason), { why });
@@ -362,7 +367,7 @@ export async function capture(browser, { url, dir, demo }, { address, at, role, 
   const as = role === "guest" ? null : held ? "signin" : how ? "demo" : "visitor";
   const opened = as ? { as } : {};
   let answering = null;
-  let context = null, left = null, partial = false;
+  let context = null, left = null, partial = false, failed = false;
   // Asked for and not answered yet. A stream that has begun to answer has
   const unanswered = new Set();
   const isRead = readMatcher(reads), data = (request) => ["fetch", "xhr"].includes(request.resourceType()) && !isTracker(new URL(request.url()));
@@ -372,8 +377,8 @@ export async function capture(browser, { url, dir, demo }, { address, at, role, 
     await guardWrites(context, { reads }, { blocked: [] });
     context.on("request", (request) => { if (data(request)) unanswered.add(request); });
     // One the page gave up itself, or the browser was kept from, says nothing here
-    context.on("requestfailed", (request) => { unanswered.delete(request); if (data(request) && !/ERR_ABORTED|BLOCKED_BY_CLIENT/.test(request.failure()?.errorText ?? "")) partial = true; });
-    context.on("response", (response) => { unanswered.delete(response.request()); if (response.status() >= 500 && data(response.request())) partial = true; });
+    context.on("requestfailed", (request) => { unanswered.delete(request); if (data(request) && !/ERR_ABORTED|BLOCKED_BY_CLIENT/.test(request.failure()?.errorText ?? "")) partial = failed = true; });
+    context.on("response", (response) => { unanswered.delete(response.request()); if (response.status() >= 500 && data(response.request())) partial = failed = true; });
     if (held) await holdSignin(context, url, held);
     await context.route("**/*", async (route) => {
       const request = route.request(), target = new URL(request.url());
@@ -388,6 +393,7 @@ export async function capture(browser, { url, dir, demo }, { address, at, role, 
     });
     if (how) answering = await openDemo(context, made, role, how, { baseUrl: url.href, journeys });
     const side = await freeze(await context.newPage(), new URL(address, url).href, at, { as, dir, away: () => left, row, frozen: () => { if (unanswered.size) partial = true; }, ...(how ? { inside: !!how.inside, no: refusalsTo(role, journeys, made) } : {}) });
+    if (failed) return { ...opened, reason: NO_DATA, retry: true };
     return { ...side, ...(partial ? { partial } : {}), ...opened };
   } catch (error) {
     return { ...opened, ...whyNot(error) };

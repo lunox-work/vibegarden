@@ -121,6 +121,26 @@ test("five are picked: the newest with a version to open and a page of the journ
   assert.deepEqual(Object.keys(api.comparisons.pages.theirs), ["member"]);
 });
 
+test("a signed-in journey the person asked a copy for is compared beforehand too, after Visitor's, on the pages its demo login opened", async (t) => {
+  const { repo, entry } = await site(t, { "src/main.js": main("Old", false) }, { "src/main.js": main("New", false) });
+  const out = await tempFolder(t, "ahead-signed-in", {});
+  // Member's /account opened with a demo login (pending, with its sketch);
+  // /orders never opened, so no change on it alone is picked
+  const sketched = (path) => ({ type: "page", role: "member", path, status: "pending", reason: null, evidence: [], sketch: { screenshot: "shots/s.jpg", at: "2026-01-01T00:00:00.000Z" } });
+  const graph = { roles: [{ name: "guest" }, { name: "member" }], nodes: [...pagesFor("guest", "/"), sketched("/account"), unseen("member", "/orders")] };
+  const mine = { ...entry, id: "mine", byPage: { "/account": [] } }, never = { ...entry, id: "never", byPage: { "/orders": [] } };
+  let asked = [];
+  const api = createVisualHistory({ repo, out, history: async () => ({ changes: [mine, never] }), signedInAhead: () => asked, ways: () => [] });
+  t.after(() => api.close());
+  await api.prefetch({ graph, changes: [mine, never], role: "guest", full: true });
+  assert.deepEqual(api.comparisons.pages, {}, "not unasked: Visitor has no page of these changes");
+  asked = ["member"];
+  await api.prefetch({ graph, changes: [mine, never], role: "guest", full: true });
+  assert.deepEqual(Object.keys(api.comparisons.pages), ["mine"]);
+  assert.deepEqual(Object.keys(api.comparisons.pages.mine), ["member"]);
+  assert.deepEqual(api.comparisons.prefetch, { mine: { state: "done", why: null } });
+});
+
 test("asked again while it runs, it goes on with the new list after the change in hand", async (t) => {
   const { repo, entry } = await site(t, { "src/main.js": main("Old", false) }, { "src/main.js": main("New", false) });
   const out = await tempFolder(t, "ahead-again", {}), graph = { roles: [{ name: "guest" }], nodes: pagesFor("guest", "/", "/orders") };
