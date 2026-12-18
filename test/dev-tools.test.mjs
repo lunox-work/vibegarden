@@ -276,8 +276,8 @@ test("a reset of all or of the history compares the newest changes again, and th
   t.after(() => removeFolder(root));
   const token = /"devTools":\{"url":"[^"]+","token":"([0-9a-f]+)"/.exec(await (await fetch(url)).text())[1];
   const ask = async (action, method = "GET") => (await fetch(`${url}dev/${action}`, { method, headers: { "x-vibegarden-dev": token } })).json();
-  const GOING = "Comparing the newest changes of Visitor’s journey.";
-  const ENDED = "The newest changes of Visitor’s journey are looked at. Any other comparison is made when its page is opened.";
+  const GOING = "Comparing the newest changes in every journey.";
+  const ENDED = "The newest changes are looked at. Older ones are compared as the list is read back.";
   // Asked more often than `from` times, and as often as it will be: once
   // with the newest changes and once more when the whole history says
   // something else, so the count is taken when the history is read
@@ -332,13 +332,12 @@ test("a reset during a picture pass empties the list of changes, and its rows co
   t.after(() => removeFolder(root));
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   await page.goto(url);
-  // The app's two commits, in their words, though the pass is held and no
-  // comparison has been made: never a grey shape
-  const row = "#changesList .change", rows = () => page.locator(row).count();
-  const labels = () => page.locator(`${row} .change-label`).allInnerTexts();
-  await page.waitForFunction(() => document.querySelectorAll("#changesList .change").length === 2, null, { timeout: 15000 });
-  assert.deepEqual(await labels(), ["Start", "Change pricing"]);
-  assert.equal(await page.locator("#changesList :is(.coming, .change-coming)").count(), 0);
+  // The app's two commits, though the pass is held and no comparison has been
+  // made: their places in grey, the newest at the foot, until they are looked at
+  const row = "#changesList > li[data-id]", rows = () => page.locator(row).count();
+  const ids = () => page.locator(row).evaluateAll((all) => all.map((li) => li.className));
+  await page.waitForFunction(() => document.querySelectorAll("#changesList > li[data-id]").length === 2, null, { timeout: 15000 });
+  assert.deepEqual(await ids(), ["change-coming", "change-coming"]);
   for (let i = 0; i < 200 && !pass; i++) await new Promise((r) => setTimeout(r, 10));
   const reset = garden.reset({ kind: "all", clean: () => new Promise((end) => { clean = end; }) });
   await page.locator(".stage.dev-blank").waitFor();
@@ -350,8 +349,8 @@ test("a reset during a picture pass empties the list of changes, and its rows co
   assert.equal(await rows(), 0);
   clean();
   await reset;
-  await page.waitForFunction(() => document.querySelectorAll("#changesList .change").length === 2, null, { timeout: 15000 });
-  assert.deepEqual(await labels(), ["Start", "Change pricing"]);
+  await page.waitForFunction(() => document.querySelectorAll("#changesList > li[data-id]").length === 2, null, { timeout: 15000 });
+  assert.deepEqual(await ids(), ["change-coming", "change-coming"]);
   // Past a phone the list is the shell's column, open through the reset
   assert.equal(await page.locator("#changesPanel").evaluate((p) => p.classList.contains("open")), true);
 });

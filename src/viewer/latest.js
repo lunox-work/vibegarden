@@ -8,10 +8,10 @@
 const SEEN_KEY = "vibegarden:changes-seen";
 let seenChange = null;
 try { seenChange = localStorage.getItem(SEEN_KEY); } catch {}
-// The newest change, whether or not a page of it opens; and the newest that
-// can be opened, it alone where no newer one changed how a page looks, as far
-// as is known: today's picture is what that one left
-const lastListed = () => listedChanges()[0] ?? null;
+// The newest change with something to open, none on its way; and the newest
+// that can be opened, it alone where no newer one changed how a page looks,
+// as far as is known: today's picture is what that one left
+const lastListed = () => settledChanges().find((c) => openPages(c).length || changedLogic(c) === "open" || changedRules(c).length || c.kind === "prompt") ?? null;
 const newestOpen = () => { const c = allChanges().find((x) => changedPages(x).some((path) => !["same", "gone"].includes(changedPageState(x, path)) && !ruledPage(x, path))); return c && openPages(c).length ? c : null; };
 function markChangesSeen() {
   const c = lastListed();
@@ -22,7 +22,7 @@ function markChangesSeen() {
 // How many changes came in since the last one seen. None to count from (a
 // first visit, another app on this address): the newest alone is new
 function newChanges() {
-  const list = listedChanges();
+  const list = settledChanges();
   const at = list.findIndex((c) => c.id === seenChange);
   return at < 0 ? Math.min(1, list.length) : at;
 }

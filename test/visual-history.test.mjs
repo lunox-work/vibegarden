@@ -322,50 +322,53 @@ test("a changed page its app's own server keeps shut offers a demo login as well
 const readyBut = (changes, roles, { unseen = [], none = [], going = false } = {}) => ({ going, pages: Object.fromEntries(changes.filter((c) => !unseen.includes(c.id)).map((c) => [c.id,
   Object.fromEntries(roles.map((r) => [r.name, Object.fromEntries([...(c.pages ?? []), ...(c.pagesBehind ?? [])].filter((p) => !unseen.includes(`${c.id} ${p}`)).map((p) => [p, none.includes(c.id) ? "none" : "ready"]))]))])) });
 
-test("Changes lists every change at once, a button for each page before the host has looked, and what the host finds changes them in place", async (t) => {
-  const { changes, roles } = withChanges(sampleGraph()), paged = changes.filter((c) => c.pages?.length).map((c) => c.id);
-  const { page } = await viewer(t, () => shown, { going: false, pages: {} });
-  const say = (how) => page.evaluate((comparisons) => vibegardenTest.receive({ stage: null, notice: null, comparisons }), readyBut(changes, roles, how));
+test("Changes shows a change in grey while the host still means to look at it, in place once it has something to show, and leaves out one with nothing", async (t) => {
+  const { changes, roles } = withChanges(sampleGraph()), commits = changes.filter((c) => c.kind === "commit"), paged = commits.filter((c) => c.pages?.length).map((c) => c.id);
+  const bare = commits.filter((c) => !c.pages?.length).map((c) => c.id), planned = commits.map((c) => c.id);
+  const { page } = await viewer(t, () => shown, { going: true, pages: {}, planned });
+  const say = (how, more = {}) => page.evaluate((comparisons) => vibegardenTest.receive({ stage: null, notice: null, comparisons }), { ...readyBut(changes, roles, how), ...more });
   const rows = () => page.locator("#changesList .change").evaluateAll((all) => all.map((li) => li.dataset.id));
+  const grey = () => page.locator("#changesList .change-coming").evaluateAll((all) => all.map((li) => li.dataset.id));
   const buttons = (id) => page.locator(`#changesList .change[data-id="${id}"] button.change-chip:not(.change-more)`).count();
-  const every = changes.map((c) => c.id).reverse();
-  // Nothing looked at yet: every change in its words, every page a button,
-  // and no grey shape in place of either
-  assert.deepEqual(await rows(), every);
-  assert.equal(await page.locator("#changesList :is(.coming, .change-coming)").count(), 0);
+  const prompts = changes.filter((c) => c.kind === "prompt").map((c) => c.id).reverse();
+  // Nothing looked at yet: the prompts, the person's own words, and the
+  // commits' places in grey, three of them, with nothing to press
+  assert.deepEqual(await rows(), prompts);
+  assert.equal((await grey()).length, 3);
+  assert.equal(await page.locator("#changesList .change-coming button").count(), 0);
+  // The newest two commits are in: real rows where their grey stood
+  await say({ unseen: paged.slice(2) }, { going: true, planned: planned.filter((id) => !paged.slice(0, 2).includes(id)) });
+  for (const id of paged.slice(0, 2)) assert.ok(await buttons(id) > 0, id);
+  assert.ok(!(await grey()).some((id) => paged.slice(0, 2).includes(id)));
+  // All looked at: every commit with a page that opens, none in grey, and
+  // one that changed no page is left out
+  await say({}, { going: false });
+  assert.deepEqual(await grey(), []);
   for (const id of paged) assert.ok(await buttons(id) > 0, id);
+  for (const id of bare) assert.equal(await page.locator(`#changesList .change[data-id="${id}"]`).count(), 0, id);
   assert.equal(await page.locator("#changesHint").innerText(), "Click a page to see it before and after.");
-  assert.equal(await page.locator("#changesOlder").isVisible(), false);
-  const scroller = page.locator("#changesPanel .panel-body"), gap = () => scroller.evaluate((s) => Math.round(s.scrollHeight - s.scrollTop - s.clientHeight));
-  await page.waitForTimeout(100);
-  assert.ok(await gap() <= 1, "at the newest");
-  // The newest two are in: the same rows
-  await say({ unseen: paged.slice(2) });
-  assert.deepEqual(await rows(), every);
-  // Read from the top: what the host finds next moves nothing that is read
+  // Read from the top: one with no before and after leaves, and what is read stays
+  const scroller = page.locator("#changesPanel .panel-body");
   await scroller.evaluate((s) => { s.scrollTop = 0; });
   await page.waitForTimeout(50);
-  const inView = () => page.evaluate(() => { const top = document.querySelector("#changesPanel .panel-body").getBoundingClientRect().top; const li = [...document.querySelectorAll("#changesList .change")].find((x) => x.getBoundingClientRect().bottom > top); return [li.dataset.id, li.getBoundingClientRect().top]; });
-  const topOf = (id) => page.evaluate((id) => [...document.querySelectorAll("#changesList .change")].find((li) => li.dataset.id === id).getBoundingClientRect().top, id);
-  // One with no before and after stays listed: its page is named, with nothing to press
-  const [read, before] = await inView();
-  await say({ none: [paged[3]] });
-  assert.ok(Math.abs(await topOf(read) - before) < 2, "what is read stays");
-  assert.deepEqual(await rows(), every);
-  assert.equal(await buttons(paged[3]), 0);
-  assert.ok(await page.locator(`#changesList .change[data-id="${paged[3]}"] span.change-chip`).count() > 0);
+  await say({ none: [paged[3]] }, { going: false });
+  assert.equal(await page.locator(`#changesList .change[data-id="${paged[3]}"]`).count(), 0);
   assert.equal(await page.locator(".coming").count(), 0);
 });
 
-test("a changed page the host hasn't looked at is a button, and its before and after is made as it is opened", async (t) => {
+test("a changed page the host hasn't settled is grey in its change and a button once it has; where the host compares nothing beforehand it is a button, made as it is opened", async (t) => {
   const { changes, roles } = withChanges(sampleGraph()), pagesOf = (c) => [...new Set([...(c.pages ?? []), ...(c.pagesBehind ?? [])])];
   const two = changes.find((c) => pagesOf(c).length > 1), path = pagesOf(two)[0];
-  const { page, asked } = await viewer(t, () => shown, readyBut(changes, roles, { unseen: [`${two.id} ${path}`] }));
+  const { page, asked } = await viewer(t, () => shown, { ...readyBut(changes, roles, { unseen: [`${two.id} ${path}`] }), planned: [two.id] });
   if (!(await page.locator("#changesPanel").evaluate((p) => p.classList.contains("open")))) await page.locator("#changesToggle").click();
   const row = page.locator(`#changesList .change[data-id="${two.id}"]`), its = row.locator(`button.change-chip[title$=": ${path}"]`);
   await row.locator(".change-head").click();
+  assert.equal(await row.locator(".coming-chip").count(), 1, "its place in grey");
+  assert.equal(await row.locator("button.change-chip").count(), pagesOf(two).length - 1);
+  // The host compares nothing beforehand: a button, compared as it is opened
+  await page.evaluate((comparisons) => vibegardenTest.receive({ stage: null, notice: null, comparisons }), { ...readyBut(changes, roles, { unseen: [`${two.id} ${path}`] }), asOpened: true });
+  await its.waitFor();
   assert.equal(await row.locator(".coming-chip").count(), 0);
-  assert.equal(await row.locator("button.change-chip").count(), pagesOf(two).length, "each of its pages, looked at or not");
   assert.equal(asked.visual, 0, "nothing is compared until it is asked for");
   await its.click();
   await page.locator(".changed-side iframe").first().waitFor();
@@ -458,9 +461,9 @@ test("a long page shows whole, beside the other, and opens at the first place it
   assert.ok(mark.y > pane.y && mark.y + mark.height < pane.y + pane.height, "in view");
 });
 
-test("the last change's message is the newest change's at once, whatever the host has found of it", async (t) => {
+test("the last change's message names the newest change's pages once the host has them, and a prompt's own words where it has none", async (t) => {
   const { changes, roles } = withChanges(sampleGraph()), paged = changes.filter((c) => c.pages?.length).map((c) => c.id);
-  const { page } = await viewer(t, () => shown, { going: false, pages: {} });
+  const { page } = await viewer(t, () => shown, readyBut(changes, roles));
   // The message stands under a closed Changes button, on a phone: past one,
   // Changes is the column, folded away from the bar (shell.js)
   await page.setViewportSize({ width: 390, height: 844 });

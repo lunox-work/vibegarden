@@ -99,12 +99,14 @@ function clearChanges() {
   renderChanges({ fly: false, place: false });
 }
 
-// Every change is listed, whether or not it has something to open: a
-// question, a dependency bump and a change that looks the same are there in
-// their words
+// A change is listed once it has something to show, and as a grey shape
+// while it still may (changeState, ready.js): a question always, a dependency
+// bump or a change that looks the same never, once the host has looked
 const changedPages = (c) => [...new Set([...(c.pages ?? []), ...(c.pagesBehind ?? []), ...Object.values(compared?.pages[c.id] ?? {}).flatMap((at) => Object.keys(at))])];
 // None while a reset waits for its first graph: the ones here went with it
-const listedChanges = () => (devWantsGraph() ? [] : allChanges());
+const listedChanges = () => (devWantsGraph() ? [] : allChanges().filter(changeState));
+// Those that are there to read, none of them on its way
+const settledChanges = () => listedChanges().filter((c) => !changeComing(c));
 
 // ---- As they come in ----
 // The newest, from the stream (receive, live.js) or asked for again. The rows
@@ -112,7 +114,7 @@ const listedChanges = () => (devWantsGraph() ? [] : allChanges());
 // read again quietly and swapped in. A message never opens or closes the
 // panel, and never moves the camera
 const CHANGES_PAGE = 100;
-const CHANGES_WORDS = { reading: "Reading the app’s history…", loading: "Loading history…", late: "That took too long. Try again.", again: "Try again" };
+const CHANGES_WORDS = { reading: "Reading the app’s history…", ready: "Getting your latest changes ready…", loading: "Loading history…", late: "That took too long. Try again.", again: "Try again" };
 const askChanges = (query = null) => askJson(`${LIVE.changesUrl}${query ? `?${new URLSearchParams(query)}` : ""}`, { cache: "no-store" }, LIVE?.waits?.changes ?? 20000);
 // shell: the garden is on a graph with no pages (it has just started, or
 // started again) and has read nothing yet: a list with nothing in it then is
@@ -331,17 +333,17 @@ function renderChanges({ fly = true, place = true } = {}) {
   const here = changesPage();
   const list = (changeLogic ? entries.filter((c) => c.logic?.some((item) => item.id === changeLogic)) : entries).filter((c) => !here || shownPages(c).includes(here));
   changesDay = dayOf(Date.now());
-  const soFar = list.slice(0, changesShown);
-  const keyOf = (c) => `${c.id}|${c.at}|${c.label ?? c.text}|${c.landed ?? ""}|${c.uncommitted ?? ""}|${c.pages ?? ""}|${c.pagesBehind ?? ""}|${c.logic?.map((item) => item.key) ?? ""}|${changedPages(c).map((path) => `${changedPageState(c, path)} ${changedKind(c, path)} ${pageForChange(path)?.label} ${changedPageState(c, path) === "none" ? noneWhy(c, path) : ""}`)}|${changedLogic(c)}|${JSON.stringify([changeSaid(c), changedRules(c)])}`;
+  const { rows: soFar, older: moreComing } = changesSoFar(list.slice(0, changesShown));
+  const keyOf = (c) => changeComing(c) ? `${c.id}|coming` : `${c.id}|${c.at}|${c.label ?? c.text}|${c.landed ?? ""}|${c.uncommitted ?? ""}|${c.pages ?? ""}|${c.pagesBehind ?? ""}|${c.logic?.map((item) => item.key) ?? ""}|${changedPages(c).map((path) => `${changedPageState(c, path)} ${changedKind(c, path)} ${pageForChange(path)?.label} ${changedPageState(c, path) === "none" ? noneWhy(c, path) : ""}`)}|${changedLogic(c)}|${JSON.stringify([changeSaid(c), changedRules(c)])}`;
   const keys = new Map(soFar.map((c) => [c, keyOf(c)]));
-  const key = [changesDay, changeLogic, here ?? "", awaitsChanges(), ...keys.values()].join("\n");
+  const key = [changesDay, changeLogic, here ?? "", awaitsChanges(), moreComing, ...keys.values()].join("\n");
   const moved = here !== changesHere;
   changesHere = here;
   if (key !== changesKey) {
     changesKey = key;
     // A card stays open while the list is filtered to a page it isn't on: back on the app's list it is as it was left
     if (!here && !list.some((c) => c.id === changeOpen)) changeOpen = null;
-    $("changesHint").textContent = awaitsChanges() ? CHANGES_WORDS.reading : !soFar.length ? "" : LIVE?.visual ? "Click a page to see it before and after." : "Click a page to open it.";
+    $("changesHint").textContent = awaitsChanges() ? CHANGES_WORDS.reading : !soFar.length ? "" : soFar.every(changeComing) ? CHANGES_WORDS.ready : LIVE?.visual ? "Click a page to see it before and after." : "Click a page to open it.";
     const rows = [], last = newestOpen();
     // A row that says the same stays the one on screen, with what is open
     // or in focus in it
@@ -353,7 +355,11 @@ function renderChanges({ fly = true, place = true } = {}) {
       rows.push(next.li);
     };
     let day = null, before = null, due = "";
+    // Still being read: the place of the newest, in grey
+    if (awaitsChanges()) for (let i = 0; i < COMING_ROWS; i++) row(`coming:${i}`, "", () => comingRow(`coming:${i}`, i % 2 === 0));
     for (const c of [...soFar].reverse()) {
+      // On its way: its shape in grey, and the day waits for the next
+      if (changeComing(c)) { row(c.id, "coming", () => comingRow(c.id, c.kind === "prompt")); continue; }
       // A new day: its first change names its maker again, with the day beside the name
       if (dayOf(c.at) !== day) {
         day = dayOf(c.at);
@@ -365,6 +371,8 @@ function renderChanges({ fly = true, place = true } = {}) {
       due = "";
       row(c.id, `${keys.get(c)}|${follows}|${c === last}|${on}|${here ?? ""}`, () => {
         const li = el("li", "change");
+        // Here in grey a moment ago: it comes in
+        li.classList.toggle("arrived", was.get(c.id)?.says === "coming");
         li.dataset.day = on;
         li.classList.toggle("follows", follows);
         li.classList.toggle("last", c === last);
@@ -470,6 +478,12 @@ const CHIP_KIND = { new: "New", gone: "Removed" };
 const SPLIT = '<svg viewBox="0 0 16 12" aria-hidden="true"><rect x=".75" y=".75" width="14.5" height="10.5" rx="2"/><path d="M8 .75h5.25a2 2 0 0 1 2 2v6.5a2 2 0 0 1-2 2H8z"/></svg>';
 function pageChip(c, path) {
   const n = changedNode(c, path), state = changedPageState(c, path);
+  // Its before and after on its way: the room its button will take, in grey
+  if (state === "coming") {
+    const chip = comingBar("coming-chip", `${64 + (hash(path) % 40)}px`);
+    chip.setAttribute("aria-hidden", "true");
+    return chip;
+  }
   const chip = el(state === "open" ? "button" : "span", "change-chip");
   const name = el("span", "change-chip-name", n?.label ?? path);
   // A page since removed, or renamed, or one with no before and after:
@@ -495,8 +509,8 @@ function pageChip(c, path) {
   return chip;
 }
 function pageChips(c, open) {
-  // Those that are only named after those that open
-  const named = (path) => Number(changedPageState(c, path) !== "open");
+  // Those that are only named, then those on their way, after those that open
+  const named = (path) => ({ open: 0, coming: 2 })[changedPageState(c, path)] ?? 1;
   // Where the pages only say what they all do, one of them stands for it
   const own = new Set(ownPages(c)), first = (path) => Number(!own.has(path)), box = el("div", "change-chips");
   // Beside an open page, that page's button first
@@ -573,10 +587,12 @@ function fillChange(li, c) {
   // One whose only change is in a rule no page reaches has no button. One no
   // page of which opens, and an example that comes out otherwise: Behaviour
   const chips = shownPages(c).length ? pageChips(c, open) : el("div", "change-chips");
-  if (!openPages(c).length && changedLogic(c)) chips.prepend(logicChip(c));
+  if (!openPages(c).length && changedLogic(c) === "open") chips.prepend(logicChip(c));
   // Nothing of it is on a page: said, where its buttons would be (the head
   // says so to a screen reader)
   else if (!changedPages(c).length) { const none = el("span", "change-none", "No pages changed"); none.setAttribute("aria-hidden", "true"); chips.append(none); }
+  // A prompt whose pages all look the same: listed all the same, and said
+  else if (!shownPages(c).length && !changedLogic(c) && !changedRules(c).length) chips.append(el("span", "change-none", "No visible changes"));
   foot.append(chips, changeTime(c));
   if (!prompt) card.append(head);
   const said = open ? null : saidAtRest(c);

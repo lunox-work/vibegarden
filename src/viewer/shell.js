@@ -67,7 +67,7 @@ let timelineDrawn = null;
 function renderTimeline() {
   if (!timelineOpen()) return;
   const page = timelineOfPage(), list = $("timelineList");
-  const changes = page ? page.data.changes : [...listedChanges()].sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+  const changes = page ? storyChanges(page.data.changes).filter((c) => storyState(c) !== "coming") : [...settledChanges()].sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
   $("timelineTitle").textContent = page ? SHELL_WORDS.timelineOf(replay.target.label ?? page.path) : SHELL_WORDS.timeline;
   const key = JSON.stringify([page?.path ?? null, dayOf(Date.now()), changes.map((c) => [c.id, c.at, page ? storyState(c) : openPages(c).length])]);
   if (key !== timelineDrawn) {

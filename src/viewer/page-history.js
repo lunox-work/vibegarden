@@ -145,6 +145,16 @@ function storyWhere(c) {
   if (files.length) return c.labelFrom === "files" ? null : `in ${namesOf(files)}`;
   return parts.length ? `in the ${parts[0].name} ${parts[0].kind === "table" ? "table" : "function"}` : null;
 }
+// The page's changes to draw, oldest first, as Changes has them: those with
+// something to show, and back from the newest to the first few on their way.
+// Where it was made stays, at the top; and a prompt, the person's own words
+function storyChanges(changes) {
+  const made = historyShown?.data.created ? changes[0] : null;
+  const shown = changes.filter((c) => c === made || c.kind === "prompt" || storyState(c) !== null);
+  let coming = 0;
+  const newest = [...shown].reverse(), end = newest.findIndex((c) => c !== made && storyState(c) === "coming" && ++coming > COMING_ROWS);
+  return (end < 0 ? newest : newest.slice(0, end)).reverse();
+}
 // The row's one item: a button, unless the host found nothing to show before
 // and after (ready.js): then words alone
 function storyItem(c) {
@@ -157,6 +167,8 @@ function storyItem(c) {
 // card in Changes has them. Before and after is the mark its page buttons have
 function storyChange(li, c) {
   const made = historyShown.data.created && c === historyShown.data.changes[0], prompt = c.kind === "prompt";
+  // On its way: its shape in grey (ready.js)
+  if (!made && storyState(c) === "coming") return comingRow(c.id, prompt);
   li.classList.add("story-row");
   li.classList.toggle("prompt", prompt);
   li.dataset.id = c.id;
@@ -189,6 +201,14 @@ function timelineWanted() {
 }
 function storyNode(c) {
   const first = c === historyShown.data.changes[0], made = first && historyShown.data.created;
+  // On its way: its place on the stem, in grey
+  if (!made && storyState(c) === "coming") {
+    const li = el("li", "story-node story-coming"), item = el("div", "story-item still"), dot = el("span", "story-dot"), h = hash(c.id);
+    li.setAttribute("aria-hidden", "true");
+    item.append(dot, comingBar("coming-line", `${58 + (h % 30)}%`), comingBar("coming-line", `${30 + (h % 22)}%`));
+    li.append(item);
+    return li;
+  }
   const li = el("li", "story-row story-node"), { item } = storyItem(c), dot = el("span", "story-dot"), meta = el("span", "story-meta");
   li.classList.toggle("prompt", c.kind === "prompt");
   dot.setAttribute("aria-hidden", "true");
@@ -267,16 +287,17 @@ function liveRow() {
   return row;
 }
 function drawHistory(fresh, { follow = true } = {}) {
-  const { path, data } = historyShown, { changes } = data, list = $("historyList"), since = $("historySince"), timeline = timelineWanted();
+  const { path, data } = historyShown, changes = storyChanges(data.changes), list = $("historyList"), since = $("historySince"), timeline = timelineWanted();
   const key = JSON.stringify([path, timeline, data.created, dayOf(Date.now()), changes.map((c) => [c.id, c.at, c.uncommitted, storyState(c)])]);
   if (key !== historyDrawn) {
     if (!changes.length) sayHistory(replay?.target.removed ? HISTORY_WORDS.gone : HISTORY_WORDS.none);
     else {
       $("historyHint").textContent = HISTORY_WORDS.hint();
       $("historyBar").hidden = false;
-      since.disabled = changes.length < 2;
-      const day = new Date(changes[0].at).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
-      since.firstElementChild.textContent = HISTORY_WORDS.since(day, changes.length - 1, data.created);
+      // The page's whole history, those left out included
+      since.disabled = data.changes.length < 2;
+      const day = new Date(data.changes[0].at).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
+      since.firstElementChild.textContent = HISTORY_WORDS.since(day, data.changes.length - 1, data.created);
       list.classList.toggle("long", changes.length > 300);
       list.replaceChildren(...(timeline ? storyNodes(changes) : chatRows(changes, storyChange)));
       $("historyLive").replaceChildren(liveRow());
