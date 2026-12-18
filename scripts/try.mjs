@@ -161,11 +161,12 @@ run("git", ["checkout", "--quiet", "--detach", labConfig.pin], { quiet: true });
 // Builders install with bun, which doesn't hold to peer ranges; the binaries
 // the app needs come as optional packages, so no install script runs
 // A lockfile out of step with package.json (or none): npm install from what
-// it has, saving nothing, as the lab does (scripts/lab.mjs)
+// it has, saving nothing, as the lab does (scripts/lab.mjs). npm wraps its
+// "no lockfile" message across two lines, each starting "npm error"
 {
   const flags = ["--ignore-scripts", "--legacy-peer-deps", "--no-audit", "--no-fund", "--loglevel=error"];
   const ci = spawnSync("npm", ["ci", ...flags], { cwd: app, env: cleanEnv, stdio: ["ignore", "inherit", "pipe"], encoding: "utf8" });
-  if (ci.status !== 0 && /in sync|package-lock\.json or npm-shrinkwrap/.test(ci.stderr ?? "")) {
+  if (ci.status !== 0 && /in sync|package-lock\.json or\s+(npm error\s+)?npm-shrinkwrap/.test(ci.stderr ?? "")) {
     console.log("The lockfile is out of step with package.json: installing with npm install, nothing saved…");
     run("npm", ["install", "--no-save", ...flags]);
   } else {
