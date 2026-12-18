@@ -5,11 +5,13 @@
 // of a single journey), opens it, in one scene:
 // - the bed turns the short way round until the stone is in front, and in
 //   a garden the lens turns with it, so the lawn and the people go round
-//   as one. The tree burrows into the ground where it stands, soil
+//   as one. The tree burrows into the ground where it stands, growing
+//   back into a smaller tree as it goes, soil
 //   thrown up round its foot, and the rest of the garden shrinks with it
 //   as the camera flies down onto the stone and the lawn contracts round
 //   it. The stone's seedlings sink into the soil each in a little burst,
-//   and their young trees push up out of the ground in a fenced plot;
+//   and their young trees push up out of the ground in a fenced plot,
+//   growing as they come;
 // - then their pages get nodes and labels: each grown sapling is a tree
 //   like any other.
 // Esc, f, the trail, a wheel out past it or a click off the saplings go
