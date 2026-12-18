@@ -24,6 +24,7 @@ import { gzipSync } from "node:zlib";
 import { init as realInit, installCommand, readsAsBefore, DOCUMENT_BUBBLE, NEXT_BUBBLE_IMPORT, nextBubbleElement, nextDocument, olderVersion, packageManager, vibegardenIn, withNextBubble, withNextExternal, withVitePlugin } from "../src/init.mjs";
 import { fileURLToPath } from "node:url";
 import { putFiles, tempFolder, tempHome } from "./fixtures/folder.mjs";
+import { oldShape } from "./fixtures/old-shape.mjs";
 
 // ---------- Helpers -------------------------------------------------------------------------------
 const folder = (t, files) => tempFolder(t, "host", files);
@@ -93,7 +94,7 @@ function events(url) {
     close: () => req.destroy(),
   };
 }
-const pagePaths = (graph) => [...new Set(graph.nodes.filter((n) => n.type === "page").map((n) => n.path))].sort();
+const pagePaths = (graph) => [...new Set(oldShape(graph).nodes.filter((n) => n.type === "page").map((n) => n.path))].sort();
 
 // ---------- Only this machine ---------------------------------------------------------------------
 test("only loopback addresses and localhost names are answered", () => {
@@ -112,7 +113,7 @@ test("the host hears the app's files by where they are in the app, whatever its 
   const host = createHost({ repo: root, out: join(outer, "out-heard"), batchMs: 10 });
   t.after(() => host.close());
   await host.garden.start();
-  const pages = () => host.garden.graph.nodes.filter((n) => n.type === "page").map((n) => n.path).sort();
+  const pages = () => oldShape(host.garden.graph).nodes.filter((n) => n.type === "page").map((n) => n.path).sort();
   const heard = async (file) => {
     await putFiles(root, { [file]: page });
     host.changed(join(root, file));

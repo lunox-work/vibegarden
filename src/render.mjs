@@ -64,7 +64,7 @@ const PARTS = [
 // Modules the CLI and the viewer share, inlined in their own scope so their
 // helpers never meet the viewer's; only these names come out
 const SHARED = ["journeys.mjs", "pages.mjs", "notes.mjs"];
-const SHARED_NAMES = ["pageNodes", "everyView", "pagesOf", "pageIn", "pageById", "linkViews", "roleLabel", "roleUser", "roleState", "journeyOrder", "promptContext", "NOTE_LIMIT", "NOTE_TEXT", "cleanElements", "cleanNote", "partLabel", "codePlace", "notesPrompt"];
+const SHARED_NAMES = ["pageNodes", "everyView", "pagesOf", "pageIn", "pageById", "viewId", "nodeOf", "linkViews", "copyOf", "roleLabel", "roleUser", "roleState", "journeyOrder", "promptContext", "NOTE_LIMIT", "NOTE_TEXT", "cleanElements", "cleanNote", "partLabel", "codePlace", "notesPrompt"];
 function sharedScript() {
   const code = SHARED.map((f) => readFileSync(new URL(`./${f}`, import.meta.url), "utf8").replace(/^import .*$/gm, "").replace(/^export /gm, "")).join("\n");
   return `const { ${SHARED_NAMES.join(", ")} } = (() => {\n${code}\nreturn { ${SHARED_NAMES.join(", ")} };\n})();`;

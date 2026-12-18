@@ -45,7 +45,7 @@ const onScreen = () => reshapeFx?.last ?? model;
 function sameIds(from, to) {
   if (!from || from.empty || !to || to.empty) return from;
   const id = new Map(to.all.map((p) => [p.path, p.id])), of = (p) => id.get(p.path) ?? p.id;
-  return { ...from, orig: from.orig ?? from, info: new Map([...from.info.values()].map((n) => [of(n.page), { ...n, page: { ...n.page, id: of(n.page) }, parent: n.parent ? { ...n.parent, id: of(n.parent) } : null }])) };
+  return { ...from, orig: from.orig ?? from, info: new Map([...from.info.values()].map((n) => [of(n.page), { ...n, page: of(n.page) === n.page.id ? n.page : copyOf(n.page, { id: of(n.page) }), parent: n.parent ? { ...n.parent, id: of(n.parent) } : null }])) };
 }
 
 // Move from tree `from` into the model now in place: another view of the
@@ -146,7 +146,7 @@ function blendFrame(fx, now) {
   for (const [id, a] of fx.from.info) {
     if (fx.to.info.has(id) || !a.parent) continue;
     const pb = anchorIn(fx.to, fx.from, id);
-    shape.extra.push({ ...a.page, ghost: true });
+    shape.extra.push(copyOf(a.page, { ghost: true }));
     shape.pos.set(id, { x: lerp(a.pos.x, pb.x, e), y: lerp(a.pos.y, pb.y, e) });
     shape.weight.set(id, lerp(a.weight, 0, e));
     shape.theta.set(id, a.theta);

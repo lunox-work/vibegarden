@@ -17,6 +17,7 @@ import { PICTURES_FILE, takePictures } from "../src/pictures.mjs";
 import { forgetSignins } from "../src/signin.mjs";
 import { NO_LOG, createWorkLog } from "../src/work-log.mjs";
 import { removeFolder } from "./fixtures/folder.mjs";
+import { oldShape } from "./fixtures/old-shape.mjs";
 
 function fakeBrowser(calls) {
   return async ({ targets, out, onPicture, onProgress }) => {
@@ -170,7 +171,7 @@ test("a reset grows the garden from nothing on a new timeline; the clean step ru
   assert.ok(seen.some((s) => !s.graph && s.stage === "Reading the code…"), "an empty snapshot while the code is read again");
   assert.deepEqual(calls, [["/", "/pricing"], ["/", "/pricing"]], "every page pictured again");
   assert.ok(existsSync(join(out, PICTURES_FILE)));
-  assert.equal(g.graph.nodes.filter((n) => n.type === "page" && n.status === "observed").length, 2);
+  assert.equal(oldShape(g.graph).nodes.filter((n) => n.type === "page" && n.status === "observed").length, 2);
 });
 
 // What was saved before a reset, by what it is: each a file of its own

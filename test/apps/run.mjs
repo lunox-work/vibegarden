@@ -30,6 +30,7 @@ import { PICTURES_FILE, retryable, withParts } from "../../src/pictures.mjs";
 import { roleLabel, roleUser } from "../../src/journeys.mjs";
 import { tempFolder } from "../fixtures/folder.mjs";
 import { typeSignin } from "./site.mjs";
+import { oldShape } from "../fixtures/old-shape.mjs";
 
 const BIN = fileURLToPath(new URL("../../bin/vibegarden.mjs", import.meta.url));
 export const REPORTS = resolve(process.env.VIBEGARDEN_APPS_OUT ?? fileURLToPath(new URL("../../out/apps", import.meta.url)));
@@ -80,7 +81,7 @@ function watchGarden(garden, began = Date.now()) {
         const s = JSON.parse(data);
         if (s.graph) state.graph = s.graph;
         if (s.changes) state.changes = s.changes;
-        if (s.graph?.nodes?.some((n) => n.type === "page")) first("tree");
+        if (oldShape(s.graph).nodes?.some((n) => n.type === "page")) first("tree");
         if (s.changes?.list?.length) first("changes");
         if (fillingOf(s.graph, "guest")?.state === "done") first("visitor");
         if ("stage" in s) state.stage = s.stage;
@@ -95,7 +96,7 @@ function watchGarden(garden, began = Date.now()) {
   return { state, close: () => stop.abort() };
 }
 
-const pagesOf = (graph, role) => graph.nodes.filter((n) => n.type === "page" && n.role === role);
+const pagesOf = (graph, role) => oldShape(graph).nodes.filter((n) => n.type === "page" && n.role === role);
 // Opened with the journey's own sign-in: a demo login's pages are drawn as
 // observed too, but its evidence says demo, and it is never a sign-in
 // (docs/sign-in-rules.md), so it opens nothing here
@@ -375,7 +376,7 @@ export async function runApp(t, app) {
     rule("No errors in the garden's page", !errors.length, errors.join("; ") || null);
 
     // Every picture is there to see
-    const shots = graph.nodes.filter((n) => n.type === "page" && shotOf(n));
+    const shots = oldShape(graph).nodes.filter((n) => n.type === "page" && shotOf(n));
     const bad = [];
     for (const p of shots) {
       const answer = await fetch(`${garden}/media/${shotOf(p)}`);

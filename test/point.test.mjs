@@ -394,6 +394,6 @@ test("in a live garden with agent actions, Ask an agent sends the notes for revi
   assert.equal(sent[0].action, "prepare");
   assert.equal(sent[0].provider, "claude");
   assert.equal(sent[0].node, undefined);
-  assert.deepEqual(sent[0].notes.map(({ node, size, text, part }) => [node, size, text, part.name, part.file, part.line]), [["p:member:/pricing", "desktop", "Say Start free trial", "Choose Team", "src/components/PlanCard.tsx", 8]]);
+  assert.deepEqual(sent[0].notes.map(({ node, role, size, text, part }) => [node, role, size, text, part.name, part.file, part.line]), [["p:/pricing", "member", "desktop", "Say Start free trial", "Choose Team", "src/components/PlanCard.tsx", 8]]);
   assert.deepEqual(errors, []);
 });

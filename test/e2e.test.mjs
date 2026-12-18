@@ -23,6 +23,7 @@ import { openSignin } from "../src/signin.mjs";
 import { TAKE_HEADER } from "../src/host/take.mjs";
 import { tempFolder } from "./fixtures/folder.mjs";
 import { E2E_PAGES, E2E_PASSWORD, serveE2eApp, typeSignin, writeE2eApp } from "./fixtures/e2e-app.mjs";
+import { oldShape } from "./fixtures/old-shape.mjs";
 
 // The garden's users are in the app's menu, in the bar (src/viewer/shell.js):
 // its row for a journey, once the garden has that journey, opens it
@@ -48,7 +49,7 @@ async function until(what, check, ms = 90000) {
     await new Promise((done) => setTimeout(done, 250));
   }
 }
-const pagesOf = (graph, role) => new Map(graph.nodes.filter((n) => n.type === "page" && n.role === role).map((n) => [n.path, n]));
+const pagesOf = (graph, role) => new Map(oldShape(graph).nodes.filter((n) => n.type === "page" && n.role === role).map((n) => [n.path, n]));
 const pictured = (p) => p?.status === "observed" && !!p.evidence?.some((e) => e.screenshot);
 
 test("a whole run: the command, the live garden's trees, and a sign-in from the tape round Member's tree that opens Dashboard", { timeout: 240000 }, async (t) => {

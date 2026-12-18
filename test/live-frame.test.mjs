@@ -12,6 +12,7 @@ import { join } from "node:path";
 import { launchBrowser } from "../src/browser.mjs";
 import { startProxy } from "../src/host/proxy.mjs";
 import { removeFolder } from "./fixtures/folder.mjs";
+import { oldShape } from "./fixtures/old-shape.mjs";
 
 // Past a phone one button stands for the three sizes: a click on the size
 // shown moves to the next (src/viewer/page.js), so a size is reached by
@@ -65,7 +66,7 @@ test("an open page shows the live app as its journey, at its size, and falls bac
   t.after(() => proxy.close());
   const deadline = Date.now() + 10000;
   while (!proxy.host.garden.graph && Date.now() < deadline) await new Promise((done) => setTimeout(done, 50));
-  const idOf = (role, path) => proxy.host.garden.graph.nodes.find((n) => n.type === "page" && n.role === role && n.path === path)?.id;
+  const idOf = (role, path) => oldShape(proxy.host.garden.graph).nodes.find((n) => n.type === "page" && n.role === role && n.path === path)?.id;
   assert.ok(idOf("guest", "/") && idOf("member", "/"), "both journeys have the home page");
 
   const browser = await launchBrowser({ installs: false });
@@ -188,7 +189,7 @@ test("a page slow to answer, as on a first compile, keeps to its picture after 5
   t.after(() => proxy.close());
   const deadline = Date.now() + 10000;
   while (!proxy.host.garden.graph && Date.now() < deadline) await new Promise((done) => setTimeout(done, 50));
-  const id = proxy.host.garden.graph.nodes.find((n) => n.type === "page" && n.role === "guest" && n.path === "/pricing").id;
+  const id = oldShape(proxy.host.garden.graph).nodes.find((n) => n.type === "page" && n.role === "guest" && n.path === "/pricing").id;
 
   const browser = await launchBrowser({ installs: false });
   t.after(() => browser.close());

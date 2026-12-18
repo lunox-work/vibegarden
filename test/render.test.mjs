@@ -440,7 +440,7 @@ test("person and state switching work on the sitemap and open pages", async (t) 
   assert.equal((await journeyChoice(page)).person, "member");
   await pickJourney(page, "guest");
   await modeIs(page, "replay");
-  assert.equal(await page.locator("#view .frame").getAttribute("data-node"), "p:guest:/pricing");
+  assert.equal(await page.locator("#view .frame").getAttribute("data-node"), "p:/pricing");
   await toSitemap(page);
   await modeIs(page, "tree");
   assert.equal((await journeyChoice(page)).person, "guest");
@@ -2364,7 +2364,7 @@ test("a page the browser opened comes into leaf after the wood grows; a pending 
   await page.evaluate((id) => vibegardenTest.receive({ stage: "Taking pictures of the pages… 1 of 2", picturing: { page: id, done: 1, total: 2 } }), id);
   await page.waitForFunction((id) => vibegardenTest.leafOutline(id) === 1, id, { timeout: 3000 });
   assert.equal(await growth("/pricing/enterprise"), 0, "outlines only while its picture is taken");
-  const next = { ...graph, nodes: graph.nodes.map((n) => (n.id === id ? { ...n, status: "observed", evidence: [...n.evidence, { kind: "browser", url: "http://localhost:5175/pricing/enterprise", screenshot: "shots/member-pricing-enterprise.png" }] } : n)) };
+  const next = { ...graph, nodes: graph.nodes.map((n) => (n.path === "/pricing/enterprise" ? { ...n, status: "observed", evidence: [...n.evidence, { kind: "browser", url: "http://localhost:5175/pricing/enterprise", screenshot: "shots/member-pricing-enterprise.png" }] } : n)) };
   await page.evaluate((g) => vibegardenTest.receive({ stage: null, picturing: null, graph: g }), next);
   await page.waitForFunction((id) => vibegardenTest.leafGrowth(id) === 1 && vibegardenTest.leafOutline(id) === 0, id, { timeout: 4000 });
   assert.deepEqual(errors, []);
@@ -2374,8 +2374,8 @@ test("a page the browser opened comes into leaf after the wood grows; a pending 
 // its name from the code, a hollow node, and a press that opens it on what a
 // page without a picture shows. Nothing says it was opened
 test("a page with no picture yet has its name and opens on a click, as pending, and as opened once its picture is in", async (t) => {
-  const full = sampleGraph({ roles: ["guest"] }), id = full.nodes.find((n) => n.path === "/pricing").id;
-  const waiting = { ...full, nodes: full.nodes.map((n) => (n.id === id ? { ...n, status: "source-only", reason: null, evidence: n.evidence.filter((e) => e.kind !== "browser"), reach: null } : n)) };
+  const full = sampleGraph({ roles: ["guest"] }), was = full.nodes.find((n) => n.path === "/pricing").id, id = was.replace(/^([^:]+):[^:]+:/, "$1:");
+  const waiting = { ...full, nodes: full.nodes.map((n) => (n.id === was ? { ...n, status: "source-only", reason: null, evidence: n.evidence.filter((e) => e.kind !== "browser"), reach: null } : n)) };
   const { page, errors } = await newPage(t, { reducedMotion: "reduce" });
   await page.setContent(renderHtml(waiting, { testHooks: true }));
   await grown(page);
@@ -2418,8 +2418,8 @@ test("a page with no picture yet has its name and opens on a click, as pending, 
 // In a live garden its journey is being pictured: the line says so, not to
 // start a dev server that is running
 test("a page never tried says its picture is coming while a live garden takes its journey's pictures", async (t) => {
-  const full = sampleGraph({ roles: ["guest"] }), id = full.nodes.find((n) => n.path === "/pricing").id;
-  const waiting = { ...full, nodes: full.nodes.map((n) => (n.id === id ? { ...n, status: "source-only", reason: null, evidence: n.evidence.filter((e) => e.kind !== "browser"), reach: null } : n)) };
+  const full = sampleGraph({ roles: ["guest"] }), was = full.nodes.find((n) => n.path === "/pricing").id, id = was.replace(/^([^:]+):[^:]+:/, "$1:");
+  const waiting = { ...full, nodes: full.nodes.map((n) => (n.id === was ? { ...n, status: "source-only", reason: null, evidence: n.evidence.filter((e) => e.kind !== "browser"), reach: null } : n)) };
   const { page, errors } = await newPage(t, { reducedMotion: "reduce" });
   await page.setContent(renderHtml(filled(waiting, { guest: "taking" }), { testHooks: true, live: { mend: { url: "http://garden.test/vibegarden/mend/", token: "tok", header: "x-vibegarden-mend" } } }));
   await grown(page);

@@ -288,13 +288,15 @@ export function applyPictures(graph, pictures, { saved = null, borrowed = null, 
   for (const page of everyView(graph)) {
     const p = shownAs(graph, pictures, page);
     if (!p) continue;
-    const source = page.evidence.filter((e) => e.kind !== "browser");
+    // A journey's view holds its picture alone; where the code has the page
+    // is the page's own (src/pages.mjs)
+    if (Object.hasOwn(page, "evidence")) delete page.evidence;
     if (p.status === "captured" || isSketch(p)) {
-      if (!p.screenshot) { Object.assign(page, { status: p.away || p.landed ? "blocked" : "source-only", reason: p.reason ?? null, evidence: source }); continue; }
+      if (!p.screenshot) { Object.assign(page, { status: p.away || p.landed ? "blocked" : "source-only", reason: p.reason ?? null }); continue; }
       // parts: the files its parts are in, per size; elements, parts an
       // older pictures.json kept inside that couldn't move out
       const { url, screenshot, summary, profiles, outcomes, parts, elements, at } = p;
-      Object.assign(page, { status: "observed", reason: null, evidence: [...source, { kind: "browser", url, screenshot, summary, ...(profiles ? { profiles } : {}), ...(outcomes ? { outcomes } : {}), ...(parts ? { parts } : {}), ...(elements ? { elements } : {}), at, live: true, ...(isSketch(p) ? { demo: true, ...(p.way === "server" ? { appData: true } : {}) } : {}) }] });
+      Object.assign(page, { status: "observed", reason: null, evidence: [{ kind: "browser", url, screenshot, summary, ...(profiles ? { profiles } : {}), ...(outcomes ? { outcomes } : {}), ...(parts ? { parts } : {}), ...(elements ? { elements } : {}), at, live: true, ...(isSketch(p) ? { demo: true, ...(p.way === "server" ? { appData: true } : {}) } : {}) }] });
       // The heading the picture showed is kept beside the page's name
       // (page.heading), which stays the one the code gave it: a name never
       // changes under the person as pictures come in, and a long heading or
@@ -302,9 +304,9 @@ export function applyPictures(graph, pictures, { saved = null, borrowed = null, 
       // doesn't exist showed the same heading (shownAnywhere in screen.mjs),
       // so it says nothing of this page
       if (p.heading && !p.anywhere) page.heading = p.heading;
-    } else if (p.status === "gate") Object.assign(page, { status: "blocked", reason: "Sign-in gate", evidence: source });
-    else if (p.status === "redirected") Object.assign(page, { status: "blocked", reason: `Went to ${p.landed} instead`, evidence: source });
-    else Object.assign(page, { status: "source-only", reason: p.reason ?? null, evidence: source });
+    } else if (p.status === "gate") Object.assign(page, { status: "blocked", reason: "Sign-in gate" });
+    else if (p.status === "redirected") Object.assign(page, { status: "blocked", reason: `Went to ${p.landed} instead` });
+    else Object.assign(page, { status: "source-only", reason: p.reason ?? null });
   }
   if (!graph.baseUrl) {
     const url = [...pictures.values()].find((p) => p.status === "captured" && p.url)?.url;

@@ -1,12 +1,15 @@
-// Builds flow.json: one journey per role, with every page the source scan
-// found in it. A page starts as found in the code; the garden's own pictures
-// (pictures.mjs) mark the ones a browser opened. The viewer picks a display
-// tree from the pages' paths
+// Builds flow.json: one node for each page the source scan found, with
+// each journey's view of it (src/pages.mjs). A view starts as found in the
+// code; the garden's own pictures (pictures.mjs) mark the ones a browser
+// opened. The viewer picks a display tree from the pages' paths
 import { createHash } from "node:crypto";
 import { areaOf, roleLabel, roleState, roleUser } from "./journeys.mjs";
+import { addView } from "./pages.mjs";
 import { paramIn, paramNames, routeMatcher } from "./routes/paths.mjs";
 
-const idFor = (role, path) => `route:${role}:${createHash("sha1").update(path).digest("hex").slice(0, 12)}`;
+// One id for a page, whoever looks at it: a graph before version 2 had
+// route:<journey>:<hash> (pageById in pages.mjs still reads those)
+const idFor = (path) => `route:${createHash("sha1").update(path).digest("hex").slice(0, 12)}`;
 
 // A page's name from its path: / is Home, /settings/billing is Billing,
 // and a pattern is named by what it shows: /projects/:id is Project
@@ -49,18 +52,16 @@ export function buildGraph({ repoName, scan, configRoles = [], out = null, lastC
     const named = { name, kind, user: config?.user ?? scan.roles.find((r) => r.name === name)?.user, label: config?.label };
     return { name, kind, user: roleUser(named), state: roleState(named), label: roleLabel(named), status: "source-only", reason: null };
   });
-  const nodes = [];
-  // A page in an area for one account (/admin) is in that account's
-  // journey alone: no other journey's tree has it, and so no browser opens
-  // it as anyone else
+  // One node for each page; each journey's view of it starts as found in
+  // the code. A page in an area for one account (/admin) is that
+  // account's: every other journey's view says so (not), so no other
+  // journey's tree has it and no browser opens it as anyone else
   const accounts = new Set(roles.filter((r) => r.kind === "account").map((r) => r.name));
-  for (const role of roles) {
-    for (const route of scan.routes) {
-      const area = areaOf(route.path);
-      if (area && accounts.has(area) && area !== role.name) continue;
-      const lastChange = lastChanges?.get(route.path), behind = behindChanges?.get(route.path);
-      nodes.push({ id: idFor(role.name, route.path), role: role.name, type: "page", path: route.path, label: title(route.path), status: "source-only", evidence: route.evidence.map((e) => ({ ...e, kind: "source" })), reason: null, ...(lastChange ? { lastChange } : {}), ...(behind ? { behind } : {}) });
-    }
-  }
-  return { version: 1, name: repoName, generatedAt: new Date().toISOString(), source: { root: repoName, app: scan.app ?? scan.webRoot ?? "", frameworks: scan.frameworks ?? [], guessed: scan.guessed ?? false, filesScanned: scan.filesScanned, ...(scan.fileLimit ? { fileLimit: scan.fileLimit } : {}) }, baseUrl: null, out, roles, nodes, edges: [] };
+  const nodes = scan.routes.map((route) => {
+    const lastChange = lastChanges?.get(route.path), behind = behindChanges?.get(route.path), area = areaOf(route.path);
+    const page = { id: idFor(route.path), type: "page", path: route.path, label: title(route.path), evidence: route.evidence.map((e) => ({ ...e, kind: "source" })), ...(lastChange ? { lastChange } : {}), ...(behind ? { behind } : {}), views: {} };
+    for (const role of roles) addView(page, role.name, area && accounts.has(area) && area !== role.name ? { not: { by: "code", for: [area] } } : {});
+    return page;
+  });
+  return { version: 2, name: repoName, generatedAt: new Date().toISOString(), source: { root: repoName, app: scan.app ?? scan.webRoot ?? "", frameworks: scan.frameworks ?? [], guessed: scan.guessed ?? false, filesScanned: scan.filesScanned, ...(scan.fileLimit ? { fileLimit: scan.fileLimit } : {}) }, baseUrl: null, out, roles, nodes, edges: [] };
 }

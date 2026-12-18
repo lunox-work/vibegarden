@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { PROVIDER_NAMES, providerTarget, runProvider } from "./providers.mjs";
 import { NOTE_LIMIT, cleanNote, notesPrompt, promptContext } from "../notes.mjs";
-import { pageById } from "../pages.mjs";
+import { nodeOf, pageById, pageIn } from "../pages.mjs";
 
 const recent = 20;
 const short = (value, max = 8000) => typeof value === "string" ? value.slice(0, max) : "";
@@ -9,7 +9,7 @@ const remote = (provider) => provider === "lovable" || provider === "replit";
 
 function taskPrompt({ garden, node, request }) {
   const role = garden.graph.roles.find((item) => item.name === node.role);
-  const references = new Set((node.evidence ?? []).filter((item) => item.file).map((item) => `${item.file}:${item.line ?? 1}`));
+  const references = new Set((nodeOf(node).evidence ?? []).filter((item) => item.file).map((item) => `${item.file}:${item.line ?? 1}`));
   const lines = [
     request,
     "",
@@ -103,7 +103,9 @@ export function createAgentActions({ garden, repo, app, out, run = runProvider, 
     if (action === "prepare") {
       if (!Object.hasOwn(PROVIDER_NAMES, provider)) return { error: "Choose an agent." };
       const request = short(input.request, 4000).trim();
-      const node = pageById(garden.graph, input.node)?.page;
+      // The page as the journey it was asked from sees it
+      const found = pageById(garden.graph, input.node), asked = typeof input.role === "string" ? input.role : found?.role;
+      const node = found && ((asked && pageIn(garden.graph, asked, found.page.path)) || found.page);
       if (!request || !node) return { error: "Choose a page and describe the change." };
       const target = providerTarget(provider, short(input.target, 500).trim());
       const draft = { id: randomUUID(), provider, target, origin, nodeId: node.id, prompt: taskPrompt({ garden, node, request }), expires: Date.now() + 15 * 60 * 1000 };

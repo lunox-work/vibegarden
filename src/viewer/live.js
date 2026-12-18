@@ -15,7 +15,7 @@ function applyGraph(next) {
   // A tree still growing in keeps growing, with the new pages in it
   const growing = !reshapeFx && performance.now() - growStart < GROW_MS, grew = growStart;
   const rolesBefore = JSON.stringify(graph.roles);
-  liveKey = graphKey(next);
+  liveKey = graphKey(linkViews(next));
   // A live page starts on a graph with no pages (graph.shell): the first tree
   // takes its place, on the journey to open on (arriveOnTree in address.js,
   // from retryHashOpen below), and Changes takes its place beside it
@@ -45,7 +45,8 @@ function applyGraph(next) {
 // everything around it stays as it is. Labels keep their buttons, the
 // Sitemap its rows, an open page its frame, and the camera its
 // place when the user put it there. Only what changed is redrawn
-const pageKey = (n) => (n ? JSON.stringify(n) : "");
+// A journey's page (pages.mjs) reads its page's own fields through it
+const pageKey = (n) => (n ? JSON.stringify([n.id, n.path, n.label, n.lastChange ?? null, n.behind ?? null, n]) : "");
 function refreshRole(how) {
   const running = reshapeFx;
   try { refreshTree(how, running); }
@@ -173,7 +174,8 @@ function receive(snapshot) {
   // After a reset in the Dev panel (dev.js) the new run's first graph is
   // drawn fresh, growing from the ground
   if (snapshot.graph && devWantsGraph()) devFreshGraph(snapshot.graph);
-  else if (snapshot.graph && graphKey(snapshot.graph) !== liveKey) applyGraph(snapshot.graph);
+  // An older graph is read one node per page first, as the one on screen was
+  else if (snapshot.graph && graphKey(linkViews(snapshot.graph)) !== liveKey) applyGraph(snapshot.graph);
   // The pass is over: the pages no link leads to grow as saplings, held
   // back while it ran (saplingNow in model.js)
   // (not after a reset: the graph here is the one that went)
