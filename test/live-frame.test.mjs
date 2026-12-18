@@ -105,9 +105,17 @@ test("an open page shows the live app as its journey, at its size, and falls bac
   const guestFrame = () => tab.frames().find((f) => f.url().includes("guest.localhost"));
   await tab.click("#pointAsk");
   await tab.waitForSelector(".live .parts.pointing .part-hit", { timeout: 5000 });
-  const link = await guestFrame().locator("#go").boundingBox();
-  const at = { x: link.x + link.width / 2, y: link.y + link.height / 2 };
-  await tab.mouse.move(at.x, at.y);
+  // The column beside the page may still be settling, and the frame's parts
+  // are read again at each new width: point again until the last read is in
+  let at = null;
+  for (let tries = 0; tries < 20; tries++) {
+    const link = await guestFrame().locator("#go").boundingBox();
+    at = { x: link.x + link.width / 2, y: link.y + link.height / 2 };
+    await tab.mouse.move(at.x - 1, at.y);
+    await tab.mouse.move(at.x, at.y);
+    if (await tab.locator(".live .part-tag").textContent() === "Link “Pricing”") break;
+    await tab.waitForTimeout(250);
+  }
   assert.equal(await tab.locator(".live .part-tag").textContent(), "Link “Pricing”");
   await tab.mouse.click(at.x, at.y);
   await tab.locator(".note-card textarea").fill("Call it Plans");
