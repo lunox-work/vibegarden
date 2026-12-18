@@ -3,8 +3,10 @@
 // its session there, and the garden pictures the signed-in pages without
 // asking the person to sign in a second time.
 //
-//   POST /vibegarden/signin/take   { storage, seen, use, again }: storage
-//                                  is the origin's localStorage, seen the
+//   POST /vibegarden/signin/take   { storage, seen, indexedDB, use, again }:
+//                                  storage is the origin's localStorage,
+//                                  indexedDB its sign-in library's own
+//                                  databases (Firebase's), seen the
 //                                  names of the cookies a script can read;
 //                                  the cookies themselves come in the
 //                                  request (HttpOnly ones too). use: the
@@ -39,7 +41,7 @@ import { randomBytes } from "node:crypto";
 import { optionalImport } from "../optional.mjs";
 import { roleUser } from "../journeys.mjs";
 import { NO_SIGNIN_LOG } from "../signin-report.mjs";
-import { looksLikeSession } from "../signin-words.mjs";
+import { looksLikeSession, sessionNamed } from "../signin-words.mjs";
 import { borrowOff, borrowedState, dropBorrowed, opensWith, saveBorrowed, savedPrint, setBorrowOff, signinPrint, whose } from "../signin.mjs";
 
 export const TAKE_HEADER = "x-vibegarden-take";
@@ -66,9 +68,25 @@ export const OPENS_MS = 20_000;
 const stopBefore = (ms) => Math.min(2000, Math.max(50, Math.round(ms / 10)));
 // What a browser handed over, by name alone
 const heldIn = (state) => {
-  const names = [...state.cookies.map((c) => c.name), ...state.origins.flatMap((o) => o.localStorage.map((e) => e.name))];
+  const names = [...state.cookies.map((c) => c.name), ...state.origins.flatMap((o) => [...o.localStorage.map((e) => e.name), ...(o.indexedDB ?? []).map((d) => d.name)])];
   return `it holds ${names.slice(0, 4).join(", ")}${names.length > 4 ? ` and ${names.length - 4} more` : ""}`;
 };
+
+// The sign-in library's databases a page handed over (readSessionDbs in
+// src/signin-words.mjs), as Playwright's storageState keeps them: a few, by
+// a database's name that looks like a session's, or null for anything else
+const MAX_DBS = 4, MAX_STORES = 20, MAX_RECORDS = 200;
+const keyPathOk = (k) => k === null || typeof k === "string" || (Array.isArray(k) && k.length <= 8 && k.every((x) => typeof x === "string"));
+function databasesOf(dbs) {
+  if (dbs === undefined) return [];
+  if (!Array.isArray(dbs) || dbs.length > MAX_DBS) return null;
+  const ok = dbs.every((d) => d && typeof d.name === "string" && sessionNamed(d.name) && Number.isInteger(d.version) && d.version >= 1 && Array.isArray(d.stores) && d.stores.length <= MAX_STORES
+    && d.stores.every((s) => s && typeof s.name === "string" && typeof s.autoIncrement === "boolean" && keyPathOk(s.keyPath ?? null)
+      && Array.isArray(s.indexes) && s.indexes.every((x) => x && typeof x.name === "string" && keyPathOk(x.keyPath) && x.keyPath !== null)
+      && Array.isArray(s.records) && s.records.length <= MAX_RECORDS && s.records.every((r) => r && typeof r === "object" && "value" in r && ((s.keyPath ?? null) !== null || ["string", "number"].includes(typeof r.key)))));
+  if (!ok) return null;
+  return dbs.map((d) => ({ name: d.name, version: d.version, stores: d.stores.map((s) => ({ name: s.name, autoIncrement: s.autoIncrement, keyPath: s.keyPath ?? null, records: s.records.map((r) => ((s.keyPath ?? null) === null ? { key: r.key, value: r.value } : { value: r.value })), indexes: s.indexes.map((x) => ({ name: x.name, keyPath: x.keyPath, multiEntry: !!x.multiEntry, unique: !!x.unique })) })) }));
+}
 
 // log: each try and how it came out (src/signin-report.mjs). opensMs: how
 // long a check may take. It is told to stop a little before that (signal),
@@ -87,11 +105,13 @@ export function createTake({ repo, garden, opens = opensInBrowser, opensMs = OPE
   // No who: nothing was found out about anyone's sign-in
   const late = () => no({ retry: true, reason: TAKE_LATE });
 
-  async function take({ storage = {}, seen = [], use = false, again = false, who = null }, { cookie = "" }) {
+  async function take({ storage = {}, seen = [], indexedDB: dbs, use = false, again = false, who = null }, { cookie = "" }) {
     if (who !== null && (typeof who !== "string" || !NAME.test(who))) return { status: 400, body: { ok: false } };
     if (!storage || typeof storage !== "object" || Array.isArray(storage) || !Array.isArray(seen)) return { status: 400, body: { ok: false } };
     const entries = Object.entries(storage);
     if (entries.length > MAX_KEYS || !entries.every(([, v]) => typeof v === "string") || seen.length > MAX_KEYS || !seen.every((n) => typeof n === "string")) return { status: 400, body: { ok: false } };
+    const indexedDB = databasesOf(dbs);
+    if (!indexedDB) return { status: 400, body: { ok: false } };
     // Another user than the first: asked for by name, or already a copy
     const roles = garden.graph?.roles ?? [], first = roles.find((r) => r.kind !== "context" && r.name !== "guest")?.name;
     const asked = who ?? first, wanted = roles.find((r) => r.name === asked)?.signin !== "ok";
@@ -100,7 +120,7 @@ export function createTake({ repo, garden, opens = opensInBrowser, opensMs = OPE
     const aim = garden.borrowAim?.(who);
     const app = aim && await garden.appAddress?.();
     if (!app) { if (asked && wanted) log.say(asked, "browser", "off", aim ? "the app isn't answering" : "no page to judge it by", aim ? null : "no page has stopped a visitor at a sign-in yet"); return no(); }
-    const state = borrowedState({ app, cookie, seen, storage });
+    const state = borrowedState({ app, cookie, seen, storage, indexedDB });
     if (!state.cookies.length && !state.origins.length) { if (wanted) log.say(aim.who, "browser", "no", "none here", "this browser keeps nothing for the app"); return no(); }
     // Nothing a sign-in could be made of (looksLikeSession): no browser is
     // opened for it. A saving, not the safeguard, which is what it opens

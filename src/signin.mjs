@@ -28,7 +28,7 @@ import { join, resolve } from "node:path";
 import { optionalImport } from "./optional.mjs";
 import { roleLabel, roleUser } from "./journeys.mjs";
 import { STOPPED, look, snapshot, stoppedOn } from "./screen.mjs";
-import { SESSION_PATHS, elsewhere, looksLikeSession } from "./signin-words.mjs";
+import { SESSION_DB_WORDS, SESSION_PATHS, elsewhere, looksLikeSession, readSessionDbs } from "./signin-words.mjs";
 import { firstLine } from "./util.mjs";
 import { dropRenewals, guardWrites } from "./guard.mjs";
 import { contextOptions } from "./browser.mjs";
@@ -74,8 +74,10 @@ export async function forgetSignins(repo) {
 // What the person's browser holds for the app, as a saved sign-in under the
 // app's own origin. cookie is the request's Cookie header (HttpOnly ones
 // too, without their attributes); seen names those the page's own script
-// can read, so the rest are HttpOnly; storage is the origin's localStorage
-export function borrowedState({ app, cookie = "", seen = [], storage = {} }) {
+// can read, so the rest are HttpOnly; storage is the origin's localStorage;
+// indexedDB its sign-in library's own databases (readSessionDbs in
+// src/signin-words.mjs), as Playwright's storageState keeps them
+export function borrowedState({ app, cookie = "", seen = [], storage = {}, indexedDB = [] }) {
   const at = new URL(app), visible = new Set(seen);
   const cookies = [];
   for (const part of String(cookie).split(/;\s*/)) {
@@ -86,7 +88,7 @@ export function borrowedState({ app, cookie = "", seen = [], storage = {} }) {
     cookies.push({ name, value, domain: at.hostname.replace(/^\[|\]$/g, ""), path: "/", expires: -1, httpOnly: !visible.has(name), secure: /^__(?:Secure|Host)-/.test(name), sameSite: "Lax" });
   }
   const localStorage = Object.entries(storage).filter(([name, value]) => typeof value === "string" && !name.startsWith("vibegarden") && !name.startsWith("__vibegarden")).map(([name, value]) => ({ name, value }));
-  return { cookies, origins: localStorage.length ? [{ origin: at.origin, localStorage }] : [] };
+  return { cookies, origins: localStorage.length || indexedDB.length ? [{ origin: at.origin, localStorage, ...(indexedDB.length ? { indexedDB } : {}) }] : [] };
 }
 // The same sign-in, whatever order its parts came in: the app's cookies and
 // the app origin's localStorage
@@ -95,7 +97,9 @@ export function signinPrint(state, app) {
   const fits = (c) => { const d = String(c.domain ?? "").replace(/^\./, ""); return d === hostname || (LOOPBACK.has(d) && LOOPBACK.has(hostname)); };
   const cookies = (state?.cookies ?? []).filter(fits).map((c) => `${c.name}=${c.value}`).sort();
   const storage = (savedOrigin(state, app)?.localStorage ?? []).map((e) => [e.name, e.value]).sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
-  return createHash("sha256").update(JSON.stringify([cookies, storage])).digest("hex");
+  // Its databases, where it has any: a print of a state without stays as it was
+  const dbs = savedOrigin(state, app)?.indexedDB ?? [];
+  return createHash("sha256").update(JSON.stringify(dbs.length ? [cookies, storage, dbs] : [cookies, storage])).digest("hex");
 }
 export async function savedPrint(repo, who, app) {
   try { return signinPrint(JSON.parse(await readFile(join(sessionsDir(repo), `${who}.json`), "utf8")), app); } catch { return null; }
@@ -342,7 +346,8 @@ const pathOf = (url) => { try { const u = new URL(url); return u.pathname.replac
 
 // The window's state: on the app or not, a password field showing, and a
 // fingerprint of what the app keeps for it (cookie names and values, the
-// app origin's localStorage)
+// app origin's localStorage, and its sign-in library's own databases in
+// IndexedDB, where Firebase keeps its session)
 async function windowState(page, context, origin) {
   let url;
   try { url = page.url(); } catch { return null; }
@@ -351,7 +356,8 @@ async function windowState(page, context, origin) {
   const local = await page.evaluate(() => { const o = {}; for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); o[k] = localStorage.getItem(k); } return o; }).catch(() => null);
   const form = await page.locator("input[type=password]:visible").count().then((n) => n > 0, () => false);
   const cookies = await context.cookies(origin).catch(() => []);
-  const kept = JSON.stringify([cookies.map((c) => `${c.name}=${c.value}`).sort(), Object.entries(local ?? {}).sort()]);
+  const dbs = await page.evaluate(readSessionDbs, SESSION_DB_WORDS).catch(() => []);
+  const kept = JSON.stringify([cookies.map((c) => `${c.name}=${c.value}`).sort(), Object.entries(local ?? {}).sort(), ...(dbs.length ? [dbs] : [])]);
   return { onApp, form, kept, path: pathOf(url) };
 }
 
