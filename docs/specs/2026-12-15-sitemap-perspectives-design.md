@@ -1,6 +1,6 @@
 # Sitemaps, people and states
 
-Status: proposed 15 December 2026. Revises [each person's own tree](2026-12-14-own-shapes-design.md) and the viewer behavior in [account areas](2026-12-13-account-areas-design.md).
+Status: proposed 15 December 2026. Revises each person's own tree (14 December, since replaced by [one node per page](2026-12-18-one-node-per-page-design.md)) and the viewer behavior in [account areas](2026-12-13-account-areas-design.md).
 
 Since then: the **Person** and **State** pickers and switching on an open page are built. Shared route geometry and actor trees remain proposed.
 

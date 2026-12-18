@@ -1,6 +1,6 @@
 # One node per page, one tree drawn once
 
-Status: proposed 18 December 2026. Supersedes [each person's own tree](2026-12-14-own-shapes-design.md) and takes up the shared sitemap of [sitemaps, people and states](2026-12-15-sitemap-perspectives-design.md), whose separate actor trees (`settings.trees`) stay proposed. Generalises [account areas](2026-12-13-account-areas-design.md).
+Status: proposed 18 December 2026. Supersedes each person's own tree (2026-12-14-own-shapes-design.md, deleted; its lasting decision is under "One shape whoever looks" in [architecture](../architecture.md#decisions)) and takes up the shared sitemap of [sitemaps, people and states](2026-12-15-sitemap-perspectives-design.md), whose separate actor trees (`settings.trees`) stay proposed. Generalises [account areas](2026-12-13-account-areas-design.md).
 
 ## Why
 

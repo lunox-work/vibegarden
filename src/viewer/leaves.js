@@ -315,7 +315,7 @@ function crownFill(m) {
   const hull = convexHull([...hullPts, ...leafy]);
   if (hull.length < 3) return out;
   const xs = hull.map((p) => p.x), ys = hull.map((p) => p.y), step = FILL_STEP * F;
-  const rnd = mulberry32(hash(`${m.role}:fill`));
+  const rnd = mulberry32(hash("fill"));
   // Points in cells a shoot's reach wide, so finding the nearest looks only
   // at the cells round a spot: anything further is out of reach anyway
   const cell = FILL_REACH * F, key = (x, y) => `${Math.floor(x / cell)},${Math.floor(y / cell)}`;
