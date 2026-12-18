@@ -4,6 +4,8 @@ Status: proposed 15 December 2026. Revises [each person's own tree](2026-12-14-o
 
 Since then: the **Person** and **State** pickers and switching on an open page are built. Shared route geometry and actor trees remain proposed.
 
+Since then (18 December): the shared sitemap is taken up by [one node per page](2026-12-18-one-node-per-page-design.md), where a page that is someone else's is not drawn rather than muted. Actor trees remain proposed here.
+
 ## One sitemap by default
 
 A tree describes the pages of an app. A person describes who is looking at it. Visitor, Member and Admin can all stand around one tree. The wood is laid out once per sitemap from its routes, with one branch and one location per path. Switching people or states turns the view to the selected person and updates the evidence on the tree. The camera and branch positions stay put.
