@@ -23,6 +23,13 @@ function sizedShot(n) {
 const baseOf = (g) => String(g.baseUrl ?? "").replace(/\/$/, "").replace(/^https?:\/\//, "");
 let base = baseOf(graph);
 const urlOf = (path) => base + (path === "/" && base ? "" : path);
+// The address shows the page's path, as the app's own links name it; the
+// whole address is its tooltip
+function showAddress(path) {
+  const url = $("url");
+  url.textContent = path;
+  url.title = urlOf(path) || path;
+}
 function buildReplay(id, removed = null) {
   const page = removed ?? pageOfNode(model.byId.get(id));
   liveFrameReset();
@@ -129,22 +136,38 @@ function markSizes(s) {
   const show = !replay.change && (hasSizes(s.node) || liveCan(s.node));
   $("sizes").hidden = !show;
   if (!show) return;
-  for (const b of $("sizes").querySelectorAll("button")) b.setAttribute("aria-pressed", String(b.dataset.size === screenSize));
+  const names = Object.keys(SIZES), next = SIZES[names[(names.indexOf(screenSize) + 1) % names.length]];
+  for (const b of $("sizes").querySelectorAll("button")) {
+    const on = b.dataset.size === screenSize;
+    b.setAttribute("aria-pressed", String(on));
+    // Past a phone the one chosen is the only button, and a click moves on
+    b.title = on && !narrow() ? `${SIZES[b.dataset.size]}: click for ${next.toLowerCase()}` : SIZES[b.dataset.size];
+  }
 }
+// Past a phone one button stands for the three: a click on the size shown
+// moves to the next (viewer.css hides the other two)
 for (const b of $("sizes").querySelectorAll("button")) b.onclick = () => {
-  if (screenSize === b.dataset.size || !replay) return;
-  screenSize = b.dataset.size;
+  if (!replay) return;
+  const names = Object.keys(SIZES), same = screenSize === b.dataset.size;
+  if (same && narrow()) return;
+  screenSize = same ? names[(names.indexOf(screenSize) + 1) % names.length] : b.dataset.size;
   renderSnapshot();
+  if (same) $("sizes").querySelector(`[data-size="${screenSize}"]`)?.focus();
 };
 // Ask an agent for the open page, where agents are on (agent-actions.js)
 const pageAsk = $("pageAsk");
-function markAsk(s) { pageAsk.hidden = !LIVE?.agents || !!replay.change || s.node.type !== "page"; }
+// With a change shown before and after, the way back to the page as it is
+function markAsk(s) {
+  pageAsk.hidden = !LIVE?.agents || !!replay.change || s.node.type !== "page";
+  $("backLive").hidden = !replay.change || !LIVE?.visual || narrow();
+}
+$("backLive").onclick = () => pickChange(null);
 pageAsk.onclick = () => openAgent(replay.steps[replay.i].node, pageAsk);
 function markReplayStep() {
   const s = replay.steps[replay.i];
   markSizes(s);
   markPoint(s);
   markAsk(s);
-  $("url").textContent = replay.change?.path ?? (urlOf(s.page.path) || s.page.path);
+  showAddress(replay.change?.path ?? s.page.path);
   markLive();
 }

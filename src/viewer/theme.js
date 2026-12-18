@@ -52,7 +52,7 @@ const PALETTE = {
   // The veil over the rest of the tree
   veil: ["rgba(236,230,216,.68)", "rgba(17,24,20,.7)"],
   veilHover: ["rgba(236,230,216,.82)", "rgba(17,24,20,.84)"],
-  paper: ["#ece6d8", "#111814"],
+  paper: ["#f8f6f1", "#141816"],
   // A node (routes.js) of a page without a vein, in muted ink (--muted),
   // and the ring round the page in hand, in ink
   nodeMuted: ["#5a645b", "#95a197"],

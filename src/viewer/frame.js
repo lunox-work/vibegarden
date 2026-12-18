@@ -205,7 +205,7 @@ addEventListener("message", (e) => {
     if (ask && ask.id === e.data.id && !ask.answered) placeLiveParts(ask, e.data.raw ?? null);
     return;
   }
-  if (typeof e.data.path === "string" && wrap?.isConnected) $("url").textContent = urlOf(e.data.path) || e.data.path;
+  if (typeof e.data.path === "string" && wrap?.isConnected) showAddress(e.data.path);
   if (e.data.type === "started" && wrap) {
     clearTimeout(liveFrame.timer);
     clearTimeout(liveFrame.giveUp);

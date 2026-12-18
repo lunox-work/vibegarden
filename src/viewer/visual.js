@@ -125,7 +125,7 @@ function changedLeave() { changedAsk?.abort(); changedAsk = null; }
 function renderChangedPage() {
   const change = replay.change;
   $("sizes").hidden = true;
-  $("url").textContent = change.path;
+  showAddress(change.path);
   markPoint(replay.steps[replay.i]);
   markAsk(replay.steps[replay.i]);
   const view = $("view");

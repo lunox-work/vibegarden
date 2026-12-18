@@ -441,10 +441,30 @@ function treeLayers(m) {
   }
   return (m.layers = { key, main: part((n) => !rest.has(n) && !up.has(n)), up: opened, back, front, growing });
 }
+// The tree without what lies on the ground or stands by the trunk: its
+// fallen branches and saplings, wood, leaves, lines and nodes. For the
+// button beside an open page (draw-tree.js)
+function standingTree(m) {
+  const key = m.poseV ?? 0;
+  if (m.standing?.key === key) return m.standing.part;
+  let part = m;
+  if (m.ground?.length) {
+    // Twigs and leaves worked out on the whole tree, as in treeLayers
+    const was = model;
+    model = m;
+    try { for (const n of m.branches) crownOf(n); } finally { model = was; }
+    const keep = (n) => !groundRootOf(n, m.info);
+    part = { ...m, branches: m.branches.filter(keep), segments: m.segments.filter((s) => keep(s.node ?? s.owner)), ground: [], crownMerge: null, layers: null, standing: null };
+    part.allWood = new Path2D();
+    for (const n of part.branches) if (n.secPath) part.allWood.addPath(n.secPath);
+  }
+  m.standing = { key, part };
+  return part;
+}
 // Saplings fs at rest, a of them showing, each with its earth round its foot
 const SPROUT_DELAY_MS = 240, SPROUT_GROW_MS = 720;
 function drawSprouts(fs, now, a = 1) {
-  if (!fs.length || a <= 0) return;
+  if (!fs.length || a <= 0 || mode !== "tree") return;
   worldTransform();
   const fr = front(now), px = 1 / cam.k, was = ctx.globalAlpha;
   // Give the short saplings time to emerge while the main tree is growing.
@@ -476,6 +496,11 @@ function nurseryTurfPose(bed, px, inGarden, p) {
 // Keep the selected plot in its own place while the main tree, people,
 // and other plots recede into the contracting lawn.
 function drawTreeLayers(now, m, inGarden) {
+  if (mode !== "tree") {
+    model = standingTree(m);
+    try { drawTree(now, { ground: false, shadow: false, roots: false, bed: false }); } finally { model = m; }
+    return;
+  }
   const L = treeLayers(m);
   model = m;
   const open = L.up ? bedOpen.key : null, p = open ? bedProgress(now) : 0, px = 1 / cam.k;

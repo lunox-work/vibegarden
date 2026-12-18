@@ -1,6 +1,7 @@
 // ---------- Input -----------------------------------------------------------------------------
 function resize() {
-  app.style.setProperty("--footer-h", `${$("summary").offsetHeight}px`);
+  // On a wide screen the summary sits in the top bar (the shell, viewer.css)
+  app.style.setProperty("--footer-h", `${narrow() ? $("summary").offsetHeight : 0}px`);
   DPR = Math.min(devicePixelRatio || 1, 2);
   W = stage.clientWidth; H = stage.clientHeight;
   // Setting a canvas's size clears it: only when it really changed
@@ -92,6 +93,16 @@ stage.addEventListener("wheel", (e) => {
   e.preventDefault();
   if (bedFx) return;
   setRouteHover(null);
+  // A sideways scroll on a trackpad pans, as a drag does, and its little
+  // up and down along the way never zooms; a pinch (ctrl) or an up and
+  // down scroll zooms
+  const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? H : 1;
+  if (!e.ctrlKey && Math.abs(e.deltaX) > Math.abs(e.deltaY)) {
+    camAnim = null; userMovedCamera = true;
+    cam.x += (e.deltaX * unit) / cam.k;
+    pointsFollow();
+    return;
+  }
   if (e.deltaY > 0 && cam.k <= treeView().k * 1.001) { if (bedOpen) closeBed(); return; }
   camAnim = null; userMovedCamera = true;
   const r = stage.getBoundingClientRect();

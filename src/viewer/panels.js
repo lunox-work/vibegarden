@@ -22,12 +22,15 @@ function setPanel(id, on) {
 // full-size stage: under the search, over the footer, right of Changes.
 function measureFree() {
   const AW = app.clientWidth, AH = app.clientHeight, find = $("find");
-  free = { x0: 0, x1: AW, y0: find.offsetTop + find.offsetHeight + 6, y1: $("summary").offsetTop };
   if (narrow()) {
+    free = { x0: 0, x1: AW, y0: find.offsetTop + find.offsetHeight + 6, y1: $("summary").offsetTop };
     const open = PANELS.map($).find((p) => p.classList.contains("open"));
     if (open) free.y1 = open.offsetTop;
   } else {
-    if (mode === "tree" && isOpen("changesPanel")) { const p = $("changesPanel"); free.x0 = p.offsetLeft + p.offsetWidth; }
+    // The shell (viewer.css): the tree's pane, under the top bar and right
+    // of the column, inside its gutter
+    const css = getComputedStyle(app), bar = parseFloat(css.getPropertyValue("--bar")), gut = parseFloat(css.getPropertyValue("--gut"));
+    free = { x0: changesWanted() ? $("changesPanel").offsetWidth : gut, x1: AW - gut, y0: bar + 8, y1: AH - gut };
   }
   stage.style.setProperty("--pb", `${AH - free.y1}px`);
   // The line over the lawn (tape.js) keeps to the room left
@@ -81,8 +84,9 @@ function setMode(next) {
     if (selected) select(null);
   }
   placeHistory();
+  renderTimeline();
   if (mode === "tree") changedLeave();
-  showChanges({ fly: false });
+  renderChanges({ fly: false });
   measureFree();
   userMovedCamera = false;
   // A Bézier with x handles at 1/3 and 2/3 is smoothstep, the stage's easing.

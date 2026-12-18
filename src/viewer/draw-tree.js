@@ -100,21 +100,25 @@ function drawTree(now, { quiet = false, ground = true, roots = true, shadow = tr
   const fr = front(now);
   findStep(now);
   ctx.globalAlpha = 1;
-  if (ground) drawGround(toScreen(0, 0).y);
-  if (shadow) drawShadow(fr);
+  // With a page open the tree is in its button in the bar, alone: its wood,
+  // leaves and lines, with no ground, shadow, roots or bed (nursery.js
+  // leaves out what lies on the ground or stands by the trunk)
+  const alone = mode !== "tree";
+  if (ground && !alone) drawGround(toScreen(0, 0).y);
+  if (shadow && !alone) drawShadow(fr);
   // World transform: y up, units in world space
   ctx.setTransform(cam.k * DPR, 0, 0, -cam.k * DPR, (W / 2 - cam.x * cam.k) * DPR, (H / 2 + cam.y * cam.k) * DPR);
   const px = 1 / cam.k;
-  if (roots) drawRoots(fr, px);
+  if (roots && !alone) drawRoots(fr, px);
   ctx.globalAlpha = 1;
-  if (bed) { drawBed(model, now, px, { omit: omitPlot }); drawTurf(now, px); }
+  if (bed && !alone) { drawBed(model, now, px, { omit: omitPlot }); drawTurf(now, px); }
   // The veins grow in last, behind the wood and the leaves (routes.js)
   const vf = Math.min(fr, veinFront(now));
   if (wood) {
-    drawGroundUnder(now, fr, px, growth);
+    if (!alone) drawGroundUnder(now, fr, px, growth);
     drawLeavesBehind(now, fr, growth);
     drawWood(fr, px, growth);
-    drawGroundOver(fr, px);
+    if (!alone) drawGroundOver(fr, px);
     drawCollars(fr, px, growth);
     drawLeaves(fr, growth);
     if (!quiet) drawRoutes(vf, px);
