@@ -16,13 +16,15 @@ import { onPath, packageManager } from "./init.mjs";
 import { keptProcess } from "./kept-process.mjs";
 import { LOCKFILES } from "./suite-paths.mjs";
 
-const KEEP = 3, FREE = 2e9, LONGEST = 5 * 60_000, AGAIN = 5 * 60_000, DAY = 24 * 60 * 60_000;
+// pnpm's sets take their files from its store as clones or links, so a
+// dozen take little more room than one; those of other managers are copies
+const KEEP = 3, KEEP_LINKED = 12, FREE = 2e9, LONGEST = 5 * 60_000, AGAIN = 5 * 60_000, DAY = 24 * 60 * 60_000;
 // A set nobody used for this long is removed
 const UNUSED = 14 * DAY;
 // A lock file, and the mark of a set in use, are touched this often by the
 // garden that holds them, and count as left behind this long after the last
 const BEAT = 10_000, LEFT = 60_000;
-// What says a set is whole, inside it: { loose }. Its time is its last use
+// What says a set is whole, inside it: { loose, manager }. Its time is its last use
 const MARK = ".vibegarden-packages.json";
 // What the page says of a version opened with a loose set
 export const LOOSE_PACKAGES = "This version’s packages may differ from the ones it ran with.";
@@ -216,9 +218,12 @@ export function createPackages(out, { has = onPath, start = keptProcess } = {}) 
   // has the disk then
   let tidying = Promise.resolve();
   const tidy = (most = KEEP) => (tidying = tidying.then(() => sweep(most)).catch(() => {}));
+  const linked = (manager) => manager === "pnpm";
   async function sweep(most) {
     const now = Date.now(), idle = [];
-    let held = [...sets.values()].filter((s) => s.users).length;
+    // In use, and kept, of each kind: linked from a store, or copied
+    const held = { true: 0, false: 0 }, kept = { true: 0, false: 0 }, keep = { true: most === KEEP ? KEEP_LINKED : most, false: most };
+    for (const set of sets.values()) if (set.users) held[linked(set.manager)]++;
     for (const name of await readdir(root).catch(() => [])) {
       const path = join(root, name);
       if (name.endsWith(".lock")) { if (now - (await modified(path) ?? now) > DAY) await rm(path, { force: true }).catch(() => {}); continue; }
@@ -229,12 +234,14 @@ export function createPackages(out, { has = onPath, start = keptProcess } = {}) 
       const at = mine ? own.at : used ?? await modified(path);
       if (at === null) continue;
       // Another garden's, in use or only just let go of
-      if (!mine && now - at < LEFT) { held++; continue; }
-      idle.push({ name, path, used, at });
+      const made = await readFile(join(path, MARK), "utf8").then(JSON.parse).catch(() => null);
+      const kind = linked(made?.manager);
+      if (!mine && now - at < LEFT) { held[kind]++; continue; }
+      idle.push({ name, path, used, at, kind });
     }
     idle.sort((a, b) => b.at - a.at);
-    for (const [i, { name, path, used, at }] of idle.entries()) {
-      if (i < most - held && now - at < UNUSED) continue;
+    for (const { name, path, used, at, kind } of idle) {
+      if (kept[kind] < keep[kind] - held[kind] && now - at < UNUSED) { kept[kind]++; continue; }
       const unlock = await guard(name, { wait: false }).catch(() => null);
       if (!unlock) continue;
       try {
@@ -296,11 +303,13 @@ export function createPackages(out, { has = onPath, start = keptProcess } = {}) 
       const made = await readFile(mark, "utf8").then(JSON.parse).catch(() => null);
       if (made && typeof made === "object" && await stat(join(set.dir, "node_modules")).catch(() => null)) {
         set.loose = made.loose === true;
+        set.manager = made.manager ?? null;
       } else {
         await rm(set.dir, { recursive: true, force: true });
         try {
           set.loose = await install(set.dir, from, found, options);
-          await writeFile(mark, JSON.stringify({ loose: set.loose }), { mode: 0o600 });
+          set.manager = found.manager;
+          await writeFile(mark, JSON.stringify({ loose: set.loose, manager: found.manager }), { mode: 0o600 });
         } catch (error) {
           await rm(set.dir, { recursive: true, force: true }).catch(() => {});
           throw error;
@@ -374,7 +383,7 @@ export function createPackages(out, { has = onPath, start = keptProcess } = {}) 
       }
       throw error;
     }
-    return { modules: join(set.dir, "node_modules"), loose: set.loose, release };
+    return { modules: join(set.dir, "node_modules"), loose: set.loose, manager: set.manager, release };
   }
   // clear: what the garden does when it has been idle or ends. The newest few
   // sets stay for the next one. sweep: the same, for a caller to run when it

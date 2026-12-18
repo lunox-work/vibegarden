@@ -403,6 +403,48 @@ const SERVED = /\.(?:[cm]?[jt]sx?|vue|svelte|css|scss|sass|less)$/;
 const WARM_IDLE_MS = 30 * 60_000;
 // "vite", or "vite" with flags of its own and nothing after them
 const VITE_ALONE = /^\s*vite((?:\s+--?[\w-]+(?:=[\w.-]+)?)*)\s*$/;
+// The files a version's packages are installed from (BESIDE in change-packages)
+const PACKAGE_FILES = new Set(["package.json", ...LOCKFILES.map(([name]) => name), ".npmrc", ".yarnrc", ".yarnrc.yml", ".yarn", "bunfig.toml", "pnpm-workspace.yaml", "patches"]);
+// What a module the dev server serves imports, as it serves it: Vite writes
+// every import as an address of its own
+const IMPORTS = /(?:\bimport\s*(?:[\w*{}\s,$]+?\s*from\s*)?|\bimport\s*\(\s*|\bexport\s*[\w*{}\s,$]*?\s*from\s*)["'`]([^"'`\s]+)["'`]/g;
+const MODULE_SCRIPT = /<script\b[^>]*\btype=["']module["'][^>]*\bsrc=["']([^"']+)["']/g;
+
+// Every module the app's start reaches, its pages loaded later as well, asked
+// of a dev server once, a few at a time: Vite builds each the first time it
+// is asked, so a page opened after finds it built. At most `most` modules or
+// `ms`; true once all were asked
+export async function buildAhead(base, signal, { most = 3000, ms = 30_000, at = 8 } = {}) {
+  const until = AbortSignal.any([signal, AbortSignal.timeout(ms)]), seen = new Set(), queue = [];
+  const add = (spec, from) => {
+    let url;
+    try { url = new URL(spec, from); } catch { return; }
+    if (url.origin !== base.origin || seen.size >= most || seen.has(url.pathname + url.search)) return;
+    seen.add(url.pathname + url.search);
+    queue.push(url);
+  };
+  const text = async (url) => {
+    const response = await fetch(url, { signal: until, redirect: "manual" }).catch(() => null);
+    if (!response?.ok) { await response?.body?.cancel().catch(() => {}); return ""; }
+    return response.text().catch(() => "");
+  };
+  const html = await text(base);
+  for (const [, src] of html.matchAll(MODULE_SCRIPT)) add(src, base);
+  for (const [, spec] of html.matchAll(IMPORTS)) add(spec, base);
+  let going = 0;
+  await new Promise((done) => {
+    const next = () => {
+      if (until.aborted || (!queue.length && !going)) { done(); return; }
+      while (going < at && queue.length && !until.aborted) {
+        const url = queue.shift();
+        going++;
+        text(url).then((code) => { for (const [, spec] of code.matchAll(IMPORTS)) add(spec, url); }).finally(() => { going--; next(); });
+      }
+    };
+    next();
+  });
+  return !until.aborted;
+}
 export function createWarmCopies({ repo, app = null, out, packages = null, lanes: most = 2, idleMs = WARM_IDLE_MS, quiet = false, openMs = 45000, firstMs = 120000 }) {
   const all = [];
   let closed = false, made = 0;
@@ -596,9 +638,42 @@ export function createWarmCopies({ repo, app = null, out, packages = null, lanes
       } finally { give(lane); }
     },
     // Started at a version, nothing opened in it: so the first comparison
-    // asked for finds it running. Whether it is
-    async ready(version, signal) {
-      try { await this.with({ version, signal }, async () => {}); return true; } catch (error) { if (error !== NOT_WARM) throw error; return false; }
+    // asked for finds it running, and with build, the app's modules built.
+    // Whether it is
+    async ready(version, signal, { build = false } = {}) {
+      try {
+        await this.with({ version, signal }, async (url) => { if (build) await buildAhead(url, signal); });
+        return true;
+      } catch (error) { if (error !== NOT_WARM) throw error; return false; }
+    },
+    // A version's packages installed ahead, where they aren't those the app
+    // has, and kept for the copy that will want them: the manager that
+    // installed them, or null where none were needed or none could be
+    async ahead(version, signal) {
+      if (!packages || closed || !version?.rev) return null;
+      let manager = null;
+      for (const folder of folders) {
+        if (await samePackages(join(repo, folder), at(version.rev)(folder))) continue;
+        const root = join(out, "worktrees");
+        await mkdir(root, { recursive: true });
+        const scratch = await mkdtemp(join(root, `warm-${process.pid}-ahead-`));
+        try {
+          const prefix = folder ? `${folder.split(sep).join("/")}/` : "";
+          const { stdout } = await git(repo, "ls-tree", "--name-only", version.rev, ...(prefix ? ["--", prefix] : []));
+          const names = stdout.split("\n").filter((path) => PACKAGE_FILES.has(path.slice(prefix.length)));
+          if (!names.includes(`${prefix}package.json`)) continue;
+          await git(repo, "archive", "-o", join(scratch, "files.tar"), version.rev, "--", ...names);
+          await mkdir(join(scratch, "version"));
+          await exec("tar", ["-xf", join(scratch, "files.tar"), "-C", join(scratch, "version")]);
+          const taken = await packages.take(join(scratch, "version", folder), { signal, quiet: true });
+          manager ??= taken.manager ?? "";
+          await taken.release();
+        } catch (error) {
+          signal?.throwIfAborted();
+          return null;
+        } finally { await rm(scratch, { recursive: true, force: true }).catch(() => {}); }
+      }
+      return manager;
     },
     get lanes() { return all.length; },
     async close() {
