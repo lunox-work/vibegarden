@@ -71,10 +71,6 @@ Open problems found on real-app runs ([first run](runs/2026-12-05-first-real-run
 
 - **Past a phone, a page's own history that can't be read says nothing.** Beside an open page the list down the left is Changes filtered to the page, which needs no read of its own; the page's own history (its timeline and Live) is read as before, and where that read fails or runs out of time, its words and **Try again** are drawn only in the phone's sheet, hidden on a wider screen. The timeline layover falls back to the app's list. Proposed fix: say it, with **Try again**, at the head of the timeline layover while a page is open.
 
-## Auth
-
-- **`vibegarden signin` can't save a localStorage session.** It waits for a cookie session endpoint to answer with a user id. Supabase and Firebase keep the session in localStorage and answer that endpoint with nothing, so it times out. A test app has to sign in through its own form in a script instead. *Proposed:* also treat a new `*-auth-token` localStorage entry, or a `--signed-in-text` seen on the page, as signed in.
-
 ## Live host
 
 - **On Linux, the proxy and the Next.js host stop hearing an app whose own folder is deleted and made again.** They watch the app's folder with Node's recursive `fs.watch`, which on Linux (`node:22-slim`) went quiet after the folder itself was removed and recreated, with no error to catch; changes then reach the garden only after a restart. Its subfolders coming and going are heard, and macOS hears all of it. Seen in a scratch check on 2026-12-17. *Proposed:* watch the folder's parent for the folder coming back, and watch it again.

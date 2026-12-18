@@ -293,3 +293,46 @@ test("signed in as somebody else: kept for the user the app says it is, asked wi
   // A name that is nobody in the code is the person's own choice
   assert.equal(await someoneElse({ cookies: [{ name: "sid", value: "recruiter", domain: "127.0.0.1" }], origins: [] }, at, people, "boss"), null);
 });
+
+// `vibegarden signin` on an app that keeps a Supabase-shaped session in
+// localStorage alone, with no cookie and no session endpoint: once a form was
+// seen, the window settles on storage that changed and saves it
+test("vibegarden signin saves a session kept only in localStorage, with no session endpoint", async (t) => {
+  const { repo, sessions } = await setup(t);
+  const key = "sb-localref-auth-token";
+  const jwt = (o) => `eyJhbGciOiJIUzI1NiJ9.${Buffer.from(JSON.stringify(o)).toString("base64url")}.c2ln`;
+  const SPA = html(`<div id="root"></div><script>
+    const raw = localStorage.getItem(${JSON.stringify(key)});
+    if (location.pathname === "/login") {
+      document.getElementById("root").innerHTML = '<h1>Sign in</h1><form id="f"><input id="who"><input type="password" id="pw"><button>Sign in</button></form>';
+      document.getElementById("f").onsubmit = (e) => {
+        e.preventDefault();
+        localStorage.setItem(${JSON.stringify(key)}, JSON.stringify({ access_token: ${JSON.stringify(jwt({ sub: "u1", role: "authenticated" }))}, refresh_token: "r1", token_type: "bearer", expires_at: Math.floor(Date.now() / 1000) + 3600, user: { id: "u1", email: "someone@example.test" } }));
+        history.pushState(null, "", "/");
+        document.getElementById("root").innerHTML = "<h1>Dashboard</h1>";
+      };
+    } else if (!raw) history.replaceState(null, "", "/login"), location.reload();
+    else document.getElementById("root").innerHTML = "<h1>Dashboard</h1>";
+  </script>`);
+  const heard = [];
+  const app = createServer((req, res) => {
+    const path = new URL(req.url, "http://x").pathname;
+    heard.push(path);
+    if (path.startsWith("/api/")) { res.writeHead(404); res.end(); return; }
+    res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+    res.end(SPA);
+  });
+  await new Promise((done) => app.listen(0, "127.0.0.1", done));
+  t.after(() => new Promise((done) => { app.closeAllConnections(); app.close(() => done()); }));
+  const at = `http://127.0.0.1:${app.address().port}`, lines = [];
+  await signin(["member", "--window", "--url", at], { dir: repo, log: (line) => lines.push(line), openWindow: (options) => openSignin({ ...options, headless: true, waitMs: 20000, settings: {}, onPage: async (page) => {
+    await page.waitForSelector("#pw");
+    await page.fill("#who", "someone");
+    await page.fill("#pw", "secret");
+    await page.click("button");
+  } }) });
+  assert.match(lines.at(-2), /^Signed in: the garden now pictures/);
+  const state = JSON.parse(await readFile(join(sessions, "member.json"), "utf8"));
+  assert.deepEqual(state.cookies, []);
+  assert.match(state.origins.find((o) => o.origin === at)?.localStorage.find((e) => e.name === key)?.value ?? "", /"access_token":"eyJ/);
+});
