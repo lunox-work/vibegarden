@@ -1104,6 +1104,29 @@ const turfNote = async (page) => {
 // The stone open (key) or none (null), with the move over
 const bedIs = (page, key) => page.waitForFunction((key) => (vibegardenTest.bedOpen?.key ?? null) === key && !vibegardenTest.bedMoving, key, { timeout: 5000 });
 
+test("a stone lights under the pointer along its whole arc, also one that takes most of its ring", async (t) => {
+  const { page, errors } = await newPage(t);
+  await page.setContent(renderHtml(sampleGraph({ roles: ["member"] }), { testHooks: true }));
+  await grown(page);
+  const missed = await page.evaluate(() => {
+    const T = vibegardenTest, ring = T.model.bed.rings[0], was = ring.stones, TAU = Math.PI * 2;
+    // A big stone of three quarters of the ring and a small one for the rest
+    ring.stones = [{ a0: -0.4, a1: -0.4 + TAU * 0.75, key: "big" }, { a0: -0.4 + TAU * 0.75, a1: -0.4 + TAU, key: "small" }];
+    const out = [];
+    try {
+      for (const st of ring.stones) for (let i = 1; i < 40; i++) {
+        const a = st.a0 + ((st.a1 - st.a0) * i) / 40, w = a - T.bedA, r = (ring.r0 + ring.r1) / 2, p = T.toScreen(Math.sin(w) * r, -Math.cos(w) * r * 0.5);
+        if (T.trunkHit(p.x, p.y)) continue;
+        const hit = T.bedHit(p.x, p.y);
+        if (hit !== st.key) out.push(`${st.key} at ${(a % TAU).toFixed(2)}: ${hit}`);
+      }
+    } finally { ring.stones = was; }
+    return out;
+  });
+  assert.deepEqual(missed, [], "every point of a stone, away from the trunk, is that stone");
+  assert.deepEqual(errors, []);
+});
+
 test("saplings are grouped by kind: sign-in pages together, legal ones together, then by the first part of the path, never more than eight", async (t) => {
   const { page, errors } = await newPage(t);
   await page.setContent(renderHtml(sampleGraph({ roles: ["member"] }), { testHooks: true }));
