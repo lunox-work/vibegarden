@@ -144,8 +144,8 @@ function tapeWords(t, r) {
 // few, since any one of them may send a signed-in user on elsewhere
 function tapeAims(name) {
   const stopped = (n) => n.status === "blocked" && (n.reason === "Sign-in gate" || /^Went to \/(?:.*\/)?(?:log-?in|sign-?in|auth)\b/i.test(n.reason ?? ""));
-  const pages = graph.nodes.filter((n) => n.type === "page" && n.role === name && !n.path.includes(":"));
-  const kept = new Set(graph.nodes.filter((n) => n.type === "page" && n.role === "guest" && stopped(n)).map((n) => n.path));
+  const pages = pagesOf(graph, name).filter((n) => !n.path.includes(":"));
+  const kept = new Set(pagesOf(graph, "guest").filter((n) => stopped(n)).map((n) => n.path));
   const deep = (p) => p.path.split("/").filter(Boolean).length;
   const aims = [...pages.filter(stopped), ...pages.filter((p) => kept.has(p.path) && !stopped(p)).sort((p, q) => deep(p) - deep(q))].map((p) => p.path);
   return aims.length ? aims.slice(0, 4) : ["/"];

@@ -149,7 +149,7 @@ function borrowRenew() {
 let borrowKey = null, borrowJudged = false;
 const borrowStops = (r) => {
   if (!borrowLacks(r)) return "";
-  const any = graph.nodes.some((n) => n.type === "page" && n.role === "guest" && n.status === "blocked");
+  const any = pagesOf(graph, "guest").some((n) => n.status === "blocked");
   return `${any}${graph.roles.find((x) => x.name === "guest")?.filling?.state === "done"}`;
 };
 function borrowWatch() {

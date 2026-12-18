@@ -131,7 +131,7 @@ function devFreshGraph(next) {
   dev.waiting = false;
   stage.classList.remove("dev-blank");
   changesFromGraph(next);
-  graph = next;
+  graph = linkViews(next);
   liveKey = graphKey(next);
   deriveHeadline();
   promptCtx = promptContext(graph);

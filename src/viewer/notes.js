@@ -220,7 +220,7 @@ function addNote(view, index) {
   if (same) { openNote(same.id); return; }
   if (notes.length >= NOTE_LIMIT) { flashStrip(`A request takes up to ${NOTE_LIMIT} notes.`); return; }
   const id = Math.max(0, ...notes.map((n) => n.id)) + 1;
-  notes.push({ id, node: view.node.id, size: screenSize, part, index, text: "", shot: view.shot, ...(view.live ? { live: new Date().toISOString() } : {}), label: view.node.label, path: view.node.path });
+  notes.push({ id, node: view.node.id, ...(view.node.role ? { role: view.node.role } : {}), size: screenSize, part, index, text: "", shot: view.shot, ...(view.live ? { live: new Date().toISOString() } : {}), label: view.node.label, path: view.node.path });
   noteOpen = id;
   saveNotes();
   drawParts(view);
@@ -407,13 +407,14 @@ function renderNotesStrip() {
 }
 // A note on another page or size: open that page's picture, then the note
 function openNoteFrom(note) {
-  const page = graph.nodes.find((n) => n.id === note.node);
+  const found = pageById(graph, note.node), page = found?.page;
   if (!page) { flashStrip("That page isn't in this garden any more."); return; }
   screenSize = note.size;
   noteOpen = note.id;
   // A live note shows over the live page while Edit page is on
   if (note.live) pointing = true;
-  if (page.role !== role) setRole(page.role);
+  const theirs = note.role ?? found.role;
+  if (theirs && theirs !== role && graph.roles.some((r) => r.name === theirs)) setRole(theirs);
   if (replay?.target.id === page.id && replay.steps[replay.i]?.node.id === page.id) renderSnapshot();
   else choose(page.id);
 }

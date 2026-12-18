@@ -71,7 +71,7 @@ function changedNode(c, path) {
   // One that is new is new for everyone: where this journey can't open it,
   // it opens in one that can
   const [other] = ALIKE.includes(state) ? journeysSaying(c, path, ["ready", "rule", ...KINDS]) : state === "none" ? journeysSaying(c, path, KINDS) : [];
-  return (other && graph.nodes.find((x) => x.type === "page" && x.role === other && x.path === path)) ?? n;
+  return (other && pageIn(graph, other, path)) ?? n;
 }
 // "new" or "gone": the page came or went with the change (src/change-routes.mjs)
 const changedKind = (c, path) => { const [name] = journeysSaying(c, path, KINDS); return name ? compared.pages[c.id][name][path] : null; };

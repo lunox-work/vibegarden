@@ -10,6 +10,7 @@ import { renderHtml } from "./render.mjs";
 import { withParts } from "./pictures.mjs";
 import { physicalPath } from "./util.mjs";
 import { journeyOrder, roleState, roleUser } from "./journeys.mjs";
+import { everyView, pageNodes } from "./pages.mjs";
 import { journeyRoles } from "./signin.mjs";
 
 export const USAGE = "vibegarden [<folder>] [--live] [--port N] [--json] [--config roles.json] [--out DIR] [--app DIR] [--open | --no-open]";
@@ -168,7 +169,7 @@ export const savedLine = (out) => `Vibegarden: ${join(out, "index.html")}`;
 export function summaryLines({ out, graph }, { saved = true, lanes = true } = {}) {
   const lines = saved ? [savedLine(out)] : [];
   // Only the Home every tree has, with nothing in the code behind it
-  if (graph.nodes && !graph.nodes.some((n) => n.type === "page" && n.evidence?.length)) lines.push(`No pages found in ${graph.name}. Run vibegarden in your app's folder, or pass --app.`);
+  if (graph.nodes && !pageNodes(graph).some((n) => n.evidence?.length)) lines.push(`No pages found in ${graph.name}. Run vibegarden in your app's folder, or pass --app.`);
   else if (graph.source?.guessed) lines.push("Pages guessed from paths in the code.");
   if (graph.source?.fileLimit) lines.push(`Stopped at ${graph.source.fileLimit.toLocaleString("en-US")} files, so pages may be missing.`);
   for (const problem of graph.settingProblems ?? []) lines.push(`Setting not used: ${problem}`);
@@ -203,7 +204,7 @@ export function runJson({ out, graph }) {
     guessed: !!graph.source?.guessed,
     ...(graph.source?.fileLimit ? { fileLimit: graph.source.fileLimit } : {}),
     journeys: graph.roles.map((r) => ({ name: r.name, label: r.label ?? r.name })),
-    pages: graph.nodes.filter((n) => n.type === "page").map((n) => ({ path: n.path, name: n.label, journey: journey(n.role), status: n.status, changed: n.lastChange?.at ?? null })),
+    pages: everyView(graph).map((n) => ({ path: n.path, name: n.label, journey: journey(n.role), status: n.status, changed: n.lastChange?.at ?? null })),
   };
 }
 

@@ -23,7 +23,7 @@ function applyGraph(next) {
   // A live graph says nothing of the changes (they come on their own, ready.js);
   // one that carries them, a saved garden's, has the whole list
   if (next !== graph) changesFromGraph(next);
-  graph = next;
+  graph = linkViews(next);
   // The tab names the app as its code does now (index.html)
   document.title = `${graph.title ?? graph.name} · Vibegarden`;
   deriveHeadline();

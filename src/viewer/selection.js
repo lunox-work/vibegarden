@@ -98,7 +98,7 @@ function switchTrailJourney(name, pick) {
     if (!name || name === role || !graph.roles.some((r) => r.name === name)) return;
     const focused = document.activeElement === pick;
     const path = mode === "replay" ? replay?.target.path : null;
-    const page = path && graph.nodes.find((n) => n.type === "page" && n.role === name && n.path === path);
+    const page = path && pageIn(graph, name, path);
     enterTree(name);
     if (page) go(page.id);
     if (focused) focusTrailPicker(pick.getAttribute("aria-label"));

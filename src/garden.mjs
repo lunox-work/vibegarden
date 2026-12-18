@@ -41,6 +41,7 @@ import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { scanRepository } from "./scan.mjs";
 import { buildGraph, routeResolver } from "./graph.mjs";
 import { areaOf } from "./journeys.mjs";
+import { everyView, pageIn, pageNodes } from "./pages.mjs";
 import { matchesLogic } from "./logic-config.mjs";
 import { logicKey } from "./logic-store.mjs";
 import { loadSettings } from "./settings.mjs";
@@ -860,7 +861,7 @@ export function createGarden({
       const saved = await savedRoles(repo).catch(() => []);
       const named = !sameSet(new Set(saved.map((s) => s.name)), signedInAs) || !sameSet(borrowedOf(saved), borrowedAs) || (await borrowOff(repo).catch(() => false)) !== borrowingOff || !sameSet(new Set(await demoRoles(repo).catch(() => [])), demosOn);
       // The same names, written again: it matters while a sign-in is wanted
-      const wanted = graph.roles.some((r) => r.signin === "out") || graph.nodes.some((p) => p.type === "page" && p.broken?.why === "signin");
+      const wanted = graph.roles.some((r) => r.signin === "out") || everyView(graph).some((p) => p.broken?.why === "signin");
       if (!named && !wanted) return;
       log("sign-ins changed on disk");
       await signedIn();
@@ -874,7 +875,7 @@ export function createGarden({
   }
 
   // ---- The garden's own pictures ----
-  const stillTrying = (p) => retryable(p) && !!p.url && (p.role === "guest" || signedInAs.has(p.role)) && !stoppedLane(p.role) && !!graph?.nodes.some((n) => n.type === "page" && n.role === p.role && n.path === p.path);
+  const stillTrying = (p) => retryable(p) && !!p.url && (p.role === "guest" || signedInAs.has(p.role)) && !stoppedLane(p.role) && !!pageIn(graph, p.role, p.path);
   // Whether the pass that is scheduled starts at once (not after a hold)
   let pictureSoon = false;
   function schedulePictures(delay) {
@@ -1088,7 +1089,7 @@ export function createGarden({
           stopped: () => !live() || stop.signal.aborted || outdated(),
           onTaking: ({ role, path, tab = role }) => {
             if (!live()) return;
-            const page = path == null ? null : graph?.nodes.find((n) => n.type === "page" && n.role === role && n.path === path)?.id ?? null;
+            const page = path == null ? null : pageIn(graph, role, path)?.id ?? null;
             // Moved to the end, so page names the latest to start
             inFlight.delete(tab);
             if (page) inFlight.set(tab, page);
@@ -1508,7 +1509,7 @@ export function createGarden({
     for (const key of staleTries.keys()) if (pictures.get(key)?.status !== "failed") staleTries.delete(key);
     for (const [key, p] of pictures) {
       if (p.status !== "failed") continue;
-      const page = graph?.nodes.find((n) => n.type === "page" && n.role === p.role && n.path === p.path);
+      const page = pageIn(graph, p.role, p.path);
       const why = JSON.stringify([p.reason, page?.lastChange?.at, page?.behind?.at]);
       const tries = staleTries.get(key);
       const n = tries?.why === why ? tries.n + 1 : 1;
@@ -1593,7 +1594,7 @@ export function createGarden({
     let n = 0;
     const named = new Set();
     for (const key of keys) {
-      const page = graph.nodes.find((p) => p.type === "page" && pictureKey(p.role, p.path) === key);
+      const page = everyView(graph).find((p) => pictureKey(p.role, p.path) === key);
       if (!page) continue;
       if (pictures.has(key)) replaced.set(key, pictures.get(key));
       pictures.delete(key);
@@ -1646,7 +1647,7 @@ export function createGarden({
     }
     build();
     // And every page of a signed-in user's journey that was stopped at sign-in
-    const broken = graph.nodes.filter((p) => p.type === "page" && (p.broken || (p.role !== "guest" && stoppedAtSignin(pictures.get(pictureKey(p.role, p.path)))))).map((p) => pictureKey(p.role, p.path));
+    const broken = everyView(graph).filter((p) => (p.broken || (p.role !== "guest" && stoppedAtSignin(pictures.get(pictureKey(p.role, p.path)))))).map((p) => pictureKey(p.role, p.path));
     log(`signed in: ${graph.roles.map((r) => r.name).join(", ")}`);
     for (const heard of signinHeard) heard();
     if (!retakePages(broken)) { publish(); schedulePictures(0); }
@@ -1754,7 +1755,7 @@ export function createGarden({
     const at = path.replace(/\/+$/, "") || "/";
     const route = routeResolver(scan.routes)(at);
     if (route === at || !route.includes(":") || addresses.get(route) === at) return false;
-    if (!graph.nodes.some((n) => n.type === "page" && n.path === route)) return false;
+    if (!pageNodes(graph).some((n) => n.path === route)) return false;
     if ([...pictures.values()].some((p) => p.path === route && p.status === "captured")) return false;
     addresses.delete(route);
     addresses.set(route, at);

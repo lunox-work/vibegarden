@@ -81,7 +81,7 @@ function bedKind(path) {
 // What a stone of pages under /part is called: the page at /part's own
 // name, else the part in words
 function bedName(part) {
-  const page = graph.nodes.find((n) => n.type === "page" && n.path === `/${part}`);
+  const page = pageNodes(graph).find((n) => n.path === `/${part}`);
   if (page?.label) return page.label;
   const words = part.replace(/[-_]+/g, " ").trim();
   return words ? words[0].toUpperCase() + words.slice(1) : part;

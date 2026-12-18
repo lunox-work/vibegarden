@@ -31,11 +31,11 @@ function saplingNow(roleName, id) {
 // current journey does not have.
 const oneTree = () => graph.roles.length > 1;
 function viewPages(roleName, whole) {
-  const own = graph.nodes.filter((n) => n.role === roleName && n.type === "page");
+  const own = pagesOf(graph, roleName);
   if (!whole) return own;
   const have = new Set(own.map((p) => p.path)), out = [...own];
-  for (const n of graph.nodes) {
-    if (n.type !== "page" || have.has(n.path)) continue;
+  for (const n of pageNodes(graph)) {
+    if (have.has(n.path)) continue;
     have.add(n.path);
     out.push({ id: `absent:${roleName}:${n.path}`, role: roleName, type: "page", path: n.path, label: n.label, status: "source-only", absent: true, evidence: [] });
   }
@@ -51,7 +51,7 @@ function viewPages(roleName, whole) {
 // already (saplingNow)
 function sharedOff() {
   const by = new Map();
-  for (const n of graph.nodes) if (n.type === "page") { if (!by.has(n.role)) by.set(n.role, new Map()); by.get(n.role).set(n.path, n); }
+  for (const n of everyView(graph)) { if (!by.has(n.role)) by.set(n.role, new Map()); by.get(n.role).set(n.path, n); }
   const anyReached = new Map([...by].map(([r, m]) => [r, [...m.values()].some(reachable)]));
   const reachUnder = (m, path) => { const pre = path.endsWith("/") ? path : path + "/"; for (const [p, n] of m) if (p !== path && p.startsWith(pre) && reachable(n)) return true; return false; };
   const young = picturesDue(role) ? new Set([...(treeModel()?.info?.values() ?? [])].filter((x) => x.off === "sapling").map((x) => x.page.path)) : null;

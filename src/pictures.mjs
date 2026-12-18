@@ -36,6 +36,7 @@ import { recordElements } from "./elements.mjs";
 import { dropRenewals, guardWrites } from "./guard.mjs";
 import { moveInside, openDemo, refusalsTo, serverFunction, waysOf } from "./demo/open.mjs";
 import { roleLabel } from "./journeys.mjs";
+import { everyView, linkViews, pageNodes, pagesOf } from "./pages.mjs";
 import { stateAt } from "./signin.mjs";
 import { SIGNIN_PATH, elsewhere } from "./signin-words.mjs";
 import { firstLine, hasFile, shortHash, timeOf } from "./util.mjs";
@@ -111,8 +112,8 @@ async function moveParts(out, p) {
 // from: a copy, so a live garden's own graph stays without them
 export async function withParts(graph, out) {
   if (!graph || !out) return graph;
-  const copy = structuredClone(graph);
-  for (const page of copy.nodes ?? []) {
+  const copy = linkViews(structuredClone(graph));
+  for (const page of everyView(copy)) {
     for (const ev of page.evidence ?? []) {
       if (!ev.parts) continue;
       const elements = { ...(ev.elements ?? {}) };
@@ -198,7 +199,7 @@ export function wantedPictures(graph, pictures, { roles = ["guest"], max = MAX_P
   for (const role of roles) {
     const targets = [], later = [];
     const soonness = (page) => (page.path === "/" ? Infinity : changedAt(page));
-    for (const page of graph.nodes.filter((n) => n.type === "page" && n.role === role).sort((a, b) => (soonness(a) === soonness(b) ? 0 : soonness(b) - soonness(a)))) {
+    for (const page of pagesOf(graph, role).sort((a, b) => (soonness(a) === soonness(b) ? 0 : soonness(b) - soonness(a)))) {
       const picture = pictures.get(pictureKey(role, page.path));
       const seen = timeOf(picture?.at);
       // A picture kept before links were, pictured again once for them
@@ -261,8 +262,7 @@ export function wantedCopies(graph, pictures, demos, { more = new Set(), max = M
 }
 function sketchTargets(graph, pictures, role, wants) {
   const targets = [];
-  for (const page of graph.nodes) {
-    if (page.type !== "page" || page.role !== role.name) continue;
+  for (const page of pagesOf(graph, role.name)) {
     const sketch = pictures.get(sketchKey(role.name, page.path));
     if (!wants(page, sketch)) continue;
     const known = sketch?.url ?? [...pictures.values()].find((p) => p.path === page.path && p.url && (p.status === "captured" || isSketch(p)))?.url ?? null;
@@ -285,8 +285,7 @@ export function applyPictures(graph, pictures, { saved = null, borrowed = null, 
   signinOf(graph, pictures, saved, borrowed);
   demoOf(graph, pictures, demos, copies, more, stopped);
   if (!pictures?.size) { sketchesOf(graph, pictures); return graph; }
-  for (const page of graph.nodes) {
-    if (page.type !== "page") continue;
+  for (const page of everyView(graph)) {
     const p = shownAs(graph, pictures, page);
     if (!p) continue;
     const source = page.evidence.filter((e) => e.kind !== "browser");
@@ -354,7 +353,7 @@ export function demoOf(graph, pictures, demos = null, copies = false, asked = nu
     // browser couldn't load and will try again (retryable) is not known to
     // be one yet: a demo login that opened it may have opened what anyone
     // can, so it waits for Visitor's next try and says nothing meanwhile
-    const pages = graph.nodes.filter((n) => n.type === "page" && n.role === role.name && !SIGNIN_PATH.test(n.path) && !visitorSaw(pictures, n.path) && !retryable(pictures?.get(pictureKey("guest", n.path))));
+    const pages = pagesOf(graph, role.name).filter((n) => !SIGNIN_PATH.test(n.path) && !visitorSaw(pictures, n.path) && !retryable(pictures?.get(pictureKey("guest", n.path))));
     // A sketch the app never answered (noAnswer: it had stopped) is no try
     const triedAt = (n) => { const p = pictures?.get(sketchKey(role.name, n.path)); return p && !noAnswer(p) ? p : null; };
     const tried = pages.map(triedAt).filter(Boolean), opened = tried.filter((p) => p.screenshot).length;
@@ -379,8 +378,7 @@ export function demoOf(graph, pictures, demos = null, copies = false, asked = nu
 // sign-in gets in shows no sketch: its pages are pictured for real
 export function sketchesOf(graph, pictures) {
   const waiting = new Set((graph.roles ?? []).filter(needsSignin).map((r) => r.name));
-  for (const page of graph.nodes) {
-    if (page.type !== "page") continue;
+  for (const page of everyView(graph)) {
     const s = waiting.has(page.role) && page.status !== "observed" ? pictures?.get(sketchKey(page.role, page.path)) : null;
     if (s?.screenshot) page.sketch = { screenshot: s.screenshot, at: s.at, heading: s.heading ?? null, ...(s.way === "server" ? { appData: true } : {}), ...(page.path.includes(":") && s.url ? { url: s.url } : {}) };
     else delete page.sketch;
@@ -404,7 +402,7 @@ export const stoppedAtSignin = (p) => p?.status === "gate" || (p?.status === "re
 export function signinOf(graph, pictures, saved = null, borrowed = null) {
   // A sketch says nothing about a sign-in: it was taken without one
   const all = [...(pictures?.values() ?? [])].filter((p) => !isSketch(p));
-  const visitors = new Set(graph.nodes.filter((n) => n.type === "page" && n.role === "guest").map((n) => n.path));
+  const visitors = new Set(pagesOf(graph, "guest").map((n) => n.path));
   for (const role of graph.roles ?? []) {
     if (role.kind === "context" || role.name === "guest") continue;
     const mine = all.filter((p) => p.role === role.name);
@@ -428,11 +426,11 @@ export function bossWanted(graph, pictures, boss = null) {
   const all = [...pictures.values()].filter((p) => isSketch(p) && accounts.includes(p.role)), opened = new Set([...all.filter((p) => p.screenshot), ...[...pictures.values()].filter((p) => accounts.includes(p.role) && p.status === "captured")].map((p) => p.path));
   // Not known until each user the code tells apart has been to it: it may
   // be another's (a recruiter's, where a client is turned away)
-  const everyone = (path) => graph.nodes.every((n) => n.type !== "page" || n.path !== path || !accounts.includes(n.role) || pictures.has(sketchKey(n.role, path)) || pictures.has(pictureKey(n.role, path)));
+  const everyone = (path) => everyView(graph).every((n) => n.path !== path || !accounts.includes(n.role) || pictures.has(sketchKey(n.role, path)) || pictures.has(pictureKey(n.role, path)));
   const door = (path) => SIGNIN_PATH.test(path) || OTHER_DOOR.test(path);
   // Turned away from it, or shown nothing at all, as a page hidden from
   // them may be; and no other user opened it
-  const shut = (p) => (p.away || p.empty) && !door(p.path) && !(p.landed && (door(p.landed) || STEP.test(p.landed))) && !opened.has(p.path) && !visitorSaw(pictures, p.path) && everyone(p.path) && graph.nodes.some((n) => n.type === "page" && n.path === p.path);
+  const shut = (p) => (p.away || p.empty) && !door(p.path) && !(p.landed && (door(p.landed) || STEP.test(p.landed))) && !opened.has(p.path) && !visitorSaw(pictures, p.path) && everyone(p.path) && pageNodes(graph).some((n) => n.path === p.path);
   if (!opened.size || !all.some(shut)) return null;
   return boss ?? [...pictures.values()].find((p) => isSketch(p) && !accounts.includes(p.role))?.role ?? null;
 }
@@ -476,8 +474,8 @@ export function borrowAim(graph, pictures, who = null) {
   let paths;
   if (role === first) paths = all.filter((p) => p.role === "guest" && stoppedAtSignin(p) && open(p.path)).map((p) => p.path).sort(byDepth);
   else {
-    const pagesOf = (name) => (graph.nodes ?? []).filter((n) => n.type === "page" && n.role === name).map((n) => n.path);
-    const firsts = new Set(pagesOf(first.name)), own = pagesOf(role.name).filter(open).sort(byDepth);
+    const pathsOf = (name) => pagesOf(graph, name).map((n) => n.path);
+    const firsts = new Set(pathsOf(first.name)), own = pathsOf(role.name).filter(open).sort(byDepth);
     const stopped = all.filter((p) => p.role === role.name && stoppedAtSignin(p) && open(p.path)).map((p) => p.path).sort(byDepth);
     paths = [...new Set([...stopped, ...own.filter((p) => !firsts.has(p)), ...own])];
   }
@@ -499,10 +497,9 @@ export function borrowAim(graph, pictures, who = null) {
 // page that a signed-in journey opened isn't broken: a visitor can't see
 // it, and someone can. Spec: docs/specs/2026-12-12-ground-design.md
 export function brokenOf(graph, pictures) {
-  const opened = new Set(graph.nodes.filter((n) => n.type === "page" && n.role !== "guest" && n.status === "observed").map((n) => n.path));
+  const opened = new Set(everyView(graph).filter((n) => n.role !== "guest" && n.status === "observed").map((n) => n.path));
   const waiting = new Set((graph.roles ?? []).filter((r) => needsSignin(r) || r.signin === "demo").map((r) => r.name));
-  for (const page of graph.nodes) {
-    if (page.type !== "page") continue;
+  for (const page of everyView(graph)) {
     const p = pictures?.get(pictureKey(page.role, page.path));
     let broken = null;
     if (stoppedAtSignin(p)) broken = page.role === "guest" || waiting.has(page.role) ? null : { why: "signin", reason: page.reason };
@@ -532,8 +529,8 @@ function pathParent(page, byPath, root) {
 // fewest links from the start, then by path
 export function reachOf(graph, pictures) {
   graph.edges = (graph.edges ?? []).filter((e) => e.action !== "link");
-  for (const role of new Set(graph.nodes.filter((n) => n.type === "page").map((n) => n.role))) {
-    const pages = graph.nodes.filter((n) => n.type === "page" && n.role === role);
+  for (const role of new Set(everyView(graph).map((n) => n.role))) {
+    const pages = pagesOf(graph, role);
     const byPath = new Map(pages.map((p) => [p.path, p]));
     const resolve = routeResolver(pages.map((p) => ({ path: p.path })));
     const shot = (p) => shownAs(graph, pictures, p);

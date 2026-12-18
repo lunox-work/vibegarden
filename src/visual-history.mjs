@@ -47,6 +47,7 @@ import { createRoutes, shapeOf } from "./change-routes.mjs";
 import { createKept } from "./change-shot.mjs";
 import { createStore, digest } from "./change-store.mjs";
 import { areaOf, journeyOrder, roleUser } from "./journeys.mjs";
+import { everyView, pageIn, pageNodes } from "./pages.mjs";
 import { NO_LOG, changeName } from "./work-log.mjs";
 
 const TABS = 4, MAX_ASKED = 40, FRONTS = 2;
@@ -79,7 +80,7 @@ const pattern = (path) => /[:*[\]]/.test(path);
 const sawPage = (n) => n.status === undefined || n.status === "observed";
 // Where a journey's browser was sent in place of a page (src/pictures.mjs), or null
 export function sentFrom(graph, path, role) {
-  const page = (graph?.nodes ?? []).find((n) => n.type === "page" && n.role === role && n.path === path);
+  const page = pageIn(graph, role, path);
   return /^Went to (\S+) instead$/.exec(page?.reason ?? "")?.[1] ?? null;
 }
 // Why a page a journey is sent away from has no before and after for it
@@ -110,7 +111,7 @@ const HOW = { signin: "signed in", demo: "with a demo login", visitor: "with no 
 // The pattern itself when it has none
 export function addressOf(graph, path, role) {
   if (!/[:*[\]]/.test(path)) return path;
-  const pages = (graph?.nodes ?? []).filter((n) => n.type === "page" && n.path === path);
+  const pages = everyView(graph).filter((n) => n.path === path);
   const first = [role, ...journeyOrder(graph?.roles ?? []).map((r) => r.name)].map((name) => pages.find((n) => n.role === name)).filter(Boolean);
   const of = (read) => { for (const page of first) { const url = read(page); if (url) return url; } return null; };
   const url = of((n) => n.evidence?.find((e) => e.kind === "browser" && e.url)?.url) ?? of((n) => n.sketch?.url);
@@ -222,7 +223,7 @@ export function createVisualHistory({ history, soFar = () => null, find = async 
   // give it, as addresses: one since removed, or a route added for a page
   // that was there. One at a pattern and no longer in the app has no address
   function pagesBeside(entry, graph, between) {
-    const today = new Map((graph?.nodes ?? []).filter((n) => n.type === "page").map((n) => [shapeOf(n.path), n.path]));
+    const today = new Map(pageNodes(graph).map((n) => [shapeOf(n.path), n.path]));
     return [...between].map(([shape, { path }]) => today.get(shape) ?? (/[:*[\]]/.test(path) ? null : path)).filter((path) => path && !Object.hasOwn(entry.byPage ?? {}, path)).sort();
   }
   async function jobOf({ entry, path, role, graph, between = null, ruled = [] }) {
@@ -696,7 +697,7 @@ export function createVisualHistory({ history, soFar = () => null, find = async 
   async function aheadAll({ graph, changes, role: asked, full }) {
     const roles = graph.roles ?? [], order = journeyOrder(roles).map((r) => r.name), role = order.includes(asked) ? asked : order[0];
     if (!role) return;
-    const pages = (graph.nodes ?? []).filter((n) => n.type === "page"), all = new Set(pages.map((n) => n.path)), mine = pages.filter((n) => n.role === role), has = new Set(mine.map((n) => n.path));
+    const pages = everyView(graph), all = new Set(pages.map((n) => n.path)), mine = pages.filter((n) => n.role === role), has = new Set(mine.map((n) => n.path));
     // Those there is something to show of: opened, and at an address
     const saw = new Set(mine.filter((n) => sawPage(n) && !pattern(addressOf(graph, n.path, role))).map((n) => n.path));
     const accounts = new Set(roles.filter((r) => r.kind !== "context").map((r) => r.name));

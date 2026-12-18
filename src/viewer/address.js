@@ -95,11 +95,12 @@ function retryHashOpen() {
   const want = hashTarget;
   if (!want) return;
   if (want.kind === "open") {
-    const n = graph.nodes.find((x) => x.id === want.value);
-    if (!n) return;
+    const found = pageById(graph, want.value);
+    if (!found) return;
     hashTarget = null;
-    if (n.role && n.role !== role) setRole(n.role);
-    const change = want.change && LIVE?.visual ? { id: want.change, path: n.path, role: n.role } : null;
+    if (found.role && found.role !== role && graph.roles.some((r) => r.name === found.role)) setRole(found.role);
+    const n = pageIn(graph, role, found.page.path) ?? found.page;
+    const change = want.change && LIVE?.visual ? { id: want.change, path: n.path, role } : null;
     if (mode !== "replay" || selected !== n.id || (replay?.change?.id ?? null) !== (change?.id ?? null)) choose(n.id, change ? { change } : {});
     return;
   }
