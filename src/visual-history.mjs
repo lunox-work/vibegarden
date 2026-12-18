@@ -342,9 +342,11 @@ export function createVisualHistory({ history, soFar = () => null, find = async 
     if (start) {
       const place = placeOf();
       const row = under.row(`version ${versionName(start.version)}`, { detail: start.job.title });
-      let next = start, came = 0, missed = 0;
+      let next = start, came = 0, missed = 0, database = null;
       try {
         await withChangeCopy({ repo, app, out, signal: stop, version: start.version, packages, lane: `opened${place}`, furnish: copied(start) ? furnishWith(start.job.journeys) : null, row, first: start.job.address }, async (url, folder, framework, furnished, { loose = false } = {}) => {
+          // Its own database, made from this version's declarations (src/demo/database.mjs)
+          database = furnished?.database ? `on ${furnished.database}` : furnished?.noDatabase ? `no database of its own: ${furnished.noDatabase}` : null;
           row.phase("its pages", "rows");
           const version = versionAt(url, folder, framework, furnished);
           await allEnded(Array.from({ length: Math.min(TABS, queue.length + 1) }, async () => {
@@ -375,7 +377,7 @@ export function createVisualHistory({ history, soFar = () => null, find = async 
             }
           }));
         });
-        row.done([start.job.title, `${came} page${came === 1 ? "" : "s"} kept`, missed && `${missed} didn't open`].filter(Boolean).join(" · "));
+        row.done([start.job.title, `${came} page${came === 1 ? "" : "s"} kept`, missed && `${missed} didn't open`, database].filter(Boolean).join(" · "));
       } catch (error) {
         stop.throwIfAborted();
         // The version itself didn't start: so for each page still wanted of it

@@ -9,7 +9,10 @@
 //   for the app's own pages (NEXT_PUBLIC_…) keeps its value; every other
 //   one the app names gets a made-up value of the right kind
 // - its Supabase address is a server here that answers as src/demo/supabase.mjs
-//   does, a database's is an address nothing listens at
+//   does. Where its data is Postgres or SQLite its database is one of the
+//   copy's own, made from the code with the made-up people in it
+//   (src/demo/database.mjs); any other database's is an address nothing
+//   listens at
 // - its secrets are ours, so a session can be signed for the made-up account
 //   that is good in the copy and nowhere else
 //
@@ -25,6 +28,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { keptProcess } from "../kept-process.mjs";
 import { freePort } from "../util.mjs";
 import { DEMO_EMAIL, DEMO_ID, DEMO_NAME, demoPerson, demoWho } from "./account.mjs";
+import { databaseOf, databaseWords, makeDatabase } from "./database.mjs";
 import { answerSupabase, isSupabase, sessionCookies } from "./supabase.mjs";
 
 const OPEN_MS = 90000;
@@ -49,18 +53,21 @@ export function serverOf(pkg) {
 }
 
 // Whether a copy could let a demo login in: the app's server draws its
-// pages, and what it asks about a sign-in is something a copy can answer
+// pages, and what it asks about a sign-in is something a copy can answer.
+// A session kept as a row is, where the copy can have the database it is in
 export function canCopy(pkg) {
   const deps = Object.keys({ ...pkg?.dependencies, ...pkg?.devDependencies });
-  return !!serverOf(pkg) && deps.some((d) => /^(?:@supabase\/|@clerk\/|@auth\/|next-auth$|jose$|jsonwebtoken$)/.test(d));
+  const rows = deps.some((d) => /^(?:pg|postgres|@prisma\/client|drizzle-orm|better-sqlite3|@libsql\/client)$/.test(d));
+  return !!serverOf(pkg) && deps.some((d) => /^(?:@supabase\/|@clerk\/|@auth\/|next-auth$|jose$|jsonwebtoken$)/.test(d) || (rows && /^(?:better-auth|lucia)$/.test(d)));
 }
 
 // A made-up value for a setting the app's server reads, by its name: one a
-// check of settings at start (t3-env, zod) takes for real
-export function madeUp(name, { answers, url }) {
+// check of settings at start (t3-env, zod) takes for real. database: the
+// copy's own, where it has one
+export function madeUp(name, { answers, url, database = null }) {
   if (/SUPABASE\w*URL$/.test(name)) return answers;
   if (/^(?:NEXT)?AUTH_URL$|(?:^|_)(?:APP|SITE|BASE|PUBLIC)_URL$|BETTER_AUTH_URL/.test(name)) return url;
-  if (/(?:DATABASE|POSTGRES|PG|NEON|DB|DIRECT)\w*_?(?:URL|URI)\w*$|^POSTGRES_PRISMA_URL$/.test(name)) return `postgresql://demo:demo@${NOWHERE}/demo`;
+  if (/(?:DATABASE|POSTGRES|PG|NEON|DB|DIRECT)\w*_?(?:URL|URI)\w*$|^POSTGRES_PRISMA_URL$/.test(name)) return database ?? `postgresql://demo:demo@${NOWHERE}/demo`;
   if (/MONGO/.test(name)) return `mongodb://${NOWHERE}/demo`;
   if (/REDIS|KV_/.test(name) && /URL|URI/.test(name)) return /REST/.test(name) ? `http://${NOWHERE}` : `redis://${NOWHERE}`;
   if (/PORT$/.test(name)) return "9";
@@ -182,15 +189,21 @@ async function linkPackages(from, to) {
 // What an app is run with so that everything it asks is made up: { env, args,
 // cookiesFor, close }. dir: where it runs from, its packages in place; home:
 // a folder of its own for what programs keep; ctx and sources: its code, as
-// read before its .env files were left out or taken away. Used for the
+// read before its .env files were left out or taken away; clear(): takes
+// them away, once their names are read and before anything of the app's
+// runs. Used for the
 // private copy below and, once the person has asked for one, for a version
-// of the app from before or after a change (src/change-copy.mjs)
-export async function furnish({ dir, home, url, framework, ctx, sources, demo, journeys }) {
+// of the app from before or after a change (src/change-copy.mjs). Its
+// database, where it has one of its own (src/demo/database.mjs), is said in
+// database (the Dev panel's words), and why it couldn't be made in noDatabase
+export async function furnish({ dir, home, url, framework, ctx, sources, demo, journeys, clear = async () => {} }) {
   const whos = journeys.filter((j) => j !== "guest").map((j) => demoWho(j, journeys, demo.shapes));
   const keys = demo.uses.clerk ? generateKeyPairSync("rsa", { modulusLength: 2048, publicKeyEncoding: { type: "spki", format: "pem" }, privateKeyEncoding: { type: "pkcs8", format: "pem" } }) : null;
   const answers = await answering(whos, demo.shapes, keys?.publicKey);
+  let database = null;
   try {
     const at = { answers: answers.url, url }, { names, shown } = await settingsOf(ctx, sources), env = {};
+    await clear();
     for (const name of names) env[name] = shown[name] && !/SUPABASE\w*URL$/.test(name) && !/^https?:\/\/(?:localhost|127\.0\.0\.1)/.test(shown[name]) ? shown[name] : IS_PUBLIC.test(name) && !shown[name] && !/SUPABASE/.test(name) ? shown[name] ?? "" : madeUp(name, at);
     // Read by Auth.js, Clerk and settings checks whether or not the app names them
     Object.assign(env, { AUTH_SECRET: DEMO_SECRET, NEXTAUTH_SECRET: DEMO_SECRET, NEXTAUTH_URL: url, AUTH_TRUST_HOST: "true", SKIP_ENV_VALIDATION: "1" });
@@ -200,23 +213,40 @@ export async function furnish({ dir, home, url, framework, ctx, sources, demo, j
     if (keys) Object.assign(env, { CLERK_SECRET_KEY: madeUp("CLERK_SECRET_KEY", at), CLERK_JWT_KEY: keys.publicKey, CLERK_API_URL: answers.url, CLERK_TELEMETRY_DISABLED: "1", NEXT_PUBLIC_CLERK_TELEMETRY_DISABLED: "1" });
     const needed = Object.fromEntries(["PATH", "LANG", "LC_ALL", "TMPDIR", "SHELL", "SystemRoot", "ComSpec", "PATHEXT"].filter((k) => process.env[k]).map((k) => [k, process.env[k]]));
     const auth = Math.max(await installedAt(dir, "next-auth"), await installedAt(dir, "@auth/core") ? 5 : 0);
+    const own = { ...needed, ...env, HOME: home, USERPROFILE: home, NODE_ENV: "development", BROWSER: "none", NEXT_TELEMETRY_DISABLED: "1", ASTRO_TELEMETRY_DISABLED: "1", NUXT_TELEMETRY_DISABLED: "1", VIBEGARDEN_DEMO: "1" };
+    // Its own database, where its data is one a copy can have. One that
+    // can't be made leaves the address nowhere, as before
+    let noDatabase = null;
+    try {
+      database = await makeDatabase({ dir, home, ctx, sources, shapes: demo.shapes, journeys, env: own, secret: DEMO_SECRET, found: await databaseOf(ctx) });
+      if (database) Object.assign(own, database.env);
+    } catch (error) { noDatabase = String(error?.message ?? error).split("\n")[0]; }
     const cookiesFor = (who) => {
-      const claims = { sub: DEMO_ID, id: DEMO_ID, name: DEMO_NAME, email: DEMO_EMAIL, picture: null, role: who.role, isAdmin: who.admin, iat: 1767225600, exp: 4070908800, jti: "vibegarden-demo" };
+      // In its own database each user is a person of their own
+      const me = database?.people.get(who.journey), row = database?.cookie(who);
+      const claims = { sub: me?.id ?? DEMO_ID, id: me?.id ?? DEMO_ID, name: DEMO_NAME, email: me?.email ?? DEMO_EMAIL, picture: null, role: who.role, isAdmin: who.admin, iat: 1767225600, exp: 4070908800, jti: "vibegarden-demo" };
       const all = sessionCookies("127", who, demo.shapes);
-      if (auth) all.push(authJsCookie(claims, auth));
+      // Auth.js with a database names the session row, not a token
+      if (auth) all.push(row?.style === "authjs" ? { name: authJsCookie(claims, auth).name, value: row.token } : authJsCookie(claims, auth));
+      if (row?.name) all.push({ name: row.name, value: row.value });
       if (keys) {
         const body = [b64({ alg: "RS256", cat: CLERK_SESSION, typ: "JWT", kid: "ins_demo" }), b64({ azp: url, iss: clerkIssuer(shown), sub: `${DEMO_ID}_${who.role}`, sid: "sess_demo", iat: 1767225600, nbf: 1767225600, exp: 4070908800, v: 2, metadata: { role: who.role, onboardingComplete: true }, publicMetadata: { role: who.role }, role: who.role, o: { id: "org_demo", slg: "example", rol: who.admin ? "admin" : "member" } })].join(".");
         all.push({ name: "__session", value: `${body}.${createSign("RSA-SHA256").update(body).sign(keys.privateKey, "base64url")}` }, { name: "__client_uat", value: "1767225600" }, { name: "__clerk_db_jwt", value: "dvb_demo" });
       }
       // A token the app signs itself, under the cookies its code reads
-      for (const [name, value] of Object.entries(demo.seedsFor(who).cookies)) all.push({ name, value: /^[\w-]+\.[\w-]+\.[\w-]+$/.test(value) ? signed(value, { user: demoPerson(who, demo.shapes), userId: DEMO_ID, expiresAt: "2099-01-01T00:00:00.000Z" }) : value });
+      for (const [name, value] of Object.entries(demo.seedsFor(who).cookies)) {
+        if (all.some((c) => c.name === name)) continue;
+        all.push({ name, value: /^[\w-]+\.[\w-]+\.[\w-]+$/.test(value) ? signed(value, { user: { ...demoPerson(who, demo.shapes), ...(me ? { id: me.id, email: me.email } : {}) }, userId: me?.id ?? DEMO_ID, ...(me ? { sub: me.id } : {}), expiresAt: "2099-01-01T00:00:00.000Z" }) : value });
+      }
       return all;
     };
+    const held = database;
     return {
-      env: { ...needed, ...env, HOME: home, USERPROFILE: home, NODE_ENV: "development", BROWSER: "none", NEXT_TELEMETRY_DISABLED: "1", ASTRO_TELEMETRY_DISABLED: "1", NUXT_TELEMETRY_DISABLED: "1", VIBEGARDEN_DEMO: "1" },
-      args: await linkedArgs(dir, framework), cookiesFor, close: () => answers.close(),
+      env: own, args: await linkedArgs(dir, framework), cookiesFor,
+      database: databaseWords(database), ...(noDatabase ? { noDatabase } : {}),
+      close: () => { answers.close(); held?.close().catch(() => {}); },
     };
-  } catch (error) { answers.close(); throw error; }
+  } catch (error) { answers.close(); await database?.close().catch(() => {}); throw error; }
 }
 const installedAt = async (dir, name) => Number.parseInt(await readFile(join(dir, "node_modules", name, "package.json"), "utf8").then((t) => JSON.parse(t).version, () => "0"), 10);
 // Next 16 serves with Turbopack, which takes no linked package
@@ -224,7 +254,8 @@ export const linkedArgs = async (dir, framework) => (framework === "next" && awa
 // What its demo login opens the pages of an app run so with
 export const inCopy = (demo, furnished) => ({ ...demo, supabaseRefs: [], cookiesFor: furnished.cookiesFor, inCopy: true });
 
-// The app run once more from a private copy of its code: { url, cookiesFor, close }
+// The app run once more from a private copy of its code: { url, cookiesFor,
+// database, noDatabase, close }, the last two as furnish says them
 export async function startCopy({ repo, app = null, out, ctx, sources, demo, journeys, signal }) {
   const dir = app ? join(repo, app) : repo, pkg = JSON.parse(await readFile(join(dir, "package.json"), "utf8")), serve = serverOf(pkg);
   if (!serve) throw new Error("This app’s server can’t be run as a copy");
@@ -253,7 +284,7 @@ export async function startCopy({ repo, app = null, out, ctx, sources, demo, jou
       if (response) { await response.body?.cancel().catch(() => {}); break; }
       if (Date.now() > end) throw new Error("The copy of the app took too long to open");
     }
-    return { url, cookiesFor: furnished.cookiesFor, close };
+    return { url, cookiesFor: furnished.cookiesFor, database: furnished.database, noDatabase: furnished.noDatabase ?? null, close };
   } catch (error) { await close(); throw error; }
 }
 // What Clerk's tokens call one that is a browser's session

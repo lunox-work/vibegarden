@@ -142,7 +142,8 @@ test("a copy of the app is given nothing of the person's: every setting made up,
   assert.match(DEMO_SECRET, /^vibegarden-demo/);
   assert.equal(serverOf({ scripts: { dev: "next dev --turbo" } }).framework, "next");
   assert.equal(canCopy({ scripts: { dev: "next dev" }, dependencies: { next: "15", "@supabase/ssr": "0" } }), true);
-  assert.equal(canCopy({ scripts: { dev: "next dev" }, dependencies: { next: "15", "better-auth": "1" } }), false, "a session kept in the app's own database can't be made up");
+  assert.equal(canCopy({ scripts: { dev: "next dev" }, dependencies: { next: "15", "better-auth": "1" } }), false, "a session kept in a database the copy can't have can't be made up");
+  assert.equal(canCopy({ scripts: { dev: "next dev" }, dependencies: { next: "15", "better-auth": "1", "drizzle-orm": "0.45", postgres: "3" } }), true, "one kept in a database the copy has its own of");
   assert.equal(canCopy({ scripts: { dev: "vite" }, dependencies: { "@supabase/supabase-js": "2" } }), false, "a browser-only app needs none");
 });
 

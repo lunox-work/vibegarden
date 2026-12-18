@@ -1375,7 +1375,8 @@ export function createGarden({
           const read = await demoOf();
           if (!read) throw new Error("the code couldn’t be read");
           copy = await startCopy({ repo, app: scan?.app ?? null, out, ctx: scan.ctx, sources: scan.sources, demo: read, journeys: graph.roles.map((r) => r.name), signal: stop.signal });
-          starting.done();
+          // On a database of its own (src/demo/database.mjs), or why not
+          starting.done(copy.database ? `on ${copy.database}` : copy.noDatabase ? `with no database of its own: ${copy.noDatabase}` : undefined);
           copyFailed = 0;
           servedAt = copy.url;
           // A lane for each journey here too, one at a time
