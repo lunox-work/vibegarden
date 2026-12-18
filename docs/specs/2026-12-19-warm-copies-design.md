@@ -2,6 +2,8 @@
 
 Status: built on 2026-12-19 (branch warm-copy-comparisons, on top of the 2026-12-18 loaded-again work).
 
+Since then: the warm-up also builds the app's modules in the copies it starts and installs the packages of every version in the window ahead ([faster history](2026-12-19-faster-history-design.md)).
+
 ## Why
 
 A before and after started each version from nothing: a worktree checked out, its packages linked or installed, its dev server started, its first page built, then the pages, then all of it removed. Measured on the lab's app (a Vite app with 339 commits), four changes opened one after another took 3.7 to 9.3 s each. Over 7 versions, 11.5 s went on packages and 10.4 s on starting dev servers. The capture's own waits (opening, the network going quiet, the page standing still, freezing it) came to about 2.3 s a page.

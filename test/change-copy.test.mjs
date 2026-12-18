@@ -6,10 +6,11 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { chmod, readFile, readdir, writeFile } from "node:fs/promises";
+import { createServer } from "node:http";
 import { join } from "node:path";
 import { test } from "node:test";
 import { whyNot } from "../src/change-capture.mjs";
-import { NEVER_BUILT, NEVER_STARTED, NOT_WARM, NO_APP_FOLDER, NO_FILES, NO_VERSIONS, STOPPED, comparisonVersions, createWarmCopies, firstError, withChangeCopy } from "../src/change-copy.mjs";
+import { NEVER_BUILT, NEVER_STARTED, NOT_WARM, NO_APP_FOLDER, NO_FILES, NO_VERSIONS, STOPPED, buildAhead, comparisonVersions, createWarmCopies, firstError, withChangeCopy } from "../src/change-copy.mjs";
 import { NO_DEV, OTHER_PACKAGES } from "../src/change-fit.mjs";
 import { tempFolder } from "./fixtures/folder.mjs";
 
@@ -183,4 +184,44 @@ test("a version a warm copy can't show is left to a copy of its own: another fra
   await assert.rejects(open(first), (error) => error === NOT_WARM);
   free();
   await held;
+});
+
+test("building ahead asks the dev server once for every module the app's start reaches, a page loaded later too, and nothing of another site", async (t) => {
+  const served = {
+    "/": `<script type="module" src="/@vite/client"></script><script type="module">import "/@react-refresh"</script><script type="module" src="/src/main.js?t=1"></script>`,
+    "/@vite/client": "",
+    "/@react-refresh": "",
+    "/src/main.js": `import React from "/node_modules/.vite/deps/react.js?v=ab12";\nimport { a } from "/src/a.js";\nexport { b } from "./b.js";\nconst page = () => import("/src/page.js");`,
+    "/src/a.js": `import "/src/main.js?t=1";\nimport x from "https://cdn.example/x.js";`,
+    "/src/b.js": "export const b = 1;",
+    "/src/page.js": `import "/src/a.js";\nimport "/src/style.css?import";`,
+    "/src/style.css": "",
+    "/node_modules/.vite/deps/react.js": "export default {};",
+  };
+  const asked = [];
+  const server = createServer((req, res) => { asked.push(req.url); const body = served[req.url.split("?")[0]]; if (body === undefined) { res.writeHead(404); res.end(); return; } res.setHeader("content-type", req.url === "/" ? "text/html" : "text/javascript"); res.end(body); });
+  await new Promise((done) => server.listen(0, "127.0.0.1", done));
+  t.after(() => server.close());
+  const base = new URL(`http://127.0.0.1:${server.address().port}/`);
+  assert.equal(await buildAhead(base, new AbortController().signal), true);
+  assert.deepEqual(asked.toSorted(), ["/", "/@react-refresh", "/@vite/client", "/node_modules/.vite/deps/react.js?v=ab12", "/src/a.js", "/src/b.js", "/src/main.js?t=1", "/src/page.js", "/src/style.css?import"].toSorted());
+  // At most so many
+  asked.length = 0;
+  await buildAhead(base, new AbortController().signal, { most: 2 });
+  assert.equal(asked.length, 3);
+});
+
+test("a version's packages are installed ahead from its package files alone, and only where they aren't the app's", async (t) => {
+  const { repo, commit, first, out, git } = await viteApp(t);
+  const given = [];
+  const packages = { take: async (from) => { given.push((await readdir(from)).sort()); return { modules: join(from, "node_modules"), manager: "pnpm", release: async () => {} }; } };
+  const warm = createWarmCopies({ repo, out, packages, lanes: 1 });
+  t.after(() => warm.close());
+  const signal = new AbortController().signal;
+  assert.equal(await warm.ahead(first, signal), null, "the app's own: nothing to install");
+  const locked = await commit({ "pnpm-lock.yaml": "lockfileVersion: '9.0'\n", ".npmrc": "x=1\n" }, "Lock");
+  git("rm", "-q", "pnpm-lock.yaml", ".npmrc"); git("commit", "-qm", "Unlock");
+  assert.equal(await warm.ahead(locked, signal), "pnpm");
+  assert.deepEqual(given, [[".npmrc", "package.json", "pnpm-lock.yaml"]]);
+  assert.deepEqual((await readdir(join(out, "worktrees"))).filter((name) => name.includes("ahead")), [], "its scratch folder is gone");
 });

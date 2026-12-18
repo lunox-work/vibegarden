@@ -726,21 +726,35 @@ export function createVisualHistory({ history, soFar = () => null, find = async 
     planned.clear();
     say();
   }
-  // Copies of the app started at the two sides of the newest change (ids,
-  // newest first) that has them, before any comparison is asked for: one
-  // opened then takes the time its pages take
+  // Before any comparison is asked for (ids, newest first): copies of the app
+  // started at the two sides of the newest change that has them, with its
+  // modules built, so one opened then takes the time its pages take; then
+  // the packages of every version in the window installed, one at a time, so
+  // a version with other packages takes the time its dev server takes to
+  // start. Packages copied rather than linked from a store (any manager but
+  // pnpm) take room: two sets of those at most
   let warming = null;
   function warmUp(ids) {
     if (warming || closed || !ids?.length) return warming;
+    const sidesOf = async (id) => {
+      const change = await listedOf(id).catch(() => null);
+      return change?.recipe ? Object.values(await comparisonVersions(repo, change.recipe).catch(() => ({}))).filter((v) => v?.rev) : [];
+    };
     warming = (async () => {
       for (const id of ids.slice(0, 3)) {
-        const change = await listedOf(id).catch(() => null);
-        if (!change?.recipe) continue;
-        const sides = Object.values(await comparisonVersions(repo, change.recipe)).filter((v) => v?.rev);
+        const sides = await sidesOf(id);
         if (!sides.length) continue;
         // One whose packages couldn't be had: the next
-        const ran = await Promise.all(sides.map((v) => warm.ready(v, signal).catch(() => false)));
-        if (ran.every(Boolean)) return;
+        const ran = await Promise.all(sides.map((v) => warm.ready(v, signal, { build: true }).catch(() => false)));
+        if (ran.every(Boolean)) break;
+      }
+      let copied = 0;
+      for (const id of ids.slice(0, WINDOW)) {
+        for (const version of await sidesOf(id)) {
+          if (closed || signal.aborted) return;
+          const manager = await warm.ahead(version, signal).catch(() => null);
+          if (manager && manager !== "pnpm" && ++copied >= 2) return;
+        }
       }
     })().catch(() => {});
     return warming;
