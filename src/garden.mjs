@@ -53,7 +53,7 @@ import { readAppName } from "./app-name.mjs";
 import { readIcon } from "./icon.mjs";
 import { COPY, COPY_INSIDE } from "./change-demo.mjs";
 import { DEMO_WAYS } from "./visual-history.mjs";
-import { borrowOff, demoRoles, demoStopped, dropBorrowed, judgeBorrowed, savedRoles, sessionsDir, setDemo, stopDemo } from "./signin.mjs";
+import { borrowOff, browserIs, demoRoles, demoStopped, dropBorrowed, judgeBorrowed, savedRoles, sessionsDir, setDemo, stopDemo } from "./signin.mjs";
 import { NO_SIGNIN_LOG } from "./signin-report.mjs";
 import { canCopy, inCopy, startCopy, sweepDemoCopies } from "./demo/copy.mjs";
 import { bossOf } from "./demo/account.mjs";
@@ -221,7 +221,8 @@ export function createGarden({
   let signedInAs = new Set();
   // Those whose sign-in is a copy of the person's own browser's, and
   // whether the person said not to take it (src/host/take.mjs)
-  let borrowedAs = new Set(), borrowingOff = false;
+  // and whose the person said this browser's sign-in is (browserIs)
+  let borrowedAs = new Set(), borrowingOff = false, browserSaid = null;
   // Those copies, as a garden starts, until each is judged again: none of
   // their pictures is laid on the tree, nor any page opened with them,
   // before (judgeKept). Spec: docs/specs/2026-12-18-sign-in-that-holds-design.md
@@ -253,6 +254,7 @@ export function createGarden({
     signedInAs = new Set(saved.map((s) => s.name));
     borrowedAs = borrowedOf(saved);
     borrowingOff = await borrowOff(repo).catch(() => false);
+    browserSaid = await browserIs(repo).catch(() => null);
     await readDemos();
     journeys = [...configRoles, ...saved.filter((s) => !configRoles.some((c) => c.name === s.name)).map(({ name }) => ({ name }))];
   }
@@ -481,6 +483,7 @@ export function createGarden({
     // Addresses that only lead to another page: no pages, and said
     if (scan?.redirects?.length) graph.redirects = scan.redirects.map(({ path, to }) => ({ path, to }));
     if (borrowingOff) graph.borrowing = "off";
+    if (browserSaid) graph.browserIs = browserSaid;
     // A setting that was left out is said, not only logged: a bad writeHosts
     // would otherwise let the picture browser save without anyone knowing
     if (settingProblems.length) graph.settingProblems = [...settingProblems];
@@ -869,7 +872,7 @@ export function createGarden({
       sessionsSeen = print;
       if (first || !graph) return;
       const saved = await savedRoles(repo).catch(() => []);
-      const named = !sameSet(new Set(saved.map((s) => s.name)), signedInAs) || !sameSet(borrowedOf(saved), borrowedAs) || (await borrowOff(repo).catch(() => false)) !== borrowingOff || !sameSet(new Set(await demoRoles(repo).catch(() => [])), demosOn);
+      const named = !sameSet(new Set(saved.map((s) => s.name)), signedInAs) || !sameSet(borrowedOf(saved), borrowedAs) || (await borrowOff(repo).catch(() => false)) !== borrowingOff || (await browserIs(repo).catch(() => null)) !== browserSaid || !sameSet(new Set(await demoRoles(repo).catch(() => [])), demosOn);
       // The same names, written again: it matters while a sign-in is wanted
       const wanted = graph.roles.some((r) => r.signin === "out") || graph.nodes.some((p) => p.type === "page" && p.broken?.why === "signin");
       if (!named && !wanted) return;

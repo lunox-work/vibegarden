@@ -16,6 +16,9 @@
 const TAKE = LIVE?.take ?? null;
 const BORROW_WORDS = {
   use: "Use this browser’s sign-in",
+  // A second account's tape, beside it: the Chrome window, with the app's
+  // own sign-in cleared
+  other: "Sign in as someone else",
   refused: (user) => `This browser’s sign-in doesn’t open ${user}’s pages.`,
 };
 // The journey this browser's sign-in is for: the first signed-in user
@@ -129,6 +132,9 @@ async function borrowOffer({ use = false, again = false, who = null, tries = 0 }
   if (!TAKE) return null;
   const r = who ? graph.roles.find((x) => x.name === who) : borrowRole();
   if (!use && (graph.borrowing === "off" || !borrowWanted(r) || (who && r !== borrowRole() && !r.borrowed))) return null;
+  // The person said it is another user's (graph.browserIs): the first
+  // takes it only when they say so on its own tape
+  if (!use && r === borrowRole() && graph.browserIs && graph.browserIs !== r?.name) return null;
   // Read first: the library's databases can only be read by waiting
   const dbs = await borrowDbs();
   // Nothing here to hand over that the page can see: once, then not again

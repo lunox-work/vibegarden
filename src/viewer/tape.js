@@ -160,12 +160,13 @@ async function tapeWindow(name, say = tapesBox.querySelector(`.tape:not(.going)[
   return answer;
 }
 // Whether a journey's tape offers this browser's sign-in by name: the
-// first signed-in user's once the person said not to use it (it is taken
-// with no click otherwise), any other signed-in user's always, since the
-// garden can't tell whose the browser's is
+// first signed-in user's once the person said not to use it, or said it is
+// another user's (graph.browserIs; it is taken with no click otherwise), any
+// other signed-in user's always, since the garden can't tell whose the
+// browser's is: the person says so by pressing it there
 const tapeUses = (name) => {
   if (!LIVE?.take) return false;
-  if (borrowRole()?.name === name) return graph.borrowing === "off";
+  if (borrowRole()?.name === name) return graph.borrowing === "off" || (!!graph.browserIs && graph.browserIs !== name);
   const r = graph.roles.find((x) => x.name === name);
   return !!r && r.kind !== "context" && r.name !== "guest";
 };
@@ -174,9 +175,13 @@ const tapeUses = (name) => {
 // Sign in, this browser's own, Try again where its pictures stopped, a demo
 // login where one is on offer. say: the line they report under
 // path: the page they stand on, which the sign-in window then opens at
+// A second account (tapeSecond) has this browser's sign-in first, the
+// person saying whose it is, and the window beside it as Sign in as someone
+// else. Spec: docs/specs/2026-12-18-sign-in-that-holds-design.md, D1
+const tapeSecond = (name) => tapeUses(name) && borrowRole()?.name !== name;
 function signinChoices(name, say, path = null) {
-  const r = graph.roles.find((x) => x.name === name) ?? { name }, user = journeyUser(r), out = [];
-  const go = el("button", "copy mend-b primary tape-go", "Sign in");
+  const r = graph.roles.find((x) => x.name === name) ?? { name }, user = journeyUser(r), out = [], second = tapeSecond(name);
+  const go = el("button", `copy mend-b ${second ? "" : "primary "}tape-go`, second ? BORROW_WORDS.other : "Sign in");
   go.type = "button";
   go.addEventListener("click", async (e) => {
     e.stopPropagation();
@@ -194,7 +199,7 @@ function signinChoices(name, say, path = null) {
   // The person said not to use this browser's sign-in: theirs to turn
   // back on (borrow.js), here
   if (tapeUses(name)) {
-    const use = el("button", "copy mend-b tape-use", BORROW_WORDS.use);
+    const use = el("button", `copy mend-b ${second ? "primary " : ""}tape-use`, BORROW_WORDS.use);
     use.type = "button";
     use.addEventListener("click", async (e) => {
       e.stopPropagation();
@@ -206,7 +211,7 @@ function signinChoices(name, say, path = null) {
       else if (answer?.retry && answer.reason) mendTell(say, answer.reason);
       else if (!answer?.took) mendTell(say, BORROW_WORDS.refused(user));
     });
-    out.push(use);
+    if (second) out.unshift(use); else out.push(use);
   }
   // Its pictures stopped: started again from here, beside the sign-in
   if (fillingOf(r) === "stopped") out.push(fillAgain(name, say));

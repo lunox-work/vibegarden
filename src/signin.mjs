@@ -156,6 +156,20 @@ export async function stopDemo(repo, who) {
   await mkdir(dir, { recursive: true, mode: 0o700 });
   await writeFile(join(dir, `${who}${NO_DEMO}`), "", { mode: 0o600 });
 }
+// Whose this browser's sign-in is, as the person said it on another
+// signed-in user's tape (Use this browser's sign-in): while it names one,
+// the first signed-in user takes it with no click no more, until the person
+// says it is theirs on their own tape. Spec:
+// docs/specs/2026-12-18-sign-in-that-holds-design.md, D1
+const BROWSER_IS = ".browser-is";
+export const browserIs = (repo) => readFile(join(sessionsDir(repo), BROWSER_IS), "utf8").then((t) => (NAME.test(t.trim()) ? t.trim() : null), () => null);
+export async function setBrowserIs(repo, who) {
+  const dir = sessionsDir(repo), file = join(dir, BROWSER_IS);
+  if (!who) { await rm(file, { force: true }); return; }
+  if (!NAME.test(who) || who === "guest") throw new Error(`${who} can't name a sign-in`);
+  await mkdir(dir, { recursive: true, mode: 0o700 });
+  await writeFile(file, `${who}\n`, { mode: 0o600 });
+}
 // "Don't use it": the garden takes no sign-in from the browser for this app
 export const borrowOff = (repo) => stat(join(sessionsDir(repo), NO_BORROW)).then(() => true, () => false);
 export async function setBorrowOff(repo, off) {

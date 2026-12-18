@@ -42,7 +42,7 @@ import { optionalImport } from "../optional.mjs";
 import { roleUser } from "../journeys.mjs";
 import { NO_SIGNIN_LOG } from "../signin-report.mjs";
 import { looksLikeSession, sessionNamed } from "../signin-words.mjs";
-import { borrowOff, borrowedState, dropBorrowed, opensWith, saveBorrowed, savedPrint, setBorrowOff, signinPrint, whose } from "../signin.mjs";
+import { borrowOff, borrowedState, browserIs, dropBorrowed, opensWith, saveBorrowed, savedPrint, setBorrowOff, setBrowserIs, signinPrint, whose } from "../signin.mjs";
 
 export const TAKE_HEADER = "x-vibegarden-take";
 export const TAKE_MAX = 1024 * 1024;
@@ -117,6 +117,10 @@ export function createTake({ repo, garden, opens = opensInBrowser, opensMs = OPE
     const asked = who ?? first, wanted = roles.find((r) => r.name === asked)?.signin !== "ok";
     if (use !== true && await borrowOff(repo)) { if (asked && wanted) log.say(asked, "browser", "off", "turned off", "someone chose not to use this browser's sign-in"); return no({ off: true }); }
     if (who && who !== first && use !== true && !roles.find((r) => r.name === who)?.borrowed) return no();
+    // The person said this browser's sign-in is another user's: not the
+    // first's with no click, until they say so on its own tape
+    const said = use !== true && asked === first ? await browserIs(repo) : null;
+    if (said && said !== first) { if (wanted) log.say(first, "browser", "off", "someone else's", `the person said this browser's sign-in is a ${roleUser({ name: said })}'s`); return no(); }
     const aim = garden.borrowAim?.(who);
     const app = aim && await garden.appAddress?.();
     if (!app) { if (asked && wanted) log.say(asked, "browser", "off", aim ? "the app isn't answering" : "no page to judge it by", aim ? null : "no page has stopped a visitor at a sign-in yet"); return no(); }
@@ -169,7 +173,13 @@ export function createTake({ repo, garden, opens = opensInBrowser, opensMs = OPE
         log.say(keeper, "browser", "in", "got in", `the app says this browser's sign-in is a ${roleUser(holder)}'s`);
       } else attempt.done("in", "got in", [tried.length ? `opened ${tried.at(-1).path}` : null, is ? "the app says it is theirs" : null].filter(Boolean).join("; ") || null);
       await saveBorrowed(repo, keeper, state);
-      if (use === true) await setBorrowOff(repo, false);
+      if (use === true) {
+        await setBorrowOff(repo, false);
+        // Pressed on a journey's own tape: the person says whose it is. The
+        // first user's copy of this same sign-in was never theirs
+        await setBrowserIs(repo, keeper === first ? null : keeper);
+        if (keeper !== first && first && roles.find((r) => r.name === first)?.borrowed && await savedPrint(repo, first, app) === print) await dropBorrowed(repo, first);
+      }
       await garden.signedIn?.();
       return { status: 200, body: { ok: true, took: true, who: keeper, ...(keeper !== aim.who ? { is: keeper } : {}) } };
     })();
