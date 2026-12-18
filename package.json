@@ -28,14 +28,15 @@
   },
   "scripts": {
     "test": "node --import ./test/fixtures/own-sessions.mjs --test --test-concurrency=3 --test-timeout=360000 test/*.test.mjs",
-    "test:unit": "node --import ./test/fixtures/own-sessions.mjs --test test/transcripts.test.mjs test/archive.test.mjs test/logic.test.mjs test/parts.test.mjs test/change-shot.test.mjs test/change-outside.test.mjs test/change-match.test.mjs test/change-rules.test.mjs test/change-pins.test.mjs test/change-routes.test.mjs test/changes.test.mjs test/page-history.test.mjs test/cli.test.mjs test/scan.test.mjs test/routes.test.mjs test/garden.test.mjs test/graph.test.mjs test/journeys.test.mjs test/skill.test.mjs test/install.test.mjs test/optional.test.mjs test/notes.test.mjs test/last-change.test.mjs test/frame.test.mjs test/signin-report.test.mjs test/app-profile.test.mjs test/icon.test.mjs test/app-name.test.mjs test/stand-in.test.mjs test/people.test.mjs test/demo-login.test.mjs test/change-packages.test.mjs test/signin-words.test.mjs",
+    "test:unit": "node --import ./test/fixtures/own-sessions.mjs --test test/transcripts.test.mjs test/archive.test.mjs test/logic.test.mjs test/parts.test.mjs test/change-shot.test.mjs test/change-outside.test.mjs test/change-match.test.mjs test/change-rules.test.mjs test/change-pins.test.mjs test/change-routes.test.mjs test/changes.test.mjs test/page-history.test.mjs test/cli.test.mjs test/scan.test.mjs test/routes.test.mjs test/garden.test.mjs test/graph.test.mjs test/journeys.test.mjs test/skill.test.mjs test/install.test.mjs test/optional.test.mjs test/notes.test.mjs test/last-change.test.mjs test/frame.test.mjs test/signin-report.test.mjs test/app-profile.test.mjs test/icon.test.mjs test/app-name.test.mjs test/stand-in.test.mjs test/people.test.mjs test/demo-login.test.mjs test/change-packages.test.mjs test/signin-words.test.mjs test/corpus.test.mjs",
     "test:apps": "node scripts/apps.mjs",
     "test:demo": "node test/demo/run.mjs",
     "prepare": "node scripts/hooks.mjs",
     "preview": "node scripts/preview.mjs",
     "install:local": "node scripts/install-local.mjs",
     "try": "node scripts/try.mjs",
-    "lab": "node scripts/lab.mjs"
+    "lab": "node scripts/lab.mjs",
+    "corpus": "node scripts/corpus.mjs"
   },
   "engines": {
     "node": ">=20"

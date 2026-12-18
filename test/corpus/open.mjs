@@ -74,12 +74,13 @@ async function settled(garden, until) {
 // packages, in place of app.files. serve({ repo, api, base }): what serves
 // it, { url, close }, in place of Vite here. gardenOptions: more for
 // createGarden (launch, pictureLimit, app). copies: a demo login that needs
-// a private copy of the app is asked for one. inspect(...): what else is
+// a private copy of the app is asked for one. onGarden(garden): told of it
+// before it starts. inspect(...): what else is
 // read off the garden before it closes. sessions: where saved sign-ins go,
 // null to leave VIBEGARDEN_SESSIONS as it is. keepLate: a garden that never
 // settled is read as it stands (late: true), not an error.
 // Returns { opened, demo, ways, wrong, late, more }
-export async function tryApp(app, { modules = null, root = null, log = () => {}, serve = null, gardenOptions = {}, deadlineMs = 300000, copies = false, inspect = null, sessions = undefined, keepLate = false } = {}) {
+export async function tryApp(app, { modules = null, root = null, log = () => {}, serve = null, gardenOptions = {}, deadlineMs = 300000, copies = false, onGarden = null, inspect = null, sessions = undefined, keepLate = false } = {}) {
   const base = await realpath(await mkdtemp(join(tmpdir(), "vibegarden-demo-")));
   const api = await backend(), repo = root ?? join(base, app.name), until = Date.now() + deadlineMs;
   let dev = null, garden = null;
@@ -93,6 +94,7 @@ export async function tryApp(app, { modules = null, root = null, log = () => {},
     if (sessions !== null) process.env.VIBEGARDEN_SESSIONS = sessions ?? join(base, "sessions");
     const out = join(base, "out");
     garden = createGarden({ repo, out, appUrl: dev.url, history: false, ...gardenOptions });
+    onGarden?.(garden);
     await garden.start();
     let late = !await settled(garden, until);
     if (late && !keepLate) throw new Error("the garden never settled");
