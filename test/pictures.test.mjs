@@ -668,7 +668,7 @@ test("an app with more pages than one pass takes is pictured whole, pass after p
 // An app that writes a file in its own folder each time a page is asked for
 // (a SQLite database, a log), with one page that fails: each retake writes
 // the file, and the write must not retake the page again
-async function writingApp(t, { ignored }) {
+async function writingApp(t, { ignored, expected }) {
   const { repo, out } = await fixture(t);
   if (ignored) {
     await writeFile(join(repo, ".gitignore"), "data/\n");
@@ -695,7 +695,10 @@ async function writingApp(t, { ignored }) {
   // One edit to code no page owns: every failed page gets a try
   await writeFile(join(repo, "src/App.tsx"), `${await readFile(join(repo, "src/App.tsx"), "utf8")}// edited\n`);
   await g.changed([join(repo, "src/App.tsx")]);
-  // Until no page has been retaken for over a second: a busy machine is slower
+  // Until the tries expected have come, however slowly a busy machine
+  // takes them, then until no page has been retaken for over a second, so
+  // one too many is seen too
+  for (const until = Date.now() + 20000; tries - before < expected && Date.now() < until;) await new Promise((r) => setTimeout(r, 50));
   for (let last = -1, quiet = 0, until = Date.now() + 10000; quiet < 3 && Date.now() < until;) {
     await new Promise((r) => setTimeout(r, 400));
     [quiet, last] = tries === last ? [quiet + 1, last] : [0, tries];
@@ -704,11 +707,11 @@ async function writingApp(t, { ignored }) {
 }
 
 test("a file git ignores that the app writes as it serves is no change: a failing page isn't retaken for it", async (t) => {
-  assert.equal(await writingApp(t, { ignored: true }), 1, "the edit's one try, and none for the writes");
+  assert.equal(await writingApp(t, { ignored: true, expected: 1 }), 1, "the edit's one try, and none for the writes");
 });
 
 test("a failing page is retaken for a change elsewhere at most three times while it fails the same way", async (t) => {
-  assert.equal(await writingApp(t, { ignored: false }), 3);
+  assert.equal(await writingApp(t, { ignored: false, expected: 3 }), 3);
 });
 
 test("in a real browser: a page that sends the browser to a sign-in form says so", { timeout: 60000 }, async (t) => {
