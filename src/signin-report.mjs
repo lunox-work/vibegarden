@@ -15,6 +15,7 @@ import { appendFile, chmod, mkdir, readFile, rename, rm, stat, writeFile } from 
 import { dirname, join } from "node:path";
 import { needsSignin, pictureKey, sketchKey, stoppedAtSignin } from "./pictures.mjs";
 import { roleUser } from "./journeys.mjs";
+import { reasonFor } from "./signin-reasons.mjs";
 import { SIGNIN_PATH } from "./signin-words.mjs";
 
 const MOST = 120;
@@ -23,7 +24,8 @@ export const NO_SIGNIN_LOG = Object.freeze({ begin: () => ({ done() {} }), say()
 export const SIGNIN_LOG = join("signin", "log.jsonl");
 
 // The file a garden's log is written to, one finished try a line:
-// { at, ms, who, way, state, outcome, why, pages: [{ path, why }], n, app }.
+// { at, ms, who, way, state, outcome, why, reason, pages: [{ path, why }],
+// n, app }. reason: a name from the fixed list (src/signin-reasons.mjs).
 // way: saved, browser, window, or the demo login's own (answers, server,
 // inside, hook, soft, declared, fuller, copy; demo for one that opened
 // none). n: how many times this user's way has given this answer in a row;
@@ -88,7 +90,7 @@ export function appNames(profile) {
 const MOST_PAGES = 8;
 // What goes into the file of a try: its pages by path alone, no query
 const rowOf = (t, pages = []) => ({
-  at: new Date(t.at).toISOString(), ms: Math.max(0, (t.end ?? t.at) - t.at), who: t.who, way: t.way, state: t.state, outcome: t.outcome, why: t.why,
+  at: new Date(t.at).toISOString(), ms: Math.max(0, (t.end ?? t.at) - t.at), who: t.who, way: t.way, state: t.state, outcome: t.outcome, why: t.why, reason: t.reason ?? reasonFor(t),
   pages: pages.slice(-MOST_PAGES).map((p) => ({ path: String(p.path ?? "").split(/[?#]/)[0], why: p.why ?? null })),
 });
 
@@ -109,11 +111,11 @@ export function createSigninLog({ max = MOST, now = Date.now, file = null, app =
     return {
       done(state, outcome, why = null) {
         if (entry.end !== null) return;
-        Object.assign(entry, { state, outcome, why, end: now() });
+        Object.assign(entry, { state, outcome, why, reason: reasonFor({ state, outcome, why }), end: now() });
         kept?.write(rowOf(entry, pages));
         const before = tries.findLast((t) => t !== entry && t.who === who && t.way === way && t.end !== null);
         if (before && before.state === state && before.outcome === outcome && before.why === why) {
-          Object.assign(before, { n: before.n + 1, at: entry.at, end: entry.end });
+          Object.assign(before, { n: before.n + 1, at: entry.at, end: entry.end, reason: entry.reason });
           tries = tries.filter((t) => t !== entry && t !== before).concat(before);
         }
       },
@@ -157,7 +159,13 @@ export function followSaved(log, { busy = () => false } = {}) {
       if (answer === "none") { log.say(role.name, "saved", "no", before ? "forgotten" : "none saved"); continue; }
       const way = role.borrowed ? "browser" : "saved", stopped = stoppedOf(pictures, role.name);
       if (answer === "ok") log.say(role.name, way, "in", "got in", `opened ${(mine.find((p) => p.status === "captured" && pictures.get(pictureKey("guest", p.path))?.status !== "captured") ?? mine.find((p) => p.status === "captured"))?.path ?? "a page"}`, mine.map((p) => ({ path: p.path, why: p.status === "captured" ? null : p.status })));
-      else log.say(role.name, way, "no", stopped.some((p) => p.opened) ? "ran out" : "didn't get in", stopped[0] ? whereTo(stopped[0]) : null, stopped.map((p) => ({ path: p.path, why: whereTo(p).slice(p.path.length + 1) })));
+      else {
+        // The app asked to renew the copy's session, which is the person's
+        // browser's to do: it ran out, wherever its pages went
+        const renewed = mine.some((p) => p.renewal), waited = mine.filter((p) => p.status === "captured" && p.waiting);
+        const why = renewed ? `the app asked to renew its session${stopped[0] ? `; ${whereTo(stopped[0])}` : waited[0] ? `; ${waited[0].path} was still loading` : ""}` : stopped[0] ? whereTo(stopped[0]) : waited[0] ? `${waited[0].path} was still loading` : null;
+        log.say(role.name, way, "no", stopped.some((p) => p.opened) || renewed ? "ran out" : "didn't get in", why, [...stopped.map((p) => ({ path: p.path, why: whereTo(p).slice(p.path.length + 1) })), ...waited.map((p) => ({ path: p.path, why: "was still loading" }))]);
+      }
     }
   };
   const sayDemo = (role, pictures) => {
@@ -201,6 +209,8 @@ export function signinReport({ graph, pictures = new Map(), log = null, plan = n
     const why = (p) => {
       const real = role.signin === "demo" ? null : pictures.get(pictureKey(who, p.path)), sketch = sketches.get(p.path);
       if (SIGNIN_PATH.test(p.path) && (real?.landed || /^Went to/.test(sketch?.reason ?? ""))) return "the sign-in page: a signed-in person is sent on";
+      if (real?.status === "captured" && real.renewal) return "its sign-in ran out";
+      if (real?.status === "captured" && real.waiting) return "was still loading";
       if (real && real.status !== "captured") return real.status === "gate" ? "asks to sign in" : real.status === "redirected" ? `sent to ${real.landed}` : real.reason ?? "didn't open";
       if (sketch?.reason) return sketch.reason === "Sign-in gate" ? "asks to sign in" : sketch.reason.replace(/^Went to (.+) instead$/, "sent to $1");
       return p.path.includes(":") ? "no address to open it at yet" : "not opened yet";

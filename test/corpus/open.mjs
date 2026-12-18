@@ -27,6 +27,10 @@ export const MARK = demoToken({ role: "user" }, null).split(".").at(-1);
 // Clerk's script for a visitor: nobody signed in
 const CLERK = `window.Clerk = { version: "5.0.0", loaded: false, status: "loading", client: { sessions: [] }, session: null, user: null, organization: null, async load() { this.loaded = true; this.status = "ready"; for (const f of this.heard) f(this); }, heard: new Set(), addListener(f) { this.heard.add(f); f(this); return () => this.heard.delete(f); }, on(e, f, o) { if (o?.notify || this.loaded) f(this.status); }, off() {} };`;
 
+// Who sent a request a backend heard: a browser, by its user agent, or
+// the app's own server (Node's fetch sends sec-fetch-mode and the like too)
+export const fromOf = (headers) => (/Mozilla|Chrome|Safari|Firefox/.test(headers["user-agent"] ?? "") ? "browser" : "server");
+
 // Knows nobody: what it is asked is kept, to check nothing of the demo
 // login reached it. "/rest/v1/" answers as Supabase does to a visitor: no rows
 export async function backend() {
@@ -35,7 +39,7 @@ export async function backend() {
     let body = "";
     req.on("data", (c) => (body += c));
     req.on("end", () => {
-      heard.push({ method: req.method, url: req.url, demo: `${JSON.stringify(req.headers)}${body}${req.url}`.includes(MARK) || /00000000-0000-4000-8000/.test(body + req.url) });
+      heard.push({ method: req.method, url: req.url, from: fromOf(req.headers), demo: `${JSON.stringify(req.headers)}${body}${req.url}`.includes(MARK) || /00000000-0000-4000-8000/.test(body + req.url) });
       const cors = { "access-control-allow-origin": req.headers.origin ?? "*", "access-control-allow-headers": req.headers["access-control-request-headers"] ?? "*", "access-control-allow-methods": "*", "access-control-allow-credentials": "true", "content-type": "application/json" };
       if (req.method === "OPTIONS") { res.writeHead(204, cors); res.end(); return; }
       if (req.url.startsWith("/npm/@clerk/clerk-js")) { res.writeHead(200, { ...cors, "content-type": "text/javascript" }); res.end(CLERK); return; }

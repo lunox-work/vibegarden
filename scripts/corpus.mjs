@@ -26,7 +26,7 @@ import { cloneApp, installApp } from "../test/corpus/fetch.mjs";
 import { listPath, pick, readList } from "../test/corpus/list.mjs";
 import { devServer, tryApp } from "../test/corpus/open.mjs";
 import { readApp } from "../test/corpus/read.mjs";
-import { appOutcome, readGarden, readSigninLog, runFailures } from "../test/corpus/record.mjs";
+import { appOutcome, readGarden, readSigninLog, runFailures, STOPPED_REASON } from "../test/corpus/record.mjs";
 import { compare, reportText, summarise } from "../test/corpus/report.mjs";
 import { signinApp, standInFor } from "../test/corpus/signin.mjs";
 
@@ -52,6 +52,7 @@ async function newRun() {
   return dir;
 }
 async function keep(run, record) {
+  record.reason ??= STOPPED_REASON[record.outcome] ?? null;
   await writeFile(join(run, `${record.id}.json`), `${JSON.stringify(record, null, 2)}\n`);
   await appendFile(join(run, "results.jsonl"), `${JSON.stringify(record)}\n`);
 }
@@ -115,14 +116,20 @@ async function openOne(entry, { browser, deadlineMs, all = false, tier = 1, sign
         say(`${entry.id}: controls`);
         const pages = [...(garden.pictures ?? new Map()).values()].filter((p) => p.role === "guest" && p.status === "captured").map((p) => new URL(p.url ?? p.path, url).pathname);
         const controls = await runControls({ garden, repo: dir, url, log, browser: await view.launch(), pages }).catch((error) => ({ emptyState: `error: ${error.message.split("\n")[0]}`, visitorState: null }));
-        const tier2 = signin ? await signin({ garden, out, url, dir, appDir, entry, stand, view, log, read: first.read }).catch((error) => ({ tries: [{ try: "all", ok: false, why: error.message.split("\n")[0] }], garden: null })) : null;
+        const snapshot = async (g) => readGarden(g, { log: log.view(), file: await readSigninLog(out), plan: await g.standIn?.().catch(() => null) });
+        const tier2 = signin ? await signin({ garden, out, url, dir, appDir, entry, stand, view, log, read: first.read, snapshot }).catch((error) => ({ tries: [{ try: "all", ok: false, why: error.message.split("\n")[0], reason: "other" }], garden: null })) : null;
         const last = tier2?.garden ?? garden, tries = tier2?.tries ?? null;
-        const state = readGarden(last, { log: log.view(), file: await readSigninLog(out), plan: await last.standIn?.().catch(() => null) });
+        // Tier 2's users as they were once a saved sign-in got in, before
+        // the tries that end it
+        const state = tier2?.state ?? await snapshot(last);
         await tier2?.garden?.close();
         // What the person's own context sent (the harness signing in) is
         // theirs, not the garden's
-        const heard = [...api.heard, ...(stand?.heard ?? []).filter((h) => !h.person).map((h) => ({ method: h.method, url: h.path, demo: false, signin: /^\/auth\/v1\/(?:token|logout|signup)$/.test(h.path) }))];
-        const sent = { writes: heard.filter((h) => !["GET", "HEAD", "OPTIONS"].includes(h.method) && !h.signin && !/^\/rest\/v1\/rpc\//.test(h.url)).length, demoToken: heard.filter((h) => h.demo).length, elsewhere: [...view.elsewhere].sort() };
+        const heard = [...api.heard, ...(stand?.heard ?? []).filter((h) => !h.person).map((h) => ({ method: h.method, url: h.path, from: h.from, demo: false, signin: /^\/auth\/v1\/(?:token|logout|signup)$/.test(h.path) }))];
+        // Each write by method and path alone, never a body or a query, and
+        // whether a browser or the app's server sent it
+        const written = heard.filter((h) => !["GET", "HEAD", "OPTIONS"].includes(h.method) && !h.signin && !/^\/rest\/v1\/rpc\//.test(h.url)).map((h) => ({ method: h.method, path: String(h.url).split(/[?#]/)[0], from: h.from ?? null }));
+        const sent = { writes: written.length, written: written.slice(0, 20), demoToken: heard.filter((h) => h.demo).length, elsewhere: [...view.elsewhere].sort() };
         // The garden's own words about what it tried and what stopped it
         const notes = (last.log ?? []).filter((l) => l.level !== "info" || /demo login|copy|stand-in|sign-in/i.test(l.text)).slice(-12).map((l) => `${l.level}: ${l.text}`.slice(0, 300));
         return { ...state, controls, sent, tries, notes };

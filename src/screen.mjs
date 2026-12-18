@@ -215,6 +215,16 @@ export function screenOf(s, seen, own = null) {
 }
 export async function look(page, s, own = null) { return screenOf(s, await readOwn(page), own); }
 
+// What still stands in a page's place while it waits, for any user: a
+// wait that didn't end, nothing drawn, or an error of its own
+export const stillWaiting = (screen) => !!(screen.waiting || screen.blank || screen.text === "" || screen.broke);
+// A signed-in user's page still waiting when it went quiet (a spinner while
+// the app's client asks to renew its session) is watched this much longer
+// for the page, or for where the app sends it. One still waiting then is
+// kept as waiting: it is no sign-in got in (signinOf in src/pictures.mjs,
+// opensWith in src/signin.mjs)
+export const SESSION_WAIT_MS = 6000;
+
 // Why a screen isn't the page asked for, or null when it is: a sign-in
 // asked for in its place (a gate, a sign-in form, or a short main part
 // that says to sign in, at an address that isn't a door of its own), the

@@ -128,6 +128,8 @@ const borrowQueued = new Map();
 const borrowQueuedTry = (tries) => tries > 0;
 // The offer under way, for whoever needs its answer (sheetFromHash)
 let borrowAsking = null;
+// Whether this browser held a sign-in at each journey's last offer
+const borrowHeld = new Map();
 async function borrowOffer({ use = false, again = false, who = null, tries = 0 } = {}) {
   if (!TAKE) return null;
   const r = who ? graph.roles.find((x) => x.name === who) : borrowRole();
@@ -151,7 +153,11 @@ async function borrowOffer({ use = false, again = false, who = null, tries = 0 }
   }
   borrowBusy = true;
   borrowAt = Date.now();
-  borrowAsking = takeCall("take", { ...borrowKept(), ...(dbs.length ? { indexedDB: dbs } : {}), ...(use ? { use: true } : {}), ...(again ? { again: true } : {}), ...(who && r !== borrowRole() ? { who } : {}) });
+  // Held a sign-in when this journey was last offered one, and holds none
+  // now: the person signed out here, and the copy goes (ended)
+  const held = sessionKept() !== "[[],[]]" || dbs.length > 0, ended = borrowHeld.get(who ?? "") === true && !held;
+  borrowHeld.set(who ?? "", held);
+  borrowAsking = takeCall("take", { ...borrowKept(), ...(dbs.length ? { indexedDB: dbs } : {}), ...(use ? { use: true } : {}), ...(again ? { again: true } : {}), ...(who && r !== borrowRole() ? { who } : {}), ...(ended ? { ended: true } : {}) });
   const answer = await borrowAsking;
   borrowAsking = null;
   borrowBusy = false;

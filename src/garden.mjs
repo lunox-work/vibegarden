@@ -62,7 +62,7 @@ import { readDemo } from "./demo/read.mjs";
 import { readMatcher } from "./guard.mjs";
 import { planStandIn } from "./stand-in-plan.mjs";
 import { standInServer } from "./stand-in-server.mjs";
-import { PICTURES_STAGE, applyPictures, borrowAim, bossWanted, doors, dropShots, dropStrayShots, isSketch, keptFrom, keyOf, keyless, needsSignin, noAnswer, pictureKey, readPictures, retryable, sketchKey, stoppedAtSignin, takePictures as takePicturesInBrowser, wantedCopies, wantedPictures, wantedSketches, writePictures } from "./pictures.mjs";
+import { PICTURES_STAGE, applyPictures, borrowAim, bossWanted, doors, dropShots, dropStrayShots, isSketch, keptFrom, keyOf, keyless, needsSignin, noAnswer, notInWith, pictureKey, readPictures, retryable, sketchKey, stoppedAtSignin, takePictures as takePicturesInBrowser, wantedCopies, wantedPictures, wantedSketches, writePictures } from "./pictures.mjs";
 import { isLocalUrl } from "./util.mjs";
 import { syncArchive } from "./archive.mjs";
 import { buildChanges, changesForGraph, writeChanges } from "./changes.mjs";
@@ -1199,7 +1199,7 @@ export function createGarden({
           }
           // A page this journey opened once and is stopped at sign-in now:
           // its sign-in ran out (signinOf)
-          if (entry.status === "captured") openedOnce.add(key);
+          if (entry.status === "captured" && !entry.waiting) openedOnce.add(key);
           const opened = stoppedAtSignin(entry) && openedOnce.has(key) ? { opened: true } : {};
           // A failure that may pass: counted, so it is tried a few times only
           const tries = entry.status === "failed" && entry.retry ? { tries: (before?.status === "failed" && before.retry ? before.tries ?? 1 : 0) + 1 } : {};
@@ -1708,8 +1708,8 @@ export function createGarden({
       freeLane(who, { end: true });
     }
     build();
-    // And every page of a signed-in user's journey that was stopped at sign-in
-    const broken = graph.nodes.filter((p) => p.type === "page" && (p.broken || (p.role !== "guest" && stoppedAtSignin(pictures.get(pictureKey(p.role, p.path)))))).map((p) => pictureKey(p.role, p.path));
+    // And every page of a signed-in user's journey its sign-in didn't get into (notInWith)
+    const broken = graph.nodes.filter((p) => p.type === "page" && (p.broken || (p.role !== "guest" && notInWith(pictures.get(pictureKey(p.role, p.path)))))).map((p) => pictureKey(p.role, p.path));
     log(`signed in: ${graph.roles.map((r) => r.name).join(", ")}`);
     for (const heard of signinHeard) heard();
     if (!retakePages(broken)) { publish(); schedulePictures(0); }

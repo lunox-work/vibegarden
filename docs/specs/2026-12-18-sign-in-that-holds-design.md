@@ -1,6 +1,6 @@
 # A sign-in that holds
 
-Status: plan, 18 December 2026. A, B, C, D1, D2 and D4 are built; D3 is being finished. E added 19 December, not built.
+Status: plan, 18 December 2026. A, B, C, D1, D2 and D4 are built; D3 is being finished. E added 19 December: E1 and E3 built.
 
 The aim: a garden gets into an app's signed-in pages without a person wherever that can be done honestly, says truthfully when it didn't, and leaves a record of why. Today each way in exists ([sign-in rules](../sign-in-rules.md), [demo login](2026-12-17-demo-login-design.md), [lunox tab](2026-12-17-lunox-tab-design.md)), but nothing measures how often they work on real apps, a failure leaves no trace, and one check was found saying "got in" for a browser that held no sign-in.
 
@@ -298,6 +298,8 @@ Also, from the first run:
 
 Checks: unit checks on the list and on a record of each outcome; the report's sums.
 
+*As built (19 December 2026):* `src/signin-reasons.mjs` holds the list (`REASONS`, each with its words) and `reasonFor`, which gives a finished try its reason from what the garden already says of it (state, outcome, why), so no caller had to change: every row of the sign-in log has one, in the ring and the file. Beside the plan's, the list has `renewed`, `demo`, `no-clone`, `nothing-behind-a-check`, `needs-copy`, `sent-away` (sent to a page that isn't a sign-in), `same-as-visitor`, `app-error`, `none-saved`, `no-page`, `no-sign-in`, `no-form` (the corpus's person found no form), `no-stand-in`, `someone-else` and `off`. In the corpus's record each app that stopped, each user and each try has a `reason`, and a user that didn't get in its words in `why`: the pages it missed first, then its demo login's answer, then its last try's. A user that opened none of its pages is `none` (the report says so of older records too). Each write a backend heard is kept as its method and path, and whether a browser or the app's server sent it (`sent.written`, from the request's own headers). The report groups by reason, `other` first, with the words each came with. Nothing new is shown in the garden: the reason is in the file for a program; the lunox tab shows the outcome and why, as before, with the new `signed out` and the new page whys in [Words people see](../words.md).
+
 ### E2. A score kept from run to run
 
 - `npm run corpus -- report` adds a table by cell: users that got in, by way, and the aim above.
@@ -315,6 +317,16 @@ In the first run every app that signed in still got in after its session ran out
 3. whether the garden counts a saved sign-in as in without opening a page it guards; that is a fault in the garden, fixed in `src/`, and a small app in `test/apps/` shows it.
 
 Done when the two tries in tier 2 give `ran-out` or `renewed`, and `signed-out`, on every app that signs in.
+
+*As built (19 December 2026):* found by running tier 2 again on two Vite × Supabase apps with what the stand-in heard and the garden's pictures kept at each step.
+
+- **The stand-in was right** on both counts, as Supabase is: a token past its time is turned away (`/auth/v1/user` and rows), a sign-out ends the session (its refresh is refused and `/auth/v1/user` answers 403), and an access token still reads rows until it runs out. Nothing changed there.
+- **The app's own client renewed nothing in the garden's browser**: the stand-in heard no refresh from it. The person's own page renewed theirs, as it should.
+- **Ran out: the garden counted a page it never saw.** With the copy's token near its end, Supabase's client asks to renew it, the garden's browser drops that, and the client tries again for about 30 s while the app shows a spinner. The pictures took the spinner as the page (`captured`) and the journey stayed in. Now a signed-in page still waiting when it went quiet is watched 6 s more (`SESSION_WAIT_MS`, `stillWaiting` in `src/screen.mjs`); one still waiting is kept with `waiting`, drawn pending ("Was still loading") and is no page got into (`signinOf`, and the check `opensWith`, which answers "was still loading"). A journey that got in nowhere but showed a wait is `out`. On another app the page drew its whole frame while its client was still trying, and only then sent the browser to sign in: so a picture taken once its journey's browser dropped a renewal (`renewal`) is no page got into either, whatever it showed, the journey is `out`, and the log says `ran out`, "the app asked to renew its session", reason `ran-out`; the check answers the same ("its session ran out"). Such pictures are drawn pending ("Was still loading", "Its sign-in ran out") and taken again with a newer sign-in (`notInWith`).
+- **Signed out: nothing told the garden.** The app never asks its server while the access token lasts, so a copy kept opening the pages for up to an hour after the person signed out, as it would on Supabase itself. The person's browser does know: the garden's page and the bubble now say, with an offer, when they held a sign-in at the last one and hold none now (`ended`), and `take` lets the copy go (`dropBorrowed`), logs `signed out` (reason `signed-out`) and has its pages taken again. A browser that never held it (another one opening the garden) says no such thing, and a sign-in made in the window is never let go so.
+- The corpus's ran-out try gives three-minute tokens, longer than the 90 s before its end at which Supabase's client renews one, so the copy is taken while still good (with two-minute ones a take that waited its turn found it already due and was refused), and is looked at again once they are up. Its signed-out try offers the person's emptied browser with `ended`, as their page would. The users recorded are those once the saved sign-in got in, before these two tries end it.
+
+Tier 2 run again on the six apps that sign in (five Vite × Supabase, one framework × Supabase rendered on its server): on all six the ran-out try gives `ran-out` and the signed-out try `signed-out`, and the person's fresh sign-in is kept after. The garden's browser renewed nothing on any; the app rendered on its server asked to renew the copy four times and was refused, the person's page having renewed it first (see [known issues](../known-issues.md)). One Vite app still fails its run on a write: it calls a Supabase function by POST on opening a page, to a hosted host the writes guard doesn't know (a known gap).
 
 ### E4. Starting more apps
 
