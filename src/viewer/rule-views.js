@@ -5,8 +5,13 @@
 // (src/change-pins.mjs), else two cards with its value; under each, the code
 // that holds it in each version, open where its value reads better as code.
 // No browser saw a rule, so a tag is dashed, never an outline, and says
-// where it comes from
+// where it comes from. Beside them, what a change's migrations do
+// (docs/specs/2026-12-18-sql-changes-design.md), read from the SQL and never
+// seen by a browser either: their own group, "From the migrations", with no
+// tags on the pages; a line with only one side has one card
 const RULES_FROM = "From the code", RULE_LINES = 5, RULE_PINS_AT_ONCE = 3;
+const SQL_FROM = "From the migrations";
+const isSqlLine = (rule) => String(rule.kind).startsWith("sql");
 
 function ruleLine({ name, before, after }) {
   const line = el("p", "rule-line", `${name}: `), was = el("span", "rule-was", before), now = el("b", null, after);
@@ -71,9 +76,12 @@ function ruleCards(rule) {
 function ruleCode(rule, open) {
   const fold = el("details", "rule-code");
   fold.open = open;
-  fold.append(el("summary", null, "The code"));
+  const sql = isSqlLine(rule);
+  fold.append(el("summary", null, sql ? "The SQL" : "The code"));
   const pair = el("div", "rule-code-pair");
   for (const [label, at] of [["Before", rule.code?.before], ["After", rule.code?.after]]) {
+    // A migration's line has the sides it has: none before a new thing
+    if (!at && sql) continue;
     const side = el("figure", "rule-code-side"), caption = el("figcaption", null, label);
     side.append(caption);
     if (!at) {
@@ -94,6 +102,67 @@ function ruleCode(rule, open) {
   }
   fold.append(pair);
   return fold;
+}
+
+// ---- What a change's migrations do ----
+// "Projects: who can read: a → b", "…: b" with a card Now, "…: removed" with
+// a card Before, or the name alone
+function sqlLineOf(rule) {
+  const { name, before, after } = rule;
+  if (before !== null && after !== null) return ruleLine(rule);
+  const line = el("p", "rule-line", after !== null ? `${name}: ` : before !== null ? `${name}: removed` : name);
+  if (after !== null) line.append(el("b", null, after));
+  return line;
+}
+function sqlCards(rule) {
+  if (rule.plain === false || (rule.before === null && rule.after === null)) return null;
+  if (rule.before !== null && rule.after !== null) return ruleCards(rule);
+  const box = el("div", "rule-cards one"), card = el("figure", "rule-card");
+  card.append(el("figcaption", null, rule.after !== null ? "Now" : "Before"), el("p", "rule-value", rule.after ?? rule.before));
+  box.append(card);
+  return box;
+}
+// pages: the label of the pages it is on, in the card
+function sqlItem(rule, pages = "") {
+  const item = el("div", "rule-item"), line = sqlLineOf(rule);
+  if (pages) line.append(pages);
+  item.append(line);
+  const cards = sqlCards(rule);
+  if (cards) item.append(cards);
+  if (rule.code) item.append(ruleCode(rule, rule.plain === false));
+  return item;
+}
+// The statements not read, folded into one: each with its file and line
+function sqlUnreadItem(list) {
+  const item = el("div", "rule-item"), fold = el("details", "rule-code"), pair = el("div", "rule-code-pair");
+  fold.append(el("summary", null, `${list.length} ${list.length === 1 ? "statement" : "statements"} not read`));
+  for (const rule of list) pair.append(ruleCode({ kind: "sql", code: { after: rule.code?.after } }, true).querySelector(".rule-code-side"));
+  for (const side of pair.querySelectorAll("figcaption")) side.firstChild.textContent = "SQL";
+  fold.append(pair);
+  item.append(fold);
+  return item;
+}
+// Every item of a change's migrations: its lines, then one for those not
+// read, then the sentence for a reader that isn't there
+function sqlItems(lines, pagesOf = () => "") {
+  const said = lines.filter((r) => r.kind === "sql"), unread = lines.filter((r) => r.kind === "sql-unread"), missing = lines.find((r) => r.kind === "sql-missing");
+  return [
+    ...said.map((rule) => sqlItem(rule, pagesOf(rule))),
+    ...(unread.length ? [sqlUnreadItem(unread)] : []),
+    ...(missing ? [el("p", "rule-line", missing.name)] : []),
+  ];
+}
+// Past five, "3 more", never "1 more" where it would have fitted
+function withMore(box, items, words) {
+  const most = items.length > RULE_LINES + 1 ? RULE_LINES : items.length;
+  box.append(...items.slice(0, most));
+  if (most < items.length) {
+    const more = el("button", "changed-more", `${items.length - most} ${words}`);
+    more.type = "button";
+    more.onclick = () => { more.replaceWith(...items.slice(most)); items[most].querySelector("button, summary")?.focus({ preventScroll: true }); };
+    box.append(more);
+  }
+  return box;
 }
 
 // ---- Tags on the two pages ----
@@ -124,7 +193,18 @@ function drawRulePins(rules, windows) {
 
 // ---- Over the two pages of one it is on ----
 // frame: the open page, whose windows hold the tags
-function rulesPanel(rules, frame) {
+function rulesPanel(all, frame) {
+  const out = document.createDocumentFragment(), rules = all.filter((rule) => !isSqlLine(rule)), lines = all.filter(isSqlLine);
+  if (rules.length) out.append(codeRulesPanel(rules, frame));
+  if (lines.length) {
+    const box = el("section", "changed-group changed-rules");
+    box.append(el("h3", null, SQL_FROM));
+    out.append(withMore(box, sqlItems(lines), "more"));
+  }
+  return out;
+}
+// rules: those from the code alone, whose indexes are their tags'
+function codeRulesPanel(rules, frame) {
   const box = el("section", "changed-group changed-rules");
   box.append(el("h3", null, RULES_FROM));
   let lit = null, held = null;
@@ -157,39 +237,44 @@ function rulesPanel(rules, frame) {
     if (rule.code) item.append(ruleCode(rule, rule.plain === false));
     return item;
   });
-  // Never "1 more rules" where it would have fitted
-  const most = items.length > RULE_LINES + 1 ? RULE_LINES : items.length;
-  box.append(...items.slice(0, most));
-  if (most < items.length) {
-    const more = el("button", "changed-more", `${items.length - most} more rules`);
-    more.type = "button";
-    more.onclick = () => { more.replaceWith(...items.slice(most)); items[most].querySelector("button, summary")?.focus({ preventScroll: true }); };
-    box.append(more);
-  }
-  return box;
+  return withMore(box, items, "more rules");
 }
 
 // ---- In the card ----
 // The first at rest, all of them opened, with their pages, their cards and
 // their code: the card has no pages to pin them on
 function rulesInCard(c, open) {
-  const rules = changedRules(c);
-  if (!rules.length) return null;
+  const all = changedRules(c), rules = all.filter((rule) => !isSqlLine(rule)), lines = all.filter(isSqlLine);
+  if (!all.length) return null;
+  // ", on Upload", ", on 12 pages", where the change is on more than one
+  const onPages = (rule) => {
+    const on = (rule.pages ?? []).filter((path) => shownPages(c).includes(path));
+    return on.length && shownPages(c).length > 1 ? `, on ${on.length > 2 ? `${on.length} pages` : on.map((path) => pageForChange(path)?.label ?? path).join(" and ")}` : "";
+  };
   if (!open) {
-    const line = ruleLine(rules[0]);
-    line.classList.add("change-said");
-    line.append(`, ${RULES_FROM.toLowerCase()}`, ...(rules.length > 1 ? [` and ${rules.length - 1} more`] : []));
-    return line;
+    // The first rule from the code, else the first line from the migrations
+    const said = lines.find((r) => r.kind === "sql"), unread = lines.filter((r) => r.kind === "sql-unread").length;
+    const [first, from, count] = rules.length ? [ruleLine(rules[0]), RULES_FROM, rules.length] : said ? [sqlLineOf(said), SQL_FROM, lines.length]
+      : [el("p", "rule-line", unread ? `${unread} ${unread === 1 ? "statement" : "statements"} not read, ${SQL_FROM.toLowerCase()}` : lines[0].name), null, 1];
+    first.classList.add("change-said");
+    if (!from) return first;
+    first.append(`, ${from.toLowerCase()}`, ...(count > 1 ? [` and ${count - 1} more`] : []));
+    return first;
   }
   const box = el("div", "change-said-all");
-  box.append(el("p", "eyebrow change-eyebrow", `Rules, ${RULES_FROM.toLowerCase()}`), ...rules.map((rule) => {
-    const item = el("div", "rule-item"), line = ruleLine(rule), on = rule.pages.filter((path) => shownPages(c).includes(path));
+  if (rules.length) box.append(el("p", "eyebrow change-eyebrow", `Rules, ${RULES_FROM.toLowerCase()}`), ...rules.map((rule) => {
+    const item = el("div", "rule-item"), line = ruleLine(rule);
     line.classList.add("change-said");
-    if (on.length && shownPages(c).length > 1) line.append(`, on ${on.length > 2 ? `${on.length} pages` : on.map((path) => pageForChange(path)?.label ?? path).join(" and ")}`);
+    line.append(onPages(rule));
     item.append(line);
     if (rule.plain !== false) item.append(ruleCards(rule));
     if (rule.code) item.append(ruleCode(rule, rule.plain === false));
     return item;
   }));
+  if (lines.length) {
+    const items = sqlItems(lines, onPages);
+    for (const item of items) item.querySelector?.(".rule-line")?.classList.add("change-said");
+    box.append(el("p", "eyebrow change-eyebrow", `Database, ${SQL_FROM.toLowerCase()}`), ...items);
+  }
   return box;
 }
