@@ -348,6 +348,7 @@ const serverKept = (p) => !p.screenshot && !p.copy && !(p.landed && !SIGNIN_PATH
 export function demoOf(graph, pictures, demos = null, copies = false, asked = null, stopped = null) {
   for (const role of graph.roles ?? []) {
     delete role.demo;
+    delete role.ranOut;
     if (!demos) continue;
     if (role.kind === "context" || role.name === "guest" || !needsSignin(role)) continue;
     // The pages it is judged by: those a visitor can't open. One a visitor's
@@ -368,7 +369,9 @@ export function demoOf(graph, pictures, demos = null, copies = false, asked = nu
     const here = tried.some((p) => p.screenshot && !p.copy), more = state === "ready" && here && copies && !left ? tried.filter(serverKept).length : 0;
     const auto = state === "ready" && !demos.has(role.name) && !stopped?.has(role.name);
     role.demo = { state, opened, of: pages.length, ...(tried.some((p) => p.screenshot && p.way === "server") ? { appData: true } : {}), ...(copied && !here ? { copy: true } : {}), ...(more ? { more, ...(asked?.has(role.name) && demos.has(role.name) ? { opening: true } : {}) } : {}), ...(state === "stuck" && often ? { why: often } : {}), ...(auto ? { auto } : {}) };
-    if (state === "ready" && (demos.has(role.name) || auto)) Object.assign(role, { signin: "demo", state: DEMO_STATE, label: roleLabel({ ...role, label: DEMO_STATE }) });
+    // A sign-in that ran out (the garden never renews one) is stood in for
+    // the same way, and said: ranOut. A fresh one takes its place
+    if (state === "ready" && (demos.has(role.name) || auto)) Object.assign(role, { signin: "demo", state: DEMO_STATE, label: roleLabel({ ...role, label: DEMO_STATE }), ...(role.signin === "out" ? { ranOut: true } : {}) });
   }
 }
 

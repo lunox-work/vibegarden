@@ -874,7 +874,7 @@ export function createGarden({
       const saved = await savedRoles(repo).catch(() => []);
       const named = !sameSet(new Set(saved.map((s) => s.name)), signedInAs) || !sameSet(borrowedOf(saved), borrowedAs) || (await borrowOff(repo).catch(() => false)) !== borrowingOff || (await browserIs(repo).catch(() => null)) !== browserSaid || !sameSet(new Set(await demoRoles(repo).catch(() => [])), demosOn);
       // The same names, written again: it matters while a sign-in is wanted
-      const wanted = graph.roles.some((r) => r.signin === "out") || graph.nodes.some((p) => p.type === "page" && p.broken?.why === "signin");
+      const wanted = graph.roles.some((r) => r.signin === "out" || r.ranOut) || graph.nodes.some((p) => p.type === "page" && p.broken?.why === "signin");
       if (!named && !wanted) return;
       log("sign-ins changed on disk");
       await signedIn();

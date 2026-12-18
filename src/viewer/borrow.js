@@ -195,13 +195,14 @@ const borrowStops = (r) => {
 function borrowWatch() {
   if (!TAKE) return;
   const r = borrowRole(), others = graph.roles.filter((x) => x !== r && x.borrowed === true);
-  const key = JSON.stringify([r?.name, r?.signin, !!r?.borrowed, graph.borrowing ?? null, borrowStops(r), others.map((x) => [x.name, x.signin])]);
+  const key = JSON.stringify([r?.name, r?.signin, !!r?.ranOut, !!r?.borrowed, graph.borrowing ?? null, borrowStops(r), others.map((x) => [x.name, x.signin, !!x.ranOut])]);
   if (key !== borrowKey) {
     // The first page that can judge a sign-in is in: one the host couldn't
     // judge before may be offered once more
     if (borrowStops(r).startsWith("true") && !borrowJudged) { borrowJudged = true; borrowBlind.clear(); }
     borrowKey = key;
-    const out = [r, ...others].some((x) => !!x?.borrowed && x.signin === "out");
+    // Ran out, shown meanwhile with a demo login (ranOut) as much as taped
+    const out = [r, ...others].some((x) => !!x?.borrowed && (x.signin === "out" || !!x.ranOut));
     if (out && !borrowRanOut && graph.borrowing !== "off") borrowRenew();
     borrowRanOut = out;
     borrowAll();

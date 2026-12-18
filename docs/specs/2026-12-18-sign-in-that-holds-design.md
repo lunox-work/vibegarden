@@ -1,6 +1,6 @@
 # A sign-in that holds
 
-Status: plan, 18 December 2026. Nothing here is built.
+Status: plan, 18 December 2026. A, B and D1 are built.
 
 The aim: a garden gets into an app's signed-in pages without a person wherever that can be done honestly, says truthfully when it didn't, and leaves a record of why. Today each way in exists ([sign-in rules](../sign-in-rules.md), [demo login](2026-12-17-demo-login-design.md), [lunox tab](2026-12-17-lunox-tab-design.md)), but nothing measures how often they work on real apps, a failure leaves no trace, and one check was found saying "got in" for a browser that held no sign-in.
 
@@ -231,6 +231,8 @@ In the order to build them unless the corpus says otherwise. Each starts with th
 - **`vibegarden signin` and a session in localStorage.** Known issues say it times out. The window's wait in `openSignin` now also settles on storage that changed after a form was seen (`settled`, `src/signin.mjs` about line 530). Tier 2 says which is true; fix or strike the known issue, and tell the person if the line on the product page is out of date.
 - **A second account** takes this browser's sign-in only in the Chrome window. Build the proposed **Use this browser's sign-in** and **Sign in as someone else** on a second account's tape, the person saying whose it is.
 - **A sign-in that ran out with no tab open** stays out until a tab opens; the garden never renews. That rule stays. What changes: while it is out, that user's tree shows its demo login where one is ready, said as such, in place of a tree under tape.
+
+*As built* (built before C's numbers, so not measured against the corpus): the garden's page and the bubble read IndexedDB databases whose names look like a session's (`readSessionDbs` in `src/signin-words.mjs`, copied in `borrow.js` and the bubble: four at most, plain values, 512 KB in all, so a request stays under `TAKE_MAX`) and hand them over as `indexedDB`; `take` checks their shape, saves them in Playwright's storageState shape and logs their names alone. The sign-in window's fingerprint counts them too, so a Firebase sign-in made there settles. In the live frame `frame-seed.js` stops the page, writes the databases and loads it again, so the app's scripts never run before them; changes made there aren't written back (a known issue). `vibegarden signin` already saved a session kept only in localStorage: a test now drives it, and the known issue is gone. A second account's tape leads with **Use this browser’s sign-in**, and its window button is **Sign in as someone else**; taken that way the person has said whose it is (`.browser-is`, `graph.browserIs`), the first user's copy of the same sign-in goes, and the first takes it with no click no more until the person says so on its own tape. A journey whose sign-in ran out is shown with its demo login where one is ready, as `demoOf` already did for one with none, now said (`role.ranOut`); its pages stay sketches, and the app is still opened out of sight for a copy so the person's browser renews it.
 
 ### D2. A database for the copy of the app
 

@@ -83,6 +83,9 @@ const DEMO_WORDS = {
   making: "A private copy of your app is running to make it. This can take a minute or two.",
   stuck: (user) => `A demo login couldn’t get into ${user}’s pages, so they need a real one.`,
   on: (user, data = false) => `You’re seeing ${user}’s pages with a demo login: a made-up account, ${data ? "over the data your app is running on" : "with none of your data"}.`,
+  // Its sign-in ran out (role.ranOut): the demo login stands in until a
+  // fresh one is handed over
+  ranOut: (user, data = false) => `${user}’s sign-in ran out, so you’re seeing their pages with a demo login meanwhile: a made-up account, ${data ? "over the data your app is running on" : "with none of your data"}.`,
   stop: "Stop using it",
   failed: "Couldn’t turn the demo login on. Try again.",
   quiet: (user) => `Opening ${user}’s pages…`,
@@ -102,7 +105,7 @@ function renderDemoBar() {
   const r = graph.roles.find((x) => x.name === role), demo = !!garden && r?.signin === "demo";
   const stopped = fillingOf(r) === "stopped" && !taped(r.name), on = demo || stopped;
   const part = demo && r.demo && r.demo.opened < r.demo.of ? [r.demo.opened, r.demo.of] : null;
-  const key = on ? JSON.stringify([r.name, journeyUser(r), !!LIVE?.mend, demo, r.demo?.more ?? 0, !!r.demo?.opening, !!r.demo?.appData, part, stopped, stopped ? r.filling.why ?? null : null, !!r.demo && !r.demo.opened]) : "";
+  const key = on ? JSON.stringify([r.name, journeyUser(r), !!LIVE?.mend, demo, !!r.ranOut, r.demo?.more ?? 0, !!r.demo?.opening, !!r.demo?.appData, part, stopped, stopped ? r.filling.why ?? null : null, !!r.demo && !r.demo.opened]) : "";
   if (demoBar.dataset.key === key) return;
   const focused = demoBar.contains(document.activeElement) ? [...demoBar.querySelectorAll("button")].indexOf(document.activeElement) : -1;
   demoBar.dataset.key = key;
@@ -110,7 +113,7 @@ function renderDemoBar() {
   demoBar.replaceChildren();
   if (!on) return;
   demoBar.setAttribute("aria-label", demo ? "Demo login" : FILL_WORDS.stopped());
-  if (demo) demoBar.append(el("p", null, DEMO_WORDS.on(journeyUser(r), r.demo?.appData)));
+  if (demo) demoBar.append(el("p", null, (r.ranOut ? DEMO_WORDS.ranOut : DEMO_WORDS.on)(journeyUser(r), r.demo?.appData)));
   if (part) demoBar.append(el("p", "demo-part", FILL_WORDS.partial(...part)));
   if (stopped) demoBar.append(el("p", "fill-stopped", FILL_WORDS.stopped(r.filling.why)));
   if (!LIVE?.mend) return;
