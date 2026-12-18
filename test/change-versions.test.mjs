@@ -177,10 +177,10 @@ test("a config that looks at the commit has every version opened, and a style fi
   assert.equal(pagesAsked(styled.asked), 4);
 });
 
-test("one version runs at a time, each with the packages Vite prepared for the one before, which are gone once it ends", async (t) => {
+test("versions with the same packages run in one warm copy, started once, and nothing prepared is left once it ends", async (t) => {
   const { run } = await history(t, [{ "src/main.js": words("1") + "document.body.textContent = 1;" }, { "src/main.js": "document.body.textContent = 2;" }, { "src/main.js": "document.body.textContent = 3;" }]);
   const { out, asked } = await run();
-  assert.deepEqual(startsOf(asked), ["cold", "warm", "warm"], "three versions for two changes, in one place");
+  assert.deepEqual(startsOf(asked), ["cold"], "three versions for two changes, from one start");
   assert.ok(!(await readdir(out)).includes("prepared"));
 });
 
@@ -192,7 +192,7 @@ test("a change one of whose versions can't be opened here is never started, and 
     { "src/main.js": page(2), "package.json": pkg(5), "package-lock.json": lock(5) }, { "src/main.js": page(3) },
   ]);
   const { api, asked, open } = await run({ packages: null });
-  assert.equal(startsOf(asked).length, 2, "the two versions of the newest change");
+  assert.equal(startsOf(asked).length, 1, "the two versions of the newest change, from one start");
   assert.deepEqual(api.comparisons.pages, { c0: { guest: { "/": "ready", "/orders": "ready" } }, c1: { guest: { "/": "none", "/orders": "none" } } });
   // About the version, not Visitor's journey: said once, and of no page
   const why = OTHER_PACKAGES;

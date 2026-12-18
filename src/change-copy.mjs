@@ -197,8 +197,8 @@ export async function sweepCopies(repo, out) {
   let swept = false;
   for (const root of [join(out, "worktrees"), join(out, "behavior", "worktrees")]) {
     for (const name of await readdir(root).catch(() => [])) {
-      const pid = /^comparison-(\d+)-/.exec(name)?.[1];
-      if (!name.startsWith("comparison-") || (pid && alive(Number(pid)))) continue;
+      const pid = /^(?:comparison|warm)-(\d+)-/.exec(name)?.[1];
+      if (!/^(?:comparison|warm)-/.test(name) || (pid && alive(Number(pid)))) continue;
       await rm(join(root, name), { recursive: true, force: true }).catch(() => {});
       swept = true;
     }
@@ -381,4 +381,229 @@ export async function withChangeCopy({ repo, app, out, version, signal, quiet = 
       }
     });
   } finally { for (const release of held) await release(); }
+}
+
+// ---- Warm copies: versions shown in a dev server that keeps running ----
+// A copy of the app with its packages linked and its dev server started once,
+// switched from one version to the next in place: git puts the version's
+// files there, the dev server's own watcher sees them, and only what changed
+// is built again. No checkout, link or start for each version, so a before
+// and after takes the time its pages take. Only a Vite app; a copy keeps the
+// packages it started with, so it takes the versions those packages fit, and
+// another is started for others. Anything it can't show is NOT_WARM, and the
+// caller starts the version as before (withChangeCopy).
+// docs/specs/2026-12-19-warm-copies-design.md
+export const NOT_WARM = Symbol("not warm");
+// What a dev server reads as it starts, not as it runs: changed, the server
+// is started again
+const STARTS_WITH = /(?:^|\/)(?:vite\.config\.[cm]?[jt]s|tsconfig[^/]*\.json|postcss\.config\.[cm]?[jt]s|tailwind\.config\.[cm]?[jt]s|\.env(?:\.[^/]*)?|package\.json|index\.html)$/;
+// A source file the dev server serves at its own path, so it can be asked
+// whether it has seen the new one yet
+const SERVED = /\.(?:[cm]?[jt]sx?|vue|svelte|css|scss|sass|less)$/;
+const WARM_IDLE_MS = 30 * 60_000;
+// "vite", or "vite" with flags of its own and nothing after them
+const VITE_ALONE = /^\s*vite((?:\s+--?[\w-]+(?:=[\w.-]+)?)*)\s*$/;
+export function createWarmCopies({ repo, app = null, out, packages = null, lanes: most = 2, idleMs = WARM_IDLE_MS, quiet = false, openMs = 45000, firstMs = 120000 }) {
+  const all = [];
+  let closed = false, made = 0;
+  const folders = [...new Set(["", app ?? ""])];
+  const shown = (rev, path) => git(repo, "show", `${rev}:${path}`).then(({ stdout }) => Buffer.from(stdout), () => null);
+  const at = (rev) => (folder) => (name) => shown(rev, join(folder, name));
+  // Whether a version can be shown in a warm copy at all: a Vite app
+  async function fits(version) {
+    if (closed || !version?.rev || process.env.VIBEGARDEN_WARM === "0") return false;
+    const pkg = await shown(version.rev, join(app ?? "", "package.json")).then((bytes) => JSON.parse(String(bytes)), () => null);
+    return devOf(pkg) === "vite";
+  }
+  // Whether a copy's packages are the version's own
+  async function suits(lane, version) {
+    if (!lane.copy) return false;
+    for (const folder of folders) if (!await samePackages(join(lane.copy, folder), at(version.rev)(folder))) return false;
+    return true;
+  }
+  // The copy to use: one at this version, else a free one with its packages,
+  // else a new one, else the free one used longest ago, ended for a new one,
+  // else the next freed
+  async function take(version) {
+    for (;;) {
+      if (closed) throw NOT_WARM;
+      const free = all.filter((lane) => !lane.busy && !lane.broken);
+      const same = (lane) => lane.rev === version.rev && JSON.stringify(lane.files) === JSON.stringify(version.files ?? {});
+      let lane = free.find(same);
+      if (!lane) for (const one of free) if (await suits(one, version)) { lane = one; break; }
+      if (lane && !lane.busy) { lane.busy = true; clearTimeout(lane.idle); return lane; }
+      if (closed) throw NOT_WARM;
+      // Free as it is now, after the looks above
+      const idle = all.filter((one) => !one.busy && !one.broken).sort((a, b) => a.used - b.used);
+      if (all.length >= most && idle.length) {
+        idle[0].busy = true;
+        await drop(idle[0]);
+      }
+      if (all.length < most) {
+        const fresh = { id: made++, busy: true, broken: false, used: Date.now(), rev: null, files: {}, server: null, copy: null, scratch: null, url: null, dir: null, idle: null, held: [], loose: false };
+        all.push(fresh);
+        return fresh;
+      }
+      // Every copy busy: the version starts in a folder of its own, as it
+      // would have without them, and never waits for one
+      throw NOT_WARM;
+    }
+  }
+  const give = (lane) => {
+    lane.busy = false;
+    lane.used = Date.now();
+    if (lane.broken || closed) { drop(lane); return; }
+    lane.idle = setTimeout(() => { if (!lane.busy) drop(lane); }, idleMs);
+    lane.idle.unref?.();
+  };
+  async function drop(lane) {
+    const index = all.indexOf(lane);
+    if (index >= 0) all.splice(index, 1);
+    clearTimeout(lane.idle);
+    if (lane.server) {
+      lane.server.end();
+      await Promise.race([lane.server.exited, delay(2000, undefined, { ref: false })]);
+      lane.server = null;
+    }
+    if (lane.copy) {
+      await inTurn(repo, () => git(repo, "worktree", "remove", "--force", lane.copy)).catch(() => {});
+      await rm(lane.scratch, { recursive: true, force: true }).catch(() => {});
+      live.delete(lane.tree);
+      lane.copy = null;
+    }
+    for (const release of lane.held.splice(0)) await release().catch(() => {});
+  }
+  // Its dev server, started and answering its first page
+  async function start(lane, signal, row, first) {
+    const manager = await packageManager(lane.dir), more = await linkedArgs(lane.dir, "vite");
+    const port = await freePort();
+    lane.url = new URL(`http://127.0.0.1:${port}/`);
+    row.phase("starting its dev server", "app");
+    // A dev script that is Vite alone runs it from its packages, as its
+    // package manager would, without the manager's own start (or its
+    // download of itself)
+    const pkg = JSON.parse(await readFile(join(lane.dir, "package.json"), "utf8"));
+    const own = VITE_ALONE.exec(pkg.scripts?.dev ?? "");
+    const bin = own && !pkg.scripts?.predev ? await realpath(join(lane.dir, "node_modules", "vite", "bin", "vite.js")).catch(() => null) : null;
+    const [command, args] = bin
+      ? [process.execPath, [bin, ...own[1].split(/\s+/).filter(Boolean), "--host", "127.0.0.1", "--port", String(port), "--strictPort"]]
+      : [manager, devArgs(manager, "vite", "127.0.0.1", port, more)];
+    lane.server = keptProcess(command, args, {
+      cwd: lane.dir, quiet, heard: true, env: { ...terminalEnv(process.env), BROWSER: "none", PORT: String(port), VIBEGARDEN_HISTORICAL: "1" },
+    });
+    // Read to its end, or the server would wait to be heard; its first error
+    // is told in the Dev panel where it stops
+    let said = "";
+    for (const stream of [lane.server.child.stdout, lane.server.child.stderr]) stream.setEncoding("utf8").on("data", (text) => { if (said.length < HEARD) said += text; }).on("error", () => {});
+    const stopped = () => { row.note(`a warm copy stopped: ${firstError(said, [`${lane.dir}/`, `${lane.copy}/`]) ?? "no error said"}`); return NOT_WARM; };
+    const asked = new URL(typeof first === "string" && first.startsWith("/") && !first.startsWith("//") ? first : "/", lane.url);
+    let listening = false, until = Date.now() + openMs;
+    while (Date.now() < until) {
+      if (await Promise.race([lane.server.exited, delay(100, null, { signal })])) throw stopped();
+      if (!listening) {
+        if (!await accepts("127.0.0.1", port)) continue;
+        listening = true;
+        until = Date.now() + firstMs;
+        row.phase("its first page", "app");
+      }
+      const response = await fetch(asked, { redirect: "manual", signal: AbortSignal.any([signal, AbortSignal.timeout(Math.max(1, until - Date.now()))]) }).catch(() => null);
+      signal.throwIfAborted();
+      if (response) { await response.body?.cancel().catch(() => {}); return; }
+    }
+    throw NOT_WARM;
+  }
+  async function raise(lane, version, signal, row, first) {
+    row.phase("a warm copy: checking out its files");
+    const root = join(out, "worktrees");
+    await mkdir(root, { recursive: true });
+    lane.scratch = join(await realpath(root), `warm-${process.pid}-${lane.id}`);
+    await rm(lane.scratch, { recursive: true, force: true });
+    await mkdir(lane.scratch);
+    lane.copy = join(lane.scratch, "app");
+    lane.tree = keepLive({ repo, copy: lane.copy, scratch: lane.scratch });
+    await addWorktree(repo, lane.copy, version.rev);
+    await overlay(lane.copy, version.files, join(out, "changes"));
+    lane.dir = join(lane.copy, app ?? "");
+    if (await realpath(lane.dir).catch(() => null) !== lane.dir) throw NOT_WARM;
+    row.phase(packages ? "its packages" : "linking the packages");
+    lane.loose = await linkDependencies({ repo, copy: lane.copy, app, packages, held: lane.held, signal, quiet, prepared: null });
+    await linkEnv(repo, lane.copy, app);
+    [lane.rev, lane.files] = [version.rev, version.files ?? {}];
+    await start(lane, signal, row, first);
+  }
+  // What the dev server serves for each of these source files now, by path.
+  // Asked under a query of its own, so it is never the page's own request;
+  // a file that changes is built again under every query it was asked with
+  const served = (lane, paths) => Promise.all(paths.map((path) => fetch(new URL(`${path}?vibegarden-seen`, lane.url), { signal: AbortSignal.timeout(5000) })
+    .then(async (r) => (r.ok ? await r.text() : null), () => null)));
+  async function switchTo(lane, version, signal, row, first) {
+    const files = version.files ?? {};
+    if (lane.rev === version.rev && JSON.stringify(lane.files) === JSON.stringify(files)) return;
+    row.phase("switching its files");
+    const { stdout } = await git(repo, "diff", "--name-only", "--no-renames", lane.rev, version.rev);
+    const prefix = app ? `${app.split(sep).join("/")}/` : "";
+    const changed = [...new Set([...stdout.split("\n").filter(Boolean), ...Object.keys(lane.files), ...Object.keys(files)])];
+    const restart = changed.some((path) => STARTS_WITH.test(path));
+    // Its source files, at the paths the dev server serves them from
+    const paths = restart ? [] : changed.filter((path) => path.startsWith(prefix) && SERVED.test(path) && !path.slice(prefix.length).startsWith("public/")).map((path) => `/${path.slice(prefix.length)}`);
+    const was = await served(lane, paths);
+    await git(lane.copy, "checkout", "--force", "--quiet", "--detach", version.rev);
+    // What an earlier version's saved files left behind; the links stay
+    await git(lane.copy, "clean", "-fdq", "-e", "node_modules", "-e", ".env*").catch(() => {});
+    await overlay(lane.copy, files, join(out, "changes"));
+    [lane.rev, lane.files] = [version.rev, files];
+    if (restart) {
+      row.phase("starting its dev server again", "app");
+      lane.server.end();
+      await Promise.race([lane.server.exited, delay(2000, undefined, { ref: false })]);
+      lane.server = null;
+      await linkEnv(repo, lane.copy, app);
+      await start(lane, signal, row, first);
+      return;
+    }
+    // Until the dev server has seen every file that changed: what it serves
+    // for each is no longer what it served before
+    row.phase("its dev server seeing them", "wait");
+    const until = Date.now() + 3000;
+    let left = paths.map((path, i) => [path, was[i]]);
+    while (left.length && Date.now() < until) {
+      signal.throwIfAborted();
+      const now = await served(lane, left.map(([path]) => path));
+      left = left.filter(([, before], i) => now[i] === before);
+      if (left.length) await delay(40);
+    }
+  }
+  return {
+    fits,
+    // As withChangeCopy, run(url, dir, framework, furnished, { loose }), or
+    // NOT_WARM thrown before run where the version can't be shown here
+    async with({ version, signal, row = NO_ROW, first = "/" }, run) {
+      if (!await fits(version)) throw NOT_WARM;
+      const lane = await take(version);
+      try {
+        try {
+          if (!lane.server) await raise(lane, version, signal, row, first);
+          else await switchTo(lane, version, signal, row, first);
+        } catch (error) {
+          lane.broken = true;
+          signal.throwIfAborted();
+          if (error !== NOT_WARM) row.note(`a warm copy couldn’t be used: ${error?.message ?? error}`);
+          if (error?.message === OTHER_PACKAGES || error?.why) throw error;
+          throw NOT_WARM;
+        }
+        row.phase("its pages", "rows");
+        return await run(lane.url, lane.dir, "vite", null, { loose: lane.loose });
+      } finally { give(lane); }
+    },
+    // Started at a version, nothing opened in it: so the first comparison
+    // asked for finds it running. Whether it is
+    async ready(version, signal) {
+      try { await this.with({ version, signal }, async () => {}); return true; } catch (error) { if (error !== NOT_WARM) throw error; return false; }
+    },
+    get lanes() { return all.length; },
+    async close() {
+      closed = true;
+      await Promise.all([...all].map(drop));
+    },
+  };
 }

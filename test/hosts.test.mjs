@@ -434,13 +434,14 @@ test("a real garden's changes reach the page off the graph, and no index of the 
 // A visual history that only notes what it is asked, and the options the
 // host made it with
 function notedVisual() {
-  const noted = { options: null, asked: [], planned: [], widened: [], byHand: 0, closed: 0, ending: null };
+  const noted = { options: null, asked: [], planned: [], widened: [], warmed: [], byHand: 0, closed: 0, ending: null };
   const make = (options) => {
     noted.options = options;
     return {
       token: "t0ken", state: null, comparisons: { going: false, pages: {}, why: {}, words: {}, rules: {} },
       prefetch: (wanted) => { noted.asked.push(wanted); return noted.ending ?? Promise.resolve(); },
       plan: (ids) => { noted.planned.push(ids); }, widen: (ids) => { noted.widened.push(ids); }, onlyAsOpened: () => { noted.byHand++; },
+      warmUp: (ids) => { noted.warmed.push(ids); },
       signedIn: async () => {}, clearWith: (clear) => clear(), compare: async () => ({ status: 404, body: {} }),
       close: async () => { noted.closed++; },
     };
@@ -567,13 +568,16 @@ test("the changes the list waits on: planned from the newest before Visitor's pi
   assert.deepEqual(noted.widened, [["commit:0"]]);
   await get(`${base}/vibegarden/history?path=/pricing`);
   assert.deepEqual(noted.widened.at(-1), ["commit:b", "commit:a", "commit:old"]);
-  // A garden that takes no pictures: nothing waits on Visitor's, every page is compared as it is opened
+  // A garden that takes no pictures: nothing waits on Visitor's, every page
+  // is compared as it is opened, and copies of the app are started for the newest
   assert.equal(noted.byHand, 0);
+  assert.deepEqual(noted.warmed, [], "none while the garden takes its pictures");
   garden.picturesOff = true;
   garden.tell();
   await tick();
   assert.equal(noted.byHand, 1);
   assert.deepEqual(noted.asked, []);
+  assert.deepEqual(noted.warmed.at(-1), ["commit:b", "commit:a"]);
 });
 
 test("a host without Visitor's pictures or without a prefetch asks for nothing, and still answers", async (t) => {
