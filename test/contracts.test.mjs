@@ -18,6 +18,7 @@ import { renderHtml } from "../src/render.mjs";
 import { main, site, VITE } from "./fixtures/change-site.mjs";
 import { tempFolder } from "./fixtures/folder.mjs";
 import { sampleGraph, withChanges } from "./fixtures/sample-graph.mjs";
+import { pageById } from "../src/pages.mjs";
 
 async function newPage(t) {
   const browser = await launch();
@@ -119,7 +120,7 @@ test("a version that can't be opened is said once for its change (visual-history
 test("the heading a picture showed (pictures.mjs page.heading) is beside the page's name in the card under the pointer (viewer/peek.js), and never its name", async (t) => {
   const graph = sampleGraph(), pricing = graph.nodes.find((n) => n.type === "page" && n.path === "/pricing");
   const pictures = new Map([[pictureKey(pricing.role, "/pricing"), { role: pricing.role, path: "/pricing", status: "captured", at: new Date().toISOString(), url: "http://localhost:5210/pricing", screenshot: "shots/live-pricing-desktop.png", heading: "Plans for every team", summary: "", profiles: {}, outcomes: {}, links: [] }]]);
-  const name = pricing.label, shown = applyPictures(graph, pictures).nodes.find((n) => n.id === pricing.id);
+  const name = pricing.label, shown = pageById(applyPictures(graph, pictures), pricing.id).page;
   assert.deepEqual([shown.label, shown.heading], [name, "Plans for every team"]);
   const { page, errors } = await newPage(t);
   await page.setContent(renderHtml(asWire(graph), { testHooks: true }));

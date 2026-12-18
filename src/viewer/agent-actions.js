@@ -166,7 +166,7 @@ function openAgent(node, from, request) {
     const selected = provider.value, project = target.value, request = desired.value;
     review.disabled = true;
     try {
-      const result = await agentCall("prepare", forNotes ? { notes: node.notes, provider: selected, target: project } : { node: node.id, provider: selected, target: project, request });
+      const result = await agentCall("prepare", forNotes ? { notes: node.notes, provider: selected, target: project } : { node: node.id, ...(node.role ? { role: node.role } : {}), provider: selected, target: project, request });
       if (!dialog.open || selected !== provider.value || project !== target.value || request !== desired.value) return;
       draft = result;
       preview.value = result.prompt;

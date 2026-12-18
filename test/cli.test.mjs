@@ -10,6 +10,7 @@ import { spawn } from "node:child_process";
 import { HELP, USAGE, journeysLine, main, outFor, parseArgs, runJson, savedLine, setAsideText, shouldOpen, summaryLines, wantsLive } from "../src/cli.mjs";
 import { defaultOut, suitePaths } from "../src/suite-paths.mjs";
 import { removeFolder } from "./fixtures/folder.mjs";
+import { oldShape } from "./fixtures/old-shape.mjs";
 
 test("arguments: the repo, value flags, switches and defaults", () => {
   const o = parseArgs(["app", "--out", "/tmp/o", "--config", "roles.json"]);
@@ -618,7 +619,7 @@ test("a live run opens its garden before the code is read: Live garden first, th
   const saved = async () => JSON.parse(await readFile(join(out, "flow.json"), "utf8").catch(() => "null"));
   await until(async () => (await saved()) && (await readdir(out)).includes("index.html"), "nothing was saved");
   const flow = await saved();
-  assert.deepEqual(flow.nodes.filter((n) => n.type === "page").map((n) => n.path), ["/"]);
+  assert.deepEqual(oldShape(flow).nodes.filter((n) => n.type === "page").map((n) => n.path), ["/"]);
   // Every change, in the list's shape: a live garden's graph carries none, the saved file all of them
   assert.deepEqual(flow.changes.map((c) => c.label), ["Name the home page", "Start the app"]);
   assert.deepEqual(flow.changes[0].pages, ["/"]);

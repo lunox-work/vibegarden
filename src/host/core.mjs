@@ -61,10 +61,10 @@ const typeOf = (file) => (PARTS_FILE.test(file) ? "application/json; charset=utf
 // say: the viewer tells a quiet garden from one it has lost touch with
 const BEAT_MS = 5000;
 // What the Dev panel's visual log says of the comparisons made beforehand
-// (the newest changes of Visitor's journey) where the work itself says nothing
+// (a window of the newest changes, in every journey) where the work itself says nothing
 const PREFETCH_WORDS = {
-  going: "Comparing the newest changes of Visitor’s journey.",
-  ended: "The newest changes of Visitor’s journey are looked at. Any other comparison is made when its page is opened.",
+  going: "Comparing the newest changes in every journey.",
+  ended: "The newest changes are looked at. Older ones are compared as the list is read back.",
   none: "Nothing under way. A comparison is made when its page is opened.",
 };
 
@@ -152,11 +152,11 @@ export function createHost({
   }) : null;
   const tellCompared = () => { for (const s of streams) s.write(`data: ${JSON.stringify({ stage: garden.stage, notice: said(), ...appSaid(), ...comparing() })}\n\n`); };
   // Which comparisons the viewer may open (src/viewer/ready.js): what the
-  // visual history has looked at so far (the newest changes of Visitor's
-  // journey beforehand, see prefetch below, and whatever a person opened),
-  // and the logic examples' outcomes. A page of a change that isn't among
-  // them hasn't been looked at: it is compared when the person opens it.
-  // null where there is no visual history
+  // visual history has looked at so far (the newest changes, in every
+  // journey, beforehand, see prefetch below, and whatever a person opened),
+  // and the logic examples' outcomes, and the changes still to be looked at
+  // (planned), which the list shows in grey. null where there is no visual
+  // history
   const comparisons = () => {
     const known = visual?.comparisons ?? null;
     if (!known) return null;
@@ -180,9 +180,9 @@ export function createHost({
     logic.index();
   });
   // The two logs, each saying what is true of its work now: the visual
-  // history compares the newest changes of Visitor's journey once Visitor's
-  // pictures are in and nothing else by itself; the logic examples run once
-  // the whole history is read
+  // history compares the newest changes, in every journey, once Visitor's
+  // pictures are in, and older ones as they are read back; the logic
+  // examples run once the whole history is read
   const work = () => {
     const [shown, ran] = [logs.visual.view(), logs.logic.view()];
     const tree = !garden.graph ? "Waiting for the tree." : null;
@@ -251,11 +251,13 @@ export function createHost({
   // The measured traffic is read once the tree says which app it is of. No
   // page waits for it: one drawn before it was read gets it on the stream
   let traffic = null, trafficWatcher = null, closed = false, closing = null;
-  // Before and after for the newest changes of Visitor's journey, made
-  // beforehand: asked for when Visitor's pictures are in, and again whenever
-  // the list of changes says something else after that (its key). The host
-  // hands over the whole history in hand and the journey; the visual history
-  // alone picks which few it compares, one at a time, and always ends.
+  // Before and after for the newest changes, in every journey, made
+  // beforehand: planned from the first list, asked for when Visitor's
+  // pictures are in, and again whenever the list of changes says something
+  // else after that (its key). The host hands over the whole history in hand
+  // and the journeys; the visual history alone picks its window, one change
+  // at a time, and always ends. Older pages read back and a page's own
+  // history widen it (changesBody, historyBody).
   // seen: the key last asked with, null while Visitor's pictures aren't in
   const prefetch = { seen: null, asking: 0, ended: false };
   async function prefetchNow(key) {
@@ -271,11 +273,21 @@ export function createHost({
     }
     // Overtaken meanwhile: a newer list asks by itself, a reset starts over
     if (closed || key !== prefetch.seen || !h?.changes || !garden.graph) return;
-    try { await visual.prefetch?.({ graph: garden.graph, changes: h.changes, role: "guest", full: !!h.full }); } catch { return; }
+    const roles = (garden.graph.roles ?? []).map((r) => r.name);
+    try { await visual.prefetch?.({ graph: garden.graph, changes: h.changes, role: "guest", roles, full: !!h.full }); } catch { return; }
     if (key === prefetch.seen) prefetch.ended = true;
   }
   function prefetchDue() {
     if (!visual || closed) return;
+    // No pictures to wait on: pages are compared as they are opened
+    // and copies of the app are started for them
+    if (garden.picturesOff) {
+      visual.onlyAsOpened?.();
+      if (garden.changes?.list) visual.warmUp?.(garden.changes.list.map((c) => c.id));
+      return;
+    }
+    // The newest are on their way in the list from the first moment
+    if (garden.changes?.list) visual.plan?.(garden.changes.list.map((c) => c.id));
     if (!garden.graph || !garden.firstLeafed) { prefetch.seen = null; prefetch.ended = false; return; }
     const key = garden.changes?.key ?? "";
     if (key === prefetch.seen) return;
@@ -513,7 +525,14 @@ export function createHost({
   };
 
   // One page's history (page-history.mjs), asked for when the page is opened
-  const historyBody = async (url) => JSON.stringify(await garden.pageHistories.page(url.searchParams.get("path") ?? ""));
+  // Its changes join those compared beforehand, newest first, so the page's
+  // History lists those with something to show (src/viewer/ready.js)
+  const historyBody = async (url) => {
+    const page = await garden.pageHistories.page(url.searchParams.get("path") ?? "");
+    const ids = (page?.changes ?? []).map((c) => c.id).filter(Boolean);
+    if (ids.length) visual?.widen?.([...ids].reverse());
+    return JSON.stringify(page);
+  };
   // The list of changes (garden.changes). Asked for as a whole: what the
   // stream sends, and a read that failed starts again. With ?before=<id>: the
   // changes older than that one, n at a time (1 to 100), or 404 for an id
@@ -525,6 +544,8 @@ export function createHost({
       return { status: 200, body: JSON.stringify(garden.changes ?? { key: null, list: [], more: false, reading: false, failed: null }) };
     }
     const page = garden.changesPage({ before, n: url.searchParams.get("n") ?? undefined });
+    // Read back to: compared next, so the list shows them once they have something to show
+    if (page?.list?.length) visual?.widen?.(page.list.map((c) => c.id));
     return page ? { status: 200, body: JSON.stringify(page) } : { status: 404, body: "{}" };
   }
 

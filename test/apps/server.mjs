@@ -105,7 +105,9 @@ function framework() {
 }
 
 const all = Object.keys(PAGES).sort(), rest = (opened) => all.filter((p) => !opened.includes(p));
-const journey = (opened) => ({ opened, pending: rest(opened), fallen: {}, sapling: [] });
+// theirs: pages that are someone else's, by a guard in the code or by the
+// browser, which this journey's tree hasn't (docs/specs/2026-12-18-one-node-per-page-design.md)
+const journey = (opened, theirs = []) => ({ opened, pending: rest(opened).filter((p) => !theirs.includes(p)), fallen: {}, sapling: [] });
 
 export default {
   name: "server",
@@ -124,9 +126,10 @@ export default {
   says: [{ who: "recruiter", path: "/dashboard", text: "42 open jobs" }, { who: "recruiter", path: "/jobs", text: "For Sam recruiter" }],
   expected: {
     guest: journey(["/", "/login"]),
-    candidate: journey([]),
-    // A client with the role user: the team page sends them on
-    client: journey(["/", "/client", "/client/reports", "/dashboard"]),
-    recruiter: journey(["/", "/dashboard", "/jobs", "/team"]),
+    candidate: journey([], ["/client", "/client/reports", "/jobs"]),
+    // A client with the role user: the team page sends them on, and the
+    // recruiter opened it, so it is the recruiter's
+    client: journey(["/", "/client", "/client/reports", "/dashboard"], ["/applications", "/jobs", "/team"]),
+    recruiter: journey(["/", "/dashboard", "/jobs", "/team"], ["/applications", "/client", "/client/reports"]),
   },
 };

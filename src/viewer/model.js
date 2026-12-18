@@ -24,48 +24,48 @@ function saplingNow(roleName, id) {
   return treeModel()?.role === roleName && treeModel().info?.get(id)?.off === "sapling";
 }
 
-// ---------- One tree, and each person's own -----------------------------------------------------
-// Specs: docs/specs/2026-12-14-one-tree-design.md, ...-own-shapes-design.md
-// Each journey draws its own pages. The combined tree (whole) supplies
-// shared branch order and dimensions for the lawn, including paths the
-// current journey does not have.
+// ---------- One tree, whoever looks ------------------------------------------------------------
+// Specs: docs/specs/2026-12-14-one-tree-design.md, 2026-12-18-one-node-per-page-design.md
+// Every page is laid out once, in the same place whoever looks: a person's
+// view changes its marks, never its shape. A page the journey in front
+// doesn't have stands in its place (absent), so the wood keeps its shape.
 const oneTree = () => graph.roles.length > 1;
 function viewPages(roleName, whole) {
-  const own = graph.nodes.filter((n) => n.role === roleName && n.type === "page");
+  const own = pagesOf(graph, roleName);
   if (!whole) return own;
   const have = new Set(own.map((p) => p.path)), out = [...own];
-  for (const n of graph.nodes) {
-    if (n.type !== "page" || have.has(n.path)) continue;
+  for (const n of pageNodes(graph)) {
+    if (have.has(n.path)) continue;
     have.add(n.path);
     out.push({ id: `absent:${roleName}:${n.path}`, role: roleName, type: "page", path: n.path, label: n.label, status: "source-only", absent: true, evidence: [] });
   }
   return out;
 }
-// What leaves the whole tree for the ground, the same whoever is in front,
-// so it keeps one shape (a person's own tree goes by their pages alone):
-// fallen when every journey that has the page
-// couldn't open it, a sapling when no journey that has it can click their
-// way there. A page one person couldn't open stays on the tree in their
-// view, pending, and its card still asks (mend.js). While the open
-// journey's pictures are due, a page grows as a sapling only if it is one
-// already (saplingNow)
+// What leaves the tree for the ground, the same whoever is in front, so it
+// keeps one shape: fallen when every journey that opened the page or broke
+// on it broke, a sapling when no journey that has it can click their way
+// there. A page one person couldn't open stays on the tree in their view,
+// pending, and its card still asks (mend.js). While any journey's pictures
+// are due, a page grows as a sapling only if it is one already
 function sharedOff() {
   const by = new Map();
-  for (const n of graph.nodes) if (n.type === "page") { if (!by.has(n.role)) by.set(n.role, new Map()); by.get(n.role).set(n.path, n); }
+  for (const n of everyView(graph)) { if (!by.has(n.role)) by.set(n.role, new Map()); by.get(n.role).set(n.path, n); }
   const anyReached = new Map([...by].map(([r, m]) => [r, [...m.values()].some(reachable)]));
   const reachUnder = (m, path) => { const pre = path.endsWith("/") ? path : path + "/"; for (const [p, n] of m) if (p !== path && p.startsWith(pre) && reachable(n)) return true; return false; };
-  const young = picturesDue(role) ? new Set([...(treeModel()?.info?.values() ?? [])].filter((x) => x.off === "sapling").map((x) => x.page.path)) : null;
+  const young = (graph.roles ?? []).some((r) => picturesDue(r.name)) ? new Set([...(treeModel()?.info?.values() ?? [])].filter((x) => x.off === "sapling").map((x) => x.page.path)) : null;
   // Only a journey that tried the page has a say: one that never opened it,
   // or that needs a sign-in for every page, neither holds it up nor lets
   // it fall nor makes it a sapling. A sapling needs a picture, and no
   // journey that tried the page without one (a visitor sent to sign in)
+  // A page falls when every journey that opened it or broke on it broke: a
+  // visitor sent to sign in, or a page sent elsewhere, has no say in it
   return (path) => {
     let tried = 0, fallen = true, shot = 0, sprout = true;
     for (const [r, m] of by) {
       const n = m.get(path);
       if (!n || taped(r) || (!n.broken && n.status === "source-only")) continue;
-      tried++;
-      if (!n.broken) fallen = false;
+      if (n.broken || n.status === "observed") tried++;
+      if (!n.broken && n.status === "observed") fallen = false;
       if (pictured(n)) shot++;
       if (!(pictured(n) && anyReached.get(r) && !reachable(n) && !reachUnder(m, path))) sprout = false;
     }
@@ -139,30 +139,16 @@ const TALL = 1.3;
 // The tree to draw for a journey: its whole tree, or, while a sapling is
 // seen up close (sapling.js), that sapling grown as a tree of its own, the
 // tree kept on it as `main`.
-function buildModel(roleName, shape = null, whole = false) {
-  return buildTree(roleName, shape, null, whole);
+function buildModel(roleName, shape = null) {
+  return buildTree(roleName, shape, null, true);
 }
 // The whole tree
 const treeModel = () => model;
 
-// Where each page stands across the whole tree, left to right (its angle
-// in the crown's fan), by path: a person's own tree orders its forks by it
-const wholeSideCache = new WeakMap();
-function wholeSides() {
-  let s = wholeSideCache.get(graph);
-  if (!s) {
-    const m = buildTree(graph.roles[0].name, null, null, true);
-    s = new Map(m.empty ? [] : [...m.info.values()].map((n) => [n.page.path, n.theta]));
-    wholeSideCache.set(graph, s);
-  }
-  return s;
-}
-
 // only: a sapling's pages alone ({ id, ids }), grown as a young tree of
 // their own with its first page as the trunk and nothing on its ground
 function buildTree(roleName, shape = null, only = null, whole = false) {
-  const salt = oneTree() && !whole ? `${roleName}:` : "";
-  const side = salt && !shape ? wholeSides() : null;
+  const salt = "";
   const mix = shape?.mix ?? { from: salt, to: salt, e: 1 };
   // In a move, the pages gone from the tree draw back into it (reshape.js)
   const all = [...viewPages(roleName, whole).filter((p) => !only || only.ids.has(p.id)), ...(shape?.extra ?? [])];
@@ -267,11 +253,8 @@ function buildTree(roleName, shape = null, only = null, whole = false) {
   if (shape) (function place(n) { for (const k of n.kids) { k.depth = n.depth + 1; k.theta = shape.theta.get(k.page.id); k.pos = shape.pos.get(k.page.id); place(k); } })(R);
   else (function place(n, a0, a1) {
     if (!n.kids.length) return;
-    let ordered = [];
+    const ordered = [];
     [...n.kids].sort((a, b) => b.weight - a.weight || a.page.path.localeCompare(b.page.path)).forEach((k, i) => (i % 2 ? ordered.push(k) : ordered.unshift(k)));
-    // A person's own tree keeps the whole tree's order, left to right, so a
-    // change of view never swings a branch across to the other side
-    if (side && ordered.every((k) => side.has(k.page.path))) ordered.sort((a, b) => side.get(a.page.path) - side.get(b.page.path));
     const sum = ordered.reduce((s, k) => s + (k.off ? 0 : k.span), 0);
     let cursor = a0;
     for (const k of ordered) {
@@ -437,6 +420,13 @@ function buildTree(roleName, shape = null, only = null, whole = false) {
   // the rounded end of its parent at a fork
   const segments = [...pageSegs, ...limbs].sort((a, b) => b.r0 - a.r0);
   colorLimbs(segments);
+  // Someone else's page keeps its place but isn't drawn: its wood, and wood
+  // only such pages grow from, is hidden; wood on the way to a page of the
+  // journey's own stays, pale (docs/specs/2026-12-18-one-node-per-page-design.md)
+  const unseen = new Map();
+  const allAbsent = (n) => { if (!unseen.has(n)) unseen.set(n, !!n.page.absent && n.kids.every(allAbsent)); return unseen.get(n); };
+  for (const s of pageSegs) s.hidden = allAbsent(s.node);
+  for (const l of limbs) l.hidden = l.pages.every(allAbsent);
   // Walked wood shades from the colour of what it grows out of into its own
   // over its first third, so a fork shows no seam. Wood not yet walked keeps
   // its dry colour from the very base

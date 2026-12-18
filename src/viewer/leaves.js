@@ -56,25 +56,29 @@ function leafGrowth(n, now, dt) {
   // A tree grown afresh (a first visit, another journey) starts bare. A tree
   // moving into a new shape (growStart -Infinity, reshape.js) is no new
   // growth: its pages keep their leaves, and only new ones grow in
-  if (!st || (st.grow !== growStart && growStart !== -Infinity)) { st = leafStart(n, now, !st); leafState.set(id, st); }
+  if (!st || (st.grow !== growStart && growStart !== -Infinity)) { st = leafStart(n, now, st); leafState.set(id, st); }
   const loading = leafLoading(n.page);
   if (loading) st.loadT0 ??= now;
   st.g = leafEase(st.g, leafTarget(n, now), dt, LEAF_UP_MS, LEAF_DOWN_MS);
   st.o = leafEase(st.o, loading ? 1 : 0, dt, LINE_UP_MS, LINE_DOWN_MS);
   if (!st.o && !loading) st.loadT0 = null;
+  // Outlines ahead of the green are for leaves coming in, not once they are
+  if (st.g >= 1) st.lead = false;
   return st;
 }
 
 // A page's leaves as they begin in this tree. A tree grown afresh starts
 // bare, and its leaves come in with their outlines a moment ahead. Another
-// view of a tree already grown (another journey, whose pages have ids of
-// their own) carries on the leaves the same path had, so a page in leaf in
-// both stays in leaf; leaves new to it fill in with no outlines ahead, which
-// are a first visit's (and a picture being taken's) alone
-function leafStart(n, now, unseen) {
+// view of a tree already grown (another journey: the same page, one id)
+// carries on the leaves the page had, or failing that the same path, so a
+// page in leaf in both stays in leaf; leaves new to it fill in with no
+// outlines ahead, which are a first visit's (and a picture being taken's)
+// alone. had: the page's own leaves before
+function leafStart(n, now, had) {
   const fresh = growStart !== -Infinity && now - growStart < GROW_MS;
   const path = n.page.path;
-  if (unseen && !fresh) {
+  if (!fresh) {
+    if (had) return { ...had, grow: growStart, loadT0: null, lead: false };
     for (const was of leafState.values()) if (was.path === path) return { ...was, grow: growStart, loadT0: null, lead: false };
   }
   return { g: 0, o: 0, grow: growStart, loadT0: null, path, lead: fresh };
@@ -311,7 +315,7 @@ function crownFill(m) {
   const hull = convexHull([...hullPts, ...leafy]);
   if (hull.length < 3) return out;
   const xs = hull.map((p) => p.x), ys = hull.map((p) => p.y), step = FILL_STEP * F;
-  const rnd = mulberry32(hash(`${m.role}:fill`));
+  const rnd = mulberry32(hash("fill"));
   // Points in cells a shoot's reach wide, so finding the nearest looks only
   // at the cells round a spot: anything further is out of reach anyway
   const cell = FILL_REACH * F, key = (x, y) => `${Math.floor(x / cell)},${Math.floor(y / cell)}`;

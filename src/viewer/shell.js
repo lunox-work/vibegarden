@@ -67,7 +67,7 @@ let timelineDrawn = null;
 function renderTimeline() {
   if (!timelineOpen()) return;
   const page = timelineOfPage(), list = $("timelineList");
-  const changes = page ? page.data.changes : [...listedChanges()].sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+  const changes = page ? storyChanges(page.data.changes).filter((c) => storyState(c) !== "coming") : [...settledChanges()].sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
   $("timelineTitle").textContent = page ? SHELL_WORDS.timelineOf(replay.target.label ?? page.path) : SHELL_WORDS.timeline;
   const key = JSON.stringify([page?.path ?? null, dayOf(Date.now()), changes.map((c) => [c.id, c.at, page ? storyState(c) : openPages(c).length])]);
   if (key !== timelineDrawn) {
@@ -108,7 +108,7 @@ function openTimeline(on) {
 function fillAppMenu() {
   $("appMenuName").textContent = String(graph.title ?? graph.name ?? "").trim();
   const date = graph.firstCommitDate, parsed = typeof date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(date) ? Date.parse(date) : NaN;
-  const pages = new Set(graph.nodes.filter((n) => n.type === "page").map((n) => n.path)).size;
+  const pages = new Set(pageNodes(graph).map((n) => n.path)).size;
   $("appMenuSince").textContent = [SHELL_WORDS.pages(pages), Number.isFinite(parsed) ? SHELL_WORDS.since(appCommitFormat.format(parsed)) : null].filter(Boolean).join(" · ");
   fillUsers();
 }

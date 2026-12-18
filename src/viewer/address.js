@@ -3,7 +3,8 @@
 // and a copied address opens the same place:
 //   (no hash)            the initially selected journey
 //   #tree=<journey>      that journey's tree
-//   #open=<node id>      that page, open, in its own journey
+//   #open=<node id>      that page, open, in its own journey: the page's
+//                        id with the journey in it (viewId, pages.mjs)
 //   #open=<node id>&change=<change id>   that page before and after a change
 // A move the person makes (a page opened, back to the tree,
 // another journey) pushes a step onto the browser's history; one
@@ -30,7 +31,8 @@ function addressOf() {
   const open = mode === "replay" && (selected ?? (replay?.target.removed ? replay.target.id : null));
   // With the change it is open on, before and after, where a host makes
   // those: a reload comes back to the comparison
-  if (open) return `#open=${encodeURIComponent(open)}${replay?.change && LIVE?.visual ? `&change=${encodeURIComponent(replay.change.id)}` : ""}`;
+  // The page as the open journey sees it (viewId): a copy opens it there
+  if (open) return `#open=${encodeURIComponent(role && pageById(graph, open) ? viewId(open, role) : open)}${replay?.change && LIVE?.visual ? `&change=${encodeURIComponent(replay.change.id)}` : ""}`;
   if (graph.roles.length > 1 && role) return `#tree=${encodeURIComponent(role)}`;
   return "";
 }
@@ -95,11 +97,12 @@ function retryHashOpen() {
   const want = hashTarget;
   if (!want) return;
   if (want.kind === "open") {
-    const n = graph.nodes.find((x) => x.id === want.value);
-    if (!n) return;
+    const found = pageById(graph, want.value);
+    if (!found) return;
     hashTarget = null;
-    if (n.role && n.role !== role) setRole(n.role);
-    const change = want.change && LIVE?.visual ? { id: want.change, path: n.path, role: n.role } : null;
+    if (found.role && found.role !== role && graph.roles.some((r) => r.name === found.role)) setRole(found.role);
+    const n = pageIn(graph, role, found.page.path) ?? found.page;
+    const change = want.change && LIVE?.visual ? { id: want.change, path: n.path, role } : null;
     if (mode !== "replay" || selected !== n.id || (replay?.change?.id ?? null) !== (change?.id ?? null)) choose(n.id, change ? { change } : {});
     return;
   }

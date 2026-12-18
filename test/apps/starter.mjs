@@ -25,10 +25,12 @@ export default {
       sapling: ["/changelog"],
     },
     member: {
-      opened: ["/", "/blog", "/login", "/pricing"],
+      // One tree for both: Visitor's sign-in gate keeps the dashboard on
+      // it, where Member opened it with no link leading there
+      opened: ["/", "/blog", "/dashboard", "/dashboard/team", "/login", "/pricing"],
       pending: [],
       fallen: { "/broken": "failed" },
-      sapling: ["/changelog", "/dashboard", "/dashboard/team"],
+      sapling: ["/changelog"],
     },
   },
 };

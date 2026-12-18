@@ -13,7 +13,7 @@
 //   - camera moves eased over a time scaled by distance
 
 // The garden. A live page swaps it for each snapshot (applyGraph in live.js)
-let graph = JSON.parse(document.getElementById("data").textContent);
+let graph = linkViews(JSON.parse(document.getElementById("data").textContent));
 // In a live page, what the garden is doing while it grows ("Reading the code…")
 let liveStage = null;
 // The picture pass under way: { pages, done, total, nos } (pages: the node

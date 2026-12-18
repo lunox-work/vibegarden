@@ -10,6 +10,7 @@ import { createMend, MEND_HEADER } from "../src/host/mend.mjs";
 import { SIGNIN_CLOSED } from "../src/signin.mjs";
 import { createSigninLog, followSaved, signinReport } from "../src/signin-report.mjs";
 import { SIGNIN_PATH, asksForSignin, elsewhere } from "../src/signin-words.mjs";
+import { pageIn } from "../src/pages.mjs";
 
 const role = (name, extra = {}) => ({ name, kind: "account", ...extra });
 const page = (who, path, extra = {}) => ({ id: `${who}${path}`, type: "page", role: who, path, status: "source-only", ...extra });
@@ -139,13 +140,13 @@ test("each user: how the garden got in, what the person building the app sees, a
   assert.deepEqual(told({ server: {}, how: "Auth.js" }), ["opened none of 1 pages", "/admin: Went to /login instead; the app's server can answer too, through Auth.js"]);
   // Opened as someone made up: offered, then used, and never said to be in
   admins.demo = { state: "ready", appData: true };
-  graph.nodes[3].sketch = { heading: "Admin" };
+  pageIn(graph, "admin", "/admin").sketch = { heading: "Admin" };
   pictures.set("sketch admin /admin", { role: "admin", path: "/admin", status: "sketch", way: "server", screenshot: "shots/a.jpg", dropped: [] });
   const drawn = report()[2];
   assert.deepEqual([drawn.state, drawn.how, drawn.bare, drawn.pages], ["demo", "demo login, offered", [], { all: 1, opened: 0, demo: 1 }]);
   assert.match(drawn.sees, /^A padlock, with Sign in and Use a demo login: 1 of 1 pages as an Admin, made up, over the data the app is running on\.$/);
   assert.deepEqual([drawn.tried[1].outcome, drawn.tried[1].why], ["opened 1 of 1 pages", `1 by the app's own server answering for them; ${why}`]);
-  Object.assign(graph.nodes[3], { status: "observed", sketch: undefined });
+  Object.assign(pageIn(graph, "admin", "/admin"), { status: "observed", sketch: undefined });
   admins.signin = "demo";
   const used = report()[2];
   assert.deepEqual([used.state, used.how, used.pages, used.tried[1].outcome], ["demo", "demo login", { all: 1, opened: 0, demo: 1 }, "in use: opened 1 of 1 pages"]);

@@ -317,3 +317,22 @@ test("an install that can't succeed is still known to the next garden on the sam
   assert.equal(torn.ran.length, 1);
   await after.clear();
 });
+
+test("pnpm's sets, linked from its store, are kept by the dozen; other managers' copies by three", async (t) => {
+  const out = await tempFolder(t, "packages-out"), root = join(out, "packages");
+  const { options } = manager("ok");
+  const packages = createPackages(out, options);
+  for (let i = 0; i < 5; i++) {
+    const from = await tempFolder(t, `packages-pnpm${i}`, { "package.json": { dependencies: { left: "1" } }, "pnpm-lock.yaml": `at: ${i}\n` });
+    const taken = await ask(packages, from);
+    assert.equal(taken.manager, "pnpm");
+    await taken.release();
+  }
+  assert.equal((await readdir(root)).filter((name) => !name.endsWith(".lock")).length, 5);
+  for (let i = 0; i < 5; i++) {
+    const from = await tempFolder(t, `packages-npm${i}`, app(`{"at":${i}}`));
+    await (await ask(packages, from)).release();
+  }
+  const marks = await Promise.all((await readdir(root)).filter((name) => !name.endsWith(".lock")).map((name) => readFile(join(root, name, MARK), "utf8").then(JSON.parse)));
+  assert.deepEqual(marks.map((m) => m.manager).sort(), ["npm", "npm", "npm", "pnpm", "pnpm", "pnpm", "pnpm", "pnpm"]);
+});

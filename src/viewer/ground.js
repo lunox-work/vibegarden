@@ -81,7 +81,7 @@ function bedKind(path) {
 // What a stone of pages under /part is called: the page at /part's own
 // name, else the part in words
 function bedName(part) {
-  const page = graph.nodes.find((n) => n.type === "page" && n.path === `/${part}`);
+  const page = pageNodes(graph).find((n) => n.path === `/${part}`);
   if (page?.label) return page.label;
   const words = part.replace(/[-_]+/g, " ").trim();
   return words ? words[0].toUpperCase() + words.slice(1) : part;
@@ -478,6 +478,8 @@ function drawGroundUnder(now, fr, px, growth) {
   if (!model.ground?.length) return;
   ctx.save();
   for (const f of model.ground) {
+    // Someone else's page lies where it would, unseen (model.js)
+    if (f.segment?.hidden) continue;
     const g = grownOf(f.segment, fr);
     if (f.lie.kind === "sapling") { drawSaplingFoot(f, g, px, growth?.get(f)?.bark ?? 1); continue; }
     if (!g) continue;
@@ -547,7 +549,7 @@ const stubLen = (f) => Math.max(f.r * 2.4, 6);
 function drawGroundOver(fr, px) {
   if (!model.ground?.length) return;
   for (const f of model.ground) {
-    if (f.lie.kind !== "fallen") continue;
+    if (f.lie.kind !== "fallen" || f.segment?.hidden) continue;
     const g = grownOf(f.segment, fr);
     if (!g) continue;
     ctx.globalAlpha = smooth(0, 1, g);
