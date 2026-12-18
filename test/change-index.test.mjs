@@ -128,6 +128,15 @@ test("the window is picked: the newest with a version to open, a prompt's only f
   await api.prefetch({ graph, changes: [both], role: "guest", roles: ["guest", "member"], full: true });
   assert.deepEqual(Object.keys(api.comparisons.pages.both), ["guest", "member"]);
   assert.deepEqual(Object.keys(api.comparisons.pages.both.member).sort(), ["/", "/account"]);
+  // A garden that takes no pictures compares nothing beforehand: nothing is on its way
+  const none = createVisualHistory({ repo, out: await tempFolder(t, "ahead-by-hand", {}), history: async () => ({ changes }) });
+  t.after(() => none.close());
+  none.plan(changes.map((c) => c.id));
+  assert.deepEqual(none.comparisons.planned, changes.map((c) => c.id));
+  none.onlyAsOpened();
+  none.plan(changes.map((c) => c.id));
+  none.widen(["older"]);
+  assert.deepEqual([none.comparisons.planned, none.comparisons.asOpened], [undefined, true]);
   // An older one read back joins after the window
   const older = { ...commits[0], id: "older" };
   api.widen(["older"]);

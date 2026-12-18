@@ -602,7 +602,7 @@ export function createVisualHistory({ history, soFar = () => null, find = async 
   // Every open page hears of it, once
   let going = false;
   function say() {
-    const text = JSON.stringify([going, [...planned], elsewhere || !!slow, settled, why, whole, ahead, words, rules]);
+    const text = JSON.stringify([going, [...planned], elsewhere || byHand || !!slow, settled, why, whole, ahead, words, rules]);
     if (text === saidText) return;
     saidText = text;
     push();
@@ -697,16 +697,27 @@ export function createVisualHistory({ history, soFar = () => null, find = async 
   // those asked for since (widen). A change leaves it once every journey has
   // looked at it, whatever came of that, or once it can't be compared at all.
   // done: "<change> <journey>" looked at in this folder's life
-  // owed: those left for their packages, for the round with installs
-  let planned = new Set(), widened = new Set(), elsewhere = false;
+  // owed: those left for their packages, for the round with installs.
+  // byHand: the garden takes no pictures, so it compares nothing beforehand
+  let planned = new Set(), widened = new Set(), elsewhere = false, byHand = false;
   const done = new Set(), owed = new Set();
   const windowOf = (changes) => [...new Set([...(changes ?? []).slice(0, WINDOW).map((entry) => entry.id), ...widened])];
   // The ids the newest changes have now, before anything is compared: the
   // list holds a change on its way from the first moment (src/host/core.mjs)
   function plan(ids) {
+    if (byHand) return;
     const next = new Set([...new Set([...(ids ?? []).slice(0, WINDOW), ...widened])].filter((id) => !finished.has(id)));
     if ([...next].join() === [...planned].join()) return;
     planned = next;
+    say();
+  }
+  // Nothing beforehand: the garden takes no pictures (VIBEGARDEN_PICTURES=0,
+  // no browser), so Visitor's never come for the window to wait on. Every
+  // page is a button, compared as it is opened
+  function onlyAsOpened() {
+    if (byHand) return;
+    byHand = true;
+    planned.clear();
     say();
   }
   // Changes finished with: every journey has looked, or there is nothing to compare
@@ -715,6 +726,7 @@ export function createVisualHistory({ history, soFar = () => null, find = async 
   // Older changes the person reads back to, or a page's own history: compared
   // after the window, newest first
   function widen(ids) {
+    if (byHand) return;
     let more = false;
     for (const id of ids ?? []) if (!widened.has(id) && !finished.has(id)) { widened.add(id); planned.add(id); more = true; }
     if (!more) return;
@@ -914,7 +926,7 @@ export function createVisualHistory({ history, soFar = () => null, find = async 
   let closing = null;
 
   return {
-    token, signedIn, prefetch, plan, widen, clearWith,
+    token, signedIn, prefetch, plan, widen, onlyAsOpened, clearWith,
     // The comparisons being opened again after a sign-in, or null: { done, total, opened, waiting }
     get state() { return reopening; },
     // What has been found of each comparison looked at (pages, why, words,
@@ -925,7 +937,7 @@ export function createVisualHistory({ history, soFar = () => null, find = async 
     // which the list shows as on their way. asOpened: nothing is compared
     // beforehand here (another process holds this app's comparisons, or the
     // machine couldn't keep up): a page is compared as it is opened
-    get comparisons() { return { going, pages: settled, why, ...(planned.size ? { planned: [...planned] } : {}), ...(elsewhere || slow ? { asOpened: true } : {}), ...(Object.keys(whole).length ? { whole } : {}), ...(Object.keys(ahead).length ? { prefetch: ahead } : {}), words, rules }; },
+    get comparisons() { return { going, pages: settled, why, ...(planned.size ? { planned: [...planned] } : {}), ...(elsewhere || byHand || slow ? { asOpened: true } : {}), ...(Object.keys(whole).length ? { whole } : {}), ...(Object.keys(ahead).length ? { prefetch: ahead } : {}), words, rules }; },
     // Settles once all that was under way has ended, its versions with it
     close() {
       closing ??= (async () => {

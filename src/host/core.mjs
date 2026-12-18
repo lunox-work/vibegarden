@@ -279,6 +279,8 @@ export function createHost({
   }
   function prefetchDue() {
     if (!visual || closed) return;
+    // No pictures to wait on: pages are compared as they are opened
+    if (garden.picturesOff) { visual.onlyAsOpened?.(); return; }
     // The newest are on their way in the list from the first moment
     if (garden.changes?.list) visual.plan?.(garden.changes.list.map((c) => c.id));
     if (!garden.graph || !garden.firstLeafed) { prefetch.seen = null; prefetch.ended = false; return; }

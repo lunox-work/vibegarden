@@ -26,7 +26,7 @@ A page opens only once it is compared, so it opens at once. A page with no befor
 `comparisons` gains:
 
 - `planned`: the ids the window still has to look at, newest first. Set from the first list (`plan(ids)`, which the host calls on every snapshot, before Visitor's pictures are in) so the list is grey from the first moment, not empty. A change leaves `planned` once every journey has looked at it, whatever came of that, or once it can't be compared at all (no version; a prompt once the whole history is read).
-- `asOpened: true`: nothing is compared beforehand here, so a page not looked at is a button compared as it is opened. Said where another process holds the app's comparisons (`compare/index.lock`), and once three changes in a row (`LATE_RUN`) took longer than 90 seconds each, when the run ends and `planned` is emptied. The Dev panel says "Three changes in a row took too long to compare, so the garden stopped. Any other is compared when it is opened."
+- `asOpened: true`: nothing is compared beforehand here, so a page not looked at is a button compared as it is opened. Said where another process holds the app's comparisons (`compare/index.lock`), where the garden takes no pictures (`VIBEGARDEN_PICTURES=0`, no browser: `garden.picturesOff`, `onlyAsOpened()`), since Visitor's pictures the window waits on never come, and once three changes in a row (`LATE_RUN`) took longer than 90 seconds each, when the run ends and `planned` is emptied. The Dev panel says "Three changes in a row took too long to compare, so the garden stopped. Any other is compared when it is opened."
 
 The host passes every journey (`roles`) to `prefetch`, calls `plan` on every snapshot, and `widen` from `GET /vibegarden/changes?before=` and `GET /vibegarden/history`.
 
