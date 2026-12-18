@@ -83,6 +83,9 @@ const DEMO_WORDS = {
   making: "A private copy of your app is running to make it. This can take a minute or two.",
   stuck: (user) => `A demo login couldn’t get into ${user}’s pages, so they need a real one.`,
   on: (user, data = false) => `You’re seeing ${user}’s pages with a demo login: a made-up account, ${data ? "over the data your app is running on" : "with none of your data"}.`,
+  // Its sign-in ran out (role.ranOut): the demo login stands in until a
+  // fresh one is handed over
+  ranOut: (user, data = false) => `${user}’s sign-in ran out, so you’re seeing their pages with a demo login meanwhile: a made-up account, ${data ? "over the data your app is running on" : "with none of your data"}.`,
   stop: "Stop using it",
   failed: "Couldn’t turn the demo login on. Try again.",
   quiet: (user) => `Opening ${user}’s pages…`,
@@ -102,7 +105,7 @@ function renderDemoBar() {
   const r = graph.roles.find((x) => x.name === role), demo = !!garden && r?.signin === "demo";
   const stopped = fillingOf(r) === "stopped" && !taped(r.name), on = demo || stopped;
   const part = demo && r.demo && r.demo.opened < r.demo.of ? [r.demo.opened, r.demo.of] : null;
-  const key = on ? JSON.stringify([r.name, journeyUser(r), !!LIVE?.mend, demo, r.demo?.more ?? 0, !!r.demo?.opening, !!r.demo?.appData, part, stopped, stopped ? r.filling.why ?? null : null, !!r.demo && !r.demo.opened]) : "";
+  const key = on ? JSON.stringify([r.name, journeyUser(r), !!LIVE?.mend, demo, !!r.ranOut, r.demo?.more ?? 0, !!r.demo?.opening, !!r.demo?.appData, part, stopped, stopped ? r.filling.why ?? null : null, !!r.demo && !r.demo.opened]) : "";
   if (demoBar.dataset.key === key) return;
   const focused = demoBar.contains(document.activeElement) ? [...demoBar.querySelectorAll("button")].indexOf(document.activeElement) : -1;
   demoBar.dataset.key = key;
@@ -110,7 +113,7 @@ function renderDemoBar() {
   demoBar.replaceChildren();
   if (!on) return;
   demoBar.setAttribute("aria-label", demo ? "Demo login" : FILL_WORDS.stopped());
-  if (demo) demoBar.append(el("p", null, DEMO_WORDS.on(journeyUser(r), r.demo?.appData)));
+  if (demo) demoBar.append(el("p", null, (r.ranOut ? DEMO_WORDS.ranOut : DEMO_WORDS.on)(journeyUser(r), r.demo?.appData)));
   if (part) demoBar.append(el("p", "demo-part", FILL_WORDS.partial(...part)));
   if (stopped) demoBar.append(el("p", "fill-stopped", FILL_WORDS.stopped(r.filling.why)));
   if (!LIVE?.mend) return;
@@ -160,12 +163,13 @@ async function tapeWindow(name, say = tapesBox.querySelector(`.tape:not(.going)[
   return answer;
 }
 // Whether a journey's tape offers this browser's sign-in by name: the
-// first signed-in user's once the person said not to use it (it is taken
-// with no click otherwise), any other signed-in user's always, since the
-// garden can't tell whose the browser's is
+// first signed-in user's once the person said not to use it, or said it is
+// another user's (graph.browserIs; it is taken with no click otherwise), any
+// other signed-in user's always, since the garden can't tell whose the
+// browser's is: the person says so by pressing it there
 const tapeUses = (name) => {
   if (!LIVE?.take) return false;
-  if (borrowRole()?.name === name) return graph.borrowing === "off";
+  if (borrowRole()?.name === name) return graph.borrowing === "off" || (!!graph.browserIs && graph.browserIs !== name);
   const r = graph.roles.find((x) => x.name === name);
   return !!r && r.kind !== "context" && r.name !== "guest";
 };
@@ -174,9 +178,13 @@ const tapeUses = (name) => {
 // Sign in, this browser's own, Try again where its pictures stopped, a demo
 // login where one is on offer. say: the line they report under
 // path: the page they stand on, which the sign-in window then opens at
+// A second account (tapeSecond) has this browser's sign-in first, the
+// person saying whose it is, and the window beside it as Sign in as someone
+// else. Spec: docs/specs/2026-12-18-sign-in-that-holds-design.md, D1
+const tapeSecond = (name) => tapeUses(name) && borrowRole()?.name !== name;
 function signinChoices(name, say, path = null) {
-  const r = graph.roles.find((x) => x.name === name) ?? { name }, user = journeyUser(r), out = [];
-  const go = el("button", "copy mend-b primary tape-go", "Sign in");
+  const r = graph.roles.find((x) => x.name === name) ?? { name }, user = journeyUser(r), out = [], second = tapeSecond(name);
+  const go = el("button", `copy mend-b ${second ? "" : "primary "}tape-go`, second ? BORROW_WORDS.other : "Sign in");
   go.type = "button";
   go.addEventListener("click", async (e) => {
     e.stopPropagation();
@@ -194,7 +202,7 @@ function signinChoices(name, say, path = null) {
   // The person said not to use this browser's sign-in: theirs to turn
   // back on (borrow.js), here
   if (tapeUses(name)) {
-    const use = el("button", "copy mend-b tape-use", BORROW_WORDS.use);
+    const use = el("button", `copy mend-b ${second ? "primary " : ""}tape-use`, BORROW_WORDS.use);
     use.type = "button";
     use.addEventListener("click", async (e) => {
       e.stopPropagation();
@@ -206,7 +214,7 @@ function signinChoices(name, say, path = null) {
       else if (answer?.retry && answer.reason) mendTell(say, answer.reason);
       else if (!answer?.took) mendTell(say, BORROW_WORDS.refused(user));
     });
-    out.push(use);
+    if (second) out.unshift(use); else out.push(use);
   }
   // Its pictures stopped: started again from here, beside the sign-in
   if (fillingOf(r) === "stopped") out.push(fillAgain(name, say));

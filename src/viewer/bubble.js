@@ -174,13 +174,42 @@ h2{margin:0 6px 2px;font-weight:400;font-size:19px;line-height:1.2}
       try { seen = [...new Set(document.cookie.split(/;\s*/).map((c) => c.split("=")[0]).filter(Boolean))].slice(0, 200); } catch {}
       return { storage, seen };
     };
+    // The sign-in library's own databases (Firebase's), as borrowDbs in
+    // borrow.js reads them: a copy, as the three above are
+    const dbs = async () => {
+      const asked = (r) => new Promise((done) => { r.onsuccess = () => done(r.result); r.onerror = () => done(null); });
+      const out = [];
+      let all = [], size = 0;
+      try { all = (await indexedDB.databases()) ?? []; } catch { return out; }
+      for (const { name } of all) {
+        if (out.length >= 4 || !name || !named(name)) continue;
+        const db = await new Promise((done) => { try { const o = indexedDB.open(name); o.onupgradeneeded = () => o.transaction.abort(); o.onsuccess = () => done(o.result); o.onerror = () => done(null); o.onblocked = () => done(null); } catch { done(null); } });
+        if (!db) continue;
+        try {
+          const stores = [];
+          for (const store of [...db.objectStoreNames].slice(0, 20)) {
+            const s = db.transaction(store, "readonly").objectStore(store);
+            const [values, keys] = await Promise.all([asked(s.getAll(null, 200)), asked(s.getAllKeys(null, 200))]);
+            const plain = (v) => { try { return JSON.stringify(JSON.parse(JSON.stringify(v))) === JSON.stringify(v); } catch { return false; } };
+            const records = (values ?? []).map((value, i) => (s.keyPath === null ? { key: keys?.[i], value } : { value })).filter((r) => plain(r.value) && (s.keyPath !== null || ["string", "number"].includes(typeof r.key)));
+            const indexes = [...s.indexNames].map((n) => { const x = s.index(n); return { name: n, keyPath: x.keyPath, multiEntry: x.multiEntry, unique: x.unique }; });
+            stores.push({ name: store, autoIncrement: s.autoIncrement, keyPath: s.keyPath, records, indexes });
+          }
+          const found = { name, version: db.version, stores }, length = JSON.stringify(found).length;
+          if (size + length <= 512 * 1024 && stores.some((s) => s.records.length)) { out.push(found); size += length; }
+        } catch {} finally { db.close(); }
+      }
+      return out;
+    };
     // The part of it a sign-in is made of: when it changes, in this tab or
     // another, the garden hears of it
-    const print = () => { const { storage, seen } = kept(); return JSON.stringify([Object.entries(storage).filter(([k, v]) => named(k, v)).sort(), seen.filter((n) => named(n)).sort()]); };
-    let busy = false, queued = false, waits = 0, waiting = null, at = 0, last = print();
+    const print = async () => { const { storage, seen } = kept(); return JSON.stringify([Object.entries(storage).filter(([k, v]) => named(k, v)).sort(), seen.filter((n) => named(n)).sort(), await dbs()]); };
+    let busy = false, queued = false, waits = 0, waiting = null, at = 0, last = null;
+    print().then((p) => { last ??= p; });
     async function offer(take, who) {
       try {
-        const r = await fetch(new URL(take.url + "take", location.origin), { method: "POST", headers: { "content-type": "application/json", [take.header]: take.token }, body: JSON.stringify({ ...kept(), ...(who ? { who } : {}) }) });
+        const found = await dbs();
+        const r = await fetch(new URL(take.url + "take", location.origin), { method: "POST", headers: { "content-type": "application/json", [take.header]: take.token }, body: JSON.stringify({ ...kept(), ...(found.length ? { indexedDB: found } : {}), ...(who ? { who } : {}) }) });
         return r.status === 409 ? "busy" : r.ok;
       } catch { return false; }
     }
@@ -209,15 +238,16 @@ h2{margin:0 6px 2px;font-weight:400;font-size:19px;line-height:1.2}
     }
     // Signed in, out or renewed: here (no event for a tab's own writes,
     // so it is looked at every few seconds) or in another tab
-    setInterval(() => {
+    setInterval(async () => {
       if (document.visibilityState !== "visible") return;
-      const now = print();
-      if (now !== last) { last = now; ask(); }
+      const now = await print();
+      if (last !== null && now !== last) { last = now; ask(); }
+      else last ??= now;
     }, 2000);
-    addEventListener("storage", (e) => {
+    addEventListener("storage", async (e) => {
       if (e.storageArea !== localStorage || (e.key ?? "").startsWith("vibegarden")) return;
       if (e.key !== null && !named(e.key, e.newValue ?? "")) return;
-      last = print();
+      last = await print();
       clearTimeout(waiting);
       waiting = setTimeout(ask, 400);
     });

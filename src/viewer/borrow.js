@@ -16,6 +16,9 @@
 const TAKE = LIVE?.take ?? null;
 const BORROW_WORDS = {
   use: "Use this browser’s sign-in",
+  // A second account's tape, beside it: the Chrome window, with the app's
+  // own sign-in cleared
+  other: "Sign in as someone else",
   refused: (user) => `This browser’s sign-in doesn’t open ${user}’s pages.`,
 };
 // The journey this browser's sign-in is for: the first signed-in user
@@ -45,6 +48,37 @@ function borrowKept() {
   } catch {}
   try { seen = [...new Set(document.cookie.split(/;\s*/).map((c) => c.split("=")[0]).filter(Boolean))].slice(0, 200); } catch {}
   return { storage, seen };
+}
+// The sign-in library's own databases in IndexedDB (Firebase's
+// firebaseLocalStorageDb), by a name that looks like a session's, as
+// Playwright's storageState keeps them: a copy of readSessionDbs in
+// src/signin-words.mjs. Together kept under half what the host takes in
+// one request (TAKE_MAX), so the rest always fits beside them
+const BORROW_DB_MAX = 512 * 1024;
+async function borrowDbs() {
+  const asked = (r) => new Promise((done) => { r.onsuccess = () => done(r.result); r.onerror = () => done(null); });
+  const out = [];
+  let all = [], size = 0;
+  try { all = (await indexedDB.databases()) ?? []; } catch { return out; }
+  for (const { name } of all) {
+    if (out.length >= 4 || !name || !sessionNamed(name)) continue;
+    const db = await new Promise((done) => { try { const o = indexedDB.open(name); o.onupgradeneeded = () => o.transaction.abort(); o.onsuccess = () => done(o.result); o.onerror = () => done(null); o.onblocked = () => done(null); } catch { done(null); } });
+    if (!db) continue;
+    try {
+      const stores = [];
+      for (const store of [...db.objectStoreNames].slice(0, 20)) {
+        const s = db.transaction(store, "readonly").objectStore(store);
+        const [values, keys] = await Promise.all([asked(s.getAll(null, 200)), asked(s.getAllKeys(null, 200))]);
+        const plain = (v) => { try { return JSON.stringify(JSON.parse(JSON.stringify(v))) === JSON.stringify(v); } catch { return false; } };
+        const records = (values ?? []).map((value, i) => (s.keyPath === null ? { key: keys?.[i], value } : { value })).filter((r) => plain(r.value) && (s.keyPath !== null || ["string", "number"].includes(typeof r.key)));
+        const indexes = [...s.indexNames].map((n) => { const x = s.index(n); return { name: n, keyPath: x.keyPath, multiEntry: x.multiEntry, unique: x.unique }; });
+        stores.push({ name: store, autoIncrement: s.autoIncrement, keyPath: s.keyPath, records, indexes });
+      }
+      const found = { name, version: db.version, stores }, length = JSON.stringify(found).length;
+      if (size + length <= BORROW_DB_MAX && stores.some((s) => s.records.length)) { out.push(found); size += length; }
+    } catch {} finally { db.close(); }
+  }
+  return out;
 }
 // What looks like a session: a key named for one, or a token in its value.
 // A PKCE verifier, an OAuth state or nonce is written before a sign-in
@@ -83,9 +117,9 @@ let borrowBusy = false, borrowAt = 0;
 // (HttpOnly), which only the host can tell: so an offer nobody asked for is
 // made once for each time this page is loaded or come back to, and never for
 // each page the garden pictures
-function borrowHolds() {
+function borrowHolds(dbs = []) {
   const { storage, seen } = borrowKept();
-  return seen.length > 0 || Object.entries(storage).some(([k, v]) => sessionNamed(k, v));
+  return seen.length > 0 || dbs.length > 0 || Object.entries(storage).some(([k, v]) => sessionNamed(k, v));
 }
 // The journeys such an offer has been made for (null: the first signed-in user's)
 const borrowBlind = new Set();
@@ -98,9 +132,14 @@ async function borrowOffer({ use = false, again = false, who = null, tries = 0 }
   if (!TAKE) return null;
   const r = who ? graph.roles.find((x) => x.name === who) : borrowRole();
   if (!use && (graph.borrowing === "off" || !borrowWanted(r) || (who && r !== borrowRole() && !r.borrowed))) return null;
+  // The person said it is another user's (graph.browserIs): the first
+  // takes it only when they say so on its own tape
+  if (!use && r === borrowRole() && graph.browserIs && graph.browserIs !== r?.name) return null;
+  // Read first: the library's databases can only be read by waiting
+  const dbs = await borrowDbs();
   // Nothing here to hand over that the page can see: once, then not again
   // until the person is back on this tab or the app keeps something
-  if (!use && !borrowQueuedTry(tries) && !borrowHolds()) {
+  if (!use && !borrowQueuedTry(tries) && !borrowHolds(dbs)) {
     if (borrowBlind.has(who)) return null;
     borrowBlind.add(who);
   }
@@ -112,7 +151,7 @@ async function borrowOffer({ use = false, again = false, who = null, tries = 0 }
   }
   borrowBusy = true;
   borrowAt = Date.now();
-  borrowAsking = takeCall("take", { ...borrowKept(), ...(use ? { use: true } : {}), ...(again ? { again: true } : {}), ...(who && r !== borrowRole() ? { who } : {}) });
+  borrowAsking = takeCall("take", { ...borrowKept(), ...(dbs.length ? { indexedDB: dbs } : {}), ...(use ? { use: true } : {}), ...(again ? { again: true } : {}), ...(who && r !== borrowRole() ? { who } : {}) });
   const answer = await borrowAsking;
   borrowAsking = null;
   borrowBusy = false;
@@ -156,13 +195,14 @@ const borrowStops = (r) => {
 function borrowWatch() {
   if (!TAKE) return;
   const r = borrowRole(), others = graph.roles.filter((x) => x !== r && x.borrowed === true);
-  const key = JSON.stringify([r?.name, r?.signin, !!r?.borrowed, graph.borrowing ?? null, borrowStops(r), others.map((x) => [x.name, x.signin])]);
+  const key = JSON.stringify([r?.name, r?.signin, !!r?.ranOut, !!r?.borrowed, graph.borrowing ?? null, borrowStops(r), others.map((x) => [x.name, x.signin, !!x.ranOut])]);
   if (key !== borrowKey) {
     // The first page that can judge a sign-in is in: one the host couldn't
     // judge before may be offered once more
     if (borrowStops(r).startsWith("true") && !borrowJudged) { borrowJudged = true; borrowBlind.clear(); }
     borrowKey = key;
-    const out = [r, ...others].some((x) => !!x?.borrowed && x.signin === "out");
+    // Ran out, shown meanwhile with a demo login (ranOut) as much as taped
+    const out = [r, ...others].some((x) => !!x?.borrowed && (x.signin === "out" || !!x.ranOut));
     if (out && !borrowRanOut && graph.borrowing !== "off") borrowRenew();
     borrowRanOut = out;
     borrowAll();

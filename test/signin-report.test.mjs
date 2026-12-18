@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createTake, TAKE_HEADER } from "../src/host/take.mjs";
 import { createMend, MEND_HEADER } from "../src/host/mend.mjs";
-import { SIGNIN_CLOSED } from "../src/signin.mjs";
+import { SIGNIN_CLOSED, browserIs, savedRoles } from "../src/signin.mjs";
 import { SIGNIN_LOG, appNames, createSigninLog, followSaved, signinFile, signinReport } from "../src/signin-report.mjs";
 import { SIGNIN_PATH, asksForSignin, elsewhere } from "../src/signin-words.mjs";
 
@@ -21,10 +21,10 @@ async function borrow(t, { opens = async () => true, aim = { who: "member", path
   t.after(async () => { if (was === undefined) delete process.env.VIBEGARDEN_SESSIONS; else process.env.VIBEGARDEN_SESSIONS = was; await rm(dir, { recursive: true, force: true }); });
   // The app's folder never appears: its sign-ins' is dir/app, and an app
   // folder made meanwhile would change its name (homeName)
-  const again = { n: 0 }, file = join(dir, "out", SIGNIN_LOG), log = createSigninLog({ file }), take = createTake({ repo: join(dir, "code", "app"), log, opens, garden: { graph: { roles }, state: { scan: { roles } }, borrowAim: () => aim, appAddress: async () => app, signedIn: async () => { again.n++; } } });
+  const again = { n: 0 }, file = join(dir, "out", SIGNIN_LOG), log = createSigninLog({ file }), take = createTake({ repo: join(dir, "code", "app"), log, opens, garden: { graph: { roles }, state: { scan: { roles } }, borrowAim: (who) => (typeof aim === "function" ? aim(who) : aim), appAddress: async () => app, signedIn: async () => { again.n++; } } });
   const offer = (cookie, body = {}, action = "take") => take.respond({ method: "POST", action, origin: "http://localhost:5173", header: (name) => ({ [TAKE_HEADER]: take.token, "content-type": "application/json", cookie })[name], text: JSON.stringify({ storage: {}, seen: [], ...body }) });
   const lines = async () => { await log.settled(); return (await readFile(file, "utf8").catch(() => "")).split("\n").filter(Boolean).map((l) => JSON.parse(l)); };
-  return { log, take, offer, again, file, lines, said: () => log.view().tries.map((x) => [x.way, x.state, x.outcome, x.why, x.n]) };
+  return { log, take, offer, again, file, lines, repo: join(dir, "code", "app"), said: () => log.view().tries.map((x) => [x.way, x.state, x.outcome, x.why, x.n]) };
 }
 
 test("this browser's sign-in says why it wasn't taken, by the names of what it holds and never their values", async (t) => {
@@ -87,6 +87,30 @@ test("this browser's sign-in is another user's: kept for them once, however ofte
   assert.deepEqual((await offer()).body, { ok: true, took: false, who: "client", is: "recruiter" });
   assert.equal(a.again.n, 1, "their pages aren't taken again each time");
   assert.deepEqual(a.said().map((x) => x.slice(0, 4)), [["browser", "no", "is a Recruiter's", "kept for that user instead"], ["browser", "in", "got in", "the app says this browser's sign-in is a Recruiter's"]]);
+});
+
+// A second account's tape: Use this browser's sign-in is the person saying
+// whose it is. Spec: docs/specs/2026-12-18-sign-in-that-holds-design.md, D1
+test("the person says whose this browser's sign-in is: kept for them, the first user's copy of it let go, and not taken for the first again until the person says so", async (t) => {
+  let opened = 0;
+  const member = role("member", { signin: "none" }), admin = role("admin", { signin: "none" });
+  const a = await borrow(t, { roles: [role("guest"), member, admin], opens: async () => { opened++; return true; }, aim: (who) => ({ who: who ?? "member", paths: [who ? "/admin" : "/home"] }) });
+  const names = async () => (await savedRoles(a.repo)).map((r) => r.name);
+  assert.equal((await a.offer("session=x")).body.who, "member", "with no word, the first signed-in user's");
+  Object.assign(member, { signin: "ok", borrowed: true });
+  const said = await a.offer("session=x", { who: "admin", use: true });
+  assert.deepEqual([said.body.took, said.body.who], [true, "admin"]);
+  assert.deepEqual(await names(), ["admin"], "the first's copy of the same sign-in goes");
+  assert.equal(await browserIs(a.repo), "admin");
+  Object.assign(member, { signin: "none", borrowed: false });
+  const before = opened;
+  assert.equal((await a.offer("session=x")).body.took, false, "not taken for the first with no click");
+  assert.equal(opened, before, "and no browser opened for it");
+  assert.deepEqual(a.said().at(-1).slice(0, 3), ["browser", "off", "someone else's"]);
+  // Pressed on the first user's own tape: theirs again
+  const back = await a.offer("session=x", { use: true });
+  assert.deepEqual([back.body.took, back.body.who], [true, "member"]);
+  assert.equal(await browserIs(a.repo), null);
 });
 
 test("the sign-in window says how it ended, and a reset cancels one that waits", async () => {
