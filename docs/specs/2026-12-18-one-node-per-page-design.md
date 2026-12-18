@@ -63,7 +63,7 @@ A wrong read of a guard hides a real page from that person's view. Search still 
 
 ## How it is built
 
-Four steps, each its own branch and pull request with the tests green. The work can stop after any of them.
+Four steps on one branch, a commit for each with its tests green, gathered into main together. The work can stop after any of them. It starts once [the incremental garden](https://github.com/lunox-work/vibegarden/tree/incremental-garden) is in main, since that work rewrites `src/garden.mjs`, `src/pictures.mjs` and the two largest test files this touches.
 
 1. **Accessors, no change of format.** Everything that reads a page for a journey goes through two helpers: the pages of a journey, and one page's view for a journey (in `src/graph.mjs` for the engine; in `core.js` for the viewer, which can't import). Behaviour is the same, and the tests pass unchanged.
 2. **The format.** `buildGraph` makes one node for each path. The helpers, the writers (`applyPictures`, `reachOf`, `brokenOf`, `signinOf` in `src/pictures.mjs`; `coming` in `src/garden.mjs`) and the fixtures change. The viewer still builds a tree for each journey, from the helpers. `/admin` areas move to `views[journey].not` with `by: "code"`.
