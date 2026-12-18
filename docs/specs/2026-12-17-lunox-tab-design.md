@@ -2,6 +2,7 @@
 
 Status: phases 1, 2, 3 and 5 built 17 December 2026 (unreleased), with the **auth** reset. Phase 4 (the app's own dev sign-in) and `people` in settings are not built.
 Since then: the tab lost its **Next** part and everything to copy or run: it shows what the person building the app sees, and they may not know a command line. The stand-in on the server runs by itself, adapted to the app's sign-in and database, with no setting (section 5, As built). It is now one of the ways of the [demo login](2026-12-17-demo-login-design.md), which is what people see: the person chooses to show a tree with it, and the tab says what each user's demo login opened and how. Where this spec says sketch, read a page opened with a demo login.
+Since then: the log of section 6 is on with or without the dev tools wherever there is an output folder, and each finished try is also a line of `<out>/signin/log.jsonl`, which **auth** and **all** remove ([a sign-in that holds](2026-12-18-sign-in-that-holds-design.md#b-a-record), B). The marked-value search of section 8 runs over that file too. The tab still reads the ring.
 
 The tree, its pictures, the live frame and the history all depend on who the garden is signed in as. When a sign-in fails, they go bare and don't say why. This happens most in apps that check the sign-in on their server.
 

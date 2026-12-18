@@ -97,6 +97,8 @@ Changes [the lunox tab](2026-12-17-lunox-tab-design.md), section 6.
 
 This file is what a person sends, or a later session reads, when a sign-in didn't work on a real app. It is also what the corpus reads.
 
+As built (18 December 2026): as above, with these departures. A row also carries `state` (`in`, `no`, `off`, or `demo` for a demo login that opened pages) and `n`. `pages` keeps a try's last eight, by path without a query. A demo login is written once its pictures are in, a row for each way that opened pages, or one with way `demo` for the pages it opened none of; those rows go into the file alone, so the lunox tab shows nothing new. `app` is read when the first row is written, from the same reading the tab uses, and never waited for by a try; a row written before the code is read has `app: null`. The count `n` is per user and way: a different answer between two of the same starts it again. Nothing is written in a builder's preview, where nothing is tried. The lab was not grown before and after: appending 2,000 rows took about 3 µs a try on the caller's side and about 50 µs a row in all, off the caller's path, and following the snapshots about 0.2 µs each.
+
 ## C. A corpus
 
 A new command for working on Vibegarden, outside `npm test` and the package: `npm run corpus`. It answers one question per app: **for each signed-in user, which way got in, and if none did, why?**
