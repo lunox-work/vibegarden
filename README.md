@@ -176,7 +176,7 @@ Add the skill, then ask your agent to "show this app as a Vibegarden". It draws 
 | Codex | **Plugins** → **Add a marketplace** → `lunox-work/vibegarden`, then install Vibegarden |
 | Cursor, Gemini CLI and other local agents | `npx skills add lunox-work/vibegarden` |
 | Replit | In the project's shell: `npx skills add lunox-work/vibegarden` |
-| Lovable | **Skills** → **Import from GitHub**: `https://github.com/lunox-work/vibegarden` |
+| Lovable | **Account settings** → **Skills** (for you) or **Workspace settings** → **Skills** (for the team) → the menu beside **Add skill** → **Import skills** → **GitHub**: `https://github.com/lunox-work/vibegarden/tree/main/skills/vibegarden`. The whole repository's address doesn't work: Lovable wants the folder that holds `SKILL.md` |
 | Bolt | **Skills** → **Add skill** → **From GitHub**: `https://github.com/lunox-work/vibegarden`. Import it again to update |
 | Emergent | No skill support yet. Paste into the chat: *Set up Vibegarden in this project by following https://github.com/lunox-work/vibegarden/blob/main/skills/vibegarden/builders.md* |
 
