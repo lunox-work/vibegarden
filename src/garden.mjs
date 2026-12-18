@@ -56,7 +56,7 @@ import { DEMO_WAYS } from "./visual-history.mjs";
 import { borrowOff, browserIs, demoRoles, demoStopped, dropBorrowed, judgeBorrowed, savedRoles, sessionsDir, setDemo, stopDemo } from "./signin.mjs";
 import { NO_SIGNIN_LOG } from "./signin-report.mjs";
 import { canCopy, inCopy, startCopy, sweepDemoCopies } from "./demo/copy.mjs";
-import { bossOf } from "./demo/account.mjs";
+import { bossOf, demoWho } from "./demo/account.mjs";
 import { withServer } from "./demo/open.mjs";
 import { readDemo } from "./demo/read.mjs";
 import { readMatcher } from "./guard.mjs";
@@ -548,6 +548,18 @@ export function createGarden({
       if (differs) setChanges();
       return differs;
     }, () => `${Object.keys(settings).length} set`);
+  }
+  // A copy's dev server makes each page the first time it is asked for,
+  // which on a busy machine outlasts a picture's wait: each of a journey's
+  // pages is asked for once first, as that journey, a read of the private
+  // copy alone, within a minute and a half in all
+  async function warmCopy(copy, read, who, targets, signal) {
+    const cookie = copy.cookiesFor(demoWho(who, graph.roles.map((r) => r.name), read.shapes)).map((c) => `${c.name}=${c.value}`).join("; ");
+    const until = Date.now() + 90000;
+    for (const t of targets.filter((x) => x.url)) {
+      if (signal.aborted || Date.now() > until) break;
+      await fetch(new URL(t.url, copy.url), { headers: { cookie }, redirect: "manual", signal: AbortSignal.any([signal, AbortSignal.timeout(Math.max(1, until - Date.now()))]) }).then((r) => r.body?.cancel()).catch(() => {});
+    }
   }
   // The pages, from the code alone: all the tree needs, with the saved
   // sign-ins and pictures (start). No git here, and no browser. False when a
@@ -1400,6 +1412,7 @@ export function createGarden({
             if (gone() || stop.signal.aborted) break;
             const targets = copies.filter((t) => t.role === who);
             if (!targets.some((t) => t.url)) continue;
+            await warmCopy(copy, read, who, targets, stop.signal);
             const end = await runLane(who, { targets, sessions: {}, demo: inCopy(read, copy) }, { at: copy.url, ways: new Map(), cancel: stop.signal });
             if (end === "gone") break;
             if (end === "down") throw new Error("the copy of the app stopped answering");
