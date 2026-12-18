@@ -13,6 +13,7 @@ setRole(role);
 setupTraffic();
 setupCompose();
 setupHistory();
+setupShell();
 requestAnimationFrame(frame);
 setupDev();
 connectLive();

@@ -417,7 +417,7 @@ test("the Dev panel is off by default: VIBEGARDEN_DEVTOOLS=1 from a checkout tur
   assert.equal((await ask(dev, "/dev/all", { method: "GET", headers: { "x-vibegarden-dev": token } })).status, 405);
 });
 
-test("the Dev panel: the tree and the history in a tab each, visual and logic apart, lunox at the right, and the resets under them", async (t) => {
+test("the Dev panel: the tree and the history in a tab each, visual and logic apart, settings at the right, and the resets under them", async (t) => {
   const { root, repo, out } = await withHistory();
   env(t, { VIBEGARDEN_DEVTOOLS: "1" });
   const garden = createGarden({ repo, out, appUrl: await appServer(t), pictures: true, prompts: false, takePictures: fakeBrowser([]), throttleMs: 0, timings: true });
@@ -429,7 +429,7 @@ test("the Dev panel: the tree and the history in a tab each, visual and logic ap
   await page.goto(url);
   await page.locator("#devOpen").click();
   const panel = page.locator("#devPanel");
-  assert.deepEqual(await panel.locator(".dev-tab").allTextContents(), ["tree", "history", "lunox"]);
+  assert.deepEqual(await panel.locator(".dev-tab").allTextContents(), ["tree", "history", "settings"]);
   await panel.getByRole("button", { name: "history" }).first().click();
   assert.deepEqual(await panel.locator(".dev-part-name").allTextContents(), ["visual", "logic"]);
   // Each says what its work is doing now: no index of the whole history to wait for
@@ -505,7 +505,7 @@ test("a request the settings come to let through has its page taken again", asyn
   assert.deepEqual(calls, [["/", "/pricing"], ["/pricing"]]);
 });
 
-test("the lunox tab: who got in and how, what was tried and why not, and what the app is built on", async (t) => {
+test("the settings tab: who got in and how, what was tried and why not, and what the app is built on", async (t) => {
   const { root, repo, out } = await fixture();
   env(t, { VIBEGARDEN_DEVTOOLS: "1", VIBEGARDEN_SESSIONS: join(root, "sessions") });
   await writeFile(join(repo, "src", "auth.tsx"), 'export const useSession = () => useContext(X);\nexport const Gate = () => { const { session } = useSession(); if (session.user.role !== "recruiter") return <Navigate to="/login" />; };\n');
@@ -517,21 +517,22 @@ test("the lunox tab: who got in and how, what was tried and why not, and what th
   await page.goto(url);
   await settle(garden);
   await page.locator("#devOpen").click();
-  const panel = page.locator("#devPanel"), tab = panel.locator(".dev-tab", { hasText: "lunox" });
+  const panel = page.locator("#devPanel"), tab = panel.locator(".dev-tab", { hasText: "settings" });
   await tab.click();
   const member = panel.locator(".dev-user", { hasText: "Member" });
   await member.locator(".dev-try").first().waitFor();
-  assert.match(await panel.locator(".dev-doing").textContent(), /^Member and Recruiter: nothing to see yet\.$/);
+  // Over the users no sentence: their marks say it 
+  assert.equal(await panel.locator(".dev-doing").count(), 0);
   assert.match(await member.textContent(), /nothing got in/);
   assert.match(await member.textContent(), /demo login waiting for the app and its pictures.*Vibegarden isn't part of the app's dev server/);
-  assert.match(await panel.locator(".dev-facts").first().textContent(), /frameworkVite 5package\.json.*renderedin the browser/);
-  assert.match(await panel.locator(".dev-facts").last().textContent(), /rolerecruitersrc\/auth\.tsx:2/);
+  assert.match(await panel.locator(".dev-facts").first().textContent(), /frameworkVite 5.*renderedin the browser/);
+  assert.match(await panel.locator(".dev-facts").last().textContent(), /rolerecruiter/);
   // What the person building the app sees, and nothing for them to run
-  assert.match(await member.locator(".dev-user-sees").textContent(), /^\d+ bare branches and a padlock\. Sign in, while a demo login is being made\.$/);
+  assert.match(await member.locator(".dev-user-head").getAttribute("title"), /\d+ bare branches and a padlock\. Sign in, while a demo login is being made\.$/);
   assert.doesNotMatch(await panel.locator(".dev-view").textContent(), /vibegarden signin|settings|--window/);
-  // At the right, with copy, apart from the other two
-  const [history, lunox, copy] = await Promise.all([panel.locator(".dev-tab", { hasText: "history" }), tab, panel.locator(".dev-tabs .dev-btn")].map((l) => l.boundingBox()));
-  assert.ok(lunox.x - (history.x + history.width) > 100 && copy.x - (lunox.x + lunox.width) < 12);
+  // The three together as one strip
+  const [history, lunox] = await Promise.all([panel.locator(".dev-tab", { hasText: "history" }), tab].map((l) => l.boundingBox()));
+  assert.ok(lunox.x - (history.x + history.width) < 4);
   // A user opened or closed by hand stays so
   await member.locator(".dev-user-head").click();
   await member.locator(".dev-try").first().waitFor({ state: "detached" });

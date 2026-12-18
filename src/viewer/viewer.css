@@ -844,7 +844,7 @@ kbd{font:10px ui-monospace,Menlo,monospace;border:1px solid var(--line);border-b
 /* Day and night. Every colour is a registered custom property, so :root can
    blend them; theme.js blends the canvas over the same time and easing.
    data-theme is set before first paint (index.html) */
-@property --paper{syntax:"<color>";inherits:true;initial-value:#ece6d8}
+@property --paper{syntax:"<color>";inherits:true;initial-value:#f8f6f1}
 @property --paper-2{syntax:"<color>";inherits:true;initial-value:#f4f0e6}
 @property --panel{syntax:"<color>";inherits:true;initial-value:#f6f2e8}
 @property --ink{syntax:"<color>";inherits:true;initial-value:#1f2a23}
@@ -888,8 +888,8 @@ kbd{font:10px ui-monospace,Menlo,monospace;border:1px solid var(--line);border-b
 @property --done-line{syntax:"<color>";inherits:true;initial-value:#b9cba8}
 @property --amber-ink{syntax:"<color>";inherits:true;initial-value:#805013}
 @property --green-ink{syntax:"<color>";inherits:true;initial-value:#365d3a}
-:root{color-scheme:light;--theme-ease:cubic-bezier(.5,0,.5,1);--chevron:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%2333402f' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");--paper:#ece6d8;--paper-2:#f4f0e6;--panel:#f6f2e8;--ink:#1f2a23;--muted:#5a645b;--line:#cfc8b6;--green:#3f6d4b;--accent:#4d55a7;--red:#a8604e;--red-ink:#94503f;--accent-soft:#aab3f2;--field:#fbf8f1;--moss:#33402f;--chip:#e4dfcf;--chip-hover:#dcd6c3;--chip-2:#e4e0cf;--glow:#f7f3e9;--shade:#1f2a23;--mark:#dce1fb;--on-ink:#f6f1e4;--on-ink-accent:#c9cefb;--on-ink-muted:#c9c6b8;--hover:#e8e4d6;--hover-2:#e9e5d7;--hover-3:#e6e2d4;--glide:#e2e3f1;--line-2:#e3dccb;--line-3:#eee7d7;--line-4:#e1dbcc;--rail:#d8d0bc;--tick:#b9b09a;--chrome:#f1ece0;--frame:#fdfbf6;--card:#ffffff;--broke-line:#e6c9bf;--broke-bg:#f7ebe5;--ink-2:#3c463e;--leaf:#4f7a4e;--pending:#e1e6d0;--pending-ink:#4d574e;--done-bg:#e4ecd9;--done-line:#b9cba8;--amber-ink:#805013;--green-ink:#365d3a;transition:--paper .5s var(--theme-ease),--paper-2 .5s var(--theme-ease),--panel .5s var(--theme-ease),--ink .01s linear .25s,--muted .01s linear .25s,--line .5s var(--theme-ease),--green .5s var(--theme-ease),--accent .5s var(--theme-ease),--red .5s var(--theme-ease),--red-ink .5s var(--theme-ease),--accent-soft .5s var(--theme-ease),--field .5s var(--theme-ease),--moss .5s var(--theme-ease),--chip .5s var(--theme-ease),--chip-hover .5s var(--theme-ease),--chip-2 .5s var(--theme-ease),--glow .5s var(--theme-ease),--shade .5s var(--theme-ease),--mark .5s var(--theme-ease),--on-ink .5s var(--theme-ease),--on-ink-accent .5s var(--theme-ease),--on-ink-muted .5s var(--theme-ease),--hover .5s var(--theme-ease),--hover-2 .5s var(--theme-ease),--hover-3 .5s var(--theme-ease),--glide .5s var(--theme-ease),--line-2 .5s var(--theme-ease),--line-3 .5s var(--theme-ease),--line-4 .5s var(--theme-ease),--rail .5s var(--theme-ease),--tick .5s var(--theme-ease),--chrome .5s var(--theme-ease),--frame .5s var(--theme-ease),--card .5s var(--theme-ease),--broke-line .5s var(--theme-ease),--broke-bg .5s var(--theme-ease),--ink-2 .01s linear .25s,--leaf .5s var(--theme-ease),--pending .5s var(--theme-ease),--pending-ink .5s var(--theme-ease),--done-bg .5s var(--theme-ease),--done-line .5s var(--theme-ease),--amber-ink .5s var(--theme-ease),--green-ink .5s var(--theme-ease),--tube-cobalt .5s var(--theme-ease),--tube-brown .5s var(--theme-ease),--tube-navy .5s var(--theme-ease),--tube-magenta .5s var(--theme-ease),--tube-sky .5s var(--theme-ease),--tube-purple .5s var(--theme-ease),--tube-amber .5s var(--theme-ease),--tube-pink .5s var(--theme-ease),--tube-home .5s var(--theme-ease)}
-:root[data-theme=night]{color-scheme:dark;--chevron:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%23c9d4c0' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");--paper:#111814;--paper-2:#161e19;--panel:#19221c;--ink:#e3e8de;--muted:#95a197;--line:#2e3a32;--green:#7fbf8e;--accent:#aab4ff;--red:#e0866f;--red-ink:#f09a84;--accent-soft:#b6bfff;--field:#1d2620;--moss:#c9d4c0;--chip:#29342c;--chip-hover:#33402f;--chip-2:#2b362e;--glow:#18221c;--shade:#000000;--mark:#41496e;--on-ink:#131a16;--on-ink-accent:#3f4890;--on-ink-muted:#4f5b52;--hover:#25302a;--hover-2:#24302a;--hover-3:#26312a;--glide:#323853;--line-2:#2c3830;--line-3:#27322b;--line-4:#2a352d;--rail:#3a463e;--tick:#6f7c71;--chrome:#151d18;--frame:#131a16;--card:#1b241e;--broke-line:#6b3a30;--broke-bg:#2c1c18;--ink-2:#c3ccc1;--leaf:#6fae6c;--pending:#3c4a3f;--pending-ink:#a9b3a8;--done-bg:#1f3324;--done-line:#3c5c43;--amber-ink:#e0a95a;--green-ink:#8fc79a}
+:root{color-scheme:light;--theme-ease:cubic-bezier(.5,0,.5,1);--chevron:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%2333402f' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");--paper:#f8f6f1;--paper-2:#f4f0e6;--panel:#f6f2e8;--ink:#1f2a23;--muted:#5a645b;--line:#cfc8b6;--green:#3f6d4b;--accent:#4d55a7;--red:#a8604e;--red-ink:#94503f;--accent-soft:#aab3f2;--field:#fbf8f1;--moss:#33402f;--chip:#e4dfcf;--chip-hover:#dcd6c3;--chip-2:#e4e0cf;--glow:#fefdfb;--shade:#1f2a23;--mark:#dce1fb;--on-ink:#f6f1e4;--on-ink-accent:#c9cefb;--on-ink-muted:#c9c6b8;--hover:#e8e4d6;--hover-2:#e9e5d7;--hover-3:#e6e2d4;--glide:#e2e3f1;--line-2:#e3dccb;--line-3:#eee7d7;--line-4:#e1dbcc;--rail:#d8d0bc;--tick:#b9b09a;--chrome:#f1ece0;--frame:#fdfbf6;--card:#ffffff;--broke-line:#e6c9bf;--broke-bg:#f7ebe5;--ink-2:#3c463e;--leaf:#4f7a4e;--pending:#e1e6d0;--pending-ink:#4d574e;--done-bg:#e4ecd9;--done-line:#b9cba8;--amber-ink:#805013;--green-ink:#365d3a;transition:--paper .5s var(--theme-ease),--paper-2 .5s var(--theme-ease),--panel .5s var(--theme-ease),--ink .01s linear .25s,--muted .01s linear .25s,--line .5s var(--theme-ease),--green .5s var(--theme-ease),--accent .5s var(--theme-ease),--red .5s var(--theme-ease),--red-ink .5s var(--theme-ease),--accent-soft .5s var(--theme-ease),--field .5s var(--theme-ease),--moss .5s var(--theme-ease),--chip .5s var(--theme-ease),--chip-hover .5s var(--theme-ease),--chip-2 .5s var(--theme-ease),--glow .5s var(--theme-ease),--shade .5s var(--theme-ease),--mark .5s var(--theme-ease),--on-ink .5s var(--theme-ease),--on-ink-accent .5s var(--theme-ease),--on-ink-muted .5s var(--theme-ease),--hover .5s var(--theme-ease),--hover-2 .5s var(--theme-ease),--hover-3 .5s var(--theme-ease),--glide .5s var(--theme-ease),--line-2 .5s var(--theme-ease),--line-3 .5s var(--theme-ease),--line-4 .5s var(--theme-ease),--rail .5s var(--theme-ease),--tick .5s var(--theme-ease),--chrome .5s var(--theme-ease),--frame .5s var(--theme-ease),--card .5s var(--theme-ease),--broke-line .5s var(--theme-ease),--broke-bg .5s var(--theme-ease),--ink-2 .01s linear .25s,--leaf .5s var(--theme-ease),--pending .5s var(--theme-ease),--pending-ink .5s var(--theme-ease),--done-bg .5s var(--theme-ease),--done-line .5s var(--theme-ease),--amber-ink .5s var(--theme-ease),--green-ink .5s var(--theme-ease),--tube-cobalt .5s var(--theme-ease),--tube-brown .5s var(--theme-ease),--tube-navy .5s var(--theme-ease),--tube-magenta .5s var(--theme-ease),--tube-sky .5s var(--theme-ease),--tube-purple .5s var(--theme-ease),--tube-amber .5s var(--theme-ease),--tube-pink .5s var(--theme-ease),--tube-home .5s var(--theme-ease),--s-bg .5s var(--theme-ease),--s-raised .5s var(--theme-ease),--s-sunken .5s var(--theme-ease),--s-hover .5s var(--theme-ease),--s-line .5s var(--theme-ease),--s-line-2 .5s var(--theme-ease),--s-tick .5s var(--theme-ease),--s-ink .01s linear .25s,--s-ink-2 .01s linear .25s,--s-muted .01s linear .25s}
+:root[data-theme=night]{color-scheme:dark;--chevron:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%23c9d4c0' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");--paper:#141816;--paper-2:#161e19;--panel:#19221c;--ink:#e3e8de;--muted:#95a197;--line:#2e3a32;--green:#7fbf8e;--accent:#aab4ff;--red:#e0866f;--red-ink:#f09a84;--accent-soft:#b6bfff;--field:#1d2620;--moss:#c9d4c0;--chip:#29342c;--chip-hover:#33402f;--chip-2:#2b362e;--glow:#1b201d;--shade:#000000;--mark:#41496e;--on-ink:#131a16;--on-ink-accent:#3f4890;--on-ink-muted:#4f5b52;--hover:#25302a;--hover-2:#24302a;--hover-3:#26312a;--glide:#323853;--line-2:#2c3830;--line-3:#27322b;--line-4:#2a352d;--rail:#3a463e;--tick:#6f7c71;--chrome:#151d18;--frame:#131a16;--card:#1b241e;--broke-line:#6b3a30;--broke-bg:#2c1c18;--ink-2:#c3ccc1;--leaf:#6fae6c;--pending:#3c4a3f;--pending-ink:#a9b3a8;--done-bg:#1f3324;--done-line:#3c5c43;--amber-ink:#e0a95a;--green-ink:#8fc79a}
 :root[data-theme=night] .find{--search-icon:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' fill='none' stroke='%2395a197' stroke-width='1.6' stroke-linecap='round'%3E%3Ccircle cx='6' cy='6' r='4.6'/%3E%3Cpath d='m9.6 9.6 3.2 3.2'/%3E%3C/svg%3E")}
 /* Text colours (--ink, --muted) switch in one step halfway through a switch
    between day and night, while the paper and panels fade: faded together,
@@ -1019,12 +1019,12 @@ kbd{font:10px ui-monospace,Menlo,monospace;border:1px solid var(--line);border-b
   color:var(--t-fg);background:var(--t-bg);border:1px solid rgb(255 255 255 / .14);color-scheme:dark;
   -webkit-backdrop-filter:blur(5px) saturate(150%);backdrop-filter:blur(5px) saturate(150%)
 }
-:root[data-theme=night] :is(.dev-panel,.dev-bubble){
-  --t-bg:rgb(248 248 243 / .66);--t-bg-2:rgb(0 0 0 / .04);--t-fg:#14171c;--t-dim:#4f5662;--t-line:rgb(0 0 0 / .12);--t-hi:rgb(0 0 0 / .07);--t-solid:#f6f6f1;
-  --t-acc:#1f5fbf;--t-acc-2:#a9c6f0;--t-amber:#8a5a00;--t-red:#b3261e;--t-ok:#2e6b34;
-  color-scheme:light;border-color:rgb(255 255 255 / .5)
-}
-@supports not ((backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px))){:is(.dev-panel,.dev-bubble){--t-bg:rgb(18 20 25 / .94)}:root[data-theme=night] :is(.dev-panel,.dev-bubble){--t-bg:rgb(248 248 243 / .95)}}
+:root[data-theme=night] :is(.dev-panel,.dev-bubble){--t-bg:rgb(38 42 40 / .78);--t-solid:#1f2321;border-color:rgb(255 255 255 / .12)}
+/* The panel holds small text: near solid, with a heavy blur, so the garden
+   never shows through it (the bubble stays glass) */
+.dev-panel{--t-bg:rgb(20 22 21 / .94);-webkit-backdrop-filter:blur(18px) saturate(140%);backdrop-filter:blur(18px) saturate(140%)}
+:root[data-theme=night] .dev-panel{--t-bg:rgb(30 33 31 / .96)}
+@supports not ((backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px))){:is(.dev-panel,.dev-bubble){--t-bg:rgb(18 20 25 / .94)}:root[data-theme=night] :is(.dev-panel,.dev-bubble){--t-bg:rgb(38 42 40 / .96)}}
 .dev-bubble{
   z-index:8;display:grid;place-items:center;width:var(--dev-size);height:var(--dev-size);padding:0;border-radius:50%;
   box-shadow:0 10px 26px -10px rgb(0 0 0 / .55);
@@ -1067,16 +1067,25 @@ kbd{font:10px ui-monospace,Menlo,monospace;border:1px solid var(--line);border-b
 .dev-icon{flex:none;display:block}
 /* What to look at: a dot where something is under way */
 .dev-tabs{display:flex;align-items:center;flex-wrap:wrap;gap:2px;padding:6px 14px 6px 8px;border-bottom:1px solid var(--t-line)}
-.dev-tab{height:26px;padding:0 9px;border:0;border-radius:6px;background:transparent;color:var(--t-dim) !important}
+/* Tabs: the three together as a segmented control, the one shown raised
+   with an accent underline, the others with a hand and a hover; copy apart at the right */
+.dev-tabs{gap:0;padding:8px 14px 8px 12px}
+.dev-tab{position:relative;display:inline-flex;align-items:center;gap:7px;height:28px;padding:0 13px 0 11px;border:1px solid var(--t-line);border-left-width:0;border-radius:0;background:transparent;color:var(--t-dim) !important;font-weight:500;cursor:pointer;transition:background-color .15s ease,color .15s ease}
+.dev-tab:first-child{border-left-width:1px;border-radius:7px 0 0 7px}
+.dev-tab:nth-child(3){border-radius:0 7px 7px 0}
 .dev-tab[aria-pressed=true]{background:var(--t-hi);color:var(--t-fg) !important}
-.dev-tab.running::after{content:"";display:inline-block;width:6px;height:6px;margin-left:6px;vertical-align:2px;border-radius:50%;background:var(--t-acc)}
-@media(hover:hover){.dev-tab:hover{color:var(--t-fg) !important}}
-.dev-tab.end{margin-left:auto}
-.dev-tabs .dev-btn{margin-left:6px}
+.dev-tab[aria-pressed=true]::before{content:"";position:absolute;left:8px;right:8px;bottom:-1px;height:2px;border-radius:2px;background:var(--t-acc)}
+.dev-tab.running::after{content:"";display:inline-block;width:6px;height:6px;margin-left:0;border-radius:50%;background:var(--t-acc)}
+@media(hover:hover){.dev-tab:not([aria-pressed=true]):hover{background:var(--t-bg-2);color:var(--t-fg) !important}}
+.dev-tab .dev-icon{opacity:.8}
+.dev-tab[aria-pressed=true] .dev-icon{opacity:1;color:var(--t-acc)}
+.dev-tab:focus-visible{outline:2px solid var(--t-acc);outline-offset:-2px}
+.dev-tab.end{margin-left:0}
 /* The view scrolls; the footer stays */
 .dev-view{flex:1;min-height:0;overflow:auto;padding:14px 14px 12px;display:flex;flex-direction:column;gap:16px}
 .dev-dim,.dev-doing{margin:0;color:var(--t-dim)}
-.dev-doing{color:var(--t-fg)}
+.dev-doing{display:flex;align-items:flex-start;gap:7px;color:var(--t-fg)}
+.dev-doing .dev-state{margin-top:1px}
 .dev-doing.live{color:var(--t-acc)}
 .dev-block{display:flex;flex-direction:column;gap:8px}
 .dev-h{display:flex;justify-content:space-between;gap:12px;margin:0;font-size:10.5px;font-weight:500;letter-spacing:.08em;text-transform:uppercase;color:var(--t-dim)}
@@ -1096,16 +1105,10 @@ kbd{font:10px ui-monospace,Menlo,monospace;border:1px solid var(--line);border-b
 /* Where the time went: one bar shared out, then each phase. A phase's colour
    says whose time it was: the app's, held on purpose, Vibegarden's own */
 .dev-view{--p-app:var(--t-acc);--p-wait:var(--t-amber);--p-work:var(--t-ok)}
-.dev-share{display:flex;gap:1px;height:8px;border-radius:2px;overflow:hidden}
-.dev-share i{flex:0 1 0;min-width:1px}
-.dev-shares{list-style:none;display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:2px 20px;margin:0;padding:0;font-size:11px}
-.dev-shares li{display:flex;align-items:baseline;gap:7px;min-width:0}
-.dev-shares span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.dev-shares em{margin-left:auto;font-style:normal;color:var(--t-dim);white-space:nowrap}
 .dev-dot{flex:none;display:inline-block;width:7px;height:7px;border-radius:2px;background:var(--t-dim)}
-:is(.dev-dot,.dev-share i,.dev-bar).p-app{background:var(--p-app)}
-:is(.dev-dot,.dev-share i,.dev-bar).p-wait{background:var(--p-wait)}
-:is(.dev-dot,.dev-share i,.dev-bar).p-work{background:var(--p-work)}
+:is(.dev-dot,.dev-bar).p-app{background:var(--p-app)}
+:is(.dev-dot,.dev-bar).p-wait{background:var(--p-wait)}
+:is(.dev-dot,.dev-bar).p-work{background:var(--p-work)}
 /* Waterfall: an axis, a bar per step, moments as hairlines */
 .dev-steps{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:minmax(0,1.3fr) minmax(120px,1fr) 64px;column-gap:12px}
 .dev-step,.dev-axis{display:contents}
@@ -1138,12 +1141,8 @@ button.dev-label{border:0;background:transparent;text-align:left;cursor:pointer}
 .dev-time{display:flex;align-items:center;justify-content:flex-end}
 .dev-step.running .dev-time{color:var(--t-acc)}
 .dev-step.quick .dev-time,.dev-step.quick .dev-name-text{color:var(--t-dim)}
-.dev-moments{display:flex;flex-wrap:wrap;gap:4px 16px;margin:0;color:var(--t-dim);font-size:11px}
-.dev-moments b{color:var(--t-amber);font-weight:400;font-size:9px}
-.dev-moments em{font-style:normal;color:var(--t-fg)}
 /* Footer: the output folder and the actions */
 /* lunox: facts with where each was read, and a row a user, opened to its tries */
-.dev-view{--s-in:var(--t-ok);--s-no:var(--t-red);--s-demo:var(--t-amber);--s-off:var(--t-dim)}
 .dev-facts{display:grid;grid-template-columns:minmax(84px,max-content) minmax(0,1fr);gap:7px 16px;margin:0}
 .dev-facts dt{color:var(--t-dim)}
 .dev-facts dd{margin:0;overflow-wrap:anywhere}
@@ -1158,10 +1157,6 @@ button.dev-user-head{cursor:pointer}
 .dev-user-how{overflow-wrap:break-word}
 .dev-user-pages{color:var(--t-dim);white-space:nowrap}
 @media(hover:hover){button.dev-user-head:hover{background:var(--t-hi)}}
-.dev-mark{flex:none;display:inline-block;width:7px;height:7px;border-radius:50%;box-shadow:inset 0 0 0 1px var(--t-dim)}
-.dev-mark.s-in{background:var(--s-in);box-shadow:none}
-.dev-mark.s-no{background:var(--s-no);box-shadow:none}
-.dev-mark.s-demo{background:var(--s-demo);box-shadow:none}
 .dev-user-body{display:flex;flex-direction:column;gap:8px;padding:2px 0 12px 30px}
 .dev-try{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:baseline;gap:9px;padding:3px 0}
 .dev-try b,.dev-user-pages-said b{font-weight:500;color:var(--t-dim)}
@@ -1418,3 +1413,252 @@ button.dev-user-head{cursor:pointer}
 .logic-other summary{cursor:pointer}
 .logic-example-list{list-style:none;margin:5px 0;padding:0;display:grid;gap:4px;justify-items:start}
 .logic-jump{padding:0;border:0;background:none;color:var(--accent);font:inherit;text-align:left;text-decoration:underline;text-underline-offset:2px}
+/* ---------- The shell ----------------------------------------------------------
+   The frame round the garden, as an app's: a bar over everything, Changes as
+   a column down the left, read like a chat, and the garden in a rounded pane
+   to its right (docs/specs/2026-12-18-shell-design.md). The frame is plain
+   and neutral, in the system's own sans, so the garden in its pane is the one
+   warm, drawn thing on the screen; the tree keeps Overpass and its palette.
+
+   One palette: everything outside the stage reads the garden's tokens
+   through the shell's, so no rule below names a colour. Indigo stays for
+   focus and for what is chosen on the tree; the frame's own chips, toggles
+   and chosen rows are ink on grey.
+   One scale of corners: 8 a chip, 10 a control, 14 a card, 18 a bubble and
+   the prompt box, 16 the pane */
+@property --s-bg{syntax:"<color>";inherits:true;initial-value:#f4f3ef}
+@property --s-raised{syntax:"<color>";inherits:true;initial-value:#ffffff}
+@property --s-sunken{syntax:"<color>";inherits:true;initial-value:#ecebe6}
+@property --s-hover{syntax:"<color>";inherits:true;initial-value:#e6e4de}
+@property --s-line{syntax:"<color>";inherits:true;initial-value:#e0ded7}
+@property --s-line-2{syntax:"<color>";inherits:true;initial-value:#e9e7e1}
+@property --s-tick{syntax:"<color>";inherits:true;initial-value:#c2bfb6}
+@property --s-ink{syntax:"<color>";inherits:true;initial-value:#1a1a18}
+@property --s-ink-2{syntax:"<color>";inherits:true;initial-value:#3b3a36}
+@property --s-muted{syntax:"<color>";inherits:true;initial-value:#64635d}
+:root{--ui:-apple-system,BlinkMacSystemFont,"Inter","Segoe UI",ui-sans-serif,system-ui,sans-serif;--r-chip:8px;--r-ctl:10px;--r-card:14px;--r-bubble:18px;--r-pane:16px;
+  --s-bg:#f4f3ef;--s-raised:#ffffff;--s-sunken:#ecebe6;--s-hover:#e6e4de;--s-line:#e0ded7;--s-line-2:#e9e7e1;--s-tick:#c2bfb6;--s-ink:#1a1a18;--s-ink-2:#3b3a36;--s-muted:#64635d}
+:root[data-theme=night]{--s-bg:#0f1110;--s-raised:#191c1a;--s-sunken:#212422;--s-hover:#282c29;--s-line:#262a27;--s-line-2:#1e211f;--s-tick:#4a504c;--s-ink:#edefec;--s-ink-2:#c6cbc6;--s-muted:#949a95}
+body{background:var(--s-bg)}
+/* The dev panel and its bubble keep their own dark palette */
+.app > :not(.stage,.dev-panel,.dev-bubble),body > :is(dialog,.copybox){
+  --paper:var(--s-bg);--paper-2:var(--s-raised);--panel:var(--s-raised);--field:var(--s-raised);--card:var(--s-raised);--frame:var(--s-raised);--chrome:var(--s-bg);--glow:var(--s-raised);
+  --line:var(--s-line);--line-2:var(--s-line-2);--line-3:var(--s-line-2);--line-4:var(--s-line-2);--rail:var(--s-line);--tick:var(--s-tick);
+  --ink:var(--s-ink);--ink-2:var(--s-ink-2);--muted:var(--s-muted);--moss:var(--s-ink);--on-ink:var(--s-bg);
+  --chip:var(--s-sunken);--chip-2:var(--s-sunken);--chip-hover:var(--s-hover);--hover:var(--s-hover);--hover-2:var(--s-hover);--hover-3:var(--s-hover);
+  color:var(--ink);font-family:var(--ui)}
+.topbar{display:none}
+/* The frame's parts, at any width */
+.search-box{background:transparent}
+.search-trigger,.find input{border-radius:var(--r-ctl);background-color:var(--s-raised)}
+.results{border-radius:var(--r-card);padding:5px}
+.results [role=option]{border-radius:var(--r-chip)}
+.panel{border-radius:var(--r-card)}
+.panel .close{border-radius:var(--r-chip)}
+.maker{border-radius:7px;background:var(--s-sunken);color:var(--s-ink)}
+.maker.known{background:var(--s-sunken)}
+.change .prompt-words{padding:10px 14px;border-radius:var(--r-bubble);background:var(--s-sunken);color:var(--s-ink);font-size:14px;line-height:1.5}
+.coming-words{border-radius:var(--r-bubble)}
+.change-card,.change.follows .change-card{padding:12px 14px;border-color:var(--s-line);border-radius:var(--r-card)}
+.change > .story-more{border-radius:0 0 var(--r-card) var(--r-card)}
+.change-chip,.coming-chip{border-radius:var(--r-chip)}
+.change-chip{background:var(--s-sunken);color:var(--s-ink);font-weight:500}
+.change-chip svg{color:var(--s-muted)}
+.change-chip[aria-current],.story-item[aria-current] .change-chip.story-see{background:var(--s-ink);color:var(--s-bg)}
+.change-chip[aria-current] svg{color:inherit}
+.change-picture{border-radius:var(--r-ctl)}
+.change-see-both{border-radius:var(--r-chip);background:var(--s-ink);color:var(--s-bg)}
+.change-see{color:inherit}
+.logic-filter{border-radius:var(--r-chip)}
+@media(hover:hover){
+  .change .prompt-words:hover{background:var(--s-hover)}
+  button.change-chip:not([aria-current]):hover{background:var(--s-hover)}
+}
+.compose{margin:0 12px 12px;padding:12px 10px 10px 16px;border-radius:var(--r-bubble);box-shadow:0 1px 2px color-mix(in srgb,var(--shade) 5%,transparent),0 8px 24px -18px color-mix(in srgb,var(--shade) 30%,transparent);transition:border-color .15s ease}
+.compose:focus-within{border-color:var(--s-tick)}
+.compose textarea{font-size:14px}
+.compose-send{padding:6px 14px;border-radius:var(--r-ctl)}
+.story-since{border-radius:var(--r-chip)}
+.story-view{border-radius:var(--r-chip)}
+.story-view[aria-pressed=true]{background:var(--s-sunken);border-color:var(--s-line);color:var(--s-ink)}
+.story-item{border-radius:var(--r-card)}
+.story-row.on .change-card,.change.on > .story-more{border-color:var(--s-tick);background:var(--s-sunken)}
+.story-live{margin:0 12px 12px;border-radius:var(--r-card)}
+.story-live .story-item{border-radius:var(--r-card)}
+.story-live.on{border-color:var(--s-tick);background:var(--s-raised)}
+.where .home{width:34px;height:34px;border-radius:var(--r-ctl)}
+.crumb{font-family:var(--ui);border-radius:var(--r-chip)}
+.crumb-state{border-radius:var(--r-chip)}
+#replayTitle{font-family:var(--ui);font-size:15px;font-weight:600;letter-spacing:-.01em}
+.screen{border-radius:var(--r-pane);box-shadow:0 1px 2px color-mix(in srgb,var(--shade) 6%,transparent)}
+.url{border:0;border-radius:var(--r-chip);background:var(--s-sunken);padding:5px 12px}
+.live-mark{color:var(--s-ink-2)}
+.live-mark::before{background:var(--green);box-shadow:0 0 0 3px color-mix(in srgb,var(--green) 22%,transparent)}
+.frame-note,.live-note{border-radius:var(--r-chip)}
+.chrome .point{border-radius:var(--r-chip);box-shadow:none}
+.chrome .point svg{color:var(--s-muted)}
+.chrome .point[aria-pressed=true]{background:var(--s-ink);border-color:var(--s-ink);color:var(--s-bg);box-shadow:none}
+.chrome .point[aria-pressed=true] svg{color:inherit}
+@media(hover:hover){.chrome .point:not([aria-pressed=true]):hover{border-color:var(--s-tick)}}
+.sizes{border-radius:var(--r-chip)}
+.controls{border-radius:var(--r-card)}
+.controls button{border-radius:var(--r-ctl)}
+.copy,.copybox-foot button{border-radius:var(--r-ctl)}
+.copybox,.agent-dialog,.app-tag-info{border-radius:var(--r-card)}
+.theme{border-radius:var(--r-ctl)}
+.summary .line{font-family:var(--ui)}
+/* Past a phone: the bar, the column and the pane */
+@media(width > 680px){
+  /* --col: where the pane starts, the column's width or, with it folded away, the gutter */
+  .app{--bar:54px;--gut:10px;--col:var(--list);--head:var(--list);--top-gap:calc((var(--bar) - 34px) / 2);--replay-left:var(--col)!important;--replay-right:var(--gut)}
+  .app[data-column-closed]{--col:var(--gut)}
+  .app[data-history]{--replay-left:var(--col)!important}
+  /* The pane: the garden's own paper and glow, rounded, with a hairline */
+  .app::before,.app::after{inset:var(--bar) var(--gut) var(--gut) var(--col);border-radius:var(--r-pane)}
+  .app::before{box-shadow:0 0 0 1px var(--s-line),0 1px 2px color-mix(in srgb,var(--shade) 6%,transparent)}
+  .app[data-mode=tree] .stage{clip-path:inset(var(--bar) var(--gut) var(--gut) var(--col) round var(--r-pane))}
+  /* The bar over the column: the app's name, a button, and at its right the
+     timeline and the column's own button (shell.js) */
+  .topbar{display:flex;position:absolute;z-index:8;top:0;left:0;width:var(--list);height:var(--bar);align-items:center;justify-content:space-between;gap:8px;padding:0 10px 0 8px}
+  .topbar button{display:inline-flex;align-items:center;border:0;background:transparent;color:var(--ink);transition:background-color .15s ease,color .15s ease,transform .16s var(--ease-out)}
+  .topbar button:active{transform:scale(.96)}
+  .topbar-name{gap:7px;min-width:0;height:34px;padding:0 10px;border-radius:var(--r-ctl);font-size:15px;font-weight:600;letter-spacing:-.01em;text-align:left}
+  /* One line: the app's name, then whose view is open, in their coat */
+  .topbar-title{display:flex;align-items:center;gap:8px;min-width:0}
+  .topbar-app{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .topbar-who{flex:0 1 auto;display:flex;align-items:center;gap:4px;min-width:0;max-width:50%;font-size:13px;font-weight:450;letter-spacing:0;color:var(--muted)}
+  .topbar-who[hidden]{display:none}
+  .topbar-who > span:last-child{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .topbar-who .coat{width:14px;height:14px}
+  .topbar-name .coat svg{stroke:none;rotate:none}
+  .topbar-name > svg{flex:none;fill:none;stroke:var(--muted);stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round;transition:rotate .2s var(--ease-out)}
+  .topbar-name[aria-expanded=true] > svg{rotate:180deg}
+  .topbar-tools{flex:none;display:flex;gap:2px}
+  .topbar-tools button{justify-content:center;width:32px;height:32px;padding:0;border-radius:var(--r-chip);color:var(--muted)}
+  .topbar-tools svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.4;stroke-linecap:round;stroke-linejoin:round}
+  .topbar-tools #timelineToggle[aria-expanded=true],.topbar-name[aria-expanded=true]{background:var(--hover);color:var(--ink)}
+  .app[data-column-closed] #columnToggle{color:var(--ink)}
+  /* The column: Changes as a chat, flush with the frame, with no head of
+     its own: the bar is over it. Its title stays for a screen reader */
+  .panel.left{left:0;top:var(--bar);width:var(--list);height:calc(100% - var(--bar));border:0;border-radius:0;box-shadow:none;background:var(--s-bg);transform:none}
+  .panel.left .panel-head{position:absolute;width:1px;height:1px;padding:0;border:0;overflow:hidden;clip-path:inset(50%)}
+  .panel.left .panel-body{padding-inline:12px 10px}
+  .panel.left .close,#changesToggle,.history-toggle,.toggles [data-panel],.panel.left .story-view,.last-change{display:none!important}
+  .story-month{background:linear-gradient(var(--s-bg) 76%,transparent)}
+  .story-bar{padding:0 12px 6px 12px}
+  /* Beside an open page the column keeps Changes, filtered to it (changes.js) */
+  .app[data-mode=replay] #changesPanel.open{visibility:visible;opacity:1}
+  /* Over the pane: the person and the trail at its left, search in its
+     middle, the summary at its right; each control 34px, on the bar's line */
+  /* --head: where the bar's left part ends: the column's width, or with the column folded away the name and its two buttons, however long (shell.js) */
+  .toggles{left:var(--head);top:var(--top-gap);height:34px}
+  .toggles .trail,.trail{height:34px;padding:0 8px 0 6px;border-radius:var(--r-ctl);box-shadow:none}
+  .trail .crumb{border-radius:var(--r-chip)}
+  .app[data-mode] .find{top:var(--top-gap);height:34px;left:calc(var(--head) + 200px);right:calc(var(--gut) + 180px)}
+  .search-trigger,.find input{height:34px}
+  .app[data-mode=replay] .search-trigger{width:34px}
+  .app[data-mode=replay] .search-box{width:34px}
+  .app[data-mode=replay][data-search-open] .search-box{width:100%}
+  .summary{top:0;bottom:auto;inset-inline:auto var(--gut);height:var(--bar);display:flex;align-items:center;gap:4px;padding:0 0 0 12px;background:transparent;border:0}
+  .summary .line{font-size:13px;color:var(--muted)}
+  .summary .theme{position:static;translate:none;width:34px;height:34px}
+  .traffic-controls{position:static;transform:none}
+  .summary:has(#trafficToggle:not([hidden])) .line,.summary:has(#trafficCounts:not([hidden])) .line{padding-left:6px}
+  .traffic-panel{left:auto;right:0;top:calc(100% - 4px);bottom:auto;border-radius:var(--r-card)}
+  /* An open page is the pane, with nothing round it: the way back (the tree,
+     in its button), where you are, the screen sizes, the address and Edit
+     page all sit in the bar, and the page fills the pane under it. The
+     window's own box goes, so its parts take their places in the bar's row */
+  .replay{bottom:var(--gut);grid-template-columns:auto minmax(0,1fr) minmax(220px,460px) minmax(230px,1fr);grid-template-rows:auto auto minmax(0,1fr);gap:0 10px}
+  .replay > .timeline{grid-area:1/1;margin-bottom:var(--top-gap)}
+  .replay-head{grid-area:1/2;min-height:34px;margin:0 0 var(--top-gap)!important;padding-right:0}
+  .screen{display:contents}
+  .chrome{grid-area:1/3;min-width:0;margin-bottom:var(--top-gap);padding:0;border:0;background:transparent}
+  .notes-strip{grid-area:2/1/3/-1;border:1px solid var(--s-line);border-bottom-color:var(--s-line-2);border-radius:var(--r-pane) var(--r-pane) 0 0}
+  .view{grid-area:3/1/4/-1;border:1px solid var(--s-line);border-radius:var(--r-pane);background:var(--frame);box-shadow:0 1px 2px color-mix(in srgb,var(--shade) 6%,transparent)}
+  .notes-strip:not([hidden]) + .view{border-top:0;border-top-left-radius:0;border-top-right-radius:0}
+  .where .home{display:none}
+  .controls{padding:0;border:0;background:transparent}
+  /* The tree stands on the bar itself; its box shows only under the pointer */
+  .controls .back{width:34px;height:34px;margin:0;border:0;border-radius:var(--r-ctl);background:transparent;box-shadow:none}
+  /* One button for the three sizes: the one chosen, and a click moves on (page.js) */
+  .sizes{order:-1;padding:0;border:0;background:transparent}
+  .sizes button,.sizes button[aria-pressed=true]{width:34px;height:34px;border:1px solid var(--s-line);border-radius:var(--r-ctl);background:var(--s-raised);color:var(--s-ink-2);opacity:1;box-shadow:none}
+  .sizes button[aria-pressed=false]{display:none}
+  .sizes button svg{width:16px;height:16px}
+  .url{height:34px;padding:0 12px;border:1px solid var(--s-line);border-radius:var(--r-ctl);background:var(--s-raised);font:13px/32px var(--ui);color:var(--s-ink-2)}
+  /* Live sits inside the address, at its start */
+  .live-mark{position:relative;z-index:1;width:38px;margin:0 -56px 0 12px}
+  .live-mark:not([hidden]) + .url{padding-left:58px}
+  .chrome .point{height:34px;margin-left:0;padding:0 12px 0 10px;border-color:var(--s-line);border-radius:var(--r-ctl);font-size:13px}
+  .app[data-column-closed] .replay > .timeline{margin-left:calc(var(--head) - var(--gut))}
+  .app[data-column-closed] .topbar{width:max-content;max-width:var(--list);padding-right:6px}
+}
+}
+/* On a phone the same corners: the dock's buttons and the last change */
+.toggles button,.history-toggle{border-radius:var(--r-ctl);box-shadow:none}
+.last-change{border-radius:var(--r-card)}
+@media(hover:hover){.topbar button:hover{background:var(--hover);color:var(--ink)}}
+/* What the app's name opens: what it is and when it began */
+.app-menu{position:fixed;inset:calc(var(--bar,54px) - 6px) auto auto 8px;margin:0;width:248px;padding:6px;border:1px solid var(--line);border-radius:var(--r-card);background:var(--paper-2);color:var(--ink);font-family:var(--ui);box-shadow:0 4px 10px -6px color-mix(in srgb,var(--shade) 30%,transparent),0 20px 44px -18px color-mix(in srgb,var(--shade) 45%,transparent);transform-origin:top left;transition:opacity .14s ease,transform .18s var(--ease-out),display .18s allow-discrete,overlay .18s allow-discrete}
+.app-menu:not(:popover-open){opacity:0;transform:scale(.97)}
+@starting-style{.app-menu:popover-open{opacity:0;transform:scale(.97)}}
+.app-menu p{margin:0;padding:0 10px}
+.app-menu-name{padding-top:8px!important;font-size:14px;font-weight:600;overflow-wrap:anywhere}
+.app-menu-since{padding-bottom:10px!important;font-size:12px;line-height:1.5;color:var(--muted)}
+/* The users to see the app as, each in the coat they wear round the tree */
+.coat{flex:none;display:grid;place-items:center;--coat:var(--coat-day)}
+/* By night a step lighter, to read on the dark frame */
+:root[data-theme=night] .coat{--coat:color-mix(in srgb,var(--coat-night) 78%,#fff)}
+.coat svg{width:100%;height:100%;fill:var(--coat)}
+.app-menu-users{margin-top:2px;padding-top:6px;border-top:1px solid var(--line-2)}
+.app-menu-users[hidden]{display:none}
+.app-menu .app-menu-label{padding:4px 10px 4px;font-size:11.5px;color:var(--muted)}
+.app-menu button{display:flex;align-items:center;gap:9px;width:100%;min-height:36px;padding:0 10px;border:0;border-radius:var(--r-chip);background:transparent;font-size:13.5px;text-align:left;transition:background-color .15s ease}
+.app-menu-user .coat{width:24px;height:24px;padding:4px;border-radius:50%;background:color-mix(in srgb,var(--coat) 16%,transparent)}
+.app-menu-who{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.app-menu-user[aria-current] .app-menu-who{font-weight:600}
+.app-menu-note{flex:none;font-size:11.5px;color:var(--muted)}
+.app-menu button.app-menu-state{min-height:30px;padding-left:43px;font-size:13px;color:var(--ink-2)}
+.app-menu-tick{flex:none;width:12px;height:12px}
+.app-menu button[aria-current] .app-menu-tick{background:var(--ink);mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M2.2 6.4l2.5 2.5 5.1-5.6' fill='none' stroke='%23000' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center/contain no-repeat}
+@media(hover:hover){.app-menu button:hover{background:var(--hover)}}
+/* The timeline: a panel of its own laid over the column, from under the bar */
+.layover{position:absolute;z-index:9;left:8px;top:calc(var(--bar,54px) - 6px);bottom:8px;width:calc(var(--list) - 16px);display:flex;flex-direction:column;border:1px solid var(--line);border-radius:var(--r-pane);background:var(--paper-2);box-shadow:0 4px 10px -6px color-mix(in srgb,var(--shade) 30%,transparent),0 24px 56px -20px color-mix(in srgb,var(--shade) 50%,transparent);transform-origin:top left;transition:opacity .16s ease,transform .22s var(--ease-out),display .22s allow-discrete}
+.layover[hidden]{display:none;opacity:0;transform:translateY(-6px) scale(.985)}
+@starting-style{.layover:not([hidden]){opacity:0;transform:translateY(-6px) scale(.985)}}
+.layover .panel-head{align-items:center;padding:10px 8px 8px 16px;border-bottom:0}
+.layover .changes-title{font-size:14px}
+.layover .close{display:grid;place-items:center;width:28px;height:28px;margin:0;padding:0;border:0;border-radius:var(--r-chip);background:transparent;color:var(--muted);font-size:18px;line-height:1}
+.layover .panel-body{padding:0 8px 8px}
+.layover .story-month{background:linear-gradient(var(--paper-2) 76%,transparent)}
+.layover :is(.story-node,.story-node .story-item){border-radius:var(--r-ctl)}
+.layover .story-dot{background:var(--paper-2);box-shadow:0 0 0 3px var(--paper-2)}
+.layover .story-node.on{background:var(--hover)}
+.layover .story-node .story-item[aria-current] .story-dot{border-color:var(--ink);background:var(--ink);box-shadow:0 0 0 3px var(--paper-2)}
+.layover .story-node:first-child .story-dot{border-color:var(--tick)}
+.layover .story-name{color:var(--muted);font-weight:600}
+@media(prefers-reduced-motion:reduce){.app-menu,.layover{transition:none}}
+@media(max-width:680px){.layover,.app-menu{display:none!important}}
+/* The day, at the right of the maker's name on its first change */
+.change-on{margin-left:auto;font-size:11.5px;color:var(--muted);white-space:nowrap}
+.changes > .change:first-child{margin-top:8px}
+/* The change shown before and after, in the column */
+.changes > .change.on .change-card{border-color:var(--s-tick)}
+@media(hover:hover) and (width > 680px){.sizes button:hover{background:var(--s-hover)}}
+/* The dev panel's states, filled, in DevTools' colours */
+.dev-state{flex:none;fill:currentColor}
+.dev-state.s-error{color:var(--t-red)}
+.dev-state.s-warning{color:var(--t-amber)}
+.dev-state.s-info{color:var(--t-acc)}
+.dev-state.s-success{color:var(--t-ok)}
+.dev-state.s-running{color:var(--t-acc)}
+.dev-state.s-off{color:var(--t-dim)}
+.dev-mark{flex:none}
+.dev-name-text .dev-state{margin-right:6px;vertical-align:-2px}
+.dev-said{display:flex;align-items:center;gap:6px}
+.dev-kpi strong{display:flex;align-items:center;gap:6px}
+.dev-kpi.bad strong{color:var(--t-amber)}
+.dev-step.running .dev-name-text .dev-state{animation:dev-pulse 1.2s ease-in-out infinite}
+@keyframes dev-pulse{50%{opacity:.45}}
+@media(prefers-reduced-motion:reduce){.dev-step.running .dev-name-text .dev-state{animation:none}}
