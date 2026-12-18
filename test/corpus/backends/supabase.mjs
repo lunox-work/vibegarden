@@ -12,6 +12,7 @@
 import { createHash, createHmac, randomUUID } from "node:crypto";
 import { createServer } from "node:http";
 import { answerSupabase } from "../../../src/demo/supabase.mjs";
+import { fromOf } from "../open.mjs";
 
 export const STAND_IN_SECRET = "corpus-stand-in-secret-not-anyones-0123456789";
 const b64 = (v) => Buffer.from(typeof v === "string" ? v : JSON.stringify(v)).toString("base64url");
@@ -117,7 +118,7 @@ export async function supabaseStandIn({ people = [], ttl = 3600, shapes = null, 
       const cors = { "access-control-allow-origin": req.headers.origin ?? "*", "access-control-allow-credentials": "true", "access-control-allow-methods": "GET, HEAD, POST, PATCH, PUT, DELETE, OPTIONS", "access-control-allow-headers": req.headers["access-control-request-headers"] ?? "*", "access-control-expose-headers": "content-range, x-total-count" };
       if (req.method === "OPTIONS") { res.writeHead(204, cors); res.end(); return; }
       const said = await answer(req, url, text).catch((error) => ({ status: 500, body: { message: error.message } }));
-      heard.push({ at: now(), method: req.method, path: url.pathname, grant: url.searchParams.get("grant_type"), status: said.status, person: req.headers["x-corpus-person"] === "1", text });
+      heard.push({ at: now(), method: req.method, path: url.pathname, grant: url.searchParams.get("grant_type"), status: said.status, person: req.headers["x-corpus-person"] === "1", from: fromOf(req.headers), text });
       res.writeHead(said.status, { ...cors, ...(said.body === null || said.body === undefined ? {} : { "content-type": "application/json" }), ...(said.headers ?? {}) });
       res.end(said.body === null || said.body === undefined || req.method === "HEAD" ? undefined : said.text ?? JSON.stringify(said.body));
     });
@@ -130,8 +131,9 @@ export async function supabaseStandIn({ people = [], ttl = 3600, shapes = null, 
     get ttl() { return state.ttl; }, set ttl(s) { state.ttl = s; },
     // Every session of this person's ends, as their own sign-out would
     signOut(email) { for (const s of sessions.values()) if (s.email === email.toLowerCase()) s.live = false; },
-    // What the garden's browser asked to renew: a refresh not from the person
-    gardenRefreshes: () => heard.filter((h) => h.grant === "refresh_token" && !h.person).length,
+    // What the garden's browser asked to renew: a refresh not from the
+    // person, from a browser or (from: "server") the app's own server
+    gardenRefreshes: (from = null) => heard.filter((h) => h.grant === "refresh_token" && !h.person && (!from || h.from === from)).length,
     close: () => { server.closeAllConnections?.(); server.close(); },
   };
 }

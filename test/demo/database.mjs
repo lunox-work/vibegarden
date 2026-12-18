@@ -122,7 +122,9 @@ async function packages() {
   return realpath(join(dir, "node_modules"));
 }
 
-// One app's copy: { wrong, said }
+// One app's copy: { wrong, said }. app.database: false where it has none
+// to make; app.visitor(response): true where a visitor was kept out, for a
+// library that keeps one out its own way
 export async function tryCopy(app, { modules }) {
   const base = await realpath(await mkdtemp(join(tmpdir(), "vibegarden-copy-db-"))), repo = join(base, app.name), wrong = [];
   let copy = null;
@@ -140,9 +142,10 @@ export async function tryCopy(app, { modules }) {
     const files = await walk(repo), ctx = appContext(repo, files), sources = files.filter(isSource), journeys = ["guest", "member"];
     const demo = await readDemo(ctx, sources);
     copy = await startCopy({ repo, out: join(base, "out"), ctx, sources, demo, journeys });
-    if (!copy.database) wrong.push(`no database of its own: ${copy.noDatabase ?? "none was made"}`);
+    if (!copy.database && app.database !== false) wrong.push(`no database of its own: ${copy.noDatabase ?? "none was made"}`);
     const visitor = await fetch(`${copy.url}/dashboard`, { redirect: "manual" });
-    if (!(visitor.status >= 300 && visitor.status < 400 && /\/login/.test(visitor.headers.get("location") ?? "")) && !(await visitor.text()).includes("NEXT_REDIRECT")) wrong.push(`a visitor wasn't sent to sign in: HTTP ${visitor.status}`);
+    const sent = app.visitor?.(visitor) || (visitor.status >= 300 && visitor.status < 400 && /\/login/.test(visitor.headers.get("location") ?? "")) || (await visitor.text()).includes("NEXT_REDIRECT");
+    if (!sent) wrong.push(`a visitor wasn't sent to sign in: HTTP ${visitor.status}`);
     const cookie = copy.cookiesFor(demoWho("member", journeys, demo.shapes)).map((c) => `${c.name}=${c.value}`).join("; ");
     // React keeps the words it was given apart with comments
     const member = await fetch(`${copy.url}/dashboard`, { redirect: "manual", headers: { cookie } }), page = (await member.text()).replaceAll("<!-- -->", "");

@@ -8,11 +8,14 @@
 //   reads              requests that read through POST: "POST /graphql", "/api/**"
 //   writeHosts         hosted backends whose saves are dropped, like abc.supabase.co
 //   behavior           named examples for comparing historical HTTP handlers
+//   devSignin          each user's dev sign-in (src/dev-signin.mjs), read
+//                      from tests.json alone: the person sets it by hand
 //
 // Each value is checked on its own: a bad one is reported and dropped, so
 // the default stands in for it. A missing or unreadable file gives none
 import { readFile } from "node:fs/promises";
 import { basename } from "node:path";
+import { devSigninProblem } from "./dev-signin.mjs";
 import { logicProblem } from "./logic-config.mjs";
 import { firstLine } from "./util.mjs";
 
@@ -32,12 +35,16 @@ const SETTINGS = {
   timezone: (v) => (ZONES.has(v) ? null : "timezone must be an IANA time zone name, like Asia/Jakarta"),
   locale: (v) => (nonEmpty(v) && accepts(() => Intl.getCanonicalLocales(v)) ? null : "locale must be a language tag, like id-ID"),
   reads: (v) => (Array.isArray(v) && v.every((r) => typeof r === "string" && READ_PATTERN.test(r)) ? null : 'reads must be a list of "/path" or "METHOD /path", with an uppercase method and no query'),
+  devSignin: devSigninProblem,
   writeHosts: (v) => (Array.isArray(v) && v.every((h) => typeof h === "string" && HOST_NAME.test(h)) ? null : "writeHosts must be a list of host names, like abc.supabase.co, without https://, a port or a path"),
 };
 
+// Only in the person's own file: never one an agent wrote
+const PERSON_ONLY = new Set(["devSignin"]);
 // One file's settings; keys this module doesn't know are left alone, since
-// the same files can carry more than the picture browser reads
-async function readSettings(path, problems) {
+// the same files can carry more than the picture browser reads. person:
+// whether it is the person's own (tests.json)
+async function readSettings(path, problems, person = false) {
   if (!path) return {};
   let data;
   try { data = JSON.parse(await readFile(path, "utf8")); }
@@ -47,6 +54,7 @@ async function readSettings(path, problems) {
   const out = {};
   for (const [key, value] of Object.entries(data.settings)) {
     if (!Object.hasOwn(SETTINGS, key)) continue;
+    if (PERSON_ONLY.has(key) && !person) { problems.push(`${basename(path)}: settings.${key} is read only from tests.json, the file you write by hand`); continue; }
     const problem = SETTINGS[key](value);
     if (problem) problems.push(`${basename(path)}: settings.${problem}`);
     else out[key] = Array.isArray(value) ? [...value] : value;
@@ -57,6 +65,6 @@ async function readSettings(path, problems) {
 // paths: suitePaths() from suite-paths.mjs. Returns { settings, problems }
 export async function loadSettings({ generated = null, user = null } = {}) {
   const problems = [];
-  const settings = { ...(await readSettings(generated, problems)), ...(await readSettings(user, problems)) };
+  const settings = { ...(await readSettings(generated, problems)), ...(await readSettings(user, problems, true)) };
   return { settings, problems };
 }

@@ -30,11 +30,12 @@
 import { mkdir, readFile, readdir, rename, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { contextOptions, launchBrowser } from "./browser.mjs";
-import { DEV_ERROR, OTHER_DOOR, STOPPED, asksSignin, failureOf, look, notFoundProbe, shownAnywhere, snapshot, stoppedOn, watchAnswers, watchQuiet } from "./screen.mjs";
+import { DEV_ERROR, OTHER_DOOR, SESSION_WAIT_MS, STOPPED, asksSignin, failureOf, look, notFoundProbe, shownAnywhere, snapshot, stillWaiting, stoppedOn, watchAnswers, watchQuiet } from "./screen.mjs";
 import { routeResolver } from "./graph.mjs";
 import { recordElements } from "./elements.mjs";
 import { dropRenewals, guardWrites } from "./guard.mjs";
 import { moveInside, openDemo, refusalsTo, serverFunction, waysOf } from "./demo/open.mjs";
+import { NO_LAST_WAYS, probeWays } from "./signin-ways.mjs";
 import { roleLabel } from "./journeys.mjs";
 import { stateAt } from "./signin.mjs";
 import { SIGNIN_PATH, elsewhere } from "./signin-words.mjs";
@@ -203,7 +204,7 @@ export function wantedPictures(graph, pictures, { roles = ["guest"], max = MAX_P
       const seen = timeOf(picture?.at);
       // A picture kept before links were, pictured again once for them
       const linksKept = picture?.status !== "captured" || Array.isArray(picture.links);
-      const signedInSince = role !== "guest" && stoppedAtSignin(picture) && (sessionAt[role] ?? 0) > seen;
+      const signedInSince = role !== "guest" && notInWith(picture) && (sessionAt[role] ?? 0) > seen;
       const own = !seen || seen < changedAt(page) || !linksKept || retryable(picture) || signedInSince || again?.has(pictureKey(role, page.path));
       const forShared = !own && seen < timeOf(shared?.get(page.path)?.at);
       if (!own && !forShared) continue;
@@ -291,6 +292,10 @@ export function applyPictures(graph, pictures, { saved = null, borrowed = null, 
     const p = shownAs(graph, pictures, page);
     if (!p) continue;
     const source = page.evidence.filter((e) => e.kind !== "browser");
+    // A signed-in user's page still waiting when its picture was taken, or
+    // taken once the app asked to renew the session: what the browser saw
+    // was a wait, or the app making up its mind, not the page
+    if (p.status === "captured" && p.role !== "guest" && (p.waiting || p.renewal)) { Object.assign(page, { status: "source-only", reason: p.renewal ? "Its sign-in ran out" : "Was still loading", evidence: source }); continue; }
     if (p.status === "captured" || isSketch(p)) {
       if (!p.screenshot) { Object.assign(page, { status: p.away || p.landed ? "blocked" : "source-only", reason: p.reason ?? null, evidence: source }); continue; }
       // parts: the files its parts are in, per size; elements, parts an
@@ -395,6 +400,10 @@ export function sketchesOf(graph, pictures) {
 
 // What a picture kept of a page stopped at sign-in: a gate, or sent to one
 export const stoppedAtSignin = (p) => p?.status === "gate" || (p?.status === "redirected" && (!!p.signin || SIGNIN_PATH.test(p.landed ?? "")));
+// A signed-in user's picture that says its sign-in didn't get in there:
+// stopped at sign-in, only a wait, or taken after the app asked to renew
+// the session (renewal). Taken again once a newer sign-in is saved
+export const notInWith = (p) => stoppedAtSignin(p) || (p?.status === "captured" && (!!p.waiting || !!p.renewal));
 
 // Whether each signed-in user's journey has a sign-in that gets in, as
 // role.signin: "none", no sign-in is saved for it; "out", a saved one no
@@ -417,9 +426,14 @@ export function signinOf(graph, pictures, saved = null, borrowed = null) {
     if (!(saved ? saved.has(role.name) : mine.length > 0)) { role.signin = "none"; continue; }
     if (borrowed?.has(role.name)) role.borrowed = true;
     const stopped = mine.filter(stoppedAtSignin);
-    // A page a visitor's browser was kept out of, or that no visitor has
-    const gotIn = mine.some((p) => p.status === "captured" && (!visitors.has(p.path) || (pictures.has(pictureKey("guest", p.path)) && pictures.get(pictureKey("guest", p.path)).status !== "captured")));
-    role.signin = stopped.length && (stopped.some((p) => p.opened) || !gotIn) ? "out" : "ok";
+    // A page a visitor's browser was kept out of, or that no visitor has,
+    // that showed more than a wait (a spinner says nothing of who is in)
+    const gotIn = mine.some((p) => p.status === "captured" && !p.waiting && (!visitors.has(p.path) || (pictures.has(pictureKey("guest", p.path)) && pictures.get(pictureKey("guest", p.path)).status !== "captured")));
+    // Stopped, or only ever shown a wait: it doesn't get in. Nor does one
+    // whose app asked to renew the session, which its browser drops: what it
+    // showed meanwhile is the app still making up its mind (renewal)
+    const waited = !gotIn && mine.some((p) => p.status === "captured" && p.waiting);
+    role.signin = (stopped.length && (stopped.some((p) => p.opened) || !gotIn)) || waited || mine.some((p) => p.renewal) ? "out" : "ok";
   }
 }
 // A journey that needs a sign-in before the garden can look at its pages
@@ -627,6 +641,8 @@ async function movesBefore(page, until) {
 // { status: "sketch" }, with a screenshot only when the page opened at its
 // own address. demo: what its code says of the app (readDemo). ways: role →
 // the ways that open its pages, best first, kept from one pass to the next.
+// lastWay: the way that opened each one's last time, kept in the output
+// folder (src/signin-ways.mjs): tried first, and learned or forgotten.
 // journeys: every journey's name, for the role the demo login has.
 // log: where each page says what it is doing (src/work-log.mjs).
 // browser: a browser to use, or a function giving one, left open after the
@@ -635,7 +651,7 @@ async function movesBefore(page, until) {
 // signal: an AbortSignal. Once it aborts no new page is taken, the pass's
 // contexts are closed under the pages still open, whose results are
 // dropped, and the pass resolves with the entries it had
-export async function takePictures({ baseUrl, targets, out, root = null, settings = {}, sessions = {}, borrowed = [], routes = [], redirects = [], demo = null, ways = new Map(), journeys = [], onPicture = () => {}, onProgress = () => {}, onTaking = () => {}, stopped = () => false, launch = launchBrowser, browser: given = null, signal = null, pagesAtOnce = PAGES_AT_ONCE, log = NO_LOG }) {
+export async function takePictures({ baseUrl, targets, out, root = null, settings = {}, sessions = {}, borrowed = [], routes = [], redirects = [], demo = null, ways = new Map(), lastWay = NO_LAST_WAYS, journeys = [], onPicture = () => {}, onProgress = () => {}, onTaking = () => {}, stopped = () => false, launch = launchBrowser, browser: given = null, signal = null, pagesAtOnce = PAGES_AT_ONCE, log = NO_LOG }) {
   if (!demo) targets = targets.filter((t) => !t.sketch);
   if (!targets.length || signal?.aborted) return [];
   const aborted = () => !!signal?.aborted, halted = () => aborted() || stopped();
@@ -728,6 +744,16 @@ export async function takePictures({ baseUrl, targets, out, root = null, setting
         row.phase("watching for a redirect", "wait", `its code may send the browser on: watched ${REDIRECT_WAIT_MS / 1000} s from its load`);
         if (await movesBefore(page, loadedAt + REDIRECT_WAIT_MS)) { row.note("it moved"); await settle(); }
       }
+      // A signed-in user's page still waiting: a while longer, to see the
+      // page or where the app sends it
+      if (role !== "guest") {
+        const waits = async () => { const now = await snapshot(page).catch(() => null); return !!now && !elsewhere(now.url, baseUrl) && stillWaiting(await look(page, now)); };
+        if (await waits()) {
+          row.phase("waiting for the page", "wait", `still waiting when it went quiet: watched ${SESSION_WAIT_MS / 1000} s more`);
+          for (const end = Date.now() + SESSION_WAIT_MS; Date.now() < end && await waits();) await delay(400);
+          await settle();
+        }
+      }
       const s = await reading();
       if (elsewhere(s.url, baseUrl)) return await redirected(s);
       const failed = failureOf(s, answered.get(s.path), await probed(notFound));
@@ -757,7 +783,8 @@ export async function takePictures({ baseUrl, targets, out, root = null, setting
       // Still waiting, with no words on it or with an error of its own when
       // its time was up: nothing a visitor has (a spinner is drawn, and says
       // nothing; an app whose backend is down says only that)
-      else if (role === "guest" && (screen.waiting || screen.blank || screen.text === "" || screen.broke)) entry.waiting = true;
+      // A signed-in user's too: a sign-in that shows only that got in nowhere
+      else if (stillWaiting(screen)) entry.waiting = true;
       row.phase("its links");
       entry.links = await linksOf(page, target, found);
       // It left while its picture was taken: what it showed was the
@@ -935,21 +962,24 @@ export async function takePictures({ baseUrl, targets, out, root = null, setting
       const all = waysOf(demo);
       let order = ways.get(role)?.map((name) => all.find((w) => w.name === name)).filter(Boolean) ?? null, works = !!order?.length;
       if (!works) {
-        const probes = probesOf(queue), tally = [], theirs = new Set(mine.filter((t) => t.kept).map((t) => t.path));
+        const probes = probesOf(queue), theirs = new Set(mine.filter((t) => t.kept).map((t) => t.path));
         // Sent on to another of the app's signed-in pages, or told this one
         // is for someone else: signed in, and no other way changes that
         const told = (r) => r.refused || (r.away && theirs.has(routeFor(r.entry.landed)) && !OTHER_DOOR.test(r.entry.landed) && !STEP.test(r.entry.landed));
-        for (const way of probes.length ? all : []) {
-          if (halted()) return;
+        // The way that opened them last time first (src/signin-ways.mjs)
+        const remembered = probes.length ? await lastWay.first(role).catch(() => null) : null;
+        const probed = await probeWays(probes.length ? all : [], remembered, async (way) => {
+          if (halted()) return null;
           const got = await Promise.all(probes.map((t) => inWay(way, t)));
           for (const [i, r] of got.entries()) wallAt(r, probes[i].path);
           const good = got.filter((r) => r.score === 2 && !(r.said && wall(r.said))).length, knows = got.filter(told).length;
-          tally.push({ way, good: good + knows / 10 });
-          if (good === probes.length || (good + knows === probes.length && (way.inside || good))) break;
-        }
-        order = tally.filter((x) => x.good).sort((a, b) => b.good - a.good || all.indexOf(a.way) - all.indexOf(b.way)).map((x) => x.way);
+          return { good: good + knows / 10, full: good === probes.length || (good + knows === probes.length && (way.inside || good)) };
+        });
+        if (!probed) return;
+        if (probed.remembered === "failed") lastWay.forget(role);
+        order = probed.tally.filter((x) => x.good).sort((a, b) => b.good - a.good || all.indexOf(a.way) - all.indexOf(b.way)).map((x) => x.way);
         works = order.length > 0;
-        if (works) ways.set(role, order.map((w) => w.name));
+        if (works) { ways.set(role, order.map((w) => w.name)); lastWay.learn(role, order[0].name); }
         else order = all.slice(0, 1);
       }
       const one = async () => {
@@ -1006,13 +1036,15 @@ export async function takePictures({ baseUrl, targets, out, root = null, setting
     // only written over that one, never over one saved meanwhile
     const savedText = typeof storageState === "string" && !borrowed.includes(role) ? await readFile(storageState, "utf8").catch(() => null) : null;
     const context = await newContext({ ...(storageState ? { storageState: await savedAt(storageState, baseUrl) } : {}), ...contextOptions(settings) });
-    const idle = [], workers = new Set();
+    const idle = [], workers = new Set(), renewals = [];
     let failure = null, allIn = true;
     const tab = async () => idle.pop() ?? (async () => { const page = await live(context.newPage()); return { page, answered: watchAnswers(page, baseUrl), quiet: watchQuiet(page) }; })();
     try {
       await live(guard(context));
       // A copy of the person's own sign-in: theirs to renew, never ours
-      if (storageState && borrowed.includes(role)) await live(dropRenewals(context));
+      // renewals: those it dropped, so a page taken after one says so
+      // (renewal): the copy's session ran out, and the app asked to renew it
+      if (storageState && borrowed.includes(role)) await live(dropRenewals(context, { dropped: renewals }));
       const mine = targets.filter((t) => t.role === role && !t.sketch);
       // A pattern page waits for an address a pictured page links to: the
       // first one a link gives
@@ -1064,6 +1096,7 @@ export async function takePictures({ baseUrl, targets, out, root = null, setting
             // nothing of the page, and a picture it just took isn't kept
             if (aborted()) { allIn = false; const shot = fileFor(role, target.path, "desktop"); await dropShots(out, { screenshot: shot, parts: { desktop: partsFileOf(shot) } }, null); break; }
             if (dropped.length) entry.dropped = dropped;
+            if (renewals.length) entry.renewal = true;
             if (entry.status !== "captured") allIn = false;
             done.push(entry);
             row.phase("onto the tree");

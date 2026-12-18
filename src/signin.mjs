@@ -27,7 +27,7 @@ import { chmod, mkdir, readdir, readFile, rename, rm, stat, writeFile } from "no
 import { join, resolve } from "node:path";
 import { optionalImport } from "./optional.mjs";
 import { roleLabel, roleUser } from "./journeys.mjs";
-import { STOPPED, look, snapshot, stoppedOn } from "./screen.mjs";
+import { SESSION_WAIT_MS, STOPPED, look, snapshot, stillWaiting, stoppedOn } from "./screen.mjs";
 import { SESSION_DB_WORDS, SESSION_PATHS, elsewhere, looksLikeSession, readSessionDbs } from "./signin-words.mjs";
 import { firstLine } from "./util.mjs";
 import { dropRenewals, guardWrites } from "./guard.mjs";
@@ -46,16 +46,20 @@ export const sessionsDir = (repo) => join(sessionsRoot(), homeName(repo));
 export const profileDir = (repo) => join(sessionsRoot(), ".chrome", homeName(repo));
 
 // Every sign-in saved for this app, as roles: { name, storageState }, and
-// borrowed: true for one taken from the person's own browser
+// borrowed: true for one taken from the person's own browser, dev: true for
+// one the app made through a dev sign-in the person set (src/dev-signin.mjs)
 export async function savedRoles(repo) {
   const dir = sessionsDir(repo);
   const names = await readdir(dir).catch(() => []);
   return names.filter((file) => file.endsWith(".json") && NAME.test(file.slice(0, -5))).sort()
-    .map((file) => ({ name: file.slice(0, -5), storageState: join(dir, file), ...(names.includes(`${file.slice(0, -5)}${BORROWED}`) ? { borrowed: true } : {}) }));
+    .map((file) => ({ name: file.slice(0, -5), storageState: join(dir, file), ...(names.includes(`${file.slice(0, -5)}${BORROWED}`) ? { borrowed: true } : names.includes(`${file.slice(0, -5)}${DEV}`) ? { dev: true } : {}) }));
 }
 
 // ---- This browser's sign-in ----
 const BORROWED = ".borrowed", NO_BORROW = ".no-borrow";
+// Beside a sign-in a dev sign-in made (src/dev-signin.mjs): another one
+// saved in its place takes its mark away
+const DEV = ".dev";
 // When a sign-in the person made was saved, beside it: the live frame puts
 // each one in place once, and a renewal written into the file isn't a new one
 const SINCE = ".since";
@@ -112,6 +116,7 @@ export async function saveBorrowed(repo, who, state) {
   await writeFile(tmp, JSON.stringify(state, null, 2), { mode: 0o600 });
   await rename(tmp, file);
   await rm(join(dir, `${who}${SINCE}`), { force: true });
+  await rm(join(dir, `${who}${DEV}`), { force: true });
   await writeFile(join(dir, `${who}${BORROWED}`), `${new Date().toISOString()}\n`, { mode: 0o600 });
   return file;
 }
@@ -392,7 +397,7 @@ async function windowState(page, context, origin) {
 // closed. Without one, or where it can't be had, a browser is launched for
 // the check and closed after it. signal: on abort the context closes at
 // once and the check ends as one that didn't answer in time (OPENS_LATE)
-export const OPENS_LATE = "didn't answer in time", SAME_SCREEN = "shows what a visitor is shown";
+export const OPENS_LATE = "didn't answer in time", SAME_SCREEN = "shows what a visitor is shown", STILL_WAITING = "was still loading", RAN_OUT = "its session ran out: the app asked to renew it";
 export async function opensWith(chromium, stateFile, hrefs, { renewals = true, settings = {}, kept = [], seen = {}, onTry = () => {}, browser = null, signal = null } = {}) {
   const late = () => !!signal?.aborted;
   if (late()) return false;
@@ -409,19 +414,31 @@ export async function opensWith(chromium, stateFile, hrefs, { renewals = true, s
     context = await (given ?? own).newContext({ storageState: stateFile, ...contextOptions(settings) });
     if (late()) return false;
     await guardWrites(context, { reads: settings.reads ?? [], writeHosts: settings.writeHosts ?? [] }, { blocked: [] });
-    if (!renewals) await dropRenewals(context);
+    const dropped = [];
+    if (!renewals) await dropRenewals(context, { dropped });
     const page = await context.newPage();
     for (const href of hrefs) {
       if (late()) return false;
       const found = await (async () => {
         await page.goto(href, { waitUntil: "domcontentloaded", timeout: 15000 });
         await page.waitForLoadState("networkidle", { timeout: 3000 }).catch(() => {});
-        const s = await snapshot(page);
+        let s = await snapshot(page), screen = await look(page, s);
+        // Still waiting: a while longer, for the page or where it is sent
+        for (const end = Date.now() + SESSION_WAIT_MS; stillWaiting(screen) && !elsewhere(s.url, href) && Date.now() < end && !late();) {
+          await new Promise((done) => setTimeout(done, 400));
+          s = await snapshot(page);
+          screen = await look(page, s);
+        }
         const form = await page.locator("input[type=password]:visible").count().then((n) => n > 0, () => false);
         const away = elsewhere(s.url, href);
         if (away || (s.path !== pathOf(href) && !kept.includes(s.path))) return `sent to ${away?.at ?? s.path}`;
-        const stopped = stoppedOn(s, await look(page, s), s.path) ?? (form ? STOPPED.signin : null);
+        const stopped = stoppedOn(s, screen, s.path) ?? (form ? STOPPED.signin : null);
         if (stopped) return stopped;
+        // The app asked to renew the session, which this browser drops:
+        // the sign-in ran out, whatever it shows while it makes up its mind.
+        // And a wait says nothing of who is in
+        if (dropped.length) return RAN_OUT;
+        if (stillWaiting(screen)) return STILL_WAITING;
         const visitor = seen && Object.hasOwn(seen, pathOf(href)) ? seen[pathOf(href)] : null;
         return visitor && visitor === s.key ? SAME_SCREEN : null;
       })().catch((error) => `didn't load: ${firstLine(error)}`);
@@ -535,6 +552,7 @@ export async function openSignin({ repo, app, who = "member", path = null, also 
     const at = join(dir, `${name}.json`);
     await rename(tmp, at);
     await rm(join(dir, `${name}${BORROWED}`), { force: true });
+    await rm(join(dir, `${name}${DEV}`), { force: true });
     await writeFile(join(dir, `${name}${SINCE}`), `${Date.now().toString(36)}\n`, { mode: 0o600 });
     return at;
   };

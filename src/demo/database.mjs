@@ -22,6 +22,7 @@ import { join, posix } from "node:path";
 import { optionalImport, runQuietly, whyStopped } from "../optional.mjs";
 import { freePort } from "../util.mjs";
 import { DEMO_EMAIL, DEMO_ID, demoId, demoPerson, demoValue, demoWho } from "./account.mjs";
+import { NEON, serveNeon } from "./neon.mjs";
 import { camel, snake } from "./shapes.mjs";
 
 const PAST = "2026-01-01T00:00:00.000Z", FUTURE = "2099-01-01T00:00:00.000Z";
@@ -368,7 +369,7 @@ export async function makeDatabase({ dir, home, ctx, sources, shapes, journeys, 
   if (!whos.length) return null;
   const migrations = await migrationsOf(ctx, found), style = await sessionStyle(ctx, sources);
   const said = [];
-  let driver, url, close, extra = {};
+  let driver, url, close, extra = {}, neon = null;
   if (found.kind === "postgres") {
     const load = (specifier) => optionalImport(specifier);
     const { PGLiteSocketServer } = await load("@electric-sql/pglite-socket");
@@ -381,7 +382,11 @@ export async function makeDatabase({ dir, home, ctx, sources, shapes, journeys, 
     url = `postgresql://postgres:postgres@127.0.0.1:${port}/postgres?sslmode=disable`;
     extra = { PGHOST: "127.0.0.1", PGPORT: String(port), PGUSER: "postgres", PGPASSWORD: "postgres", PGDATABASE: "postgres", PGSSLMODE: "disable" };
     driver = postgresDriver(db);
-    close = async () => { await server.stop().catch(() => {}); await db.close().catch(() => {}); };
+    // Neon's serverless driver speaks HTTP or a WebSocket: an endpoint of
+    // its own on the same database (src/demo/neon.mjs)
+    const pkg = JSON.parse(await ctx.read("package.json").catch(() => null) ?? "{}") ?? {};
+    if (NEON in { ...pkg.dependencies, ...pkg.devDependencies }) neon = await serveNeon(db).catch(() => null);
+    close = async () => { neon?.close(); await server.stop().catch(() => {}); await db.close().catch(() => {}); };
   } else {
     const sqlite = await import("node:sqlite").catch(() => null);
     if (!sqlite?.DatabaseSync) throw new Error("This Node.js has no SQLite of its own (Node 22.13 or later has)");
@@ -402,9 +407,9 @@ export async function makeDatabase({ dir, home, ctx, sources, shapes, journeys, 
     const made = await furnishRows(driver, { whos, shapes, style });
     said.push(...made.said);
     const cookie = (who) => { const me = made.people.get(who.journey); return me && made.sessions ? { style: made.sessions, token: me.token, ...(sessionCookie(made.sessions, me.token, secret) ?? {}) } : null; };
-    return { kind: found.kind, orm: found.orm, tables: migrations.length ? "migrations" : "push", url, env: Object.fromEntries(Object.entries(all).filter(([name, value]) => value === url || name in extra)), people: made.people, rows: made.rows, sessions: made.sessions, cookie, said, close };
+    return { kind: found.kind, orm: found.orm, tables: migrations.length ? "migrations" : "push", url, neon: neon?.url ?? null, env: Object.fromEntries(Object.entries(all).filter(([name, value]) => value === url || name in extra)), people: made.people, rows: made.rows, sessions: made.sessions, cookie, said, close };
   } catch (error) { await close(); throw error; }
 }
 
 // Where the copy's database is said to be in the Dev panel and the log
-export const databaseWords = (made) => (made ? `its own ${made.kind === "postgres" ? "Postgres" : "SQLite"} database, tables from its ${made.tables}, ${made.rows} row${made.rows === 1 ? "" : "s"}${made.sessions ? `, sessions for ${made.sessions}` : ""}${made.said.length ? ` (${made.said.join("; ")})` : ""}` : null);
+export const databaseWords = (made) => (made ? `its own ${made.kind === "postgres" ? "Postgres" : "SQLite"} database${made.neon ? ", reached through a stand-in for Neon’s driver" : ""}, tables from its ${made.tables}, ${made.rows} row${made.rows === 1 ? "" : "s"}${made.sessions ? `, sessions for ${made.sessions}` : ""}${made.said.length ? ` (${made.said.join("; ")})` : ""}` : null);

@@ -42,7 +42,7 @@ test("this browser's sign-in says why it wasn't taken, by the names of what it h
   const written = await a.lines();
   assert.deepEqual(written.map((x) => [x.way, x.state, x.outcome, x.n]), [["browser", "no", "none here", 1], ["browser", "no", "none here", 2], ["browser", "no", "didn't get in", 1]]);
   assert.deepEqual(written[2].pages, [why]);
-  assert.deepEqual(Object.keys(written[2]), ["at", "ms", "who", "way", "state", "outcome", "why", "pages", "n", "app"]);
+  assert.deepEqual(Object.keys(written[2]), ["at", "ms", "who", "way", "state", "outcome", "why", "reason", "pages", "n", "app"]);
   assert.doesNotMatch(await readFile(a.file, "utf8"), /s3cret/);
   const none = await borrow(t, { aim: null });
   await none.offer("session=x");

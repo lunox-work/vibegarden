@@ -3,7 +3,8 @@
 // its session there, and the garden pictures the signed-in pages without
 // asking the person to sign in a second time.
 //
-//   POST /vibegarden/signin/take   { storage, seen, indexedDB, use, again }:
+//   POST /vibegarden/signin/take   { storage, seen, indexedDB, use, again,
+//                                  ended }:
 //                                  storage is the origin's localStorage,
 //                                  indexedDB its sign-in library's own
 //                                  databases (Firebase's), seen the
@@ -18,7 +19,10 @@
 //                                  tried once more. who: another signed-in
 //                                  user than the first (Admin), with use,
 //                                  or once it holds a copy already; left
-//                                  out, the first signed-in user
+//                                  out, the first signed-in user. ended:
+//                                  this browser held a sign-in when it last
+//                                  offered and holds none now; a copy taken
+//                                  from it goes (the person signed out)
 //   POST /vibegarden/signin/drop   { who }: "Don't use it": the copy goes,
 //                                  and no other is taken for this app
 //
@@ -59,6 +63,7 @@ async function opensInBrowser(state, hrefs, settings, { browser = null, ...more 
 }
 // What the log says of a state with nothing that looks like a session
 export const NOTHING_LIKE = "nothing this browser keeps for the app looks like a sign-in";
+export const SIGNED_OUT = "this browser held the sign-in its copy was made of, and holds none now";
 // A check that didn't end in time: said, with Try again, and not held
 // against the sign-in
 export const TAKE_LATE = "That took too long. Try again.";
@@ -105,7 +110,7 @@ export function createTake({ repo, garden, opens = opensInBrowser, opensMs = OPE
   // No who: nothing was found out about anyone's sign-in
   const late = () => no({ retry: true, reason: TAKE_LATE });
 
-  async function take({ storage = {}, seen = [], indexedDB: dbs, use = false, again = false, who = null }, { cookie = "" }) {
+  async function take({ storage = {}, seen = [], indexedDB: dbs, use = false, again = false, who = null, ended = false }, { cookie = "" }) {
     if (who !== null && (typeof who !== "string" || !NAME.test(who))) return { status: 400, body: { ok: false } };
     if (!storage || typeof storage !== "object" || Array.isArray(storage) || !Array.isArray(seen)) return { status: 400, body: { ok: false } };
     const entries = Object.entries(storage);
@@ -115,6 +120,19 @@ export function createTake({ repo, garden, opens = opensInBrowser, opensMs = OPE
     // Another user than the first: asked for by name, or already a copy
     const roles = garden.graph?.roles ?? [], first = roles.find((r) => r.kind !== "context" && r.name !== "guest")?.name;
     const asked = who ?? first, wanted = roles.find((r) => r.name === asked)?.signin !== "ok";
+    // This browser held a sign-in a moment ago and holds none now (ended,
+    // which its page says only then): the person signed out, or let it
+    // end. The copy taken from it goes with it, and its pages are pending
+    // again, until a sign-in is handed over or made
+    if (ended === true && roles.find((r) => r.name === asked)?.borrowed) {
+      const at = await garden.appAddress?.().catch(() => null);
+      const now = at ? borrowedState({ app: at, cookie, seen, storage, indexedDB }) : null;
+      if (now && !looksLikeSession(now) && await dropBorrowed(repo, asked)) {
+        log.say(asked, "browser", "no", "signed out", SIGNED_OUT);
+        await garden.signedIn?.();
+        return no({ who: asked, signedOut: true });
+      }
+    }
     if (use !== true && await borrowOff(repo)) { if (asked && wanted) log.say(asked, "browser", "off", "turned off", "someone chose not to use this browser's sign-in"); return no({ off: true }); }
     if (who && who !== first && use !== true && !roles.find((r) => r.name === who)?.borrowed) return no();
     // The person said this browser's sign-in is another user's: not the

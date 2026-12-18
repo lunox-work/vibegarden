@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { SIGNIN_PATH } from "./signin-words.mjs";
 import { standInServer, watchRequests } from "./stand-in-server.mjs";
 import { MENTIONS } from "./stand-in-transform.mjs";
+import { nextLikeSixteen } from "./util.mjs";
 
 // Middleware that turns a garden's request away to the sign-in page lets it
 // through instead. It may run in a sandbox the stand-in can't reach (Next's
@@ -36,7 +37,7 @@ export async function prepareNext(config, { dir, loader }) {
   if (at) {
     const had = at === "top" ? config.turbopack : config.experimental?.turbo, rules = { ...had?.rules }, turbo = { ...had, rules };
     // 15.6, which came out only as canaries of 16, takes 16's rules
-    if (major >= 16 || (major === 15 && minor >= 6)) {
+    if (nextLikeSixteen([major, minor])) {
       // A rule of the app's own for the same files is left alone
       for (const ext of ["ts", "tsx", "js", "jsx", "mjs"]) rules[`*.${ext}`] ??= { condition: { all: [{ not: "foreign" }, { content: MENTIONS }] }, loaders: [use] };
     } else {

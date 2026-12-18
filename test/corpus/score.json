@@ -1,0 +1,110 @@
+{
+  "version": 1,
+  "apps": 23,
+  "stopped": 6,
+  "controlsFailed": 0,
+  "cells": {
+    "framework × better-auth": {
+      "apps": 1,
+      "users": 0,
+      "got": 0,
+      "ways": {}
+    },
+    "framework × firebase": {
+      "apps": 1,
+      "users": 1,
+      "got": 1,
+      "ways": {
+        "answers": 1
+      }
+    },
+    "framework × own-token": {
+      "apps": 1,
+      "users": 0,
+      "got": 0,
+      "ways": {}
+    },
+    "framework × supabase": {
+      "apps": 1,
+      "users": 1,
+      "got": 0,
+      "ways": {}
+    },
+    "next × authjs": {
+      "apps": 4,
+      "users": 3,
+      "got": 0,
+      "ways": {}
+    },
+    "next × better-auth": {
+      "apps": 2,
+      "users": 1,
+      "got": 0,
+      "ways": {}
+    },
+    "next × clerk": {
+      "apps": 1,
+      "users": 0,
+      "got": 0,
+      "ways": {}
+    },
+    "next × firebase": {
+      "apps": 1,
+      "users": 1,
+      "got": 1,
+      "ways": {
+        "answers": 1
+      }
+    },
+    "next × own-session": {
+      "apps": 1,
+      "users": 1,
+      "got": 0,
+      "ways": {}
+    },
+    "next × supabase": {
+      "apps": 1,
+      "users": 1,
+      "got": 1,
+      "ways": {
+        "copy": 1
+      }
+    },
+    "vite × clerk": {
+      "apps": 1,
+      "users": 1,
+      "got": 0,
+      "ways": {}
+    },
+    "vite × firebase": {
+      "apps": 1,
+      "users": 0,
+      "got": 0,
+      "ways": {}
+    },
+    "vite × own-token": {
+      "apps": 1,
+      "users": 0,
+      "got": 0,
+      "ways": {}
+    },
+    "vite × supabase": {
+      "apps": 6,
+      "users": 10,
+      "got": 8,
+      "ways": {
+        "answers": 7,
+        "inside": 1
+      }
+    }
+  },
+  "reasons": {
+    "blank": 2,
+    "needs-dev-server": 9,
+    "no-install": 1,
+    "no-start": 3,
+    "not-found": 1,
+    "sent-away": 4,
+    "timed-out": 2
+  }
+}

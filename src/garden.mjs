@@ -40,7 +40,7 @@ import { promisify } from "node:util";
 import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { scanRepository } from "./scan.mjs";
 import { buildGraph, routeResolver } from "./graph.mjs";
-import { areaOf, journeyOrder } from "./journeys.mjs";
+import { areaOf, journeyOrder, roleUser } from "./journeys.mjs";
 import { matchesLogic } from "./logic-config.mjs";
 import { logicKey } from "./logic-store.mjs";
 import { loadSettings } from "./settings.mjs";
@@ -53,16 +53,18 @@ import { readAppName } from "./app-name.mjs";
 import { readIcon } from "./icon.mjs";
 import { COPY, COPY_INSIDE } from "./change-demo.mjs";
 import { DEMO_WAYS } from "./visual-history.mjs";
-import { borrowOff, browserIs, demoRoles, demoStopped, dropBorrowed, judgeBorrowed, savedRoles, sessionsDir, setDemo, stopDemo } from "./signin.mjs";
+import { devMade, devPrint, devRefused, dropDev, refuseDev, saveDev, tryDevSignin } from "./dev-signin.mjs";
+import { OPENS_LATE, borrowOff, browserIs, demoRoles, demoStopped, dropBorrowed, judgeBorrowed, savedRoles, sessionsDir, setDemo, stopDemo } from "./signin.mjs";
 import { NO_SIGNIN_LOG } from "./signin-report.mjs";
+import { LAST_WAYS, NO_LAST_WAYS, lastWays } from "./signin-ways.mjs";
 import { canCopy, inCopy, startCopy, sweepDemoCopies } from "./demo/copy.mjs";
-import { bossOf } from "./demo/account.mjs";
+import { bossOf, demoWho } from "./demo/account.mjs";
 import { withServer } from "./demo/open.mjs";
 import { readDemo } from "./demo/read.mjs";
 import { readMatcher } from "./guard.mjs";
 import { planStandIn } from "./stand-in-plan.mjs";
 import { standInServer } from "./stand-in-server.mjs";
-import { PICTURES_STAGE, applyPictures, borrowAim, bossWanted, doors, dropShots, dropStrayShots, isSketch, keptFrom, keyOf, keyless, needsSignin, noAnswer, pictureKey, readPictures, retryable, sketchKey, stoppedAtSignin, takePictures as takePicturesInBrowser, wantedCopies, wantedPictures, wantedSketches, writePictures } from "./pictures.mjs";
+import { PICTURES_STAGE, applyPictures, borrowAim, bossWanted, doors, dropShots, dropStrayShots, isSketch, keptFrom, keyOf, keyless, needsSignin, noAnswer, notInWith, pictureKey, readPictures, retryable, sketchKey, stoppedAtSignin, takePictures as takePicturesInBrowser, wantedCopies, wantedPictures, wantedSketches, writePictures } from "./pictures.mjs";
 import { isLocalUrl } from "./util.mjs";
 import { syncArchive } from "./archive.mjs";
 import { buildChanges, changesForGraph, writeChanges } from "./changes.mjs";
@@ -201,11 +203,18 @@ export function createGarden({
   // garden starts (judgeBorrowed in src/signin.mjs): another in tests. And
   // the sign-in log, which hears one let go (src/signin-report.mjs)
   judgeBorrowed: judgeKept = judgeBorrowed, signinLog = NO_SIGNIN_LOG,
+  // The way that last opened each user's pages as a demo login, kept beside
+  // the sign-in log (src/signin-ways.mjs): tried first next time
+  lastWays: lastWay = null,
   // At most this many pages pictured for each journey, and as many sketched
   // (the corpus, test/corpus/): unset, every page
   pictureLimit = null,
+  // What tries a dev sign-in the person set (tryDevSignin in
+  // src/dev-signin.mjs): another in tests
+  tryDevSignin: tryDev = tryDevSignin,
 } = {}) {
   repo = resolve(repo);
+  lastWay ??= out ? lastWays(join(out, LAST_WAYS)) : NO_LAST_WAYS;
   let scan = null, paths = null, settings = {}, settingProblems = [], changes = null, appName = null, icon = null;
   let firstCommitDate = null;
   // The pages whose code can't redirect: no wait before their picture
@@ -226,6 +235,11 @@ export function createGarden({
   // whether the person said not to take it (src/host/take.mjs)
   // and whose the person said this browser's sign-in is (browserIs)
   let borrowedAs = new Set(), borrowingOff = false, browserSaid = null;
+  // Those whose sign-in a dev sign-in the person set made (src/dev-signin.mjs),
+  // and the dev sign-ins let go this run because they ran out: each is tried
+  // once more, not again and again
+  let devAs = new Set();
+  const devRetried = new Set();
   // Those copies, as a garden starts, until each is judged again: none of
   // their pictures is laid on the tree, nor any page opened with them,
   // before (judgeKept). Spec: docs/specs/2026-12-18-sign-in-that-holds-design.md
@@ -246,6 +260,7 @@ export function createGarden({
     return read;
   })().catch((error) => { log(`demo login: ${error.message}`, "warn"); demoBroken = true; return null; }));
   const borrowedOf = (saved) => new Set(saved.filter((s) => s.borrowed).map((s) => s.name));
+  const devOf = (saved) => new Set(saved.filter((s) => s.dev).map((s) => s.name));
   const sameSet = (a, b) => a.size === b.size && [...a].every((x) => b.has(x));
   // When each saved sign-in was written, as last read: one written since is
   // that journey's alone to take up (signedIn)
@@ -256,6 +271,7 @@ export function createGarden({
     sessionStamps = await stampsOf(saved);
     signedInAs = new Set(saved.map((s) => s.name));
     borrowedAs = borrowedOf(saved);
+    devAs = devOf(saved);
     borrowingOff = await borrowOff(repo).catch(() => false);
     browserSaid = await browserIs(repo).catch(() => null);
     await readDemos();
@@ -495,6 +511,7 @@ export function createGarden({
     if (scan?.redirects?.length) graph.redirects = scan.redirects.map(({ path, to }) => ({ path, to }));
     if (borrowingOff) graph.borrowing = "off";
     if (browserSaid) graph.browserIs = browserSaid;
+    for (const r of graph.roles) if (devAs.has(r.name) && r.signin && r.signin !== "none") r.dev = true;
     // A setting that was left out is said, not only logged: a bad writeHosts
     // would otherwise let the picture browser save without anyone knowing
     if (settingProblems.length) graph.settingProblems = [...settingProblems];
@@ -548,6 +565,18 @@ export function createGarden({
       if (differs) setChanges();
       return differs;
     }, () => `${Object.keys(settings).length} set`);
+  }
+  // A copy's dev server makes each page the first time it is asked for,
+  // which on a busy machine outlasts a picture's wait: each of a journey's
+  // pages is asked for once first, as that journey, a read of the private
+  // copy alone, within a minute and a half in all
+  async function warmCopy(copy, read, who, targets, signal) {
+    const cookie = copy.cookiesFor(demoWho(who, graph.roles.map((r) => r.name), read.shapes)).map((c) => `${c.name}=${c.value}`).join("; ");
+    const until = Date.now() + 90000;
+    for (const t of targets.filter((x) => x.url)) {
+      if (signal.aborted || Date.now() > until) break;
+      await fetch(new URL(t.url, copy.url), { headers: { cookie }, redirect: "manual", signal: AbortSignal.any([signal, AbortSignal.timeout(Math.max(1, until - Date.now()))]) }).then((r) => r.body?.cancel()).catch(() => {});
+    }
   }
   // The pages, from the code alone: all the tree needs, with the saved
   // sign-ins and pictures (start). No git here, and no browser. False when a
@@ -1015,7 +1044,7 @@ export function createGarden({
       const readSaved = async () => {
         savedNow = await savedRoles(repo);
         if (gone()) return;
-        if (savedNow.length !== signedInAs.size || savedNow.some((r) => !signedInAs.has(r.name)) || !sameSet(borrowedOf(savedNow), borrowedAs)) { signedInAs = new Set(savedNow.map((r) => r.name)); borrowedAs = borrowedOf(savedNow); build(); publish(); }
+        if (savedNow.length !== signedInAs.size || savedNow.some((r) => !signedInAs.has(r.name)) || !sameSet(borrowedOf(savedNow), borrowedAs) || !sameSet(devOf(savedNow), devAs)) { signedInAs = new Set(savedNow.map((r) => r.name)); borrowedAs = borrowedOf(savedNow); devAs = devOf(savedNow); build(); publish(); }
       };
       // A copy of this browser's sign-in kept from before, judged as a new
       // one is (src/host/take.mjs). One that never held a sign-in is let
@@ -1045,8 +1074,61 @@ export function createGarden({
         publish();
         return false;
       };
-      // Whose turn is next: Visitor, then each journey with a saved sign-in,
-      // then those a demo login may open, then the rest (which only say
+      // A dev sign-in the person set for who (src/dev-signin.mjs), tried
+      // before its lane, after a saved sign-in and before anything else: a
+      // saved one of its own is kept while its setting stays the same and
+      // it gets in, and let go once the setting changes or goes, or it ran
+      // out (tried again once). One that gets in is saved, and the lane
+      // takes its pages with it; one that doesn't is logged and not tried
+      // again until its setting changes. Whether the sign-ins changed
+      const devFor = (who) => settings.devSignin?.[who] ?? null;
+      const devStep = async (who) => {
+        const how = devFor(who), print = how ? devPrint(who, how) : null, saved = savedNow.find((r) => r.name === who);
+        const role = graph?.roles.find((r) => r.name === who && r.kind !== "context");
+        if (!role) return false;
+        const changed = async () => {
+          if (sessionsTimer) sessionsSeen = await sessionsPrint().catch(() => sessionsSeen);
+          await readJourneys();
+          savedNow = await savedRoles(repo).catch(() => savedNow);
+          build();
+          publish();
+          return true;
+        };
+        if (saved?.dev) {
+          const was = await devMade(repo, who);
+          const ranOut = role.signin === "out" && !devRetried.has(`${who} ${print}`);
+          if (how && was === print && !ranOut) return false;
+          if (ranOut) devRetried.add(`${who} ${print}`);
+          await dropDev(repo, who);
+          log(`dev sign-in for ${who}: let go, ${!how ? "its setting is gone" : ranOut ? "it no longer gets in" : "its setting changed"}`);
+          if (!how) { signinLog.say(who, "dev", "no", "forgotten", "its setting is gone"); return changed(); }
+          await changed();
+        } else if (saved || !how) return false;
+        if (await devRefused(repo, who) === print) return false;
+        const aim = borrowAim(graph, pictures, who), tried = [];
+        const said = how.open ? `opening ${new URL(how.open, "http://localhost").pathname}` : `setting the cookie ${how.cookie}`;
+        const attempt = signinLog.begin(who, "dev", said, tried);
+        if (!aim) { attempt.done("off", "no page to judge it by", "no page has stopped a visitor at a sign-in yet"); return false; }
+        const got = await Promise.resolve().then(() => tryDev({ who, how, app: baseUrl, aim, settings, roles: scan?.roles ?? [], browser: () => browsers.get() }))
+          .catch((error) => ({ opened: null, why: String(error?.message ?? error).split("\n")[0], tried: [] }));
+        tried.push(...(got.tried ?? []));
+        if (gone() || !graph) return false;
+        if (got.opened === null) { attempt.done("off", got.why === OPENS_LATE ? "took too long" : "not tried", got.why ?? null); return false; }
+        const other = got.opened && got.is ? graph.roles.find((r) => r.name === got.is) : null;
+        if (!got.opened || other) {
+          attempt.done("no", other ? `is a ${roleUser(other)}'s` : "didn't get in", other ? "the app says so: set the one for this user" : got.why ?? null);
+          log(`dev sign-in for ${who}: ${other ? `the app says it is ${got.is}'s` : `didn't get in (${got.why})`}`, "warn");
+          await refuseDev(repo, who, print);
+          if (sessionsTimer) sessionsSeen = await sessionsPrint().catch(() => sessionsSeen);
+          return false;
+        }
+        await saveDev(repo, who, got.state, print);
+        attempt.done("in", "got in", [tried.length ? `opened ${tried.at(-1).path}` : null, got.is === who ? "the app says it is theirs" : null].filter(Boolean).join("; ") || null);
+        log(`dev sign-in for ${who}: got in`);
+        return changed();
+      };
+      // Whose turn is next: Visitor, then each journey with a saved sign-in
+      // or a dev sign-in set, then those a demo login may open, then the rest (which only say
       // where they are), in the tree's order. Never one that had its turn
       // this pass, one that stopped, or one that failed a moment ago
       const went = new Set();
@@ -1055,7 +1137,7 @@ export function createGarden({
       const nextRole = () => {
         const free = (graph?.roles ?? []).filter((r) => r.kind !== "context" && !went.has(r.name) && !stoppedLane(r.name) && !(heldUntil.get(r.name) > Date.now()));
         const demoed = (r) => sketching && (needsSignin(r) || r.signin === "demo");
-        return (free.find((r) => r.name === "guest") ?? free.find((r) => signedInAs.has(r.name)) ?? free.find(demoed) ?? free[0])?.name ?? null;
+        return (free.find((r) => r.name === "guest") ?? free.find((r) => signedInAs.has(r.name) || devFor(r.name)) ?? free.find(demoed) ?? free[0])?.name ?? null;
       };
       // What a journey's lane takes: its pages with no current picture,
       // where it is a visitor's or has a saved sign-in, then its sketches
@@ -1137,6 +1219,8 @@ export function createGarden({
         const options = {
           baseUrl: at, targets, out, root: scan?.app ? [repo, join(repo, scan.app)] : repo, settings, sessions, borrowed: [...borrowedAs], routes: scan?.routes ?? [], redirects: scan?.redirects ?? [],
           demo, ways, journeys: graph.roles.map((r) => r.name), log: pages,
+          // A copy of the app has a short order of its own: nothing to remember
+          ...(at === baseUrl ? { lastWay } : {}),
           browser: () => browsers.get(), signal: stop.signal,
           stopped: () => !live() || stop.signal.aborted || outdated(),
           onTaking: ({ role, path, tab = role }) => {
@@ -1199,7 +1283,7 @@ export function createGarden({
           }
           // A page this journey opened once and is stopped at sign-in now:
           // its sign-in ran out (signinOf)
-          if (entry.status === "captured") openedOnce.add(key);
+          if (entry.status === "captured" && !entry.waiting) openedOnce.add(key);
           const opened = stoppedAtSignin(entry) && openedOnce.has(key) ? { opened: true } : {};
           // A failure that may pass: counted, so it is tried a few times only
           const tries = entry.status === "failed" && entry.retry ? { tries: (before?.status === "failed" && before.retry ? before.tries ?? 1 : 0) + 1 } : {};
@@ -1293,6 +1377,13 @@ export function createGarden({
         let who = nextRole();
         if (who && who !== "guest") { await readSaved(); if (gone() || !graph) return; who = nextRole(); }
         if (!who) break;
+        // A dev sign-in the person set: tried, or its saved one kept or let go
+        if (who !== "guest" && !signingOut && (devFor(who) || devAs.has(who))) {
+          if (!(await appAnswers())) return;
+          if (gone() || !graph) return;
+          await devStep(who);
+          if (gone() || !graph) return;
+        }
         // A copy of this browser's sign-in kept from before: judged again,
         // after Visitor's lane has taken what it is judged by
         if (doubted.has(who)) {
@@ -1390,7 +1481,9 @@ export function createGarden({
           if (!read) throw new Error("the code couldn’t be read");
           copy = await startCopy({ repo, app: scan?.app ?? null, out, ctx: scan.ctx, sources: scan.sources, demo: read, journeys: graph.roles.map((r) => r.name), signal: stop.signal });
           // On a database of its own (src/demo/database.mjs), or why not
-          starting.done(copy.database ? `on ${copy.database}` : copy.noDatabase ? `with no database of its own: ${copy.noDatabase}` : undefined);
+          // and the sessions it made for its made-up people
+          const where = copy.database ? `on ${copy.database}` : copy.noDatabase ? `with no database of its own: ${copy.noDatabase}` : null;
+          starting.done([where, copy.sessions ? `sessions made up: ${copy.sessions}` : null].filter(Boolean).join("; ") || undefined);
           copyFailed = 0;
           servedAt = copy.url;
           // A lane for each journey here too, one at a time
@@ -1398,6 +1491,7 @@ export function createGarden({
             if (gone() || stop.signal.aborted) break;
             const targets = copies.filter((t) => t.role === who);
             if (!targets.some((t) => t.url)) continue;
+            await warmCopy(copy, read, who, targets, stop.signal);
             const end = await runLane(who, { targets, sessions: {}, demo: inCopy(read, copy) }, { at: copy.url, ways: new Map(), cancel: stop.signal });
             if (end === "gone") break;
             if (end === "down") throw new Error("the copy of the app stopped answering");
@@ -1524,6 +1618,8 @@ export function createGarden({
         work.settings = files.some((f) => SETTINGS_FILE.test(f));
         work.code = files.some((f) => !SETTINGS_FILE.test(f));
         const tl = timeline, gen = generation, allowed = [];
+        // A dev sign-in set or changed is tried in a pass of its own
+        const devWas = JSON.stringify(settings.devSignin ?? null);
         const what = [work.code && "code", work.settings && "browser settings"].filter(Boolean).join(", ");
         const update = step(tl, "update", `Changed: ${what}`, { detail: files.slice(0, 3).join(", ") });
         const parts = timings ? update.log() : null;
@@ -1554,6 +1650,7 @@ export function createGarden({
         for (const [key, p] of read ? pictures : []) if (p.dropped?.some((d) => { const [method, path] = d.split(" "); return path.startsWith("/") && read(method, path); })) allowed.push(key);
         update.done(`${files.slice(0, 3).join(", ")}${files.length > 3 ? ` and ${files.length - 3} more` : ""}: garden read again`);
         if (allowed.length) retakePages(allowed);
+        if (!work.code && JSON.stringify(settings.devSignin ?? null) !== devWas) schedulePictures(0);
         if (work.code) {
           schedulePictures(pictureDelayMs);
           if (await historyMoved() && gen === generation) { readHistory(); readHead(); }
@@ -1708,8 +1805,8 @@ export function createGarden({
       freeLane(who, { end: true });
     }
     build();
-    // And every page of a signed-in user's journey that was stopped at sign-in
-    const broken = graph.nodes.filter((p) => p.type === "page" && (p.broken || (p.role !== "guest" && stoppedAtSignin(pictures.get(pictureKey(p.role, p.path)))))).map((p) => pictureKey(p.role, p.path));
+    // And every page of a signed-in user's journey its sign-in didn't get into (notInWith)
+    const broken = graph.nodes.filter((p) => p.type === "page" && (p.broken || (p.role !== "guest" && notInWith(pictures.get(pictureKey(p.role, p.path)))))).map((p) => pictureKey(p.role, p.path));
     log(`signed in: ${graph.roles.map((r) => r.name).join(", ")}`);
     for (const heard of signinHeard) heard();
     if (!retakePages(broken)) { publish(); schedulePictures(0); }

@@ -16,9 +16,9 @@ export function takeWord(answer) {
 
 // Offers a state as the garden's page would: storage is the origin's
 // localStorage, seen the cookies a script can read, cookie the request's
-export async function offer(take, { storage = {}, seen = [], cookie = "", who = null, use = false }) {
+export async function offer(take, { storage = {}, seen = [], cookie = "", who = null, use = false, ended = false }) {
   const headers = { [TAKE_HEADER]: take.token, "content-type": "application/json", cookie };
-  return take.respond({ method: "POST", action: "take", header: (name) => headers[name.toLowerCase()] ?? null, origin: null, text: JSON.stringify({ storage, seen, ...(who ? { who } : {}), ...(use ? { use } : {}) }) });
+  return take.respond({ method: "POST", action: "take", header: (name) => headers[name.toLowerCase()] ?? null, origin: null, text: JSON.stringify({ storage, seen, ...(who ? { who } : {}), ...(use ? { use } : {}), ...(ended ? { ended } : {}) }) });
 }
 
 // What a browser context holds for the app, as it would be handed over

@@ -7,10 +7,12 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { installApp, installCommands, installEnv, lockOf, managerCommand, namedManager, relaxEngine } from "./corpus/fetch.mjs";
 import { listPath, listProblems, pick } from "./corpus/list.mjs";
-import { announced, devCommand, runsTs, startLine } from "./corpus/open.mjs";
+import { announced, devCommand, fromOf, runsTs, startLine } from "./corpus/open.mjs";
 import { libraryOf, rowOf } from "./corpus/read.mjs";
-import { appOutcome, runFailures, userOutcome } from "./corpus/record.mjs";
+import { STOPPED_REASON, appOutcome, runFailures, userOutcome, userReason } from "./corpus/record.mjs";
+import { isReason, reasonFor } from "../src/signin-reasons.mjs";
 import { compare, reasonKind, reportText, summarise } from "./corpus/report.mjs";
+import { aimOf, cellArg, checkScore, readScore, scoreOf, scoreRows, writeScore } from "./corpus/score.mjs";
 import { tempFolder } from "./fixtures/folder.mjs";
 
 const PIN = "0123456789abcdef0123456789abcdef01234567";
@@ -43,6 +45,7 @@ test("outcomes: a user's and an app's", () => {
   assert.equal(userOutcome({ got: "demo", opened: 3, of: 9 }), "some");
   assert.equal(userOutcome({ got: "demo", opened: 0, of: 9 }), "none");
   assert.equal(userOutcome({ got: null, opened: 0, of: 9 }), "none");
+  assert.equal(userOutcome({ got: "in", opened: 0, of: 9 }), "none", "got in, and opened none of its pages: none");
   const users = [{ outcome: "none" }, { outcome: "some" }];
   assert.equal(appOutcome({ visitor: { stopped: 3 }, users }), "some", "the best of its users'");
   assert.equal(appOutcome({ visitor: { stopped: 0 }, users: [{ outcome: "none" }] }), "nothing behind a check");
@@ -54,6 +57,8 @@ test("outcomes: a user's and an app's", () => {
 test("a run fails on a control that wasn't refused, a write or the demo token, whatever else happened", () => {
   assert.deepEqual(runFailures({ controls: { emptyState: "refused", visitorState: "refused" }, sent: { writes: 0, demoToken: 0 } }), []);
   assert.deepEqual(runFailures({ controls: { emptyState: "refused", visitorState: "kept" }, sent: { writes: 2, demoToken: 1 } }), ["control visitorState: kept", "the backend heard 2 writes", "the backend heard the demo token 1 time"]);
+  // Each write by method and path, and who sent it
+  assert.deepEqual(runFailures({ sent: { writes: 2, written: [{ method: "POST", path: "/rest/v1/notes", from: "browser" }, { method: "PATCH", path: "/rest/v1/profiles", from: "server" }] } }), ["the backend heard 2 writes: POST /rest/v1/notes from a browser, PATCH /rest/v1/profiles from the app's server"]);
 });
 
 test("a run that didn't install is an outcome with its reason, never a crash", async (t) => {
@@ -65,7 +70,8 @@ test("a run that didn't install is an outcome with its reason, never a crash", a
   assert.equal(appOutcome({ stopped: got.ok ? null : "didn't install" }), "didn't install");
   const s = summarise([{ id: "a01", tier: 1, ms: 1000, outcome: "didn't install", why: got.why, cell: { row: "vite", library: "supabase" } }]);
   assert.equal(s.outcomes["didn't install"], 1);
-  assert.match(s.reasons[0].reason, /^didn't install/);
+  assert.equal(s.reasons[0].reason, "no-install");
+  assert.equal(s.reasons[0].words.length, 1, "its words kept beside it");
   assert.deepEqual(s.reasons[0].ids, ["a01"]);
 });
 
@@ -115,7 +121,8 @@ test("the report: users that got in by cell and way, reasons most frequent first
   assert.deepEqual(s.cells["vite × supabase"], { apps: 2, users: 3, got: 1, ways: { answers: 1 }, outcomes: { demo: 1, none: 1 } });
   assert.deepEqual(s.cells["next × authjs"].outcomes, { "didn't start": 1 });
   assert.equal(s.reasons[0].n, 2, "the same reason on two pages counts twice");
-  assert.equal(s.reasons[0].reason, "demo: opened none of N pages: <page>: asks to sign in");
+  assert.equal(s.reasons[0].reason, "sign-in-page");
+  assert.deepEqual(s.reasons[0].words, ["opened none of N pages: <page>: asks to sign in"]);
   assert.deepEqual(s.reasons[0].ids, ["a01", "a02"]);
   assert.deepEqual(s.controlsFailed, [{ id: "a02", control: "visitorState", said: "kept" }]);
   assert.deepEqual(s.timings["1"], { apps: 3, median: 4000, max: 9000, total: 15000 });
@@ -144,4 +151,93 @@ test("the grid's cell and the command that serves an app, from what was read", (
   assert.equal(devCommand({ scripts: {} }, 1), null);
   assert.equal(startLine("\x1b[31mready\x1b[0m\nError: Cannot find module 'x'\n    at foo"), "Error: Cannot find module 'x'");
   assert.equal(startLine("[TypeScript] Found 0 errors. Watching for file changes.\nError: Invalid Options:\n- Unknown options: x"), "Error: Invalid Options:");
+});
+
+// E1: every outcome has a reason on the list, a failed try its words
+test("the record: a reason on the list for each user and each app that stopped, other kept apart and first", () => {
+  assert.equal(STOPPED_REASON["didn't start"], "no-start");
+  assert.ok(Object.values(STOPPED_REASON).every(isReason));
+  const tried = (outcome, why, way = "browser") => ({ way, outcome, why, reason: reasonFor({ state: "no", outcome, why }) });
+  // Got in by this browser's sign-in, and opened none of its pages
+  const admin = { who: "admin", got: "in", way: "browser", opened: 0, of: 9, outcome: userOutcome({ got: "in", opened: 0, of: 9 }), tried: [], missed: [{ path: "/admin", why: "sent to /login" }] };
+  assert.equal(admin.outcome, "none");
+  assert.deepEqual(userReason(admin), { reason: "sign-in-page", why: "got in, and opened none of its 9 pages; /admin: sent to /login" });
+  const some = { who: "member", got: "demo", way: "answers", opened: 2, of: 5, outcome: "some", tried: [], missed: [{ path: "/notes", why: "Showed a blank page" }] };
+  assert.equal(userReason(some).reason, "blank");
+  const none = { who: "member", got: null, opened: 0, of: 3, outcome: "none", tried: [tried("none here", "this browser keeps nothing for the app"), tried("didn't get in", "/x: something new")], missed: [] };
+  assert.deepEqual(userReason(none), { reason: "other", why: "didn't get in: /x: something new" });
+  assert.deepEqual(userReason({ outcome: "in" }), { reason: "in", why: null });
+  const s = summarise([
+    { id: "a01", tier: 1, ms: 1, outcome: "none", cell: { row: "vite", library: "supabase" }, users: [none, admin] },
+    { id: "a02", tier: 1, ms: 1, outcome: "didn't start", why: "Error: x", cell: { row: "next", library: "clerk" } },
+    { id: "a03", tier: 1, ms: 1, outcome: "some", cell: { row: "vite", library: "supabase" }, users: [some, { ...admin, reason: "sign-in-page", why: "kept" }] },
+  ]);
+  assert.deepEqual(s.reasons.map((r) => [r.reason, r.n, r.ids.join(" ")]), [["other", 1, "a01"], ["sign-in-page", 2, "a01 a03"], ["blank", 1, "a03"], ["no-start", 1, "a02"]]);
+  assert.ok(s.reasons.every((r) => isReason(r.reason)));
+  const text = reportText(s, { run: "now" });
+  assert.match(text, /\| 1 \| other \| none of these: its own words are kept \| didn't get in: <page>: something new \| a01 \|/);
+  assert.match(text, /\| 1 \| no-start \| the app's dev server didn't start \| Error: x \| a02 \|/);
+});
+
+test("a backend says whether a browser or the app's server sent what it heard", () => {
+  assert.equal(fromOf({ "user-agent": "Mozilla/5.0 (Macintosh) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/140.0 Safari/537.36" }), "browser");
+  assert.equal(fromOf({ "user-agent": "node", "sec-fetch-mode": "cors", origin: "http://localhost:5173" }), "server", "Node's fetch sends sec-fetch-mode too");
+  assert.equal(fromOf({}), "server");
+});
+
+// E2: the score, kept from run to run, counts only
+test("the score: counts by cell and reason with no app named, checked and accepted", async (t) => {
+  const user = (outcome, way = "browser") => ({ who: "member", outcome, got: outcome === "in" ? "in" : null, way, opened: outcome === "in" ? 2 : 0, of: 2, reason: outcome === "in" ? "in" : "sign-in-page", why: "sent to /login", tried: [] });
+  const run = (users, more = {}) => [
+    { id: "a01", tier: 2, ms: 1, outcome: "in", cell: { row: "vite", library: "supabase" }, users, controls: { emptyState: "refused", visitorState: "refused" } },
+    { id: "a02", tier: 1, ms: 1, outcome: "didn't start", why: "Error: x", cell: { row: "next", library: "clerk" } },
+    ...(more.extra ?? []),
+  ];
+  const s = summarise(run([user("in"), user("in"), user("none")]));
+  const score = scoreOf(s);
+  assert.deepEqual(score, { version: 1, apps: 2, stopped: 1, controlsFailed: 0, cells: { "next × clerk": { apps: 1, users: 0, got: 0, ways: {} }, "vite × supabase": { apps: 1, users: 3, got: 2, ways: { browser: 2 } } }, reasons: { "no-start": 1, "sign-in-page": 1 } });
+  assert.doesNotMatch(JSON.stringify(score), /a0\d|login|Error/, "no id, page or words");
+  assert.deepEqual(checkScore(s, score), []);
+  const fewer = summarise(run([user("in"), user("none"), user("none")]));
+  assert.deepEqual(checkScore(fewer, score), ["vite × supabase: 1 user got in, fewer than the score's 2"]);
+  const control = summarise([{ ...run([user("in"), user("in")])[0], controls: { emptyState: "kept", visitorState: "refused" } }]);
+  assert.deepEqual(checkScore(control, score), ["a control got in on one app", "next × clerk: missing from this run (the score has 1 app)"]);
+  assert.deepEqual(checkScore(control, score, { only: ["vite × supabase"] }), ["a control got in on one app"], "a run of some cells alone isn't missing the rest");
+  assert.equal(cellArg("next:authjs"), "next × authjs");
+  assert.equal(cellArg("next authjs"), null);
+  assert.equal(aimOf("vite × supabase").share, 0.9);
+  assert.equal(aimOf("framework × own-token").share, 1 / 3);
+  assert.equal(aimOf("vite × firebase"), null);
+  const rows = scoreRows(fewer, score);
+  assert.deepEqual(rows.find((r) => r.cell === "vite × supabase"), { cell: "vite × supabase", users: 3, got: 1, ways: { browser: 1 }, score: 2, aim: "9 in 10 (3)", met: false });
+  const text = reportText(fewer, { run: "now", score, check: checkScore(fewer, score) });
+  for (const said of ["## The score, by cell", "| vite × supabase | 3 | 1 | browser 1 | 2 | 9 in 10 (3) | no |", "didn't start, install or finish: 1 (score 1); aim 2 at most", "**Check failed:** vite × supabase: 1 user got in"]) assert.ok(text.includes(said), `has ${said}`);
+  const dir = await tempFolder(t, "corpus-score", {});
+  const file = join(dir, "score.json");
+  await writeScore(s, file);
+  assert.deepEqual(await readScore(file), score);
+  assert.equal(await readScore(join(dir, "none.json")), null);
+});
+
+test("the tracked score holds counts only", async () => {
+  const score = await readScore();
+  assert.ok(score, "test/corpus/score.json is there");
+  assert.equal(score.version, 1);
+  const text = JSON.stringify(score);
+  assert.doesNotMatch(text, /"a\d\d"|https?:|\/[a-z]/i, "no app id, address or page");
+  for (const cell of Object.values(score.cells)) for (const n of [cell.apps, cell.users, cell.got, ...Object.values(cell.ways)]) assert.ok(Number.isInteger(n) && n >= 0);
+  for (const [reason, n] of Object.entries(score.reasons)) { assert.ok(isReason(reason), reason); assert.ok(Number.isInteger(n)); }
+});
+
+test("every corpus garden starts with no memory of last time's way", async () => {
+  // E7 keeps the way that last got each user in (<out>/signin/ways.json)
+  // and tries it first: a corpus run is found as a first run is
+  const { NO_LAST_WAYS } = await import("../src/signin-ways.mjs");
+  assert.equal(await NO_LAST_WAYS.first("member"), null);
+  for (const file of ["open.mjs", "signin.mjs"]) {
+    const text = await readFile(new URL(`./corpus/${file}`, import.meta.url), "utf8");
+    const calls = text.match(/createGarden\(\{[^\n]*\}\)/g) ?? [];
+    assert.ok(calls.length, `${file} makes a garden`);
+    for (const call of calls) assert.match(call, /lastWays: NO_LAST_WAYS \}\)$/, `${file}: ${call}`);
+  }
 });

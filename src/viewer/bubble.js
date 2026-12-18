@@ -206,10 +206,15 @@ h2{margin:0 6px 2px;font-weight:400;font-size:19px;line-height:1.2}
     const print = async () => { const { storage, seen } = kept(); return JSON.stringify([Object.entries(storage).filter(([k, v]) => named(k, v)).sort(), seen.filter((n) => named(n)).sort(), await dbs()]); };
     let busy = false, queued = false, waits = 0, waiting = null, at = 0, last = null;
     print().then((p) => { last ??= p; });
+    // Whether this browser held a sign-in at each journey's last offer: one
+    // that did and holds none now was signed out here (ended)
+    const held = new Map();
     async function offer(take, who) {
       try {
-        const found = await dbs();
-        const r = await fetch(new URL(take.url + "take", location.origin), { method: "POST", headers: { "content-type": "application/json", [take.header]: take.token }, body: JSON.stringify({ ...kept(), ...(found.length ? { indexedDB: found } : {}), ...(who ? { who } : {}) }) });
+        const found = await dbs(), now = kept(), holds = found.length > 0 || Object.entries(now.storage).some(([k, v]) => named(k, v)) || now.seen.some((n) => named(n));
+        const ended = held.get(who ?? "") === true && !holds;
+        held.set(who ?? "", holds);
+        const r = await fetch(new URL(take.url + "take", location.origin), { method: "POST", headers: { "content-type": "application/json", [take.header]: take.token }, body: JSON.stringify({ ...now, ...(found.length ? { indexedDB: found } : {}), ...(who ? { who } : {}), ...(ended ? { ended: true } : {}) }) });
         return r.status === 409 ? "busy" : r.ok;
       } catch { return false; }
     }
