@@ -1,6 +1,6 @@
 # A sign-in that holds
 
-Status: plan, 18 December 2026. A, B, C, D1, D2 and D4 are built; D3 is being finished. E added 19 December, not built.
+Status: plan, 18 December 2026. A, B, C, D1, D2 and D4 are built; D3 is being finished. E added 19 December; of it, E7 is built.
 
 The aim: a garden gets into an app's signed-in pages without a person wherever that can be done honestly, says truthfully when it didn't, and leaves a record of why. Today each way in exists ([sign-in rules](../sign-in-rules.md), [demo login](2026-12-17-demo-login-design.md), [lunox tab](2026-12-17-lunox-tab-design.md)), but nothing measures how often they work on real apps, a failure leaves no trace, and one check was found saying "got in" for a browser that held no sign-in.
 
@@ -349,6 +349,12 @@ Each is a new demo way named in [the demo login spec](2026-12-17-demo-login-desi
 
 - **Last time's way first.** The way that last got each user in is kept beside the sign-ins in the output folder, and tried first next time, before the order in [the lunox tab](2026-12-17-lunox-tab-design.md#5-getting-in). It changes the order, never what counts as in.
 - **What the logs say.** `npm run signin-report -- [out…]` reads the sign-in logs of the given output folders and prints, by way and by stack, how often each got in, its reasons and its median time. It prints no path, account or page. It is a development script, not a CLI command.
+
+As built (19 December 2026):
+
+- The garden walks an order of its own only for a demo login's ways (`waysOf`), so that is what is remembered: the way that last opened each user's pages, in `<out>/signin/ways.json` beside the sign-in log (0600, folder 0700; the Dev panel's auth and all remove it), never in the app's folder. The pictures' probe tries it alone first (`probeWays` in `src/signin-ways.mjs`); if it still opens every page probed, the others aren't tried, and if not, it is forgotten and the usual order is walked from its start, deciding exactly as if nothing were remembered. Each way is judged as before, and its pages stay sketches. A real sign-in has no order of the garden's to change: a saved one is always used and is itself the copy of the way that got in, this browser's waits for the page or the bubble to hand it over, and the window for the person; so nothing of it is kept. A copy of the app's lane keeps its own short order and no memory.
+- `npm run signin-report -- [out…]` (`scripts/signin-report.mjs`) reads every `~/.vibegarden/<name>` with no folder given. A row's reason is its `reason` where it has one from E1's list, else its `outcome` as one of a fixed list (with the user or the page counts some of them name left out), else `other`; the stack is the profile's framework and sign-in library by the profile's own names alone. A demo login's opened pages are counted apart and never as in. A row repeated for the same answer counts the tries since the one before it.
+- Run on the person's machine on 19 December, it found no sign-in log under the home folder, so there are no counts by way yet.
 
 ### E8. A list that stands for the apps people make
 
