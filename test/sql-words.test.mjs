@@ -1,0 +1,49 @@
+// The fixed words for a policy and a check's limit: said only where every
+// piece is in the table, else nothing guessed.
+// docs/specs/2026-12-18-sql-changes-design.md
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { checkLimit, policyWords, tableName } from "../src/sql-words.mjs";
+import { sqlReader } from "../src/sql-read.mjs";
+
+const reader = sqlReader();
+const one = async (sql) => (await reader.read(sql, sql)).statements[0].stmt;
+const policy = async (rest) => policyWords(await one(`create policy "p" on projects ${rest};`));
+const check = async (expr) => checkLimit((await one(`alter table projects add constraint c check (${expr});`)).cmds[0].AlterTableCmd.def.Constraint.raw_expr);
+
+test("what a policy lets, and to whom", async () => {
+  assert.deepEqual(await policy("for select to authenticated using (auth.uid() = owner_id)"), { what: "who can read", value: "signed-in people: their own" });
+  assert.deepEqual(await policy("for insert to anon with check (true)"), { what: "who can add", value: "visitors: all of them" });
+  assert.deepEqual(await policy("for update using (owner_id = auth.uid())"), { what: "who can change", value: "everyone: their own" }, "either way round, no role");
+  assert.deepEqual(await policy("for delete to public using (false)"), { what: "who can delete", value: "everyone: nobody" });
+  assert.deepEqual(await policy("for all to authenticated using (public.has_role(auth.uid(), 'admin'))"), { what: "who can read and change", value: "signed-in people: admins" });
+  assert.deepEqual(await policy("to authenticated using (has_role(auth.uid(), 'moderator'::app_role))"), { what: "who can read and change", value: "signed-in people: moderators" }, "no command is all");
+  assert.deepEqual(await policy("for select to authenticated using (auth.uid() = owner_id or has_role(auth.uid(), 'admin'))"), { what: "who can read", value: "signed-in people: their own and admins" });
+  assert.deepEqual(await policy("for update to authenticated using (auth.uid() = owner_id) with check (auth.uid() = owner_id)"), { what: "who can change", value: "signed-in people: their own" }, "the same check twice");
+});
+
+test("nothing is guessed", async () => {
+  assert.deepEqual(await policy("for select to authenticated using (auth.uid() = owner_id and archived = false)"), { what: "who can read", value: null }, "and");
+  assert.deepEqual(await policy("for select to authenticated using (team_id in (select team_id from members where user_id = auth.uid()))"), { what: "who can read", value: null }, "a sub-select");
+  assert.deepEqual(await policy("for select to service_role using (true)"), { what: "who can read", value: null }, "another role");
+  assert.deepEqual(await policy("for select to anon, authenticated using (true)"), { what: "who can read", value: null }, "two roles");
+  assert.deepEqual(await policy("for update to authenticated using (auth.uid() = owner_id) with check (true)"), { what: "who can change", value: null }, "two conditions that differ");
+  assert.deepEqual(await policy("for select using (is_member(auth.uid()))"), { what: "who can read", value: null }, "another function");
+});
+
+test("a check's plain limit", async () => {
+  assert.deepEqual(await check("char_length(name) <= 80"), { column: "name", name: "max length", value: "80" });
+  assert.deepEqual(await check("length(title) <= 120"), { column: "title", name: "max length", value: "120" });
+  assert.deepEqual(await check("char_length(name) >= 2"), { column: "name", name: "min length", value: "2" });
+  assert.deepEqual(await check("seats <= 50"), { column: "seats", name: "max", value: "50" });
+  assert.deepEqual(await check("0 <= seats"), { column: "seats", name: "min", value: "0" }, "either way round");
+  assert.equal(await check("seats < 50"), null, "one off from what it says");
+  assert.equal(await check("seats <= 50 and seats >= 1"), null);
+  assert.equal(await check("status in ('a', 'b')"), null);
+});
+
+test("a table's name, said", () => {
+  assert.equal(tableName("projects"), "Projects");
+  assert.equal(tableName("user_roles"), "User roles");
+  assert.equal(tableName("appRole"), "App role");
+});
