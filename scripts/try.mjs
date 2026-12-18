@@ -137,7 +137,8 @@ async function localRegistry() {
   await writeFile(npmrc, `registry=${url}\n//127.0.0.1:${port}/:_authToken=${token}\n`);
   run("npm", ["publish", pkgDir, "--tag", "latest", "--userconfig", npmrc, "--registry", url, "--loglevel=error"], { cwd: work, quiet: true });
   console.log(`Published vibegarden ${version} there only.`);
-  return { version, env: { ...cleanEnv, npm_config_registry: url } };
+  // pnpm 11 and later read their own pnpm_config_ names, not npm_config_
+  return { version, env: { ...cleanEnv, npm_config_registry: url, pnpm_config_registry: url } };
 }
 
 const results = [];
@@ -186,7 +187,8 @@ run("npx", ["--yes", "vibegarden", "init", "--yes", "--no-open"], { env: source.
 step("Checking what init did");
 const installed = (() => { try { return JSON.parse(readText("node_modules/vibegarden/package.json")).version; } catch { return null; } })();
 check(installed === source.version, `installed vibegarden ${source.version}`, installed ? `got ${installed}` : "not installed");
-check(/"vibegarden":\s*"\^/.test(readText("package.json")), "package.json has vibegarden as a devDependency");
+// A range, or the exact version where pnpm 12 holds back one published moments ago
+check(Boolean(JSON.parse(readText("package.json")).devDependencies?.vibegarden), "package.json has vibegarden as a devDependency");
 check(readText("vite.config.ts").includes("vibegarden"), "vite.config.ts has the plugin");
 check(!readText("AGENTS.md").includes("<!-- vibegarden:start -->") && !/vibegarden/.test(readText(".claude/settings.json")), "AGENTS.md and .claude/settings.json are left alone");
 
