@@ -1858,6 +1858,9 @@ export function createGarden({
     // Every lane has ended, once; and Visitor's has, or wanted nothing
     get leafed() { return leafed; },
     get firstLeafed() { return firstLeafed; },
+    // No picture will be taken (turned off, or no browser here): Visitor's
+    // never come, so nothing waits on them (src/host/core.mjs)
+    get picturesOff() { return !takeOwnPictures || noBrowser; },
     // Whether its dev server can answer for a demo login, or why not
     standIn: () => (scan?.ctx ? planned() : Promise.resolve(null)),
     // What each page showed, by pictureKey and sketchKey, for the Dev panel
