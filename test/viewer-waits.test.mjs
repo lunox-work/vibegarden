@@ -213,12 +213,21 @@ test("a page's changes and a before and after the host never answers each end: s
 
 test("a stream gone silent says so in the footer, is opened again, and the line goes with the next message", async (t) => {
   const streams = [];
-  const live = { events: "/events", waits: { silent: 400 } };
+  // Well over the 200 ms between the host's messages, which a busy runner
+  // stretches: only a stream that has truly stopped is silent for this long
+  const silent = 1000;
+  // The host says something every 200 ms from the moment a stream opens,
+  // on its own timer, until told to stop: a slow test never makes it silent
+  const live = { events: "/events", waits: { silent } };
   const { page, errors, base } = await host(t, () => renderHtml(sampleGraph(), { testHooks: true, live }), ({ res }) => {
     res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-store" });
     res.write(": open\n\n");
     const stream = { at: Date.now(), closed: false, say: (message) => res.write(`data: ${JSON.stringify(message)}\n\n`) };
-    res.on("close", () => { stream.closed = true; });
+    let beat = 0;
+    // what: the host's state, said again with each beat, as a host does
+    stream.talk = (on, what = { stage: null, notice: null }) => { clearInterval(stream.talking); if (on) stream.talking = setInterval(() => stream.say({ ...what, beat: beat++ }), 200); };
+    res.on("close", () => { stream.closed = true; stream.talk(false); });
+    if (streams.length === 0) stream.talk(true);
     streams.push(stream);
   });
   await page.goto(`${base}/`);
@@ -226,9 +235,11 @@ test("a stream gone silent says so in the footer, is opened again, and the line 
   const footer = () => page.locator("#headLine").innerText();
   // The host says something now and then: no line
   await until(page, () => streams.length === 1, "the stream opens");
-  for (let i = 0; i < 4; i++) { streams[0].say({ stage: null, notice: null, beat: i }); await page.waitForTimeout(200); }
+  await page.waitForTimeout(800);
   assert.doesNotMatch(await footer(), /Lost touch/);
+  assert.equal(streams.length, 1);
   // Then nothing
+  streams[0].talk(false);
   await until(page, async () => (await footer()).includes(LOST), "the footer says it lost touch");
   await until(page, () => streams.length === 2, "and the stream is opened again");
   assert.equal(streams[0].closed, true, "the silent one is closed");
@@ -237,14 +248,18 @@ test("a stream gone silent says so in the footer, is opened again, and the line 
   // Silent again: once more, a little later
   await until(page, () => streams.length === 3, "opened a third time");
   assert.equal(streams[1].closed, true);
-  assert.ok(streams[2].at - streams[1].at >= 2000 + 400, "after two seconds this time");
+  // Two seconds and the silence, where the first was one: when each
+  // request reaches the host varies by a little on a busy machine
+  assert.ok(streams[2].at - streams[1].at >= 2000 + silent / 2, "after two seconds this time");
   streams[2].say({ stage: "Reading the code…", notice: null, beat: 9 });
+  // And stays away while the garden keeps saying something
+  streams[2].talk(true, { stage: "Reading the code…", notice: null });
   await until(page, async () => !(await footer()).includes(LOST), "the line goes with a message");
   assert.match(await footer(), /Reading the code…/);
-  // And stays away while the garden keeps saying something
-  for (let i = 0; i < 4; i++) { streams[2].say({ stage: null, notice: null, beat: 10 + i }); await page.waitForTimeout(200); }
+  await page.waitForTimeout(800);
   assert.doesNotMatch(await footer(), /Lost touch/);
   assert.equal(streams.length, 3);
+  streams[2].talk(false);
   // The host's own notice comes back with its message
   await until(page, async () => (await footer()).includes(LOST), "silent again");
   await until(page, () => streams.length === 4, "opened again");
