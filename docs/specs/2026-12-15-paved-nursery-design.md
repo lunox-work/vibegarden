@@ -9,6 +9,8 @@ Since then: the stones are plots of tilled soil (brown earth with furrows along 
 
 Since then: a resting sapling is a small seedling with a short green stem and two broad leaves. The stem rises from the soil as the leaves open (2026-12-15).
 
+Since then (18 December): the grown saplings stand in a fenced grid of cells, not a row: see [the fenced plot](2026-12-18-fenced-plot-design.md).
+
 Since then: opening a plot contracts the lawn around it. The main tree, people and other plots recede towards the back of the lawn. The selected soil rounds out as it turns, taking the furrows and seedling roots with it. Clicking outside the soil returns to the garden.
 
 Since then: as a plot opens, each seedling's green stem gives way to bark. Branches extend from the trunk, leaves unfold along their sprigs, and the seedling's first pair folds away. Neighboring seedlings start a little apart over a one-second growth phase that runs backward when the plot closes (2026-12-15).

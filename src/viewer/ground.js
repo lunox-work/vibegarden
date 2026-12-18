@@ -609,7 +609,9 @@ function drawBed(m, now, px, { only = null, omit = null } = {}) {
   for (const ring of bed.rings) for (const st of ring.stones) {
     if (!st.key || st.alpha === 0 || st.key === omit || (only && st.key !== only)) continue;
     ctx.save();
-    ctx.globalAlpha *= st.alpha ?? 1;
+    // An open stone's earth gives way to its plot's cells as its trees
+    // grow (fence.js); its outline still takes the pointer
+    ctx.globalAlpha *= (st.alpha ?? 1) * (only ? 1 - plotShown(grow) : 1);
     const point = plot ? openedPlotPoints(st, ring, pad, grow, plot) : bedAt;
     const path = stonePath(st.a0, st.a1, ring.r0, ring.r1, pad, point, grow);
     if (only) bed.openPath = path;

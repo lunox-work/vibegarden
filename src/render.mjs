@@ -26,6 +26,7 @@ const PARTS = [
   "app-tag.js", // the favicon on the trunk and the app information it opens
   "turf.js", // what things are called: helper pages on the grass, stuck pages, your whole app lit from the trunk, and their card
   "nursery.js", // a stone of the bed opened: turned to the front, its saplings grown where they stand
+  "fence.js", // the open stone's plot: a cell of earth for each tree, stepping stones between, a fence round it
   "borrow.js", // this browser's own sign-in, handed over with no click, and the line that says so
   "sheet.js", // signing in without leaving the garden: the app's sign-in in a frame over it
   "tape.js", // tape round a journey that needs a sign-in, and its one button
