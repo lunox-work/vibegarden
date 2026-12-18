@@ -1309,6 +1309,7 @@ button.dev-user-head{cursor:pointer}
 .changed-rules > h3,.changed-rules > .changed-more{grid-column:1/-1}
 .changed-rules .rule-line.changed-line{display:block;padding:3px 8px}
 .rule-cards{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;margin:4px 0 2px}
+.rule-cards.one{grid-template-columns:minmax(0,calc(50% - 3px))}
 .rule-card{min-width:0;margin:0;padding:7px 9px 8px;border:1px solid var(--line);border-radius:8px;background:var(--field)}
 .rule-card figcaption,.rule-code-side figcaption{display:flex;gap:6px;align-items:baseline;justify-content:space-between;color:var(--muted);font-size:11px;font-weight:600;letter-spacing:.02em}
 .rule-value{margin:3px 0 0;color:var(--ink);font-size:17px;font-weight:650;line-height:1.25;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}

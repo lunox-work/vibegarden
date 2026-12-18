@@ -1,6 +1,6 @@
 # SQL changes, from the migrations
 
-Status: designed 18 December 2026, not built.
+Status: built 18 December 2026 (unreleased).
 
 A change that edits the code can already show [rules from the code](2026-12-17-logic-before-after-design.md) ("Max upload size: 10 MB → 100 MB"). A change that adds a database migration shows nothing today, though it may decide who can read a table, which fields are required or how long a name may be. This design reads a change's SQL migrations and says each new statement as a line, beside the rules.
 
@@ -47,6 +47,8 @@ Only a statement that drops, alters or replaces a named thing looks back: a poli
 
 A `DROP POLICY` followed in the same change by a `CREATE POLICY` on the same table and command is one line with a Before and an After, even when the name changed; this is how Supabase migrations usually replace a policy.
 
+Before is looked for only in the same tool's folder: a Prisma table is never the Before of a Supabase one. A statement made earlier in the same change counts too.
+
 If nothing earlier is found (the thing was made in the dashboard, or in a folder not read), the line says Now with only the After, or "removed" with no Before.
 
 ## Policy words
@@ -67,7 +69,7 @@ Anything else is not guessed: the line reads "Projects: who can read changed" an
 ## Said, skipped and kept as a gap
 
 - **Said:** the eight kinds in the first table.
-- **Skipped without a word:** indexes, comments, `SET`, extensions, `ANALYZE`. They decide nothing a person meets.
+- **Skipped without a word:** indexes, comments, `SET`, extensions, `ANALYZE`, and `BEGIN` and `COMMIT`. They decide nothing a person meets.
 - **Kept as a gap:** every other statement, such as a `DO` block, an insert outside storage buckets, a grant, a trigger, or a file that does not parse (MySQL or SQLite in a Prisma or Drizzle folder). The change says "3 statements not read", and each opens on its file and line.
 - **Parser missing:** when the parser is not installed (a garden set up before this, a setup that was offline, or an app builder's preview where nothing installs), a change with migrations says "The database setup changed. It couldn't be read here." The gap stays visible, and the lines are read once the parser is there: a missing parser's answer is never kept.
 
