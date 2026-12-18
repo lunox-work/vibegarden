@@ -5,8 +5,15 @@
 //   read [id…]                       tier 0 on every app in the list, or those named
 //   open [id…] [--jobs 2] [--all]    tier 1 (the filter of tier 0 first; --all skips it)
 //        [--lean]                    each app's packages deleted once its row is kept
-//   signin [id…]                     tier 2, on apps whose sign-in has a stand-in
-//   report [run] [--against <run>]   the report of a run (the newest by default)
+//        [--cell next:authjs]        only the apps of these cells (stack:library, a
+//                                    comma between several)
+//        [--reason ran-out]          only the apps whose last record has this reason
+//   signin [id…]                     tier 2, on apps whose sign-in has a stand-in;
+//                                    takes --cell and --reason too
+//   report [run] [--against <run>]   the report of a run (the newest by default),
+//        [--check] [--accept]        beside the score (test/corpus/score.json):
+//                                    --check fails a run that falls short of it,
+//                                    --accept keeps this run's numbers as the score
 //   find <library>                   candidates to add, never added by itself
 //
 // The list is at $VIBEGARDEN_CORPUS, else ~/.vibegarden-corpus/repos.json
@@ -27,14 +34,18 @@ import { listPath, pick, readList } from "../test/corpus/list.mjs";
 import { devServer, tryApp } from "../test/corpus/open.mjs";
 import { readApp } from "../test/corpus/read.mjs";
 import { appOutcome, readGarden, readSigninLog, runFailures, STOPPED_REASON } from "../test/corpus/record.mjs";
-import { compare, reportText, summarise } from "../test/corpus/report.mjs";
+import { compare, reasonOf, reportText, summarise } from "../test/corpus/report.mjs";
+import { cellArg, checkScore, readScore, writeScore } from "../test/corpus/score.mjs";
 import { signinApp, standInFor } from "../test/corpus/signin.mjs";
 
 const HERE = fileURLToPath(new URL("..", import.meta.url));
 const ROOT = resolve(process.env.VIBEGARDEN_CORPUS_OUT ?? join(HERE, "out", "corpus"));
 const argv = process.argv.slice(2), verb = argv.shift();
 const { opt, flag } = options(argv);
-const ids = argv.filter((a, i) => !a.startsWith("--") && !(i > 0 && /^--(?:jobs|against|deadline)$/.test(argv[i - 1])));
+const ids = argv.filter((a, i) => !a.startsWith("--") && !(i > 0 && /^--(?:jobs|against|deadline|cell|reason)$/.test(argv[i - 1])));
+// --cell next:authjs,vite:supabase and --reason ran-out: a run of some apps alone
+const cells = opt("--cell") ? opt("--cell").split(",").map((c) => { const cell = cellArg(c.trim()); if (!cell) throw new Error(`--cell takes stack:library, as next:authjs, not ${c}`); return cell; }) : null;
+const reasonWanted = opt("--reason");
 const say = (text) => console.log(text);
 const vibegarden = (() => { try { return execFileSync("git", ["rev-parse", "HEAD"], { cwd: HERE, encoding: "utf8" }).trim(); } catch { return null; } })();
 const stamp = () => new Date().toISOString().replace(/\.\d+Z$/, "").replaceAll(":", "-");
@@ -84,6 +95,8 @@ async function readOne(entry) {
 // garden while it is open
 async function openOne(entry, { browser, deadlineMs, all = false, tier = 1, signin = null }) {
   const first = await readOne(entry);
+  // Not one of the cells asked for: not run, and nothing kept
+  if (cells && !cells.includes(`${first.record.cell?.row ?? "other"} × ${first.record.cell?.library ?? "other"}`)) return null;
   if (!first.read || (!first.read.pass && !all)) return first.record;
   const t = Date.now(), { record: read } = first, dir = first.dir, appDir = entry.app ? join(dir, entry.app) : dir;
   const record = { ...base(entry, tier), ms: 0, app: read.app, cell: read.cell, read: read.read };
@@ -153,9 +166,15 @@ async function openOne(entry, { browser, deadlineMs, all = false, tier = 1, sign
 
 async function runTier(tier) {
   const list = await readList();
-  const apps = pick(list, ids, tier);
-  if (!apps.length) { say(`No app in ${listPath()} is marked for tier ${tier}.`); return 0; }
+  let apps = pick(list, ids, tier);
+  // Those whose last record says this reason, for an app or a user or a try
+  if (reasonWanted) {
+    const last = await lastRecords();
+    apps = apps.filter((a) => last.has(a.id) && reasonsIn(last.get(a.id)).has(reasonWanted));
+  }
+  if (!apps.length) { say(reasonWanted ? `No app's last record has the reason ${reasonWanted}.` : `No app in ${listPath()} is marked for tier ${tier}.`); return 0; }
   const run = await newRun();
+  if (cells || reasonWanted || ids.length) await writeFile(join(run, "asked.json"), `${JSON.stringify({ cells, reason: reasonWanted, ids }, null, 2)}\n`);
   say(`Tier ${tier} on ${apps.length} app${apps.length === 1 ? "" : "s"}: ${run}`);
   let failed = 0;
   if (tier === 0) {
@@ -170,7 +189,8 @@ async function runTier(tier) {
     const browser = sharedBrowser();
     try {
       await pool(apps, Number(opt("--jobs", "2")), async (entry) => {
-        const record = await openOne(entry, { browser, deadlineMs: Number(opt("--deadline", tier === 2 ? "300" : "180")) * 1000, all: flag("--all") || ids.length > 0, tier, signin: tier === 2 ? signinApp : null });
+        const record = await openOne(entry, { browser, deadlineMs: Number(opt("--deadline", tier === 2 ? "300" : "180")) * 1000, all: flag("--all") || ids.length > 0 || !!cells || !!reasonWanted, tier, signin: tier === 2 ? signinApp : null });
+        if (!record) return;
         await keep(run, record);
         if (flag("--lean")) await dropPackages(entry.id);
         if (record.failures?.length) failed++;
@@ -185,6 +205,20 @@ async function runTier(tier) {
   return failed;
 }
 
+// Each app's newest record, from every run kept
+async function lastRecords() {
+  const last = new Map();
+  for (const name of await runsDir()) for (const r of await results(join(ROOT, "runs", name)).catch(() => [])) last.set(r.id, r);
+  return last;
+}
+// Every reason a record carries
+function reasonsIn(record) {
+  const all = new Set([record.reason].filter(Boolean));
+  for (const u of record.users ?? []) { all.add(reasonOf(u).reason); for (const t of u.tried ?? []) if (t.reason) all.add(t.reason); }
+  for (const t of record.tries ?? []) if (t.reason) all.add(t.reason);
+  return all;
+}
+
 async function runsDir() { return (await readdir(join(ROOT, "runs")).catch(() => [])).sort(); }
 async function results(run) {
   const text = await readFile(join(run, "results.jsonl"), "utf8").catch(() => null);
@@ -192,11 +226,21 @@ async function results(run) {
   return text.split("\n").filter(Boolean).map((l) => JSON.parse(l));
 }
 const runPath = async (name) => (name ? (name.includes("/") ? resolve(name) : join(ROOT, "runs", name)) : join(ROOT, "runs", (await runsDir()).at(-1) ?? "none"));
-async function writeReport(run, against = null) {
-  const now = await results(run), before = against ? await results(against) : null;
-  const text = reportText(summarise(now), { run: run.split("/").at(-1), against: against?.split("/").at(-1), diff: before ? compare(now, before) : null });
+// The report, beside the score. check: whether the run holds it, false
+// when it doesn't. accept: the run's numbers become the score
+async function writeReport(run, against = null, { check = false, accept = false } = {}) {
+  const now = await results(run), before = against ? await results(against) : null, summary = summarise(now);
+  const asked = JSON.parse(await readFile(join(run, "asked.json"), "utf8").catch(() => "null"));
+  const score = await readScore(), wrong = check ? checkScore(summary, score, { only: asked ? [...new Set(now.map((r) => `${r.cell?.row ?? "other"} × ${r.cell?.library ?? "other"}`))] : null }) : null;
+  const text = reportText(summary, { run: run.split("/").at(-1), against: against?.split("/").at(-1), diff: before ? compare(now, before) : null, score, check: wrong });
   await writeFile(join(run, "report.md"), text);
   say(`\n${text}`);
+  if (accept) {
+    if (asked) throw new Error("Not accepted: this run was asked for some apps alone. Accept a run of the whole list.");
+    await writeScore(summary);
+    say("The score is this run's now (test/corpus/score.json). Say why it changed in the commit.");
+  }
+  return !wrong?.length;
 }
 
 // Candidates for the list: repositories whose package.json names the library
@@ -221,12 +265,12 @@ async function find(library) {
   say("\nNothing was added: pick and pin by hand into the list.");
 }
 
-const USAGE = "npm run corpus -- read|open|signin [id…] | report [run] [--against <run>] | find <library>";
+const USAGE = "npm run corpus -- read|open|signin [id…] [--cell stack:library] [--reason <reason>] | report [run] [--against <run>] [--check] [--accept] | find <library>";
 try {
   if (verb === "read") process.exitCode = await runTier(0) ? 1 : 0;
   else if (verb === "open") process.exitCode = await runTier(1) ? 1 : 0;
   else if (verb === "signin") process.exitCode = await runTier(2) ? 1 : 0;
-  else if (verb === "report") await writeReport(await runPath(ids[0]), opt("--against") ? await runPath(opt("--against")) : null);
+  else if (verb === "report") process.exitCode = await writeReport(await runPath(ids[0]), opt("--against") ? await runPath(opt("--against")) : null, { check: flag("--check"), accept: flag("--accept") }) ? 0 : 1;
   else if (verb === "find") await find(ids[0]);
   else { say(USAGE); process.exitCode = verb ? 1 : 0; }
 } catch (error) {

@@ -12,6 +12,7 @@ import { libraryOf, rowOf } from "./corpus/read.mjs";
 import { STOPPED_REASON, appOutcome, runFailures, userOutcome, userReason } from "./corpus/record.mjs";
 import { isReason, reasonFor } from "../src/signin-reasons.mjs";
 import { compare, reasonKind, reportText, summarise } from "./corpus/report.mjs";
+import { aimOf, cellArg, checkScore, readScore, scoreOf, scoreRows, writeScore } from "./corpus/score.mjs";
 import { tempFolder } from "./fixtures/folder.mjs";
 
 const PIN = "0123456789abcdef0123456789abcdef01234567";
@@ -149,4 +150,48 @@ test("a backend says whether a browser or the app's server sent what it heard", 
   assert.equal(fromOf({ "user-agent": "Mozilla/5.0 (Macintosh) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/140.0 Safari/537.36" }), "browser");
   assert.equal(fromOf({ "user-agent": "node", "sec-fetch-mode": "cors", origin: "http://localhost:5173" }), "server", "Node's fetch sends sec-fetch-mode too");
   assert.equal(fromOf({}), "server");
+});
+
+// E2: the score, kept from run to run, counts only
+test("the score: counts by cell and reason with no app named, checked and accepted", async (t) => {
+  const user = (outcome, way = "browser") => ({ who: "member", outcome, got: outcome === "in" ? "in" : null, way, opened: outcome === "in" ? 2 : 0, of: 2, reason: outcome === "in" ? "in" : "sign-in-page", why: "sent to /login", tried: [] });
+  const run = (users, more = {}) => [
+    { id: "a01", tier: 2, ms: 1, outcome: "in", cell: { row: "vite", library: "supabase" }, users, controls: { emptyState: "refused", visitorState: "refused" } },
+    { id: "a02", tier: 1, ms: 1, outcome: "didn't start", why: "Error: x", cell: { row: "next", library: "clerk" } },
+    ...(more.extra ?? []),
+  ];
+  const s = summarise(run([user("in"), user("in"), user("none")]));
+  const score = scoreOf(s);
+  assert.deepEqual(score, { version: 1, apps: 2, stopped: 1, controlsFailed: 0, cells: { "next × clerk": { apps: 1, users: 0, got: 0, ways: {} }, "vite × supabase": { apps: 1, users: 3, got: 2, ways: { browser: 2 } } }, reasons: { "no-start": 1, "sign-in-page": 1 } });
+  assert.doesNotMatch(JSON.stringify(score), /a0\d|login|Error/, "no id, page or words");
+  assert.deepEqual(checkScore(s, score), []);
+  const fewer = summarise(run([user("in"), user("none"), user("none")]));
+  assert.deepEqual(checkScore(fewer, score), ["vite × supabase: 1 user got in, fewer than the score's 2"]);
+  const control = summarise([{ ...run([user("in"), user("in")])[0], controls: { emptyState: "kept", visitorState: "refused" } }]);
+  assert.deepEqual(checkScore(control, score), ["a control got in on one app", "next × clerk: missing from this run (the score has 1 app)"]);
+  assert.deepEqual(checkScore(control, score, { only: ["vite × supabase"] }), ["a control got in on one app"], "a run of some cells alone isn't missing the rest");
+  assert.equal(cellArg("next:authjs"), "next × authjs");
+  assert.equal(cellArg("next authjs"), null);
+  assert.equal(aimOf("vite × supabase").share, 0.9);
+  assert.equal(aimOf("framework × own-token").share, 1 / 3);
+  assert.equal(aimOf("vite × firebase"), null);
+  const rows = scoreRows(fewer, score);
+  assert.deepEqual(rows.find((r) => r.cell === "vite × supabase"), { cell: "vite × supabase", users: 3, got: 1, ways: { browser: 1 }, score: 2, aim: "9 in 10 (3)", met: false });
+  const text = reportText(fewer, { run: "now", score, check: checkScore(fewer, score) });
+  for (const said of ["## The score, by cell", "| vite × supabase | 3 | 1 | browser 1 | 2 | 9 in 10 (3) | no |", "didn't start, install or finish: 1 (score 1); aim 2 at most", "**Check failed:** vite × supabase: 1 user got in"]) assert.ok(text.includes(said), `has ${said}`);
+  const dir = await tempFolder(t, "corpus-score", {});
+  const file = join(dir, "score.json");
+  await writeScore(s, file);
+  assert.deepEqual(await readScore(file), score);
+  assert.equal(await readScore(join(dir, "none.json")), null);
+});
+
+test("the tracked score holds counts only", async () => {
+  const score = await readScore();
+  assert.ok(score, "test/corpus/score.json is there");
+  assert.equal(score.version, 1);
+  const text = JSON.stringify(score);
+  assert.doesNotMatch(text, /"a\d\d"|https?:|\/[a-z]/i, "no app id, address or page");
+  for (const cell of Object.values(score.cells)) for (const n of [cell.apps, cell.users, cell.got, ...Object.values(cell.ways)]) assert.ok(Number.isInteger(n) && n >= 0);
+  for (const [reason, n] of Object.entries(score.reasons)) { assert.ok(isReason(reason), reason); assert.ok(Number.isInteger(n)); }
 });

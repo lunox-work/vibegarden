@@ -5,6 +5,7 @@
 import { REASONS, reasonWords } from "../../src/signin-reasons.mjs";
 import { LIBRARIES, ROWS } from "./read.mjs";
 import { STOPPED_REASON, userReason } from "./record.mjs";
+import { STOPPED_AIM, scoreRows } from "./score.mjs";
 
 const GOT = new Set(["in", "demo", "some"]);
 const cellName = (r) => `${r.cell?.row ?? "other"} × ${r.cell?.library ?? "other"}`;
@@ -71,13 +72,20 @@ export function compare(now, before) {
   return { lost, gained, changed };
 }
 
+// Where a cell is in the grid: by stack, then sign-in library
+const gridIndex = (cell) => { const [row, lib] = cell.split(" × "); return ROWS.indexOf(row) * 100 + LIBRARIES.indexOf(lib); };
 const table = (head, rows) => [`| ${head.join(" | ")} |`, `|${head.map(() => "---").join("|")}|`, ...rows.map((r) => `| ${r.join(" | ")} |`)].join("\n");
 
-export function reportText(summary, { run, against = null, diff = null } = {}) {
+export function reportText(summary, { run, against = null, diff = null, score = null, check = null } = {}) {
   const lines = [`# Corpus run ${run}`, "", `${summary.apps} apps. Outcomes: ${Object.entries(summary.outcomes).sort((a, b) => b[1] - a[1]).map(([o, n]) => `${o} ${n}`).join(", ") || "none"}.`, ""];
   lines.push("## Users that got in, by cell", "");
   const used = ROWS.flatMap((row) => LIBRARIES.map((lib) => `${row} × ${lib}`)).filter((c) => summary.cells[c]);
   lines.push(table(["cell", "apps", "users", "got in", "by way", "app outcomes"], used.map((c) => { const x = summary.cells[c]; return [c, x.apps, x.users, x.got, Object.entries(x.ways).map(([w, n]) => `${w} ${n}`).join(", ") || "–", Object.entries(x.outcomes).map(([o, n]) => `${o} ${n}`).join(", ")]; })), "");
+  lines.push("## The score, by cell", "", score ? "Beside the last accepted score (test/corpus/score.json) and the plan's aim." : "No score accepted yet: `report --accept` keeps this run's.", "");
+  lines.push(table(["cell", "users", "got in", "by way", "score", "aim", "met"], scoreRows(summary, score).sort((a, b) => gridIndex(a.cell) - gridIndex(b.cell)).map((r) => [r.cell, r.users, r.got, Object.entries(r.ways).map(([w, n]) => `${w} ${n}`).join(", ") || "–", r.score ?? "–", r.aim, r.met === null ? "–" : r.met ? "yes" : "no"])), "");
+  const stopped = ["didn't install", "didn't start", "ran out of time"].reduce((n, o) => n + (summary.outcomes[o] ?? 0), 0);
+  lines.push(`Apps that ${STOPPED_AIM.label}: ${stopped}${score ? ` (score ${score.stopped})` : ""}; aim ${STOPPED_AIM.most} at most.`, "");
+  if (check) lines.push(check.length ? `**Check failed:** ${check.join("; ")}.` : "Check: the run holds its score.", "");
   lines.push("## Why nothing got in, most frequent first", "");
   const cellText = (t) => String(t).replaceAll("|", "\\|");
   lines.push(summary.reasons.length ? table(["n", "reason", "what it means", "its words, most frequent first", "ids"], summary.reasons.map((r) => [r.n, r.reason, Object.hasOwn(REASONS, r.reason) ? reasonWords(r.reason) : "not on the list", cellText(r.words.join("; ")) || "–", r.ids.join(" ")])) : "Nothing.", "");

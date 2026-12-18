@@ -1,6 +1,6 @@
 # A sign-in that holds
 
-Status: plan, 18 December 2026. A, B, C, D1, D2 and D4 are built; D3 is being finished. E added 19 December: E1 and E3 built.
+Status: plan, 18 December 2026. A, B, C, D1, D2 and D4 are built; D3 is being finished. E added 19 December: E1, E2 and E3 built.
 
 The aim: a garden gets into an app's signed-in pages without a person wherever that can be done honestly, says truthfully when it didn't, and leaves a record of why. Today each way in exists ([sign-in rules](../sign-in-rules.md), [demo login](2026-12-17-demo-login-design.md), [lunox tab](2026-12-17-lunox-tab-design.md)), but nothing measures how often they work on real apps, a failure leaves no trace, and one check was found saying "got in" for a browser that held no sign-in.
 
@@ -307,6 +307,8 @@ Checks: unit checks on the list and on a record of each outcome; the report's su
 - `open` and `signin` take `--cell <stack>:<library>` (for example `next:authjs`) and `--reason <reason>`, to run again only the apps a fix is for. A fix's commit names the cells it ran.
 
 The loop for every fix, as in [The report](#the-report-and-learning-from-it): the reason ranked highest, a small app that shows it, the fix, its cells run again, `--check`, `--accept`.
+
+*As built (19 December 2026):* `test/corpus/score.mjs`. The score has, by cell, the apps, users, users that got in and by which way, and by reason how often; how many apps didn't start, install or finish, and how many controls got in. `report` prints a table by cell beside the score and the aim above (a share of the cell's users, rounded up), and the apps that stopped against the aim of 2. A run of some apps alone (ids, `--cell`, `--reason`) writes what it was asked for in `asked.json`: `--check` then doesn't count the cells it left out as missing, and `--accept` refuses it. `--reason` reads each app's newest record over every run kept, and matches an app's, a user's or a try's reason. The first score is the first run's tier 1 (23 apps), read again by E1's rules: it was taken before A to D were merged into the corpus's runs, so the first full run after E's parts are merged replaces it, with its note in `docs/runs/`.
 
 ### E3. Honest about a sign-in that ended
 
