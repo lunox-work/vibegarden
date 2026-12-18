@@ -27,8 +27,8 @@ import { chmod, mkdir, readdir, readFile, rename, rm, stat, writeFile } from "no
 import { join, resolve } from "node:path";
 import { optionalImport } from "./optional.mjs";
 import { roleLabel, roleUser } from "./journeys.mjs";
-import { snapshot } from "./screen.mjs";
-import { SESSION_PATHS, elsewhere } from "./signin-words.mjs";
+import { STOPPED, look, snapshot, stoppedOn } from "./screen.mjs";
+import { SESSION_PATHS, elsewhere, looksLikeSession } from "./signin-words.mjs";
 import { firstLine } from "./util.mjs";
 import { dropRenewals, guardWrites } from "./guard.mjs";
 import { contextOptions } from "./browser.mjs";
@@ -356,8 +356,11 @@ async function windowState(page, context, origin) {
 }
 
 // Whether a browser holding the saved state (a file, or the state itself)
-// opens one of the addresses: it lands on it, and no sign-in form or gate
-// stands there. The first that opens is enough. renewals: false for a
+// opens one of the addresses: it lands on it, nothing stands in its place
+// by the pictures' own rule (stoppedOn in src/screen.mjs) nor a password
+// field, and it shows something a visitor wasn't shown there (seen: the
+// key of the screen a visitor was shown, by path, where the pictures kept
+// one). The first that opens is enough. renewals: false for a
 // borrowed sign-in, which this browser must never renew. Like every
 // browser that opens the app's pages, it sits behind the writes guard with
 // the app's settings, and is pinned as a picture's browser is. kept: every
@@ -369,8 +372,8 @@ async function windowState(page, context, origin) {
 // closed. Without one, or where it can't be had, a browser is launched for
 // the check and closed after it. signal: on abort the context closes at
 // once and the check ends as one that didn't answer in time (OPENS_LATE)
-export const OPENS_LATE = "didn't answer in time";
-export async function opensWith(chromium, stateFile, hrefs, { renewals = true, settings = {}, kept = [], onTry = () => {}, browser = null, signal = null } = {}) {
+export const OPENS_LATE = "didn't answer in time", SAME_SCREEN = "shows what a visitor is shown";
+export async function opensWith(chromium, stateFile, hrefs, { renewals = true, settings = {}, kept = [], seen = {}, onTry = () => {}, browser = null, signal = null } = {}) {
   const late = () => !!signal?.aborted;
   if (late()) return false;
   const given = await Promise.resolve().then(() => (typeof browser === "function" ? browser() : browser)).then((b) => (b?.isConnected?.() ? b : null), () => null);
@@ -396,7 +399,11 @@ export async function opensWith(chromium, stateFile, hrefs, { renewals = true, s
         const s = await snapshot(page);
         const form = await page.locator("input[type=password]:visible").count().then((n) => n > 0, () => false);
         const away = elsewhere(s.url, href);
-        return away || (s.path !== pathOf(href) && !kept.includes(s.path)) ? `sent to ${away?.at ?? s.path}` : s.gate || form ? "asked to sign in on the page" : null;
+        if (away || (s.path !== pathOf(href) && !kept.includes(s.path))) return `sent to ${away?.at ?? s.path}`;
+        const stopped = stoppedOn(s, await look(page, s), s.path) ?? (form ? STOPPED.signin : null);
+        if (stopped) return stopped;
+        const visitor = seen && Object.hasOwn(seen, pathOf(href)) ? seen[pathOf(href)] : null;
+        return visitor && visitor === s.key ? SAME_SCREEN : null;
       })().catch((error) => `didn't load: ${firstLine(error)}`);
       // Stopped while it opened: whatever it showed, it wasn't in time
       const why = late() ? OPENS_LATE : found;
@@ -413,6 +420,25 @@ export async function opensWith(chromium, stateFile, hrefs, { renewals = true, s
     await shut();
     await own?.close().catch(() => {});
   }
+}
+
+// A copy of this browser's sign-in kept from before (<who>.borrowed),
+// judged again as a garden starts, by what take judges a new one by
+// (src/host/take.mjs): something in it looks like a session, and a browser
+// holding it opens one of aim's pages (borrowAim in src/pictures.mjs) and
+// shows more there than a visitor was shown. false: it never held a
+// sign-in; true: it gets in; null: not known (it couldn't be read, there
+// is no page to judge it by, or the check ran out or broke), so nothing
+// is held against it. browser: the garden's kept one, as opensWith takes it
+export async function judgeBorrowed({ file, aim, app, settings = {}, browser = null, ms = 20_000, chromium = null }) {
+  let state;
+  try { state = JSON.parse(await readFile(file, "utf8")); } catch { return null; }
+  if (!looksLikeSession(state)) return false;
+  if (!aim?.paths?.length || !app) return null;
+  chromium ??= (await optionalImport("playwright")).chromium;
+  const signal = AbortSignal.timeout(ms);
+  const opened = await opensWith(chromium, state, aim.paths.map((p) => new URL(p, app).href), { renewals: false, settings, kept: aim.kept ?? [], seen: aim.seen ?? {}, browser, signal }).catch(() => null);
+  return signal.aborted ? null : opened;
 }
 
 // The window's browser: Chrome with this app's own profile (profileDir),

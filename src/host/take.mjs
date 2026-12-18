@@ -39,6 +39,7 @@ import { randomBytes } from "node:crypto";
 import { optionalImport } from "../optional.mjs";
 import { roleUser } from "../journeys.mjs";
 import { NO_SIGNIN_LOG } from "../signin-report.mjs";
+import { looksLikeSession } from "../signin-words.mjs";
 import { borrowOff, borrowedState, dropBorrowed, opensWith, saveBorrowed, savedPrint, setBorrowOff, signinPrint, whose } from "../signin.mjs";
 
 export const TAKE_HEADER = "x-vibegarden-take";
@@ -54,6 +55,8 @@ async function opensInBrowser(state, hrefs, settings, { browser = null, ...more 
   const kept = await Promise.resolve().then(() => (typeof browser === "function" ? browser() : browser)).catch(() => null);
   return opensWith(chromium, state, hrefs, { renewals: false, settings, ...more, browser: kept ?? null });
 }
+// What the log says of a state with nothing that looks like a session
+export const NOTHING_LIKE = "nothing this browser keeps for the app looks like a sign-in";
 // A check that didn't end in time: said, with Try again, and not held
 // against the sign-in
 export const TAKE_LATE = "That took too long. Try again.";
@@ -99,6 +102,9 @@ export function createTake({ repo, garden, opens = opensInBrowser, opensMs = OPE
     if (!app) { if (asked && wanted) log.say(asked, "browser", "off", aim ? "the app isn't answering" : "no page to judge it by", aim ? null : "no page has stopped a visitor at a sign-in yet"); return no(); }
     const state = borrowedState({ app, cookie, seen, storage });
     if (!state.cookies.length && !state.origins.length) { if (wanted) log.say(aim.who, "browser", "no", "none here", "this browser keeps nothing for the app"); return no(); }
+    // Nothing a sign-in could be made of (looksLikeSession): no browser is
+    // opened for it. A saving, not the safeguard, which is what it opens
+    if (!looksLikeSession(state)) { if (wanted) log.say(aim.who, "browser", "no", "none here", NOTHING_LIKE); return no(); }
     const print = signinPrint(state, app);
     // The copy the garden already holds: nothing to do while it gets in
     const role = garden.graph?.roles?.find((r) => r.name === aim.who);
@@ -114,7 +120,7 @@ export function createTake({ repo, garden, opens = opensInBrowser, opensMs = OPE
     let due = null;
     const stop = setTimeout(() => stopping.abort(), Math.max(0, opensMs - stopBefore(opensMs)));
     const work = (async () => {
-      const opened = await opens(state, hrefs, garden.state?.settings ?? {}, { kept: aim.kept ?? [], onTry: (t) => tried.push(t), browser: () => garden.browser?.(), signal: stopping.signal }).catch((error) => { tried.push({ path: "the browser", why: String(error?.message ?? error).split("\n")[0] }); return false; });
+      const opened = await opens(state, hrefs, garden.state?.settings ?? {}, { kept: aim.kept ?? [], seen: aim.seen ?? {}, onTry: (t) => tried.push(t), browser: () => garden.browser?.(), signal: stopping.signal }).catch((error) => { tried.push({ path: "the browser", why: String(error?.message ?? error).split("\n")[0] }); return false; });
       // Forgotten while it was judged: it isn't kept after all
       if (began !== forgotten) { attempt.done("off", "forgotten", "the sign-ins were reset while it was tried"); return no(); }
       // Stopped before it had an answer: nothing is known of this sign-in,

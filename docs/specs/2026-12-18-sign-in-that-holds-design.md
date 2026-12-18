@@ -56,6 +56,8 @@ Changes [the sign-in tape](2026-12-13-sign-in-tape-design.md) and [fewer clicks]
 - Use it in all four places: the picture pass, `opensWith`, the sign-in window's check (which calls `opensWith`), and `src/change-capture.mjs`.
 - First write the failing check: a page whose main part is a few fixed words asking to sign in, with no password field and no provider's button. A visitor's picture of it is `gate`. A signed-in user's picture of it must be `gate` too, and `opensWith` on it with any state must answer `false`. Then find why the signed-in user's picture came out `captured` and fix that at its cause.
 
+*As built:* the cause was that the picture pass read a screen's words (`look`) for a visitor alone; every journey's are read now. The rule is `stoppedOn(s, screen, path)`, with `stoppedAt` reading a page for it and `inItsPlace` built on it. Words asking to sign in don't count at a door of the app's own (`SIGNIN_PATH`, `OTHER_DOOR`), as a sign-in form already didn't, for every caller; a visitor at Home keeps its picture as before. In the pictures, only a sign-in asked for makes a signed-in user's page a `gate`: one that says this user may not open it, or that the account is on hold, stays as it was, so trees don't change beyond the case found. `opensWith` keeps its own check of a visible password field beside the rule, and a version before or after a change its visitor's one password field, so neither judges more loosely than before.
+
 ### A2. A sign-in must show something a visitor wasn't shown
 
 One rule can still be fooled by words it doesn't know. This one needs no words.
@@ -66,16 +68,22 @@ One rule can still be fooled by words it doesn't know. This one needs no words.
 - A page whose text changes by itself (a clock) can still differ. That is accepted: A1 and A3 stand beside it.
 - An aim with no key (pictures taken before this) is judged by A1 alone, and its pictures are taken again when the garden next grows.
 
+*As built:* the key is kept as the picture's `screen`, the field a visitor's sign-in form already kept its key in. A visitor's keyless pictures are taken again once as the garden starts (`keyless`), not by `wantedPictures`, which would ask for them again for ever where a picture never gets one. `seen` goes to this browser's sign-in alone: a sign-in the person makes in the window is judged by A1 alone.
+
 ### A3. Nothing that looks like a session, nothing to try
 
 - `take` refuses, before any browser opens, a state with no HttpOnly cookie (a cookie in the request whose name is not in `seen`), no cookie or key named for a session, and no value shaped like a token. The log says `none here: nothing this browser keeps for the app looks like a sign-in`.
 - The names and shapes are `SESSION_NAME`, `NOT_SESSION` and `SESSION_VALUE` in `src/viewer/borrow.js` (lines 52 to 55). The viewer has no build step and can't import, so the same three go into `src/signin-words.mjs`, and a unit check reads `borrow.js` and fails when the two differ.
 - This is a saving, not the safeguard: A2 is. Keep it wide.
 
+*As built:* `looksLikeSession` in `src/signin-words.mjs`. `src/viewer/bubble.js` holds copies of the three too, and the unit check reads both.
+
 ### A4. What was kept wrongly is let go
 
 - When a garden starts, each saved sign-in marked `.borrowed` is judged again by A1 to A3 before its pictures are laid on the tree. One that fails is dropped as `dropBorrowed` does, its pages go back to pending, and the log says `forgotten: it never held a sign-in`.
 - A sign-in made in the window is left alone: a person made it.
+
+*As built:* the tree is drawn at once; until a copy is judged none of its pictures is laid and no page is opened with it. It is judged when its lane's turn comes, after Visitor's, which has by then taken again what the aim reads. One that can't be judged now (the check ran out, or there is no page to judge it by) is laid as before. The garden hears the sign-in log through a `signinLog` option the host passes.
 
 ### Checks
 

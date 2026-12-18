@@ -13,8 +13,8 @@ import { pixelsOf } from "./change-shot.mjs";
 import { assetName, digest } from "./change-store.mjs";
 import { readVersion, wayNamed } from "./change-demo.mjs";
 import { moveInside, openDemo, refusalsTo } from "./demo/open.mjs";
-import { inItsPlace } from "./pictures.mjs";
-import { SIGN_IN_GATE, SIGNIN_HOST, SIGNIN_PATH } from "./signin-words.mjs";
+import { STOPPED, inItsPlace, snapshot, stoppedAt } from "./screen.mjs";
+import { SIGNIN_HOST, SIGNIN_PATH } from "./signin-words.mjs";
 import { NO_ROW } from "./work-log.mjs";
 
 export const viewport = { width: 1280, height: 800 };
@@ -234,23 +234,26 @@ async function freeze(page, address, at, { as = null, dir = null, away = () => n
   }
   const landed = new URL(page.url()).pathname;
   const wanted = new URL(address).pathname, left = away();
-  const { gate, passwords } = await page.evaluate((source) => ({
-    gate: new RegExp(source, "i").test(document.body?.innerText ?? ""),
-    passwords: [...document.querySelectorAll("input[type=password]")].filter((e) => e.getBoundingClientRect().width > 0).length,
-  }), SIGN_IN_GATE.source);
+  // A gate by the pictures' own rule (snapshot in src/screen.mjs): a page
+  // that says little else, at an address that isn't a sign-in's or a
+  // sign-up's own
+  const { gate } = await snapshot(page);
+  const passwords = await page.evaluate(() => [...document.querySelectorAll("input[type=password]")].filter((e) => e.getBoundingClientRect().width > 0).length);
   if (landed.replace(/\/$/, "") !== wanted.replace(/\/$/, "")) {
     // Nobody signed in may be sent anywhere, Home as well as a sign-in
     const nobody = (as === "demo" || as === "visitor") && !SIGNIN_PATH.test(wanted);
     throw stop(`This version sent the browser to ${landed}.`, { signin: nobody || SIGNIN_PATH.test(landed) || gate || passwords > 0 });
   }
   if (left && (SIGNIN_HOST.test(left.hostname) || SIGNIN_PATH.test(left.pathname))) throw stop(`This version sent the browser to ${left.hostname}.`, { signin: true });
-  // A sign-in standing at the page's own address. A password field alone may
-  // be a signed-in user's settings, so it counts only where nobody is
-  if (as && !SIGNIN_PATH.test(wanted) && (gate || (as === "visitor" && passwords === 1))) throw stop("This version asked for a sign-in.", { signin: true });
-  // With a demo login, whatever stands in the page's place: another way of
-  // opening it, or the person's own sign-in, may do better
-  const instead = as === "demo" && !SIGNIN_PATH.test(wanted) ? await inItsPlace(page, wanted, no) : null;
-  if (instead) throw stop(`This version ${instead}.`, { signin: true });
+  // Whatever stands at the page's own address in its place, by the
+  // pictures' own rule (stoppedAt): a sign-in, or the app saying no. A
+  // password field alone may be a signed-in user's settings, so it counts
+  // only where nobody is. With a demo login, a wait or an error too:
+  // another way of opening it, or the person's own sign-in, may do better
+  if (as && !SIGNIN_PATH.test(wanted)) {
+    const instead = (await (as === "demo" ? inItsPlace : stoppedAt)(page, wanted, no)) ?? (as === "visitor" && passwords === 1 ? STOPPED.signin : null);
+    if (instead) throw stop(instead === STOPPED.signin ? "This version asked for a sign-in." : `This version ${instead}.`, { signin: true });
+  }
   // Every picture, those further down too: one still on its way would be in
   // the page on one run and not on the next
   row.phase("fonts and images", "app");

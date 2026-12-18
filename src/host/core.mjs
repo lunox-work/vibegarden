@@ -118,15 +118,16 @@ export function createHost({
   // Its own pictures only of an app on this machine: never in a builder's preview
   const working = devMode() && !preview;
   const tooling = devToolsOn() && !preview;
-  garden ??= createGarden({ repo, app, out, appUrl, timings: tooling, ...(preview ? { pictures: false, prompts: false, logic: false } : {}) });
-  // What the work after the tree does, for the Dev panel (work-log.mjs)
-  const logs = tooling ? { visual: createWorkLog(), logic: createWorkLog() } : { visual: NO_LOG, logic: NO_LOG };
   // How each user was got in as, for its lunox tab and in the output folder
   // (signin-report.mjs), dev tools or not: each finished try is one line of
   // <out>/signin/log.jsonl, with what the app is built on, read once when the
-  // first line is written (the tab's own reading, below)
+  // first line is written (the tab's own reading, below). The garden's own
+  // says when it lets go of a copy of this browser's sign-in
   const signins = out && !preview ? createSigninLog({ file: join(out, SIGNIN_LOG), app: async () => appNames(await profileNow()) }) : NO_SIGNIN_LOG;
   const followSignins = out && !preview ? followSaved(signins, { busy: () => !!garden.picturing }) : null;
+  garden ??= createGarden({ repo, app, out, appUrl, timings: tooling, signinLog: signins, ...(preview ? { pictures: false, prompts: false, logic: false } : {}) });
+  // What the work after the tree does, for the Dev panel (work-log.mjs)
+  const logs = tooling ? { visual: createWorkLog(), logic: createWorkLog() } : { visual: NO_LOG, logic: NO_LOG };
   if (followSignins) garden.subscribe((s) => followSignins(s.graph, garden.pictures ?? new Map()));
   const visual = !preview && out && garden.historyDone ? visualHistory({
     repo, app, out, history: () => garden.historyDone(),
