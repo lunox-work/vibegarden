@@ -12,7 +12,7 @@ import { createGarden } from "../src/garden.mjs";
 import { readDemo } from "../src/demo/read.mjs";
 import { appContext, walk } from "../src/routes/files.mjs";
 import { launchBrowser } from "../src/browser.mjs";
-import { PICTURES_FILE, PICTURES_STAGE, applyPictures, borrowAim, brokenOf, dropShots, pictureKey, readPictures, sketchKey, takePictures, wantedPictures, wantedSketches, withParts } from "../src/pictures.mjs";
+import { PICTURES_FILE, PICTURES_STAGE, applyPictures, borrowAim, brokenOf, dropShots, noAnswer, pictureKey, readPictures, sketchKey, takePictures, wantedPictures, wantedSketches, withParts } from "../src/pictures.mjs";
 
 const at = (s) => new Date(Date.UTC(2026, 11, 10, 12, 0, s)).toISOString();
 const pageNode = (path, extra = {}) => ({ id: `route:guest:${path}`, type: "page", role: "guest", path, label: path, status: "source-only", reason: null, evidence: [{ kind: "source", file: "src/App.tsx" }], ...extra });
@@ -32,7 +32,8 @@ test("a picture opens its page: observed, with the picture as its browser eviden
   assert.deepEqual(by["/"].evidence.map((e) => e.kind), ["source", "browser"]);
   assert.equal(by["/"].evidence[1].screenshot, "shots/live-guest-1-desktop.png");
   assert.equal(by["/"].label, "/", "Home keeps its name");
-  assert.equal(by["/pricing"].label, "Plans", "named by the heading it showed");
+  assert.deepEqual([by["/pricing"].label, by["/pricing"].heading], ["/pricing", "Plans"], "it keeps the name the code gave it, the heading it showed beside it");
+  assert.equal("heading" in by["/admin"], false, "no heading where no picture was taken");
   assert.deepEqual([by["/admin"].status, by["/admin"].reason], ["blocked", "Sign-in gate"]);
   assert.deepEqual([by["/old"].status, by["/old"].reason, by["/old"].evidence.length], ["blocked", "Went to /pricing instead", 1], "sent elsewhere: no picture, so pending");
   assert.deepEqual([by["/gone"].status, by["/gone"].reason], ["source-only", "Answered HTTP 404"]);
@@ -138,14 +139,21 @@ test("a pattern page that failed for what may pass is tried again at the address
   assert.deepEqual(wantedPictures(g, pics(captured("/"), { ...failed, tries: 3 })), [], "after its last try it waits for Try again");
 });
 
-test("a heading another page of the journey carries doesn't name a page", () => {
-  const g = applyPictures(graphOf(pageNode("/a"), pageNode("/b"), pageNode("/c", { label: "Gather" })), pics(captured("/a", { heading: "Gather" }), captured("/b", { heading: "Gather" })));
-  assert.deepEqual(g.nodes.map((n) => n.label), ["/a", "/b", "Gather"]);
+test("a heading never names a page: not a long one, not an empty list's message, and never over a name already shown", () => {
+  const nodes = () => graphOf(pageNode("/a", { label: "Basket" }), pageNode("/b", { label: "Sign up" }), pageNode("/c", { label: "Gather" }), pageNode("/things/:id", { label: "Thing" }));
+  const bare = applyPictures(nodes(), new Map());
+  const long = "Get a place of your own for everything you gather, free for the first month";
+  const g = applyPictures(nodes(), pics(captured("/a", { heading: "There is nothing in your basket yet" }), captured("/b", { heading: long }), captured("/c", { heading: "Gather" }), captured("/things/:id", { heading: "The blue one", url: "http://localhost:5210/things/7" })));
+  assert.deepEqual(g.nodes.map((n) => n.label), bare.nodes.map((n) => n.label), "every name as on the tree before any picture");
+  assert.deepEqual(g.nodes.map((n) => n.heading), ["There is nothing in your basket yet", long, "Gather", "The blue one"], "what each showed is kept beside it");
+  // The picture goes (its sign-in ran out, it is taken again): the same name
+  const later = applyPictures(nodes(), pics({ path: "/a", status: "gate", at: at(30) }));
+  assert.deepEqual([later.nodes[0].label, later.nodes[0].heading], ["Basket", undefined]);
 });
 
-test("a heading an address that doesn't exist showed too doesn't name a page", () => {
+test("a heading an address that doesn't exist showed too is not kept as the page's", () => {
   const g = applyPictures(graphOf(pageNode("/a"), pageNode("/b")), pics(captured("/a", { heading: "Tidak ditemukan", anywhere: true }), captured("/b", { heading: "Harga" })));
-  assert.deepEqual(g.nodes.map((n) => [n.label, n.status]), [["/a", "observed"], ["Harga", "observed"]], "still opened: only its name is held back");
+  assert.deepEqual(g.nodes.map((n) => [n.label, n.heading, n.status]), [["/a", undefined, "observed"], ["/b", "Harga", "observed"]], "still opened: only its heading is held back");
 });
 
 test("a page the garden tried and couldn't open is broken, with why; never a Visitor's page for want of a sign-in", () => {
@@ -595,16 +603,19 @@ test("a picture that failed for what may pass is tried again by itself, pending 
   const g = createGarden({ repo, out, appUrl: url, pictures: true, takePictures, throttleMs: 0, pictureRetryMs: 1000 });
   t.after(() => g.close());
   await g.start();
-  // The first pass, and no other: the next is a second away
+  // The first pass, and no other: the next is a second away. In it the page
+  // that didn't load is taken once more straight after the lane
   for (let i = 0; i < 400 && !calls.length; i++) await new Promise((r) => setTimeout(r, 5));
   while (g.picturing) await g.picturing;
   const pricing = () => g.graph.nodes.find((n) => n.type === "page" && n.path === "/pricing");
-  assert.equal(calls.length, 1);
+  assert.deepEqual(calls, [["/", "/pricing"], ["/pricing"]]);
+  assert.deepEqual(g.graph.roles[0].filling, { state: "done", done: 1, of: 2 }, "only the page that answered is counted as done");
   assert.equal(pricing().status, "source-only");
   assert.equal(pricing().broken, null, "it will be tried again: pending, not on the ground");
   for (let i = 0; i < 1200 && pricing().status !== "observed"; i++) await new Promise((r) => setTimeout(r, 5));
   assert.equal(pricing().status, "observed", "the third try opened it");
   assert.deepEqual(calls, [["/", "/pricing"], ["/pricing"], ["/pricing"]]);
+  assert.deepEqual(g.graph.roles[0].filling, { state: "done", done: 1, of: 1 });
 
   // Always down: it falls after its last try, for the person's Try again
   downFor = Infinity;
@@ -874,8 +885,8 @@ test("in a real browser: a not-found screen in another language names no page af
   assert.deepEqual([by["/harga"].heading, by["/harga"].anywhere], ["Daftar harga", undefined]);
   assert.deepEqual([by["/hilang"].heading, by["/hilang"].anywhere], ["Halaman tidak ditemukan", true], "kept as seen, and marked as what any unknown address shows");
   const g = applyPictures(graphOf(...paths.map((path) => pageNode(path))), new Map(got.map((e) => [pictureKey(e.role, e.path), e])));
-  const label = Object.fromEntries(g.nodes.map((n) => [n.path, n.label]));
-  assert.deepEqual(label, { "/": "/", "/harga": "Daftar harga", "/hilang": "/hilang" }, "the one page that showed the not-found screen isn't named after it");
+  const heading = Object.fromEntries(g.nodes.map((n) => [n.path, [n.label, n.heading]]));
+  assert.deepEqual(heading, { "/": ["/", "Beranda"], "/harga": ["/harga", "Daftar harga"], "/hilang": ["/hilang", undefined] }, "every page keeps its name, and the one that showed the not-found screen has no heading of it");
 });
 
 test("in a real browser: an app that answers unknown addresses with its home page fails none of its pages", { timeout: 120000 }, async (t) => {
@@ -888,7 +899,7 @@ test("in a real browser: an app that answers unknown addresses with its home pag
   assert.deepEqual([by["/about"].heading, by["/about"].anywhere], ["About us", undefined]);
   assert.equal(by["/start"].anywhere, true, "a page that shows what unknown addresses show isn't named after it");
   const g = applyPictures(graphOf(...paths.map((path) => pageNode(path))), new Map(got.map((e) => [pictureKey(e.role, e.path), e])));
-  assert.deepEqual(g.nodes.map((n) => [n.path, n.status, n.label]), [["/", "observed", "/"], ["/about", "observed", "About us"], ["/start", "observed", "/start"]]);
+  assert.deepEqual(g.nodes.map((n) => [n.path, n.status, n.label, n.heading]), [["/", "observed", "/", undefined], ["/about", "observed", "/about", "About us"], ["/start", "observed", "/start", undefined]]);
 });
 
 test("in a real browser: a browser handed to the pass is used and left open, with none of the pass's contexts", { timeout: 120000 }, async (t) => {
@@ -1451,7 +1462,7 @@ test("lanes: a sign-in saved for Member starts Member's lane again and no other"
   assert.deepEqual([lane(g, "guest").state, lane(g, "editor").state], ["done", "done"]);
 });
 
-test("lanes: a page of Visitor's that will be tried again holds no journey not yet tried", async (t) => {
+test("lanes: a page of Visitor's that didn't load is taken once more straight after its lane, and a later try holds no journey not yet tried", async (t) => {
   const { repo, out } = await fixture(t);
   await signedInAs(t, out, "member");
   const { take, calls, how } = laneBrowser();
@@ -1466,10 +1477,267 @@ test("lanes: a page of Visitor's that will be tried again holds no journey not y
   t.after(() => g.close());
   await g.start();
   assert.ok(await waitFor(() => g.leafed && !g.picturing, 5000), "the whole pass ended well inside the hold");
-  assert.deepEqual(calls.map((c) => c.role), ["guest", "member"]);
-  assert.ok(calls[1].at - calls[0].at < 3000);
+  assert.deepEqual(calls.map((c) => c.targets), [["guest /", "guest /pricing"], ["guest /pricing"], ["member /", "member /pricing"]], "Visitor's failed page once more, before Member's first go");
+  assert.ok(calls[2].at - calls[0].at < 3000);
+  assert.deepEqual(lane(g, "guest"), { state: "done", done: 1, of: 2 }, "a page that didn't answer isn't counted as done");
   assert.deepEqual(seenOf(g, "member"), ["/ observed", "/pricing observed"]);
   assert.deepEqual(seenOf(g, "guest"), ["/ observed", "/pricing source-only"], "pending until its next try");
   const steps = g.timeline.steps.map((s) => s.id);
   assert.ok(steps.lastIndexOf("hold") > steps.lastIndexOf("desktop"), "the hold comes after every lane's first go");
+});
+
+// ---- The app stops answering ----
+
+// An app that can be stopped and started again at the same address
+async function stoppableApp(t) {
+  let server = null, port = 0;
+  const start = async () => {
+    server = createServer((req, res) => res.end("ok"));
+    await new Promise((done) => server.listen(port, "127.0.0.1", done));
+    port = server.address().port;
+  };
+  const stop = async () => { const s = server; server = null; if (!s) return; s.closeAllConnections?.(); await new Promise((done) => s.close(done)); };
+  await start();
+  t.after(stop);
+  return { url: `http://127.0.0.1:${port}`, start, stop };
+}
+const REFUSED = "page.goto: net::ERR_CONNECTION_REFUSED at http://127.0.0.1/";
+// The fixture's app with a page a visitor is stopped at, so a demo login is
+// judged by it, and a Member who needs a sign-in
+async function gatedFixture(t) {
+  const { repo, out } = await fixture(t);
+  await signedInAs(t, out);
+  await writeFile(join(repo, "src/useAuth.tsx"), 'import { createContext, useContext } from "react";\nimport { supabase } from "./supabase";\nconst Ctx = createContext({ user: null, loading: true });\nsupabase.auth.getSession();\nexport const useAuth = () => useContext(Ctx);\n');
+  await writeFile(join(repo, "src/pages/B.tsx"), 'import { useAuth } from "../useAuth";\nexport default function B() { return useAuth().user; }\n');
+  const browser = laneBrowser(), capture = fakeBrowser([]);
+  browser.how.guest = async (opts) => {
+    const kept = opts.targets.filter((x) => x.path === "/pricing");
+    for (const x of kept) opts.onPicture({ role: x.role, path: x.path, status: "gate", at: new Date().toISOString() });
+    await capture({ ...opts, targets: opts.targets.filter((x) => !kept.includes(x)) });
+  };
+  return { repo, out, ...browser };
+}
+const sketchOf = (x, extra) => ({ role: x.role, path: x.path, status: "sketch", at: new Date().toISOString(), url: `http://localhost${x.url}`, heading: null, summary: "", ...extra });
+const memberOf = (g) => g.graph.roles.find((r) => r.name === "member");
+const sketchesKept = (g) => [...g.pictures.keys()].filter((key) => key.startsWith("sketch ")).sort();
+
+test("the app stops during a journey's pages: nothing is held against its demo login, the lane is cut, and it runs again once the app answers", async (t) => {
+  const { repo, out, take, calls, how } = await gatedFixture(t);
+  const app = await stoppableApp(t);
+  // The app goes as Member's lane begins: every page ends refused
+  how.member = async (opts, n) => {
+    if (n === 1) { await app.stop(); for (const x of opts.targets) opts.onPicture(sketchOf(x, { reason: REFUSED, retry: true })); return; }
+    await mkdir(join(out, "shots"), { recursive: true });
+    for (const x of opts.targets) {
+      const shot = `shots/sketch-member-${x.path.length}-desktop.jpg`;
+      if (x.path === "/pricing") await writeFile(join(out, shot), "jpg");
+      opts.onPicture(sketchOf(x, x.path === "/pricing" ? { screenshot: shot, way: "session" } : { reason: "Went to /login instead" }));
+    }
+  };
+  const g = createGarden({ repo, out, appUrl: app.url, pictures: true, takePictures: take, throttleMs: 0, pictureRetryMs: 60000 });
+  t.after(() => g.close());
+  await g.start();
+  assert.ok(await waitFor(() => calls.length === 2));
+  await quiet(g);
+  assert.deepEqual(calls.map((c) => c.role), ["guest", "member"]);
+  assert.deepEqual(sketchesKept(g), [], "a page the app never answered for is no try, and nothing is kept of it");
+  assert.equal(memberOf(g).demo.state, "trying", "no verdict on the demo login from pages that got no answer");
+  assert.equal(g.graph.roles.some((r) => r.filling), false, "no journey says where its pictures are while the app isn't answering");
+  assert.equal(calls[1].signal.aborted, true, "the lane was cut there");
+  assert.ok(g.log.some((l) => /stopped answering/.test(l.text)));
+  assert.deepEqual([g.firstLeafed, g.leafed], [true, false]);
+  assert.deepEqual(seenOf(g, "guest"), ["/ observed", "/pricing blocked"], "what the browser did see stays");
+  const kept = JSON.parse(await readFile(join(out, PICTURES_FILE), "utf8"));
+  assert.equal(kept.pages.some((p) => p.status === "sketch"), false, "nor is it saved for next time");
+
+  // Still down: saying it is back changes nothing but another ask
+  g.appBack();
+  await new Promise((r) => setTimeout(r, 50));
+  await quiet(g);
+  assert.equal(calls.length, 2);
+  assert.equal(g.graph.roles.some((r) => r.filling), false);
+
+  // It answers again, and the host says so: Member's lane has its turn again,
+  // well inside the garden's own hold
+  await app.start();
+  g.appBack();
+  assert.ok(await waitFor(() => calls.length === 3));
+  await quiet(g);
+  assert.deepEqual(calls.map((c) => c.role), ["guest", "member", "member"], "Visitor's pictures were kept, Member's were taken afresh");
+  assert.deepEqual(calls[2].targets, calls[1].targets);
+  assert.deepEqual(sketchesKept(g), ["sketch member /", "sketch member /pricing"]);
+  assert.deepEqual([memberOf(g).demo.state, memberOf(g).signin], ["ready", "demo"], "judged by what the app answered");
+  assert.ok(lane(g, "member"), "and every journey says where it is again");
+});
+
+test("a host that says the app is gone cuts the lane in hand, which runs again when it says the app is back", async (t) => {
+  const { repo, out } = await fixture(t);
+  await signedInAs(t, out, "member");
+  const { take, calls, how } = laneBrowser();
+  how.member = (opts, n) => (n === 1 ? "held" : null);
+  const g = createGarden({ repo, out, appUrl: await appServer(t), pictures: true, sketches: false, takePictures: take, throttleMs: 0, pictureRetryMs: 60000 });
+  t.after(() => g.close());
+  await g.start();
+  assert.ok(await waitFor(() => calls.length === 2 && lane(g, "member")?.state === "taking"));
+  g.appGone();
+  assert.equal(calls[1].signal.aborted, true);
+  assert.equal(g.graph.roles.some((r) => r.filling), false, "said at once: nothing is on its way");
+  await quiet(g);
+  assert.deepEqual(seenOf(g, "member"), ["/ source-only", "/pricing source-only"], "pending, with nothing said against them");
+  assert.equal(calls.length, 2, "nothing is tried while the app is gone");
+  g.appBack();
+  assert.ok(await waitFor(() => g.leafed && !g.picturing && lane(g, "member")?.state === "done"));
+  assert.deepEqual(calls.map((c) => c.role), ["guest", "member", "member"]);
+  assert.deepEqual(seenOf(g, "member"), ["/ observed", "/pricing observed"]);
+  assert.deepEqual(lane(g, "guest"), { state: "done", done: 2, of: 2 });
+});
+
+test("pages kept from while the app wasn't answering are tried afresh by the next garden, and say nothing of a demo login meanwhile", async (t) => {
+  const { repo, out, take, calls, how } = await gatedFixture(t);
+  await mkdir(out, { recursive: true });
+  const old = new Date(Date.now() - 60000).toISOString();
+  await writeFile(join(out, PICTURES_FILE), JSON.stringify({ version: 1, pages: [
+    { role: "member", path: "/", status: "sketch", reason: REFUSED, url: "http://localhost/", at: old },
+    { role: "member", path: "/pricing", status: "sketch", reason: REFUSED, url: "http://localhost/pricing", at: old },
+    { role: "guest", path: "/", status: "failed", reason: REFUSED, retry: true, tries: 3, url: "http://localhost/", at: old },
+  ] }));
+  how.member = async (opts) => { for (const x of opts.targets) opts.onPicture(sketchOf(x, { reason: "Went to /login instead" })); };
+  const g = createGarden({ repo, out, appUrl: await appServer(t), pictures: true, takePictures: take, throttleMs: 0 });
+  t.after(() => g.close());
+  const first = await g.treeDone();
+  assert.equal(first.roles.find((r) => r.name === "member")?.demo?.state ?? "trying", "trying", "the first tree holds nothing against it");
+  assert.equal(first.nodes.some((n) => n.broken), false, "and no page lies on the ground for an app that was down");
+  await g.start();
+  assert.ok(await waitFor(() => g.leafed && !g.picturing));
+  assert.deepEqual(calls.map((c) => c.targets), [["guest /", "guest /pricing"], ["sketch member /pricing", "sketch member /"]]);
+});
+
+test("a page a demo login opened that doesn't load on a later try keeps what was seen there", async (t) => {
+  const { repo, out, take, calls, how } = await gatedFixture(t);
+  how.member = async (opts) => {
+    await mkdir(join(out, "shots"), { recursive: true });
+    for (const x of opts.targets) {
+      const shot = `shots/sketch-member-${x.path.length}-desktop.jpg`;
+      await writeFile(join(out, shot), "jpg");
+      opts.onPicture(sketchOf(x, { screenshot: shot, way: "session" }));
+    }
+    // And once more, on a machine too busy to load it in time
+    for (const x of opts.targets) opts.onPicture(sketchOf(x, { reason: "page.goto: Timeout 15000ms exceeded.", retry: true }));
+  };
+  const g = createGarden({ repo, out, appUrl: await appServer(t), pictures: true, takePictures: take, throttleMs: 0 });
+  t.after(() => g.close());
+  await g.start();
+  assert.ok(await waitFor(() => g.leafed && !g.picturing));
+  assert.equal(calls.length, 2);
+  assert.deepEqual([memberOf(g).signin, memberOf(g).demo.state, memberOf(g).demo.opened], ["demo", "ready", 1]);
+  assert.deepEqual(seenOf(g, "member"), ["/ observed", "/pricing observed"], "nothing a browser saw is taken back for a page that didn't load");
+});
+
+test("where its pictures are: on the first tree once the app's address is known, and on none while the app isn't answering", async (t) => {
+  const { repo, out } = await fixture(t);
+  const held = { release: null }, dates = new Promise((release) => { held.release = release; });
+  t.after(() => held.release());
+  const readDates = async () => { await dates; return { pages: new Map(), behind: new Map(), shared: new Map() }; };
+  // The address comes from the host, before the tree: every journey is
+  // waiting its turn on the first tree, though no picture can begin yet
+  const late = createGarden({ repo, out, pictures: true, takePictures: fakeBrowser([]), throttleMs: 0, readDates });
+  t.after(() => late.close());
+  late.appAt(await appServer(t));
+  assert.deepEqual((await late.treeDone()).roles.map((r) => r.filling?.state), ["queued"]);
+  // And one that comes after it is said with no wait for what else is read
+  const later = createGarden({ repo, out: join(out, "..", "out-later"), pictures: true, takePictures: fakeBrowser([]), throttleMs: 0, readDates });
+  t.after(() => later.close());
+  assert.deepEqual((await later.treeDone()).roles.map((r) => r.filling?.state), [undefined]);
+  later.appAt(await appServer(t));
+  assert.deepEqual(later.graph.roles.map((r) => r.filling?.state), ["queued"]);
+  // An app that doesn't answer: found out beside the reading of the code,
+  // long before the pictures would have asked
+  const down = createGarden({ repo, out: join(out, "..", "out-down"), appUrl: "http://127.0.0.1:9", pictures: true, takePictures: fakeBrowser([]), throttleMs: 0, readDates, pictureRetryMs: 60000 });
+  t.after(() => down.close());
+  await down.treeDone();
+  assert.ok(await waitFor(() => !down.graph.roles.some((r) => r.filling), 3000), "nothing is waiting its turn, while the dates are still being read");
+});
+
+// ---- What a demo login is judged by ----
+
+const judged = (pictures, more = {}) => applyPictures(sketchGraph(), pictures, { saved: new Set(), demos: new Set(), ...more });
+
+test("a demo login is never judged by a page the app gave no answer for, and such a page is wanted again", () => {
+  const visitor = () => pics(captured("/"), { path: "/account", status: "gate", at: at(1) });
+  const refused = (path) => sketched("member", path, { screenshot: null, reason: "page.goto: net::ERR_CONNECTION_REFUSED at http://localhost:5210" + path, retry: true });
+  const none = judged(withSketches(visitor(), refused("/"), refused("/account")));
+  assert.deepEqual(none.roles[1].demo, { state: "trying", opened: 0, of: 2 }, "not stuck: nothing was tried");
+  assert.deepEqual(wantedSketches(none, withSketches(visitor(), refused("/"), refused("/account"))).filter((t) => t.url).map((t) => t.path).sort(), ["/", "/account"], "each is still to be tried");
+  // The same pages, answered: sent to sign in is a try, and a verdict
+  const sent = withSketches(visitor(), sketched("member", "/", { screenshot: null, reason: "Went to /login instead" }), sketched("member", "/account", { screenshot: null, reason: "Went to /login instead" }));
+  assert.deepEqual(judged(sent).roles[1].demo, { state: "stuck", opened: 0, of: 2, why: "Went to /login instead" });
+  // A page that timed out is a try like any other: only no answer at all isn't
+  const slow = withSketches(visitor(), sketched("member", "/account", { screenshot: null, reason: "page.goto: Timeout 15000ms exceeded.", retry: true }), sketched("member", "/", { screenshot: null, reason: "Went to /login instead" }));
+  assert.equal(judged(slow).roles[1].demo.state, "stuck");
+});
+
+test("a journey no demo login gets into is asked nothing new: only a page whose code changed since is tried again", () => {
+  const visitor = () => pics(captured("/"), { path: "/account", status: "gate", at: at(1) });
+  const turned = () => withSketches(visitor(), sketched("member", "/", { screenshot: null, reason: "Went to /login instead" }), sketched("member", "/account", { screenshot: null, reason: "Went to /login instead" }));
+  // Another journey's picture gives the pattern page an address meanwhile
+  const known = withSketches(turned());
+  known.set(pictureKey("guest", "/projects/:id"), { role: "guest", ...captured("/projects/:id", { url: "http://localhost:5210/projects/7" }) });
+  const g = judged(known);
+  assert.equal(g.roles[1].demo.state, "stuck");
+  assert.deepEqual(wantedSketches(g, known), [], "the page that came to have an address is left alone");
+  assert.equal(wantedSketches(judged(known, { demos: null }), known).length, 1, "where no demo login is judged, it is tried as before");
+  g.nodes.find((n) => n.role === "member" && n.path === "/account").lastChange = { at: at(40) };
+  assert.deepEqual(wantedSketches(g, known).map((t) => t.path), ["/account"], "its code changed: it may open now");
+  // While it isn't known whether one gets in, every page is still tried
+  const trying = withSketches(visitor(), sketched("member", "/", { screenshot: null, reason: "Went to /login instead" }));
+  assert.equal(judged(trying).roles[1].demo.state, "trying");
+  assert.deepEqual(wantedSketches(judged(trying), trying).map((t) => t.path), ["/account", "/projects/:id"]);
+});
+
+test("a page a visitor's browser couldn't load yet says nothing of a demo login that opened it", () => {
+  // Visitor's /account timed out and will be tried again; the demo login
+  // opened it. It may be a page anyone can open: no verdict until it is known
+  const failed = (extra = {}) => ({ path: "/account", status: "failed", reason: "page.goto: Timeout 15000ms exceeded.", url: "http://localhost:5210/account", retry: true, tries: 1, at: at(1), ...extra });
+  const early = withSketches(pics(captured("/"), failed()), sketched("member", "/"), sketched("member", "/account"));
+  assert.deepEqual([judged(early).roles[1].signin, judged(early).roles[1].demo.state], ["none", "trying"], "not shown as opened on the strength of it");
+  // Visitor's next try opens it: anyone can, so the demo login opened nothing of its own
+  const open = withSketches(pics(captured("/"), captured("/account")), sketched("member", "/"), sketched("member", "/account"));
+  assert.deepEqual([judged(open).roles[1].signin, judged(open).roles[1].demo.state], ["none", "trying"], "the same answer as before: nothing shown is taken back");
+  // Or it is out of tries: a visitor can't open it, and the demo login did
+  const out = withSketches(pics(captured("/"), failed({ tries: 3 })), sketched("member", "/"), sketched("member", "/account"));
+  assert.deepEqual([judged(out).roles[1].signin, judged(out).roles[1].demo.state], ["demo", "ready"]);
+  const kept = withSketches(pics(captured("/"), { path: "/account", status: "gate", at: at(1) }), sketched("member", "/"), sketched("member", "/account"));
+  assert.deepEqual([judged(kept).roles[1].signin, judged(kept).roles[1].demo.state], ["demo", "ready"]);
+});
+
+test("in a real browser: an app that stops as its pages are taken leaves nothing said against them, and they are pictured once it is back", { timeout: 180000 }, async (t) => {
+  const { repo, out } = await fixture(t);
+  const app = await stoppableApp(t);
+  // Refused, as the browser says it
+  await mkdir(out, { recursive: true });
+  await app.stop();
+  const refused = await takePictures({ baseUrl: app.url, targets: [{ role: "guest", path: "/", url: "/" }], out, routes: [{ path: "/" }] });
+  assert.deepEqual([refused[0].status, refused[0].retry, noAnswer(refused[0])], ["failed", true, true], refused[0].reason);
+  assert.equal(noAnswer({ status: "failed", reason: "page.goto: Timeout 15000ms exceeded.", retry: true }), false, "a page that was slow did get its try");
+  assert.equal(noAnswer({ status: "failed", reason: "Answered HTTP 500", retry: true }), false);
+  await app.start();
+
+  // In the garden: the app goes just as Visitor's lane begins
+  let calls = 0;
+  const take = async (opts) => { if (++calls === 1) await app.stop(); return takePictures(opts); };
+  const g = createGarden({ repo, out, appUrl: app.url, pictures: true, sketches: false, takePictures: take, throttleMs: 0, pictureRetryMs: 600000 });
+  t.after(() => g.close());
+  await g.start();
+  assert.ok(await waitFor(() => calls === 1, 60000));
+  await quiet(g);
+  assert.deepEqual([...g.pictures.keys()], [], "no page is kept as failed");
+  assert.equal(g.graph.nodes.some((n) => n.broken), false);
+  assert.equal(g.graph.roles.some((r) => r.filling), false);
+  assert.deepEqual([g.firstLeafed, g.leafed], [false, false], "Visitor's pictures aren't called in");
+  await app.start();
+  g.appBack();
+  assert.ok(await waitFor(() => g.firstLeafed && !g.picturing, 90000));
+  assert.equal(calls, 2);
+  assert.deepEqual([...g.pictures.values()].map((p) => [p.path, p.status]).sort(), [["/", "captured"], ["/pricing", "captured"]]);
+  assert.deepEqual(lane(g, "guest"), { state: "done", done: 2, of: 2 });
 });

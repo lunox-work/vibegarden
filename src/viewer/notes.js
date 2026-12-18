@@ -319,7 +319,8 @@ function placeNoteCard(view) {
 // Edit page over a page's picture, or over the live page
 const pointButton = $("pointAsk");
 function markPoint(step) {
-  const show = !replay?.change && !!step && step.node.type === "page" && (!!sizedShot(step.node).shot || liveCan(step.node));
+  // Not while the app is down: a saved picture is not the page to edit
+  const show = !appDown && !replay?.change && !!step && step.node.type === "page" && (!!sizedShot(step.node).shot || liveCan(step.node));
   pointButton.hidden = !show;
   pointButton.setAttribute("aria-pressed", String(pointing && show));
   app.classList.toggle("pointing", pointing && show);

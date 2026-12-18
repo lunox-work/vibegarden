@@ -91,6 +91,7 @@ function removedPage(c, path) {
 // With a host every page it hasn't settled is a button, and the comparison is
 // made as it is opened
 function changedPageState(c, path) {
+  if (wholeWhy(c)) return "none";
   const n = changedNode(c, path);
   if (!n) return removedPage(c, path) ? "open" : journeysSaying(c, path, ["none", ...ALIKE]).length ? "none" : "gone";
   if (!LIVE?.visual || !compared) return "open";
@@ -99,11 +100,28 @@ function changedPageState(c, path) {
 // Where the host has one journey's page of a change: what it found, and a
 // button where it hasn't looked yet
 function comparedState(c, who, path) {
+  if (wholeWhy(c)) return "none";
   const at = compared.pages[c.id]?.[who]?.[path];
   return at === "none" || ALIKE.includes(at) ? at : "open";
 }
+// Why a change has no before and after for anyone: its version of the app
+// can't be opened (no way to start it, packages that don't install), which is
+// true of every journey and every page of it. The host says so once for the
+// change (comparisons.whole[id], a sentence or { why }); a host that doesn't
+// has none
+function wholeWhy(c) {
+  if (!LIVE?.visual) return null;
+  const said = compared?.whole?.[c.id];
+  const why = typeof said === "string" ? said : said?.why ?? said?.reason;
+  return typeof why === "string" && why ? why : null;
+}
+// The pages of a change that a comparison is known to exist for, in the
+// journey each opens in: only these have a picture to press in the list
+const comparedPages = (c) => openPages(c).filter((path) => { const n = changedNode(c, path) ?? removedPage(c, path); return !!n && ["ready", "rule", ...KINDS].includes(compared?.pages[c.id]?.[n.role]?.[path]); });
 // Why a page of a change has no before and after, where the host says
 function noneWhy(c, path) {
+  const whole = wholeWhy(c);
+  if (whole) return whole;
   const why = compared?.why?.[c.id] ?? {};
   return [role, ...Object.keys(why)].map((name) => why[name]?.[path]).find(Boolean) ?? null;
 }

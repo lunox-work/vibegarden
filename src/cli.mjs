@@ -138,18 +138,32 @@ export async function run(opt, options = {}) {
 }
 
 // Journeys grouped by who, as the viewer's picker shows them:
-// "Visitor · Member: Signed in, Owner · Admin: Signed in"
-function journeysLine(roles) {
+// "Visitor · Member: Signed in, Owner · Admin: Signed in". A state says what
+// the browser shows for it where that is something else: a journey with no
+// sign-in that gets in "needs a sign-in" (never "Signed in", which nobody
+// is), and one whose pictures wait or stopped says so, as its plank does
+function shownState(r, state) {
+  if (r.signin === "none" || r.signin === "out") return state === "Signed in" ? "needs a sign-in" : `${state} (needs a sign-in)`;
+  const lane = r.filling?.state === "stopped" ? "Stopped" : r.filling?.state === "queued" ? "Waiting its turn" : null;
+  if (!lane) return state;
+  return state === "Signed in" || state === "Signed out" ? lane : `${state} (${lane})`;
+}
+export function journeysLine(roles) {
   const byUser = new Map();
   for (const r of journeyOrder(roles)) {
-    const user = r.user ?? roleUser({ name: r.name, kind: r.kind }), state = r.state ?? roleState({ name: r.name, kind: r.kind });
+    const user = r.user ?? roleUser({ name: r.name, kind: r.kind }), state = shownState(r, r.state ?? roleState({ name: r.name, kind: r.kind }));
     byUser.set(user, [...(byUser.get(user) ?? []), state]);
   }
   return [...byUser].map(([user, states]) => states.length === 1 && states[0] === "Signed out" ? user : `${user}: ${states.join(", ")}`).join(" · ");
 }
 
-export function summaryLines({ out, graph }) {
-  const lines = [`Vibegarden: ${join(out, "index.html")}`];
+// The line that says where the saved tree is: printed once the file is there
+export const savedLine = (out) => `Vibegarden: ${join(out, "index.html")}`;
+
+// saved: false for a garden that hasn't written its file yet (a live run):
+// the file's line is left out, and printed when it is written (savedLine)
+export function summaryLines({ out, graph }, { saved = true } = {}) {
+  const lines = saved ? [savedLine(out)] : [];
   // Only the Home every tree has, with nothing in the code behind it
   if (graph.nodes && !graph.nodes.some((n) => n.type === "page" && n.evidence?.length)) lines.push(`No pages found in ${graph.name}. Run vibegarden in your app's folder, or pass --app.`);
   else if (graph.source?.guessed) lines.push("Pages guessed from paths in the code.");
@@ -207,28 +221,49 @@ export function readyPictures(garden, { launch = null, say = (line) => process.s
 }
 
 // The live garden in front of the running app, until stopped. A port that
-// already serves a garden is opened, not fought over: false then, and the
-// run's garden is left to its caller. live: the holder the garden's appUrl
-// reads, and where a stop is noted. The app's address is not fixed for the
-// run: a dev server that comes up on another port is moved to (startProxy),
-// and the garden asks the new one
-async function goLive(opt, dir, { out, garden }, live, app) {
-  const { startProxy, servesGarden, findApp } = await import("./host/proxy.mjs");
+// already serves this app's garden is opened, not fought over: false then,
+// and the run's garden is left to its caller. One that holds another app's
+// garden (status.json's `garden` names another app, or none) is left to it:
+// this garden takes the next free port and prints that address. live: the
+// holder the garden's appUrl reads, and where a stop is noted. The app's
+// address is not fixed for the run: a dev server that comes up on another
+// port is moved to (startProxy), and the garden asks the new one.
+// saving: the run's saved files ({ again, last }), written once more as the
+// command stops
+async function goLive(opt, dir, { out, garden }, live, app, saving = null) {
+  const { startProxy, servesGarden, ownGardenAt, findApp, answers } = await import("./host/proxy.mjs");
   const target = app ?? await findApp(null, dir);
-  live.origin = target.origin;
-  let proxy;
-  try {
-    proxy = await startProxy({ dir, at: target, port: opt.port, out, garden, say: (line) => console.log(line),
-      onTarget: (origin) => { live.origin = origin; garden.appAt?.(origin); } });
-  } catch (error) {
+  const busy = () => new Error(`Port ${opt.port} is busy. Choose another with --port.`);
+  const openThere = (address) => {
     // No garden of this run's opens the app's pages: the one already open does
-    live.origin = null;
-    if (error.code !== "EADDRINUSE") throw error;
-    const address = `http://localhost:${opt.port}/vibegarden/`;
-    if (!(await servesGarden(`http://localhost:${opt.port}`))) throw new Error(`Port ${opt.port} is busy. Choose another with --port.`);
     console.log(`Live garden: ${address} (already open)`);
     if (shouldOpen(opt)) openFile(address);
     return false;
+  };
+  // The port is looked at before anything is started on it: a garden whose
+  // port was taken would have to be closed, and this one is still wanted
+  let port = opt.port;
+  if (await answers("127.0.0.1", port)) {
+    const there = `http://localhost:${port}`;
+    if (await ownGardenAt(there, dir)) return openThere(`${there}/vibegarden/`);
+    if (!(await servesGarden(there))) throw busy();
+    // Another app's garden: the next port nothing holds, the app's own aside
+    const last = Math.min(65535, opt.port + PORTS_ON);
+    do { port++; } while (port <= last && (String(port) === target.port || await answers("127.0.0.1", port)));
+    if (port > last) throw busy();
+  }
+  live.origin = target.origin;
+  let proxy;
+  try {
+    proxy = await startProxy({ dir, at: target, port, out, garden, say: (line) => console.log(line),
+      onTarget: (origin) => { live.origin = origin; garden.appAt?.(origin); } });
+  } catch (error) {
+    // Taken between the look and the start
+    live.origin = null;
+    if (error.code !== "EADDRINUSE") throw error;
+    const there = `http://localhost:${port}`;
+    if (!(await ownGardenAt(there, dir))) throw busy();
+    return openThere(`${there}/vibegarden/`);
   }
   // Its pictures start now that the app's address is known
   garden.appAt?.(live.origin);
@@ -236,10 +271,13 @@ async function goLive(opt, dir, { out, garden }, live, app) {
   console.log("Stop it with Ctrl-C.");
   if (shouldOpen(opt)) openFile(`${proxy.address}/vibegarden/`);
   // The work in flight is given a moment to end (an old version's worktree
-  // is removed, not left behind), and the command exits either way
+  // is removed, not left behind), and the command exits either way. The
+  // saved files are written once more first, with the pictures taken since
   const stop = async () => {
     live.stopped = true;
-    await Promise.race([proxy.close().catch(() => {}), new Promise((done) => setTimeout(done, STOP_MS))]);
+    const within = (ms) => new Promise((done) => setTimeout(done, ms));
+    // The save has half of that moment, so the closing keeps the rest
+    await Promise.race([(async () => { await Promise.race([Promise.resolve(saving?.last()).catch(() => {}), within(STOP_MS / 2)]); await proxy.close().catch(() => {}); })(), within(STOP_MS)]);
     process.exit(0);
   };
   process.once("SIGINT", stop);
@@ -247,6 +285,8 @@ async function goLive(opt, dir, { out, garden }, live, app) {
   return true;
 }
 const STOP_MS = 3000;
+// How many ports past the first a garden looks at for a free one
+const PORTS_ON = 20;
 
 const firstLine = (error) => String(error?.message ?? error).split("\n")[0].trim();
 
@@ -264,34 +304,61 @@ async function tree(argv) {
     if (shouldOpen(opt)) openFile(join(result.out, "index.html"));
     return;
   }
-  // A live run: the garden starts reading and nothing waits for it. The
-  // proxy and the browser open at once, on the garden's shell; the summary
-  // and the saved files follow as the code and its history are read
+  // A live run: nothing waits for the garden to read the code. The proxy
+  // and the browser open at once, on the garden's shell, and the garden
+  // starts reading as the proxy begins to listen (its host starts it); the
+  // summary and the saved files follow as the code and its history are read
   const live = { origin: null, stopped: false };
   const made = await prepare(opt, { keep: true, appUrl: () => live.origin }), { garden, out } = made;
-  const started = garden.start();
-  started.catch(() => {});
-  const summary = async () => { for (const line of summaryLines({ out, graph: await started })) console.log(line); };
+  let started = null;
+  const start = () => { if (!started) { started = garden.start(); started.catch(() => {}); } return started; };
+  const summary = async (how) => { for (const line of summaryLines({ out, graph: await start() }, how)) console.log(line); };
+  // The saved files, one write at a time. again: now. last: once more as the
+  // command stops, only after a first write (the history is read by then)
+  const saving = { queue: Promise.resolve(), wrote: false, said: false };
+  saving.again = () => (saving.queue = saving.queue.catch(() => {}).then(async () => {
+    await save(made);
+    saving.wrote = true;
+    if (!saving.said) { saving.said = true; console.log(savedLine(out)); }
+  }));
+  saving.last = () => (saving.wrote ? saving.again() : Promise.resolve());
   try {
     const { runningApp, servesGarden } = await import("./host/proxy.mjs");
     const app = await runningApp(dir);
     // The app's own dev server serves the garden already (after init): that
-    // one is opened, and no second garden pictures the same pages
+    // one is opened, and no second garden pictures the same pages. It is
+    // this app's by the server it is in, whatever it says of itself
     const elsewhere = app && await servesGarden(app.origin);
     if (elsewhere) {
       const address = `${app.origin}/vibegarden/`;
       console.log(`Live garden: ${address} (already open)`);
       if (shouldOpen(opt)) openFile(address);
-    } else if ((opt.live || app) && await goLive(opt, dir, made, live, app)) {
+    } else if ((opt.live || app) && await goLive(opt, dir, made, live, app, saving)) {
       // In the background, beside the live garden. A failure is said in one
       // line and the garden stays up: its page says the same, and a saved
       // file tries again
-      (async () => { await summary(); await save(made); })().catch((error) => { if (!live.stopped) console.error(`vibegarden: ${firstLine(error)}`); });
+      const failed = (error) => { if (!live.stopped) console.error(`vibegarden: ${firstLine(error)}`); };
+      (async () => { await summary({ saved: false }); await saving.again(); })().catch(failed);
+      // And once every journey's pictures have ended, each time they do:
+      // how the journeys ended where that reads differently now, and the
+      // saved files again, with the pictures in them
+      let ended = false, line = null;
+      start().then((graph) => { line = journeysLine(graph.roles); }, () => {});
+      garden.subscribe((snapshot) => {
+        const now = !!garden.leafed;
+        if (now === ended) return;
+        ended = now;
+        if (!now || live.stopped || !snapshot.graph) return;
+        const said = journeysLine(snapshot.graph.roles);
+        if (line !== null && said !== line) console.log(`Journeys: ${said}`);
+        line = said;
+        saving.again().catch(failed);
+      });
       return;
     }
     // No garden of this run's stays: the tree is saved as a run that isn't
     // live saves it
-    await started;
+    await start();
     await save(made);
     await summary();
     await garden.close();

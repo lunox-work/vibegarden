@@ -262,8 +262,13 @@ test("a page from Changes in a live garden: before and after, under the change t
   assert.deepEqual(await page.locator(".changed-side").evaluateAll((all) => all.map((s) => s.querySelectorAll(".changed-veil .changed-hole").length)), [1, 2]);
   assert.equal(await page.locator(".changed-page > .changed-message").innerText(), "Click a change to go to it.");
   const shown = () => page.locator(".changed-mark, .changed-hole").evaluateAll((all) => all.filter((m) => getComputedStyle(m).opacity === "1").map((m) => m.dataset.said));
-  assert.equal((await shown()).length, 6);
-  // A line pointed at keeps its own place alone, and the rest goes under the veil
+  // With lines to point at, nothing is outlined at rest: the pages stand clear
+  assert.equal((await shown()).length, 0);
+  // Each side says which change it is before or after, its commit last
+  assert.deepEqual(await page.locator(".changed-side figcaption").evaluateAll((all) => all.map((c) => [...c.children].map((x) => x.textContent))), [
+    ["Before", "Show yearly prices on the pricing page, with the saving in a badge. Monthly stays the default.", "Today", "b4b4b4b4"],
+    ["After", "Show yearly prices on the pricing page, with the saving in a badge. Monthly stays the default.", "Today", "af7eaf7e"]]);
+  // A line pointed at shows its own place alone, and the rest goes under the veil
   await page.locator(".changed-line", { hasText: "Button added" }).hover();
   assert.deepEqual(await shown(), ["0.1", "0.1"]);
   await page.mouse.move(0, 0);
@@ -400,7 +405,8 @@ test("older changes come in pages as the list is read back, and a new head with 
   await toTop(page);
   await until(async () => await count() === 220, "the second page");
   assert.deepEqual(asked, ["019+100", "119+100"]);
-  assert.equal(await page.locator("#changesOlder").innerText(), "Loading history…");
+  // More to come and nothing asked for: nothing is said to be loading
+  assert.equal(await page.locator("#changesOlder").isVisible(), false);
 
   // The history moves: a new commit, and an old one gone from it (a rebase).
   // Every row stays until the older pages are read again, then the one the
@@ -574,5 +580,159 @@ test("after the graph with no pages, the first tree opens on the kept journey an
   await page.locator('[data-close="changesPanel"]').click();
   await page.evaluate((graph) => vibegardenTest.receive({ stage: null, notice: null, graph }), { ...graph, firstCommitDate: "2026-11-19" });
   assert.equal(await panelOpen(page), false);
+  assert.deepEqual(errors, []);
+});
+
+// ---------- What a real app showed (18 December 2026) ---------------------------------------------
+const DOT = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+const VISUAL = { url: "http://garden.test/vibegarden/visual", token: "tok" };
+// The host's answer to a comparison, whatever is asked
+async function answers(page, body) {
+  await page.route("http://garden.test/vibegarden/visual?*", (route) => {
+    const headers = { "access-control-allow-origin": "*", "access-control-allow-headers": "*" };
+    if (route.request().method() === "OPTIONS") return route.fulfill({ status: 204, headers });
+    return route.fulfill({ status: 200, headers, contentType: "application/json", body: JSON.stringify(body()) });
+  });
+}
+
+test("the newest change's picture stands over its row of pages, and only once a before and after is known; one with none says so on its card, and a reason about the version holds in every journey", async (t) => {
+  const { page, errors } = await newPage(t, { reducedMotion: "reduce" });
+  const { changes, ...graph } = withChanges(sampleGraph());
+  for (const n of graph.nodes) if (n.path === "/pricing") n.evidence = [{ kind: "browser", url: "http://localhost:5175/pricing", screenshot: DOT }];
+  const newest = changes[0], compared = (more) => ({ going: false, pages: {}, why: {}, words: {}, rules: {}, ...more });
+  const hears = (comparisons) => page.evaluate((comparisons) => vibegardenTest.receive({ stage: null, notice: null, comparisons }), comparisons);
+  await page.setContent(renderHtml(graph, { testHooks: true, live: { changes: said("k0", changes), visual: { ...VISUAL, comparisons: compared() } } }));
+  await grown(page);
+  await opened(page);
+  const row = page.locator(`#changesList .change[data-id="${newest.id}"]`);
+  // Not looked at yet: a button, and no picture that might open nothing
+  assert.equal(await row.locator("button.change-chip").count(), 1);
+  assert.equal(await row.locator(".change-picture").count(), 0);
+  // The host has it: the picture, over the row its page's button is in
+  await hears(compared({ pages: { [newest.id]: { member: { "/pricing": "ready" }, guest: { "/pricing": "ready" } } } }));
+  await row.locator(".change-picture").waitFor({ timeout: 3000 });
+  assert.equal(await row.locator(".change-picture").evaluate((p) => p.nextElementSibling.className), "change-foot");
+  assert.equal(await row.locator(".change-foot .change-picture").count(), 0);
+  assert.equal(await row.locator(".change-foot .change-chip-name").innerText(), "Pricing");
+  assert.ok(await row.locator(".change-foot .change-chip-name").evaluate((n) => n.getBoundingClientRect().width > 30), "the page's button keeps its name");
+  // One page of it can't be compared: said on the card, at rest
+  await hears(compared({ pages: { [newest.id]: { member: { "/pricing": "none" }, guest: { "/pricing": "none" } } }, why: { [newest.id]: { member: { "/pricing": "The browser couldn’t open this page." } } } }));
+  await until(async () => await row.locator(".change-picture").count() === 0, "the picture goes");
+  assert.equal(await row.locator("button.change-chip").count(), 0);
+  assert.equal(await row.locator(".change-no-both").innerText(), "No before and after for Pricing: The browser couldn’t open this page.");
+  // The version itself can't be opened: one reason, for every journey
+  const whole = "This version has no way to start that the garden can run.";
+  await hears(compared({ whole: { [newest.id]: whole } }));
+  await until(async () => await row.locator(".change-no-both").innerText() === `No before and after: ${whole}`, "said once for the change");
+  assert.equal(await row.locator("button.change-chip").count(), 0);
+  assert.equal(await row.locator(".change-picture").count(), 0);
+  await page.evaluate(() => vibegardenTest.setRole("guest"));
+  assert.equal(await row.locator("button.change-chip").count(), 0, "in Visitor's journey too");
+  assert.equal(await row.locator(".change-no-both").innerText(), `No before and after: ${whole}`);
+  await row.locator(".change-head").click();
+  assert.match(await row.locator(".change-body").innerText(), new RegExp(`No before and after for Pricing: ${whole.replace(/\./g, "\\.")}`));
+  assert.deepEqual(errors, []);
+});
+
+test("before and after: the two pages first under a few lines with the rest behind one button, nothing outlined until a line is pointed at, and a side that didn't open says why once", async (t) => {
+  const { page, errors } = await newPage(t, { reducedMotion: "reduce" });
+  const { changes, ...graph } = withChanges(sampleGraph());
+  const side = (revision) => ({ html: `<!doctype html><p>${revision}`, revision });
+  const groups = Array.from({ length: 4 }, (_, g) => ({ name: `Part ${g + 1}`, before: [0, g * 90, 400, 80], after: [0, g * 90, 400, 80], lines: Array.from({ length: 4 }, (_, l) => ({ text: `Line ${g + 1}.${l + 1}`, before: [[10 + l * 60, g * 90 + 10, 50, 30]], after: [[10 + l * 60, g * 90 + 10, 50, 30]] })) }));
+  let body = { before: side("b4b4b4b4"), after: side("af7eaf7e"), viewport: { width: 1280, height: 800 }, boxes: [{ x: 10, y: 10, w: 90, h: 110 }], groups };
+  await answers(page, () => body);
+  await page.setContent(renderHtml(graph, { testHooks: true, live: { changes: said("k0", changes), visual: VISUAL } }));
+  await grown(page);
+  await opened(page);
+  const chip = page.locator(`#changesList .change[data-id="${changes[0].id}"] button.change-chip`);
+  await chip.click();
+  await page.waitForFunction(() => document.querySelectorAll(".changed-side iframe").length === 2, null, { timeout: 3000 });
+  const lines = page.locator(".changed-said .changed-line"), seen = () => lines.evaluateAll((all) => all.filter((b) => b.getClientRects().length).map((b) => b.textContent));
+  assert.deepEqual(await seen(), ["Line 1.1", "Line 1.2", "Line 1.3", "Line 1.4", "Line 2.1"], "five, in the host's order");
+  assert.deepEqual(await page.locator(".changed-said .changed-group").evaluateAll((all) => all.filter((g) => g.getClientRects().length).map((g) => g.querySelector("h3").textContent)), ["Part 1", "Part 2"]);
+  assert.ok(await page.locator(".changed-grid").evaluate((grid) => grid.getBoundingClientRect().top < innerHeight / 2), "both pages in the first screen");
+  const lit = () => page.locator(".changed-mark, .changed-around").evaluateAll((all) => all.filter((m) => getComputedStyle(m).opacity === "1").length);
+  assert.equal(await lit(), 0, "no outline at rest");
+  await lines.nth(1).hover();
+  assert.equal(await lit(), 2, "its own place, on each side");
+  await page.mouse.move(0, 0);
+  assert.equal(await lit(), 0);
+  // The one chosen stays lit
+  await lines.nth(2).click();
+  await page.mouse.move(0, 0);
+  assert.equal(await lit(), 2);
+  await page.locator(".changed-said").getByRole("button", { name: "11 more", exact: true }).click();
+  assert.equal((await seen()).length, 16);
+  assert.equal(await page.locator(".changed-said .changed-more").count(), 0);
+  await page.keyboard.press("Escape");
+  await modeIs(page, "tree");
+
+  // Neither version opened, for one reason: said once, with no empty frames
+  const why = "This version has no way to start that the garden can run.";
+  body = { before: { reason: why, revision: "b4b4b4b4" }, after: { reason: why, revision: "af7eaf7e" }, viewport: { width: 1280, height: 800 }, boxes: null };
+  await page.locator(`#changesList .change[data-id="${changes.find((c) => c.pages?.includes("/settings")).id}"] button.change-chip`).click();
+  await page.waitForFunction((why) => document.querySelector(".changed-page > .changed-message")?.textContent === why, why, { timeout: 3000 });
+  assert.equal((await page.locator(".changed-page").innerText()).split(why).length - 1, 1, "once");
+  assert.equal(await page.locator(".changed-grid").isVisible(), false);
+  await page.keyboard.press("Escape");
+  await modeIs(page, "tree");
+  // One side opened: the reason over both, naming the side, and the other page shown
+  body = { before: { reason: "This version showed a blank page.", retry: true, revision: "b4b4b4b4" }, after: side("af7eaf7e"), viewport: { width: 1280, height: 800 }, boxes: null };
+  await page.locator(`#changesList .change[data-id="${changes.find((c) => c.pages?.includes("/")).id}"] button.change-chip`).click();
+  await page.waitForFunction(() => document.querySelector(".changed-page > .changed-message")?.textContent === "Before: This version showed a blank page.", null, { timeout: 3000 });
+  assert.equal(await page.locator(".changed-side iframe").count(), 1);
+  assert.equal(await page.locator(".changed-side .changed-message", { hasText: "blank page" }).count(), 0, "not under its side as well");
+  assert.equal(await page.locator(".changed-page .changed-do").getByRole("button", { name: "Try again" }).count(), 1);
+  assert.deepEqual(errors, []);
+});
+
+test("a garden that has just started again says nothing of the changes yet: the rows in hand stay while its graph has no pages", async (t) => {
+  const { page, errors } = await newPage(t, { reducedMotion: "reduce" });
+  const { changes, ...graph } = withChanges(sampleGraph());
+  await page.setContent(renderHtml(graph, { testHooks: true, live: { changes: said("k0", changes, { more: true }) } }));
+  await grown(page);
+  await opened(page);
+  const count = () => page.locator("#changesList .change").count();
+  assert.equal(await count(), changes.length);
+  const shell = { ...buildGraph({ repoName: graph.name, scan: { routes: [], roles: [{ name: "guest", kind: "account" }] } }), shell: true };
+  await page.evaluate(([graph, changes]) => vibegardenTest.receive({ stage: "Reading the code…", notice: null, graph, changes }), [shell, said("k1", [])]);
+  assert.equal(await count(), changes.length, "none goes");
+  assert.equal(await page.locator("#changesToggle").isVisible(), true);
+  await page.evaluate(([graph, changes]) => vibegardenTest.receive({ stage: null, notice: null, graph, changes }), [graph, said("k2", changes, { more: true })]);
+  assert.equal(await count(), changes.length);
+  // A history read and found empty, on a graph with pages, is an empty list
+  await feed(page, said("k3", []));
+  assert.equal(await count(), 0);
+  assert.deepEqual(errors, []);
+});
+
+test("a reload during a before and after comes back to it: the address names the change", async (t) => {
+  const { page, errors } = await newPage(t, { reducedMotion: "reduce" });
+  const { changes, ...graph } = withChanges(sampleGraph());
+  const asked = [];
+  await page.route("http://garden.test/vibegarden/visual?*", (route) => {
+    const headers = { "access-control-allow-origin": "*", "access-control-allow-headers": "*" };
+    if (route.request().method() === "OPTIONS") return route.fulfill({ status: 204, headers });
+    asked.push(new URL(route.request().url()).searchParams.get("id"));
+    return route.fulfill({ status: 200, headers, contentType: "application/json", body: JSON.stringify({ before: { html: "<p>b" }, after: { html: "<p>a" }, viewport: { width: 1280, height: 800 }, boxes: [] }) });
+  });
+  await page.route("http://garden.test/vibegarden/", (route) => route.fulfill({ status: 200, contentType: "text/html", body: renderHtml(graph, { testHooks: true, live: { changes: said("k0", changes), visual: VISUAL } }) }));
+  await page.goto("http://garden.test/vibegarden/");
+  await grown(page);
+  await opened(page);
+  await page.locator(`#changesList .change[data-id="${changes[0].id}"] button.change-chip`).click();
+  await modeIs(page, "replay");
+  await until(async () => new URL(page.url()).hash.endsWith(`&change=${encodeURIComponent(changes[0].id)}`), "the address names the change");
+  await until(async () => asked.length === 1, "asked");
+  await page.reload();
+  await modeIs(page, "replay");
+  await page.locator(".changed-page").waitFor({ timeout: 3000 });
+  await until(async () => asked.length === 2, "asked for again");
+  assert.deepEqual(asked, [changes[0].id, changes[0].id]);
+  assert.match(await page.locator(".changed-by").innerText(), /Show yearly prices/);
+  // Back on the tree the address is the journey's alone
+  await page.keyboard.press("Escape");
+  await modeIs(page, "tree");
+  await until(async () => !new URL(page.url()).hash.includes("change="), "no change in the address");
   assert.deepEqual(errors, []);
 });

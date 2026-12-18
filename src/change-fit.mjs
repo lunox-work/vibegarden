@@ -11,9 +11,10 @@ import { samePackages } from "./change-packages.mjs";
 import { LOCKFILES } from "./suite-paths.mjs";
 
 const exec = promisify(execFile);
-export const OTHER_PACKAGES = "This revision uses different dependencies.";
+// Said to the person, each with what follows from it (docs/words.md)
+export const OTHER_PACKAGES = "This version of the app needs other packages than the ones installed now, so the garden can’t run it.";
 const CAN = { reason: null, installs: false };
-export const NO_DEV = "This revision has no supported Vite or Next dev command.";
+export const NO_DEV = "This version of the app has no dev script that starts Vite or Next, so the garden can’t run it.";
 // What its dev command runs: "vite", "next", or undefined
 export const devOf = (pkg) => /^\s*(vite|next)(?=\s|$)/.exec(pkg?.scripts?.dev ?? "")?.[1];
 

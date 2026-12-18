@@ -269,8 +269,6 @@ select,input{border:1px solid var(--line);background:var(--field);padding:7px 10
 .sheet-window{padding:5px 12px;font-size:12.5px}
 @media(max-width:520px){.sheet{width:calc(100% - 12px);height:calc(100% - 72px);border-radius:14px}}
 @media(prefers-reduced-motion:reduce){.sheet{animation:none}.sheet-say.waiting::before{animation:none}}
-/* Behind the tape the open tree's labels step back */
-.app[data-taped] .points{opacity:.55}
 @media(prefers-reduced-motion:reduce){.tape,.tape.going{animation:none}.tape-say.waiting::before,.tape-wait::before{animation:none}}
 .app .stage.dragging{cursor:grabbing}
 /* The paper glow and grain sit on the app, not the stage, so they stay put
@@ -334,6 +332,7 @@ select,input{border:1px solid var(--line);background:var(--field);padding:7px 10
 .change-said-all .change-said{margin:0 0 4px}
 .change-said-all .changed-more{font-size:12.5px}
 .change-alike{margin:10px 0 0;font-size:12px;line-height:1.45;color:var(--muted)}
+.change-card > .change-no-both{margin:0 0 8px;overflow-wrap:anywhere}
 @media(prefers-reduced-motion:reduce){.changes-older::before{animation-duration:3s}}
 .changes{list-style:none;margin:0;padding:0 2px 8px;display:flex;flex-direction:column}
 /* The day, over its changes, at the top while they scroll under it */
@@ -611,6 +610,9 @@ kbd{font:10px ui-monospace,Menlo,monospace;border:1px solid var(--line);border-b
 /* A page's last change (when.js): in the peek under its picture, or alone
    for a page without one. The dot is the accent for the last day and pulses for the last hour, never green or red */
 .peek-when{display:none}
+.peek-heading{padding:5px 4px 1px;font:600 11.5px/1.3 var(--sans);color:var(--ink);overflow-wrap:anywhere}
+.peek-heading:empty{display:none}
+.peek.bare .peek-heading{padding:0 0 1px}
 .peek.dated .peek-when{display:flex;flex-direction:column;gap:1px;padding:6px 4px 2px}
 .peek.bare{width:max-content;max-width:200px;padding:5px 9px 6px 7px}
 .peek.bare img{display:none}
@@ -652,6 +654,9 @@ kbd{font:10px ui-monospace,Menlo,monospace;border:1px solid var(--line);border-b
 .summary{position:absolute;z-index:7;bottom:var(--dock);inset-inline:0;padding:8px 12px;background:var(--paper-2);border-top:1px solid var(--line);text-align:center}
 .line{margin:0;font-family:var(--sans);font-size:15px;line-height:1.35;color:var(--ink)}
 .line .sep{color:var(--muted)}
+/* The middle dot has no width of its own in the carried typeface and would
+   touch the word after it: a separator is set in the system's */
+.line .sep,.pt .tag .sep,.mid{font-family:ui-sans-serif,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
 .line .growing{color:var(--muted);font-style:italic}
 @keyframes growing-dot{50%{opacity:.3;scale:.7}}
 .line .notice{color:var(--amber-ink)}
@@ -719,6 +724,12 @@ kbd{font:10px ui-monospace,Menlo,monospace;border:1px solid var(--line);border-b
 .story-live .story-meta{grid-area:1/2;font-size:11px;line-height:1.5;color:var(--muted);white-space:nowrap}
 .story-live.on{border-color:color-mix(in srgb,var(--green) 45%,var(--line));background:color-mix(in srgb,var(--green) 9%,var(--field))}
 .story-live.on .story-item::before{background:var(--green)}
+/* The app isn't answering: the row is the saved picture's, and nothing live */
+.story-live.app-down .story-name{color:var(--ink-2)}
+.story-live.app-down .story-item::before{border-color:var(--muted)}
+.story-live.app-down.on{border-color:var(--line);background:var(--field)}
+.story-live.app-down.on .story-item::before{background:var(--muted)}
+.frame-note.app-down-note{z-index:2;color:var(--amber-ink)}
 @media(hover:hover){
   .story-since:enabled:hover{background:var(--hover);color:var(--ink)}
   .story-view[aria-pressed=false]:hover{background:var(--hover);color:var(--ink)}
@@ -1255,6 +1266,12 @@ button.dev-user-head{cursor:pointer}
 .changed-do .changed-message{margin:0}
 .changed-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
 .changed-grid.one{grid-template-columns:minmax(0,1fr)}
+.changed-grid[hidden]{display:none}
+.changed-which{flex:none}
+.changed-of{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px;font-weight:400;color:var(--muted)}
+.changed-day{flex:none;font-size:12px;font-weight:400;color:var(--muted)}
+.changed-group[hidden]{display:none}
+.changed-said > .changed-more{column-span:all}
 .changed-side{margin:0;min-width:0}
 .changed-side figcaption{display:flex;align-items:baseline;justify-content:space-between;gap:8px;margin:0 0 8px;font-weight:650}
 .changed-side figcaption code{color:var(--muted);font-size:11px;font-weight:400}

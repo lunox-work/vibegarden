@@ -2,11 +2,12 @@
 process.env.VIBEGARDEN_PICTURES ??= "0";
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { mkdtemp, mkdir, writeFile, chmod, readdir, readFile, realpath, rm } from "node:fs/promises";
+import { mkdtemp, mkdir, writeFile, chmod, readdir, readFile, realpath, rm, stat } from "node:fs/promises";
+import { existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { spawn } from "node:child_process";
-import { HELP, USAGE, main, outFor, parseArgs, runJson, setAsideText, shouldOpen, summaryLines, wantsLive } from "../src/cli.mjs";
+import { HELP, USAGE, journeysLine, main, outFor, parseArgs, runJson, savedLine, setAsideText, shouldOpen, summaryLines, wantsLive } from "../src/cli.mjs";
 import { defaultOut, suitePaths } from "../src/suite-paths.mjs";
 import { removeFolder } from "./fixtures/folder.mjs";
 
@@ -50,6 +51,22 @@ test("the summary says where the tree is and names the journeys by who", () => {
   // Journeys grouped by who, as the viewer's picker shows them
   const roles = [{ name: "guest" }, { name: "owner", kind: "context" }, { name: "member" }, { name: "newcomer", user: "New account", state: "Signed in" }];
   assert.equal(summaryLines({ out: "/o", graph: { ...graph, roles } })[1], "Journeys: Visitor · Member: Signed in, Owner · New account: Signed in");
+});
+
+test("the summary never calls a journey Signed in when nobody is: it says what the browser shows, and names the saved file only once it is written", () => {
+  const roles = [{ name: "guest", kind: "account" }, { name: "member", kind: "account", signin: "none" }, { name: "owner", kind: "context" }, { name: "admin", kind: "account", signin: "out" }];
+  assert.equal(journeysLine(roles), "Visitor · Member: needs a sign-in, Owner · Admin: needs a sign-in");
+  // A sign-in that gets in, and a demo login under its own name
+  assert.equal(journeysLine([{ name: "guest" }, { name: "member", signin: "ok" }, { name: "admin", signin: "demo", state: "Demo login" }]), "Visitor · Member: Signed in · Admin: Demo login");
+  // Where its pictures are, as its plank says; a journey that needs a sign-in keeps that
+  assert.equal(journeysLine([{ name: "guest", filling: { state: "done" } }, { name: "member", signin: "ok", filling: { state: "stopped", why: "It took too long, so the garden stopped." } }, { name: "admin", signin: "ok", filling: { state: "queued" } }, { name: "staff", signin: "none", filling: { state: "stopped" } }]),
+    "Visitor · Member: Stopped · Admin: Waiting its turn · Staff: needs a sign-in");
+  assert.equal(journeysLine([{ name: "guest", filling: { state: "stopped" } }, { name: "member", state: "Paid plan", signin: "none" }]), "Visitor: Stopped · Member: Paid plan (needs a sign-in)");
+  // A live run's summary leaves the file's line to the moment it is saved
+  const graph = { roles, nodes: [{ type: "page", role: "guest", path: "/", evidence: [{ kind: "source", file: "a.tsx", line: 1 }] }] };
+  assert.deepEqual(summaryLines({ out: "/o", graph }, { saved: false }), ["Journeys: Visitor · Member: needs a sign-in, Owner · Admin: needs a sign-in"]);
+  assert.equal(savedLine("/o"), "Vibegarden: /o/index.html");
+  assert.equal(summaryLines({ out: "/o", graph })[0], savedLine("/o"));
 });
 
 test("help needs no repo, and -h is never taken for one", () => {
@@ -245,6 +262,35 @@ test("the running app is the server working in its folder, on any port, never an
   assert.equal((await runningApp(dir, { servers: docker })).port, String(at(page)), "a container's forwarded port says nothing against it");
 });
 
+test("the app is asked at the address its own server is bound to when another process listens on the same port", async (t) => {
+  const { originOf, runningApp } = await import("../src/host/proxy.mjs");
+  const mine = (host, port = 6000) => ({ pid: 1, port, host, cwd: "/a", command: "node vite" }), other = (host, port = 6000) => ({ pid: 2, port, host, cwd: "/b", command: "node next dev" });
+  const at = (own, servers) => originOf(6000, own, [...own, ...servers]);
+  assert.equal(at([mine("127.0.0.1")], []), "http://localhost:6000", "alone on its port: the name the person's browser uses");
+  assert.equal(at([mine("[::1]")], []), "http://localhost:6000");
+  assert.equal(at([mine("127.0.0.1")], [other("*", 6001)]), "http://localhost:6000", "another port is no one's business");
+  assert.equal(at([mine("127.0.0.1")], [other("*")]), "http://127.0.0.1:6000", "localhost may reach the other one");
+  assert.equal(at([mine("[::1]")], [other("127.0.0.1")]), "http://[::1]:6000");
+  assert.equal(at([mine("*")], [other("[::1]")]), "http://127.0.0.1:6000", "on every interface: the loopback address the other doesn't hold");
+  assert.equal(at([mine("*")], [other("127.0.0.1")]), "http://[::1]:6000");
+  assert.equal(at([mine("*")], [other("*")]), "http://localhost:6000", "nothing tells them apart");
+  assert.equal(at([{ pid: 1, port: 6000, cwd: "/a" }], [{ pid: 2, port: 6000, cwd: "/b" }]), "http://localhost:6000", "where the addresses aren't known");
+
+  // And so it is found, ranked and returned there
+  const { createServer } = await import("node:http");
+  const dir = await realpath(await mkdtemp(join(tmpdir(), "vibegarden-bound-")));
+  await writeFile(join(dir, "package.json"), JSON.stringify({ scripts: { dev: "vite" } }));
+  const asked = [];
+  const app = createServer((req, res) => { asked.push(req.headers.host); res.setHeader("content-type", "text/html"); res.end("<!doctype html>"); });
+  await new Promise((r) => app.listen(0, "127.0.0.1", r));
+  t.after(async () => { await new Promise((r) => app.close(r)); await rm(dir, { recursive: true, force: true }); });
+  const port = app.address().port;
+  const servers = [{ pid: 1, port, host: "127.0.0.1", cwd: dir, command: "node vite" }, { pid: 2, port, host: "*", cwd: "/elsewhere/other-app", command: "node next dev" }];
+  assert.equal((await runningApp(dir, { servers })).origin, `http://127.0.0.1:${port}`);
+  assert.deepEqual(asked, [`127.0.0.1:${port}`], "its home was asked there too");
+  assert.equal((await runningApp(dir, { servers: servers.slice(0, 1) })).origin, `http://localhost:${port}`);
+});
+
 test("a dev server started in the app's folder on an unnamed port is found from its process", async (t) => {
   const { listeners } = await import("../src/host/listeners.mjs");
   if (!(await listeners())) return t.skip("this machine doesn't say which process serves a port");
@@ -261,9 +307,11 @@ test("a dev server started in the app's folder on an unnamed port is found from 
 test("listening ports are read from lsof and ss, loopback and every interface only", async () => {
   const { parseLsof, parseSs, parseCwds } = await import("../src/host/listeners.mjs");
   assert.deepEqual(parseLsof("p42\nf12\nn127.0.0.1:5240\nf13\nn[::1]:5240\np7\nf3\nn192.168.1.4:22\nf4\nn*:3000\n"),
-    [{ pid: 42, port: 5240 }, { pid: 42, port: 5240 }, { pid: 7, port: 3000 }]);
+    [{ pid: 42, port: 5240, host: "127.0.0.1" }, { pid: 42, port: 5240, host: "[::1]" }, { pid: 7, port: 3000, host: "*" }]);
   assert.deepEqual(parseSs('LISTEN 0 511 127.0.0.1:5173 0.0.0.0:* users:(("node",pid=42,fd=20))\nLISTEN 0 4096 [::]:8080 [::]:*\nLISTEN 0 5 10.0.0.2:22 0.0.0.0:* users:(("sshd",pid=1,fd=3))\n'),
-    [{ pid: 42, port: 5173 }]);
+    [{ pid: 42, port: 5173, host: "127.0.0.1" }]);
+  assert.deepEqual(parseSs('LISTEN 0 511 [::1]:5173 [::]:* users:(("node",pid=42,fd=20))\nLISTEN 0 511 *:3000 *:* users:(("node",pid=43,fd=20))\nLISTEN 0 511 [::]:3001 [::]:* users:(("node",pid=44,fd=20))\n'),
+    [{ pid: 42, port: 5173, host: "[::1]" }, { pid: 43, port: 3000, host: "*" }, { pid: 44, port: 3001, host: "*" }]);
   assert.deepEqual([...parseCwds("p42\nfcwd\nn/home/me/app\np7\nfcwd\nn/\n")], [[42, "/home/me/app"], [7, "/"]]);
 });
 
@@ -404,6 +452,53 @@ test("init sets up a next.config whose export is wrapped: withX(config), withX(o
   assert.equal(withNextExternal('const a = b;\nconst b = a;\nexport default withA(a);\n', "next.config.ts"), null);
 });
 
+test("the line init writes round a next.config.ts export passes the app's strict type-check; a JavaScript config keeps the short one", async (t) => {
+  const { withNextStandIn } = await import("../src/init.mjs");
+  const typed = 'process.env.NODE_ENV === "development" ? async (phase: string, context: { defaultConfig: unknown }) => (await import("vibegarden/next/config")).withVibegarden(nextConfig)(phase, context) : nextConfig';
+  const source = 'import type { NextConfig } from "next";\n\nconst nextConfig: NextConfig = {\n  reactStrictMode: true,\n};\n\nexport default nextConfig;\n';
+  const made = withNextStandIn(source, "next.config.ts");
+  assert.equal(made, source.replace("export default nextConfig;", `export default ${typed};`));
+  assert.equal(withNextStandIn(source, "next.config.mts"), made, "a .mts config too");
+  assert.match(withNextStandIn("const nextConfig = {};\nexport default nextConfig;\n", "next.config.mjs"), /async \(\.\.\.args\) => .*\(\.\.\.args\) : nextConfig/);
+  assert.doesNotMatch(made, /\.\.\.args/);
+
+  // And through init, checked as the app's own tsc would under strict
+  const dir = await nextApp(t, source);
+  await initIn(dir);
+  const written = await readFile(join(dir, "next.config.ts"), "utf8");
+  assert.ok(written.includes(typed), written);
+  const ts = (await import("typescript")).default;
+  const types = join(dir, "types.d.ts");
+  await writeFile(types, 'declare module "next" { export interface NextConfig { reactStrictMode?: boolean; serverExternalPackages?: string[] } }\ndeclare const process: { env: Record<string, string | undefined> };\n');
+  const options = { strict: true, noEmit: true, target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext, moduleResolution: ts.ModuleResolutionKind.Bundler, skipLibCheck: true, types: [],
+    paths: { "vibegarden/next/config": [join(process.cwd(), "src/host/next-config.d.ts")] } };
+  const check = (file) => { const program = ts.createProgram([file, types], options); return ts.getPreEmitDiagnostics(program).map((d) => `TS${d.code}: ${ts.flattenDiagnosticMessageText(d.messageText, " ")}`); };
+  assert.deepEqual(check(join(dir, "next.config.ts")), [], "the written config type-checks under strict");
+  // The check is a real one: the untyped line fails it as it did in the app
+  const loose = join(dir, "loose.config.ts");
+  await writeFile(loose, written.replace(/async \(phase: string, context: \{ defaultConfig: unknown \}\)/, "async (...args)").replace("(phase, context)", "(...args)"));
+  assert.ok(check(loose).some((d) => d.startsWith("TS7019")), check(loose).join("\n"));
+});
+
+test("the garden's own requests are kept out of next dev's request log, where Next knows the setting and the app hasn't chosen otherwise", async () => {
+  const { createRequire } = await import("node:module");
+  const { quietLog } = createRequire(import.meta.url)("../src/host/next-config.cjs");
+  const made = quietLog({ reactStrictMode: true }, [15, 2]);
+  const [ignore] = made.logging.incomingRequests.ignore;
+  assert.equal(made.reactStrictMode, true);
+  for (const url of ["/vibegarden", "/vibegarden/", "/vibegarden/events", "/vibegarden/signin/take", "/vibegarden?x=1"]) assert.ok(ignore.test(url), url);
+  for (const url of ["/", "/vibegardens", "/app/vibegarden", "/pricing"]) assert.ok(!ignore.test(url), url);
+  // The app's own choices stay, and its own patterns come first
+  const own = /^\/health/;
+  const kept = quietLog({ logging: { fetches: { fullUrl: true }, incomingRequests: { ignore: [own] } } }, [16, 0]);
+  assert.deepEqual(kept.logging.incomingRequests.ignore, [own, ignore]);
+  assert.deepEqual(kept.logging.fetches, { fullUrl: true });
+  assert.deepEqual(quietLog({ logging: { incomingRequests: true } }, [16, 0]).logging.incomingRequests, { ignore: [ignore] });
+  for (const config of [{ logging: false }, { logging: { incomingRequests: false } }]) assert.equal(quietLog(config, [16, 0]), config, "turned off by the app: left as it is");
+  // A Next that doesn't know the setting is given nothing new
+  for (const version of [[15, 1], [14, 2], [0, 0]]) { const config = { a: 1 }; assert.equal(quietLog(config, version), config); }
+});
+
 test("init leaves a next.config that names vibegarden alone, and one it can't change still gets the route, the bubble and the one line to add", async (t) => {
   const { withNextExternal } = await import("../src/init.mjs");
   // Named already, in a config made in a way init can't follow
@@ -428,7 +523,7 @@ test("init leaves a next.config that names vibegarden alone, and one it can't ch
   const lines = first.said.filter((l) => /Couldn't change/.test(l));
   assert.deepEqual(lines, ['Couldn\'t change next.config.ts safely, so it is left as it is. Add this line to the config it exports:\n\n  serverExternalPackages: ["vibegarden"],'], "one line to add, said once");
   assert.ok(!first.said.some((l) => /run init again|Changed nothing/.test(l)), first.said.join("\n"));
-  assert.equal(first.said.at(-1), "Open http://localhost:3000/vibegarden while your dev server runs.");
+  assert.equal(first.said.at(-1), "Open /vibegarden on the port Next prints while your dev server runs: http://localhost:3000/vibegarden unless 3000 is taken.");
   // Next 14 is told its own key
   const old = await nextApp(t, made, { "package.json": JSON.stringify({ name: "wrapped", dependencies: { next: "^14.2.0" }, devDependencies: { vibegarden: `^${OWN}` } }, null, 2) + "\n" });
   assert.ok((await initIn(old)).said.some((l) => l.endsWith('\n\n  experimental: { serverComponentsExternalPackages: ["vibegarden"] },')));
@@ -502,10 +597,14 @@ test("a live run opens its garden before the code is read: Live garden first, th
   });
   const until = async (test, what) => { for (let i = 0; i < 1200; i++) { if (await test()) return; await new Promise((r) => setTimeout(r, 50)); } assert.fail(`${what}\n${stdout}\n${stderr}`); };
   await until(() => /^Journeys: /m.test(stdout), "no summary");
+  // The saved file is named when it is written, never before
+  let there = null;
+  await until(() => { there ??= /^Vibegarden: /m.test(stdout) ? existsSync(join(out, "index.html")) && existsSync(join(out, "flow.json")) : null; return there !== null; }, "the saved file was never named");
+  assert.equal(there, true, "the file was there when its line was printed");
   const lines = stdout.split("\n");
   const at = (start) => lines.findIndex((l) => l.startsWith(start));
   assert.equal(lines[at("Live garden: ")], `Live garden: http://localhost:${port}/vibegarden/`);
-  assert.ok(at("Live garden: ") < at("Vibegarden: ") && at("Stop it with Ctrl-C.") < at("Vibegarden: "), `the garden is live before the summary:\n${stdout}`);
+  assert.ok(at("Live garden: ") < at("Journeys: ") && at("Stop it with Ctrl-C.") < at("Journeys: ") && at("Journeys: ") < at("Vibegarden: "), `the garden is live before the summary, and the saved file's line comes last:\n${stdout}`);
   assert.equal(lines[at("Vibegarden: ")], `Vibegarden: ${join(out, "index.html")}`);
   assert.equal(lines[at("Journeys: ")], "Journeys: Visitor");
   assert.match(await early, /Vibegarden<\/title>/, "the page answered as soon as the garden said where it is");
@@ -526,10 +625,81 @@ test("a live run opens its garden before the code is read: Live garden first, th
   const beside = JSON.parse(/const LIVE = (.*);\nconst TRAFFIC = /.exec(live)[1]);
   assert.deepEqual([beside.changes.list.map((c) => c.label), beside.changes.more, beside.changesUrl], [["Name the home page", "Start the app"], false, "/vibegarden/changes"], "the live page gets its newest changes beside it");
 
-  // Stopped: the garden closes what it had open and the command ends by itself
+  // Stopped: the saved files are written once more, the garden closes what
+  // it had open and the command ends by itself
+  const written = (await stat(join(out, "index.html"))).mtimeMs;
+  await new Promise((r) => setTimeout(r, 20));
   child.kill("SIGTERM");
   assert.equal(await Promise.race([exited, new Promise((r) => setTimeout(() => r("still running"), 8000))]), 0);
   assert.equal(stderr.split("\n").filter((l) => l.startsWith("vibegarden:")).join("\n"), "", "nothing failed");
+  assert.ok((await stat(join(out, "index.html"))).mtimeMs > written, "saved again on the way out");
+  assert.equal(stdout.split("\n").filter((l) => l.startsWith("Vibegarden: ")).length, 1, "and its line is said once");
+});
+
+test("a port that holds another app's garden is left to it: this garden takes the next free port; its own garden there is opened; anything else is said to be busy", async (t) => {
+  const { createServer } = await import("node:http");
+  const { gardenId } = await import("../src/host/core.mjs");
+  const temp = await realpath(await mkdtemp(join(tmpdir(), "vibegarden-port-")));
+  const repo = join(temp, "app");
+  await mkdir(join(repo, "src"), { recursive: true });
+  await mkdir(join(repo, ".git"));
+  await writeFile(join(repo, "package.json"), JSON.stringify({ name: "mine", dependencies: { "react-router-dom": "6" } }));
+  await writeFile(join(repo, "src", "App.tsx"), 'import { Routes, Route } from "react-router-dom";\nexport const App = () => (<Routes><Route path="/" element={<p />} /></Routes>);\n');
+  // What holds the port: a garden that says which app it is of, or not one at all
+  let says = { garden: "0123456789abcdef" }, isGarden = true;
+  const held = createServer((req, res) => {
+    if (!isGarden) { res.writeHead(404); res.end(); return; }
+    if (req.url === "/vibegarden/status.json") { res.writeHead(200, { "content-type": "application/json" }); res.end(JSON.stringify({ pages: 3, ...says })); return; }
+    res.writeHead(200, { "content-type": "text/html" });
+    res.end("<!doctype html><title>other-app · Vibegarden</title>");
+  });
+  await new Promise((done) => held.listen(0, "127.0.0.1", done));
+  const port = held.address().port;
+  const children = [];
+  t.after(async () => { for (const c of children) c.kill("SIGKILL"); await new Promise((r) => held.close(r)); held.closeAllConnections?.(); await removeFolder(temp); });
+  const run = (n) => {
+    const child = spawn(process.execPath, [join(process.cwd(), "bin/vibegarden.mjs"), repo, "--live", "--no-open", "--port", String(port), "--out", join(temp, `out-${n}`)], { stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, CI: "1", VIBEGARDEN_PICTURES: "0" } });
+    children.push(child);
+    const got = { stdout: "", stderr: "", code: undefined };
+    child.stdout.on("data", (c) => { got.stdout += c; });
+    child.stderr.on("data", (c) => { got.stderr += c; });
+    got.exited = new Promise((done) => child.on("close", (code) => { got.code = code; done(code); }));
+    got.child = child;
+    return got;
+  };
+  const until = async (test, what, got) => { for (let i = 0; i < 1200; i++) { if (await test()) return; await new Promise((r) => setTimeout(r, 50)); } assert.fail(`${what}\n${got.stdout}\n${got.stderr}`); };
+
+  // Another app's garden: never reported as this one's
+  const other = run(1);
+  await until(() => /^Stop it with Ctrl-C\.$/m.test(other.stdout) || other.code !== undefined, "never went live", other);
+  const live = /^Live garden: http:\/\/localhost:(\d+)\/vibegarden\/$/m.exec(other.stdout);
+  assert.ok(live, `its own address, not the other's:\n${other.stdout}\n${other.stderr}`);
+  assert.ok(Number(live[1]) > port && Number(live[1]) <= port + 20, "the next free port");
+  assert.doesNotMatch(other.stdout, /already open/);
+  const status = await fetch(`http://localhost:${live[1]}/vibegarden/status.json`).then((r) => r.json());
+  assert.equal(status.garden, await gardenId(repo), "and it says which app it is of");
+  other.child.kill("SIGTERM");
+  await other.exited;
+
+  // A garden that doesn't say (an older one) isn't known to be this app's either
+  says = {};
+  const old = run(2);
+  await until(() => /^Stop it with Ctrl-C\.$/m.test(old.stdout) || old.code !== undefined, "never went live", old);
+  assert.doesNotMatch(old.stdout, /already open/);
+  old.child.kill("SIGTERM");
+  await old.exited;
+
+  // This app's own garden: opened, not fought over
+  says = { garden: await gardenId(repo) };
+  const own = run(3);
+  assert.equal(await own.exited, 0, own.stderr);
+  assert.match(own.stdout, new RegExp(`^Live garden: http://localhost:${port}/vibegarden/ \\(already open\\)$`, "m"));
+
+  // Not a garden at all
+  isGarden = false;
+  const busy = run(4);
+  assert.equal(await busy.exited, 1, busy.stdout);
+  assert.match(busy.stderr, new RegExp(`Port ${port} is busy\\. Choose another with --port\\.`));
 });
 
 test("output folder: named after the repository, and the app's place in it below the root, as the live hosts name it", async () => {

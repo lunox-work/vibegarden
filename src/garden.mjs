@@ -29,7 +29,10 @@
 // A sign-in saved or removed anywhere else (a terminal, a lab reset) is
 // seen within a second and does the same, so nothing waits on a click.
 // A picture that failed for what may pass is tried again by itself, and
-// every failed page once more after a change to the code.
+// every failed page once more after a change to the code. A page the app
+// never answered for (it had stopped) is no try at all: the lane in hand is
+// cut and waits its turn again, and every lane runs once the app answers
+// (the garden asks; a host that knows sooner says so: appGone, appBack).
 import { execFile, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { readdir as listDir, mkdir, readFile, rename, stat, writeFile } from "node:fs/promises";
@@ -58,7 +61,7 @@ import { readDemo } from "./demo/read.mjs";
 import { readMatcher } from "./guard.mjs";
 import { planStandIn } from "./stand-in-plan.mjs";
 import { standInServer } from "./stand-in-server.mjs";
-import { PICTURES_STAGE, applyPictures, borrowAim, bossWanted, doors, dropShots, dropStrayShots, isSketch, keptFrom, keyOf, needsSignin, pictureKey, readPictures, retryable, sketchKey, stoppedAtSignin, takePictures as takePicturesInBrowser, wantedCopies, wantedPictures, wantedSketches, writePictures } from "./pictures.mjs";
+import { PICTURES_STAGE, applyPictures, borrowAim, bossWanted, doors, dropShots, dropStrayShots, isSketch, keptFrom, keyOf, needsSignin, noAnswer, pictureKey, readPictures, retryable, sketchKey, stoppedAtSignin, takePictures as takePicturesInBrowser, wantedCopies, wantedPictures, wantedSketches, writePictures } from "./pictures.mjs";
 import { isLocalUrl } from "./util.mjs";
 import { syncArchive } from "./archive.mjs";
 import { buildChanges, changesForGraph, writeChanges } from "./changes.mjs";
@@ -390,10 +393,29 @@ export function createGarden({
     if (lane?.role === who) { if (end) lane.stop.abort(); else lane.arm(); }
     if (lane?.role !== who || end) fill(who, { state: "queued" });
   }
+  // The journeys whose lane was cut because the app stopped answering: each
+  // waits its turn again once it answers
+  const cut = new Set();
+  // Whether a pass has asked the app yet: what was asked as the garden
+  // started says nothing after that
+  let appAsked = false;
   function appIs(up) {
     if (appDown === !up) return;
     appDown = !up;
+    if (up) answeredAgain();
     if (graph && !closed) { build(); publish(); }
+  }
+  // The app answers again. What was kept of pages it never answered for
+  // goes (no try, and nothing a demo login is judged by), and the lanes cut
+  // short or left with such pages wait their turn again, with nothing held
+  // against them
+  function answeredAgain() {
+    const again = new Set(cut);
+    cut.clear();
+    let dropped = 0;
+    for (const [key, p] of pictures) if (noAnswer(p)) { pictures.delete(key); again.add(p.role); dropped++; }
+    if (dropped) { log(`the app answers again: ${dropped} page${dropped === 1 ? "" : "s"} it never answered for will be tried afresh`); if (out) writePictures(out, new Map(pictures)).catch(() => {}); }
+    for (const who of again) { laneFails.delete(who); heldUntil.delete(who); if (!stoppedLane(who)) fillings.set(who, { done: 0, of: 0, ...fillings.get(who), state: "queued" }); }
   }
   // The pages a journey opened at some time, by pictureKey: kept apart from
   // the pictures, since a page taken again loses its entry first
@@ -606,19 +628,27 @@ export function createGarden({
     const saved = out && takeOwnPictures ? timed(tl, "saved-pictures", "Reading saved pictures", () => readPictures(out).catch(() => new Map()), (p) => `${p.size} kept`) : null;
     // And whether git has a commit: the list of changes says it is being
     // read only where there is something to read. Never waited for
+    commitsKnown = false;
     commitsRun = (keepHistory && historyDir() ? hasCommit(repo) : Promise.resolve(false)).then((found) => {
       if (gen !== generation || closed) return false;
+      commitsKnown = true;
       historyDue = found;
       tellChanges();
       return found;
     });
     const journeysRead = readJourneys(), addressesRead = out && takeOwnPictures ? readAddresses() : null;
+    // And whether the app answers, so the first tree of one that doesn't has
+    // no journey waiting its turn. Never waited for: an app that refuses has
+    // said so long before the code is read
+    appAsked = false;
+    if (out && takeOwnPictures && !appDown) appAddress().then((url) => (url ? answers(url) : null)).then((ok) => { if (ok === false && !appAsked && gen === generation && !closed) appIs(false); }, () => {});
     if (!(await readTree(tl))) return dropped();
     await journeysRead;
     if (out) sweepDemoCopies(out).catch(() => {});
     const kept = await saved, browsed = await addressesRead;
     if (gen !== generation) return dropped();
-    if (kept) { pictures = kept; noteOpened(); }
+    // A page the app never answered for when it was last tried is no try
+    if (kept) { for (const [key, p] of kept) if (noAnswer(p)) kept.delete(key); pictures = kept; noteOpened(); }
     if (browsed) addresses = browsed;
     await timed(tl, "draw", "Building the graph", async () => build(), () => `${graph.nodes.length} nodes`);
     step(tl, "tree", "Tree drawn (pages)", { mark: true });
@@ -655,6 +685,10 @@ export function createGarden({
   // whether it is being tried again; fullSeq counts the histories that read
   // differently from the one before
   let commitsRun = Promise.resolve(false), historyDue = false, historyFailed = null, historyRetrying = false, fullSeq = 0;
+  // Whether git has been asked yet if there is a commit: until it has, a
+  // garden that keeps a history says it is being read, never that there is
+  // none (the first thing a page hears, before anything is read)
+  let commitsKnown = false;
   const historyDir = () => (out ? join(out, "changes") : null);
   // What the list of changes says now: { key, list, more, reading, failed }.
   // reading: nothing is listed yet and something will be, or a failed read is
@@ -665,7 +699,8 @@ export function createGarden({
   function changesOf() {
     const shown = headFresh && head ? head : history ?? head, rows = viewed(shown);
     const list = rows.slice(0, HEAD_CHANGES);
-    const reading = historyDue && !historyFailed && ((!head && !history) || historyRetrying);
+    const unasked = !commitsKnown && keepHistory && !!historyDir() && !closed;
+    const reading = !historyFailed && (unasked ? !head && !history : historyDue && ((!head && !history) || historyRetrying));
     const more = rows.length > list.length || (shown === head && !!head?.more) || (historyDue && !historyFailed && !history);
     const full = !!history && (historyDue || history.changes.length > 0);
     const key = createHash("sha1").update(JSON.stringify([generation, list, more, reading, historyFailed, full, fullSeq, (showLogic && settings.behavior) || null, scan?.app || null])).digest("hex").slice(0, 16);
@@ -859,7 +894,6 @@ export function createGarden({
   // browser): they are on their way from now
   function picturesDue() {
     if (closed) return;
-    appDown = false;
     schedulePictures(0);
     if (graph && out && takeOwnPictures) { build(); publish(); }
   }
@@ -903,6 +937,7 @@ export function createGarden({
       let answered = false;
       const appAnswers = async () => {
         if (answered) return true;
+        appAsked = true;
         if (asking?.tl !== tl) asking = { tl, tries: 0, step: step(tl, "app", "Waiting for the app to answer", { detail: baseUrl }) };
         asking.tries++;
         if (!(await answers(baseUrl))) {
@@ -917,6 +952,10 @@ export function createGarden({
         if (!gone()) appIs(true);
         return true;
       };
+      // An app that wasn't answering is asked before anything is planned:
+      // what was kept from while it was down goes first (answeredAgain)
+      if (appDown && !(await appAnswers())) return;
+      if (gone() || !graph) return;
       // Where the pages being taken are served: the app, then its copy
       let servedAt = null;
       // The addresses guessed from the code this pass, by pictureKey
@@ -952,6 +991,8 @@ export function createGarden({
       // where they are), in the tree's order. Never one that had its turn
       // this pass, one that stopped, or one that failed a moment ago
       const went = new Set();
+      // What Visitor's lane counted when it is taken up once more
+      let guestCarry = null;
       const nextRole = () => {
         const free = (graph?.roles ?? []).filter((r) => r.kind !== "context" && !went.has(r.name) && !stoppedLane(r.name) && !(heldUntil.get(r.name) > Date.now()));
         const demoed = (r) => sketching && (needsSignin(r) || r.signin === "demo");
@@ -987,13 +1028,16 @@ export function createGarden({
       // by its signal. How it ended: "done"; "stopped" (too long, or the
       // same failure LANE_FAILS times running); "failed" (tried again after
       // a hold); "outdated" (its sign-in changed: it runs again); "cancelled"
-      // (the copy it was served from was stopped); "gone"
-      const runLane = async (who, { targets, sessions = {}, demo = null }, { at = baseUrl, ways = demoWays, cancel = null } = {}) => {
+      // (the copy it was served from was stopped); "down" (what served it
+      // stopped answering: nothing it didn't get is held against it); "gone".
+      // carry: what an earlier go of the same lane counted ({ done, of }),
+      // for one taken up again straight after (Visitor's pages that failed)
+      const runLane = async (who, { targets, sessions = {}, demo = null }, { at = baseUrl, ways = demoWays, cancel = null, carry = null } = {}) => {
         const total = targets.filter((t) => t.url).length;
         const user = who === "guest" ? null : graph.roles.find((r) => r.name === who)?.user ?? who;
         const ms = laneMs ?? Math.max(LANE_MS, LANE_PAGE_MS * targets.length);
         const stop = new AbortController(), epoch = epochOf(who), outdated = () => epoch !== epochOf(who);
-        const me = { role: who, stop, late: false, over: false, arm: null, ended: null };
+        const me = { role: who, stop, late: false, down: false, copy: at !== baseUrl, over: false, arm: null, ended: null };
         let timer = null;
         me.arm = () => { clearTimeout(timer); timer = setTimeout(() => { me.late = true; stop.abort(); }, ms); timer.unref?.(); };
         me.arm();
@@ -1009,7 +1053,26 @@ export function createGarden({
         inFlight.clear();
         const takingNow = (done, of) => ({ role: who, page: [...inFlight.values()].at(-1) ?? null, pages: [...inFlight.values()], done, total: of });
         taking = takingNow(0, total);
-        fill(who, { state: "taking", done: 0, of: total });
+        // The pages that answered, whatever they showed: all the journey
+        // counts as done. One that didn't load is still to come
+        const answeredPages = new Set();
+        const counted = (of) => ({ done: (carry?.done ?? 0) + answeredPages.size, of: carry?.of ?? Math.max(of, total) });
+        fill(who, { state: "taking", ...counted(total) });
+        // A page that got no answer at all is held until what served it has
+        // been asked (one ask at a time, each page's own). Not answering: the
+        // lane is cut there, and none of them is kept. Answering: a picture
+        // is kept as any that failed for what may pass; a sketch is not, and
+        // its lane ends as one that failed, to be tried again after a hold
+        const unanswered = [], unreached = [];
+        let probing = null;
+        const serves = () => (probing ??= answers(at).then((ok) => { probing = null; return ok; }));
+        const cutShort = () => {
+          if (me.down) return;
+          me.down = true;
+          log(`pictures: ${me.copy ? "the copy of the app" : "the app"} stopped answering at ${at} during ${who}'s pages`, "warn");
+          if (!me.copy) { answered = false; appIs(false); }
+          stop.abort();
+        };
         publish();
         log(`pictures: ${who}, ${targets.length} pages at ${at}: ${targets.map((t) => `${t.sketch ? "sketch " : ""}${t.url ?? `${t.path} (no address yet)`}`).join(", ")}`);
         const options = {
@@ -1031,7 +1094,7 @@ export function createGarden({
             // Named until the last lane has ended: only the pages go
             if (done >= of) inFlight.clear();
             taking = takingNow(done, of);
-            fill(who, { done, of });
+            fill(who, counted(of));
             if (!desktop) {
               launching.done();
               desktop = step(tl, "desktop", user ? `Pictures at desktop size: ${user}` : "Pictures at desktop size", { detail: `0 of ${of}` });
@@ -1043,54 +1106,70 @@ export function createGarden({
             publish();
           },
           onPicture: (entry) => {
-            if (!live()) return;
-            if (servedAt) entry = { ...entry, copy: true, ...(entry.url ? { url: entry.url.replace(servedAt, new URL(baseUrl).origin) } : {}) };
-            // Taken with a sign-in that has since been replaced: its files go
-            if (outdated()) { if (out) writing = writing.then(() => dropShots(out, entry, null)).catch(() => {}); return; }
-            if (lap !== null) { const now = performance.now(); laps.push({ path: entry.path, ms: now - lap }); lap = now; }
-            log(`picture ${entry.role} ${entry.path}: ${entry.status}${entry.reason ? ` (${entry.reason})` : entry.landed ? ` to ${entry.landed}` : ""}`, entry.status === "failed" ? "warn" : "info");
-            if (isSketch(entry) && standIn?.by) entry = { ...entry, by: standIn.by };
-            const key = keyOf(entry), before = pictures.get(key), was = replaced.get(key);
-            replaced.delete(key);
-            // An address guessed from the code that didn't open the page:
-            // no trace, and the next guess in a later pass
-            const guessed = guessing.get(key);
-            if (guessed && entry.status !== "captured") {
-              if (!guessesTried.has(key)) guessesTried.set(key, new Set());
-              guessesTried.get(key).add(guessed);
-              log(`guess ${guessed} for ${entry.role} ${entry.path} didn't open it`);
-              return;
-            }
-            // A page this journey opened once and is stopped at sign-in now:
-            // its sign-in ran out (signinOf)
-            if (entry.status === "captured") openedOnce.add(key);
-            const opened = stoppedAtSignin(entry) && openedOnce.has(key) ? { opened: true } : {};
-            // A failure that may pass: counted, so it is tried a few times only
-            const tries = entry.status === "failed" && entry.retry ? { tries: (before?.status === "failed" && before.retry ? before.tries ?? 1 : 0) + 1 } : {};
-            pictures.set(key, { ...entry, ...opened, ...tries, profiles: entry.profiles && { ...entry.profiles }, outcomes: entry.outcomes && { ...entry.outcomes } });
-            // The same sign-in form at more than one address is the app's
-            // door, not its pages: each counts as stopped at sign-in
-            for (const door of doors(pictures, entry)) { drops.push([pictures.get(door), null]); const { role, path, at } = pictures.get(door); pictures.set(door, { role, path, status: "gate", at }); }
-            // The page pictured for real: its sketch goes, with its file
-            const sketched = entry.status === "captured" ? pictures.get(sketchKey(entry.role, entry.path)) : null;
-            if (sketched) { pictures.delete(sketchKey(entry.role, entry.path)); drops.push([sketched, null]); }
-            build();
-            publish();
-            // Saved as one write for every picture that came in meanwhile,
-            // then the files the replaced pictures no longer need go
-            if (before && before.screenshot !== entry.screenshot) drops.push([before, entry]);
-            if (was && was.screenshot !== entry.screenshot) drops.push([was, entry]);
-            if (!writeWaiting) {
-              writeWaiting = true;
-              writing = writing.then(async () => {
-                writeWaiting = false;
-                if (gone()) return;
-                await writePictures(out, new Map(pictures));
-                for (const [was, now] of drops.splice(0)) await dropShots(out, was, now);
-              }).catch((error) => log(`pictures: couldn't save: ${error.message}`, "error"));
-            }
+            if (!live() || me.down) return;
+            if (!noAnswer(entry)) { keep(entry); return; }
+            unanswered.push(serves().then((ok) => {
+              if (!live() || me.down) return;
+              if (!ok) cutShort();
+              else if (isSketch(entry)) unreached.push(entry);
+              else keep(entry);
+            }, () => {}));
           },
         };
+        function keep(entry) {
+          if (servedAt) entry = { ...entry, copy: true, ...(entry.url ? { url: entry.url.replace(servedAt, new URL(baseUrl).origin) } : {}) };
+          // Taken with a sign-in that has since been replaced: its files go
+          if (outdated()) { if (out) writing = writing.then(() => dropShots(out, entry, null)).catch(() => {}); return; }
+          if (lap !== null) { const now = performance.now(); laps.push({ path: entry.path, ms: now - lap }); lap = now; }
+          log(`picture ${entry.role} ${entry.path}: ${entry.status}${entry.reason ? ` (${entry.reason})` : entry.landed ? ` to ${entry.landed}` : ""}`, entry.status === "failed" ? "warn" : "info");
+          if (isSketch(entry) && standIn?.by) entry = { ...entry, by: standIn.by };
+          const key = keyOf(entry), before = pictures.get(key), was = replaced.get(key);
+          // A page a demo login opened before and that didn't load this
+          // time: what the browser saw there stays, with no reason to
+          // take it back, and the page is tried again another time
+          if (isSketch(entry) && entry.retry && !entry.screenshot && before?.screenshot) { log(`sketch ${entry.role} ${entry.path}: kept as it was`); return; }
+          replaced.delete(key);
+          // An address guessed from the code that didn't open the page:
+          // no trace, and the next guess in a later pass
+          const guessed = guessing.get(key);
+          if (guessed && entry.status !== "captured") {
+            if (!guessesTried.has(key)) guessesTried.set(key, new Set());
+            guessesTried.get(key).add(guessed);
+            log(`guess ${guessed} for ${entry.role} ${entry.path} didn't open it`);
+            return;
+          }
+          // A page this journey opened once and is stopped at sign-in now:
+          // its sign-in ran out (signinOf)
+          if (entry.status === "captured") openedOnce.add(key);
+          const opened = stoppedAtSignin(entry) && openedOnce.has(key) ? { opened: true } : {};
+          // A failure that may pass: counted, so it is tried a few times only
+          const tries = entry.status === "failed" && entry.retry ? { tries: (before?.status === "failed" && before.retry ? before.tries ?? 1 : 0) + 1 } : {};
+          if (entry.status !== "failed" && !(isSketch(entry) && entry.retry && !entry.screenshot)) answeredPages.add(key);
+          else answeredPages.delete(key);
+          fill(who, { done: counted(0).done });
+          pictures.set(key, { ...entry, ...opened, ...tries, profiles: entry.profiles && { ...entry.profiles }, outcomes: entry.outcomes && { ...entry.outcomes } });
+          // The same sign-in form at more than one address is the app's
+          // door, not its pages: each counts as stopped at sign-in
+          for (const door of doors(pictures, entry)) { drops.push([pictures.get(door), null]); const { role, path, at } = pictures.get(door); pictures.set(door, { role, path, status: "gate", at }); }
+          // The page pictured for real: its sketch goes, with its file
+          const sketched = entry.status === "captured" ? pictures.get(sketchKey(entry.role, entry.path)) : null;
+          if (sketched) { pictures.delete(sketchKey(entry.role, entry.path)); drops.push([sketched, null]); }
+          build();
+          publish();
+          // Saved as one write for every picture that came in meanwhile,
+          // then the files the replaced pictures no longer need go
+          if (before && before.screenshot !== entry.screenshot) drops.push([before, entry]);
+          if (was && was.screenshot !== entry.screenshot) drops.push([was, entry]);
+          if (!writeWaiting) {
+            writeWaiting = true;
+            writing = writing.then(async () => {
+              writeWaiting = false;
+              if (gone()) return;
+              await writePictures(out, new Map(pictures));
+              for (const [was, now] of drops.splice(0)) await dropShots(out, was, now);
+            }).catch((error) => log(`pictures: couldn't save: ${error.message}`, "error"));
+          }
+        }
         let error = null;
         const take = Promise.resolve().then(() => takePictures(options)).then(() => {}, (e) => { error = e ?? new Error("the pictures failed"); });
         // A lane whose signal went is given a moment for its browser work to
@@ -1100,6 +1179,9 @@ export function createGarden({
           if (stop.signal.aborted) await Promise.race([take, new Promise((done) => { const t = setTimeout(done, Math.min(LANE_STOP_MS, ms)); t.unref?.(); })]);
         })();
         await me.ended;
+        // The pages held for an answer from the app have theirs, each within
+        // the few seconds one ask takes
+        while (unanswered.length) await unanswered.shift();
         clearTimeout(timer);
         cancel?.removeEventListener("abort", cancelled);
         me.over = true;
@@ -1108,6 +1190,18 @@ export function createGarden({
         inFlight.clear();
         const end = (state, said = undefined, level = undefined) => { desktop?.done(said ?? lapsText(laps, laps.length, laps.length), level); return state; };
         if (gone()) return end("gone");
+        // The app stopped answering: nothing of a sign-in or a demo login is
+        // read off pages that got no answer. Its turn comes again once the
+        // app answers (answeredAgain); meanwhile no journey says where it is
+        if (me.down) {
+          if (!me.copy) cut.add(who);
+          fill(who, { state: "queued" });
+          publish();
+          return end("down", "stopped: the app stopped answering", "warn");
+        }
+        // Sketches the app gave no answer for, though it answers: the lane's
+        // own failure, tried again after a hold and stopped after a few
+        if (!error && !me.late && unreached.length) error = new Error(unreached[0].reason);
         if (me.late) {
           log(`pictures: ${who}'s took longer than ${seconds(ms)}: stopped`, "warn");
           fill(who, { state: "stopped", why: LANE_LATE });
@@ -1174,9 +1268,26 @@ export function createGarden({
         for (const t of plan.targets) if (t.guess) guessing.set(pictureKey(t.role, t.path), t.url);
         // Asked for, and wanted again after a change: this lane's now
         for (const set of [first, stale]) for (const key of [...set]) if (key.startsWith(`${who} `)) set.delete(key);
-        const end = await runLane(who, plan);
+        const end = await runLane(who, plan, { carry: who === "guest" ? guestCarry : null });
         ran.push({ ...plan, role: who, end });
         if (end === "gone") return;
+        // Cut short by the app stopping: what it didn't get is wanted as it
+        // was, and the pass ends here. The app is asked again after a hold,
+        // or as soon as a host says it is back (appBack)
+        if (end === "down") {
+          for (const t of plan.wanted) { const key = pictureKey(t.role, t.path); if (!pictures.has(key)) taken.delete(key); else if (pictures.get(key).status === "failed") stale.add(key); }
+          schedulePictures(pictureRetryMs);
+          return;
+        }
+        // Visitor's pages that didn't load are taken once more straight
+        // after its lane, before any other journey's first go: the first
+        // tree isn't left with holes for as long as every other lane takes
+        if (who === "guest" && end === "done" && !guestCarry && [...pictures.values()].some((p) => p.role === "guest" && stillTrying(p))) {
+          log("pictures: Visitor's pages that didn't load, once more");
+          guestCarry = { ...fillings.get("guest") };
+          went.delete("guest");
+          continue;
+        }
         // A sign-in saved during its lane: what is left is taken with the
         // new one, in this pass
         if (end === "outdated") { for (const t of plan.wanted) if (!pictures.has(pictureKey(t.role, t.path))) taken.delete(pictureKey(t.role, t.path)); went.delete(who); }
@@ -1216,6 +1327,7 @@ export function createGarden({
             if (!targets.some((t) => t.url)) continue;
             const end = await runLane(who, { targets, sessions: {}, demo: inCopy(read, copy) }, { at: copy.url, ways: new Map(), cancel: stop.signal });
             if (end === "gone") break;
+            if (end === "down") throw new Error("the copy of the app stopped answering");
           }
         } catch (error) {
           if (NO_BROWSER.test(String(error.message))) throw error;
@@ -1441,6 +1553,7 @@ export function createGarden({
     fillings.clear();
     laneFails.clear();
     heldUntil.clear();
+    cut.clear();
     passed = false;
     setChanges();
     begin(tl);
@@ -1666,7 +1779,27 @@ export function createGarden({
     appAt(url) {
       if (!url || pictureUrl === String(url)) return;
       pictureUrl = String(url);
+      // Said at once, on the first tree where the address came before it:
+      // every journey is waiting its turn from now, though the pictures
+      // themselves wait for what else the code says
+      if (!closed && appDown) { appDown = false; if (graph && out && takeOwnPictures) { build(); publish(); } }
       if (started) started.then(picturesDue, () => {});
+    },
+    // A host that watches the app itself says when it stopped answering and
+    // when it answers again (the proxy's health check), sooner than the
+    // garden would find out. Gone: the lane in hand is cut, with nothing it
+    // didn't get held against its journey, and no journey says it is waiting
+    // its turn. Back: the app is asked, and every lane has its turn again.
+    // Said before the garden began, the first tree already knows
+    appGone() {
+      if (closed) return;
+      if (lane && !lane.copy) { lane.down = true; lane.stop.abort(); }
+      appIs(false);
+      if (started && !picturing && !pictureTimer) schedulePictures(pictureRetryMs);
+    },
+    appBack() {
+      if (closed || !started || !appDown) return;
+      schedulePictures(0);
     },
     // Where the app answers, for the live frame (src/host/frame.mjs): only an
     // address on this machine, else null

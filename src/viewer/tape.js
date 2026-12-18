@@ -22,8 +22,10 @@ function taped(name) { return needsSignin(graph.roles.find((r) => r.name === nam
 // something to press. A graph that doesn't say goes by the pass
 const tapeQuiet = (r) => !!LIVE?.mend && r?.demo?.state === "trying" && (r.filling ? r.filling.state === "taking" : !!(liveStage || liveTaking));
 // A demo login isn't being made for a journey whose pictures aren't being
-// taken: its tape has no busy button for one
-const demoIdle = (r) => r?.demo?.state === "trying" && (fillingOf(r) === "queued" || fillingOf(r) === "stopped");
+// taken: its tape has no busy button for one, and no line about one. A
+// journey the garden has said nothing of yet (no role.filling: the first
+// seconds, where Visitor's go first) goes by the pass under way
+const demoIdle = (r) => r?.demo?.state === "trying" && (r.filling ? r.filling.state !== "taking" : !(liveTaking && (!liveTaking.role || liveTaking.role === r.name)));
 const FILL_WORDS = {
   queued: "Waiting its turn",
   // Under Next: on a page never tried, while its journey is being pictured
@@ -167,9 +169,64 @@ const tapeUses = (name) => {
   const r = graph.roles.find((x) => x.name === name);
   return !!r && r.kind !== "context" && r.name !== "guest";
 };
+// What a journey that needs a sign-in has to press, the same on its tape and
+// in the frame of any of its pages opened pending (mendActions, mend.js):
+// Sign in, this browser's own, Try again where its pictures stopped, a demo
+// login where one is on offer. say: the line they report under
+// path: the page they stand on, which the sign-in window then opens at
+function signinChoices(name, say, path = null) {
+  const r = graph.roles.find((x) => x.name === name) ?? { name }, user = journeyUser(r), out = [];
+  const go = el("button", "copy mend-b primary tape-go", "Sign in");
+  go.type = "button";
+  go.addEventListener("click", async (e) => {
+    e.stopPropagation();
+    // In the garden itself where it can be (sheet.js), else the window
+    if (sheetFor(name)) { openSheet(name); return; }
+    go.disabled = true;
+    try {
+      if (!path) { await tapeWindow(name, say); return; }
+      mendTell(say, MEND_WORDS.waiting, true);
+      const answer = await mendCall("signin", { who: name, path });
+      if (!answer.ok) mendTell(say, answer.message ?? MEND_WORDS.noWindow);
+    } finally { go.disabled = false; }
+  });
+  out.push(go);
+  // The person said not to use this browser's sign-in: theirs to turn
+  // back on (borrow.js), here
+  if (tapeUses(name)) {
+    const use = el("button", "copy mend-b tape-use", BORROW_WORDS.use);
+    use.type = "button";
+    use.addEventListener("click", async (e) => {
+      e.stopPropagation();
+      use.disabled = true;
+      const answer = await borrowOffer({ use: true, again: true, who: name });
+      use.disabled = false;
+      if (answer?.is) mendTell(say, MEND_WORDS.other(userNamed(answer.is), user));
+      // A check that took too long wasn't judged: said, to be pressed again
+      else if (answer?.retry && answer.reason) mendTell(say, answer.reason);
+      else if (!answer?.took) mendTell(say, BORROW_WORDS.refused(user));
+    });
+    out.push(use);
+  }
+  // Its pictures stopped: started again from here, beside the sign-in
+  if (fillingOf(r) === "stopped") out.push(fillAgain(name, say));
+  if (r.demo && r.demo.state !== "stuck" && !demoIdle(r)) {
+    const ready = r.demo.state === "ready" || r.demo.state === "copy", demo = el("button", "copy mend-b tape-demo", r.demo.state === "copy" ? DEMO_WORDS.make : ready ? DEMO_WORDS.use : DEMO_WORDS.trying);
+    demo.type = "button";
+    demo.disabled = !ready;
+    demo.addEventListener("click", async (e) => {
+      e.stopPropagation();
+      demo.disabled = true;
+      const answer = await demoUse(name, true);
+      if (!answer.ok) { demo.disabled = false; mendTell(say, DEMO_WORDS.failed); }
+    });
+    out.push(demo);
+  }
+  return out;
+}
 function renderTapes() {
   const trees = garden ? journeyOrder(graph.roles).filter((r) => taped(r.name)).map((r) => ({ role: r.name, user: journeyUser(r), label: r.label ?? roleLabel(r) })) : [];
-  const keyOf = (t) => JSON.stringify([t.role, t.user, t.label, graph.roles.find((r) => r.name === t.role)?.signin, !!LIVE?.mend, tapeUses(t.role), graph.roles.find((r) => r.name === t.role)?.demo?.state ?? null, !!graph.roles.find((r) => r.name === t.role)?.demo?.appData, tapeQuiet(graph.roles.find((r) => r.name === t.role)), fillingOf(graph.roles.find((r) => r.name === t.role)), graph.roles.find((r) => r.name === t.role)?.filling?.why ?? null]);
+  const keyOf = (t) => JSON.stringify([t.role, t.user, t.label, graph.roles.find((r) => r.name === t.role)?.signin, !!LIVE?.mend, tapeUses(t.role), graph.roles.find((r) => r.name === t.role)?.demo?.state ?? null, !!graph.roles.find((r) => r.name === t.role)?.demo?.appData, tapeQuiet(graph.roles.find((r) => r.name === t.role)), demoIdle(graph.roles.find((r) => r.name === t.role)), fillingOf(graph.roles.find((r) => r.name === t.role)), graph.roles.find((r) => r.name === t.role)?.filling?.why ?? null]);
   const key = JSON.stringify(trees.map(keyOf));
   // Behind the ask the open tree keeps its pages' names, to be read, panned
   // over and searched; a press on one leads to the ask (tapeFocus)
@@ -205,45 +262,7 @@ function renderTapes() {
       say.setAttribute("aria-live", "polite");
       const filling = fillingOf(r);
       if (LIVE?.mend) {
-        const go = el("button", "copy mend-b primary tape-go", "Sign in");
-        go.type = "button";
-        go.addEventListener("click", (e) => {
-          e.stopPropagation();
-          // In the garden itself where it can be (sheet.js), else the window
-          askSignin(t.role);
-        });
-        ask.append(go);
-        // The person said not to use this browser's sign-in: theirs to turn
-        // back on (borrow.js), here
-        if (tapeUses(t.role)) {
-          const use = el("button", "copy mend-b tape-use", BORROW_WORDS.use);
-          use.type = "button";
-          use.addEventListener("click", async (e) => {
-            e.stopPropagation();
-            use.disabled = true;
-            const answer = await borrowOffer({ use: true, again: true, who: t.role });
-            use.disabled = false;
-            if (answer?.is) mendTell(say, MEND_WORDS.other(userNamed(answer.is), t.user));
-            // A check that took too long wasn't judged: said, to be pressed again
-            else if (answer?.retry && answer.reason) mendTell(say, answer.reason);
-            else if (!answer?.took) mendTell(say, BORROW_WORDS.refused(t.user));
-          });
-          ask.append(use);
-        }
-        // Its pictures stopped: started again from here, beside the sign-in
-        if (filling === "stopped") ask.append(fillAgain(t.role, say));
-        if (r.demo && r.demo.state !== "stuck" && !demoIdle(r)) {
-          const ready = r.demo.state === "ready" || r.demo.state === "copy", demo = el("button", "copy mend-b tape-demo", r.demo.state === "copy" ? DEMO_WORDS.make : ready ? DEMO_WORDS.use : DEMO_WORDS.trying);
-          demo.type = "button";
-          demo.disabled = !ready;
-          demo.addEventListener("click", async (e) => {
-            e.stopPropagation();
-            demo.disabled = true;
-            const answer = await demoUse(t.role, true);
-            if (!answer.ok) { demo.disabled = false; mendTell(say, DEMO_WORDS.failed); }
-          });
-          ask.append(demo);
-        }
+        ask.append(...signinChoices(t.role, say));
       } else {
         // A saved file or a builder's preview has no window to open
         const command = `vibegarden signin ${t.role}`, line = el("div", "mend-line");
@@ -288,14 +307,40 @@ function positionTapes() {
     const on = box.dataset.role === role && !!model && !model.empty;
     box.hidden = !on;
     if (!on) continue;
-    const span = model.bounds;
-    const mid = toScreen((span.minX + span.maxX) / 2, span.maxY * 0.52);
-    const w = clamp((span.maxX - span.minX) * cam.k * 0.92, 96, 720);
-    box.style.setProperty("--w", `${w.toFixed(1)}px`);
+    const mid = tapePlace(box);
     box.style.transform = `translate(${mid.x.toFixed(1)}px,${mid.y.toFixed(1)}px)`;
-    box.classList.toggle("small", w < 300);
-    box.classList.remove("tiny");
+    box.classList.remove("small", "tiny");
   }
+}
+// Where the ask stands: in the room the tree leaves (free, panels.js), at
+// the place where it covers the fewest of the pages' names and nodes, and
+// none where it can: the top corners first, then the sides. It stays where it
+// is while that place is clear, so a pan or a new page never makes it jump
+const TAPE_EDGE = 16;
+function tapePlace(box) {
+  const ask = box.querySelector(".tape-ask"), w = ask?.offsetWidth || 264, h = ask?.offsetHeight || 96;
+  const x0 = free.x0 + TAPE_EDGE + w / 2, x1 = free.x1 - TAPE_EDGE - w / 2, y0 = free.y0 + TAPE_EDGE + h / 2, y1 = free.y1 - TAPE_EDGE - h / 2;
+  const mx = (free.x0 + free.x1) / 2, my = (y0 + y1) / 2;
+  // No room for a corner (a phone): over the top, in the middle
+  if (x1 - x0 < 40) return { x: mx, y: Math.min(y0, Math.max(y0, y1)) };
+  const spots = [[x1, y0], [x0, y0], [x1, my], [x0, my], [mx, y0], [x1, y1], [x0, y1]];
+  // Each shown name's box and each node, on screen (labelPass, points.js)
+  const marks = [];
+  for (const n of model.branches) {
+    if (!n.el || n.el.hidden) continue;
+    const p = toScreen(n.segment.to.x, n.segment.to.y);
+    marks.push({ x0: p.x - 8, x1: p.x + 8, y0: p.y - 8, y1: p.y + 8 });
+    if (n.el.classList.contains("quiet")) continue;
+    const tw = n.tagW || 14 + n.page.label.length * 7, left = n.el.classList.contains("left");
+    marks.push(left ? { x0: p.x - LABEL_OFF - tw, x1: p.x - LABEL_OFF, y0: p.y - 11, y1: p.y + 11 } : { x0: p.x + LABEL_OFF, x1: p.x + LABEL_OFF + tw, y0: p.y - 11, y1: p.y + 11 });
+  }
+  const covers = ([x, y]) => marks.filter((m) => m.x1 > x - w / 2 - 6 && m.x0 < x + w / 2 + 6 && m.y1 > y - h / 2 - 6 && m.y0 < y + h / 2 + 6).length;
+  const scores = spots.map(covers), kept = box._spot ?? -1;
+  let at = kept >= 0 && scores[kept] === 0 ? kept : scores.indexOf(Math.min(...scores));
+  // One as good as the one it is in is no reason to move
+  if (kept >= 0 && scores[kept] <= scores[at]) at = kept;
+  box._spot = at;
+  return { x: spots[at][0], y: spots[at][1] };
 }
 // A snapshot's word on a sign-in under way (mendReceive, mend.js): said
 // under the button of the journey it is for

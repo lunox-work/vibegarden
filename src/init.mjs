@@ -436,7 +436,12 @@ export function withNextStandIn(text, file) {
   const exported = source.statements.filter((n) => (ts.isExportAssignment(n) && !n.isExportEquals) || (ts.isExpressionStatement(n) && ts.isBinaryExpression(n.expression) && n.expression.operatorToken.kind === ts.SyntaxKind.EqualsToken && n.expression.left.getText(source) === "module.exports"));
   if (exported.length !== 1) return null;
   const value = ts.isExportAssignment(exported[0]) ? exported[0].expression : exported[0].expression.right, from = value.getStart(source), said = text.slice(from, value.end);
-  const through = (name) => `process.env.NODE_ENV === "development" ? async (...args) => (await import("vibegarden/next/config")).withVibegarden(${name})(...args) : ${name}`;
+  // In a TypeScript config the two parameters are named and typed: a rest
+  // parameter with no type fails an app's strict type-check (TS7019, TS2556)
+  const typed = /\.[cm]?ts$/.test(file);
+  const through = (name) => (typed
+    ? `process.env.NODE_ENV === "development" ? async (phase: string, context: { defaultConfig: unknown }) => (await import("vibegarden/next/config")).withVibegarden(${name})(phase, context) : ${name}`
+    : `process.env.NODE_ENV === "development" ? async (...args) => (await import("vibegarden/next/config")).withVibegarden(${name})(...args) : ${name}`);
   if (ts.isIdentifier(value)) return text.slice(0, from) + through(said) + text.slice(value.end);
   const name = ["nextConfig", "appConfig", "nextAppConfig"].find((n) => !new RegExp(`\\b${n}\\b`).test(text));
   if (!name) return null;
@@ -680,7 +685,8 @@ export async function init(argv, { say = console.log, cwd = process.cwd(), run =
   running ??= proxy.runningApp;
   const served = await running(dir);
   const path = deps.next ? "/vibegarden" : "/vibegarden/";
-  const address = served ? new URL(path, served).href : `http://localhost:${(await proxy.configuredPort(dir)) ?? (deps.next ? 3000 : 5173)}${path}`;
+  const named = served ? null : await proxy.configuredPort(dir);
+  const address = served ? new URL(path, served).href : `http://localhost:${named ?? (deps.next ? 3000 : 5173)}${path}`;
   // Opens an address once the restarted dev server serves the garden
   const opened = async (url) => {
     if (!served || noOpen) return false;
@@ -701,6 +707,9 @@ export async function init(argv, { say = console.log, cwd = process.cwd(), run =
     say(`Opened the garden: ${address}`);
     return { changed: done, address };
   }
-  say(`Open ${address} while your dev server runs.`);
+  // Next takes the next free port when 3000 is busy: with no dev server
+  // running and no port named, the address is the one Next prints
+  if (deps.next && !served && !named) say(`Open ${path} on the port Next prints while your dev server runs: ${address} unless 3000 is taken.`);
+  else say(`Open ${address} while your dev server runs.`);
   return { changed: done, address };
 }

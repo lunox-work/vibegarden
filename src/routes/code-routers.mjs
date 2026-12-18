@@ -26,38 +26,67 @@ function lazyModule(init) {
   return found;
 }
 
+// The imported name an expression only hands on, or null: Imported itself,
+// or a component wrapped on its way (memo(Imported), guarded(Imported))
+function handedOn(node, names) {
+  while (node && (ts.isParenthesizedExpression(node) || ts.isAsExpression(node) || ts.isSatisfiesExpression?.(node) || ts.isNonNullExpression(node))) node = node.expression;
+  if (!node) return null;
+  if (ts.isIdentifier(node)) return names.has(node.text) ? node.text : null;
+  if (!ts.isCallExpression(node) || lazyModule(node)) return null;
+  return node.arguments.find((a) => ts.isIdentifier(a) && /^[A-Z]/.test(a.text) && names.has(a.text))?.text ?? null;
+}
+
 // Local names a file imports, with the module each comes from, lazy
-// components among them (const About = lazy(() => import("./About")))
+// components among them (const About = lazy(() => import("./About"))), and
+// a const that is an import under another name (const Page = Imported).
+// as: the name each has in its module ("default", "*" for a namespace).
+// held: the consts that only hand an import on
 function importsOf(source) {
-  const names = new Map();
+  const names = new Map(), as = new Map(), held = new Set();
+  const set = (local, from, name) => { names.set(local, from); as.set(local, name); };
   for (const statement of source.statements) {
     if (ts.isVariableStatement(statement)) {
       for (const d of statement.declarationList.declarations) {
-        const from = ts.isIdentifier(d.name) ? lazyModule(d.initializer) : null;
-        if (from) names.set(d.name.text, from);
+        if (!ts.isIdentifier(d.name)) continue;
+        // A wrapped one only under a component's name: const root = render(App) uses App
+        const from = lazyModule(d.initializer), plain = d.initializer && !ts.isCallExpression(d.initializer) || /^[A-Z]/.test(d.name.text);
+        const of = from || !plain ? null : handedOn(d.initializer, names);
+        if (from) set(d.name.text, from, "default");
+        else if (of) { set(d.name.text, names.get(of), as.get(of)); held.add(d); }
       }
       continue;
     }
     if (!ts.isImportDeclaration(statement) || !statement.importClause) continue;
     const from = statement.moduleSpecifier.text, clause = statement.importClause;
-    if (clause.name) names.set(clause.name.text, from);
-    if (clause.namedBindings && ts.isNamedImports(clause.namedBindings)) for (const el of clause.namedBindings.elements) names.set(el.name.text, from);
+    if (clause.name) set(clause.name.text, from, "default");
+    if (clause.namedBindings && ts.isNamedImports(clause.namedBindings)) for (const el of clause.namedBindings.elements) set(el.name.text, from, (el.propertyName ?? el.name).text);
+    if (clause.namedBindings && ts.isNamespaceImport(clause.namedBindings)) set(clause.namedBindings.name.text, from, "*");
   }
-  return names;
+  return Object.assign(names, { as, held });
+}
+// The module and the name in it behind a name as the code writes it: Page,
+// or Pages.Home of import * as Pages
+function importedAs(imports, written) {
+  if (imports.has(written)) return { from: imports.get(written), name: imports.as.get(written) };
+  const [head, member, more] = written.split(".");
+  return member && more === undefined && imports.as.get(head) === "*" ? { from: imports.get(head), name: member } : null;
 }
 
 // The page component a route renders, as a file: the innermost imported
 // tag in element={...} (a wrapper like <ProtectedRoute> is skipped), a
-// Component/component identifier, or a lazy import("./page")
+// Component/component identifier, or a lazy import("./page"). As the file
+// the import names and the name in it, to be followed to the file that
+// holds the component (routerCode's follow)
 function componentOf(node, file, imports, has, aliases) {
   let found = null;
-  const resolve = (spec) => (spec ? resolveImport(file, spec, has, aliases) : null);
+  const resolve = (spec, name = "default") => { const hit = spec ? resolveImport(file, spec, has, aliases) : null; return hit ? { file: hit, name } : null; };
+  const named = (written) => { const of = importedAs(imports, written); return of ? resolve(of.from, of.name) : null; };
   function visit(n) {
     if (ts.isJsxOpeningElement(n) || ts.isJsxSelfClosingElement(n)) {
-      const hit = resolve(imports.get(n.tagName.getText()));
+      const hit = named(n.tagName.getText());
       if (hit) found = hit;
     } else if (ts.isIdentifier(n) && !found) {
-      found = resolve(imports.get(n.text));
+      found = named(n.text);
     } else if (ts.isCallExpression(n) && n.expression.kind === ts.SyntaxKind.ImportKeyword && text(n.arguments[0])) {
       found = resolve(text(n.arguments[0])) ?? found;
     }
@@ -141,6 +170,27 @@ const isSplat = (path) => path === "*" || path.endsWith("/*");
 // How far a mounted component is followed through what it renders, and how
 // deep one mount may sit inside another
 const REACH_DEPTH = 3, REACH_FILES = 150, MOUNT_DEPTH = 6;
+// How many files a component may be handed through before the one that holds it
+const FOLLOW_DEPTH = 5;
+// Whether a file may hand on another's export, told without parsing it, so
+// that a component's own file (export default Page; with Page declared
+// above) is not parsed to learn that it is one: export … from, or a name
+// in an export that the file imports or holds as a const of another name
+const FROM_ELSEWHERE = /export\s*\*|export\s*(?:type\s*)?\{[^}]*\}\s*from\b/;
+const EXPORTED = /export\s+default\s+([\w$.]+)\s*(?:;|$|\(([^;{]*))|export\s*\{([^}]*)\}|export\s+(?:const|let|var)\s+[\w$]+\s*=\s*([\w$.]+)\s*(?:;|$|\(([^;{]*))|export\s+(?:const|let|var)\s+([\w$]+)\s*=\s*(?:React\.)?lazy\b/gm;
+function mayHandOn(content) {
+  if (FROM_ELSEWHERE.test(content)) return true;
+  const words = new Set();
+  for (const m of content.matchAll(EXPORTED)) for (const part of m.slice(1)) for (const word of part?.match(/[A-Za-z_$][\w$]*/g) ?? []) words.add(word);
+  for (const word of words) {
+    if (word === "as" || word === "default") continue;
+    const w = word.replace(/\$/g, "\\$");
+    if (new RegExp(`import\\s[^;'"]*(?<![\\w$])${w}(?![\\w$])[^;'"]*from|(?:const|let|var)\\s+${w}\\s*=\\s*(?:[\\w$.]+\\s*(?:\\(|;|$))`, "m").test(content)) return true;
+  }
+  return false;
+}
+const isExported = (st) => !!st.modifiers?.some((m) => m.kind === ts.SyntaxKind.ExportKeyword);
+const escapedName = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const SHOWS = ["element", "Component", "component"];
 const prop = (obj, name) => obj.properties.find((p) => (ts.isPropertyAssignment(p) || ts.isShorthandPropertyAssignment(p) || ts.isMethodDeclaration(p)) && p.name?.getText() === name);
 // A layout with no path of its own: { Component: Shell, children: [ … ] }
@@ -154,6 +204,76 @@ export const routerCode = {
     const routes = [], named = await pathNames({ files, read, parse }), all = sources(files);
     const textOf = (node) => text(node) ?? named.get(node ? node.getText().replace(/\s/g, "") : "") ?? null;
     const attrText = (a) => (!a?.initializer ? null : text(a.initializer) ?? (ts.isJsxExpression(a.initializer) ? textOf(a.initializer.expression) : null));
+    // Whether a file exports a name, itself or through export * from
+    async function exportsName(file, name, trail = []) {
+      if (!PARSED.test(file) || trail.includes(file) || trail.length > FOLLOW_DEPTH) return false;
+      const source = await parse(file);
+      if (!source) return false;
+      for (const st of source.statements) {
+        if (ts.isExportDeclaration(st)) {
+          if (st.exportClause) { if (ts.isNamedExports(st.exportClause) && st.exportClause.elements.some((el) => el.name.text === name)) return true; continue; }
+          const from = st.moduleSpecifier ? resolveImport(file, text(st.moduleSpecifier) ?? "", has, aliases) : null;
+          if (from && await exportsName(from, name, [...trail, file])) return true;
+        } else if (!isExported(st)) continue;
+        else if (ts.isVariableStatement(st)) { if (st.declarationList.declarations.some((d) => ts.isIdentifier(d.name) && d.name.text === name)) return true; }
+        else if (st.name?.text === name) return true;
+      }
+      return false;
+    }
+    // Where a file's export comes from when the file only hands it on, one
+    // file on, or null when it is the file's own:
+    //   import Page from "@/components/Page"; export default Page;
+    //   export { default } from "./Page";  export * from "./pages";
+    //   const Page = Imported; export { Page };  export default memo(Imported);
+    const may = new Map();
+    async function handsOn(file, name) {
+      if (!may.has(file)) { const content = await read(file); may.set(file, !!content && mayHandOn(content)); }
+      if (!may.get(file)) return null;
+      const source = await parse(file), imports = importsOf(source), stars = [];
+      const own = (written) => { const of = importedAs(imports, written), hit = of ? resolveImport(file, of.from, has, aliases) : null; return hit ? { file: hit, name: of.name } : null; };
+      for (const st of source.statements) {
+        if (ts.isExportAssignment(st)) {
+          if (name !== "default" || st.isExportEquals) continue;
+          const of = handedOn(st.expression, imports);
+          return of ? own(of) : null;
+        }
+        if (ts.isExportDeclaration(st)) {
+          const from = st.moduleSpecifier ? resolveImport(file, text(st.moduleSpecifier) ?? "", has, aliases) : null;
+          if (!st.exportClause) { if (from) stars.push(from); continue; }
+          const el = ts.isNamedExports(st.exportClause) ? st.exportClause.elements.find((e) => e.name.text === name) : null;
+          if (!el) continue;
+          const inner = (el.propertyName ?? el.name).text;
+          return st.moduleSpecifier ? (from ? { file: from, name: inner } : null) : own(inner);
+        }
+        if (!isExported(st)) continue;
+        // export const Page = Imported, or a lazy one, leads on; its own does not
+        if (ts.isVariableStatement(st) ? st.declarationList.declarations.some((d) => ts.isIdentifier(d.name) && d.name.text === name) : st.name?.text === name) return ts.isVariableStatement(st) ? own(name) : null;
+      }
+      // export * hands on every name but default
+      if (name !== "default") for (const star of stars) if (await exportsName(star, name)) return { file: star, name };
+      return null;
+    }
+    // The file that holds what an import names, through the files that only
+    // hand it on. One that cannot be followed further is where it stops
+    // through: the files on the way, which whoever imports it names as well
+    const followed = new Map(), through = new Map();
+    async function follow(file, name = "default", trail = []) {
+      if (!file || name === "*" || !PARSED.test(file)) return file;
+      const key = `${file}\0${name}`;
+      if (followed.has(key)) return followed.get(key);
+      let to = file, by = [];
+      if (trail.length < FOLLOW_DEPTH && !trail.includes(key)) {
+        const next = await handsOn(file, name);
+        if (next) { to = await follow(next.file, next.name, [...trail, key]); if (to !== file) by = [file, ...viaOf(next)]; }
+      }
+      followed.set(key, to);
+      through.set(key, by);
+      return to;
+    }
+    const viaOf = (component) => through.get(`${component.file}\0${component.name}`) ?? [];
+    const settle = async (component) => (component ? follow(component.file, component.name) : null);
+    const settleAll = async (components) => { const out = []; for (const c of components) out.push(await settle(c)); return out; };
+
     // Each file's routes as it declares them, from "/", and the components
     // it mounts under a path ending in /*
     const local = new Map();
@@ -164,7 +284,7 @@ export const routerCode = {
       if (content && /(?:^|\/)pages\.config\.[cm]?[jt]sx?$/.test(file)) {
         const source = await parse(file), imports = importsOf(source);
         for (const st of source.statements) if (ts.isVariableStatement(st)) for (const d of st.declarationList.declarations) if (ts.isIdentifier(d.name) && /^pages$/i.test(d.name.text) && d.initializer && ts.isObjectLiteralExpression(d.initializer)) {
-          for (const p of d.initializer.properties) if ((ts.isPropertyAssignment(p) || ts.isShorthandPropertyAssignment(p)) && (ts.isIdentifier(p.name) || ts.isStringLiteral(p.name))) routes.push({ path: joinPath(p.name.text), file, line: lineOf(source, p), kind: "router-code", component: componentOf(ts.isPropertyAssignment(p) ? p.initializer : p.name, file, imports, has, aliases) });
+          for (const p of d.initializer.properties) if ((ts.isPropertyAssignment(p) || ts.isShorthandPropertyAssignment(p)) && (ts.isIdentifier(p.name) || ts.isStringLiteral(p.name))) routes.push({ path: joinPath(p.name.text), file, line: lineOf(source, p), kind: "router-code", component: await settle(componentOf(ts.isPropertyAssignment(p) ? p.initializer : p.name, file, imports, has, aliases)) });
         }
         continue;
       }
@@ -221,27 +341,43 @@ export const routerCode = {
         ts.forEachChild(node, (child) => visit(child, base, layouts));
       }
       visit(source, "/");
+      // Each component as the file that holds it, not one that hands it on
+      for (const r of mine.routes) { r.component = await settle(r.component); r.layouts = await settleAll(r.layouts); }
+      for (const m of mine.mounts) { const as = m.component; m.component = await settle(as); m.via = viaOf(as); m.layouts = await settleAll(m.layouts); m.file = file; }
       if (mine.routes.length || mine.mounts.length) local.set(file, mine);
     }
 
-    // The files one file's code names. rendered: as a tag outside every
-    // route, so shown wherever the file is. outside: anywhere but as the
-    // component of a route ending in /*
+    // The files one file's code names, each as the file that holds what is
+    // named. rendered: as a tag outside every route, so shown wherever the
+    // file is. outside: anywhere but as the component of a route ending in
+    // /*. A file that only hands the component on counts with it. passes: the
+    // files whose exports it only hands on, which is no use of them:
+    // whoever imports them through it uses them
     const uses = new Map();
     async function usesOf(file) {
       if (uses.has(file)) return uses.get(file);
-      const found = { rendered: new Set(), outside: new Set() };
+      const found = { rendered: new Set(), outside: new Set(), passes: new Set() };
       uses.set(file, found);
       const source = PARSED.test(file) ? await parse(file) : null;
       if (!source) return found;
-      const imports = importsOf(source);
-      const fileOf = (spec) => (spec ? resolveImport(file, spec, has, aliases) : null);
-      const note = (hit, where, tag) => { if (!hit || hit === file) return; if (where !== "splat") found.outside.add(hit); if (tag && !where) found.rendered.add(hit); };
+      const imports = importsOf(source), named = [];
+      const fileOf = (spec, name = "default") => { const hit = spec ? resolveImport(file, spec, has, aliases) : null; return hit ? { file: hit, name } : null; };
+      const fileAs = (written) => { const of = importedAs(imports, written); return of ? fileOf(of.from, of.name) : null; };
+      const note = (hit, where, tag) => { if (hit) named.push([hit, where, tag]); };
+      const pass = (hit) => { if (hit && hit.file !== file) found.passes.add(hit.file); };
       // where: null outside every route, else the kind of route whose component this is
       (function walk(node, where) {
         if (ts.isImportDeclaration(node)) return;
-        if (ts.isExportDeclaration(node)) return void (node.moduleSpecifier && note(fileOf(text(node.moduleSpecifier)), where));
+        if (ts.isExportDeclaration(node)) {
+          if (node.moduleSpecifier) pass(fileOf(text(node.moduleSpecifier)));
+          else if (node.exportClause && ts.isNamedExports(node.exportClause)) for (const el of node.exportClause.elements) pass(fileAs((el.propertyName ?? el.name).text));
+          return;
+        }
+        if (ts.isExportAssignment(node) && handedOn(node.expression, imports)) return void pass(fileAs(handedOn(node.expression, imports)));
+        if (ts.isVariableDeclaration(node) && imports.held.has(node)) return void pass(fileAs(node.name.text));
         if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && lazyModule(node.initializer)) return;
+        // Pages.Home of import * as Pages
+        if (ts.isPropertyAccessExpression(node) && ts.isIdentifier(node.expression) && imports.as.get(node.expression.text) === "*") return void note(fileAs(`${node.expression.text}.${node.name.text}`), where);
         if (ts.isPropertyAccessExpression(node)) return walk(node.expression, where);
         if (ts.isPropertyAssignment(node)) return walk(node.initializer, where);
         if (ts.isJsxAttribute(node)) return void (node.initializer && walk(node.initializer, where));
@@ -261,11 +397,19 @@ export const routerCode = {
           }
           return;
         }
-        if (el) note(fileOf(imports.get(el.tagName.getText())), where, true);
-        else if (ts.isIdentifier(node)) note(fileOf(imports.get(node.text)), where);
+        if (el) note(fileAs(el.tagName.getText()), where, true);
+        else if (ts.isIdentifier(node)) note(fileAs(node.text), where);
         else if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword) note(fileOf(text(node.arguments[0])), where);
         ts.forEachChild(node, (child) => walk(child, where));
       })(source, null);
+      for (const [of, where, tag] of named) {
+        const hit = await follow(of.file, of.name);
+        for (const each of [hit, ...viaOf(of)]) {
+          if (!each || each === file) continue;
+          if (where !== "splat") found.outside.add(each);
+          if (tag && !where) found.rendered.add(each);
+        }
+      }
       return found;
     }
     // A mounted component and what it renders, a few files deep: where its
@@ -280,34 +424,94 @@ export const routerCode = {
       }
       return seen;
     }
-    const reached = new Set();
+    const reached = new Set(), mounts = [];
     for (const [file, mine] of local) for (const mount of mine.mounts) {
-      const reach = await reachOf(mount.component);
-      for (const hit of reach) reached.add(hit);
-      mount.targets = [...reach].filter((hit) => hit !== file && local.has(hit));
+      mount.reach = await reachOf(mount.component);
+      for (const hit of mount.via) mount.reach.add(hit);
+      for (const hit of mount.reach) reached.add(hit);
+      mount.targets = [...mount.reach].filter((hit) => hit !== file && local.has(hit));
+      mounts.push(mount);
     }
-    // Whether a file's routes are at the root too: no mount reaches it, or
+    // What a file is called where it is imported: its own name, and those
+    // of the files that hand its exports on
+    const nameOf = (file) => { const stem = posix.basename(file).replace(/\.[^.]+$/, ""); return stem === "index" ? posix.basename(posix.dirname(file)) : stem; };
+    // An import of a file ends in its name: "./pages/Home", "@/pages/Home.tsx", "./pages" for pages/index
+    const importing = new Map();
+    const importsFile = (content, name) => {
+      if (!importing.has(name)) importing.set(name, new RegExp(`(?:^|[/"'\`])${escapedName(name)}(?:/index)?(?:\\.[cm]?[jt]sx?)?["'\`]`, "m"));
+      return importing.get(name).test(content);
+    };
+    const calledAs = new Map();
+    async function namesOf(file) {
+      if (calledAs.has(file)) return calledAs.get(file);
+      const names = new Set([nameOf(file)]), seen = new Set([file]);
+      calledAs.set(file, names);
+      let level = [file];
+      for (let depth = 0; depth < FOLLOW_DEPTH && level.length; depth++) {
+        const next = [];
+        for (const at of level) for (const other of all) {
+          if (seen.has(other) || !importsFile((await read(other)) ?? "", nameOf(at)) || !(await usesOf(other)).passes.has(at)) continue;
+          seen.add(other); names.add(nameOf(other)); next.push(other);
+        }
+        level = next;
+      }
+      return names;
+    }
+    // The files that name a file anywhere but as the component of a route ending in /*
+    const users = new Map();
+    async function usersOf(file) {
+      if (users.has(file)) return users.get(file);
+      const names = [...(await namesOf(file))], found = [];
+      users.set(file, found);
+      for (const other of all) {
+        const content = other === file ? null : await read(other);
+        if (content && names.some((name) => importsFile(content, name)) && (await usesOf(other)).outside.has(file)) found.push(other);
+      }
+      return found;
+    }
+    // Whether a file's routes are at the root: nothing names it and no mount
+    // reaches it (the app's own router, or a file nothing leads to), or
     // something at the root names it outside a route ending in /*
     const atRoot = new Map();
     async function rootToo(file, trail = []) {
-      if (!reached.has(file)) return true;
       if (atRoot.has(file)) return atRoot.get(file);
       if (trail.includes(file)) return false;
-      const stem = posix.basename(file).replace(/\.[^.]+$/, ""), name = stem === "index" ? posix.basename(posix.dirname(file)) : stem;
-      let yes = false;
-      for (const other of all) {
-        if (other === file || !(await read(other))?.includes(name) || !(await usesOf(other)).outside.has(file)) continue;
-        if (await rootToo(other, [...trail, file])) { yes = true; break; }
-      }
+      const by = await usersOf(file);
+      let yes = !by.length && !reached.has(file);
+      for (const other of by) if (await rootToo(other, [...trail, file])) { yes = true; break; }
       // A no found part-way round a loop of files is not the last word
       if (yes || !trail.length) atRoot.set(file, yes);
       return yes;
     }
-    const emitted = new Set();
+    // Without a path ending in /* anywhere, every file's routes are the app's own
+    const roots = [];
+    for (const file of local.keys()) if (!mounts.length || await rootToo(file)) roots.push(file);
+    // A file with routes that no mount reaches by what it renders, and that
+    // only files inside mounts name (a mounted component picking its routes
+    // from a list): its routes belong under those mounts, the nearest ones,
+    // not at the root
+    for (const file of local.keys()) {
+      if (roots.includes(file) || reached.has(file)) continue;
+      const seen = new Set([file]), inside = new Set();
+      let level = [file];
+      for (let depth = 0; depth < MOUNT_DEPTH && level.length && !inside.size; depth++) {
+        const next = [];
+        for (const at of level) for (const user of await usersOf(at)) {
+          if (seen.has(user)) continue;
+          seen.add(user);
+          if (reached.has(user)) inside.add(user); else next.push(user);
+        }
+        level = next;
+      }
+      const near = mounts.filter((m) => m.file !== file && [...inside].some((hit) => m.reach.has(hit)));
+      for (const mount of near) if (!near.some((other) => other !== mount && mount.reach.has(other.file)) && !mount.targets.includes(file)) mount.targets.push(file);
+    }
+    const emitted = new Set(), placed = new Set();
     function emit(file, base, around, chain) {
       const key = `${file}\0${base}`;
       if (emitted.has(key) || chain.length > MOUNT_DEPTH) return;
       emitted.add(key);
+      placed.add(file);
       const mine = local.get(file);
       for (const r of mine.routes) {
         // The mounted component's own routes stand for a path ending in /*
@@ -319,7 +523,10 @@ export const routerCode = {
         if (!chain.includes(target)) emit(target, joinPath(base, mount.base), [...around, ...mount.layouts, ...(mount.component !== target ? [mount.component] : [])], [...chain, file]);
       }
     }
-    for (const file of local.keys()) if (await rootToo(file)) emit(file, "/", [], []);
+    for (const file of roots) emit(file, "/", [], []);
+    // Where these show could not be worked out (files that name only each
+    // other): their routes are kept as written, never dropped
+    for (const file of local.keys()) if (!placed.has(file)) emit(file, "/", [], []);
     return routes;
   },
 };

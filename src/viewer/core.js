@@ -22,6 +22,16 @@ let liveStage = null;
 let liveTaking = null;
 // And what its host wants said, such as the app not running
 let liveNotice = null;
+// The app's own address as the host has it now ("http://localhost:5173"): it
+// may move to another port while the garden runs (src/host/proxy.mjs). Null
+// where the host doesn't say: the graph's is used then (page.js)
+let liveApp = typeof LIVE?.app === "string" ? LIVE.app : null;
+// The host says the app isn't answering (its notice, "Your app isn't running
+// at :5173"). An open page then shows its saved picture and says so: nothing
+// of it is the app as it is now (frame.js, page-history.js)
+const APP_DOWN = /^Your app isn['’]t running/;
+const APP_DOWN_WORDS = "Your app isn't running.";
+let appDown = APP_DOWN.test(LIVE?.notice ?? "");
 const $ = (id) => document.getElementById(id);
 const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
 const TAU = Math.PI * 2;

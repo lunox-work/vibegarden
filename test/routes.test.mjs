@@ -214,6 +214,101 @@ test("React Router: a component with routes is at every path that mounts it, and
   assert.deepEqual(paths(objects), ["/", "/lazy", "/lazy/theme", "/me", "/me/theme"]);
 });
 
+test("React Router: a mounted file that only hands on another's component is followed to it", async (t) => {
+  const routesIn = (...lines) => ['import { Routes, Route } from "react-router-dom";', ...lines].join("\n");
+  const inner = (name, ...routes) => routesIn('import Leaf from "@/components/Leaf";', `export default function ${name}() { return <Routes>${routes.map((r) => `<Route ${r} element={<Leaf />} />`).join("")}</Routes>; }`);
+  const root = await repo(t, {
+    "package.json": pkg("react-router-dom", "react", "vite"),
+    "tsconfig.json": { compilerOptions: { paths: { "@/*": ["./src/*"] } } },
+    "src/main.tsx": 'import App from "./App";\nrender(<App />);\n',
+    "src/App.tsx": routesIn(
+      'import Home from "./pages/Home";',
+      'import Frame from "./components/Frame";',
+      'import Desk from "./pages/Desk";',
+      'import Shop from "./pages/Shop";',
+      'import Notes from "./pages/Notes";',
+      'import Vault from "./pages/Vault";',
+      'import { Club, Guild as Hall } from "./areas";',
+      'import * as Areas from "./areas";',
+      "const Wrapped = Vault;",
+      "export default function App() {",
+      "  return (",
+      "    <Routes>",
+      '      <Route path="/" element={<Frame><Home /></Frame>} />',
+      '      <Route path="/desk/*" element={<Frame><Desk /></Frame>} />',
+      '      <Route path="/shop/*" element={<Shop />} />',
+      '      <Route path="/notes/*" element={<Notes />} />',
+      '      <Route path="/vault/*" element={<Wrapped />} />',
+      '      <Route path="/club/*" element={<Club />} />',
+      '      <Route path="/hall/*" element={<Hall />} />',
+      '      <Route path="/yard/*" element={<Areas.Yard />} />',
+      "    </Routes>",
+      "  );",
+      "}",
+    ),
+    // export default of an imported name, whose component renders the routes from a third file
+    "src/pages/Desk.tsx": "import DeskArea from '@/components/desk/DeskArea';\n\n// The same component, from the pages folder\nexport default DeskArea;\n",
+    "src/components/desk/DeskArea.tsx": 'import DeskRoutes from "./DeskRoutes";\nexport default function DeskArea() { return <main><DeskRoutes kind="a" /></main>; }\n',
+    "src/components/desk/DeskRoutes.tsx": inner("DeskRoutes", "index", 'path="inbox"', 'path="inbox/:item"'),
+    "src/pages/Shop.tsx": 'export { default } from "../components/ShopRoutes";\n',
+    "src/components/ShopRoutes.tsx": inner("ShopRoutes", 'path="/"', 'path="cart"'),
+    // a const of the import, exported
+    "src/pages/Notes.tsx": 'import NotesRoutes from "../components/NotesRoutes";\nconst Notes = NotesRoutes;\nexport default Notes;\n',
+    "src/components/NotesRoutes.tsx": inner("NotesRoutes", 'path="drafts"'),
+    // wrapped on its way out
+    "src/pages/Vault.tsx": 'import { guarded } from "../guard";\nimport VaultRoutes from "../components/VaultRoutes";\nconst started = guarded(VaultRoutes);\nexport default guarded(VaultRoutes);\n',
+    "src/guard.ts": "export const guarded = (C) => C;\n",
+    "src/components/VaultRoutes.tsx": inner("VaultRoutes", 'path="keys"'),
+    // a list of exports: each name leads to its own file, not to all of them
+    "src/areas/index.ts": 'export * from "./more";\nexport { default as Club } from "./ClubRoutes";\nimport GuildRoutes from "./GuildRoutes";\nexport { GuildRoutes as Guild };\n',
+    "src/areas/more.ts": 'export { YardRoutes as Yard } from "./YardRoutes";\nexport const unrelated = 1;\n',
+    "src/areas/ClubRoutes.tsx": inner("ClubRoutes", 'path="members"'),
+    "src/areas/GuildRoutes.tsx": inner("GuildRoutes", 'path="ranks"'),
+    "src/areas/YardRoutes.tsx": inner("YardRoutes", 'path="beds"').replace("export default function", "export function"),
+    "src/pages/Home.tsx": page, "src/components/Frame.tsx": page, "src/components/Leaf.tsx": page,
+  });
+  const read = await readRoutes(root);
+  assert.deepEqual(paths(read), ["/", "/club/members", "/desk", "/desk/inbox", "/desk/inbox/:item", "/hall/ranks", "/notes/drafts", "/shop", "/shop/cart", "/vault/keys", "/yard/beds"], "every one under the path that mounts it, none at the root");
+  const home = read.routes.find((r) => r.path === "/");
+  assert.deepEqual(home.evidence, [{ file: "src/App.tsx", line: 14, kind: "router-code" }], "Home is the app's own / alone");
+  assert.deepEqual(home.files, ["src/pages/Home.tsx"]);
+  const inbox = read.routes.find((r) => r.path === "/desk/inbox");
+  assert.deepEqual(inbox.evidence, [{ file: "src/components/desk/DeskRoutes.tsx", line: 3, kind: "router-code" }]);
+  assert.deepEqual(inbox.layouts, ["src/components/desk/DeskArea.tsx"], "the component the page file hands on shows round them, not the page file");
+});
+
+test("React Router: routes named only from inside a mounted component stay under it, and routes nothing leads to are still pages", async (t) => {
+  const routesIn = (...lines) => ['import { Routes, Route } from "react-router-dom";', ...lines].join("\n");
+  const files = {
+    "package.json": pkg("react-router-dom", "react", "vite"),
+    "src/main.tsx": 'import App from "./App";\nrender(<App />);\n',
+    "src/App.tsx": routesIn(
+      'import Home from "./Home";',
+      'import Portal from "./Portal";',
+      'export default function App() { return <Routes><Route path="/" element={<Home />} /><Route path="/portal/*" element={<Portal />} /></Routes>; }',
+    ),
+    // No tag leads from the mounted component to the routes: it picks them from a list
+    "src/Portal.tsx": 'import { createElement } from "react";\nimport Staff from "./StaffRoutes";\nimport Guest from "./GuestRoutes";\nconst kinds = { staff: Staff, guest: Guest };\nexport default function Portal({ kind }) { return createElement(kinds[kind]); }\n',
+    "src/StaffRoutes.tsx": routesIn('import Leaf from "./Leaf";', 'export default function StaffRoutes() { return <Routes><Route index element={<Leaf />} /><Route path="rota" element={<Leaf />} /></Routes>; }'),
+    "src/GuestRoutes.tsx": routesIn('import Leaf from "./Leaf";', 'export default function GuestRoutes() { return <Routes><Route path="visit" element={<Leaf />} /></Routes>; }'),
+    "src/Home.tsx": page, "src/Leaf.tsx": page,
+  };
+  const under = await readRoutes(await repo(t, files));
+  assert.deepEqual(paths(under), ["/", "/portal", "/portal/rota", "/portal/visit"]);
+  assert.deepEqual(under.routes.find((r) => r.path === "/").evidence.map((e) => e.file), ["src/App.tsx"]);
+  assert.deepEqual(under.routes.find((r) => r.path === "/portal/rota").layouts, ["src/Portal.tsx"]);
+  // Named at the root as well: that is a place it is known to show, and it is not guessed into the mount beside it
+  const both = await readRoutes(await repo(t, { ...files, "src/main.tsx": 'import App from "./App";\nimport Guest from "./GuestRoutes";\nrender(<><App /><Guest /></>);\n' }));
+  assert.deepEqual(paths(both), ["/", "/portal", "/portal/rota", "/visit"]);
+  // Two files that name only each other, and nothing else names them: where
+  // they show is not known, and their routes are kept as pages all the same
+  const loop = await readRoutes(await repo(t, { ...files,
+    "src/Orphan.tsx": routesIn('import Leaf from "./Leaf";', 'import { helper } from "./orphan-helper";', 'export default function Orphan() { helper(); return <Routes><Route path="lost" element={<Leaf />} /></Routes>; }'),
+    "src/orphan-helper.ts": 'import Orphan from "./Orphan";\nexport const helper = () => Orphan;\n',
+  }));
+  assert.deepEqual(paths(loop), ["/", "/lost", "/portal", "/portal/rota", "/portal/visit"]);
+});
+
 test("React Router: a page loaded lazily in a const is its route's file", async (t) => {
   const root = await repo(t, {
     "package.json": pkg("react-router-dom", "react", "vite"),

@@ -20,6 +20,14 @@ const split = (address) => {
   return { host: address.slice(0, at), port: Number.isInteger(port) && port > 0 ? port : null };
 };
 
+// The address a listener is bound to, as a URL names it: "127.0.0.1",
+// "[::1]", or "*" for every interface (of either family)
+const boundTo = (host) => {
+  const bare = host.replace(/^\[|\]$/g, "");
+  if (bare === "*" || bare === "0.0.0.0" || bare === "::") return "*";
+  return bare.includes(":") ? `[${bare}]` : bare;
+};
+
 // `lsof -nP -iTCP -sTCP:LISTEN -Fpn`: a p line per process, then an n line
 // per listening address
 export function parseLsof(text) {
@@ -29,7 +37,7 @@ export function parseLsof(text) {
     if (line[0] === "p") pid = Number(line.slice(1));
     else if (line[0] === "n" && pid) {
       const { host, port } = split(line.slice(1));
-      if (port && LOCAL.test(host)) out.push({ pid, port });
+      if (port && LOCAL.test(host)) out.push({ pid, port, host: boundTo(host) });
     }
   }
   return out;
@@ -43,7 +51,7 @@ export function parseSs(text) {
     if (cols.length < 5) continue;
     const { host, port } = split(cols[3].replace(/%\w+(?=\]?:)/, ""));
     if (!port || !LOCAL.test(host)) continue;
-    for (const [, pid] of line.matchAll(/pid=(\d+)/g)) out.push({ pid: Number(pid), port });
+    for (const [, pid] of line.matchAll(/pid=(\d+)/g)) out.push({ pid: Number(pid), port, host: boundTo(host) });
   }
   return out;
 }
@@ -77,8 +85,10 @@ async function commands(pids) {
   return new Map((text ?? "").split("\n").map((line) => line.trim().match(/^(\d+)\s+(.*)$/)).filter(Boolean).map(([, pid, command]) => [Number(pid), command]));
 }
 
-// [{ port, pid, cwd, command }], cwd and command null where unreadable (a
-// process of another user's); null when nothing on this machine says
+// [{ port, pid, host, cwd, command }], one for each address a process listens
+// on (host: "127.0.0.1", "[::1]", or "*" for every interface); cwd and
+// command null where unreadable (a process of another user's); null when
+// nothing on this machine says
 export async function listeners() {
   if (process.platform === "win32") return null;
   const lsof = await run("lsof", ["-nP", "-iTCP", "-sTCP:LISTEN", "-Fpn"]);
@@ -92,6 +102,7 @@ export async function listeners() {
   if (!pids.length) return [];
   const [cwds, cmds] = await Promise.all([folders(pids), commands(pids)]);
   const seen = new Set();
-  return found.filter((l) => !seen.has(`${l.pid}:${l.port}`) && seen.add(`${l.pid}:${l.port}`))
+  const key = (l) => `${l.pid}:${l.port}:${l.host}`;
+  return found.filter((l) => !seen.has(key(l)) && seen.add(key(l)))
     .map((l) => ({ ...l, cwd: cwds.get(l.pid) || null, command: cmds.get(l.pid) || null }));
 }

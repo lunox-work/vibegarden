@@ -17,8 +17,15 @@ const signinName = (r) => (r.kind === "context" ? String(r.user ?? "member").toL
 // In a live garden the sign-in is a button beside the line (mend.js), so
 // the line names no command
 const SIGNIN_NEXT = (name) => (LIVE?.mend ? "Sign in once: the garden then pictures this journey's pages." : `Sign in once with vibegarden signin ${name}: the garden then pictures this journey's pages.`);
+// A pending page the garden never got to, in a journey whose pictures
+// stopped (role.filling, tape.js)
+const laneStopped = (node) => !!LIVE && node.status !== "observed" && !node.reason && !node.broken && graph.roles.find((x) => x.name === node.role)?.filling?.state === "stopped";
 function nextStep(node) {
   const r = graph.roles.find((x) => x.name === node.role) ?? { name: node.role };
+  // Its journey's pictures stopped before this page was tried: said, with
+  // Try again beside it in a live garden (mendActions, mend.js), whether or
+  // not the journey also needs a sign-in
+  if (laneStopped(node)) return FILL_WORDS.stopped(r.filling.why);
   // A journey that needs a sign-in: every pending page of it waits for that
   if (node.status !== "observed" && needsSignin(r)) return SIGNIN_NEXT(signinName(r));
   if (node.status !== "observed" && r.signin === "demo") return node.path.includes(":") && !node.reason ? "No page the demo login opened links here yet." : `Sign in as ${journeyUser(r)} to see it: the demo login couldn’t open it.`;

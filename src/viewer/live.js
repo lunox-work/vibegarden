@@ -160,11 +160,13 @@ function receive(snapshot) {
   for (const [name, token] of Object.entries(snapshot.tokens ?? {})) if (LIVE?.[name] && typeof token === "string") LIVE[name].token = token;
   devReceive(snapshot);
   // The app's changes, before a graph of the same message is drawn beside them
-  if (snapshot.changes) changesReceive(snapshot.changes);
+  if (snapshot.changes) changesReceive(snapshot.changes, !!(snapshot.graph ?? graph)?.shell);
   else changesNudge();
   const stageChanged = (snapshot.stage ?? null) !== liveStage || (snapshot.notice ?? null) !== liveNotice;
   liveStage = snapshot.stage ?? null;
   liveNotice = snapshot.notice ?? null;
+  // Whether the app answers, and where (frame.js)
+  appReceive(snapshot);
   // Stage-only messages say nothing of the picture pass: it stays as it was
   const passing = !!liveTaking;
   if (Object.hasOwn(snapshot, "picturing")) setTaking(snapshot.picturing);
@@ -196,14 +198,16 @@ function receive(snapshot) {
 // again, after 1, 2, then 5 seconds. The line goes with the next message
 const LOST_WORDS = "Lost touch with the garden. Trying again…";
 const LOST_GAPS = [1000, 2000, 5000];
+const LOST_REFUSALS = 2;
 let liveLost = false;
 function connectLive() {
   if (!LIVE?.events || typeof EventSource !== "function") return;
   const silentMs = LIVE.waits?.silent ?? 15000;
-  let wait = 1000, stream = null, again = 0, silent = 0, quiet = 0;
+  let wait = 1000, stream = null, again = 0, silent = 0, quiet = 0, refused = 0;
   const listen = () => { clearTimeout(silent); silent = setTimeout(lost, silentMs); };
+  const sayLost = () => { if (!liveLost) { liveLost = true; liveNotice = LOST_WORDS; renderHeadline(); } };
   function lost() {
-    if (!liveLost) { liveLost = true; liveNotice = LOST_WORDS; renderHeadline(); }
+    sayLost();
     // One refused is on its way to being opened again already
     if (again) return;
     stream?.close();
@@ -211,6 +215,7 @@ function connectLive() {
   }
   function heard() {
     quiet = 0;
+    refused = 0;
     listen();
     if (!liveLost) return;
     liveLost = false;
@@ -229,7 +234,12 @@ function connectLive() {
       try { receive(JSON.parse(e.data)); } catch (error) { console.warn(error); }
     };
     mine.onerror = () => {
-      if (mine !== stream || mine.readyState !== EventSource.CLOSED || again) return;
+      if (mine !== stream) return;
+      // Refused twice running with nothing heard between: the garden is
+      // gone, and saying so doesn't wait out the silence. The browser, or
+      // the lines below, go on trying
+      if (++refused >= LOST_REFUSALS) sayLost();
+      if (mine.readyState !== EventSource.CLOSED || again) return;
       again = setTimeout(open, wait);
       wait = Math.min(wait * 2, 30000);
     };

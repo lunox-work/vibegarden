@@ -250,9 +250,11 @@ function liveRow() {
   const row = el("div", "story-row story-live"), item = el("button", "story-item"), last = historyShown?.data.changes.at(-1);
   row.dataset.id = "";
   item.type = "button";
-  item.append(el("span", "story-name", HISTORY_WORDS.live));
+  // With the app down nothing here is live: the row is the saved picture's
+  item.append(el("span", "story-name", !appDown ? HISTORY_WORDS.live : replay && shotOf(replay.target) ? SAVED_WORDS.name : SAVED_WORDS.none));
   if (last) { const ago = el("span", "story-meta ago", changedText(last)); ago.dataset.at = last.at; item.append(ago); }
-  item.append(el("span", "story-title", HISTORY_WORDS.now));
+  item.append(el("span", "story-title", appDown ? SAVED_WORDS.now : HISTORY_WORDS.now));
+  row.classList.toggle("app-down", appDown);
   item.onclick = () => pickChange(null);
   row.append(item);
   return row;
@@ -329,6 +331,8 @@ function pickChange(c) {
   if (!LIVE?.visual) { historyPick = c?.id ?? null; markHistory(); return; }
   const { target } = replay;
   replay.change = c ? { id: c.id, path: target.path, role: target.role } : null;
+  // The address says which, so a reload comes back to it (address.js)
+  noteAddress();
   renderSnapshot();
   markHistory();
   // Once its commit has opened out under it

@@ -1,38 +1,229 @@
 // An old version's own packages (src/change-packages.mjs): what counts as a
-// workspace, and which failed installs are remembered, where and for how long.
-// No manager runs here: each test gives what stands in for one
+// workspace, what they are compared with, where a set is kept and for how
+// long, the install from package.json where the lockfile is out of step, and
+// which failed installs are remembered. No manager runs here: each test
+// gives what stands in for one
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { EventEmitter } from "node:events";
-import { mkdir, readFile, readdir, stat, writeFile } from "node:fs/promises";
+import { mkdir, readFile, readdir, rm, stat, utimes, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
-import { createPackages, workspaceFolders } from "../src/change-packages.mjs";
-import { tempFolder } from "./fixtures/folder.mjs";
+import { LOOSE_PACKAGES, createPackages, lastWords, samePackages, workspaceFolders } from "../src/change-packages.mjs";
+import { putFiles, tempFolder } from "./fixtures/folder.mjs";
 
-const UNLIKE = "This revision’s lockfile doesn’t match its package.json.", FAILED = "This revision’s packages couldn’t be installed.";
-const OWN = "This revision’s packages include folders of its own, which can’t be installed apart from it.";
+const FAILED = "This version’s packages couldn’t be installed.";
+const OWN = "This version’s packages include folders of its own, which can’t be installed apart from it.";
+const MARK = ".vibegarden-packages.json", DAY = 24 * 60 * 60_000;
 const app = (lock = "{}", more = {}) => ({ "package.json": { dependencies: { left: "1" } }, "package-lock.json": lock, ...more });
 
-// A manager that installs ("ok"), says its lockfile is out of step ("unlike")
-// or stops as on a network that is down ("down"). ran: each folder it ran in
+// A manager that installs ("ok"), says its lockfile is out of step ("unlike"),
+// stops as on a network that is down ("down"), stops with words ("404") or
+// ends well with nothing installed ("empty"). how: one of them, or what
+// gives one for the arguments it is run with. ran: each folder it ran in,
+// args: what it was run with
 function manager(how) {
-  const ran = [];
-  const start = (command, args, { cwd }) => {
+  const ran = [], args = [];
+  const start = (command, given, { cwd }) => {
     ran.push(cwd);
+    args.push(given);
     const child = { stdout: new EventEmitter(), stderr: new EventEmitter() };
     const exited = (async () => {
       await new Promise(setImmediate);
-      const now = typeof how === "function" ? how() : how;
+      const now = typeof how === "function" ? how(given) : how;
       if (now === "ok") { await mkdir(join(cwd, "node_modules", "left"), { recursive: true }); return { code: 0 }; }
+      if (now === "empty") return { code: 0 };
       if (now === "unlike") child.stderr.emit("data", "npm error code EUSAGE\n");
+      if (now === "404") child.stderr.emit("data", "npm error code E404\nnpm error 404 Not Found - GET https://sam:secret@registry.example/left\n\nnpm error A complete log of this run can be found in: /logs/2026-debug-0.log\n");
       return { code: 1 };
     })();
     return { child, exited, end() {} };
   };
-  return { ran, options: { has: () => true, start } };
+  return { ran, args, options: { has: () => true, start } };
 }
 const ask = (packages, from, quiet = false) => packages.take(from, { signal: new AbortController().signal, quiet });
 const exists = (path) => stat(path).then(() => true, () => false);
+const aged = (path, ms) => { const at = new Date(Date.now() - ms); return utimes(path, at, at); };
+const git = (dir, ...args) => execFileSync("git", ["-C", dir, "-c", "user.name=Sam", "-c", "user.email=sam@example.com", "-c", "commit.gpgsign=false", ...args], { stdio: "pipe" });
+
+test("a version is compared with the lockfile HEAD has, so what isn't committed yet doesn't make every version another", async (t) => {
+  const repo = await tempFolder(t, "packages-repo", { "web/package.json": { dependencies: { left: "1" } }, "web/package-lock.json": "{\"at\":1}" });
+  const now = join(repo, "web");
+  const then = await tempFolder(t, "packages-then", { "package.json": { dependencies: { left: "1" } }, "package-lock.json": "{\"at\":1}" });
+  const other = await tempFolder(t, "packages-other", { "package.json": { dependencies: { left: "1" } }, "package-lock.json": "{\"at\":0}" });
+  assert.equal(await samePackages(now, then), true, "in no repository, the folder's own lockfile is the one");
+  git(repo, "init", "--quiet");
+  assert.equal(await samePackages(now, then), true, "nor with no commit yet");
+  git(repo, "add", ".");
+  git(repo, "commit", "--quiet", "-m", "first");
+  await new Promise((done) => setTimeout(done, 600));
+
+  // One more dev dependency installed and not committed, as init leaves it
+  await putFiles(now, { "package.json": { dependencies: { left: "1" }, devDependencies: { added: "1" } }, "package-lock.json": "{\"at\":2}" });
+  assert.equal(await samePackages(now, then), true, "a version with HEAD's lockfile has the packages installed now");
+  assert.equal(await samePackages(now, async (name) => readFile(join(then, name)).catch(() => null)), true, "read by name too");
+  assert.equal(await samePackages(now, other), false, "one with another lockfile has others");
+  const ahead = await tempFolder(t, "packages-ahead", { "package.json": { dependencies: { left: "1" }, devDependencies: { added: "1" } }, "package-lock.json": "{\"at\":2}" });
+  assert.equal(await samePackages(now, ahead), true, "the working folder's own still counts");
+
+  // Once committed, HEAD's is the new one, and the old version has others
+  git(repo, "commit", "--quiet", "-am", "second");
+  await new Promise((done) => setTimeout(done, 600));
+  assert.equal(await samePackages(now, then), false);
+  assert.equal(await samePackages(now, ahead), true);
+});
+
+test("what a manager said last of a failure, without its log's path or a registry's credentials", () => {
+  assert.equal(lastWords("npm error code E404\nnpm error 404 Not Found - GET https://sam:secret@registry.example/left\n\nnpm error A complete log of this run can be found in: /logs/2026-debug-0.log\n"),
+    "npm error 404 Not Found - GET https://registry.example/left");
+  assert.equal(lastWords("\u001b[31merror\u001b[39m Couldn't find package \"left@9\" on the registry.\ninfo Visit the docs for this command.\n"), "error Couldn't find package \"left@9\" on the registry.");
+  assert.equal(lastWords("Resolving…\nDone in 2s\n"), "Done in 2s", "with no line that names an error, the last one");
+  assert.equal(lastWords(""), "");
+  assert.equal(lastWords(`error ${"x".repeat(500)}`).length, 300);
+});
+
+test("a lockfile out of step with its package.json: installed from package.json into the kept folder, and said to be loose", async (t) => {
+  assert.equal(LOOSE_PACKAGES, "This version’s packages may differ from the ones it ran with.");
+  const out = await tempFolder(t, "packages-out"), from = await tempFolder(t, "packages-app", app());
+  const first = manager((args) => (args.includes("ci") ? "unlike" : "ok")), packages = createPackages(out, first.options);
+  const taken = await ask(packages, from);
+  assert.equal(taken.loose, true);
+  assert.equal(first.ran.length, 2, "the strict install, then the one from package.json");
+  assert.ok(first.ran.every((dir) => dir === first.ran[0] && dir.startsWith(join(out, "packages"))), "both in the kept folder");
+  assert.deepEqual(first.args.map((a) => a[0]), ["ci", "install"]);
+  assert.ok(first.args[1].includes("--no-save") && first.args[1].includes("--ignore-scripts"), "nothing saved, no script run");
+  assert.ok(await exists(join(taken.modules, "left")));
+  assert.deepEqual((await readdir(from)).sort(), ["package-lock.json", "package.json"], "nothing of the app is written");
+  assert.equal(await readFile(join(from, "package-lock.json"), "utf8"), "{}");
+  assert.equal(await exists(join(out, "packages-failed.json")), false, "nothing is remembered as failed");
+  await taken.release();
+
+  // The next garden finds the set and still knows it is loose
+  const second = manager("ok"), again = createPackages(out, second.options);
+  const found = await ask(again, from);
+  assert.equal(second.ran.length, 0);
+  assert.equal(found.loose, true);
+  assert.equal(found.modules, taken.modules);
+  await found.release();
+
+  // One whose lockfile is in step isn't
+  const strict = await tempFolder(t, "packages-strict", app("{\"lockfileVersion\":3}"));
+  const whole = await ask(again, strict);
+  assert.equal(whole.loose, false);
+  assert.deepEqual(second.args.map((a) => a[0]), ["ci"]);
+  await whole.release();
+
+  // Where that install fails too, the installer's last words come with it
+  const third = manager((args) => (args.includes("ci") ? "unlike" : "404")), broken = await tempFolder(t, "packages-broken", app("{\"lockfileVersion\":2}"));
+  await assert.rejects(ask(createPackages(out, third.options), broken), { message: FAILED, why: { retry: true, detail: "npm error 404 Not Found - GET https://registry.example/left" } });
+  assert.equal(third.ran.length, 2);
+  assert.equal(await exists(third.ran[0]), false, "and nothing half-installed is kept");
+  assert.equal(await exists(join(out, "packages-failed.json")), false);
+});
+
+test("a set is kept under what it was installed from, for the next garden, and one garden at a time installs it", async (t) => {
+  const out = await tempFolder(t, "packages-out"), from = await tempFolder(t, "packages-app", app());
+  const root = join(out, "packages");
+
+  // Two gardens on one output folder ask at once: one install
+  const a = manager("ok"), b = manager("ok");
+  const [one, two] = await Promise.all([ask(createPackages(out, a.options), from), ask(createPackages(out, b.options), from)]);
+  assert.equal(a.ran.length + b.ran.length, 1);
+  assert.equal(one.modules, two.modules);
+  const [name] = await readdir(root);
+  assert.match(name, /^[0-9a-f]{24}$/, "named for the lockfile and what the app asks for, not for a garden");
+  assert.deepEqual(await readdir(root), [name], "no lock is left");
+  await Promise.all([one.release(), two.release()]);
+
+  // A garden that starts later, after the first has ended
+  const later = manager("ok"), packages = createPackages(out, later.options);
+  await (await ask(packages, from)).release();
+  assert.equal(later.ran.length, 0, "it installs nothing");
+  await packages.clear();
+  assert.deepEqual(await readdir(root), [name], "and the set stays when a garden closes");
+
+  // While another garden holds the lock, this one waits
+  await writeFile(join(root, `${name}.lock`), "");
+  let done = false;
+  const waiting = ask(packages, from).then((taken) => { done = true; return taken; });
+  await new Promise((resolve) => setTimeout(resolve, 600));
+  assert.equal(done, false);
+  await rm(join(root, `${name}.lock`));
+  await (await waiting).release();
+  assert.equal(later.ran.length, 0);
+
+  // A lock a garden that ended left is taken over
+  await writeFile(join(root, `${name}.lock`), "");
+  await aged(join(root, `${name}.lock`), 2 * 60_000);
+  await (await ask(packages, from)).release();
+  assert.deepEqual(await readdir(root), [name]);
+
+  // A folder that was never finished is installed again
+  await rm(join(root, name, MARK));
+  await (await ask(packages, from)).release();
+  assert.equal(later.ran.length, 1);
+
+  // A wait for the lock ends when the asker goes
+  await writeFile(join(root, `${name}.lock`), "");
+  const stop = new AbortController(), gone = packages.take(from, { signal: stop.signal, quiet: false });
+  setTimeout(() => stop.abort(), 50);
+  await assert.rejects(gone, { name: "AbortError" });
+  await rm(join(root, `${name}.lock`));
+  await (await ask(packages, from)).release();
+  assert.equal(later.ran.length, 1);
+});
+
+test("sets go by age and number when one is let go of, never as a garden starts", async (t) => {
+  const out = await tempFolder(t, "packages-out"), root = join(out, "packages");
+  const { ran, options } = manager("ok");
+  const folders = [];
+  for (let i = 0; i < 5; i++) folders.push(await tempFolder(t, `packages-app${i}`, app(`{"at":${i}}`)));
+  const made = createPackages(out, options), names = [];
+  for (const from of folders.slice(0, 2)) {
+    const taken = await ask(made, from);
+    names.push(taken.modules.split("/").at(-2));
+    await taken.release();
+  }
+  // The first hasn't been used for 15 days, the second was a minute or so ago;
+  // what a garden from before this left, and a lock nobody holds
+  await aged(join(root, names[0], MARK), 15 * DAY);
+  await aged(join(root, names[1], MARK), 2 * 60_000);
+  await mkdir(join(root, "4242-left"));
+  await aged(join(root, "4242-left"), 15 * DAY);
+  await writeFile(join(root, "old.lock"), "");
+  await aged(join(root, "old.lock"), 2 * DAY);
+
+  const packages = createPackages(out, options);
+  await new Promise((done) => setTimeout(done, 100));
+  assert.deepEqual((await readdir(root)).sort(), [...names, "4242-left", "old.lock"].sort(), "a garden that starts removes nothing");
+
+  const taken = await ask(packages, folders[2]);
+  assert.equal((await readdir(root)).length, 5, "nor does an install");
+  await taken.release();
+  const third = taken.modules.split("/").at(-2);
+  assert.deepEqual((await readdir(root)).sort(), [names[1], third].sort(), "what nobody used for two weeks goes when a set is let go of");
+
+  // Beyond the newest three, the one used longest ago goes; one another
+  // garden is using (its mark is fresh, and not by this garden) stays
+  const fourth = await ask(packages, folders[3]);
+  await fourth.release();
+  await aged(join(root, third, MARK), 20_000);
+  const fifth = await ask(packages, folders[4]);
+  await fifth.release();
+  const left = await readdir(root);
+  assert.equal(left.includes(names[1]), false, "the oldest went");
+  assert.equal(left.includes(third), true, "another garden's in use stayed");
+  assert.equal(left.length, 3);
+  assert.equal(ran.length, 5);
+
+  // One in use here is never removed, however many there are
+  const held = await ask(packages, folders[3]);
+  await aged(join(root, third, MARK), 2 * 60_000);
+  await packages.sweep();
+  assert.ok(await exists(held.modules));
+  await held.release();
+  assert.ok((await readdir(root)).length <= 3);
+});
 
 test("a pnpm-workspace.yaml with an empty list of packages, or none, is no workspace", async (t) => {
   for (const text of ["packages: []\n", "packages: [ ]  # none\n", "packages:\n", "packages:\nonlyBuiltDependencies:\n  - esbuild\n", "packages:\n  []\n", "packages: ~\n",
@@ -74,40 +265,37 @@ test("an install that may work next time is tried again at once for a person, an
   await taken.release();
   how = "ok";
   await (await ask(packages, from)).release();
-  assert.equal(ran.length, 3);
+  assert.equal(ran.length, 2, "the first garden finds the set the second installed");
   await Promise.all([packages.clear(), again.clear()]);
 });
 
 test("an install that can't succeed is still known to the next garden on the same folder, for a day", async (t) => {
   const out = await tempFolder(t, "packages-out"), from = await tempFolder(t, "packages-app", app());
-  const first = manager("unlike");
-  await assert.rejects(ask(createPackages(out, first.options), from), { message: UNLIKE, why: { retry: false } });
+  const first = manager("empty");
+  await assert.rejects(ask(createPackages(out, first.options), from), { message: FAILED, why: { retry: false } });
   assert.equal(first.ran.length, 1);
   const file = join(out, "packages-failed.json");
   const saved = JSON.parse(await readFile(file, "utf8")), [key] = Object.keys(saved);
   assert.deepEqual(Object.keys(saved).length, 1);
-  assert.equal(saved[key].reason, UNLIKE);
+  assert.equal(saved[key].reason, FAILED);
   assert.ok(Math.abs(Date.now() - saved[key].at) < 60_000);
   assert.deepEqual((await readdir(out)).filter((name) => name.startsWith("packages-failed")), ["packages-failed.json"], "written whole, nothing left beside it");
 
-  // What a garden that has ended left: the next one's sweep removes it
-  await mkdir(join(out, "packages", "999999999-left"), { recursive: true });
   const second = manager("ok"), packages = createPackages(out, second.options);
-  await assert.rejects(ask(packages, from), { message: UNLIKE, why: { retry: false } }, "a person asking is told at once");
-  await assert.rejects(ask(packages, from, true), { message: UNLIKE });
+  await assert.rejects(ask(packages, from), { message: FAILED, why: { retry: false } }, "a person asking is told at once");
+  await assert.rejects(ask(packages, from, true), { message: FAILED });
   assert.equal(second.ran.length, 0, "no install runs for it again");
 
   // Another lockfile is another install
   const other = await tempFolder(t, "packages-other", app("{\"lockfileVersion\":3}"));
   await (await ask(packages, other)).release();
   assert.equal(second.ran.length, 1);
-  assert.equal(await exists(join(out, "packages", "999999999-left")), false, "the sweep ran");
-  assert.deepEqual(JSON.parse(await readFile(file, "utf8")), saved, "and left the file");
+  assert.deepEqual(JSON.parse(await readFile(file, "utf8")), saved, "which leaves the file");
   await packages.clear();
 
   // A second one is added to the first
-  const third = manager("unlike"), more = await tempFolder(t, "packages-more", app("{\"lockfileVersion\":2}"));
-  await assert.rejects(ask(createPackages(out, third.options), more), { message: UNLIKE });
+  const third = manager("empty"), more = await tempFolder(t, "packages-more", app("{\"lockfileVersion\":2}"));
+  await assert.rejects(ask(createPackages(out, third.options), more), { message: FAILED });
   const both = JSON.parse(await readFile(file, "utf8"));
   assert.equal(Object.keys(both).length, 2);
   assert.deepEqual(both[key], saved[key]);
@@ -118,7 +306,7 @@ test("an install that can't succeed is still known to the next garden on the sam
   const late = manager("ok"), last = createPackages(out, late.options);
   await (await ask(last, from)).release();
   assert.equal(late.ran.length, 1, "the old one is installed again");
-  await assert.rejects(ask(last, more), { message: UNLIKE });
+  await assert.rejects(ask(last, more), { message: FAILED });
   assert.equal(late.ran.length, 1, "the newer one is still known");
   await last.clear();
 

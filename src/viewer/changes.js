@@ -109,8 +109,12 @@ const listedChanges = () => (devWantsGraph() ? [] : allChanges());
 const CHANGES_PAGE = 100;
 const CHANGES_WORDS = { reading: "Reading the app’s history…", loading: "Loading history…", late: "That took too long. Try again.", again: "Try again" };
 const askChanges = (query = null) => askJson(`${LIVE.changesUrl}${query ? `?${new URLSearchParams(query)}` : ""}`, { cache: "no-store" }, LIVE?.waits?.changes ?? 20000);
-function changesReceive(next) {
+// shell: the garden is on a graph with no pages (it has just started, or
+// started again) and has read nothing yet: a list with nothing in it then is
+// not a history found empty, and the rows in hand stay
+function changesReceive(next, shell = false) {
   if (!next || !Array.isArray(next.list)) return;
+  if (shell && !next.list.length && !next.failed && changesHeld.rows.length) return;
   const same = next.key != null && next.key === changesHeld.key;
   if (!same) {
     const held = changesMerge(next);
@@ -168,7 +172,7 @@ async function catchUpChanges() {
       }
     }
   } finally {
-    if (turn === catchTurn) { catching = false; wantOlder(); }
+    if (turn === catchTurn) { catching = false; drawOlder(); wantOlder(); }
   }
 }
 // ---- Older ones, a page at a time ----
@@ -222,14 +226,15 @@ function wantOlder() {
   else if (older === null) olderChanges();
 }
 // The line over the oldest change drawn: what is on its way, or why it isn't
-function drawOlder(hidden = listedChanges().length > changesShown) {
-  const box = $("changesOlder"), { failed, reading, more } = changesHeld;
+function drawOlder() {
+  const box = $("changesOlder"), { failed, reading } = changesHeld;
   const act = (words, run) => { const b = el("button", "copy mend-b", words); b.type = "button"; b.onclick = () => run(b); return b; };
   const say = failed ? [failed, act(CHANGES_WORDS.again, historyAgain)]
     : older === "late" ? [act(CHANGES_WORDS.late, () => { older = null; olderChanges(); })]
     : older === "reading" || (reading && hasChanges()) ? [CHANGES_WORDS.reading]
-    // With none listed yet the one line is the hint's, over the list
-    : (more || hidden) && hasChanges() ? [CHANGES_WORDS.loading] : null;
+    // Only while a page of older ones is being fetched: with older changes
+    // to come and nothing asked, the scroll does the work and nothing is said
+    : older === "asking" && hasChanges() ? [CHANGES_WORDS.loading] : null;
   const key = JSON.stringify([failed, older, say?.length, say?.[0]?.textContent ?? say?.[0]]);
   if (box.dataset.says === key) return;
   box.dataset.says = key;
@@ -340,10 +345,10 @@ function renderChanges({ fly = true, place = true } = {}) {
       before = c;
     }
     keepChangesPlace(() => {
-      drawOlder(list.length > soFar.length);
+      drawOlder();
       placeRows($("changesList"), rows);
     });
-  } else drawOlder(list.length > soFar.length);
+  } else drawOlder();
   renderLastPicture();
   showChanges({ fly, place });
   wantOlder();
@@ -414,6 +419,17 @@ function changeTime(c) {
 const CHIPS = 3;
 // Of a page whose versions can't be opened, in the open card and on its name
 const noBothWords = (c, path) => { const why = noneWhy(c, path); return `No before and after for ${pageForChange(path)?.label ?? path}${why ? `: ${why}` : "."}`; };
+// At rest on the card of a change with a page that has none: one line, with
+// why, where a hover's title alone would never be read. One reason for the
+// whole change, or for every such page, is said once
+function noBothLine(c) {
+  const paths = nonePages(c);
+  if (!paths.length) return null;
+  const whys = new Set(paths.map((path) => noneWhy(c, path) ?? ""));
+  const [why] = whys;
+  const words = wholeWhy(c) || (paths.length > 1 && whys.size === 1 && why) ? `No before and after: ${why}` : paths.length > 1 && whys.size > 1 ? `${noBothWords(c, paths[0])} ${paths.length - 1} more ${paths.length === 2 ? "page has" : "pages have"} none.` : paths.length > 1 ? `No before and after for ${paths.length} pages.` : noBothWords(c, paths[0]);
+  return el("p", "change-alike change-no-both", words);
+}
 const UNSURE = "Some of it couldn’t be seen, so a change there may be missing here.";
 // On the button of a page the change brought or took away
 const CHIP_KIND = { new: "New", gone: "Removed" };
@@ -473,7 +489,9 @@ function logicChip(c) {
 // newest change left, and no older one: so only there, and never a picture
 // taken before the change
 function lastPicture(c) {
-  const path = openPages(c)[0], n = path && changedNode(c, path), src = n && pagePeekShot(n);
+  // With a host, not before it has a before and after for that page: a
+  // picture that opened nothing would come and go as the host looked
+  const path = (LIVE?.visual ? comparedPages(c) : openPages(c))[0], n = path && changedNode(c, path), src = n && pagePeekShot(n);
   const at = n?.evidence?.find((e) => e.screenshot)?.at;
   if (!src || (at && Date.parse(at) < Date.parse(c.at))) return null;
   const box = el("button", "change-picture"), img = el("img");
@@ -495,7 +513,8 @@ function renderLastPicture() {
   const was = li.querySelector(".change-picture"), now = lastPicture(c);
   if (was?.dataset.src === now?.dataset.src) return;
   if (was) was.remove();
-  if (now) li.querySelector(".change-chips").before(now);
+  // Over the foot, where fillChange puts it: never in the row of the page buttons
+  if (now) li.querySelector(".change-foot").before(now);
   changesToFoot();
 }
 
@@ -529,6 +548,8 @@ function fillChange(li, c) {
   const rule = open ? null : rulesInCard(c, false);
   if (rule) card.append(rule);
   if (picture) card.append(picture);
+  const noBoth = open ? null : noBothLine(c);
+  if (noBoth) card.append(noBoth);
   card.append(foot);
   if (open) card.append(changeBody(c));
   li.replaceChildren(...(prompt ? [head] : []), from, card);
@@ -590,7 +611,9 @@ function changeBody(c) {
   // The pages that use what changed and have no before and after
   const alike = alikePages(c).length;
   if (alike) body.append(el("p", "change-alike", `${alike} ${alike === 1 ? "page uses" : "pages use"} this code and ${alike === 1 ? "shows" : "show"} no visible change.${unsurePages(c) ? ` ${UNSURE}` : ""}`));
-  for (const path of nonePages(c)) body.append(el("p", "change-alike", noBothWords(c, path)));
+  // One reason for the whole change is said once, not for each of its pages
+  if (wholeWhy(c) && nonePages(c).length > 1) body.append(el("p", "change-alike", `No before and after: ${wholeWhy(c)}`));
+  else for (const path of nonePages(c)) body.append(el("p", "change-alike", noBothWords(c, path)));
   // Each part once, however many of the pages use it
   const uses = new Set(shares.flatMap((s, i) => (s.parts ?? []).map((p) => behindUses({ through: p }).replace(/^This page/, shares.length > 1 ? pageForChange(changedPages(c)[i])?.label ?? changedPages(c)[i] : "This page"))));
   if (uses.size) {

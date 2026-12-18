@@ -18,7 +18,12 @@ const CHANGED_WORDS = {
   unsure: "No visible changes seen. Some of this page couldn’t be seen, so a change there may be missing here.",
   opening: "Opening both versions…",
   late: "Opening both versions took too long, so the garden stopped.",
-  installing: "Installing that version’s packages, then opening it. The first time can take a few minutes…",
+  installing: "Installing that version’s packages, then opening it. This can take up to a minute and a half.",
+  // Where a side didn't open and the host gave no reason
+  both: (none) => (none ? "Neither version could be opened, so there is no before and after." : "Only one version could be opened, so changes can’t be highlighted."),
+  // A side opened with packages installed from its package.json, its lockfile
+  // being out of step (LOOSE_PACKAGES in src/change-packages.mjs, the same words)
+  loose: "This version’s packages may differ from the ones it ran with.",
   as: { demo: () => DEMO_WORDS.line(), visitor: () => "Opened as a visitor.", signin: (user) => `Opened with ${user}’s sign-in.` },
 };
 // The comparisons the host is opening again, from a snapshot
@@ -130,14 +135,14 @@ function renderChangedPage() {
   for (const [name, label] of [["before", "Before"], ["after", "After"]]) {
     const side = figures[name] = el("figure", "changed-side waiting"), empty = el("div", "changed-window");
     empty.setAttribute("aria-hidden", "true");
-    side.append(el("figcaption", null, label));
+    side.append(sideCaption(label, null, change));
     // The room its line on how it was opened will take
     if (change.role !== "guest") side.append(el("p", "changed-message", "\u00a0"));
     side.append(empty);
     grid.append(side);
   }
   const put = (name, side, viewport) => {
-    const figure = changeSide(name === "before" ? "Before" : "After", side, viewport, user, change.role !== "guest");
+    const figure = changeSide(name === "before" ? "Before" : "After", side, viewport, user, change.role !== "guest", change);
     figures[name].replaceWith(figure);
     figures[name] = figure;
   };
@@ -151,31 +156,47 @@ function renderChangedPage() {
     for (const name of ["before", "after"]) if (part[name]) put(name, part[name], part.viewport);
     // A page that came or went has nothing to compare: so it says to the end
     cameOrWent ??= part.kind;
-    message.textContent = part.installing ? CHANGED_WORDS.installing : CHANGED_WORDS.kind[cameOrWent] ?? (grid.querySelector(".waiting") ? CHANGED_WORDS.other : CHANGED_WORDS.looking);
+    // What the host is at, in its own words, where it says (part.step)
+    const step = typeof part.step === "string" && part.step.trim() ? part.step.trim() : null;
+    message.textContent = part.installing ? CHANGED_WORDS.installing : step ?? CHANGED_WORDS.kind[cameOrWent] ?? (grid.querySelector(".waiting") ? CHANGED_WORDS.other : CHANGED_WORDS.looking);
   }, asking.signal, LIVE.waits?.compare ?? 100000)))
     .then(({ ok, body }) => {
       if (!ok) throw new Error();
       const { before, after, viewport, boxes, groups, rules, alike, kind } = body, sides = { before, after };
       if (!frame.isConnected) return;
+      // A side shown with packages that may not be the ones it ran with: said
+      // once, under the first line, with which side where it is only one
+      const loose = ["before", "after"].filter((name) => sides[name]?.loose);
+      if (loose.length) {
+        const note = el("p", "changed-message changed-loose", loose.length === 2 ? CHANGED_WORDS.loose : `${loose[0] === "before" ? "Before" : "After"}: ${CHANGED_WORDS.loose}`);
+        message.after(note);
+      }
       // Nothing to outline, known only now that both are in: no before and
       // after, only the page
       if (alike && kind !== "rule") {
         message.textContent = CHANGED_WORDS[alike];
         if (!after.shown) put("after", after, viewport);
         figures.before.remove();
-        figures.after.querySelector("figcaption").replaceChildren("The page");
+        figures.after.querySelector("figcaption").replaceChildren(el("span", "changed-which", "The page"));
         grid.classList.add("one");
         return;
       }
       // Its HTML came before, and stands
       const there = (side) => side.html || side.shown;
+      // A side that didn't open says why once, here over both, and not under
+      // each: one reason for both is one sentence
+      const failed = ["before", "after"].filter((name) => !there(sides[name]) && !sides[name].absent);
+      const whys = failed.filter((name) => sides[name].reason).map((name) => [name === "before" ? "Before" : "After", sides[name].reason]);
+      const whyNot = !whys.length ? CHANGED_WORDS.both(failed.length === 2) : whys.length === 2 && whys[0][1] === whys[1][1] ? whys[0][1] : whys.map(([side, why]) => `${side}: ${why}`).join(" ");
       message.textContent = CHANGED_WORDS.kind[kind] ?? (kind === "rule" ? CHANGED_WORDS.rule(alike) : there(before) && there(after)
         ? boxes === null ? "The visible changes couldn’t be highlighted."
           : boxes.length ? CHANGED_WORDS.said(!!groups) : "No visible changes in this view."
-        : "Both versions must open to highlight visible changes.");
+        : whyNot);
       const actions = changedActions(change, [before, after]);
       if (actions) grid.before(actions);
       changedSay();
+      // Neither opened: the sentence and its button, with no empty frames
+      if (failed.length === 2) { grid.hidden = true; return; }
       const surfaces = {};
       for (const name of ["before", "after"]) {
         if (!sides[name].shown) put(name, sides[name], viewport);
@@ -183,7 +204,9 @@ function renderChangedPage() {
       }
       // With no lines for them, the places alone
       const areas = (boxes ?? []).map(({ x, y, w, h }) => [x, y, w, h]);
-      drawSaid(groups ?? [{ name: PAGE_NAME, lines: areas.map((box) => ({ before: [box], after: [box] })) }], surfaces);
+      // With lines to point at, a place is outlined only while its line is
+      // hovered or chosen; with none, the outlines are all there is
+      drawSaid(groups ?? [{ name: PAGE_NAME, lines: areas.map((box) => ({ before: [box], after: [box] })) }], surfaces, !!groups);
       if (rules) drawRulePins(rules, surfaces);
       if (groups || rules) {
         // What the person has scrolled to stays where it is
@@ -219,11 +242,23 @@ function showFirstMark(frame) {
   }));
 }
 // signedIn: the side beside it has a line on how it was opened
-function changeSide(label, side, viewport, user, signedIn) {
+// A side's caption: which it is, the change it is before or after by its
+// words and day, and its commit last, small
+function sideCaption(label, side, change) {
+  const caption = el("figcaption"), c = change ? changeById(change.id) : null;
+  caption.append(el("span", "changed-which", label));
+  if (c) {
+    const words = c.kind === "prompt" ? c.text : c.label, of = el("span", "changed-of", words), day = el("span", "changed-day", dayText(c.at));
+    of.title = words;
+    day.title = changeDate(c);
+    caption.append(of, day);
+  }
+  if (side?.revision) caption.append(el("code", null, side.revision));
+  return caption;
+}
+function changeSide(label, side, viewport, user, signedIn, change = null) {
   const figure = el("figure", "changed-side");
-  const caption = el("figcaption", null, label);
-  if (side.revision) caption.append(el("code", null, side.revision));
-  figure.append(caption);
+  figure.append(sideCaption(label, side, change));
   // The page isn't in this version: an empty frame in its place
   if (side.absent) {
     if (signedIn) figure.append(el("p", "changed-message", "\u00a0"));
@@ -233,8 +268,13 @@ function changeSide(label, side, viewport, user, signedIn) {
     return figure;
   }
   if (side.as && (side.html || side.as === "signin")) figure.append(el("p", "changed-message", CHANGED_WORDS.as[side.as](user)));
+  // It didn't open: an empty frame in its place. Why is said once, over
+  // both sides (renderChangedPage)
   if (!side.html) {
-    figure.append(el("p", "changed-message", side.reason));
+    if (signedIn && !(side.as === "signin")) figure.append(el("p", "changed-message", "\u00a0"));
+    const empty = el("div", "changed-window absent unopened");
+    empty.setAttribute("aria-hidden", "true");
+    figure.append(empty);
     return figure;
   }
   const wrap = el("div", "changed-window arriving"), surface = el("div", "changed-surface");

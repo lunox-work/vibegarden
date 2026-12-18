@@ -142,11 +142,15 @@ test("an open page shows the live app as its journey, at its size, and falls bac
   }
   assert.equal(saved, "t2", "the frame's refreshed session is the saved one");
 
-  // The app gone: the frame never starts, and the page keeps to its picture
+  // The app gone: the page keeps to its picture. Until the host has missed
+  // the app three times a frame is tried and never starts (live-gone); once
+  // it says the app isn't running none is made, and the page says so
   await new Promise((done) => { app.closeAllConnections(); app.close(() => done()); });
   await tab.goto(`${proxy.address}/vibegarden/#open=${encodeURIComponent(idOf("guest", "/"))}`);
   await tab.reload();
-  await tab.waitForSelector(".frame.live-gone", { timeout: 10000 });
+  await tab.waitForSelector(".frame.live-gone, .frame.app-down", { timeout: 10000 });
+  await tab.waitForSelector(".frame.app-down .app-down-note", { timeout: 15000 });
+  assert.match(await tab.locator(".frame.app-down .app-down-note").innerText(), /^Your app isn't running\./);
   assert.equal(await tab.locator(".frame iframe").count(), 0);
   assert.equal(await tab.isVisible("#liveMark"), false);
 });

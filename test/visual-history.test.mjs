@@ -5,6 +5,7 @@ import { chmod, readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
 import { launchBrowser } from "../src/browser.mjs";
+import { OTHER_PACKAGES } from "../src/change-fit.mjs";
 import { createPackages, samePackages } from "../src/change-packages.mjs";
 import { addressOf } from "../src/visual-history.mjs";
 import { renderHtml } from "../src/render.mjs";
@@ -152,7 +153,7 @@ test("an old version's own packages are installed unless turned off, once, with 
   };
 
   const off = await (await make(withVite("4"), false)).open("/", "guest");
-  assert.equal(off.before.reason, "This revision uses different dependencies.");
+  assert.equal(off.before.reason, OTHER_PACKAGES);
   assert.match(off.after.html ?? off.after.reason, /Vite now/);
 
   const on = await make(withVite("4"), true);
@@ -169,7 +170,7 @@ test("an old version's own packages are installed unless turned off, once, with 
   await on.api.prefetch({ graph: { roles: [{ name: "guest" }], nodes: [{ type: "page", role: "guest", path: "/" }] }, changes: [on.entry], role: "guest", full: true });
   assert.equal((await readFile(log, "utf8")).trim().split("\n").length, 1);
   await on.api.close();
-  assert.deepEqual(await readdir(join(on.out, "packages")), [], "gone once the garden closes");
+  assert.equal((await readdir(join(on.out, "packages"))).length, 1, "kept for the next garden: the newest few stay (change-packages.mjs)");
 
   // One only a page's own history has: installed for as it is opened, with no
   // click, and the page is told why it waits
@@ -184,7 +185,10 @@ test("an old version's own packages are installed unless turned off, once, with 
   assert.deepEqual([first.told, again.told], [1, 0], "said once, and not for one that is kept");
 
   const unlike = await make(withVite("4", "3"), true);
-  assert.equal((await unlike.open("/", "guest")).before.reason, "This revision’s lockfile doesn’t match its package.json.");
+  // A lockfile out of step with its package.json, and no install that takes
+  // (this npm knows "ci" alone): it says so, and never shows another's packages
+  const shut = (await unlike.open("/", "guest")).before;
+  assert.deepEqual([shut.html, shut.reason], [undefined, "This version’s packages couldn’t be installed."]);
 });
 
 test("a commit that is only on a page's own history opens too; one nobody waits for any more never starts", async (t) => {
@@ -492,20 +496,21 @@ test("what changed stands in lines over the two pages, and a line lights its own
   const { page } = await viewer(t, () => ({ viewport: { width: 1280, height: 800 }, before: side, after: side, boxes: [{ x: 120, y: 120, w: 200, h: 30 }], groups: GROUPS, kind: "changed" }));
   const frame = await openFirst(page, "guest"), said = frame.locator(".changed-said");
   await frame.getByText("Click a change to go to it.").waitFor();
-  assert.deepEqual((await said.locator("h3").allInnerTexts()).slice(0, 3), ["Page", "Plans", "Card 0"]);
-  assert.equal(await said.locator("section").count(), 6);
+  assert.deepEqual((await said.locator("h3").allTextContents()).slice(0, 3), ["Page", "Plans", "Card 0"]);
+  // Five lines over the two pages, in the order given: the places after them wait
+  const places = () => said.locator("section:not([hidden])").count();
+  assert.equal(await places(), 2);
   // Removed on Before alone, added on After alone
   const marks = (which, text) => frame.locator(".changed-side").nth(which).locator(`.changed-mark[data-said="${text}"]`).count();
   assert.deepEqual([await marks(0, "1.0"), await marks(1, "1.0"), await marks(0, "1.1"), await marks(1, "1.1")], [1, 0, 0, 1]);
   const seen = () => frame.locator(".changed-mark").evaluateAll((all) => all.filter((m) => getComputedStyle(m).opacity === "1").map((m) => m.dataset.said));
   assert.ok(!(await seen()).includes("0.0"), "a mark of the whole page waits until it is pointed at");
-  // Five lines, then the rest
+  // Then the rest, at one click
   const plans = said.locator("section").nth(1);
-  assert.equal(await plans.locator(".changed-line").count(), 5);
-  await plans.getByRole("button", { name: "3 more" }).click();
+  assert.equal(await said.locator(".changed-line:visible").count(), 5);
+  await said.getByRole("button", { name: "11 more" }).click();
   assert.equal(await plans.locator(".changed-line").count(), 8);
-  await said.getByRole("button", { name: "3 more places" }).click();
-  assert.equal(await said.locator("section").count(), 9);
+  assert.equal(await places(), 9);
   // A click goes to it, with its places alone lit
   await plans.getByRole("button", { name: "Button “Buy” added" }).click();
   await page.waitForFunction(() => { const m = document.querySelector(".changed-mark.lit").getBoundingClientRect(), f = document.querySelector(".changed-page").getBoundingClientRect(); return m.top > f.top && m.bottom < f.bottom; });
@@ -603,9 +608,11 @@ test("each side of a comparison shows as it comes in, stays as it is, and the ou
   await frame.getByText("Opening both versions…").waitFor();
   const tops = () => frame.locator(".changed-window").evaluateAll((all) => all.map((w) => { const r = w.getBoundingClientRect(); return [Math.round(r.top), Math.round(r.height)]; }));
   const at = await tops();
+  // The viewer asks a moment after it says so
+  await page.waitForFunction(() => typeof window.send === "function");
   await page.evaluate((v) => window.send({ part: { viewport: v, after: { html: "<p>New café ☕" } } }), viewport);
   await frame.getByText("Opening the other version…").waitFor();
-  assert.equal(await frame.locator(".changed-side.waiting figcaption").innerText(), "Before");
+  assert.equal(await frame.locator(".changed-side.waiting figcaption .changed-which").innerText(), "Before");
   await frame.locator("iframe").evaluate((f) => { f.mine = true; });
   assert.deepEqual(await tops(), at);
   await page.evaluate((v) => window.send({ part: { viewport: v, before: { html: "<p>Old" } } }), viewport);

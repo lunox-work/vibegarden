@@ -154,3 +154,16 @@ test("says it in one line for the card, and the same each time", () => {
   assert.deepEqual(changesBetween(before, after), groups);
   assert.equal(inOneLine(groups[0]), "“Trial” removed; “Start” → “Go”; colour changed; 1 more");
 });
+
+test("a font is said to have changed only where both pages were drawn in their own fonts", () => {
+  const width = 400, height = 100, a = new Uint8Array(width * height * 4).fill(255), b = a.slice();
+  // The words drawn otherwise where they stand
+  for (let y = 50; y < 70; y++) for (let x = 20; x < 320; x += 2) b.fill(0, (y * width + x) * 4, (y * width + x) * 4 + 3);
+  const pixels = { a, b, width, height }, before = page(text("Trial", 50)), after = page(text("Trial", 50, { f: "Brand" }));
+  assert.deepEqual(said(changesBetween(before, after, { pixels })), ["Page: “Trial”: font changed"]);
+  // One side's fonts didn't load (nofonts, change-capture.mjs): it is drawn in
+  // another font whatever the change did, so nothing is said of fonts. What
+  // the pictures show is still said
+  assert.deepEqual(said(changesBetween({ ...before, nofonts: true }, after, { pixels })), ["Page: Looks different here"]);
+  assert.deepEqual(said(changesBetween(before, { ...after, nofonts: true }, { pixels })), ["Page: Looks different here"]);
+});

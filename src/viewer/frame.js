@@ -22,7 +22,8 @@ const liveFrame = { info: null, asking: null, at: 0, key: null, wrap: null, ifra
 // address) and each journey it can show. Asked again now and then, and
 // whenever it said no; an answer that changes redraws the open page
 function askFrame() {
-  if (!LIVE?.frame) return null;
+  // Not while the app is down: there is nothing of it to show in a frame
+  if (!LIVE?.frame || appDown) return null;
   const recent = liveFrame.info?.port && performance.now() - liveFrame.at < FRAME_ASK_MS;
   if (!recent && !liveFrame.asking) {
     liveFrame.asking = fetch(LIVE.frame, { cache: "no-store" }).then((r) => (r.ok ? r.json() : null)).catch(() => null).then((info) => {
@@ -44,6 +45,7 @@ function liveAddress(node) {
 }
 // Whether the open journey can be shown live: { ok } or { why }
 function liveJourney() {
+  if (appDown) return null;
   const info = askFrame();
   if (!info?.port) return null;
   const j = info.journeys?.find((x) => x.name === role);
@@ -56,6 +58,40 @@ const frameKey = (port, address) => `http://${role}.localhost:${port}${address}`
 function liveCan(node) {
   const address = liveAddress(node), journey = address ? liveJourney() : null;
   return !!journey?.ok && !(pointing && liveFrame.failed === frameKey(journey.port, address));
+}
+// The frame let go of: back on the tree, where nobody sees it and the app's
+// own scripts would run on, and when the host says the app stopped
+// answering, where it would only ask and fail. The picture under it stays
+function liveFrameUnload() {
+  const { wrap, iframe } = liveFrame;
+  clearTimeout(liveFrame.timer);
+  clearTimeout(liveFrame.giveUp);
+  if (iframe) {
+    // Emptied first, so what the app left running in it stops now
+    try { iframe.src = "about:blank"; } catch {}
+    iframe.parentElement?.remove();
+  }
+  wrap?.classList.remove("live-wait", "live-late", "live-on");
+  Object.assign(liveFrame, { key: null, wrap: null, iframe: null, origin: null, parts: null, shown: null, view: null, node: null, failed: null, fresh: true });
+  markLive();
+}
+// The host's word on the app, from a snapshot (receive, live.js): its address
+// now, and whether it answers. An open page follows both
+function appReceive(snapshot) {
+  const down = APP_DOWN.test(snapshot.notice ?? ""), at = typeof snapshot.app === "string" && snapshot.app ? snapshot.app : liveApp;
+  if (down === appDown && at === liveApp) return;
+  const moved = at !== liveApp;
+  [appDown, liveApp] = [down, at];
+  base = baseOf(graph);
+  if (down) { liveFrameUnload(); if (pointing) { pointing = false; noteOpen = null; } }
+  // Asked again once it is back, or somewhere else
+  else liveFrame.at = 0;
+  if (replay && mode === "replay") {
+    renderSnapshot();
+    // Its row at the foot of the page's changes says which it is, too
+    if ($("historyLive").firstElementChild) { $("historyLive").replaceChildren(liveRow()); markHistory(); }
+  }
+  else if (moved) treeNeedsPaint = true;
 }
 // Opening a page again starts its frame from its own address
 function liveFrameReset() { liveFrame.fresh = true; liveFrame.failed = null; }

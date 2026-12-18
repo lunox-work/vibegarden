@@ -76,13 +76,33 @@ async function takeCall(action, body) {
 // check is asked again a little later, LIVE.waits.busyTries times at most
 // (tries: how many it has been): after that the tape keeps its Sign in
 let borrowBusy = false, borrowAt = 0;
+// Whether this browser shows anything a sign-in could be made of: a key in
+// its storage that looks like a session's, or a cookie a script can read.
+// With neither, the one thing it may still hold is a cookie no script sees
+// (HttpOnly), which only the host can tell: so an offer nobody asked for is
+// made once for each time this page is loaded or come back to, and never for
+// each page the garden pictures
+function borrowHolds() {
+  const { storage, seen } = borrowKept();
+  return seen.length > 0 || Object.entries(storage).some(([k, v]) => sessionNamed(k, v));
+}
+// The journeys such an offer has been made for (null: the first signed-in user's)
+const borrowBlind = new Set();
 const borrowQueued = new Map();
+// One asked again of a busy host is the same offer still
+const borrowQueuedTry = (tries) => tries > 0;
 // The offer under way, for whoever needs its answer (sheetFromHash)
 let borrowAsking = null;
 async function borrowOffer({ use = false, again = false, who = null, tries = 0 } = {}) {
   if (!TAKE) return null;
   const r = who ? graph.roles.find((x) => x.name === who) : borrowRole();
   if (!use && (graph.borrowing === "off" || !borrowWanted(r) || (who && r !== borrowRole() && !r.borrowed))) return null;
+  // Nothing here to hand over that the page can see: once, then not again
+  // until the person is back on this tab or the app keeps something
+  if (!use && !borrowQueuedTry(tries) && !borrowHolds()) {
+    if (borrowBlind.has(who)) return null;
+    borrowBlind.add(who);
+  }
   // Queued, one for each journey, with the strongest ask made meanwhile
   if (borrowBusy) {
     const q = borrowQueued.get(who);
@@ -123,15 +143,23 @@ function borrowRenew() {
 // is wanted, renewed when the copy ran out
 // The host judges a sign-in by pages a visitor is stopped at, so one
 // offered before Visitor's pictures came in (a first run, a reset, a page
-// opened as the garden starts) can't be judged yet: it is offered again as
-// each such page comes in, until one gets in
-let borrowKey = null;
-const borrowStops = (r) => (borrowLacks(r) ? graph.nodes.filter((n) => n.type === "page" && n.role === "guest" && n.status === "blocked").length : 0);
+// opened as the garden starts) can't be judged yet: it is offered again when
+// the first such page comes in, and once more when Visitor's pictures are all
+// in. Not for each page: on a big app that was an offer every second
+let borrowKey = null, borrowJudged = false;
+const borrowStops = (r) => {
+  if (!borrowLacks(r)) return "";
+  const any = graph.nodes.some((n) => n.type === "page" && n.role === "guest" && n.status === "blocked");
+  return `${any}${graph.roles.find((x) => x.name === "guest")?.filling?.state === "done"}`;
+};
 function borrowWatch() {
   if (!TAKE) return;
   const r = borrowRole(), others = graph.roles.filter((x) => x !== r && x.borrowed === true);
   const key = JSON.stringify([r?.name, r?.signin, !!r?.borrowed, graph.borrowing ?? null, borrowStops(r), others.map((x) => [x.name, x.signin])]);
   if (key !== borrowKey) {
+    // The first page that can judge a sign-in is in: one the host couldn't
+    // judge before may be offered once more
+    if (borrowStops(r).startsWith("true") && !borrowJudged) { borrowJudged = true; borrowBlind.clear(); }
     borrowKey = key;
     const out = [r, ...others].some((x) => !!x?.borrowed && x.signin === "out");
     if (out && !borrowRanOut && graph.borrowing !== "off") borrowRenew();
@@ -150,10 +178,10 @@ if (TAKE) {
   addEventListener("storage", (e) => {
     if (e.storageArea !== localStorage || (e.key ?? "").startsWith("vibegarden") || !sessionLike(e)) return;
     clearTimeout(heard);
-    heard = setTimeout(borrowAll, 400);
+    heard = setTimeout(() => { borrowBlind.clear(); borrowAll(); }, 400);
   });
   // Back on this tab: a cookie may have changed with nothing to hear
-  const back = () => { if (document.visibilityState === "visible" && Date.now() - borrowAt > 15000) borrowAll(); };
+  const back = () => { if (document.visibilityState === "visible" && Date.now() - borrowAt > 15000) { borrowBlind.clear(); borrowAll(); } };
   document.addEventListener("visibilitychange", back);
   addEventListener("focus", back);
 }

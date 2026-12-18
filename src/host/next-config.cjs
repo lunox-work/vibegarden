@@ -8,11 +8,29 @@
 const { join } = require("node:path");
 const LOADER = join(__dirname, "stand-in-loader.cjs");
 
+// The garden's own requests (its stream, its pictures' files, this
+// browser's sign-in asked for again and again) are kept out of next dev's
+// request log, which is the person's. Only where Next knows the setting
+// (logging.incomingRequests, 15.2 on), and never over a choice of the app's:
+// logging turned off, or its request log turned off, stays as it is
+const QUIET = /^\/vibegarden(?:[/?]|$)/;
+exports.quietLog = (config, [major, minor] = [0, 0]) => {
+  if (!(major > 15 || (major === 15 && minor >= 2))) return config;
+  const { logging } = config;
+  if (logging === false || (logging != null && typeof logging !== "object")) return config;
+  const asked = logging?.incomingRequests;
+  if (asked === false || (asked != null && asked !== true && typeof asked !== "object")) return config;
+  const ignore = Array.isArray(asked?.ignore) ? asked.ignore : [];
+  return { ...config, logging: { ...logging, incomingRequests: { ...(asked === true ? {} : asked), ignore: [...ignore, QUIET] } } };
+};
+
 exports.withVibegarden = (config) => async (phase, context) => {
   const given = typeof config === "function" ? await config(phase, context) : await config;
   if (phase !== "phase-development-server" || process.env.VIBEGARDEN_HISTORICAL === "1") return given;
+  let quiet = given ?? {};
   try {
-    const { prepareNext } = await import("../stand-in-next.mjs");
-    return await prepareNext(given ?? {}, { dir: process.cwd(), loader: LOADER });
-  } catch { return given; }
+    const { prepareNext, nextVersion } = await import("../stand-in-next.mjs");
+    quiet = exports.quietLog(quiet, nextVersion(process.cwd()));
+    return await prepareNext(quiet, { dir: process.cwd(), loader: LOADER });
+  } catch { return given == null ? given : quiet; }
 };

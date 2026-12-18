@@ -2,6 +2,8 @@
 
 Status: built 18 December 2026 (unreleased).
 
+Since then: re-measured the same day on four other real apps and the app suite, and changed where they showed it wrong; see [After the re-measure](#after-the-re-measure).
+
 One command, one tree at once, the latest changes right after it, everything else arriving in the background, and no wait without an end. Before this, a bare `vibegarden` read the code, the dates and the whole history before it opened the browser, the list of changes waited for a background index of every comparison, every journey was pictured in one pass, so one slow sign-in held them all, and several waits had no end. What was measured before is in [the run note](../runs/2026-12-18-incremental-garden.md).
 
 It changes parts of three earlier records, each with a `Since then:` line: [only what has loaded](2026-12-16-loaded-only-design.md), [before and after, ready in the background](2026-12-16-history-index-design.md) and [an old version's own packages](2026-12-16-old-packages-design.md).
@@ -59,7 +61,7 @@ Every message on `/vibegarden/events` carries `stage` and `notice`.
 | `graph` | the stream doesn't have this graph yet | the graph, without changes |
 | `changes` | on connect, and whenever `garden.changes.key` is new to this stream | `{ key, list, more, reading, failed }` |
 | `picturing` | with every snapshot | `{ role, page, pages, done, total }` for the lane in hand, null between passes |
-| `comparisons` | where the garden has a visual history | `{ going, pages, why, words, rules, logic? }` |
+| `comparisons` | where the garden has a visual history | `{ going, pages, why, whole?, prefetch?, words, rules, logic? }` |
 | `beat` | every 5 s | a counter |
 
 - On connect one message is written at once, even with no graph.
@@ -114,7 +116,7 @@ In the viewer each deadline reads `LIVE.waits.<name>` with a default (`changes`,
 - A `pnpm-workspace.yaml` with an empty `packages:` list is no workspace.
 - Worktrees of old versions are removed when the process exits, however it ends.
 - A sign-in provider's button is a gate only on a page that says little, and never at a sign-in or sign-up address.
-- A page is not named after a heading that an address that doesn't exist shows too.
+- A heading that an address that doesn't exist shows too is not kept as a page's (and since the re-measure no heading names a page at all).
 - The proxy follows the app to another port, and `init` sets up a `next.config` whose export is wrapped.
 
 ## Left out
@@ -125,5 +127,29 @@ In the viewer each deadline reads `LIVE.waits.<name>` with a default (`changes`,
 - Paging the history in the engine: it is still read whole, and only the viewer pages it.
 - Lanes in parallel.
 - The whole graph is still sent with each picture; without the changes it is small.
+
+## After the re-measure
+
+Three more runs on 2026-12-18, on two Vite apps, a Next and a SvelteKit app and the app suite ([the run note](../runs/2026-12-18-incremental-garden.md#the-re-measure)), found the list and the first tree as designed and these wrong. What changed:
+
+**The app going away.** A page the app never answered for (a refused or reset connection: `noAnswer` in `src/pictures.mjs`) is no try: it is not kept, counts for nothing a demo login is judged by, and is wanted again. A lane it happens in ends as `"down"`: its journey waits its turn again, the garden marks the app down (no `role.filling` meanwhile) and asks again after `pictureRetryMs`. A host that watches the app says so sooner: `garden.appGone()` and `garden.appBack()`, which the proxy calls from its health check (back at every answer). In the viewer an open page then shows its saved picture and says so, with no live frame and no **Edit page**.
+
+**Lanes.** Visitor's pages that failed for what may pass are taken once more straight after its lane, before any other journey; `firstLeafed` turns true after that. `filling.done` counts the pages that answered. A journey whose demo login is `stuck` gets no new sketches until its code changes or a sign-in is saved. A demo login isn't judged by a page Visitor's browser is still trying, and a sketch that didn't load never replaces one with a picture.
+
+**Names.** `page.label` is always the code's; the heading a picture showed is `page.heading`, shown in the card under the pointer.
+
+**The stream.** Every message but a beat carries `app`, the app's origin as its host has it (`host.setApp`, from the proxy at its start and each move, and from the Vite plugin; absent in the Next route), also `LIVE.app` on the page. `changes.reading` is true from the first message until git has been asked for a commit. `comparisons` gains `whole[change]`, the sentence for a change whose version can't be opened at all, in place of one `why` for each journey's page, and `prefetch[change] = { state, why }` (`done`, `left` for want of packages, `late`, `failed`); both are there only when they say something. `status.json` carries `garden`, a fingerprint of the repository's folder and the app's place in it.
+
+**Before and after.** The prefetch picks only changes with a page Visitor's browser opened at an address, waits while any journey's pictures are being taken (`busy`, ten minutes at most), and ends at the first change that takes too long. A page with no address that its journey is sent away from says so ("Visitors are sent to /login, so there is no before and after for Visitor."). A version's dev server counts as started when its port takes a connection; the page being compared is then asked for once and waited for, and what Next compiled is kept for the lane beside Vite's (`.next/cache`, `.next/dev/cache`), through a failed try too. A dev server that stopped says its first error line. Fonts are waited for a little longer, an asset is matched by its decoded path, what wasn't kept is never asked for from the frozen page, and "font changed" is not said of a page frozen without its fonts (store version 9: every kept comparison is taken once more).
+
+**An old version's packages.** A lockfile out of step with its `package.json` no longer ends the comparison: the packages are installed from `package.json` into the kept set and the page says they may differ. Sets are kept across gardens under `<out>/packages/<key>`, installed and removed under a lock file, the newest three and those used in the last 14 days. A version is compared with the lockfile HEAD has, so `init`'s uncommitted edit doesn't make every version another. A failed install says the installer's last error line. More in [an old version's own packages](2026-12-16-old-packages-design.md).
+
+**The scan.** A component is followed through files that only re-export it, and a route file named only from inside a mount stays under that mount: on one of the apps 16 pages that don't exist went and 18 real ones came, an improvement.
+
+**The command.** A port holding another app's garden is no longer reported as "(already open)": this garden takes the next free port. The app is asked at the address its listener is bound to where another process shares its port. The summary says "needs a sign-in", "Stopped" or "Waiting its turn" where that is so, and the saved file is named once it is written, then written again as the journeys end and as the command stops. `init` writes a `next.config.ts` line that passes a strict type-check, and the garden's own requests are kept out of `next dev`'s request log (Next 15.2 on; the cutoff is from memory).
+
+**The viewer.** The newest change's picture stands over its row of buttons, and only once a comparison is known. "Loading history…" shows only while a page is fetched. A failed side says why once, over both pages; five lines come first and the rest behind one button; nothing is outlined until a line is pointed at. A journey's ask stands in a clear corner, its pages open pending with the same buttons, and a stopped lane's pages say so with **Try again**. Page names are there on the first paint. "Lost touch" also comes after two refused reconnects. A reload during a comparison comes back to it. An automatic offer of this browser's sign-in is made once a load, not once a page.
+
+Each cross-file handover above (the loose packages, `whole`, `page.heading`, `app`, the app gone and back) has a test with both ends real in `test/contracts.test.mjs`.
 
 The open ends are in [known issues](../known-issues.md).

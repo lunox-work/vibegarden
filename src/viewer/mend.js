@@ -102,11 +102,17 @@ const firstSignin = (page) => !page.broken && page.role !== "guest" && ((page.st
 function mendActions(n) {
   const page = n.page ?? n, b = page.broken;
   const first = !b && !!LIVE?.mend && firstSignin(page);
-  if (!b && !first) return null;
+  // Its journey's pictures stopped before it was tried: Try again starts them
+  const stopped = !b && !!LIVE?.mend && laneStopped(page);
+  if (!b && !first && !stopped) return null;
   const box = el("div", "mend-do");
   const say = el("p", "mend-say");
   say.setAttribute("aria-live", "polite");
   const r = graph.roles.find((x) => x.name === page.role) ?? { name: page.role };
+  // A journey that needs a sign-in: what its ask has, the same buttons
+  // (signinChoices, tape.js), Try again among them where it stopped
+  if (first && taped(page.role)) { box.classList.add("mend-choices"); box.append(...signinChoices(mendWho(r), say, page.path), say); return box; }
+  if (stopped && !first) { box.append(fillAgain(page.role, say), say); return box; }
   const button = (label, onclick, cls = "") => { const x = el("button", "copy mend-b" + (cls ? " " + cls : ""), label); x.type = "button"; x.onclick = (e) => { e.stopPropagation(); onclick(x); }; return x; };
   const signIn = async (who, from) => {
     // A journey that needs a sign-in signs in in the garden where it can (sheet.js)
@@ -120,6 +126,7 @@ function mendActions(n) {
   if (first || (b.why === "signin" && LIVE?.mend)) {
     const who = mendWho(r);
     box.append(button(first ? "Sign in" : "Sign in again", (x) => signIn(who, x), "primary"));
+    if (stopped) box.append(fillAgain(page.role, say));
     if (!first) {
       const other = button("Sign in as someone else", () => {
         other.hidden = true;

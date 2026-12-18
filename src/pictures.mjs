@@ -155,6 +155,13 @@ const changedAt = (page) => Math.max(timeOf(page.lastChange?.at), timeOf(page.be
 // only after that, for the person's Try again
 export const RETRY_TRIES = 3;
 export const retryable = (p) => p?.status === "failed" && p.retry === true && (p.tries ?? 1) < RETRY_TRIES;
+// A page or a sketch that got no answer at all: the browser couldn't reach
+// the app (it had stopped, or was restarting). Nothing was tried on the page,
+// so it says nothing of the page or of a demo login, is never counted as a
+// try, and is wanted again. Read off the browser's own words, so one kept by
+// an earlier run is known too
+const NO_ANSWER = /\bnet::ERR_(?:CONNECTION_\w+|EMPTY_RESPONSE|SOCKET_NOT_CONNECTED|ADDRESS_UNREACHABLE|NETWORK_CHANGED|INTERNET_DISCONNECTED)\b|\bNS_ERROR_(?:CONNECTION_REFUSED|NET_RESET|NET_INTERRUPT)\b|\bECONNREFUSED\b|\bECONNRESET\b|Could not connect to (?:the )?server/;
+export const noAnswer = (p) => (p?.status === "failed" || isSketch(p)) && !p.screenshot && NO_ANSWER.test(p.reason ?? "");
 
 // The pages to picture now: per journey, Home first (every way to a page
 // starts there), then the most recently changed, each with the
@@ -218,7 +225,8 @@ export function wantedPictures(graph, pictures, { roles = ["guest"], max = MAX_P
 // it in any journey was taken at, else at the first a sketch links to.
 // by: what they are made with now (src/stand-in-plan.mjs): one made before
 // the app's server could be answered for, or otherwise, is made again.
-// Never a state of a user (Owner), which isn't pictured
+// Never a state of a user (Owner), which isn't pictured. A sketch that got
+// no answer from the app (noAnswer) counts as none
 export function wantedSketches(graph, pictures, { max = MAX_PICTURES, by = null } = {}) {
   if (!graph) return [];
   const all = [];
@@ -226,7 +234,16 @@ export function wantedSketches(graph, pictures, { max = MAX_PICTURES, by = null 
     if (role.kind === "context" || role.name === "guest" || !(needsSignin(role) || role.signin === "demo")) continue;
     // Pictured from the app's copy: wantedCopies
     if (role.demo?.copy && role.demo.state === "ready") continue;
-    all.push(...sketchTargets(graph, pictures, role, (page, sketch) => !(sketch?.copy && sketch.screenshot) && (page.status !== "observed" || role.signin === "demo") && !(sketch && timeOf(sketch.at) >= changedAt(page) && (!by || sketch.by === by))).slice(0, max));
+    // One no demo login gets into (role.demo "stuck") is asked nothing new:
+    // a page that comes to have an address is left, and only a page whose
+    // code changed since it was tried is tried again. A sign-in ends it
+    const stuck = role.demo?.state === "stuck";
+    all.push(...sketchTargets(graph, pictures, role, (page, sketch) => {
+      // Never answered (the app had stopped): not tried yet
+      if (noAnswer(sketch)) sketch = null;
+      if (stuck && !sketch) return false;
+      return !(sketch?.copy && sketch.screenshot) && (page.status !== "observed" || role.signin === "demo") && !(sketch && timeOf(sketch.at) >= changedAt(page) && (!by || sketch.by === by));
+    }).slice(0, max));
   }
   return all;
 }
@@ -268,7 +285,6 @@ export function applyPictures(graph, pictures, { saved = null, borrowed = null, 
   signinOf(graph, pictures, saved, borrowed);
   demoOf(graph, pictures, demos, copies, more, stopped);
   if (!pictures?.size) { sketchesOf(graph, pictures); return graph; }
-  const named = [];
   for (const page of graph.nodes) {
     if (page.type !== "page") continue;
     const p = shownAs(graph, pictures, page);
@@ -280,22 +296,16 @@ export function applyPictures(graph, pictures, { saved = null, borrowed = null, 
       // older pictures.json kept inside that couldn't move out
       const { url, screenshot, summary, profiles, outcomes, parts, elements, at } = p;
       Object.assign(page, { status: "observed", reason: null, evidence: [...source, { kind: "browser", url, screenshot, summary, ...(profiles ? { profiles } : {}), ...(outcomes ? { outcomes } : {}), ...(parts ? { parts } : {}), ...(elements ? { elements } : {}), at, live: true, ...(isSketch(p) ? { demo: true, ...(p.way === "server" ? { appData: true } : {}) } : {}) }] });
-      // Named by its heading; a pattern page keeps the
-      // name its path gives, since one record's title would name them all.
-      // anywhere: an address that doesn't exist showed the same heading
-      // (shownAnywhere in screen.mjs), so it names nothing
-      if (p.heading && !p.anywhere && page.path !== "/" && !page.path.includes(":")) named.push([page, p.heading]);
+      // The heading the picture showed is kept beside the page's name
+      // (page.heading), which stays the one the code gave it: a name never
+      // changes under the person as pictures come in, and a long heading or
+      // an empty list's message names no page. anywhere: an address that
+      // doesn't exist showed the same heading (shownAnywhere in screen.mjs),
+      // so it says nothing of this page
+      if (p.heading && !p.anywhere) page.heading = p.heading;
     } else if (p.status === "gate") Object.assign(page, { status: "blocked", reason: "Sign-in gate", evidence: source });
     else if (p.status === "redirected") Object.assign(page, { status: "blocked", reason: `Went to ${p.landed} instead`, evidence: source });
     else Object.assign(page, { status: "source-only", reason: p.reason ?? null, evidence: source });
-  }
-  // A heading another page of the journey already carries tells them apart
-  // from nothing: those keep their names
-  for (const [page, heading] of named) {
-    const key = heading.trim().toLowerCase();
-    const shared = graph.nodes.some((n) => n !== page && n.type === "page" && n.role === page.role && n.label.trim().toLowerCase() === key)
-      || named.some(([other, h]) => other !== page && other.role === page.role && h.trim().toLowerCase() === key);
-    if (!shared) page.label = heading;
   }
   if (!graph.baseUrl) {
     const url = [...pictures.values()].find((p) => p.status === "captured" && p.url)?.url;
@@ -340,10 +350,16 @@ export function demoOf(graph, pictures, demos = null, copies = false, asked = nu
     delete role.demo;
     if (!demos) continue;
     if (role.kind === "context" || role.name === "guest" || !needsSignin(role)) continue;
-    const pages = graph.nodes.filter((n) => n.type === "page" && n.role === role.name && !SIGNIN_PATH.test(n.path) && !visitorSaw(pictures, n.path));
-    const tried = pages.map((n) => pictures?.get(sketchKey(role.name, n.path))).filter(Boolean), opened = tried.filter((p) => p.screenshot).length;
+    // The pages it is judged by: those a visitor can't open. One a visitor's
+    // browser couldn't load and will try again (retryable) is not known to
+    // be one yet: a demo login that opened it may have opened what anyone
+    // can, so it waits for Visitor's next try and says nothing meanwhile
+    const pages = graph.nodes.filter((n) => n.type === "page" && n.role === role.name && !SIGNIN_PATH.test(n.path) && !visitorSaw(pictures, n.path) && !retryable(pictures?.get(pictureKey("guest", n.path))));
+    // A sketch the app never answered (noAnswer: it had stopped) is no try
+    const triedAt = (n) => { const p = pictures?.get(sketchKey(role.name, n.path)); return p && !noAnswer(p) ? p : null; };
+    const tried = pages.map(triedAt).filter(Boolean), opened = tried.filter((p) => p.screenshot).length;
     // Every page with an address of its own tried, and none opened
-    const left = pages.some((n) => !n.path.includes(":") && !pictures?.has(sketchKey(role.name, n.path)));
+    const left = pages.some((n) => !n.path.includes(":") && !triedAt(n));
     const copied = tried.some((p) => p.copy), can = copies && !copied;
     const state = opened ? "ready" : !tried.length || left ? "trying" : !can ? "stuck" : demos.has(role.name) ? "making" : "copy";
     // Where most were sent, said once
@@ -842,7 +858,9 @@ export async function takePictures({ baseUrl, targets, out, root = null, setting
       if (target.wait !== false) { row.phase("watching for a redirect", "wait"); if (await movesBefore(page, loadedAt + REDIRECT_WAIT_MS)) await settle(); }
       let { s, sent } = await there();
       const failed = failureOf(s, answered.get(s.path), await probed(notFound));
-      if (failed) return none(failed);
+      // retry: it may pass (as a picture's), so it never takes the place of
+      // what an earlier try saw there
+      if (failed) return none(failed, /^Answered HTTP 5/.test(failed) || failed === DEV_ERROR ? { retry: true } : {});
       if (s.gate) return none("Sign-in gate");
       if (sent) return sentTo(s);
       const no = refusals(role);
@@ -874,7 +892,8 @@ export async function takePictures({ baseUrl, targets, out, root = null, setting
       // Its server takes the sign-in and then doesn't know the person, so
       // it and its sign-in page send the browser back and forth
       if (/ERR_TOO_MANY_REDIRECTS/.test(error.message)) return none("Was sent back and forth between pages");
-      return none(firstLine(error));
+      // It didn't load (a timeout, a refused connection): it may next time
+      return none(firstLine(error), { retry: true });
     }
   }
 

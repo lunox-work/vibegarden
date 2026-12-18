@@ -127,16 +127,29 @@ test("changes during an update are merged into the next one", async (t) => {
 
 test("snapshots go out at most every 250 ms, and the last always goes; a late subscriber gets the garden at once", async (t) => {
   const root = await repo(t, APP);
-  const g = createGarden({ repo: root, out: join(root, "..", "out-throttle") });
+  // Pictures on, with no app to picture: asking for a journey's pictures
+  // again is then a snapshot and nothing else, made with no wait at all
+  const g = createGarden({ repo: root, out: join(root, "..", "out-throttle"), pictures: true, sketches: false, history: false });
   t.after(() => g.close());
   const seen = [];
   g.subscribe((s) => seen.push({ ...s, at: Date.now() }));
   await g.start();
   for (const n of [3, 4, 5]) { await putFiles(root, { "src/App.tsx": routes(...["/", "/projects", "/a", "/b", "/c"].slice(0, n)) }); await g.changed(["src/App.tsx"]); }
-  await new Promise((r) => setTimeout(r, 300));
-  assert.ok(seen.length < 4, "four gardens in well under a second, so some are merged");
+  // However long git and the disk took over those, on any machine: every
+  // snapshot is at least the throttle after the one before it
+  const settled = async () => { let n; do { n = seen.length; await new Promise((r) => setTimeout(r, 350)); } while (seen.length !== n); };
+  await settled();
   assert.deepEqual(pages(seen.at(-1).graph), ["/", "/a", "/b", "/c", "/projects"], "the last snapshot is the garden as it stands");
-  for (let i = 1; i < seen.length; i++) assert.ok(seen[i].at - seen[i - 1].at >= 240);
+  // Five snapshots asked for in one go, with nothing between them that takes
+  // time: one goes at once at the most, the rest are merged into one more,
+  // and that one, the last, always goes
+  const had = seen.length, from = seen.at(-1).seq;
+  for (let i = 0; i < 5; i++) assert.equal(g.retryJourney("guest"), true);
+  assert.ok(seen.length - had <= 1, "at most one went at once");
+  await settled();
+  assert.ok(seen.at(-1).seq >= from + 5, "the last snapshot is of everything asked for");
+  assert.ok(seen.length - had <= 2 && seen.length - had < seen.at(-1).seq - from, "five in one go came out as two at the most: merged");
+  for (let i = 1; i < seen.length; i++) assert.ok(seen[i].at - seen[i - 1].at >= 240, `snapshot ${i} came ${seen[i].at - seen[i - 1].at} ms after the one before`);
   const late = [];
   g.subscribe((s) => late.push(s));
   assert.equal(late.length, 1);
@@ -362,7 +375,7 @@ test("the changes: never on the graph; being read with the tree, the newest 20 l
   const history = heldHistory({ head: true });
   t.after(() => { history.letHead(); history.letFull(); });
   const g = garden(t, root, { out, prompts: false, buildHistory: history.build });
-  assert.deepEqual(g.changes, { key: g.changes.key, list: [], more: false, reading: false, failed: null }, "nothing is said to be coming before git was asked");
+  assert.deepEqual(g.changes, { key: g.changes.key, list: [], more: false, reading: true, failed: null }, "being read from the first thing a page hears, before git was asked: never an app with no changes");
   assert.equal(g.historySoFar(), null);
   const keys = [g.changes.key];
   const first = await g.treeDone();
@@ -523,17 +536,20 @@ test("the changes: a file saved with no commit and the same pages doesn't read t
   assert.deepEqual(labels(g.changes.list), ["Tidy the home page", "Start the app"]);
 });
 
-test("the changes: an app with no commit, and a garden that keeps no history, never say one is being read", async (t) => {
+test("the changes: an app with no commit says one is being read only until git was asked; a garden that keeps no history never does", async (t) => {
   const root = await repo(t, APP);
   for (const options of [{}, { out: null }, { history: false }]) {
     const g = garden(t, root, { prompts: false, ...options });
-    const said = [g.changes];
+    const said = [g.changes], kept = !Object.keys(options).length;
     g.subscribe(() => said.push(g.changes));
     await g.start();
     await g.historyDone();
     await new Promise((r) => setTimeout(r, 100));
-    assert.ok(said.every((c) => !c.reading && !c.more && !c.failed && !c.list.length), JSON.stringify(options));
-    assert.equal(new Set(said.map((c) => c.key)).size, 1, "nothing to tell");
+    assert.ok(said.every((c) => !c.more && !c.failed && !c.list.length), JSON.stringify(options));
+    // Where a history is kept, the first word is that it is being read:
+    // git hasn't said yet that there is nothing. Then, once, that there is none
+    assert.deepEqual(said.map((c) => c.reading).filter((r, i, all) => r !== all[i - 1]), kept ? [true, false] : [false], JSON.stringify(options));
+    assert.equal(new Set(said.map((c) => c.key)).size, kept ? 2 : 1, "nothing more to tell");
     assert.equal(g.changesPage({ before: "commit:nothing" }), null);
     assert.deepEqual(g.changesList(), []);
   }

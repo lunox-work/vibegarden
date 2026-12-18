@@ -145,7 +145,8 @@ function alikeAt(pixels, p, q, alone = null) {
 const wider = (a, b, by = 0.5) => (Math.abs(a - b) < by ? 0 : b > a ? 1 : -1);
 const px = (n) => String(Math.round(n * 10) / 10);
 // As phrases, each what is said after the part's name
-function phrasesOf(a, b, pixels, cover) {
+// fonts: whether both pages were drawn in their own
+function phrasesOf(a, b, pixels, cover, fonts = true) {
   const said = [], s = a.style, t = b.style, worded = WORDED.has(a.k) && (a.x || b.x);
   // A small one's squares are its neighbours' too
   const large = a.k === "picture" && Math.min(a.b[2], a.b[3]) > 48, alike = alikeAt(pixels, a.b, b.b, large ? cover : null);
@@ -169,7 +170,8 @@ function phrasesOf(a, b, pixels, cover) {
   if (worded) {
     if (wider(s.z, t.z)) said.push(`${t.z > s.z ? "larger" : "smaller"}, ${px(s.z)} → ${px(t.z)} px`);
     if (wider(s.w, t.w, 50)) said.push(t.w > s.w ? "bolder" : "lighter");
-    if (s.f !== t.f && alike === false) said.push("font changed");
+    // A page whose fonts didn't load is drawn in another, whatever the change did
+    if (s.f !== t.f && alike === false && fonts) said.push("font changed");
     if (s.u !== t.u) said.push(t.u ? s.u ? "underline changed" : "underlined" : "underline removed");
   }
   const drawn = (x) => /url\(/.test(x.i), background = s.g !== t.g || s.i !== t.i, boxed = (x) => x.g || x.i || x.h || x.b.some(Boolean);
@@ -204,7 +206,8 @@ const beside = (p, q) => Math.min(p[1] + p[3], q[1] + q[3]) - Math.max(p[1], q[1
 
 // ---- The whole ----
 // before, after: parts as partsIn gives them. pixels: { a, b, width, height }
-// of both pictures, or null. areas: where the pictures differ. Returns
+// of both pictures, or null. areas: where the pictures differ. A side with
+// nofonts was drawn without its fonts (change-capture.mjs). Returns
 // [{ name, before, after, lines: [{ text, before: [box], after: [box] }] }]
 export function changesBetween(before, after, { pixels = null, areas = [] } = {}) {
   const A = treeOf(before), B = treeOf(after);
@@ -243,7 +246,7 @@ export function changesBetween(before, after, { pixels = null, areas = [] } = {}
   for (const b of B) {
     const a = b.with;
     if (!a) continue;
-    const { said, words = null } = phrasesOf(a, b, pixels, cover);
+    const { said, words = null } = phrasesOf(a, b, pixels, cover, !before.nofonts && !after.nofonts);
     if (said.length || words) say(around(B, b), { part: b, how: "changed", said, words, was: a, now: b });
     if (b.p < 0) continue;
     if (stands(A, a)?.with !== stands(B, b)) say(around(B, up(B, b)), { part: b, how: "moved", said: ["moved"], was: a, now: b });

@@ -9,7 +9,7 @@ import { connect } from "node:net";
 import { forwardUpgrade, passOn, tiedTo } from "./forward.mjs";
 import { join, resolve, sep } from "node:path";
 import { listeners } from "./listeners.mjs";
-import { appLocation, BASE, createHost, isLoopbackAddress, isLoopbackHost } from "./core.mjs";
+import { appLocation, BASE, createHost, gardenId, isLoopbackAddress, isLoopbackHost } from "./core.mjs";
 import { outFor, VITE_CONFIGS } from "../suite-paths.mjs";
 import { injectBubble } from "./inject.mjs";
 
@@ -40,6 +40,21 @@ export const answers = (host, port) => new Promise((done) => {
 // dev server after `vibegarden init`, or the live garden's proxy
 export const servesGarden = (origin) => fetch(`${origin}${BASE}/`, { signal: AbortSignal.timeout(3000) })
   .then(async (answer) => answer.ok && /Vibegarden<\/title>/.test(await answer.text()), () => false);
+
+// Which app the garden at this origin is of: status.json's `garden`
+// (gardenId), or null where it doesn't say (an older Vibegarden, a
+// builder's preview, nothing there)
+export const gardenAt = (origin) => fetch(`${origin}${BASE}/status.json`, { signal: AbortSignal.timeout(3000) })
+  .then(async (answer) => (answer.ok ? (await answer.json()).garden ?? null : null)).then((id) => (typeof id === "string" ? id : null), () => null);
+
+// Whether the garden at this origin is this app's own: one that answers and
+// names the same app. One that names none (an older Vibegarden) isn't known
+// to be, and is never opened as this app's
+export async function ownGardenAt(origin, dir = process.cwd()) {
+  if (!(await servesGarden(origin))) return false;
+  const { repo, app } = await appLocation(dir);
+  return (await gardenAt(origin)) === await gardenId(repo, app);
+}
 
 // server.port in a Vite config's text, or null: the port of the server
 // block itself, read past the blocks inside it (proxy: { … }, hmr: { … })
@@ -95,8 +110,8 @@ const NOT_PAGES = new Set([421, 426]);
 // home is missing, behind a sign-in or broken is still the app), and last a
 // port that says it serves no pages or says nothing; then the port the setup
 // names, the usual ports in order, the lowest
-async function rank(port, named) {
-  const answer = await fetch(`http://localhost:${port}/`, { redirect: "manual", signal: AbortSignal.timeout(HEALTH_MS) }).catch(() => null);
+async function rank(origin, port, named) {
+  const answer = await fetch(`${origin}/`, { redirect: "manual", signal: AbortSignal.timeout(HEALTH_MS) }).catch(() => null);
   const page = answer && answer.status < 400 && /html/.test(answer.headers.get("content-type") ?? "");
   await answer?.body?.cancel().catch(() => {});
   const usual = USUAL_PORTS.indexOf(port);
@@ -104,6 +119,25 @@ async function rank(port, named) {
 }
 const NO_ANSWER = 3;
 const before = (a, b) => { for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return a[i] - b[i]; return 0; };
+
+// Where a port of the app's own process is asked: localhost, the name the
+// person's browser uses, unless another process listens on the same port
+// too (one on 127.0.0.1, another on every interface: localhost may reach
+// either). Then the address the app's own listener is bound to; and for one
+// bound to every interface, the loopback address the other doesn't hold.
+// Where neither says, localhost
+export function originOf(port, own, servers) {
+  const mine = new Set(own.filter((s) => s.port === port).map((s) => s.pid));
+  const hosts = (list) => [...new Set(list.map((s) => s.host).filter(Boolean))];
+  const ours = hosts(own.filter((s) => s.port === port)), theirs = hosts((servers ?? []).filter((s) => s.port === port && !mine.has(s.pid)));
+  let name = "localhost";
+  if (theirs.length && ours.length) {
+    const exact = ours.filter((h) => h !== "*" && !theirs.includes(h));
+    if (exact.length) name = exact.includes("127.0.0.1") ? "127.0.0.1" : exact[0];
+    else if (ours.includes("*") && !theirs.includes("*")) name = ["127.0.0.1", "[::1]"].find((h) => !theirs.includes(h)) ?? name;
+  }
+  return `http://${name}:${port}`;
+}
 
 // The app's dev server when one answers, else null. First the server whose
 // process works in the app's folder, on whatever port it chose (the lab's
@@ -121,9 +155,9 @@ export async function runningApp(dir = process.cwd(), opts = {}) {
   const own = (servers ?? []).filter((s) => s.cwd && within(s.cwd, home) && s.pid !== process.pid && !isGarden(s.command));
   const ports = [...new Set(own.map((s) => s.port))];
   if (ports.length) {
-    const ranked = await Promise.all(ports.map(async (port) => ({ port, rank: await rank(port, named) })));
+    const ranked = await Promise.all(ports.map(async (port) => { const origin = originOf(port, own, servers); return { origin, rank: await rank(origin, port, named) }; }));
     ranked.sort((a, b) => before(a.rank, b.rank));
-    if (ranked[0].rank[0] < NO_ANSWER) return new URL(`http://localhost:${ranked[0].port}`);
+    if (ranked[0].rank[0] < NO_ANSWER) return new URL(ranked[0].origin);
   }
   const elsewhere = (port) => (servers ?? []).some((s) => s.port === port && (isGarden(s.command)
     || (s.cwd && s.cwd !== "/" && !within(s.cwd, home) && !isContainer(s.command))));
@@ -195,11 +229,15 @@ export async function startProxy({ dir = process.cwd(), url = null, at = null, p
   // looks for the app again and moves to where it answers now
   let address = null, closed = false, checking = false, everUp = false, down = false, misses = 0;
   const up = () => answers(hostOf(target), portOf(target));
+  // A garden that has the method hears it, with where the app is now
+  // (appGone, or appDown as one may name it; appBack)
+  const told = (...names) => { try { const heard = names.map((n) => host.garden?.[n]).find((f) => typeof f === "function"); if (heard) Promise.resolve(heard.call(host.garden, target.origin)).catch(() => {}); } catch {} };
   async function moved() {
     if (!follows) return false;
     const found = await Promise.resolve().then(() => running(appDir)).catch(() => null);
     if (closed || !found || found.origin === target.origin || portOf(found) === server.address()?.port) return false;
     target = found;
+    host.setApp(target.origin);
     try { await onTarget(target.origin); } catch {}
     if (address) say(`Your app, through the same address: ${address} → ${target.origin}`);
     return true;
@@ -211,8 +249,14 @@ export async function startProxy({ dir = process.cwd(), url = null, at = null, p
       let ok = await up();
       if (!ok && (down || !everUp) && await moved()) ok = await up();
       if (closed) return;
-      if (ok) { misses = 0; down = false; everUp = true; host.setNotice(null); }
-      else if (++misses >= MISSES || !everUp) { down = true; host.setNotice(downText(target)); }
+      // The garden is told at the moment the answer changes: it stops asking
+      // an app that is gone, and takes up what it left when the app is back
+      const was = down;
+      // Back is said at every answer: a garden that found the app gone by
+      // itself, sooner than three misses here, takes it up at once (it does
+      // nothing where it never thought the app down)
+      if (ok) { misses = 0; down = false; everUp = true; host.setNotice(null); told("appBack"); }
+      else if (++misses >= MISSES || !everUp) { down = true; host.setNotice(downText(target)); if (!was) told("appGone", "appDown"); }
     } finally { checking = false; }
   };
   try {
@@ -222,6 +266,7 @@ export async function startProxy({ dir = process.cwd(), url = null, at = null, p
     throw error;
   }
   host.watchFolder(dir);
+  host.setApp(target.origin);
   await check();
   const health = setInterval(check, healthMs);
   health.unref?.();

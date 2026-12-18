@@ -188,7 +188,7 @@ test("a page's changes and a before and after the host never answers each end: s
   assert.equal(await again.isDisabled(), false);
   // Again: it says a part, then nothing more, and ends the same way
   await again.click();
-  await said(page, ".changed-page > .changed-message", "Installing that version’s packages, then opening it. The first time can take a few minutes…");
+  await said(page, ".changed-page > .changed-message", "Installing that version’s packages, then opening it. This can take up to a minute and a half.");
   await said(page, ".changed-page > .changed-message", words);
   assert.equal(asked.visual, 2);
   assert.equal(await page.locator(".changed-page .changed-do").getByRole("button", { name: "Try again" }).count(), 1);
@@ -245,4 +245,161 @@ test("the picture pass keeps the journey it is on", () => {
   assert.deepEqual(taking({ role: "member", pages: ["a", "a", "b"], done: 2, total: 9, nos: 1 }), { role: "member", pages: ["a", "b"], done: 2, total: 9 });
   assert.deepEqual(taking({ page: "a", done: 3, total: 9 }), { role: null, pages: ["a"], done: 3, total: 9 }, "a host that names none");
   assert.equal(taking(null), null);
+});
+
+// ---------- What a real app showed (18 December 2026) ---------------------------------------------
+const DOT = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+const DOWN = "Your app isn't running at :6351";
+const hears = (page, message) => page.evaluate((message) => vibegardenTest.receive({ stage: null, notice: null, ...message }), message);
+
+test("with the app down an open page is its saved picture and says so: no live frame, no Edit page, and the frame goes on leaving the page", async (t) => {
+  const graph = sampleGraph();
+  for (const n of graph.nodes) if (n.path === "/pricing") n.evidence = [{ kind: "browser", url: "http://localhost:5175/pricing", screenshot: DOT }];
+  const live = { frame: "/frame", history: "/history", app: "http://localhost:6351" };
+  let frames = 0;
+  const { page, errors, base } = await host(t, () => renderHtml(graph, { testHooks: true, live }), ({ url, json }) => {
+    if (url.pathname === "/frame") { frames++; json({ port: 1, journeys: [{ name: "member", usable: true }, { name: "guest", usable: true }] }); return; }
+    if (url.pathname === "/history") json({ file: FILE, created: true, changes: CHANGES });
+  });
+  // The app's own frames: asked for, never answered here
+  const framed = [];
+  page.on("request", (r) => { if (/^http:\/\/\w+\.localhost:1\//.test(r.url())) framed.push(r.url()); });
+  await page.goto(`${base}/`);
+  await grown(page);
+  await page.evaluate(() => { location.hash = `#open=${encodeURIComponent(vibegardenTest.model.branches.find((b) => b.page.path === "/pricing").page.id)}`; });
+  await page.waitForFunction(() => document.querySelector(".app").dataset.mode === "replay");
+  // The address bar is the app's as the host has it now
+  assert.equal(await page.locator("#url").innerText(), "localhost:6351/pricing");
+  await page.locator("#view .live iframe").waitFor({ state: "attached", timeout: 5000 });
+  assert.equal(framed.length, 1);
+  assert.equal(await page.locator("#pointAsk").isVisible(), true);
+  const row = page.locator("#historyLive .story-live");
+  await row.waitFor({ timeout: 5000 });
+  assert.equal(await row.locator(".story-name").innerText(), "Live");
+
+  // The host says the app stopped answering
+  await hears(page, { notice: DOWN });
+  await until(page, async () => await page.locator("#view .live").count() === 0, "the live frame goes");
+  assert.equal(await page.locator("#view .app-down-note").innerText(), "Your app isn't running. This is the picture the garden saved.");
+  assert.equal(await page.locator("#view img").count(), 1, "the picture stays");
+  assert.equal(await page.locator("#pointAsk").isVisible(), false, "nothing to edit");
+  assert.equal(await page.locator("#liveMark").isVisible(), false);
+  assert.deepEqual([await row.locator(".story-name").innerText(), await row.locator(".story-title").innerText()], ["Saved picture", "Your app isn't running."]);
+  assert.doesNotMatch(await page.locator("#replay").innerText(), /as it is now|what you do here saves/);
+  // Drawn again while it is down: still no frame asked for
+  const was = [frames, framed.length];
+  await hears(page, { notice: DOWN, graph: { ...graph, generatedAt: "2026-12-18T10:00:00Z", firstCommitDate: "2026-11-19" } });
+  await page.waitForTimeout(300);
+  assert.deepEqual([frames, framed.length], was);
+
+  // Back, on another port: the address follows, and the frame is asked for again
+  await hears(page, { app: "http://localhost:6356" });
+  await until(page, async () => await page.locator("#url").innerText() === "localhost:6356/pricing", "the address bar has the new port");
+  await page.locator("#view .live iframe").waitFor({ state: "attached", timeout: 5000 });
+  assert.equal(await page.locator("#view .app-down-note").count(), 0);
+  assert.equal(await row.locator(".story-name").innerText(), "Live");
+  // Back on the tree the frame is let go of
+  await page.keyboard.press("Escape");
+  await page.waitForFunction(() => document.querySelector(".app").dataset.mode === "tree");
+  assert.equal(await page.locator(".live iframe").count(), 0);
+  assert.deepEqual(errors, []);
+});
+
+test("a garden that refuses the stream twice running is said to be out of touch at once, not after the silence", async (t) => {
+  // Nothing listens there
+  const gone = createServer();
+  await new Promise((done) => gone.listen(0, "127.0.0.1", done));
+  const port = gone.address().port;
+  await new Promise((done) => gone.close(done));
+  const live = { events: `http://127.0.0.1:${port}/events`, waits: { silent: 60000 } };
+  const { page, errors, base } = await host(t, () => renderHtml(sampleGraph(), { testHooks: true, live }), () => {});
+  await page.goto(`${base}/`);
+  await grown(page);
+  const started = Date.now();
+  for (let i = 0; i < 400 && !(await page.locator("#headLine").innerText()).includes(LOST); i++) await page.waitForTimeout(50);
+  assert.match(await page.locator("#headLine").innerText(), /Lost touch with the garden\. Trying again…/);
+  assert.ok(Date.now() - started < 20000, "well inside the silence it would have waited out");
+  assert.deepEqual(errors, []);
+});
+
+test("this browser's sign-in is not offered again for each page a visitor is stopped at, and with nothing here that looks like a session it is offered once", async (t) => {
+  for (const holds of [false, true]) {
+    let asked = 0;
+    const live = { take: { url: "/signin/", token: "tk", header: "x-vibegarden-take" }, mend: { url: "/mend/", token: "tok", header: "x-vibegarden-mend" } };
+    const graph = sampleGraph({ needs: { member: "none" } });
+    const { page, errors, base } = await host(t, () => renderHtml(graph, { testHooks: true, live }), ({ json }) => { asked++; json({ ok: true, took: false }); });
+    if (holds) await page.addInitScript(() => { try { localStorage.setItem("sb-app-auth-token", "t1"); } catch {} });
+    await page.goto(`${base}/`);
+    await grown(page);
+    await until(page, () => asked === 1, "offered on load");
+    // Visitor's pictures come in, one more page stopped at a sign-in each time
+    const open = graph.nodes.filter((n) => n.type === "page" && n.role === "guest" && n.status === "observed").slice(0, 6);
+    for (let i = 1; i <= open.length; i++) {
+      const stopped = new Set(open.slice(0, i).map((n) => n.id));
+      await hears(page, { graph: { ...graph, nodes: graph.nodes.map((n) => (stopped.has(n.id) ? { ...n, status: "blocked", reason: "Went to /login instead", evidence: [] } : n)) } });
+      await page.waitForTimeout(120);
+    }
+    await page.waitForTimeout(400);
+    assert.equal(asked, 1, holds ? "what it holds was judged by the pages there at the start" : "nothing here to offer a second time");
+    // The person's own ask is always made
+    await page.evaluate(() => vibegardenTest.borrowOffer({ use: true, again: true }));
+    await until(page, () => asked === 2, "asked when pressed");
+    assert.deepEqual(errors, []);
+    await page.close();
+  }
+});
+
+test("a journey that needs a sign-in: no word of a demo login before its turn, its stopped pictures said on an opened page with Try again, and its turn's set-up said in the footer", async (t) => {
+  const asked = [];
+  const live = { mend: { url: "/mend/", token: "tok", header: "x-vibegarden-mend" } };
+  const graph = sampleGraph({ needs: { member: "none" } });
+  const withMember = (more) => ({ ...graph, roles: graph.roles.map((r) => (r.name === "member" ? { ...r, ...more } : r)) });
+  // The first seconds: a demo login may be tried, and nothing says where Member's pictures are
+  const { page, errors, base } = await host(t, () => renderHtml(withMember({ demo: { state: "trying", opened: 0, of: 12 } }), { testHooks: true, live }), ({ url, body, json }) => { asked.push([url.pathname, body]); json({ ok: true }); });
+  await page.goto(`${base}/`);
+  await grown(page);
+  await page.evaluate(() => vibegardenTest.setRole("member"));
+  const tape = page.locator('.tape[data-role="member"]');
+  await tape.locator(".tape-go").waitFor({ timeout: 3000 });
+  assert.doesNotMatch(await tape.innerText(), /demo login/i);
+  // Its turn: the footer says what the garden is at before the first picture
+  await hears(page, { stage: "Taking pictures of Member’s pages… 0 of 12", picturing: { role: "member", pages: [], done: 0, total: 12 }, graph: withMember({ demo: { state: "trying", opened: 0, of: 12 }, filling: { state: "taking", done: 0, of: 12 } }) });
+  await until(page, async () => (await page.locator("#headLine").innerText()).startsWith("Making a demo login for Member…"), "the set-up is said");
+  await hears(page, { stage: "Taking pictures of Member’s pages… 3 of 12", picturing: { role: "member", pages: [], done: 3, total: 12 } });
+  await until(page, async () => (await page.locator("#headLine").innerText()).startsWith("Taking pictures of Member’s pages… 3 of 12"), "then the count");
+  // The separator is set in a face whose dot has a width
+  assert.doesNotMatch(await page.locator("#headLine .sep").first().evaluate((s) => getComputedStyle(s).fontFamily), /Overpass/);
+  assert.ok(await page.locator("#headLine .sep").first().evaluate((s) => { const r = document.createRange(); r.selectNodeContents(s); return r.getBoundingClientRect().width > 8; }), "the dot stands clear of the count");
+
+  // Stopped: an opened page of it says so, with Try again beside Sign in
+  await hears(page, { picturing: null, graph: withMember({ demo: { state: "trying", opened: 0, of: 12 }, filling: { state: "stopped", done: 0, of: 12, why: "It took too long, so the garden stopped." } }) });
+  await tape.locator(".fill-again").waitFor({ timeout: 3000 });
+  assert.doesNotMatch(await tape.innerText(), /Making a demo login/);
+  await page.locator('.pt[aria-label^="Team,"]').dispatchEvent("click");
+  await page.waitForFunction(() => document.querySelector(".app").dataset.mode === "replay");
+  assert.equal(await page.locator("#view .noshot .next").innerText(), "Next: Stopped: It took too long, so the garden stopped.");
+  assert.deepEqual(await page.locator("#view .noshot .mend-do button").evaluateAll((all) => all.map((b) => b.textContent)), ["Sign in", "Try again"]);
+  await page.locator("#view .noshot .mend-do").getByRole("button", { name: "Try again" }).click();
+  await until(page, () => asked.length === 1, "asked to start again");
+  assert.deepEqual(asked[0], ["/mend/retry", { role: "member" }]);
+  assert.deepEqual(errors, []);
+});
+
+test("a page's names are there at once, and the heading its picture showed is in the card under the pointer", async (t) => {
+  const graph = sampleGraph();
+  for (const n of graph.nodes) if (n.path === "/pricing") n.heading = "Plans for every team";
+  const { page, errors, base } = await host(t, () => renderHtml(graph, { testHooks: true }), () => {});
+  // Motion as a person has it: the tree takes a second and a half to grow
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await page.goto(`${base}/`);
+  await page.waitForFunction(() => document.querySelectorAll(".pt").length > 3);
+  const seen = await page.evaluate(() => [...document.querySelectorAll(".pt:not(.quiet):not([hidden])")].filter((b) => getComputedStyle(b).opacity === "1").length);
+  assert.ok(seen > 8, `names on the first paint, not after the tree has grown: ${seen}`);
+  await grown(page);
+  await page.waitForFunction(() => [...document.querySelectorAll(".pt")].every((b) => b.style.opacity === ""), null, { timeout: 8000 });
+  await page.waitForTimeout(400);
+  await page.locator('.pt[aria-label^="Pricing,"] .tag').hover();
+  await page.locator(".peek.on").waitFor({ timeout: 3000 });
+  assert.equal(await page.locator(".peek .peek-heading").innerText(), "Plans for every team");
+  assert.deepEqual(errors, []);
 });

@@ -1,6 +1,8 @@
 // ---------- Points: the pages, as buttons over the canvas -------------------------------------
 let pointsShown = false;
-// A fresh tree: every label waits for the tree to grow, then fades in
+// A fresh tree: every page's name is there at once, on the first paint, after
+// a reload and in another journey, to be read and pressed while the wood
+// grows up to it. Only a page new since the last tree fades in (syncPoints)
 function buildPoints() {
   pointsLayer.textContent = "";
   pointsShown = false;
@@ -10,7 +12,10 @@ function buildPoints() {
     n.el = makePoint(n.page.id);
     n.tagW = 0;
     fillPoint(n);
-    n.el.style.opacity = "0";
+    // Shown, and held so until the tree has grown, when showPoints lets go:
+    // only then is a label settled (sideOf), which is also what a test
+    // waiting for a grown tree looks for
+    n.el.style.opacity = "1";
     pointsLayer.append(n.el);
   }
   positionPoints();
@@ -27,9 +32,8 @@ function makePoint(id) {
   // label shows
   b.addEventListener("click", (e) => {
     e.stopPropagation();
-    // Behind the ask of a journey that needs a sign-in a name is there to be
-    // read: a press on it leads to the ask, which opens its pages (tape.js)
-    if (asked(role)) { tapeFocus(role); return; }
+    // In a journey that needs a sign-in too: the page opens pending, and its
+    // frame has what the journey's ask has to press (mendActions, mend.js)
     if (e.pointerType === "touch" && tapFirst(model.info.get(id))) return;
     choose(id);
   });
@@ -124,7 +128,12 @@ function showFresh() {
 function showPoints() {
   pointsShown = true;
   pointsLayer.classList.add("shown");
-  model.branches.forEach((n, i) => fadeInLabel(n.el, Math.min(i * 18, 400)));
+  // Any still held back (a page that came while the tree grew)
+  let late = 0;
+  for (const n of model.branches) {
+    if (n.el.style.opacity === "0") fadeInLabel(n.el, Math.min(late++ * 18, 400));
+    else n.el.style.opacity = "";
+  }
   labelPass();
 }
 // decide: false only moves the labels with their nodes, keeping where each

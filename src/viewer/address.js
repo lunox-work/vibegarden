@@ -4,6 +4,7 @@
 //   (no hash)            the initially selected journey
 //   #tree=<journey>      that journey's tree
 //   #open=<node id>      that page, open, in its own journey
+//   #open=<node id>&change=<change id>   that page before and after a change
 // A move the person makes (a page opened, back to the tree,
 // another journey) pushes a step onto the browser's history; one
 // the viewer makes by itself (a live snapshot took the open page away)
@@ -27,7 +28,9 @@ function addressOf() {
   // A page in no tree has an address to go Back from. It opens from Changes
   // alone, so a copy of it leads to the tree
   const open = mode === "replay" && (selected ?? (replay?.target.removed ? replay.target.id : null));
-  if (open) return `#open=${encodeURIComponent(open)}`;
+  // With the change it is open on, before and after, where a host makes
+  // those: a reload comes back to the comparison
+  if (open) return `#open=${encodeURIComponent(open)}${replay?.change && LIVE?.visual ? `&change=${encodeURIComponent(replay.change.id)}` : ""}`;
   if (graph.roles.length > 1 && role) return `#tree=${encodeURIComponent(role)}`;
   return "";
 }
@@ -54,11 +57,15 @@ function followAddress() {
   const h = location.hash;
   const m = /^#(open|tree)=(.+)$/.exec(h);
   if (!m && h) return;
-  let value = null;
-  if (m) try { value = decodeURIComponent(m[2]); } catch { return; }
+  let value = null, change = null;
+  if (m) try {
+    const at = m[1] === "open" ? m[2].lastIndexOf("&change=") : -1;
+    value = decodeURIComponent(at < 0 ? m[2] : m[2].slice(0, at));
+    if (at >= 0) change = decodeURIComponent(m[2].slice(at + "&change=".length)) || null;
+  } catch { return; }
   followingAddress = true;
   try {
-    hashTarget = m ? { kind: m[1], value } : null;
+    hashTarget = m ? { kind: m[1], value, change } : null;
     if (m) retryHashOpen();
     // No hash: the journey that was open on arrival.
     else {
@@ -92,7 +99,8 @@ function retryHashOpen() {
     if (!n) return;
     hashTarget = null;
     if (n.role && n.role !== role) setRole(n.role);
-    if (mode !== "replay" || selected !== n.id) choose(n.id);
+    const change = want.change && LIVE?.visual ? { id: want.change, path: n.path, role: n.role } : null;
+    if (mode !== "replay" || selected !== n.id || (replay?.change?.id ?? null) !== (change?.id ?? null)) choose(n.id, change ? { change } : {});
     return;
   }
   if (!graph.roles.some((r) => r.name === want.value)) return;

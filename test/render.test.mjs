@@ -1823,10 +1823,20 @@ test("a journey that needs a sign-in is taped: one Sign in for its whole tree, i
   assert.ok(names.length > 8, "the tree's pages are there");
   assert.deepEqual(names.filter(([label, said, off, hid]) => said !== label || off || hid), [], "each with its name from the code, there to be read");
   assert.ok(Number(await page.locator('.pt[aria-label^="Pricing,"] .tag').evaluate((tag) => getComputedStyle(tag).color.match(/[\d.]+/g)?.[3] ?? 1)) > 0, "in ink, not a grey bar");
-  // A press on a name opens nothing: it leads to the ask, which opens this journey's pages
+  // The ask stands clear of every name and node
+  assert.deepEqual(await page.evaluate(() => {
+    const ask = document.querySelector('.tape[data-role="member"] .tape-ask').getBoundingClientRect();
+    return [...document.querySelectorAll(".pt:not(.quiet):not([hidden]) .tag")].filter((tag) => { const r = tag.getBoundingClientRect(); return r.right > ask.left && r.left < ask.right && r.bottom > ask.top && r.top < ask.bottom; }).map((tag) => tag.firstChild.textContent);
+  }), [], "no name under it");
+  // A press on a name opens its page, pending, with what the ask has to press
   await page.locator('.pt[aria-label^="Pricing,"]').dispatchEvent("click");
-  assert.deepEqual(await page.evaluate(() => [document.querySelector(".app").dataset.mode, document.activeElement?.className]), ["tree", "copy mend-b primary tape-go"]);
-  await page.evaluate(() => document.activeElement.blur());
+  await page.waitForFunction(() => document.querySelector(".app").dataset.mode === "replay", null, { timeout: 3000 });
+  assert.equal(await page.locator("#replayPending").innerText(), "Pending, found in the code, never opened");
+  assert.deepEqual(await page.locator("#view .noshot .mend-do button").evaluateAll((all) => all.map((b) => b.textContent)), await page.locator('.tape[data-role="member"] .tape-ask button').evaluateAll((all) => all.map((b) => b.textContent)), "the same buttons");
+  await page.keyboard.press("Escape");
+  await page.waitForFunction(() => document.querySelector(".app").dataset.mode === "tree", null, { timeout: 3000 });
+  // Once the tree is back at its size
+  await page.waitForFunction(() => { const at = JSON.stringify(vibegardenTest.cam), still = window.camWas === at; window.camWas = at; return still && !document.querySelector(".app").hasAttribute("data-tree-moving"); }, null, { polling: 250, timeout: 5000 });
   // The tree still pans behind the ask
   const held = await page.evaluate(() => { const s = document.getElementById("stage").getBoundingClientRect(); return { x: s.left + 70, y: s.top + s.height * 0.3, cam: { ...vibegardenTest.cam } }; });
   await page.mouse.move(held.x, held.y);

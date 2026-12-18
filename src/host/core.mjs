@@ -23,7 +23,8 @@
 // the Web one (handleWeb, for the Next route) turn it into a response
 import { createReadStream, watch } from "node:fs";
 import { readFile, realpath, stat } from "node:fs/promises";
-import { extname, join, relative, sep } from "node:path";
+import { extname, join, relative, resolve, sep } from "node:path";
+import { createHash } from "node:crypto";
 import { unheard } from "../source-files.mjs";
 import { Readable, pipeline } from "node:stream";
 import { createGarden } from "../garden.mjs";
@@ -98,6 +99,15 @@ async function openMedia(out, decision, range) {
 // appLocation lives with the other paths
 export { appLocation } from "../suite-paths.mjs";
 
+// Which app a garden is of, in status.json as `garden`: a fingerprint of the
+// repository's folder and the app's place in it, never the path itself. A
+// command that finds a garden on its port tells its own app's from another's
+// by it (src/cli.mjs)
+export async function gardenId(repo, app = null) {
+  const at = resolve(repo), real = await realpath(at).catch(() => at);
+  return createHash("sha256").update(`${real}\0${app ?? ""}`).digest("hex").slice(0, 16);
+}
+
 
 export function createHost({
   repo, app = null, out, garden = null, batchMs = 50, beatMs = BEAT_MS,
@@ -134,9 +144,11 @@ export function createHost({
     scan: () => garden.state?.scan ?? null,
     push: () => tellCompared(),
     // Visitor's pictures are in: the other journeys' may still be taken
-    ready: () => !!garden.firstLeafed, log: logs.visual,
+    ready: () => !!garden.firstLeafed,
+    // A journey's pictures are being taken: the newest changes wait for them
+    busy: () => !!garden.picturing, log: logs.visual,
   }) : null;
-  const tellCompared = () => { for (const s of streams) s.write(`data: ${JSON.stringify({ stage: garden.stage, notice: said(), ...comparing() })}\n\n`); };
+  const tellCompared = () => { for (const s of streams) s.write(`data: ${JSON.stringify({ stage: garden.stage, notice: said(), ...appSaid(), ...comparing() })}\n\n`); };
   // Which comparisons the viewer may open (src/viewer/ready.js): what the
   // visual history has looked at so far (the newest changes of Visitor's
   // journey beforehand, see prefetch below, and whatever a person opened),
@@ -184,6 +196,11 @@ export function createHost({
   const agents = agentOptions && !preview ? createAgentActions({ repo, app, out, garden, ...agentOptions }) : null;
   const streams = new Set();
   let notice = preview ? PREVIEW_NOTICE : null;
+  // Where the app answers now, as its host says (setApp): on every message
+  // of the stream as `app`, so a page left open through a move to another
+  // port shows the new address. Left out while no host has said
+  let appNow = null;
+  const appSaid = () => (appNow ? { app: appNow } : {});
   // The garden's page when the app couldn't be read: why, and what tries again
   const pageFailed = () => (garden.failure ? `Vibegarden couldn't read the app: ${garden.failure.replace(/[.\s]+$/, "")}. Save a file in the app or reload this page to try again.` : TEXT.failed[1]);
   // The line every open page shows in its footer. A start that failed, with
@@ -191,7 +208,7 @@ export function createHost({
   // why nothing grew. It goes when a graph arrives
   const said = () => (!garden.graph && garden.failure ? pageFailed() : notice);
   // The line alone, to every open page: it keeps its tree
-  const tell = () => { for (const s of streams) s.write(`data: ${JSON.stringify({ stage: garden.stage, notice: said() })}\n\n`); };
+  const tell = () => { for (const s of streams) s.write(`data: ${JSON.stringify({ stage: garden.stage, notice: said(), ...appSaid() })}\n\n`); };
   // The garden is asked to start and never waited for: the page and the
   // stream answer at once (page, hello). A start that fails is said on
   // every open stream
@@ -392,7 +409,7 @@ export function createHost({
     return { changes };
   };
   const eventOf = (s, sent = null) => {
-    const rest = JSON.stringify({ seq: s.seq, stage: s.stage, notice: said(), picturing: s.picturing ?? null, ...changesFor(sent), ...(traffic ? { traffic } : {}), ...(dev ? { dev: dev.id } : {}), ...(mend?.state ? { mend: mend.state } : {}), ...(visual ? comparing() : {}), ...tokens(), ...timings() });
+    const rest = JSON.stringify({ seq: s.seq, stage: s.stage, notice: said(), ...appSaid(), picturing: s.picturing ?? null, ...changesFor(sent), ...(traffic ? { traffic } : {}), ...(dev ? { dev: dev.id } : {}), ...(mend?.state ? { mend: mend.state } : {}), ...(visual ? comparing() : {}), ...tokens(), ...timings() });
     // No graph yet (a start that failed says so with none): the line alone
     if (!s.graph || (sent && sent.has && sent.graph === s.graph)) return `data: ${rest}\n\n`;
     if (sent) { sent.has = true; sent.graph = s.graph; }
@@ -402,7 +419,7 @@ export function createHost({
   // snapshot comes only with a graph (subscribe), and a page drawn from the
   // shell is waiting to hear what the garden is doing: the stage, the
   // notice, and what a page left open through a restart needs anew
-  const hello = (sent = null) => `data: ${JSON.stringify({ stage: garden.stage ?? null, notice: said(), ...changesFor(sent), ...(traffic ? { traffic } : {}), ...(dev ? { dev: dev.id } : {}), ...tokens(), ...timings() })}\n\n`;
+  const hello = (sent = null) => `data: ${JSON.stringify({ stage: garden.stage ?? null, notice: said(), ...appSaid(), ...changesFor(sent), ...(traffic ? { traffic } : {}), ...(dev ? { dev: dev.id } : {}), ...tokens(), ...timings() })}\n\n`;
   // And every beatMs after, so a stream with nothing to say isn't taken for
   // one that has gone
   let beats = 0;
@@ -464,7 +481,7 @@ export function createHost({
     return shell;
   }
   const page = async () => renderHtml(await pageGraph(), {
-    traffic, live: { events: `${BASE}/events`, media: `${BASE}/media/`, ...(garden.pageHistories ? { history: `${BASE}/history` } : {}), ...(garden.changes ? { changes: garden.changes } : {}), ...(garden.changesPage ? { changesUrl: `${BASE}/changes` } : {}), ...(logic ? { logic: { url: `${BASE}/logic`, ...(logicEnabled() ? { token: logic.token } : {}) } } : {}), ...(visual ? { visual: { url: `${BASE}/visual`, token: visual.token, comparisons: comparisons() } } : {}), ...(frames ? { frame: `${BASE}/frame`, parts: `${BASE}/parts` } : {}), ...(agents ? { agents: { url: `${BASE}/agent`, token: agents.token } } : {}), ...(mend ? { mend: { url: `${BASE}/mend/`, token: mend.token, header: MEND_HEADER } } : {}), ...(take ? { take: { url: `${BASE}/signin/`, token: take.token, header: TAKE_HEADER, appPort: await appPort() } } : {}), ...(dev ? { dev: dev.id } : {}), ...(devTools ? { devTools: { url: `${BASE}/dev/`, token: devTools.token, header: DEV_HEADER } } : {}) },
+    traffic, live: { events: `${BASE}/events`, media: `${BASE}/media/`, ...appSaid(), ...(garden.pageHistories ? { history: `${BASE}/history` } : {}), ...(garden.changes ? { changes: garden.changes } : {}), ...(garden.changesPage ? { changesUrl: `${BASE}/changes` } : {}), ...(logic ? { logic: { url: `${BASE}/logic`, ...(logicEnabled() ? { token: logic.token } : {}) } } : {}), ...(visual ? { visual: { url: `${BASE}/visual`, token: visual.token, comparisons: comparisons() } } : {}), ...(frames ? { frame: `${BASE}/frame`, parts: `${BASE}/parts` } : {}), ...(agents ? { agents: { url: `${BASE}/agent`, token: agents.token } } : {}), ...(mend ? { mend: { url: `${BASE}/mend/`, token: mend.token, header: MEND_HEADER } } : {}), ...(take ? { take: { url: `${BASE}/signin/`, token: take.token, header: TAKE_HEADER, appPort: await appPort() } } : {}), ...(dev ? { dev: dev.id } : {}), ...(devTools ? { devTools: { url: `${BASE}/dev/`, token: devTools.token, header: DEV_HEADER } } : {}) },
   });
   // Answers at once, even while the garden is still growing
   // While a sign-in is wanted, where the bubble hands this browser's over:
@@ -474,8 +491,12 @@ export function createHost({
     const aim = take ? garden.borrowAim?.() : null;
     const also = take ? (garden.graph?.roles ?? []).filter((r) => r.borrowed && r.name !== aim?.who && garden.borrowAim?.(r.name)).map((r) => r.name) : [];
     const offer = (aim || also.length) && !(await borrowOff(repo).catch(() => false)) ? { url: `${BASE}/signin/`, header: TAKE_HEADER, token: take.token, ...(also.length ? { also } : {}) } : null;
-    return JSON.stringify(status({ graph: garden.graph, stage: garden.stage, signin: aim?.who ?? null, take: offer, seen: seen ? { url: `${BASE}/seen`, header: SEEN_HEADER, token: seen.token } : null }));
+    // Which app this garden is of (gardenId): never in a builder's preview,
+    // where no command on this machine asks
+    const of = preview ? {} : { garden: await (id ??= gardenId(repo, app)) };
+    return JSON.stringify({ ...status({ graph: garden.graph, stage: garden.stage, signin: aim?.who ?? null, take: offer, seen: seen ? { url: `${BASE}/seen`, header: SEEN_HEADER, token: seen.token } : null }), ...of });
   };
+  let id = null;
   const readBubble = () => readFile(new URL("../viewer/bubble.js", import.meta.url), "utf8").then((code) => code.replace("__VIBEGARDEN_FONT__", fontUrl()));
   const bubbleBody = () => (dev ? readBubble() : (bubbleScript ??= readBubble()));
   let bubbleScript = null;
@@ -736,6 +757,15 @@ export function createHost({
       if (text === notice) return;
       notice = text;
       // No graph: the page keeps its tree and changes only the line
+      tell();
+    },
+    // Where the app answers now (an origin), said by a host that knows: the
+    // proxy as it starts and each time it follows the app to another port,
+    // the Vite plugin once its server listens. Every open page hears it
+    setApp(origin) {
+      origin = origin ? String(origin) : null;
+      if (origin === appNow) return;
+      appNow = origin;
       tell();
     },
     // Everything is told to stop at once; the promise settles when the work
