@@ -45,6 +45,7 @@ import { createMend, MEND_HEADER } from "./mend.mjs";
 import { createTake, TAKE_HEADER, TAKE_MAX } from "./take.mjs";
 import { createSeen, SEEN_HEADER, SEEN_MAX } from "./seen.mjs";
 import { borrowOff, forgetSignins, savedRoles } from "../signin.mjs";
+import { LAST_WAYS, NO_LAST_WAYS, lastWays } from "../signin-ways.mjs";
 import { NO_SIGNIN_LOG, SIGNIN_LOG, appNames, createSigninLog, followSaved, signinReport } from "../signin-report.mjs";
 import { readAppProfile } from "../app-profile.mjs";
 import { resolveParts } from "../elements.mjs";
@@ -125,7 +126,9 @@ export function createHost({
   // says when it lets go of a copy of this browser's sign-in
   const signins = out && !preview ? createSigninLog({ file: join(out, SIGNIN_LOG), app: async () => appNames(await profileNow()) }) : NO_SIGNIN_LOG;
   const followSignins = out && !preview ? followSaved(signins, { busy: () => !!garden.picturing }) : null;
-  garden ??= createGarden({ repo, app, out, appUrl, timings: tooling, signinLog: signins, ...(preview ? { pictures: false, prompts: false, logic: false } : {}) });
+  // and the way that last opened each user's pages, tried first next time
+  const ways = out && !preview ? lastWays(join(out, LAST_WAYS)) : NO_LAST_WAYS;
+  garden ??= createGarden({ repo, app, out, appUrl, timings: tooling, signinLog: signins, lastWays: ways, ...(preview ? { pictures: false, prompts: false, logic: false } : {}) });
   // What the work after the tree does, for the Dev panel (work-log.mjs)
   const logs = tooling ? { visual: createWorkLog(), logic: createWorkLog() } : { visual: NO_LOG, logic: NO_LOG };
   if (followSignins) garden.subscribe((s) => followSignins(s.graph, garden.pictures ?? new Map()));
@@ -341,6 +344,7 @@ export function createHost({
     await mend?.forget();
     const n = await forgetSignins(repo);
     await signins.clear();
+    await ways.clear();
     followSignins?.clear();
     return n;
   }

@@ -55,6 +55,7 @@ import { COPY, COPY_INSIDE } from "./change-demo.mjs";
 import { DEMO_WAYS } from "./visual-history.mjs";
 import { borrowOff, browserIs, demoRoles, demoStopped, dropBorrowed, judgeBorrowed, savedRoles, sessionsDir, setDemo, stopDemo } from "./signin.mjs";
 import { NO_SIGNIN_LOG } from "./signin-report.mjs";
+import { LAST_WAYS, NO_LAST_WAYS, lastWays } from "./signin-ways.mjs";
 import { canCopy, inCopy, startCopy, sweepDemoCopies } from "./demo/copy.mjs";
 import { bossOf } from "./demo/account.mjs";
 import { withServer } from "./demo/open.mjs";
@@ -201,11 +202,15 @@ export function createGarden({
   // garden starts (judgeBorrowed in src/signin.mjs): another in tests. And
   // the sign-in log, which hears one let go (src/signin-report.mjs)
   judgeBorrowed: judgeKept = judgeBorrowed, signinLog = NO_SIGNIN_LOG,
+  // The way that last opened each user's pages as a demo login, kept beside
+  // the sign-in log (src/signin-ways.mjs): tried first next time
+  lastWays: lastWay = null,
   // At most this many pages pictured for each journey, and as many sketched
   // (the corpus, test/corpus/): unset, every page
   pictureLimit = null,
 } = {}) {
   repo = resolve(repo);
+  lastWay ??= out ? lastWays(join(out, LAST_WAYS)) : NO_LAST_WAYS;
   let scan = null, paths = null, settings = {}, settingProblems = [], changes = null, appName = null, icon = null;
   let firstCommitDate = null;
   // The pages whose code can't redirect: no wait before their picture
@@ -1137,6 +1142,8 @@ export function createGarden({
         const options = {
           baseUrl: at, targets, out, root: scan?.app ? [repo, join(repo, scan.app)] : repo, settings, sessions, borrowed: [...borrowedAs], routes: scan?.routes ?? [], redirects: scan?.redirects ?? [],
           demo, ways, journeys: graph.roles.map((r) => r.name), log: pages,
+          // A copy of the app has a short order of its own: nothing to remember
+          ...(at === baseUrl ? { lastWay } : {}),
           browser: () => browsers.get(), signal: stop.signal,
           stopped: () => !live() || stop.signal.aborted || outdated(),
           onTaking: ({ role, path, tab = role }) => {
