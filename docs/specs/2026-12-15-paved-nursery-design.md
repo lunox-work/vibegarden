@@ -11,7 +11,7 @@ Since then: a resting sapling is a small seedling with a short green stem and tw
 
 Since then (18 December): the grown saplings stand in a fenced grid of cells, not a row: see [the fenced plot](2026-12-18-fenced-plot-design.md).
 
-Since then (18 December): the main tree no longer recedes but burrows into the lawn where it stands, the seedlings sink and the young trees push up out of their cells, each with soil thrown up; the move takes 1.1 s: see [the burrow](2026-12-18-burrow-design.md).
+Since then (18 December): the main tree no longer recedes but burrows into the lawn where it stands, the seedlings sink and the young trees push up out of their cells, each with soil thrown up; the move takes 1.3 s: see [the burrow](2026-12-18-burrow-design.md).
 
 Since then: opening a plot contracts the lawn around it. The main tree, people and other plots recede towards the back of the lawn. The selected soil rounds out as it turns, taking the furrows and seedling roots with it. Clicking outside the soil returns to the garden.
 
