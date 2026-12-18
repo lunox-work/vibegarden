@@ -406,7 +406,7 @@ const devHistory = () => DEV_HISTORY.map(({ id, label, what, none }) => {
 });
 
 // ---- lunox: the app, its users, and how the garden got in as each
-const DEV_WAYS = { saved: "saved sign-in", browser: "this browser's sign-in", window: "sign-in window", demo: "demo login" };
+const DEV_WAYS = { saved: "saved sign-in", dev: "dev sign-in", browser: "this browser's sign-in", window: "sign-in window", demo: "demo login" };
 const DEV_STATES = { in: "in", no: "no", demo: "demo", off: "off" };
 const devPages = (u) => (u.pages.demo && !u.pages.opened ? `${u.pages.demo} of ${u.pages.all} by demo login` : `${u.pages.opened} of ${u.pages.all} pages${u.pages.demo ? `, ${u.pages.demo} by demo login` : ""}`);
 // Pages seen, as a fraction: 18/22, with a demo login's marked
@@ -482,6 +482,21 @@ function devUser(u) {
   li.append(body);
   return li;
 }
+// Each user's dev sign-in, by name only (a path without its query, a
+// cookie's name), the door the code shows, and, for those with none, the
+// setting to copy, or for an app with no door what to ask a coding agent
+function devSignins(d) {
+  if (!d) return null;
+  const box = devBlock("dev sign-in"), list = el("dl", "dev-facts dev-signins");
+  if (d.door) { const value = el("dd", "", d.door.names); value.title = d.door.where.join(", "); list.append(el("dt", "", "in the code"), value); }
+  for (const u of d.users) list.append(el("dt", "", u.name), el("dd", u.set ? "" : "unknown", u.set ? (u.set.way === "open" ? `opens ${u.set.at}` : `cookie ${u.set.at}`) : "none set"));
+  for (const who of d.stray) list.append(el("dt", "", who), el("dd", "unknown", "set, but no such user is drawn"));
+  box.append(list);
+  const say = (lead, text) => { const p = el("p", "dev-user-pages-said"); p.append(el("b", "", lead), document.createTextNode(` ${text}`)); box.append(p); };
+  if (d.prompt) say("no door in the code: ask your coding agent", d.prompt);
+  if (d.copy) say("in .vibegarden/tests.json", d.copy);
+  return box;
+}
 function devLunox() {
   const said = dev.app;
   if (!said) return [el("p", "dev-dim", "Asking the host…")];
@@ -490,7 +505,7 @@ function devLunox() {
   const users = devBlock("users"), list = el("ul", "dev-users");
   list.append(...said.users.map(devUser));
   users.append(list);
-  return [users, devFacts(said.profile), devPeople(said.profile.people)].filter(Boolean);
+  return [users, devSignins(said.dev), devFacts(said.profile), devPeople(said.profile.people)].filter(Boolean);
 }
 const DEV_VIEWS = { tree: devTree, history: devHistory, lunox: devLunox };
 const devTabRuns = (id) => (id === "lunox" ? false : id === "tree" ? devRunning(dev.timeline) : DEV_HISTORY.some((part) => devWorking(dev.work?.[part.id])));

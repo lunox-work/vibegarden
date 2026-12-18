@@ -47,6 +47,7 @@ import { createSeen, SEEN_HEADER, SEEN_MAX } from "./seen.mjs";
 import { borrowOff, forgetSignins, savedRoles } from "../signin.mjs";
 import { NO_SIGNIN_LOG, SIGNIN_LOG, appNames, createSigninLog, followSaved, signinReport } from "../signin-report.mjs";
 import { readAppProfile } from "../app-profile.mjs";
+import { devSigninReport } from "../dev-signin.mjs";
 import { resolveParts } from "../elements.mjs";
 
 export const BASE = "/vibegarden";
@@ -324,7 +325,9 @@ export function createHost({
     if (!reading) return { status: "Reading the code…" };
     const profile = await reading;
     const address = await garden.appAddress?.(), frame = address && frames ? await frames.journeys(address) : [];
-    return { profile, users: signinReport({
+    // Each user's dev sign-in, by name only, and what to set where none is
+    const dev = devSigninReport({ profile, settings: garden.state?.settings ?? {}, graph });
+    return { profile, dev, users: signinReport({
       graph, pictures: garden.pictures, log: signins.view(), plan: await garden.standIn?.() ?? null, sketching: process.env.VIBEGARDEN_SKETCH !== "0",
       usable: Object.fromEntries(frame.map((j) => [j.name, j.usable])),
     }) };

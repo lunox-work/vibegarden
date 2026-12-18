@@ -1,7 +1,8 @@
 # The lunox tab: what the app is, who uses it, and how the garden got in
 
-Status: phases 1, 2, 3 and 5 built 17 December 2026 (unreleased), with the **auth** reset. Phase 4 (the app's own dev sign-in) and `people` in settings are not built.
+Status: phases 1, 2, 3 and 5 built 17 December 2026 (unreleased), with the **auth** reset; phase 4 (the app's own dev sign-in) built 18 December 2026. `people` in settings is not built.
 Since then: the tab lost its **Next** part and everything to copy or run: it shows what the person building the app sees, and they may not know a command line. The stand-in on the server runs by itself, adapted to the app's sign-in and database, with no setting (section 5, As built). It is now one of the ways of the [demo login](2026-12-17-demo-login-design.md), which is what people see: the person chooses to show a tree with it, and the tab says what each user's demo login opened and how. Where this spec says sketch, read a page opened with a demo login.
+Since then: phase 4 is built as `devSignin` in settings, keyed by the journey's name (`"member"`, `"admin"`), not on a `people` entry, and read from `tests.json` alone. It is tried after a saved sign-in, judged as this browser's sign-in is, saved with its own mark and logged with way `dev`; one that doesn't get in isn't tried again until its setting changes. The tab names each user's by path or cookie name alone, the door the code shows and, where none is set, the setting to copy, or for an app with no door the words for a coding agent: the one thing to copy the tab holds, against decision 4 ([a sign-in that holds](2026-12-18-sign-in-that-holds-design.md#d3-the-app-signs-in-by-itself), D3).
 Since then: the log of section 6 is on with or without the dev tools wherever there is an output folder, and each finished try is also a line of `<out>/signin/log.jsonl`, which **auth** and **all** remove ([a sign-in that holds](2026-12-18-sign-in-that-holds-design.md#b-a-record), B). The marked-value search of section 8 runs over that file too. The tab still reads the ring.
 
 The tree, its pictures, the live frame and the history all depend on who the garden is signed in as. When a sign-in fails, they go bare and don't say why. This happens most in apps that check the sign-in on their server.
@@ -204,7 +205,7 @@ Each can be shipped alone.
 1. **See it.** Built. `app-profile.mjs`, the sign-in log with its reasons, the tab. Nothing about signing in changes.
 2. **Fix what is simply wrong.** Built. The frame's first page (send the saved cookies with the first request, and set them on a redirect too); one shared list of sign-in addresses and gate words; Member from the sign-in library found; Auth.js's session endpoint; a renewed cookie kept; dropped reads named on the page's row. Gaps 2, 3, 7 to 10.
 3. **Personas.** Built, but for `people` in settings. Journeys from guards, `people` in settings, "who it is" after a sign-in, one sign-in kept for each. Gaps 4, 6.
-4. **Dev sign-in.** Not built: it needs a setting written by hand. The setting, the rule change, the prompt for an app without one. Gap 1 for evidence.
+4. **Dev sign-in.** Built 18 December 2026: the setting, the rule change, the prompt for an app without one, in the tab. Gap 1 for evidence.
 5. **Server stand-in.** Built for Vite (SvelteKit among them) and Next.js 15 and 16, with both bundlers, and all the libraries named above. Gap 1 for sketches.
 
 ## 8. Tests
