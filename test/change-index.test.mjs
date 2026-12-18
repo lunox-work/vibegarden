@@ -54,7 +54,8 @@ test("the newest changes are compared before they are opened, the same each time
     const api = garden(out);
     await api.prefetch({ graph, changes: [entry], role: "guest", full: true });
     assert.equal(api.comparisons.going, false);
-    assert.deepEqual(await readdir(join(out, "worktrees")), []);
+    // Each version's own copy gone; a warm one runs until the garden closes
+    assert.deepEqual((await readdir(join(out, "worktrees"))).filter((name) => !name.startsWith("warm-")), []);
     assert.ok(!existsSync(join(out, "compare", "index.lock")), "the lock is given back");
   }
   // The Dev panel hears of it, each version with its pages, and every row ended

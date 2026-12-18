@@ -40,7 +40,7 @@ import { changesBetween, inOneLine } from "./change-match.mjs";
 import { createPackages } from "./change-packages.mjs";
 import { createRules } from "./change-code.mjs";
 import { pinsOf } from "./change-pins.mjs";
-import { clearPrepared, comparisonVersions, setupPrint, sweepCopies, withChangeCopy } from "./change-copy.mjs";
+import { NOT_WARM, clearPrepared, comparisonVersions, createWarmCopies, setupPrint, sweepCopies, withChangeCopy } from "./change-copy.mjs";
 import { createVersionFiles } from "./change-files.mjs";
 import { createFit } from "./change-fit.mjs";
 import { createOutside } from "./change-outside.mjs";
@@ -153,6 +153,9 @@ export function createVisualHistory({ history, soFar = () => null, find = async 
   // The folders versions the person opens run in: lowest free first, so the
   // packages Vite prepared in one serve the next (change-copy.mjs)
   const places = new Set();
+  // Copies of the app kept running and switched from version to version: a
+  // version starts in one where it can, else in a folder of its own
+  let warm = createWarmCopies({ repo, app, out, packages });
   const placeOf = () => { let n = 0; while (places.has(n)) n++; places.add(n); return n; };
   // Comparisons the person opened that stopped at a sign-in
   const asked = new Map();
@@ -347,7 +350,10 @@ export function createVisualHistory({ history, soFar = () => null, find = async 
       const row = under.row(`version ${versionName(start.version)}`, { detail: start.job.title });
       let next = start, came = 0, missed = 0;
       try {
-        await withChangeCopy({ repo, app, out, signal: stop, version: start.version, packages, lane: `opened${place}`, furnish: copied(start) ? furnishWith(start.job.journeys) : null, row, first: start.job.address }, async (url, folder, framework, furnished, { loose = false } = {}) => {
+        const cold = (run) => withChangeCopy({ repo, app, out, signal: stop, version: start.version, packages, lane: `opened${place}`, furnish: copied(start) ? furnishWith(start.job.journeys) : null, row, first: start.job.address }, run);
+        const inWarm = (run) => (copied(start) ? cold(run) : warm.with({ version: start.version, signal: stop, row, first: start.job.address }, run)
+          .catch((error) => { if (error !== NOT_WARM) throw error; return cold(run); }));
+        await inWarm(async (url, folder, framework, furnished, { loose = false } = {}) => {
           row.phase("its pages", "rows");
           const version = versionAt(url, folder, framework, furnished);
           await allEnded(Array.from({ length: Math.min(TABS, queue.length + 1) }, async () => {
@@ -720,6 +726,25 @@ export function createVisualHistory({ history, soFar = () => null, find = async 
     planned.clear();
     say();
   }
+  // Copies of the app started at the two sides of the newest change (ids,
+  // newest first) that has them, before any comparison is asked for: one
+  // opened then takes the time its pages take
+  let warming = null;
+  function warmUp(ids) {
+    if (warming || closed || !ids?.length) return warming;
+    warming = (async () => {
+      for (const id of ids.slice(0, 3)) {
+        const change = await listedOf(id).catch(() => null);
+        if (!change?.recipe) continue;
+        const sides = Object.values(await comparisonVersions(repo, change.recipe)).filter((v) => v?.rev);
+        if (!sides.length) continue;
+        // One whose packages couldn't be had: the next
+        const ran = await Promise.all(sides.map((v) => warm.ready(v, signal).catch(() => false)));
+        if (ran.every(Boolean)) return;
+      }
+    })().catch(() => {});
+    return warming;
+  }
   // Changes finished with: every journey has looked, or there is nothing to compare
   const finished = new Set();
   const finish = (id) => { finished.add(id); planned.delete(id); };
@@ -886,8 +911,8 @@ export function createVisualHistory({ history, soFar = () => null, find = async 
   // in it: the comparisons under way stop first, their servers ended. Those
   // made beforehand are asked for again by whoever cleared
   async function clearWith(clear) {
-    let done;
-    clearing = new Promise((free) => { done = free; });
+    let freed;
+    clearing = new Promise((free) => { freed = free; });
     try {
       controller.abort();
       pending.clear();
@@ -895,6 +920,9 @@ export function createVisualHistory({ history, soFar = () => null, find = async 
       wanted = null;
       while (fetching || reopened || answering.size) await Promise.allSettled([fetching, reopened, ...answering]);
       wanted = null;
+      await warm.close();
+      warm = createWarmCopies({ repo, app, out, packages });
+      warming = null;
       return await clear();
     } finally {
       // Nothing remembered outlives it
@@ -906,7 +934,7 @@ export function createVisualHistory({ history, soFar = () => null, find = async 
       await store.load({ again: true });
       if (!closed) ({ signal } = controller = new AbortController());
       clearing = null;
-      done();
+      freed();
       if (!closed) say();
     }
   }
@@ -926,7 +954,7 @@ export function createVisualHistory({ history, soFar = () => null, find = async 
   let closing = null;
 
   return {
-    token, signedIn, prefetch, plan, widen, onlyAsOpened, clearWith,
+    token, signedIn, prefetch, plan, widen, onlyAsOpened, warmUp, clearWith,
     // The comparisons being opened again after a sign-in, or null: { done, total, opened, waiting }
     get state() { return reopening; },
     // What has been found of each comparison looked at (pages, why, words,
@@ -948,6 +976,7 @@ export function createVisualHistory({ history, soFar = () => null, find = async 
         for (const go of asking.splice(0)) go();
         while (fetching || reopened || answering.size) await Promise.allSettled([fetching, reopened, ...answering]);
         await unlock();
+        await warm.close();
         await packages?.clear().catch(() => {});
       })();
       return closing;

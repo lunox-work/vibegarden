@@ -1,14 +1,15 @@
 // One version of an app started from its own worktree (src/change-copy.mjs):
 // when its dev server counts as started, what is kept of it for the next try,
-// and what is said of one that can't run. Its "next" and "vite" are small
-// servers: no dependency is installed
+// and what is said of one that can't run; and warm copies, switched from
+// version to version. Its "next" and "vite" are small servers: no
+// dependency is installed
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { chmod, readdir } from "node:fs/promises";
+import { chmod, readFile, readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
 import { whyNot } from "../src/change-capture.mjs";
-import { NEVER_BUILT, NEVER_STARTED, NO_APP_FOLDER, NO_FILES, NO_VERSIONS, STOPPED, comparisonVersions, firstError, withChangeCopy } from "../src/change-copy.mjs";
+import { NEVER_BUILT, NEVER_STARTED, NOT_WARM, NO_APP_FOLDER, NO_FILES, NO_VERSIONS, STOPPED, comparisonVersions, createWarmCopies, firstError, withChangeCopy } from "../src/change-copy.mjs";
 import { NO_DEV, OTHER_PACKAGES } from "../src/change-fit.mjs";
 import { tempFolder } from "./fixtures/folder.mjs";
 
@@ -113,4 +114,73 @@ test("a version that can't be run says so in plain words, with what follows", as
   assert.deepEqual(await comparisonVersions(repo, {}), { before: { reason: NO_VERSIONS }, after: { reason: NO_VERSIONS } });
   assert.deepEqual((await comparisonVersions(repo, { commit: git("rev-parse", "HEAD") })).before, { reason: "There was no earlier commit.", first: true });
   for (const sentence of [NO_DEV, OTHER_PACKAGES, NO_FILES, NO_APP_FOLDER, NO_VERSIONS, STOPPED, NEVER_STARTED, NEVER_BUILT]) assert.doesNotMatch(sentence, /revision|dependenc|lockfile|command/i);
+});
+
+// A Vite of its own: serves each file of the folder it runs in as it is now,
+// "/" as page.txt, and notes every start in STARTS
+const VITE = `#!/usr/bin/env node
+const { createServer } = require("node:http"), { appendFileSync, readFileSync } = require("node:fs");
+const port = Number(process.argv[process.argv.indexOf("--port") + 1]);
+if (process.env.STARTS) appendFileSync(process.env.STARTS, process.cwd() + "\\n");
+createServer((req, res) => {
+  try { res.end(readFileSync(req.url === "/" ? "page.txt" : "." + req.url.split("?")[0], "utf8")); } catch { res.writeHead(404); res.end(); }
+}).listen(port, "127.0.0.1");
+`;
+async function viteApp(t) {
+  const repo = await tempFolder(t, "warm", { "package.json": { scripts: { dev: "vite" } }, ".gitignore": "node_modules\n", "page.txt": "one", "src/main.js": "one", "node_modules/vite/bin/vite.js": VITE, "node_modules/.bin/vite": VITE });
+  await chmod(join(repo, "node_modules/.bin/vite"), 0o755);
+  const git = (...args) => execFileSync("git", ["-C", repo, "-c", "user.name=T", "-c", "user.email=t@example.test", "-c", "commit.gpgsign=false", ...args], { encoding: "utf8" }).trim();
+  git("init", "-q"); git("add", "."); git("commit", "-qm", "One");
+  const commit = async (files, message) => {
+    for (const [path, text] of Object.entries(files)) await writeFile(join(repo, path), text);
+    git("add", "."); git("commit", "-qm", message);
+    return { rev: git("rev-parse", "HEAD") };
+  };
+  const out = await tempFolder(t, "warm-out", {});
+  const starts = join(out, "starts.txt");
+  const warm = createWarmCopies({ repo, out, lanes: 1 });
+  t.after(() => warm.close());
+  const open = (version, path = "/") => withEnv({ STARTS: starts }, () => warm.with({ version, signal: new AbortController().signal }, async (url) => (await fetch(new URL(path, url))).text()));
+  const started = async () => (await readFile(starts, "utf8").catch(() => "")).split("\n").filter(Boolean).length;
+  return { repo, out, warm, git, commit, open, started, first: { rev: git("rev-parse", "HEAD") } };
+}
+
+test("a warm copy shows one version after another from one start, each as its own files", async (t) => {
+  const { warm, commit, open, started, first, out } = await viteApp(t);
+  const second = await commit({ "page.txt": "two", "src/main.js": "two" }, "Two");
+  assert.equal(await open(first), "one");
+  assert.equal(await open(second), "two");
+  assert.equal(await open(second, "/src/main.js"), "two", "the dev server has seen the changed source");
+  assert.equal(await open(first), "one", "and back");
+  assert.equal(await started(), 1, "started once");
+  assert.equal(warm.lanes, 1);
+  // Gone with the garden
+  await warm.close();
+  assert.deepEqual(await readdir(join(out, "worktrees")), []);
+});
+
+test("a warm copy starts its dev server again where a version changes what it reads as it starts", async (t) => {
+  const { commit, open, started, first } = await viteApp(t);
+  const configured = await commit({ "vite.config.js": "export default {}", "page.txt": "three" }, "Config");
+  assert.equal(await open(first), "one");
+  assert.equal(await open(configured), "three");
+  assert.equal(await started(), 2);
+});
+
+test("a version a warm copy can't show is left to a copy of its own: another framework, other packages, every copy busy", async (t) => {
+  const { warm, commit, open, first, git } = await viteApp(t);
+  // Other packages, with none to install them from: as a version's own copy says
+  const locked = await commit({ "package-lock.json": "{}" }, "Lock");
+  git("rm", "-q", "package-lock.json"); git("commit", "-qm", "Unlock");
+  await assert.rejects(open(locked), { message: OTHER_PACKAGES });
+  // Next
+  const next = await commit({ "package.json": JSON.stringify({ scripts: { dev: "next dev" }, dependencies: { next: "16" } }) }, "Next");
+  await assert.rejects(open(next), (error) => error === NOT_WARM);
+  // One copy, busy: the other version doesn't wait for it
+  let free;
+  const held = warm.with({ version: first, signal: new AbortController().signal }, () => new Promise((done) => { free = done; }));
+  while (!free) await new Promise((done) => setTimeout(done, 20));
+  await assert.rejects(open(first), (error) => error === NOT_WARM);
+  free();
+  await held;
 });

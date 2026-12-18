@@ -67,5 +67,7 @@ export async function site(t, before, after, options = () => ({})) {
   const graph = { nodes: [], roles: [{ name: "guest" }, { name: "member" }] };
   // As the person opens it: the comparison is made then
   const open = async (path, role) => (await api.compare({ header: api.token, search: new URLSearchParams({ id: "c", path, role }), graph })).body;
-  return { open, api, repo, out, entry, left: () => readdir(join(out, "worktrees")) };
+  // left: the copies each version had; a warm copy (warm-) runs until the garden closes
+  return { open, api, repo, out, entry,
+    left: async () => (await readdir(join(out, "worktrees"))).filter((name) => !name.startsWith("warm-")) };
 }
