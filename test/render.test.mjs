@@ -1069,7 +1069,7 @@ test("saplings are grouped by kind: sign-in pages together, legal ones together,
   assert.deepEqual(errors, []);
 });
 
-test("saplings stand on a paved bed round the trunk, a stone for each kind; a click on one turns it to the front, grows its saplings and labels them; Esc, f, a wheel and the trail go back", async (t) => {
+test("saplings stand on a paved bed round the trunk, a stone for each kind; a click on one turns it to the front, grows its saplings in a fenced grid and labels them; Esc, f, a wheel and the trail go back", async (t) => {
   const { page, errors } = await newPage(t);
   await page.setContent(renderHtml(withNursery(sampleGraph({ roles: ["member", "owner"] })), { testHooks: true }));
   await grown(page);
@@ -1142,7 +1142,9 @@ test("saplings stand on a paved bed round the trunk, a stone for each kind; a cl
       shown: document.getElementById("points").classList.contains("shown"),
       label: document.getElementById("tree").getAttribute("aria-label"),
       trail: [document.querySelector("#trail .crumb-person").textContent, document.querySelector("#trail select").selectedOptions[0].textContent, document.querySelector("#trail [aria-current]").textContent],
-      apart: mine.every((a) => mine.every((b) => a === b || a.lie.box.x1 <= b.lie.box.x0 || b.lie.box.x1 <= a.lie.box.x0)),
+      apart: mine.every((a) => mine.every((b) => a === b || a.lie.box.x1 <= b.lie.box.x0 || b.lie.box.x1 <= a.lie.box.x0 || a.lie.box.y1 <= b.lie.box.y0 || b.lie.box.y1 <= a.lie.box.y0)),
+      grid: [o.grid.cols, o.grid.rows, o.grid.cells.map((c) => [c.r, c.c, c.path])],
+      fenced: o.grid.sides.fences.length === 6 && o.grid.sides.joins.length === 1,
       clearAround,
       hasGrass,
       peopleHidden: getComputedStyle(document.getElementById("signs")).display === "none",
@@ -1153,7 +1155,9 @@ test("saplings stand on a paved bed round the trunk, a stone for each kind; a cl
   assert.ok(open.lens, "the lens turned with it");
   assert.ok(open.grown, "its saplings grown");
   assert.ok(open.others, "the rest stay small");
-  assert.ok(open.apart, "side by side, none over another");
+  assert.ok(open.apart, "in their cells, none over another");
+  assert.deepEqual(open.grid, [2, 1, [[0, 0, "/cookies"], [0, 1, "/privacy"]]], "a cell for each, in the order they stood on the stone");
+  assert.ok(open.fenced, "a fence round the cells and stepping stones between them");
   assert.ok(open.clearAround && open.peopleHidden, "the open plot appears without the surrounding garden");
   assert.ok(open.hasGrass, "grass surrounds the open plot on all sides");
   assert.ok(open.onOpenPlot, "the expanded plot reaches every tree and takes the pointer there");
