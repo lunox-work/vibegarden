@@ -343,7 +343,9 @@ function bedHit(sx, sy) {
   const r = Math.hypot(w.x, w.y / ISO), a = Math.atan2(w.x, -w.y / ISO) + bedA;
   for (const ring of model.bed.rings) {
     if (r < ring.r0 || r > ring.r1) continue;
-    for (const st of ring.stones) if (st.key && wrapAngle(a - st.a0) >= -1e-6 && wrapAngle(a - st.a0) <= st.a1 - st.a0) return st.key;
+    // Measured from the stone's start over a whole turn: a stone may take
+    // more than half its ring, which a turn either way of it would cut short
+    for (const st of ring.stones) if (st.key && (((a - st.a0) % TAU) + TAU) % TAU <= st.a1 - st.a0 + 1e-6) return st.key;
   }
   return null;
 }
