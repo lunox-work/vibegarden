@@ -1,7 +1,8 @@
 // Packages only some commands need, kept out of vibegarden's dependencies so
 // `npx vibegarden` fetches two packages instead of 166: Playwright for the
 // browser run and sign-in, the MCP client for Lovable and Replit, the SQL reader
-// for a change's database migrations. Each loads
+// for a change's database migrations, PGlite for a copy of the app's own
+// database (src/demo/database.mjs). Each loads
 // from wherever vibegarden resolves its own packages (this repository's
 // devDependencies, an app that has it installed), else from
 // ~/.vibegarden/.runtime, where the first command that needs it installs it
@@ -20,6 +21,9 @@ export const OPTIONAL = {
   playwright: { range: "^1.57.0", label: "Playwright", why: "for the browser run" },
   "@modelcontextprotocol/sdk": { range: "^1.32.2", label: "the MCP client", why: "to reach Lovable and Replit" },
   "libpg-query": { range: "^18.3.0", label: "the SQL reader", why: "to read database migrations" },
+  // Pinned: the socket server asks for this very PGlite, and is loaded first
+  "@electric-sql/pglite-socket": { range: "0.3.4", label: "PGlite", why: "for a copy of the app’s database" },
+  "@electric-sql/pglite": { range: "0.6.3", label: "PGlite", why: "for a copy of the app’s database" },
 };
 
 // The dot keeps it apart from output folders, which are ~/.vibegarden/<repo>
@@ -72,15 +76,16 @@ export const stillInstalling = (seconds) => `Still installing… ${seconds} s`;
 // Runs a command and resolves with its exit code and the end of its output.
 // One still running after timeoutMs is stopped and resolves with timedOut
 // (null: never stopped);
-// still(seconds) is called every STILL_EVERY_MS while it runs
-export function runQuietly(command, args, { cwd, timeoutMs = INSTALL_TIMEOUT_MS, still = null, everyMs = STILL_EVERY_MS } = {}) {
+// still(seconds) is called every STILL_EVERY_MS while it runs. env: the
+// environment it runs with, else this process's
+export function runQuietly(command, args, { cwd, env = undefined, timeoutMs = INSTALL_TIMEOUT_MS, still = null, everyMs = STILL_EVERY_MS } = {}) {
   return new Promise((done) => {
     let tail = "", timedOut = false, finished = false;
     const keep = (chunk) => { tail = (tail + chunk).slice(-4000); };
     // Windows finds npm.cmd, pnpm.cmd and the like only through a shell, which
     // reads ^ and other characters as its own: each argument goes in quotes
     const shell = process.platform === "win32" && !/[\\/]/.test(command);
-    const child = spawn(command, shell ? args.map(windowsQuote) : args, { cwd, stdio: ["ignore", "pipe", "pipe"], shell });
+    const child = spawn(command, shell ? args.map(windowsQuote) : args, { cwd, env, stdio: ["ignore", "pipe", "pipe"], shell });
     const started = Date.now();
     const ticking = still ? setInterval(() => still(Math.round((Date.now() - started) / 1000)), everyMs) : null;
     const timer = timeoutMs == null ? null : setTimeout(() => { timedOut = true; child.kill(); }, timeoutMs);

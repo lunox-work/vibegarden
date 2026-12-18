@@ -145,6 +145,8 @@ export function createHost({
     },
     // And, before that one, the ways its demo login opens pages
     ways: (who, path) => garden.demoWaysFor?.(who, path) ?? DEMO_WAYS,
+    // The signed-in journeys compared beforehand too: asked for a copy
+    signedInAhead: () => garden.comparedAhead?.() ?? [],
     reads: () => garden.state?.settings?.reads ?? [],
     scan: () => garden.state?.scan ?? null,
     push: () => tellCompared(),
@@ -257,8 +259,10 @@ export function createHost({
   // page waits for it: one drawn before it was read gets it on the stream
   let traffic = null, trafficWatcher = null, closed = false, closing = null;
   // Before and after for the newest changes of Visitor's journey, made
-  // beforehand: asked for when Visitor's pictures are in, and again whenever
-  // the list of changes says something else after that (its key). The host
+  // beforehand, then of each signed-in journey the person asked a copy for
+  // (comparedAhead): asked for when Visitor's pictures are in, and again
+  // whenever the list of changes or those journeys say something else after
+  // that (its key). The host
   // hands over the whole history in hand and the journey; the visual history
   // alone picks which few it compares, one at a time, and always ends.
   // seen: the key last asked with, null while Visitor's pictures aren't in
@@ -282,7 +286,8 @@ export function createHost({
   function prefetchDue() {
     if (!visual || closed) return;
     if (!garden.graph || !garden.firstLeafed) { prefetch.seen = null; prefetch.ended = false; return; }
-    const key = garden.changes?.key ?? "";
+    // A journey asked a copy for is compared beforehand too: asked again
+    const key = `${garden.changes?.key ?? ""} ${(garden.comparedAhead?.() ?? []).join(" ")}`;
     if (key === prefetch.seen) return;
     prefetch.seen = key;
     prefetch.ended = false;

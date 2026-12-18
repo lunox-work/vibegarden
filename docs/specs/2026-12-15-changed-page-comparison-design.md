@@ -11,6 +11,8 @@ Since then (17 December 2026): signed-in pages open with a [demo login](2026-12-
 
 Since then (17 December 2026): what changed is told part by part ([named changes](2026-12-16-named-changes-design.md)), which leaves out content that only moved, and is lifted off the page (What is outlined, below).
 
+Since then (18 December 2026): a side whose requests for data failed isn't kept, and is tried again; a signed-in version that needs a copy of the app runs on a database of its own, made from that version's declarations ([D2, D4](2026-12-18-sign-in-that-holds-design.md#d4-before-and-after-behind-a-sign-in)).
+
 **Open the page** in Changes opens the same address in two read-only HTML views, Before and After. Both render at the same viewport size. Outlines on both sides show where pixels differ in the visible viewport. On a narrow screen the panels stack. Ordinary page opens still use the ordinary page viewer.
 
 The local host resolves the selected entry against the history it built. A commit is compared with its first parent. An archived prompt is compared by applying its two file overlays to the same base commit. A shell-only prompt can use the first parent and the commit attributed to it. If an exact starting revision or an archived file is missing, the affected side says why, as it does when the version shows a blank page or a dev server error. The app’s untracked `.env` files are linked into each worktree. A version whose `predev` script stops it is started once more without that script.

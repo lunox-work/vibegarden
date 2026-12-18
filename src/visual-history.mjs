@@ -77,6 +77,8 @@ const pattern = (path) => /[:*[\]]/.test(path);
 // Whether the browser opened this page of the tree. One that says nothing of
 // it (a tree with no pictures at all) is taken as opened
 const sawPage = (n) => n.status === undefined || n.status === "observed";
+// And for a signed-in user, a page their demo login opened (pictures.mjs)
+const sawAs = (n, role) => sawPage(n) || (role !== "guest" && !!n.sketch?.screenshot);
 // Where a journey's browser was sent in place of a page (src/pictures.mjs), or null
 export function sentFrom(graph, path, role) {
   const page = (graph?.nodes ?? []).find((n) => n.type === "page" && n.role === role && n.path === path);
@@ -132,8 +134,11 @@ export function addressOf(graph, path, role) {
 // those only a commit's recipe is to be trusted. find(id): a change the
 // history doesn't list, a commit inside a merge. compareMs: a comparison's
 // deadline. log: where the Dev panel hears of each version, page and outline
-// (src/work-log.mjs)
-export function createVisualHistory({ history, soFar = () => null, find = async () => null, repo, app, out, compareMs = COMPARE_MS, signin = async () => null, ways = () => DEMO_WAYS, reads = () => [], push = () => {}, ready = () => true, busy = () => false, away = () => false, lanesMs = LANES_MS, scan = () => null, log = NO_LOG, packages = process.env.VIBEGARDEN_OLD_PACKAGES === "0" ? null : createPackages(out) }) {
+// (src/work-log.mjs). signedInAhead(): the signed-in journeys whose newest changes
+// are compared beforehand too, after the journey asked for, each as Visitor's
+// is: one change at a time, newest first, within the deadline (garden's
+// comparedAhead: only once the person asked for a copy for that journey)
+export function createVisualHistory({ signedInAhead = () => [], history, soFar = () => null, find = async () => null, repo, app, out, compareMs = COMPARE_MS, signin = async () => null, ways = () => DEMO_WAYS, reads = () => [], push = () => {}, ready = () => true, busy = () => false, away = () => false, lanesMs = LANES_MS, scan = () => null, log = NO_LOG, packages = process.env.VIBEGARDEN_OLD_PACKAGES === "0" ? null : createPackages(out) }) {
   // compare/: the folder's name since 0.6.1, with every page taken so far
   const token = randomUUID(), dir = join(out, "compare"), store = createStore(dir), versionFiles = createVersionFiles(repo, app);
   const pagesOf = createRoutes({ repo, app, out, store }), rulesOf = createRules({ repo, app, out, store, scan });
@@ -342,9 +347,11 @@ export function createVisualHistory({ history, soFar = () => null, find = async 
     if (start) {
       const place = placeOf();
       const row = under.row(`version ${versionName(start.version)}`, { detail: start.job.title });
-      let next = start, came = 0, missed = 0;
+      let next = start, came = 0, missed = 0, database = null;
       try {
         await withChangeCopy({ repo, app, out, signal: stop, version: start.version, packages, lane: `opened${place}`, furnish: copied(start) ? furnishWith(start.job.journeys) : null, row, first: start.job.address }, async (url, folder, framework, furnished, { loose = false } = {}) => {
+          // Its own database, made from this version's declarations (src/demo/database.mjs)
+          database = furnished?.database ? `on ${furnished.database}` : furnished?.noDatabase ? `no database of its own: ${furnished.noDatabase}` : null;
           row.phase("its pages", "rows");
           const version = versionAt(url, folder, framework, furnished);
           await allEnded(Array.from({ length: Math.min(TABS, queue.length + 1) }, async () => {
@@ -375,7 +382,7 @@ export function createVisualHistory({ history, soFar = () => null, find = async 
             }
           }));
         });
-        row.done([start.job.title, `${came} page${came === 1 ? "" : "s"} kept`, missed && `${missed} didn't open`].filter(Boolean).join(" · "));
+        row.done([start.job.title, `${came} page${came === 1 ? "" : "s"} kept`, missed && `${missed} didn't open`, database].filter(Boolean).join(" · "));
       } catch (error) {
         stop.throwIfAborted();
         // The version itself didn't start: so for each page still wanted of it
@@ -698,7 +705,7 @@ export function createVisualHistory({ history, soFar = () => null, find = async 
     if (!role) return;
     const pages = (graph.nodes ?? []).filter((n) => n.type === "page"), all = new Set(pages.map((n) => n.path)), mine = pages.filter((n) => n.role === role), has = new Set(mine.map((n) => n.path));
     // Those there is something to show of: opened, and at an address
-    const saw = new Set(mine.filter((n) => sawPage(n) && !pattern(addressOf(graph, n.path, role))).map((n) => n.path));
+    const saw = new Set(mine.filter((n) => sawAs(n, role) && !pattern(addressOf(graph, n.path, role))).map((n) => n.path));
     const accounts = new Set(roles.filter((r) => r.kind !== "context").map((r) => r.name));
     // One no longer in the app was in the journeys its address says (graph.mjs)
     const inJourney = (path) => (all.has(path) ? has.has(path) : !areaOf(path) || !accounts.has(areaOf(path)) || role === areaOf(path));
@@ -750,6 +757,12 @@ export function createVisualHistory({ history, soFar = () => null, find = async 
           wanted = null;
           slow = null;
           await aheadAll(now);
+          // Then each signed-in journey asked for, while nothing new is wanted
+          for (const role of signedInAhead().filter((name) => name !== now.role)) {
+            if (wanted || signal.aborted) break;
+            slow = null;
+            await aheadAll({ ...now, role });
+          }
         }
         if (!signal.aborted) log.say(slow ? `${slow} took too long to compare, so the garden stopped. Any other is compared when it is opened.` : "The newest changes are compared. Any other is compared when it is opened.");
       } finally {
