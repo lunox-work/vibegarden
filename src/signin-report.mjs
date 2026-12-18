@@ -1,28 +1,108 @@
 // How the garden got in as each of the app's users, and what it tried, for
-// the Dev panel's lunox tab. The log hears each try where it is made: this
-// browser's sign-in handed over (src/host/take.mjs), the sign-in window
-// (src/host/mend.mjs), and a saved sign-in as the pictures used it
-// (followSaved). Everywhere else those get NO_SIGNIN_LOG, which keeps
-// nothing. signinReport puts it beside what the graph and the pictures say.
+// the Dev panel's lunox tab, and in a file. The log hears each try where it
+// is made: this browser's sign-in handed over (src/host/take.mjs), the
+// sign-in window (src/host/mend.mjs), and a saved sign-in and a demo login
+// as the pictures used them (followSaved). A garden with an output folder
+// always has one, and writes each finished try to <out>/signin/log.jsonl
+// (signinFile); a caller with none gets NO_SIGNIN_LOG, which keeps nothing.
+// signinReport puts the ring beside what the graph and the pictures say.
 //
 // Nothing of a sign-in itself is ever in it: names of cookies and keys,
-// paths and times, never a value, an email or a query.
-// Spec: docs/specs/2026-12-17-lunox-tab-design.md
+// paths and times, never a value, an email, a query or a page's text.
+// Specs: docs/specs/2026-12-17-lunox-tab-design.md,
+// docs/specs/2026-12-18-sign-in-that-holds-design.md (B)
+import { appendFile, chmod, mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
 import { needsSignin, pictureKey, sketchKey, stoppedAtSignin } from "./pictures.mjs";
 import { roleUser } from "./journeys.mjs";
 import { SIGNIN_PATH } from "./signin-words.mjs";
 
 const MOST = 120;
 export const WAYS = { saved: "saved sign-in", browser: "this browser's sign-in", window: "sign-in window", demo: "demo login" };
-export const NO_SIGNIN_LOG = Object.freeze({ begin: () => ({ done() {} }), say() {}, clear() {}, view: () => null });
+export const NO_SIGNIN_LOG = Object.freeze({ begin: () => ({ done() {} }), say() {}, note() {}, clear() {}, view: () => null });
+export const SIGNIN_LOG = join("signin", "log.jsonl");
+
+// The file a garden's log is written to, one finished try a line:
+// { at, ms, who, way, state, outcome, why, pages: [{ path, why }], n, app }.
+// way: saved, browser, window, or the demo login's own (answers, server,
+// inside, hook, soft, declared, fuller, copy; demo for one that opened
+// none). n: how many times this user's way has given this answer in a row;
+// the same answer again is written once more only when n doubles. app:
+// what the app is built on, as names (appNames), asked for once, when the
+// first line is written, never on the way to it. At most bytes, then the
+// older half is dropped. File 0600, its folder 0700. Every write waits its
+// turn and none is waited for: a file that can't be written loses the line,
+// and the garden goes on
+export function signinFile(file, { app = null, most = 1024 * 1024 } = {}) {
+  let queue = Promise.resolve(), size = null, names = null, last = new Map();
+  const ready = async () => {
+    if (size !== null) return;
+    await mkdir(dirname(file), { recursive: true, mode: 0o700 });
+    await chmod(dirname(file), 0o700).catch(() => {});
+    await chmod(file, 0o600).catch(() => {});
+    size = (await stat(file).catch(() => null))?.size ?? 0;
+  };
+  const halve = async () => {
+    const text = await readFile(file, "utf8"), from = text.indexOf("\n", Math.floor(text.length / 2)) + 1, kept = from > 0 ? text.slice(from) : "";
+    const next = `${file}.${process.pid}.tmp`;
+    await writeFile(next, kept, { mode: 0o600 });
+    await rename(next, file);
+    size = Buffer.byteLength(kept);
+  };
+  const put = async (row) => {
+    const key = `${row.who}\0${row.way}`, answer = JSON.stringify([row.state, row.outcome, row.why]), was = last.get(key);
+    if (was?.answer === answer) { was.n++; if (was.n & (was.n - 1)) return; } else last.set(key, { answer, n: 1 });
+    const n = last.get(key).n;
+    try { names ??= (await app?.()) ?? null; } catch { names = null; }
+    const line = `${JSON.stringify({ ...row, n, app: names })}\n`;
+    for (let i = 0; ; i++) {
+      try {
+        await ready();
+        await appendFile(file, line, { mode: 0o600 });
+        break;
+      } catch (error) {
+        // Its folder removed under it (the Dev panel's all): made again once
+        if (error?.code !== "ENOENT" || i) throw error;
+        size = null;
+      }
+    }
+    size += Buffer.byteLength(line);
+    if (size > most) await halve();
+  };
+  const then = (work) => (queue = queue.then(work).catch(() => {}));
+  return {
+    write: (row) => then(() => put(row)),
+    // Gone, with what it counted: the next line starts it again
+    clear: () => then(async () => { last = new Map(); names = null; size = null; await rm(file, { force: true }); }),
+    get settled() { return queue; },
+  };
+}
+
+// The names the file's lines carry of the app (readAppProfile's lines),
+// or null while there are none to read
+export function appNames(profile) {
+  const of = (id) => profile?.lines?.find((l) => l.id === id)?.value ?? null;
+  return profile?.lines ? { framework: of("framework"), renders: of("rendered"), library: of("signin"), checked: of("checks"), database: of("database") } : null;
+}
+
+const MOST_PAGES = 8;
+// What goes into the file of a try: its pages by path alone, no query
+const rowOf = (t, pages = []) => ({
+  at: new Date(t.at).toISOString(), ms: Math.max(0, (t.end ?? t.at) - t.at), who: t.who, way: t.way, state: t.state, outcome: t.outcome, why: t.why,
+  pages: pages.slice(-MOST_PAGES).map((p) => ({ path: String(p.path ?? "").split(/[?#]/)[0], why: p.why ?? null })),
+});
 
 // A try: whose, which way, how it came out. state: "in" (it got in), "no"
 // (it didn't), "off" (nothing was tried), null while it is under way. The same
 // answer again is the same line, counted: an offer is made again on every
-// page a visitor is stopped at
-export function createSigninLog({ max = MOST, now = Date.now } = {}) {
+// page a visitor is stopped at. file: where each finished try is written
+// as well (signinFile), with the pages it was judged by (begin's pages,
+// filled in as it goes). note(): a line for the file alone, which the ring
+// and so the lunox tab never show
+export function createSigninLog({ max = MOST, now = Date.now, file = null, app = null } = {}) {
   let tries = [], ids = 0;
-  const begin = (who, way, why = null) => {
+  const kept = file ? signinFile(file, { app }) : null;
+  const begin = (who, way, why = null, pages = []) => {
     const entry = { id: ++ids, who, way, state: null, outcome: "under way", why, at: now(), end: null, n: 1 };
     tries.push(entry);
     if (tries.length > max) tries.splice(0, tries.length - max);
@@ -30,6 +110,7 @@ export function createSigninLog({ max = MOST, now = Date.now } = {}) {
       done(state, outcome, why = null) {
         if (entry.end !== null) return;
         Object.assign(entry, { state, outcome, why, end: now() });
+        kept?.write(rowOf(entry, pages));
         const before = tries.findLast((t) => t !== entry && t.who === who && t.way === way && t.end !== null);
         if (before && before.state === state && before.outcome === outcome && before.why === why) {
           Object.assign(before, { n: before.n + 1, at: entry.at, end: entry.end });
@@ -40,9 +121,12 @@ export function createSigninLog({ max = MOST, now = Date.now } = {}) {
   };
   return {
     begin,
-    say: (who, way, state, outcome, why = null) => begin(who, way).done(state, outcome, why),
-    clear() { tries = tries.filter((t) => t.end === null); },
+    say: (who, way, state, outcome, why = null, pages = []) => begin(who, way, null, pages).done(state, outcome, why),
+    note: (who, way, state, outcome, why = null, pages = []) => { const at = now(); kept?.write(rowOf({ who, way, state, outcome, why, at, end: at }, pages)); },
+    // The ring, and the file with it; resolves once that is gone
+    clear() { tries = tries.filter((t) => t.end === null); return kept?.clear(); },
     view: () => ({ now: now(), tries: tries.map((t) => ({ ...t })) }),
+    settled: () => kept?.settled,
   };
 }
 
@@ -51,12 +135,19 @@ const stoppedOf = (pictures, who) => [...pictures.values()].filter((p) => p.role
 const whereTo = (p) => (p.status === "gate" ? `${p.path} asks to sign in` : `${p.path} was sent to ${p.landed}`);
 
 // A saved sign-in, said each time the pictures show another answer for it.
-// Called with each snapshot of the garden; clear() once they were reset
-export function followSaved(log) {
-  const said = new Map();
+// Called with each snapshot of the garden; clear() once they were reset.
+// And a demo login, into the file alone (note: the lunox tab says it from
+// the graph), once its pictures are taken (busy() false) and each time
+// they say something else: a line for each way that opened pages, with
+// those pages, or one (way demo) for the pages it opened none of
+export function followSaved(log, { busy = () => false } = {}) {
+  const said = new Map(), demos = new Map();
   const follow = (graph, pictures) => {
     for (const role of graph?.roles ?? []) {
-      if (role.kind === "context" || role.name === "guest" || !role.signin) continue;
+      if (role.kind === "context" || role.name === "guest") continue;
+      if (role.demo && ["ready", "stuck", "copy"].includes(role.demo.state) && !busy()) sayDemo(role, pictures);
+      // Already said: nothing to look through (pictures only grow until a reset clears this)
+      if (!role.signin || said.get(role.name) === role.signin) continue;
       const mine = role.signin === "none" ? [] : [...pictures.values()].filter((p) => p.role === role.name && p.status !== "sketch");
       // Saved, and nothing opened with it yet: nothing to say
       const answer = role.signin === "none" ? "none" : mine.length ? role.signin : null;
@@ -65,11 +156,21 @@ export function followSaved(log) {
       said.set(role.name, answer);
       if (answer === "none") { log.say(role.name, "saved", "no", before ? "forgotten" : "none saved"); continue; }
       const way = role.borrowed ? "browser" : "saved", stopped = stoppedOf(pictures, role.name);
-      if (answer === "ok") log.say(role.name, way, "in", "got in", `opened ${(mine.find((p) => p.status === "captured" && pictures.get(pictureKey("guest", p.path))?.status !== "captured") ?? mine.find((p) => p.status === "captured"))?.path ?? "a page"}`);
-      else log.say(role.name, way, "no", stopped.some((p) => p.opened) ? "ran out" : "didn't get in", stopped[0] ? whereTo(stopped[0]) : null);
+      if (answer === "ok") log.say(role.name, way, "in", "got in", `opened ${(mine.find((p) => p.status === "captured" && pictures.get(pictureKey("guest", p.path))?.status !== "captured") ?? mine.find((p) => p.status === "captured"))?.path ?? "a page"}`, mine.map((p) => ({ path: p.path, why: p.status === "captured" ? null : p.status })));
+      else log.say(role.name, way, "no", stopped.some((p) => p.opened) ? "ran out" : "didn't get in", stopped[0] ? whereTo(stopped[0]) : null, stopped.map((p) => ({ path: p.path, why: whereTo(p).slice(p.path.length + 1) })));
     }
   };
-  follow.clear = () => said.clear();
+  const sayDemo = (role, pictures) => {
+    const { state, opened, of } = role.demo, answer = `${state} ${opened} ${of}`;
+    if (demos.get(role.name) === answer) return;
+    demos.set(role.name, answer);
+    const made = [...pictures.values()].filter((p) => p.role === role.name && p.status === "sketch"), by = new Map();
+    for (const p of made.filter((p) => p.screenshot)) { const way = p.copy ? "copy" : p.way ?? "demo"; by.set(way, [...(by.get(way) ?? []), p]); }
+    for (const [way, pages] of by) log.note(role.name, way, "demo", `opened ${pages.length} of ${of} pages`, null, pages.map((p) => ({ path: p.path, why: null })));
+    const not = made.filter((p) => !p.screenshot);
+    if (!by.size) log.note(role.name, "demo", "no", state === "copy" ? "the app's server kept it out: needs a private copy of the app" : `opened none of ${of} pages`, role.demo.why ?? null, not.map((p) => ({ path: p.path, why: p.reason ?? null })));
+  };
+  follow.clear = () => { said.clear(); demos.clear(); };
   return follow;
 }
 

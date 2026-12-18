@@ -37,6 +37,7 @@ You get, in `~/.vibegarden/<repo>/`:
 | `index.html` | The tree, as one page that works offline |
 | `flow.json` | The graph behind the tree |
 | `shots/`, `pictures.json` | The pictures a live garden took of each page |
+| `signin/log.jsonl` | Each try a live garden made at getting in as your app's users, and why it didn't work: names and paths only, never a cookie's or token's value. Send it when a sign-in doesn't work |
 
 ## Open a live garden
 

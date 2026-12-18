@@ -2,7 +2,8 @@
 // where its pages are drawn, how it signs people in and where it checks
 // that, its database, where its backend is, and who its code tells apart.
 // Read from package.json and the code the scan already has in memory, the
-// first time the tab asks; a garden with no Dev panel never runs it.
+// first time the tab asks, or once when the sign-in log writes its first
+// line (src/signin-report.mjs), never on the way to a tree or a picture.
 //
 // readAppProfile({ repo, scan }) gives { lines, people, server }:
 //   lines   { id, label, value, where, sure }: value null when nothing says;
