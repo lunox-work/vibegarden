@@ -461,7 +461,10 @@ test("a long page shows whole, beside the other, and opens at the first place it
 test("the last change's message is the newest change's at once, whatever the host has found of it", async (t) => {
   const { changes, roles } = withChanges(sampleGraph()), paged = changes.filter((c) => c.pages?.length).map((c) => c.id);
   const { page } = await viewer(t, () => shown, { going: false, pages: {} });
-  await page.locator("#changesToggle").click();
+  // The message stands under a closed Changes button, on a phone: past one,
+  // Changes is the column, folded away from the bar (shell.js)
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.reload();
   const message = page.locator("#lastChange");
   await message.waitFor();
   assert.match(await message.innerText(), /edited\s+Pricing/i);

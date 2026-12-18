@@ -24,6 +24,19 @@ import { TAKE_HEADER } from "../src/host/take.mjs";
 import { tempFolder } from "./fixtures/folder.mjs";
 import { E2E_PAGES, E2E_PASSWORD, serveE2eApp, typeSignin, writeE2eApp } from "./fixtures/e2e-app.mjs";
 
+// The garden's users are in the app's menu, in the bar (src/viewer/shell.js):
+// its row for a journey, once the garden has that journey, opens it
+async function seeAs(page, name, timeout) {
+  const row = page.locator(`#appMenu button[data-role="${name}"]`), end = Date.now() + timeout;
+  for (;;) {
+    await page.evaluate(() => document.getElementById("appMenu")?.showPopover());
+    if (await row.count()) return row.click();
+    await page.evaluate(() => document.getElementById("appMenu")?.hidePopover());
+    if (Date.now() > end) throw new Error(`No ${name} in the app's menu after ${timeout} ms`);
+    await page.waitForTimeout(500);
+  }
+}
+
 const BIN = fileURLToPath(new URL("../bin/vibegarden.mjs", import.meta.url));
 
 async function until(what, check, ms = 90000) {
@@ -96,7 +109,7 @@ test("a whole run: the command, the live garden's trees, and a sign-in from the 
   const dashboard = page.locator('.pt[aria-label^="Dashboard,"]');
   await dashboard.waitFor({ state: "attached", timeout: 30000 });
   assert.equal(await page.locator(".pt").count(), Object.keys(E2E_PAGES).length, "a label for every page");
-  await page.getByRole("combobox", { name: "Person", exact: true }).selectOption("member", { timeout: 90000 });
+  await seeAs(page, "member", 90000);
   const tape = page.locator('.tape[data-role="member"]');
   await tape.locator(".tape-go").waitFor({ timeout: 5000 });
   assert.equal(await tape.getAttribute("aria-label"), "Member · Signed in: needs a sign-in");
@@ -117,7 +130,8 @@ test("a whole run: the command, the live garden's trees, and a sign-in from the 
   assert.equal(saved.mode & 0o777, 0o600, "the sign-in is readable only by its owner");
   // The tape goes, and on Member's tree Dashboard is opened
   await page.waitForFunction(() => !document.querySelector(".tape"), null, { timeout: 15000 });
-  await page.waitForFunction(() => { const label = document.querySelector('.pt[aria-label^="Dashboard,"]')?.getAttribute("aria-label"); return document.querySelector("#trail select")?.value === "member" && !!label && !label.includes("Pending"); }, null, { timeout: 15000 });
+  // Member's, named in the bar beside the app's name (src/viewer/shell.js)
+  await page.waitForFunction(() => { const label = document.querySelector('.pt[aria-label^="Dashboard,"]')?.getAttribute("aria-label"); return document.getElementById("topbarWho")?.textContent.startsWith("Member") && !!label && !label.includes("Pending"); }, null, { timeout: 15000 });
   assert.deepEqual(errors, []);
 });
 
@@ -166,7 +180,7 @@ test("a browser already signed in to the app: the garden takes its sign-in with 
   const dropped = await fetch(`${proxy.address}/vibegarden/signin/drop`, { method: "POST", headers: { "content-type": "application/json", [TAKE_HEADER]: proxy.host.take.token }, body: JSON.stringify({ who: "member" }) });
   assert.equal(dropped.status, 200);
   await until("the copy dropped", async () => role().signin === "none" && !(await readdir(join(sessions, basename(root)))).includes("member.json"));
-  await page.getByRole("combobox", { name: "Person", exact: true }).selectOption("member", { timeout: 90000 });
+  await seeAs(page, "member", 90000);
   const tape = page.locator('.tape[data-role="member"]');
   await tape.locator(".tape-go").waitFor({ timeout: 15000 });
   await page.reload();
@@ -200,7 +214,7 @@ test("signing in without leaving the garden: the tape's Sign in opens the app's 
   const errors = [];
   page.on("pageerror", (e) => errors.push(e.message));
   await page.goto(`${proxy.address}/vibegarden/`);
-  await page.getByRole("combobox", { name: "Person", exact: true }).selectOption("member", { timeout: 90000 });
+  await seeAs(page, "member", 90000);
   const tape = page.locator('.tape[data-role="member"]');
   await tape.locator(".tape-go").waitFor({ timeout: 90000 });
   await tape.locator(".tape-go").click();

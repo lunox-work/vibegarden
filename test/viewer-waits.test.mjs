@@ -164,10 +164,13 @@ test("a page's changes and a before and after the host never answers each end: s
     res.writeHead(200, { "content-type": "application/x-ndjson; charset=utf-8" });
     res.write(`${JSON.stringify({ part: { viewport: { width: 1280, height: 800 }, installing: true } })}\n`);
   });
+  await page.setViewportSize({ width: 390, height: 844 });
   await page.goto(`${base}/`);
   await grown(page);
   await page.evaluate(() => { location.hash = `#open=${encodeURIComponent(vibegardenTest.model.branches.find((b) => b.page.path === "/pricing").page.id)}`; });
   await page.waitForFunction(() => document.querySelector(".app").dataset.mode === "replay");
+  // The page's own history is a sheet on a phone (past one the column is Changes, filtered to the page)
+  await page.locator(".toggles [data-panel=historyPanel]").click();
   const line = page.locator("#historyList .story-say");
   await line.waitFor({ timeout: 5000 });
   await until(page, async () => (await line.innerText()).startsWith(LATE), "the read ends with its sentence");
@@ -269,14 +272,17 @@ test("with the app down an open page is its saved picture and says so: no live f
   await grown(page);
   await page.evaluate(() => { location.hash = `#open=${encodeURIComponent(vibegardenTest.model.branches.find((b) => b.page.path === "/pricing").page.id)}`; });
   await page.waitForFunction(() => document.querySelector(".app").dataset.mode === "replay");
-  // The address bar is the app's as the host has it now
-  assert.equal(await page.locator("#url").innerText(), "localhost:6351/pricing");
+  // The address bar names the page's path; its title is the app's address as the host has it now
+  assert.equal(await page.locator("#url").innerText(), "/pricing");
+  assert.equal(await page.locator("#url").getAttribute("title"), "localhost:6351/pricing");
   await page.locator("#view .live iframe").waitFor({ state: "attached", timeout: 5000 });
   assert.equal(framed.length, 1);
   assert.equal(await page.locator("#pointAsk").isVisible(), true);
-  const row = page.locator("#historyLive .story-live");
-  await row.waitFor({ timeout: 5000 });
-  assert.equal(await row.locator(".story-name").innerText(), "Live");
+  // The page's own history, with its Live row, is the phone's sheet: past a
+  // phone it is drawn there all the same, out of sight
+  const row = page.locator("#historyLive .story-live"), text = (part) => row.locator(part).evaluate((e) => e.textContent);
+  await row.waitFor({ state: "attached", timeout: 5000 });
+  assert.equal(await text(".story-name"), "Live");
 
   // The host says the app stopped answering
   await hears(page, { notice: DOWN });
@@ -285,7 +291,7 @@ test("with the app down an open page is its saved picture and says so: no live f
   assert.equal(await page.locator("#view img").count(), 1, "the picture stays");
   assert.equal(await page.locator("#pointAsk").isVisible(), false, "nothing to edit");
   assert.equal(await page.locator("#liveMark").isVisible(), false);
-  assert.deepEqual([await row.locator(".story-name").innerText(), await row.locator(".story-title").innerText()], ["Saved picture", "Your app isn't running."]);
+  assert.deepEqual([await text(".story-name"), await text(".story-title")], ["Saved picture", "Your app isn't running."]);
   assert.doesNotMatch(await page.locator("#replay").innerText(), /as it is now|what you do here saves/);
   // Drawn again while it is down: still no frame asked for
   const was = [frames, framed.length];
@@ -295,10 +301,10 @@ test("with the app down an open page is its saved picture and says so: no live f
 
   // Back, on another port: the address follows, and the frame is asked for again
   await hears(page, { app: "http://localhost:6356" });
-  await until(page, async () => await page.locator("#url").innerText() === "localhost:6356/pricing", "the address bar has the new port");
+  await until(page, async () => await page.locator("#url").getAttribute("title") === "localhost:6356/pricing", "the address bar has the new port");
   await page.locator("#view .live iframe").waitFor({ state: "attached", timeout: 5000 });
   assert.equal(await page.locator("#view .app-down-note").count(), 0);
-  assert.equal(await row.locator(".story-name").innerText(), "Live");
+  assert.equal(await text(".story-name"), "Live");
   // Back on the tree the frame is let go of
   await page.keyboard.press("Escape");
   await page.waitForFunction(() => document.querySelector(".app").dataset.mode === "tree");

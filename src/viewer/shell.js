@@ -130,6 +130,8 @@ const stateWords = (r) => `${journeyState(r)}${r.status === "blocked" ? " (could
 function userRow(cls, name, on, parts) {
   const b = el("button", cls);
   b.type = "button";
+  // The journey it opens, for a test or a script to find it by
+  b.dataset.role = name;
   if (on) b.setAttribute("aria-current", "true");
   b.append(...parts, el("span", "app-menu-tick"));
   b.onclick = () => { $("appMenu").hidePopover(); switchTrailJourney(name, null); };

@@ -339,7 +339,8 @@ function renderChanges({ fly = true, place = true } = {}) {
   changesHere = here;
   if (key !== changesKey) {
     changesKey = key;
-    if (!list.some((c) => c.id === changeOpen)) changeOpen = null;
+    // A card stays open while the list is filtered to a page it isn't on: back on the app's list it is as it was left
+    if (!here && !list.some((c) => c.id === changeOpen)) changeOpen = null;
     $("changesHint").textContent = awaitsChanges() ? CHANGES_WORDS.reading : !soFar.length ? "" : LIVE?.visual ? "Click a page to see it before and after." : "Click a page to open it.";
     const rows = [], last = newestOpen();
     // A row that says the same stays the one on screen, with what is open

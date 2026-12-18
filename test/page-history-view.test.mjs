@@ -16,7 +16,12 @@ const CHANGES = [
   change(4, "2026-04-20T10:00:00Z", "Compare the plans"),
 ];
 const BASE = "http://garden.test/vibegarden";
-async function garden(t, { viewport = { width: 1440, height: 900 }, saved = false, graph = withChanges(sampleGraph()), answer = () => ({ file: FILE, created: true, changes: CHANGES }), comparisons = null, waits = null } = {}) {
+// Past a phone the column keeps Changes, filtered to the open page (changes.js),
+// and the page's own history is a timeline laid over it (shell.js). On a phone
+// the page has its history in a sheet of its own (page-history.js): most of
+// what is checked here is that sheet
+const PHONE = { width: 390, height: 844 };
+async function garden(t, { viewport = PHONE, saved = false, graph = withChanges(sampleGraph()), answer = () => ({ file: FILE, created: true, changes: CHANGES }), comparisons = null, waits = null } = {}) {
   const browser = await launchBrowser();
   t.after(() => browser.close());
   const page = await browser.newPage({ viewport, reducedMotion: "reduce" }), errors = [], asked = { history: [], visual: [] };
@@ -39,32 +44,59 @@ async function garden(t, { viewport = { width: 1440, height: 900 }, saved = fals
   });
   await page.setContent(renderHtml(graph, { testHooks: true, live: saved ? null : { history: `${BASE}/history`, visual: { url: `${BASE}/visual`, token: "tok", ...(comparisons ? { comparisons } : {}) }, ...(waits ? { waits } : {}) } }));
   await page.waitForFunction(() => document.querySelectorAll(".pt").length > 3);
-  const open = async (path) => { await page.evaluate((path) => { location.hash = `#open=${encodeURIComponent(vibegardenTest.model.branches.find((b) => b.page.path === path).page.id)}`; }, path); await page.waitForFunction(() => document.querySelector(".app").dataset.mode === "replay"); };
+  // The sheet, opened by its button in the dock where it isn't open
+  const sheet = async () => { if (!(await page.locator("#historyPanel").evaluate((p) => p.classList.contains("open")))) await page.locator(".toggles [data-panel=historyPanel]").click(); };
+  const open = async (path, { opened = true } = {}) => {
+    await page.evaluate((path) => { location.hash = `#open=${encodeURIComponent(vibegardenTest.model.branches.find((b) => b.page.path === path).page.id)}`; }, path);
+    await page.waitForFunction(() => document.querySelector(".app").dataset.mode === "replay");
+    if (opened && page.viewportSize().width <= 680) await sheet();
+  };
   const rows = () => page.locator("#historyList .change-label").allInnerTexts();
   const row = (words) => page.locator("#historyList .story-item", { hasText: words });
   const picked = () => page.locator("#historyPanel .story-item[aria-current]").innerText();
   const scroll = () => page.locator("#historyPanel .panel-body").evaluate((s) => ({ top: s.scrollTop, left: s.scrollHeight - s.scrollTop - s.clientHeight }));
-  return { page, errors, asked, open, rows, row, picked, scroll };
+  return { page, errors, asked, open, sheet, rows, row, picked, scroll };
 }
 
 test("an open page's changes are Changes filtered to it: the same list in the same place, newest at the foot", async (t) => {
-  const { page, errors, asked, open, rows, row, picked, scroll } = await garden(t, { viewport: { width: 1440, height: 560 } });
-  const box = (id) => page.locator(id).boundingBox(), same = ["x", "y", "width", "height"];
-  const tree = { list: await box("#changesPanel"), button: await box("#changesToggle") };
-  assert.equal(await page.locator("#historyPanel").isVisible(), false);
+  // Past a phone: the column stays where it is and lists the changes to the open page alone
+  const wide = await garden(t, { viewport: { width: 1440, height: 560 } });
+  const box = (id) => wide.page.locator(id).boundingBox(), same = ["x", "y", "width", "height"];
+  const cards = wide.page.locator("#changesList > li.change");
+  await cards.first().waitFor();
+  const tree = { list: await box("#changesPanel"), all: await cards.count() };
+  assert.equal(await wide.page.locator("#historyPanel").isVisible(), false);
+  await wide.open("/pricing");
+  await wide.page.waitForFunction((all) => document.querySelectorAll("#changesList > li.change").length < all, tree.all);
+  const here = await box("#changesPanel");
+  for (const side of same) assert.ok(Math.abs(here[side] - tree.list[side]) < 1, `the list keeps its ${side} (${tree.list[side]}, ${here[side]})`);
+  assert.equal(await wide.page.locator("#historyPanel").isVisible(), false, "no sheet of its own past a phone");
+  const left = await cards.count();
+  assert.ok(left > 0);
+  assert.equal(await wide.page.locator('#changesList > li.change:has(.change-chip[data-path="/pricing"])').count(), left, "every one left changed this page");
+  // Flush with the page, which keeps the app's own desktop width
+  assert.ok(here.x + here.width <= (await box("#view")).x + 0.5, "the page makes room");
+  assert.ok((await box("#view")).width >= 1024, "for the app's own desktop");
+  // The host was asked for the page's own history once, and for no comparison: one is made when a change is opened
+  assert.deepEqual(wide.asked.history, ["/pricing"]);
+  assert.deepEqual(wide.asked.visual, []);
+  // Folded away here, it is folded away on the tree: one list, one choice
+  await wide.page.locator("#columnToggle").click();
+  await wide.page.locator("#back").click();
+  await wide.page.waitForFunction(() => document.querySelector(".app").dataset.mode === "tree");
+  assert.equal(await wide.page.locator("#changesPanel").evaluate((p) => p.classList.contains("open")), false);
+  assert.deepEqual(wide.errors, []);
+
+  // On a phone the page's history is a sheet of its own, under the same days
+  const { page, errors, asked, open, rows, row, picked, scroll } = await garden(t);
   await open("/pricing");
   await row("Compare the plans").waitFor();
-  const here = { list: await box("#historyPanel"), button: await box("#historyToggle") };
-  for (const part of ["list", "button"]) for (const side of same) assert.ok(Math.abs(here[part][side] - tree[part][side]) < 1, `the ${part} keeps its ${side} (${tree[part][side]}, ${here[part][side]})`);
-  assert.equal(await page.locator("#historyToggle").innerText(), "Changes");
-  assert.ok(here.list.x + here.list.width < (await box("#replay .screen")).x, "the page makes room");
-  assert.ok((await box("#view")).width >= 1024, "for the app's own desktop");
-
   assert.equal(await page.locator("#historyTitle").innerText(), "Changes to Pricing");
   assert.match(await page.locator("#historySince").innerText(), /^3 changes since .*2026$/);
   assert.deepEqual(await rows(), ["Add a pricing page", "Tidy the header", "Changed pricing", "Compare the plans"]);
-  assert.equal(await page.locator("#historyList .change-day").count(), 4, "under their days, as in Changes");
-  assert.match(await row("Add a pricing page").innerText(), /Lovable\s+Created\s+Add a pricing page/);
+  // The day by the maker's name, on the first of each day (the redesign took the day's own row away)
+  assert.equal(await page.locator("#historyList .change-on").count(), 4, "under their days, as in Changes");
+  assert.match(await row("Add a pricing page").innerText(), /Lovable\s+.+\s+Created\s+Add a pricing page/);
   assert.match(await row("Tidy the header").innerText(), /in Header/, "a part the page shares says which");
   assert.match(await row("Compare the plans").innerText(), /Before and after/);
   assert.match(await picked(), /^Live/);
@@ -75,14 +107,8 @@ test("an open page's changes are Changes filtered to it: the same list in the sa
   assert.match(await page.evaluate(() => document.activeElement.textContent), /Add a pricing page/);
   for (let i = 0; i < 4; i++) await page.keyboard.press("ArrowDown");
   assert.match(await page.evaluate(() => document.activeElement.textContent), /^Live/);
-  // The host was asked once, and for no comparison: one is made when a change is opened
   assert.deepEqual(asked.history, ["/pricing"]);
   assert.deepEqual(asked.visual, []);
-  // Closed here, it is closed on the tree: one list, one choice
-  await page.locator('[data-close="historyPanel"]').click();
-  await page.locator(".where .home").click();
-  await page.waitForFunction(() => document.querySelector(".app").dataset.mode === "tree");
-  assert.equal(await page.locator("#changesPanel").evaluate((p) => p.classList.contains("open")), false);
   assert.deepEqual(errors, []);
 });
 
@@ -117,7 +143,7 @@ test("on a page's history a change is a button, one the host hasn't looked at to
 test("Timeline draws the same changes as nodes under their months, keeps the place, and is remembered", async (t) => {
   const many = Array.from({ length: 24 }, (_, i) => ({ ...change(1, new Date(Date.UTC(2026, 3, 1 + i * 2, 10)).toISOString(), `Change ${i}`), id: `commit:${String(i).padStart(40, "0")}` }));
   const prompt = withChanges(sampleGraph()).changes[0];
-  const { page, errors, open, row, picked, scroll } = await garden(t, { answer: () => ({ file: FILE, created: true, changes: [...many, prompt] }) });
+  const { page, errors, open, sheet, row, picked, scroll } = await garden(t, { answer: () => ({ file: FILE, created: true, changes: [...many, prompt] }) });
   await open("/pricing");
   await row("Change 23").waitFor();
   const toggle = page.locator("#historyTimeline"), titles = () => page.locator("#historyList .story-title").allInnerTexts();
@@ -139,8 +165,15 @@ test("Timeline draws the same changes as nodes under their months, keeps the pla
   await page.locator("#historyPanel .panel-body").evaluate((s) => { s.scrollTop = 500; });
   await row("Change 14").click();
   await page.waitForFunction(() => document.querySelectorAll(".changed-side iframe").length === 2);
+  // On a phone the sheet stepped aside for it: opened again, the change is picked there
+  await sheet();
   assert.match(await page.locator(".story-node.on .story-more").innerText(), /^commit 0000000/);
-  const at = await y("Change 14");
+  // Once the sheet has settled, with the change in the middle of the phone's
+  // shorter sheet: one at its edge is brought fully into view, not kept
+  await page.waitForTimeout(150);
+  await row("Change 14").evaluate((b) => b.scrollIntoView({ block: "center" }));
+  let at = await y("Change 14");
+  for (let was = null; was !== at; ) { was = at; await page.waitForTimeout(150); at = await y("Change 14"); }
   await toggle.click();
   assert.match(await picked(), /Change 14/);
   assert.ok(Math.abs((await y("Change 14")) - at) < 2, "kept where it was");
@@ -155,14 +188,16 @@ test("Timeline draws the same changes as nodes under their months, keeps the pla
 
 test("before and after is the same page from either list", async (t) => {
   const graph = withChanges(sampleGraph()), yearly = graph.changes[0];
-  // The page's history has its own copy of a change, with this page's share alone
-  const { page, errors, asked, open, row } = await garden(t, { graph, answer: () => ({ file: FILE, created: true, changes: [...CHANGES, { ...yearly, text: "Its own copy", pages: ["/pricing", "/", "/about"] }] }) });
+  // The page's history has its own copy of a change, with this page's share alone.
+  // Past a phone the lists are the column and the page's timeline laid over it
+  const { page, errors, asked, row } = await garden(t, { viewport: { width: 1440, height: 900 }, graph, answer: () => ({ file: FILE, created: true, changes: [...CHANGES, { ...yearly, text: "Its own copy", pages: ["/pricing", "/", "/about"] }] }) });
   const shown = async () => { await page.waitForFunction(() => document.querySelectorAll(".changed-side iframe").length === 2 && /changes/.test(document.querySelector(".changed-page > .changed-message").textContent)); return page.locator(".changed-page").evaluate((f) => f.innerText); };
   await page.locator(".change.last .change-chip").first().click();
   const fromChanges = await shown();
-  await page.locator("#historyLive .story-item").click();
+  await page.locator("#backLive").click();
   assert.equal(await page.locator(".changed-page").count(), 0);
-  await row("Its own copy").click();
+  await page.locator("#timelineToggle").click();
+  await page.locator("#timelineList .story-item", { hasText: "Its own copy" }).click();
   assert.equal(await shown(), fromChanges);
   assert.match(fromChanges, /Show yearly prices/);
   assert.deepEqual(asked.visual.length, 2);
@@ -170,21 +205,17 @@ test("before and after is the same page from either list", async (t) => {
 });
 
 test("a change picked on it shows the page before and after, with its commit; Live brings the page back", async (t) => {
-  const { page, errors, asked, open, row, picked } = await garden(t);
+  const { page, errors, asked, open, sheet, row, picked } = await garden(t);
   await open("/pricing");
   await row("Compare the plans").click();
   await page.waitForFunction(() => document.querySelectorAll(".changed-side iframe").length === 2);
+  // On a phone the sheet steps aside for what it opened: opened again, the change is picked there
+  await sheet();
   assert.match(await picked(), /Compare the plans/);
   assert.equal(await page.locator(".story-row.on").count(), 1);
   assert.match(await page.locator(".story-more").innerText(), /^commit 4444444\s+\+5 −2\s+See the commit$/);
   assert.equal(await page.locator(".story-more a").getAttribute("href"), "https://example.test/4");
   assert.match(await page.locator(".changed-by").innerText(), /Compare the plans/, "a commit Changes doesn't list is named all the same");
-  // The frames follow the room there is
-  const width = () => page.locator(".changed-window").first().evaluate((w) => w.getBoundingClientRect().width), beside = await width();
-  await page.locator("#historyToggle").click();
-  await page.waitForFunction((was) => document.querySelector(".changed-window").getBoundingClientRect().width > was + 50, beside);
-  await page.locator("#historyToggle").click();
-  await page.waitForFunction((was) => Math.abs(document.querySelector(".changed-window").getBoundingClientRect().width - was) < 1, beside);
 
   // An old version whose packages aren't here: installed with nothing to click, and the wait says so
   await page.evaluate(() => { window.said = []; new MutationObserver(() => { const text = document.querySelector(".changed-page > .changed-message")?.textContent; if (text) said.push(text); }).observe(document.getElementById("view"), { subtree: true, childList: true, characterData: true }); });
@@ -194,16 +225,35 @@ test("a change picked on it shows the page before and after, with its commit; Li
   assert.equal(await page.locator(".changed-do button").count(), 0);
   assert.deepEqual(asked.visual, ["4", "1"]);
 
+  await sheet();
   await page.locator(".story-live .story-item").click();
   assert.equal(await page.locator(".changed-page, .story-more").count(), 0);
+  await sheet();
   assert.match(await picked(), /^Live/);
   assert.deepEqual(errors, []);
+
+  // Past a phone the frames follow the room there is: the column folded away and back
+  const wide = await garden(t, { viewport: { width: 1440, height: 900 } });
+  await wide.open("/pricing");
+  await wide.page.locator('#changesList .change-chip[data-path="/pricing"]').first().click();
+  await wide.page.waitForFunction(() => document.querySelectorAll(".changed-side iframe").length === 2);
+  const width = () => wide.page.locator(".changed-window").first().evaluate((w) => w.getBoundingClientRect().width), beside = await width();
+  await wide.page.locator("#columnToggle").click();
+  await wide.page.waitForFunction((was) => document.querySelector(".changed-window").getBoundingClientRect().width > was + 50, beside);
+  await wide.page.locator("#columnToggle").click();
+  await wide.page.waitForFunction((was) => Math.abs(document.querySelector(".changed-window").getBoundingClientRect().width - was) < 1, beside);
+  assert.deepEqual(wide.errors, []);
 });
 
 test("a page opened from Changes opens on that change, in view on its history; another page has its own", async (t) => {
   const graph = withChanges(sampleGraph()), yearly = graph.changes[0];
-  const { page, errors, asked, open, picked } = await garden(t, { viewport: { width: 1440, height: 560 }, graph, answer: (path) => (path === "/pricing" ? { file: FILE, created: false, changes: [...CHANGES, yearly, change(5, "2026-12-16T10:00:00Z", "Last")] } : { created: false, changes: [] }) });
+  const answer = (path) => (path === "/pricing" ? { file: FILE, created: false, changes: [...CHANGES, yearly, change(5, "2026-12-16T10:00:00Z", "Last")] } : { created: false, changes: [] });
+  // On a phone: Changes in its sheet, then the page's own
+  const { page, errors, asked, open, sheet, picked } = await garden(t, { graph, answer });
+  await page.locator("#changesToggle").click();
   await page.locator(".change.last .change-chip").first().click();
+  await page.waitForFunction(() => document.querySelector(".app").dataset.mode === "replay");
+  await sheet();
   const on = page.locator("#historyList .story-item[aria-current]");
   await on.waitFor();
   assert.match(await picked(), /Show yearly prices/);
@@ -219,12 +269,23 @@ test("a page opened from Changes opens on that change, in view on its history; a
   await page.locator("#historyList .story-item").first().waitFor();
   assert.deepEqual(asked.history, ["/pricing", "/changelog"], "kept while the app's history is the same");
   assert.deepEqual(errors, []);
+
+  // Past a phone the column, filtered to the page, lights the change shown and its page's button
+  const wide = await garden(t, { viewport: { width: 1440, height: 560 }, graph, answer });
+  await wide.page.locator(".change.last .change-chip").first().click();
+  const lit = wide.page.locator("#changesList > li.change.on");
+  await lit.waitFor();
+  assert.match(await lit.innerText(), /Show yearly prices/);
+  assert.equal(await lit.locator('.change-chip[data-path="/pricing"][aria-current]').count(), 1);
+  const [row, list] = [await lit.boundingBox(), await wide.page.locator("#changesPanel .panel-body").boundingBox()];
+  assert.ok(row.y >= list.y - 1 && row.y < list.y + list.height, "in view");
+  assert.deepEqual(wide.errors, []);
 });
 
 test("a new commit joins the open page's history where it stands; one that can't be read says so and can be tried again", async (t) => {
   const graph = withChanges(sampleGraph()), next = change(6, "2026-12-16T12:00:00Z", "Brand new");
   let more = [];
-  const { page, errors, open, row, scroll } = await garden(t, { viewport: { width: 1440, height: 560 }, graph, answer: (path, n) => (n === 1 ? null : { file: FILE, created: true, changes: [...CHANGES, ...more] }) });
+  const { page, errors, open, row, scroll } = await garden(t, { graph, answer: (path, n) => (n === 1 ? null : { file: FILE, created: true, changes: [...CHANGES, ...more] }) });
   await open("/pricing");
   await page.getByRole("button", { name: "Try again" }).click();
   await row("Compare the plans").waitFor();
@@ -284,16 +345,17 @@ test("a saved file carries the histories and shows a change's commit; without an
   assert.match(await saved.page.locator("#historySince").innerText(), /4 changes since/);
   assert.equal(await saved.page.locator("#historyList .story-see").count(), 0, "no before and after is promised");
   await saved.row("Add a pricing page").click();
+  await saved.sheet();
   assert.match(await saved.page.locator(".story-more").innerText(), /See the commit/);
   assert.equal(await saved.page.locator(".changed-page").count(), 0, "there is no host to open an old version");
 
   const none = await garden(t, { saved: true });
-  await none.open("/pricing");
-  assert.equal(await none.page.locator("#historyToggle").isVisible(), false);
+  await none.open("/pricing", { opened: false });
+  assert.equal(await none.page.locator(".toggles [data-panel=historyPanel]").isVisible(), false);
   assert.equal(await none.page.locator("#historyPanel").isVisible(), false);
 
-  const phone = await garden(t, { viewport: { width: 390, height: 844 } });
-  await phone.open("/pricing");
+  const phone = await garden(t);
+  await phone.open("/pricing", { opened: false });
   assert.equal(await phone.page.locator("#historyPanel").isVisible(), false, "closed until asked for");
   await phone.page.locator(".toggles [data-panel=historyPanel]").click();
   await phone.row("Compare the plans").click();
@@ -302,14 +364,18 @@ test("a saved file carries the histories and shows a change's commit; without an
   assert.deepEqual([...saved.errors, ...none.errors, ...phone.errors], []);
 });
 
-test("on a medium screen it waits behind its button", async (t) => {
+test("on a medium screen it is the column, filtered to the page, folded away and back by its button", async (t) => {
+  // The redesign keeps Changes as the column past a phone: open from the start,
+  // with no history panel of its own
   const { page, errors, open } = await garden(t, { viewport: { width: 1000, height: 760 } });
   await open("/pricing");
   const isOpen = (id) => page.locator(id).evaluate((p) => p.classList.contains("open"));
+  assert.equal(await isOpen("#changesPanel"), true);
   assert.equal(await isOpen("#historyPanel"), false);
-  await page.locator("#historyToggle").click();
-  assert.equal(await isOpen("#historyPanel"), true);
-  await page.locator("#historyToggle").click();
+  await page.locator("#columnToggle").click();
+  assert.equal(await isOpen("#changesPanel"), false);
+  await page.locator("#columnToggle").click();
+  assert.equal(await isOpen("#changesPanel"), true);
   assert.equal(await isOpen("#historyPanel"), false);
   assert.deepEqual(errors, []);
 });

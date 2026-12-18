@@ -1483,7 +1483,7 @@ body{background:var(--s-bg)}
 .story-view[aria-pressed=true]{background:var(--s-sunken);border-color:var(--s-line);color:var(--s-ink)}
 .story-item{border-radius:var(--r-card)}
 .story-row.on .change-card,.change.on > .story-more{border-color:var(--s-tick);background:var(--s-sunken)}
-.story-live{margin:0 12px 12px;border-radius:var(--r-card)}
+.story-live{margin:0 8px 12px;border-radius:var(--r-card)}
 .story-live .story-item{border-radius:var(--r-card)}
 .story-live.on{border-color:var(--s-tick);background:var(--s-raised)}
 .where .home{width:34px;height:34px;border-radius:var(--r-ctl)}

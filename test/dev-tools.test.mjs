@@ -352,7 +352,8 @@ test("a reset during a picture pass empties the list of changes, and its rows co
   await reset;
   await page.waitForFunction(() => document.querySelectorAll("#changesList .change").length === 2, null, { timeout: 15000 });
   assert.deepEqual(await labels(), ["Start", "Change pricing"]);
-  assert.equal(await page.locator("#changesToggle").isVisible(), true);
+  // Past a phone the list is the shell's column, open through the reset
+  assert.equal(await page.locator("#changesPanel").evaluate((p) => p.classList.contains("open")), true);
 });
 
 test("start from zero says what it couldn't remove, and the garden grows all the same", { skip: process.platform === "win32" || process.getuid?.() === 0 }, async (t) => {

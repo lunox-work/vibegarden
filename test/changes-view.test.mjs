@@ -56,6 +56,26 @@ async function endpoint(page, state) {
   });
   return asked;
 }
+// A journey, picked as a person picks it: from the app's menu past a phone,
+// from the trail's Person or State there
+async function pickJourney(page, name) {
+  if (await page.locator("#appMenuToggle").isVisible()) {
+    await page.locator("#appMenuToggle").click();
+    await page.locator(`#appMenu [data-role="${name}"]`).click();
+  } else {
+    const state = page.getByRole("combobox", { name: "State", exact: true });
+    const picker = await state.locator(`option[value="${name}"]`).count() ? state : page.getByRole("combobox", { name: "Person", exact: true });
+    await picker.selectOption(name, { timeout: 3000 });
+  }
+  await page.waitForFunction((n) => vibegardenTest.role === n && !vibegardenTest.reshaping, name, { timeout: 10000 });
+}
+// Past a phone the list is the shell's column, folded from the bar; on a
+// phone a sheet behind the Changes button
+const wide = (page) => page.locator("#columnToggle").isVisible();
+async function closeChanges(page) {
+  if (await wide(page)) await page.locator("#columnToggle").click();
+  else await page.locator('[data-close="changesPanel"]').click();
+}
 const until = async (check, what) => { for (let i = 0; i < 100; i++) { if (await check()) return; await new Promise((r) => setTimeout(r, 50)); } assert.fail(`never: ${what}`); };
 
 // ---------- The ask for a sign-in, beside the last change's message ---------------------------
@@ -64,13 +84,23 @@ test("the ask for a sign-in never stands under the last change's message, with C
     const { page, errors } = await newPage(t, { viewport: { width, height }, reducedMotion: "reduce" });
     await page.setContent(renderHtml(sampleGraph({ needs: { member: "none" } }), { testHooks: true }));
     await grown(page);
-    await page.getByRole("combobox", { name: "Person", exact: true }).selectOption("member", { timeout: 3000 }).catch(() => page.getByRole("combobox", { name: "State", exact: true }).selectOption("member"));
-    await page.waitForFunction(() => vibegardenTest.role === "member" && !vibegardenTest.reshaping, null, { timeout: 10000 });
+    await pickJourney(page, "member");
     const ask = page.locator('.tape[data-role="member"] .tape-ask');
     await ask.waitFor({ timeout: 4000 });
     // The corner the message will take: the ask is there, with nothing under it yet
     await page.evaluate(() => { document.querySelector('.tape[data-role="member"]')._spot = 1; });
     await feed(page, said("k1", withChanges(sampleGraph()).changes));
+    // Past a phone the list is the column, and folded away there is no
+    // message: the bar brings it back (shell.js)
+    if (await wide(page)) {
+      if (await panelOpen(page)) await closeChanges(page);
+      await page.waitForTimeout(400);
+      assert.equal(await page.locator("#lastChange").isVisible(), false, `at ${width}: no message past a phone`);
+      assert.equal(await ask.isVisible(), true);
+      assert.deepEqual(errors, []);
+      await page.context().browser().close();
+      continue;
+    }
     if (await panelOpen(page)) await page.locator("#changesToggle").click();
     await page.locator("#lastChange").waitFor({ timeout: 3000 });
     assert.equal(await panelOpen(page), false);
@@ -93,9 +123,11 @@ test("the history of changes: every prompt and change under its day, each with a
   const { page, errors } = await newPage(t, { reducedMotion: "reduce" });
   await page.setContent(renderHtml(withChanges(sampleGraph()), { testHooks: true }));
   await grown(page);
-  // Open on a wide screen, the tree framed in the room right of it
+  // Open on a wide screen as the shell's column, folded from its bar, the
+  // tree framed in the room right of it
   await opened(page);
-  assert.equal(await page.locator("#changesToggle").isVisible(), true);
+  assert.equal(await page.locator("#changesToggle").isVisible(), false);
+  assert.equal(await page.locator("#columnToggle").getAttribute("aria-expanded"), "true");
   const right = await page.locator("#changesPanel").evaluate((p) => p.getBoundingClientRect().right);
   assert.ok((await page.evaluate(() => vibegardenTest.free.x0)) >= right - 1, "the camera frames the tree beside the list");
   // As a chat: the oldest at the top, the newest at the foot, in view
@@ -118,11 +150,12 @@ test("the history of changes: every prompt and change under its day, each with a
   assert.equal(await heads.last().locator(".change-label").innerText(), "Show yearly prices on the pricing page, with the saving in a badge. Monthly stays the default.");
   await page.waitForFunction(() => { const s = document.getElementById("changesList").parentElement; return s.scrollHeight - s.scrollTop - s.clientHeight < 2; }, null, { timeout: 3000 });
   assert.equal(await page.locator("#changesOlder").isVisible(), false, "a saved garden has them all");
-  // Under its day, each day once, the list starting with one
-  const days = await page.locator(".change-day").allInnerTexts();
+  // Each day once, beside the name over its first change, the list starting with one
+  const days = await page.locator("#changesList .change-from .change-on").allInnerTexts();
   assert.equal(new Set(days).size, days.length);
   assert.match(days.at(-1), /^(Today|Yesterday)$/);
-  assert.equal(await page.locator("#changesList > li").first().evaluate((li) => li.className), "change-day");
+  assert.equal(await page.locator(".change-day").count(), 0, "no heading of its own");
+  assert.equal(await page.locator("#changesList > li").first().locator(".change-on").count(), 1);
   // A prompt: the person's words, then who answered and the pages it changed
   const yearly = row("Show yearly prices");
   assert.equal(await yearly.locator(".change-from").innerText(), "Claude Code");
@@ -169,22 +202,26 @@ test("the history of changes: every prompt and change under its day, each with a
   assert.equal(await page.locator("#changesPrompt").inputValue(), "Make the badge greenf");
 
   // A page's button opens it at once, as it is now where there is no host
-  // to compare: the list steps aside, and comes back with the tree
+  // to compare: the column stays beside it, filtered to the changes of that
+  // page, and is the app's again with the tree
   await row("Let people sign up").locator(".change-chip").first().click();
   await modeIs(page, "replay");
   await page.waitForFunction(() => document.querySelector("#replayTitle").textContent === "Sign up", null, { timeout: 3000 });
   assert.equal(await page.locator(".changed-page").count(), 0);
-  assert.equal(await panelOpen(page), false);
+  assert.equal(await panelOpen(page), true);
   assert.equal(await page.locator("#changesToggle").isVisible(), false);
+  const here = await page.locator("#changesList .change-label").allInnerTexts();
+  assert.ok(here.length > 0 && here.length < withChanges(sampleGraph()).changes.length, "only the changes of Sign up");
+  assert.ok(here.some((w) => w.startsWith("Let people sign up")));
   await page.keyboard.press("Escape");
   await modeIs(page, "tree");
   await opened(page);
   assert.match(await page.locator(".change.open .change-label").innerText(), /^Add an archive button/, "the list as it was left");
 
-  // Closed, it stays closed when the history grows: a new prompt comes in
-  // at the foot, and no row in hand goes
-  await page.locator('[data-close="changesPanel"]').click();
-  assert.equal(await page.locator("#changesToggle").getAttribute("aria-expanded"), "false");
+  // Folded away, it stays folded when the history grows: a new prompt comes
+  // in at the foot, and no row in hand goes
+  await closeChanges(page);
+  assert.equal(await page.locator("#columnToggle").getAttribute("aria-expanded"), "false");
   const before = await ids(page);
   await page.evaluate(() => {
     const g = JSON.parse(document.getElementById("data").textContent), c = g.changes[0];
@@ -196,14 +233,17 @@ test("the history of changes: every prompt and change under its day, each with a
   assert.deepEqual(errors, []);
 });
 
+// Past a phone the list is the shell's column, and there is no message:
+// on a phone the list is a sheet behind its button, and the message stands
+// over the dock while it is closed
 test("the last change: a message under the closed Changes button naming its pages, one quiet line once seen, back with a count for newer ones, and there for one no page of which opens", async (t) => {
-  const { page, errors } = await newPage(t, { reducedMotion: "reduce", viewport: { width: 1000, height: 760 } });
+  const { page, errors } = await newPage(t, { reducedMotion: "reduce", viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
   const graph = withChanges(sampleGraph());
   await page.setContent(renderHtml(graph, { testHooks: true }));
   await grown(page);
   const message = page.locator("#lastChange"), words = async () => (await message.innerText()).replace(/\s+/g, " ").trim();
   const quiet = () => message.evaluate((m) => m.classList.contains("quiet"));
-  assert.equal(await message.isVisible(), true, "Changes starts closed on a medium screen");
+  assert.equal(await message.isVisible(), true, "Changes starts closed on a phone");
   assert.match(await words(), /^Claude Code 3 min ago Edited Pricing Open the page/);
   assert.equal(await page.locator("#changesNew").isVisible(), false, "one needs no count");
   // Seen: one line, still there
@@ -277,9 +317,14 @@ test("a page from Changes in a live garden: before and after, under the change t
   const { changes, ...graph } = withChanges(sampleGraph());
   await page.setContent(renderHtml(graph, { testHooks: true, live: { changes: said("k0", changes), visual: { url: "http://garden.test/vibegarden/visual", token: "tok" } } }));
   await grown(page);
-  assert.match(await page.locator("#lastChange").innerText(), /See before and after/);
-  // The message itself is the button
-  await page.locator(".last-hint").click({ force: true });
+  // Past a phone the column is open from the start, the newest at its foot:
+  // its page's button opens before and after
+  await opened(page);
+  assert.equal(await page.locator("#lastChange").isVisible(), false, "no message beside the column");
+  const newest = page.locator("#changesList .change").last();
+  assert.match(await newest.locator(".change-label").innerText(), /^Show yearly prices/);
+  assert.match(await newest.locator(".change-chip").first().getAttribute("title") ?? "", /before and after/i);
+  await newest.locator(".change-chip").first().click();
   await modeIs(page, "replay");
   // Both frames at once, empty until the versions open
   assert.equal(await page.locator(".changed-side.waiting").count(), 2);
@@ -306,7 +351,7 @@ test("a page from Changes in a live garden: before and after, under the change t
   await modeIs(page, "tree");
 
   // One that changed two pages: from one to the other
-  await page.locator("#changesToggle").click();
+  await opened(page);
   await page.locator(".change").filter({ hasText: "Let people sign up" }).locator(".change-chip").first().click();
   await page.waitForFunction(() => document.querySelector("#replayTitle").textContent === "Sign up", null, { timeout: 3000 });
   const other = page.locator(".changed-by .change-chip");
@@ -358,32 +403,35 @@ test("Changes while the history is read: open from the first frame with one line
   assert.equal(await rows(), changes.length);
   assert.equal(await page.locator("#changesOlder").isVisible(), false);
   assert.equal(await page.evaluate(() => window.closings), 0);
-  // Read, and there is none: no empty list
+  // Read, and there is none: no rows. Past a phone the column stays, folded
+  // only from its bar (shell.js)
   await feed(page, said("k4", []));
   assert.equal(await rows(), 0);
-  assert.equal(await panelOpen(page), false);
+  assert.equal(await panelOpen(page), true);
   assert.equal(await page.locator("#changesToggle").isVisible(), false);
   assert.deepEqual(errors, []);
 });
 
-test("the history of changes: no list without one, a later message shows the button and doesn't open the panel, and a sheet behind its button on a phone", async (t) => {
+test("the history of changes: no rows without one, a later message fills the column past a phone, and a sheet behind its button on a phone", async (t) => {
+  // Past a phone the list is the shell's column, there with or without a
+  // history: no rows without one, no button and no message
   const { page, errors } = await newPage(t, { reducedMotion: "reduce" });
   await page.setContent(renderHtml(sampleGraph(), { testHooks: true }));
   await grown(page);
   assert.equal(await page.locator("#changesToggle").isVisible(), false);
-  assert.equal(await panelOpen(page), false);
-  // The history comes in later: its button and the last change's message,
-  // and the tree stays where it is
+  assert.equal(await panelOpen(page), true);
+  assert.equal(await page.locator("#changesList .change").count(), 0);
+  // The history comes in later: its rows fill the column, and the tree stays
+  // where it is
   const cam = () => page.evaluate(() => JSON.stringify(vibegardenTest.cam));
   const at = await cam();
   await feed(page, said("k1", withChanges(sampleGraph()).changes));
-  assert.equal(await page.locator("#changesToggle").isVisible(), true);
-  assert.equal(await panelOpen(page), false, "the panel doesn't open itself");
-  assert.equal(await page.locator("#lastChange").isVisible(), true);
+  assert.equal(await page.locator("#changesToggle").isVisible(), false);
+  assert.equal(await page.locator("#lastChange").isVisible(), false);
+  assert.equal(await page.locator("#changesList .change").count(), withChanges(sampleGraph()).changes.length);
   await page.waitForTimeout(300);
   assert.equal(await cam(), at, "the camera doesn't move");
-  // Opened by the person, it stays open through the next message
-  await page.locator("#changesToggle").click();
+  // It stays open through the next message
   await feed(page, said("k2", withChanges(sampleGraph()).changes.slice(0, 2), { more: true }));
   assert.equal(await panelOpen(page), true);
   assert.equal(await page.locator("#changesList .change").count(), withChanges(sampleGraph()).changes.length);
@@ -599,15 +647,16 @@ test("after the graph with no pages, the first tree opens on the kept journey an
   await page.waitForFunction(() => window.vibegardenTest);
   assert.equal(await page.evaluate(() => vibegardenTest.role), "guest", "the only journey of a graph with no pages");
   assert.equal(await page.locator("#changesToggle").isVisible(), false);
-  assert.equal(await panelOpen(page), false);
+  // Past a phone the column is there from the first frame (shell.js)
+  assert.equal(await panelOpen(page), true);
   // The first tree, with the newest changes in the same message
   await page.evaluate(([graph, changes]) => vibegardenTest.receive({ stage: null, notice: null, graph, changes }), [graph, said("k1", changes, { more: true })]);
   await grown(page);
   assert.equal(await page.evaluate(() => vibegardenTest.role), "member");
   assert.equal(await panelOpen(page), true, "open on a wide screen, as at a start with a history");
   assert.equal(await page.locator("#changesList .change").count(), changes.length);
-  // A later tree leaves the panel as the person put it
-  await page.locator('[data-close="changesPanel"]').click();
+  // A later tree leaves the column as the person put it
+  await closeChanges(page);
   await page.evaluate((graph) => vibegardenTest.receive({ stage: null, notice: null, graph }), { ...graph, firstCommitDate: "2026-11-19" });
   assert.equal(await panelOpen(page), false);
   assert.deepEqual(errors, []);
@@ -727,7 +776,7 @@ test("a garden that has just started again says nothing of the changes yet: the 
   const shell = { ...buildGraph({ repoName: graph.name, scan: { routes: [], roles: [{ name: "guest", kind: "account" }] } }), shell: true };
   await page.evaluate(([graph, changes]) => vibegardenTest.receive({ stage: "Reading the code…", notice: null, graph, changes }), [shell, said("k1", [])]);
   assert.equal(await count(), changes.length, "none goes");
-  assert.equal(await page.locator("#changesToggle").isVisible(), true);
+  assert.equal(await panelOpen(page), true, "the column stays");
   await page.evaluate(([graph, changes]) => vibegardenTest.receive({ stage: null, notice: null, graph, changes }), [graph, said("k2", changes, { more: true })]);
   assert.equal(await count(), changes.length);
   // A history read and found empty, on a graph with pages, is an empty list
