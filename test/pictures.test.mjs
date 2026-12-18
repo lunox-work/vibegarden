@@ -1440,6 +1440,23 @@ test("lanes: one that fails the same way three times running stops with that rea
   assert.ok(await waitFor(() => lane(g, "editor").state === "done"));
 });
 
+test("lanes: one that failed is tried again when the lanes after it outlast its hold", async (t) => {
+  const { repo, out } = await fixture(t);
+  await signedInAs(t, out, "editor", "member");
+  const { take, calls, how } = laneBrowser();
+  const capture = fakeBrowser([]);
+  how.editor = () => Promise.reject(new Error("browserContext.newPage: Target page, context or browser has been closed"));
+  // Member's lane, after Editor's, takes far longer than the hold
+  how.member = async (opts) => { await new Promise((r) => setTimeout(r, 300)); await capture(opts); };
+  const g = createGarden({ repo, out, appUrl: await appServer(t), pictures: true, sketches: false, takePictures: take, throttleMs: 0, pictureRetryMs: 40 });
+  t.after(() => g.close());
+  await g.start();
+  assert.ok(await waitFor(() => lane(g, "editor").state === "stopped"), "Editor's lane is tried again, not left as it was");
+  await quiet(g);
+  assert.deepEqual(calls.map((c) => c.role), ["guest", "editor", "member", "editor", "editor"]);
+  assert.deepEqual([lane(g, "guest").state, lane(g, "member").state], ["done", "done"]);
+});
+
 test("lanes: a sign-in saved for Member starts Member's lane again and no other", async (t) => {
   const { repo, out } = await fixture(t);
   const file = await signedInAs(t, out, "editor", "member");
