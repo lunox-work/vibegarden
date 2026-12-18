@@ -420,6 +420,13 @@ function buildTree(roleName, shape = null, only = null, whole = false) {
   // the rounded end of its parent at a fork
   const segments = [...pageSegs, ...limbs].sort((a, b) => b.r0 - a.r0);
   colorLimbs(segments);
+  // Someone else's page keeps its place but isn't drawn: its wood, and wood
+  // only such pages grow from, is hidden; wood on the way to a page of the
+  // journey's own stays, pale (docs/specs/2026-12-18-one-node-per-page-design.md)
+  const unseen = new Map();
+  const allAbsent = (n) => { if (!unseen.has(n)) unseen.set(n, !!n.page.absent && n.kids.every(allAbsent)); return unseen.get(n); };
+  for (const s of pageSegs) s.hidden = allAbsent(s.node);
+  for (const l of limbs) l.hidden = l.pages.every(allAbsent);
   // Walked wood shades from the colour of what it grows out of into its own
   // over its first third, so a fork shows no seam. Wood not yet walked keeps
   // its dry colour from the very base

@@ -69,18 +69,20 @@ export default {
       sapling: ["/labs", "/labs/experiments"],
     },
     member: {
-      // Member can open /invite by address. No link leads to it.
-      opened: ["/", "/app", "/app/inbox", "/app/inbox/:threadId", "/app/reports", "/changelog", "/changelog/:version", "/features", "/features/automations", "/features/reports", "/pricing", "/settings", "/settings/billing", "/settings/billing/invoices/:invoiceId", "/settings/profile", "/sign-in", "/sign-up"],
+      // Member can open /invite by address. No link leads to it, but
+      // Visitor's sign-in gate keeps it on the one tree
+      opened: ["/", "/app", "/app/inbox", "/app/inbox/:threadId", "/app/reports", "/changelog", "/changelog/:version", "/features", "/features/automations", "/features/reports", "/invite", "/pricing", "/settings", "/settings/billing", "/settings/billing/invoices/:invoiceId", "/settings/profile", "/sign-in", "/sign-up"],
       pending: ["/status"],
       fallen: { "/legacy": "failed" },
-      sapling: ["/invite", "/labs", "/labs/experiments"],
+      sapling: ["/labs", "/labs/experiments"],
     },
     staff: {
       opened: [],
-      pending: ["/", "/app", "/app/inbox", "/app/inbox/:threadId", "/app/reports", "/changelog", "/changelog/:version", "/features", "/features/automations", "/features/reports", "/invite", "/labs", "/labs/experiments", "/legacy", "/pricing", "/settings", "/settings/billing", "/settings/billing/invoices/:invoiceId", "/settings/profile", "/sign-in", "/sign-up", "/staff", "/staff/queue", "/status"],
-      // Staff has no browser observations yet.
-      fallen: {},
-      sapling: [],
+      pending: ["/", "/app", "/app/inbox", "/app/inbox/:threadId", "/app/reports", "/changelog", "/changelog/:version", "/features", "/features/automations", "/features/reports", "/invite", "/pricing", "/settings", "/settings/billing", "/settings/billing/invoices/:invoiceId", "/settings/profile", "/sign-in", "/sign-up", "/staff", "/staff/queue", "/status"],
+      // Staff has no browser observations yet. What lies on the ground is
+      // the one tree's: still pending, on the sapling and the fallen piece
+      fallen: { "/legacy": "under" },
+      sapling: ["/labs", "/labs/experiments"],
     },
   },
 };

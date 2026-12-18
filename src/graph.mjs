@@ -57,10 +57,21 @@ export function buildGraph({ repoName, scan, configRoles = [], out = null, lastC
   // account's: every other journey's view says so (not), so no other
   // journey's tree has it and no browser opens it as anyone else
   const accounts = new Set(roles.filter((r) => r.kind === "account").map((r) => r.name));
+  // A page whose own code lets in only some kinds of person (a guard: persona
+  // !== "client" and away) is theirs: each other account's view says so.
+  // Only where the journey's own fields name the value the guard reads; a
+  // journey the guard says nothing of keeps the page
+  const fieldsOf = (name) => scan.roles.find((r) => r.name === name)?.fields ?? null;
+  const notLetIn = (path, name) => {
+    const guard = scan.guards?.get(path), fields = fieldsOf(name);
+    if (!guard || !accounts.has(name) || name === "guest" || !fields || !(guard.field in fields) || guard.values.includes(fields[guard.field])) return null;
+    const ones = [...accounts].filter((other) => guard.values.includes(fieldsOf(other)?.[guard.field]));
+    return ones.length ? { not: { by: "code", file: guard.file, line: guard.line, for: ones } } : null;
+  };
   const nodes = scan.routes.map((route) => {
     const lastChange = lastChanges?.get(route.path), behind = behindChanges?.get(route.path), area = areaOf(route.path);
     const page = { id: idFor(route.path), type: "page", path: route.path, label: title(route.path), evidence: route.evidence.map((e) => ({ ...e, kind: "source" })), ...(lastChange ? { lastChange } : {}), ...(behind ? { behind } : {}), views: {} };
-    for (const role of roles) addView(page, role.name, area && accounts.has(area) && area !== role.name ? { not: { by: "code", for: [area] } } : {});
+    for (const role of roles) addView(page, role.name, area && accounts.has(area) && area !== role.name ? { not: { by: "code", for: [area] } } : notLetIn(route.path, role.name) ?? {});
     return page;
   });
   return { version: 2, name: repoName, generatedAt: new Date().toISOString(), source: { root: repoName, app: scan.app ?? scan.webRoot ?? "", frameworks: scan.frameworks ?? [], guessed: scan.guessed ?? false, filesScanned: scan.filesScanned, ...(scan.fileLimit ? { fileLimit: scan.fileLimit } : {}) }, baseUrl: null, out, roles, nodes, edges: [] };

@@ -102,3 +102,63 @@ export function journeysOf(people) {
   const accounts = [...(kinds ? role.all : role?.values ?? [])].sort((a, b) => (kinds ? Number(STAFF.test(a)) - Number(STAFF.test(b)) : 0)).filter((v) => !BASIC.has(v.toLowerCase())).map((v) => account(v, { role: v }, role.where)).filter(fresh).slice(0, MOST);
   return { accounts, kinds, ordinary: basic ? role.where : null, member: kinds ? accounts[0].fields : role ? { role: basic ?? "user" } : {}, area: (name) => ({ role: role?.all.find((v) => slug(v) === name || areaOf(`/${slug(v)}`) === name) ?? name }) };
 }
+
+// Whom one file lets in, where it sends everyone else away:
+// [{ field, values, line }], a field each. Only what reads one way: a value
+// someone must have (persona !== "client" beside a redirect), a guard's own
+// list (requireRole("admin"), roles={["seller"]}), a list someone must be
+// in (!["a", "b"].includes(user.role)). A comparison with === may let that
+// person in or send them away, so it says nothing here.
+// Spec: docs/specs/2026-12-18-one-node-per-page-design.md
+const DIFFERS = /(?:([\w$?!.]+?)\??\.)?\b(role|persona|userType|user_type|accountType|account_type|audience)\s*!==?\s*["'`]([a-z][\w-]{1,30})["'`]/gi;
+export function letsIn(text) {
+  if (!text || text.length > 600_000) return [];
+  const by = new Map();
+  const one = (field) => camel(field).replace(/s$/i, "").replace(/^[A-Z]/, (c) => c.toLowerCase()).replace(/type$/, "Type");
+  const add = (field, value, at) => {
+    if (NOT_PEOPLE.has(value.toLowerCase()) || RELATIONS.has(value.toLowerCase())) return;
+    const name = one(field), entry = by.get(name) ?? by.set(name, { field: name, values: [], line: lineAt(text, at) }).get(name);
+    if (!entry.values.includes(value)) entry.values.push(value);
+  };
+  for (const pattern of [GUARD_PROP, GUARD_CALL]) for (const m of text.matchAll(pattern)) for (const value of quoted(m[2])) add(m[1], value, m.index);
+  const decides = [...text.matchAll(DECIDES)].map((m) => m.index);
+  const near = (m) => decides.some((at) => Math.abs(at - m.index) < NEAR);
+  for (const m of text.matchAll(ONE_OF)) if (/!\s*\(?\s*$/.test(text.slice(Math.max(0, m.index - 3), m.index)) && (!m[2] || OF_SOMEONE.test(m[2])) && near(m)) for (const value of quoted(m[1])) add(m[3], value, m.index);
+  for (const m of text.matchAll(DIFFERS)) {
+    const whose = m[1] ?? "";
+    if (whose && !OF_SOMEONE.test(whose)) continue;
+    if (near(m)) add(m[2], m[3], m.index);
+  }
+  return [...by.values()];
+}
+
+// Whom each page's own code lets in: path -> { file, line, field, values }.
+// Read in the page's file, a file beside it of the same page (+page.server.ts)
+// and the layouts round it (+layout.server.ts, layout.tsx, _layout), nearest
+// first: the first that says whom it lets in decides
+const LAYOUT = /^(?:\+layout[\w.]*|layout|_layout)\.[cm]?[jt]sx?$/, BESIDE = /^(?:\+page[\w.]*|page)\.[cm]?[jt]sx?$/;
+export async function guardsOf(ctx, routes, prefix = "") {
+  const guards = new Map(), lets = new Map();
+  const dirs = new Map();
+  for (const file of ctx.files) { const at = file.lastIndexOf("/"), dir = at < 0 ? "" : file.slice(0, at); (dirs.get(dir) ?? dirs.set(dir, []).get(dir)).push(file.slice(at + 1)); }
+  const read = async (file) => {
+    if (!lets.has(file)) lets.set(file, letsIn(await ctx.read(file)));
+    return lets.get(file);
+  };
+  for (const route of routes) {
+    const own = (route.files ?? []).map((f) => (prefix && f.startsWith(prefix) ? f.slice(prefix.length) : f)).filter((f) => ctx.has(f));
+    if (!own.length) continue;
+    const dir = own[0].includes("/") ? own[0].slice(0, own[0].lastIndexOf("/")) : "";
+    const files = [...own, ...(dirs.get(dir) ?? []).filter((n) => BESIDE.test(n)).map((n) => (dir ? `${dir}/${n}` : n))];
+    // Layouts up to the folder the routes are in, not above it
+    for (let d = dir; d; d = d.includes("/") ? d.slice(0, d.lastIndexOf("/")) : "") {
+      files.push(...(dirs.get(d) ?? []).filter((n) => LAYOUT.test(n)).map((n) => `${d}/${n}`));
+      if (/(?:^|\/)(?:routes|app|pages)$/.test(d)) break;
+    }
+    for (const file of [...new Set(files)]) {
+      const found = (await read(file))[0];
+      if (found) { guards.set(route.path, { file: prefix + file, ...found }); break; }
+    }
+  }
+  return guards;
+}

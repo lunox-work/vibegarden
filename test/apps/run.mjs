@@ -264,8 +264,9 @@ export async function runApp(t, app) {
     page.on("pageerror", (e) => errors.push(e.message));
     await page.goto(`${garden}/`);
     // A page's button, whether its label shows on the tree or, for a page
-    // on a sapling past its first, once the sapling is up close.
-    const own = '.pt';
+    // on a sapling past its first, once the sapling is up close. Not one
+    // for someone else's page, which keeps its place unseen
+    const own = '.pt:not([data-id^="absent:"])';
     const labels = await page.waitForFunction(([n, own]) => document.querySelectorAll(own).length === n && document.querySelectorAll(own).length, [pagesOf(graph, "guest").length, own], { timeout: 30000 }).then((h) => h.jsonValue(), () => null);
     const drawn = await page.evaluate(() => {
       const c = document.getElementById("tree");

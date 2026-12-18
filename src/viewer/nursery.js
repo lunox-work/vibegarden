@@ -442,7 +442,7 @@ function treeLayers(m) {
   if (m.layers?.key === key) return m.layers;
   const rest = new Set(), up = new Set(), back = [], front = [], growing = [];
   for (const f of m.ground ?? []) {
-    if (f.lie.kind !== "sapling") continue;
+    if (f.lie.kind !== "sapling" || f.segment?.hidden) continue;
     const opening = !!open && f.lie.bed?.group === open;
     for (const n of offUnder(f)) (opening ? up : rest).add(n);
     (opening ? growing : f.lie.foot.y > 0 ? back : front).push(f);

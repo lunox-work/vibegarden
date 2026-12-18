@@ -478,6 +478,8 @@ function drawGroundUnder(now, fr, px, growth) {
   if (!model.ground?.length) return;
   ctx.save();
   for (const f of model.ground) {
+    // Someone else's page lies where it would, unseen (model.js)
+    if (f.segment?.hidden) continue;
     const g = grownOf(f.segment, fr);
     if (f.lie.kind === "sapling") { drawSaplingFoot(f, g, px, growth?.get(f)?.bark ?? 1); continue; }
     if (!g) continue;
@@ -547,7 +549,7 @@ const stubLen = (f) => Math.max(f.r * 2.4, 6);
 function drawGroundOver(fr, px) {
   if (!model.ground?.length) return;
   for (const f of model.ground) {
-    if (f.lie.kind !== "fallen") continue;
+    if (f.lie.kind !== "fallen" || f.segment?.hidden) continue;
     const g = grownOf(f.segment, fr);
     if (!g) continue;
     ctx.globalAlpha = smooth(0, 1, g);

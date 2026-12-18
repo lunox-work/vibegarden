@@ -199,7 +199,9 @@ export function wantedPictures(graph, pictures, { roles = ["guest"], max = MAX_P
   for (const role of roles) {
     const targets = [], later = [];
     const soonness = (page) => (page.path === "/" ? Infinity : changedAt(page));
-    for (const page of pagesOf(graph, role).sort((a, b) => (soonness(a) === soonness(b) ? 0 : soonness(b) - soonness(a)))) {
+    // A page the browser saw sent away from is looked at again, as any
+    // other: what it saw then may have changed
+    for (const page of pageNodes(graph).map((n) => n.views[role]).filter((v) => v && (!v.not || v.not.by === "browser")).sort((a, b) => (soonness(a) === soonness(b) ? 0 : soonness(b) - soonness(a)))) {
       const picture = pictures.get(pictureKey(role, page.path));
       const seen = timeOf(picture?.at);
       // A picture kept before links were, pictured again once for them
@@ -312,6 +314,7 @@ export function applyPictures(graph, pictures, { saved = null, borrowed = null, 
     const url = [...pictures.values()].find((p) => p.status === "captured" && p.url)?.url;
     if (url) graph.baseUrl = new URL(url).origin;
   }
+  theirsOf(graph, pictures);
   reachOf(graph, pictures);
   brokenOf(graph, pictures);
   sketchesOf(graph, pictures);
@@ -484,6 +487,26 @@ export function borrowAim(graph, pictures, who = null) {
   // A signed-in user may be sent on from any of them to another page a
   // visitor is kept out of: that says as much (opensWith in src/signin.mjs)
   return paths.length ? { who: role.name, paths: paths.slice(0, 4), kept: keptFrom(pictures) } : null;
+}
+
+// A page someone else's: a signed-in account whose sign-in gets in was sent
+// from it to a page that isn't a sign-in, and another journey opened it. A
+// sign-in page is a door, never anyone's: a signed-in user sent on from
+// /login keeps it, pending, saying where it went.
+// Its view says so (not, by the browser), so its tree has no such page; a
+// page nobody opened stays pending everywhere, a gap.
+// Spec: docs/specs/2026-12-18-one-node-per-page-design.md
+export function theirsOf(graph, pictures) {
+  const waiting = new Set((graph.roles ?? []).filter((r) => r.kind === "context" || needsSignin(r) || r.signin === "demo").map((r) => r.name));
+  for (const node of pageNodes(graph)) {
+    const opened = Object.entries(node.views).filter(([, v]) => v.status === "observed").map(([role]) => role);
+    for (const [role, view] of Object.entries(node.views)) {
+      if (role === "guest" || waiting.has(role) || view.not || SIGNIN_PATH.test(node.path) || !opened.some((r) => r !== role)) continue;
+      const p = pictures?.get(pictureKey(role, node.path));
+      if (p?.status !== "redirected" || stoppedAtSignin(p) || !p.landed || p.landed === node.path) continue;
+      view.not = { by: "browser", landed: p.landed, for: opened.filter((r) => r !== role) };
+    }
+  }
 }
 
 // Each page the garden tried and couldn't open: broken, { why, reason },

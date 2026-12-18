@@ -162,7 +162,7 @@ People pick a journey by who is using the app, then the state they are in. Each 
 
 ## Evidence and status
 
-Every page in every journey has one status:
+Every page in every journey has one status, on that journey's view of it (the page itself holds what the code says, once):
 
 - **observed**: the garden's browser rendered it at its own route and saved its picture
 - **source-only**: found in code, never opened, or opened and failed (an HTTP error, the app's not-found page); `reason` says which
@@ -193,10 +193,10 @@ An output folder from before the stash may also hold `COVERAGE.md`, `crawl.json`
 
 ```js
 {
-  version: 1, name, generatedAt, baseUrl, out, title?, icon?,
+  version: 2, name, generatedAt, baseUrl, out, title?, icon?,
   source: { root, app, frameworks, guessed, filesScanned, fileLimit? },
   roles: [{ name, kind: "account" | "context", user, state, label, status, reason }],
-  nodes: [/* page nodes */],
+  nodes: [/* page nodes, one per page */],
   edges: [{ from, to, role, status: "observed", action: "link" }],
   changes: [/* a saved file only: every change, as the viewer lists them */]
 }
@@ -208,8 +208,8 @@ An output folder from before the stash may also hold `COVERAGE.md`, `crawl.json`
 - `icon`, when the app has one, is its favicon, read from its code by `readIcon` in `src/icon.mjs` (what `index.html` or SvelteKit's `src/app.html` links, a drawing first, then the largest picture; else what Next.js and the usual public folders serve by name; never outside the app's folder), for the tag on the trunk: a data address up to 40 KB, else up to 2 MB the path of a copy in the output folder, as a page's `screenshot` is.
 - `firstCommitDate`, when local Git has complete history, is the earliest root commit's authored calendar date (`YYYY-MM-DD`). The app's tag shows it in the live garden and in saved reports.
 - `out` is the output folder's absolute path (its real path, so `/var` on macOS reads `/private/var`). A role's `label` is the name people see (`roleLabel`).
-- **edge**: a link the browser saw on one pictured page to another page of the same journey (`reachOf` in `src/pictures.mjs`). None without pictures.
-- **page**: `{ id: "route:<role>:<hash>", type: "page", role, path, label, status, reason, evidence, reach }`. A page in an area named for an account (`/admin`) is in that account's journey alone. `reach` is `null`, or `{ from }`: the id of a reachable page that links to it, its tree parent when that does, `null` for where a visit starts. A page git dated adds `lastChange: { at, file, files, commit?, subject?, by?, url?, uncommitted? }` (`src/last-change.mjs`): `file` the newest changed file (a repository path), `files` how many of the page's files that commit, or the work not committed, touched. A page whose own code calls backend code adds `behind`, the same shape plus `through: { kind: "api" | "function" | "table", name }`, the part whose change is newest (`src/behind.mjs`). Browser evidence from the garden's pictures carries `live: true`, `at`, `screenshot`, `profiles: { desktop, tablet, phone }` (picture paths, only for files that exist), `outcomes: { <size>: { status, reason? } }` and `elements: { <size>: { viewport: [w, h], from, more, items: [{ box, parent?, tag, role?, name?, file?, line?, component?, use?: { file, line?, component? } }] } }`, the parts of each picture (`src/elements.mjs`).
+- **edge**: a link the browser saw on one pictured page to another, in one journey (`role`), between page ids (`reachOf` in `src/pictures.mjs`). None without pictures.
+- **page**: one node per page, `{ id: "route:<hash>", type: "page", path, label, evidence, lastChange?, behind?, views: { <role>: view } }` ([spec](specs/2026-12-18-one-node-per-page-design.md)): what the code says of it once, its source evidence, and each journey's view of it, `{ status, reason, evidence, reach, broken?, sketch?, heading?, not? }`, which holds what that journey saw (browser evidence only). Read a graph through `src/pages.mjs`: `linkViews` gives each view its page as prototype and `role`/`pageNode` (read a version 1 graph, a node per journey and page, into this form), `pagesOf`/`pageIn`/`everyView` give a journey's views, `pageById` reads both a page's id and a journey's (`route:<role>:<hash>`, `viewId`, the form addresses and notes use), and `copyOf` copies a view. `not: { by: "code", for, file?, line? }` or `{ by: "browser", landed, for }` says the page is someone else's (`for`, the journeys whose it is): a page in an area named for an account (`/admin`), one whose own code lets in only some kinds of person (a guard, `guardsOf` in `src/people.mjs`), or one a signed-in account whose sign-in gets in was sent away from while another journey opened it (`theirsOf` in `src/pictures.mjs`). Such a view is no page of that journey: never pictured for it nor drawn on its tree, and found by search as that person's page. `reach` is `null`, or `{ from }`: the id of a reachable page that links to it, its tree parent when that does, `null` for where a visit starts. A page git dated adds `lastChange: { at, file, files, commit?, subject?, by?, url?, uncommitted? }` (`src/last-change.mjs`): `file` the newest changed file (a repository path), `files` how many of the page's files that commit, or the work not committed, touched. A page whose own code calls backend code adds `behind`, the same shape plus `through: { kind: "api" | "function" | "table", name }`, the part whose change is newest (`src/behind.mjs`). Browser evidence from the garden's pictures carries `live: true`, `at`, `screenshot`, `profiles: { desktop, tablet, phone }` (picture paths, only for files that exist), `outcomes: { <size>: { status, reason? } }` and `elements: { <size>: { viewport: [w, h], from, more, items: [{ box, parent?, tag, role?, name?, file?, line?, component?, use?: { file, line?, component? } }] } }`, the parts of each picture (`src/elements.mjs`).
 
 ## Viewer
 

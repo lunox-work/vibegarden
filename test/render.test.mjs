@@ -1656,11 +1656,15 @@ test("an account's area is in its own journey's tree alone: Admin's pages aren't
   assert.equal(await page.evaluate(() => vibegardenTest.model.root.page.role), "member");
   assert.ok(!(await labels()).includes("/dashboard/team/roles"), "not on Member's tree");
   assert.equal(await page.locator('.pt[aria-label^="Roles,"]:visible').count(), 0, "no label for it");
+  // Not drawn: its wood is hidden, though it keeps its place
+  assert.deepEqual(await page.evaluate(() => vibegardenTest.model.segments.filter((s) => s.node?.page.path === "/dashboard/team/roles").map((s) => s.hidden)), [true], "its wood isn't drawn");
+  assert.equal(await page.evaluate(() => vibegardenTest.model.segments.find((s) => s.node?.page.path === "/dashboard/team").hidden), false, "Member's own page above it is");
+  // Search finds it, says whose it is, and goes to them
   await fillSearch(page, "roles");
-  assert.equal(await page.locator("#results [role=option]").filter({ hasText: "Roles" }).count(), 0, "nor in its search");
-  await fillSearch(page, "");
-  await pickJourney(page, "admin");
-  await page.waitForFunction(() => vibegardenTest.model.root.page.role === "admin", null, { timeout: 3000 });
+  const result = page.locator("#results [role=option]").filter({ hasText: "Roles" });
+  assert.equal(await result.locator("small").textContent(), "Admin’s page", "search says whose it is");
+  await result.dispatchEvent("pointerdown");
+  await page.waitForFunction(() => vibegardenTest.role === "admin" && vibegardenTest.model.byId.get(vibegardenTest.selected)?.path === "/dashboard/team/roles", null, { timeout: 3000 });
   assert.ok((await labels()).includes("/dashboard/team/roles"), "on Admin's tree");
   assert.deepEqual(errors, []);
 });

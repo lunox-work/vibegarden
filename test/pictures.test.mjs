@@ -12,7 +12,7 @@ import { createGarden } from "../src/garden.mjs";
 import { readDemo } from "../src/demo/read.mjs";
 import { appContext, walk } from "../src/routes/files.mjs";
 import { launchBrowser } from "../src/browser.mjs";
-import { pageNodes } from "../src/pages.mjs";
+import { addView, pageNodes } from "../src/pages.mjs";
 import { oldShape } from "./fixtures/old-shape.mjs";
 import { PICTURES_FILE, PICTURES_STAGE, applyPictures, borrowAim, brokenOf, dropShots, noAnswer, pictureKey, readPictures, sketchKey, takePictures, wantedPictures, wantedSketches, withParts } from "../src/pictures.mjs";
 
@@ -1793,4 +1793,35 @@ test("in a real browser: an app that stops as its pages are taken leaves nothing
   assert.equal(calls, 2);
   assert.deepEqual([...g.pictures.values()].map((p) => [p.path, p.status]).sort(), [["/", "captured"], ["/pricing", "captured"]]);
   assert.deepEqual(lane(g, "guest"), { state: "done", done: 2, of: 2 });
+});
+
+// Spec: docs/specs/2026-12-18-one-node-per-page-design.md
+test("a page a signed-in account was sent away from, which someone else opened, is theirs; one nobody opened stays a gap", () => {
+  const node = (path) => {
+    const page = { id: `route:${path}`, type: "page", path, label: path, evidence: [{ kind: "source", file: "src/App.tsx" }], views: {} };
+    for (const role of ["guest", "client", "recruiter", "candidate"]) addView(page, role, { status: "source-only", reason: null });
+    return page;
+  };
+  const graph = {
+    version: 2,
+    roles: [{ name: "guest", kind: "account" }, { name: "client", kind: "account" }, { name: "recruiter", kind: "account" }, { name: "candidate", kind: "account" }],
+    nodes: [node("/"), node("/jobs"), node("/lonely")], edges: [],
+  };
+  const sent = (role, path, landed) => ({ role, path, status: "redirected", landed, at: at(10) });
+  const g = applyPictures(graph, new Map([
+    [pictureKey("recruiter", "/jobs"), { ...captured("/jobs"), role: "recruiter" }],
+    [pictureKey("client", "/jobs"), sent("client", "/jobs", "/")],
+    [pictureKey("candidate", "/jobs"), sent("candidate", "/jobs", "/")],
+    // Candidate's sign-in doesn't get in: stopped at sign-in, nothing opened
+    [pictureKey("candidate", "/"), { ...sent("candidate", "/", "/login"), signin: true }],
+    [pictureKey("guest", "/jobs"), { ...sent("guest", "/jobs", "/login"), signin: true }],
+    [pictureKey("client", "/lonely"), sent("client", "/lonely", "/")],
+  ]));
+  const jobs = g.nodes.find((n) => n.path === "/jobs").views;
+  assert.deepEqual(jobs.client.not, { by: "browser", landed: "/", for: ["recruiter"] });
+  assert.equal(jobs.candidate.not, undefined, "a journey still needing its sign-in says nothing yet");
+  assert.equal(jobs.guest.not, undefined, "a visitor sent to sign in is a gate, not someone else's page");
+  assert.equal(g.nodes.find((n) => n.path === "/lonely").views.client.not, undefined, "nobody opened it: a gap, drawn pending");
+  // The browser looks again: what it saw may change
+  assert.ok(wantedPictures(g, new Map(), { roles: ["client"] }).some((w) => w.path === "/jobs"));
 });
