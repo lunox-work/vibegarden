@@ -25,7 +25,6 @@ import { init as realInit, installCommand, readsAsBefore, DOCUMENT_BUBBLE, NEXT_
 import { fileURLToPath } from "node:url";
 import { putFiles, tempFolder, tempHome } from "./fixtures/folder.mjs";
 import { oldShape } from "./fixtures/old-shape.mjs";
-import { journeysAhead } from "../src/visual-history.mjs";
 
 // ---------- Helpers -------------------------------------------------------------------------------
 const folder = (t, files) => tempFolder(t, "host", files);
@@ -452,7 +451,7 @@ function notedVisual() {
 }
 const tick = (ms = 20) => new Promise((r) => setTimeout(r, ms));
 
-test("before and after beforehand: asked for once Visitor's pictures are in, with the whole history in hand and every journey with a way in, and again when the list of changes says something else", async (t) => {
+test("before and after beforehand: asked for once Visitor's pictures are in, with the whole history in hand and every journey, and again when the list of changes says something else", async (t) => {
   const root = await folder(t, APP), { noted, make } = notedVisual();
   const head = { changes: [{ id: "c3" }, { id: "c2" }], full: false }, whole = { changes: [{ id: "c3" }, { id: "c2" }, { id: "c1" }] };
   let soFar = head, read = null;
@@ -479,7 +478,8 @@ test("before and after beforehand: asked for once Visitor's pictures are in, wit
   assert.equal(noted.asked.length, 1);
   assert.deepEqual(Object.keys(noted.asked[0]).sort(), ["changes", "full", "graph", "role", "roles"]);
   assert.equal(noted.asked[0].graph, graph);
-  assert.deepEqual(noted.asked[0].roles, journeysAhead(graph), "every journey with a way in, Visitor's first");
+  assert.deepEqual(noted.asked[0].roles, graph.roles.map((r) => r.name), "every journey, Visitor's first");
+  assert.deepEqual(noted.options.copiesAhead(), [], "a copy of the app beforehand only for a user the person asked one for");
   assert.equal(noted.asked[0].changes, head.changes, "every change in hand: the visual history picks its few");
   assert.deepEqual([noted.asked[0].role, noted.asked[0].full], ["guest", false]);
   // The same list said again asks nothing

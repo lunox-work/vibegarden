@@ -92,16 +92,18 @@ export function sentWords(role, to) {
   return `${user}s are sent to ${to}, so there is no before and after for ${user}.`;
 }
 // The journeys whose newest changes are compared beforehand, in the tree's
-// order: Visitor, and each signed-in user with a way in, its own sign-in
-// (signin "ok") or a demo login on whose copy the person asked for (copies,
-// the garden's comparedAhead). A copy for each side of each change is the
-// cost, so never unasked. A context opens as its user does
-export function journeysAhead(graph, copies = []) {
-  const roles = journeyOrder(graph?.roles ?? []), asked = new Set(copies);
-  const userOf = (r) => (r.kind === "context" ? String(r.user ?? "member").toLowerCase() : r.name);
-  const wayIn = (name) => name === "guest" || asked.has(name) || roles.find((r) => r.name === name)?.signin === "ok";
-  return roles.filter((r) => wayIn(userOf(r))).map((r) => r.name);
-}
+// order: every one, Visitor's first. A signed-in journey is opened as main
+// opens it (its sign-in, a demo login in the browser); only a copy of the
+// app on either side is held back until the person asked a copy for that
+// user (copiesAhead, the garden's comparedAhead)
+export const journeysAhead = (graph) => journeyOrder(graph?.roles ?? []).map((r) => r.name);
+// The user who opens a journey's pages: a context's is the user it belongs
+// to, Visitor's nobody
+const userOf = (graph, role) => {
+  if (role === "guest") return null;
+  const r = (graph?.roles ?? []).find((x) => x.name === role);
+  return r?.kind === "context" ? String(r.user ?? "member").toLowerCase() : role;
+};
 // The side of a page that isn't in that version, by what the change did to it
 const ABSENT = { new: { reason: "Didn’t exist yet", absent: true }, gone: { reason: "No longer a page", absent: true } };
 // The clock a change's pages are opened with: the first of its month. One for
@@ -148,8 +150,11 @@ export function addressOf(graph, path, role) {
 // history doesn't list, a commit inside a merge. compareMs: a comparison's
 // deadline. log: where the Dev panel hears of each version, page and outline
 // (src/work-log.mjs). The journeys compared beforehand are the
-// host's to pick (journeysAhead)
-export function createVisualHistory({ history, soFar = () => null, find = async () => null, repo, app, out, compareMs = COMPARE_MS, signin = async () => null, ways = () => DEMO_WAYS, reads = () => [], push = () => {}, ready = () => true, busy = () => false, away = () => false, lanesMs = LANES_MS, scan = () => null, log = NO_LOG, packages = process.env.VIBEGARDEN_OLD_PACKAGES === "0" ? null : createPackages(out) }) {
+// host's to pick (journeysAhead). copiesAhead(): the users a page compared
+// beforehand may be opened for in a copy of the app, each side its own (the
+// garden's comparedAhead), or null for any; a copy for each side of each
+// change is the cost, so never unasked. One opened by the person may always
+export function createVisualHistory({ copiesAhead = () => null, history, soFar = () => null, find = async () => null, repo, app, out, compareMs = COMPARE_MS, signin = async () => null, ways = () => DEMO_WAYS, reads = () => [], push = () => {}, ready = () => true, busy = () => false, away = () => false, lanesMs = LANES_MS, scan = () => null, log = NO_LOG, packages = process.env.VIBEGARDEN_OLD_PACKAGES === "0" ? null : createPackages(out) }) {
   // compare/: the folder's name since 0.6.1, with every page taken so far
   const token = randomUUID(), dir = join(out, "compare"), store = createStore(dir), versionFiles = createVersionFiles(repo, app);
   const pagesOf = createRoutes({ repo, app, out, store }), rulesOf = createRules({ repo, app, out, store, scan });
@@ -248,7 +253,7 @@ export function createVisualHistory({ history, soFar = () => null, find = async 
     const address = addressOf(graph, path, role);
     const r = (graph?.roles ?? []).find((x) => x.name === role);
     // The account that opens it: a context's is the user it belongs to
-    const who = role === "guest" ? null : r?.kind === "context" ? String(r.user ?? "member").toLowerCase() : role;
+    const who = userOf(graph, role);
     const job = { id: entry.id, title: changeName(entry), path, role, who, address, at: clockOf(entry.at), journeys: (graph?.roles ?? []).map((x) => x.name).sort() };
     job.kind = between?.get(shapeOf(path))?.kind ?? null;
     job.rules = ruled.filter((rule) => rule.pages.includes(path));
@@ -272,7 +277,8 @@ export function createVisualHistory({ history, soFar = () => null, find = async 
   const NOBODY = { way: null, held: null };
   function attempts(job, held) {
     if (!job.who) return [NOBODY];
-    const named = sketching ? ways(job.who, job.path).slice(0, held ? 1 : undefined) : [];
+    // Compared beforehand for a user no copy was asked for: no copy
+    const named = sketching ? ways(job.who, job.path).filter((way) => !(job.noCopy && wayNamed(way)?.copy)).slice(0, held ? 1 : undefined) : [];
     return [...(named.length ? named.map((way) => ({ way, held: null })) : [NOBODY]), ...(held ? [{ way: null, held }] : [])];
   }
   const openedAs = (job, { way, held }) => [job.address, job.at, job.who, job.who ? job.journeys : null, held ? "signin" : way ? `demo ${way}` : sketching && !job.who ? "open" : "visitor", ...(reads().length ? [[...reads()].sort()] : [])];
@@ -647,6 +653,13 @@ export function createVisualHistory({ history, soFar = () => null, find = async 
   // looked at: one that failed isn't made again by itself
   let wanted = null, fetching = null;
   const tried = new Set();
+  // Whether a journey's pages compared beforehand may run in a copy of the
+  // app; a page tried without one is tried again once a copy is asked for
+  function copyAhead(graph, role) {
+    const who = userOf(graph, role), copies = copiesAhead();
+    return !who || !copies || copies.includes(who);
+  }
+  const triedKey = (job) => `${job.key}${job.who && !job.noCopy ? " copy" : ""}`;
   // A change's pages of one journey, each of its versions started once, under
   // the deadline of one comparison; one with no address at all says why, with
   // no version started. installs: whether a version may have its own
@@ -669,10 +682,11 @@ export function createVisualHistory({ history, soFar = () => null, find = async 
       const jobs = [];
       for (const path of paths) {
         const job = await jobOf({ entry, path, role, graph, between, ruled });
-        if (!tried.has(job.key)) jobs.push(job);
+        job.noCopy = !copyAhead(graph, role);
+        if (!tried.has(triedKey(job))) jobs.push(job);
       }
       noteRules(entry.id, ruled);
-      for (const job of jobs) tried.add(job.key);
+      for (const job of jobs) tried.add(triedKey(job));
       pages = jobs.length;
       if (pages) {
         let left = 0, late = null;
@@ -809,10 +823,13 @@ export function createVisualHistory({ history, soFar = () => null, find = async 
     // Not the whole history: only a commit's recipe is to be trusted
     const usable = (entry) => !!entry?.recipe && (full || !!entry.recipe.commit);
     const listed = new Map((changes ?? []).map((entry) => [entry.id, entry]));
-    // A journey with a way in since (a sign-in saved, a copy asked for): a
-    // change the others have looked at is looked at again for it
+    // What a journey has looked at, and how: a signed-in one looks again once
+    // a copy is asked for it, or a journey joins the tree
+    const doneKey = (id, role) => `${id} ${role}${userOf(graph, role) && copyAhead(graph, role) ? " copy" : ""}`;
+    // A change the others have looked at is looked at again for a journey
+    // that hasn't yet, or not with a copy it now has
     for (const id of windowOf(changes)) {
-      if (!finished.has(id) || !roles.some((role) => done.has(`${id} ${role}`)) || roles.every((role) => done.has(`${id} ${role}`))) continue;
+      if (!finished.has(id) || !roles.some((role) => done.has(doneKey(id, role))) || roles.every((role) => done.has(doneKey(id, role)))) continue;
       finished.delete(id);
       planned.add(id);
     }
@@ -835,7 +852,7 @@ export function createVisualHistory({ history, soFar = () => null, find = async 
       // Asked for again, with another list; or the journey's pictures are being taken again
       if (wanted || signal.aborted || !ready()) { debug(`prefetch: ended before ${entry.id}: ${wanted ? "asked again with another list" : signal.aborted ? "stopped" : "the journey’s pictures are being taken again"}`); return "ended"; }
       const outcome = await aheadOf(entry, role, graph, { ...journey(role), installs });
-      done.add(`${entry.id} ${role}`);
+      done.add(doneKey(entry.id, role));
       if (outcome?.state === "left" && !installs) owed.add(`${entry.id} ${role}`); else owed.delete(`${entry.id} ${role}`);
       lateRun = outcome?.state === "late" ? lateRun + 1 : 0;
       if (lateRun < LATE_RUN) return null;
@@ -846,7 +863,7 @@ export function createVisualHistory({ history, soFar = () => null, find = async 
     let i = 0;
     for (const entry of picked) {
       for (const role of roles) {
-        if (done.has(`${entry.id} ${role}`)) continue;
+        if (done.has(doneKey(entry.id, role))) continue;
         if (await each(entry, role, i++, false)) return;
       }
       if (!roles.some((role) => owed.has(`${entry.id} ${role}`))) finish(entry.id);

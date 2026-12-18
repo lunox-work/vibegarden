@@ -146,22 +146,33 @@ test("the window is picked: the newest with a version to open, a prompt's only f
   assert.deepEqual(Object.keys(api.comparisons.pages.older), ["guest"]);
 });
 
-test("a signed-in journey is compared beforehand only with a way in: its own sign-in, or a demo login whose copy the person asked for", async (t) => {
+test("every journey is compared beforehand; a signed-in one runs in a copy of the app only once the person asked a copy for it, and is looked at again then", async (t) => {
   const { repo, entry } = await site(t, { "src/main.js": main("Old", false) }, { "src/main.js": main("New", false) });
   const out = await tempFolder(t, "ahead-signed-in", {});
   // Member's /account opened with a demo login (pending, with its sketch)
   const sketched = (path) => ({ type: "page", role: "member", path, status: "pending", reason: null, evidence: [], sketch: { screenshot: "shots/s.jpg", at: "2026-01-01T00:00:00.000Z" } });
-  const graph = { roles: [{ name: "guest" }, { name: "member" }, { name: "owner", kind: "context" }, { name: "admin", signin: "ok" }], nodes: [...pagesFor("guest", "/"), sketched("/account")] };
-  assert.deepEqual(journeysAhead(graph), ["guest", "admin"], "a sign-in of its own is a way in");
-  assert.deepEqual(journeysAhead(graph, ["member"]), ["guest", "member", "admin", "owner"], "a copy asked for, and a context as its user");
+  const graph = { roles: [{ name: "owner", kind: "context" }, { name: "member" }, { name: "guest" }], nodes: [...pagesFor("guest", "/"), sketched("/account")] };
+  assert.deepEqual(journeysAhead(graph), ["guest", "member", "owner"], "every journey, Visitor's first");
   const mine = { ...entry, id: "mine", byPage: { "/account": [] } };
-  const api = createVisualHistory({ repo, out, history: async () => ({ changes: [mine] }), ways: () => [] });
+  const lines = [], error = console.error, was = process.env.VIBEGARDEN_DEBUG;
+  process.env.VIBEGARDEN_DEBUG = "1";
+  console.error = (...values) => lines.push(values.join(" "));
+  t.after(() => { console.error = error; if (was === undefined) delete process.env.VIBEGARDEN_DEBUG; else process.env.VIBEGARDEN_DEBUG = was; });
+  let copies = [];
+  const api = createVisualHistory({ repo, out, history: async () => ({ changes: [mine] }), ways: () => [], copiesAhead: () => copies });
   t.after(() => api.close());
+  const asMember = () => lines.filter((line) => /prefetch: mine .* as member: 1 page/.test(line)).length;
   await api.prefetch({ graph, changes: [mine], role: "guest", roles: journeysAhead(graph), full: true });
-  assert.deepEqual(api.comparisons.pages, {}, "not unasked: Visitor has no page of this change");
-  await api.prefetch({ graph, changes: [mine], role: "guest", roles: journeysAhead(graph, ["member"]), full: true });
-  assert.deepEqual(Object.keys(api.comparisons.pages), ["mine"]);
-  assert.deepEqual(Object.keys(api.comparisons.pages.mine), ["member"]);
+  assert.deepEqual(Object.keys(api.comparisons.pages.mine), ["member"], "compared beforehand with no copy asked for");
+  assert.deepEqual(api.comparisons.prefetch, { mine: { state: "done", why: null } });
+  assert.equal(asMember(), 1);
+  // The same again: nothing new to look at
+  await api.prefetch({ graph, changes: [mine], role: "guest", roles: journeysAhead(graph), full: true });
+  assert.equal(asMember(), 1);
+  // A copy asked for Member: its pages are looked at again, as they may open in one
+  copies = ["member"];
+  await api.prefetch({ graph, changes: [mine], role: "guest", roles: journeysAhead(graph), full: true });
+  assert.equal(asMember(), 2);
   assert.deepEqual(api.comparisons.prefetch, { mine: { state: "done", why: null } });
 });
 

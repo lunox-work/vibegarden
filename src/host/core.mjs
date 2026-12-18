@@ -149,6 +149,9 @@ export function createHost({
     },
     // And, before that one, the ways its demo login opens pages
     ways: (who, path) => garden.demoWaysFor?.(who, path) ?? DEMO_WAYS,
+    // A copy of the app for the pages compared beforehand: only for a user
+    // the person asked a copy for
+    copiesAhead: () => garden.comparedAhead?.() ?? [],
     reads: () => garden.state?.settings?.reads ?? [],
     scan: () => garden.state?.scan ?? null,
     push: () => tellCompared(),
@@ -260,16 +263,17 @@ export function createHost({
   // The measured traffic is read once the tree says which app it is of. No
   // page waits for it: one drawn before it was read gets it on the stream
   let traffic = null, trafficWatcher = null, closed = false, closing = null;
-  // Before and after for the newest changes, made beforehand: planned from
-  // the first list, asked for when Visitor's pictures are in, and again
-  // whenever the list of changes, or the journeys with a way in, say
-  // something else after that (its key). The journeys are Visitor's and each
-  // signed-in one with a way in: its own sign-in, or a demo login on whose
-  // copy the person asked for (journeysAhead, the garden's comparedAhead).
-  // The host hands over the whole history in hand and those journeys; the
-  // visual history alone picks its window, one change at a time, and always
-  // ends. Older pages read back and a page's own history widen it
-  // (changesBody, historyBody).
+  // Before and after for the newest changes, in every journey, made
+  // beforehand: planned from the first list, asked for when Visitor's
+  // pictures are in, and again whenever the list of changes, or the users
+  // the person asked a copy of the app for (comparedAhead), say something
+  // else after that (its key). A signed-in journey is opened with its
+  // sign-in or a demo login in the browser; only those users' pages run in
+  // a copy of the app on either side (copiesAhead), and they are looked at
+  // again once one is asked for. The host hands over the whole history in
+  // hand and the journeys (journeysAhead); the visual history alone picks
+  // its window, one change at a time, and always ends. Older pages read
+  // back and a page's own history widen it (changesBody, historyBody).
   // seen: the key last asked with, null while Visitor's pictures aren't in
   const prefetch = { seen: null, asking: 0, ended: false };
   async function prefetchNow(key) {
@@ -285,7 +289,7 @@ export function createHost({
     }
     // Overtaken meanwhile: a newer list asks by itself, a reset starts over
     if (closed || key !== prefetch.seen || !h?.changes || !garden.graph) return;
-    const roles = journeysAhead(garden.graph, garden.comparedAhead?.() ?? []);
+    const roles = journeysAhead(garden.graph);
     try { await visual.prefetch?.({ graph: garden.graph, changes: h.changes, role: "guest", roles, full: !!h.full }); } catch { return; }
     if (key === prefetch.seen) prefetch.ended = true;
   }
@@ -301,8 +305,8 @@ export function createHost({
     // The newest are on their way in the list from the first moment
     if (garden.changes?.list) visual.plan?.(garden.changes.list.map((c) => c.id));
     if (!garden.graph || !garden.firstLeafed) { prefetch.seen = null; prefetch.ended = false; return; }
-    // A journey that gets a way in is compared beforehand too: asked again
-    const key = `${garden.changes?.key ?? ""} ${journeysAhead(garden.graph, garden.comparedAhead?.() ?? []).join(" ")}`;
+    // A copy asked for a user: its pages are looked at again with one
+    const key = `${garden.changes?.key ?? ""} ${(garden.comparedAhead?.() ?? []).join(" ")}`;
     if (key === prefetch.seen) return;
     prefetch.seen = key;
     prefetch.ended = false;
