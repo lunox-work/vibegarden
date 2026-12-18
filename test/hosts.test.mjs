@@ -870,7 +870,7 @@ test("Vite: a page the server renders itself (no index.html of the app's own) ca
 // ---------- init ----------------------------------------------------------------------------------
 // Never a real browser, a real window or this machine's dev servers: each
 // test that wants them passes its own
-const init = (argv, options = {}) => realInit(argv, { browser: async () => {}, open: async () => assert.fail("init opened a window in a test"), running: async () => null, serves: async () => true, ...options });
+const init = (argv, options = {}) => realInit(argv, { browser: async () => {}, sql: async () => {}, open: async () => assert.fail("init opened a window in a test"), running: async () => null, serves: async () => true, ...options });
 // A copy of vibegarden installed in the app, as a registry install leaves it
 const OWN_VERSION = JSON.parse(await readFile(new URL("../package.json", import.meta.url), "utf8")).version;
 const installedAt = (version) => ({ "node_modules/vibegarden/package.json": { name: "vibegarden", version, exports: { "./package.json": "./package.json" } } });
@@ -946,6 +946,18 @@ test("init gets the picture browser ready before its edits, alongside the instal
 
   const preview = await folder(t, files);
   await init(["--preview"], { cwd: preview, say: () => {}, browser: () => assert.fail("no browser for a builder's preview") });
+
+  // The SQL reader, beside the browser, only for an app with migrations; a
+  // failure says so and the setup stands
+  const sqlCalls = [];
+  await init([], { cwd: await folder(t, files), say: () => {}, sql: async () => { sqlCalls.push("plain"); } });
+  await init(["--preview"], { cwd: await folder(t, { ...files, "supabase/migrations/1_init.sql": "create table a (id int);\n" }), say: () => {}, browser: async () => {}, sql: () => assert.fail("no SQL reader for a builder's preview") });
+  const migrating = await folder(t, { ...files, "supabase/migrations/1_init.sql": "create table a (id int);\n" });
+  said.length = 0;
+  const kept = await init([], { cwd: migrating, say: (l) => said.push(l), sql: async () => { sqlCalls.push("migrations"); throw new Error("Couldn't install the SQL reader: npm exited with 1."); } });
+  assert.deepEqual(sqlCalls, ["migrations"]);
+  assert.equal(kept.changed.length, 2, "the setup stands");
+  assert.ok(said.includes("Couldn't get the SQL reader ready: Couldn't install the SQL reader: npm exited with 1. The garden can't say what a change's migrations do until it is: run vibegarden init again to try once more."), said.join("\n"));
 
   const failing = await folder(t, files);
   said.length = 0;

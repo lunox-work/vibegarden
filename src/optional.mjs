@@ -1,6 +1,7 @@
 // Packages only some commands need, kept out of vibegarden's dependencies so
 // `npx vibegarden` fetches two packages instead of 166: Playwright for the
-// browser run and sign-in, the MCP client for Lovable and Replit. Each loads
+// browser run and sign-in, the MCP client for Lovable and Replit, the SQL reader
+// for a change's database migrations. Each loads
 // from wherever vibegarden resolves its own packages (this repository's
 // devDependencies, an app that has it installed), else from
 // ~/.vibegarden/.runtime, where the first command that needs it installs it
@@ -18,6 +19,7 @@ import { exists, stderr } from "./util.mjs";
 export const OPTIONAL = {
   playwright: { range: "^1.57.0", label: "Playwright", why: "for the browser run" },
   "@modelcontextprotocol/sdk": { range: "^1.32.2", label: "the MCP client", why: "to reach Lovable and Replit" },
+  "libpg-query": { range: "^18.3.0", label: "the SQL reader", why: "to read database migrations" },
 };
 
 // The dot keeps it apart from output folders, which are ~/.vibegarden/<repo>

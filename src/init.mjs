@@ -424,6 +424,14 @@ async function readyBrowser({ say }) {
   const browser = await launchBrowser({ say });
   await browser.close();
 }
+// The SQL reader a change's migrations are read with (src/sql-read.mjs),
+// once, for the same reason: only where the app has migrations
+const MIGRATION_FOLDERS = ["supabase/migrations", "prisma/migrations", "drizzle"];
+const hasMigrations = (dir) => MIGRATION_FOLDERS.some((folder) => existsSync(join(dir, folder)));
+async function readySql({ say }) {
+  const { optionalImport } = await import("./optional.mjs");
+  await optionalImport("libpg-query", { say });
+}
 // Opens the app for a person at a terminal (the rule a run opens the tree
 // by). True when it opened
 async function openApp(url) {
@@ -447,10 +455,10 @@ async function gardenAnswers(origin, { ms = 10000 } = {}) {
   return false;
 }
 
-// browser: gets the picture browser ready; open: opens an address, true
+// browser: gets the picture browser ready; sql: the SQL reader; open: opens an address, true
 // when it did; running: the app's dev server when one answers; serves:
 // waits for that server to serve the garden
-export async function init(argv, { say = console.log, cwd = process.cwd(), run = runQuietly, browser = readyBrowser, open = openApp, running = null, serves = gardenAnswers } = {}) {
+export async function init(argv, { say = console.log, cwd = process.cwd(), run = runQuietly, browser = readyBrowser, sql = readySql, open = openApp, running = null, serves = gardenAnswers } = {}) {
   if (argv.includes("--help") || argv.includes("-h")) { say(INIT_USAGE); return { changed: [] }; }
   const preview = argv.includes("--preview");
   const noOpen = argv.includes("--no-open");
@@ -571,7 +579,12 @@ export async function init(argv, { say = console.log, cwd = process.cwd(), run =
   // writes: a dev server restarted by its changed config finds it there.
   // Never for a builder's preview, and a failure never fails init
   let browserReady = null;
-  const readyBrowserNow = () => { if (!preview) browserReady ??= browser({ say }).then(() => null, (error) => error); };
+  let sqlReady = null;
+  const readyBrowserNow = () => {
+    if (preview) return;
+    browserReady ??= browser({ say }).then(() => null, (error) => error);
+    if (hasMigrations(dir)) sqlReady ??= sql({ say }).then(() => null, (error) => error);
+  };
   if (!has || outdated) {
     const command = installCommand(await packageManager(dir), own), line = command.join(" ");
     const names = writes.map((w) => shown(w.path));
@@ -594,19 +607,20 @@ export async function init(argv, { say = console.log, cwd = process.cwd(), run =
     const tail = result.tail ?? "";
     if (result.code !== 0) {
       // The browser, if it is still getting ready, finishes first: nothing is left running
-      await browserReady;
+      await Promise.all([browserReady, sqlReady]);
       throw new Error(`${whyStopped(result, line)}. Changed nothing else.${tail.trim() ? `\n${lastLines(tail)}` : ""}`);
     }
     has = vibegardenIn(dir) ?? (pnp ? "installed" : null);
-    if (!has) { await browserReady; throw new Error(`${line} finished, but ${shown(dir)} still can't load vibegarden. Changed nothing else.`); }
+    if (!has) { await Promise.all([browserReady, sqlReady]); throw new Error(`${line} finished, but ${shown(dir)} still can't load vibegarden. Changed nothing else.`); }
     const now = has === "installed" ? installedVersion(dir) : null;
-    if (now && olderVersion(now, own)) { await browserReady; throw new Error(`${line} finished, but ${shown(dir)} still has vibegarden ${now}. Changed nothing else.`); }
+    if (now && olderVersion(now, own)) { await Promise.all([browserReady, sqlReady]); throw new Error(`${line} finished, but ${shown(dir)} still has vibegarden ${now}. Changed nothing else.`); }
     done.push(pkgPath);
     say(outdated ? `Updated vibegarden in ${shown(dir)} to ${now ?? own}` : `Installed vibegarden in ${shown(dir)}`);
   }
   readyBrowserNow();
-  const failed = await browserReady;
+  const [failed, sqlFailed] = await Promise.all([browserReady, sqlReady]);
   if (failed) say(`Couldn't get the browser ready: ${firstSentence(failed)} The garden has no pictures until it is: run vibegarden init again to try once more.`);
+  if (sqlFailed) say(`Couldn't get the SQL reader ready: ${firstSentence(sqlFailed)} The garden can't say what a change's migrations do until it is: run vibegarden init again to try once more.`);
   // The package manager may have written the devDependency itself
   const pkgNext = has === "installed" ? withDevDependency(await readFile(pkgPath, "utf8"), own) : null;
   if (pkgNext) writes.unshift({ path: pkgPath, text: pkgNext, said: `Added vibegarden to devDependencies in ${shown(pkgPath)}` });
