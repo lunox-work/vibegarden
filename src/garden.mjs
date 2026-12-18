@@ -58,7 +58,7 @@ import { readDemo } from "./demo/read.mjs";
 import { readMatcher } from "./guard.mjs";
 import { planStandIn } from "./stand-in-plan.mjs";
 import { standInServer } from "./stand-in-server.mjs";
-import { PICTURES_STAGE, applyPictures, borrowAim, bossWanted, doors, dropShots, isSketch, keptFrom, keyOf, needsSignin, pictureKey, readPictures, retryable, sketchKey, stoppedAtSignin, takePictures as takePicturesInBrowser, wantedCopies, wantedPictures, wantedSketches, writePictures } from "./pictures.mjs";
+import { PICTURES_STAGE, applyPictures, borrowAim, bossWanted, doors, dropShots, dropStrayShots, isSketch, keptFrom, keyOf, needsSignin, pictureKey, readPictures, retryable, sketchKey, stoppedAtSignin, takePictures as takePicturesInBrowser, wantedCopies, wantedPictures, wantedSketches, writePictures } from "./pictures.mjs";
 import { isLocalUrl } from "./util.mjs";
 import { syncArchive } from "./archive.mjs";
 import { buildChanges, changesForGraph, writeChanges } from "./changes.mjs";
@@ -1045,8 +1045,8 @@ export function createGarden({
           onPicture: (entry) => {
             if (!live()) return;
             if (servedAt) entry = { ...entry, copy: true, ...(entry.url ? { url: entry.url.replace(servedAt, new URL(baseUrl).origin) } : {}) };
-            // Taken with a sign-in that has since been replaced
-            if (outdated()) return;
+            // Taken with a sign-in that has since been replaced: its files go
+            if (outdated()) { if (out) writing = writing.then(() => dropShots(out, entry, null)).catch(() => {}); return; }
             if (lap !== null) { const now = performance.now(); laps.push({ path: entry.path, ms: now - lap }); lap = now; }
             log(`picture ${entry.role} ${entry.path}: ${entry.status}${entry.reason ? ` (${entry.reason})` : entry.landed ? ` to ${entry.landed}` : ""}`, entry.status === "failed" ? "warn" : "info");
             if (isSketch(entry) && standIn?.by) entry = { ...entry, by: standIn.by };
@@ -1167,6 +1167,9 @@ export function createGarden({
         if (!(await appAnswers())) return;
         if (gone() || !graph) return;
         if (signingOut && who !== "guest") continue;
+        // Forgotten, start to end, while the app was asked: what was planned
+        // was planned with a sign-in that is gone, so it is planned again
+        if (epoch !== epochOf(who)) { went.delete(who); continue; }
         for (const t of plan.wanted) if (t.url) taken.add(pictureKey(t.role, t.path));
         for (const t of plan.targets) if (t.guess) guessing.set(pictureKey(t.role, t.path), t.url);
         // Asked for, and wanted again after a change: this lane's now
@@ -1537,6 +1540,8 @@ export function createGarden({
         await writePictures(out, new Map(pictures));
         for (const [, p] of gone) await dropShots(out, p, null);
       }
+      // And what a page in flight left when its journey was stopped
+      if (out) await dropStrayShots(out, (graph?.roles ?? []).filter((r) => r.name !== "guest").map((r) => r.name), pictures);
       if (sessionsTimer) sessionsSeen = await sessionsPrint().catch(() => sessionsSeen);
       await readJourneys();
       // Each begins again from nothing: where it is, is worked out afresh

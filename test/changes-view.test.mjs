@@ -512,7 +512,7 @@ test("a page the host hasn't looked at is a button; one with no before and after
     const headers = { "access-control-allow-origin": "*", "access-control-allow-headers": "*" };
     if (route.request().method() === "OPTIONS") return route.fulfill({ status: 204, headers });
     const query = new URL(route.request().url()).searchParams;
-    if (!query.has("first")) asked.push([query.get("id"), query.get("path"), query.get("role")]);
+    asked.push([query.get("id"), query.get("path"), query.get("role")]);
     return route.fulfill({ status: 200, headers, contentType: "application/json", body: JSON.stringify({ kind: "gone", before: { html: "<p>Old" }, after: { reason: "No longer a page", absent: true }, viewport: { width: 1280, height: 800 }, boxes: null }) });
   });
   await page.setContent(renderHtml(graph, { testHooks: true, live: { changes: said("k0", list), visual: { url: "http://garden.test/vibegarden/visual", token: "tok", comparisons: { going: false, pages, why, words: {}, rules: {} } } } }));

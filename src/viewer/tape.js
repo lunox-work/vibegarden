@@ -26,6 +26,8 @@ const tapeQuiet = (r) => !!LIVE?.mend && r?.demo?.state === "trying" && (r.filli
 const demoIdle = (r) => r?.demo?.state === "trying" && (fillingOf(r) === "queued" || fillingOf(r) === "stopped");
 const FILL_WORDS = {
   queued: "Waiting its turn",
+  // Under Next: on a page never tried, while its journey is being pictured
+  coming: "The garden is taking this journey’s pictures, this page’s among them.",
   stopped: (why) => (why ? `Stopped: ${why}` : "Stopped"),
   again: "Try again",
   failed: "Couldn’t start again. Try again.",

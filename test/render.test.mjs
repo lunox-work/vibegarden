@@ -2323,6 +2323,21 @@ test("a page with no picture yet has its name and opens on a click, as pending, 
   assert.deepEqual(errors, []);
 });
 
+// In a live garden its journey is being pictured: the line says so, not to
+// start a dev server that is running
+test("a page never tried says its picture is coming while a live garden takes its journey's pictures", async (t) => {
+  const full = sampleGraph({ roles: ["guest"] }), id = full.nodes.find((n) => n.path === "/pricing").id;
+  const waiting = { ...full, nodes: full.nodes.map((n) => (n.id === id ? { ...n, status: "source-only", reason: null, evidence: n.evidence.filter((e) => e.kind !== "browser"), reach: null } : n)) };
+  const { page, errors } = await newPage(t, { reducedMotion: "reduce" });
+  await page.setContent(renderHtml(filled(waiting, { guest: "taking" }), { testHooks: true, live: { mend: { url: "http://garden.test/vibegarden/mend/", token: "tok", header: "x-vibegarden-mend" } } }));
+  await grown(page);
+  await page.evaluate((id) => { location.hash = `#open=${encodeURIComponent(id)}`; }, id);
+  await modeIs(page, "replay");
+  await page.locator("#view .noshot .next").waitFor({ timeout: 3000 });
+  assert.equal(await page.locator("#view .noshot .next").textContent(), "Next: The garden is taking this journey’s pictures, this page’s among them.");
+  assert.deepEqual(errors, []);
+});
+
 // The journey the viewer opens on (openingJourney, core.js). A page served
 // from an address, since a set content has no storage to keep a choice in
 async function openedAt(t, graph, { kept = null, live = null } = {}) {

@@ -136,8 +136,12 @@ test("a sign-in check uses the browser it is given and leaves it open, with noth
 test("a sign-in check told to stop ends at once, as one that didn't answer in time", async (t) => {
   const { origin, asked } = await app(t), { browser } = await realBrowser(t);
   const state = borrowedState({ app: origin, storage: { token: "member" } });
-  const stopping = new AbortController(), tried = [], began = Date.now();
-  setTimeout(() => stopping.abort(), 600);
+  const stopping = new AbortController(), tried = [];
+  // Told to stop once the page is on its way: a busy machine can take longer
+  // than any fixed wait to get a tab that far
+  let began = Date.now();
+  const watch = setInterval(() => { if (!asked.includes("/never")) return; clearInterval(watch); began = Date.now(); setTimeout(() => stopping.abort(), 300); }, 20);
+  t.after(() => clearInterval(watch));
   const opened = await opensWith(null, state, [`${origin}/never`, `${origin}/open`], { renewals: false, browser, signal: stopping.signal, onTry: (x) => tried.push(x) });
   assert.equal(opened, false);
   assert.ok(Date.now() - began < 8000, `ended in ${Date.now() - began} ms, long before the page's own 15 s`);

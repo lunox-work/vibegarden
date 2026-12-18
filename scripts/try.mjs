@@ -12,7 +12,7 @@
 //
 // Both modes run the same steps on a throwaway clone of the lab's app (npm
 // run lab, once, fetches it), outside this folder so no package resolves from
-// this checkout: npm ci, then `npx vibegarden init --yes`, then checks on what
+// this checkout: npm ci (npm install where the lockfile is stale), then `npx vibegarden init --yes`, then checks on what
 // init wrote, on the dev server, and on the version that was installed. Only
 // the registry npx and init's npm install read from differs. The app's own
 // dev server runs against the lab's stand-in backend, never its hosted one.

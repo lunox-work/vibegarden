@@ -19,7 +19,7 @@ const BASE = "http://garden.test/vibegarden";
 async function garden(t, { viewport = { width: 1440, height: 900 }, saved = false, graph = withChanges(sampleGraph()), answer = () => ({ file: FILE, created: true, changes: CHANGES }), comparisons = null, waits = null } = {}) {
   const browser = await launchBrowser();
   t.after(() => browser.close());
-  const page = await browser.newPage({ viewport, reducedMotion: "reduce" }), errors = [], asked = { history: [], visual: [], first: [] };
+  const page = await browser.newPage({ viewport, reducedMotion: "reduce" }), errors = [], asked = { history: [], visual: [] };
   page.on("pageerror", (error) => errors.push(error.message));
   await page.route(`${BASE}/**`, async (route) => {
     const url = new URL(route.request().url()), headers = { "access-control-allow-origin": "*", "access-control-allow-headers": "*" };
@@ -30,7 +30,6 @@ async function garden(t, { viewport = { width: 1440, height: 900 }, saved = fals
       const body = await answer(url.searchParams.get("path"), asked.history.length);
       return body ? json(body) : json({}, 500);
     }
-    if (url.searchParams.has("first")) { asked.first.push(Object.fromEntries(url.searchParams)); return json({}); }
     asked.visual.push(url.searchParams.get("id").slice(-1));
     const side = (revision) => ({ html: `<!doctype html><p>${revision}`, revision });
     const body = { before: side("b4b4b4b4"), after: side("af7eaf7e"), viewport: { width: 1280, height: 800 }, boxes: [] };
@@ -76,9 +75,9 @@ test("an open page's changes are Changes filtered to it: the same list in the sa
   assert.match(await page.evaluate(() => document.activeElement.textContent), /Add a pricing page/);
   for (let i = 0; i < 4; i++) await page.keyboard.press("ArrowDown");
   assert.match(await page.evaluate(() => document.activeElement.textContent), /^Live/);
-  // The host was asked once, and takes this page's comparisons first
+  // The host was asked once, and for no comparison: one is made when a change is opened
   assert.deepEqual(asked.history, ["/pricing"]);
-  assert.equal(asked.first.at(-1).path, "/pricing");
+  assert.deepEqual(asked.visual, []);
   // Closed here, it is closed on the tree: one list, one choice
   await page.locator('[data-close="historyPanel"]').click();
   await page.locator(".where .home").click();

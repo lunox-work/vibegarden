@@ -24,7 +24,8 @@
 // saved (signedIn) every comparison stopped so is opened again. A visitor
 // sent to sign in is the app as built.
 // Specs: docs/specs/2026-12-15-changed-page-comparison-design.md,
-// docs/specs/2026-12-16-history-index-design.md,
+// docs/specs/2026-12-18-incremental-garden-design.md (on demand, the
+// prefetch), docs/specs/2026-12-16-history-index-design.md,
 // docs/specs/2026-12-16-named-changes-design.md
 import { randomUUID } from "node:crypto";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
@@ -754,9 +755,6 @@ export function createVisualHistory({ history, soFar = () => null, find = async 
     // so and may be tried again
     async compare({ header, search, graph, onPart, gone }) {
       if (header !== token) return { status: 403, body: {} };
-      // Not one to open: the changes on the person's screen, which nothing
-      // is done with since no comparison is made for being on it
-      if (search.has("first")) return { status: 200, body: {} };
       const id = search.get("id"), path = search.get("path"), role = search.get("role");
       if (!path?.startsWith("/") || /^\/[\\/]/.test(path)) return { status: 404, body: {} };
       const own = new AbortController(), over = Symbol("over");

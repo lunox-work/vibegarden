@@ -152,13 +152,12 @@ const change = (n, at, label) => ({ id: `commit:${String(n).repeat(40)}`, kind: 
   files: [{ path: FILE, added: 5, removed: 2 }], pages: ["/pricing"], pagesBehind: [], byPage: { "/pricing": { files: [FILE] } } });
 const CHANGES = [change(1, "2026-03-02T10:00:00Z", "Add a pricing page"), change(4, "2026-04-20T10:00:00Z", "Compare the plans")];
 
-test("a page's changes, the changes to take first and a before and after the host never answers each end: said where it was asked, with Try again", async (t) => {
-  const asked = { history: 0, first: 0, visual: 0 };
-  const live = { history: "/history", visual: { url: "/visual", token: "tok" }, waits: { pageHistory: 300, first: 300, compare: 500 } };
+test("a page's changes and a before and after the host never answers each end: said where it was asked, with Try again", async (t) => {
+  const asked = { history: 0, visual: 0 };
+  const live = { history: "/history", visual: { url: "/visual", token: "tok" }, waits: { pageHistory: 300, compare: 500 } };
   const { page, errors, left, base } = await host(t, () => renderHtml(withChanges(sampleGraph()), { testHooks: true, live }), ({ url, res, json }) => {
     // Its changes: never the first time
     if (url.pathname === "/history") { if (++asked.history > 1) json({ file: FILE, created: true, changes: CHANGES }); return; }
-    if (url.searchParams.has("first")) { asked.first++; return; }
     // The comparison: nothing at all, then a part and nothing after it
     if (++asked.visual === 1) return;
     res.writeHead(200, { "content-type": "application/x-ndjson; charset=utf-8" });
@@ -178,10 +177,7 @@ test("a page's changes, the changes to take first and a before and after the hos
   const row = page.locator("#historyList .story-item", { hasText: "Compare the plans" });
   await row.waitFor({ timeout: 5000 });
 
-  // Which changes to take first: said once, let go of quietly
-  await until(page, () => left["/visual"] === 1, "the ask is let go of");
-  assert.equal(asked.first, 1);
-  assert.equal(asked.visual, 0);
+  assert.equal(asked.visual, 0, "nothing is compared until a change is opened");
 
   await row.click();
   const words = "Opening both versions took too long, so the garden stopped.";

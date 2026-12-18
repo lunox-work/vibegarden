@@ -27,7 +27,7 @@
 // Home, and every pictured page a reachable page links to (reachOf). Links
 // are seen, never followed: the browser doesn't click.
 // Spec: docs/specs/2026-12-12-tree-marks-design.md
-import { mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
+import { mkdir, readFile, readdir, rename, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { contextOptions, launchBrowser } from "./browser.mjs";
 import { DEV_ERROR, failureOf, notFoundProbe, shownAnywhere, snapshot, watchAnswers, watchQuiet } from "./screen.mjs";
@@ -128,13 +128,22 @@ export async function withParts(graph, out) {
   return copy;
 }
 
-export async function writePictures(out, pictures) {
-  await mkdir(out, { recursive: true });
+// One write of a file at a time in this process, in the order asked for: two
+// at once would share the temporary file, and the second's rename find it gone
+const picturesWriting = new Map();
+export function writePictures(out, pictures) {
   const file = join(out, PICTURES_FILE), tmp = `${file}.${process.pid}.tmp`;
   const pages = [...pictures.values()].sort((a, b) => a.role.localeCompare(b.role) || a.path.localeCompare(b.path));
   // Written after each picture, so kept small: no indentation
-  await writeFile(tmp, `${JSON.stringify({ version: 1, pages })}\n`);
-  await rename(tmp, file);
+  const text = `${JSON.stringify({ version: 1, pages })}\n`;
+  const write = (picturesWriting.get(file) ?? Promise.resolve()).catch(() => {}).then(async () => {
+    await mkdir(out, { recursive: true });
+    await writeFile(tmp, text);
+    await rename(tmp, file);
+  });
+  picturesWriting.set(file, write);
+  write.catch(() => {}).finally(() => { if (picturesWriting.get(file) === write) picturesWriting.delete(file); });
+  return write;
 }
 
 const changedAt = (page) => Math.max(timeOf(page.lastChange?.at), timeOf(page.behind?.at));
@@ -1145,6 +1154,14 @@ async function keepRenewed(file, context, savedText, baseUrl) {
 }
 
 // The files an entry no longer needs once another replaced it
+// The files of these users' pictures and sketches that no picture names: a
+// page in flight when its journey was stopped leaves one with no entry
+export async function dropStrayShots(out, roles, pictures) {
+  const kept = new Set([...pictures.values()].flatMap(shotsOf)), names = roles.map((role) => String(role).replace(/[^a-z0-9_./-]/gi, "-"));
+  for (const file of await readdir(join(out, "shots")).catch(() => [])) {
+    if (!kept.has(`shots/${file}`) && names.some((name) => file.startsWith(`live-${name}-`) || file.startsWith(`sketch-${name}-`))) await unlink(join(out, "shots", file)).catch(() => {});
+  }
+}
 export async function dropShots(out, before, after) {
   const keep = new Set(shotsOf(after));
   for (const shot of shotsOf(before)) if (!keep.has(shot) && /^shots\/(?:live|sketch)-/.test(shot)) await unlink(join(out, shot)).catch(() => {});

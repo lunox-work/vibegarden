@@ -267,10 +267,9 @@ async function viewer(t, answers, comparisons, { changes, live, demo = null } = 
   const browser = await launchBrowser();
   t.after(() => browser.close());
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
-  const asked = { visual: 0, mend: [], first: [] };
+  const asked = { visual: 0, mend: [] };
   await page.route("http://garden.test/**", async (route) => {
     const url = new URL(route.request().url());
-    if (url.searchParams.has("first")) { asked.first.push(Object.fromEntries(url.searchParams)); return route.fulfill({ json: {} }); }
     if (url.pathname === "/visual") { asked.visual++; asked.change = Object.fromEntries(url.searchParams); return route.fulfill({ json: answers(asked.visual, url.searchParams) }); }
     if (url.pathname === "/mend/signin" || url.pathname === "/mend/demo") { asked.mend.push(route.request().postDataJSON()); return route.fulfill({ status: 202, json: { ok: true } }); }
     return url.pathname === "/" ? route.fulfill({ contentType: "text/html", body: renderHtml(graph, { testHooks: true, live: { visual: { url: "/visual", token: "c", ...(comparisons ? { comparisons } : {}) }, mend: { url: "/mend/", header: "x-mend", token: "m" }, ...live } }) }) : route.fulfill({ status: 404 });
@@ -510,7 +509,8 @@ test("what changed stands in lines over the two pages, and a line lights its own
   // A click goes to it, with its places alone lit
   await plans.getByRole("button", { name: "Button “Buy” added" }).click();
   await page.waitForFunction(() => { const m = document.querySelector(".changed-mark.lit").getBoundingClientRect(), f = document.querySelector(".changed-page").getBoundingClientRect(); return m.top > f.top && m.bottom < f.bottom; });
-  await page.waitForTimeout(250);
+  // The marks fade: a busy machine's frames can outlast any fixed wait
+  for (let i = 0; i < 40 && (await seen()).join() !== "1.1"; i++) await page.waitForTimeout(100);
   assert.deepEqual(await seen(), ["1.1"]);
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
 });

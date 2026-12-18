@@ -24,30 +24,6 @@ const CHANGED_WORDS = {
 // The comparisons the host is opening again, from a snapshot
 let changedAgain = null;
 const changedIs = (change) => (c) => c.id === change.id && c.path === change.path && c.role === change.role;
-// The changes on screen, in this journey: the host takes them first, and
-// with the list closed this journey's. Told again only once they are others
-let changesWantedFirst = "";
-// Or, with a page open, its own history: the newest, and the first
-function wantChangesShown() {
-  if (!LIVE?.visual) return;
-  if (mode === "replay") {
-    if (!isOpen("historyPanel") || !historyShown?.data.changes.length) return;
-    const ids = historyShown.data.changes.map((c) => c.id);
-    askFirst([...new Set([ids[0], ...ids.slice(-30).reverse()])], { path: historyShown.path, role: replay.target.role });
-    return;
-  }
-  const list = $("changesList"), frame = list.parentElement.getBoundingClientRect();
-  askFirst(!isOpen("changesPanel") ? [] : [...list.querySelectorAll("[data-id]")].filter((li) => { const r = li.getBoundingClientRect(); return r.bottom > frame.top && r.top < frame.bottom; }).map((li) => li.dataset.id), { role });
-}
-// Said once and not waited on: one the host never answers is let go of
-// quietly, and may be said again
-function askFirst(ids, of) {
-  const query = String(new URLSearchParams({ first: ids.join(","), ...of }));
-  if (query === changesWantedFirst) return;
-  changesWantedFirst = query;
-  askJson(`${LIVE.visual.url}?${query}`, { method: "POST", headers: { "X-Vibegarden-Visual": LIVE.visual.token } }, LIVE.waits?.first ?? 10000)
-    .catch((error) => { if (!error?.status && changesWantedFirst === query) changesWantedFirst = ""; });
-}
 function reopenChanged(change) {
   if (replay?.change !== change) return;
   change.frame = null;

@@ -84,7 +84,6 @@ function placeHistory() {
 function openHistory(on) {
   if (!narrow()) { chooseChanges(on); roomForHistory(); }
   openPanel("historyPanel", on);
-  if (on) wantChangesShown();
 }
 // ---- Drawing ----
 // The open page's, read if it must be. What is there stays until it is
@@ -98,7 +97,6 @@ function renderHistory() {
     if (turn !== historyTurn || replay?.target.path !== path) return;
     historyShown = { path, data };
     drawHistory(another);
-    wantChangesShown();
   };
   if (historyRead.has(path)) { show(historyRead.get(path)); return; }
   if (!LIVE?.history) { show(savedHistory(path)); return; }
