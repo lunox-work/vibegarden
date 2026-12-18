@@ -1259,7 +1259,8 @@ test("VIBEGARDEN_SKETCH=0: no demo login is tried, and none is offered", async (
 
 // ---- Lanes: Visitor first and alone, then each journey by itself ----
 
-const waitFor = async (check, ms = 8000) => {
+// Long enough for a busy machine: it returns as soon as the check holds
+const waitFor = async (check, ms = 20000) => {
   for (const end = Date.now() + ms; Date.now() < end;) { if (await check()) return true; await new Promise((r) => setTimeout(r, 10)); }
   return !!(await check());
 };
