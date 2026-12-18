@@ -465,6 +465,36 @@ function sunk(foot, down, draw, dx = 0) {
   cam.x = x - dx;
   try { draw(); } finally { cam.x = x; cam.y = y; ctx.restore(); worldTransform(); }
 }
+// A tree t grown g of the way (0 a bare foot, 1 whole), for drawTree's
+// growth: its growth front run back down its wood, so it shrinks into its
+// foot the way it grew, tips and leaves first, and grows out again the
+// same way. Its leaves go as the front passes back under their twigs
+function grownTo(t, g) {
+  t.arcSpan ??= (() => {
+    let lo = Infinity, hi = -Infinity;
+    for (const s of t.segments) { lo = Math.min(lo, s.arc0); hi = Math.max(hi, s.arc1); }
+    for (const n of t.branches) hi = Math.max(hi, n.crown?.twigsGrown ?? 0);
+    return lo < hi ? [lo, hi] : [0, 1];
+  })();
+  const F = lerp(t.arcSpan[0], t.arcSpan[1], g), stages = new Map(), bare = { front: F, bark: 1, leaves: 1, arcScale: 1 };
+  return {
+    get(n) {
+      if (!n) return bare;
+      let st = stages.get(n);
+      if (!st) {
+        const top = Math.max(n.crown?.twigsGrown ?? 0, n.arc1 + (n.arc1 - n.arc0) * 0.25);
+        stages.set(n, (st = { front: F, bark: 1, arcScale: 1, leaves: smooth(n.arc1, top, F) }));
+      }
+      return st;
+    },
+  };
+}
+// How much of the tree is left as it burrows (t, how far through): it
+// draws in as it is pulled under, gone a little before it is
+const burrowGrown = (t) => 1 - smooth(0, 0.9, t);
+// How far a young tree has grown as it pushes up (t), from a stub at the
+// ground to whole as it settles
+const riseGrown = (t) => easeOutCubic(smooth(0, 0.92, t));
 // A tremble before the tree goes under (t, how far through its burrow),
 // dying away as it sinks
 const tremble = (t, r) => (reduceMotion ? 0 : Math.sin(t * 70) * r * 0.22 * (1 - smooth(0, 0.3, t)));
@@ -636,7 +666,9 @@ function drawTreeLayers(now, m, inGarden) {
         worldTransform();
         if (open) drawBurrowHole(foot, hole, b.down, false, 1 / cam.k);
         model = L.main;
-        sunk(foot, open ? b.down * tall * 1.04 : 0, () => drawTree(now, { ...rest, quiet: !!open }), open ? tremble(b.t, hole) : 0);
+        // It draws in, tips and leaves first, as it is pulled under
+        const g = open ? burrowGrown(b.t) : 1;
+        if (g > 0) sunk(foot, open ? b.down * tall * 0.6 : 0, () => drawTree(now, { ...rest, quiet: !!open, growth: g < 1 ? grownTo(L.main, g) : null }), open ? tremble(b.t, hole) : 0);
         model = m;
         if (open) {
           drawBurrowHole(foot, hole, b.down, true, 1 / cam.k);
@@ -700,7 +732,9 @@ function drawTreeLayers(now, m, inGarden) {
     worldTransform();
     drawBurrowHole(F, hole, o.down, false, px);
     model = L.each.get(f);
-    try { sunk(F, o.down * tall * 1.04, () => drawTree(now, { ...rest, quiet: true })); } finally { model = m; }
+    // It grows out of a stub as it comes up, the way the tree grew
+    const g = riseGrown(o.t);
+    try { if (g > 0) sunk(F, o.down * tall * 0.6, () => drawTree(now, { ...rest, quiet: true, growth: g < 1 ? grownTo(model, g) : null })); } finally { model = m; }
     drawBurrowHole(F, hole, o.down, true, px);
     drawSoilSpray(F, tall * 0.26, o.age, `burrow:rise:${f.page.path}`, 28, o.w[1] - o.w[0], px);
   }
