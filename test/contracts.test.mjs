@@ -161,7 +161,9 @@ test("a garden hears the app go and come back by the names its hosts call (garde
   await page.goto(`${proxy.address}/vibegarden/`);
   await grown(page);
   assert.ok((await page.content()).includes(`"app":"${origin}"`), "on the page from its first paint");
-  // The address bar of an open page: the host's word, not where the graph was read from
+  // The address bar of an open page shows its path, and its whole address,
+  // in its tooltip, is the host's word, not where the graph was read from
   await page.locator('.pt[aria-label^="Pricing,"] .tag').click();
-  await page.waitForFunction((want) => document.getElementById("url").textContent.startsWith(want), origin.replace("http://", ""), { timeout: 5000 });
+  await page.waitForFunction((want) => document.getElementById("url").title.startsWith(want), origin.replace("http://", ""), { timeout: 5000 });
+  assert.equal(await page.locator("#url").textContent(), "/pricing");
 });

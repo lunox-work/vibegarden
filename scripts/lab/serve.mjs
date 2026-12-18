@@ -32,7 +32,9 @@ Object.assign(process.env, {
 });
 
 const vitePkg = join(app, "node_modules", "vite", "package.json");
-const entry = JSON.parse(readFileSync(vitePkg, "utf8")).exports["."].import;
+// Vite 5 to 7 name the entry under `import` (a string, or an object with `default`); Vite 8 gives the string itself
+const root = JSON.parse(readFileSync(vitePkg, "utf8")).exports["."];
+const entry = typeof root === "string" ? root : root.import;
 const { createServer } = await import(pathToFileURL(join(app, "node_modules", "vite", typeof entry === "string" ? entry : entry.default)).href);
 const { default: vibegarden } = await import("../../src/host/vite.mjs");
 

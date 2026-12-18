@@ -407,9 +407,13 @@ function drawLawnDetails(lawn, px) {
     for (let i = 0; i < 4; i++) { ctx.fillStyle = col(`grass${i}`); ctx.fill(lawn.blades[i]); }
   }
 }
+// With a page open the tree alone is in its button in the bar: the lawn goes
+// as the people do
 function drawLawn() {
+  if (peopleK <= 0) return;
   const lawn = lawnOf(), px = 1 / cam.k;
   ctx.save();
+  ctx.globalAlpha = peopleK;
   worldTransform();
   drawTurfSurface(lawn);
   drawLawnDetails(lawn, px);

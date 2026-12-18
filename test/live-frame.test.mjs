@@ -13,6 +13,16 @@ import { launchBrowser } from "../src/browser.mjs";
 import { startProxy } from "../src/host/proxy.mjs";
 import { removeFolder } from "./fixtures/folder.mjs";
 
+// Past a phone one button stands for the three sizes: a click on the size
+// shown moves to the next (src/viewer/page.js), so a size is reached by
+// clicking until it is the one shown
+async function chooseSize(page, size) {
+  for (let i = 0; i < 3; i++) {
+    if (await page.locator(`#sizes [data-size="${size}"]`).getAttribute("aria-pressed") === "true") return;
+    await page.locator('#sizes button[aria-pressed="true"]').click();
+  }
+  throw new Error(`no ${size} size to choose`);
+}
 const routes = (...paths) => `import { Routes, Route } from "react-router-dom";\n${paths.map((_, i) => `import P${i} from "./pages/P${i}";`).join("\n")}\nexport const App = () => (<Routes>\n${paths.map((p, i) => `  <Route path="${p}" element={<P${i} />} />`).join("\n")}\n</Routes>);\n`;
 const page = "export default function P() { return <main><h1>Page</h1></main>; }\n";
 const APP = {
@@ -76,12 +86,12 @@ test("an open page shows the live app as its journey, at its size, and falls bac
   assert.equal(await tab.isVisible("#liveMark"), true);
 
   // The sizes lay the frame out at their width
-  await tab.click('#sizes [data-size="tablet"]');
+  await chooseSize(tab, "tablet");
   assert.equal(await tab.$eval(".frame iframe", (f) => f.style.width), "768px");
   assert.equal(await tab.locator(".frame iframe").count(), 1, "the same frame, not a new one");
 
   // A narrow window lays the app out at the room there is, unshrunk, so its own breakpoints apply
-  await tab.click('#sizes [data-size="desktop"]');
+  await chooseSize(tab, "desktop");
   await tab.setViewportSize({ width: 390, height: 780 });
   await tab.waitForFunction(() => {
     const f = document.querySelector(".frame iframe");
@@ -95,9 +105,17 @@ test("an open page shows the live app as its journey, at its size, and falls bac
   const guestFrame = () => tab.frames().find((f) => f.url().includes("guest.localhost"));
   await tab.click("#pointAsk");
   await tab.waitForSelector(".live .parts.pointing .part-hit", { timeout: 5000 });
-  const link = await guestFrame().locator("#go").boundingBox();
-  const at = { x: link.x + link.width / 2, y: link.y + link.height / 2 };
-  await tab.mouse.move(at.x, at.y);
+  // The column beside the page may still be settling, and the frame's parts
+  // are read again at each new width: point again until the last read is in
+  let at = null;
+  for (let tries = 0; tries < 20; tries++) {
+    const link = await guestFrame().locator("#go").boundingBox();
+    at = { x: link.x + link.width / 2, y: link.y + link.height / 2 };
+    await tab.mouse.move(at.x - 1, at.y);
+    await tab.mouse.move(at.x, at.y);
+    if (await tab.locator(".live .part-tag").textContent() === "Link “Pricing”") break;
+    await tab.waitForTimeout(250);
+  }
   assert.equal(await tab.locator(".live .part-tag").textContent(), "Link “Pricing”");
   await tab.mouse.click(at.x, at.y);
   await tab.locator(".note-card textarea").fill("Call it Plans");

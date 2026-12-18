@@ -41,7 +41,9 @@ let changesChoice = null;
 function changesWanted() {
   let kept = changesChoice;
   try { kept = localStorage.getItem(CHANGES_KEY) ?? kept; } catch {}
-  return kept ? kept === "open" : !medium();
+  // Past a phone the list is the shell's left column: there until it is
+  // folded away from the bar (shell.js)
+  return kept ? kept === "open" : !narrow();
 }
 function chooseChanges(on) {
   changesChoice = on ? "open" : "closed";
@@ -67,8 +69,11 @@ function placeChanges({ fly = true, place = true } = {}) {
   const any = hasChanges() || awaitsChanges() || !!changesHeld.failed, btn = $("changesToggle");
   const shown = any && mode === "tree";
   if (btn.hidden === shown) { btn.hidden = !shown; renderTrail(); }
-  // On a phone it is a sheet, opened only by its button
-  const want = shown && (narrow() || !place ? isOpen("changesPanel") : changesWanted());
+  // On a phone it is a sheet, opened only by its button. Past a phone it is
+  // the column's, on the tree and beside an open page alike (shell.js). Not
+  // placed (changes coming in): it stays as it is
+  const want = narrow() ? shown && isOpen("changesPanel") : !place ? isOpen("changesPanel") : changesWanted();
+  markColumn();
   if (want === isOpen("changesPanel")) return;
   setPanel("changesPanel", want);
   if (want) changesToFoot();
@@ -245,6 +250,8 @@ function drawOlder() {
 
 // The day a change is under: "Today", "Yesterday", "Tuesday", "25 August"
 const dayOf = (at) => new Date(at).toDateString();
+// The day, at the right of the maker's name on the first change of each (li.dataset.day)
+const dayMark = (li) => (li.dataset.day ? [el("span", "change-on", li.dataset.day)] : []);
 function dayText(at, now = new Date()) {
   const d = new Date(at), days = Math.round((new Date(now.toDateString()) - new Date(d.toDateString())) / DAY);
   if (days < 1) return "Today";
@@ -282,36 +289,58 @@ function setLogicFilter(entries) {
 // fill draws one into its row
 function chatRows(changes, fill) {
   const rows = [];
-  let day = null, before = null;
+  let day = null, before = null, due = "";
   for (const c of changes) {
+    // A new day: its first change names its maker again, with the day beside the name
     if (dayOf(c.at) !== day) {
       day = dayOf(c.at);
       before = null;
-      const li = el("li", "change-day");
-      li.append(el("h3", null, dayText(c.at)));
-      rows.push(li);
+      due = dayText(c.at);
     }
     const li = el("li", "change");
     // In a row by the same maker: one name over them all
     li.classList.toggle("follows", c.kind === "commit" && before?.kind === "commit" && makerOf(before) === makerOf(c));
-    rows.push(fill(li, c));
+    li.dataset.day = due;
+    const row = fill(li, c);
+    // One still on its way is a grey shape: the day waits for the next
+    if (row === li) due = "";
+    rows.push(row);
     before = c;
   }
   return rows;
 }
-let changesDay = null;
+let changesDay = null, changesHere = null;
+const CHANGES_NONE_HERE = "No changes to this page yet.";
+// The open page the list is filtered to, past a phone (there an open page has its own sheet, page-history.js)
+const changesPage = () => (!narrow() && mode === "replay" ? replay?.target.path ?? null : null);
+// The change shown before and after: its card and this page's button on it lit
+function markChangeShown() {
+  const shown = mode === "replay" && LIVE?.visual ? replay?.change : null;
+  for (const li of $("changesList").children) {
+    const on = !!shown && li.dataset.id === shown.id;
+    li.classList.toggle("on", on);
+    for (const chip of li.querySelectorAll(".change-chip[data-path]")) {
+      if (on && chip.dataset.path === shown.path) chip.setAttribute("aria-current", "true"); else chip.removeAttribute("aria-current");
+    }
+  }
+}
 function renderChanges({ fly = true, place = true } = {}) {
   const entries = listedChanges();
   setLogicFilter(entries);
-  const list = changeLogic ? entries.filter((c) => c.logic?.some((item) => item.id === changeLogic)) : entries;
+  // Beside an open page, the ones that changed that page: the same list, filtered
+  const here = changesPage();
+  const list = (changeLogic ? entries.filter((c) => c.logic?.some((item) => item.id === changeLogic)) : entries).filter((c) => !here || shownPages(c).includes(here));
   changesDay = dayOf(Date.now());
   const soFar = list.slice(0, changesShown);
   const keyOf = (c) => `${c.id}|${c.at}|${c.label ?? c.text}|${c.landed ?? ""}|${c.uncommitted ?? ""}|${c.pages ?? ""}|${c.pagesBehind ?? ""}|${c.logic?.map((item) => item.key) ?? ""}|${changedPages(c).map((path) => `${changedPageState(c, path)} ${changedKind(c, path)} ${pageForChange(path)?.label} ${changedPageState(c, path) === "none" ? noneWhy(c, path) : ""}`)}|${changedLogic(c)}|${JSON.stringify([changeSaid(c), changedRules(c)])}`;
   const keys = new Map(soFar.map((c) => [c, keyOf(c)]));
-  const key = [changesDay, changeLogic, awaitsChanges(), ...keys.values()].join("\n");
+  const key = [changesDay, changeLogic, here ?? "", awaitsChanges(), ...keys.values()].join("\n");
+  const moved = here !== changesHere;
+  changesHere = here;
   if (key !== changesKey) {
     changesKey = key;
-    if (!list.some((c) => c.id === changeOpen)) changeOpen = null;
+    // A card stays open while the list is filtered to a page it isn't on: back on the app's list it is as it was left
+    if (!here && !list.some((c) => c.id === changeOpen)) changeOpen = null;
     $("changesHint").textContent = awaitsChanges() ? CHANGES_WORDS.reading : !soFar.length ? "" : LIVE?.visual ? "Click a page to see it before and after." : "Click a page to open it.";
     const rows = [], last = newestOpen();
     // A row that says the same stays the one on screen, with what is open
@@ -323,32 +352,36 @@ function renderChanges({ fly = true, place = true } = {}) {
       rowsDrawn.set(id, next);
       rows.push(next.li);
     };
-    let day = null, before = null;
+    let day = null, before = null, due = "";
     for (const c of [...soFar].reverse()) {
+      // A new day: its first change names its maker again, with the day beside the name
       if (dayOf(c.at) !== day) {
         day = dayOf(c.at);
         before = null;
-        row(`day:${day}`, dayText(c.at), () => {
-          const li = el("li", "change-day");
-          li.append(el("h3", null, dayText(c.at)));
-          return li;
-        });
+        due = dayText(c.at);
       }
       // In a row by the same maker: one name over them all
-      const follows = c.kind === "commit" && before?.kind === "commit" && makerOf(before) === makerOf(c);
-      row(c.id, `${keys.get(c)}|${follows}|${c === last}`, () => {
+      const follows = c.kind === "commit" && before?.kind === "commit" && makerOf(before) === makerOf(c), on = due;
+      due = "";
+      row(c.id, `${keys.get(c)}|${follows}|${c === last}|${on}|${here ?? ""}`, () => {
         const li = el("li", "change");
+        li.dataset.day = on;
         li.classList.toggle("follows", follows);
         li.classList.toggle("last", c === last);
         return fillChange(li, c);
       });
       before = c;
     }
+    if (here && !rows.length) row("none", CHANGES_NONE_HERE, () => el("li", "story-say", CHANGES_NONE_HERE));
     keepChangesPlace(() => {
       drawOlder();
       placeRows($("changesList"), rows);
     });
+    // Another page's, or the app's again: from the newest
+    if (moved) changesFoot?.to({ again: true });
+    renderTimeline();
   } else drawOlder();
+  markChangeShown();
   renderLastPicture();
   showChanges({ fly, place });
   wantOlder();
@@ -447,6 +480,7 @@ function pageChip(c, path) {
     return chip;
   }
   chip.type = "button";
+  chip.dataset.path = path;
   if (LIVE?.visual) chip.innerHTML = SPLIT;
   else chip.classList.add("plain");
   chip.append(name);
@@ -465,7 +499,9 @@ function pageChips(c, open) {
   const named = (path) => Number(changedPageState(c, path) !== "open");
   // Where the pages only say what they all do, one of them stands for it
   const own = new Set(ownPages(c)), first = (path) => Number(!own.has(path)), box = el("div", "change-chips");
-  const paths = shownPages(c).sort((a, b) => named(a) - named(b) || first(a) - first(b)), most = Math.min(CHIPS, Math.max(1, own.size));
+  // Beside an open page, that page's button first
+  const here = changesPage(), there = (path) => Number(path !== here);
+  const paths = shownPages(c).sort((a, b) => there(a) - there(b) || named(a) - named(b) || first(a) - first(b)), most = Math.min(CHIPS, Math.max(1, own.size));
   const shown = open || paths.length <= (own.size === paths.length ? CHIPS + 1 : 1) ? paths : paths.slice(0, most);
   for (const path of shown) box.append(pageChip(c, path));
   if (shown.length < paths.length) {
@@ -532,7 +568,7 @@ function fillChange(li, c) {
   if (!changedPages(c).length) head.append(el("span", "sr", ". No pages changed"));
   head.onclick = () => openChange(open ? null : c.id, true);
   const from = el("p", "change-from"), card = el("div", "change-card");
-  from.append(makerMark(makerOf(c)), el("b", null, makerOf(c)));
+  from.append(makerMark(makerOf(c)), el("b", null, makerOf(c)), ...dayMark(li));
   const foot = el("div", "change-foot"), picture = li.classList.contains("last") ? lastPicture(c) : null;
   // One whose only change is in a rule no page reaches has no button. One no
   // page of which opens, and an example that comes out otherwise: Behaviour

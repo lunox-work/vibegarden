@@ -308,7 +308,16 @@ export async function runApp(t, app) {
           try {
             const theirs = await fresh.newPage();
             await theirs.goto(`${garden}/`);
-            await theirs.getByRole("combobox", { name: "Person", exact: true }).selectOption(who, { timeout: 30000 });
+            // Past a phone the journey is chosen from the app's menu in the bar
+            // ("See the app as"), once the garden lists it
+            for (const end = Date.now() + 30000; ;) {
+              await theirs.locator("#appMenuToggle").click();
+              const row = theirs.locator(`#appMenu [data-role="${who}"]`);
+              if (await row.count()) { await row.first().click(); break; }
+              await theirs.keyboard.press("Escape");
+              if (Date.now() > end) throw new Error(`${who} never in the app's menu`);
+              await theirs.waitForTimeout(500);
+            }
             await theirs.locator(`.tape[data-role="${who}"] .tape-go`).click({ timeout: 30000 });
             const sheet = theirs.locator(".sheet");
             const frame = await (await theirs.locator(".sheet-frame").elementHandle({ timeout: 15000 })).contentFrame();

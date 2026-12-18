@@ -18,6 +18,16 @@ import { sampleGraph } from "./fixtures/sample-graph.mjs";
 
 // A source map with one mapping, from a generated line and column to an
 // original one, as a dev server inlines it
+// Past a phone one button stands for the three sizes: a click on the size
+// shown moves to the next (src/viewer/page.js), so a size is reached by
+// clicking until it is the one shown
+async function chooseSize(page, size) {
+  for (let i = 0; i < 3; i++) {
+    if (await page.locator(`#sizes [data-size="${size}"]`).getAttribute("aria-pressed") === "true") return;
+    await page.locator('#sizes button[aria-pressed="true"]').click();
+  }
+  throw new Error(`no ${size} size to choose`);
+}
 const B64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 const vlq = (n) => { let v = n < 0 ? (-n << 1) | 1 : n << 1, s = ""; do { let d = v & 31; v >>>= 5; if (v) d |= 32; s += B64[d]; } while (v); return s; };
 const inlineMap = (source, [gl, gc], [ol, oc]) => `//# sourceMappingURL=data:application/json;base64,${Buffer.from(JSON.stringify({ version: 3, sources: [source], names: [], mappings: ";".repeat(gl - 1) + [gc - 1, 0, ol - 1, oc - 1].map(vlq).join("") })).toString("base64")}`;
@@ -287,10 +297,10 @@ test("Point and ask: hover names a part, a click pins a note, Wider part moves i
   // A picture without parts says so when pointing
   await page.keyboard.press("Escape");
   await point.click();
-  await page.locator('#sizes [data-size="phone"]').click();
+  await chooseSize(page, "phone");
   assert.equal(await page.locator(".parts-note").textContent(), "No parts were recorded for this picture.");
   assert.equal(await page.locator(".note-pin").count(), 0, "a note belongs to the picture it was made on");
-  await page.locator('#sizes [data-size="desktop"]').click();
+  await chooseSize(page, "desktop");
   assert.equal(await page.locator(".note-pin").count(), 2);
 
   await page.getByRole("button", { name: "Clear notes" }).click();
@@ -343,8 +353,8 @@ test("in a live garden a picture's parts are a file beside it, fetched once Edit
   // A file that can't be fetched is a picture without parts
   ev.parts = { desktop: "shots/gone.parts.json" };
   await page.evaluate((g) => window.vibegardenTest.applyGraph(g), graph);
-  await page.locator('#sizes [data-size="phone"]').click();
-  await page.locator('#sizes [data-size="desktop"]').click();
+  await chooseSize(page, "phone");
+  await chooseSize(page, "desktop");
   await page.waitForFunction(() => document.querySelector(".parts-note")?.textContent === "No parts were recorded for this picture.", null, { timeout: 3000 });
   assert.deepEqual(errors, []);
 });

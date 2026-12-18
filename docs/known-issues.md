@@ -70,6 +70,8 @@ Open problems found on real-app runs ([first run](runs/2026-12-05-first-real-run
 - The list of changes is opened or closed by width when the garden loads (open on a wide screen); resizing across a width doesn't open or close it again.
 - A page that reaches its backend through a layer of its own (the lab's app does) isn't tied to the functions and tables it uses, so a change to one says "In the code: supabase/functions/…" with no page, and Code behind it never shows there.
 
+- **Past a phone, a page's own history that can't be read says nothing.** Beside an open page the list down the left is Changes filtered to the page, which needs no read of its own; the page's own history (its timeline and Live) is read as before, and where that read fails or runs out of time, its words and **Try again** are drawn only in the phone's sheet, hidden on a wider screen. The timeline layover falls back to the app's list. Proposed fix: say it, with **Try again**, at the head of the timeline layover while a page is open.
+
 ## Auth
 
 - **`vibegarden signin` can't save a localStorage session.** It waits for a cookie session endpoint to answer with a user id. Supabase and Firebase keep the session in localStorage and answer that endpoint with nothing, so it times out. A test app has to sign in through its own form in a script instead. *Proposed:* also treat a new `*-auth-token` localStorage entry, or a `--signed-in-text` seen on the page, as signed in.

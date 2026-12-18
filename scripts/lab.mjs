@@ -146,9 +146,12 @@ function swapInstall(want, have) {
   let out = spawnSync("npm", ["ci", ...flags], { cwd: APP, env, stdio: ["ignore", "inherit", "pipe"], encoding: "utf8" });
   // A lockfile out of step with package.json (or none): npm install from what
   // it has, writing neither file, so the clone stays clean
-  if (out.status !== 0 && /in sync|package-lock\.json or npm-shrinkwrap/.test(out.stderr)) {
+  if (out.status !== 0 && /in sync|can only install with an existing/.test(out.stderr)) {
     console.log("The lockfile is out of step with package.json: installing with npm install, nothing saved…");
-    out = spawnSync("npm", ["install", "--no-save", ...flags], { cwd: APP, env, stdio: "inherit" });
+    // With no lockfile to follow (a pnpm one, say) the peers a package leans on
+    // (recharts' react-is) are installed too; --legacy-peer-deps only if that conflicts
+    out = spawnSync("npm", ["install", "--no-save", ...flags.filter((f) => f !== "--legacy-peer-deps")], { cwd: APP, env, stdio: "inherit" });
+    if (out.status !== 0) out = spawnSync("npm", ["install", "--no-save", ...flags], { cwd: APP, env, stdio: "inherit" });
   } else if (out.stderr) process.stderr.write(out.stderr);
   if (out.status !== 0) stop(`Installing the app's packages exited with ${out.status}.`);
   writeFileSync(join(modules, ".lab-lock"), `${want}\n`);

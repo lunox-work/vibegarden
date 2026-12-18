@@ -66,7 +66,8 @@ function historyMoved() {
 
 // ---- The panel ----
 // Open or closed as Changes is: it is the same list
-const historyWanted = () => hasHistory() && changesWanted();
+// On a phone alone: past one, the column keeps Changes, filtered to the page (changes.js)
+const historyWanted = () => narrow() && hasHistory() && changesWanted();
 // The room beside the page, before it is measured (setMode in panels.js)
 function roomForHistory() {
   const on = historyWanted();
@@ -161,7 +162,7 @@ function storyChange(li, c) {
   li.dataset.id = c.id;
   const { item, open } = storyItem(c), from = el("span", "change-from"), card = el("span", "change-card"), foot = el("span", "change-foot"), where = el("span", "story-where");
   const words = el("span", prompt ? "change-label prompt-words" : "change-label", storyTitle(c, made));
-  from.append(makerMark(makerOf(c)), el("b", null, makerOf(c)));
+  from.append(makerMark(makerOf(c)), el("b", null, makerOf(c)), ...dayMark(li));
   if (made) card.append(el("span", "story-name", HISTORY_WORDS.created));
   if (!prompt) card.append(words);
   if (open) { const see = el("span", "change-chip story-see"); see.innerHTML = SPLIT; where.append(see); }
@@ -181,6 +182,8 @@ function storyChange(li, c) {
 const TIMELINE_KEY = "vibegarden:timeline";
 let timelineChoice = null;
 function timelineWanted() {
+  // Past a phone the timeline is a panel of its own (shell.js)
+  if (!narrow()) return false;
   if (timelineChoice === null) try { timelineChoice = localStorage.getItem(TIMELINE_KEY) === "on"; } catch { timelineChoice = false; }
   return timelineChoice;
 }
@@ -198,7 +201,7 @@ function storyNode(c) {
   li.append(item);
   return li;
 }
-function storyNodes(changes) {
+function storyNodes(changes, node = storyNode) {
   const rows = [];
   let month = null;
   changes.forEach((c, i) => {
@@ -210,7 +213,7 @@ function storyNodes(changes) {
       li.append(el("h3", null, at.toLocaleDateString(undefined, { month: "long", year: "numeric" })));
       rows.push(li);
     }
-    rows.push(storyNode(c));
+    rows.push(node(c));
   });
   return rows;
 }
@@ -283,6 +286,7 @@ function drawHistory(fresh, { follow = true } = {}) {
   list.classList.toggle("arriving", fresh);
   markTimeline();
   historyFoot.to({ again: fresh });
+  renderTimeline();
   markHistory({ follow });
 }
 
@@ -319,6 +323,7 @@ function markHistory({ follow = false, jump = true } = {}) {
     const c = id && historyShown?.data.changes.find((x) => x.id === id);
     if (c) row.append(storyMore(c));
   }
+  markTimelineRows();
   const list = $("historyList"), row = list.querySelector(".story-row.on"), scroller = list.parentElement;
   if (!follow || !row) return;
   // Clear of the day at the top
@@ -339,6 +344,7 @@ function pickChange(c) {
   noteAddress();
   renderSnapshot();
   markHistory();
+  markChangeShown();
   // Once its commit has opened out under it
   clearTimeout(pickChange.after);
   pickChange.after = setTimeout(() => markHistory({ follow: true, jump: false }), reduceMotion ? 0 : 280);

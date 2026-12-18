@@ -16,6 +16,16 @@ import { sampleGraph } from "./fixtures/sample-graph.mjs";
 const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64");
 
 // A page opened from search: its field, or beside an open page its icon first
+// Past a phone one button stands for the three sizes: a click on the size
+// shown moves to the next (src/viewer/page.js), so a size is reached by
+// clicking until it is the one shown
+async function chooseSize(page, size) {
+  for (let i = 0; i < 3; i++) {
+    if (await page.locator(`#sizes [data-size="${size}"]`).getAttribute("aria-pressed") === "true") return;
+    await page.locator('#sizes button[aria-pressed="true"]').click();
+  }
+  throw new Error(`no ${size} size to choose`);
+}
 async function pickPage(page, label) {
   const trigger = page.locator("#searchTrigger");
   if (await trigger.isVisible()) await trigger.click();
@@ -54,9 +64,9 @@ test("Tablet and Phone show an older picture at that size, or say to start the a
 
   await pickPage(view, "Pricing");
   await view.locator("#sizes").waitFor({ state: "visible" });
-  await view.locator('#sizes button[data-size="tablet"]').click();
+  await chooseSize(view, "tablet");
   assert.equal(await view.locator("#view .frame img").getAttribute("src"), shot("pricing-tablet"));
-  await view.locator('#sizes button[data-size="phone"]').click();
+  await chooseSize(view, "phone");
   assert.equal(await view.locator("#view .noshot p").textContent(), "No phone picture: “Pricing” didn't show within 5 s.", "an older picture's reason stays");
   assert.equal(await view.locator("#pointAsk").isHidden(), true, "nothing to point at");
 

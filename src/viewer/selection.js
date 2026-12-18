@@ -18,6 +18,7 @@ function go(id, change = null, page = null) {
   noteAddress(true);
   renderReplay();
   renderHistory();
+  renderChanges({ fly: false });
 }
 function select(id) {
   const prevPage = selectedPage();
@@ -152,10 +153,12 @@ function renderTrail() {
   const open = mode === "replay", near = !open && bedOpenOn(model) ? bedOpen : null;
   const person = gardenPerson(role);
   const docked = open && trailDock.matches;
-  const showTrail = !!near || (!!person && (!open || docked));
+  // Past a phone the users are in the app's menu, in the bar (shell.js)
+  const pickers = !!person && trailDock.matches;
+  const showTrail = !!near || pickers;
   const trail = $("trail"), where = $("whereTrail");
   const roles = journeyOrder(graph.roles);
-  const key = JSON.stringify([!!person, open, docked, role, roles.map((r) => [r.name, journeyUser(r), journeyState(r), r.status, r.reason]), near?.key, near?.name]);
+  const key = JSON.stringify([!!person, pickers, open, docked, role, roles.map((r) => [r.name, journeyUser(r), journeyState(r), r.status, r.reason]), near?.key, near?.name]);
   trail.classList.toggle("on", showTrail);
   trail.inert = !showTrail;
   if (key !== trailKey) {
@@ -167,11 +170,7 @@ function renderTrail() {
     back.setAttribute("aria-label", "Back to the sitemap");
     where.replaceChildren(back);
     trail.replaceChildren();
-    if (person) {
-      const box = open && !docked ? where : trail;
-      box.append(trailPickers(person, roles));
-      if (box === where) where.insertAdjacentHTML("beforeend", CHEVRON);
-    }
+    if (pickers) trail.append(trailPickers(person, roles));
     if (near) {
       const back = crumbButton("crumb up", HOUSE, () => closeBed(), "Back to the sitemap");
       back.setAttribute("aria-label", "Back to the sitemap");
@@ -184,6 +183,7 @@ function renderTrail() {
     if (focusedPicker) focusTrailPicker(focusedPicker);
   }
   app.toggleAttribute("data-dock", open || showTrail || !$("changesToggle").hidden);
+  markWho();
   placeLead();
 }
 trailDock.addEventListener("change", renderTrail);
