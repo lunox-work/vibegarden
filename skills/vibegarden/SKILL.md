@@ -1,6 +1,6 @@
 ---
 name: vibegarden
-description: Open a live Vibegarden at /vibegarden or make a static map of a web app's pages, on a computer or in an app builder (Lovable, Bolt, Replit). Use when asked to explore a web app's routes, draw its sitemap or user flow from code, see when each page last changed, or set up Vibegarden in a project.
+description: Use when asked to see a web app's pages as a tree, explore its routes, draw its sitemap or user flow from code, see when each page last changed, or set up Vibegarden (/vibegarden) in a project, on a computer or in an app builder (Lovable, Bolt, Replit). Opens a live garden at /vibegarden or makes a static map. Not for a published site or a production database.
 argument-hint: "[app-folder]"
 allowed-tools:
   - Bash(npx vibegarden)

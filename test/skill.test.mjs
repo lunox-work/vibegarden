@@ -18,7 +18,17 @@ test("the skill's frontmatter fits the Agent Skills format and names the builder
   const description = field("description");
   assert.ok(description.length > 0 && description.length <= 1024, `description is ${description.length} characters`);
   for (const builder of ["Lovable", "Bolt", "Replit"]) assert.match(description, new RegExp(builder));
+  // Lovable loads a skill by its description and asks that it lead with the trigger
+  assert.match(description, /^Use when /);
   assert.match(text, /\[builders\.md\]\(builders\.md\)/);
+});
+
+// Lovable imports the folder that holds SKILL.md: the bare repository's
+// address fails, since this repository's SKILL.md isn't at its root
+test("the README imports the skill's folder into Lovable", async () => {
+  const row = (await read("README.md")).split("\n").find((line) => line.startsWith("| Lovable |") && line.includes("Skills"));
+  assert.ok(row, "Lovable row of the skills table");
+  assert.match(row, /`https:\/\/github\.com\/lunox-work\/vibegarden\/tree\/main\/skills\/vibegarden`/);
 });
 
 test("builders.md installs the version this package is", async () => {
