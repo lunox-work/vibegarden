@@ -1,6 +1,7 @@
 # An open plot's saplings in a fenced grid
 
 Status: built 18 December 2026 (unreleased). It changes the [paved nursery](2026-12-15-paved-nursery-design.md): the grown saplings no longer stand in one row across the stone's front.
+Since then (18 December): the young trees no longer grow up their wood in their cells but push up out of them, soil thrown up: see [the burrow](2026-12-18-burrow-design.md).
 
 ## Why
 
