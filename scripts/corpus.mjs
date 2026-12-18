@@ -307,9 +307,11 @@ async function find(library) {
   if (!library) throw new Error("Which library? npm run corpus -- find supabase");
   const name = PACKAGES[library] ?? library;
   const gh = (...args) => { try { return execFileSync("gh", args, { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }); } catch { return null; } };
-  const found = JSON.parse(gh("search", "code", `"${name}"`, "--filename", "package.json", "--limit", "40", "--json", "repository,path") ?? "[]");
+  const found = JSON.parse(gh("search", "code", `"${name}"`, "--filename", "package.json", "--limit", "100", "--json", "repository,path") ?? "[]");
   const seen = new Set();
-  for (const hit of found) {
+  // A package.json itself: code search also matches package.json.bak and
+  // template files
+  for (const hit of found.filter((h) => /(?:^|\/)package\.json$/.test(h.path))) {
     const repo = hit.repository.nameWithOwner;
     if (seen.has(repo)) continue;
     seen.add(repo);
