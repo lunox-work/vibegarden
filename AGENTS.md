@@ -6,7 +6,7 @@ Start with the requested file or symbol. Use the relevant sections of [architect
 
 For a clear, local change, edit directly and review the diff. This includes wording, styling, documentation, and fixes whose behavior the request already specifies. In this repo these edits can proceed without brainstorming, design approval, a spec or planning files, regardless of tool-call count. Use brainstorming for changes that need a design and planning files for work with several dependent steps.
 
-Check the changed behavior with the smallest useful check when needed, such as one test file or a preview of the affected view. A docs-only edit needs its diff and links checked. Let the commit hook run `npm run test:unit` and the push hook and CI run `npm test`. Avoid running those suites as a routine step on each edit or repeating a check just before the hook runs it. Run a suite directly when diagnosing a failure, when a change spans enough behavior to need it, or when asked. Fix failing checks and keep the Git hooks enabled.
+Check the changed behavior with the smallest useful check when needed, such as one test file or a preview of the affected view. A docs-only edit needs its diff and links checked. Let the commit hook run `npm run test:unit` and CI run `npm test` (the push hook runs it too, only for a push to `main`). Avoid running those suites as a routine step on each edit or repeating a check just before the hook runs it. Run a suite directly when diagnosing a failure, when a change spans enough behavior to need it, or when asked. Fix failing checks and keep the Git hooks enabled.
 
 ## Changes that need wider checks
 
