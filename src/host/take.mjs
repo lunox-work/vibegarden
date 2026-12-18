@@ -109,7 +109,7 @@ export function createTake({ repo, garden, opens = opensInBrowser, opensMs = OPE
     if (again !== true && refused.has(judged)) return no({ who: aim.who, ...refused.get(judged) });
     if (checking) return { status: 409, body: { ok: false, busy: true } };
     const hrefs = aim.paths.map((p) => new URL(p, app).href);
-    const began = forgotten, tried = [], attempt = log.begin(aim.who, "browser", `opening ${aim.paths.join(", ")}`);
+    const began = forgotten, tried = [], attempt = log.begin(aim.who, "browser", `opening ${aim.paths.join(", ")}`, tried);
     const stopping = new AbortController();
     let due = null;
     const stop = setTimeout(() => stopping.abort(), Math.max(0, opensMs - stopBefore(opensMs)));

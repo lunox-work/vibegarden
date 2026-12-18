@@ -45,7 +45,7 @@ import { createMend, MEND_HEADER } from "./mend.mjs";
 import { createTake, TAKE_HEADER, TAKE_MAX } from "./take.mjs";
 import { createSeen, SEEN_HEADER, SEEN_MAX } from "./seen.mjs";
 import { borrowOff, forgetSignins, savedRoles } from "../signin.mjs";
-import { NO_SIGNIN_LOG, createSigninLog, followSaved, signinReport } from "../signin-report.mjs";
+import { NO_SIGNIN_LOG, SIGNIN_LOG, appNames, createSigninLog, followSaved, signinReport } from "../signin-report.mjs";
 import { readAppProfile } from "../app-profile.mjs";
 import { resolveParts } from "../elements.mjs";
 
@@ -121,8 +121,12 @@ export function createHost({
   garden ??= createGarden({ repo, app, out, appUrl, timings: tooling, ...(preview ? { pictures: false, prompts: false, logic: false } : {}) });
   // What the work after the tree does, for the Dev panel (work-log.mjs)
   const logs = tooling ? { visual: createWorkLog(), logic: createWorkLog() } : { visual: NO_LOG, logic: NO_LOG };
-  // How each user was got in as, for its lunox tab (signin-report.mjs)
-  const signins = tooling ? createSigninLog() : NO_SIGNIN_LOG, followSignins = tooling ? followSaved(signins) : null;
+  // How each user was got in as, for its lunox tab and in the output folder
+  // (signin-report.mjs), dev tools or not: each finished try is one line of
+  // <out>/signin/log.jsonl, with what the app is built on, read once when the
+  // first line is written (the tab's own reading, below)
+  const signins = out && !preview ? createSigninLog({ file: join(out, SIGNIN_LOG), app: async () => appNames(await profileNow()) }) : NO_SIGNIN_LOG;
+  const followSignins = out && !preview ? followSaved(signins, { busy: () => !!garden.picturing }) : null;
   if (followSignins) garden.subscribe((s) => followSignins(s.graph, garden.pictures ?? new Map()));
   const visual = !preview && out && garden.historyDone ? visualHistory({
     repo, app, out, history: () => garden.historyDone(),
@@ -307,11 +311,17 @@ export function createHost({
   // What the app is built on, read once for each reading of its code, and
   // how each of its users was got in as
   let profiled = null;
-  async function appProfile() {
-    const scan = garden.state?.scan, { graph } = garden;
-    if (!scan?.ctx || !graph) return { status: "Reading the code…" };
+  // null while the code isn't read
+  function profileNow() {
+    const scan = garden.state?.scan;
+    if (!scan?.ctx || !garden.graph) return null;
     if (profiled?.scan !== scan) profiled = { scan, profile: readAppProfile({ repo, scan }) };
-    const profile = await profiled.profile.catch((error) => ({ lines: [], people: [], server: false, problem: error.message }));
+    return profiled.profile.catch((error) => ({ lines: [], people: [], server: false, problem: error.message }));
+  }
+  async function appProfile() {
+    const { graph } = garden, reading = profileNow();
+    if (!reading) return { status: "Reading the code…" };
+    const profile = await reading;
     const address = await garden.appAddress?.(), frame = address && frames ? await frames.journeys(address) : [];
     return { profile, users: signinReport({
       graph, pictures: garden.pictures, log: signins.view(), plan: await garden.standIn?.() ?? null, sketching: process.env.VIBEGARDEN_SKETCH !== "0",
@@ -324,7 +334,7 @@ export function createHost({
     take?.forget();
     await mend?.forget();
     const n = await forgetSignins(repo);
-    signins.clear();
+    await signins.clear();
     followSignins?.clear();
     return n;
   }
