@@ -16,6 +16,7 @@ import { savedRoles, saveBorrowed } from "../src/signin.mjs";
 import { launchBrowser } from "../src/browser.mjs";
 import { createGarden } from "../src/garden.mjs";
 import { createSigninLog } from "../src/signin-report.mjs";
+import { pageIn } from "../src/pages.mjs";
 import { pictureKey, readPictures } from "../src/pictures.mjs";
 
 // What the tests look for anywhere they mustn't be
@@ -199,7 +200,7 @@ test("with a dev sign-in set, a signed-in user's pages are observed with no pers
   const g = createGarden({ repo, out, appUrl: app, pictures: true, throttleMs: 0, sketches: false, history: false, signinLog: log });
   t.after(() => g.close());
   await g.start();
-  const page = (role, path) => g.graph?.nodes.find((n) => n.type === "page" && n.role === role && n.path === path);
+  const page = (role, path) => (g.graph ? pageIn(g.graph, role, path) : undefined);
   await until(async () => page("member", "/pricing")?.status === "observed", 90_000);
   await settle(g);
   assert.notEqual(page("guest", "/pricing").status, "observed", "a visitor is stopped at it");
@@ -245,9 +246,9 @@ test("a dev sign-in that opens nothing is logged with why, not kept, and not tri
   // Its setting changed: tried afresh, and this one gets in
   await writeFile(join(repo, ".vibegarden", "tests.json"), JSON.stringify({ settings: { devSignin: { member: { open: "/dev/sign-in?as=member" } } } }));
   const third = await grow();
-  await until(async () => third.graph.nodes.find((n) => n.role === "member" && n.path === "/pricing")?.status === "observed", 60_000);
+  await until(async () => pageIn(third.graph, "member", "/pricing")?.status === "observed", 60_000);
   assert.equal(asked.length, 2);
-  assert.equal(third.graph.nodes.find((n) => n.role === "member" && n.path === "/pricing").status, "observed");
+  assert.equal(pageIn(third.graph, "member", "/pricing").status, "observed");
   assert.equal(await devRefused(repo, "member"), null, "its refusal went with the one that got in");
   third.close();
   // Its setting gone: the sign-in it made is let go
@@ -270,7 +271,7 @@ test("a saved sign-in comes first: a dev sign-in isn't tried over it, and one sa
   const g = createGarden({ repo, out, appUrl: app, pictures: true, throttleMs: 0, sketches: false, history: false, judgeBorrowed: async () => true, tryDevSignin: async (args) => { asked.push(args.who); return { opened: false, why: "x", tried: [] }; } });
   t.after(() => g.close());
   await g.start();
-  await until(async () => g.graph?.nodes.find((n) => n.role === "member" && n.path === "/pricing")?.status === "observed", 60_000);
+  await until(async () => (g.graph ? pageIn(g.graph, "member", "/pricing") : null)?.status === "observed", 60_000);
   await settle(g);
   assert.deepEqual(asked, []);
 });

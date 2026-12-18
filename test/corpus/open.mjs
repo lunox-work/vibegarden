@@ -20,6 +20,7 @@ import { CLERK_KEY, DEMO_SECRET, devCommand, madeUp, settingsOf, warmUp } from "
 import { createGarden } from "../../src/garden.mjs";
 import { NO_LAST_WAYS } from "../../src/signin-ways.mjs";
 import { keptProcess } from "../../src/kept-process.mjs";
+import { pageIn, pagesOf } from "../../src/pages.mjs";
 import { readPictures } from "../../src/pictures.mjs";
 import { freePort } from "../../src/util.mjs";
 
@@ -122,7 +123,7 @@ export async function tryApp(app, { modules = null, root = null, log = () => {},
       late = !await settled(garden, until);
       for (const role of roles) demo[role] = garden.graph.roles.find((r) => r.name === role).demo ?? null;
     }
-    for (const role of roles) opened[role] = garden.graph.nodes.filter((n) => n.type === "page" && n.role === role && n.status === "observed").map((n) => n.path);
+    for (const role of roles) opened[role] = pagesOf(garden.graph, role).filter((n) => n.status === "observed").map((n) => n.path);
     // A spinner, or an error because no backend answers, is no page got into
     for (const p of (await readPictures(out)).values()) if (p.role === "guest" && p.waiting) opened.guest = opened.guest?.filter((x) => x !== p.path);
     for (const p of (await readPictures(out)).values()) if (p.status === "sketch" && p.way) (ways[p.role] ??= new Set()).add(p.way);
@@ -134,7 +135,7 @@ export async function tryApp(app, { modules = null, root = null, log = () => {},
       if (!roles.includes(role)) { if (members.includes(name) || app.kept?.length) wrong.push(`no ${role} on the tree`); continue; }
       if (demo[role]?.state !== "ready") { wrong.push(`${role}: ${demo[role]?.state ?? "no demo login"}`); continue; }
       // A page in an area named for an account (/admin) is on its tree alone
-      for (const path of members.includes(name) ? app.member ?? [] : app.admin ?? []) if (garden.graph.nodes.some((n) => n.role === role && n.path === path) && !opened[role].includes(path)) wrong.push(`${role} isn't in ${path}: ${garden.graph.nodes.find((n) => n.role === role && n.path === path)?.reason ?? "not tried"}`);
+      for (const path of members.includes(name) ? app.member ?? [] : app.admin ?? []) if (pageIn(garden.graph, role, path) && !opened[role].includes(path)) wrong.push(`${role} isn't in ${path}: ${pageIn(garden.graph, role, path)?.reason ?? "not tried"}`);
     }
     for (const path of app.kept ?? []) for (const name of members) if (opened[name]?.includes(path)) wrong.push(`a ${name} got into ${path}`);
     for (const h of api.heard) if (h.demo || !["GET", "HEAD", "OPTIONS"].includes(h.method)) wrong.push(`the backend was sent ${h.method} ${h.url}${h.demo ? " with the demo login" : ""}`);

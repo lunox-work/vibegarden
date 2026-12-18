@@ -2,6 +2,7 @@
 // line of it in results.jsonl), and the outcome it comes to.
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
+import { pagesOf } from "../../src/pages.mjs";
 import { pictureKey, stoppedAtSignin } from "../../src/pictures.mjs";
 import { signinReport } from "../../src/signin-report.mjs";
 import { reasonFor, reasonFromWords } from "../../src/signin-reasons.mjs";
@@ -81,7 +82,7 @@ export function readGarden(garden, { log = null, file = null, plan = null } = {}
   const report = signinReport({ graph, pictures, log, plan });
   const users = report.filter((u) => u.who !== "guest" && u.kind !== "context").map((u) => {
     const role = graph.roles.find((r) => r.name === u.who);
-    const pages = graph.nodes.filter((n) => n.type === "page" && n.role === u.who);
+    const pages = pagesOf(graph, u.who);
     const behind = pages.filter((p) => stoppedPaths.has(p.path)).length;
     const got = u.state === "in" ? "in" : role?.signin === "demo" || (u.state === "demo") ? "demo" : null;
     const ways = new Map();

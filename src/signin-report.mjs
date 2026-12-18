@@ -15,6 +15,7 @@ import { appendFile, chmod, mkdir, readFile, rename, rm, stat, writeFile } from 
 import { dirname, join } from "node:path";
 import { needsSignin, pictureKey, sketchKey, stoppedAtSignin } from "./pictures.mjs";
 import { roleUser } from "./journeys.mjs";
+import { pagesOf as pagesIn } from "./pages.mjs";
 import { reasonFor } from "./signin-reasons.mjs";
 import { SIGNIN_PATH } from "./signin-words.mjs";
 
@@ -200,7 +201,7 @@ const article = (name) => `${/^[aeiou]/i.test(name) ? "an" : "a"} ${name}`;
 // can answer for a demo login (src/stand-in-plan.mjs)
 export function signinReport({ graph, pictures = new Map(), log = null, plan = null, sketching = true, usable = {} }) {
   if (!graph) return [];
-  const tries = log?.tries ?? [], pagesOf = (who) => graph.nodes.filter((n) => n.type === "page" && n.role === who);
+  const tries = log?.tries ?? [], pagesOf = (who) => pagesIn(graph, who);
   return graph.roles.map((role) => {
     const who = role.name, pages = pagesOf(who), opened = pages.filter((p) => p.status === "observed"), sketched = role.signin === "demo" ? opened : pages.filter((p) => p.sketch), name = roleUser(role), all = pages.length;
     const user = { who, name, kind: role.kind ?? "account", pages: { all, opened: role.signin === "demo" ? 0 : opened.length, demo: sketched.length }, sees: "", bare: [], missing: [], tried: [] };

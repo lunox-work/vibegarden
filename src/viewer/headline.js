@@ -5,7 +5,7 @@
 // two journeys is one page
 let pageCount = 0;
 function deriveHeadline() {
-  pageCount = new Set(graph.nodes.filter((n) => n.type === "page").map((n) => n.path)).size;
+  pageCount = new Set(pageNodes(graph).map((n) => n.path)).size;
 }
 deriveHeadline();
 

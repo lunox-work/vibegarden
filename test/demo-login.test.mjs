@@ -20,6 +20,7 @@ import { demoRoles, demoStopped, setDemo, stopDemo } from "../src/signin.mjs";
 import { appContext, walk } from "../src/routes/files.mjs";
 import { isSource } from "../src/source-files.mjs";
 import { tempFolder } from "./fixtures/folder.mjs";
+import { pageNodes } from "../src/pages.mjs";
 
 async function demoOf(t, files, deps = {}) {
   const root = await tempFolder(t, "demo-login", { "package.json": { dependencies: { react: "18", ...deps }, devDependencies: { vite: "6" } }, ...files });
@@ -232,7 +233,7 @@ test("where the browser's answers open some pages, a copy of the app is offered 
   assert.deepEqual(wantedCopies(g, pictures, new Set(["member"]), { more }), []);
   assert.ok(!pages(wantedSketches(g, pictures)).includes("/projects"), "not taken again without the copy");
   // Its code changed: the copy's page is the copy's again
-  g.nodes.find((n) => n.role === "member" && n.path === "/projects").lastChange = { at: "2026-02-01T00:00:00.000Z" };
+  pageNodes(g).find((n) => n.path === "/projects").lastChange = { at: "2026-02-01T00:00:00.000Z" };
   assert.deepEqual(pages(wantedCopies(g, pictures, new Set(["member"]), { more })), ["/projects"]);
 
   // Not opened there either: said so, and not offered again

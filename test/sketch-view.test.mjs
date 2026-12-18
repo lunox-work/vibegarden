@@ -64,7 +64,7 @@ test("a page with a sketch opens on it, said for what it is, and stays pending",
 
   // No leaves for a sketch: leaves are a page observed with a browser
   // picture (pictured, src/viewer/model.js), and a sketch is neither
-  const page = await view.evaluate(() => { const n = window.vibegardenTest.model.byId.get("p:admin:/dashboard"); return n && { status: n.status, browser: (n.evidence ?? []).some((e) => e.kind === "browser") }; });
+  const page = await view.evaluate(() => { const n = window.vibegardenTest.model.byId.get("p:/dashboard"); return n && { status: n.status, browser: (n.evidence ?? []).some((e) => e.kind === "browser") }; });
   assert.deepEqual(page, { status: "source-only", browser: false });
   assert.deepEqual(errors, []);
 });

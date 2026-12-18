@@ -24,6 +24,8 @@ import { gzipSync } from "node:zlib";
 import { init as realInit, installCommand, readsAsBefore, DOCUMENT_BUBBLE, NEXT_BUBBLE_IMPORT, nextBubbleElement, nextDocument, olderVersion, packageManager, vibegardenIn, withNextBubble, withNextExternal, withVitePlugin } from "../src/init.mjs";
 import { fileURLToPath } from "node:url";
 import { putFiles, tempFolder, tempHome } from "./fixtures/folder.mjs";
+import { oldShape } from "./fixtures/old-shape.mjs";
+import { journeysAhead } from "../src/visual-history.mjs";
 
 // ---------- Helpers -------------------------------------------------------------------------------
 const folder = (t, files) => tempFolder(t, "host", files);
@@ -93,7 +95,7 @@ function events(url) {
     close: () => req.destroy(),
   };
 }
-const pagePaths = (graph) => [...new Set(graph.nodes.filter((n) => n.type === "page").map((n) => n.path))].sort();
+const pagePaths = (graph) => [...new Set(oldShape(graph).nodes.filter((n) => n.type === "page").map((n) => n.path))].sort();
 
 // ---------- Only this machine ---------------------------------------------------------------------
 test("only loopback addresses and localhost names are answered", () => {
@@ -112,7 +114,7 @@ test("the host hears the app's files by where they are in the app, whatever its 
   const host = createHost({ repo: root, out: join(outer, "out-heard"), batchMs: 10 });
   t.after(() => host.close());
   await host.garden.start();
-  const pages = () => host.garden.graph.nodes.filter((n) => n.type === "page").map((n) => n.path).sort();
+  const pages = () => oldShape(host.garden.graph).nodes.filter((n) => n.type === "page").map((n) => n.path).sort();
   const heard = async (file) => {
     await putFiles(root, { [file]: page });
     host.changed(join(root, file));
@@ -434,12 +436,14 @@ test("a real garden's changes reach the page off the graph, and no index of the 
 // A visual history that only notes what it is asked, and the options the
 // host made it with
 function notedVisual() {
-  const noted = { options: null, asked: [], closed: 0, ending: null };
+  const noted = { options: null, asked: [], planned: [], widened: [], warmed: [], byHand: 0, closed: 0, ending: null };
   const make = (options) => {
     noted.options = options;
     return {
       token: "t0ken", state: null, comparisons: { going: false, pages: {}, why: {}, words: {}, rules: {} },
       prefetch: (wanted) => { noted.asked.push(wanted); return noted.ending ?? Promise.resolve(); },
+      plan: (ids) => { noted.planned.push(ids); }, widen: (ids) => { noted.widened.push(ids); }, onlyAsOpened: () => { noted.byHand++; },
+      warmUp: (ids) => { noted.warmed.push(ids); },
       signedIn: async () => {}, clearWith: (clear) => clear(), compare: async () => ({ status: 404, body: {} }),
       close: async () => { noted.closed++; },
     };
@@ -448,7 +452,7 @@ function notedVisual() {
 }
 const tick = (ms = 20) => new Promise((r) => setTimeout(r, ms));
 
-test("before and after beforehand: asked for once Visitor's pictures are in, with the whole history in hand and Visitor's journey, and again when the list of changes says something else", async (t) => {
+test("before and after beforehand: asked for once Visitor's pictures are in, with the whole history in hand and every journey with a way in, and again when the list of changes says something else", async (t) => {
   const root = await folder(t, APP), { noted, make } = notedVisual();
   const head = { changes: [{ id: "c3" }, { id: "c2" }], full: false }, whole = { changes: [{ id: "c3" }, { id: "c2" }, { id: "c1" }] };
   let soFar = head, read = null;
@@ -473,8 +477,9 @@ test("before and after beforehand: asked for once Visitor's pictures are in, wit
   garden.tell();
   await tick();
   assert.equal(noted.asked.length, 1);
-  assert.deepEqual(Object.keys(noted.asked[0]).sort(), ["changes", "full", "graph", "role"]);
+  assert.deepEqual(Object.keys(noted.asked[0]).sort(), ["changes", "full", "graph", "role", "roles"]);
   assert.equal(noted.asked[0].graph, graph);
+  assert.deepEqual(noted.asked[0].roles, journeysAhead(graph), "every journey with a way in, Visitor's first");
   assert.equal(noted.asked[0].changes, head.changes, "every change in hand: the visual history picks its few");
   assert.deepEqual([noted.asked[0].role, noted.asked[0].full], ["guest", false]);
   // The same list said again asks nothing
@@ -542,6 +547,39 @@ test("before and after beforehand: asked for once Visitor's pictures are in, wit
   // And closing waits for the visual history's
   await host.close();
   assert.equal(noted.closed, 1);
+});
+
+test("the changes the list waits on: planned from the newest before Visitor's pictures are in, and widened by older pages read back and by a page's own history, newest first", async (t) => {
+  const root = await folder(t, APP), { noted, make } = notedVisual();
+  const garden = readingGarden({
+    firstLeafed: false, changes: { key: "k1", list: [{ id: "commit:b" }, { id: "commit:a" }], more: true, reading: false, failed: null },
+    changesPage: ({ before }) => (before === "commit:a" ? { list: [{ id: "commit:0" }], more: false, reading: false } : null),
+    pageHistories: { page: async () => ({ file: "src/pricing.tsx", created: true, changes: [{ id: "commit:old" }, { id: "commit:a" }, { id: "commit:b" }] }), entry: () => null },
+    historySoFar: () => null, historyDone: () => new Promise(() => {}),
+  });
+  const host = createHost({ repo: root, out: join(root, "..", "out-planned"), garden, visualHistory: make });
+  const server = createServer((req, res) => { if (!host.handleNode(req, res)) { res.writeHead(404); res.end(); } });
+  await new Promise((done) => server.listen(0, "127.0.0.1", done));
+  t.after(() => { host.close(); server.close(); });
+  const base = `http://127.0.0.1:${server.address().port}`;
+  garden.grow(grown());
+  await tick();
+  assert.deepEqual(noted.asked, [], "nothing compared before Visitor's pictures are in");
+  assert.deepEqual(noted.planned.at(-1), ["commit:b", "commit:a"], "but the newest are on their way");
+  await get(`${base}/vibegarden/changes?before=commit:a&n=100`);
+  assert.deepEqual(noted.widened, [["commit:0"]]);
+  await get(`${base}/vibegarden/history?path=/pricing`);
+  assert.deepEqual(noted.widened.at(-1), ["commit:b", "commit:a", "commit:old"]);
+  // A garden that takes no pictures: nothing waits on Visitor's, every page
+  // is compared as it is opened, and copies of the app are started for the newest
+  assert.equal(noted.byHand, 0);
+  assert.deepEqual(noted.warmed, [], "none while the garden takes its pictures");
+  garden.picturesOff = true;
+  garden.tell();
+  await tick();
+  assert.equal(noted.byHand, 1);
+  assert.deepEqual(noted.asked, []);
+  assert.deepEqual(noted.warmed.at(-1), ["commit:b", "commit:a"]);
 });
 
 test("a host without Visitor's pictures or without a prefetch asks for nothing, and still answers", async (t) => {

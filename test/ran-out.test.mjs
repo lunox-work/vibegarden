@@ -4,6 +4,7 @@
 // Spec: docs/specs/2026-12-18-sign-in-that-holds-design.md, D1
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { pageIn } from "../src/pages.mjs";
 import { applyPictures, pictureKey, sketchKey } from "../src/pictures.mjs";
 import { launchBrowser } from "../src/browser.mjs";
 import { renderHtml } from "../src/render.mjs";
@@ -20,7 +21,7 @@ const member = (pictures, more = {}) => applyPictures(graph(), new Map(pictures)
 test("a copy that ran out shows the demo login where one is ready, said as ran out, its pages sketches", () => {
   const g = member([visitor, ranOut, sketch]), r = g.roles[1];
   assert.deepEqual([r.signin, r.ranOut, r.borrowed, r.demo.state], ["demo", true, true, "ready"]);
-  const home = g.nodes.find((n) => n.role === "member" && n.path === "/home");
+  const home = pageIn(g, "member", "/home");
   assert.equal(home.evidence.find((e) => e.kind === "browser")?.demo, true, "a sketch, never what a sign-in saw");
   // None ready yet, or the person stopped using it: the tape, as before
   assert.equal(member([visitor, ranOut]).roles[1].signin, "out");

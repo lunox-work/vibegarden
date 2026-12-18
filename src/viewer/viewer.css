@@ -333,7 +333,19 @@ select,input{border:1px solid var(--line);background:var(--field);padding:7px 10
 .change-said-all .changed-more{font-size:12.5px}
 .change-alike{margin:10px 0 0;font-size:12px;line-height:1.45;color:var(--muted)}
 .change-card > .change-no-both{margin:0 0 8px;overflow-wrap:anywhere}
-@media(prefers-reduced-motion:reduce){.changes-older::before{animation-duration:3s}}
+/* What is on its way (ready.js): its shape in grey, with no words */
+.coming{display:block;border-radius:6px;background:var(--chip) linear-gradient(100deg,transparent 30%,color-mix(in srgb,var(--panel) 65%,transparent) 50%,transparent 70%) 0 0/300% 100%;animation:coming-sheen 1.8s ease-in-out infinite}
+@keyframes coming-sheen{from{background-position:120% 0}to{background-position:-20% 0}}
+.coming-words{height:38px;margin:0 0 10px auto;border-radius:17px 17px 5px 17px}
+.coming-line{height:10px;margin-bottom:8px}
+.coming-chip{height:26px;border-radius:999px}
+.change-chips > .coming-chip{display:inline-block}
+.change-coming{--in:30px;margin-top:16px}
+.change-day + .change-coming{margin-top:0}
+.change.arrived{animation:changed-in .3s ease-out}
+.story-coming .story-dot{border-color:var(--chip)}
+.story-coming .coming-line{height:9px;margin:3px 0 7px}
+@media(prefers-reduced-motion:reduce){.coming{animation:none}.change.arrived{animation:none}.changes-older::before{animation-duration:3s}}
 .changes{list-style:none;margin:0;padding:0 2px 8px;display:flex;flex-direction:column}
 /* The day, over its changes, at the top while they scroll under it */
 .change-day{position:sticky;top:-6px;z-index:2;margin:12px -10px 0;padding:14px 0 14px;background:linear-gradient(var(--panel) 68%,transparent);text-align:center;pointer-events:none}

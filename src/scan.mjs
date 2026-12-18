@@ -13,7 +13,7 @@ import { fileRoutesIn } from "./routes/code-routers.mjs";
 // Test sources, generated route trees and runner configs are not app code
 import { isSource } from "./source-files.mjs";
 import { areaOf } from "./journeys.mjs";
-import { journeysOf, readPeople } from "./people.mjs";
+import { guardsOf, journeysOf, readPeople } from "./people.mjs";
 
 // Ownership and collaboration count only as names in the code, never as
 // words in text a person reads. A name that says the relation by itself
@@ -144,6 +144,8 @@ export async function scanRepository(repo, { app = null, readdir, limit } = {}) 
   for (const role of roles) if (role.kind === "account" && role.name !== "guest") role.fields ??= areas.has(role.name) ? told.accounts.find((a) => a.name === role.name)?.fields ?? told.area(role.name) : told.member;
   const scan = { app: found.app, webRoot: found.app, frameworks: found.frameworks, guessed, filesScanned: sources.length, ...(found.fileLimit ? { fileLimit: found.fileLimit } : {}), routes, redirects: found.redirects, roles };
   Object.defineProperty(scan, "people", { value: people, enumerable: false });
+  // Whom each page's code lets in (src/people.mjs), for whose page it is
+  Object.defineProperty(scan, "guards", { value: await guardsOf(found.ctx, routes, prefix), enumerable: false });
   // The app's files and parse cache, for reading its tests next; never saved
   Object.defineProperty(scan, "ctx", { value: found.ctx, enumerable: false });
   // Its own source files, for a demo login (src/demo/read.mjs)

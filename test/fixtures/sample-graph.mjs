@@ -15,6 +15,7 @@
 // and a recorded clip is set aside in stash/test/fixtures/
 import { roleLabel, roleState, roleUser } from "../../src/journeys.mjs";
 import { brokenOf, pictureKey, reachOf, signinOf } from "../../src/pictures.mjs";
+import { oldShape } from "./old-shape.mjs";
 
 // [path, label, status]; "redirected" is pending, sent to /dashboard;
 // "failed" is a picture that was tried and errored
@@ -221,5 +222,7 @@ export function sampleGraph({ roles = ["member", "guest"], needs = {} } = {}) {
   reachOf(graph, pictures);
   signinOf(graph, pictures, new Set(roles.filter((r) => r !== "guest" && needs[r] !== "none")));
   brokenOf(graph, pictures);
-  return graph;
+  // The viewer's tests are written in the shape a graph had before one
+  // node per page, which the viewer still reads
+  return oldShape(graph);
 }

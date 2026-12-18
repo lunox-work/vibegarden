@@ -63,8 +63,11 @@ function applySearch() {
 }
 
 // Search results: pages, names that start with the query before names that
-// merely contain it
+// merely contain it, the journey's own before someone else's. Someone
+// else's page isn't on this tree, so it says whose it is, and picking it
+// goes to them (docs/specs/2026-12-18-one-node-per-page-design.md)
 let hits = [], active = 0, hitsFor = null;
+const whoseIs = (p) => (p.absent ? graph.roles.find((r) => r.name !== role && pageIn(graph, r.name, p.path)) ?? null : null);
 function renderResults() {
   const ul = $("results");
   ul.textContent = "";
@@ -72,7 +75,7 @@ function renderResults() {
   // again for a new snapshot and still holds it
   const was = query === hitsFor ? hits[active]?.id : null;
   hitsFor = query;
-  hits = query && model && !model.empty ? model.pages.filter((p) => !p.absent && hit(p)).sort((a, b) => !a.label.toLowerCase().startsWith(query) - !b.label.toLowerCase().startsWith(query)).slice(0, 8) : [];
+  hits = query && model && !model.empty ? model.pages.filter((p) => (!p.absent || whoseIs(p)) && hit(p)).sort((a, b) => !!a.absent - !!b.absent || !a.label.toLowerCase().startsWith(query) - !b.label.toLowerCase().startsWith(query)).slice(0, 8) : [];
   active = Math.max(0, hits.findIndex((n) => n.id === was));
   const show = !!query && document.activeElement === search;
   ul.hidden = !show;
@@ -89,9 +92,10 @@ function renderResults() {
     else label.textContent = shown;
     // Its dot says what its node on the tree says: filled once opened, a
     // ring while pending, in its line's colour when a person can click to it
-    const dot = el("i", "dot " + n.status), line = model.info.get(n.id)?.routeColor;
+    const dot = el("i", "dot " + n.status), line = model.info.get(n.id)?.routeColor, whose = whoseIs(n);
     if (line) dot.style.setProperty("--tube-route", line);
-    li.append(dot, label, el("small", null, n.path));
+    if (whose) li.classList.add("theirs");
+    li.append(dot, label, el("small", null, whose ? `${journeyUser(whose)}’s page` : n.path));
     li.addEventListener("pointerdown", (e) => { e.preventDefault(); pick(i); });
     ul.append(li);
   });
@@ -107,5 +111,14 @@ function highlight() {
 function pick(i) {
   const n = hits[i];
   if (!n) return;
+  const whose = whoseIs(n);
+  if (whose) {
+    // To the person whose page it is, and on to it on their tree
+    search.blur();
+    if (garden) enterTree(whose.name); else setRole(whose.name);
+    const page = model.pages.find((p) => p.path === n.path && !p.absent);
+    if (page) choose(page.id);
+    return;
+  }
   choose(n.id, { during: () => search.blur() });
 }
