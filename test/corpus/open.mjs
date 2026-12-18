@@ -103,9 +103,16 @@ export async function tryApp(app, { modules = null, root = null, log = () => {},
     for (const role of roles) {
       demo[role] = garden.graph.roles.find((r) => r.name === role).demo ?? null;
       if (demo[role]?.state === "ready") await garden.useDemo(role, true);
-      else if (copies && demo[role]?.state === "copy") await garden.useDemo(role, true, { more: true });
     }
-    if (copies && !late && roles.some((r) => demo[r]?.state === "copy")) late = !await settled(garden, until);
+    // One whose server keeps it out gets its private copy, once its state
+    // is known (a demo login may still be making up its mind)
+    for (let round = 0, asked = new Set(); copies && !late && round < 3; round++) {
+      const now = roles.filter((r) => !asked.has(r) && garden.graph.roles.find((x) => x.name === r)?.demo?.state === "copy");
+      if (!now.length) { if (roles.some((r) => ["trying", "making"].includes(garden.graph.roles.find((x) => x.name === r)?.demo?.state))) { late = !await settled(garden, until); continue; } break; }
+      for (const role of now) { asked.add(role); await garden.useDemo(role, true); }
+      late = !await settled(garden, until);
+      for (const role of roles) demo[role] = garden.graph.roles.find((r) => r.name === role).demo ?? null;
+    }
     for (const role of roles) opened[role] = garden.graph.nodes.filter((n) => n.type === "page" && n.role === role && n.status === "observed").map((n) => n.path);
     // A spinner, or an error because no backend answers, is no page got into
     for (const p of (await readPictures(out)).values()) if (p.role === "guest" && p.waiting) opened.guest = opened.guest?.filter((x) => x !== p.path);
@@ -161,14 +168,15 @@ export async function madeUpEnv({ scan, answers, url, home }) {
   Object.assign(env, { AUTH_SECRET: DEMO_SECRET, NEXTAUTH_SECRET: DEMO_SECRET, BETTER_AUTH_SECRET: DEMO_SECRET, NEXTAUTH_URL: url, AUTH_URL: url, BETTER_AUTH_URL: url, AUTH_TRUST_HOST: "true", SKIP_ENV_VALIDATION: "1" });
   for (const [name, value] of Object.entries({ DATABASE_URL: madeUp("DATABASE_URL", at), PGHOST: "127.0.0.1", PGPORT: "9", MYSQL_HOST: "127.0.0.1", MYSQL_TCP_PORT: "9", REDIS_URL: madeUp("REDIS_URL", at), MONGODB_URI: madeUp("MONGODB_URI", at) })) env[name] ??= value;
   const needed = Object.fromEntries(["PATH", "LANG", "LC_ALL", "TMPDIR", "SHELL"].filter((k) => process.env[k]).map((k) => [k, process.env[k]]));
-  return { ...needed, ...env, HOME: home, USERPROFILE: home, NODE_ENV: "development", BROWSER: "none", CI: "1", NEXT_TELEMETRY_DISABLED: "1", ASTRO_TELEMETRY_DISABLED: "1", NUXT_TELEMETRY_DISABLED: "1", STORYBOOK_DISABLE_TELEMETRY: "1" };
+  return { ...needed, ...env, HOME: home, USERPROFILE: home, NODE_ENV: "development", BROWSER: "none", CI: "1", NEXT_TELEMETRY_DISABLED: "1", ASTRO_TELEMETRY_DISABLED: "1", NUXT_TELEMETRY_DISABLED: "1", STORYBOOK_DISABLE_TELEMETRY: "1", COREPACK_DEFAULT_TO_LATEST: "0", COREPACK_ENABLE_DOWNLOAD_PROMPT: "0" };
 }
 
 export const START_MS = 120000;
 // Why a server that stopped or never answered didn't start, in one line
 export const startLine = (text) => {
   const lines = String(text ?? "").split("\n").map((l) => l.replace(/\x1b\[[0-9;]*m/g, "").trim()).filter(Boolean);
-  return (lines.find((l) => /error|cannot|can't|not found|missing|invalid|failed/i.test(l) && !/^\s*at /.test(l)) ?? lines.at(-1) ?? "").slice(0, 200);
+  const said = (re) => lines.find((l) => re.test(l) && !/^at /.test(l) && !/\b0 errors?\b/i.test(l));
+  return (said(/^\w*Error\b|\bError:/) ?? said(/error|cannot|can't|not found|missing|invalid|failed/i) ?? lines.at(-1) ?? "").slice(0, 200);
 };
 
 // A serve for tryApp: the app's own dev server. scan: the app as tier 0 read

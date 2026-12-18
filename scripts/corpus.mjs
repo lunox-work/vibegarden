@@ -111,7 +111,9 @@ async function openOne(entry, { browser, deadlineMs, all = false, tier = 1, sign
         // theirs, not the garden's
         const heard = [...api.heard, ...(stand?.heard ?? []).filter((h) => !h.person).map((h) => ({ method: h.method, url: h.path, demo: false, signin: /^\/auth\/v1\/(?:token|logout|signup)$/.test(h.path) }))];
         const sent = { writes: heard.filter((h) => !["GET", "HEAD", "OPTIONS"].includes(h.method) && !h.signin && !/^\/rest\/v1\/rpc\//.test(h.url)).length, demoToken: heard.filter((h) => h.demo).length, elsewhere: [...view.elsewhere].sort() };
-        return { ...state, controls, sent, tries };
+        // The garden's own words about what it tried and what stopped it
+        const notes = (last.log ?? []).filter((l) => l.level !== "info" || /demo login|copy|stand-in|sign-in/i.test(l.text)).slice(-12).map((l) => `${l.level}: ${l.text}`.slice(0, 300));
+        return { ...state, controls, sent, tries, notes };
       },
     });
     Object.assign(record, got.more);

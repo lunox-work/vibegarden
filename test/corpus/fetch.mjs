@@ -73,7 +73,7 @@ export async function installApp(repo, app, root, { log = () => {} } = {}) {
   const cache = join(root, "cache");
   await mkdir(cache, { recursive: true });
   const home = await mkdtemp(join(cache, "home-"));
-  const env = { PATH: process.env.PATH, HOME: home, USERPROFILE: home, LANG: process.env.LANG ?? "en_US.UTF-8", TMPDIR: process.env.TMPDIR ?? "/tmp", CI: "1", COREPACK_ENABLE_DOWNLOAD_PROMPT: "0", npm_config_update_notifier: "false" };
+  const env = { PATH: process.env.PATH, HOME: home, USERPROFILE: home, LANG: process.env.LANG ?? "en_US.UTF-8", TMPDIR: process.env.TMPDIR ?? "/tmp", CI: "1", COREPACK_ENABLE_DOWNLOAD_PROMPT: "0", COREPACK_DEFAULT_TO_LATEST: "0", COREPACK_HOME: join(cache, "corepack"), npm_config_update_notifier: "false" };
   let why = "no package manager answered";
   try {
     for (const [command, args] of installCommands(lock.manager, cache)) {

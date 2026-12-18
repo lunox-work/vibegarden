@@ -110,4 +110,5 @@ test("the grid's cell and the command that serves an app, from what was read", (
   assert.deepEqual(devCommand({ scripts: { dev: "concurrently \"vite\" \"node server\"" } }, 9).args, ["run", "dev", "--", "--port", "9"]);
   assert.equal(devCommand({ scripts: {} }, 1), null);
   assert.equal(startLine("\x1b[31mready\x1b[0m\nError: Cannot find module 'x'\n    at foo"), "Error: Cannot find module 'x'");
+  assert.equal(startLine("[TypeScript] Found 0 errors. Watching for file changes.\nError: Invalid Options:\n- Unknown options: x"), "Error: Invalid Options:");
 });
