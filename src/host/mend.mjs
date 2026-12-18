@@ -9,6 +9,9 @@
 //                                  be judged by, for a whole journey's
 //                                  (the tape, src/viewer/tape.js)
 //   POST /vibegarden/mend/retry    { role, paths }: those pages pictured again, first
+//                                  { role } alone: that journey's pictures
+//                                  started again, as after it stopped with
+//                                  none taken
 //   POST /vibegarden/mend/demo     { who, on, more }: that journey shown with
 //                                  its demo login (src/demo/), or no longer;
 //                                  more: a copy of the app for the pages it
@@ -90,8 +93,15 @@ export function createMend({ repo, garden, push = () => {}, openSignin = openSig
     return { status: 200, body: { ok: true } };
   }
 
+  // With no paths, the journey's own pictures start again: one that stopped
+  // before any was taken has no page to name
   function retry({ role, paths }) {
-    if (typeof role !== "string" || !NAME.test(role) || !Array.isArray(paths) || !paths.length || paths.length > 200 || !paths.every((p) => typeof p === "string" && p.startsWith("/"))) return { status: 400, body: { ok: false } };
+    if (typeof role !== "string" || !NAME.test(role)) return { status: 400, body: { ok: false } };
+    if (paths === undefined) {
+      const ok = garden.retryJourney?.(role) === true;
+      return { status: ok ? 200 : 404, body: { ok } };
+    }
+    if (!Array.isArray(paths) || !paths.length || paths.length > 200 || !paths.every((p) => typeof p === "string" && p.startsWith("/"))) return { status: 400, body: { ok: false } };
     const n = garden.retakePages?.(paths.map((p) => `${role} ${p}`)) ?? 0;
     return { status: n ? 200 : 404, body: { ok: n > 0, n } };
   }

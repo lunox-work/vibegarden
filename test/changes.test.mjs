@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { execFile } from "node:child_process";
-import { mkdtemp, mkdir, writeFile, rm, realpath } from "node:fs/promises";
+import { mkdtemp, mkdir, writeFile, readFile, chmod, rm, realpath } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { promisify } from "node:util";
@@ -110,8 +110,11 @@ test("a history of prompts and commits: every prompt with what it changed, a com
   assert.deepEqual(by["prompt:p2"].byPage, { "/about": { files: ["src/pages/About.tsx"] } });
   assert.equal(by["prompt:p1"].pages, undefined, "a question changed no page");
   assert.deepEqual(by[`commit:${m}`].commits, [f1, m]);
+  // A commit's recipe names its first parent, the version before it; a root has none
   assert.deepEqual(by[`commit:${c0}`].recipe, { commit: c0 });
-  assert.deepEqual(by["prompt:p6"].recipe, { commit: c3 });
+  assert.deepEqual(by[`commit:${m}`].recipe, { commit: m, parent: c3 });
+  assert.deepEqual(by["prompt:p6"].recipe, { commit: c3, parent: c2 });
+  assert.equal(history.more, false);
   // A turn's code: the commit it started from and what it left
   assert.deepEqual(by["prompt:p3"].recipe, { base: c0, before: { "src/pages/About.tsx": about.v1 }, files: { "src/pages/About.tsx": about.v2 } });
   assert.deepEqual(by["prompt:p7"].recipe, { base: m, files: { "src/pages/Home.tsx": blobHash("hello!\ncontact\n") } });
@@ -167,7 +170,7 @@ test("a commit's label: its subject, else what it changed; a long prompt cut on 
 test("outside git: no changes, never an error", async (t) => {
   const base = await mkdtemp(join(tmpdir(), "vibegarden-changes-nogit-"));
   t.after(() => rm(base, { recursive: true, force: true }));
-  assert.deepEqual(await buildChanges({ app: base, scan: null, dir: join(base, "changes") }), { version: 2, changes: [] });
+  assert.deepEqual(await buildChanges({ app: base, scan: null, dir: join(base, "changes") }), { version: 2, changes: [], more: false });
 });
 
 test("a pull request merged on GitHub is labelled by its title, a branch merged by hand by its subject", async (t) => {
@@ -226,4 +229,205 @@ export default function App() { return <Routes><Route element={<Shell />}><Route
   assert.deepEqual(header.pages, ["/", "/about"], "the sign-in page has no header");
   assert.deepEqual(header.byPage["/about"], { files: ["src/components/Header.tsx"] });
   assert.deepEqual(helper.pages, [], "a shared helper draws nothing itself");
+});
+
+// What git itself says a merge brought in
+const gitFolded = async (git, sha) => (await git(["rev-list", "--reverse", `${sha}^1..${sha}`])).stdout.split("\n").filter(Boolean);
+
+test("nested merges: each merge's commits are the ones git lists, in git's order", async (t) => {
+  const { app, dir, git, write, commit } = await setup(t);
+  let minute = 0;
+  const now = () => new Date(Date.UTC(2026, 11, 1, 9, minute++)).toISOString();
+  const add = async (name) => { await write(`${name}.txt`, `${name}\n`); return commit(`Add ${name}`, now()); };
+  const merge = async (branch) => { await git(["merge", "-q", "--no-ff", "-m", `Merge branch '${branch}'`, branch], now()); return (await git(["rev-parse", "HEAD"])).stdout.trim(); };
+  await add("c0");
+  // A branch with a branch of its own merged into it
+  await git(["switch", "-q", "-c", "a"]);
+  await add("a1");
+  await git(["switch", "-q", "-c", "b"]);
+  await add("b1");
+  await git(["switch", "-q", "a"]);
+  await add("a2");
+  await merge("b");
+  await git(["switch", "-q", "main"]);
+  await add("c1");
+  // A branch started before the first merge, merged after it
+  await git(["switch", "-q", "-c", "c"]);
+  await add("x1");
+  await git(["switch", "-q", "main"]);
+  const m1 = await merge("a");
+  // A branch that took main in before it was merged back
+  await git(["switch", "-q", "-c", "d"]);
+  await add("d1");
+  await git(["switch", "-q", "main"]);
+  await add("c2");
+  const m2 = await merge("c");
+  await git(["switch", "-q", "d"]);
+  await merge("main");
+  await add("d2");
+  await git(["switch", "-q", "main"]);
+  await add("c3");
+  const m3 = await merge("d");
+
+  const { changes } = await buildChanges({ app, scan: null, dir });
+  const by = Object.fromEntries(changes.map((c) => [c.id, c]));
+  for (const sha of [m1, m2, m3]) {
+    const want = await gitFolded(git, sha);
+    assert.ok(want.length > 1);
+    assert.deepEqual(by[`commit:${sha}`].commits, want);
+  }
+  assert.equal(by[`commit:${m1}`].commits.length, 5, "both branches' commits, the inner merge and the merge");
+  assert.equal(changes.filter((c) => c.commits).length, 3, "only merges carry commits");
+});
+
+// A history written in one go: `merges` branches of one commit each, merged
+// one after another, a commit a minute
+async function manyMerges(app, merges) {
+  const lines = [];
+  const who = (n) => `committer Sam Lee <sam@example.com> ${1764579600 + n * 60} +0000`;
+  const data = (text) => `data ${Buffer.byteLength(text)}\n${text}`;
+  let mark = 0, tick = 0;
+  lines.push("commit refs/heads/main", `mark :${++mark}`, who(tick++), data("Start"), "M 100644 inline start.txt", data("start\n"));
+  for (let i = 0; i < merges; i++) {
+    const main = mark;
+    lines.push("commit refs/heads/side", `mark :${++mark}`, who(tick++), data(`Work ${i}`), `from :${main}`, `M 100644 inline side-${i}.txt`, data(`${i}\n`));
+    lines.push("commit refs/heads/main", `mark :${++mark}`, who(tick++), data(`Merge ${i}`), `from :${main}`, `merge :${mark - 1}`, `M 100644 inline side-${i}.txt`, data(`${i}\n`));
+  }
+  await new Promise((done, fail) => {
+    const child = execFile("git", ["-C", app, "fast-import", "--quiet"], (error) => (error ? fail(error) : done()));
+    child.stdin.end(lines.join("\n") + "\n");
+  });
+}
+
+test("a history of 300 merges is read with as many git processes as one of 3", async (t) => {
+  const small = await setup(t), big = await setup(t);
+  await manyMerges(small.app, 3);
+  await manyMerges(big.app, 300);
+  // Every git process in this test goes through a script that counts it
+  const real = (await exec("which", ["git"])).stdout.trim(), bin = join(dirname(big.app), "bin"), tally = join(bin, "tally");
+  await mkdir(bin);
+  await writeFile(join(bin, "git"), `#!/bin/sh\necho x >> "${tally}"\nexec "${real}" "$@"\n`);
+  await chmod(join(bin, "git"), 0o755);
+  // Run once before anything is counted: the first run of a script just
+  // written can wait many seconds on the system's own check of it
+  await exec(join(bin, "git"), ["--version"], { timeout: 120000 }).catch(() => {});
+  const path = process.env.PATH;
+  const counted = async ({ app, dir }) => {
+    await writeFile(tally, "");
+    process.env.PATH = `${bin}:${path}`;
+    try {
+      const history = await buildChanges({ app, scan: null, dir });
+      return { history, calls: (await readFile(tally, "utf8")).split("\n").filter(Boolean).length };
+    } finally {
+      process.env.PATH = path;
+    }
+  };
+  const few = await counted(small), many = await counted(big);
+  assert.equal(few.history.changes.length, 4);
+  assert.equal(many.history.changes.length, 301);
+  assert.ok(few.calls > 0, "the processes were counted");
+  assert.equal(many.calls, few.calls, `${many.calls} git processes for 300 merges, ${few.calls} for 3`);
+  // Each merge brought in its branch's one commit
+  const merges = many.history.changes.filter((c) => c.commits);
+  assert.equal(merges.length, 300);
+  assert.ok(merges.every((c) => c.commits.length === 2 && `commit:${c.commits[1]}` === c.id));
+  assert.deepEqual(merges[0].commits, await gitFolded(big.git, merges[0].id.slice("commit:".length)));
+  assert.equal(many.history.more, false);
+});
+
+const shortOf = (c) => [c.id, c.kind === "prompt" ? c.text : c.label, c.files, c.landed ?? null, c.commits ?? null];
+
+test("a limit reads the newest steps and says whether there are more; what it lists is what the full history lists", async (t) => {
+  const { app, dir, git, write, commit, blob, session } = await setup(t);
+  await write("a.txt", "one\n");
+  await commit("Start", "2026-12-01T09:00:00Z");
+  await write("b.txt", "b\n");
+  await commit("Add b", "2026-12-01T10:00:00Z");
+  await git(["switch", "-q", "-c", "side"]);
+  await write("side.txt", "side\n");
+  await commit("Work on the side", "2026-12-01T10:30:00Z");
+  await git(["switch", "-q", "main"]);
+  await git(["merge", "-q", "--no-ff", "-m", "Merge branch 'side'", "side"], "2026-12-01T11:00:00Z");
+  const c2 = (await git(["rev-parse", "HEAD"])).stdout.trim();
+  await write("a.txt", "one\ntwo\n");
+  await write("c.txt", "c\n");
+  const c3 = await commit("Changes", "2026-12-01T12:00:00Z");
+
+  const full = await buildChanges({ app, scan: null, dir });
+  assert.equal(full.more, false);
+  assert.equal(full.changes.length, 4);
+  const two = await buildChanges({ app, scan: null, dir, limit: 2 });
+  assert.equal(two.more, true);
+  assert.deepEqual(two.changes.map((c) => c.id), [`commit:${c3}`, `commit:${c2}`]);
+  assert.deepEqual(two.changes, full.changes.slice(0, 2), "the same entries, recipes and a merge's commits included");
+  assert.deepEqual(two.changes[1].commits, await gitFolded(git, c2));
+  // A limit at the end, and one past it: the whole history, no more
+  for (const limit of [4, 50]) assert.deepEqual(await buildChanges({ app, scan: null, dir, limit }), full);
+  assert.equal((await buildChanges({ app, scan: null, dir, limit: 3 })).more, true);
+
+  // With prompts, all typed inside the window
+  const one = await blob("one\n");
+  await session("s1", [
+    prompt("p1", "2026-12-01T11:30:00.000Z", "What is in a.txt?"),
+    prompt("p2", "2026-12-01T11:40:00.000Z", "Add a second line to a.txt", { edits: ["a.txt"], deltas: { "a.txt": one },
+      changes: [edit("a.txt", "2026-12-01T11:41:00.000Z", 1, 1, 2, [" one", "+two"])] }),
+    prompt("p3", "2026-12-01T12:30:00.000Z", "Thanks"),
+  ]);
+  const fullWith = await buildChanges({ app, scan: null, dir }), twoWith = await buildChanges({ app, scan: null, dir, limit: 2 });
+  assert.deepEqual(twoWith.changes.map((c) => c.id), ["prompt:p3", `commit:${c3}`, "prompt:p2", "prompt:p1", `commit:${c2}`]);
+  assert.deepEqual(twoWith.changes.map(shortOf), fullWith.changes.slice(0, twoWith.changes.length).map(shortOf));
+  const p2 = twoWith.changes.find((c) => c.id === "prompt:p2");
+  assert.deepEqual(p2.landed, [c3]);
+  assert.deepEqual(twoWith.changes.find((c) => c.id === `commit:${c3}`).files.map((f) => f.path), ["c.txt"], "the prompt's file is the prompt's");
+  // Its base is inside the window here, so its recipe is the full build's too
+  assert.deepEqual(p2.recipe, { base: c2, files: { "a.txt": blobHash("one\ntwo\n") } });
+  assert.deepEqual(p2.recipe, fullWith.changes.find((c) => c.id === "prompt:p2").recipe);
+});
+
+test("a prompt typed before a limited build's oldest step is left out, and takes no file from a step in it", async (t) => {
+  const { app, dir, write, commit, blob, session } = await setup(t);
+  await write("a.txt", "one\n");
+  const c0 = await commit("Start", "2026-12-01T09:00:00Z");
+  await write("b.txt", "b\n");
+  await commit("Add b", "2026-12-01T10:00:00Z");
+  await write("a.txt", "one\nthree\n");
+  const c2 = await commit("A third line", "2026-12-01T11:00:00Z");
+  await write("b.txt", "b\nb\n");
+  const c3 = await commit("More b", "2026-12-01T12:00:00Z");
+  // Typed before the first commit, which holds its work; a.txt changes again in the window
+  await session("s1", [
+    prompt("old", "2026-12-01T08:00:00.000Z", "Start a.txt with one", { edits: ["a.txt"], deltas: { "a.txt": null },
+      changes: [{ path: "a.txt", at: "2026-12-01T08:01:00.000Z", hunks: [], content: await blob("one\n") }] }),
+    prompt("asked", "2026-12-01T08:30:00.000Z", "Is that all?"),
+    prompt("new", "2026-12-01T11:30:00.000Z", "And now?"),
+  ]);
+  const full = await buildChanges({ app, scan: null, dir });
+  assert.deepEqual(full.changes.find((c) => c.id === "prompt:old").landed, [c0]);
+  const { changes, more } = await buildChanges({ app, scan: null, dir, limit: 2 });
+  assert.equal(more, true);
+  assert.deepEqual(changes.map((c) => c.id), [`commit:${c3}`, "prompt:new", `commit:${c2}`]);
+  assert.deepEqual(changes.find((c) => c.id === `commit:${c2}`).files.map((f) => f.path), ["a.txt"]);
+  assert.deepEqual(changes.map(shortOf), full.changes.slice(0, 3).map(shortOf));
+});
+
+test("a shallow clone, whose oldest commits name parents it doesn't hold, is read without an error", async (t) => {
+  const { app, dir, git, write, commit } = await setup(t);
+  await write("a.txt", "a\n");
+  await commit("Start", "2026-12-01T09:00:00Z");
+  await git(["switch", "-q", "-c", "side"]);
+  await write("s1.txt", "s\n");
+  await commit("Side one", "2026-12-01T09:10:00Z");
+  await write("s2.txt", "s\n");
+  const s2 = await commit("Side two", "2026-12-01T09:20:00Z");
+  await git(["switch", "-q", "main"]);
+  await write("b.txt", "b\n");
+  await commit("Add b", "2026-12-01T09:30:00Z");
+  await git(["merge", "-q", "--no-ff", "-m", "Merge branch 'side'", "side"], "2026-12-01T09:40:00Z");
+  const m = (await git(["rev-parse", "HEAD"])).stdout.trim();
+  const shallow = join(dirname(app), "shallow");
+  await exec("git", ["clone", "-q", "--depth", "2", `file://${app}`, shallow]);
+  const { changes } = await buildChanges({ app: shallow, scan: null, dir });
+  assert.equal(changes[0].id, `commit:${m}`);
+  assert.deepEqual(changes[0].commits, [s2, m], "the commits of the branch the clone holds");
+  assert.deepEqual(changes[0].commits, (await exec("git", ["-C", shallow, "rev-list", "--reverse", `${m}^1..${m}`])).stdout.split("\n").filter(Boolean));
 });

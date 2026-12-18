@@ -1,0 +1,74 @@
+// A page frozen for a comparison (src/change-capture.mjs): its pictures and
+// fonts go with it however their files are named, the frozen page asks
+// nothing of anywhere, and a page drawn without its fonts says so
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { createServer } from "node:http";
+import { test } from "node:test";
+import { launchBrowser } from "../src/browser.mjs";
+import { capture, versionAt } from "../src/change-capture.mjs";
+import { createStore } from "../src/change-store.mjs";
+import { tempFolder } from "./fixtures/folder.mjs";
+
+const FONT = await readFile(new URL("../src/viewer/fonts/overpass-latin.woff2", import.meta.url));
+const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64");
+const CSS = `@font-face{font-family:"Brand";src:url("/fonts/brand font.woff2") format("woff2")}
+@font-face{font-family:"Brand";src:url("/fonts/other script.woff2") format("woff2");unicode-range:U+0400-04FF}
+body{font-family:Brand,serif}.back{width:50px;height:50px;background:url("/pics/back drop (1).png")}.lost{width:50px;height:50px;background:url("/pics/lost.png")}`;
+const PAGE = `<!doctype html><html><head><link rel="stylesheet" href="/site.css"></head><body><h1>Hello</h1>
+<img alt="One" src="/pics/my pic.png"><img alt="Moved" src="/pics/moved.png"><img alt="Gone" src="/pics/gone.png"><div class="back">x</div><div class="lost">y</div></body></html>`;
+
+// fonts: whether the app's font files are there
+async function frozen(t, { fonts = true } = {}) {
+  const server = createServer((req, res) => {
+    const path = decodeURIComponent(new URL(req.url, "http://x").pathname), send = (status, type, body) => { res.writeHead(status, type ? { "content-type": type } : {}); res.end(body); };
+    if (path === "/") return send(200, "text/html", PAGE);
+    if (path === "/site.css") return send(200, "text/css", CSS);
+    if (path.startsWith("/fonts/") && fonts) return send(200, "font/woff2", FONT);
+    if (path === "/pics/moved.png") { res.writeHead(302, { location: "/pics/my%20pic.png" }); return res.end(); }
+    if (/^\/pics\/(?:my pic|back drop \(1\))\.png$/.test(path)) return send(200, "image/png", PNG);
+    // As a dev server answers for a file it doesn't have
+    send(404, "text/html", "<!doctype html><p>Not here</p>");
+  }).listen(0, "127.0.0.1");
+  await new Promise((done) => server.once("listening", done));
+  const browser = await launchBrowser({ installs: false });
+  t.after(async () => { await browser.close(); server.close(); });
+  const side = await capture(browser, versionAt(new URL(`http://127.0.0.1:${server.address().port}/`), "/nowhere"), { address: "/", at: "2026-01-01T00:00:00Z", role: "guest", journeys: [] });
+  assert.equal(side.reason, undefined);
+  // As a frame is given it: what was kept back in place
+  const store = createStore(await tempFolder(t, "capture-store"));
+  await store.load();
+  const html = await store.html((await store.set("page", side)).html);
+  const page = await browser.newPage(), refused = [], asked = [];
+  page.on("console", (message) => { if (message.type() === "error") refused.push(message.text()); });
+  page.on("request", (request) => { if (!request.url().startsWith("data:")) asked.push(request.url()); });
+  await page.setContent(html);
+  await page.evaluate(() => document.fonts.ready);
+  const face = await page.evaluate(() => [...document.fonts].map((font) => font.status));
+  return { side, html, refused, asked, face, parts: JSON.parse(side.parts) };
+}
+
+test("a picture and a font go into the frozen page whatever their file is called, and it asks for nothing", async (t) => {
+  const { side, html, refused, asked, face, parts } = await frozen(t);
+  // The font, and one picture under three addresses: with a space, in
+  // brackets, and one the app sent on to it
+  assert.equal(side.assets.size, 2);
+  assert.equal(html.match(/<img[^>]* src="data:image\/png;base64,/g)?.length, 2);
+  assert.match(html, /background-image:url\("data:image\/png;base64,/);
+  assert.match(html, /@font-face \{ font-family: Brand; src: url\("data:font\/woff2;base64,/);
+  assert.deepEqual(face, ["loaded"], "the frozen page is drawn in the app's font, and the one it never used isn't in it");
+  // What wasn't kept is left out, not asked for and refused
+  assert.match(html, /<img alt="Gone" [^>]*>/);
+  assert.doesNotMatch(html.match(/<img alt="Gone" [^>]*>/)[0], / src=/);
+  assert.doesNotMatch(html, /(?:url\("?|src=")https?:/);
+  assert.deepEqual([refused, asked], [[], []]);
+  assert.equal(parts.nofonts, undefined);
+  assert.equal(parts.styles[0].f, "Brand");
+});
+
+test("a page whose font didn't load says it was drawn without its fonts", async (t) => {
+  const { html, refused, asked, parts } = await frozen(t, { fonts: false });
+  assert.equal(parts.nofonts, true);
+  assert.doesNotMatch(html, /@font-face/);
+  assert.deepEqual([refused, asked], [[], []]);
+});

@@ -50,7 +50,8 @@ export default function vibegarden({ out = null, preview = false, bubble = true,
       server.httpServer?.once("listening", () => {
         const { port, address } = server.httpServer.address() ?? {};
         const name = !address || address === "::" || address === "0.0.0.0" ? "localhost" : address.includes(":") ? `[${address}]` : address;
-        if (port) host.garden.appAt(`${server.config.server?.https ? "https" : "http"}://${name}:${port}`);
+        const origin = port ? `${server.config.server?.https ? "https" : "http"}://${name}:${port}` : null;
+        if (origin) { host.garden.appAt(origin); host.setApp(origin); }
       });
       const printUrls = server.printUrls?.bind(server);
       if (printUrls) {

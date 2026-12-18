@@ -33,26 +33,28 @@ let historyShown = null, historyDrawn = null, historyFoot = null;
 function savedHistory(path) {
   const all = graph.pageHistories, page = all?.pages[path];
   if (!page) return { created: false, changes: [] };
-  const of = (id) => all.changes.find((c) => c.id === id) ?? graph.changes?.find((c) => c.id === id);
+  const of = (id) => all.changes.find((c) => c.id === id) ?? allChanges().find((c) => c.id === id);
   return { file: page.file, created: page.created, changes: page.ids.map(of).filter(Boolean) };
 }
 async function readPageHistory(path) {
   if (historyRead.has(path)) return historyRead.get(path);
   if (!LIVE?.history) return savedHistory(path);
   const age = historyAge;
-  const answer = await fetch(`${LIVE.history}?${new URLSearchParams({ path })}`, { cache: "no-store" });
-  if (!answer.ok) throw new Error();
-  const data = await answer.json();
+  // One the host doesn't answer in LIVE.waits.pageHistory is let go of (askJson)
+  const data = await askJson(`${LIVE.history}?${new URLSearchParams({ path })}`, { cache: "no-store" }, LIVE.waits?.pageHistory ?? 20000);
   if (age === historyAge) historyRead.set(path, data);
   return data;
 }
 // A change by its id: the app's own, so it reads the same from either list,
 // else as the open page's history has it, which knows commits the app's doesn't
-const changeById = (id) => graph.changes?.find((c) => c.id === id) ?? historyShown?.data.changes.find((c) => c.id === id) ?? null;
+const changeById = (id) => allChanges().find((c) => c.id === id) ?? historyShown?.data.changes.find((c) => c.id === id) ?? null;
 
-// A new graph: read again where a commit or a prompt came in
+// The app's changes moved (a new graph, a new head: changes.js): read again
+// where a commit or a prompt came in. An older page of them is none
 function historyMoved() {
-  const key = (graph.changes ?? []).map((c) => `${c.id}|${c.at}|${c.landed ?? ""}`).join();
+  // An open before and after of a change the lists know only now (visual.js)
+  changedByAgain();
+  const key = allChanges().slice(0, 20).map((c) => `${c.id}|${c.at}|${c.landed ?? ""}`).join();
   if (key === historyChangesKey) return;
   const first = historyChangesKey === null;
   historyChangesKey = key;
@@ -84,7 +86,6 @@ function placeHistory() {
 function openHistory(on) {
   if (!narrow()) { chooseChanges(on); roomForHistory(); }
   openPanel("historyPanel", on);
-  if (on) wantChangesShown();
 }
 // ---- Drawing ----
 // The open page's, read if it must be. What is there stays until it is
@@ -98,14 +99,16 @@ function renderHistory() {
     if (turn !== historyTurn || replay?.target.path !== path) return;
     historyShown = { path, data };
     drawHistory(another);
-    wantChangesShown();
+    // An open before and after of a change only this history knows (visual.js)
+    changedByAgain();
   };
   if (historyRead.has(path)) { show(historyRead.get(path)); return; }
   if (!LIVE?.history) { show(savedHistory(path)); return; }
   // One that is there at once never says it is being read
   const slow = another ? setTimeout(() => { if (turn === historyTurn) sayHistory(HISTORY_WORDS.loading); }, 180) : null;
-  readPageHistory(path).then(show, () => {
-    if (turn === historyTurn && another) sayHistory(HISTORY_WORDS.failed, true);
+  // One that took too long says so; any other failure, that they couldn't be read
+  readPageHistory(path).then(show, (error) => {
+    if (turn === historyTurn && another) sayHistory(error?.message === LATE_WORDS ? LATE_WORDS : HISTORY_WORDS.failed, true);
   }).finally(() => clearTimeout(slow));
 }
 // A line where the changes would be
@@ -141,8 +144,8 @@ function storyWhere(c) {
   if (files.length) return c.labelFrom === "files" ? null : `in ${namesOf(files)}`;
   return parts.length ? `in the ${parts[0].name} ${parts[0].kind === "table" ? "table" : "function"}` : null;
 }
-// The row's one item: a button where its before and after is in, else words
-// alone. Nothing opens onto a comparison still to be taken (ready.js)
+// The row's one item: a button, unless the host found nothing to show before
+// and after (ready.js): then words alone
 function storyItem(c) {
   const open = storyState(c) === "open", item = el(open ? "button" : "div", open ? "story-item" : "story-item still");
   if (open) { item.type = "button"; item.onclick = () => pickChange(c); }
@@ -150,11 +153,9 @@ function storyItem(c) {
   return { item, open: open && !!LIVE?.visual };
 }
 // A change, all of it one button: who, what it says, where, and when, as a
-// card in Changes has them. Before and after is the mark its page buttons have.
-// One whose before and after is on its way is its grey shape
+// card in Changes has them. Before and after is the mark its page buttons have
 function storyChange(li, c) {
   const made = historyShown.data.created && c === historyShown.data.changes[0], prompt = c.kind === "prompt";
-  if (storyState(c) === "coming") return comingRow(c.id, prompt);
   li.classList.add("story-row");
   li.classList.toggle("prompt", prompt);
   li.dataset.id = c.id;
@@ -185,19 +186,10 @@ function timelineWanted() {
 }
 function storyNode(c) {
   const first = c === historyShown.data.changes[0], made = first && historyShown.data.created;
-  const coming = storyState(c) === "coming";
-  const li = el("li", coming ? "story-node story-coming" : "story-row story-node"), { item } = storyItem(c), dot = el("span", "story-dot"), meta = el("span", "story-meta");
+  const li = el("li", "story-row story-node"), { item } = storyItem(c), dot = el("span", "story-dot"), meta = el("span", "story-meta");
   li.classList.toggle("prompt", c.kind === "prompt");
   dot.setAttribute("aria-hidden", "true");
   item.append(dot);
-  // On its way: its place on the stem, in grey
-  if (coming) {
-    const h = hash(c.id);
-    li.setAttribute("aria-hidden", "true");
-    item.append(comingBar("coming-line", `${58 + (h % 30)}%`), comingBar("coming-line", `${30 + (h % 22)}%`));
-    li.append(item);
-    return li;
-  }
   li.dataset.id = c.id;
   if (first) item.append(el("span", "story-name", made ? HISTORY_WORDS.created : HISTORY_WORDS.oldest));
   const day = new Date(c.at).toLocaleDateString(undefined, { day: "numeric", month: "short", ...(first ? { year: "numeric" } : {}) });
@@ -262,9 +254,11 @@ function liveRow() {
   const row = el("div", "story-row story-live"), item = el("button", "story-item"), last = historyShown?.data.changes.at(-1);
   row.dataset.id = "";
   item.type = "button";
-  item.append(el("span", "story-name", HISTORY_WORDS.live));
+  // With the app down nothing here is live: the row is the saved picture's
+  item.append(el("span", "story-name", !appDown ? HISTORY_WORDS.live : replay && shotOf(replay.target) ? SAVED_WORDS.name : SAVED_WORDS.none));
   if (last) { const ago = el("span", "story-meta ago", changedText(last)); ago.dataset.at = last.at; item.append(ago); }
-  item.append(el("span", "story-title", HISTORY_WORDS.now));
+  item.append(el("span", "story-title", appDown ? SAVED_WORDS.now : HISTORY_WORDS.now));
+  row.classList.toggle("app-down", appDown);
   item.onclick = () => pickChange(null);
   row.append(item);
   return row;
@@ -341,6 +335,8 @@ function pickChange(c) {
   if (!LIVE?.visual) { historyPick = c?.id ?? null; markHistory(); return; }
   const { target } = replay;
   replay.change = c ? { id: c.id, path: target.path, role: target.role } : null;
+  // The address says which, so a reload comes back to it (address.js)
+  noteAddress();
   renderSnapshot();
   markHistory();
   // Once its commit has opened out under it

@@ -16,10 +16,10 @@ const CHANGES = [
   change(4, "2026-04-20T10:00:00Z", "Compare the plans"),
 ];
 const BASE = "http://garden.test/vibegarden";
-async function garden(t, { viewport = { width: 1440, height: 900 }, saved = false, graph = withChanges(sampleGraph()), answer = () => ({ file: FILE, created: true, changes: CHANGES }), comparisons = null } = {}) {
+async function garden(t, { viewport = { width: 1440, height: 900 }, saved = false, graph = withChanges(sampleGraph()), answer = () => ({ file: FILE, created: true, changes: CHANGES }), comparisons = null, waits = null } = {}) {
   const browser = await launchBrowser();
   t.after(() => browser.close());
-  const page = await browser.newPage({ viewport, reducedMotion: "reduce" }), errors = [], asked = { history: [], visual: [], first: [] };
+  const page = await browser.newPage({ viewport, reducedMotion: "reduce" }), errors = [], asked = { history: [], visual: [] };
   page.on("pageerror", (error) => errors.push(error.message));
   await page.route(`${BASE}/**`, async (route) => {
     const url = new URL(route.request().url()), headers = { "access-control-allow-origin": "*", "access-control-allow-headers": "*" };
@@ -30,7 +30,6 @@ async function garden(t, { viewport = { width: 1440, height: 900 }, saved = fals
       const body = await answer(url.searchParams.get("path"), asked.history.length);
       return body ? json(body) : json({}, 500);
     }
-    if (url.searchParams.has("first")) { asked.first.push(Object.fromEntries(url.searchParams)); return json({}); }
     asked.visual.push(url.searchParams.get("id").slice(-1));
     const side = (revision) => ({ html: `<!doctype html><p>${revision}`, revision });
     const body = { before: side("b4b4b4b4"), after: side("af7eaf7e"), viewport: { width: 1280, height: 800 }, boxes: [] };
@@ -38,7 +37,7 @@ async function garden(t, { viewport = { width: 1440, height: 900 }, saved = fals
     if (url.searchParams.get("id") !== CHANGES[0].id) return json(body);
     return route.fulfill({ status: 200, headers, contentType: "application/x-ndjson", body: `${JSON.stringify({ part: { viewport: body.viewport, installing: true } })}\n${JSON.stringify({ status: 200, body })}\n` });
   });
-  await page.setContent(renderHtml(graph, { testHooks: true, live: saved ? null : { history: `${BASE}/history`, visual: { url: `${BASE}/visual`, token: "tok", ...(comparisons ? { comparisons } : {}) } } }));
+  await page.setContent(renderHtml(graph, { testHooks: true, live: saved ? null : { history: `${BASE}/history`, visual: { url: `${BASE}/visual`, token: "tok", ...(comparisons ? { comparisons } : {}) }, ...(waits ? { waits } : {}) } }));
   await page.waitForFunction(() => document.querySelectorAll(".pt").length > 3);
   const open = async (path) => { await page.evaluate((path) => { location.hash = `#open=${encodeURIComponent(vibegardenTest.model.branches.find((b) => b.page.path === path).page.id)}`; }, path); await page.waitForFunction(() => document.querySelector(".app").dataset.mode === "replay"); };
   const rows = () => page.locator("#historyList .change-label").allInnerTexts();
@@ -76,9 +75,9 @@ test("an open page's changes are Changes filtered to it: the same list in the sa
   assert.match(await page.evaluate(() => document.activeElement.textContent), /Add a pricing page/);
   for (let i = 0; i < 4; i++) await page.keyboard.press("ArrowDown");
   assert.match(await page.evaluate(() => document.activeElement.textContent), /^Live/);
-  // The host was asked once, and takes this page's comparisons first
+  // The host was asked once, and for no comparison: one is made when a change is opened
   assert.deepEqual(asked.history, ["/pricing"]);
-  assert.equal(asked.first.at(-1).path, "/pricing");
+  assert.deepEqual(asked.visual, []);
   // Closed here, it is closed on the tree: one list, one choice
   await page.locator('[data-close="historyPanel"]').click();
   await page.locator(".where .home").click();
@@ -87,28 +86,30 @@ test("an open page's changes are Changes filtered to it: the same list in the sa
   assert.deepEqual(errors, []);
 });
 
-test("on a page's history only a change whose before and after is in is a button: one on its way is its grey shape, one alike is words alone", async (t) => {
+test("on a page's history a change is a button, one the host hasn't looked at too, and one that looks alike is words alone", async (t) => {
   // The second is a commit inside a merge: on this page's history alone, and
-  // taken for it once the history is open
+  // compared when it is opened
   const sample = withChanges(sampleGraph()), graph = { ...sample, changes: [...sample.changes, ...CHANGES.filter((c, i) => i !== 1)] };
-  const at = (states) => ({ going: true, pages: Object.fromEntries(Object.entries(states).map(([i, state]) => [CHANGES[i].id, Object.fromEntries(graph.roles.map((r) => [r.name, { "/pricing": state }]))])), words: {}, rules: {} });
+  const at = (states) => ({ going: false, pages: Object.fromEntries(Object.entries(states).map(([i, state]) => [CHANGES[i].id, Object.fromEntries(graph.roles.map((r) => [r.name, { "/pricing": state }]))])), words: {}, rules: {} });
   const { page, errors, asked, open, row } = await garden(t, { graph, comparisons: at({ 0: "new", 2: "same", 3: "ready" }) });
   await open("/pricing");
   await row("Compare the plans").waitFor();
   const buttons = () => page.locator("#historyList button.story-item .change-label").allInnerTexts();
-  assert.deepEqual(await buttons(), ["Add a pricing page", "Compare the plans"]);
-  assert.equal(await page.locator(`#historyList .change-coming[data-id="${CHANGES[1].id}"]`).count(), 1, "on its way: grey");
+  assert.deepEqual(await buttons(), ["Add a pricing page", "Tidy the header", "Compare the plans"]);
+  assert.equal(await page.locator("#historyList :is(.change-coming, .coming)").count(), 0, "no grey shape for one not looked at");
+  assert.match(await row("Tidy the header").innerText(), /in Header/);
   assert.equal(await row("Changed pricing").evaluate((x) => x.tagName), "DIV");
   assert.doesNotMatch(await row("Changed pricing").innerText(), /Before and after/);
   await row("Changed pricing").click();
   assert.match(await page.locator("#historyPanel .story-row.on").innerText(), /^Live/, "a click on one alike opens nothing");
-  // Its before and after comes in: a button, the rest as they were
-  await page.evaluate((comparisons) => vibegardenTest.receive({ stage: null, notice: null, comparisons }), at({ 0: "new", 1: "ready", 2: "same", 3: "ready" }));
-  await row("Tidy the header").locator("xpath=self::button").waitFor();
-  assert.deepEqual(await buttons(), ["Add a pricing page", "Tidy the header", "Compare the plans"]);
+  // The host finds it alike too: words alone, the rest as they were
+  await page.evaluate((comparisons) => vibegardenTest.receive({ stage: null, notice: null, comparisons }), at({ 0: "new", 1: "same", 2: "same", 3: "ready" }));
+  await row("Tidy the header").locator("xpath=self::div").waitFor();
+  assert.deepEqual(await buttons(), ["Add a pricing page", "Compare the plans"]);
   // Timeline: the same
   await page.locator("#historyTimeline").click();
-  assert.deepEqual(await page.locator("#historyList button.story-item .story-title").allInnerTexts(), ["Add a pricing page", "Tidy the header", "Compare the plans"]);
+  assert.deepEqual(await page.locator("#historyList button.story-item .story-title").allInnerTexts(), ["Add a pricing page", "Compare the plans"]);
+  assert.equal(await page.locator("#historyList .story-coming").count(), 0);
   assert.deepEqual(asked.visual, []);
   assert.deepEqual(errors, []);
 });
@@ -239,6 +240,23 @@ test("a new commit joins the open page's history where it stands; one that can't
   await page.evaluate((graph) => vibegardenTest.applyGraph(graph), { ...graph, changes: [more[1], next, ...graph.changes] });
   await row("Newer still").waitFor();
   assert.equal((await scroll()).top, at, "still where the person left it");
+  assert.deepEqual(errors, []);
+});
+
+test("a read the host never answers ends: it says it took too long, and can be tried again", async (t) => {
+  const { page, errors, asked, open, rows, row } = await garden(t, { waits: { pageHistory: 300 }, answer: (path, n) => (n === 1 ? new Promise(() => {}) : { file: FILE, created: true, changes: CHANGES }) });
+  await open("/pricing");
+  const line = page.locator("#historyList .story-say");
+  await line.waitFor();
+  // Being read first, then let go of
+  await page.waitForFunction(() => document.querySelector("#historyList .story-say")?.firstChild.textContent === "That took too long. Try again.");
+  assert.deepEqual(await rows(), []);
+  const again = line.getByRole("button", { name: "Try again" });
+  assert.equal(await again.isDisabled(), false);
+  await again.click();
+  await row("Compare the plans").waitFor();
+  assert.deepEqual(asked.history, ["/pricing", "/pricing"]);
+  assert.equal(await line.count(), 0);
   assert.deepEqual(errors, []);
 });
 

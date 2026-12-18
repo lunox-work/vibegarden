@@ -1,17 +1,18 @@
 // ---------- The last change, as a message under the Changes button -------------------------------
 // While Changes is closed on the tree, a message hangs from its button: who
-// made the newest change that changed a page, when, and the pages by name.
+// made the newest change, when, and the pages it changed by name, or its own
+// words where no page of it opens.
 // A click opens the change on its page, before and after. Once seen it is
 // one quiet line, until a newer change comes in
 // (docs/specs/2026-12-16-see-changes-design.md)
 const SEEN_KEY = "vibegarden:changes-seen";
 let seenChange = null;
 try { seenChange = localStorage.getItem(SEEN_KEY); } catch {}
-// The newest that can be opened; and it alone where no newer one changed
-// how a page looks, as far as is known, listed or not: today's picture is
-// what that one left
-const lastListed = () => listedChanges().find((c) => !changeComing(c) && openPages(c).length) ?? null;
-const newestOpen = () => { const c = (graph.changes ?? []).find((x) => changedPages(x).some((path) => !["same", "gone"].includes(changedPageState(x, path)) && !ruledPage(x, path))); return c && openPages(c).length ? c : null; };
+// The newest change, whether or not a page of it opens; and the newest that
+// can be opened, it alone where no newer one changed how a page looks, as far
+// as is known: today's picture is what that one left
+const lastListed = () => listedChanges()[0] ?? null;
+const newestOpen = () => { const c = allChanges().find((x) => changedPages(x).some((path) => !["same", "gone"].includes(changedPageState(x, path)) && !ruledPage(x, path))); return c && openPages(c).length ? c : null; };
 function markChangesSeen() {
   const c = lastListed();
   if (!c || c.id === seenChange) return;
@@ -21,7 +22,7 @@ function markChangesSeen() {
 // How many changes came in since the last one seen. None to count from (a
 // first visit, another app on this address): the newest alone is new
 function newChanges() {
-  const list = listedChanges().filter((c) => openPages(c).length);
+  const list = listedChanges();
   const at = list.findIndex((c) => c.id === seenChange);
   return at < 0 ? Math.min(1, list.length) : at;
 }
@@ -41,24 +42,40 @@ function renderLatest() {
     // The button's width moves what stands beside it
     placeLead();
   }
+  const was = box.hidden;
   box.hidden = !on;
-  if (!on) return;
+  // The ask for a sign-in keeps clear of it (tapePlace, tape.js): placed
+  // again once the message is there, gone, or another size
+  const moved = () => requestAnimationFrame(() => positionTapes());
+  if (!on) { if (!was) moved(); return; }
   const key = `${c.id}|${c.at}|${openPages(c).map((path) => [path, changedKind(c, path)])}|${fresh > 0}|${role}`;
-  if (key === latestKey) return;
+  if (key === latestKey) { if (was) moved(); return; }
   latestKey = key;
   box.classList.toggle("quiet", !fresh);
   box.replaceChildren(...latestParts(c, !fresh));
+  moved();
 }
 function latestParts(c, quiet) {
-  const paths = openPages(c), first = changedNode(c, paths[0]);
+  const paths = openPages(c), first = paths.length ? changedNode(c, paths[0]) : null;
   // The whole message is one button, under the pages' own
   const open = el("button", "last-open");
   open.type = "button";
-  open.setAttribute("aria-label", `${seeWords()}: ${first?.label ?? paths[0]}`);
   open.onclick = () => openLatest(c, paths[0]);
   const ago = el("span", "ago", agoText(c.at));
   ago.dataset.at = c.at;
   ago.dataset.bare = "";
+  // No page of it opens: its own words, and a click shows it in the list
+  if (!paths.length) {
+    const words = c.kind === "prompt" ? c.text : c.label;
+    open.setAttribute("aria-label", `Show in Changes: ${words}`);
+    const say = el("p", "last-say last-words", quiet ? makerOf(c) : words);
+    // When, before the words: a long one is cut at its end
+    if (quiet) { say.append(el("span", "mid", " · "), ago, el("span", "mid", " · "), words); return [open, say]; }
+    const top = el("p", "last-top");
+    top.append(el("b", null, makerOf(c)), ago);
+    return [open, makerMark(makerOf(c)), top, say, latestFold()];
+  }
+  open.setAttribute("aria-label", `${seeWords()}: ${first?.label ?? paths[0]}`);
   const kinds = new Set(paths.map((path) => changedKind(c, path))), did = kinds.size > 1 ? "Edited" : { new: "Added", gone: "Removed" }[[...kinds][0]] ?? "Edited";
   const say = el("p", "last-say", quiet ? `${makerOf(c)} ${did.toLowerCase()} ` : `${did} `);
   const named = paths.length > 2 ? paths.slice(0, 1) : paths;
@@ -85,16 +102,19 @@ function latestParts(c, quiet) {
   top.append(el("b", null, makerOf(c)), ago);
   const hint = el("p", "last-hint", seeWords());
   hint.setAttribute("aria-hidden", "true");
+  return [open, makerMark(makerOf(c)), top, say, hint, latestFold()];
+}
+function latestFold() {
   const fold = el("button", "last-fold", "×");
   fold.type = "button";
   fold.title = "Fold";
   fold.setAttribute("aria-label", "Fold the last change");
   fold.onclick = () => { markChangesSeen(); renderLatest(); $("lastChange").querySelector(".last-open")?.focus(); };
-  return [open, makerMark(makerOf(c)), top, say, hint, fold];
+  return fold;
 }
 function openLatest(c, path) {
   markChangesSeen();
-  const n = changedNode(c, path) ?? removedPage(c, path);
+  const n = path ? changedNode(c, path) ?? removedPage(c, path) : null;
   if (n) openChangedPage(n, c);
   else { openChange(c.id); openChanges(true); }
 }

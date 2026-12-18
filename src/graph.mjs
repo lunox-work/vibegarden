@@ -4,7 +4,7 @@
 // tree from the pages' paths
 import { createHash } from "node:crypto";
 import { areaOf, roleLabel, roleState, roleUser } from "./journeys.mjs";
-import { routeMatcher } from "./routes/paths.mjs";
+import { paramIn, paramNames, routeMatcher } from "./routes/paths.mjs";
 
 const idFor = (role, path) => `route:${role}:${createHash("sha1").update(path).digest("hex").slice(0, 12)}`;
 
@@ -12,15 +12,18 @@ const idFor = (role, path) => `route:${role}:${createHash("sha1").update(path).d
 // and a pattern is named by what it shows: /projects/:id is Project
 const words = (s) => s.replace(/[-_.]+/g, " ").replace(/\b\w/g, (c) => c.toUpperCase()).trim();
 const singular = (s) => (/ies$/i.test(s) ? s.replace(/ies$/i, "y") : /(?:ss|us|is)$/i.test(s) ? s : s.replace(/s$/i, ""));
+const paramWords = (name) => words(name.replace(/(?<=[a-z])_?Id$/, "").replace(/([a-z])([A-Z])/g, "$1 $2"));
 export function title(path) {
   const parts = path.split("/").filter(Boolean);
   if (!parts.length) return "Home";
-  const last = parts.at(-1);
-  if (!last.startsWith(":")) return words(last);
-  const named = parts.slice(0, -1).reverse().find((p) => !p.startsWith(":"));
-  // A short segment (/f/:folderId) says less than the parameter's own name
-  const param = last.replace(/^:|\*$/g, "").replace(/(?<=[a-z])_?Id$/, "").replace(/([a-z])([A-Z])/g, "$1 $2");
-  return named && named.length > 2 ? words(singular(named)) : words(param);
+  const last = parts.at(-1), kind = paramIn(last);
+  if (!kind) return words(last);
+  // A parameter beside fixed text (/profile/@:user) is named by itself: User
+  if (kind === "part") return paramWords(paramNames(last)[0]);
+  const named = parts.slice(0, -1).reverse().find((p) => !["all", "rest"].includes(paramIn(p)));
+  // A short segment (/f/:folderId) says less than the parameter's own name,
+  // and so does one that is itself a parameter with text beside it
+  return named && named.length > 2 && !paramIn(named) ? words(singular(named)) : paramWords(paramNames(last)[0]);
 }
 
 // A concrete path belongs to its own route, else to the first pattern it

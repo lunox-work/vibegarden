@@ -1,6 +1,8 @@
 // Start one version of the app from a detached worktree. The browser only
 // sees its loopback port, and the worktree is removed after the HTML is taken.
-import { execFile } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
+import { connect } from "node:net";
+import { rmSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { dirname, join, resolve, sep } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -16,6 +18,14 @@ import { freePort } from "./util.mjs";
 import { NO_ROW } from "./work-log.mjs";
 
 const exec = promisify(execFile);
+// Why a version can't be run, said to the person, each with what follows from
+// it (docs/words.md). The first two are told apart by src/logic-history.mjs
+export const NO_FILES = "This version’s files couldn’t be checked out, so the garden can’t run it.";
+export const NO_APP_FOLDER = "This version doesn’t have the app’s folder, so the garden can’t run it.";
+export const NO_VERSIONS = "Neither version of this change was saved, so there is no before and after.";
+export const STOPPED = "This version’s dev server stopped before it opened, so the garden can’t show it.";
+export const NEVER_STARTED = "This version’s dev server took too long to start, so the garden stopped waiting.";
+export const NEVER_BUILT = "This version’s dev server started but took too long to build its first page, so the garden stopped waiting.";
 const git = (repo, ...args) => exec("git", ["-C", repo, ...args]);
 const hash = /^[a-f\d]{40}(?:[a-f\d]{24})?$/;
 
@@ -42,6 +52,8 @@ async function addWorktree(repo, copy, rev) {
 
 export async function comparisonVersions(repo, recipe) {
   if (recipe?.commit && hash.test(recipe.commit)) {
+    // The history read it with the commit (changes.mjs): no git call for it
+    if (typeof recipe.parent === "string" && hash.test(recipe.parent)) return { before: { rev: recipe.parent }, after: { rev: recipe.commit } };
     const parent = await git(repo, "rev-parse", "--verify", `${recipe.commit}^1`).then(({ stdout }) => stdout.trim(), () => null);
     if (parent) return { before: { rev: parent }, after: { rev: recipe.commit } };
     // A shallow copy ends at a commit that has a parent all the same
@@ -51,7 +63,7 @@ export async function comparisonVersions(repo, recipe) {
   if (recipe?.base && hash.test(recipe.base)) return {
     before: { rev: recipe.base, files: recipe.before }, after: { rev: recipe.base, files: recipe.files },
   };
-  const reason = recipe?.cannot ? `${recipe.cannot}.` : "This change has no saved revisions.";
+  const reason = recipe?.cannot ? `${recipe.cannot}.` : NO_VERSIONS;
   return { before: { reason }, after: { reason } };
 }
 
@@ -83,8 +95,11 @@ async function overlay(path, files, archive) {
 
 const read = (file) => readFile(file).catch(() => null);
 // The packages installed now, or, where this version had others, its own
-// (change-packages.mjs) when they may be installed. held: what to release
+// (change-packages.mjs) when they may be installed. held: what to release.
+// Gives whether any of its own came from its package.json and not from its
+// lockfile to the letter (loose): the page says so of what it shows
 async function linkDependencies({ repo, copy, app, packages, held, signal, quiet, prepared }) {
+  let loose = false;
   for (const folder of new Set(["", app ?? ""])) {
     let from = join(repo, folder, "node_modules");
     if (!await samePackages(join(repo, folder), join(copy, folder))) {
@@ -92,6 +107,7 @@ async function linkDependencies({ repo, copy, app, packages, held, signal, quiet
       const taken = await packages.take(join(copy, folder), { signal, quiet });
       held.push(taken.release);
       from = taken.modules;
+      if (taken.loose) loose = true;
     }
     const modules = await realpath(from).catch(() => null);
     if (!modules) continue;
@@ -103,24 +119,40 @@ async function linkDependencies({ repo, copy, app, packages, held, signal, quiet
     }
     await prepared?.lay(join(copy, folder), modules);
   }
+  return loose;
 }
 
-// The packages as Vite prepares them at its first start (node_modules/.vite),
-// kept for the next version in the same lane with the same ones. Vite goes by
-// the folder it runs in as well, so a lane keeps one path; and it looks for
+// What a dev server prepares at its first start, kept for the next version in
+// the same lane with the same packages, and for the next try at this one: the
+// packages as Vite prepares them (node_modules/.vite), and what Next has
+// compiled (.next/cache, and .next/dev/cache from Next 16). Each goes by the
+// folder it runs in as well, so a lane keeps one path; and each looks for
 // itself whether what it finds still holds
+const BUILT = [["next-cache", ".next", "cache"], ["next-dev-cache", ".next", "dev", "cache"]];
 function preparedIn(out, lane) {
   if (lane === null) return null;
   const laid = [];
+  const named = async (folder, what) => {
+    const locks = [];
+    for (const [name] of LOCKFILES) locks.push(blobHash(await read(join(folder, name)) ?? ""));
+    return join(out, "prepared", `${process.pid}-${lane}-${blobHash(JSON.stringify([what, locks])).slice(0, 24)}`);
+  };
+  const put = async (kept, at) => {
+    // A folder is made only for one that was kept: an empty one would be the
+    // version's own to its dev server
+    if (await stat(kept).then(() => true, () => false)) await mkdir(dirname(at), { recursive: true }).catch(() => {});
+    await rename(kept, at).catch(() => {});
+    laid.push([at, kept]);
+  };
   return {
-    async lay(folder, modules) {
-      const locks = [];
-      for (const [name] of LOCKFILES) locks.push(blobHash(await read(join(folder, name)) ?? ""));
-      const kept = join(out, "prepared", `${process.pid}-${lane}-${blobHash(JSON.stringify([modules, locks])).slice(0, 24)}`), at = join(folder, "node_modules", ".vite");
-      await rename(kept, at).catch(() => {});
-      laid.push([at, kept]);
+    // modules: the packages a folder was given
+    async lay(folder, modules) { await put(await named(folder, modules), join(folder, "node_modules", ".vite")); },
+    // dir: where a Next dev server is about to run
+    async layBuilt(dir) {
+      const name = await named(dir, "next");
+      for (const [suffix, ...path] of BUILT) await put(`${name}-${suffix}`, join(dir, ...path));
     },
-    // The server has ended: before its worktree goes
+    // The server has ended, however it did: before its worktree goes
     async keep() {
       await mkdir(join(out, "prepared"), { recursive: true, mode: 0o700 });
       for (const [at, kept] of laid) {
@@ -133,7 +165,7 @@ function preparedIn(out, lane) {
 export const clearPrepared = (out) => rm(join(out, "prepared"), { recursive: true, force: true }).catch(() => {});
 
 // The app's environment files git doesn't track (.env, .env.local): linked,
-// so no second copy of a key is written. One the revision has is its own
+// so no second copy of a key is written. One the version has is its own
 async function linkEnv(repo, copy, app) {
   for (const folder of new Set(["", app ?? ""])) {
     for (const entry of await readdir(join(repo, folder), { withFileTypes: true })) {
@@ -174,7 +206,30 @@ export async function sweepCopies(repo, out) {
   for (const name of await readdir(join(out, "prepared")).catch(() => [])) {
     if (!alive(Number(name.split("-")[0]))) await rm(join(out, "prepared", name), { recursive: true, force: true }).catch(() => {});
   }
-  if (swept) await inTurn(repo, () => git(repo, "worktree", "prune")).catch(() => {});
+  // At every start: a garden that was stopped as it removed a version leaves
+  // git listing a worktree whose folder is gone
+  await inTurn(repo, () => git(repo, "worktree", "prune")).catch(() => {});
+}
+
+// The versions checked out now. A process that ends while `git worktree
+// remove` is still going leaves the worktree behind, so what is left is
+// removed as the process exits: there only synchronous code runs. No signal
+// is listened for, which would take away Node's own exit on it
+const live = new Set();
+let onExit = false;
+export function removeLiveWorktrees() {
+  for (const tree of [...live]) {
+    live.delete(tree);
+    try { execFileSync("git", ["-C", tree.repo, "worktree", "remove", "--force", tree.copy], { stdio: "ignore", timeout: 10_000 }); } catch {}
+    try { rmSync(tree.scratch, { recursive: true, force: true }); } catch {}
+    // Where the removal didn't get to it, git forgets a folder that is gone
+    try { execFileSync("git", ["-C", tree.repo, "worktree", "prune"], { stdio: "ignore", timeout: 10_000 }); } catch {}
+  }
+}
+function keepLive(tree) {
+  live.add(tree);
+  if (!onExit) { onExit = true; process.on("exit", removeLiveWorktrees); }
+  return tree;
 }
 
 function devArgs(manager, framework, host, port, more) {
@@ -198,21 +253,22 @@ export async function withChangeTree({ repo, app, out, version, signal, lane = n
     await rm(scratch, { recursive: true, force: true });
     await mkdir(scratch);
   }
-  const copy = join(scratch, "app");
+  const copy = join(scratch, "app"), tree = keepLive({ repo, copy, scratch });
   try {
     signal.throwIfAborted();
     await addWorktree(repo, copy, version.rev)
-      .catch(() => { throw new Error("This revision is unavailable."); });
+      .catch(() => { throw new Error(NO_FILES); });
     signal.throwIfAborted();
     if (Object.keys(version.files ?? {}).length) row.phase("putting back uncommitted files");
     await overlay(copy, version.files, join(out, "changes"));
     const dir = join(copy, app ?? "");
-    if (await realpath(dir).catch(() => null) !== dir) throw new Error("This revision has no app folder.");
+    if (await realpath(dir).catch(() => null) !== dir) throw new Error(NO_APP_FOLDER);
     return await run(dir, copy);
   } finally {
     row.phase("removing its files");
     await inTurn(repo, () => git(repo, "worktree", "remove", "--force", copy)).catch(() => {});
     await rm(scratch, { recursive: true, force: true });
+    live.delete(tree);
   }
 }
 
@@ -222,10 +278,37 @@ export async function withChangeTree({ repo, app, out, version, signal, lane = n
 const NEXT_OWN = /^(?:TURBOPACK|IS_TURBOPACK_TEST|NEXT_RUNTIME|NEXT_PRIVATE_\w+|__NEXT_\w+)$/;
 export const terminalEnv = (env) => Object.fromEntries(Object.entries(env).filter(([name]) => !NEXT_OWN.test(name)));
 
+// Whether something takes a connection there
+const accepts = (host, port) => new Promise((done) => {
+  const socket = connect({ host, port });
+  const end = (open) => { socket.destroy(); done(open); };
+  socket.setTimeout(1000, () => end(false)).once("connect", () => end(true)).once("error", () => end(false));
+});
+
+// What a dev server said as it went wrong: the first line that names an
+// error, the package manager's own report of it last. Without the colours, the
+// version's folder, or more than a line of it
+const ERROR_LINE = /\b(?:error|cannot|can(?:'|’)t|couldn(?:'|’)t|failed|failure|missing|not found|no such|unexpected|invalid|denied|E[A-Z]{4,})\b/i;
+export function firstError(said, folders = []) {
+  const lines = said.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, "").split(/\r?\n/).map((line) => folders.reduce((text, folder) => text.replaceAll(folder, ""), line).replace(/\s+/g, " ").trim()).filter((line) => ERROR_LINE.test(line));
+  const line = lines.find((one) => !/^(?:npm|pnpm|yarn|bun)\b|ELIFECYCLE|^error Command failed|^\[?ERR_PNPM/i.test(one)) ?? lines[0];
+  if (!line) return null;
+  const words = line.replace(/^[^\p{L}\p{N}[(]+/u, "").replaceAll("“", "\"").replaceAll("”", "\"");
+  return words.length > 160 ? `${words.slice(0, 159).trimEnd()}…` : words;
+}
+// What is read of it: its first words hold the error it stopped on
+const HEARD = 64_000;
+
 // quiet: in the background, behind everything else the machine is doing.
 // furnish: for a demo login an app's own server has to take, what the version
-// is run with in place of the app's settings (change-demo.mjs)
-export async function withChangeCopy({ repo, app, out, version, signal, quiet = false, packages = null, lane = null, furnish = null, row = NO_ROW }, run) {
+// is run with in place of the app's settings (change-demo.mjs).
+// first: the page its server is asked for before anything is opened in it, so
+// the wait for a first build is here and not a page's. openMs: how long its
+// port may take to accept a connection; firstMs: how long that first page may
+// then take, where the signal doesn't end it sooner (a comparison's deadline).
+// run(url, dir, framework, furnished, { loose }): loose, its packages were
+// installed from its package.json, its lockfile being out of step with it
+export async function withChangeCopy({ repo, app, out, version, signal, quiet = false, packages = null, lane = null, furnish = null, row = NO_ROW, first = "/", openMs = 45000, firstMs = 120000 }, run) {
   const held = [], prepared = preparedIn(out, lane);
   try {
     return await withChangeTree({ repo, app, out, version, signal, lane, row }, async (dir, copy) => {
@@ -235,35 +318,58 @@ export async function withChangeCopy({ repo, app, out, version, signal, quiet = 
         const framework = devOf(pkg);
         if (!framework) throw new Error(NO_DEV);
         row.phase(packages ? "its packages" : "linking the packages");
-        await linkDependencies({ repo, copy, app, packages, held, signal, quiet, prepared });
+        const loose = await linkDependencies({ repo, copy, app, packages, held, signal, quiet, prepared });
+        if (framework === "next") await prepared?.layBuilt(dir);
         await linkEnv(repo, copy, app);
         const manager = await packageManager(dir), more = await linkedArgs(dir, framework);
         // Next asks itself at localhost for what a middleware lets through
         const host = furnish && framework === "next" ? "localhost" : "127.0.0.1", port = await freePort(), url = new URL(`http://${host}:${port}/`);
         furnished = await furnish?.({ dir, copy, home: dirname(copy), url: url.origin, framework }) ?? null;
+        const asked = new URL(typeof first === "string" && first.startsWith("/") && !first.startsWith("//") ? first : "/", url);
         // Its predev may need what only its maker's machine has (a server key) and
         // stop the dev server before it starts: then once more without it
         for (const bare of pkg.scripts.predev ? [false, true] : [false]) {
           row.phase(bare ? "its dev server, without its predev" : "starting its dev server", "app");
           server = keptProcess(manager, devArgs(manager, framework, host, port, more), {
-            cwd: dir, quiet,
+            cwd: dir, quiet, heard: true,
             env: { ...(furnished?.env ?? terminalEnv(process.env)), BROWSER: "none", PORT: String(port), VIBEGARDEN_HISTORICAL: "1", ...(bare ? { npm_config_ignore_scripts: "true", npm_config_enable_pre_post_scripts: "false" } : {}) },
           });
-          // Long for a busy machine: a version that is only slow isn't one that failed
-          const deadline = Date.now() + 45000;
-          let stopped = null;
-          while (!stopped && Date.now() < deadline) {
+          let said = "";
+          const closed = [server.child.stdout, server.child.stderr].map((stream) => new Promise((done) => {
+            // Read to its end, or the server would wait to be heard
+            stream.setEncoding("utf8").on("data", (text) => { if (said.length < HEARD) said += text; }).once("close", done).once("error", done);
+          }));
+          // Started is its port taking a connection. What it is asked first it
+          // builds first, and on a busy machine that is most of the wait: it
+          // gets all the time there is, in one request that is never dropped
+          let stopped = null, listening = false, until = Date.now() + openMs;
+          while (!stopped && Date.now() < until) {
             stopped = await Promise.race([server.exited, delay(150, null, { signal })]);
-            const response = stopped ? null : await fetch(url, { redirect: "manual", signal: AbortSignal.any([signal, AbortSignal.timeout(1500)]) }).catch(() => null);
+            if (stopped) break;
+            if (!listening) {
+              if (!await accepts(host, port)) continue;
+              listening = true;
+              until = Date.now() + firstMs;
+              row.phase("its first page", "app");
+            }
+            const response = await Promise.race([
+              fetch(asked, { redirect: "manual", signal: AbortSignal.any([signal, AbortSignal.timeout(Math.max(1, until - Date.now()))]) }).catch(() => null),
+              server.exited.then(() => null),
+            ]);
+            signal.throwIfAborted();
             if (response) {
               await response.body?.cancel().catch(() => {});
-              return await run(url, dir, framework, furnished);
+              return await run(url, dir, framework, furnished, { loose });
             }
           }
-          if (!stopped) break;
-          if (bare || !pkg.scripts.predev) throw new Error("The dev server for this revision stopped before it opened.");
+          if (!stopped) throw Object.assign(new Error(listening ? NEVER_BUILT : NEVER_STARTED), { why: { retry: true } });
+          if (bare || !pkg.scripts.predev) {
+            await Promise.race([Promise.all(closed), delay(500, undefined, { ref: false })]);
+            const line = firstError(said, [`${dir}/`, `${copy}/`, dir, copy]);
+            throw Object.assign(new Error(line ? `${STOPPED} It said: “${line}”` : STOPPED), { why: { retry: true } });
+          }
         }
-        throw new Error("The dev server for this revision took too long to open.");
+        throw new Error(STOPPED);
       } finally {
         if (server) {
           row.phase("stopping its dev server");

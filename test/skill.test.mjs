@@ -3,6 +3,7 @@ process.env.VIBEGARDEN_PICTURES ??= "0";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { readFile } from "node:fs/promises";
+import { summaryLines } from "../src/cli.mjs";
 
 const read = (path) => readFile(new URL(`../${path}`, import.meta.url), "utf8");
 
@@ -52,6 +53,20 @@ test("the skill pre-approves read-only commands only", async () => {
     // A wildcard would let --allow-writes or --reset ride along
     assert.doesNotMatch(rule, /\*/, rule);
   }
+});
+
+// The report's skeleton is what the CLI prints, and a live run's lines come
+// before it: an agent that reads the first lines as the summary would report
+// a tree that isn't read yet
+test("the skill's report is the CLI's summary, and says a live run prints its address first", async () => {
+  const text = await read("skills/vibegarden/SKILL.md");
+  const roles = [{ name: "guest", kind: "account" }, { name: "member", kind: "account" }, { name: "owner", kind: "context" }];
+  const lines = summaryLines({ out: "<out>", graph: { roles } });
+  assert.ok(text.includes(`\n${lines.join("\n")}\n`), `the skill should quote:\n${lines.join("\n")}`);
+  assert.match(text, /prints `Live garden: [^`]+` first/);
+  assert.match(text, /`Live garden: http:\/\/localhost:5199\/vibegarden\/`, opens that page at once, before it has read anything/);
+  // What no longer holds: a list that waits for its comparisons
+  assert.doesNotMatch(text, /only once both are in|lists only those with something to show/);
 });
 
 test("the skill carries the root LICENSE and NOTICE", async () => {

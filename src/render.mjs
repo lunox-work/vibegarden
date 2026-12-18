@@ -48,7 +48,7 @@ const PARTS = [
   "panels.js", // panels, the free area, the tree and an open page
   "selection.js", // choosing a page, switching journeys
   "search.js", // search and its results
-  "ready.js", // what has come in: pages pictured, changes to open, and the grey shapes of the rest
+  "ready.js", // what has come in: pages pictured, and the list of changes, merged and never emptied
   "logic.js", // the replayable examples below a prompt or commit
   "changes.js", // the app's history down the left of the tree: changes, their prompts and pages
   "page-history.js", // an open page's timeline, down its left

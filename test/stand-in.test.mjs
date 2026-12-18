@@ -3,10 +3,22 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { appContext, walk } from "../src/routes/files.mjs";
-import { isSource } from "../src/source-files.mjs";
+import { isSource, unheard } from "../src/source-files.mjs";
 import { DEMO_ID } from "../src/demo/account.mjs";
 import { readStandIn, standInModule } from "../src/stand-in.mjs";
 import { tempFolder } from "./fixtures/folder.mjs";
+
+test("a bundler's own copy of a config, written and removed as it loads, is not a change to the app", () => {
+  // Vite writes vite.config.ts.timestamp-<time>-<hash>.mjs beside the config on every load
+  assert.equal(unheard("vite.config.ts.timestamp-1766012345678-0a1b2c3d4e5f6.mjs"), true);
+  assert.equal(unheard("apps/web/vite.config.mts.timestamp-1766012345678-0a1b2c3d4e5f6.mjs", "apps/web"), true);
+  assert.equal(unheard("vitest.config.ts.timestamp-1-a.mjs"), true);
+  // The config itself is heard, and so is any file of the app's
+  for (const file of ["vite.config.ts", "src/pages/Pricing.tsx", "src/timestamp-utils.mjs", "src/timestamp-1.ts", "apps/web/vite.config.ts"]) assert.equal(unheard(file), false, file);
+  // What was unheard before still is, and the garden's settings are heard wherever they are
+  assert.equal(unheard("node_modules/vite/index.js"), true);
+  assert.equal(unheard(".vibegarden/settings.timestamp-1.mjs"), false);
+});
 
 const VITE_APP = { "package.json": { dependencies: { react: "18", "@supabase/supabase-js": "2" }, devDependencies: { vite: "5" } } };
 async function standInOf(t, files) {

@@ -363,16 +363,34 @@ async function windowState(page, context, origin) {
 // the app's settings, and is pinned as a picture's browser is. kept: every
 // page a visitor was stopped at (paths): one that sends a signed-in user on
 // to another of them let them in all the same.
-// onTry({ path, why }): each address as it was tried, why null for one that opened
-export async function opensWith(chromium, stateFile, hrefs, { renewals = true, settings = {}, kept = [], onTry = () => {} } = {}) {
-  const browser = await chromium.launch();
+// onTry({ path, why }): each address as it was tried, why null for one that opened.
+// browser: a browser to use and leave open (the garden's kept one), or a
+// function giving one or a promise of one; only the context made here is
+// closed. Without one, or where it can't be had, a browser is launched for
+// the check and closed after it. signal: on abort the context closes at
+// once and the check ends as one that didn't answer in time (OPENS_LATE)
+export const OPENS_LATE = "didn't answer in time";
+export async function opensWith(chromium, stateFile, hrefs, { renewals = true, settings = {}, kept = [], onTry = () => {}, browser = null, signal = null } = {}) {
+  const late = () => !!signal?.aborted;
+  if (late()) return false;
+  const given = await Promise.resolve().then(() => (typeof browser === "function" ? browser() : browser)).then((b) => (b?.isConnected?.() ? b : null), () => null);
+  const own = given ? null : await chromium.launch();
+  // Closed once, and waited for by whoever asks next: a second close()
+  // of a context returns before the first has ended
+  let context = null, shutting = null;
+  const shut = () => (shutting ??= context ? context.close().catch(() => {}) : null);
+  const stop = () => { shut(); };
+  signal?.addEventListener("abort", stop, { once: true });
   try {
-    const context = await browser.newContext({ storageState: stateFile, ...contextOptions(settings) });
+    if (late()) return false;
+    context = await (given ?? own).newContext({ storageState: stateFile, ...contextOptions(settings) });
+    if (late()) return false;
     await guardWrites(context, { reads: settings.reads ?? [], writeHosts: settings.writeHosts ?? [] }, { blocked: [] });
     if (!renewals) await dropRenewals(context);
     const page = await context.newPage();
     for (const href of hrefs) {
-      const why = await (async () => {
+      if (late()) return false;
+      const found = await (async () => {
         await page.goto(href, { waitUntil: "domcontentloaded", timeout: 15000 });
         await page.waitForLoadState("networkidle", { timeout: 3000 }).catch(() => {});
         const s = await snapshot(page);
@@ -380,12 +398,20 @@ export async function opensWith(chromium, stateFile, hrefs, { renewals = true, s
         const away = elsewhere(s.url, href);
         return away || (s.path !== pathOf(href) && !kept.includes(s.path)) ? `sent to ${away?.at ?? s.path}` : s.gate || form ? "asked to sign in on the page" : null;
       })().catch((error) => `didn't load: ${firstLine(error)}`);
+      // Stopped while it opened: whatever it showed, it wasn't in time
+      const why = late() ? OPENS_LATE : found;
       onTry({ path: pathOf(href), why });
       if (why === null) return true;
     }
     return false;
+  } catch (error) {
+    // Its context closed under it: no answer, not a browser that broke
+    if (late()) return false;
+    throw error;
   } finally {
-    await browser.close();
+    signal?.removeEventListener("abort", stop);
+    await shut();
+    await own?.close().catch(() => {});
   }
 }
 
@@ -488,7 +514,7 @@ export async function openSignin({ repo, app, who = "member", path = null, also 
       try {
         session = await page.evaluate(async (paths) => {
           for (const p of paths) {
-            const response = await fetch(p, { credentials: "include" }).catch(() => null);
+            const response = await fetch(p, { credentials: "include", signal: AbortSignal.timeout(5000) }).catch(() => null);
             const value = response?.ok ? await response.json().catch(() => null) : null;
             if (value?.user?.id || value?.user?.email) return true;
           }

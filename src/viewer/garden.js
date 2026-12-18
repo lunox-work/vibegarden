@@ -102,6 +102,9 @@ function layoutGarden() {
     p.state = journeyState(r);
     p.label = r.label ?? roleLabel(r);
     p.blocked = u.roles.every((x) => x.status === "blocked");
+    // Where this journey's pictures are (role.filling): said on the plank
+    p.filling = fillingOf(r);
+    p.why = r.filling?.why ?? null;
     // Locked: none of this user's journeys can be opened until a sign-in
     // gets in (tape.js)
     const locked = u.roles.every((x) => taped(x.name));

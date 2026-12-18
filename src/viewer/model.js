@@ -9,9 +9,18 @@ const reachable = (p) => !!p?.reach && pictured(p);
 // page's picture comes in. So while a picture pass runs, a page grows as a
 // sapling only if it is one already: branches don't leave the tree and get
 // planted again as the pictures come in. Once the pass is over, every page
-// no link leads to grows as its sapling (receive in live.js builds again)
+// no link leads to grows as its sapling (receive in live.js builds again).
+// The garden pictures one journey at a time, Visitor first, and says on the
+// graph where each one is (role.filling, from src/garden.mjs): a journey is
+// held back only while its own pictures are waiting their turn or being
+// taken, not while another's are. A graph that doesn't say goes by the pass
+const fillingOf = (r) => r?.filling?.state ?? null;
+function picturesDue(roleName) {
+  const state = fillingOf(graph.roles.find((r) => r.name === roleName));
+  return state ? state === "queued" || state === "taking" : !!liveTaking;
+}
 function saplingNow(roleName, id) {
-  if (!liveTaking) return true;
+  if (!picturesDue(roleName)) return true;
   return treeModel()?.role === roleName && treeModel().info?.get(id)?.off === "sapling";
 }
 
@@ -37,14 +46,15 @@ function viewPages(roleName, whole) {
 // fallen when every journey that has the page
 // couldn't open it, a sapling when no journey that has it can click their
 // way there. A page one person couldn't open stays on the tree in their
-// view, pending, and its card still asks (mend.js). While a picture pass
-// runs, a page grows as a sapling only if it is one already (saplingNow)
+// view, pending, and its card still asks (mend.js). While the open
+// journey's pictures are due, a page grows as a sapling only if it is one
+// already (saplingNow)
 function sharedOff() {
   const by = new Map();
   for (const n of graph.nodes) if (n.type === "page") { if (!by.has(n.role)) by.set(n.role, new Map()); by.get(n.role).set(n.path, n); }
   const anyReached = new Map([...by].map(([r, m]) => [r, [...m.values()].some(reachable)]));
   const reachUnder = (m, path) => { const pre = path.endsWith("/") ? path : path + "/"; for (const [p, n] of m) if (p !== path && p.startsWith(pre) && reachable(n)) return true; return false; };
-  const young = liveTaking ? new Set([...(treeModel()?.info?.values() ?? [])].filter((x) => x.off === "sapling").map((x) => x.page.path)) : null;
+  const young = picturesDue(role) ? new Set([...(treeModel()?.info?.values() ?? [])].filter((x) => x.off === "sapling").map((x) => x.page.path)) : null;
   // Only a journey that tried the page has a say: one that never opened it,
   // or that needs a sign-in for every page, neither holds it up nor lets
   // it fall nor makes it a sapling. A sapling needs a picture, and no

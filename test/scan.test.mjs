@@ -71,6 +71,18 @@ test("TanStack file routes drop layout and group folders from the address", asyn
   assert.deepEqual(scan.routes.find((r) => r.path === "/sign-in").evidence, [{ file: "src/routes/(auth)/sign-in.tsx", line: 1, kind: "file-route" }]);
 });
 
+test("a parameter inside a segment is a parameter, with the text beside it kept", async (t) => {
+  const kit = await tempFolder(t, "scan", {
+    "package.json": JSON.stringify({ dependencies: { "@sveltejs/kit": "2.0.0" } }),
+    "src/routes/+page.svelte": "", "src/routes/profile/+page.svelte": "", "src/routes/profile/@[user]/+page.svelte": "",
+  });
+  const scan = await scanRepository(kit);
+  assert.deepEqual(scan.routes.map((r) => r.path), ["/", "/profile", "/profile/@:user"]);
+  assert.deepEqual(scan.routes.at(-1).evidence, [{ file: "src/routes/profile/@[user]/+page.svelte", line: 1, kind: "sveltekit" }]);
+  const tanstack = await tempFolder(t, "scan", { "src/routes/files/prefix{$name}.txt.tsx": "export const Route = createFileRoute('/files/prefix{$name}.txt')({});\n" });
+  assert.deepEqual((await scanRepository(tanstack)).routes.map((r) => r.path), ["/", "/files/prefix:name.txt"]);
+});
+
 test("an area of the app named for an account (/admin) makes that account a journey, after the other accounts", async (t) => {
   const root = await repo(t, {
     "src/auth.ts": "export const session = authClient.useSession();\n",

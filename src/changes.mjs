@@ -82,9 +82,13 @@ async function readRules(scan) {
   return { owned, parts, calls: await pageParts(scan.ctx, owned, parts) };
 }
 
+// A commit's recipe: the commit and its first parent, the version before
+// it. No parent on a root commit
+const stepRecipe = ({ sha, parent }) => ({ commit: sha, ...(parent ? { parent } : {}) });
+
 // A commit as a change: files, its share of them; meaning, whatChanged's of
 // those; commits, the ones a merge brought in
-export function commitEntry({ sha, at, subject, title = null, by, commits, files, meaning, remote }) {
+export function commitEntry({ sha, at, subject, title = null, by, commits, files, meaning, remote, parent = null }) {
   const said = title ?? subject;
   const [label, labelFrom] = said && !SAYS_NOTHING.test(said) ? [said, "subject"] : [labelOf({ ...meaning, files: files.map((f) => f.path) }), "files"];
   const url = commitUrl(remote, sha), sum = (k) => files.reduce((n, f) => n + f[k], 0);
@@ -92,22 +96,85 @@ export function commitEntry({ sha, at, subject, title = null, by, commits, files
     id: `commit:${sha}`, kind: "commit", at: new Date(at).toISOString(), label, labelFrom,
     added: sum("added"), removed: sum("removed"), files,
     ...(commits ? { commits } : {}), by, subject, ...(url ? { url } : {}),
-    ...meaning, recipe: { commit: sha },
+    ...meaning, recipe: stepRecipe({ sha, parent }),
   };
 }
 
 // ---- git
 
-// The current branch's first-parent steps that touch the app, oldest
-// first: a merge is one step, diffed against its first parent
-async function stepsOf(dir) {
-  const { stdout } = await exec("git", [...GIT, "-C", dir, "log", "--first-parent", "--diff-merges=first-parent", "--relative", "--numstat", "--no-renames",
-    `-n${MAX_STEPS}`, "--format=%x1e%H%x1f%P%x1f%ct%x1f%an%x1f%ae%x1f%B%x1d", "HEAD"], { maxBuffer: 256 * 1024 * 1024 });
+// Every commit HEAD reaches, with its parents and its commit time: one read
+// for the whole graph. A shallow clone names parents it doesn't hold; they
+// are not in the map
+async function graphOf(dir) {
+  const { stdout } = await exec("git", [...GIT, "-C", dir, "rev-list", "--parents", "--timestamp", "HEAD"], { maxBuffer: 1024 * 1024 * 1024 });
+  const graph = new Map();
+  let head = null;
+  for (const line of stdout.split("\n")) {
+    if (!line) continue;
+    const [time, sha, ...parents] = line.split(" ");
+    graph.set(sha, { parents, time: Number(time) });
+    head ??= sha;
+  }
+  return { graph, head };
+}
+
+// The commits each merge on the first-parent line brought in, itself last:
+// what `git rev-list --reverse P1..M` lists, worked out from the graph in
+// memory. The line is walked oldest first with everything reachable so far
+// in `seen`, so each commit is visited once over the whole history. A merge's
+// walk takes the newest commit in hand first, as git does, so the order is
+// git's wherever commit dates increase along ancestry; where dates are
+// skewed the order may differ, the set never does. A parent the graph
+// doesn't hold (a shallow clone) ends a walk there
+function foldedOf({ graph, head }) {
+  const line = [];
+  for (let sha = head; sha && graph.has(sha); sha = graph.get(sha).parents[0]) line.push(sha);
+  const seen = new Set(), folded = new Map();
+  for (let i = line.length - 1; i >= 0; i--) {
+    const sha = line[i], { parents } = graph.get(sha);
+    if (parents.length > 1) {
+      // Newest first; commits of the same second in the order they were met
+      const queue = [], out = [sha];
+      const push = (p) => {
+        if (seen.has(p) || !graph.has(p)) return;
+        seen.add(p);
+        const time = graph.get(p).time;
+        let at = queue.length;
+        while (at > 0 && queue[at - 1].time < time) at--;
+        queue.splice(at, 0, { sha: p, time });
+      };
+      for (const p of parents.slice(1)) push(p);
+      while (queue.length) {
+        const next = queue.shift();
+        out.push(next.sha);
+        for (const p of graph.get(next.sha).parents) push(p);
+      }
+      folded.set(sha, out.reverse());
+    }
+    seen.add(sha);
+  }
+  return folded;
+}
+
+// The current branch's newest `limit` first-parent steps, oldest first, those
+// that touch the app: a merge is one step, diffed against its first parent.
+// more: the line goes on past them. since: the oldest commit time among the
+// steps counted, whether they touch the app or not
+async function stepsOf(dir, limit) {
+  const [{ stdout }, dag] = await Promise.all([
+    // One more than asked for, to know whether there are more
+    exec("git", [...GIT, "-C", dir, "log", "--first-parent", "--diff-merges=first-parent", "--relative", "--numstat", "--no-renames",
+      `-n${limit + 1}`, "--format=%x1e%H%x1f%P%x1f%ct%x1f%an%x1f%ae%x1f%B%x1d", "HEAD"], { maxBuffer: 256 * 1024 * 1024 }),
+    graphOf(dir),
+  ]);
+  const records = stdout.split("\x1e").filter((record) => record.includes("\x1d"));
+  const more = records.length > limit;
   const steps = [];
-  for (const record of stdout.split("\x1e")) {
+  let since = Infinity;
+  for (const record of records.slice(0, limit)) {
     const end = record.indexOf("\x1d");
-    if (end < 0) continue;
     const [sha, parents, ct, author, email, body = ""] = record.slice(0, end).split("\x1f");
+    since = Math.min(since, Number(ct) * 1000);
     const files = [];
     for (const line of record.slice(end + 1).split("\n")) {
       const m = line.match(/^(\d+|-)\t(\d+|-)\t(.+)$/);
@@ -122,13 +189,12 @@ async function stepsOf(dir) {
     steps.push({ sha, parents: parents.split(" ").filter(Boolean), at: Number(ct) * 1000, subject, ...(title ? { title } : {}), by: whoMade({ author, email, body }), files });
   }
   steps.reverse();
+  const folded = foldedOf(dag);
   for (const step of steps) {
-    if (step.parents.length > 1) {
-      const { stdout: folded } = await exec("git", [...GIT, "-C", dir, "rev-list", "--reverse", `${step.parents[0]}..${step.sha}`]);
-      step.commits = folded.split("\n").filter(Boolean);
-    }
+    step.parent = step.parents[0] ?? null;
+    if (step.parents.length > 1) step.commits = folded.get(step.sha) ?? [step.sha];
   }
-  return steps;
+  return { steps, more, since };
 }
 
 // Each (commit, path) pair's blob hash, or null where the path isn't there
@@ -177,12 +243,15 @@ function applyHunks(text, hunks) {
 }
 
 // Each archived prompt as a turn: the files it touched, where each started
-// and ended (blob hashes, null for no file), its lines, its prompt
-async function turnsOf(dir, sessions) {
+// and ended (blob hashes, null for no file), its lines, its prompt. A
+// prompt typed before `since` is left out before any of its blobs is read;
+// the others keep the place in their session they have without it
+async function turnsOf(dir, sessions, since = -Infinity) {
   const turns = [];
   for (const { session, prompts } of sessions) {
     for (let k = 0; k < prompts.length; k++) {
       const p = prompts[k], next = prompts[k + 1];
+      if (Date.parse(p.at) < since) continue;
       const paths = [...new Set([...p.changes.map((c) => c.path), ...Object.keys(p.deltas)])].sort(byText);
       const files = [];
       for (const path of paths) {
@@ -228,19 +297,33 @@ function namedFiles(commands, known) {
 // ---- the build
 
 // app: the app's folder (in git); scan: scanRepository's result for it;
-// dir: the archive's folder. Returns { version, changes }, newest first.
-// Outside git, no changes
-export async function buildChanges({ app, scan, dir }) {
-  const empty = { version: CHANGES_VERSION, changes: [] };
-  let steps, prefix, remote;
+// dir: the archive's folder. Returns { version, changes, more }, newest
+// first. Outside git, no changes.
+//
+// limit: how many first-parent steps to read, newest first; more says the
+// history goes on past them. A limited build is for listing the newest
+// changes fast, and where more is true it differs from the full one in two
+// known ways. The prompts typed before its oldest step are left out, so one
+// of them that the full build lands on a step in the window (work committed
+// long after it was typed) leaves that file on the commit's own row until
+// the full build replaces the list. And a prompt in the window whose base is
+// older than the window may get another recipe than the full build gives:
+// callers don't trust the prompt recipes of a limited build
+export async function buildChanges({ app, scan, dir, limit = MAX_STEPS }) {
+  const empty = { version: CHANGES_VERSION, changes: [], more: false };
+  const most = Math.max(1, Math.min(MAX_STEPS, Math.floor(Number(limit)) || MAX_STEPS));
+  let steps, more, since, prefix, remote;
   try {
     prefix = (await exec("git", [...GIT, "-C", app, "rev-parse", "--show-prefix"])).stdout.trim();
-    [steps, remote] = await Promise.all([stepsOf(app), originOf(app)]);
+    [{ steps, more, since }, remote] = await Promise.all([stepsOf(app, most), originOf(app)]);
   } catch {
     return empty;
   }
   const sessions = await readArchive(dir);
-  const turns = (await turnsOf(dir, sessions)).sort((a, b) => a.promptAt - b.promptAt || byText(a.id, b.id));
+  // With older steps unread, a prompt from before the window has no step of
+  // its own here: left in, it would land on the first step in the window
+  // that touches its file and take that file off the commit's row
+  const turns = (await turnsOf(dir, sessions, more ? since - SKEW_MS : -Infinity)).sort((a, b) => a.promptAt - b.promptAt || byText(a.id, b.id));
   const editing = turns.filter((t) => t.files.length);
 
   // Every blob a check needs: each step's files, and each turn's starting
@@ -343,7 +426,7 @@ export async function buildChanges({ app, scan, dir }) {
     return {
       ...entry, landed: into.map((s) => s.sha),
       ...(!shell && t.files.some((f) => !lands.some((l) => l.path === f.path)) ? { uncommitted: true } : {}),
-      ...meaning(files.map((f) => f.path)), recipe: shell ? { commit: shell.step.sha } : recipeOf(t),
+      ...meaning(files.map((f) => f.path)), recipe: shell ? stepRecipe(shell.step) : recipeOf(t),
     };
   });
   // A commit, for what in it no prompt made: an app built in Lovable, a
@@ -357,7 +440,7 @@ export async function buildChanges({ app, scan, dir }) {
   // Newest first; commits made in the same second in git's order
   const order = new Map(steps.map((s, i) => [`commit:${s.sha}`, i]));
   changes.sort((a, b) => byText(b.at, a.at) || (order.get(b.id) ?? -1) - (order.get(a.id) ?? -1) || byText(a.id, b.id));
-  return { version: CHANGES_VERSION, changes };
+  return { version: CHANGES_VERSION, changes, more };
 }
 
 // Writes <dir>/changes.json, renamed into place, only when it changed

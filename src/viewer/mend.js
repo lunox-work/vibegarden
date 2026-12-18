@@ -67,21 +67,24 @@ function mendTell(say, text, waiting = false) {
     const held = document.activeElement === cancel;
     cancel.disabled = true;
     const answer = await mendCall("cancel", {});
-    if (!answer.ok) { cancel.disabled = false; return; }
+    // One that took too long says so, and can be pressed again
+    if (!answer.ok) { cancel.disabled = false; if (answer.late) { say.textContent = answer.message; say.classList.remove("waiting"); } return; }
     mendTell(say, "");
     if (held) say.parentElement?.querySelector("button:not(:disabled)")?.focus();
   };
   say.after(cancel);
 }
 
+// One the host doesn't answer in LIVE.waits.mend is let go of: its answer
+// then is that it took too long, as a message for the line under the button
 async function mendCall(action, body) {
   const m = LIVE?.mend;
   if (!m) return { ok: false };
   try {
-    const r = await fetch(m.url + action, { method: "POST", headers: { "content-type": "application/json", [m.header]: m.token }, body: JSON.stringify(body) });
+    const r = await fetch(m.url + action, { method: "POST", headers: { "content-type": "application/json", [m.header]: m.token }, body: JSON.stringify(body), signal: AbortSignal.timeout(LIVE.waits?.mend ?? 30000) });
     const data = await r.json().catch(() => ({}));
     return { ok: r.ok, ...data };
-  } catch { return { ok: false }; }
+  } catch (error) { return error?.name === "TimeoutError" ? { ok: false, late: true, message: LATE_WORDS } : { ok: false }; }
 }
 
 // The account a journey signs in as: its own name, or for a context
@@ -99,11 +102,17 @@ const firstSignin = (page) => !page.broken && page.role !== "guest" && ((page.st
 function mendActions(n) {
   const page = n.page ?? n, b = page.broken;
   const first = !b && !!LIVE?.mend && firstSignin(page);
-  if (!b && !first) return null;
+  // Its journey's pictures stopped before it was tried: Try again starts them
+  const stopped = !b && !!LIVE?.mend && laneStopped(page);
+  if (!b && !first && !stopped) return null;
   const box = el("div", "mend-do");
   const say = el("p", "mend-say");
   say.setAttribute("aria-live", "polite");
   const r = graph.roles.find((x) => x.name === page.role) ?? { name: page.role };
+  // A journey that needs a sign-in: what its ask has, the same buttons
+  // (signinChoices, tape.js), Try again among them where it stopped
+  if (first && taped(page.role)) { box.classList.add("mend-choices"); box.append(...signinChoices(mendWho(r), say, page.path), say); return box; }
+  if (stopped && !first) { box.append(fillAgain(page.role, say), say); return box; }
   const button = (label, onclick, cls = "") => { const x = el("button", "copy mend-b" + (cls ? " " + cls : ""), label); x.type = "button"; x.onclick = (e) => { e.stopPropagation(); onclick(x); }; return x; };
   const signIn = async (who, from) => {
     // A journey that needs a sign-in signs in in the garden where it can (sheet.js)
@@ -117,6 +126,7 @@ function mendActions(n) {
   if (first || (b.why === "signin" && LIVE?.mend)) {
     const who = mendWho(r);
     box.append(button(first ? "Sign in" : "Sign in again", (x) => signIn(who, x), "primary"));
+    if (stopped) box.append(fillAgain(page.role, say));
     if (!first) {
       const other = button("Sign in as someone else", () => {
         other.hidden = true;
@@ -148,7 +158,7 @@ function mendActions(n) {
       const node = model.info.get(page.id), paths = (node ? offUnder(node).map((k) => k.page) : [page]).filter((p) => p.broken).map((p) => p.path);
       const answer = await mendCall("retry", { role: page.role, paths });
       x.disabled = false;
-      if (!answer.ok) mendTell(say, "");
+      if (!answer.ok) mendTell(say, answer.late ? answer.message : "");
     }, "primary"));
     const ask = agentButton(page);
     if (ask) { ask.classList.add("mend-b"); box.append(ask); }

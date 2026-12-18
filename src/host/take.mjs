@@ -46,18 +46,34 @@ export const TAKE_MAX = 1024 * 1024;
 const NAME = /^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$/;
 const MAX_KEYS = 500;
 
-async function opensInBrowser(state, hrefs, settings, more) {
+// more.browser gives the garden's kept browser, where it has one: the check
+// opens its own context in it and saves a launch (3 s warm, half a minute
+// cold). One that can't be had gives way to a browser launched for the check
+async function opensInBrowser(state, hrefs, settings, { browser = null, ...more } = {}) {
   const { chromium } = await optionalImport("playwright");
-  return opensWith(chromium, state, hrefs, { renewals: false, settings, ...more });
+  const kept = await Promise.resolve().then(() => (typeof browser === "function" ? browser() : browser)).catch(() => null);
+  return opensWith(chromium, state, hrefs, { renewals: false, settings, ...more, browser: kept ?? null });
 }
+// A check that didn't end in time: said, with Try again, and not held
+// against the sign-in
+export const TAKE_LATE = "That took too long. Try again.";
+export const OPENS_MS = 20_000;
+// The check is stopped this long before the answer is due, so it has
+// closed what it opened by then
+const stopBefore = (ms) => Math.min(2000, Math.max(50, Math.round(ms / 10)));
 // What a browser handed over, by name alone
 const heldIn = (state) => {
   const names = [...state.cookies.map((c) => c.name), ...state.origins.flatMap((o) => o.localStorage.map((e) => e.name))];
   return `it holds ${names.slice(0, 4).join(", ")}${names.length > 4 ? ` and ${names.length - 4} more` : ""}`;
 };
 
-// log: each try and how it came out (src/signin-report.mjs)
-export function createTake({ repo, garden, opens = opensInBrowser, log = NO_SIGNIN_LOG } = {}) {
+// log: each try and how it came out (src/signin-report.mjs). opensMs: how
+// long a check may take. It is told to stop a little before that (signal),
+// and at opensMs the answer goes all the same: took: false with retry and
+// TAKE_LATE, never remembered as a refusal. While a check that ran out is
+// still ending, every other offer is busy (409), so checks never pile up
+// on an app that is slow to answer
+export function createTake({ repo, garden, opens = opensInBrowser, opensMs = OPENS_MS, log = NO_SIGNIN_LOG } = {}) {
   const token = randomBytes(16).toString("hex");
   // The prints that didn't get in for a user, newest last, each with the
   // one it was instead ({ is }), and the check under way
@@ -65,6 +81,8 @@ export function createTake({ repo, garden, opens = opensInBrowser, log = NO_SIGN
   let checking = null;
   const refuse = (judged, more = {}) => { refused.set(judged, more); if (refused.size > 20) refused.delete(refused.keys().next().value); };
   const no = (extra = {}) => ({ status: 200, body: { ok: true, took: false, ...extra } });
+  // No who: nothing was found out about anyone's sign-in
+  const late = () => no({ retry: true, reason: TAKE_LATE });
 
   async function take({ storage = {}, seen = [], use = false, again = false, who = null }, { cookie = "" }) {
     if (who !== null && (typeof who !== "string" || !NAME.test(who))) return { status: 400, body: { ok: false } };
@@ -92,10 +110,20 @@ export function createTake({ repo, garden, opens = opensInBrowser, log = NO_SIGN
     if (checking) return { status: 409, body: { ok: false, busy: true } };
     const hrefs = aim.paths.map((p) => new URL(p, app).href);
     const began = forgotten, tried = [], attempt = log.begin(aim.who, "browser", `opening ${aim.paths.join(", ")}`);
-    checking = (async () => {
-      const opened = await opens(state, hrefs, garden.state?.settings ?? {}, { kept: aim.kept ?? [], onTry: (t) => tried.push(t) }).catch((error) => { tried.push({ path: "the browser", why: String(error?.message ?? error).split("\n")[0] }); return false; });
+    const stopping = new AbortController();
+    let due = null;
+    const stop = setTimeout(() => stopping.abort(), Math.max(0, opensMs - stopBefore(opensMs)));
+    const work = (async () => {
+      const opened = await opens(state, hrefs, garden.state?.settings ?? {}, { kept: aim.kept ?? [], onTry: (t) => tried.push(t), browser: () => garden.browser?.(), signal: stopping.signal }).catch((error) => { tried.push({ path: "the browser", why: String(error?.message ?? error).split("\n")[0] }); return false; });
       // Forgotten while it was judged: it isn't kept after all
       if (began !== forgotten) { attempt.done("off", "forgotten", "the sign-ins were reset while it was tried"); return no(); }
+      // Stopped before it had an answer: nothing is known of this sign-in,
+      // so nothing is kept or held against it
+      if (stopping.signal.aborted) { attempt.done("off", "took too long", [...tried.map((t) => `${t.path}: ${t.why ?? "opened"}`), `stopped after ${Math.round(opensMs / 1000)} s`].join("; ")); return late(); }
+      // It answered in time: what is left (whose it is, saving it) is not
+      // cut short
+      clearTimeout(stop);
+      clearTimeout(due);
       if (!opened) {
         attempt.done("no", "didn't get in", [...tried.map((t) => `${t.path}: ${t.why}`), heldIn(state)].join("; "));
         refuse(judged);
@@ -118,8 +146,11 @@ export function createTake({ repo, garden, opens = opensInBrowser, log = NO_SIGN
       if (use === true) await setBorrowOff(repo, false);
       await garden.signedIn?.();
       return { status: 200, body: { ok: true, took: true, who: keeper, ...(keeper !== aim.who ? { is: keeper } : {}) } };
-    })().finally(() => { checking = null; });
-    return checking;
+    })();
+    // Busy until it has really ended, however long ago it was answered
+    const mine = work.catch(() => {}).finally(() => { clearTimeout(stop); if (checking === mine) checking = null; });
+    checking = mine;
+    return Promise.race([work, new Promise((done) => { due = setTimeout(() => done(late()), opensMs); })]).finally(() => clearTimeout(due));
   }
 
   async function drop({ who }) {

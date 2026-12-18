@@ -81,7 +81,8 @@ function setMode(next) {
     if (selected) select(null);
   }
   placeHistory();
-  if (mode === "tree") changedLeave();
+  // and the live app's frame is let go of: its scripts would run on unseen
+  if (mode === "tree") { changedLeave(); liveFrameUnload(); }
   showChanges({ fly: false });
   measureFree();
   userMovedCamera = false;

@@ -16,14 +16,18 @@ function applyGraph(next) {
   const growing = !reshapeFx && performance.now() - growStart < GROW_MS, grew = growStart;
   const rolesBefore = JSON.stringify(graph.roles);
   liveKey = graphKey(next);
-  // A restarted dev server reads the history again after the tree: the one
-  // on screen stays until then, so Changes neither empties nor closes
-  if (next.readingChanges && next.name === graph.name && graph.changes?.length) next = { ...next, changes: graph.changes };
+  // A live page starts on a graph with no pages (graph.shell): the first tree
+  // takes its place, on the journey to open on (arriveOnTree in address.js,
+  // from retryHashOpen below), and Changes takes its place beside it
+  const firstTree = !!graph.shell && !next.shell;
+  // A live graph says nothing of the changes (they come on their own, ready.js);
+  // one that carries them, a saved garden's, has the whole list
+  if (next !== graph) changesFromGraph(next);
   graph = next;
   // The tab names the app as its code does now (index.html)
   document.title = `${graph.title ?? graph.name} · Vibegarden`;
   deriveHeadline();
-  renderChanges();
+  renderChanges({ place: firstTree });
   promptCtx = promptContext(graph);
   base = baseOf(graph);
   // The journey on screen gone: start over on another, as a switch would
@@ -137,12 +141,13 @@ function sameShape(a, b) {
 
 // The picture pass under way, from a snapshot: drawn on the tree, where the
 // pages being pictured, every journey's and every branch's at once, show
-// their leaves in outline; the footer says how far the pass has got
+// their leaves in outline; the footer says how far the pass has got. role:
+// the journey being pictured, where the host says which
 function setTaking(p) {
   if (!p || typeof p !== "object") liveTaking = null;
   else {
     const ids = Array.isArray(p.pages) ? p.pages : [p.page];
-    liveTaking = { pages: [...new Set(ids.filter((id) => typeof id === "string"))], done: Number(p.done) || 0, total: Number(p.total) || 0 };
+    liveTaking = { role: typeof p.role === "string" ? p.role : null, pages: [...new Set(ids.filter((id) => typeof id === "string"))], done: Number(p.done) || 0, total: Number(p.total) || 0 };
   }
   treeNeedsPaint = true;
 }
@@ -154,9 +159,14 @@ function receive(snapshot) {
   // and the agent keep working on this page without a reload
   for (const [name, token] of Object.entries(snapshot.tokens ?? {})) if (LIVE?.[name] && typeof token === "string") LIVE[name].token = token;
   devReceive(snapshot);
+  // The app's changes, before a graph of the same message is drawn beside them
+  if (snapshot.changes) changesReceive(snapshot.changes, !!(snapshot.graph ?? graph)?.shell);
+  else changesNudge();
   const stageChanged = (snapshot.stage ?? null) !== liveStage || (snapshot.notice ?? null) !== liveNotice;
   liveStage = snapshot.stage ?? null;
   liveNotice = snapshot.notice ?? null;
+  // Whether the app answers, and where (frame.js)
+  appReceive(snapshot);
   // Stage-only messages say nothing of the picture pass: it stays as it was
   const passing = !!liveTaking;
   if (Object.hasOwn(snapshot, "picturing")) setTaking(snapshot.picturing);
@@ -181,20 +191,60 @@ function receive(snapshot) {
 
 // The stream reconnects by itself after a dropped connection. When the
 // server refuses it (a dev server restarting), we try again, waiting longer
-// each time up to half a minute; the tree on screen stays meanwhile
+// each time up to half a minute; the tree on screen stays meanwhile.
+// The host says something every few seconds (a beat, src/host/core.mjs). A
+// stream with nothing on it for LIVE.waits.silent has gone quiet with no
+// error to hear: the footer says so, and the stream is closed and opened
+// again, after 1, 2, then 5 seconds. The line goes with the next message
+const LOST_WORDS = "Lost touch with the garden. Trying again…";
+const LOST_GAPS = [1000, 2000, 5000];
+const LOST_REFUSALS = 2;
+let liveLost = false;
 function connectLive() {
   if (!LIVE?.events || typeof EventSource !== "function") return;
-  let wait = 1000;
-  (function open() {
-    const stream = new EventSource(LIVE.events);
-    stream.onopen = () => { wait = 1000; };
-    stream.onmessage = (e) => { try { receive(JSON.parse(e.data)); } catch {} };
-    stream.onerror = () => {
-      if (stream.readyState !== EventSource.CLOSED) return;
-      setTimeout(open, wait);
+  const silentMs = LIVE.waits?.silent ?? 15000;
+  let wait = 1000, stream = null, again = 0, silent = 0, quiet = 0, refused = 0;
+  const listen = () => { clearTimeout(silent); silent = setTimeout(lost, silentMs); };
+  const sayLost = () => { if (!liveLost) { liveLost = true; liveNotice = LOST_WORDS; renderHeadline(); } };
+  function lost() {
+    sayLost();
+    // One refused is on its way to being opened again already
+    if (again) return;
+    stream?.close();
+    again = setTimeout(open, LOST_GAPS[Math.min(quiet++, LOST_GAPS.length - 1)]);
+  }
+  function heard() {
+    quiet = 0;
+    refused = 0;
+    listen();
+    if (!liveLost) return;
+    liveLost = false;
+    // The host's own notice, if it has one, comes with the message
+    liveNotice = null;
+    renderHeadline();
+  }
+  function open() {
+    again = 0;
+    const mine = stream = new EventSource(LIVE.events);
+    listen();
+    mine.onopen = () => { wait = 1000; };
+    mine.onmessage = (e) => {
+      if (mine !== stream) return;
+      heard();
+      try { receive(JSON.parse(e.data)); } catch (error) { console.warn(error); }
+    };
+    mine.onerror = () => {
+      if (mine !== stream) return;
+      // Refused twice running with nothing heard between: the garden is
+      // gone, and saying so doesn't wait out the silence. The browser, or
+      // the lines below, go on trying
+      if (++refused >= LOST_REFUSALS) sayLost();
+      if (mine.readyState !== EventSource.CLOSED || again) return;
+      again = setTimeout(open, wait);
       wait = Math.min(wait * 2, 30000);
     };
-  })();
+  }
+  open();
 }
 
 // Working on Vibegarden itself (VIBEGARDEN_DEV=1, src/host/dev.mjs): a page
@@ -221,25 +271,56 @@ function devRestore() {
   if (place.cam) { userMovedCamera = true; camAnim = null; Object.assign(cam, place.cam); positionPoints(); }
 }
 
+// A question to the host with a deadline, answered in JSON. What it throws
+// says what happened in words for the person; `status` where the host answered
+// and refused
+const LATE_WORDS = "That took too long. Try again.";
+async function askJson(url, options = {}, ms = 20000) {
+  try {
+    const response = await fetch(url, { ...options, signal: AbortSignal.timeout(ms) });
+    if (!response.ok) throw Object.assign(new Error("The garden couldn’t answer that. Try again."), { status: response.status });
+    return await response.json();
+  } catch (error) {
+    if (error?.status) throw error;
+    throw new Error(error?.name === "TimeoutError" || error?.name === "AbortError" ? LATE_WORDS : "The garden didn’t answer. Try again.");
+  }
+}
+
 // A question to the host whose answer may come in parts (src/host/parts.mjs):
 // onPart for each, then the whole, { ok, body }. A host that answers at once
-// has none
-async function askInParts(url, headers, onPart, signal = null) {
-  const response = await fetch(url, { method: "POST", signal, headers: { ...headers, Accept: "application/x-ndjson, application/json" } });
-  if (!/x-ndjson/.test(response.headers.get("content-type") ?? "") || !response.body) return { ok: response.ok, body: await response.json() };
-  const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
-  let pieces = [];
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) throw new Error("The answer stopped before its end.");
-    // A page's HTML is one long line in many pieces: joined once it is whole
-    const lines = value.split("\n");
-    pieces.push(lines[0]);
-    for (const next of lines.slice(1)) {
-      const said = JSON.parse(pieces.join(""));
-      pieces = [next];
-      if (!Object.hasOwn(said, "part")) return { ok: said.status === 200, body: said.body };
-      onPart(said.part);
+// has none. idleMs: how long it may say nothing, neither a part nor its end,
+// before the question is let go of; what it throws then has `late`
+async function askInParts(url, headers, onPart, signal = null, idleMs = 0) {
+  const asking = new AbortController();
+  const leave = () => asking.abort();
+  if (signal?.aborted) leave(); else signal?.addEventListener("abort", leave, { once: true });
+  let late = false, idle = 0;
+  const heard = () => { clearTimeout(idle); if (idleMs > 0) idle = setTimeout(() => { late = true; leave(); }, idleMs); };
+  heard();
+  try {
+    const response = await fetch(url, { method: "POST", signal: asking.signal, headers: { ...headers, Accept: "application/x-ndjson, application/json" } });
+    if (!/x-ndjson/.test(response.headers.get("content-type") ?? "") || !response.body) return { ok: response.ok, body: await response.json() };
+    const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+    let pieces = [];
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) throw new Error("The answer stopped before its end.");
+      // A page's HTML is one long line in many pieces: joined once it is whole
+      const lines = value.split("\n");
+      pieces.push(lines[0]);
+      for (const next of lines.slice(1)) {
+        const said = JSON.parse(pieces.join(""));
+        pieces = [next];
+        if (!Object.hasOwn(said, "part")) return { ok: said.status === 200, body: said.body };
+        heard();
+        onPart(said.part);
+      }
     }
+  } catch (error) {
+    if (late) throw Object.assign(new Error(LATE_WORDS), { late: true });
+    throw error;
+  } finally {
+    clearTimeout(idle);
+    signal?.removeEventListener("abort", leave);
   }
 }
