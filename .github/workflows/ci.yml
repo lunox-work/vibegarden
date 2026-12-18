@@ -1,6 +1,8 @@
-# The whole suite, the end-to-end run in it (test/e2e.test.mjs), and the
-# whole run on six apps (test/apps), on every pull request, and on every
-# push to main, where release.yml calls it before it publishes.
+# A pull request waits only for the fast checks: npm run test:unit and the
+# logic tests, about a minute. The whole suite, the end-to-end run in it
+# (test/e2e.test.mjs), and the whole run on six apps (test/apps) run on
+# every push to main, where release.yml calls this before it publishes: a
+# red main gets a pull request that fixes it.
 # Specs: docs/specs/2026-12-13-e2e-ci-design.md,
 # docs/specs/2026-12-13-apps-ci-design.md
 name: CI
@@ -36,7 +38,9 @@ jobs:
           path: ~/.cache/ms-playwright
           key: playwright-${{ runner.os }}-${{ steps.playwright.outputs.version }}
       - run: npx playwright install --with-deps chromium
-      - run: npm test
+      # The fast checks on a pull request; everything on main. Named test
+      # either way: it is the check main's protection asks for
+      - run: ${{ github.event_name == 'pull_request' && 'npm run test:unit' || 'npm test' }}
 
   # Historical handler replay needs Node's network permission support.
   logic:
@@ -52,10 +56,11 @@ jobs:
       - run: npx playwright install --with-deps chromium
       - run: node --test --test-timeout=180000 test/logic.test.mjs test/logic-view.test.mjs
 
-  # Five apps, simplest first: the rules each must pass, and what each
+  # On main only. Five apps, simplest first: the rules each must pass, and what each
   # journey ends up as (opened, pending, fallen, in a pot), in the job's
   # summary whether it passes or not, with the gardens as an artifact
   apps:
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:

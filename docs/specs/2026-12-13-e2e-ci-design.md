@@ -1,6 +1,7 @@
 # A whole run, end to end, in continuous integration
 
 Status: built 13 December 2026 (unreleased).
+Since then: a pull request runs only the fast checks (`npm run test:unit`, and the logic tests); `npm test`, with this run in it, runs on every push to `main`, before anything is published (2026-12-18, so that CI stops holding work up).
 Since then: a visitor sent to sign in is the app as built, so Dashboard and Team stay on Visitor's tree, pending; Member joins as a journey that needs a sign-in, its tree taped, and the test signs in from the tape's **Sign in**, through **Use a separate window**, then goes into Member's tree, where Dashboard is opened. Two more runs sign in with no window: a browser already signed in to the app, and one typing into the app's own sign-in over the garden ([sign-in tape](2026-12-13-sign-in-tape-design.md), 2026-12-13).
 
 ## Why

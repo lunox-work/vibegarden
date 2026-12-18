@@ -1,6 +1,7 @@
 #!/bin/sh
 # A commit needs the fast checks to pass (npm run test:unit, a few seconds).
-# The whole suite, the one CI runs, comes before a push (pre-push).
+# The whole suite runs on main, in CI after a merge and before a push to
+# main here (pre-push).
 log="$(git rev-parse --git-dir)/vibegarden-pre-commit.log"
 # Git hands a hook its own repository, index and author; the tests make
 # repositories of their own, which must not inherit them
