@@ -1,4 +1,4 @@
-import { routeMatcher } from "../routes/paths.mjs";
+import { isPattern, routeMatcher } from "../routes/paths.mjs";
 
 const metrics = new Set(["pageViews", "requests", "sessions", "visitors"]);
 const compare = (a, b) => a < b ? -1 : a > b ? 1 : 0;
@@ -45,7 +45,7 @@ function pathOf(value, domain) {
 function collect(manifest, routes) {
   const exact = new Map(), patterns = [];
   for (const route of new Set(routes)) {
-    if (route.split("/").some((part) => part.startsWith(":"))) patterns.push([route, routeMatcher(route)]);
+    if (isPattern(route)) patterns.push([route, routeMatcher(route)]);
     else {
       const path = pathOf(route, manifest.domain);
       exact.set(path, exact.has(path) ? null : route);

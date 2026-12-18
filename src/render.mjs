@@ -26,6 +26,7 @@ const PARTS = [
   "app-tag.js", // the favicon on the trunk and the app information it opens
   "turf.js", // what things are called: helper pages on the grass, stuck pages, your whole app lit from the trunk, and their card
   "nursery.js", // a stone of the bed opened: turned to the front, its saplings grown where they stand
+  "fence.js", // the open stone's plot: a cell of earth for each tree, stepping stones between, a fence round it
   "borrow.js", // this browser's own sign-in, handed over with no click, and the line that says so
   "sheet.js", // signing in without leaving the garden: the app's sign-in in a frame over it
   "tape.js", // tape round a journey that needs a sign-in, and its one button
@@ -47,7 +48,7 @@ const PARTS = [
   "panels.js", // panels, the free area, the tree and an open page
   "selection.js", // choosing a page, switching journeys
   "search.js", // search and its results
-  "ready.js", // what has come in: pages pictured, changes to open, and the grey shapes of the rest
+  "ready.js", // what has come in: pages pictured, and the list of changes, merged and never emptied
   "logic.js", // the replayable examples below a prompt or commit
   "changes.js", // the app's history down the left of the tree: changes, their prompts and pages
   "page-history.js", // an open page's timeline, down its left

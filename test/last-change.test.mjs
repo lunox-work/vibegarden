@@ -2,13 +2,13 @@
 process.env.VIBEGARDEN_PICTURES ??= "0";
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { execFile } from "node:child_process";
-import { mkdtemp, mkdir, writeFile, appendFile, rm } from "node:fs/promises";
+import { execFile, spawn } from "node:child_process";
+import { mkdtemp, mkdir, writeFile, appendFile, readFile, rename, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { promisify } from "node:util";
 import { scanRepository } from "../src/scan.mjs";
-import { readLastChanges, readChanges, redirectFree, whoMade, commitUrl } from "../src/last-change.mjs";
+import { readLastChanges, readChanges, redirectFree, whoMade, commitUrl, lastCommits } from "../src/last-change.mjs";
 import { createGarden } from "../src/garden.mjs";
 
 const exec = promisify(execFile);
@@ -29,7 +29,7 @@ async function gitApp(t, files) {
     const env = { GIT_AUTHOR_DATE: at, GIT_COMMITTER_DATE: at, ...(as.name ? { GIT_AUTHOR_NAME: as.name, GIT_AUTHOR_EMAIL: as.email } : {}) };
     await git(["commit", "-q", "-m", message, ...(as.body ? ["-m", as.body] : [])], env);
   };
-  return { root, write, commit, append: (path, text) => appendFile(join(root, path), text) };
+  return { root, write, commit, git, append: (path, text) => appendFile(join(root, path), text) };
 }
 
 const ROUTER_APP = {
@@ -151,12 +151,19 @@ test("outside git there are no times, and the garden carries them onto every jou
   for (const p of pages) assert.equal(p.lastChange?.subject, "First pages", `${p.role} ${p.path}`);
 });
 
+// A script just written is run once before any read is timed through it:
+// the first run of a new program can wait many seconds on the system's own
+// check of it (macOS, more so with other test files running), and every
+// call made meanwhile waits with it. Later runs start at once
+const firstRun = (script) => exec(script, ["--version"], { timeout: 120000 }).catch(() => {});
+
 // A git whose status takes 4 s while `slow` is there, as on a large repo or
 // a busy disk: past the 3 s a read is given
 async function slowGit(t) {
   const bin = await mkdtemp(join(tmpdir(), "vibegarden-slow-git-"));
   const { stdout: real } = await exec("which", ["git"]);
   await writeFile(join(bin, "git"), `#!/bin/sh\ncase "$*" in *status*) [ -f ${bin}/slow ] && sleep 4;; esac\nexec ${real.trim()} "$@"\n`, { mode: 0o755 });
+  await firstRun(join(bin, "git"));
   const path = process.env.PATH;
   process.env.PATH = `${bin}:${path}`;
   t.after(async () => { process.env.PATH = path; await rm(bin, { recursive: true, force: true }); });
@@ -164,7 +171,7 @@ async function slowGit(t) {
 }
 const until = async (ok, ms) => { for (const end = Date.now() + ms; Date.now() < end; await new Promise((r) => setTimeout(r, 100))) if (ok()) return true; return ok(); };
 
-test("a slow git says so, apart from no git at all; the garden keeps the dates it had, and reads a first that timed out again", { timeout: 60000 }, async (t) => {
+test("a slow git says so, apart from no git at all; the garden keeps the dates it had, and reads a first that timed out again", { timeout: 180000 }, async (t) => {
   const root = await mkdtemp(join(tmpdir(), "vibegarden-no-git-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   for (const [path, text] of Object.entries(ROUTER_APP)) { await mkdir(dirname(join(root, path)), { recursive: true }); await writeFile(join(root, path), text); }
@@ -187,7 +194,8 @@ test("a slow git says so, apart from no git at all; the garden keeps the dates i
   garden.subscribe((s) => seen.push(s));
   await garden.start();
   assert.equal(dated(), 0);
-  assert.ok(await until(() => dated() >= 2, 15000), "the dates come in the background");
+  // The second read has 30 s; on a busy machine it can need most of them
+  assert.ok(await until(() => dated() >= 2, 60000), "the dates come in the background");
   assert.ok(seen.at(-1).graph.nodes.some((n) => n.lastChange), "and go out to the viewer");
 
   // A later read that times out keeps the dates the garden had
@@ -195,6 +203,161 @@ test("a slow git says so, apart from no git at all; the garden keeps the dates i
   await garden.changed([join(app.root, "src/pages/Pricing.tsx")]);
   assert.ok(dated() >= 2, "the last good dates stay");
   await git.off();
+});
+
+// How the dates were read before: every wanted path given to git as a
+// pathspec. Path → the short hash of its newest commit
+async function byPathspec(dir, paths) {
+  const { stdout } = await exec("git", ["-c", "core.quotePath=false", "--literal-pathspecs", "-C", dir, "log", "--relative", "--name-only", "--no-merges",
+    "--format=%x1e%h%x1d", "--", ...paths], { maxBuffer: 64 * 1024 * 1024 });
+  const found = new Map();
+  for (const record of stdout.split("\x1e")) {
+    const end = record.indexOf("\x1d");
+    if (end < 0) continue;
+    for (const f of record.slice(end + 1).split("\n")) if (paths.includes(f) && !found.has(f)) found.set(f, record.slice(0, end));
+  }
+  return found;
+}
+
+// A git that notes every call (its own process id, then its arguments) and,
+// while `hang` is there, stays 30 s after a log has been written out
+async function watchedGit(t) {
+  const bin = await mkdtemp(join(tmpdir(), "vibegarden-watched-git-"));
+  const { stdout: real } = await exec("which", ["git"]);
+  await writeFile(join(bin, "git"), `#!/bin/sh\necho "$$ $*" >> ${bin}/calls\ncase "$*" in *--name-only*) if [ -f ${bin}/hang ]; then ${real.trim()} "$@"; exec sleep 30; fi;; esac\nexec ${real.trim()} "$@"\n`, { mode: 0o755 });
+  await firstRun(join(bin, "git"));
+  await rm(join(bin, "calls"), { force: true });
+  const path = process.env.PATH;
+  process.env.PATH = `${bin}:${path}`;
+  t.after(async () => { process.env.PATH = path; await rm(bin, { recursive: true, force: true }); });
+  return {
+    calls: async () => (await readFile(join(bin, "calls"), "utf8").catch(() => "")).split("\n").filter(Boolean).map((line) => ({ pid: Number(line.split(" ")[0]), args: line.slice(line.indexOf(" ") + 1) })),
+    clear: () => rm(join(bin, "calls"), { force: true }),
+    hang: () => writeFile(join(bin, "hang"), ""),
+  };
+}
+
+test("one pass over the log gives the dates pathspecs gave: merges, a moved file, an app below the repository's root", async (t) => {
+  const web = (files) => Object.fromEntries(Object.entries(files).map(([path, text]) => [`apps/web/${path}`, text]));
+  const app = await gitApp(t, {
+    "package.json": JSON.stringify({ name: "root", private: true, workspaces: ["apps/*"] }),
+    "docs/notes.md": "notes\n",
+    ...web({ ...ROUTER_APP, "src/components/Old.tsx": "export const Old = () => null;\n" }),
+  });
+  await app.commit("First pages", "2026-11-01T10:00:00Z");
+  // A side branch changes Home, main changes PlanCard, and they merge
+  await app.git(["checkout", "-q", "-b", "side"]);
+  await app.append("apps/web/src/pages/Home.tsx", "// friendlier\n");
+  await app.commit("Make the hero friendlier", "2026-11-05T10:00:00Z");
+  await app.git(["checkout", "-q", "main"]);
+  await app.append("apps/web/src/components/PlanCard.tsx", "// annual\n");
+  await app.commit("Add an annual toggle", "2026-11-06T10:00:00Z");
+  const merged = { GIT_AUTHOR_DATE: "2026-11-07T10:00:00Z", GIT_COMMITTER_DATE: "2026-11-07T10:00:00Z" };
+  await app.git(["merge", "-q", "--no-ff", "-m", "Merge side", "side"], merged);
+  // A file moves and the page takes it under its new name
+  await rename(join(app.root, "apps/web/src/components/Old.tsx"), join(app.root, "apps/web/src/components/Seats.tsx"));
+  await app.append("apps/web/src/pages/Pricing.tsx", `import { Old as Seats } from "../components/Seats";\n`);
+  await app.commit("Move the seats", "2026-11-10T10:00:00Z");
+  // Outside the app, and a file of the same name as one in it
+  await app.write("src/pages/Home.tsx", "// not the app's\n");
+  await app.append("docs/notes.md", "more\n");
+  await app.commit("Notes", "2026-12-01T10:00:00Z");
+
+  const dir = join(app.root, "apps/web");
+  const paths = ["src/pages/Home.tsx", "src/pages/Pricing.tsx", "src/components/PlanCard.tsx", "src/components/Seats.tsx", "src/components/Button.tsx", "src/App.tsx", "src/components/Never.tsx"];
+  const before = await byPathspec(dir, paths);
+  const now = await lastCommits(dir, paths, Date.now() + 30000);
+  assert.equal(now.cut, undefined);
+  assert.deepEqual(new Map([...now].map(([f, c]) => [f, c.commit])), before, "path for path, the commit a pathspec read names");
+  assert.equal(now.get("src/pages/Home.tsx").subject, "Make the hero friendlier", "the side branch's commit, not the merge and not the file outside the app");
+  assert.equal(now.get("src/components/Seats.tsx").subject, "Move the seats");
+  assert.deepEqual(now.get("src/components/Seats.tsx").files.sort(), ["src/components/Seats.tsx", "src/pages/Pricing.tsx"]);
+  assert.equal(now.get("src/components/Button.tsx").subject, "First pages");
+  assert.equal(now.has("src/components/Never.tsx"), false, "a file no commit lists has no date");
+
+  const { pages } = await readChanges(await scanRepository(app.root), { timeoutMs: 30000 });
+  assert.deepEqual(pages.get("/"), { at: "2026-11-05T10:00:00.000Z", file: "apps/web/src/pages/Home.tsx", files: 1, commit: before.get("src/pages/Home.tsx"), subject: "Make the hero friendlier", by: "Sam Lee" });
+  assert.equal(pages.get("/pricing").subject, "Move the seats");
+  assert.equal(pages.get("/pricing").files, 2, "Pricing.tsx and the moved Seats.tsx, in one commit");
+});
+
+test("the log is read by one git process however many files there are, and none is named to it", async (t) => {
+  const files = { ...ROUTER_APP };
+  const names = Array.from({ length: 300 }, (_, i) => `Part${i}`);
+  for (const name of names) files[`src/parts/${name}.tsx`] = `export const ${name} = () => null;\n`;
+  files["src/pages/Home.tsx"] = `${names.map((n) => `import { ${n} } from "../parts/${n}";`).join("\n")}\nexport default function Home() { return [${names.join(", ")}]; }\n`;
+  const app = await gitApp(t, files);
+  await app.commit("First pages", "2026-11-20T10:00:00Z");
+  await app.append("src/parts/Part7.tsx", "// seven\n");
+  await app.commit("Part seven", "2026-12-01T10:00:00Z");
+  const scan = await scanRepository(app.root);
+  const git = await watchedGit(t);
+  await git.clear();
+  // Time enough on a busy machine: this is about how git is asked, not how fast
+  const { pages, failed } = await readChanges(scan, { timeoutMs: 30000 });
+  assert.equal(failed, undefined);
+  assert.equal(pages.get("/").subject, "Part seven");
+  assert.equal(pages.get("/").file, "src/parts/Part7.tsx");
+  const logs = (await git.calls()).filter((c) => / log /.test(` ${c.args} `));
+  assert.equal(logs.length, 1, logs.map((c) => c.args).join("\n"));
+  assert.doesNotMatch(logs[0].args, /Part\d|\.tsx| -- /, "no pathspecs");
+});
+
+// A long history made at once: `count` commits, each touching twelve of
+// 600 files below old/, then one newest commit touching a.txt and b.txt
+function longHistory(root, count) {
+  return new Promise((done, failed) => {
+    const git = spawn("git", ["-C", root, "fast-import", "--quiet"], { stdio: ["pipe", "ignore", "inherit"] });
+    git.on("error", failed);
+    git.on("close", (code) => (code ? failed(new Error(`git fast-import: ${code}`)) : done()));
+    const commit = (n, message, files) => {
+      let text = `commit refs/heads/main\nmark :${n}\ncommitter Sam Lee <sam@example.com> ${1700000000 + n * 60} +0000\ndata ${Buffer.byteLength(message)}\n${message}\n${n > 1 ? `from :${n - 1}\n` : ""}`;
+      for (const [path, body] of files) text += `M 100644 inline ${path}\ndata ${Buffer.byteLength(body)}\n${body}\n`;
+      return text;
+    };
+    let all = "";
+    for (let n = 1; n <= count; n++) all += commit(n, `Change ${n}`, [...Array.from({ length: 12 }, (_, i) => [`old/dir${(n + i) % 30}/file${(n * 7 + i) % 20}.txt`, `${n}\n`]), ...(n === 1 ? [["a.txt", "a\n"], ["b.txt", "b\n"]] : [])]);
+    all += commit(count + 1, "The newest", [["a.txt", "a again\n"], ["b.txt", "b again\n"]]);
+    git.stdin.end(all);
+  });
+}
+const gone = (pid) => { try { process.kill(pid, 0); return false; } catch (error) { return error.code === "ESRCH"; } };
+
+test("git is stopped as soon as every file has its commit, long before the whole log is read", { timeout: 120000 }, async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "vibegarden-long-history-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await exec("git", ["-C", root, "init", "-q", "-b", "main"]);
+  await longHistory(root, 4500);
+  const timed = async (paths) => { const start = performance.now(); const found = await lastCommits(root, paths, Date.now() + 60000); return { found, ms: performance.now() - start }; };
+  // The quickest of three each, so another process's burst doesn't decide
+  const quickest = async (paths) => { let best = null; for (let i = 0; i < 3; i++) { const run = await timed(paths); if (!best || run.ms < best.ms) best = run; } return best; };
+  const whole = await quickest(["a.txt", "b.txt", "never.txt"]);
+  t.diagnostic(`the whole log: ${whole.ms.toFixed(0)} ms`);
+  const early = await quickest(["a.txt", "b.txt"]);
+  t.diagnostic(`stopped early: ${early.ms.toFixed(0)} ms`);
+  assert.equal(early.found.get("a.txt").subject, "The newest");
+  assert.equal(early.found.get("a.txt"), early.found.get("b.txt"), "one commit for both");
+  assert.deepEqual(early.found.get("a.txt").files, ["a.txt", "b.txt"]);
+  assert.equal(whole.found.get("a.txt").subject, "The newest");
+  assert.equal(whole.found.has("never.txt"), false);
+  assert.equal(whole.found.cut, undefined, "the whole log was read, to its end");
+  assert.ok(early.ms < whole.ms / 3, `stopping early took ${early.ms.toFixed(0)} ms, the whole log ${whole.ms.toFixed(0)} ms`);
+
+  // The same with a git that stays after its last line: the answer doesn't
+  // wait for it, and the process is ended
+  const git = await watchedGit(t);
+  await git.hang();
+  const start = Date.now();
+  const found = await lastCommits(root, ["a.txt", "b.txt"], Date.now() + 25000);
+  assert.ok(Date.now() - start < 15000, "no wait for git to end by itself");
+  assert.equal(found.cut, undefined);
+  assert.equal(found.get("b.txt").subject, "The newest");
+  const [log] = (await git.calls()).filter((c) => /--name-only/.test(c.args));
+  assert.ok(await until(() => gone(log.pid), 10000), "git was ended");
+  // A file never found is given up on at the deadline, with what was found
+  const late = await lastCommits(root, ["a.txt", "never.txt"], Date.now() + 1500);
+  assert.equal(late.cut, true);
+  assert.equal(late.get("a.txt").subject, "The newest");
 });
 
 test("who made a commit: agents by their marks, anyone else by name", () => {

@@ -89,6 +89,13 @@ const PALETTE = {
   bedLip: ["rgba(236,244,206,.75)", "rgba(190,214,170,.18)"], lawnDark: ["#7f9a55", "#22321e"], lawnLit: ["#c7d796", "#3d5334"],
   grass0: ["#6f8c45", "#2f4a2a"], grass1: ["#86a352", "#3d5a33"], grass2: ["#9dba62", "#4b6a3d"], grass3: ["#b6cc7a", "#5c7c48"],
   liftShadow: ["rgba(31,42,35,.22)", "rgba(0,0,0,.5)"],
+  // An open stone's plot (fence.js): a post-and-rail fence round it in
+  // weathered wood, lit on the side facing right, with a pale top and a
+  // dark edge under each rail; flagstones a shade off the paper between its
+  // cells, their edge in shade and their top lit
+  fence: ["#8a7055", "#6f6456"], fenceLit: ["#b49770", "#94866f"], fenceTop: ["#dbc6a2", "#b7a98f"], fenceEdge: ["rgba(62,44,26,.5)", "rgba(0,0,0,.5)"],
+  stone: ["#e4dccb", "#565e57"], stoneSide: ["#aba18b", "#353c37"], stoneLit: ["rgba(252,248,238,.55)", "rgba(130,144,132,.3)"],
+  stoneEdge: ["rgba(90,78,60,.35)", "rgba(190,204,188,.16)"],
   // The people round the one tree (people.js): a coat each in the blues,
   // plum, ochre, violet and ink, never green or red; weathered trousers and
   // shoes; skin and four hair colours. One who needs a sign-in is a slate

@@ -28,6 +28,16 @@ const stop = (reason, why = {}) => Object.assign(new Error(reason), { why });
 // A file of the packages, from the folder they happen to stand in
 const PACKAGES = /(https?:\/\/[^\s"'()<>/]+)\/@fs\/[^\s"'()<>]*?\/node_modules\//g;
 
+// One file by one name, however its address was spelled: a space in it is
+// "%20" to the browser and may be a space where the page names it
+function sameFile(address) {
+  try {
+    const url = new URL(address);
+    return `${url.origin}${decodeURIComponent(url.pathname)}${url.search}`;
+  } catch { return address; }
+}
+const fromHtml = (text) => text.replaceAll("&quot;", '"').replaceAll("&lt;", "<").replaceAll("&gt;", ">").replaceAll("&amp;", "&");
+
 // The document unchanged for a moment, or long enough waited. What moves
 // without end (a pulsing shape drawn by a script) doesn't keep it waiting:
 // those elements, with the properties that keep changing, are remembered
@@ -165,13 +175,21 @@ function copyOf(partsOf) {
 // would say the page isn't this user's (refusalsTo). frozen(): called just
 // before what it shows is copied
 async function freeze(page, address, at, { as = null, dir = null, away = () => null, inside = false, no = null, row = NO_ROW, frozen = () => {} } = {}) {
-  const assets = new Map(), kept = new Map(), receiving = [], asked = new Set(), own = new URL(address).origin;
-  page.on("request", (request) => { if (request.url().startsWith(`${own}/`)) asked.add(request.url().split("?")[0]); });
+  const assets = new Map(), kept = new Map(), receiving = [], asked = new Set(), fontsAsked = new Set(), own = new URL(address).origin;
+  page.on("request", (request) => {
+    if (request.url().startsWith(`${own}/`)) asked.add(request.url().split("?")[0]);
+    if (request.resourceType() === "font") fontsAsked.add(sameFile(request.url()));
+  });
   page.on("response", (response) => {
     const type = response.headers()["content-type"]?.split(";")[0];
     if (!/^(image\/|font\/|application\/(?:font|x-font))/.test(type ?? "") || receiving.length >= 1000) return;
+    // Under the address the page names it by, where the app sent that on
+    const named = [response.url()];
+    for (let from = response.request().redirectedFrom(); from; from = from.redirectedFrom()) named.push(from.url());
     receiving.push(response.body().then((body) => {
-      if (body.length <= 2_000_000) assets.set(response.url(), { name: digest(Buffer.concat([Buffer.from(`${type}\n`), body])), type, body });
+      if (body.length > 2_000_000) return;
+      const asset = { name: digest(Buffer.concat([Buffer.from(`${type}\n`), body])), type, body };
+      for (const url of named) assets.set(sameFile(url), asset);
     }).catch(() => {}));
   });
   await page.addInitScript((fixed) => {
@@ -240,6 +258,11 @@ async function freeze(page, address, at, { as = null, dir = null, away = () => n
     Promise.all([document.fonts.ready, ...[...document.images].map((image) => { image.loading = "eager"; return image.decode().catch(() => {}); })]),
     new Promise((done) => setTimeout(done, 2900)),
   ]));
+  // A version still building is slow with its fonts: a while longer for those
+  // alone, since a page drawn without them looks changed all over
+  for (let round = 0; round < 2 && await page.evaluate(() => document.fonts.status === "loading").catch(() => false); round++) {
+    await page.evaluate(() => Promise.race([document.fonts.ready, new Promise((done) => setTimeout(done, 2900))])).catch(() => {});
+  }
   row.phase("page standing still", "wait");
   await settled(page);
   row.phase("animations to their end");
@@ -259,23 +282,42 @@ async function freeze(page, address, at, { as = null, dir = null, away = () => n
     inner: [...document.querySelectorAll("body, body *")].some((e) => e.scrollHeight > e.clientHeight + 8 && e.clientHeight > innerHeight / 2 && e.clientWidth > innerWidth / 3 && /auto|scroll/.test(getComputedStyle(e).overflowY) && e !== document.scrollingElement),
   }));
   frozen();
+  // A font the page was still waiting for, or was refused
+  const unloaded = await page.evaluate(() => [...document.fonts].some((face) => face.status === "loading" || face.status === "error")).catch(() => false);
   // As text: the app's own rules on scripts keep no expression out
   const drawn = await page.evaluate(`(${copyOf})(() => (${partsIn})(${JSON.stringify({ width: viewport.width, tallest: TALLEST })}))`);
   row.phase("keeping its images");
   await Promise.all(receiving);
   // A picture by its content, and the version's port, new at every start, out
   const { origin } = new URL(address);
-  const replaced = (value) => value.replace(/https?:\/\/[^\s"'()<>]+/g, (url) => {
-    const asset = assets.get(url.replaceAll("&amp;", "&").replaceAll("&quot;", '"'));
-    if (!asset) return url;
-    kept.set(asset.name, asset);
-    return assetName(asset.name);
-  }).replaceAll(PACKAGES, "$1/node_modules/").replaceAll(dir ?? "\0", "").replaceAll(origin, "http://app.invalid").replaceAll(new URL(origin).host, "app.invalid");
-  const html = "<!doctype html>" + replaced(drawn.html).replace(/<head[^>]*>/i, (head) =>
-    head + `<meta http-equiv="Content-Security-Policy" content="${csp}"><style>${replaced(drawn.rules).replace(/<\/style/gi, "<\\/style")}</style>`);
+  const found = (url) => assets.get(sameFile(url));
+  const named = (asset) => { kept.set(asset.name, asset); return assetName(asset.name); };
+  // Where the page says where an address ends, all of it is the address,
+  // whatever stands in it (a space, a bracket); anywhere else, up to the
+  // first thing an address can't hold
+  const replaced = (value) => value
+    .replace(/url\("((?:[^"\\\n]|\\.)*)"\)/g, (all, url) => { const asset = found(fromHtml(url.replace(/\\(.)/g, "$1"))); return asset ? `url("${named(asset)}")` : all; })
+    .replace(/(\ssrc=")(https?:[^"]*)"/g, (all, lead, url) => { const asset = found(fromHtml(url)); return asset ? `${lead}${named(asset)}"` : all; })
+    .replace(/https?:\/\/[^\s"'()<>]+/g, (url) => { const asset = found(fromHtml(url)); return asset ? named(asset) : url; })
+    .replaceAll(PACKAGES, "$1/node_modules/").replaceAll(dir ?? "\0", "").replaceAll(origin, "http://app.invalid").replaceAll(new URL(origin).host, "app.invalid");
+  // The frame loads nothing from anywhere (csp), so what wasn't kept is
+  // never asked for there: a font's rule goes, and the words fall back as they
+  // would; a picture has no address. A font the page had asked for and that
+  // isn't in the copy is one it is drawn without
+  let fontless = unloaded;
+  const rules = drawn.rules.replace(/^@font-face[^\n]*$/gm, (rule) => {
+    const from = [...rule.matchAll(/url\("((?:[^"\\\n]|\\.)*)"\)/g)].map(([, url]) => url.replace(/\\(.)/g, "$1")).filter((url) => /^https?:/.test(url));
+    if (!from.length || from.some(found)) return rule;
+    if (from.some((url) => fontsAsked.has(sameFile(url)))) fontless = true;
+    return "";
+  });
+  const NOWHERE = /url\("https?:(?:[^"\\\n]|\\.)*"\)/g;
+  const html = "<!doctype html>" + replaced(drawn.html).replace(/<img\b[^>]*>/g, (image) => image.replace(/\ssrc="https?:[^"]*"/, "")).replace(/<head[^>]*>/i, (head) =>
+    head + `<meta http-equiv="Content-Security-Policy" content="${csp}"><style>${replaced(rules).replace(NOWHERE, 'url("data:,")').replace(/<\/style/gi, "<\\/style")}</style>`);
   if ([...kept.values()].reduce((n, a) => n + a.body.length * 4 / 3, html.length) > 16_000_000) throw new Error("This page is too large to compare.");
-  // A picture by its content here too
-  const parts = replaced(JSON.stringify(drawn.parts));
+  // A picture by its content here too. nofonts: not drawn in its own fonts,
+  // so nothing is said of them (change-match.mjs)
+  const parts = replaced(JSON.stringify({ ...drawn.parts, ...(fontless ? { nofonts: true } : {}) }));
   return { html, parts, assets: kept, asked: [...asked], height: Math.max(viewport.height, Math.min(tall, TALLEST)), ...(inner || tall > TALLEST ? { cut: true } : {}) };
 }
 
@@ -351,8 +393,10 @@ export async function capture(browser, { url, dir, demo }, { address, at, role, 
 // Why a page, or a whole version, didn't open
 export function whyNot(error) {
   const text = String(error?.message ?? error), browserFailed = /^(?:page|browser|browserContext|locator)\./.test(text) || /has been closed/.test(text);
-  const { signin = false, retry = browserFailed || /took too long|stopped before/.test(text) } = error?.why ?? {};
-  return { reason: browserFailed ? "The browser couldn’t finish opening this page." : text.split("\n")[0], ...(signin ? { signin: true } : retry ? { retry: true } : {}) };
+  const { signin = false, retry = browserFailed || /took too long|stopped before/.test(text), detail = "" } = error?.why ?? {};
+  // detail: what the installer itself said last (change-packages.mjs), after the sentence
+  const said = typeof detail === "string" && detail.trim() ? ` It said: “${detail.trim().replaceAll("“", "\"").replaceAll("”", "\"")}”` : "";
+  return { reason: browserFailed ? "The browser couldn’t finish opening this page." : `${text.split("\n")[0]}${said}`, ...(signin ? { signin: true } : retry ? { retry: true } : {}) };
 }
 
 // A frozen page as a person scrolling through it would see it

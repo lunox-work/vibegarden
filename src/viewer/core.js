@@ -22,6 +22,16 @@ let liveStage = null;
 let liveTaking = null;
 // And what its host wants said, such as the app not running
 let liveNotice = null;
+// The app's own address as the host has it now ("http://localhost:5173"): it
+// may move to another port while the garden runs (src/host/proxy.mjs). Null
+// where the host doesn't say: the graph's is used then (page.js)
+let liveApp = typeof LIVE?.app === "string" ? LIVE.app : null;
+// The host says the app isn't answering (its notice, "Your app isn't running
+// at :5173"). An open page then shows its saved picture and says so: nothing
+// of it is the app as it is now (frame.js, page-history.js)
+const APP_DOWN = /^Your app isn['’]t running/;
+const APP_DOWN_WORDS = "Your app isn't running.";
+let appDown = APP_DOWN.test(LIVE?.notice ?? "");
 const $ = (id) => document.getElementById(id);
 const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
 const TAU = Math.PI * 2;
@@ -48,14 +58,21 @@ let ctx = canvas.getContext("2d");
 const pointsLayer = $("points");
 let W = 0, H = 0, DPR = 1;
 // The journey the viewer opens on: the one chosen last time, while it is
-// still there, else the first
+// still there and has its pages to show now; else the first that has; else
+// the first. One that needs a sign-in (role.signin "none" or "out", tape.js)
+// is never opened on by itself, and what was chosen stays kept for the day
+// its sign-in is back
 const JOURNEY_KEY = `vibegarden:${graph.name}:journey`;
 function openingJourney() {
   let kept = null;
   try { kept = localStorage.getItem(JOURNEY_KEY); } catch {}
-  if (graph.roles.some((r) => r.name === kept)) return kept;
-  return graph.roles[0]?.name ?? null;
+  const open = graph.roles.filter((r) => r.signin !== "none" && r.signin !== "out");
+  return (open.find((r) => r.name === kept) ?? open[0] ?? graph.roles[0])?.name ?? null;
 }
+// A live page starts on a graph with no pages (graph.shell, src/garden.mjs):
+// its journeys come with the first tree, and the one to open on is chosen then
+// (arriveOnTree, address.js)
+let awaitsTree = !!graph.shell;
 const keepJourney = (name) => { try { localStorage.setItem(JOURNEY_KEY, name); } catch {} };
 let role = openingJourney(), selected = null, query = "";
 let model = null;

@@ -6,7 +6,7 @@
 // that changed the same on several pages is one line
 // (docs/specs/2026-12-16-named-changes-design.md). The rules a change made
 // another stand beside them, read from the code (rule-views.js)
-const SAID_LINES = 5, SAID_GROUPS = 6, SAID_WIDE = 3, SAID_MANY = 12, SAID_IN_CARD = 8;
+const SAID_FIRST = 5, SAID_WIDE = 3, SAID_MANY = 12, SAID_IN_CARD = 8;
 const calm = () => matchMedia("(prefers-reduced-motion:reduce)").matches;
 // A pane scrolled so that a part of it is in view, a quarter down
 const bringIntoView = (pane, part) => pane.scrollTo({ top: pane.scrollTop + part.getBoundingClientRect().top - pane.getBoundingClientRect().top - pane.clientHeight / 4, behavior: calm() ? "auto" : "smooth" });
@@ -20,7 +20,8 @@ const bringIntoView = (pane, part) => pane.scrollTo({ top: pane.scrollTop + part
 // them only while it is pointed at
 let saidVeils = 0;
 const svgEl = (name, attributes = {}) => { const e = document.createElementNS("http://www.w3.org/2000/svg", name); for (const [k, v] of Object.entries(attributes)) e.setAttribute(k, v); return e; };
-function drawSaid(groups, windows) {
+// quiet: every place waits for its line to be pointed at or chosen
+function drawSaid(groups, windows, quiet = false) {
   const layers = [];
   for (const side of ["before", "after"]) {
     const page = windows[side]?.querySelector(".changed-surface");
@@ -33,9 +34,9 @@ function drawSaid(groups, windows) {
     layer.append(veil);
     const place = (part, [x, y, w, h]) => { for (const [k, v] of Object.entries({ "--l": x / width, "--t": y / height, "--r": 1 - (x + w) / width, "--b": 1 - (y + h) / height })) part.style.setProperty(k, `${v * 100}%`); return part; };
     for (const [g, group] of groups.entries()) {
-      if (group[side] && group.name !== PAGE_NAME) layer.append(place(el("span", "changed-around"), group[side]));
+      if (!quiet && group[side] && group.name !== PAGE_NAME) layer.append(place(el("span", "changed-around"), group[side]));
       for (const [l, line] of group.lines.entries()) for (const box of line[side]) {
-        const how = line[side].length > SAID_MANY || box[2] * box[3] > 0.4 * width * height ? " quiet" : "";
+        const how = quiet || line[side].length > SAID_MANY || box[2] * box[3] > 0.4 * width * height ? " quiet" : "";
         const mark = place(el("span", `changed-mark${how}`), box), hole = place(svgEl("rect", { class: `changed-hole${how}` }), box);
         mark.dataset.said = hole.dataset.said = `${g}.${l}`;
         mask.append(hole);
@@ -86,23 +87,29 @@ function saidPanel(groups, frame) {
     button.onclick = () => add(button);
     return button;
   };
-  function groupOf(group, g) {
+  // The two pages come first: a few lines over them, in the host's order,
+  // and the rest when asked for. Never "1 more" where it would have fitted
+  const total = groups.reduce((n, group) => n + group.lines.length, 0);
+  let room = total > SAID_FIRST + 1 ? SAID_FIRST : total;
+  const later = [];
+  for (const [g, group] of groups.entries()) {
     const box = el("section", "changed-group"), list = el("ul");
-    const items = group.lines.map((line, l) => lineButton(line, `${g}.${l}`));
+    const items = group.lines.map((line, l) => lineButton(line, `${g}.${l}`)), now = Math.min(items.length, room);
+    room -= now;
     box.append(el("h3", null, group.name), list);
-    // Never "1 more" where it would have fitted
-    const most = items.length > SAID_LINES + 1 ? SAID_LINES : items.length;
-    list.append(...items.slice(0, most));
-    if (most < items.length) {
-      const item = el("li");
-      item.append(moreButton(`${items.length - most} more`, () => { item.replaceWith(...items.slice(most)); items[most].firstChild.focus({ preventScroll: true }); }));
-      list.append(item);
-    }
-    return box;
+    list.append(...items.slice(0, now));
+    box.hidden = !now;
+    if (now < items.length) later.push({ box, list, rest: items.slice(now) });
+    panel.append(box);
   }
-  const boxes = groups.map(groupOf), most = boxes.length > SAID_GROUPS + 1 ? SAID_GROUPS : boxes.length;
-  panel.append(...boxes.slice(0, most));
-  if (most < boxes.length) panel.append(moreButton(`${boxes.length - most} more places`, (button) => { button.replaceWith(...boxes.slice(most)); boxes[most].querySelector("button").focus({ preventScroll: true }); }));
+  if (later.length) {
+    const held = later.reduce((n, { rest }) => n + rest.length, 0);
+    panel.append(moreButton(`${held} more`, (button) => {
+      for (const { box, list, rest } of later) { list.append(...rest); box.hidden = false; }
+      button.remove();
+      later[0].rest[0].firstChild.focus({ preventScroll: true });
+    }));
+  }
   return panel;
 }
 

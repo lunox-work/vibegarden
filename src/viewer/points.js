@@ -1,6 +1,8 @@
 // ---------- Points: the pages, as buttons over the canvas -------------------------------------
 let pointsShown = false;
-// A fresh tree: every label waits for the tree to grow, then fades in
+// A fresh tree: every page's name is there at once, on the first paint, after
+// a reload and in another journey, to be read and pressed while the wood
+// grows up to it. Only a page new since the last tree fades in (syncPoints)
 function buildPoints() {
   pointsLayer.textContent = "";
   pointsShown = false;
@@ -10,7 +12,10 @@ function buildPoints() {
     n.el = makePoint(n.page.id);
     n.tagW = 0;
     fillPoint(n);
-    n.el.style.opacity = "0";
+    // Shown, and held so until the tree has grown, when showPoints lets go:
+    // only then is a label settled (sideOf), which is also what a test
+    // waiting for a grown tree looks for
+    n.el.style.opacity = "1";
     pointsLayer.append(n.el);
   }
   positionPoints();
@@ -25,7 +30,13 @@ function makePoint(id) {
   // (nodeAt, sections.js). The button sits on it, carries the label and
   // keyboard focus, and stays out of the pointer's way except where its
   // label shows
-  b.addEventListener("click", (e) => { e.stopPropagation(); if (e.pointerType === "touch" && tapFirst(model.info.get(id))) return; choose(id); });
+  b.addEventListener("click", (e) => {
+    e.stopPropagation();
+    // In a journey that needs a sign-in too: the page opens pending, and its
+    // frame has what the journey's ask has to press (mendActions, mend.js)
+    if (e.pointerType === "touch" && tapFirst(model.info.get(id))) return;
+    choose(id);
+  });
   // Keyboard focus is drawn round the section on the canvas
   b.addEventListener("focus", () => {
     const n = model.info.get(id), keyboard = b.matches(":focus-visible");
@@ -42,10 +53,6 @@ function fillPoint(n) {
   const b = n.el, p = n.page;
   // Hidden pages are part of the shape alone until their view shows them.
   b.hidden = hushed(n);
-  // On its way: the shape of its label, with no words and nothing to click
-  b.classList.toggle("arriving", arriving(n));
-  b.disabled = arriving(n);
-  b.ariaHidden = arriving(n) ? "true" : null;
   for (const s of ["observed", "source-only", "blocked"]) b.classList.toggle(s, p.status === s);
   b.setAttribute("aria-label", [p.label, p.path, pendingText(p)].filter(Boolean).join(", "));
   const words = `${p.label}\u0000${p.status}\u0000${p.path}`;
@@ -121,7 +128,12 @@ function showFresh() {
 function showPoints() {
   pointsShown = true;
   pointsLayer.classList.add("shown");
-  model.branches.forEach((n, i) => fadeInLabel(n.el, Math.min(i * 18, 400)));
+  // Any still held back (a page that came while the tree grew)
+  let late = 0;
+  for (const n of model.branches) {
+    if (n.el.style.opacity === "0") fadeInLabel(n.el, Math.min(late++ * 18, 400));
+    else n.el.style.opacity = "";
+  }
   labelPass();
 }
 // decide: false only moves the labels with their nodes, keeping where each
@@ -233,7 +245,7 @@ function labelPass() {
   const overlap = (a, b) => Math.max(0, Math.min(a.x1, b.x1) - Math.max(a.x0, b.x0)) * Math.max(0, Math.min(a.y1, b.y1) - Math.max(a.y0, b.y0));
   const near = (a, b) => overlap({ x0: a.x0 - LABEL_GAP.x, x1: a.x1 + LABEL_GAP.x, y0: a.y0 - LABEL_GAP.y, y1: a.y1 + LABEL_GAP.y }, b);
   const routeRank = (n) => n === routeHover?.source ? 2 : Number(!!routeHover?.pages.has(n));
-  const order = model.branches.filter((n) => !hushed(n)).sort((a, b) => (b.page === sel) - (a.page === sel) || arriving(a) - arriving(b) || routeRank(b) - routeRank(a) || (query ? (b.match ? 1 : 0) - (a.match ? 1 : 0) : 0) || a.depth - b.depth || b.weight - a.weight);
+  const order = model.branches.filter((n) => !hushed(n)).sort((a, b) => (b.page === sel) - (a.page === sel) || routeRank(b) - routeRank(a) || (query ? (b.match ? 1 : 0) - (a.match ? 1 : 0) : 0) || a.depth - b.depth || b.weight - a.weight);
   // Every label's candidate spots, cheapest first; `ok` ignores other labels
   for (const n of order) {
     // The tag's own width at rest; measured once it has a layout

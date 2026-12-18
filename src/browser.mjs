@@ -59,3 +59,41 @@ export function contextOptions(settings = {}) {
     serviceWorkers: "block",
   };
 }
+
+// One browser kept for as long as its owner lives (the live garden's
+// pictures and its sign-in checks), so nothing pays for a launch twice:
+// about 3 s warm, half a minute cold. get() launches on first use, gives
+// every caller meanwhile the same launch, and launches again when the one it
+// held has gone (crashed, or closed by something else). close() closes it;
+// after that get() rejects. Whoever takes the browser closes only the
+// contexts it made. launch: the live garden passes one that installs nothing
+export const BROWSER_CLOSED = "The browser was closed";
+export function keptBrowser({ launch = launchBrowser } = {}) {
+  let going = null, held = null, closed = false;
+  const gone = (browser) => { if (held === browser) { held = null; going = null; } };
+  const get = () => {
+    if (closed) return Promise.reject(new Error(BROWSER_CLOSED));
+    if (held && held.isConnected?.() === false) gone(held);
+    if (going) return going;
+    const mine = Promise.resolve().then(() => launch()).then(async (browser) => {
+      // Closed while it launched: nobody gets it
+      if (closed) { await browser.close().catch(() => {}); throw new Error(BROWSER_CLOSED); }
+      held = browser;
+      browser.on?.("disconnected", () => gone(browser));
+      return browser;
+    });
+    going = mine;
+    // A launch that failed is tried again by the next caller
+    mine.catch(() => { if (going === mine) going = null; });
+    return mine;
+  };
+  let closing = null;
+  const close = () => (closing ??= (async () => {
+    closed = true;
+    const browser = await (going ?? Promise.resolve(held)).catch(() => null);
+    held = null;
+    going = null;
+    await browser?.close().catch(() => {});
+  })());
+  return { get, close };
+}

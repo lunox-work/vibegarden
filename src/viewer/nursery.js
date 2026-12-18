@@ -86,38 +86,56 @@ function bedPose(m, now) {
   return moved;
 }
 
-// Where the open stone's saplings stand grown, by path: side by side along
-// the stone's front, in the order they stand on it, each its young tree
-// drawn bigger by the same share, so they keep their sizes against each
-// other: as big as the biggest can be at its own size, no wider in all
-// than the lawn, or the tree, allows
+// Where the open stone's saplings stand grown, by path: in a fenced plot of
+// square cells seen from above at an angle, as the garden once laid its
+// trees, one young tree to a cell, in the order they stand on the stone,
+// back to front. Each is drawn bigger by the same share, so they keep their
+// sizes against each other: as big as the biggest can be at its own size,
+// no wider in all than the lawn, or the tree, allows. Cells are sized so
+// no tree stands over another (below). fence.js draws the plot. Sets
+// open.grid
 function bedGrown(m, open) {
   const fs = m.ground.filter((f) => f.lie.bed?.group === open.key).sort((a, b) => a.lie.bed.a - b.lie.bed.a);
   const out = new Map();
+  open.grid = null;
   if (!fs.length) return out;
-  const wide = (f) => (f.lie.tree.bounds.maxX - f.lie.tree.bounds.minX) * f.lie.bed.k;
+  const cols = Math.ceil(Math.sqrt(fs.length)), rows = Math.ceil(fs.length / cols);
+  const reach = Math.max(...fs.map((f) => Math.max(-f.lie.tree.bounds.minX, f.lie.tree.bounds.maxX) * f.lie.bed.k));
+  const tall = Math.max(...fs.map((f) => f.lie.tree.bounds.maxY * f.lie.bed.k));
+  // A tree straight in front of another (a row and a column on) stands a
+  // cell's side down the picture, so there a cell is as tall as the
+  // tallest tree; beside one, half a side, and wider than the widest is
+  // enough. A plot without that pair keeps its cells no deeper than it needs
+  const at = (i) => [Math.floor(i / cols), i % cols], n = fs.length;
+  const behind = fs.some((_, i) => { const [r, c] = at(i), j = (r + 1) * cols + c + 1; return c + 1 < cols && j < n; });
+  const base = Math.max(reach * 2, behind ? tall : 0) * 1.2;
   const most = garden ? garden.lawnR * 1.7 : Math.max(520, (m.bounds.maxX - m.bounds.minX) * 1.1);
-  const own = Math.min(...fs.map((f) => 1 / f.lie.bed.k)), sum = fs.reduce((s, f) => s + wide(f), 0);
-  const mu = Math.max(1, Math.min(own, most / (sum * 1.12)));
-  const gap = (sum * mu * 0.12) / Math.max(1, fs.length - 1) + 6;
-  let x = -(sum * mu + gap * (fs.length - 1)) / 2;
-  const y = -open.r * ISO;
-  for (const f of fs) {
-    const b = f.lie.tree.bounds, K = f.lie.bed.k * mu;
-    out.set(f.page.path, { foot: { x: x - b.minX * K, y }, k: K });
-    x += (b.maxX - b.minX) * K + gap;
-  }
+  const own = Math.min(...fs.map((f) => 1 / f.lie.bed.k));
+  const mu = Math.max(1, Math.min(own, most / ((cols + rows) * base)));
+  const grid = (open.grid = { cols, rows, L: base * mu, x: 0, y: -open.r * ISO, cells: [] });
+  fs.forEach((f, i) => {
+    const [r, c] = at(i);
+    grid.cells.push({ r, c, path: f.page.path });
+    out.set(f.page.path, { foot: gridAt(grid, (c + 0.5) * grid.L, (r + 0.5) * grid.L), k: f.lie.bed.k * mu });
+  });
   return out;
 }
-// A round of earth for one tree, widened across the row for a group.
+// A point of the open plot's ground, u along its rows and v down its
+// columns from its back corner, as a point of the tree's ground: a step
+// along a row goes right and forward, a step down a column left and
+// forward, the plot's middle on (grid.x, grid.y)
+function gridAt(grid, u, v) {
+  const du = u - (grid.cols * grid.L) / 2, dv = v - (grid.rows * grid.L) / 2;
+  return { x: grid.x + du - dv, y: grid.y - (du + dv) * ISO };
+}
+// The ground round the plot: a round of earth that reaches every corner
+// of its cells, and a border of grass round that.
 function openedPlotSize(open) {
   if (open.plot) return open.plot;
-  const feet = [...open.grown.values()].map(({ foot }) => foot.x);
-  const left = Math.min(...feet), right = Math.max(...feet);
-  const radius = Math.max(12, open.depth * 0.8);
-  const rx = (right - left) / 2 + radius, ry = radius * ISO, border = Math.max(12, radius * 0.52);
-  const turf = { rx: rx + border, ry: ry + border * ISO, thick: Math.max(1.5, ry * 0.18) };
-  return (open.plot = { x: (left + right) / 2, y: -open.r * ISO, rx, ry, turf });
+  const g = open.grid, reach = g.L * Math.hypot(g.cols, g.rows) * Math.SQRT1_2 * 1.04;
+  const rx = reach, ry = reach * ISO, border = Math.max(12, g.L * 0.18);
+  const turf = { rx: rx + border, ry: ry + border * ISO, thick: Math.max(1.5, Math.min(ry * 0.18, g.L * 0.08)) };
+  return (open.plot = { x: g.x, y: g.y, rx, ry, turf });
 }
 
 // The camera on the grown saplings and their turf, with room for the labels
@@ -125,15 +143,17 @@ function openedPlotSize(open) {
 function bedFit() {
   const o = bedOpen;
   if (!o?.grown?.size) return fitView();
-  const plot = openedPlotSize(o), turf = plot.turf;
-  let x0 = plot.x - turf.rx, x1 = plot.x + turf.rx, y1 = -Infinity;
+  const plot = openedPlotSize(o), g = o.grid, corners = [[0, 0], [g.cols, 0], [g.cols, g.rows], [0, g.rows]].map(([u, v]) => gridAt(g, u * g.L, v * g.L));
+  const edge = g.L * 0.12;
+  let x0 = Math.min(...corners.map((p) => p.x)) - edge, x1 = Math.max(...corners.map((p) => p.x)) + edge, y1 = -Infinity;
   for (const f of model.ground) {
     const g = f.lie.bed?.group === o.key ? o.grown.get(f.page.path) : null;
     if (!g) continue;
     const b = f.lie.tree.bounds;
     x0 = Math.min(x0, g.foot.x + b.minX * g.k); x1 = Math.max(x1, g.foot.x + b.maxX * g.k); y1 = Math.max(y1, g.foot.y + b.maxY * g.k);
   }
-  const y0 = plot.y - turf.ry - turf.thick;
+  // Down to the grass's front edge, so the caption stands clear under it
+  const y0 = plot.y - plot.turf.ry - plot.turf.thick;
   const fw = free.x1 - free.x0, fh = free.y1 - free.y0, narrow = fw < 520, side = narrow ? 10 : 106, top = 34, bottom = narrow ? 124 : 104;
   const k = clamp(Math.min((fw - side * 2) / Math.max(1, x1 - x0), (fh - top - bottom) / Math.max(1, y1 - y0)), 0.25, 3);
   const slack = Math.max(0, fh - top - bottom - (y1 - y0) * k);
@@ -516,15 +536,18 @@ function drawTreeLayers(now, m, inGarden) {
   worldTransform();
   ctx.globalAlpha = 1;
   drawBed(m, now, px, { only: open });
+  drawPlotGround(m, now, px, "back");
   const phase = bedGrowth(p);
-  if (phase <= 0) { drawSprouts(L.growing, now); return; }
+  if (phase <= 0) { drawSprouts(L.growing, now); drawPlotGround(m, now, px, "front"); return; }
   const growth = phase < 1 ? plotGrowth(L.growing, phase) : null;
   try {
     model = L.up;
     drawTree(now, { ...rest, growth, quiet: !!growth, marks: !growth });
   } finally { model = m; }
+  worldTransform();
   if (growth) for (const f of L.growing) {
     const stage = growth.get(f);
     if (stage.seedLeaves > 0) drawSprout(f, 1, 1 / cam.k, now, 1 - stage.bark, stage.seedLeaves);
   }
+  drawPlotGround(m, now, px, "front");
 }

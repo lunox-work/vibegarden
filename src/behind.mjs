@@ -22,7 +22,7 @@
 // files (an API client every page imports) count for no page
 import ts from "typescript";
 import { resolveImport } from "./routes/imports.mjs";
-import { bracketSegment, isGroup } from "./routes/paths.mjs";
+import { bracketSegment, isGroup, paramIn, segmentPattern } from "./routes/paths.mjs";
 import { isSource, SOURCE } from "./source-files.mjs";
 
 // A template's ${...}: matches a parameter, never a fixed segment
@@ -196,16 +196,18 @@ function matches(pattern, path, mounted) {
   const at = (offset) => {
     for (let i = 0; i < want.length; i++) {
       const w = want[i], g = got[offset + i];
-      if (/^:.+\*$/.test(w)) return offset + i < got.length;
+      const kind = paramIn(w);
+      if (kind === "rest") return offset + i < got.length;
       if (g == null) return false;
-      if (w.startsWith(":")) continue;
-      if (g !== w) return false;
+      if (kind === "all") continue;
+      // A parameter beside fixed text (@:user) takes what the text leaves
+      if (kind === "part" ? !new RegExp(`^${segmentPattern(w)}$`).test(g) : g !== w) return false;
     }
     return offset + want.length === got.length;
   };
   if (at(0)) return true;
   // Only patterns with a fixed segment, so "/:id" alone matches nothing extra
-  if (!mounted || !want.some((w) => !w.startsWith(":"))) return false;
+  if (!mounted || !want.some((w) => !["all", "rest"].includes(paramIn(w)))) return false;
   for (let o = 1; o < got.length; o++) if (at(o)) return true;
   return false;
 }

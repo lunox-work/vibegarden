@@ -121,7 +121,11 @@ export function watchQuiet(page, { ready = false } = {}) {
 // Single-page apps answer every address with 200 and draw their own
 // not-found screen. An address nobody declared shows what that screen
 // looks like; a route showing the same screen was not opened either.
-// Routes named for the not-found page itself keep it
+// Routes named for the not-found page itself keep it.
+// What it shows without the words of a not-found screen (one in another
+// language, or the app's home page for every unknown address) comes back
+// unworded: it fails no page (failureOf), and its heading names none
+// (shownAnywhere)
 export async function notFoundProbe(page, baseUrl, quiet = watchQuiet(page), row = NO_ROW) {
   try {
     row.phase("opening", "app");
@@ -132,7 +136,7 @@ export async function notFoundProbe(page, baseUrl, quiet = watchQuiet(page), row
     await quiet.settle();
     row.note(quiet.waited);
     const probe = await snapshot(page);
-    return NOT_FOUND.test(`${probe.heading} ${probe.text.slice(0, 300)}`) ? probe : null;
+    return NOT_FOUND.test(`${probe.heading} ${probe.text.slice(0, 300)}`) ? probe : { ...probe, unworded: true };
   } catch { return null; /* no probe: only HTTP errors count */ }
 }
 
@@ -143,7 +147,13 @@ export function failureOf(s, status, notFound) {
   if (s.overlay) return DEV_ERROR;
   // Same screen, or the same not-found heading when a dev overlay or
   // badge changes the rest of the text
-  const same = notFound && (s.key === notFound.key || (notFound.heading && s.heading === notFound.heading && NOT_FOUND.test(`${s.heading} ${s.text.slice(0, 300)}`)));
+  const same = notFound && !notFound.unworded && (s.key === notFound.key || (notFound.heading && s.heading === notFound.heading && NOT_FOUND.test(`${s.heading} ${s.text.slice(0, 300)}`)));
   if (same && !/(?:^|\/)(?:404|not-?found)(?:\/|$)/i.test(s.path)) return "Showed the app's not-found page";
   return null;
 }
+// Whether a screen's heading is the one an address that doesn't exist shows
+// too, where no words said that was a not-found screen: the app's not-found
+// screen in another language, or the page it shows for any address. Either
+// way it tells this page from nothing, so it is no name for it
+const alike = (s) => s.trim().toLowerCase();
+export const shownAnywhere = (s, notFound) => !!(s.heading && notFound?.unworded && notFound.heading && alike(notFound.heading) === alike(s.heading));

@@ -33,6 +33,9 @@ export const inSkippedFolder = (file) => {
 // Whether a change to a file, as a "/" path relative to the repository,
 // can't change the garden: in a folder holding no app code, judged from the
 // app's folder (app) when the file is in it, so the folders above the app
-// have no say. The garden's settings are heard wherever they are
+// have no say; or a bundler's own copy of a config, written beside it each
+// time it is loaded and removed at once (vite.config.ts.timestamp-1-a.mjs).
+// The garden's settings are heard wherever they are
+const TIMESTAMP_COPY = /\.timestamp-[^/]*\.mjs$/;
 export const unheard = (file, app = null) => !/(?:^|\/)\.(?:vibegarden|flow-tree)\//.test(file)
-  && inSkippedFolder(app && file.startsWith(`${app}/`) ? file.slice(app.length + 1) : file);
+  && (TIMESTAMP_COPY.test(file) || inSkippedFolder(app && file.startsWith(`${app}/`) ? file.slice(app.length + 1) : file));

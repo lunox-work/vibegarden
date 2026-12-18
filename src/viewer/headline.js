@@ -9,6 +9,16 @@ function deriveHeadline() {
 }
 deriveHeadline();
 
+// A journey's turn before its first picture: what the garden is at, where
+// the graph says, in place of a count that stands at "0 of 8". The host's own
+// word for it first (role.filling.step), else the demo login being made
+const SETUP_WORDS = { demo: (user) => `Making a demo login for ${user}…` };
+function laneSetup() {
+  const r = liveTaking?.role ? graph.roles.find((x) => x.name === liveTaking.role) : null;
+  if (!r || liveTaking.done > 0 || r.filling?.state !== "taking") return null;
+  if (typeof r.filling.step === "string" && r.filling.step.trim()) return r.filling.step.trim();
+  return r.demo?.state === "trying" || r.demo?.state === "making" ? SETUP_WORDS.demo(journeyUser(r)) : null;
+}
 function renderHeadline() {
   const line = $("headLine");
   line.textContent = "";
@@ -17,7 +27,7 @@ function renderHeadline() {
   if (liveNotice) line.append(el("span", "n notice", liveNotice), sep());
   // and no count while it has none yet: "0 pages" under "Reading the code…"
   // would read as an empty app
-  if (liveStage) line.append(el("span", "n growing", liveStage), sep());
+  if (liveStage) line.append(el("span", "n growing", laneSetup() ?? liveStage), sep());
   if (pageCount || !liveStage) line.append(el("span", "n", plural(pageCount, "page")));
   else line.lastChild?.remove();
   if (graph.source?.guessed) line.append(sep(), el("span", "n guessed", "Pages guessed from paths in the code"));

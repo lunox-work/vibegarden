@@ -10,6 +10,8 @@ const shotOf = (n) => n.evidence?.find((e) => e.screenshot)?.screenshot ?? null;
 const SIZES = { desktop: "Desktop", tablet: "Tablet", phone: "Phone" };
 const NO_SIZE = "Start your app to see it at tablet and phone sizes.";
 let screenSize = "desktop";
+// An open page while the app isn't answering (appDown, core.js)
+const SAVED_WORDS = { name: "Saved picture", none: "No picture", now: APP_DOWN_WORDS, note: "This is the picture the garden saved." };
 const sizedOf = (n) => n.evidence?.find((e) => e.profiles) ?? null;
 const hasSizes = (n) => n?.type === "page" && Object.keys(sizedOf(n)?.profiles ?? {}).some((size) => size !== "desktop");
 // The picture at the chosen size, or why there is none
@@ -20,7 +22,9 @@ function sizedShot(n) {
   const why = ev?.outcomes?.[screenSize]?.reason;
   return { shot: null, note: why ? `No ${SIZES[screenSize].toLowerCase()} picture: ${why}.` : NO_SIZE };
 }
-const baseOf = (g) => String(g.baseUrl ?? "").replace(/\/$/, "").replace(/^https?:\/\//, "");
+// The app's address without its scheme, for the address bar: where the host
+// says it is now (liveApp, core.js), else where the graph was read from
+const baseOf = (g) => String(liveApp ?? g.baseUrl ?? "").replace(/\/$/, "").replace(/^https?:\/\//, "");
 let base = baseOf(graph);
 const urlOf = (path) => base + (path === "/" && base ? "" : path);
 function buildReplay(id, removed = null) {
@@ -55,12 +59,17 @@ function pictureFrame(step) {
     if (mend) empty.append(mend);
     return [empty];
   };
+  // The app isn't answering: what is here is the picture the garden saved,
+  // said over it, and never the page as it is now
+  const down = appDown ? el("p", "frame-note app-down-note", sized.shot ? `${APP_DOWN_WORDS} ${SAVED_WORDS.note}` : APP_DOWN_WORDS) : null;
+  if (down) { f.classList.add("app-down"); down.setAttribute("role", "status"); f.append(down); }
   if (sized.shot) {
     if (demoShot(node)) { f.classList.add("demo"); const note = el("div", "sketch-note"); note.append(el("p", null, DEMO_WORDS.line(demoShot(node).appData))); f.append(note); }
     // A picture that has gone missing falls back to the note
     const img = el("img");
     img.alt = `Picture of ${node.label}`;
-    img.onerror = () => img.replaceWith(...noShot(true));
+    // (and with it what was said of a picture)
+    img.onerror = () => { img.replaceWith(...noShot(true)); if (down) down.textContent = APP_DOWN_WORDS; };
     img.src = sized.shot;
     f.append(img);
     attachParts(f, img, node);

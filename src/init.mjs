@@ -182,6 +182,51 @@ function unwrap(node) {
   return node;
 }
 
+// The object a next.config exports, followed through what wraps it: a name
+// to the object it was declared with, withX(config) and withX(options)(config)
+// to the config handed in, plugins.reduce((config, plugin) => plugin(config),
+// config) to where it starts. A wrapper's first argument is the config
+// (withX(config, options)), never a later one, which holds the wrapper's own
+// options. Null when no object is written there
+function nextConfigObject(source) {
+  const vars = source.statements.filter(ts.isVariableStatement).flatMap((node) => [...node.declarationList.declarations]);
+  const seen = new Set();
+  const follow = (node, depth = 0) => {
+    node = unwrap(node);
+    if (!node || depth > 8) return null;
+    if (ts.isObjectLiteralExpression(node)) return node;
+    if (ts.isIdentifier(node)) {
+      if (seen.has(node.text)) return null;
+      seen.add(node.text);
+      const declared = vars.filter((v) => v.name.getText(source) === node.text);
+      return declared.length === 1 && declared[0].initializer ? follow(declared[0].initializer, depth + 1) : null;
+    }
+    if (!ts.isCallExpression(node)) return null;
+    const callee = unwrap(node.expression);
+    if (ts.isPropertyAccessExpression(callee) && callee.name.text === "reduce") return node.arguments.length === 2 ? follow(node.arguments[1], depth + 1) : null;
+    const first = node.arguments[0];
+    return first && !ts.isSpreadElement(first) ? follow(first, depth + 1) : null;
+  };
+  return follow(exportedConfig(source));
+}
+// Whether a next.config names vibegarden in a list of external packages
+// already, wherever in the file that list is written
+function namesExternal(source) {
+  let named = false;
+  const look = (node) => {
+    if (ts.isPropertyAssignment(node) && (ts.isIdentifier(node.name) || ts.isStringLiteral(node.name)) && EXTERNAL_KEYS.includes(node.name.text)) {
+      const list = unwrap(node.initializer);
+      if (list && ts.isArrayLiteralExpression(list) && list.elements.some((e) => ts.isStringLiteral(e) && e.text === "vibegarden")) named = true;
+    }
+    if (!named) ts.forEachChild(node, look);
+  };
+  look(source);
+  return named;
+}
+const EXTERNAL_KEYS = ["serverExternalPackages", "serverComponentsExternalPackages"];
+// The line a person adds to a next.config init couldn't change
+export const nextExternalLine = (legacy = false) => (legacy ? 'experimental: { serverComponentsExternalPackages: ["vibegarden"] },' : 'serverExternalPackages: ["vibegarden"],');
+
 // A config made by a function, as app builders write it: defineConfig(({ mode })
 // => ({ … })), or a function that works things out first and ends by
 // returning the object, its one return. Returns { config, body }: body, the
@@ -340,15 +385,19 @@ export function readsAsBefore(before, after, file) {
 
 // Next bundles dependencies in route handlers unless the config opts out:
 // serverExternalPackages, which Next 14 and older call
-// experimental.serverComponentsExternalPackages
+// experimental.serverComponentsExternalPackages. The config's object is
+// found through what wraps it (nextConfigObject). The text as it is when it
+// names vibegarden there already; null when it can't be changed safely
 export function withNextExternal(text, file, options = {}) {
   const next = nextExternalEdit(text, file, options);
   return next === null || readsAsBefore(text, next, file) ? next : null;
 }
 function nextExternalEdit(text, file, { legacy = false } = {}) {
   const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true);
-  let config = unwrap(exportedConfig(source));
-  if (source.parseDiagnostics.length || !config || !ts.isObjectLiteralExpression(config) || config.properties.some(ts.isSpreadAssignment)) return null;
+  if (source.parseDiagnostics.length) return null;
+  if (namesExternal(source)) return text;
+  let config = nextConfigObject(source);
+  if (!config || config.properties.some(ts.isSpreadAssignment)) return null;
   if (legacy) {
     const experimental = propertiesOf(config, "experimental");
     if (experimental.length > 1) return null;
@@ -387,7 +436,12 @@ export function withNextStandIn(text, file) {
   const exported = source.statements.filter((n) => (ts.isExportAssignment(n) && !n.isExportEquals) || (ts.isExpressionStatement(n) && ts.isBinaryExpression(n.expression) && n.expression.operatorToken.kind === ts.SyntaxKind.EqualsToken && n.expression.left.getText(source) === "module.exports"));
   if (exported.length !== 1) return null;
   const value = ts.isExportAssignment(exported[0]) ? exported[0].expression : exported[0].expression.right, from = value.getStart(source), said = text.slice(from, value.end);
-  const through = (name) => `process.env.NODE_ENV === "development" ? async (...args) => (await import("vibegarden/next/config")).withVibegarden(${name})(...args) : ${name}`;
+  // In a TypeScript config the two parameters are named and typed: a rest
+  // parameter with no type fails an app's strict type-check (TS7019, TS2556)
+  const typed = /\.[cm]?ts$/.test(file);
+  const through = (name) => (typed
+    ? `process.env.NODE_ENV === "development" ? async (phase: string, context: { defaultConfig: unknown }) => (await import("vibegarden/next/config")).withVibegarden(${name})(phase, context) : ${name}`
+    : `process.env.NODE_ENV === "development" ? async (...args) => (await import("vibegarden/next/config")).withVibegarden(${name})(...args) : ${name}`);
   if (ts.isIdentifier(value)) return text.slice(0, from) + through(said) + text.slice(value.end);
   const name = ["nextConfig", "appConfig", "nextAppConfig"].find((n) => !new RegExp(`\\b${n}\\b`).test(text));
   if (!name) return null;
@@ -424,6 +478,14 @@ async function readyBrowser({ say }) {
   const browser = await launchBrowser({ say });
   await browser.close();
 }
+// The SQL reader a change's migrations are read with (src/sql-read.mjs),
+// once, for the same reason: only where the app has migrations
+const MIGRATION_FOLDERS = ["supabase/migrations", "prisma/migrations", "drizzle"];
+const hasMigrations = (dir) => MIGRATION_FOLDERS.some((folder) => existsSync(join(dir, folder)));
+async function readySql({ say }) {
+  const { optionalImport } = await import("./optional.mjs");
+  await optionalImport("libpg-query", { say });
+}
 // Opens the app for a person at a terminal (the rule a run opens the tree
 // by). True when it opened
 async function openApp(url) {
@@ -447,10 +509,10 @@ async function gardenAnswers(origin, { ms = 10000 } = {}) {
   return false;
 }
 
-// browser: gets the picture browser ready; open: opens an address, true
+// browser: gets the picture browser ready; sql: the SQL reader; open: opens an address, true
 // when it did; running: the app's dev server when one answers; serves:
 // waits for that server to serve the garden
-export async function init(argv, { say = console.log, cwd = process.cwd(), run = runQuietly, browser = readyBrowser, open = openApp, running = null, serves = gardenAnswers } = {}) {
+export async function init(argv, { say = console.log, cwd = process.cwd(), run = runQuietly, browser = readyBrowser, sql = readySql, open = openApp, running = null, serves = gardenAnswers } = {}) {
   if (argv.includes("--help") || argv.includes("-h")) { say(INIT_USAGE); return { changed: [] }; }
   const preview = argv.includes("--preview");
   const noOpen = argv.includes("--no-open");
@@ -495,11 +557,10 @@ export async function init(argv, { say = console.log, cwd = process.cwd(), run =
     // A builder's preview is open to others: nobody is stood in for there.
     // A config it can't go round is left as it is; the rest still works
     const next = external === null || preview ? external : withNextStandIn(external, name ?? "next.config.mjs") ?? external;
-    if (next === null) {
-      say(`Couldn't change ${shown(config)} safely. Changed nothing. Add "vibegarden" to ${legacy ? "experimental.serverComponentsExternalPackages" : "serverExternalPackages"}, then run init again.`);
-      return { changed: [] };
-    }
-    if (next !== text) writes.unshift({ path: config, text: next, said: `Set up ${shown(config)} for Vibegarden`, flag: name ? "w" : "wx" });
+    // A config that can't be changed safely is left alone, with the one line
+    // to add, and the rest goes on: the route and the bubble are written
+    if (next === null) say([`Couldn't change ${shown(config)} safely, so it is left as it is. Add this line to the config it exports:`, "", `  ${nextExternalLine(legacy)}`].join("\n"));
+    else if (next !== text) writes.unshift({ path: config, text: next, said: `Set up ${shown(config)} for Vibegarden`, flag: name ? "w" : "wx" });
     // The bubble, in the root layout: one that can't be changed safely is
     // left alone, with the two lines to add, and the rest goes on
     for (const file of ["layout.tsx", "layout.jsx", "layout.js", "layout.ts"]) {
@@ -571,7 +632,12 @@ export async function init(argv, { say = console.log, cwd = process.cwd(), run =
   // writes: a dev server restarted by its changed config finds it there.
   // Never for a builder's preview, and a failure never fails init
   let browserReady = null;
-  const readyBrowserNow = () => { if (!preview) browserReady ??= browser({ say }).then(() => null, (error) => error); };
+  let sqlReady = null;
+  const readyBrowserNow = () => {
+    if (preview) return;
+    browserReady ??= browser({ say }).then(() => null, (error) => error);
+    if (hasMigrations(dir)) sqlReady ??= sql({ say }).then(() => null, (error) => error);
+  };
   if (!has || outdated) {
     const command = installCommand(await packageManager(dir), own), line = command.join(" ");
     const names = writes.map((w) => shown(w.path));
@@ -594,19 +660,20 @@ export async function init(argv, { say = console.log, cwd = process.cwd(), run =
     const tail = result.tail ?? "";
     if (result.code !== 0) {
       // The browser, if it is still getting ready, finishes first: nothing is left running
-      await browserReady;
+      await Promise.all([browserReady, sqlReady]);
       throw new Error(`${whyStopped(result, line)}. Changed nothing else.${tail.trim() ? `\n${lastLines(tail)}` : ""}`);
     }
     has = vibegardenIn(dir) ?? (pnp ? "installed" : null);
-    if (!has) { await browserReady; throw new Error(`${line} finished, but ${shown(dir)} still can't load vibegarden. Changed nothing else.`); }
+    if (!has) { await Promise.all([browserReady, sqlReady]); throw new Error(`${line} finished, but ${shown(dir)} still can't load vibegarden. Changed nothing else.`); }
     const now = has === "installed" ? installedVersion(dir) : null;
-    if (now && olderVersion(now, own)) { await browserReady; throw new Error(`${line} finished, but ${shown(dir)} still has vibegarden ${now}. Changed nothing else.`); }
+    if (now && olderVersion(now, own)) { await Promise.all([browserReady, sqlReady]); throw new Error(`${line} finished, but ${shown(dir)} still has vibegarden ${now}. Changed nothing else.`); }
     done.push(pkgPath);
     say(outdated ? `Updated vibegarden in ${shown(dir)} to ${now ?? own}` : `Installed vibegarden in ${shown(dir)}`);
   }
   readyBrowserNow();
-  const failed = await browserReady;
+  const [failed, sqlFailed] = await Promise.all([browserReady, sqlReady]);
   if (failed) say(`Couldn't get the browser ready: ${firstSentence(failed)} The garden has no pictures until it is: run vibegarden init again to try once more.`);
+  if (sqlFailed) say(`Couldn't get the SQL reader ready: ${firstSentence(sqlFailed)} The garden can't say what a change's migrations do until it is: run vibegarden init again to try once more.`);
   // The package manager may have written the devDependency itself
   const pkgNext = has === "installed" ? withDevDependency(await readFile(pkgPath, "utf8"), own) : null;
   if (pkgNext) writes.unshift({ path: pkgPath, text: pkgNext, said: `Added vibegarden to devDependencies in ${shown(pkgPath)}` });
@@ -632,7 +699,8 @@ export async function init(argv, { say = console.log, cwd = process.cwd(), run =
   running ??= proxy.runningApp;
   const served = await running(dir);
   const path = deps.next ? "/vibegarden" : "/vibegarden/";
-  const address = served ? new URL(path, served).href : `http://localhost:${(await proxy.configuredPort(dir)) ?? (deps.next ? 3000 : 5173)}${path}`;
+  const named = served ? null : await proxy.configuredPort(dir);
+  const address = served ? new URL(path, served).href : `http://localhost:${named ?? (deps.next ? 3000 : 5173)}${path}`;
   // Opens an address once the restarted dev server serves the garden
   const opened = async (url) => {
     if (!served || noOpen) return false;
@@ -653,6 +721,9 @@ export async function init(argv, { say = console.log, cwd = process.cwd(), run =
     say(`Opened the garden: ${address}`);
     return { changed: done, address };
   }
-  say(`Open ${address} while your dev server runs.`);
+  // Next takes the next free port when 3000 is busy: with no dev server
+  // running and no port named, the address is the one Next prints
+  if (deps.next && !served && !named) say(`Open ${path} on the port Next prints while your dev server runs: ${address} unless 3000 is taken.`);
+  else say(`Open ${address} while your dev server runs.`);
   return { changed: done, address };
 }

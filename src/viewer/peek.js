@@ -14,7 +14,11 @@ const peekImg = el("img");
 peekImg.alt = "";
 peekImg.decoding = "async";
 const peekWhen = el("div", "peek-when");
-peekEl.append(peekImg, peekWhen);
+// The heading the page itself shows, where the garden read one off its
+// picture (page.heading) and it says more than the page's name
+const peekHeading = el("div", "peek-heading");
+const headingOf = (page) => { const h = typeof page?.heading === "string" ? page.heading.trim() : ""; return h && h.toLowerCase() !== String(page.label ?? "").trim().toLowerCase() ? h : ""; };
+peekEl.append(peekImg, peekHeading, peekWhen);
 stage.append(peekEl);
 const peekReady = new Map(); // src → Promise<boolean>: whether it loaded
 let peekWant = null, peekTimer = 0;
@@ -29,7 +33,8 @@ function peekTarget() {
   // A page on the ground uses its label and mend card (mend.js).
   if (!n || mendable(n)) return null;
   const src = pagePeekShot(n.page), change = lastChangeOf(n.page) ?? behindOf(n.page);
-  return src || change ? { key: "page:" + n.page.id + ":" + (change?.at ?? ""), src, page: n.page, anchor: () => n.el?.firstChild, side: n.el?.classList.contains("left") ? "left" : "right" } : null;
+  const heading = headingOf(n.page);
+  return src || change || heading ? { key: "page:" + n.page.id + ":" + (change?.at ?? "") + ":" + heading, src, page: n.page, anchor: () => n.el?.firstChild, side: n.el?.classList.contains("left") ? "left" : "right" } : null;
 }
 function loadPeek(src) {
   if (!peekReady.has(src)) {
@@ -51,7 +56,9 @@ function updatePeek() {
     const ok = want.src ? await loadPeek(want.src) : false;
     if (peekWant !== want) return;
     const dated = peekWhenFill(peekWhen, want.page) | peekBehindFill(peekWhen, want.page);
-    if (!ok && !dated) { peekEl.classList.remove("on"); return; }
+    const heading = headingOf(want.page);
+    peekHeading.textContent = heading;
+    if (!ok && !dated && !heading) { peekEl.classList.remove("on"); return; }
     if (ok) peekImg.src = want.src;
     else peekImg.removeAttribute("src");
     peekEl.classList.toggle("bare", !ok);

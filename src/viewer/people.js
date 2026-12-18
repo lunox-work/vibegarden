@@ -258,25 +258,31 @@ function roundRect(x, y, w, h, r) {
 // Under each person, their user on a plank over their state: a button into
 // their view, or, for one who needs a sign-in, into the sign-in; under the
 // pointer, a line under it says what a click does. Only the plank under
-// the pointer shows (viewer.css). Built again only when the people change, so a
-// snapshot keeps focus
+// the pointer shows (viewer.css). A journey whose pictures wait their turn
+// or stopped says so in place of its state. Built again only when the
+// people change, so a snapshot keeps focus
 function renderSigns() {
   const box = $("signs");
-  const key = garden ? JSON.stringify(garden.people.map((p) => [p.user, p.role, p.state, p.label, p.locked, p.blocked])) : "";
+  const key = garden ? JSON.stringify(garden.people.map((p) => [p.user, p.role, p.state, p.label, p.locked, p.blocked, p.filling, p.why])) : "";
   if (box.dataset.key !== key) {
     box.dataset.key = key;
     const focused = box.contains(document.activeElement) ? document.activeElement.dataset.user : null;
     box.replaceChildren();
     for (const p of garden?.people ?? []) {
-      const b = el("button", `sign person${p.locked ? " locked" : ""}${p.blocked ? " blocked" : ""}`);
-      b.append(el("span", "sign-who", p.user), el("span", "sign-state", p.locked ? "Sign in" : p.blocked ? `${p.state} (couldn’t get in)` : p.state));
+      // Where their pictures are, in place of their state: waiting behind
+      // another journey's, or stopped (tape.js has the why and Try again,
+      // in their view). One who needs a sign-in keeps the ask
+      const fill = p.locked ? null : p.filling === "queued" ? FILL_WORDS.queued : p.filling === "stopped" ? FILL_WORDS.stopped() : null;
+      const b = el("button", `sign person${p.locked ? " locked" : ""}${p.blocked ? " blocked" : ""}${fill ? ` filling ${p.filling}` : ""}`);
+      b.append(el("span", "sign-who", p.user), el("span", "sign-state", p.locked ? "Sign in" : fill ?? (p.blocked ? `${p.state} (couldn’t get in)` : p.state)));
       if (!p.locked) b.append(el("span", "sign-go", `${COARSE ? "Tap" : "Click"} to see the app as ${p.user}`));
       b.type = "button";
       b.dataset.role = p.role;
       b.dataset.user = p.user;
-      b.setAttribute("aria-label", p.locked ? `${p.user}: sign in to see the app as ${p.user}` : `${p.user} · ${p.state}: see the app as ${p.user}`);
+      b.setAttribute("aria-label", p.locked ? `${p.user}: sign in to see the app as ${p.user}` : `${p.user} · ${fill ?? p.state}: see the app as ${p.user}`);
       b.title = p.locked ? `Sign in to see the app as ${p.user}` : `See the app as ${p.user}`;
       if (p.blocked && !p.locked) b.title = "Pending: couldn’t get in";
+      if (fill) b.title = p.filling === "stopped" ? FILL_WORDS.stopped(p.why) : fill;
       const mine = () => garden?.people.find((q) => q.user === p.user) ?? null;
       b.addEventListener("click", (e) => { e.stopPropagation(); choosePerson(mine()); });
       b.addEventListener("pointerenter", () => setGardenHot(mine()));

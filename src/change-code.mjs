@@ -2,26 +2,39 @@
 // is on: the changed files of both versions, read out of git with no folder
 // made, and which pages reach each, from today's imports. A rule in code that
 // many pages share, or behind a page, counts for every page that reaches it.
-// Spec: docs/specs/2026-12-16-named-changes-design.md
-import { spawn } from "node:child_process";
+// Beside them, what its database migrations do (change-sql.mjs), read the
+// same way, with the pages that use each table, function or file bucket.
+// Spec: docs/specs/2026-12-16-named-changes-design.md,
+// docs/specs/2026-12-18-sql-changes-design.md
+import { execFile, spawn } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { backendParts, pageParts } from "./behind.mjs";
 import { constantsChanged, rulesReader } from "./change-rules.mjs";
+import { isMigration, sqlLines } from "./change-sql.mjs";
 import { importsReader, pageFiles, sharedFiles } from "./last-change.mjs";
 import { resolveImport } from "./routes/imports.mjs";
 import { isSource } from "./source-files.mjs";
+import { sqlReader } from "./sql-read.mjs";
 
 // A change of more files than this is a rewrite, and its rules no news
 const MAX_FILES = 400, MAX_USERS = 60;
 // How rules are read: up by one when what is kept of a rule changes, so
 // those kept before are read again (2: the code that holds each, and what it
-// is on the page)
-const READ = 2;
+// is on the page; 3: what its migrations do)
+const READ = 3;
+// What a change with migrations says where the SQL reader isn't installed
+export const SQL_MISSING = "The database setup changed. It couldn’t be read here.";
 const byText = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 
 // Many files of a version at once: path → its text, or null
 async function textsAt(repo, rev, paths) {
+  const texts = await catFile(repo, paths.map((path) => `${rev}:${path}`));
+  return new Map(paths.map((path) => [path, texts.get(`${rev}:${path}`) ?? null]));
+}
+// Many objects at once, each named as git cat-file is given it ("rev:path" or
+// a blob's name): name → its text, or null
+async function catFile(repo, paths) {
   const texts = new Map(paths.map((path) => [path, null]));
   if (!paths.length) return texts;
   const bytes = await new Promise((done, fail) => {
@@ -30,7 +43,7 @@ async function textsAt(repo, rev, paths) {
     git.on("error", fail);
     git.on("close", () => done(Buffer.concat(chunks)));
     git.stdin.on("error", () => {});
-    git.stdin.end(paths.map((path) => `${rev}:${path}\n`).join(""));
+    git.stdin.end(paths.map((path) => `${path}\n`).join(""));
   });
   let at = 0;
   for (const path of paths) {
@@ -45,8 +58,39 @@ async function textsAt(repo, rev, paths) {
   return texts;
 }
 
-// scan(): the scan of the app as it is now, or null. store: what is kept
-export function createRules({ repo, app, out, store, scan = () => null }) {
+// The migrations of a version: path in the repository → its blob's name.
+// A version's own files are laid over its commit (null: removed)
+const MIGRATION_FOLDERS = ["supabase/migrations", "prisma/migrations", "drizzle"];
+async function migrationsAt(repo, version, prefix) {
+  const listed = await new Promise((done) => {
+    execFile("git", ["-C", repo, "ls-tree", "-r", "-z", version.rev, "--", ...MIGRATION_FOLDERS.map((f) => prefix + f)], { maxBuffer: 64 * 1024 * 1024 }, (error, stdout) => done(error ? "" : stdout));
+  });
+  const blobs = new Map();
+  for (const row of listed.split("\0")) {
+    const found = /^\d+ blob ([0-9a-f]+)\t(.+)$/.exec(row);
+    if (found && isMigration(found[2].slice(prefix.length))) blobs.set(found[2], found[1]);
+  }
+  for (const [path, blob] of Object.entries(version.files ?? {})) {
+    if (!path.startsWith(prefix) || !isMigration(path.slice(prefix.length))) continue;
+    if (blob === null) blobs.delete(path);
+    else blobs.set(path, blob);
+  }
+  return blobs;
+}
+
+// The tables, database functions and file buckets a file's code uses, as
+// "table:x", "function:x", "bucket:x". The same calls src/behind.mjs ties
+// pages to parts by, with buckets beside them
+const USES = [
+  ["table", /(?<!storage\s*)\.\s*from\s*(?:<[^>]*>)?\s*\(\s*["'`]([\w-]+)["'`]/g],
+  ["function", /\.\s*rpc\s*(?:<[^>]*>)?\s*\(\s*["'`]([\w-]+)["'`]/g],
+  ["bucket", /\bstorage\s*\.\s*from\s*\(\s*["'`]([\w-]+)["'`]/g],
+];
+const usesIn = (text) => USES.flatMap(([kind, re]) => [...text.matchAll(re)].map((m) => `${kind}:${m[1]}`));
+
+// scan(): the scan of the app as it is now, or null. store: what is kept.
+// sql: reads a migration into statements (src/sql-read.mjs)
+export function createRules({ repo, app, out, store, scan = () => null, sql = sqlReader() }) {
   const prefix = app ? `${app.replace(/\/$/, "")}/` : "";
   // Once for each scan: which pages reach a file, who imports it, and what is
   // the app's own code and no tool's
@@ -66,10 +110,58 @@ export function createRules({ repo, app, out, store, scan = () => null }) {
     const importers = new Map(), { importsOf } = importsReader(ctx);
     for (const file of [...ctx.files].filter(isSource)) for (const to of await importsOf(file)) (importers.get(to) ?? importers.set(to, []).get(to)).push(file);
     const mine = new Set([...pages.keys(), ...parts.flatMap((p) => p.files ?? []), ...[...round.values()].flat()]);
-    return { pages, importers, mine, aliases: ctx.aliases ?? [] };
+    // The pages that use each table, function and bucket, through any file they reach
+    const uses = new Map();
+    for (const [file, paths] of pages) {
+      if (!isSource(file)) continue;
+      for (const key of usesIn((await ctx.read(file)) ?? "")) for (const path of paths) (uses.get(key) ?? uses.set(key, new Set()).get(key)).add(path);
+    }
+    return { pages, importers, mine, uses, aliases: ctx.aliases ?? [] };
   }
 
-  async function read(entry, versions, { importers, mine, aliases }) {
+  // What the change's migrations do. Each blob is read once, from git or,
+  // for a version's own files, from the blobs kept beside the changes
+  async function readSql(entry, versions) {
+    const changed = (entry.files ?? []).map((f) => f.path).filter((path) => path.startsWith(prefix) && isMigration(path.slice(prefix.length)));
+    if (!changed.length || changed.length > MAX_FILES) return [];
+    const [before, after] = await Promise.all(versions.map((version) => migrationsAt(repo, version, prefix)));
+    const laid = new Set(versions.flatMap((version) => Object.values(version.files ?? {})).filter(Boolean));
+    const blobs = [...new Set([...before.values(), ...after.values()])];
+    const inGit = await catFile(repo, blobs.filter((blob) => !laid.has(blob)));
+    const textOf = async (blob) => (laid.has(blob) ? readFile(join(out, "changes", "blobs", blob), "utf8").catch(() => null) : inGit.get(blob) ?? null);
+    const rel = (path) => path.slice(prefix.length);
+    const statementsOf = async (blob) => {
+      const read = await sql.read((await textOf(blob)) ?? "", blob);
+      await new Promise((go) => { setImmediate(go); });
+      return read;
+    };
+    const inOrder = (map) => [...map.keys()].sort(byText);
+    const added = [];
+    for (const path of inOrder(after)) {
+      const blob = after.get(path), was = before.get(path);
+      if (blob === was) continue;
+      const now = await statementsOf(blob);
+      if (now.missing) return [{ kind: "sql-missing", file: rel(path), name: SQL_MISSING }];
+      if (now.unread) { added.push({ file: rel(path), unread: now.unread }); continue; }
+      // An edited file: the statements it didn't have
+      const had = was ? new Set(((await statementsOf(was)).statements ?? []).map((s) => s.text.replace(/\s+/g, " ").trim())) : new Set();
+      added.push({ file: rel(path), statements: now.statements.filter((s) => !had.has(s.text.replace(/\s+/g, " ").trim())) });
+    }
+    if (!added.length) return [];
+    const older = [];
+    for (const path of inOrder(before)) {
+      const read = await statementsOf(before.get(path));
+      if (read.missing) return [{ kind: "sql-missing", file: rel(path), name: SQL_MISSING }];
+      older.push({ file: rel(path), statements: read.statements ?? [] });
+    }
+    return sqlLines({ added, older });
+  }
+
+  async function read(entry, versions, now) {
+    const [rules, lines] = await Promise.all([readRules(entry, versions, now), readSql(entry, versions)]);
+    return [...rules, ...lines];
+  }
+  async function readRules(entry, versions, { importers, mine, aliases }) {
     const files = (entry.files ?? []).map((f) => f.path).filter((path) => path.startsWith(prefix)).map((path) => path.slice(prefix.length)).filter((path) => isSource(path) && mine.has(path)).sort(byText);
     if (!files.length || files.length > MAX_FILES) return [];
     const texts = versions.map(() => new Map());
@@ -119,7 +211,10 @@ export function createRules({ repo, app, out, store, scan = () => null }) {
     asked.add(key);
     return { now, key };
   }
-  const placed = (rules, now) => rules.map((rule) => ({ ...rule, pages: [...now.pages.get(rule.file) ?? []].sort(byText) }));
+  // A migration's line is on the pages that use what it changed
+  const placed = (rules, now) => rules.map((rule) => ({ ...rule, pages: [...(String(rule.kind).startsWith("sql") ? now.uses.get(rule.on) : now.pages.get(rule.file)) ?? []].sort(byText) }));
+  // A missing SQL reader's answer is never kept: read again once it is there
+  const keeps = (rules) => !rules.some((rule) => rule.kind === "sql-missing");
   // Without reading any: undefined where they are still to be read
   async function known(entry, versions) {
     const { now, key } = await keyOf(entry, versions), rules = key && store.rules(key);
@@ -130,7 +225,7 @@ export function createRules({ repo, app, out, store, scan = () => null }) {
     if (!now) return [];
     let rules = store.rules(key);
     if (!rules) {
-      if (!reading.has(key)) reading.set(key, read(entry, versions, now).then(async (found) => { await store.setRules(key, found); return found; }).finally(() => reading.delete(key)));
+      if (!reading.has(key)) reading.set(key, read(entry, versions, now).then(async (found) => { if (keeps(found)) await store.setRules(key, found); return found; }).finally(() => reading.delete(key)));
       rules = await reading.get(key).catch(() => []);
     }
     return placed(rules, now);

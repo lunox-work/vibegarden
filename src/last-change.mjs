@@ -246,14 +246,28 @@ export async function redirectFree(scan) {
   return free;
 }
 
-// Commits newest first, each with the files it touched among `paths`.
-// Stops git as soon as every path has its commit
-function lastCommits(dir, paths, deadline) {
+// Each of `paths` with its newest commit: path → { commit, at, subject, by,
+// files }, where `files` is every wanted path that commit is the newest for.
+// One read of the log however many paths there are, with no pathspecs: git
+// given 778 of them took 6.3 s on a real app with 4,800 commits, where the
+// whole log read plain takes 0.2 s. The log is read as it comes and matched
+// here, and git is stopped as soon as every path has its commit. The cap
+// counts the repository's commits, newest first, not only those that touch
+// a wanted path.
+// Without pathspecs git does no history simplification, so on a merged
+// history where it would have left a side branch out (the merge took the
+// other side's file whole), the answer here is the newest commit in log
+// order that lists the file: the newer date, which is the honest one.
+// --relative keeps an app below the repository's root on its own paths and
+// leaves out what is outside it; --no-renames lists a moved file under its
+// new name, as a pathspec did.
+// Exported for its tests
+export function lastCommits(dir, paths, deadline) {
   return new Promise((done) => {
     const found = new Map(), want = new Set(paths);
     if (!want.size) return done(found);
-    const git = spawn("git", [...GIT, "-C", dir, "log", "--relative", "--name-only", "--no-merges", `-n${MAX_COMMITS}`,
-      "--format=%x1e%h%x1f%ct%x1f%an%x1f%ae%x1f%B%x1d", "--", ...paths], { stdio: ["ignore", "pipe", "ignore"] });
+    const git = spawn("git", [...GIT, "-C", dir, "log", "--relative", "--name-only", "--no-renames", "--no-merges", `-n${MAX_COMMITS}`,
+      "--format=%x1e%h%x1f%ct%x1f%an%x1f%ae%x1f%B%x1d"], { stdio: ["ignore", "pipe", "ignore"] });
     // Stopped at the deadline: the dates found so far, marked cut short
     const timer = setTimeout(() => { found.cut = true; git.kill(); }, Math.max(0, deadline - Date.now()));
     let buffer = "", finished = false;
@@ -262,7 +276,7 @@ function lastCommits(dir, paths, deadline) {
       const end = record.indexOf("\x1d");
       if (end < 0) return;
       const [commit, ct, author, email, body = ""] = record.slice(0, end).split("\x1f");
-      const files = record.slice(end + 1).split("\n").map((l) => l.trim()).filter((f) => want.has(f));
+      const files = record.slice(end + 1).split("\n").filter((f) => want.has(f));
       if (!files.length) return;
       const entry = { commit, at: Number(ct) * 1000, subject: body.split("\n")[0].trim(), by: whoMade({ author, email, body }), files };
       for (const f of files) { found.set(f, entry); want.delete(f); }
@@ -272,7 +286,7 @@ function lastCommits(dir, paths, deadline) {
       buffer += chunk;
       const records = buffer.split("\x1e");
       buffer = records.pop();
-      for (const r of records) take(r);
+      for (const r of records) { take(r); if (!want.size) break; }
       if (!want.size) finish();
     });
     git.on("error", finish);

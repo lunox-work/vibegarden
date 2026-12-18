@@ -8,6 +8,7 @@
 //   /vibegarden/mend/…  a fallen branch mended: Sign in, Cancel, Try again (mend.mjs)
 //   /vibegarden/signin/… this browser's own sign-in, taken with no click (take.mjs)
 //   /vibegarden/seen    a page the person opened, from the bubble (seen.mjs)
+//   /vibegarden/changes the list of changes: its newest, or ?before=<id>&n= for older ones
 //
 // Dev only, and only to this machine: a request is answered when it comes
 // from a loopback address with a Host of localhost, 127.0.0.1 or [::1], so
@@ -22,7 +23,8 @@
 // the Web one (handleWeb, for the Next route) turn it into a response
 import { createReadStream, watch } from "node:fs";
 import { readFile, realpath, stat } from "node:fs/promises";
-import { extname, join, relative, sep } from "node:path";
+import { extname, join, relative, resolve, sep } from "node:path";
+import { createHash } from "node:crypto";
 import { unheard } from "../source-files.mjs";
 import { Readable, pipeline } from "node:stream";
 import { createGarden } from "../garden.mjs";
@@ -37,7 +39,7 @@ import { createDevTools, DEV_HEADER } from "./dev-tools.mjs";
 import { createLogicHistory } from "../logic-history.mjs";
 import { NO_LOG, createWorkLog } from "../work-log.mjs";
 import { answerNode, answerWeb } from "./parts.mjs";
-import { DEMO_WAYS, addressOf, createVisualHistory } from "../visual-history.mjs";
+import { DEMO_WAYS, createVisualHistory } from "../visual-history.mjs";
 import { createFrameProxy, frameSignin } from "./frame.mjs";
 import { createMend, MEND_HEADER } from "./mend.mjs";
 import { createTake, TAKE_HEADER, TAKE_MAX } from "./take.mjs";
@@ -55,7 +57,16 @@ const TYPES = { ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg"
 // when a page's Edit page opens, never carried by a snapshot
 const PARTS_FILE = /\.parts\.json$/;
 const typeOf = (file) => (PARTS_FILE.test(file) ? "application/json; charset=utf-8" : TYPES[extname(file).toLowerCase()]);
-const HEARTBEAT_MS = 25000;
+// How often every open stream hears from the host, with nothing else to
+// say: the viewer tells a quiet garden from one it has lost touch with
+const BEAT_MS = 5000;
+// What the Dev panel's visual log says of the comparisons made beforehand
+// (the newest changes of Visitor's journey) where the work itself says nothing
+const PREFETCH_WORDS = {
+  going: "Comparing the newest changes of Visitor’s journey.",
+  ended: "The newest changes of Visitor’s journey are looked at. Any other comparison is made when its page is opened.",
+  none: "Nothing under way. A comparison is made when its page is opened.",
+};
 
 import { isLoopbackAddress, isLoopbackHost } from "./forward.mjs";
 export { isLoopbackAddress, isLoopbackHost };
@@ -88,10 +99,21 @@ async function openMedia(out, decision, range) {
 // appLocation lives with the other paths
 export { appLocation } from "../suite-paths.mjs";
 
+// Which app a garden is of, in status.json as `garden`: a fingerprint of the
+// repository's folder and the app's place in it, never the path itself. A
+// command that finds a garden on its port tells its own app's from another's
+// by it (src/cli.mjs)
+export async function gardenId(repo, app = null) {
+  const at = resolve(repo), real = await realpath(at).catch(() => at);
+  return createHash("sha256").update(`${real}\0${app ?? ""}`).digest("hex").slice(0, 16);
+}
+
 
 export function createHost({
-  repo, app = null, out, garden = null, batchMs = 50,
+  repo, app = null, out, garden = null, batchMs = 50, beatMs = BEAT_MS,
   agentOptions = process.env.VIBEGARDEN_AGENTS === "1" ? {} : null, appUrl, preview = false, openSignin = undefined, signinOpens = undefined,
+  // What makes the visual history: another in tests
+  visualHistory = createVisualHistory,
 } = {}) {
   // Its own pictures only of an app on this machine: never in a builder's preview
   const working = devMode() && !preview;
@@ -102,12 +124,13 @@ export function createHost({
   // How each user was got in as, for its lunox tab (signin-report.mjs)
   const signins = tooling ? createSigninLog() : NO_SIGNIN_LOG, followSignins = tooling ? followSaved(signins) : null;
   if (followSignins) garden.subscribe((s) => followSignins(s.graph, garden.pictures ?? new Map()));
-  const visual = !preview && out && garden.historyDone ? createVisualHistory({
+  const visual = !preview && out && garden.historyDone ? visualHistory({
     repo, app, out, history: () => garden.historyDone(),
+    // The history in hand, never waited for: the newest changes before the
+    // whole of it is read ({ changes, full })
+    soFar: () => garden.historySoFar?.() ?? null,
     // A commit inside a merge, on a page's own history alone
     find: (id) => garden.pageHistories?.entry(id) ?? null,
-    // And those of a page whose history the person opened, taken beforehand
-    pageChanges: (path) => garden.pageHistories?.changesOf(path) ?? [],
     // The sign-in the garden's own pictures of that user are taken with
     signin: async (who) => {
       const file = (await savedRoles(repo)).find((s) => s.name === who)?.storageState, at = file && await garden.appAddress?.();
@@ -120,60 +143,82 @@ export function createHost({
     reads: () => garden.state?.settings?.reads ?? [],
     scan: () => garden.state?.scan ?? null,
     push: () => tellCompared(),
-    ready: () => garden.leafed && !garden.picturing, log: logs.visual,
+    // Visitor's pictures are in: the other journeys' may still be taken
+    ready: () => !!garden.firstLeafed,
+    // A journey's pictures are being taken, or are owed (a pass about to
+    // begin, lanes put off while the app isn't answering): the newest
+    // changes but the very newest wait for them, and all of them for the app
+    busy: () => !!(garden.lanesPending ?? garden.picturing), away: () => !!garden.appAway, log: logs.visual,
   }) : null;
-  const tellCompared = () => { for (const s of streams) s.write(`data: ${JSON.stringify({ stage: garden.stage, notice, ...comparing() })}\n\n`); };
-  // The history, in the background: the newest changes beside the tree's
-  // pictures, the rest once it has its leaves (visual-history.mjs), and again
-  // as pages, journeys or the list of changes do. Every change's pages
-  // (visual), and its examples (logic), each from the versions it checks out
-  let indexedGraph = null, indexedHistory = null, indexedKey = null;
-  // Which comparisons the viewer may open (src/viewer/ready.js): those
-  // ready, and whether others are coming, from the index or once it has seen
-  // a history or a tree it hasn't yet; and the logic examples' outcomes, the
-  // same way. null where none can be taken beforehand (no pictures to wait
-  // for): one is then taken as it is opened
+  const tellCompared = () => { for (const s of streams) s.write(`data: ${JSON.stringify({ stage: garden.stage, notice: said(), ...appSaid(), ...comparing() })}\n\n`); };
+  // Which comparisons the viewer may open (src/viewer/ready.js): what the
+  // visual history has looked at so far (the newest changes of Visitor's
+  // journey beforehand, see prefetch below, and whatever a person opened),
+  // and the logic examples' outcomes. A page of a change that isn't among
+  // them hasn't been looked at: it is compared when the person opens it.
+  // null where there is no visual history
   const comparisons = () => {
-    const known = visual && !garden.stuck ? visual.comparisons : null;
+    const known = visual?.comparisons ?? null;
     if (!known) return null;
-    const unseen = garden.history !== indexedHistory || garden.graph !== indexedGraph, examples = logicEnabled() ? logic.outcomes : null;
-    return { ...known, going: known.going || unseen, ...(examples ? { logic: { ...examples, going: examples.going || unseen } } : {}) };
+    const examples = logicEnabled() ? logic.outcomes : null;
+    return { ...known, ...(examples ? { logic: examples } : {}) };
   };
-  // history: how far the index is, for the Dev panel's dot
-  const comparing = () => ({ visual: visual.state, history: visual.indexing, comparisons: comparisons() });
-  const indexTimer = visual ? setInterval(() => {
-    const { graph, history } = garden;
-    if (!(garden.leafed || garden.picturing) || !graph || !history || (graph === indexedGraph && history === indexedHistory)) return;
-    [indexedGraph, indexedHistory] = [graph, history];
-    const pages = graph.nodes.filter((n) => n.type === "page").map((n) => [n.role, n.path, addressOf(graph, n.path, n.role)]);
-    const key = JSON.stringify([graph.roles.map((r) => [r.name, r.kind, r.user]), pages, history.changes.map((c) => [c.id, c.at, c.recipe, Object.keys(c.byPage ?? {})]), garden.state?.settings?.behavior, garden.state?.settings?.reads]);
-    if (key === indexedKey) { tellCompared(); return; }
-    indexedKey = key;
-    // And the logic examples of the same changes
-    visual.index(graph);
-    logic?.index();
-  }, 1500) : null;
-  indexTimer?.unref();
-  if (visual) garden.onSignedIn?.(() => { visual.signedIn().catch(() => {}).then(() => { if (indexedGraph && garden.graph) visual.index(garden.graph); }); });
+  const comparing = () => ({ visual: visual.state, comparisons: comparisons() });
+  if (visual) garden.onSignedIn?.(() => { visual.signedIn().catch(() => {}); });
   const logic = !preview && out && garden.historyDone ? createLogicHistory({
     repo, out, history: () => garden.historyDone(), push: () => tellCompared(),
     context: () => ({ app: garden.state?.scan?.app || app, scenarios: garden.state?.settings?.behavior ?? [] }), log: logs.logic,
   }) : null;
-  // The two logs, each saying why it hasn't begun where that is this host's doing
+  // The logic examples of every change, once the whole history is read and
+  // again whenever the list of changes says something else (its key: the
+  // changes, the settings' examples, the app)
+  let logicSeen = null;
+  if (logic) garden.subscribe(() => {
+    const key = garden.changes?.key ?? null;
+    if (!key || !garden.history || key === logicSeen) return;
+    logicSeen = key;
+    logic.index();
+  });
+  // The two logs, each saying what is true of its work now: the visual
+  // history compares the newest changes of Visitor's journey once Visitor's
+  // pictures are in and nothing else by itself; the logic examples run once
+  // the whole history is read
   const work = () => {
     const [shown, ran] = [logs.visual.view(), logs.logic.view()];
-    const early = !garden.graph ? "Waiting for the tree." : !garden.leafed ? "Waiting for every page to have its picture." : !garden.history ? "Waiting for the history of changes." : null;
-    shown.status = !visual ? "Not in this garden." : early ?? shown.status ?? "About to begin.";
+    const tree = !garden.graph ? "Waiting for the tree." : null;
+    shown.status = !visual ? "Not in this garden." : tree ?? (!garden.firstLeafed ? "Waiting for Visitor’s pictures."
+      : visual.comparisons?.going ? shown.status ?? PREFETCH_WORDS.going
+        : prefetch.asking ? "Waiting for the history of changes."
+          : prefetch.ended ? PREFETCH_WORDS.ended : PREFETCH_WORDS.none);
     ran.status = !logic ? "Not in this garden." : !logicEnabled() ? "No logic examples: the app's .vibegarden settings name none." : logic.unsupported
-      ?? early ?? ran.status ?? "Waiting for the visual history to be done.";
+      ?? tree ?? (!garden.history ? "Waiting for the history of changes." : null) ?? ran.status ?? "About to begin.";
     return { ...(garden.timelineRows ? { garden: garden.timelineRows } : {}), visual: shown, logic: ran };
   };
   const logicEnabled = () => Boolean(logic && garden.state?.settings?.behavior?.length);
   const agents = agentOptions && !preview ? createAgentActions({ repo, app, out, garden, ...agentOptions }) : null;
-  const started = garden.start();
-  started.catch(() => {});
   const streams = new Set();
   let notice = preview ? PREVIEW_NOTICE : null;
+  // Where the app answers now, as its host says (setApp): on every message
+  // of the stream as `app`, so a page left open through a move to another
+  // port shows the new address. Left out while no host has said
+  let appNow = null;
+  const appSaid = () => (appNow ? { app: appNow } : {});
+  // The garden's page when the app couldn't be read: why, and what tries again
+  const pageFailed = () => (garden.failure ? `Vibegarden couldn't read the app: ${garden.failure.replace(/[.\s]+$/, "")}. Save a file in the app or reload this page to try again.` : TEXT.failed[1]);
+  // The line every open page shows in its footer. A start that failed, with
+  // no tree to show, says so there: a page that opened on the shell hears
+  // why nothing grew. It goes when a graph arrives
+  const said = () => (!garden.graph && garden.failure ? pageFailed() : notice);
+  // The line alone, to every open page: it keeps its tree
+  const tell = () => { for (const s of streams) s.write(`data: ${JSON.stringify({ stage: garden.stage, notice: said(), ...appSaid() })}\n\n`); };
+  // The garden is asked to start and never waited for: the page and the
+  // stream answer at once (page, hello). A start that fails is said on
+  // every open stream
+  let watched = null;
+  const begin = () => {
+    const run = garden.start();
+    if (run !== watched) { watched = run; Promise.resolve(run).catch(() => { if (!closed) tell(); }); }
+  };
 
   // File events arrive in bursts (a save, a checkout): passed on together
   let batch = new Set(), timer = null;
@@ -195,20 +240,64 @@ export function createHost({
     return Promise.race([first, garden.start()]).finally(unsubscribe);
   }
 
-  let traffic = null, trafficWatcher = null, closed = false;
+  // The first graph, whenever it comes: a start that failed is not tried
+  // again from here
+  const graphArrives = () => (garden.graph ? Promise.resolve(garden.graph) : new Promise((done) => {
+    let off = null;
+    off = garden.subscribe((snapshot) => { if (snapshot.graph) { off?.(); done(snapshot.graph); } });
+    if (garden.graph) off?.();
+  }));
+
+  // The measured traffic is read once the tree says which app it is of. No
+  // page waits for it: one drawn before it was read gets it on the stream
+  let traffic = null, trafficWatcher = null, closed = false, closing = null;
+  // Before and after for the newest changes of Visitor's journey, made
+  // beforehand: asked for when Visitor's pictures are in, and again whenever
+  // the list of changes says something else after that (its key). The host
+  // hands over the whole history in hand and the journey; the visual history
+  // alone picks which few it compares, one at a time, and always ends.
+  // seen: the key last asked with, null while Visitor's pictures aren't in
+  const prefetch = { seen: null, asking: 0, ended: false };
+  async function prefetchNow(key) {
+    let h = garden.historySoFar?.() ?? null;
+    if (!h) {
+      prefetch.asking++;
+      // What the read gives is the whole history. One that couldn't be read
+      // (null): nothing to compare beforehand
+      try {
+        const whole = await garden.historyDone();
+        h = garden.historySoFar?.() ?? (whole?.changes ? { changes: whole.changes, full: true } : null);
+      } catch { h = null; } finally { prefetch.asking--; }
+    }
+    // Overtaken meanwhile: a newer list asks by itself, a reset starts over
+    if (closed || key !== prefetch.seen || !h?.changes || !garden.graph) return;
+    try { await visual.prefetch?.({ graph: garden.graph, changes: h.changes, role: "guest", full: !!h.full }); } catch { return; }
+    if (key === prefetch.seen) prefetch.ended = true;
+  }
+  function prefetchDue() {
+    if (!visual || closed) return;
+    if (!garden.graph || !garden.firstLeafed) { prefetch.seen = null; prefetch.ended = false; return; }
+    const key = garden.changes?.key ?? "";
+    if (key === prefetch.seen) return;
+    prefetch.seen = key;
+    prefetch.ended = false;
+    prefetchNow(key);
+  }
+  if (visual) garden.subscribe(prefetchDue);
+  begin();
   const trafficReady = out ? (async () => {
-    await firstGraph();
+    await graphArrives();
     const file = await trafficPath(out, repo, garden.state.scan?.app ?? app);
     if (closed) return;
     trafficWatcher = watchTraffic(file, (summary) => {
       traffic = summary;
-      for (const stream of streams) stream.write(`data: ${JSON.stringify({ stage: garden.stage, notice, traffic })}\n\n`);
+      for (const stream of streams) stream.write(`data: ${JSON.stringify({ stage: garden.stage, notice: said(), traffic })}\n\n`);
     });
     await trafficWatcher.ready;
   })().catch(() => {}) : Promise.resolve();
   // Working on Vibegarden itself (dev.mjs): pages carry the viewer code's
   // fingerprint, and a save that changes it tells every open page
-  const dev = working ? watchViewer((id) => { for (const s of streams) s.write(`data: ${JSON.stringify({ stage: garden.stage, notice, dev: id })}\n\n`); }) : null;
+  const dev = working ? watchViewer((id) => { for (const s of streams) s.write(`data: ${JSON.stringify({ stage: garden.stage, notice: said(), dev: id })}\n\n`); }) : null;
   // And the Dev panel: its actions (dev-tools.mjs), with every snapshot
   // carrying when each stage began and ended
   // The token too: a restarted host (the lab after an engine edit) has a new
@@ -242,10 +331,15 @@ export function createHost({
   const devTools = tooling && out ? createDevTools({ garden, out, work, app: appProfile, forgetSignins: forget, clearHistoryWith: async (clear) => {
     const pages = () => (visual ? visual.clearWith(clear) : clear());
     try { return await (logic ? logic.clearWith(pages) : pages()); } finally {
-      // The index starts over on the garden that grows next: the same
-      // changes as before are to be taken all the same
-      indexedGraph = indexedHistory = indexedKey = null;
+      // The logic examples start over on the garden that grows next: the
+      // same changes as before are to be run all the same
+      logicSeen = null;
       for (const log of Object.values(logs)) { log.clear(); log.say(null); }
+      // And the newest changes are compared again, from nothing: now where
+      // the tree stands (a reset of the history alone), else once it has grown
+      prefetch.seen = null;
+      prefetch.ended = false;
+      prefetchDue();
     }
   } }) : null;
   // The live frame's proxy (frame.mjs), started the first time a page asks
@@ -282,7 +376,7 @@ export function createHost({
   const PARTS_MAX = 2 * 1024 * 1024, MEND_MAX = 16 * 1024;
   // A fallen branch mended from the garden (mend.mjs): never in a
   // builder's preview, which has no window to open on this machine
-  const mend = preview ? null : createMend({ repo, garden, openSignin, push: () => { for (const s of streams) s.write(`data: ${JSON.stringify({ stage: garden.stage, notice, mend: mend.state })}\n\n`); }, log: signins });
+  const mend = preview ? null : createMend({ repo, garden, openSignin, push: () => { for (const s of streams) s.write(`data: ${JSON.stringify({ stage: garden.stage, notice: said(), mend: mend.state })}\n\n`); }, log: signins });
   // This browser's own sign-in (take.mjs): never in a builder's preview,
   // whose visitors aren't the person at this machine
   const take = preview || process.env.VIBEGARDEN_BORROW === "0" ? null : createTake({ repo, garden, opens: signinOpens, log: signins });
@@ -308,12 +402,30 @@ export function createHost({
     if (text === undefined) graphText.set(graph, (text = JSON.stringify(graph)));
     return text;
   };
+  // The list of changes (garden.changes) goes the same way: on a stream as
+  // it opens, and again only under a key that stream hasn't had
+  const changesFor = (sent) => {
+    const changes = garden.changes ?? null;
+    if (!changes || (sent && sent.changes === changes.key)) return {};
+    if (sent) sent.changes = changes.key;
+    return { changes };
+  };
   const eventOf = (s, sent = null) => {
-    const rest = JSON.stringify({ seq: s.seq, stage: s.stage, notice, picturing: s.picturing ?? null, ...(traffic ? { traffic } : {}), ...(dev ? { dev: dev.id } : {}), ...(mend?.state ? { mend: mend.state } : {}), ...(visual ? comparing() : {}), ...tokens(), ...timings() });
-    if (sent && sent.has && sent.graph === s.graph) return `data: ${rest}\n\n`;
+    const rest = JSON.stringify({ seq: s.seq, stage: s.stage, notice: said(), ...appSaid(), picturing: s.picturing ?? null, ...changesFor(sent), ...(traffic ? { traffic } : {}), ...(dev ? { dev: dev.id } : {}), ...(mend?.state ? { mend: mend.state } : {}), ...(visual ? comparing() : {}), ...tokens(), ...timings() });
+    // No graph yet (a start that failed says so with none): the line alone
+    if (!s.graph || (sent && sent.has && sent.graph === s.graph)) return `data: ${rest}\n\n`;
     if (sent) { sent.has = true; sent.graph = s.graph; }
     return `data: {"graph":${textOf(s.graph)},${rest.slice(1)}\n\n`;
   };
+  // A stream's first message, written as it opens. The garden's own first
+  // snapshot comes only with a graph (subscribe), and a page drawn from the
+  // shell is waiting to hear what the garden is doing: the stage, the
+  // notice, and what a page left open through a restart needs anew
+  const hello = (sent = null) => `data: ${JSON.stringify({ stage: garden.stage ?? null, notice: said(), ...appSaid(), ...changesFor(sent), ...(traffic ? { traffic } : {}), ...(dev ? { dev: dev.id } : {}), ...tokens(), ...timings() })}\n\n`;
+  // And every beatMs after, so a stream with nothing to say isn't taken for
+  // one that has gone
+  let beats = 0;
+  const beatOf = () => `data: ${JSON.stringify({ stage: garden.stage ?? null, notice: said(), beat: ++beats })}\n\n`;
 
   function route({ method, path, host, address }) {
     if (path !== BASE && !path.startsWith(BASE + "/")) return null;
@@ -326,6 +438,7 @@ export function createHost({
     if (devAction) return { type: "dev", action: devAction, method };
     if (logic && rest === "/logic") return method === "POST" ? { type: "logic" } : { type: "not-allowed" };
     if (garden.pageHistories && rest === "/history") return method === "GET" ? { type: "history" } : { type: "not-allowed" };
+    if (garden.changesPage && rest === "/changes") return method === "GET" ? { type: "changes" } : { type: "not-allowed" };
     if (visual && rest === "/visual") return method === "POST" ? { type: "visual" } : { type: "not-allowed" };
     if (rest === "/parts" && frames) return method === "POST" ? { type: "parts" } : { type: "not-allowed" };
     const mendAction = mend && /^\/mend\/(signin|demo|retry|cancel)$/.exec(rest)?.[1];
@@ -356,8 +469,21 @@ export function createHost({
     if (!at) return null;
     try { const u = new URL(at); return u.port || (u.protocol === "https:" ? "443" : "80"); } catch { return null; }
   };
-  const page = async () => renderHtml((await Promise.all([firstGraph(), trafficReady]))[0], {
-    traffic, live: { events: `${BASE}/events`, media: `${BASE}/media/`, ...(garden.pageHistories ? { history: `${BASE}/history` } : {}), ...(logic ? { logic: { url: `${BASE}/logic`, ...(logicEnabled() ? { token: logic.token } : {}) } } : {}), ...(visual ? { visual: { url: `${BASE}/visual`, token: visual.token, comparisons: comparisons() } } : {}), ...(frames ? { frame: `${BASE}/frame`, parts: `${BASE}/parts` } : {}), ...(agents ? { agents: { url: `${BASE}/agent`, token: agents.token } } : {}), ...(mend ? { mend: { url: `${BASE}/mend/`, token: mend.token, header: MEND_HEADER } } : {}), ...(take ? { take: { url: `${BASE}/signin/`, token: take.token, header: TAKE_HEADER, appPort: await appPort() } } : {}), ...(dev ? { dev: dev.id } : {}), ...(devTools ? { devTools: { url: `${BASE}/dev/`, token: devTools.token, header: DEV_HEADER } } : {}) },
+  // The graph a page is drawn from, at once: the garden's, else its shell
+  // (the app's name, Visitor, no pages) while the code is read, and the
+  // stream brings the tree. A start known to have failed is tried again and
+  // waited for, so the page says why when it fails again. Only a garden
+  // with no shell waits for its first graph
+  function pageGraph() {
+    if (garden.graph) return garden.graph;
+    if (garden.failure) return firstGraph();
+    const { shell } = garden;
+    if (!shell) return firstGraph();
+    begin();
+    return shell;
+  }
+  const page = async () => renderHtml(await pageGraph(), {
+    traffic, live: { events: `${BASE}/events`, media: `${BASE}/media/`, ...appSaid(), ...(garden.pageHistories ? { history: `${BASE}/history` } : {}), ...(garden.changes ? { changes: garden.changes } : {}), ...(garden.changesPage ? { changesUrl: `${BASE}/changes` } : {}), ...(logic ? { logic: { url: `${BASE}/logic`, ...(logicEnabled() ? { token: logic.token } : {}) } } : {}), ...(visual ? { visual: { url: `${BASE}/visual`, token: visual.token, comparisons: comparisons() } } : {}), ...(frames ? { frame: `${BASE}/frame`, parts: `${BASE}/parts` } : {}), ...(agents ? { agents: { url: `${BASE}/agent`, token: agents.token } } : {}), ...(mend ? { mend: { url: `${BASE}/mend/`, token: mend.token, header: MEND_HEADER } } : {}), ...(take ? { take: { url: `${BASE}/signin/`, token: take.token, header: TAKE_HEADER, appPort: await appPort() } } : {}), ...(dev ? { dev: dev.id } : {}), ...(devTools ? { devTools: { url: `${BASE}/dev/`, token: devTools.token, header: DEV_HEADER } } : {}) },
   });
   // Answers at once, even while the garden is still growing
   // While a sign-in is wanted, where the bubble hands this browser's over:
@@ -367,16 +493,17 @@ export function createHost({
     const aim = take ? garden.borrowAim?.() : null;
     const also = take ? (garden.graph?.roles ?? []).filter((r) => r.borrowed && r.name !== aim?.who && garden.borrowAim?.(r.name)).map((r) => r.name) : [];
     const offer = (aim || also.length) && !(await borrowOff(repo).catch(() => false)) ? { url: `${BASE}/signin/`, header: TAKE_HEADER, token: take.token, ...(also.length ? { also } : {}) } : null;
-    return JSON.stringify(status({ graph: garden.graph, stage: garden.stage, signin: aim?.who ?? null, take: offer, seen: seen ? { url: `${BASE}/seen`, header: SEEN_HEADER, token: seen.token } : null }));
+    // Which app this garden is of (gardenId): never in a builder's preview,
+    // where no command on this machine asks
+    const of = preview ? {} : { garden: await (id ??= gardenId(repo, app)) };
+    return JSON.stringify({ ...status({ graph: garden.graph, stage: garden.stage, signin: aim?.who ?? null, take: offer, seen: seen ? { url: `${BASE}/seen`, header: SEEN_HEADER, token: seen.token } : null }), ...of });
   };
+  let id = null;
   const readBubble = () => readFile(new URL("../viewer/bubble.js", import.meta.url), "utf8").then((code) => code.replace("__VIBEGARDEN_FONT__", fontUrl()));
   const bubbleBody = () => (dev ? readBubble() : (bubbleScript ??= readBubble()));
   let bubbleScript = null;
   const agentHeaders = { "referrer-policy": "no-referrer", "x-content-type-options": "nosniff" };
   const TEXT = { failed: [500, "Vibegarden couldn't read the app."], refused: [403, "Vibegarden answers only on this machine, at localhost."], "not-allowed": [405, "Vibegarden only shows the garden here."], missing: [404, "Not found."] };
-
-  // The garden's page when the app couldn't be read: why, and what tries again
-  const pageFailed = () => (garden.failure ? `Vibegarden couldn't read the app: ${garden.failure.replace(/[.\s]+$/, "")}. Save a file in the app or reload this page to try again.` : TEXT.failed[1]);
 
   // A page of the garden, or the bubble on one of the app's, was asked for
   // at this address: the app answers there, so its pictures can be taken.
@@ -387,6 +514,19 @@ export function createHost({
 
   // One page's history (page-history.mjs), asked for when the page is opened
   const historyBody = async (url) => JSON.stringify(await garden.pageHistories.page(url.searchParams.get("path") ?? ""));
+  // The list of changes (garden.changes). Asked for as a whole: what the
+  // stream sends, and a read that failed starts again. With ?before=<id>: the
+  // changes older than that one, n at a time (1 to 100), or 404 for an id
+  // the garden doesn't know. Never waits for the history
+  function changesBody(url) {
+    const before = url.searchParams.get("before");
+    if (before === null) {
+      if (garden.changes?.failed) garden.changesAgain?.();
+      return { status: 200, body: JSON.stringify(garden.changes ?? { key: null, list: [], more: false, reading: false, failed: null }) };
+    }
+    const page = garden.changesPage({ before, n: url.searchParams.get("n") ?? undefined });
+    return page ? { status: 200, body: JSON.stringify(page) } : { status: 404, body: "{}" };
+  }
 
   // Node's http: Vite's dev server, the proxy. Returns false when the path
   // isn't Vibegarden's, so the request goes on to the app
@@ -415,6 +555,11 @@ export function createHost({
     }
     if (decision.type === "history") {
       historyBody(url).then((body) => send(200, "application/json; charset=utf-8", body), () => send(500, "application/json; charset=utf-8", "{}"));
+      return true;
+    }
+    if (decision.type === "changes") {
+      try { const { status, body } = changesBody(url); send(status, "application/json; charset=utf-8", body); }
+      catch { send(500, "application/json; charset=utf-8", "{}"); }
       return true;
     }
     if (decision.type === "dev") {
@@ -476,8 +621,9 @@ export function createHost({
     res.writeHead(200, { "content-type": type, "cache-control": "no-store", connection: "keep-alive", "x-accel-buffering": "no" });
     res.write("retry: 2000\n\n");
     const sent = {};
+    if (!garden.graph) res.write(hello(sent));
     const off = garden.subscribe((snapshot) => res.write(eventOf(snapshot, sent)));
-    const beat = setInterval(() => res.write(": still here\n\n"), HEARTBEAT_MS);
+    const beat = setInterval(() => res.write(beatOf()), beatMs);
     const stream = {
       write: (text) => res.write(text),
       close: () => { off(); clearInterval(beat); streams.delete(stream); res.end(); },
@@ -513,6 +659,11 @@ export function createHost({
     if (decision.type === "history") {
       const body = await historyBody(url).catch(() => null);
       return new Response(head ? null : body ?? "{}", { status: body ? 200 : 500, headers: headers("application/json; charset=utf-8") });
+    }
+    if (decision.type === "changes") {
+      let answer;
+      try { answer = changesBody(url); } catch { answer = { status: 500, body: "{}" }; }
+      return new Response(head ? null : answer.body, { status: answer.status, headers: headers("application/json; charset=utf-8") });
     }
     if (decision.type === "dev") {
       const { status, body } = await devTools.respond({ method: request.method, action: decision.action, header: (name) => request.headers.get(name) }).catch((error) => ({ status: 500, body: { ok: false, message: error.message } }));
@@ -570,8 +721,9 @@ export function createHost({
         const write = (text) => controller.enqueue(encoder.encode(text));
         write("retry: 2000\n\n");
         const sent = {};
+        if (!garden.graph) write(hello(sent));
         const off = garden.subscribe((snapshot) => write(eventOf(snapshot, sent)));
-        const beat = setInterval(() => write(": still here\n\n"), HEARTBEAT_MS);
+        const beat = setInterval(() => write(beatOf()), beatMs);
         const close = () => { cleanup(); controller.close(); };
         const stream = { write, close };
         cleanup = () => {
@@ -607,9 +759,23 @@ export function createHost({
       if (text === notice) return;
       notice = text;
       // No graph: the page keeps its tree and changes only the line
-      for (const s of streams) s.write(`data: ${JSON.stringify({ stage: garden.stage, notice })}\n\n`);
+      tell();
     },
+    // Where the app answers now (an origin), said by a host that knows: the
+    // proxy as it starts and each time it follows the app to another port,
+    // the Vite plugin once its server listens. Every open page hears it
+    setApp(origin) {
+      origin = origin ? String(origin) : null;
+      if (origin === appNow) return;
+      appNow = origin;
+      tell();
+    },
+    // Everything is told to stop at once; the promise settles when the work
+    // in flight has ended (the history's read, a comparison's old versions
+    // and their worktrees, a copy of the app), so a command that exits after
+    // it leaves nothing behind. Never rejects
     close() {
+      if (closing) return closing;
       closed = true;
       trafficWatcher?.close();
       dev?.close();
@@ -617,11 +783,9 @@ export function createHost({
       watcher?.close();
       for (const stream of streams) stream.close();
       agents?.close();
-      clearInterval(indexTimer);
-      visual?.close();
-      logic?.close();
+      const ended = [() => visual?.close(), () => logic?.close?.(), () => garden.close()].map((end) => { try { return Promise.resolve(end()); } catch (error) { return Promise.reject(error); } });
       frames?.close();
-      garden.close();
+      return (closing = Promise.allSettled(ended).then(() => {}));
     },
   };
 }

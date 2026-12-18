@@ -5,7 +5,7 @@ import { join, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { randomBytes } from "node:crypto";
-import { comparisonVersions, withChangeTree } from "./change-copy.mjs";
+import { NO_APP_FOLDER, NO_FILES, comparisonVersions, withChangeTree } from "./change-copy.mjs";
 import { logicExamples, matchesLogic } from "./logic-config.mjs";
 import { logicKey, logicStore } from "./logic-store.mjs";
 import { stableJson } from "./archive.mjs";
@@ -160,7 +160,7 @@ export function createLogicHistory({ repo, out, context, history, log = NO_LOG, 
       const missed = results.filter((r) => !ready(r)).length;
       row.done([`${examples.length - had} run`, had && `${had} kept from before`, missed && `${missed} with no answer`].filter(Boolean).join(" · "), missed ? "warn" : null);
     } catch (error) {
-      const reason = ["This revision is unavailable.", "This revision has no app folder.", "A saved file is missing.", "A saved file could not be verified.", "A saved file could not be restored.", "A saved file points outside its original folder."].includes(error.message)
+      const reason = [NO_FILES, NO_APP_FOLDER, "A saved file is missing.", "A saved file could not be verified.", "A saved file could not be restored.", "A saved file points outside its original folder."].includes(error.message)
         ? error.message : "This version couldn't be prepared for the example.";
       // The page is told it couldn't be prepared; the Dev panel, why
       if (!signal.aborted && reason !== error.message) row.done(`${reason} ${String(error?.message ?? error).split("\n")[0]}`, "warn");

@@ -5,11 +5,12 @@
 // Spec: docs/specs/2026-12-16-named-changes-design.md
 import { withChangeTree } from "./change-copy.mjs";
 import { readRoutes } from "./routes/index.mjs";
+import { segmentShape } from "./routes/paths.mjs";
 import { isSource } from "./source-files.mjs";
 
 // An address by its shape: a parameter renamed (/blog/:id to /blog/:slug)
 // leaves the page where it was
-export const shapeOf = (path) => path.split("/").map((part) => (part.startsWith(":") ? (part.endsWith("*") ? ":*" : ":") : part)).join("/");
+export const shapeOf = (path) => path.split("/").map(segmentShape).join("/");
 
 const MADE_OF = /(?:^|\/)package\.json$|\.(?:html?|vue|svelte|astro|mdx)$/i;
 // paths: null where they can't be told (guessed from the code, or not every

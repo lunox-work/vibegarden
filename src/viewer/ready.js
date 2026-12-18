@@ -1,13 +1,64 @@
-// ---------- What has come in: nothing opens onto a page still on its way ---------------------------
-// The garden says which changed pages it has before and after
-// (LIVE.visual.comparisons, then `comparisons` on the stream; src/visual-history.mjs)
-// and which pages of the tree wait for their first picture (page.coming;
-// src/garden.mjs). Until then their place is kept by a grey shape with no
-// name and nothing to click. The history comes in from the newest change back
-// (docs/specs/2026-12-16-loaded-only-design.md)
+// ---------- What has come in: the app's changes, and what the host says of each ------------------
+// The changes arrive on their own channel (LIVE.changes, then `changes` on the
+// stream; src/garden.mjs): the newest few at once, older ones in pages as the
+// list is read back (changes.js). They are held here by id, and a change once
+// listed stays until the garden says the history no longer has it. A saved
+// garden carries the whole list on its graph.
+// The garden also says which changed pages it has before and after
+// (LIVE.visual.comparisons, then `comparisons` on the stream;
+// src/visual-history.mjs). One it hasn't looked at is a button all the same:
+// the comparison is made when it is opened
+// rows: newest first. head: the ids of the newest, as the garden last sent
+// them. tail: the oldest in hand, where the next page is asked from. stale:
+// the older rows are from before the head moved, and are to be read again
+const changesHeld = { rows: [], head: [], tail: null, key: null, more: false, reading: false, failed: null, stale: false };
+const allChanges = () => changesHeld.rows;
+// Newest first, the garden's own order where two are of the same moment
+const newestFirst = (rows) => [...rows].sort((a, b) => (Date.parse(b.at) || 0) - (Date.parse(a.at) || 0));
+// A whole list: a saved garden's graph, the page's first frame
+function changesReplace({ list = [], key = null, more = false, reading = false, failed = null }) {
+  Object.assign(changesHeld, { rows: [...list], head: list.map((c) => c.id), tail: list.at(-1)?.id ?? null, key, more: !!more, reading: !!reading, failed: failed ?? null, stale: false });
+}
+// A graph that carries its changes: they are the list
+function changesFromGraph(g) {
+  if (Array.isArray(g?.changes)) changesReplace({ list: g.changes, reading: !!g.readingChanges });
+}
+// The newest again. Each takes the place of the row with its id, a new one is
+// added, and every other row in hand stays. Returns how many rows are not of
+// this head: older pages, and any the history has lost, which only reading
+// those pages again can tell apart
+function changesMerge({ list, key = null, more = false, reading = false, failed = null }) {
+  const ids = new Set(list.map((c) => c.id));
+  // Read, and there is no history: nothing to keep
+  const kept = !list.length && !reading && !failed ? [] : changesHeld.rows.filter((c) => !ids.has(c.id));
+  Object.assign(changesHeld, {
+    rows: kept.length ? newestFirst([...list, ...kept]) : [...list], head: list.length ? list.map((c) => c.id) : changesHeld.head,
+    tail: kept.length ? changesHeld.tail : list.at(-1)?.id ?? null, key, more: kept.length ? changesHeld.more && !!more : !!more, reading: !!reading, failed: failed ?? null, stale: kept.length > 0,
+  });
+  return kept.length;
+}
+// A page of older ones, after those in hand
+function changesAdd({ list = [], more = false }) {
+  const ids = new Set(list.map((c) => c.id));
+  changesHeld.rows = newestFirst([...changesHeld.rows.filter((c) => !ids.has(c.id)), ...list]);
+  changesHeld.tail = list.at(-1)?.id ?? changesHeld.tail;
+  changesHeld.more = !!more && list.length > 0;
+}
+// The older pages read again under a new head: the rows that are in neither
+// go now, and not before
+function changesSwap(older, more) {
+  const head = new Set(changesHeld.head), ids = new Set(older.map((c) => c.id));
+  changesHeld.rows = newestFirst([...changesHeld.rows.filter((c) => head.has(c.id) && !ids.has(c.id)), ...older]);
+  Object.assign(changesHeld, { tail: older.at(-1)?.id ?? changesHeld.head.at(-1) ?? null, more: !!more, stale: false });
+}
+// A fresh run (clearChanges, changes.js): none, and being read again
+function changesEmpty() {
+  Object.assign(changesHeld, { rows: [], head: [], tail: null, key: null, more: false, reading: true, failed: null, stale: false });
+}
+if (LIVE?.changes) changesReplace(LIVE.changes);
+else changesReplace({ list: graph.changes ?? [], reading: !!graph.readingChanges });
+
 let compared = LIVE?.visual?.comparisons ?? null, comparedText = JSON.stringify(compared);
-// A page of the tree whose picture is on its way
-const arriving = (n) => !!n?.page.coming;
 
 // A page a change touched with nothing to outline has no before and after
 // ("same", "unsure": alike in src/visual-history.mjs). Where it looks alike in
@@ -25,41 +76,61 @@ function changedNode(c, path) {
 // "new" or "gone": the page came or went with the change (src/change-routes.mjs)
 const changedKind = (c, path) => { const [name] = journeysSaying(c, path, KINDS); return name ? compared.pages[c.id][name][path] : null; };
 // A page that is in no tree today, as the page view holds one: it is in the
-// version of the app that had it, and opens from Changes alone
+// version of the app that had it, and opens from Changes alone. Where the host
+// hasn't looked at it yet, it opens in the open journey and the host works out
+// whether the change brought it or took it away
+const unseenPage = (c, path) => !!LIVE?.visual && !journeysSaying(c, path, ["none", ...ALIKE]).length;
 function removedPage(c, path) {
-  const [name] = journeysSaying(c, path, ["ready", "rule", "signin", ...KINDS]);
-  return name && !pageForChange(path) ? { id: `removed:${name}:${path}`, type: "page", role: name, path, label: path, status: "source-only", evidence: [], removed: true } : null;
+  if (!path || pageForChange(path)) return null;
+  const [name = unseenPage(c, path) ? role : null] = journeysSaying(c, path, ["ready", "rule", "signin", ...KINDS]);
+  return name ? { id: `removed:${name}:${path}`, type: "page", role: name, path, label: path, status: "source-only", evidence: [], removed: true } : null;
 }
-// A changed page in the list: "open", a button; "coming"; "same", "unsure"
-// and "none" (a version of it can't be opened), left out; "gone", no longer a
-// page of the app, named and no button, unless the change brought it or took
-// it away: the version that had it opens. With no comparisons taken beforehand
-// (a saved garden, a host that can't) every page is a button, taken as it is
-// opened
+// A changed page in the list: "open", a button; "same" and "unsure", left
+// out; "none" (a version of it can't be opened), its name and no button;
+// "gone", no longer a page of the app, named and no button in a saved garden.
+// With a host every page it hasn't settled is a button, and the comparison is
+// made as it is opened
 function changedPageState(c, path) {
+  if (wholeWhy(c)) return "none";
   const n = changedNode(c, path);
   if (!n) return removedPage(c, path) ? "open" : journeysSaying(c, path, ["none", ...ALIKE]).length ? "none" : "gone";
   if (!LIVE?.visual || !compared) return "open";
   return comparedState(c, n.role, path);
 }
-// Where the host has one journey's page of a change. A button only once both
-// versions are in and outlined: never one that would open on "Opening both
-// versions…" or an install. One it hasn't settled is on its way while the
-// index runs, and has nothing to open once it has stopped. A commit inside a
-// merge is taken for the pages whose History was opened (src/visual-history.mjs)
+// Where the host has one journey's page of a change: what it found, and a
+// button where it hasn't looked yet
 function comparedState(c, who, path) {
+  if (wholeWhy(c)) return "none";
   const at = compared.pages[c.id]?.[who]?.[path];
-  if (at) return at === "none" || ALIKE.includes(at) ? at : "open";
-  const planned = graph.changes?.some((x) => x.id === c.id) || (historyShown?.path === path && historyShown.data.changes.some((x) => x.id === c.id));
-  return compared.going && planned ? "coming" : "none";
+  return at === "none" || ALIKE.includes(at) ? at : "open";
 }
-// A change on the open page's History: "open", "coming", or null, nothing to
-// open (no visible change, or a version that can't be opened)
+// Why a change has no before and after for anyone: its version of the app
+// can't be opened (no way to start it, packages that don't install), which is
+// true of every journey and every page of it. The host says so once for the
+// change (comparisons.whole[id], a sentence or { why }); a host that doesn't
+// has none
+function wholeWhy(c) {
+  if (!LIVE?.visual) return null;
+  const said = compared?.whole?.[c.id];
+  const why = typeof said === "string" ? said : said?.why ?? said?.reason;
+  return typeof why === "string" && why ? why : null;
+}
+// The pages of a change that a comparison is known to exist for, in the
+// journey each opens in: only these have a picture to press in the list
+const comparedPages = (c) => openPages(c).filter((path) => { const n = changedNode(c, path) ?? removedPage(c, path); return !!n && ["ready", "rule", ...KINDS].includes(compared?.pages[c.id]?.[n.role]?.[path]); });
+// Why a page of a change has no before and after, where the host says
+function noneWhy(c, path) {
+  const whole = wholeWhy(c);
+  if (whole) return whole;
+  const why = compared?.why?.[c.id] ?? {};
+  return [role, ...Object.keys(why)].map((name) => why[name]?.[path]).find(Boolean) ?? null;
+}
+// A change on the open page's History: "open", or null, nothing to open (no
+// visible change, or a version that can't be opened)
 function storyState(c) {
   const target = replay?.target;
   if (!LIVE?.visual || !compared || !target) return "open";
-  const state = comparedState(c, target.role, target.path);
-  return state === "open" || state === "coming" ? state : null;
+  return comparedState(c, target.role, target.path) === "open" ? "open" : null;
 }
 // One that looks alike and follows another rule: a button too, though today's
 // picture says nothing of the change
@@ -67,59 +138,27 @@ const ruledPage = (c, path) => { const n = changedNode(c, path); return !!n && c
 // The rules a change made another, read from the code (src/change-rules.mjs)
 const changedRules = (c) => compared?.rules?.[c.id] ?? [];
 // How the behaviour examples it matches came out: "open" where one comes out
-// otherwise after it, "coming", or null, nothing to show
+// otherwise after it, or null, nothing to show
 function changedLogic(c) {
   if (!hasLogic(c)) return null;
   const known = compared?.logic;
   if (!known) return "open";
-  const states = c.logic.map((item) => known.states[item.key]);
-  return states.includes("changed") ? "open" : known.going && states.includes(undefined) ? "coming" : null;
+  return c.logic.some((item) => known.states[item.key] === "changed") ? "open" : null;
 }
-// A change has something to show in what people see, in what the app does or
-// in a rule it follows:
-// "open", "coming" while it still may, or null, and then it isn't listed
-function changeState(c) {
-  const states = [changedLogic(c), changedRules(c).length ? "open" : null, ...changedPages(c).map((path) => changedPageState(c, path))];
-  return states.includes("open") ? "open" : states.includes("coming") ? "coming" : null;
-}
-// Nothing of it to open yet. One the person is reading stays
-const changeComing = (c) => c.id !== changeOpen && changeState(c) === "coming";
-// Its pages with no visible change, and those to name
+// Its pages with no visible change, those to name, and those with no before
+// and after
 const alikePages = (c) => changedPages(c).filter((path) => ALIKE.includes(changedPageState(c, path)));
-const shownPages = (c) => changedPages(c).filter((path) => !["none", ...ALIKE].includes(changedPageState(c, path)));
+const shownPages = (c) => changedPages(c).filter((path) => !ALIKE.includes(changedPageState(c, path)));
+const nonePages = (c) => changedPages(c).filter((path) => changedPageState(c, path) === "none");
 const unsurePages = (c) => changedPages(c).some((path) => changedPageState(c, path) === "unsure");
 // Its pages that lead somewhere, for the message and the picture
 const openPages = (c) => changedPages(c).filter((path) => changedPageState(c, path) === "open");
 
-// The changes to draw, newest first: back to the first few still on their
-// way. older: whether more are coming before them
-const COMING_ROWS = 3;
-function changesSoFar(list) {
-  let coming = 0;
-  const end = list.findIndex((c) => changeComing(c) && ++coming > COMING_ROWS);
-  const rows = end < 0 ? list : list.slice(0, end);
-  return { rows, older: end >= 0 || awaitsChanges() || (rows.length > 0 && changeComing(rows.at(-1))) };
-}
 function comparedReceive(next) {
   const text = JSON.stringify(next ?? null);
-  if (text !== comparedText) {
-    [compared, comparedText] = [next ?? null, text];
-    renderChanges({ fly: false });
-    changedChipsAgain();
-    if (mode === "replay" && historyShown) drawHistory(false, { follow: false });
-  }
-  if (next?.going) wantChangesShown();
-}
-
-// ---- The grey shapes ----
-const comingBar = (cls, width) => { const bar = el("span", `coming ${cls}`); if (width) bar.style.width = width; return bar; };
-// A change on its way: its side of the chat, and no words of it
-function comingRow(id, prompt) {
-  const li = el("li", "change-coming"), card = el("div", "change-card"), h = hash(id);
-  if (!id.startsWith("coming:")) li.dataset.id = id;
-  li.setAttribute("aria-hidden", "true");
-  card.append(comingBar("coming-line", `${72 + (h % 24)}%`), comingBar("coming-line", `${38 + (h % 28)}%`), comingBar("coming-chip", `${84 + (h % 46)}px`));
-  if (prompt) li.append(comingBar("coming-words", `${48 + (h % 34)}%`));
-  li.append(card);
-  return li;
+  if (text === comparedText) return;
+  [compared, comparedText] = [next ?? null, text];
+  renderChanges({ fly: false, place: false });
+  changedChipsAgain();
+  if (mode === "replay" && historyShown) drawHistory(false, { follow: false });
 }

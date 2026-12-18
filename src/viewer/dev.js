@@ -61,7 +61,6 @@ const dev = {
   run: null, waiting: false, // the timeline's run; a new run blanks the tree until its first graph
   timeline: null, got: 0, // from the last snapshot, and when it came (performance.now)
   state: null, busy: null, note: "", // the output folder, an action under way, and its answer
-  indexing: false, // the visual history is under way
   work: null, workPrint: null, workGot: 0, asking: false, // what each step did, as last drawn, when it came, and a question for it out
   app: null, appPrint: null, askingApp: false, // the app and its users, for lunox, asked for while it is shown
   tab: "tree", opened: new Map(), // the tab shown, and the rows opened or closed by hand
@@ -93,7 +92,6 @@ async function devFetch(action, method = "POST") {
 // Each snapshot's timeline; a new run blanks the tree
 function devReceive(snapshot) {
   if (!LIVE?.devTools) return;
-  if (Object.hasOwn(snapshot, "history")) { dev.indexing = !!snapshot.history; devDot(); }
   if (!snapshot.timeline) return;
   if (snapshot.devToken) LIVE.devTools.token = snapshot.devToken; // a restarted host has a new one
   const tl = snapshot.timeline;
@@ -109,12 +107,13 @@ function devReceive(snapshot) {
   devRender();
 }
 // The closed bubble shows a run under way with a dot
-function devDot() { dev.ui?.button.classList.toggle("running", dev.indexing || devRunning(dev.timeline)); }
+function devDot() { dev.ui?.button.classList.toggle("running", devRunning(dev.timeline)); }
 const devWantsGraph = () => dev.waiting;
 // The first graph of a new run: drawn as a first visit draws it
 function devFreshGraph(next) {
   dev.waiting = false;
   stage.classList.remove("dev-blank");
+  changesFromGraph(next);
   graph = next;
   liveKey = graphKey(next);
   deriveHeadline();
@@ -123,6 +122,9 @@ function devFreshGraph(next) {
   setRole(graph.roles.some((r) => r.name === role) ? role : openingJourney());
   renderHeadline();
   renderChanges();
+  // The list went with the old run: the newest again, should their message
+  // have come before it did
+  if (LIVE?.changesUrl && !allChanges().length) askChanges().then(changesReceive, (error) => console.warn(error));
   if (trafficOn) renderTraffic();
   // As any new graph does: this browser's sign-in, wanted again
   borrowWatch();

@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { scanRepository } from "../src/scan.mjs";
 import { site } from "./fixtures/change-site.mjs";
+import { ASIDE } from "../src/visual-history.mjs";
 
 // The routes as the scan reads them, and a page that answers where it has no
 // route as missing() does
@@ -19,7 +20,10 @@ test("a page whose route came or went with the change is new or gone however it 
     const { open, api, entry } = await site(t, { ...ROUTER, "src/App.tsx": routes("/", "/broken", "/old"), "src/main.js": answering(missing, "/", "/old") },
       { "src/App.tsx": routes("/", "/broken", "/orders"), "src/main.js": answering(missing, "/", "/orders") });
     entry.byPage = { "/": [], "/orders": [], "/broken": [] };
-    await api.index({ roles: [{ name: "guest" }], nodes: ["/", "/orders", "/broken"].map((path) => ({ type: "page", role: "guest", path })) });
+    // Compared beforehand: each page the change has in Visitor's journey, and one it removed
+    await api.prefetch({ graph: { roles: [{ name: "guest" }], nodes: ["/", "/orders", "/broken"].map((path) => ({ type: "page", role: "guest", path })) }, changes: [entry], role: "guest", full: true });
+    assert.deepEqual(api.comparisons.pages, { c: { guest: { "/": "same", "/orders": "new", "/broken": "none", "/old": "gone" } } }, missing);
+    assert.deepEqual(api.comparisons.why, { c: { guest: { "/broken": "This version showed a blank page." } } });
     const orders = await open("/orders", "guest");
     assert.equal(orders.kind, "new", missing);
     assert.deepEqual(orders.before, { reason: "Didn’t exist yet", absent: true });
@@ -34,6 +38,19 @@ test("a page whose route came or went with the change is new or gone however it 
     assert.deepEqual(await open("/never", "guest"), {});
     assert.deepEqual(api.comparisons.pages, { c: { guest: { "/": "same", "/orders": "new", "/broken": "none", "/old": "gone" } } });
   }
+});
+
+test("of the pages a change removed that no tree has today, a few are compared beforehand and the rest when they are opened", async (t) => {
+  const old = Array.from({ length: ASIDE + 3 }, (_, i) => `/old${i + 1}`);
+  const { open, api, entry } = await site(t, { ...ROUTER, "src/App.tsx": routes("/", ...old), "src/main.js": answering("", "/", ...old) }, { "src/App.tsx": routes("/"), "src/main.js": answering("", "/") });
+  entry.byPage = { "/": [] };
+  await api.prefetch({ graph: { roles: [{ name: "guest" }], nodes: [{ type: "page", role: "guest", path: "/" }] }, changes: [entry], role: "guest", full: true });
+  assert.equal(ASIDE, 4);
+  assert.deepEqual(api.comparisons.pages, { c: { guest: { "/": "same", ...Object.fromEntries(old.slice(0, ASIDE).map((path) => [path, "gone"])) } } });
+  assert.deepEqual(api.comparisons.prefetch, { c: { state: "done", why: null } });
+  const last = await open(old.at(-1), "guest");
+  assert.equal(last.kind, "gone");
+  assert.match(last.before.html ?? last.before.reason, /Page \/old7/);
 });
 
 test("a page still waiting for its data is never said to be the same", async (t) => {
@@ -71,14 +88,15 @@ test("a limit changed in a helper is on the page that reaches it, which opens wi
   scan = await scanRepository(repo);
   const { open, api, entry } = made, rule = { name: "Max upload size", before: "10 MB", after: "100 MB" };
   Object.assign(entry, { byPage: {}, files: [{ path: "src/limits.ts" }] });
-  await api.index({ roles: [{ name: "guest" }], nodes: ["/", "/upload"].map((path) => ({ type: "page", role: "guest", path })) });
   const said = ({ name, before, after }) => ({ name, before, after });
+  // No page of its own, so nothing compares it beforehand: opened, it is said
+  assert.deepEqual(api.comparisons, { going: false, pages: {}, why: {}, words: {}, rules: {} });
+  const { kind, rules, boxes, alike, before, after } = await open("/upload", "guest");
   const { rules: listed, ...rest } = api.comparisons;
-  assert.deepEqual(rest, { going: false, pages: { c: { guest: { "/upload": "rule" } } }, words: {} });
+  assert.deepEqual(rest, { going: false, pages: { c: { guest: { "/upload": "rule" } } }, why: {}, words: {} });
   assert.deepEqual(listed.c.map((r) => ({ ...said(r), pages: r.pages, kind: r.kind, file: r.file })), [{ ...rule, pages: ["/upload"], kind: "limit", file: "src/check.ts" }]);
   // Its code is where its value is written, in each version
   assert.deepEqual([listed.c[0].code.before.text, listed.c[0].code.after.text], ["export const MAX_UPLOAD_SIZE = 10 * 1024 * 1024;", "export const MAX_UPLOAD_SIZE = 100 * 1024 * 1024;"]);
-  const { kind, rules, boxes, alike, before, after } = await open("/upload", "guest");
   assert.deepEqual([kind, rules.map(said), boxes, alike], ["rule", [rule], [], "same"]);
   assert.equal(rules[0].pins, undefined, "a limit is on no part of the page");
   assert.match((before.html ?? before.reason) + (after.html ?? after.reason), /Page \/upload.*Page \/upload/s);
@@ -96,7 +114,6 @@ test("a field's rule is pinned on the field in both pages, where its label is th
   const made = await site(t, app, { "src/Signup.tsx": form(60) }, () => ({ scan: () => scan }));
   scan = await scanRepository(made.repo);
   Object.assign(made.entry, { byPage: {}, files: [{ path: "src/Signup.tsx" }] });
-  await made.api.index({ roles: [{ name: "guest" }], nodes: ["/", "/signup"].map((path) => ({ type: "page", role: "guest", path })) });
   const { kind, rules } = await made.open("/signup", "guest");
   assert.equal(kind, "rule");
   assert.deepEqual(rules.map(({ name, before, after }) => `${name}: ${before} → ${after}`), ["Full name max length: 40 → 60"]);

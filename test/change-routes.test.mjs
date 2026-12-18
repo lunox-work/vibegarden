@@ -2,11 +2,11 @@
 // from each version's routes
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { mkdir, rm, stat, writeFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { pathToFileURL } from "node:url";
-import { comparisonVersions } from "../src/change-copy.mjs";
+import { comparisonVersions, removeLiveWorktrees, sweepCopies, withChangeTree } from "../src/change-copy.mjs";
 import { createRoutes, pagesBetween } from "../src/change-routes.mjs";
 import { tempFolder } from "./fixtures/folder.mjs";
 
@@ -55,4 +55,61 @@ test("each version's routes are read from its own files, once; a copy of the rep
   const [before] = await versions(second, cut);
   assert.deepEqual(before, { reason: "The commit before it isn’t in this copy of the repository." });
   assert.deepEqual(await kinds(await versions(second, cut)), []);
+});
+
+const trees = (repo) => git(repo, "worktree", "list", "--porcelain").split("\n").filter((line) => line.startsWith("worktree ")).length;
+async function twice(t) {
+  const repo = await tempFolder(t, "trees", { "a.txt": "one" }), out = await tempFolder(t, "trees-out", {});
+  git(repo, "init", "-q"); git(repo, "add", "."); git(repo, "commit", "-qm", "One");
+  const first = head(repo);
+  await writeFile(join(repo, "a.txt"), "two"); git(repo, "commit", "-qam", "Two");
+  return { repo, out, first, second: head(repo) };
+}
+
+test("the commit before a change is taken from its recipe, with no git call; a recipe saved without one still asks git", async (t) => {
+  const { repo, first, second } = await twice(t);
+  // No repository here, so git could say nothing of either commit
+  const nowhere = await tempFolder(t, "trees-nowhere", {});
+  assert.deepEqual(await comparisonVersions(nowhere, { commit: second, parent: first }), { before: { rev: first }, after: { rev: second } });
+  assert.deepEqual(await comparisonVersions(repo, { commit: second, parent: first }), { before: { rev: first }, after: { rev: second } });
+  assert.deepEqual(await comparisonVersions(repo, { commit: second }), { before: { rev: first }, after: { rev: second } }, "a history saved earlier");
+  for (const parent of ["HEAD~1", first.slice(0, 12), `${first}^`, 7, null]) {
+    assert.deepEqual(await comparisonVersions(repo, { commit: second, parent }), { before: { rev: first }, after: { rev: second } }, `not a full hash: ${parent}`);
+  }
+  assert.deepEqual(await comparisonVersions(repo, { commit: first }), { before: { reason: "There was no earlier commit.", first: true }, after: { rev: first } });
+});
+
+test("a version still checked out as the process ends is removed, and git no longer lists it", async (t) => {
+  const { repo, out, first } = await twice(t), { signal } = new AbortController();
+  let at = null;
+  await withChangeTree({ repo, app: null, out, version: { rev: first }, signal }, async (dir, copy) => {
+    at = copy;
+    assert.equal(trees(repo), 2);
+    // What the exit handler runs
+    removeLiveWorktrees();
+    assert.equal(trees(repo), 1);
+    assert.equal(await stat(dirname(copy)).catch(() => null), null, "its folder is gone");
+  });
+  assert.ok(at);
+  assert.equal(git(repo, "worktree", "list", "--porcelain").includes(at), false);
+
+  // One that ended by itself is not in hand any more: nothing to remove, nothing fails
+  await withChangeTree({ repo, app: null, out, version: { rev: first }, signal }, async () => {});
+  assert.equal(trees(repo), 1);
+  removeLiveWorktrees();
+  assert.equal(trees(repo), 1);
+  assert.equal(process.listenerCount("SIGINT") + process.listenerCount("SIGTERM"), 0, "no signal is listened for: Ctrl-C still ends the process");
+});
+
+test("a start prunes a worktree git still lists whose folder is gone", async (t) => {
+  const { repo, out, first } = await twice(t);
+  const left = join(out, "worktrees", `comparison-${process.pid}-left`, "app");
+  await mkdir(dirname(left), { recursive: true });
+  git(repo, "worktree", "add", "-q", "--detach", left, first);
+  assert.equal(trees(repo), 2);
+  await rm(dirname(left), { recursive: true, force: true });
+  assert.equal(trees(repo), 2, "git lists it still");
+  // Nothing of an ended garden is there to sweep
+  await sweepCopies(repo, out);
+  assert.equal(trees(repo), 1);
 });

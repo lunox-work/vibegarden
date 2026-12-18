@@ -17,8 +17,15 @@ const signinName = (r) => (r.kind === "context" ? String(r.user ?? "member").toL
 // In a live garden the sign-in is a button beside the line (mend.js), so
 // the line names no command
 const SIGNIN_NEXT = (name) => (LIVE?.mend ? "Sign in once: the garden then pictures this journey's pages." : `Sign in once with vibegarden signin ${name}: the garden then pictures this journey's pages.`);
+// A pending page the garden never got to, in a journey whose pictures
+// stopped (role.filling, tape.js)
+const laneStopped = (node) => !!LIVE && node.status !== "observed" && !node.reason && !node.broken && graph.roles.find((x) => x.name === node.role)?.filling?.state === "stopped";
 function nextStep(node) {
   const r = graph.roles.find((x) => x.name === node.role) ?? { name: node.role };
+  // Its journey's pictures stopped before this page was tried: said, with
+  // Try again beside it in a live garden (mendActions, mend.js), whether or
+  // not the journey also needs a sign-in
+  if (laneStopped(node)) return FILL_WORDS.stopped(r.filling.why);
   // A journey that needs a sign-in: every pending page of it waits for that
   if (node.status !== "observed" && needsSignin(r)) return SIGNIN_NEXT(signinName(r));
   if (node.status !== "observed" && r.signin === "demo") return node.path.includes(":") && !node.reason ? "No page the demo login opened links here yet." : `Sign in as ${journeyUser(r)} to see it: the demo login couldn’t open it.`;
@@ -27,6 +34,13 @@ function nextStep(node) {
   if (node.status === "source-only") {
     // The picture was tried and failed: the Note says why
     if (node.reason) return null;
+    // A live garden says where the journey's pictures are (role.filling,
+    // tape.js): waiting behind another journey's, stopped and why, or being
+    // taken now, when a page with an address of its own has its picture coming
+    const filling = LIVE ? r.filling : null;
+    if (filling?.state === "queued") return `${FILL_WORDS.queued}.`;
+    if (filling?.state === "stopped") return FILL_WORDS.stopped(filling.why);
+    if (filling?.state === "taking" && !node.path.includes(":")) return FILL_WORDS.coming;
     if (r.name !== "guest") return SIGNIN_NEXT(signinName(r));
     if (node.path.includes(":")) return "No pictured page links here yet. Ask your agent for a page that does.";
     return "Start your dev server and open /vibegarden: the garden opens this page and takes its picture.";

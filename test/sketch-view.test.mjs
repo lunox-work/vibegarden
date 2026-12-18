@@ -103,3 +103,41 @@ test("where some pages need the app's own server, the bar offers a private copy 
   assert.equal(await page.locator("#demoBar .demo-more").textContent(), "A private copy of your app is running to open the rest. This can take a minute or two.");
   assert.equal(await page.getByRole("button", { name: "Stop using it" }).count(), 1);
 });
+
+// A demo login that opened only some of a journey's pages says how many,
+// and the sign-in stays the thing to press: the journey isn't done
+test("a demo login that opened 1 of 18 pages says so and keeps the ask to sign in; one that opened them all says nothing more", { timeout: 60000 }, async (t) => {
+  const graph = sampleGraph({ roles: ["guest", "member", "admin"], needs: { admin: "none" } });
+  const admin = graph.roles.find((r) => r.name === "admin");
+  Object.assign(admin, { signin: "demo", demo: { state: "ready", opened: 1, of: 18 }, filling: { state: "done", done: 1, of: 18 } });
+  const browser = await launchBrowser();
+  t.after(() => browser.close());
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, reducedMotion: "reduce" });
+  const asked = [];
+  await context.route("**/*", async (route) => {
+    const { pathname } = new URL(route.request().url());
+    if (pathname.startsWith("/mend/")) { asked.push([pathname, route.request().postDataJSON()]); return route.fulfill({ json: { ok: true } }); }
+    return pathname === "/" ? route.fulfill({ contentType: "text/html", body: renderHtml(graph, { testHooks: true, live: { mend: { url: "/mend/", header: "x-mend", token: "m" } } }) }) : route.fulfill({ status: 404 });
+  });
+  const open = async () => {
+    const page = await context.newPage();
+    await page.goto("http://garden.test/");
+    await page.evaluate(() => vibegardenTest.setRole("admin"));
+    await page.locator("#demoBar .demo-do").waitFor();
+    return page;
+  };
+  let page = await open();
+  assert.deepEqual(await page.locator("#demoBar > p:not(.tape-say)").allTextContents(), ["You’re seeing Admin’s pages with a demo login: a made-up account, with none of your data.", "A demo login opened 1 of 18 pages."]);
+  assert.deepEqual(await page.locator("#demoBar .demo-do button").evaluateAll((all) => all.map((b) => [b.textContent, b.classList.contains("primary")])), [["Sign in", true], ["Stop using it", false]]);
+  assert.equal(await page.evaluate(() => vibegardenTest.taped("admin")), false, "its tree stays open on what the demo login opened");
+  await page.getByRole("button", { name: "Sign in" }).click();
+  for (let i = 0; i < 50 && !asked.length; i++) await page.waitForTimeout(20);
+  assert.equal(asked[0]?.[0], "/mend/signin");
+  assert.equal(asked[0]?.[1].who, "admin");
+  await page.close();
+
+  Object.assign(admin.demo, { opened: 1, of: 1 });
+  page = await open();
+  assert.deepEqual(await page.locator("#demoBar > p:not(.tape-say)").allTextContents(), ["You’re seeing Admin’s pages with a demo login: a made-up account, with none of your data."]);
+  assert.deepEqual(await page.locator("#demoBar .demo-do button").evaluateAll((all) => all.map((b) => [b.textContent, b.classList.contains("primary")])), [["Sign in", false], ["Stop using it", false]]);
+});
