@@ -182,6 +182,9 @@ export const timelineView = (tl) => ({ run: tl.run, kind: tl.kind, at: tl.at, no
 // What each step that keeps a log did, by the step's n
 export const timelineRows = (tl) => ({ run: tl.run, steps: Object.fromEntries(tl.steps.filter((s) => s.log).map((s) => [s.n, s.log.view()])) });
 
+// A positive whole number of pages, else none (every page)
+export const pictureLimitOf = (value) => (/^[1-9]\d{0,3}$/.test(String(value ?? "")) ? Number(value) : null);
+
 export function createGarden({
   repo, app = null, out = defaultOut(repo, app), name = basename(repo), configRoles = [], readdir, onStage = () => {}, throttleMs = SNAPSHOT_MS,
   appUrl = null, pictures: takeOwnPictures = process.env.VIBEGARDEN_PICTURES !== "0", sketches: sketching = process.env.VIBEGARDEN_SKETCH !== "0", takePictures = takePicturesInBrowser, pictureDelayMs = PICTURE_DELAY_MS, pictureRetryMs = PICTURE_RETRY_MS,
@@ -207,8 +210,10 @@ export function createGarden({
   // the sign-in log (src/signin-ways.mjs): tried first next time
   lastWays: lastWay = null,
   // At most this many pages pictured for each journey, and as many sketched
-  // (the corpus, test/corpus/): unset, every page
-  pictureLimit = null,
+  // (the corpus, test/corpus/): unset, every page. A garden inside a dev
+  // server, which the corpus can't hand an option, takes it from
+  // VIBEGARDEN_PICTURE_LIMIT
+  pictureLimit = pictureLimitOf(process.env.VIBEGARDEN_PICTURE_LIMIT),
   // What tries a dev sign-in the person set (tryDevSignin in
   // src/dev-signin.mjs): another in tests
   tryDevSignin: tryDev = tryDevSignin,

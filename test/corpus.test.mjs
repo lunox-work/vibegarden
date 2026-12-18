@@ -241,3 +241,10 @@ test("every corpus garden starts with no memory of last time's way", async () =>
     for (const call of calls) assert.match(call, /lastWays: NO_LAST_WAYS \}\)$/, `${file}: ${call}`);
   }
 });
+
+test("the garden inside a dev server pictures as many pages as the corpus's own", async () => {
+  const { insideEnv, PICTURE_LIMIT } = await import("./corpus/inside.mjs");
+  const { pictureLimitOf } = await import("../src/garden.mjs");
+  assert.equal(pictureLimitOf(insideEnv({}).VIBEGARDEN_PICTURE_LIMIT), PICTURE_LIMIT);
+  for (const unset of [undefined, "", "0", "-3", "2.5", "all", "99999"]) assert.equal(pictureLimitOf(unset), null, String(unset));
+});
