@@ -11,6 +11,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { BROWSER_CLOSED, keptBrowser, launchBrowser } from "../src/browser.mjs";
 import { OPENS_LATE, borrowedState, opensWith } from "../src/signin.mjs";
+import { snapshot } from "../src/screen.mjs";
 import { createSigninLog } from "../src/signin-report.mjs";
 import { TAKE_HEADER, TAKE_LATE, createTake } from "../src/host/take.mjs";
 
@@ -154,6 +155,42 @@ test("a sign-in check told to stop ends at once, as one that didn't answer in ti
   assert.deepEqual(asked, ["/never"]);
 });
 
+// An app with no sign-in at all: one page of a few fixed words asking to
+// log in, the same for everyone, and one that says the same to everyone
+async function wordsApp(t) {
+  const page = (body) => `<!doctype html><html><head><title>App</title></head><body>${body}</body></html>`;
+  const server = createServer((req, res) => {
+    res.writeHead(200, { "content-type": "text/html" });
+    res.end(req.url === "/locked" ? page('<h1>Not here</h1><p>Please log in with the right account to see this page.</p><a href="/">Back to Home</a>') : page("<h1>Open</h1><p>The same for everyone.</p>"));
+  });
+  await new Promise((done) => server.listen(0, "127.0.0.1", done));
+  t.after(() => { server.closeAllConnections(); server.close(); });
+  return `http://127.0.0.1:${server.address().port}`;
+}
+
+test("a sign-in check judges a page by the pictures' own rule: a few fixed words asking to log in stop it, whatever the browser holds", async (t) => {
+  const origin = await wordsApp(t), { browser } = await realBrowser(t);
+  // Another app's cache, and no cookie: nothing of a sign-in
+  const state = borrowedState({ app: origin, storage: { "cache:list": "[1,2]" } }), tried = [];
+  assert.equal(await opensWith(null, state, [`${origin}/locked`], { renewals: false, browser, onTry: (x) => tried.push(x) }), false);
+  assert.deepEqual(tried, [{ path: "/locked", why: "asked to sign in on the page" }]);
+});
+
+test("a sign-in check counts a page only where it shows something a visitor wasn't shown", async (t) => {
+  const origin = await wordsApp(t), { browser } = await realBrowser(t);
+  // The screen a visitor was shown there, as the pictures keep it
+  const visitor = await browser.newPage();
+  await visitor.goto(`${origin}/open`);
+  const seen = { "/open": (await snapshot(visitor)).key };
+  await visitor.close();
+  const state = borrowedState({ app: origin, storage: { token: "member" } }), tried = [];
+  assert.equal(await opensWith(null, state, [`${origin}/open`], { renewals: false, browser, seen, onTry: (x) => tried.push(x) }), false);
+  assert.deepEqual(tried, [{ path: "/open", why: "shows what a visitor is shown" }]);
+  assert.equal(await opensWith(null, state, [`${origin}/open`], { renewals: false, browser, seen: { "/open": "000000000000" } }), true, "another screen opens it");
+  assert.equal(await opensWith(null, state, [`${origin}/open`], { renewals: false, browser }), true, "with none kept, the rule alone judges it");
+  assert.equal(browser.contexts().length, 0);
+});
+
 // The host's side of it, with the real check in the kept browser
 async function taking(t, { origin, kept, opensMs, opens = undefined }) {
   const dir = await mkdtemp(join(tmpdir(), "vibegarden-kept-")), was = process.env.VIBEGARDEN_SESSIONS;
@@ -229,4 +266,17 @@ test("a check that answers in time is not cut short by what comes after it, and 
   const slow = createTake({ repo: join(process.env.VIBEGARDEN_SESSIONS, "code", "slow"), opensMs: 150, opens: async () => true, garden: { graph: { roles: [{ name: "guest", kind: "account" }, { name: "member", kind: "account", signin: "none" }] }, state: { scan: { roles: [] } }, borrowAim: () => ({ who: "member", paths: ["/home"] }), appAddress: async () => "http://localhost:5173", signedIn: () => sleep(400) } });
   const answer = await slow.respond({ method: "POST", action: "take", origin: "http://localhost:5173", header: (name) => ({ [TAKE_HEADER]: slow.token, "content-type": "application/json", cookie: "session=x" })[name], text: JSON.stringify({ storage: {}, seen: [] }) });
   assert.deepEqual(answer.body, { ok: true, took: true, who: "member" });
+});
+
+test("nothing that looks like a session, nothing to try: no browser opens for an empty state, a cache, or a visitor's own", async (t) => {
+  let calls = 0;
+  const a = await taking(t, { origin: "http://localhost:5173", opensMs: 300, opens: async () => { calls++; return true; } });
+  assert.deepEqual((await a.offer("")).body, { ok: true, took: false }, "an empty state");
+  assert.deepEqual((await a.offer("", { storage: { "cache:list": "[1,2]", lang: "en" } })).body, { ok: true, took: false }, "another app's cache");
+  assert.deepEqual((await a.offer("theme=dark", { storage: { lang: "en" }, seen: ["theme"] })).body, { ok: true, took: false }, "a visitor's own: a cookie its script reads");
+  assert.equal(calls, 0, "no check was run for any of them");
+  assert.deepEqual(a.log.view().tries.filter((x) => x.why === "nothing this browser keeps for the app looks like a sign-in").map((x) => [x.state, x.outcome, x.n]), [["no", "none here", 2]]);
+  // A real one is tried
+  assert.deepEqual((await a.offer("sid=abc", { seen: [] })).body, { ok: true, took: true, who: "member" }, "an HttpOnly cookie");
+  assert.equal(calls, 1);
 });

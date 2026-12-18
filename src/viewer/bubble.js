@@ -155,7 +155,8 @@ h2{margin:0 6px 2px;font-weight:400;font-size:19px;line-height:1.2}
 
   // This browser's sign-in, handed to the garden. What a sign-in is made of
   // is read as the garden's page reads it (borrowKept, sessionNamed in
-  // borrow.js): this script runs on the app's pages, apart from the viewer
+  // borrow.js): this script runs on the app's pages, apart from the viewer.
+  // Its three are src/signin-words.mjs's too, held to them by a unit check
   function handOver(base) {
     const SESSION_NAME = /auth|session|token|sign|login|user|account|cred|jwt|sb-|supabase|firebase|clerk/i;
     const NOT_SESSION = /verifier|nonce|(?:^|[-_.])state$/i;

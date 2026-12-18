@@ -38,3 +38,20 @@ export function elsewhere(url, base) {
 }
 // Where Better Auth and Auth.js say who is signed in
 export const SESSION_PATHS = ["/api/auth/get-session", "/api/auth/session"];
+
+// What looks like a session: a name made for one, or a token in its value.
+// A PKCE verifier, an OAuth state or nonce is written before a sign-in is
+// done, so it isn't one. The viewer's scripts can't import, so
+// src/viewer/borrow.js and src/viewer/bubble.js keep copies of these three,
+// which a unit check holds to these (test/signin-words.test.mjs)
+export const SESSION_NAME = /auth|session|token|sign|login|user|account|cred|jwt|sb-|supabase|firebase|clerk/i;
+export const NOT_SESSION = /verifier|nonce|(?:^|[-_.])state$/i;
+export const SESSION_VALUE = /^ey[\w-]+\.[\w-]+\.|"(?:access|refresh|id)_token"/;
+export const sessionNamed = (name, value = "") => !NOT_SESSION.test(name) && (SESSION_NAME.test(name) || SESSION_VALUE.test(value));
+// Whether a saved state (cookies and each origin's localStorage, as
+// Playwright keeps it) holds anything a sign-in could be: an HttpOnly
+// cookie, which a page's own script can't read, or a cookie or key that
+// sessionNamed. Kept wide on purpose: a state that passes is still judged
+// by what it opens (opensWith in src/signin.mjs)
+export const looksLikeSession = (state) => (state?.cookies ?? []).some((c) => c.httpOnly || sessionNamed(c.name, c.value))
+  || (state?.origins ?? []).some((o) => (o.localStorage ?? []).some((e) => sessionNamed(e.name, e.value)));

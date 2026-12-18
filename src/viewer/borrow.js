@@ -48,7 +48,8 @@ function borrowKept() {
 }
 // What looks like a session: a key named for one, or a token in its value.
 // A PKCE verifier, an OAuth state or nonce is written before a sign-in
-// is done, so it isn't one
+// is done, so it isn't one. The three are copies of src/signin-words.mjs's,
+// held to them by a unit check: change them there too
 const SESSION_NAME = /auth|session|token|sign|login|user|account|cred|jwt|sb-|supabase|firebase|clerk/i;
 const NOT_SESSION = /verifier|nonce|(?:^|[-_.])state$/i;
 const SESSION_VALUE = /^ey[\w-]+\.[\w-]+\.|"(?:access|refresh|id)_token"/;

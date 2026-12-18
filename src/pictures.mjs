@@ -30,7 +30,7 @@
 import { mkdir, readFile, readdir, rename, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { contextOptions, launchBrowser } from "./browser.mjs";
-import { DEV_ERROR, failureOf, notFoundProbe, shownAnywhere, snapshot, watchAnswers, watchQuiet } from "./screen.mjs";
+import { DEV_ERROR, OTHER_DOOR, STOPPED, asksSignin, failureOf, look, notFoundProbe, shownAnywhere, snapshot, stoppedOn, watchAnswers, watchQuiet } from "./screen.mjs";
 import { routeResolver } from "./graph.mjs";
 import { recordElements } from "./elements.mjs";
 import { dropRenewals, guardWrites } from "./guard.mjs";
@@ -451,6 +451,10 @@ export function doors(pictures, entry) {
   return same.length > 1 ? same.filter((path) => path !== "/").map((path) => pictureKey("guest", path)) : [];
 }
 // The pages a visitor was stopped at
+// A visitor's pictures stopped or sent on before the screen they were
+// shown was kept, which a sign-in is judged by (borrowAim): taken again
+// once, when the garden next grows. Keys of the pictures
+export const keyless = (pictures) => [...pictures].filter(([, p]) => p.role === "guest" && ["gate", "redirected"].includes(p.status) && !p.screen).map(([key]) => key);
 export const keptFrom = (pictures) => [...(pictures?.values() ?? [])].filter((p) => p.role === "guest" && stoppedAtSignin(p) && !/[:*[]/.test(p.path) && !SIGNIN_PATH.test(p.path)).map((p) => p.path).sort();
 
 // The journey this browser's own sign-in would go to, and the pages it is
@@ -464,7 +468,10 @@ export const keptFrom = (pictures) => [...(pictures?.values() ?? [])].filter((p)
 // signed-in user (Admin), asked for on its tape: its own pages that were
 // stopped at sign-in, then its area's (pages not on the first user's
 // tree), then the rest of its own. Never a pattern page, which has no
-// address to open. Spec: docs/specs/2026-12-14-fewer-clicks-design.md
+// address to open. seen: the screen a visitor was shown at each of them,
+// where the pictures kept it ({ [path]: key }): one a sign-in shows too
+// opened nothing (opensWith in src/signin.mjs).
+// Spec: docs/specs/2026-12-14-fewer-clicks-design.md
 export function borrowAim(graph, pictures, who = null) {
   const accounts = (graph?.roles ?? []).filter((r) => r.kind !== "context" && r.name !== "guest");
   const first = accounts[0], role = who ? accounts.find((r) => r.name === who) : first;
@@ -483,7 +490,10 @@ export function borrowAim(graph, pictures, who = null) {
   }
   // A signed-in user may be sent on from any of them to another page a
   // visitor is kept out of: that says as much (opensWith in src/signin.mjs)
-  return paths.length ? { who: role.name, paths: paths.slice(0, 4), kept: keptFrom(pictures) } : null;
+  if (!paths.length) return null;
+  const judged = paths.slice(0, 4), seen = {};
+  for (const path of judged) { const screen = pictures?.get(pictureKey("guest", path))?.screen; if (screen) seen[path] = screen; }
+  return { who: role.name, paths: judged, kept: keptFrom(pictures), seen };
 }
 
 // Each page the garden tried and couldn't open: broken, { why, reason },
@@ -572,58 +582,9 @@ export function reachOf(graph, pictures) {
 }
 
 // ---- A page opened as the demo login ----
-// What stands on a screen that isn't the page: nothing drawn, a wait that
-// didn't end, an error the app shows in its place, or its sign-in form
-const WAITING = /^(?:loading|please wait|checking|authenticating|verifying|redirecting|just a moment)\b/i;
-const BROKE = /^(?:unexpected application error|something went wrong|application error|an error (?:has )?occurred|oops[,!. ]+something)/i;
-// An error of JavaScript's own, shown where the page's content should be
-const CRASHED = /cannot read propert(?:y|ies) of (?:undefined|null)|undefined is not an object|\bis not (?:a function|iterable)\b|minified react error|\bis not defined\b/i;
-// The app's own "not for you" and "sign in first", shown at the page's
-// address in its place: the page itself didn't open
-const REFUSED = /\b(?:area|page|section|screen) is (?:only |just |reserved |restricted )*(?:for|to|available to|visible to) (?:\w+ ){0,2}(?:admins?|administrators?|managers?|staff|owners?|supervisors?|coordinators?|organi[sz]ers?|moderators?|members of)\b|\b(?:access denied|not authori[sz]ed|unauthori[sz]ed|forbidden|permission denied|restricted (?:area|access)|insufficient permissions?)\b|\b(?:can['’]?t|cannot|can not) (?:see|view|open|access) this (?:page|area|section)\b|\bnot allowed\b|\b(?:do ?n[o'’]t|do not|does ?n[o'’]t) have (?:the )?(?:required |necessary |sufficient )?(?:permissions?|access|rights)\b|\b(?:admins?|administrators?|managers?|staff|owners?|supervisors?|coordinators?|stewards?|editors?|instructors?|moderators?)(?: (?:and|or|&) \w+)? only\b|\bonly (?:for |visible to |available to |open to )?(?:the )?(?:\w+ )?(?:admins?|administrators?|managers?|staff|owners?|supervisors?|coordinators?|stewards?|moderators?)(?: can\b|\.|$)|\b(?:you need|requires?) (?:to be )?(?:an? )?(?:admin|administrator|manager|owner|staff)\b|\bask (?:an?|your) (?:admin|administrator|manager|owner|supervisor)\b.{0,40}\baccess\b/i;
-const PROMPTED = /\b(?:please|must|need to|have to|required to)(?: be)? (?:log|sign)(?:ged|ed)? ?in\b|\b(?:log|sign) in to (?:continue|view|see|read|access|use|open|your|book|manage|get|start)\b|\byou(?:['’]re| are) (?:not (?:logged|signed) in|(?:logged|signed) out)\b|\bmembers only\b|\b(?:log|sign)(?:ging|ing)? in (?:is )?required\b|\bauthentication (?:is )?required\b|\brequires authentication\b/i;
-// The account itself held up, whatever page was asked for
-const HELD = /\byour (?:account|application|profile|membership|access|registration|request)\b.{0,40}\b(?:suspended|deactivated|disabled|under review|being reviewed|pending|awaiting|waiting|not (?:yet )?(?:active|approved|activated))\b|^(?:account|membership|access) (?:suspended|deactivated|disabled|pending|on hold)\b|^(?:waiting|awaiting|pending) (?:for )?(?:approval|activation|verification|review)\b/i;
-const LEAVE = /\b(?:log|sign) ?out\b/i;
-const OTHER_DOOR = /(?:^|\/)(?:sign-?up|register|join|reset|forgot|password|onboard\w*|get-started|create-account|invite|verify)(?:[-/]|$)/i;
 // A step the app puts before its pages for one who is signed in, such as
 // setting up or choosing a plan: not a page they were refused
 const STEP = /(?:^|\/)(?:set-?up|welcome|intro|getting-started|start|(?:complete|finish|create|choose|select|pick|new|add)-[\w-]+|plans?|pricing|subscribe|subscription|billing|upgrade|payment|checkout|pending|waiting|approval|suspended|expired|paused)(?:[-/]|$)/i;
-const asksSignin = (screen, path) => screen.passwords === 1 && !SIGNIN_PATH.test(path) && !OTHER_DOOR.test(path) && /\b(?:log|sign) ?in\b/i.test(screen.text) && !/\b(?:log|sign) ?out\b|\b(?:current|change|new) password\b/i.test(screen.text);
-async function look(page, s, own = null) {
-  const seen = await page.evaluate(() => { const shown = (e) => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0; }; const titles = [...document.querySelectorAll("h1,h2,h3,[role=heading]")].filter((h) => shown(h) && !h.closest("nav,header:not(main header),aside,footer")).map((h) => h.innerText.trim()).filter(Boolean); return { titles, drawn: [...document.querySelectorAll("img,svg,canvas,video,input,button")].some(shown), passwords: [...document.querySelectorAll("input[type=password]")].filter(shown).length, ...(() => {
-    // The page's own part: its <main>, else what stands outside the bars
-    // and menus round it
-    const squash = (t) => t.replace(/\s+/g, " ").trim().slice(0, 1200), main = [...document.querySelectorAll("main,[role=main]")].find((m) => m.getBoundingClientRect().width > 0);
-    const marks = "img,svg,canvas,video,input,button,select,textarea,table";
-    if (main) return { main: squash(main.innerText), hollow: !main.innerText.trim() && ![...main.querySelectorAll(marks)].some(shown) };
-    const round = [...document.querySelectorAll("nav,header,aside,footer,[role=navigation]")].filter(shown);
-    if (!round.length) return { main: "", hollow: false };
-    let rest = document.body.innerText;
-    for (const r of round) rest = rest.replace(r.innerText, " ");
-    return { main: squash(rest), hollow: !rest.trim() && ![...document.querySelectorAll(marks)].some((e) => shown(e) && !round.some((r) => r.contains(e))) };
-  })() }; }).catch(() => ({ titles: [], drawn: false, passwords: 0, main: "", hollow: false }));
-  // The page's own part, without the bar and menu round it
-  const main = seen.main || s.text, waiting = main.length <= 60 && (WAITING.test(main) || /(?:…|\.\.\.)$/.test(main));
-  // loader: nothing but that, where a page still getting its data has its title
-  const titled = seen.titles.some((t) => !WAITING.test(t) && !/(?:…|\.\.\.)$/.test(t));
-  return {
-    text: s.text, passwords: seen.passwords, blank: (!s.text && !seen.drawn) || seen.hollow, main, waiting, loader: waiting && !titled,
-    broke: BROKE.test(s.heading) || BROKE.test(s.text) || BROKE.test(main) || (CRASHED.test(main) && main.length < 400), cracked: CRASHED.test(main),
-    refused: main.length < 400 && (REFUSED.test(main) || !!own?.test(main)), held: main.length < 400 && HELD.test(main) && !REFUSED.test(main), prompted: main.length < 400 && PROMPTED.test(main) && !LEAVE.test(s.text),
-  };
-}
-// What stands in a page's place on the screen a demo login got, in a few
-// words, or null when it is the page: for a version of it before or after a
-// change (src/change-capture.mjs). no: refusalsTo()
-export async function inItsPlace(page, path, no = null) {
-  const s = await snapshot(page), screen = await look(page, s, no);
-  if (s.gate || asksSignin(screen, path) || screen.prompted) return "asked for a sign-in";
-  if (screen.refused) return "said this user may not open it";
-  if (screen.held) return "said this account is on hold";
-  if (screen.loader) return "was still loading";
-  return screen.broke ? "showed an error of its own" : null;
-}
 // The pages a demo login is judged by: a few a visitor is kept out of, in
 // different parts of the app first
 const PROBES = 3;
@@ -741,12 +702,15 @@ export async function takePictures({ baseUrl, targets, out, root = null, setting
     // has it only from a link, and is tried again at it
     const opened = { url: new URL(target.url, baseUrl).href };
     // Sent elsewhere: to sign in when a password field or a gate stands
-    // where it landed
+    // where it landed. Stopped or sent on, the screen it was shown is kept
+    // (screen: its key): a sign-in that shows the same opened nothing a
+    // visitor couldn't (opensWith in src/signin.mjs)
     const redirected = async (s) => {
       const away = elsewhere(s.url, baseUrl);
       const signin = away?.signin || s.gate || await page.locator("input[type=password]:visible").count().then((n) => n > 0, () => false);
-      return { role, path: target.path, status: "redirected", landed: away?.at ?? s.path, ...(signin ? { signin: true } : {}), at };
+      return { role, path: target.path, status: "redirected", landed: away?.at ?? s.path, ...(signin ? { signin: true } : {}), screen: s.key, at };
     };
+    const gate = (s) => ({ role, path: target.path, status: "gate", screen: s.key, at });
     let shot = null, parts = null;
     try {
       await opening(opened.url);
@@ -762,7 +726,7 @@ export async function takePictures({ baseUrl, targets, out, root = null, setting
       if (elsewhere(s.url, baseUrl)) return await redirected(s);
       const failed = failureOf(s, answered.get(s.path), await probed(notFound));
       if (failed) return { role, path: target.path, status: "failed", reason: failed, ...opened, ...(/^Answered HTTP 5/.test(failed) || failed === DEV_ERROR ? { retry: true } : {}), at };
-      if (s.gate) return { role, path: target.path, status: "gate", at };
+      if (s.gate) return gate(s);
       if (routeFor(s.path) !== target.path) return await redirected(s);
       shot = fileFor(role, target.path, "desktop");
       row.phase("taking the picture");
@@ -776,14 +740,18 @@ export async function takePictures({ baseUrl, targets, out, root = null, setting
         role, path: target.path, status: "captured", at, url: s.url, screenshot: shot, heading: s.heading || null, ...(shownAnywhere(s, await notFound) ? { anywhere: true } : {}), summary: s.text.slice(0, 180),
         profiles: { desktop: shot }, outcomes: { desktop: { status: "captured" } }, ...(parts ? { parts: { desktop: parts } } : {}),
       };
-      const screen = role === "guest" ? await look(page, s) : null;
-      if (screen && asksSignin(screen, target.path)) Object.assign(entry, { asks: true, screen: s.key });
-      // "Sign in to see your orders", in the page's place: stopped there
-      else if (screen?.prompted && target.path !== "/" && !SIGNIN_PATH.test(target.path) && !OTHER_DOOR.test(target.path)) { await dropShots(out, entry, null); return { role, path: target.path, status: "gate", at }; }
+      // What stands in the page's place, read for every journey alike
+      // (stoppedOn in src/screen.mjs). A sign-in form a visitor is shown is
+      // the app's door, and keeps its picture (asks)
+      const screen = await look(page, s), stopped = stoppedOn(s, screen, target.path);
+      if (role === "guest" && asksSignin(screen, target.path)) Object.assign(entry, { asks: true, screen: s.key });
+      // "Sign in to see your orders", in the page's place: stopped there,
+      // a visitor at Home aside, which may be where the app's sign-in is
+      else if (stopped === STOPPED.signin && !(role === "guest" && target.path === "/")) { await dropShots(out, entry, null); return gate(s); }
       // Still waiting, with no words on it or with an error of its own when
       // its time was up: nothing a visitor has (a spinner is drawn, and says
       // nothing; an app whose backend is down says only that)
-      else if (screen?.waiting || screen?.blank || screen?.text === "" || screen?.broke) entry.waiting = true;
+      else if (role === "guest" && (screen.waiting || screen.blank || screen.text === "" || screen.broke)) entry.waiting = true;
       row.phase("its links");
       entry.links = await linksOf(page, target, found);
       // It left while its picture was taken: what it showed was the
@@ -793,7 +761,7 @@ export async function takePictures({ baseUrl, targets, out, root = null, setting
         const later = await reading();
         if (routeFor(later.path) !== target.path || elsewhere(later.url, baseUrl)) {
           await Promise.all([shot, parts].filter(Boolean).map((f) => unlink(join(out, f)).catch(() => {})));
-          return later.gate ? { role, path: target.path, status: "gate", at } : await redirected(later);
+          return later.gate ? gate(later) : await redirected(later);
         }
       }
       return entry;
@@ -867,9 +835,10 @@ export async function takePictures({ baseUrl, targets, out, root = null, setting
       let screen = await look(page, s, no);
       // One more wait for a page still getting what it shows
       if (screen.blank || screen.waiting) { await settle(); await delay(600); await settle(); ({ s, sent } = await there()); if (sent) return sentTo(s); screen = await look(page, s, no); }
-      if (asksSignin(screen, target.path) || screen.prompted) return none("Sign-in gate");
-      if (screen.refused) return { ...none("Said this user may not open it", { away: true }), away: true, refused: true };
-      if (screen.held) return none("Said this account is on hold");
+      const stopped = stoppedOn(s, screen, target.path);
+      if (stopped === STOPPED.signin) return none("Sign-in gate");
+      if (stopped === STOPPED.refused) return { ...none("Said this user may not open it", { away: true }), away: true, refused: true };
+      if (stopped === STOPPED.held) return none("Said this account is on hold");
       if (screen.blank) return none("Showed a blank page", { empty: true });
       if (screen.broke) return none("Showed an error of its own");
       // Its loading screen is no picture of the page
