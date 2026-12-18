@@ -12,6 +12,8 @@ import { createGarden } from "../src/garden.mjs";
 import { readDemo } from "../src/demo/read.mjs";
 import { appContext, walk } from "../src/routes/files.mjs";
 import { launchBrowser } from "../src/browser.mjs";
+import { saveBorrowed, savedRoles } from "../src/signin.mjs";
+import { createSigninLog } from "../src/signin-report.mjs";
 import { PICTURES_FILE, PICTURES_STAGE, applyPictures, borrowAim, brokenOf, dropShots, keyless, noAnswer, pictureKey, readPictures, sketchKey, takePictures, wantedPictures, wantedSketches, withParts } from "../src/pictures.mjs";
 
 const at = (s) => new Date(Date.UTC(2026, 11, 10, 12, 0, s)).toISOString();
@@ -563,6 +565,81 @@ test("a page taken again on request (Try again, a sign-in) leaves none of its ol
   assert.equal(named, "shots/live-guest-2-desktop.jpg");
   for (let i = 0; i < 100 && (await files()).length > 2; i++) await new Promise((r) => setTimeout(r, 20));
   assert.deepEqual(await files(), ["live-guest-0-desktop.jpg", "live-guest-2-desktop.jpg"], "the picture it replaced went");
+});
+
+// This browser's sign-in copied before the garden judged it honestly: judged
+// again as the next garden starts, before its pictures are laid on the tree
+async function keptCopy(t) {
+  const { repo, out } = await fixture(t);
+  const url = await appServer(t);
+  const was = process.env.VIBEGARDEN_SESSIONS;
+  process.env.VIBEGARDEN_SESSIONS = join(out, "..", "sessions");
+  t.after(() => { if (was === undefined) delete process.env.VIBEGARDEN_SESSIONS; else process.env.VIBEGARDEN_SESSIONS = was; });
+  // A visitor is stopped at /pricing; whatever Member holds, its pages are pictured
+  const capture = fakeBrowser([]), calls = [];
+  const takePictures = async (opts) => {
+    calls.push(opts.targets.map((x) => `${x.role} ${x.path}`));
+    const stopped = opts.targets.filter((x) => x.role === "guest" && x.path === "/pricing");
+    for (const x of stopped) opts.onPicture({ role: x.role, path: x.path, status: "gate", screen: "a1b2c3d4e5f6", at: new Date().toISOString() });
+    await capture({ ...opts, targets: opts.targets.filter((x) => !stopped.includes(x)) });
+  };
+  const first = createGarden({ repo, out, appUrl: url, pictures: true, takePictures, throttleMs: 0, sketches: false });
+  await first.start();
+  await settle(first);
+  await saveBorrowed(repo, "member", { cookies: [], origins: [{ origin: url, localStorage: [{ name: "cache:list", value: "[1]" }] }] });
+  await first.signedIn();
+  await settle(first);
+  assert.equal(first.graph.nodes.find((n) => n.role === "member" && n.path === "/").status, "observed", "pictured with the copy, as before");
+  first.close();
+  calls.length = 0;
+  return { repo, out, url, takePictures, calls };
+}
+
+test("a copy of this browser's sign-in that fails when the garden starts again is let go: its pages go back to pending, and the log says why", async (t) => {
+  const { repo, out, url, takePictures, calls } = await keptCopy(t);
+  const judged = [], log = createSigninLog();
+  let judge;
+  const verdict = new Promise((done) => { judge = done; });
+  const g = createGarden({ repo, out, appUrl: url, pictures: true, takePictures, throttleMs: 0, sketches: false, signinLog: log, judgeBorrowed: (asked) => { judged.push(asked); return verdict; } });
+  t.after(() => g.close());
+  await g.start();
+  const page = (role, path) => g.graph.nodes.find((n) => n.type === "page" && n.role === role && n.path === path);
+  for (let i = 0; i < 400 && !judged.length; i++) await new Promise((r) => setTimeout(r, 5));
+  assert.equal(judged.length, 1);
+  assert.deepEqual([judged[0].who, judged[0].aim.paths, judged[0].aim.seen], ["member", ["/pricing"], { "/pricing": "a1b2c3d4e5f6" }], "judged by a page a visitor is stopped at, and the screen a visitor was shown there");
+  assert.equal(judged[0].file, join(out, "..", "sessions", "app", "member.json"));
+  assert.notEqual(page("member", "/").status, "observed", "its pictures wait for the answer");
+  judge(false);
+  await settle(g);
+  for (let i = 0; i < 400 && g.graph.roles.find((r) => r.name === "member")?.signin !== "none"; i++) await new Promise((r) => setTimeout(r, 5));
+  assert.equal(g.graph.roles.find((r) => r.name === "member").signin, "none", "the journey needs a sign-in again");
+  assert.notEqual(page("member", "/").status, "observed");
+  assert.deepEqual(await savedRoles(repo), [], "the copy is gone");
+  assert.ok(!(await readPictures(out)).has(pictureKey("member", "/")), "and what it pictured");
+  assert.ok(!calls.flat().some((c) => c.startsWith("member ")), "no page was opened with it");
+  assert.deepEqual(log.view().tries.map((x) => [x.who, x.way, x.state, x.outcome, x.why]), [["member", "browser", "no", "forgotten", "it never held a sign-in"]]);
+});
+
+test("a copy that still gets in when the garden starts again keeps its pictures; one made in the window isn't judged", async (t) => {
+  const { repo, out, url, takePictures } = await keptCopy(t);
+  const judged = [];
+  const g = createGarden({ repo, out, appUrl: url, pictures: true, takePictures, throttleMs: 0, sketches: false, judgeBorrowed: async (asked) => { judged.push(asked.who); return true; } });
+  t.after(() => g.close());
+  await g.start();
+  await settle(g);
+  for (let i = 0; i < 400 && g.graph.nodes.find((n) => n.role === "member" && n.path === "/").status !== "observed"; i++) await new Promise((r) => setTimeout(r, 5));
+  assert.deepEqual(judged, ["member"]);
+  assert.equal(g.graph.nodes.find((n) => n.role === "member" && n.path === "/").status, "observed");
+  assert.equal(g.graph.roles.find((r) => r.name === "member").borrowed, true);
+  g.close();
+  // The person's own, made in the window: left alone
+  await rm(join(out, "..", "sessions", "app", "member.borrowed"));
+  const again = createGarden({ repo, out, appUrl: url, pictures: true, takePictures, throttleMs: 0, sketches: false, judgeBorrowed: async (asked) => { judged.push(asked.who); return false; } });
+  t.after(() => again.close());
+  await again.start();
+  await settle(again);
+  assert.deepEqual(judged, ["member"]);
+  assert.equal(again.graph.nodes.find((n) => n.role === "member" && n.path === "/").status, "observed");
 });
 
 test("a sign-in saved outside the garden (a terminal, a reset) is picked up with no click", async (t) => {

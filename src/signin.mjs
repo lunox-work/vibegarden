@@ -28,7 +28,7 @@ import { join, resolve } from "node:path";
 import { optionalImport } from "./optional.mjs";
 import { roleLabel, roleUser } from "./journeys.mjs";
 import { STOPPED, look, snapshot, stoppedOn } from "./screen.mjs";
-import { SESSION_PATHS, elsewhere } from "./signin-words.mjs";
+import { SESSION_PATHS, elsewhere, looksLikeSession } from "./signin-words.mjs";
 import { firstLine } from "./util.mjs";
 import { dropRenewals, guardWrites } from "./guard.mjs";
 import { contextOptions } from "./browser.mjs";
@@ -420,6 +420,25 @@ export async function opensWith(chromium, stateFile, hrefs, { renewals = true, s
     await shut();
     await own?.close().catch(() => {});
   }
+}
+
+// A copy of this browser's sign-in kept from before (<who>.borrowed),
+// judged again as a garden starts, by what take judges a new one by
+// (src/host/take.mjs): something in it looks like a session, and a browser
+// holding it opens one of aim's pages (borrowAim in src/pictures.mjs) and
+// shows more there than a visitor was shown. false: it never held a
+// sign-in; true: it gets in; null: not known (it couldn't be read, there
+// is no page to judge it by, or the check ran out or broke), so nothing
+// is held against it. browser: the garden's kept one, as opensWith takes it
+export async function judgeBorrowed({ file, aim, app, settings = {}, browser = null, ms = 20_000, chromium = null }) {
+  let state;
+  try { state = JSON.parse(await readFile(file, "utf8")); } catch { return null; }
+  if (!looksLikeSession(state)) return false;
+  if (!aim?.paths?.length || !app) return null;
+  chromium ??= (await optionalImport("playwright")).chromium;
+  const signal = AbortSignal.timeout(ms);
+  const opened = await opensWith(chromium, state, aim.paths.map((p) => new URL(p, app).href), { renewals: false, settings, kept: aim.kept ?? [], seen: aim.seen ?? {}, browser, signal }).catch(() => null);
+  return signal.aborted ? null : opened;
 }
 
 // The window's browser: Chrome with this app's own profile (profileDir),

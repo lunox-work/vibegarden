@@ -118,11 +118,12 @@ export function createHost({
   // Its own pictures only of an app on this machine: never in a builder's preview
   const working = devMode() && !preview;
   const tooling = devToolsOn() && !preview;
-  garden ??= createGarden({ repo, app, out, appUrl, timings: tooling, ...(preview ? { pictures: false, prompts: false, logic: false } : {}) });
+  // How each user was got in as, for its lunox tab (signin-report.mjs): the
+  // garden's own says when it lets go of a copy of this browser's sign-in
+  const signins = tooling ? createSigninLog() : NO_SIGNIN_LOG, followSignins = tooling ? followSaved(signins) : null;
+  garden ??= createGarden({ repo, app, out, appUrl, timings: tooling, signinLog: signins, ...(preview ? { pictures: false, prompts: false, logic: false } : {}) });
   // What the work after the tree does, for the Dev panel (work-log.mjs)
   const logs = tooling ? { visual: createWorkLog(), logic: createWorkLog() } : { visual: NO_LOG, logic: NO_LOG };
-  // How each user was got in as, for its lunox tab (signin-report.mjs)
-  const signins = tooling ? createSigninLog() : NO_SIGNIN_LOG, followSignins = tooling ? followSaved(signins) : null;
   if (followSignins) garden.subscribe((s) => followSignins(s.graph, garden.pictures ?? new Map()));
   const visual = !preview && out && garden.historyDone ? visualHistory({
     repo, app, out, history: () => garden.historyDone(),

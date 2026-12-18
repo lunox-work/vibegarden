@@ -53,7 +53,8 @@ import { readAppName } from "./app-name.mjs";
 import { readIcon } from "./icon.mjs";
 import { COPY, COPY_INSIDE } from "./change-demo.mjs";
 import { DEMO_WAYS } from "./visual-history.mjs";
-import { borrowOff, demoRoles, demoStopped, savedRoles, sessionsDir, setDemo, stopDemo } from "./signin.mjs";
+import { borrowOff, demoRoles, demoStopped, dropBorrowed, judgeBorrowed, savedRoles, sessionsDir, setDemo, stopDemo } from "./signin.mjs";
+import { NO_SIGNIN_LOG } from "./signin-report.mjs";
 import { canCopy, inCopy, startCopy, sweepDemoCopies } from "./demo/copy.mjs";
 import { bossOf } from "./demo/account.mjs";
 import { withServer } from "./demo/open.mjs";
@@ -196,6 +197,10 @@ export function createGarden({
   // What builds the history of changes, and how long the whole of it may
   // take: others in tests
   buildHistory = buildChanges, historyMs = HISTORY_MS,
+  // What judges a copy of this browser's sign-in kept from before, as the
+  // garden starts (judgeBorrowed in src/signin.mjs): another in tests. And
+  // the sign-in log, which hears one let go (src/signin-report.mjs)
+  judgeBorrowed: judgeKept = judgeBorrowed, signinLog = NO_SIGNIN_LOG,
 } = {}) {
   repo = resolve(repo);
   let scan = null, paths = null, settings = {}, settingProblems = [], changes = null, appName = null, icon = null;
@@ -217,6 +222,10 @@ export function createGarden({
   // Those whose sign-in is a copy of the person's own browser's, and
   // whether the person said not to take it (src/host/take.mjs)
   let borrowedAs = new Set(), borrowingOff = false;
+  // Those copies, as a garden starts, until each is judged again: none of
+  // their pictures is laid on the tree, nor any page opened with them,
+  // before (judgeKept). Spec: docs/specs/2026-12-18-sign-in-that-holds-design.md
+  let doubted = new Set();
   // Those the person chose a demo login for, and those whose one they
   // stopped using: any other that works is used too (demoOf in
   // src/pictures.mjs). Shown with one, when theirs works (src/demo/); what the
@@ -467,7 +476,8 @@ export function createGarden({
     // Whoever runs things, where only being turned away tells of them
     const boss = sketching ? bossWanted(fresh, pictures, demoBoss) : null;
     if (boss) fresh = drawn([...(joined.length ? joined : fresh.roles.filter((r) => r.kind === "account").map((r) => ({ name: r.name }))), { name: boss }]);
-    graph = applyPictures(fresh, pictures, { saved: signedInAs, borrowed: borrowedAs, demos: sketching && takeOwnPictures && !noBrowser && !demoBroken ? demosOn : null, copies: copyable, more: demosMore, stopped: demosStopped });
+    const laid = doubted.size ? new Map([...pictures].filter(([, p]) => !doubted.has(p.role) || isSketch(p))) : pictures;
+    graph = applyPictures(fresh, laid, { saved: signedInAs, borrowed: borrowedAs, demos: sketching && takeOwnPictures && !noBrowser && !demoBroken ? demosOn : null, copies: copyable, more: demosMore, stopped: demosStopped });
     // Addresses that only lead to another page: no pages, and said
     if (scan?.redirects?.length) graph.redirects = scan.redirects.map(({ path, to }) => ({ path, to }));
     if (borrowingOff) graph.borrowing = "off";
@@ -644,6 +654,7 @@ export function createGarden({
     if (out && takeOwnPictures && !appDown) appAddress().then((url) => (url ? answers(url) : null)).then((ok) => { if (ok === false && !appAsked && gen === generation && !closed) appIs(false); }, () => {});
     if (!(await readTree(tl))) return dropped();
     await journeysRead;
+    doubted = out && takeOwnPictures && !noBrowser ? new Set(borrowedAs) : new Set();
     if (out) sweepDemoCopies(out).catch(() => {});
     const kept = await saved, browsed = await addressesRead;
     if (gen !== generation) return dropped();
@@ -992,6 +1003,34 @@ export function createGarden({
         if (gone()) return;
         if (savedNow.length !== signedInAs.size || savedNow.some((r) => !signedInAs.has(r.name)) || !sameSet(borrowedOf(savedNow), borrowedAs)) { signedInAs = new Set(savedNow.map((r) => r.name)); borrowedAs = borrowedOf(savedNow); build(); publish(); }
       };
+      // A copy of this browser's sign-in kept from before, judged as a new
+      // one is (src/host/take.mjs). One that never held a sign-in is let
+      // go: the copy, and every picture taken with it, so its pages go back
+      // to pending. One that gets in, or that can't be judged now, has its
+      // pictures laid on the tree. Whether it was kept
+      const judgeDoubted = async (who) => {
+        const saved = savedNow.find((r) => r.name === who);
+        const verdict = saved?.borrowed ? await Promise.resolve().then(() => judgeKept({ who, file: saved.storageState, aim: borrowAim(graph, pictures, who), app: baseUrl, settings, browser: () => browsers.get() })).catch(() => null) : null;
+        if (gone() || !graph) return true;
+        doubted.delete(who);
+        if (verdict !== false) { build(); publish(); return true; }
+        await writing;
+        await dropBorrowed(repo, who);
+        const lost = [...pictures].filter(([, p]) => p.role === who && !isSketch(p));
+        for (const [key] of lost) { pictures.delete(key); openedOnce.delete(key); }
+        if (out && lost.length) {
+          await writePictures(out, new Map(pictures));
+          for (const [, p] of lost) await dropShots(out, p, null);
+        }
+        signinLog.say(who, "browser", "no", "forgotten", "it never held a sign-in");
+        log(`this browser's sign-in for ${who}: forgotten, it never held a sign-in`, "warn");
+        if (sessionsTimer) sessionsSeen = await sessionsPrint().catch(() => sessionsSeen);
+        await readJourneys();
+        savedNow = await savedRoles(repo).catch(() => savedNow);
+        build();
+        publish();
+        return false;
+      };
       // Whose turn is next: Visitor, then each journey with a saved sign-in,
       // then those a demo login may open, then the rest (which only say
       // where they are), in the tree's order. Never one that had its turn
@@ -1240,6 +1279,15 @@ export function createGarden({
         let who = nextRole();
         if (who && who !== "guest") { await readSaved(); if (gone() || !graph) return; who = nextRole(); }
         if (!who) break;
+        // A copy of this browser's sign-in kept from before: judged again,
+        // after Visitor's lane has taken what it is judged by
+        if (doubted.has(who)) {
+          if (!(await appAnswers())) return;
+          if (gone() || !graph) return;
+          const kept = await judgeDoubted(who);
+          if (gone() || !graph) return;
+          if (!kept) { went.add(who); again = true; continue; }
+        }
         went.add(who);
         // Its hold ends with its turn: a lane that fails again is held again
         heldUntil.delete(who);
@@ -1385,7 +1433,7 @@ export function createGarden({
       for (const s of open) s.done(`stopped: ${error.message.split("\n")[0]}`, "warn");
       // Nothing more is on its way: no journey is left waiting its turn
       whole = true;
-      if (NO_BROWSER.test(error.message)) { noBrowser = true; if (gen === generation && graph) { build(); publish(); } }
+      if (NO_BROWSER.test(error.message)) { noBrowser = true; doubted.clear(); if (gen === generation && graph) { build(); publish(); } }
     }).finally(() => {
       for (const s of open) s.done(gen !== generation ? "stopped by a reset" : undefined);
       picturing = null;

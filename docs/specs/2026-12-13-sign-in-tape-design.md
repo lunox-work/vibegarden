@@ -4,6 +4,8 @@ Status: built 13 December 2026 (unreleased), but for three parts under "Left for
 
 Since then (18 December, [a garden that grows in the open](2026-12-18-incremental-garden-design.md)): behind the ask the page names stay, and a press on one moves to the ask (`tapeFocus`). The ask is quiet only while that journey's own pages are being pictured; a journey that waits its turn or was stopped says so on its tape, a stopped one with **Try again**.
 
+Since then (18 December, [a sign-in that holds](2026-12-18-sign-in-that-holds-design.md), part A): a copy of this browser's sign-in is kept only where it shows something a visitor wasn't shown, judged by the pictures' own rule; one with nothing that looks like a session is never tried; and one kept from before is judged again as a garden starts, and let go with its pictures where it never held a sign-in.
+
 Since then (14 December): with more than one journey there is no cordon: round the one tree a person every journey of whom needs a sign-in stands greyed out under a padlock, with the ask over it, and a click on them asks; in a journey's own view the ask stands over the tree as here ([one tree](2026-12-14-one-tree-design.md)).
 
 Since then (14 December): the chip that said this browser's sign-in was in use, with **Don’t use it**, is gone. A sign-in taken from this browser is said nowhere on the garden: the tape goes and the pages come into leaf. `signin/drop` stays in the host, with no button on the garden; **Use this browser’s sign-in** still shows on the tape for an app where taking was turned off before. `VIBEGARDEN_BORROW=0` turns taking off.
