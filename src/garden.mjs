@@ -888,10 +888,10 @@ export function createGarden({
   // may load next time: each one step of the timeline, however often it is
   // tried, so a pause says what it is for
   let asking = null, holding = null;
-  function holdPictures(tl, why) {
+  function holdPictures(tl, why, delay = pictureRetryMs) {
     holding?.done();
     holding = step(tl, "hold", "Waiting before the next pass", { detail: why });
-    schedulePictures(pictureRetryMs);
+    schedulePictures(delay);
   }
   // What the first pictures waited for is here (the app's address, a
   // browser): they are on their way from now
@@ -1241,6 +1241,8 @@ export function createGarden({
         if (who && who !== "guest") { await readSaved(); if (gone() || !graph) return; who = nextRole(); }
         if (!who) break;
         went.add(who);
+        // Its hold ends with its turn: a lane that fails again is held again
+        heldUntil.delete(who);
         const epoch = epochOf(who);
         // What a lane reads before its first page (its demo login) is on
         // its own time too: one that never comes stops that journey alone
@@ -1283,6 +1285,8 @@ export function createGarden({
         if (end === "down") {
           for (const t of plan.wanted) { const key = pictureKey(t.role, t.path); if (!pictures.has(key)) taken.delete(key); else if (pictures.get(key).status === "failed") stale.add(key); }
           schedulePictures(pictureRetryMs);
+          // What was pictured before it stopped is saved before the pass ends
+          await writing;
           return;
         }
         // Visitor's pages that didn't load are taken once more straight
@@ -1390,11 +1394,16 @@ export function createGarden({
       // A journey whose turn never came this pass has nothing on its way:
       // it says where it is. Not before a pass that follows at once
       if (gen === generation && !closed && whole && !again && graph) {
-        for (const r of graph.roles) if (r.kind !== "context" && !(heldUntil.get(r.name) > Date.now()) && (fillings.get(r.name)?.state ?? "queued") === "queued") fill(r.name, { state: restOf(r.name) });
+        for (const r of graph.roles) if (r.kind !== "context" && !heldUntil.has(r.name) && (fillings.get(r.name)?.state ?? "queued") === "queued") fill(r.name, { state: restOf(r.name) });
         publish();
       }
       if (pictureStage || taking) { pictureStage = null; taking = null; publish(); }
-      const held = gen === generation ? [...heldUntil].filter(([who, until]) => until > Date.now() && !stoppedLane(who) && graph?.roles.some((r) => r.name === who)).map(([who]) => who) : [];
+      // A lane that failed is tried again, whether its hold is still running
+      // or ran out while the lanes after it were taken: it is held until its
+      // next turn begins, not until a time. Only what is left of the hold is
+      // waited for
+      const heldFor = gen === generation ? [...heldUntil].filter(([who]) => !stoppedLane(who) && graph?.roles.some((r) => r.name === who)) : [];
+      const held = heldFor.map(([who]) => who), heldLeft = Math.max(0, Math.min(...heldFor.map(([, until]) => until)) - Date.now());
       if (again) { again = false; schedulePictures(0); }
       // Pages that failed for what may pass: another pass in a moment, for
       // a page still in the tree, of a journey the garden pictures, with an
@@ -1405,7 +1414,7 @@ export function createGarden({
         holdPictures(timeline, `${seconds(pictureRetryMs)}, then ${trying.length === 1 ? "one page that" : `${trying.length} pages that`} didn't load: ${trying.slice(0, 3).map((p) => `${p.path} (${p.reason})`).join(", ")}${trying.length > 3 ? " and more" : ""}`);
       }
       // And a lane that failed: tried again after the same hold
-      else if (held.length && !noBrowser) holdPictures(timeline, `${seconds(pictureRetryMs)}, then ${held.join(", ")} again: ${laneFails.get(held[0])?.why ?? "it failed"}`);
+      else if (held.length && !noBrowser) holdPictures(timeline, `${seconds(heldLeft)}, then ${held.join(", ")} again: ${laneFails.get(held[0])?.why ?? "it failed"}`, heldLeft);
       // The app isn't answering: whatever is still wanted, it is asked
       // again after the hold set where that was found (or set here, for a
       // pass a host's appGone found with no lane in hand), or as soon as a

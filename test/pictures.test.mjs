@@ -668,7 +668,7 @@ test("an app with more pages than one pass takes is pictured whole, pass after p
 // An app that writes a file in its own folder each time a page is asked for
 // (a SQLite database, a log), with one page that fails: each retake writes
 // the file, and the write must not retake the page again
-async function writingApp(t, { ignored }) {
+async function writingApp(t, { ignored, expected }) {
   const { repo, out } = await fixture(t);
   if (ignored) {
     await writeFile(join(repo, ".gitignore"), "data/\n");
@@ -695,7 +695,10 @@ async function writingApp(t, { ignored }) {
   // One edit to code no page owns: every failed page gets a try
   await writeFile(join(repo, "src/App.tsx"), `${await readFile(join(repo, "src/App.tsx"), "utf8")}// edited\n`);
   await g.changed([join(repo, "src/App.tsx")]);
-  // Until no page has been retaken for over a second: a busy machine is slower
+  // Until the tries expected have come, however slowly a busy machine
+  // takes them, then until no page has been retaken for over a second, so
+  // one too many is seen too
+  for (const until = Date.now() + 20000; tries - before < expected && Date.now() < until;) await new Promise((r) => setTimeout(r, 50));
   for (let last = -1, quiet = 0, until = Date.now() + 10000; quiet < 3 && Date.now() < until;) {
     await new Promise((r) => setTimeout(r, 400));
     [quiet, last] = tries === last ? [quiet + 1, last] : [0, tries];
@@ -704,11 +707,11 @@ async function writingApp(t, { ignored }) {
 }
 
 test("a file git ignores that the app writes as it serves is no change: a failing page isn't retaken for it", async (t) => {
-  assert.equal(await writingApp(t, { ignored: true }), 1, "the edit's one try, and none for the writes");
+  assert.equal(await writingApp(t, { ignored: true, expected: 1 }), 1, "the edit's one try, and none for the writes");
 });
 
 test("a failing page is retaken for a change elsewhere at most three times while it fails the same way", async (t) => {
-  assert.equal(await writingApp(t, { ignored: false }), 3);
+  assert.equal(await writingApp(t, { ignored: false, expected: 3 }), 3);
 });
 
 test("in a real browser: a page that sends the browser to a sign-in form says so", { timeout: 60000 }, async (t) => {
@@ -1438,6 +1441,23 @@ test("lanes: one that fails the same way three times running stops with that rea
   how.editor = null;
   assert.equal(g.retryJourney("editor"), true);
   assert.ok(await waitFor(() => lane(g, "editor").state === "done"));
+});
+
+test("lanes: one that failed is tried again when the lanes after it outlast its hold", async (t) => {
+  const { repo, out } = await fixture(t);
+  await signedInAs(t, out, "editor", "member");
+  const { take, calls, how } = laneBrowser();
+  const capture = fakeBrowser([]);
+  how.editor = () => Promise.reject(new Error("browserContext.newPage: Target page, context or browser has been closed"));
+  // Member's lane, after Editor's, takes far longer than the hold
+  how.member = async (opts) => { await new Promise((r) => setTimeout(r, 300)); await capture(opts); };
+  const g = createGarden({ repo, out, appUrl: await appServer(t), pictures: true, sketches: false, takePictures: take, throttleMs: 0, pictureRetryMs: 40 });
+  t.after(() => g.close());
+  await g.start();
+  assert.ok(await waitFor(() => lane(g, "editor").state === "stopped"), "Editor's lane is tried again, not left as it was");
+  await quiet(g);
+  assert.deepEqual(calls.map((c) => c.role), ["guest", "editor", "member", "editor", "editor"]);
+  assert.deepEqual([lane(g, "guest").state, lane(g, "member").state], ["done", "done"]);
 });
 
 test("lanes: a sign-in saved for Member starts Member's lane again and no other", async (t) => {

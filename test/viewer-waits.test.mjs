@@ -40,12 +40,22 @@ async function host(t, html, routes) {
 }
 const grown = (page) => page.waitForFunction(() => document.querySelectorAll(".pt").length > 3);
 const until = async (page, what, words) => { for (let i = 0; i < 200 && !(await what()); i++) await page.waitForTimeout(25); assert.ok(await what(), words); };
+// Whether a button was held at any moment from now on: what is seen right
+// after a click on a slow machine may already be after its deadline, so the
+// page itself watches for it. name: its words, where the selector has others
+const watchHeld = (page, selector, name = null) => page.evaluate(([selector, name]) => {
+  window.heldWatch?.disconnect();
+  const held = () => [...document.querySelectorAll(selector)].some((b) => (!name || b.textContent.trim() === name) && b.disabled);
+  window.heldSeen = held();
+  window.heldWatch = new MutationObserver(() => { if (held()) window.heldSeen = true; });
+  window.heldWatch.observe(document, { subtree: true, childList: true, attributes: true, attributeFilter: ["disabled"] });
+}, [selector, name]);
+const wasHeld = (page) => page.evaluate(() => window.heldSeen);
 const said = (page, selector, words) => page.waitForFunction(([selector, words]) => document.querySelector(selector)?.textContent === words, [selector, words], { timeout: 5000 });
 
 test("a sign-in window, a retry and a cancel the host never answers end with the sentence, and their buttons can be pressed again", async (t) => {
   const asked = [];
-  // Long enough that a slow machine still sees the button held right after the click
-  const live = { mend: { url: "/mend/", token: "tok", header: "x-vibegarden-mend" }, waits: { mend: 1500 } };
+  const live = { mend: { url: "/mend/", token: "tok", header: "x-vibegarden-mend" }, waits: { mend: 300 } };
   // Member's journey alone, so Billing lies on the ground with its card
   const { page, errors, left, base } = await host(t, () => renderHtml(sampleGraph({ roles: ["member"] }), { testHooks: true, live }), ({ url }) => { asked.push(url.pathname); });
   await page.goto(`${base}/`);
@@ -55,8 +65,9 @@ test("a sign-in window, a retry and a cancel the host never answers end with the
   const card = page.locator(".mend.on");
   await card.waitFor({ timeout: 3000 });
   const signIn = card.getByRole("button", { name: "Sign in again", exact: true });
+  await watchHeld(page, ".mend.on button", "Sign in again");
   await signIn.click();
-  assert.equal(await signIn.isDisabled(), true, "held while it is asked");
+  assert.equal(await wasHeld(page), true, "held while it is asked");
   await said(page, ".mend .mend-say", LATE);
   assert.equal(await signIn.isDisabled(), false);
   assert.equal(await card.locator(".mend-cancel").count(), 0, "nothing to cancel");
@@ -87,7 +98,7 @@ test("a sign-in window, a retry and a cancel the host never answers end with the
 
 test("this browser's sign-in the host never answers about ends, and its button can be pressed again", async (t) => {
   const asked = [];
-  const live = { take: { url: "/signin/", token: "tk", header: "x-vibegarden-take" }, mend: { url: "/mend/", token: "tok", header: "x-vibegarden-mend" }, waits: { take: 1500 } };
+  const live = { take: { url: "/signin/", token: "tk", header: "x-vibegarden-take" }, mend: { url: "/mend/", token: "tok", header: "x-vibegarden-mend" }, waits: { take: 300 } };
   // The person said not to use it: theirs to turn back on, on the tape
   const graph = { ...sampleGraph({ needs: { member: "none" } }), borrowing: "off" };
   const { page, errors, left, base } = await host(t, () => renderHtml(graph, { testHooks: true, live }), ({ url, body }) => { asked.push({ path: url.pathname, body }); });
@@ -98,8 +109,9 @@ test("this browser's sign-in the host never answers about ends, and its button c
   const use = page.locator(".tape .tape-use");
   await use.waitFor({ timeout: 3000 });
   assert.equal(asked.length, 0, "nothing handed over unasked");
+  await watchHeld(page, ".tape .tape-use");
   await use.click();
-  assert.equal(await use.isDisabled(), true);
+  assert.equal(await wasHeld(page), true, "held while it is asked");
   await until(page, async () => !(await use.isDisabled()), "the button comes back");
   assert.equal(asked.length, 1);
   assert.equal(asked[0].body.use, true);
@@ -201,12 +213,21 @@ test("a page's changes and a before and after the host never answers each end: s
 
 test("a stream gone silent says so in the footer, is opened again, and the line goes with the next message", async (t) => {
   const streams = [];
-  const live = { events: "/events", waits: { silent: 400 } };
+  // Well over the 200 ms between the host's messages, which a busy runner
+  // stretches: only a stream that has truly stopped is silent for this long
+  const silent = 1000;
+  // The host says something every 200 ms from the moment a stream opens,
+  // on its own timer, until told to stop: a slow test never makes it silent
+  const live = { events: "/events", waits: { silent } };
   const { page, errors, base } = await host(t, () => renderHtml(sampleGraph(), { testHooks: true, live }), ({ res }) => {
     res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-store" });
     res.write(": open\n\n");
     const stream = { at: Date.now(), closed: false, say: (message) => res.write(`data: ${JSON.stringify(message)}\n\n`) };
-    res.on("close", () => { stream.closed = true; });
+    let beat = 0;
+    // what: the host's state, said again with each beat, as a host does
+    stream.talk = (on, what = { stage: null, notice: null }) => { clearInterval(stream.talking); if (on) stream.talking = setInterval(() => stream.say({ ...what, beat: beat++ }), 200); };
+    res.on("close", () => { stream.closed = true; stream.talk(false); });
+    if (streams.length === 0) stream.talk(true);
     streams.push(stream);
   });
   await page.goto(`${base}/`);
@@ -214,9 +235,11 @@ test("a stream gone silent says so in the footer, is opened again, and the line 
   const footer = () => page.locator("#headLine").innerText();
   // The host says something now and then: no line
   await until(page, () => streams.length === 1, "the stream opens");
-  for (let i = 0; i < 4; i++) { streams[0].say({ stage: null, notice: null, beat: i }); await page.waitForTimeout(200); }
+  await page.waitForTimeout(800);
   assert.doesNotMatch(await footer(), /Lost touch/);
+  assert.equal(streams.length, 1);
   // Then nothing
+  streams[0].talk(false);
   await until(page, async () => (await footer()).includes(LOST), "the footer says it lost touch");
   await until(page, () => streams.length === 2, "and the stream is opened again");
   assert.equal(streams[0].closed, true, "the silent one is closed");
@@ -225,14 +248,18 @@ test("a stream gone silent says so in the footer, is opened again, and the line 
   // Silent again: once more, a little later
   await until(page, () => streams.length === 3, "opened a third time");
   assert.equal(streams[1].closed, true);
-  assert.ok(streams[2].at - streams[1].at >= 2000 + 400, "after two seconds this time");
+  // Two seconds and the silence, where the first was one: when each
+  // request reaches the host varies by a little on a busy machine
+  assert.ok(streams[2].at - streams[1].at >= 2000 + silent / 2, "after two seconds this time");
   streams[2].say({ stage: "Reading the code…", notice: null, beat: 9 });
+  // And stays away while the garden keeps saying something
+  streams[2].talk(true, { stage: "Reading the code…", notice: null });
   await until(page, async () => !(await footer()).includes(LOST), "the line goes with a message");
   assert.match(await footer(), /Reading the code…/);
-  // And stays away while the garden keeps saying something
-  for (let i = 0; i < 4; i++) { streams[2].say({ stage: null, notice: null, beat: 10 + i }); await page.waitForTimeout(200); }
+  await page.waitForTimeout(800);
   assert.doesNotMatch(await footer(), /Lost touch/);
   assert.equal(streams.length, 3);
+  streams[2].talk(false);
   // The host's own notice comes back with its message
   await until(page, async () => (await footer()).includes(LOST), "silent again");
   await until(page, () => streams.length === 4, "opened again");
