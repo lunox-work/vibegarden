@@ -623,7 +623,17 @@ function drawTreeLayers(now, m, inGarden) {
           drawSoilSpray(foot, tall * 0.26, b.age, "burrow:tree", 64, BURROW.tree[1] - BURROW.tree[0], 1 / cam.k);
         }
         drawSprouts(L.front, now);
-        if (!open) drawTree(now, { ...rest, wood: false, marks: true });
+        // The veil a hovered page lays over the rest of the wood is the
+        // standing tree's: the saplings' young trees, not drawn at rest,
+        // never darken the seedlings over them
+        if (!open) {
+          const all = m.allWood;
+          // Made again with the whole tree's (sections.js), once its
+          // pages' wood is known
+          if (L.main.woodOf !== all) { L.main.allWood = new Path2D(); for (const n of L.main.branches) if (n.secPath) L.main.allWood.addPath(n.secPath); L.main.woodOf = all; }
+          m.allWood = L.main.allWood;
+          try { drawTree(now, { ...rest, wood: false, marks: true }); } finally { m.allWood = all; }
+        }
       }
       if (inGarden && open) drawGardenFront(now);
     } finally {

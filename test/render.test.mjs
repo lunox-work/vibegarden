@@ -1127,6 +1127,42 @@ test("a stone lights under the pointer along its whole arc, also one that takes 
   assert.deepEqual(errors, []);
 });
 
+test("hovering a page on the tree leaves the seedlings on the bed as they were", async (t) => {
+  const { page, errors } = await newPage(t, { reducedMotion: "reduce" });
+  const graph = sampleGraph({ roles: ["member"] });
+  // A sapling with pages under it: its young tree, not drawn at rest, has
+  // wood of its own over the seedling
+  const log = graph.nodes.find((n) => n.path === "/changelog" && n.role === "member");
+  for (const p of ["/changelog/2024", "/changelog/2024/december", "/changelog/archive"]) graph.nodes.push({ ...log, id: log.id.replace("/changelog", p), path: p, label: p.split("/").pop(), reach: null });
+  await page.setContent(renderHtml(graph, { testHooks: true }));
+  await grown(page);
+  await page.waitForTimeout(500);
+  // The bed's plots, where the seedlings stand, off the trunk, in pixels
+  const shot = () => page.evaluate(() => {
+    const T = vibegardenTest, c = document.getElementById("tree"), g = c.getContext("2d"), k = c.width / c.getBoundingClientRect().width, out = [];
+    for (let x = 0; x < innerWidth; x += 3) for (let y = 0; y < innerHeight; y += 3) {
+      if (!T.bedHit(x, y) || T.trunkHit(x, y) || T.nodeAt(x, y)) continue;
+      const d = g.getImageData(Math.round(x * k), Math.round(y * k), 1, 1).data;
+      out.push(d[0] + d[1] + d[2]);
+    }
+    return out;
+  });
+  const before = await shot();
+  const at = await page.evaluate(() => {
+    const T = vibegardenTest, n = T.model.branches.find((b) => b.parent && T.nodeAt(T.nodeOnScreen(b).x, T.nodeOnScreen(b).y) === b && !T.trunkHit(T.nodeOnScreen(b).x, T.nodeOnScreen(b).y));
+    const p = T.nodeOnScreen(n), r = document.getElementById("stage").getBoundingClientRect();
+    return { x: p.x + r.left, y: p.y + r.top };
+  });
+  await page.mouse.move(at.x, at.y);
+  await page.waitForFunction(() => document.getElementById("stage").classList.contains("on-section"), null, { timeout: 3000 });
+  await page.waitForTimeout(500);
+  const during = await shot();
+  assert.ok(before.length > 20, "the seedlings are sampled");
+  const veiled = before.filter((v, i) => Math.abs(v - during[i]) > 30).length;
+  assert.ok(veiled <= 2, `no seedling goes under the veil (${veiled} of ${before.length} points changed)`);
+  assert.deepEqual(errors, []);
+});
+
 test("saplings are grouped by kind: sign-in pages together, legal ones together, then by the first part of the path, never more than eight", async (t) => {
   const { page, errors } = await newPage(t);
   await page.setContent(renderHtml(sampleGraph({ roles: ["member"] }), { testHooks: true }));
