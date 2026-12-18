@@ -84,7 +84,7 @@ export function madeUp(name, { answers, url, database = null }) {
 
 // The names of the settings the app reads, and the values of those meant for
 // its pages. A value meant for the server is never read past its name
-async function settingsOf(ctx, sources) {
+export async function settingsOf(ctx, sources) {
   const names = new Set(), shown = {};
   for (const file of (ctx.files ?? []).filter((f) => /(?:^|\/)\.env(?:\.[\w.]+)?$/.test(f) && !f.includes("/")).sort()) {
     for (const m of ((await ctx.read(file)) ?? "").matchAll(/^\s*(?:export\s+)?([A-Z][A-Z0-9_]*)\s*=[ \t]*(.*)$/gm)) {

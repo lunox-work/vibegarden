@@ -1,0 +1,8 @@
+{
+  "version": 1,
+  "apps": [
+    { "id": "a01", "repo": "https://example.test/someone/notes-app.git", "pin": "0123456789abcdef0123456789abcdef01234567", "license": "MIT", "tiers": [0, 1, 2], "note": "Vite React SPA, Supabase, email and password", "expect": { "member": "demo" } },
+    { "id": "a02", "repo": "https://example.test/someone/saas-starter.git", "pin": "89abcdef0123456789abcdef0123456789abcdef", "app": "apps/web", "license": "Apache-2.0", "tiers": [0, 1], "note": "Next.js App Router, Auth.js, Prisma" },
+    { "id": "a03", "repo": "https://example.test/someone/brochure.git", "pin": "fedcba9876543210fedcba9876543210fedcba98", "license": "MIT", "tiers": [0], "note": "Astro site with no sign-in: the control" }
+  ]
+}

@@ -201,6 +201,9 @@ export function createGarden({
   // garden starts (judgeBorrowed in src/signin.mjs): another in tests. And
   // the sign-in log, which hears one let go (src/signin-report.mjs)
   judgeBorrowed: judgeKept = judgeBorrowed, signinLog = NO_SIGNIN_LOG,
+  // At most this many pages pictured for each journey, and as many sketched
+  // (the corpus, test/corpus/): unset, every page
+  pictureLimit = null,
 } = {}) {
   repo = resolve(repo);
   let scan = null, paths = null, settings = {}, settingProblems = [], changes = null, appName = null, icon = null;
@@ -275,6 +278,14 @@ export function createGarden({
   // Pictures asked for again, taken first in the next pass, and the entries
   // they replace, whose files go once the new picture is saved
   const first = new Set(), replaced = new Map();
+  // The targets within pictureLimit: a page pictured already may be taken
+  // again, a new one only while its journey has room
+  const capped = (targets, sketch = false) => {
+    if (pictureLimit == null) return targets;
+    const had = new Map(), mine = (role) => had.get(role) ?? had.set(role, new Set()).get(role);
+    for (const p of pictures.values()) if (isSketch(p) === sketch) mine(p.role).add(p.path);
+    return targets.filter((t) => { const kept = mine(t.role); if (!kept.has(t.path) && kept.size >= pictureLimit) return false; kept.add(t.path); return true; });
+  };
   // Addresses the person's browser opened, for pattern pages no picture has
   // one for (seenPath)
   let addresses = new Map();
@@ -939,7 +950,7 @@ export function createGarden({
     // after its lane (one whose sign-in ran out) is sketched in one more
     // pass, and a page just tried never makes another
     const sketchTried = new Set();
-    const moreSketches = () => sketching && !demoBroken && !!graph && wantedSketches(graph, pictures, { by: standIn?.by }).some((t) => t.url && !sketchTried.has(sketchKey(t.role, t.path)) && !stoppedLane(t.role));
+    const moreSketches = () => sketching && !demoBroken && !!graph && capped(wantedSketches(graph, pictures, { by: standIn?.by }), true).some((t) => t.url && !sketchTried.has(sketchKey(t.role, t.path)) && !stoppedLane(t.role));
     // Whether every lane had its turn: false for a pass that ended early
     let whole = false;
     // Where the app was looked for this pass, once it is known
@@ -1060,12 +1071,12 @@ export function createGarden({
         if (sketchy()) {
           await planned();
           if (gone() || !graph) return null;
-          if (wantedSketches(graph, pictures, { by: standIn?.by }).some((t) => t.role === who)) demo = await demoOf();
+          if (capped(wantedSketches(graph, pictures, { by: standIn?.by }), true).some((t) => t.role === who)) demo = await demoOf();
         }
         if (gone() || !graph || !graph.roles.some((r) => r.name === who && r.kind !== "context")) return null;
-        const wantedNow = () => (who === "guest" || saved ? wantedPictures(graph, pictures, { roles: [who], again: stale, sessionAt, shared: changes?.shared, addresses, guesses: codeGuesses, tried: guessesTried, taken }) : []);
+        const wantedNow = () => (who === "guest" || saved ? capped(wantedPictures(graph, pictures, { roles: [who], again: stale, sessionAt, shared: changes?.shared, addresses, guesses: codeGuesses, tried: guessesTried, taken })) : []);
         const wanted = wantedNow();
-        const demoWanted = sketchy() ? wantedSketches(graph, pictures, { by: standIn?.by }).filter((t) => t.role === who) : [];
+        const demoWanted = sketchy() ? capped(wantedSketches(graph, pictures, { by: standIn?.by }), true).filter((t) => t.role === who) : [];
         // Tried, with or without a demo login to try them with
         for (const t of demoWanted) sketchTried.add(sketchKey(t.role, t.path));
         const asked = (t) => Number(!first.has(pictureKey(t.role, t.path)));
@@ -1360,7 +1371,7 @@ export function createGarden({
       // Pages only a copy of the app opens, for the journeys asked for,
       // after every lane: a changed one waits a minute from the last copy,
       // so an agent at work doesn't start one after another
-      let copies = sketching && !signingOut ? wantedCopies(graph, pictures, demosOn, { more: demosMore }).filter((t) => !stoppedLane(t.role)) : [];
+      let copies = sketching && !signingOut ? capped(wantedCopies(graph, pictures, demosOn, { more: demosMore }), true).filter((t) => !stoppedLane(t.role)) : [];
       const resting = copyEnded + COPY_REST_MS - Date.now();
       if (copies.some((t) => t.url) && resting > 0 && !graph.roles.some((r) => r.demo?.state === "making" || r.demo?.opening)) { copies = []; schedulePictures(resting); }
       if (!ran.length && !copies.some((t) => t.url)) { leafed = true; asking?.step.done("nothing left to picture"); asking = null; step(tl, "pictures-none", "Pictures: every page has a current one", { mark: true }); return; }
