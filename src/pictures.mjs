@@ -40,6 +40,7 @@ import { roleLabel } from "./journeys.mjs";
 import { everyView, linkViews, pageNodes, pagesOf } from "./pages.mjs";
 import { stateAt } from "./signin.mjs";
 import { DUE_MS, copyEnds } from "./no-refresh.mjs";
+const DUE_WAIT_MS = 30_000;
 import { SIGNIN_PATH, elsewhere } from "./signin-words.mjs";
 import { firstLine, hasFile, shortHash, timeOf } from "./util.mjs";
 import { NO_LOG } from "./work-log.mjs";
@@ -1060,11 +1061,24 @@ export async function takePictures({ baseUrl, targets, out, root = null, setting
     // The saved sign-in as this journey began with it, so a renewal is
     // only written over that one, never over one saved meanwhile
     const savedText = typeof storageState === "string" && !borrowed.includes(role) ? await readFile(storageState, "utf8").catch(() => null) : null;
-    const held = storageState ? await savedAt(storageState, baseUrl) : null;
+    let held = storageState ? await savedAt(storageState, baseUrl) : null;
     // A copy of the person's own holds no refresh token (src/no-refresh.mjs):
     // a page taken once it was due is no page got into, whatever it showed,
     // as one taken after a renewal was dropped (expired)
-    const ends = storageState && borrowed.includes(role) && typeof held === "object" ? copyEnds(held) : null;
+    let ends = storageState && borrowed.includes(role) && typeof held === "object" ? copyEnds(held) : null;
+    // Due and not yet ended: the person's open page renews its session just
+    // after it is due (a sign-in library renews only within that margin)
+    // and hands it over, so a newer copy is waited for, half a minute at
+    // most and never past its end
+    if (ends !== null && Date.now() >= ends - DUE_MS && Date.now() < ends && typeof storageState === "string") {
+      const until = Math.min(ends, Date.now() + DUE_WAIT_MS);
+      while (Date.now() < until && !halted()) {
+        await new Promise((done) => setTimeout(done, 1000));
+        const newer = await savedAt(storageState, baseUrl);
+        const newerEnds = typeof newer === "object" ? copyEnds(newer) : null;
+        if (newerEnds !== null && newerEnds > ends) { held = newer; ends = newerEnds; break; }
+      }
+    }
     const context = await newContext({ ...(held ? { storageState: held } : {}), ...contextOptions(settings) });
     const idle = [], workers = new Set(), renewals = [];
     let failure = null, allIn = true;

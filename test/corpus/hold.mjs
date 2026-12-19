@@ -85,7 +85,7 @@ export async function holdApp({ garden, out, url, dir, entry, stand, view, log, 
   const heardFrom = stand.heard.length;
   stand.sb.ttl = plan.ttl;
   let current = garden, take = createTake({ repo: dir, garden, log });
-  const ctx = await browser.newContext({ extraHTTPHeaders: PERSON });
+  let ctx = await browser.newContext({ extraHTTPHeaders: PERSON });
   let page = null, signedOut = false, stopped = false, restarted = 0, signedOutIn = 0, typedFails = 0;
   const checks = [], events = [];
   let copyLeaks = 0;
@@ -165,7 +165,13 @@ export async function holdApp({ garden, out, url, dir, entry, stand, view, log, 
         if (event.do === "close") { await page?.close().catch(() => {}); page = null; note("the person's page closed"); }
         else if (event.do === "open") { await openPage(); note("the person's page open again"); }
         else if (event.do === "restart") {
+          // The garden's close closes every context of the corpus's browser,
+          // the person's too: theirs comes back as it was, as a browser
+          // left running would keep it
+          const kept = await ctx.storageState({ indexedDB: true });
           await current.close();
+          const gone = await ctx.newPage().then((p) => p.close().then(() => false), () => true);
+          if (gone) ctx = await browser.newContext({ extraHTTPHeaders: PERSON, storageState: kept });
           current = createGarden({ repo: dir, app: entry.app ?? null, out, appUrl: url, history: false, launch: view.launch, pictureLimit: 12, lastWays: NO_LAST_WAYS, signinLog: log });
           const follow = followSaved(log), g = current;
           g.subscribe((s) => follow(s.graph, g.pictures ?? new Map()));
