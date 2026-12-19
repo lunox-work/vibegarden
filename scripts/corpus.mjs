@@ -10,8 +10,10 @@
 //        [--cell next:authjs]        only the apps of these cells (stack:library, a
 //                                    comma between several)
 //        [--reason ran-out]          only the apps whose last record has this reason
-//   signin [id…]                     tier 2, on apps whose sign-in has a stand-in;
-//                                    takes --cell and --reason too
+//   signin [id…]                     tier 2, on apps whose sign-in has a stand-in
+//                                    (Supabase, Firebase's emulator, Auth.js and
+//                                    Better Auth on a local database, a mailbox
+//                                    for links); takes --cell and --reason too
 //        [--hold 3h]                 in place of its six tries, one sign-in held
 //                                    that long (test/corpus/hold.mjs): tokens that
 //                                    run out every few minutes, the person's page
@@ -198,20 +200,27 @@ async function installAndOpen(entry, { first, t, record, dir, appDir, relaxed, h
     }
   }
   await prepared?.undo();
-  const stand = signin ? await standInFor(entry, first.read) : null;
+  // Tier 2's stand-in for the app's sign-in service (test/corpus/signin.mjs):
+  // what the corpus's browser answers for it, and the settings it gives the
+  // app's dev server (an emulator's address, a database, the mailbox)
+  const stand = signin ? await standInFor(entry, first.read, { appDir, root: ROOT, database: !!record.start?.database, log: (text) => say(`${entry.id}: ${text}`) }) : null;
+  if (stand?.said) say(`${entry.id}: ${stand.said}`);
+  if (stand?.unavailable) say(`${entry.id}: no stand-in: ${stand.unavailable}`);
+  if (stand) record.standIn = { kind: stand.kind, kinds: stand.kinds, ...(stand.said ? { said: stand.said } : {}), ...(stand.unavailable ? { unavailable: stand.unavailable } : {}) };
   // A single-page app is given a Supabase address on supabase.co, which its
   // page's own rules let it reach and the fence answers here; an app whose
   // server asks too is given the local one, which its server reaches
   let backendUrl = null;
   const inBrowser = read.cell.row === "vite";
-  const view = viewFor(browser, { standIn: (u) => (SUPABASE_HOST.test(u.hostname) ? stand?.url ?? backendUrl : null) });
+  const view = viewFor(browser, { standIn: (u) => stand?.route(u) ?? (SUPABASE_HOST.test(u.hostname) ? backendUrl : null) });
+  if (stand?.env) Object.assign(how.env, stand.env);
   const log = createSigninLog({ max: 500 });
   let late = false, served = null;
   try {
     say(`${entry.id}: starting its dev server`);
     const got = await tryApp({ name: entry.id }, {
       root: dir, sessions: null, keepLate: true, copies: true, deadlineMs,
-      serve: async (ctx) => { backendUrl = ctx.api.url; served = await devServer({ dir: appDir, workspace: dir, scan: first.read.scan, answers: inBrowser ? MADE_UP_SUPABASE : stand?.url ?? null, ...how })(ctx); return served; },
+      serve: async (ctx) => { backendUrl = ctx.api.url; served = await devServer({ dir: appDir, workspace: dir, scan: first.read.scan, answers: inBrowser ? MADE_UP_SUPABASE : stand?.answers ?? null, ...how })(ctx); return served; },
       gardenOptions: { app: entry.app ?? null, launch: view.launch, pictureLimit: 12 },
       onGarden: (garden) => { const follow = followSaved(log); garden.subscribe((s) => follow(s.graph, garden.pictures ?? new Map())); },
       inspect: async ({ garden, out, api, url, late: wasLate }) => {
@@ -228,10 +237,11 @@ async function installAndOpen(entry, { first, t, record, dir, appDir, relaxed, h
         await tier2?.garden?.close();
         // What the person's own context sent (the harness signing in) is
         // theirs, not the garden's
-        const heard = [...api.heard, ...(stand?.heard ?? []).filter((h) => !h.person).map((h) => ({ method: h.method, url: h.path, from: h.from, demo: false, signin: /^\/auth\/v1\/(?:token|logout|signup)$/.test(h.path) }))];
+        // (the stand-in says which of what it heard is a sign-in, and which a write)
+        const heard = [...api.heard, ...(stand?.heard ?? []).filter((h) => !h.person).map((h) => ({ method: h.method, url: h.path, from: h.from, demo: false, signin: stand.isSignin(h), write: stand.isWrite(h) }))];
         // Each write by method and path alone, never a body or a query, and
         // whether a browser or the app's server sent it
-        const written = heard.filter((h) => !["GET", "HEAD", "OPTIONS"].includes(h.method) && !h.signin && !/^\/rest\/v1\/rpc\//.test(h.url)).map((h) => ({ method: h.method, path: String(h.url).split(/[?#]/)[0], from: h.from ?? null }));
+        const written = heard.filter((h) => h.write ?? (!["GET", "HEAD", "OPTIONS"].includes(h.method) && !h.signin && !/^\/rest\/v1\/rpc\//.test(h.url))).map((h) => ({ method: h.method, path: String(h.url).split(/[?#]/)[0], from: h.from ?? null }));
         const sent = { writes: written.length, written: written.slice(0, 20), demoToken: heard.filter((h) => h.demo).length, elsewhere: [...view.elsewhere].sort() };
         // The garden's own words about what it tried and what stopped it
         const notes = (last.log ?? []).filter((l) => l.level !== "info" || /demo login|copy|stand-in|sign-in/i.test(l.text)).slice(-12).map((l) => `${l.level}: ${l.text}`.slice(0, 300));
@@ -245,7 +255,7 @@ async function installAndOpen(entry, { first, t, record, dir, appDir, relaxed, h
     return { ...record, ms: Date.now() - t, outcome: /^didn't start/.test(why) ? "didn't start" : "didn't start", why: why.replace(/^didn't start: /, "") };
   } finally {
     await view.close();
-    stand?.close();
+    await stand?.close();
   }
   record.ms = Date.now() - t;
   record.late = late;

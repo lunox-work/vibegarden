@@ -271,6 +271,21 @@ export async function tsxLoader(root, { log = () => {} } = {}) {
   return pathToFileURL(entry).href;
 }
 
+// firebase-tools, for tier 2's Firebase Auth emulator, from the corpus's
+// own cache too (out/corpus/cache/tools/firebase, a folder of its own so
+// tsx's install is never touched), never from Vibegarden's package.json:
+// the path of its command, or null with why. Its Auth emulator needs no Java
+export const FIREBASE_TOOLS = "16.0.1";
+export async function firebaseTools(root, { log = () => {} } = {}) {
+  const tools = join(root, "cache", "tools", "firebase"), bin = join(tools, "node_modules", "firebase-tools", "lib", "bin", "firebase.js");
+  if (existsSync(bin)) return { bin };
+  await mkdir(tools, { recursive: true });
+  if (!existsSync(join(tools, "package.json"))) await writeFile(join(tools, "package.json"), '{ "name": "corpus-firebase-tools", "private": true }\n');
+  log(`  npm install firebase-tools@${FIREBASE_TOOLS} in cache/tools/firebase (once)`);
+  const out = await run("npm", ["install", `firebase-tools@${FIREBASE_TOOLS}`, "--ignore-scripts", "--no-audit", "--no-fund", "--loglevel=error", "--cache", join(root, "cache", "npm")], { cwd: tools, env: { ...process.env, npm_config_update_notifier: "false" } });
+  return existsSync(bin) ? { bin } : { bin: null, why: `firebase-tools didn't install: ${firstLine(out.err) || `npm exited with ${out.code}`}` };
+}
+
 // A workspace that turns pnpm's engine check on in its own settings
 // (pnpm-workspace.yaml: engineStrict: true), which neither the environment
 // nor an option reaches for a pnpm its scripts run in turn (run-p runs

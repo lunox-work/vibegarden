@@ -78,6 +78,7 @@ const sentToken = (h) => { try { return JSON.parse(h.text || "{}").refresh_token
 
 export async function holdApp({ garden, out, url, dir, entry, stand, view, log, read, holdMs, ttl = null, every = null, say = () => {} }) {
   if (!stand) return { tries: [{ try: "hold", ok: null, why: `no stand-in for ${read.cell.library}: stays at tier 1`, reason: "no-stand-in" }], garden: null };
+  if (!stand.sb) return { tries: [{ try: "hold", ok: null, why: `the hold runs on Supabase's stand-in alone, not ${read.cell.library}'s`, reason: "no-stand-in" }], garden: null };
   const who = roleOf(garden, "member") ? "member" : garden.graph?.roles.find((r) => r.kind === "account" && r.name !== "guest")?.name;
   if (!who) return { tries: [{ try: "hold", ok: null, why: "no signed-in user on the tree", reason: "nothing-behind-a-check" }], garden: null };
   const plan = holdPlan(holdMs, { ttl, every });
