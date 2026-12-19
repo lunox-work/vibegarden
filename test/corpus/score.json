@@ -1,0 +1,137 @@
+{
+  "version": 1,
+  "apps": 61,
+  "stopped": 14,
+  "controlsFailed": 0,
+  "cells": {
+    "framework × better-auth": {
+      "apps": 1,
+      "users": 1,
+      "got": 0,
+      "ways": {}
+    },
+    "framework × firebase": {
+      "apps": 1,
+      "users": 1,
+      "got": 1,
+      "ways": {
+        "answers": 1
+      }
+    },
+    "framework × none": {
+      "apps": 2,
+      "users": 0,
+      "got": 0,
+      "ways": {}
+    },
+    "framework × own-token": {
+      "apps": 1,
+      "users": 0,
+      "got": 0,
+      "ways": {}
+    },
+    "framework × supabase": {
+      "apps": 1,
+      "users": 1,
+      "got": 1,
+      "ways": {
+        "saved": 1
+      }
+    },
+    "next × authjs": {
+      "apps": 8,
+      "users": 7,
+      "got": 0,
+      "ways": {}
+    },
+    "next × better-auth": {
+      "apps": 6,
+      "users": 3,
+      "got": 1,
+      "ways": {
+        "server": 1
+      }
+    },
+    "next × clerk": {
+      "apps": 7,
+      "users": 2,
+      "got": 0,
+      "ways": {}
+    },
+    "next × firebase": {
+      "apps": 3,
+      "users": 2,
+      "got": 2,
+      "ways": {
+        "answers": 2
+      }
+    },
+    "next × own-session": {
+      "apps": 1,
+      "users": 1,
+      "got": 1,
+      "ways": {
+        "copy": 1
+      }
+    },
+    "next × supabase": {
+      "apps": 8,
+      "users": 9,
+      "got": 4,
+      "ways": {
+        "copy": 1,
+        "saved": 3
+      }
+    },
+    "vite × clerk": {
+      "apps": 3,
+      "users": 4,
+      "got": 1,
+      "ways": {
+        "inside": 1
+      }
+    },
+    "vite × firebase": {
+      "apps": 3,
+      "users": 2,
+      "got": 2,
+      "ways": {
+        "answers": 2
+      }
+    },
+    "vite × none": {
+      "apps": 1,
+      "users": 0,
+      "got": 0,
+      "ways": {}
+    },
+    "vite × own-token": {
+      "apps": 2,
+      "users": 0,
+      "got": 0,
+      "ways": {}
+    },
+    "vite × supabase": {
+      "apps": 13,
+      "users": 20,
+      "got": 12,
+      "ways": {
+        "answers": 4,
+        "saved": 8
+      }
+    }
+  },
+  "reasons": {
+    "app-error": 1,
+    "blank": 1,
+    "demo": 3,
+    "needs-copy": 5,
+    "needs-dev-server": 15,
+    "no-start": 13,
+    "not-found": 1,
+    "nothing-behind-a-check": 4,
+    "other": 5,
+    "sent-away": 3,
+    "timed-out": 1
+  }
+}

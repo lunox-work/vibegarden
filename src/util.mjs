@@ -41,6 +41,10 @@ export const alive = (pid) => {
 };
 
 // A port nothing listens on, on this computer
+// Next 16, and 15.6, which came out only as canaries of 16: Turbopack by
+// default, with 16's rules (src/stand-in-next.mjs), and no linked package
+// (src/demo/copy.mjs linkedArgs). [major, minor]
+export const nextLikeSixteen = ([major = 0, minor = 0] = []) => major >= 16 || (major === 15 && minor >= 6);
 export const freePort = () => new Promise((resolve, reject) => {
   const server = createServer();
   server.unref();

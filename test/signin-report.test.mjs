@@ -1,14 +1,15 @@
 // How the garden got in as each user: each try with why it failed, the same
-// answer counted once, and nothing of a sign-in itself ever said
+// answer counted once, and nothing of a sign-in itself ever said, in the
+// ring or in the file every garden writes
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createTake, TAKE_HEADER } from "../src/host/take.mjs";
 import { createMend, MEND_HEADER } from "../src/host/mend.mjs";
-import { SIGNIN_CLOSED } from "../src/signin.mjs";
-import { createSigninLog, followSaved, signinReport } from "../src/signin-report.mjs";
+import { SIGNIN_CLOSED, browserIs, savedRoles } from "../src/signin.mjs";
+import { SIGNIN_LOG, appNames, createSigninLog, followSaved, signinFile, signinReport } from "../src/signin-report.mjs";
 import { SIGNIN_PATH, asksForSignin, elsewhere } from "../src/signin-words.mjs";
 import { pageIn } from "../src/pages.mjs";
 
@@ -21,9 +22,10 @@ async function borrow(t, { opens = async () => true, aim = { who: "member", path
   t.after(async () => { if (was === undefined) delete process.env.VIBEGARDEN_SESSIONS; else process.env.VIBEGARDEN_SESSIONS = was; await rm(dir, { recursive: true, force: true }); });
   // The app's folder never appears: its sign-ins' is dir/app, and an app
   // folder made meanwhile would change its name (homeName)
-  const again = { n: 0 }, log = createSigninLog(), take = createTake({ repo: join(dir, "code", "app"), log, opens, garden: { graph: { roles }, state: { scan: { roles } }, borrowAim: () => aim, appAddress: async () => app, signedIn: async () => { again.n++; } } });
+  const again = { n: 0 }, file = join(dir, "out", SIGNIN_LOG), log = createSigninLog({ file }), take = createTake({ repo: join(dir, "code", "app"), log, opens, garden: { graph: { roles }, state: { scan: { roles } }, borrowAim: (who) => (typeof aim === "function" ? aim(who) : aim), appAddress: async () => app, signedIn: async () => { again.n++; } } });
   const offer = (cookie, body = {}, action = "take") => take.respond({ method: "POST", action, origin: "http://localhost:5173", header: (name) => ({ [TAKE_HEADER]: take.token, "content-type": "application/json", cookie })[name], text: JSON.stringify({ storage: {}, seen: [], ...body }) });
-  return { log, take, offer, again, said: () => log.view().tries.map((x) => [x.way, x.state, x.outcome, x.why, x.n]) };
+  const lines = async () => { await log.settled(); return (await readFile(file, "utf8").catch(() => "")).split("\n").filter(Boolean).map((l) => JSON.parse(l)); };
+  return { log, take, offer, again, file, lines, repo: join(dir, "code", "app"), said: () => log.view().tries.map((x) => [x.way, x.state, x.outcome, x.why, x.n]) };
 }
 
 test("this browser's sign-in says why it wasn't taken, by the names of what it holds and never their values", async (t) => {
@@ -37,6 +39,12 @@ test("this browser's sign-in says why it wasn't taken, by the names of what it h
     ["browser", "no", "didn't get in", "/home: sent to /login; it holds session, theme", 1],
   ]);
   assert.doesNotMatch(JSON.stringify(a.log.view()), /s3cret/);
+  // The same in the file, one line a finished try, its pages by path alone
+  const written = await a.lines();
+  assert.deepEqual(written.map((x) => [x.way, x.state, x.outcome, x.n]), [["browser", "no", "none here", 1], ["browser", "no", "none here", 2], ["browser", "no", "didn't get in", 1]]);
+  assert.deepEqual(written[2].pages, [why]);
+  assert.deepEqual(Object.keys(written[2]), ["at", "ms", "who", "way", "state", "outcome", "why", "reason", "pages", "n", "app"]);
+  assert.doesNotMatch(await readFile(a.file, "utf8"), /s3cret/);
   const none = await borrow(t, { aim: null });
   await none.offer("session=x");
   assert.deepEqual(none.said(), [["browser", "off", "no page to judge it by", "no page has stopped a visitor at a sign-in yet", 1]]);
@@ -80,6 +88,30 @@ test("this browser's sign-in is another user's: kept for them once, however ofte
   assert.deepEqual((await offer()).body, { ok: true, took: false, who: "client", is: "recruiter" });
   assert.equal(a.again.n, 1, "their pages aren't taken again each time");
   assert.deepEqual(a.said().map((x) => x.slice(0, 4)), [["browser", "no", "is a Recruiter's", "kept for that user instead"], ["browser", "in", "got in", "the app says this browser's sign-in is a Recruiter's"]]);
+});
+
+// A second account's tape: Use this browser's sign-in is the person saying
+// whose it is. Spec: docs/specs/2026-12-18-sign-in-that-holds-design.md, D1
+test("the person says whose this browser's sign-in is: kept for them, the first user's copy of it let go, and not taken for the first again until the person says so", async (t) => {
+  let opened = 0;
+  const member = role("member", { signin: "none" }), admin = role("admin", { signin: "none" });
+  const a = await borrow(t, { roles: [role("guest"), member, admin], opens: async () => { opened++; return true; }, aim: (who) => ({ who: who ?? "member", paths: [who ? "/admin" : "/home"] }) });
+  const names = async () => (await savedRoles(a.repo)).map((r) => r.name);
+  assert.equal((await a.offer("session=x")).body.who, "member", "with no word, the first signed-in user's");
+  Object.assign(member, { signin: "ok", borrowed: true });
+  const said = await a.offer("session=x", { who: "admin", use: true });
+  assert.deepEqual([said.body.took, said.body.who], [true, "admin"]);
+  assert.deepEqual(await names(), ["admin"], "the first's copy of the same sign-in goes");
+  assert.equal(await browserIs(a.repo), "admin");
+  Object.assign(member, { signin: "none", borrowed: false });
+  const before = opened;
+  assert.equal((await a.offer("session=x")).body.took, false, "not taken for the first with no click");
+  assert.equal(opened, before, "and no browser opened for it");
+  assert.deepEqual(a.said().at(-1).slice(0, 3), ["browser", "off", "someone else's"]);
+  // Pressed on the first user's own tape: theirs again
+  const back = await a.offer("session=x", { use: true });
+  assert.deepEqual([back.body.took, back.body.who], [true, "member"]);
+  assert.equal(await browserIs(a.repo), null);
 });
 
 test("the sign-in window says how it ended, and a reset cancels one that waits", async () => {
@@ -160,6 +192,94 @@ test("each user: how the garden got in, what the person building the app sees, a
   graph.roles[1].signin = "none";
   follow(graph, pictures);
   assert.deepEqual(log.view().tries.filter((x) => x.who === "member").map((x) => [x.outcome, x.why]), [["got in", "opened /home"], ["ran out", "/home was sent to /login"], ["forgotten", null]]);
+});
+
+test("the file: 0600 in a 0700 folder, the same answer again written when its count doubles, the app's names read once, capped, and cleared", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "vibegarden-signin-log-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const file = join(dir, "out", SIGNIN_LOG);
+  let asked = 0;
+  const profile = { lines: [{ id: "framework", value: "Vite 5, React" }, { id: "rendered", value: "in the browser (no SSR)" }, { id: "signin", value: "Auth.js" }, { id: "checks", value: null }, { id: "database", value: "Postgres through Prisma" }, { id: "backend", value: "elsewhere" }] };
+  const log = createSigninLog({ file, app: async () => { asked++; return appNames(profile); } });
+  for (let i = 0; i < 9; i++) log.say("member", "browser", "no", "none here", "this browser keeps nothing for the app");
+  log.say("member", "window", "in", "got in", "opened /home", [{ path: "/home?code=abc#x", why: null }]);
+  await log.settled();
+  const lines = (await readFile(file, "utf8")).split("\n").filter(Boolean).map((l) => JSON.parse(l));
+  assert.deepEqual(lines.map((x) => [x.way, x.n]), [["browser", 1], ["browser", 2], ["browser", 4], ["browser", 8], ["window", 1]]);
+  assert.deepEqual(lines[4].pages, [{ path: "/home", why: null }], "no query, no fragment");
+  assert.deepEqual(lines[0].app, { framework: "Vite 5, React", renders: "in the browser (no SSR)", library: "Auth.js", checked: null, database: "Postgres through Prisma" });
+  assert.equal(asked, 1, "read once");
+  assert.equal(log.view().tries.length, 2, "the ring as before");
+  if (process.platform !== "win32") {
+    assert.equal((await stat(file)).mode & 0o777, 0o600);
+    assert.equal((await stat(join(dir, "out", "signin"))).mode & 0o777, 0o700);
+  }
+  // A line for the file alone
+  log.note("admin", "answers", "demo", "opened 1 of 2 pages", null, [{ path: "/admin", why: null }]);
+  await log.settled();
+  assert.equal((await readFile(file, "utf8")).split("\n").filter(Boolean).length, 6);
+  assert.equal(log.view().tries.some((x) => x.who === "admin"), false);
+  // Gone with the ring, and begun again by the next line
+  await log.clear();
+  await assert.rejects(stat(file));
+  log.say("member", "browser", "no", "none here", "this browser keeps nothing for the app");
+  await log.settled();
+  assert.equal(JSON.parse(await readFile(file, "utf8")).n, 1, "counted afresh");
+  // At its size, the older half dropped, whole lines kept
+  const small = signinFile(join(dir, "small.jsonl"), { most: 2000 });
+  for (let i = 0; i < 60; i++) small.write({ who: "member", way: "browser", state: "no", outcome: `try ${i}`, why: "x".repeat(20), pages: [] });
+  await small.settled;
+  const kept = await readFile(join(dir, "small.jsonl"), "utf8"), rows = kept.split("\n").filter(Boolean).map((l) => JSON.parse(l));
+  assert.ok(kept.length <= 2000, `${kept.length} bytes`);
+  assert.equal(rows.at(-1).outcome, "try 59");
+  assert.ok(rows[0].outcome !== "try 0");
+  // Its folder removed under it: made again
+  await rm(join(dir, "out"), { recursive: true, force: true });
+  log.say("member", "window", "no", "cancelled");
+  await log.settled();
+  assert.equal(JSON.parse(await readFile(file, "utf8")).outcome, "cancelled");
+});
+
+test("a demo login goes into the file once its pictures are in, by the way that opened each page, and never into the ring", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "vibegarden-signin-demo-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const file = join(dir, SIGNIN_LOG), log = createSigninLog({ file });
+  let busy = true;
+  const follow = followSaved(log, { busy: () => busy });
+  const admin = role("admin", { signin: "none", demo: { state: "ready", opened: 2, of: 3 } });
+  const graph = { roles: [role("guest"), admin], nodes: [] };
+  const pictures = new Map([
+    ["sketch admin /a", { role: "admin", path: "/a", status: "sketch", way: "answers", screenshot: "shots/a.jpg" }],
+    ["sketch admin /b", { role: "admin", path: "/b", status: "sketch", way: "inside", copy: true, screenshot: "shots/b.jpg" }],
+    ["sketch admin /c", { role: "admin", path: "/c", status: "sketch", reason: "Went to /login instead" }],
+  ]);
+  follow(graph, pictures);
+  busy = false;
+  follow(graph, pictures);
+  follow(graph, pictures);
+  admin.demo = { state: "stuck", opened: 0, of: 3, why: "Went to /login instead" };
+  for (const p of pictures.values()) delete p.screenshot;
+  follow(graph, pictures);
+  await log.settled();
+  const lines = (await readFile(file, "utf8")).split("\n").filter(Boolean).map((l) => JSON.parse(l)).filter((x) => x.who === "admin" && x.way !== "saved");
+  assert.deepEqual(lines.map((x) => [x.way, x.state, x.outcome, x.pages.map((p) => p.path)]), [
+    ["answers", "demo", "opened 1 of 3 pages", ["/a"]], ["copy", "demo", "opened 1 of 3 pages", ["/b"]],
+    ["demo", "no", "opened none of 3 pages", ["/a", "/b", "/c"]],
+  ]);
+  assert.equal(lines[2].pages[2].why, "Went to /login instead");
+  assert.equal(log.view().tries.some((x) => x.who === "admin" && x.way !== "saved"), false);
+});
+
+test("writing the file costs little: 2,000 finished tries", { skip: !process.env.VIBEGARDEN_TIMING }, async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "vibegarden-signin-cost-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const log = createSigninLog({ file: join(dir, SIGNIN_LOG), app: async () => null });
+  const began = performance.now();
+  for (let i = 0; i < 2000; i++) log.say("member", "browser", "no", "didn't get in", `/p${i}: sent to /login`, [{ path: `/p${i}`, why: "sent to /login" }]);
+  const said = performance.now() - began;
+  await log.settled();
+  const all = performance.now() - began;
+  t.diagnostic(`said in ${said.toFixed(1)} ms (${(said / 2).toFixed(1)} µs a try), written in ${all.toFixed(0)} ms (${(all / 2).toFixed(0)} µs a try), off the caller's path`);
 });
 
 test("what asks for a sign-in: a page that says little else, never a full page or the sign-in page itself", () => {

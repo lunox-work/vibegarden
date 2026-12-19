@@ -41,3 +41,31 @@ test("an address named for signing up: its own word, never a longer one", () => 
   for (const path of ["/register", "/sign-up", "/signup", "/join", "/app/create-account", "/register.html"]) assert.ok(SIGNUP_PATH.test(path), path);
   for (const path of ["/registered-users", "/joiners", "/signups", "/", "/pricing"]) assert.ok(!SIGNUP_PATH.test(path), path);
 });
+
+// What looks like a session, said once for the host (take.mjs) and copied
+// into the viewer's scripts, which can't import: the copies are the same
+test("the viewer's copies of what looks like a session are the host's own", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const words = await import("../src/signin-words.mjs");
+  for (const file of ["../src/viewer/borrow.js", "../src/viewer/bubble.js"]) {
+    const text = await readFile(new URL(file, import.meta.url), "utf8");
+    for (const name of ["SESSION_NAME", "NOT_SESSION", "SESSION_VALUE"]) {
+      const found = text.match(new RegExp(`const ${name} = /(.+)/([a-z]*);`));
+      assert.ok(found, `${file} has ${name}`);
+      assert.deepEqual([found[1], found[2]], [words[name].source, words[name].flags], `${name} in ${file}`);
+    }
+  }
+});
+
+test("a saved state looks like a sign-in by an HttpOnly cookie, a name made for one, or a token's shape, and nothing else does", async () => {
+  const { looksLikeSession } = await import("../src/signin-words.mjs");
+  const state = (cookies = [], storage = {}) => ({ cookies: cookies.map(([name, value, httpOnly = false]) => ({ name, value, httpOnly })), origins: [{ origin: "http://localhost:5173", localStorage: Object.entries(storage).map(([name, value]) => ({ name, value })) }] });
+  assert.equal(looksLikeSession({ cookies: [], origins: [] }), false, "nothing");
+  assert.equal(looksLikeSession(state([], { "cache:list": "[1,2]", "ui-theme": "dark", "recent": "{\"q\":\"x\"}", "lang": "en" })), false, "another app's cache");
+  assert.equal(looksLikeSession(state([["theme", "dark"]], { lang: "en" })), false, "a visitor's own: cookies its script reads, settings");
+  assert.equal(looksLikeSession(state([], { "pkce-code-verifier": "abc", "oauth.state": "x" })), false, "a sign-in begun, not done");
+  assert.equal(looksLikeSession(state([["sid", "abc", true]])), true, "an HttpOnly cookie");
+  assert.equal(looksLikeSession(state([], { "sb-app-auth-token": "{}" })), true, "a key named for one");
+  assert.equal(looksLikeSession(state([["x", "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.sig"]])), true, "a token's shape");
+  assert.equal(looksLikeSession(state([], { data: "{\"access_token\":\"a\"}" })), true);
+});

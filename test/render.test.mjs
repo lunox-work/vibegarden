@@ -1806,6 +1806,54 @@ test("this browser's own sign-in is handed over with no click for a journey that
   assert.equal(await saved.page.evaluate(() => vibegardenTest.borrowOffer()), null);
 });
 
+// A second account's tape: the person says whose this browser's sign-in
+// is, or signs in as someone else in the window. Spec:
+// docs/specs/2026-12-18-sign-in-that-holds-design.md, D1
+test("a second account's tape offers this browser's sign-in by name and a sign-in as someone else; once it is said to be theirs, the first user's tape asks", async (t) => {
+  const { page, errors } = await newPage(t);
+  const live = { mend: { url: "/vibegarden/mend/", token: "tok", header: "x-vibegarden-mend" }, take: { url: "/vibegarden/signin/", token: "tk", header: "x-vibegarden-take" } };
+  const two = sampleGraph({ roles: ["member", "guest", "admin"], needs: { admin: "none" } });
+  const asked = [], windows = [];
+  await page.route("http://garden.test/**", async (route) => {
+    const r = route.request(), url = new URL(r.url());
+    if (url.pathname === "/vibegarden/") return route.fulfill({ contentType: "text/html; charset=utf-8", body: renderHtml(two, { testHooks: true, live }) });
+    if (url.pathname.startsWith("/vibegarden/signin/")) { asked.push(JSON.parse(r.postData())); return route.fulfill({ contentType: "application/json", body: JSON.stringify({ ok: true, took: false, who: "admin" }) }); }
+    if (url.pathname.startsWith("/vibegarden/mend/")) { windows.push(JSON.parse(r.postData())); return route.fulfill({ status: 202, contentType: "application/json", body: '{"ok":true}' }); }
+    return route.fulfill({ status: 404, body: "" });
+  });
+  await page.addInitScript(() => { try { localStorage.setItem("sb-app-auth-token", "t1"); } catch {} });
+  await page.goto("http://garden.test/vibegarden/");
+  await grown(page);
+  await pickJourney(page, "admin");
+  const tape = page.locator('.tape[data-role="admin"]');
+  await tape.locator("button").first().waitFor({ timeout: 4000 });
+  assert.deepEqual(await tape.locator("button").allTextContents(), ["Use this browser’s sign-in", "Sign in as someone else"]);
+  assert.match(await tape.locator(".tape-use").getAttribute("class"), /primary/, "the first thing to press");
+  assert.equal(asked.length, 0, "nothing handed over for a second account with no word");
+  await tape.locator(".tape-use").click();
+  for (let i = 0; i < 50 && !asked.length; i++) await page.waitForTimeout(20);
+  assert.deepEqual(asked[0], { storage: { "sb-app-auth-token": "t1" }, seen: [], use: true, again: true, who: "admin" });
+  await page.waitForFunction(() => document.querySelector('.tape[data-role="admin"] .tape-say')?.textContent === "This browser’s sign-in doesn’t open Admin’s pages.", null, { timeout: 2000 });
+  await tape.locator(".tape-go").click();
+  for (let i = 0; i < 50 && !windows.length; i++) await page.waitForTimeout(20);
+  assert.equal(windows[0].who, "admin", "as someone else: the window");
+
+  // Said to be Admin's: Member's tape asks for it by name, and nothing is
+  // handed to Member with no click
+  const said = sampleGraph({ roles: ["member", "guest", "admin"], needs: { member: "none" } });
+  Object.assign(said.roles.find((r) => r.name === "admin"), { signin: "ok", borrowed: true });
+  said.browserIs = "admin";
+  const before = asked.length;
+  await page.evaluate((g) => vibegardenTest.receive({ graph: g }), said);
+  await pickJourney(page, "member");
+  const mine = page.locator('.tape[data-role="member"]');
+  await mine.locator(".tape-use").waitFor({ timeout: 4000 });
+  assert.deepEqual(await mine.locator("button").allTextContents(), ["Sign in", "Use this browser’s sign-in"]);
+  await page.waitForTimeout(500);
+  assert.ok(asked.slice(before).every((b) => b.who === "admin"), "only Admin's copy is followed");
+  assert.deepEqual(errors, []);
+});
+
 test("Sign in opens the app's own sign-in in a sheet over the garden: taken once it is signed in, a tab when it can't be shown, the window on request", async (t) => {
   const { page, errors } = await newPage(t);
   const live = { mend: { url: "/vibegarden/mend/", token: "tok", header: "x-vibegarden-mend" }, take: { url: "/vibegarden/signin/", token: "tk", header: "x-vibegarden-take" } };

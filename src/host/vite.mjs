@@ -25,6 +25,11 @@ export default function vibegarden({ out = null, preview = false, bubble = true,
   let host = null, standIn = null, root = null;
   return {
     name: "vibegarden",
+    // Its middlewares before any other plugin's: a framework that serves
+    // every address itself (TanStack Start) would answer /vibegarden, and
+    // draw its pages without the garden's requests told apart, wherever
+    // init put the plugin in the list
+    enforce: "pre",
     apply: (_config, { command }) => command === "serve" && process.env.VIBEGARDEN_HISTORICAL !== "1",
     async configureServer(server) {
       const { repo, app } = await appLocation(server.config.root);

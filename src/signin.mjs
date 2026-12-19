@@ -27,8 +27,8 @@ import { chmod, mkdir, readdir, readFile, rename, rm, stat, writeFile } from "no
 import { join, resolve } from "node:path";
 import { optionalImport } from "./optional.mjs";
 import { roleLabel, roleUser } from "./journeys.mjs";
-import { snapshot } from "./screen.mjs";
-import { SESSION_PATHS, elsewhere } from "./signin-words.mjs";
+import { SESSION_WAIT_MS, STOPPED, look, snapshot, stillWaiting, stoppedOn } from "./screen.mjs";
+import { SESSION_DB_WORDS, SESSION_PATHS, elsewhere, looksLikeSession, readSessionDbs } from "./signin-words.mjs";
 import { firstLine } from "./util.mjs";
 import { dropRenewals, guardWrites } from "./guard.mjs";
 import { contextOptions } from "./browser.mjs";
@@ -46,16 +46,20 @@ export const sessionsDir = (repo) => join(sessionsRoot(), homeName(repo));
 export const profileDir = (repo) => join(sessionsRoot(), ".chrome", homeName(repo));
 
 // Every sign-in saved for this app, as roles: { name, storageState }, and
-// borrowed: true for one taken from the person's own browser
+// borrowed: true for one taken from the person's own browser, dev: true for
+// one the app made through a dev sign-in the person set (src/dev-signin.mjs)
 export async function savedRoles(repo) {
   const dir = sessionsDir(repo);
   const names = await readdir(dir).catch(() => []);
   return names.filter((file) => file.endsWith(".json") && NAME.test(file.slice(0, -5))).sort()
-    .map((file) => ({ name: file.slice(0, -5), storageState: join(dir, file), ...(names.includes(`${file.slice(0, -5)}${BORROWED}`) ? { borrowed: true } : {}) }));
+    .map((file) => ({ name: file.slice(0, -5), storageState: join(dir, file), ...(names.includes(`${file.slice(0, -5)}${BORROWED}`) ? { borrowed: true } : names.includes(`${file.slice(0, -5)}${DEV}`) ? { dev: true } : {}) }));
 }
 
 // ---- This browser's sign-in ----
 const BORROWED = ".borrowed", NO_BORROW = ".no-borrow";
+// Beside a sign-in a dev sign-in made (src/dev-signin.mjs): another one
+// saved in its place takes its mark away
+const DEV = ".dev";
 // When a sign-in the person made was saved, beside it: the live frame puts
 // each one in place once, and a renewal written into the file isn't a new one
 const SINCE = ".since";
@@ -74,8 +78,10 @@ export async function forgetSignins(repo) {
 // What the person's browser holds for the app, as a saved sign-in under the
 // app's own origin. cookie is the request's Cookie header (HttpOnly ones
 // too, without their attributes); seen names those the page's own script
-// can read, so the rest are HttpOnly; storage is the origin's localStorage
-export function borrowedState({ app, cookie = "", seen = [], storage = {} }) {
+// can read, so the rest are HttpOnly; storage is the origin's localStorage;
+// indexedDB its sign-in library's own databases (readSessionDbs in
+// src/signin-words.mjs), as Playwright's storageState keeps them
+export function borrowedState({ app, cookie = "", seen = [], storage = {}, indexedDB = [] }) {
   const at = new URL(app), visible = new Set(seen);
   const cookies = [];
   for (const part of String(cookie).split(/;\s*/)) {
@@ -86,7 +92,7 @@ export function borrowedState({ app, cookie = "", seen = [], storage = {} }) {
     cookies.push({ name, value, domain: at.hostname.replace(/^\[|\]$/g, ""), path: "/", expires: -1, httpOnly: !visible.has(name), secure: /^__(?:Secure|Host)-/.test(name), sameSite: "Lax" });
   }
   const localStorage = Object.entries(storage).filter(([name, value]) => typeof value === "string" && !name.startsWith("vibegarden") && !name.startsWith("__vibegarden")).map(([name, value]) => ({ name, value }));
-  return { cookies, origins: localStorage.length ? [{ origin: at.origin, localStorage }] : [] };
+  return { cookies, origins: localStorage.length || indexedDB.length ? [{ origin: at.origin, localStorage, ...(indexedDB.length ? { indexedDB } : {}) }] : [] };
 }
 // The same sign-in, whatever order its parts came in: the app's cookies and
 // the app origin's localStorage
@@ -95,7 +101,9 @@ export function signinPrint(state, app) {
   const fits = (c) => { const d = String(c.domain ?? "").replace(/^\./, ""); return d === hostname || (LOOPBACK.has(d) && LOOPBACK.has(hostname)); };
   const cookies = (state?.cookies ?? []).filter(fits).map((c) => `${c.name}=${c.value}`).sort();
   const storage = (savedOrigin(state, app)?.localStorage ?? []).map((e) => [e.name, e.value]).sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
-  return createHash("sha256").update(JSON.stringify([cookies, storage])).digest("hex");
+  // Its databases, where it has any: a print of a state without stays as it was
+  const dbs = savedOrigin(state, app)?.indexedDB ?? [];
+  return createHash("sha256").update(JSON.stringify(dbs.length ? [cookies, storage, dbs] : [cookies, storage])).digest("hex");
 }
 export async function savedPrint(repo, who, app) {
   try { return signinPrint(JSON.parse(await readFile(join(sessionsDir(repo), `${who}.json`), "utf8")), app); } catch { return null; }
@@ -108,6 +116,7 @@ export async function saveBorrowed(repo, who, state) {
   await writeFile(tmp, JSON.stringify(state, null, 2), { mode: 0o600 });
   await rename(tmp, file);
   await rm(join(dir, `${who}${SINCE}`), { force: true });
+  await rm(join(dir, `${who}${DEV}`), { force: true });
   await writeFile(join(dir, `${who}${BORROWED}`), `${new Date().toISOString()}\n`, { mode: 0o600 });
   return file;
 }
@@ -151,6 +160,20 @@ export async function stopDemo(repo, who) {
   await setDemo(repo, who, false);
   await mkdir(dir, { recursive: true, mode: 0o700 });
   await writeFile(join(dir, `${who}${NO_DEMO}`), "", { mode: 0o600 });
+}
+// Whose this browser's sign-in is, as the person said it on another
+// signed-in user's tape (Use this browser's sign-in): while it names one,
+// the first signed-in user takes it with no click no more, until the person
+// says it is theirs on their own tape. Spec:
+// docs/specs/2026-12-18-sign-in-that-holds-design.md, D1
+const BROWSER_IS = ".browser-is";
+export const browserIs = (repo) => readFile(join(sessionsDir(repo), BROWSER_IS), "utf8").then((t) => (NAME.test(t.trim()) ? t.trim() : null), () => null);
+export async function setBrowserIs(repo, who) {
+  const dir = sessionsDir(repo), file = join(dir, BROWSER_IS);
+  if (!who) { await rm(file, { force: true }); return; }
+  if (!NAME.test(who) || who === "guest") throw new Error(`${who} can't name a sign-in`);
+  await mkdir(dir, { recursive: true, mode: 0o700 });
+  await writeFile(file, `${who}\n`, { mode: 0o600 });
 }
 // "Don't use it": the garden takes no sign-in from the browser for this app
 export const borrowOff = (repo) => stat(join(sessionsDir(repo), NO_BORROW)).then(() => true, () => false);
@@ -342,7 +365,8 @@ const pathOf = (url) => { try { const u = new URL(url); return u.pathname.replac
 
 // The window's state: on the app or not, a password field showing, and a
 // fingerprint of what the app keeps for it (cookie names and values, the
-// app origin's localStorage)
+// app origin's localStorage, and its sign-in library's own databases in
+// IndexedDB, where Firebase keeps its session)
 async function windowState(page, context, origin) {
   let url;
   try { url = page.url(); } catch { return null; }
@@ -351,13 +375,17 @@ async function windowState(page, context, origin) {
   const local = await page.evaluate(() => { const o = {}; for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); o[k] = localStorage.getItem(k); } return o; }).catch(() => null);
   const form = await page.locator("input[type=password]:visible").count().then((n) => n > 0, () => false);
   const cookies = await context.cookies(origin).catch(() => []);
-  const kept = JSON.stringify([cookies.map((c) => `${c.name}=${c.value}`).sort(), Object.entries(local ?? {}).sort()]);
+  const dbs = await page.evaluate(readSessionDbs, SESSION_DB_WORDS).catch(() => []);
+  const kept = JSON.stringify([cookies.map((c) => `${c.name}=${c.value}`).sort(), Object.entries(local ?? {}).sort(), ...(dbs.length ? [dbs] : [])]);
   return { onApp, form, kept, path: pathOf(url) };
 }
 
 // Whether a browser holding the saved state (a file, or the state itself)
-// opens one of the addresses: it lands on it, and no sign-in form or gate
-// stands there. The first that opens is enough. renewals: false for a
+// opens one of the addresses: it lands on it, nothing stands in its place
+// by the pictures' own rule (stoppedOn in src/screen.mjs) nor a password
+// field, and it shows something a visitor wasn't shown there (seen: the
+// key of the screen a visitor was shown, by path, where the pictures kept
+// one). The first that opens is enough. renewals: false for a
 // borrowed sign-in, which this browser must never renew. Like every
 // browser that opens the app's pages, it sits behind the writes guard with
 // the app's settings, and is pinned as a picture's browser is. kept: every
@@ -369,8 +397,8 @@ async function windowState(page, context, origin) {
 // closed. Without one, or where it can't be had, a browser is launched for
 // the check and closed after it. signal: on abort the context closes at
 // once and the check ends as one that didn't answer in time (OPENS_LATE)
-export const OPENS_LATE = "didn't answer in time";
-export async function opensWith(chromium, stateFile, hrefs, { renewals = true, settings = {}, kept = [], onTry = () => {}, browser = null, signal = null } = {}) {
+export const OPENS_LATE = "didn't answer in time", SAME_SCREEN = "shows what a visitor is shown", STILL_WAITING = "was still loading", RAN_OUT = "its session ran out: the app asked to renew it";
+export async function opensWith(chromium, stateFile, hrefs, { renewals = true, settings = {}, kept = [], seen = {}, onTry = () => {}, browser = null, signal = null } = {}) {
   const late = () => !!signal?.aborted;
   if (late()) return false;
   const given = await Promise.resolve().then(() => (typeof browser === "function" ? browser() : browser)).then((b) => (b?.isConnected?.() ? b : null), () => null);
@@ -386,17 +414,33 @@ export async function opensWith(chromium, stateFile, hrefs, { renewals = true, s
     context = await (given ?? own).newContext({ storageState: stateFile, ...contextOptions(settings) });
     if (late()) return false;
     await guardWrites(context, { reads: settings.reads ?? [], writeHosts: settings.writeHosts ?? [] }, { blocked: [] });
-    if (!renewals) await dropRenewals(context);
+    const dropped = [];
+    if (!renewals) await dropRenewals(context, { dropped });
     const page = await context.newPage();
     for (const href of hrefs) {
       if (late()) return false;
       const found = await (async () => {
         await page.goto(href, { waitUntil: "domcontentloaded", timeout: 15000 });
         await page.waitForLoadState("networkidle", { timeout: 3000 }).catch(() => {});
-        const s = await snapshot(page);
+        let s = await snapshot(page), screen = await look(page, s);
+        // Still waiting: a while longer, for the page or where it is sent
+        for (const end = Date.now() + SESSION_WAIT_MS; stillWaiting(screen) && !elsewhere(s.url, href) && Date.now() < end && !late();) {
+          await new Promise((done) => setTimeout(done, 400));
+          s = await snapshot(page);
+          screen = await look(page, s);
+        }
         const form = await page.locator("input[type=password]:visible").count().then((n) => n > 0, () => false);
         const away = elsewhere(s.url, href);
-        return away || (s.path !== pathOf(href) && !kept.includes(s.path)) ? `sent to ${away?.at ?? s.path}` : s.gate || form ? "asked to sign in on the page" : null;
+        if (away || (s.path !== pathOf(href) && !kept.includes(s.path))) return `sent to ${away?.at ?? s.path}`;
+        const stopped = stoppedOn(s, screen, s.path) ?? (form ? STOPPED.signin : null);
+        if (stopped) return stopped;
+        // The app asked to renew the session, which this browser drops:
+        // the sign-in ran out, whatever it shows while it makes up its mind.
+        // And a wait says nothing of who is in
+        if (dropped.length) return RAN_OUT;
+        if (stillWaiting(screen)) return STILL_WAITING;
+        const visitor = seen && Object.hasOwn(seen, pathOf(href)) ? seen[pathOf(href)] : null;
+        return visitor && visitor === s.key ? SAME_SCREEN : null;
       })().catch((error) => `didn't load: ${firstLine(error)}`);
       // Stopped while it opened: whatever it showed, it wasn't in time
       const why = late() ? OPENS_LATE : found;
@@ -413,6 +457,25 @@ export async function opensWith(chromium, stateFile, hrefs, { renewals = true, s
     await shut();
     await own?.close().catch(() => {});
   }
+}
+
+// A copy of this browser's sign-in kept from before (<who>.borrowed),
+// judged again as a garden starts, by what take judges a new one by
+// (src/host/take.mjs): something in it looks like a session, and a browser
+// holding it opens one of aim's pages (borrowAim in src/pictures.mjs) and
+// shows more there than a visitor was shown. false: it never held a
+// sign-in; true: it gets in; null: not known (it couldn't be read, there
+// is no page to judge it by, or the check ran out or broke), so nothing
+// is held against it. browser: the garden's kept one, as opensWith takes it
+export async function judgeBorrowed({ file, aim, app, settings = {}, browser = null, ms = 20_000, chromium = null }) {
+  let state;
+  try { state = JSON.parse(await readFile(file, "utf8")); } catch { return null; }
+  if (!looksLikeSession(state)) return false;
+  if (!aim?.paths?.length || !app) return null;
+  chromium ??= (await optionalImport("playwright")).chromium;
+  const signal = AbortSignal.timeout(ms);
+  const opened = await opensWith(chromium, state, aim.paths.map((p) => new URL(p, app).href), { renewals: false, settings, kept: aim.kept ?? [], seen: aim.seen ?? {}, browser, signal }).catch(() => null);
+  return signal.aborted ? null : opened;
 }
 
 // The window's browser: Chrome with this app's own profile (profileDir),
@@ -489,6 +552,7 @@ export async function openSignin({ repo, app, who = "member", path = null, also 
     const at = join(dir, `${name}.json`);
     await rename(tmp, at);
     await rm(join(dir, `${name}${BORROWED}`), { force: true });
+    await rm(join(dir, `${name}${DEV}`), { force: true });
     await writeFile(join(dir, `${name}${SINCE}`), `${Date.now().toString(36)}\n`, { mode: 0o600 });
     return at;
   };

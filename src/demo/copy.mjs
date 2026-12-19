@@ -9,9 +9,16 @@
 //   for the app's own pages (NEXT_PUBLIC_…) keeps its value; every other
 //   one the app names gets a made-up value of the right kind
 // - its Supabase address is a server here that answers as src/demo/supabase.mjs
-//   does, a database's is an address nothing listens at
-// - its secrets are ours, so a session can be signed for the made-up account
-//   that is good in the copy and nowhere else
+//   does. Where its data is Postgres or SQLite its database is one of the
+//   copy's own, made from the code with the made-up people in it
+//   (src/demo/database.mjs), reached through a stand-in for Neon's driver
+//   where the app uses it (src/demo/neon.mjs); any other database's is an
+//   address nothing listens at
+// - its secrets are ours, every one the code signs or seals a session with
+//   whatever its name (src/demo/sealed.mjs), so a session can be signed for
+//   the made-up account that is good in the copy and nowhere else: Auth.js's
+//   sealed token, iron-session's cookie, a token the app signs itself, and
+//   Clerk's, checked with a key of the copy's own
 //
 // So it reads none of the person's data, saves nothing, and the app they
 // have running is never touched.
@@ -23,8 +30,11 @@ import { cp, mkdir, mkdtemp, readFile, readdir, realpath, rm, symlink } from "no
 import { basename, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { keptProcess } from "../kept-process.mjs";
-import { freePort } from "../util.mjs";
-import { DEMO_EMAIL, DEMO_ID, DEMO_NAME, demoPerson, demoWho } from "./account.mjs";
+import { freePort, nextLikeSixteen } from "../util.mjs";
+import { DEMO_EMAIL, DEMO_ID, DEMO_NAME, demoWho } from "./account.mjs";
+import { databaseOf, databaseWords, makeDatabase } from "./database.mjs";
+import { standInNeon } from "./neon.mjs";
+import { ironSeal, readSealed, sessionPayload } from "./sealed.mjs";
 import { answerSupabase, isSupabase, sessionCookies } from "./supabase.mjs";
 
 const OPEN_MS = 90000;
@@ -36,7 +46,9 @@ const IS_PUBLIC = /^(?:VITE|NEXT_PUBLIC|REACT_APP|PUBLIC|NUXT_PUBLIC)_/;
 // The command that serves the app, when it is one whose server draws its
 // pages: { framework, bin, args(port) }, or null
 export function serverOf(pkg) {
-  const dev = pkg?.scripts?.dev ?? "", deps = { ...pkg?.dependencies, ...pkg?.devDependencies };
+  // A dev script that runs its parts (run-p dev:*, concurrently) has the
+  // server in one of them
+  const scripts = pkg?.scripts ?? {}, dev = [scripts.dev ?? "", ...Object.entries(scripts).filter(([name]) => /^dev[:_-]/.test(name)).map(([, s]) => s)].join(" && "), deps = { ...pkg?.dependencies, ...pkg?.devDependencies };
   const at = (bin, first, flag = "--host", host = "127.0.0.1") => ({ framework: bin, bin, host, args: (port) => [...first, flag, host, "--port", String(port)] });
   // Next asks itself at localhost for what a middleware lets through
   if (/(?:^|\s)next\s+dev\b/.test(dev)) return at("next", ["dev"], "--hostname", "localhost");
@@ -48,22 +60,63 @@ export function serverOf(pkg) {
   return null;
 }
 
+// What serves the app, by its dev script: { bin, args, host, env }, or null
+// when its package has none. Whoever runs it also gives the port as PORT.
+// The tool's own option for it is added only where the script runs that
+// tool itself (serverOf, plain Vite, Create React App, which reads PORT):
+// bin null runs the dev script as it is, with nothing added, since an
+// option given to a script that runs something else (run-p, a server of
+// its own) is refused or lost
+export function devCommand(pkg, port) {
+  const serve = serverOf(pkg);
+  if (serve) return { bin: serve.bin, args: serve.args(port), host: serve.host, env: {} };
+  const dev = pkg?.scripts?.dev ?? "";
+  if (/(?:^|&&\s*|;\s*)vite(?:\s+(?:dev|serve))?(?:\s+-[^&;|]*)?\s*$/.test(dev)) return { bin: "vite", args: ["--host", "127.0.0.1", "--port", String(port), "--strictPort"], host: "127.0.0.1", env: {} };
+  if (/react-scripts\s+start/.test(dev) || (!dev && /react-scripts\s+start/.test(pkg?.scripts?.start ?? ""))) return { bin: "react-scripts", args: ["start"], host: "127.0.0.1", env: { HOST: "127.0.0.1", BROWSER: "none" } };
+  if (dev) return { bin: null, args: [], host: "localhost", env: {} };
+  return null;
+}
+
+// Next.js compiles a page the first time it is asked for, which on a large
+// app takes longer than a picture waits: its home page is asked for once,
+// before anything is timed. Redirects are followed on the app's own address
+// alone. { ms, status }; never throws
+export async function warmUp(url, { ms = 120000, signal = null } = {}) {
+  const t = Date.now(), origin = new URL(url).origin, stop = signal ? AbortSignal.any([signal, AbortSignal.timeout(ms)]) : AbortSignal.timeout(ms);
+  let at = url, status = null;
+  for (let hop = 0; hop < 4; hop++) {
+    const response = await fetch(at, { redirect: "manual", signal: stop }).catch(() => null);
+    if (!response) break;
+    status = response.status;
+    await response.arrayBuffer().catch(() => {});
+    const next = response.status >= 300 && response.status < 400 ? response.headers.get("location") : null;
+    if (!next || new URL(next, at).origin !== origin) break;
+    at = new URL(next, at).href;
+  }
+  return { ms: Date.now() - t, status };
+}
+
 // Whether a copy could let a demo login in: the app's server draws its
-// pages, and what it asks about a sign-in is something a copy can answer
+// pages, and what it asks about a sign-in is something a copy can answer.
+// A session kept as a row is, where the copy can have the database it is in
 export function canCopy(pkg) {
   const deps = Object.keys({ ...pkg?.dependencies, ...pkg?.devDependencies });
-  return !!serverOf(pkg) && deps.some((d) => /^(?:@supabase\/|@clerk\/|@auth\/|next-auth$|jose$|jsonwebtoken$)/.test(d));
+  const rows = deps.some((d) => /^(?:pg|postgres|@prisma\/client|drizzle-orm|better-sqlite3|@libsql\/client|@neondatabase\/serverless)$/.test(d));
+  return !!serverOf(pkg) && deps.some((d) => /^(?:@supabase\/|@clerk\/|@auth\/|next-auth$|jose$|jsonwebtoken$|iron-session$)/.test(d) || (rows && /^(?:better-auth|lucia)$/.test(d)));
 }
 
 // A made-up value for a setting the app's server reads, by its name: one a
-// check of settings at start (t3-env, zod) takes for real
-export function madeUp(name, { answers, url }) {
+// check of settings at start (t3-env, zod) takes for real. database: the
+// copy's own, where it has one
+export function madeUp(name, { answers, url, database = null }) {
   if (/SUPABASE\w*URL$/.test(name)) return answers;
   if (/^(?:NEXT)?AUTH_URL$|(?:^|_)(?:APP|SITE|BASE|PUBLIC)_URL$|BETTER_AUTH_URL/.test(name)) return url;
-  if (/(?:DATABASE|POSTGRES|PG|NEON|DB|DIRECT)\w*_?(?:URL|URI)\w*$|^POSTGRES_PRISMA_URL$/.test(name)) return `postgresql://demo:demo@${NOWHERE}/demo`;
+  if (/(?:DATABASE|POSTGRES|PG|NEON|DB|DIRECT)\w*_?(?:URL|URI)\w*$|^POSTGRES_PRISMA_URL$/.test(name)) return database ?? `postgresql://demo:demo@${NOWHERE}/demo`;
   if (/MONGO/.test(name)) return `mongodb://${NOWHERE}/demo`;
   if (/REDIS|KV_/.test(name) && /URL|URI/.test(name)) return /REST/.test(name) ? `http://${NOWHERE}` : `redis://${NOWHERE}`;
   if (/PORT$/.test(name)) return "9";
+  // A level a settings check takes from a list (zod's enum): every logger has info
+  if (/LOG(?:GING)?_LEVEL$/.test(name)) return "info";
   if (/(?:URL|URI|ENDPOINT|HOST|ORIGIN)$/.test(name)) return `http://${NOWHERE}`;
   if (/EMAIL|_FROM$/.test(name)) return DEMO_EMAIL;
   if (/WEBHOOK/.test(name)) return "whsec_dmliZWdhcmRlbi1kZW1v";
@@ -77,7 +130,7 @@ export function madeUp(name, { answers, url }) {
 
 // The names of the settings the app reads, and the values of those meant for
 // its pages. A value meant for the server is never read past its name
-async function settingsOf(ctx, sources) {
+export async function settingsOf(ctx, sources) {
   const names = new Set(), shown = {};
   for (const file of (ctx.files ?? []).filter((f) => /(?:^|\/)\.env(?:\.[\w.]+)?$/.test(f) && !f.includes("/")).sort()) {
     for (const m of ((await ctx.read(file)) ?? "").matchAll(/^\s*(?:export\s+)?([A-Z][A-Z0-9_]*)\s*=[ \t]*(.*)$/gm)) {
@@ -102,8 +155,9 @@ const signed = (token, more) => { const claims = JSON.parse(Buffer.from(token.sp
 // Auth.js keeps its session in a cookie it encrypts itself: version 5 with
 // AES-CBC and a tag of its own, version 4 with AES-GCM. The nonce is fixed:
 // what it hides is made up
-export function authJsCookie(claims, version) {
-  const name = version >= 5 ? "authjs.session-token" : "next-auth.session-token", text = JSON.stringify(claims);
+// name: the app's own name for it, where it gives one (the salt, from 5)
+export function authJsCookie(claims, version, named = null) {
+  const name = named ?? (version >= 5 ? "authjs.session-token" : "next-auth.session-token"), text = JSON.stringify(claims);
   if (version >= 5) {
     const key = Buffer.from(hkdfSync("sha256", DEMO_SECRET, name, `Auth.js Generated Encryption Key (${name})`, 64));
     const head = b64({ alg: "dir", enc: "A256CBC-HS512" }), iv = Buffer.alloc(16, 7), cipher = createCipheriv("aes-256-cbc", key.subarray(32), iv);
@@ -182,49 +236,103 @@ async function linkPackages(from, to) {
 // What an app is run with so that everything it asks is made up: { env, args,
 // cookiesFor, close }. dir: where it runs from, its packages in place; home:
 // a folder of its own for what programs keep; ctx and sources: its code, as
-// read before its .env files were left out or taken away. Used for the
+// read before its .env files were left out or taken away; clear(): takes
+// them away, once their names are read and before anything of the app's
+// runs. Used for the
 // private copy below and, once the person has asked for one, for a version
-// of the app from before or after a change (src/change-copy.mjs)
-export async function furnish({ dir, home, url, framework, ctx, sources, demo, journeys }) {
+// of the app from before or after a change (src/change-copy.mjs). Its
+// database, where it has one of its own (src/demo/database.mjs), is said in
+// database (the Dev panel's words), and why it couldn't be made in
+// noDatabase; the sessions it makes for each person in sessions (words too)
+export async function furnish({ dir, home, url, framework, ctx, sources, demo, journeys, clear = async () => {} }) {
   const whos = journeys.filter((j) => j !== "guest").map((j) => demoWho(j, journeys, demo.shapes));
   const keys = demo.uses.clerk ? generateKeyPairSync("rsa", { modulusLength: 2048, publicKeyEncoding: { type: "spki", format: "pem" }, privateKeyEncoding: { type: "pkcs8", format: "pem" } }) : null;
   const answers = await answering(whos, demo.shapes, keys?.publicKey);
+  let database = null;
   try {
     const at = { answers: answers.url, url }, { names, shown } = await settingsOf(ctx, sources), env = {};
+    const sealed = await readSealed(ctx, sources);
+    await clear();
     for (const name of names) env[name] = shown[name] && !/SUPABASE\w*URL$/.test(name) && !/^https?:\/\/(?:localhost|127\.0\.0\.1)/.test(shown[name]) ? shown[name] : IS_PUBLIC.test(name) && !shown[name] && !/SUPABASE/.test(name) ? shown[name] ?? "" : madeUp(name, at);
+    // A secret the code signs or seals a session with is ours, whatever its name
+    for (const name of sealed.secrets) env[name] = DEMO_SECRET;
     // Read by Auth.js, Clerk and settings checks whether or not the app names them
     Object.assign(env, { AUTH_SECRET: DEMO_SECRET, NEXTAUTH_SECRET: DEMO_SECRET, NEXTAUTH_URL: url, AUTH_TRUST_HOST: "true", SKIP_ENV_VALIDATION: "1" });
     // What a database's own library looks for when the app names no address:
     // else it would be the one on this computer
     for (const [name, value] of Object.entries({ DATABASE_URL: madeUp("DATABASE_URL", at), PGHOST: "127.0.0.1", PGPORT: "9", MYSQL_HOST: "127.0.0.1", MYSQL_TCP_PORT: "9", REDIS_URL: madeUp("REDIS_URL", at), MONGODB_URI: madeUp("MONGODB_URI", at) })) env[name] ??= value;
+    // A key for its pages that names a host nothing reaches, where the app
+    // had none: Clerk refuses to start without one
+    if (keys) for (const name of [...names, "NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY"]) if (/CLERK_PUBLISHABLE_KEY$/.test(name) && !env[name]) env[name] = CLERK_KEY;
     if (keys) Object.assign(env, { CLERK_SECRET_KEY: madeUp("CLERK_SECRET_KEY", at), CLERK_JWT_KEY: keys.publicKey, CLERK_API_URL: answers.url, CLERK_TELEMETRY_DISABLED: "1", NEXT_PUBLIC_CLERK_TELEMETRY_DISABLED: "1" });
     const needed = Object.fromEntries(["PATH", "LANG", "LC_ALL", "TMPDIR", "SHELL", "SystemRoot", "ComSpec", "PATHEXT"].filter((k) => process.env[k]).map((k) => [k, process.env[k]]));
     const auth = Math.max(await installedAt(dir, "next-auth"), await installedAt(dir, "@auth/core") ? 5 : 0);
+    const own = { ...needed, ...env, HOME: home, USERPROFILE: home, NODE_ENV: "development", BROWSER: "none", NEXT_TELEMETRY_DISABLED: "1", ASTRO_TELEMETRY_DISABLED: "1", NUXT_TELEMETRY_DISABLED: "1", VIBEGARDEN_DEMO: "1" };
+    // Its own database, where its data is one a copy can have. One that
+    // can't be made leaves the address nowhere, as before
+    let noDatabase = null;
+    try {
+      database = await makeDatabase({ dir, home, ctx, sources, shapes: demo.shapes, journeys, env: own, secret: DEMO_SECRET, found: await databaseOf(ctx) });
+      if (database) Object.assign(own, database.env);
+      if (database?.neon && !await standInNeon(dir, database.neon)) database.neon = null;
+    } catch (error) { noDatabase = String(error?.message ?? error).split("\n")[0]; }
     const cookiesFor = (who) => {
-      const claims = { sub: DEMO_ID, id: DEMO_ID, name: DEMO_NAME, email: DEMO_EMAIL, picture: null, role: who.role, isAdmin: who.admin, iat: 1767225600, exp: 4070908800, jti: "vibegarden-demo" };
+      // In its own database each user is a person of their own
+      const me = database?.people.get(who.journey), row = database?.cookie(who);
+      const claims = { sub: me?.id ?? DEMO_ID, id: me?.id ?? DEMO_ID, name: DEMO_NAME, email: me?.email ?? DEMO_EMAIL, picture: null, role: who.role, isAdmin: who.admin, iat: 1767225600, exp: 4070908800, jti: "vibegarden-demo" };
       const all = sessionCookies("127", who, demo.shapes);
-      if (auth) all.push(authJsCookie(claims, auth));
+      // Auth.js with a database names the session row, not a token
+      if (auth) all.push(row?.style === "authjs" ? { name: authJsCookie(claims, auth, sealed.authjsCookie).name, value: row.token } : authJsCookie(claims, auth, sealed.authjsCookie));
+      if (row?.name) all.push({ name: row.name, value: row.value });
+      // iron-session's, sealed with the secret its password names
+      for (const { cookie } of sealed.iron) if (!all.some((c) => c.name === cookie)) all.push({ name: cookie, value: ironSeal(sessionPayload(who, demo.shapes, me), DEMO_SECRET) });
       if (keys) {
         const body = [b64({ alg: "RS256", cat: CLERK_SESSION, typ: "JWT", kid: "ins_demo" }), b64({ azp: url, iss: clerkIssuer(shown), sub: `${DEMO_ID}_${who.role}`, sid: "sess_demo", iat: 1767225600, nbf: 1767225600, exp: 4070908800, v: 2, metadata: { role: who.role, onboardingComplete: true }, publicMetadata: { role: who.role }, role: who.role, o: { id: "org_demo", slg: "example", rol: who.admin ? "admin" : "member" } })].join(".");
         all.push({ name: "__session", value: `${body}.${createSign("RSA-SHA256").update(body).sign(keys.privateKey, "base64url")}` }, { name: "__client_uat", value: "1767225600" }, { name: "__clerk_db_jwt", value: "dvb_demo" });
       }
       // A token the app signs itself, under the cookies its code reads
-      for (const [name, value] of Object.entries(demo.seedsFor(who).cookies)) all.push({ name, value: /^[\w-]+\.[\w-]+\.[\w-]+$/.test(value) ? signed(value, { user: demoPerson(who, demo.shapes), userId: DEMO_ID, expiresAt: "2099-01-01T00:00:00.000Z" }) : value });
+      for (const [name, value] of Object.entries(demo.seedsFor(who).cookies)) {
+        if (all.some((c) => c.name === name)) continue;
+        all.push({ name, value: /^[\w-]+\.[\w-]+\.[\w-]+$/.test(value) ? signed(value, sessionPayload(who, demo.shapes, me)) : value });
+      }
       return all;
     };
+    const held = database;
+    // Which sessions it made, for the Dev panel
+    const anyone = whos[0], tokens = anyone ? Object.values(demo.seedsFor(anyone).cookies).some((v) => /^[\w-]+\.[\w-]+\.[\w-]+$/.test(v)) : false;
+    const made = [
+      demo.uses.supabase && "Supabase’s",
+      auth && (database?.sessions === "authjs" ? "Auth.js’s, a row in its database" : "Auth.js’s sealed token"),
+      database?.sessions === "better-auth" && "Better Auth’s, a row in its database",
+      database?.sessions === "lucia" && "Lucia’s, a row in its database",
+      sealed.iron.length && "iron-session’s sealed cookie",
+      tokens && "a token the app signs itself",
+      keys && "Clerk’s token, signed with a key of the copy’s own",
+    ].filter(Boolean);
     return {
-      env: { ...needed, ...env, HOME: home, USERPROFILE: home, NODE_ENV: "development", BROWSER: "none", NEXT_TELEMETRY_DISABLED: "1", ASTRO_TELEMETRY_DISABLED: "1", NUXT_TELEMETRY_DISABLED: "1", VIBEGARDEN_DEMO: "1" },
-      args: await linkedArgs(dir, framework), cookiesFor, close: () => answers.close(),
+      env: own, args: await linkedArgs(dir, framework), cookiesFor,
+      database: databaseWords(database), ...(noDatabase ? { noDatabase } : {}), sessions: made.length ? made.join("; ") : null,
+      close: () => { answers.close(); held?.close().catch(() => {}); },
     };
-  } catch (error) { answers.close(); throw error; }
+  } catch (error) { answers.close(); await database?.close().catch(() => {}); throw error; }
 }
 const installedAt = async (dir, name) => Number.parseInt(await readFile(join(dir, "node_modules", name, "package.json"), "utf8").then((t) => JSON.parse(t).version, () => "0"), 10);
-// Next 16 serves with Turbopack, which takes no linked package
-export const linkedArgs = async (dir, framework) => (framework === "next" && await installedAt(dir, "next") >= 16 ? ["--webpack"] : []);
+// Next 16, and the canaries before it, serve with Turbopack, which takes no
+// linked package: webpack where the installed Next offers it. The same rule
+// as the one that gives them 16's Turbopack rules (nextLikeSixteen), and
+// else by the option its own command line offers, for an earlier canary
+const versionAt = async (dir, name) => readFile(join(dir, "node_modules", name, "package.json"), "utf8").then((t) => JSON.parse(t).version.split(".").map((n) => Number.parseInt(n, 10)), () => [0, 0]);
+export const linkedArgs = async (dir, framework) => {
+  if (framework !== "next") return [];
+  if (nextLikeSixteen(await versionAt(dir, "next"))) return ["--webpack"];
+  const cli = await readFile(join(dir, "node_modules", "next", "dist", "bin", "next"), "utf8").catch(() => "");
+  return /\.option\(\s*['"]--webpack['"]/.test(cli) ? ["--webpack"] : [];
+};
 // What its demo login opens the pages of an app run so with
 export const inCopy = (demo, furnished) => ({ ...demo, supabaseRefs: [], cookiesFor: furnished.cookiesFor, inCopy: true });
 
-// The app run once more from a private copy of its code: { url, cookiesFor, close }
+// The app run once more from a private copy of its code: { url, cookiesFor,
+// database, noDatabase, sessions, close }, the last three as furnish says them
 export async function startCopy({ repo, app = null, out, ctx, sources, demo, journeys, signal }) {
   const dir = app ? join(repo, app) : repo, pkg = JSON.parse(await readFile(join(dir, "package.json"), "utf8")), serve = serverOf(pkg);
   if (!serve) throw new Error("This app’s server can’t be run as a copy");
@@ -253,9 +361,13 @@ export async function startCopy({ repo, app = null, out, ctx, sources, demo, jou
       if (response) { await response.body?.cancel().catch(() => {}); break; }
       if (Date.now() > end) throw new Error("The copy of the app took too long to open");
     }
-    return { url, cookiesFor: furnished.cookiesFor, close };
+    // Its first page compiled before its pictures wait on it
+    if (serve.framework === "next") await warmUp(url, { ms: OPEN_MS, signal });
+    return { url, cookiesFor: furnished.cookiesFor, database: furnished.database, noDatabase: furnished.noDatabase ?? null, sessions: furnished.sessions, close };
   } catch (error) { await close(); throw error; }
 }
+// A Clerk key for an app's pages that names a host no request reaches
+export const CLERK_KEY = `pk_test_${Buffer.from("clerk.example.test$").toString("base64")}`;
 // What Clerk's tokens call one that is a browser's session
 const CLERK_SESSION = "cl_B7d4PD111AAA";
 const clerkIssuer = (shown) => { const key = Object.entries(shown).find(([k]) => /CLERK_PUBLISHABLE_KEY/.test(k))?.[1] ?? ""; return `https://${Buffer.from(key.replace(/^pk_(?:test|live)_/, ""), "base64").toString().replace(/\$$/, "") || "clerk.example.test"}`; };

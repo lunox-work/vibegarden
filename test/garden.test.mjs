@@ -571,3 +571,25 @@ test("where no pictures are taken no journey says where its lane is, nothing wai
   await g.close();
   await assert.rejects(g.browser());
 });
+
+test("pictureLimit: at most that many pages are pictured for a journey, over every pass", async (t) => {
+  const { createServer } = await import("node:http");
+  const paths = ["/", "/a", "/b", "/c", "/d"];
+  const root = await repo(t, { ...APP, "src/App.tsx": routes(...paths), "src/pages/P3.tsx": page, "src/pages/P4.tsx": page }), out = await tempFolder(t, "garden-out");
+  const server = createServer((req, res) => res.end("ok"));
+  await new Promise((done) => server.listen(0, "127.0.0.1", done));
+  t.after(() => server.close());
+  const appUrl = `http://127.0.0.1:${server.address().port}`, taken = [];
+  const takePictures = async ({ targets, onPicture, onProgress }) => {
+    for (const [i, p] of targets.entries()) {
+      taken.push(p.path);
+      onPicture({ role: p.role, path: p.path, status: "captured", at: new Date().toISOString(), url: `${appUrl}${p.path}`, screenshot: null, heading: null, summary: "", links: [] });
+      onProgress(i + 1, targets.length, "pages");
+    }
+  };
+  const g = garden(t, root, { out, appUrl, pictures: true, sketches: false, takePictures, pictureLimit: 2, readDates: () => ({ pages: new Map(), behind: new Map(), shared: new Map() }) });
+  await g.start();
+  assert.ok(await until(() => g.leafed && !g.picturing));
+  await new Promise((r) => setTimeout(r, 200));
+  assert.equal(new Set(taken).size, 2, `two pages pictured, not ${taken.join(", ")}`);
+});

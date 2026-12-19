@@ -41,14 +41,16 @@ import { createDevTools, DEV_HEADER } from "./dev-tools.mjs";
 import { createLogicHistory } from "../logic-history.mjs";
 import { NO_LOG, createWorkLog } from "../work-log.mjs";
 import { answerNode, answerWeb } from "./parts.mjs";
-import { DEMO_WAYS, createVisualHistory } from "../visual-history.mjs";
+import { DEMO_WAYS, createVisualHistory, journeysAhead } from "../visual-history.mjs";
 import { createFrameProxy, frameSignin } from "./frame.mjs";
 import { createMend, MEND_HEADER } from "./mend.mjs";
 import { createTake, TAKE_HEADER, TAKE_MAX } from "./take.mjs";
 import { createSeen, SEEN_HEADER, SEEN_MAX } from "./seen.mjs";
 import { borrowOff, forgetSignins, savedRoles } from "../signin.mjs";
-import { NO_SIGNIN_LOG, createSigninLog, followSaved, signinReport } from "../signin-report.mjs";
+import { LAST_WAYS, NO_LAST_WAYS, lastWays } from "../signin-ways.mjs";
+import { NO_SIGNIN_LOG, SIGNIN_LOG, appNames, createSigninLog, followSaved, signinReport } from "../signin-report.mjs";
 import { readAppProfile } from "../app-profile.mjs";
+import { devSigninReport } from "../dev-signin.mjs";
 import { resolveParts } from "../elements.mjs";
 
 export const BASE = "/vibegarden";
@@ -125,11 +127,18 @@ export function createHost({
   // computer) or the sandbox's own Chromium. No sign-ins, demo logins,
   // prompts or logic examples there
   const launch = preview ? () => launchBrowser({ installs: true, say: () => {} }) : undefined;
-  garden ??= createGarden({ repo, app, out, appUrl, timings: tooling, ...(preview ? { launch, sketches: false, prompts: false, logic: false } : {}) });
+  // How each user was got in as, for its lunox tab and in the output folder
+  // (signin-report.mjs), dev tools or not: each finished try is one line of
+  // <out>/signin/log.jsonl, with what the app is built on, read once when the
+  // first line is written (the tab's own reading, below). The garden's own
+  // says when it lets go of a copy of this browser's sign-in
+  const signins = out && !preview ? createSigninLog({ file: join(out, SIGNIN_LOG), app: async () => appNames(await profileNow()) }) : NO_SIGNIN_LOG;
+  const followSignins = out && !preview ? followSaved(signins, { busy: () => !!garden.picturing }) : null;
+  // and the way that last opened each user's pages, tried first next time
+  const ways = out && !preview ? lastWays(join(out, LAST_WAYS)) : NO_LAST_WAYS;
+  garden ??= createGarden({ repo, app, out, appUrl, timings: tooling, signinLog: signins, lastWays: ways, ...(preview ? { launch, sketches: false, prompts: false, logic: false } : {}) });
   // What the work after the tree does, for the Dev panel (work-log.mjs)
   const logs = tooling ? { visual: createWorkLog(), logic: createWorkLog() } : { visual: NO_LOG, logic: NO_LOG };
-  // How each user was got in as, for its lunox tab (signin-report.mjs)
-  const signins = tooling ? createSigninLog() : NO_SIGNIN_LOG, followSignins = tooling ? followSaved(signins) : null;
   if (followSignins) garden.subscribe((s) => followSignins(s.graph, garden.pictures ?? new Map()));
   const visual = out && garden.historyDone ? visualHistory({
     repo, app, out, history: () => garden.historyDone(), ...(launch ? { launch } : {}),
@@ -147,6 +156,9 @@ export function createHost({
     },
     // And, before that one, the ways its demo login opens pages
     ways: (who, path) => garden.demoWaysFor?.(who, path) ?? DEMO_WAYS,
+    // A copy of the app for the pages compared beforehand: only for a user
+    // the person asked a copy for
+    copiesAhead: () => garden.comparedAhead?.() ?? [],
     reads: () => garden.state?.settings?.reads ?? [],
     scan: () => garden.state?.scan ?? null,
     push: () => tellCompared(),
@@ -260,11 +272,15 @@ export function createHost({
   let traffic = null, trafficWatcher = null, closed = false, closing = null;
   // Before and after for the newest changes, in every journey, made
   // beforehand: planned from the first list, asked for when Visitor's
-  // pictures are in, and again whenever the list of changes says something
-  // else after that (its key). The host hands over the whole history in hand
-  // and the journeys; the visual history alone picks its window, one change
-  // at a time, and always ends. Older pages read back and a page's own
-  // history widen it (changesBody, historyBody).
+  // pictures are in, and again whenever the list of changes, or the users
+  // the person asked a copy of the app for (comparedAhead), say something
+  // else after that (its key). A signed-in journey is opened with its
+  // sign-in or a demo login in the browser; only those users' pages run in
+  // a copy of the app on either side (copiesAhead), and they are looked at
+  // again once one is asked for. The host hands over the whole history in
+  // hand and the journeys (journeysAhead); the visual history alone picks
+  // its window, one change at a time, and always ends. Older pages read
+  // back and a page's own history widen it (changesBody, historyBody).
   // seen: the key last asked with, null while Visitor's pictures aren't in
   const prefetch = { seen: null, asking: 0, ended: false };
   async function prefetchNow(key) {
@@ -280,7 +296,7 @@ export function createHost({
     }
     // Overtaken meanwhile: a newer list asks by itself, a reset starts over
     if (closed || key !== prefetch.seen || !h?.changes || !garden.graph) return;
-    const roles = (garden.graph.roles ?? []).map((r) => r.name);
+    const roles = journeysAhead(garden.graph);
     try { await visual.prefetch?.({ graph: garden.graph, changes: h.changes, role: "guest", roles, full: !!h.full }); } catch { return; }
     if (key === prefetch.seen) prefetch.ended = true;
   }
@@ -296,7 +312,8 @@ export function createHost({
     // The newest are on their way in the list from the first moment
     if (garden.changes?.list) visual.plan?.(garden.changes.list.map((c) => c.id));
     if (!garden.graph || !garden.firstLeafed) { prefetch.seen = null; prefetch.ended = false; return; }
-    const key = garden.changes?.key ?? "";
+    // A copy asked for a user: its pages are looked at again with one
+    const key = `${garden.changes?.key ?? ""} ${(garden.comparedAhead?.() ?? []).join(" ")}`;
     if (key === prefetch.seen) return;
     prefetch.seen = key;
     prefetch.ended = false;
@@ -326,13 +343,21 @@ export function createHost({
   // What the app is built on, read once for each reading of its code, and
   // how each of its users was got in as
   let profiled = null;
-  async function appProfile() {
-    const scan = garden.state?.scan, { graph } = garden;
-    if (!scan?.ctx || !graph) return { status: "Reading the code…" };
+  // null while the code isn't read
+  function profileNow() {
+    const scan = garden.state?.scan;
+    if (!scan?.ctx || !garden.graph) return null;
     if (profiled?.scan !== scan) profiled = { scan, profile: readAppProfile({ repo, scan }) };
-    const profile = await profiled.profile.catch((error) => ({ lines: [], people: [], server: false, problem: error.message }));
+    return profiled.profile.catch((error) => ({ lines: [], people: [], server: false, problem: error.message }));
+  }
+  async function appProfile() {
+    const { graph } = garden, reading = profileNow();
+    if (!reading) return { status: "Reading the code…" };
+    const profile = await reading;
     const address = await garden.appAddress?.(), frame = address && frames ? await frames.journeys(address) : [];
-    return { profile, users: signinReport({
+    // Each user's dev sign-in, by name only, and what to set where none is
+    const dev = devSigninReport({ profile, settings: garden.state?.settings ?? {}, graph });
+    return { profile, dev, users: signinReport({
       graph, pictures: garden.pictures, log: signins.view(), plan: await garden.standIn?.() ?? null, sketching: process.env.VIBEGARDEN_SKETCH !== "0",
       usable: Object.fromEntries(frame.map((j) => [j.name, j.usable])),
     }) };
@@ -343,7 +368,8 @@ export function createHost({
     take?.forget();
     await mend?.forget();
     const n = await forgetSignins(repo);
-    signins.clear();
+    await signins.clear();
+    await ways.clear();
     followSignins?.clear();
     return n;
   }

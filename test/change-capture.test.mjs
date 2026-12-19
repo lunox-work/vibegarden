@@ -72,3 +72,46 @@ test("a page whose font didn't load says it was drawn without its fonts", async 
   assert.doesNotMatch(html, /@font-face/);
   assert.deepEqual([refused, asked], [[], []]);
 });
+
+// A version of a signed-in user's page, opened as a visitor, judged by the
+// pictures' own rule (stoppedAt in src/screen.mjs)
+test("an earlier version's sign-up page with a provider's button opens, and a few fixed words asking to log in stop it", async (t) => {
+  const page = (body) => `<!doctype html><html><head><title>App</title></head><body>${body}</body></html>`;
+  const server = createServer((req, res) => {
+    res.writeHead(200, { "content-type": "text/html" });
+    res.end(req.url === "/join" ? page("<h1>Make an account</h1><button>Continue with Google</button><p>Or with an email address.</p>")
+      : page('<h1>Not here</h1><p>Please log in with the right account to see this page.</p><a href="/">Back to Home</a>'));
+  }).listen(0, "127.0.0.1");
+  await new Promise((done) => server.once("listening", done));
+  const browser = await launchBrowser({ installs: false });
+  t.after(async () => { await browser.close(); server.close(); });
+  const version = versionAt(new URL(`http://127.0.0.1:${server.address().port}/`), "/nowhere");
+  const as = (address) => capture(browser, version, { address, at: "2026-01-01T00:00:00Z", role: "member", journeys: ["guest", "member"] });
+  const join = await as("/join");
+  assert.equal(join.reason, undefined, "the sign-up page is the page itself");
+  assert.equal(join.as, "visitor");
+  const locked = await as("/locked");
+  assert.deepEqual([locked.reason, locked.signin], ["This version asked for a sign-in.", true]);
+});
+
+test("a side whose requests for data failed isn't kept as it stood: it is tried again, while one turned away or a page's own missing file is kept", async (t) => {
+  const page = (script) => `<!doctype html><html><head><title>App</title></head><body><h1>Orders</h1><p id="list">Loading</p><script>fetch(${JSON.stringify(script)}).then((r) => r.ok ? r.json() : { error: r.status }).then((d) => { document.getElementById("list").textContent = JSON.stringify(d); }, () => { document.getElementById("list").textContent = "Couldn’t load"; });</script></body></html>`;
+  const server = createServer((req, res) => {
+    const path = new URL(req.url, "http://x").pathname, send = (status, type, body) => { res.writeHead(status, { "content-type": type }); res.end(body); };
+    if (path === "/api/down") return send(503, "application/json", '{"error":"down"}');
+    if (path === "/api/shut") return send(401, "application/json", '{"error":"sign in"}');
+    if (path === "/api/gone") { req.socket.destroy(); return; }
+    if (path.startsWith("/api/")) return send(200, "application/json", "[]");
+    send(200, "text/html", page(`/api/${path.slice(1)}`));
+  }).listen(0, "127.0.0.1");
+  await new Promise((done) => server.once("listening", done));
+  const browser = await launchBrowser({ installs: false });
+  t.after(async () => { await browser.close(); server.close(); });
+  const version = versionAt(new URL(`http://127.0.0.1:${server.address().port}/`), "/nowhere");
+  const at = (address) => capture(browser, version, { address, at: "2026-01-01T00:00:00Z", role: "guest", journeys: [] });
+  for (const address of ["/down", "/gone"]) {
+    const side = await at(address);
+    assert.deepEqual([side.html, side.reason, side.retry], [undefined, "This version couldn’t load this page’s data, so it isn’t compared as it stood.", true], address);
+  }
+  for (const address of ["/ok", "/shut"]) assert.equal((await at(address)).reason, undefined, `${address}: answered, the app's own answer`);
+});
