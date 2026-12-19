@@ -30,6 +30,7 @@ import { roleLabel, roleUser } from "./journeys.mjs";
 import { SESSION_WAIT_MS, STOPPED, look, snapshot, stillWaiting, stoppedOn } from "./screen.mjs";
 import { SESSION_DB_WORDS, SESSION_PATHS, elsewhere, looksLikeSession, readSessionDbs } from "./signin-words.mjs";
 import { firstLine } from "./util.mjs";
+import { sameUnderLocale } from "./locale.mjs";
 import { DUE_MS, copyEnds, withoutRefresh } from "./no-refresh.mjs";
 import { dropRenewals, guardOf, guardWrites } from "./guard.mjs";
 import { contextOptions } from "./browser.mjs";
@@ -404,7 +405,7 @@ async function windowState(page, context, origin) {
 // the check and closed after it. signal: on abort the context closes at
 // once and the check ends as one that didn't answer in time (OPENS_LATE)
 export const OPENS_LATE = "didn't answer in time", SAME_SCREEN = "shows what a visitor is shown", STILL_WAITING = "was still loading", RAN_OUT = "its session ran out: the app asked to renew it";
-export async function opensWith(chromium, stateFile, hrefs, { renewals = true, settings = {}, kept = [], seen = {}, onTry = () => {}, browser = null, signal = null } = {}) {
+export async function opensWith(chromium, stateFile, hrefs, { renewals = true, settings = {}, kept = [], seen = {}, locales = [], onTry = () => {}, browser = null, signal = null } = {}) {
   const late = () => !!signal?.aborted;
   if (late()) return false;
   const given = await Promise.resolve().then(() => (typeof browser === "function" ? browser() : browser)).then((b) => (b?.isConnected?.() ? b : null), () => null);
@@ -437,7 +438,9 @@ export async function opensWith(chromium, stateFile, hrefs, { renewals = true, s
         }
         const form = await page.locator("input[type=password]:visible").count().then((n) => n > 0, () => false);
         const away = elsewhere(s.url, href);
-        if (away || (s.path !== pathOf(href) && !kept.includes(s.path))) return `sent to ${away?.at ?? s.path}`;
+        // The page itself with a language put in front (/en/dashboard) is
+        // no move (src/locale.mjs)
+        if (away || (s.path !== pathOf(href) && !kept.includes(s.path) && !sameUnderLocale(s.path, pathOf(href), locales))) return `sent to ${away?.at ?? s.path}`;
         const stopped = stoppedOn(s, screen, s.path) ?? (form ? STOPPED.signin : null);
         if (stopped) return stopped;
         // The app asked to renew the session, which this browser drops:
@@ -485,7 +488,7 @@ export async function judgeBorrowed({ file, aim, app, settings = {}, browser = n
   if (!aim?.paths?.length || !app) return null;
   chromium ??= (await optionalImport("playwright")).chromium;
   const signal = AbortSignal.timeout(ms);
-  const opened = await opensWith(chromium, state, aim.paths.map((p) => new URL(p, app).href), { renewals: false, settings, kept: aim.kept ?? [], seen: aim.seen ?? {}, browser, signal }).catch(() => null);
+  const opened = await opensWith(chromium, state, aim.paths.map((p) => new URL(p, app).href), { renewals: false, settings, kept: aim.kept ?? [], seen: aim.seen ?? {}, locales: aim.locales ?? [], browser, signal }).catch(() => null);
   return signal.aborted ? null : opened;
 }
 

@@ -42,6 +42,7 @@ import { stateAt } from "./signin.mjs";
 import { DUE_MS, copyEnds } from "./no-refresh.mjs";
 const DUE_WAIT_MS = 30_000;
 import { ERROR_PAGE, SIGNIN_PATH, elsewhere } from "./signin-words.mjs";
+import { sameUnderLocale } from "./locale.mjs";
 import { firstLine, hasFile, shortHash, timeOf } from "./util.mjs";
 import { NO_LOG } from "./work-log.mjs";
 
@@ -286,9 +287,9 @@ function sketchTargets(graph, pictures, role, wants) {
 // copy of the app may be run for one; more: those they asked one for;
 // stopped: those whose demo login they stopped using; inside: the garden
 // inside the app's dev server could try where this one couldn't (demoOf)
-export function applyPictures(graph, pictures, { saved = null, borrowed = null, demos = null, copies = false, more = null, stopped = null, inside = false } = {}) {
+export function applyPictures(graph, pictures, { saved = null, borrowed = null, due = null, demos = null, copies = false, more = null, stopped = null, inside = false } = {}) {
   if (!graph) return graph;
-  signinOf(graph, pictures, saved, borrowed);
+  signinOf(graph, pictures, saved, borrowed, due);
   demoOf(graph, pictures, demos, copies, more, stopped, inside);
   if (!pictures?.size) { sketchesOf(graph, pictures); return graph; }
   for (const page of everyView(graph)) {
@@ -420,9 +421,12 @@ export const notInWith = (p) => stoppedAtSignin(p) || (p?.status === "captured" 
 // state of a user (Owner) isn't pictured, so neither says. saved: the names
 // with a saved sign-in; left out, a journey with any picture had one.
 // borrowed: those whose sign-in is a copy of the person's own browser's
-// (role.borrowed, which the viewer says once, with a way out).
+// (role.borrowed, which the viewer says once, with a way out). due: those
+// of them whose copy ran out (ranOutAt in src/no-refresh.mjs): out from
+// then on, role.due, whatever was pictured before or is being taken again
+// (F7). Pictures that were taken while it held stay as they are.
 // Spec: docs/specs/2026-12-13-sign-in-tape-design.md
-export function signinOf(graph, pictures, saved = null, borrowed = null) {
+export function signinOf(graph, pictures, saved = null, borrowed = null, due = null) {
   // A sketch says nothing about a sign-in: it was taken without one
   const all = [...(pictures?.values() ?? [])].filter((p) => !isSketch(p));
   const visitors = new Set(pagesOf(graph, "guest").map((n) => n.path));
@@ -431,6 +435,7 @@ export function signinOf(graph, pictures, saved = null, borrowed = null) {
     const mine = all.filter((p) => p.role === role.name);
     if (!(saved ? saved.has(role.name) : mine.length > 0)) { role.signin = "none"; continue; }
     if (borrowed?.has(role.name)) role.borrowed = true;
+    if (role.borrowed && due?.has(role.name)) { Object.assign(role, { signin: "out", due: true }); continue; }
     const stopped = mine.filter(stoppedAtSignin);
     // A page a visitor's browser was kept out of, or that no visitor has,
     // that showed more than a wait (a spinner says nothing of who is in)
@@ -688,7 +693,7 @@ async function movesBefore(page, until) {
 // signal: an AbortSignal. Once it aborts no new page is taken, the pass's
 // contexts are closed under the pages still open, whose results are
 // dropped, and the pass resolves with the entries it had
-export async function takePictures({ baseUrl, targets, out, root = null, settings = {}, sessions = {}, borrowed = [], routes = [], redirects = [], demo = null, ways = new Map(), lastWay = NO_LAST_WAYS, journeys = [], onPicture = () => {}, onProgress = () => {}, onTaking = () => {}, stopped = () => false, launch = launchBrowser, browser: given = null, signal = null, pagesAtOnce = PAGES_AT_ONCE, log = NO_LOG }) {
+export async function takePictures({ baseUrl, targets, out, root = null, settings = {}, sessions = {}, borrowed = [], routes = [], redirects = [], locales = [], demo = null, ways = new Map(), lastWay = NO_LAST_WAYS, journeys = [], onPicture = () => {}, onProgress = () => {}, onTaking = () => {}, stopped = () => false, launch = launchBrowser, browser: given = null, signal = null, pagesAtOnce = PAGES_AT_ONCE, log = NO_LOG }) {
   if (!demo) targets = targets.filter((t) => !t.sketch);
   if (!targets.length || signal?.aborted) return [];
   const aborted = () => !!signal?.aborted, halted = () => aborted() || stopped();
@@ -697,6 +702,9 @@ export async function takePictures({ baseUrl, targets, out, root = null, setting
   // A link to an address that only leads to another page leads to that page
   const leads = new Map(redirects.filter((r) => r.to).map((r) => [r.path, r.to.split(/[?#]/)[0]]));
   const routeFor = (path) => { for (let i = 0; i < 5 && leads.has(path); i++) path = leads.get(path); return resolveRoute(path); };
+  // Landed where it was asked for, or there with a language put in front or
+  // taken off (/dashboard at /en/dashboard): the page itself (src/locale.mjs)
+  const itself = (path, target) => routeFor(path) === target.path || (!!target.url && sameUnderLocale(path, new URL(target.url, baseUrl).pathname.replace(/\/+$/, "") || "/", locales));
   const watch = { blocked: [], uncovered: new Set() };
   // way: a demo login's. A function of the app's server that its page calls
   // as it opens goes through where all it saves there is undone
@@ -803,7 +811,7 @@ export async function takePictures({ baseUrl, targets, out, root = null, setting
       const failed = failureOf(s, answered.get(s.path), await probed(notFound));
       if (failed) return { role, path: target.path, status: "failed", reason: failed, ...opened, ...(/^Answered HTTP 5/.test(failed) || failed === DEV_ERROR ? { retry: true } : {}), at };
       if (s.gate && !errorPageItself(s, target.path)) return gate(s);
-      if (routeFor(s.path) !== target.path) return await redirected(s);
+      if (!itself(s.path, target)) return await redirected(s);
       shot = fileFor(role, target.path, "desktop");
       row.phase("taking the picture");
       await page.screenshot({ path: join(out, shot), type: "jpeg", quality: JPEG_QUALITY, animations: "disabled" });
@@ -833,10 +841,10 @@ export async function takePictures({ baseUrl, targets, out, root = null, setting
       entry.links = await linksOf(page, target, found);
       // It left while its picture was taken: what it showed was the
       // moment before, so it counts as sent where it went
-      if (routeFor(pathOf(page.url())) !== target.path || elsewhere(page.url(), baseUrl)) {
+      if (!itself(pathOf(page.url()), target) || elsewhere(page.url(), baseUrl)) {
         await settle();
         const later = await reading();
-        if (routeFor(later.path) !== target.path || elsewhere(later.url, baseUrl)) {
+        if (!itself(later.path, target) || elsewhere(later.url, baseUrl)) {
           await Promise.all([shot, parts].filter(Boolean).map((f) => unlink(join(out, f)).catch(() => {})));
           return later.gate ? gate(later) : await redirected(later);
         }
@@ -879,7 +887,7 @@ export async function takePictures({ baseUrl, targets, out, root = null, setting
     const { page, answered, quiet } = t, { settle, opening, reading, probed } = stepsOf(page, quiet, row), at = new Date().toISOString(), opened = { url: new URL(target.url, baseUrl).href };
     const none = (reason, more = {}) => ({ score: 0, entry: { role, path: target.path, status: "sketch", reason, ...more, ...opened, at } });
     const sentTo = (s) => ({ ...none(`Went to ${s.path} instead`, { landed: s.path, away: true }), away: true });
-    const there = async () => { const s = await reading(), away = elsewhere(s.url, baseUrl); if (away) s.path = away.at; return { s, sent: !!away || routeFor(s.path) !== target.path }; };
+    const there = async () => { const s = await reading(), away = elsewhere(s.url, baseUrl); if (away) s.path = away.at; return { s, sent: !!away || !itself(s.path, target) }; };
     try {
       // Into the app at its own start, then on to the page without leaving
       // it, as a person's click would: for an app whose guards look before

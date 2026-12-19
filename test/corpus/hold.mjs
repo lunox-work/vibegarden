@@ -56,10 +56,16 @@ export function holdPlan(holdMs, { ttl = null, every = null } = {}) {
 //   ran-out   the page is closed and the copy is due: not in, and the log's
 //             last word on the user is that it ran out
 //   let-go    signed out: not in, and no copy kept
+//   settling  within SETTLE_MS of the person signing in, their page opening
+//             or the garden starting again: nothing is expected yet (no
+//             handover can have come), and the check isn't counted
 // signin is the user's state on the tree, copy the copy's ("live", "due" or
-// "none"), said the reason of the log's last row for the user
-export function judgeCheck({ signedOut = false, pageOpen = false, signin = null, observed = 0, copy = "none", said = null }) {
+// "none"), said the reason of the log's last row for the user, since how
+// long ago (ms) the last of those three happened
+export const SETTLE_MS = 30_000;
+export function judgeCheck({ signedOut = false, pageOpen = false, signin = null, observed = 0, copy = "none", said = null, since = Infinity }) {
   if (signedOut) return { expect: "let-go", ok: signin !== "ok" && copy === "none" };
+  if (since < SETTLE_MS) return { expect: "settling", ok: null };
   if (pageOpen || copy === "live") return { expect: "in", ok: signin === "ok" && observed > 0 };
   return { expect: "ran-out", ok: signin !== "ok" && said === "ran-out" };
 }
@@ -88,6 +94,9 @@ export async function holdApp({ garden, out, url, dir, entry, stand, view, log, 
   let ctx = await browser.newContext({ extraHTTPHeaders: PERSON });
   let page = null, signedOut = false, stopped = false, restarted = 0, signedOutIn = 0, typedFails = 0;
   const checks = [], events = [];
+  // When the person last signed in, opened their page, or the garden
+  // started again: a check soon after expects nothing yet (judgeCheck)
+  let calm = Date.now();
   let copyLeaks = 0;
   // While signed out the person's own renewals are refused, as they should be
   const away = [];
@@ -100,7 +109,17 @@ export async function holdApp({ garden, out, url, dir, entry, stand, view, log, 
   // The person's page: hands over each change, and has the app renew its
   // session shortly before it is due, or once the copy ran out
   let last = null, due = { ends: null, tries: 0, at: 0 };
-  const answered = async (held) => { let answer = await offer(take, held); for (let i = 0; i < 3 && ["late", "busy"].includes(takeWord(answer)); i++) { await take.checking?.catch(() => {}); answer = await offer(take, held); } return answer; };
+  // A check still under way is waited for a minute at most: one that never
+  // ends is the garden's to answer for, and said
+  const answered = async (held) => {
+    let answer = await offer(take, held);
+    for (let i = 0; i < 3 && ["late", "busy"].includes(takeWord(answer)); i++) {
+      const ended = await Promise.race([Promise.resolve(take.checking).catch(() => {}).then(() => true), delay(60_000).then(() => false)]);
+      if (!ended) say(`hold ${minutes(at())}: the garden's check of a handover still under way after a minute`);
+      answer = await offer(take, held);
+    }
+    return answer;
+  };
   const watch = (async () => {
     while (!stopped) {
       await delay(2000);
@@ -109,7 +128,13 @@ export async function holdApp({ garden, out, url, dir, entry, stand, view, log, 
         const held = await heldBy(ctx, url), print = JSON.stringify(held);
         // Kept as handed over only once the garden answered (one being
         // started again answers nothing): else offered again next time
-        if (print !== last && (await answered(held).catch(() => null))?.status === 200) last = print;
+        if (print !== last) {
+          const answer = await answered(held).catch(() => null);
+          if (answer?.status === 200) last = print;
+          // Each handover the garden didn't keep, said once: what the
+          // record's own log then says why
+          if (takeWord(answer) !== "kept") say(`hold ${minutes(at())}: a handover ${takeWord(answer)}${answer?.body?.ranOut ? " (ran out here)" : ""}`);
+        }
         const ends = copyEnds(borrowedState({ app: url, cookie: held.cookie, seen: held.seen, storage: held.storage })), now = Date.now();
         const ranOut = ["out", "demo"].includes(roleOf(current, who)?.signin) && roleOf(current, who)?.borrowed;
         if (ends === null || (ends - now > 88_000 && !ranOut)) continue;
@@ -144,14 +169,15 @@ export async function holdApp({ garden, out, url, dir, entry, stand, view, log, 
     await retake(current, who);
     const r = roleOf(current, who), copy = await copyNow(), said = log.view?.()?.tries?.filter((t) => t.who === who).at(-1)?.reason ?? null;
     const pageOpen = !!page && !page.isClosed();
-    const c = { at: at(), page: pageOpen ? "open" : "closed", signedOut, signin: r?.signin ?? null, observed: observed(current, who), copy, said };
+    const c = { at: at(), page: pageOpen ? "open" : "closed", signedOut, signin: r?.signin ?? null, observed: observed(current, who), copy, said, since: Date.now() - calm };
     Object.assign(c, judgeCheck({ ...c, pageOpen }));
     checks.push(c);
-    say(`hold ${minutes(c.at)}: ${c.expect} ${c.ok ? "ok" : "WRONG"} (${c.signin}, copy ${c.copy}, page ${c.page}${c.said ? `, said ${c.said}` : ""})`);
+    say(`hold ${minutes(c.at)}: ${c.expect} ${c.ok === null ? "not counted" : c.ok ? "ok" : "WRONG"} (${c.signin}, copy ${c.copy}, page ${c.page}${c.said ? `, said ${c.said}` : ""})`);
   };
 
   try {
     if (!await signIn()) return { tries: [{ try: "hold", ok: false, got: "no sign-in", why: `no sign-in form took the made-up person at ${paths.slice(0, 4).join(", ")}`, reason: "no-form" }], garden: null };
+    calm = Date.now();
     note(`signed in; tokens last ${plan.ttl} s; a check every ${minutes(plan.every)}; ${minutes(plan.end)} in all`);
     await settled(current);
     const todo = [...plan.events];
@@ -163,7 +189,7 @@ export async function holdApp({ garden, out, url, dir, entry, stand, view, log, 
       if (event && at() >= event.at) {
         todo.shift();
         if (event.do === "close") { await page?.close().catch(() => {}); page = null; note("the person's page closed"); }
-        else if (event.do === "open") { await openPage(); note("the person's page open again"); }
+        else if (event.do === "open") { await openPage(); calm = Date.now(); note("the person's page open again"); }
         else if (event.do === "restart") {
           // The garden's close closes every context of the corpus's browser,
           // the person's too: theirs comes back as it was, as a browser
@@ -179,6 +205,7 @@ export async function holdApp({ garden, out, url, dir, entry, stand, view, log, 
           take = createTake({ repo: dir, garden: current, log });
           await settled(current);
           restarted++;
+          calm = Date.now();
           note("the garden started again");
         } else if (event.do === "sign-out") {
           // As the person's own page does: it held a sign-in, holds none
@@ -195,6 +222,7 @@ export async function holdApp({ garden, out, url, dir, entry, stand, view, log, 
           last = null;
           away.at(-1)[1] = Date.now();
           if (await signIn()) signedOutIn++;
+          calm = Date.now();
           note("signed in again");
         }
         continue;
@@ -214,7 +242,9 @@ export async function holdApp({ garden, out, url, dir, entry, stand, view, log, 
   const withCopy = heard.filter((h) => !h.person && !sentToken(h)).length + copyLeaks;
   const refused = heard.filter((h) => sentToken(h) && h.status !== 200 && !away.some(([from, to]) => h.at >= from && h.at <= to + 5000)).length + typedFails;
   const summary = holdSummary(checks, { refused, gardenRenewed, withCopy, restarted, signedOutIn });
-  const hold = { ms: at(), plan: { ttl: plan.ttl, every: plan.every, events: plan.events }, events, checks, byServer: heard.filter((h) => !h.person && h.from === "server" && h.status === 200).length, ...summary };
+  // The sign-in log's rows for the user over the hold, newest last
+  const said = (log.view?.()?.tries ?? []).filter((t) => t.who === who).slice(-120).map((t) => ({ at: t.at - t0, way: t.way, state: t.state, outcome: t.outcome, why: t.why ?? null, n: t.n ?? 1 }));
+  const hold = { ms: at(), plan: { ttl: plan.ttl, every: plan.every, events: plan.events }, events, checks, said, byServer: heard.filter((h) => !h.person && h.from === "server" && h.status === 200).length, ...summary };
   say(`hold: ${summary.words}`);
   return { tries: [{ try: "hold", expect: "users stay in 95 in 100 checks; every copy that ran out said so; a signed-out copy let go; the person never refused; nothing renewed with a copy", ok: summary.ok, got: summary.words, why: summary.ok ? null : summary.words, reason: summary.ok ? "in" : checks.some((c) => !c.ok && c.expect === "ran-out") ? "ran-out" : "other" }], garden: current === garden ? null : current, hold };
 }

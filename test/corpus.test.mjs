@@ -328,8 +328,13 @@ test("the hold: its duration, its plan, what each check expects and the summary"
   assert.deepEqual(judgeCheck({ signin: "ok", observed: 2, copy: "due", said: null }), { expect: "ran-out", ok: false }, "in on a copy that ran out is no truth");
   assert.deepEqual(judgeCheck({ signedOut: true, signin: "demo", copy: "none" }), { expect: "let-go", ok: true });
   assert.deepEqual(judgeCheck({ signedOut: true, signin: "ok", copy: "live" }), { expect: "let-go", ok: false });
+  // Seconds after signing in, the page opening or the garden starting again:
+  // nothing can have been handed over yet, so nothing is counted (F7)
+  assert.deepEqual(judgeCheck({ pageOpen: true, signin: "demo", copy: "none", since: 6_000 }), { expect: "settling", ok: null });
+  assert.deepEqual(judgeCheck({ pageOpen: true, signin: "demo", copy: "none", since: 31_000 }), { expect: "in", ok: false });
+  assert.deepEqual(judgeCheck({ signedOut: true, signin: "ok", copy: "live", since: 1_000 }), { expect: "let-go", ok: false }, "a sign-out is let go at once");
   // The summary
-  const checks = [...Array(19).fill({ expect: "in", ok: true }), { expect: "in", ok: false }, { expect: "ran-out", ok: true }, { expect: "let-go", ok: true }];
+  const checks = [...Array(19).fill({ expect: "in", ok: true }), { expect: "in", ok: false }, { expect: "ran-out", ok: true }, { expect: "let-go", ok: true }, { expect: "settling", ok: null }];
   const good = holdSummary(checks, { restarted: 1, signedOutIn: 1 });
   assert.deepEqual([good.stayedIn, good.ok], [{ n: 19, of: 20 }, true]);
   assert.match(good.words, /^users stayed in 19 of 20 checks; said it ran out 1 of 1; let go once signed out 1 of 1; the person's sign-in refused 0 times/);

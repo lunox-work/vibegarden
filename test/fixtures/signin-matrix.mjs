@@ -70,7 +70,11 @@ export const GATES = {
   error401: "sent to /401, which asks everyone to log in",
   "one-closed": "every page open but one",
   slow: "sent to /login, the page 5 s slow to answer",
+  // next-intl's middleware: every address sent on to its language first
+  locale: "every page sent on to /en, then to /en/login",
 };
+// Where the locale gate puts every page: under its language
+const LANG = "/en";
 const SLOW_MS = 5000;
 const BEHIND = ["/dashboard", "/settings", "/projects"];
 export const behindOf = (gate) => (gate === "one-closed" ? ["/settings"] : BEHIND);
@@ -80,11 +84,11 @@ export const pagesOf = (gate) => ["/", "/pricing", "/login", ...BEHIND, ...(gate
 // kept in the browser and one kept on the server; then the controls
 export const CELLS = [
   ...Object.keys(KINDS).map((kind) => ({ id: `${kind}/redirect`, kind, gate: "redirect" })),
-  ...["panel", "spinner", "error401", "one-closed", "slow"].flatMap((gate) => ["supabase-local", "own-cookie"].map((kind) => ({ id: `${kind}/${gate}`, kind, gate }))),
+  ...["panel", "spinner", "error401", "one-closed", "slow", "locale"].flatMap((gate) => ["supabase-local", "own-cookie"].map((kind) => ({ id: `${kind}/${gate}`, kind, gate }))),
   ...["empty", "cache", "visitor"].flatMap((control) => ["supabase-local", "own-cookie"].map((kind) => ({ id: `control-${control}/${kind}`, kind, gate: "redirect", control }))),
   // A visitor's own state where a page shows a panel, a spinner or /401 in
   // its place: what a visitor is shown, or only a wait, is never in
-  ...["panel", "spinner", "error401"].map((gate) => ({ id: `control-visitor/own-cookie-${gate}`, kind: "own-cookie", gate, control: "visitor" })),
+  ...["panel", "spinner", "error401", "locale"].map((gate) => ({ id: `control-visitor/own-cookie-${gate}`, kind: "own-cookie", gate, control: "visitor" })),
   // Signed in, then out: the store kept whole, emptied
   { id: "control-signed-out/persisted-store", kind: "persisted-store", gate: "redirect", control: "signed-out" },
 ];
@@ -130,14 +134,14 @@ function spaScript(cell) {
     : kind.session ? `(t) => { for (const [k, v] of Object.entries((${kind.session.toString()})(t))) sessionStorage.setItem(k, v); }`
     : `(t) => { const EMAIL = ${JSON.stringify(EMAIL)}; ${kind.local === KINDS["supabase-local"].local || kind.local === KINDS["supabase-hosted"].local ? `const opaque = () => Math.random().toString(16).slice(2); const supabaseSession = ${supabaseSessionInPage};` : ""} for (const [k, v] of Object.entries((${kind.local.toString()})(t))) localStorage.setItem(k, v); }`;
   return `
-const BEHIND = ${JSON.stringify(behindOf(cell.gate))}, GATE = ${JSON.stringify(cell.gate)};
-const path = location.pathname.replace(/\\/+$/, "") || "/", root = document.getElementById("root");
+const BEHIND = ${JSON.stringify(behindOf(cell.gate))}, GATE = ${JSON.stringify(cell.gate)}, LANG = GATE === "locale" ? ${JSON.stringify(LANG)} : "";
+const path = location.pathname.replace(/\\/+$/, "").slice(LANG.length) || "/", root = document.getElementById("root");
 const token = () => ${read};
 const save = ${save};
 async function me() { const t = await token(); if (!t) return null; const r = await fetch("/api/me", { headers: { authorization: "Bearer " + t } }); return r.ok ? (await r.json()).email : null; }
 async function draw() {
   if (path === "/login") {
-    document.getElementById("login").addEventListener("submit", async (e) => { e.preventDefault(); const r = await fetch("/api/login", { method: "POST" }); await save((await r.json()).token); location.assign(new URLSearchParams(location.search).get("next") || "/dashboard"); });
+    document.getElementById("login").addEventListener("submit", async (e) => { e.preventDefault(); const r = await fetch("/api/login", { method: "POST" }); await save((await r.json()).token); location.assign(new URLSearchParams(location.search).get("next") || LANG + "/dashboard"); });
     return;
   }
   if (!BEHIND.includes(path)) { const who = ["/dashboard", "/projects"].includes(path) ? await me() : null; if (who) root.innerHTML = ${JSON.stringify("")} + signedIn(path, who); return; }
@@ -147,7 +151,7 @@ async function draw() {
   if (GATE === "panel") root.innerHTML = ${JSON.stringify(PANEL)};
   else if (GATE === "spinner") setTimeout(() => location.replace("/login?next=" + encodeURIComponent(path)), 1500);
   else if (GATE === "error401") location.replace("/401");
-  else location.replace("/login?next=" + encodeURIComponent(path));
+  else location.replace(LANG + "/login?next=" + encodeURIComponent(LANG + path));
 }
 const TITLES = ${JSON.stringify(TITLES)}, WELCOME = ${JSON.stringify(WELCOME)};
 const signedIn = ${signedInBody.toString()};
@@ -174,14 +178,22 @@ export async function serveCell(cell) {
   const kind = KINDS[cell.kind], issued = new Set(), spa = kind.mode === "spa";
   const newToken = () => { const t = kind.token ? kind.token() : jwtLike(); issued.add(t); return t; };
   const server = createServer((req, res) => {
-    const url = new URL(req.url, "http://localhost"), path = url.pathname.replace(/\/+$/, "") || "/";
+    const url = new URL(req.url, "http://localhost");
+    let path = url.pathname.replace(/\/+$/, "") || "/";
+    // Every address without its language sent on to it, as next-intl's
+    // middleware does (307 keeps a form's POST); then the page itself
+    const lang = cell.gate === "locale" ? LANG : "";
+    if (lang && !path.startsWith("/api/")) {
+      if (path !== lang && !path.startsWith(`${lang}/`)) { res.writeHead(307, { location: `${lang}${path === "/" ? "" : path}${url.search}` }); return res.end(); }
+      path = path.slice(lang.length) || "/";
+    }
     const extra = cell.control === "visitor" ? { "set-cookie": [`anon_id=${opaque(8)}; Path=/; HttpOnly; SameSite=Lax`] } : {};
     const send = (status, body, headers = {}) => { res.writeHead(status, { "content-type": "text/html; charset=utf-8", ...extra, ...headers }); res.end(body); };
     const json = (status, body) => { res.writeHead(status, { "content-type": "application/json" }); res.end(JSON.stringify(body)); };
     if (path === "/api/login" && req.method === "POST") return json(200, { token: newToken() });
     if (path === "/api/me") { const t = (req.headers.authorization ?? "").replace(/^Bearer /, ""); return setTimeout(() => (issued.has(t) ? json(200, { email: EMAIL }) : json(401, { error: "not signed in" })), cell.gate === "slow" ? SLOW_MS : 0); }
     if (path === "/login" && req.method === "POST") {
-      const t = newToken(), next = url.searchParams.get("next") || "/dashboard";
+      const t = newToken(), next = url.searchParams.get("next") || `${lang}/dashboard`;
       res.writeHead(303, { location: next, "set-cookie": kind.cookies(t).map((c) => `${c.name}=${encodeURIComponent(c.value)}; Path=/; SameSite=Lax${c.httpOnly ? "; HttpOnly" : ""}`) });
       return res.end();
     }
@@ -189,7 +201,7 @@ export async function serveCell(cell) {
     const visitorId = cell.control === "visitor" ? `localStorage.setItem("ajs_anonymous_id", ${JSON.stringify(JSON.stringify(opaque(8)))});` : "";
     if (path === "/401") return send(200, html("401", UNAUTHORIZED, visitorId));
     if (spa) return send(200, html(TITLES[path], path === "/login" ? loginForm(true) : BEHIND.includes(path) ? SPINNER : openBody(path), visitorId + spaScript(cell)));
-    if (path === "/login") return send(200, html("Log in", loginForm(false).replace('action="/login"', `action="/login${url.search}"`), visitorId));
+    if (path === "/login") return send(200, html("Log in", loginForm(false).replace('action="/login"', `action="${lang}/login${url.search}"`), visitorId));
     if (cell.gate === "slow" && BEHIND.includes(path) && !req.headers["x-slow-done"]) { req.headers["x-slow-done"] = "1"; return setTimeout(() => server.emit("request", req, res), SLOW_MS); }
     const t = tokenInCookies(cell, cookiesOf(req)), who = t && issued.has(t) ? EMAIL : null;
     if (!behindOf(cell.gate).includes(path)) return send(200, html(TITLES[path], who && BEHIND.includes(path) ? signedInBody(path, who) : openBody(path), visitorId));
@@ -197,7 +209,7 @@ export async function serveCell(cell) {
     if (cell.gate === "panel") return send(200, html(TITLES[path], PANEL, visitorId));
     if (cell.gate === "spinner") return send(200, html(TITLES[path], SPINNER, `${visitorId}setTimeout(() => location.replace("/login?next=" + encodeURIComponent(${JSON.stringify(path)})), 1500);`));
     if (cell.gate === "error401") { res.writeHead(302, { location: "/401", ...extra }); return res.end(); }
-    res.writeHead(302, { location: `/login?next=${encodeURIComponent(path)}`, ...extra });
+    res.writeHead(302, { location: `${lang}/login?next=${encodeURIComponent(lang + path)}`, ...extra });
     res.end();
   });
   await new Promise((done) => server.listen(0, "127.0.0.1", done));
@@ -218,11 +230,12 @@ export async function personSignsIn(page, cell, at) {
     await page.evaluate(() => { localStorage.setItem("app-cache", JSON.stringify({ products: [{ id: 1, name: "Pro" }], at: Date.now() })); localStorage.setItem("theme", "dark"); localStorage.setItem("user-prefs", JSON.stringify({ lang: "en" })); });
     return;
   }
-  await page.goto(new URL("/login?next=%2Fdashboard", at).href);
+  const lang = cell.gate === "locale" ? LANG : "";
+  await page.goto(new URL(`${lang}/login?next=${encodeURIComponent(`${lang}/dashboard`)}`, at).href);
   await page.fill("input[type=email]", EMAIL);
   await page.fill("input[type=password]", "a-password");
   await page.click("button[type=submit]");
-  await page.waitForURL((u) => u.pathname === "/dashboard", { timeout: 15000 });
+  await page.waitForURL((u) => u.pathname === `${lang}/dashboard`, { timeout: 15000 });
   await page.getByText(WELCOME).waitFor({ timeout: 15000 });
   // Signed out, as a persisted store does: its keys kept, emptied
   if (cell.control === "signed-out") await page.evaluate(() => localStorage.setItem("app-storage", JSON.stringify({ state: { user: null, accessToken: null }, version: 0 })));

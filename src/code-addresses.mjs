@@ -7,6 +7,7 @@
 // (docs/specs/2026-12-14-pictures-and-bubble-design.md). Local files only.
 import { routeResolver } from "./graph.mjs";
 import { isSource } from "./source-files.mjs";
+import { LOCALE_PARAM, localesInCode } from "./locale.mjs";
 
 export const MAX_GUESSES = 3;
 const COMPONENT = /\.(?:svelte|vue|astro)$/;
@@ -39,6 +40,14 @@ export async function addressesInCode(scan) {
         const route = resolve(path);
         if (route !== path && route.includes(":")) add(route, path);
       }
+    }
+    // A language in front (/:locale/dashboard, app/[locale]/…): the first
+    // the code lists, else English. The rest of the address has no other
+    // part to fill
+    const local = patterns.filter((r) => { const [first, ...rest] = r.path.split("/").filter(Boolean); return LOCALE_PARAM.test(first ?? "") && !rest.some((part) => part.startsWith(":") || part.startsWith("*")); });
+    if (local.length) {
+      const listed = await localesInCode(scan), lang = listed[0] ?? "en";
+      for (const route of local) add(route.path, `/${lang}${route.path.replace(/^\/[^/]+/, "")}`);
     }
     // Content files: /blog/:slug from content/blog/<slug>.md, also under
     // src/, and a blog's posts/ or _posts/

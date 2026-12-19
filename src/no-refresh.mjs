@@ -219,3 +219,9 @@ function jwtEnd(token) {
 // to renew it (Supabase's client: 90 s). A copy with no refresh token is
 // out for the app from then on
 export const DUE_MS = 90_000;
+// How long after it falls due a copy no newer one came for is said to have
+// run out: the person's open page renews its session within a library's
+// tick (Supabase's: 30 s) of that and hands it over, so a copy renewed on
+// time is never said to have run out on the way. Never past its end
+export const DUE_SAID_MS = 45_000;
+export const ranOutAt = (ends) => (ends === null ? null : Math.min(ends, ends - DUE_MS + DUE_SAID_MS));
