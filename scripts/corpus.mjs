@@ -226,7 +226,7 @@ async function installAndOpen(entry, { first, t, record, dir, appDir, relaxed, h
       inspect: async ({ garden, out, api, url, late: wasLate }) => {
         late = wasLate;
         say(`${entry.id}: controls`);
-        const pages = [...(garden.pictures ?? new Map()).values()].filter((p) => p.role === "guest" && p.status === "captured").map((p) => new URL(p.url ?? p.path, url).pathname);
+        const pages = [...(garden.pictures ?? new Map()).values()].filter((p) => p.role === "guest" && p.status === "captured").map((p) => (p.url ? new URL(p.url, url).href : p.path));
         const controls = await runControls({ garden, repo: dir, url, log, browser: await view.launch(), pages }).catch((error) => ({ emptyState: `error: ${error.message.split("\n")[0]}`, visitorState: null }));
         const snapshot = async (g) => readGarden(g, { log: log.view(), file: await readSigninLog(out), plan: await g.standIn?.().catch(() => null) });
         const tier2 = signin ? await signin({ garden, out, url, dir, appDir, entry, stand, view, log, read: first.read, snapshot }).catch((error) => ({ tries: [{ try: "all", ok: false, why: error.message.split("\n")[0], reason: "other" }], garden: null })) : null;

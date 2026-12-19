@@ -72,6 +72,7 @@ import { buildChanges, changesForGraph, writeChanges } from "./changes.mjs";
 import { createPageHistories } from "./page-history.mjs";
 import { promptsPrint } from "./transcripts.mjs";
 import { NO_LOG, createWorkLog } from "./work-log.mjs";
+import { appPath, pageHref } from "./app-base.mjs";
 
 export const STAGES = { code: "Reading the code…" };
 export const SNAPSHOT_MS = 250;
@@ -585,7 +586,7 @@ export function createGarden({
     const until = Date.now() + 90000;
     for (const t of targets.filter((x) => x.url)) {
       if (signal.aborted || Date.now() > until) break;
-      await fetch(new URL(t.url, copy.url), { headers: { cookie }, redirect: "manual", signal: AbortSignal.any([signal, AbortSignal.timeout(Math.max(1, until - Date.now()))]) }).then((r) => r.body?.cancel()).catch(() => {});
+      await fetch(pageHref(t.url, copy.url, scan?.base), { headers: { cookie }, redirect: "manual", signal: AbortSignal.any([signal, AbortSignal.timeout(Math.max(1, until - Date.now()))]) }).then((r) => r.body?.cancel()).catch(() => {});
     }
   }
   // The pages, from the code alone: all the tree needs, with the saved
@@ -1227,7 +1228,7 @@ export function createGarden({
         publish();
         log(`pictures: ${who}, ${targets.length} pages at ${at}: ${targets.map((t) => `${t.sketch ? "sketch " : ""}${t.url ?? `${t.path} (no address yet)`}`).join(", ")}`);
         const options = {
-          baseUrl: at, targets, out, root: scan?.app ? [repo, join(repo, scan.app)] : repo, settings, sessions, borrowed: [...borrowedAs], routes: scan?.routes ?? [], redirects: scan?.redirects ?? [],
+          baseUrl: at, base: scan?.base ?? "", targets, out, root: scan?.app ? [repo, join(repo, scan.app)] : repo, settings, sessions, borrowed: [...borrowedAs], routes: scan?.routes ?? [], redirects: scan?.redirects ?? [],
           demo, ways, journeys: graph.roles.map((r) => r.name), log: pages,
           // A copy of the app has a short order of its own: nothing to remember
           ...(at === baseUrl ? { lastWay } : {}),
@@ -1931,7 +1932,9 @@ export function createGarden({
   function seenPath(path) {
     if (closed || !graph || !scan || !out || !takeOwnPictures || typeof path !== "string") return false;
     if (!path.startsWith("/") || path.startsWith("//") || path.length > 2000 || /[?#\s]/.test(path)) return false;
-    const at = path.replace(/\/+$/, "") || "/";
+    // The bubble says where the browser is: under the app's base, the
+    // app's own path is what follows it (src/app-base.mjs)
+    const at = scan.base && !scan.base.endsWith("#") ? appPath(`http://localhost${path}`, scan.base) : path.replace(/\/+$/, "") || "/";
     const route = routeResolver(scan.routes)(at);
     if (route === at || !route.includes(":") || addresses.get(route) === at) return false;
     if (!pageNodes(graph).some((n) => n.path === route)) return false;

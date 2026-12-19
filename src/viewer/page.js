@@ -26,7 +26,16 @@ function sizedShot(n) {
 // says it is now (liveApp, core.js), else where the graph was read from
 const baseOf = (g) => String(liveApp ?? g.baseUrl ?? "").replace(/\/$/, "").replace(/^https?:\/\//, "");
 let base = baseOf(graph);
-const urlOf = (path) => base + (path === "/" && base ? "" : path);
+// Where the app serves a page: under the base its config or router names
+// (graph.base: "/app/", "/docs", or "/app/#" for a hash router), as
+// pageHref in src/app-base.mjs does. The page keeps the app's own path
+function underBase(path) {
+  const b = typeof graph?.base === "string" ? graph.base : "";
+  if (!b || typeof path !== "string") return path;
+  if (b.endsWith("#")) return b + (path.startsWith("/") ? path : `/${path}`);
+  return path === "/" ? b : b.replace(/\/+$/, "") + path;
+}
+const urlOf = (path) => base + (path === "/" && base && !graph?.base ? "" : underBase(path));
 // The address shows the page's path, as the app's own links name it; the
 // whole address is its tooltip
 function showAddress(path) {

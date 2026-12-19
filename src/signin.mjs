@@ -28,6 +28,7 @@ import { join, resolve } from "node:path";
 import { optionalImport } from "./optional.mjs";
 import { roleLabel, roleUser } from "./journeys.mjs";
 import { SESSION_WAIT_MS, STOPPED, look, snapshot, stillWaiting, stoppedOn } from "./screen.mjs";
+import { appPath, pageHref } from "./app-base.mjs";
 import { SESSION_DB_WORDS, SESSION_PATHS, elsewhere, looksLikeSession, readSessionDbs } from "./signin-words.mjs";
 import { firstLine } from "./util.mjs";
 import { DUE_MS, copyEnds, withoutRefresh } from "./no-refresh.mjs";
@@ -410,10 +411,13 @@ async function windowState(page, context, origin) {
 // function giving one or a promise of one; only the context made here is
 // closed. Without one, or where it can't be had, a browser is launched for
 // the check and closed after it. signal: on abort the context closes at
-// once and the check ends as one that didn't answer in time (OPENS_LATE)
+// once and the check ends as one that didn't answer in time (OPENS_LATE).
+// base: where the app serves its pages (src/app-base.mjs): hrefs are under
+// it, and where the browser ended is read back to the app's own path, as
+// kept and seen name them
 export const OPENS_LATE = "didn't answer in time", SAME_SCREEN = "shows what a visitor is shown", STILL_WAITING = "was still loading", RAN_OUT = "its session ran out: the app asked to renew it";
-export async function opensWith(chromium, stateFile, hrefs, { renewals = true, settings = {}, kept = [], seen = {}, onTry = () => {}, browser = null, signal = null } = {}) {
-  const late = () => !!signal?.aborted;
+export async function opensWith(chromium, stateFile, hrefs, { renewals = true, settings = {}, kept = [], seen = {}, onTry = () => {}, browser = null, signal = null, base = "" } = {}) {
+  const late = () => !!signal?.aborted, pathOf = (href) => appPath(href, base);
   if (late()) return false;
   const given = await Promise.resolve().then(() => (typeof browser === "function" ? browser() : browser)).then((b) => (b?.isConnected?.() ? b : null), () => null);
   const own = given ? null : await chromium.launch();
@@ -436,11 +440,11 @@ export async function opensWith(chromium, stateFile, hrefs, { renewals = true, s
       const found = await (async () => {
         await page.goto(href, { waitUntil: "domcontentloaded", timeout: 15000 });
         await page.waitForLoadState("networkidle", { timeout: 3000 }).catch(() => {});
-        let s = await snapshot(page), screen = await look(page, s);
+        let s = await snapshot(page, base), screen = await look(page, s);
         // Still waiting: a while longer, for the page or where it is sent
         for (const end = Date.now() + SESSION_WAIT_MS; stillWaiting(screen) && !elsewhere(s.url, href) && Date.now() < end && !late();) {
           await new Promise((done) => setTimeout(done, 400));
-          s = await snapshot(page);
+          s = await snapshot(page, base);
           screen = await look(page, s);
         }
         const form = await page.locator("input[type=password]:visible").count().then((n) => n > 0, () => false);
@@ -493,7 +497,7 @@ export async function judgeBorrowed({ file, aim, app, settings = {}, browser = n
   if (!aim?.paths?.length || !app) return null;
   chromium ??= (await optionalImport("playwright")).chromium;
   const signal = AbortSignal.timeout(ms);
-  const opened = await opensWith(chromium, state, aim.paths.map((p) => new URL(p, app).href), { renewals: false, settings, kept: aim.kept ?? [], seen: aim.seen ?? {}, browser, signal }).catch(() => null);
+  const opened = await opensWith(chromium, state, aim.paths.map((p) => pageHref(p, app, aim.base)), { renewals: false, settings, kept: aim.kept ?? [], seen: aim.seen ?? {}, browser, signal, base: aim.base }).catch(() => null);
   return signal.aborted ? null : opened;
 }
 
@@ -551,8 +555,10 @@ async function signinBrowser(chromium, { repo, origin, headless }) {
 // window comes to the front once it opens. onWaiting() once the window shows;
 // onPage(page) hands the window to a test, which signs in for the person.
 // isOther(state) says which other user the app takes the person for
-// (someoneElse): the sign-in is kept for that one, and returned as is
-export async function openSignin({ repo, app, who = "member", path = null, also = [], sessionPath = null, waitMs = SIGNIN_WAIT_MS, headless = false, kept = [], onWaiting = () => {}, onPage = null, chromium = null, settings = null, signal = null, isOther = async () => null, onTry = () => {} } = {}) {
+// (someoneElse): the sign-in is kept for that one, and returned as is.
+// base: where the app serves its pages (src/app-base.mjs): path and also
+// are the app's own, opened under it
+export async function openSignin({ repo, app, base = "", who = "member", path = null, also = [], sessionPath = null, waitMs = SIGNIN_WAIT_MS, headless = false, kept = [], onWaiting = () => {}, onPage = null, chromium = null, settings = null, signal = null, isOther = async () => null, onTry = () => {} } = {}) {
   if (!NAME.test(who) || who === "guest") throw new Error(`${who} can't name a sign-in: use lowercase letters, digits and dashes, like member or admin`);
   if (signal?.aborted) throw new Error(SIGNIN_CANCELLED);
   chromium ??= (await optionalImport("playwright")).chromium;
@@ -560,8 +566,8 @@ export async function openSignin({ repo, app, who = "member", path = null, also 
   // (POST /graphql) gets through the check's writes guard
   settings ??= await suitePaths(repo, defaultOut(repo)).then(loadSettings).then((r) => r.settings, () => ({}));
   const origin = new URL(app).origin;
-  const href = new URL(path ?? "/", app).href;
-  const hrefs = [href, ...(path ? also : []).map((p) => new URL(p, app).href)];
+  const href = pageHref(path ?? "/", app, base);
+  const hrefs = [href, ...(path ? also : []).map((p) => pageHref(p, app, base))];
   const dir = sessionsDir(repo), file = join(dir, `${who}.json`);
   const { context, page, close, closed } = await signinBrowser(chromium, { repo, origin, headless });
   const tmp = `${file}.${process.pid}.check`;
@@ -626,7 +632,7 @@ export async function openSignin({ repo, app, who = "member", path = null, also 
         if (tried !== now?.kept) {
           tried = now?.kept ?? null;
           signedIn = true;
-          if (await opensWith(chromium, tmp, hrefs, { settings, kept, onTry }).catch(() => false) && !signal?.aborted) {
+          if (await opensWith(chromium, tmp, hrefs, { settings, kept, onTry, base }).catch(() => false) && !signal?.aborted) {
             await keep();
             return { file, opens: true };
           }

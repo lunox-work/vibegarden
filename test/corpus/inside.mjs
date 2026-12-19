@@ -184,7 +184,7 @@ export async function tryInside({ serve, deadlineMs, visitorState }) {
     if (live.take) {
       const offer = async (held) => takeWord(await post("/signin/take", live.take.token, live.take.header, { storage: held.storage ?? {}, seen: held.seen ?? [] }, held.cookie ?? ""));
       controls.emptyState = await offer({});
-      const held = await visitorState(dev.url, [...pictures.values()].filter((p) => p.role === "guest" && p.status === "captured").map((p) => p.path)).catch(() => null);
+      const held = await visitorState(dev.url, [...pictures.values()].filter((p) => p.role === "guest" && p.status === "captured").map((p) => p.url ?? p.path)).catch(() => null);
       controls.visitorState = held ? await offer(held) : null;
       if (["late", "busy"].includes(controls.visitorState)) { await delay(2000); controls.visitorState = await offer(held); }
     } else controls = { emptyState: "no take in the garden", visitorState: null };

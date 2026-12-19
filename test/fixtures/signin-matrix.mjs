@@ -72,6 +72,10 @@ export const GATES = {
   slow: "sent to /login, the page 5 s slow to answer",
 };
 const SLOW_MS = 5000;
+// Where a base cell's app serves its pages, as Vite does with base: "/app/"
+const BASE = "/app/";
+// A cell's base without its slash ("/app"), or ""
+export const baseOf = (cell) => (cell.base ?? "").replace(/\/+$/, "");
 const BEHIND = ["/dashboard", "/settings", "/projects"];
 export const behindOf = (gate) => (gate === "one-closed" ? ["/settings"] : BEHIND);
 export const pagesOf = (gate) => ["/", "/pricing", "/login", ...BEHIND, ...(gate === "error401" ? ["/401"] : [])];
@@ -87,6 +91,10 @@ export const CELLS = [
   ...["panel", "spinner", "error401"].map((gate) => ({ id: `control-visitor/own-cookie-${gate}`, kind: "own-cookie", gate, control: "visitor" })),
   // Signed in, then out: the store kept whole, emptied
   { id: "control-signed-out/persisted-store", kind: "persisted-store", gate: "redirect", control: "signed-out" },
+  // An app served under a base path (Vite's base: "/app/"): every page,
+  // its links and where it sends a visitor are under it (F8)
+  ...["supabase-local", "own-cookie"].map((kind) => ({ id: `${kind}/base`, kind, gate: "redirect", base: BASE })),
+  { id: "control-visitor/own-cookie-base", kind: "own-cookie", gate: "redirect", control: "visitor", base: BASE },
 ];
 
 // The app's code: its routes in React Router, its library in its package,
@@ -97,6 +105,7 @@ export async function writeCellApp(root, cell) {
     "package.json": JSON.stringify({ name: "matrix-app", private: true, type: "module", dependencies: { react: "18", "react-router-dom": "6", ...KINDS[cell.kind].deps }, devDependencies: { vite: "6" } }, null, 2),
     "src/App.tsx": ['import { Routes, Route } from "react-router-dom";', ...paths.map((p) => `import ${name(p)} from "./screens/${name(p)}";`), "export const App = () => (<Routes>", ...paths.map((p) => `  <Route path="${p}" element={<${name(p)} />} />`), "</Routes>);", ""].join("\n"),
     ...Object.fromEntries(paths.map((p) => [`src/screens/${name(p)}.tsx`, `export default function ${name(p)}() { return <h1>${name(p)}</h1>; }\n`])),
+    ...(cell.base ? { "vite.config.ts": `export default { base: ${JSON.stringify(cell.base)} };\n` } : {}),
   };
   for (const [path, text] of Object.entries(files)) { await mkdir(dirname(join(root, path)), { recursive: true }); await writeFile(join(root, path), text); }
   const git = (...args) => execFileSync("git", args, { cwd: root, stdio: "ignore" });
@@ -130,14 +139,14 @@ function spaScript(cell) {
     : kind.session ? `(t) => { for (const [k, v] of Object.entries((${kind.session.toString()})(t))) sessionStorage.setItem(k, v); }`
     : `(t) => { const EMAIL = ${JSON.stringify(EMAIL)}; ${kind.local === KINDS["supabase-local"].local || kind.local === KINDS["supabase-hosted"].local ? `const opaque = () => Math.random().toString(16).slice(2); const supabaseSession = ${supabaseSessionInPage};` : ""} for (const [k, v] of Object.entries((${kind.local.toString()})(t))) localStorage.setItem(k, v); }`;
   return `
-const BEHIND = ${JSON.stringify(behindOf(cell.gate))}, GATE = ${JSON.stringify(cell.gate)};
-const path = location.pathname.replace(/\\/+$/, "") || "/", root = document.getElementById("root");
+const BEHIND = ${JSON.stringify(behindOf(cell.gate))}, GATE = ${JSON.stringify(cell.gate)}, BASE = ${JSON.stringify(baseOf(cell))};
+const path = (BASE && location.pathname.startsWith(BASE) ? location.pathname.slice(BASE.length) : location.pathname).replace(/\\/+$/, "") || "/", root = document.getElementById("root");
 const token = () => ${read};
 const save = ${save};
 async function me() { const t = await token(); if (!t) return null; const r = await fetch("/api/me", { headers: { authorization: "Bearer " + t } }); return r.ok ? (await r.json()).email : null; }
 async function draw() {
   if (path === "/login") {
-    document.getElementById("login").addEventListener("submit", async (e) => { e.preventDefault(); const r = await fetch("/api/login", { method: "POST" }); await save((await r.json()).token); location.assign(new URLSearchParams(location.search).get("next") || "/dashboard"); });
+    document.getElementById("login").addEventListener("submit", async (e) => { e.preventDefault(); const r = await fetch("/api/login", { method: "POST" }); await save((await r.json()).token); location.assign(BASE + (new URLSearchParams(location.search).get("next") || "/dashboard")); });
     return;
   }
   if (!BEHIND.includes(path)) { const who = ["/dashboard", "/projects"].includes(path) ? await me() : null; if (who) root.innerHTML = ${JSON.stringify("")} + signedIn(path, who); return; }
@@ -173,8 +182,23 @@ function tokenInCookies(cell, jar) {
 export async function serveCell(cell) {
   const kind = KINDS[cell.kind], issued = new Set(), spa = kind.mode === "spa";
   const newToken = () => { const t = kind.token ? kind.token() : jwtLike(); issued.add(t); return t; };
+  // Under a base: a page outside it is Vite's 404, its Home sent to it, and
+  // every address the app writes (a link, a form, where it sends the
+  // browser) under it. Its API stays at the root
+  const under = baseOf(cell);
+  const atBase = (text) => (under ? text.replace(/(href="|action="|location\.replace\(")\//g, `$1${under}/`) : text);
   const server = createServer((req, res) => {
-    const url = new URL(req.url, "http://localhost"), path = url.pathname.replace(/\/+$/, "") || "/";
+    let url = new URL(req.url, "http://localhost");
+    if (under && !url.pathname.startsWith("/api/")) {
+      if (url.pathname === "/") { res.writeHead(302, { location: `${under}/` }); return res.end(); }
+      if (url.pathname !== under && !url.pathname.startsWith(`${under}/`)) { res.writeHead(404, { "content-type": "text/html" }); return res.end(`The server is configured with a public base URL of ${under}/`); }
+      url = new URL(url.pathname.slice(under.length) + url.search, "http://localhost");
+      const head = res.writeHead.bind(res);
+      res.writeHead = (status, headers = {}) => head(status, typeof headers.location === "string" && headers.location.startsWith("/") ? { ...headers, location: `${under}${headers.location}` } : headers);
+      const end = res.end.bind(res);
+      res.end = (body, ...rest) => end(typeof body === "string" ? atBase(body) : body, ...rest);
+    }
+    const path = url.pathname.replace(/\/+$/, "") || "/";
     const extra = cell.control === "visitor" ? { "set-cookie": [`anon_id=${opaque(8)}; Path=/; HttpOnly; SameSite=Lax`] } : {};
     const send = (status, body, headers = {}) => { res.writeHead(status, { "content-type": "text/html; charset=utf-8", ...extra, ...headers }); res.end(body); };
     const json = (status, body) => { res.writeHead(status, { "content-type": "application/json" }); res.end(JSON.stringify(body)); };
@@ -209,20 +233,23 @@ export async function serveCell(cell) {
 // what its name says instead. at: the address the app is reached at
 export async function personSignsIn(page, cell, at) {
   if (cell.control === "empty") return;
+  // Under a base, every page is there
+  const b = baseOf(cell);
+  at = `${new URL(at).origin}${b}/`;
   if (cell.control === "visitor") {
-    for (const path of ["/", "/pricing", "/dashboard"]) { await page.goto(new URL(path, at).href); await page.waitForTimeout(800); }
+    for (const path of ["", "pricing", "dashboard"]) { await page.goto(`${at}${path}`); await page.waitForTimeout(800); }
     return;
   }
   if (cell.control === "cache") {
-    await page.goto(new URL("/", at).href);
+    await page.goto(at);
     await page.evaluate(() => { localStorage.setItem("app-cache", JSON.stringify({ products: [{ id: 1, name: "Pro" }], at: Date.now() })); localStorage.setItem("theme", "dark"); localStorage.setItem("user-prefs", JSON.stringify({ lang: "en" })); });
     return;
   }
-  await page.goto(new URL("/login?next=%2Fdashboard", at).href);
+  await page.goto(`${at}login?next=%2Fdashboard`);
   await page.fill("input[type=email]", EMAIL);
   await page.fill("input[type=password]", "a-password");
   await page.click("button[type=submit]");
-  await page.waitForURL((u) => u.pathname === "/dashboard", { timeout: 15000 });
+  await page.waitForURL((u) => u.pathname === `${b}/dashboard`, { timeout: 15000 });
   await page.getByText(WELCOME).waitFor({ timeout: 15000 });
   // Signed out, as a persisted store does: its keys kept, emptied
   if (cell.control === "signed-out") await page.evaluate(() => localStorage.setItem("app-storage", JSON.stringify({ state: { user: null, accessToken: null }, version: 0 })));

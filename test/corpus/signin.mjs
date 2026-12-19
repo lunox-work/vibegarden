@@ -132,12 +132,13 @@ export async function standInFor(entry, read, { appDir = null, root = null, data
 export async function signInAs(page, url, stand, person, { garden, read, paths = null } = {}) {
   if (stand.kinds.providerOnly) return { at: null, why: providerOnlyWhy(stand.kinds), reason: "no-form" };
   const context = page.context();
-  paths ??= signinPaths(garden, read, await linksOnHome(page, url).catch(() => []));
-  const opts = { held: stand.held };
+  const base = read?.scan?.base ?? "";
+  paths ??= signinPaths(garden, read, await linksOnHome(page, url, { base }).catch(() => []));
+  const opts = { held: stand.held, base };
   if (stand.needsAccount && stand.kinds.password) {
     // Once a person: the account made through the app's own sign-up
     if (!stand.madeFor?.has(person.email)) {
-      const up = signupPaths(read, await linksOnHome(page, url, { up: true }).catch(() => []));
+      const up = signupPaths(read, await linksOnHome(page, url, { up: true, base }).catch(() => []));
       const at = await typeUp(page, url, [...up, ...paths.slice(0, 4)], person, opts);
       let by = at ? `signed up at ${at}` : null;
       if (!at && stand.signUp) { const r = await stand.signUp(context, url, person); by = r.ok ? "signed up by Better Auth's own sign-up endpoint" : null; }
@@ -241,7 +242,7 @@ export async function signinApp({ garden, out, url, dir, entry, stand, view, log
   const lastWhy = () => log.view?.()?.tries?.filter((t) => t.who === who && t.way === "browser").at(-1)?.why ?? null;
   let personCtx = await person(), personPage = await personCtx.newPage();
   // Where the form was found, kept for the tries after the first
-  const paths = signinPaths(garden, read, await linksOnHome(personPage, url).catch(() => []));
+  const paths = signinPaths(garden, read, await linksOnHome(personPage, url, { base: read?.scan?.base ?? "" }).catch(() => []));
   let signedAt = null;
 
   await row("browser", "kept, and the signed-in pages observed", async () => {
@@ -266,7 +267,7 @@ export async function signinApp({ garden, out, url, dir, entry, stand, view, log
     await current.signedIn();
     const { chromium } = await optionalImport("playwright");
     const aim = current.borrowAim?.(who);
-    const done = await openSignin({ repo: dir, app: url, who, path: aim?.paths[0] ?? null, also: aim?.paths.slice(1) ?? [], headless: true, waitMs: 90000, kept: current.keptFrom?.() ?? [], chromium: fencedChromium(chromium, view, stand.route), onPage: (page) => { signInAs(page, url, stand, member, { garden, read, paths: [signedAt, ...paths.filter((p) => p !== signedAt)] }).catch(() => {}); } });
+    const done = await openSignin({ repo: dir, app: url, base: aim?.base ?? "", who, path: aim?.paths[0] ?? null, also: aim?.paths.slice(1) ?? [], headless: true, waitMs: 90000, kept: current.keptFrom?.() ?? [], chromium: fencedChromium(chromium, view, stand.route), onPage: (page) => { signInAs(page, url, stand, member, { garden, read, paths: [signedAt, ...paths.filter((p) => p !== signedAt)] }).catch(() => {}); } });
     await current.signedIn();
     await settled(current);
     const n = observed(current, who);

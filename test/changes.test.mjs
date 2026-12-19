@@ -322,6 +322,10 @@ test("a history of 300 merges is read with as many git processes as one of 3", a
       process.env.PATH = path;
     }
   };
+  // And once the way it is counted, its count dropped: the first such run is
+  // the one slowed down, and under load its origin lookup outran its
+  // 3 s limit before the script could count it
+  await counted(small);
   const few = await counted(small), many = await counted(big);
   assert.equal(few.history.changes.length, 4);
   assert.equal(many.history.changes.length, 301);
