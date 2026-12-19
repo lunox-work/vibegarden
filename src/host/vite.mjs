@@ -26,6 +26,11 @@ import { withStandIn } from "../stand-in-transform.mjs";
 // another server streams (TanStack Start in Lovable's sandbox) can reach the
 // browser without the line injectBubble adds
 const VITE_CLIENT = /[\\/]vite[\\/]dist[\\/]client[\\/]client\.mjs$/;
+// So does a TanStack app's root route, on every page of its own: Lovable runs
+// these apps on a server of its own (oj), which writes their HTML itself and
+// has its own client in place of Vite's, but runs this plugin's transform on
+// the app's modules. The same module runs on the server, where it does nothing
+const ROOT_ROUTE = /\bcreateRootRoute(?:WithContext)?\b/;
 const BUBBLE_LOADER = `
 ;(() => {
   if (typeof document === "undefined" || window.__vibegardenFrame) return;
@@ -98,9 +103,11 @@ export default function vibegarden({ out = null, preview = false, bubble = true,
       handler(code, id) {
         const file = id.split("?")[0];
         if (bubble !== false && VITE_CLIENT.test(file)) return { code: code + BUBBLE_LOADER, map: null };
-        if (!standIn || id.includes("node_modules") || id.includes("\0") || !/\.[cm]?[jt]sx?$/.test(file)) return null;
-        const made = withStandIn(code, { key: relative(root, file).replace(/\\/g, "/") });
-        return made ? { code: made, map: null } : null;
+        if (id.includes("node_modules") || id.includes("\0") || !/\.[cm]?[jt]sx?$/.test(file)) return null;
+        // At the module's end, so every line stays where it was
+        const loads = bubble !== false && ROOT_ROUTE.test(code) ? code + BUBBLE_LOADER : null;
+        const made = standIn ? withStandIn(loads ?? code, { key: relative(root, file).replace(/\\/g, "/") }) : null;
+        return made ?? loads ? { code: made ?? loads, map: null } : null;
       },
     },
     transformIndexHtml() {
