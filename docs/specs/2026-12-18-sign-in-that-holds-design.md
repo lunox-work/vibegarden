@@ -495,6 +495,52 @@ For server-session apps (Next.js with Supabase, Auth.js, Better Auth, the app's 
 - **More sign-in forms found by tier 2**: sign-up first, other paths than `/login`, a form behind a button.
 - **"Still trying"** gets its own reason (`still-trying`) in place of `other`.
 
+*As built (19 December 2026):* the harness is still the person, and nothing of this is in the garden. `standInFor` in `test/corpus/signin.mjs` gives each app the stand-in for its library behind one shape (its address, what it heard, how long a session lasts where it can say, a sign-out, what counts as a write):
+- **Supabase**, as before, now also sending a magic link and a six-digit code (PKCE's too).
+- **Firebase:** the Auth emulator from firebase-tools 16, installed on first use into the corpus's cache and never in `package.json`. It needs no Java and starts in about 9 s on a quiet machine, over a minute on a loaded one. It sits behind a proxy that keeps what it heard and can make a session short, with the app's web config made up where the app reads it from settings.
+- **Auth.js Credentials and Better Auth's email and password:** the app's own server on the copy's kind of database (D2), the person signing up through the app's own form first.
+
+A local mailbox takes SMTP and Resend's API, the latter by `RESEND_BASE_URL` or a preload that sends a fetch to `api.resend.com` there.
+
+Forms are looked for:
+- where the app landed a visitor,
+- at its routes named for signing in,
+- at `/login`, `/signin`, `/sign-in`, `/auth` and `/account` paths,
+- at the home page's links that say sign in, log in or get started,
+- behind a button or tab that shows the form.
+
+An app whose code signs in through providers alone is `no-form`, "provider only". With no sign-in the other five tries are skipped, saying why. Ran out is skipped where the stand-in can't shorten a session (Auth.js, Better Auth), and someone else's where it can't make an admin. `heldBy` reads a session kept in IndexedDB as the garden's page sends it.
+
+`still-trying` is in `src/signin-reasons.mjs`: a demo login still being tried, or its copy made, when the garden settled. Shown nowhere, so [Words people see](../words.md) is unchanged.
+
+Measuring found two bugs:
+- **IndexedDB key paths:** `borrowedState` passed IndexedDB key paths as the page reads them (null, or a list). Playwright's `newContext` refuses those, so no Firebase copy with its heartbeat or App Check databases could be judged. It now writes Playwright's shape, and the frame's seed reads either. The matrix's Firebase cell stays `in`.
+- **Ran-out tokens:** the corpus's ran-out try had stopped making tokens short, a bug of this refactor alone.
+- **A stalled control:** reading a context's IndexedDB stalled one app's control for over half an hour. `heldBy` now gives up on the databases after 15 s.
+
+Measured with `--lean` on a machine other sessions kept at a load of 10 to 80 and nearly out of memory, so several apps didn't start that start alone. Before is the full run's records, after is this part's newest. A user "in" is by the person's own sign-in.
+
+| Stack (ids measured) | Before | After |
+|---|---|---|
+| Vite or Next.js × Firebase (7) | Tier 1 only: nobody signed in. | The person signed in through the app's own form on 4. The garden got a user in from it on 2 (on one, someone else's try passed too). |
+| Vite × Supabase (11) | In on 6. | In on 7: the 6, and one whose form is now found. No try fails on the 4 run after the ran-out fix. |
+| Next.js × Auth.js (1) | Tier 1. | Provider only. |
+| Next.js × Better Auth (2) | Tier 1. | One didn't start. On the other, its schema push failed and no form took the person. |
+
+On every app both controls were refused, but one Auth.js app's visitor control answered busy. No write and no demo token reached a backend.
+
+What still stops these apps:
+- **Judging, not signing in:**
+  - Three Firebase apps and one Supabase app have no page that stops a visitor, so `take` refuses the copy handed over from the page.
+  - On another Supabase app the copy still sees a sign-in asked for on one page.
+  - On one Firebase app the aim's pages include its service worker's script.
+- **A username form** that makes the address itself.
+- **A Firebase app that reads its people's rows from Firestore**, which isn't emulated.
+- **A Vite app served under a `base` path** ([known issue](../known-issues.md#scan)).
+- **An app whose sign-in page is another library's.**
+- **A dev server showing its own error.**
+- **Magic links** were checked by the harness's own tests alone: no measured app signs in by mail.
+
 ### F6. No worse than before, on most sites
 
 Added 19 December 2026, when the person said the sign-in the garden takes with no click had got worse than it was. Before part A (18 December morning, `c4b036d`) the check a copy is judged by was looser: a page counted as opened unless it showed a sign-in form or a gate by the narrow rule, and anything a browser held was tried. A to E made it honest. F6 finds what that cost, by measure, and wins it back without a false "got in".
