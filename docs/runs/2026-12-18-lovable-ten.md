@@ -131,11 +131,11 @@ All MIT. #12 and #13 got placeholder Supabase values in one extra commit, as #9 
 
 1. **No pictures, no before and after (fixed in 0.6.3).** Lovable's sandbox, where the preview's dev server runs, has Chromium (`/usr/bin/chromium` and Playwright's browsers), Node 24, git, 8 cores and 32 GB, and Playwright opened the app at `localhost:8080` there. Preview mode had switched pictures and the visual history off. A preview garden now pictures Visitor's pages in the sandbox and compares versions there.
 2. **Changes stayed empty (fixed in 0.6.4).** Lovable keeps a project's packages above it (`/node_modules` beside `/dev-server`); the project's own `node_modules` holds only Vite's `.vite` cache. Copies of older versions linked that, found no `vite`, and every change was "compared" with nothing to show. Copies now link the `node_modules` the app resolves from. And every commit before Vibegarden was added "needed packages" (the lockfile changed), while installing in Lovable's sandbox restarts its dev server: a version that differs only by dev tools added since (`vibegarden`, `lovable-tagger`, `@lovable.dev/*`) now runs on the packages installed now. Reproduced on this Mac with #1's own repository and `node_modules` one folder up.
-3. **`/vibegarden` showed the app's 404 (fixed in 0.6.5).** Lovable's preview page picker (and the editor link `?preview-path=/vibegarden`) moves the app there without loading it, so React Router drew its not-found page, on about half the projects. The bubble now loads such a page whole.
+3. **`/vibegarden` showed the app's 404 (fixed in 0.6.5).** Lovable's preview page picker (and the editor link `?preview-path=/vibegarden`) moves the app there without loading it, so React Router drew its not-found page, on about half the projects. The bubble now loads such a page whole. That covers the running app only: the 404s left after 0.6.5 were Lovable's saved build (see "Why `/vibegarden` still showed a 404" below).
 4. **The tree on Lovable's current scaffold (fixed in 0.6.3 and 0.6.4).** TanStack server routes that serve a file or an endpoint, Lovable's `__mockup`/`__component` routes and hidden folders are no pages; a server route serving a page's HTML (#11's static site at `/`) still is; Lovable Cloud's generated Supabase middleware is no sign-in of the app's own.
 5. **Lovable's git refuses worktrees (fixed in 0.6.6).** Its sandbox wraps git: "'git worktree' is not allowed. Only stage and commit your work (git add, commit, rm, mv, restore); the platform pushes your commits. Do not attempt to circumvent this." `git cat-file -e` is refused too; reading (`ls-tree`, `show`, `diff`, `archive`, `cat-file`) is allowed. Where a worktree is refused, a version's files are written out with `git archive` into the garden's own folder, and a warm copy switches by rewriting the files that differ. Nothing in the repository changes, and git is never reached another way.
 6. **Helper scripts went to Lovable's own program (fixed in 0.6.8).** Lovable runs Vite inside `oj`, so `process.execPath` was `oj`, and `node -e …` helpers (the process keeper, a version's Vite) failed with "unexpected argument '-e'". They now run with the `node` on PATH there. And each Vibegarden update commit changes its own range, so Vibegarden is left out of both sides, at any range, before packages are compared.
-7. **No bubble on Lovable's TanStack scaffold (fixed in 0.6.7).** Under Lovable's dev server, server-rendered pages arrived without the bubble's line (the same app gets it locally). Vite's own client now loads the bubble on every page.
+7. **No bubble on Lovable's TanStack scaffold (fixed in 0.6.9).** Under Lovable's dev server, server-rendered pages arrived without the bubble's line (the same app gets it locally). 0.6.7 had Vite's own client load the bubble, which works under Vite but not in Lovable, whose server has its own client: see "Why some apps had no leaf" below.
 8. **The shareable link 404s (said in builders.md, 0.6.3).** `id-preview--….lovable.app` serves a build, never the dev server. builders.md tells the agent to send people to the leaf or to `/vibegarden` in the editor's own preview.
 
 Not Vibegarden's, met on the way:
@@ -161,4 +161,36 @@ Screenshots: the Notion page "Vibegarden lovable tests", section "Rerun on 0.6.8
 
 Journey: J1 🟢 (re-importing is the only way to update a skill in Lovable). J2 🟢 13 of 13 loaded the skill and asked first. J3 🟢 (a 24-hour package exception on release days). J4 🟡 6 of 13 from the editor, one more from the leaf. J5–J7 🟢 wherever the garden opens. J9 🟢 the whole Edit page loop on #1: a note on a picture, Copy request, pasted into Lovable, the change made, and shown before and after.
 
-Inside Lovable, with nothing on a computer, the garden now pictures every visitor page and shows each prompt's page before and after. What stops a vibecoder now is getting into the garden from Lovable's editor on about half the apps ([known issues](../known-issues.md)). The prompts themselves are still Lovable's commit summaries, not the words typed.
+Inside Lovable, with nothing on a computer, the garden now pictures every visitor page and shows each prompt's page before and after. What looked like a garden that wouldn't open on about half the apps was Lovable's preview asleep, as the next section says. The prompts themselves are still Lovable's commit summaries, not the words typed.
+
+## Why `/vibegarden` still showed a 404 (later on 2026-12-19, 0.6.8)
+
+The 🔴 and 🟡 under "Opens from the editor" above were not about the apps. Lovable's editor has two preview frames:
+
+| Frame | Host | What it serves | When |
+|---|---|---|---|
+| `static-preview-panel` | `id-preview--<project>.lovable.app` | a saved build (`/assets/index-….js`): no garden, no leaf | on opening a project whose sandbox sleeps |
+| `live-preview-panel` | `<project>.lovableproject.com` | the dev server (`/@oj/client.js`, `/vibegarden/bubble.js`) | after the refresh button beside the address, 10 to 20 s later |
+
+#1, which had passed that morning, gave its own 404 in the afternoon, in the static frame. One click on refresh brought the live frame and the garden, with no change to Vibegarden or the app.
+
+| Tried on 0.6.8 | Result |
+|---|---|
+| `?preview-path=/vibegarden`, asleep (#1, #5, #7, #9–13) | the app's not-found page on all 8 |
+| The same, then refresh | 🟢 the garden on all 8, #5 (the PWA) among them |
+| Page picker to `/vibegarden`, asleep (#8) | the app's 404, still the static frame after 20 s; 🟢 after refresh |
+| Page picker from `/` to `/vibegarden`, live (#5, #12) | 🟢 (#12 had no bubble then, so something other than its reload opened the garden there) |
+| The leaf on `/`, live | 🟢 drawn on #5; 🔴 missing on #10 and #12 (next section) |
+| `https://<project>.lovableproject.com/vibegarden` in its own tab, asleep (#6) | "Lovable proxy error" |
+
+The garden drawn over the app in the same page, proposed before, was not built: it would be the bubble's, and the page with the 404 is a build, which never has the bubble. builders.md now tells the agent to pass on the refresh. Not tried: how long a sandbox stays awake, and which frame a user sees right after the agent's first setup.
+
+## Why some apps had no leaf (0.6.9)
+
+#10 and #12 had no leaf in the live frame either. Both are TanStack Start apps. Lovable runs its projects on its own Vite-compatible server, [oj](https://github.com/lovablelabs/oj) (0.5.20 in #10's sandbox), and for a Start app oj:
+
+- writes the page's HTML itself, so neither `transformIndexHtml` nor the line our middleware adds reaches it;
+- serves its own client (`/@oj/client.js`, `/@oj-start/client-entry.js`) in place of Vite's, so the loader 0.6.7 put in Vite's client never runs;
+- runs a plugin's `transform` on the app's own modules.
+
+Since 0.6.9 the plugin adds the same loader to the module that calls `createRootRoute`, which is on every page of a TanStack app. The app's file isn't changed, and the loader does nothing on the server. Checked on this Mac on #13's repository with the other two ways switched off, as in Lovable: the leaf is drawn once, with no hydration error.

@@ -2062,3 +2062,19 @@ test("Vite's own client loads the bubble on every page it serves, unless the app
   assert.equal(vibegarden({ preview: true, bubble: false }).transform.handler("export const x = 1;", client), null);
   assert.equal(vibegarden({ preview: true }).transform.handler("export const x = 1;", "/app/src/main.tsx"), null, "the app's own modules are left alone in a preview");
 });
+
+test("a TanStack app's root route loads the bubble too, where a builder's server writes the HTML and has its own client (Lovable's oj)", () => {
+  const root = 'import { createRootRouteWithContext } from "@tanstack/react-router";\nexport const Route = createRootRouteWithContext()({});\n';
+  const at = "/app/src/routes/__root.tsx";
+  const on = (options, code = root, id = at) => vibegarden(options).transform.handler(code, id);
+  for (const preview of [true, false]) {
+    const { code } = on({ preview });
+    assert.ok(code.startsWith(root), "every line where it was");
+    assert.match(code, /typeof document === "undefined"/, "nothing on the server, where the same module runs");
+    assert.match(code, /\/vibegarden\/bubble\.js/);
+  }
+  assert.match(on({ preview: true }, root.replace("WithContext", "")).code, /bubble\.js/);
+  assert.equal(on({ preview: true, bubble: false }), null);
+  assert.equal(on({ preview: true }, root, "/app/node_modules/@tanstack/react-router/dist/route.js"), null, "never a package's own file");
+  assert.equal(on({ preview: true }, 'import { createFileRoute } from "@tanstack/react-router";\n', "/app/src/routes/index.tsx"), null, "no other route");
+});
