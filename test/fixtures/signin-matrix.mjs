@@ -160,7 +160,9 @@ async function draw() {
   if (GATE === "panel") root.innerHTML = ${JSON.stringify(PANEL)};
   else if (GATE === "spinner") setTimeout(() => location.replace("/login?next=" + encodeURIComponent(path)), 1500);
   else if (GATE === "error401") location.replace("/401");
-  else location.replace(LANG + "/login?next=" + encodeURIComponent(LANG + path));
+  // Under a base the server writes it in only where the address is a
+  // literal, so this one, built from LANG, carries it itself
+  else location.replace(BASE + LANG + "/login?next=" + encodeURIComponent(LANG + path));
 }
 const TITLES = ${JSON.stringify(TITLES)}, WELCOME = ${JSON.stringify(WELCOME)};
 const signedIn = ${signedInBody.toString()};
