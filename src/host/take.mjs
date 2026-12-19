@@ -36,6 +36,12 @@
 // One that doesn't is thrown away, and its print remembered so the same is
 // not tried twice. Nothing of it is ever sent back to a page.
 //
+// The copy holds no refresh token (borrowedState, src/no-refresh.mjs): it
+// can only run out. The person's page hands over a newer one whenever their
+// session changes, and before the copy is due where a page is open; the
+// newest is kept (an older one offered after it is the same as kept), and
+// one already due is said to have run out, with no browser opened.
+//
 // Every request carries the page's token and a JSON body, from the garden's
 // own origin, on loopback (createHost's route): a page on another site can
 // send none of those without asking first. Never in a builder's preview,
@@ -46,7 +52,8 @@ import { optionalImport } from "../optional.mjs";
 import { roleUser } from "../journeys.mjs";
 import { NO_SIGNIN_LOG } from "../signin-report.mjs";
 import { looksLikeSession, sessionNamed } from "../signin-words.mjs";
-import { borrowOff, borrowedState, browserIs, dropBorrowed, opensWith, saveBorrowed, savedPrint, setBorrowOff, setBrowserIs, signinPrint, whose } from "../signin.mjs";
+import { borrowOff, borrowedState, browserIs, dropBorrowed, opensWith, saveBorrowed, savedPrint, savedState, setBorrowOff, setBrowserIs, signinPrint, whose } from "../signin.mjs";
+import { DUE_MS, copyEnds, sameSession } from "../no-refresh.mjs";
 
 export const TAKE_HEADER = "x-vibegarden-take";
 export const TAKE_MAX = 1024 * 1024;
@@ -64,6 +71,7 @@ async function opensInBrowser(state, hrefs, settings, { browser = null, ...more 
 // What the log says of a state with nothing that looks like a session
 export const NOTHING_LIKE = "nothing this browser keeps for the app looks like a sign-in";
 export const SIGNED_OUT = "this browser held the sign-in its copy was made of, and holds none now";
+export const RAN_OUT_HERE = "this browser's own session is due to be renewed: the app renews it when one of its pages is open here";
 // A check that didn't end in time: said, with Try again, and not held
 // against the sign-in
 export const TAKE_LATE = "That took too long. Try again.";
@@ -151,10 +159,33 @@ export function createTake({ repo, garden, opens = opensInBrowser, opensMs = OPE
     // The copy the garden already holds: nothing to do while it gets in
     const role = garden.graph?.roles?.find((r) => r.name === aim.who);
     if (role?.borrowed && role.signin === "ok" && print === await savedPrint(repo, aim.who, app)) return { status: 200, body: { ok: true, took: true, who: aim.who, same: true } };
+    // The copy the garden holds runs longer than this one (a newer one came
+    // from another tab first): it stays, the newest
+    const ends = copyEnds(state);
+    if (role?.borrowed && role.signin === "ok" && ends !== null) {
+      const kept = await savedState(repo, aim.who), held = copyEnds(kept);
+      if (held !== null && held > ends) return { status: 200, body: { ok: true, took: true, who: aim.who, same: true } };
+      // The same person's same session, renewed by their browser: the copy
+      // that got in, with a later end. Kept in its place at once, with no
+      // check, so the copy never stands due while a newer one waits for one
+      if (held !== null && ends > held && sameSession(state, kept) && !checking) {
+        await saveBorrowed(repo, aim.who, state);
+        await garden.signedIn?.();
+        return { status: 200, body: { ok: true, took: true, who: aim.who, renewed: true } };
+      }
+    }
     // Refused once by these pages: judged again only by others, as the
     // garden finds more pages a visitor is stopped at
     const judged = `${print} ${aim.paths.join(" ")}`;
     if (again !== true && refused.has(judged)) return no({ who: aim.who, ...refused.get(judged) });
+    // This browser's own session is due too: a copy of it, holding no
+    // refresh token, would be out for the app already. Said once, with no
+    // browser opened; the app renews it when one of its pages opens here
+    if (ends !== null && ends - DUE_MS <= Date.now()) {
+      if (wanted) log.say(aim.who, "browser", "no", "ran out", RAN_OUT_HERE);
+      refuse(judged, { ranOut: true });
+      return no({ who: aim.who, ranOut: true });
+    }
     if (checking) return { status: 409, body: { ok: false, busy: true } };
     const hrefs = aim.paths.map((p) => new URL(p, app).href);
     const began = forgotten, tried = [], attempt = log.begin(aim.who, "browser", `opening ${aim.paths.join(", ")}`, tried);

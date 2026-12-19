@@ -23,7 +23,7 @@ import { createHash } from "node:crypto";
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { contextOptions } from "./browser.mjs";
-import { dropRenewals, guardWrites } from "./guard.mjs";
+import { dropRenewals, guardOf, guardWrites } from "./guard.mjs";
 import { roleUser } from "./journeys.mjs";
 import { optionalImport } from "./optional.mjs";
 import { OPENS_LATE, cookieFits, opensWith, savedOrigin, sessionsDir, someoneElse } from "./signin.mjs";
@@ -126,7 +126,7 @@ async function made(how, app, { chromium, browser, settings, signal }) {
   signal?.addEventListener("abort", stop, { once: true });
   try {
     context = await (given ?? own).newContext(contextOptions(settings));
-    await guardWrites(context, { reads: settings.reads ?? [], writeHosts: settings.writeHosts ?? [] }, { blocked: [] });
+    await guardWrites(context, guardOf(settings), { blocked: [] });
     await dropRenewals(context);
     // Registered last, so asked first: the app's own address alone
     await context.route(() => true, (route) => { try { return new URL(route.request().url()).origin === at.origin ? route.fallback() : route.abort("blockedbyclient"); } catch { return route.abort("blockedbyclient"); } });

@@ -19,6 +19,8 @@ import { sampleGraph } from "./fixtures/sample-graph.mjs";
 const DB = "firebaseLocalStorageDb", STORE = "firebaseLocalStorage";
 const USER = (uid) => ({ fbase_key: "firebase:authUser:key:[DEFAULT]", value: { uid, stsTokenManager: { accessToken: `eyJhbGciOiJIUzI1NiJ9.eyJ1aWQiOiIke3VpZH0ifQ.${uid}`, refreshToken: "r-secret" } } });
 const dbOf = (uid) => [{ name: DB, version: 1, stores: [{ name: STORE, autoIncrement: false, keyPath: "fbase_key", records: [{ value: USER(uid) }], indexes: [] }] }];
+// The same as a copy keeps it: with no refresh token (src/no-refresh.mjs)
+const copied = (uid) => { const dbs = dbOf(uid); dbs[0].stores[0].records[0].value.value.stsTokenManager.refreshToken = ""; return dbs; };
 const html = (body) => `<!doctype html><html><head><title>App</title></head><body>${body}</body></html>`;
 // The app: its script reads the library's database as it starts, and shows
 // the dashboard to whoever it holds, else goes to sign in. /login's form
@@ -69,7 +71,7 @@ test("a database named for a session, with something in it, looks like a sign-in
 test("a state handed over with IndexedDB keeps it under the app's origin, and its print tells two users apart", () => {
   const app = "http://localhost:5173";
   const state = borrowedState({ app, indexedDB: dbOf("u1") });
-  assert.deepEqual(state.origins, [{ origin: app, localStorage: [], indexedDB: dbOf("u1") }]);
+  assert.deepEqual(state.origins, [{ origin: app, localStorage: [], indexedDB: copied("u1") }], "with no refresh token");
   assert.notEqual(signinPrint(state, app), signinPrint(borrowedState({ app, indexedDB: dbOf("u2") }), app));
   assert.deepEqual(borrowedState({ app }).origins, [], "nothing, as before");
 });
@@ -85,9 +87,10 @@ test("take saves a sign-in kept in IndexedDB, refuses a malformed one, and logs 
   assert.equal((await offer({ indexedDB: [{ name: DB, version: 1, stores: "x" }] })).status, 400);
   const answer = await offer({ indexedDB: dbOf("u1") });
   assert.equal(answer.body.took, true);
-  assert.deepEqual(judged[0].origins[0].indexedDB, dbOf("u1"), "judged with its database in place");
+  assert.deepEqual(judged[0].origins[0].indexedDB, copied("u1"), "judged with its database in place, its refresh token taken out");
   const saved = JSON.parse(await readFile(join(dir, "member.json"), "utf8"));
-  assert.deepEqual(saved.origins[0].indexedDB, dbOf("u1"));
+  assert.deepEqual(saved.origins[0].indexedDB, copied("u1"));
+  assert.doesNotMatch(JSON.stringify(saved), /r-secret/, "never saved");
   assert.doesNotMatch(JSON.stringify(said), /r-secret|u1/, "names only");
 });
 

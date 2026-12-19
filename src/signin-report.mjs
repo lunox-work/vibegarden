@@ -163,9 +163,11 @@ export function followSaved(log, { busy = () => false } = {}) {
       else {
         // The app asked to renew the copy's session, which is the person's
         // browser's to do: it ran out, wherever its pages went
-        const renewed = mine.some((p) => p.renewal), waited = mine.filter((p) => p.status === "captured" && p.waiting);
-        const why = renewed ? `the app asked to renew its session${stopped[0] ? `; ${whereTo(stopped[0])}` : waited[0] ? `; ${waited[0].path} was still loading` : ""}` : stopped[0] ? whereTo(stopped[0]) : waited[0] ? `${waited[0].path} was still loading` : null;
-        log.say(role.name, way, "no", stopped.some((p) => p.opened) || renewed ? "ran out" : "didn't get in", why, [...stopped.map((p) => ({ path: p.path, why: whereTo(p).slice(p.path.length + 1) })), ...waited.map((p) => ({ path: p.path, why: "was still loading" }))]);
+        // Or the copy, which holds no refresh token, was due (expired)
+        const renewed = mine.some((p) => p.renewal), expired = !renewed && mine.some((p) => p.expired), waited = mine.filter((p) => p.status === "captured" && p.waiting);
+        const after = stopped[0] ? `; ${whereTo(stopped[0])}` : waited[0] ? `; ${waited[0].path} was still loading` : "";
+        const why = renewed ? `the app asked to renew its session${after}` : expired ? `its session ran out${after}` : stopped[0] ? whereTo(stopped[0]) : waited[0] ? `${waited[0].path} was still loading` : null;
+        log.say(role.name, way, "no", stopped.some((p) => p.opened) || renewed || expired ? "ran out" : "didn't get in", why, [...stopped.map((p) => ({ path: p.path, why: whereTo(p).slice(p.path.length + 1) })), ...waited.map((p) => ({ path: p.path, why: "was still loading" }))]);
       }
     }
   };
@@ -210,7 +212,7 @@ export function signinReport({ graph, pictures = new Map(), log = null, plan = n
     const why = (p) => {
       const real = role.signin === "demo" ? null : pictures.get(pictureKey(who, p.path)), sketch = sketches.get(p.path);
       if (SIGNIN_PATH.test(p.path) && (real?.landed || /^Went to/.test(sketch?.reason ?? ""))) return "the sign-in page: a signed-in person is sent on";
-      if (real?.status === "captured" && real.renewal) return "its sign-in ran out";
+      if (real?.status === "captured" && (real.renewal || real.expired)) return "its sign-in ran out";
       if (real?.status === "captured" && real.waiting) return "was still loading";
       if (real && real.status !== "captured") return real.status === "gate" ? "asks to sign in" : real.status === "redirected" ? `sent to ${real.landed}` : real.reason ?? "didn't open";
       if (sketch?.reason) return sketch.reason === "Sign-in gate" ? "asks to sign in" : sketch.reason.replace(/^Went to (.+) instead$/, "sent to $1");

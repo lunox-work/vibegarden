@@ -33,12 +33,13 @@ import { contextOptions, launchBrowser } from "./browser.mjs";
 import { DEV_ERROR, OTHER_DOOR, SESSION_WAIT_MS, STOPPED, asksSignin, failureOf, look, notFoundProbe, shownAnywhere, snapshot, stillWaiting, stoppedOn, watchAnswers, watchQuiet } from "./screen.mjs";
 import { routeResolver } from "./graph.mjs";
 import { recordElements } from "./elements.mjs";
-import { dropRenewals, guardWrites } from "./guard.mjs";
+import { dropRenewals, guardOf, guardWrites } from "./guard.mjs";
 import { moveInside, openDemo, refusalsTo, serverFunction, waysOf } from "./demo/open.mjs";
 import { NO_LAST_WAYS, probeWays } from "./signin-ways.mjs";
 import { roleLabel } from "./journeys.mjs";
 import { everyView, linkViews, pageNodes, pagesOf } from "./pages.mjs";
 import { stateAt } from "./signin.mjs";
+import { DUE_MS, copyEnds } from "./no-refresh.mjs";
 import { SIGNIN_PATH, elsewhere } from "./signin-words.mjs";
 import { firstLine, hasFile, shortHash, timeOf } from "./util.mjs";
 import { NO_LOG } from "./work-log.mjs";
@@ -298,7 +299,7 @@ export function applyPictures(graph, pictures, { saved = null, borrowed = null, 
     // A signed-in user's page still waiting when its picture was taken, or
     // taken once the app asked to renew the session: what the browser saw
     // was a wait, or the app making up its mind, not the page
-    if (p.status === "captured" && p.role !== "guest" && (p.waiting || p.renewal)) { Object.assign(page, { status: "source-only", reason: p.renewal ? "Its sign-in ran out" : "Was still loading" }); continue; }
+    if (p.status === "captured" && p.role !== "guest" && (p.waiting || p.renewal || p.expired)) { Object.assign(page, { status: "source-only", reason: p.renewal || p.expired ? "Its sign-in ran out" : "Was still loading" }); continue; }
     if (p.status === "captured" || isSketch(p)) {
       if (!p.screenshot) { Object.assign(page, { status: p.away || p.landed ? "blocked" : "source-only", reason: p.reason ?? null }); continue; }
       // parts: the files its parts are in, per size; elements, parts an
@@ -405,8 +406,9 @@ export function sketchesOf(graph, pictures) {
 export const stoppedAtSignin = (p) => p?.status === "gate" || (p?.status === "redirected" && (!!p.signin || SIGNIN_PATH.test(p.landed ?? "")));
 // A signed-in user's picture that says its sign-in didn't get in there:
 // stopped at sign-in, only a wait, or taken after the app asked to renew
-// the session (renewal). Taken again once a newer sign-in is saved
-export const notInWith = (p) => stoppedAtSignin(p) || (p?.status === "captured" && (!!p.waiting || !!p.renewal));
+// the session (renewal) or once a copy with no refresh token was due
+// (expired). Taken again once a newer sign-in is saved
+export const notInWith = (p) => stoppedAtSignin(p) || (p?.status === "captured" && (!!p.waiting || !!p.renewal || !!p.expired));
 
 // Whether each signed-in user's journey has a sign-in that gets in, as
 // role.signin: "none", no sign-in is saved for it; "out", a saved one no
@@ -434,9 +436,10 @@ export function signinOf(graph, pictures, saved = null, borrowed = null) {
     const gotIn = mine.some((p) => p.status === "captured" && !p.waiting && (!visitors.has(p.path) || (pictures.has(pictureKey("guest", p.path)) && pictures.get(pictureKey("guest", p.path)).status !== "captured")));
     // Stopped, or only ever shown a wait: it doesn't get in. Nor does one
     // whose app asked to renew the session, which its browser drops: what it
-    // showed meanwhile is the app still making up its mind (renewal)
+    // showed meanwhile is the app still making up its mind (renewal); nor
+    // one taken once its copy was due (expired)
     const waited = !gotIn && mine.some((p) => p.status === "captured" && p.waiting);
-    role.signin = (stopped.length && (stopped.some((p) => p.opened) || !gotIn)) || waited || mine.some((p) => p.renewal) ? "out" : "ok";
+    role.signin = (stopped.length && (stopped.some((p) => p.opened) || !gotIn)) || waited || mine.some((p) => p.renewal || p.expired) ? "out" : "ok";
   }
 }
 // A journey that needs a sign-in before the garden can look at its pages
@@ -685,7 +688,7 @@ export async function takePictures({ baseUrl, targets, out, root = null, setting
   const watch = { blocked: [], uncovered: new Set() };
   // way: a demo login's. A function of the app's server that its page calls
   // as it opens goes through where all it saves there is undone
-  const guard = (context, way = null) => guardWrites(context, { reads: settings.reads ?? [], writeHosts: settings.writeHosts ?? [] }, { ...watch, harmless: way?.server && demo.server.undone ? (request) => serverFunction(request, baseUrl) : null });
+  const guard = (context, way = null) => guardWrites(context, guardOf(settings), { ...watch, harmless: way?.server && demo.server.undone ? (request) => serverFunction(request, baseUrl) : null });
   // What was kept from saving of a tab's page since \`from\`: it may have been
   // a read, and the picture short of what it would have shown
   const droppedOf = (page, from) => [...new Set(watch.blocked.slice(from).filter((b) => b.page === page && !/^\/(?:__nextjs|_next\/|@vite|__vite)/.test(b.path)).map((b) => `${b.method} ${b.host ?? ""}${b.path}`))].slice(0, MAX_DROPPED);
@@ -1057,7 +1060,12 @@ export async function takePictures({ baseUrl, targets, out, root = null, setting
     // The saved sign-in as this journey began with it, so a renewal is
     // only written over that one, never over one saved meanwhile
     const savedText = typeof storageState === "string" && !borrowed.includes(role) ? await readFile(storageState, "utf8").catch(() => null) : null;
-    const context = await newContext({ ...(storageState ? { storageState: await savedAt(storageState, baseUrl) } : {}), ...contextOptions(settings) });
+    const held = storageState ? await savedAt(storageState, baseUrl) : null;
+    // A copy of the person's own holds no refresh token (src/no-refresh.mjs):
+    // a page taken once it was due is no page got into, whatever it showed,
+    // as one taken after a renewal was dropped (expired)
+    const ends = storageState && borrowed.includes(role) && typeof held === "object" ? copyEnds(held) : null;
+    const context = await newContext({ ...(held ? { storageState: held } : {}), ...contextOptions(settings) });
     const idle = [], workers = new Set(), renewals = [];
     let failure = null, allIn = true;
     const tab = async () => idle.pop() ?? (async () => { const page = await live(context.newPage()); return { page, answered: watchAnswers(page, baseUrl), quiet: watchQuiet(page) }; })();
@@ -1119,6 +1127,7 @@ export async function takePictures({ baseUrl, targets, out, root = null, setting
             if (aborted()) { allIn = false; const shot = fileFor(role, target.path, "desktop"); await dropShots(out, { screenshot: shot, parts: { desktop: partsFileOf(shot) } }, null); break; }
             if (dropped.length) entry.dropped = dropped;
             if (renewals.length) entry.renewal = true;
+            else if (ends !== null && Date.now() >= ends - DUE_MS) entry.expired = true;
             if (entry.status !== "captured") allIn = false;
             done.push(entry);
             row.phase("onto the tree");

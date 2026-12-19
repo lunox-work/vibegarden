@@ -30,7 +30,8 @@ import { roleLabel, roleUser } from "./journeys.mjs";
 import { SESSION_WAIT_MS, STOPPED, look, snapshot, stillWaiting, stoppedOn } from "./screen.mjs";
 import { SESSION_DB_WORDS, SESSION_PATHS, elsewhere, looksLikeSession, readSessionDbs } from "./signin-words.mjs";
 import { firstLine } from "./util.mjs";
-import { dropRenewals, guardWrites } from "./guard.mjs";
+import { DUE_MS, copyEnds, withoutRefresh } from "./no-refresh.mjs";
+import { dropRenewals, guardOf, guardWrites } from "./guard.mjs";
 import { contextOptions } from "./browser.mjs";
 import { loadSettings } from "./settings.mjs";
 import { defaultOut, homeName, sessionsRoot, suitePaths } from "./suite-paths.mjs";
@@ -80,7 +81,9 @@ export async function forgetSignins(repo) {
 // too, without their attributes); seen names those the page's own script
 // can read, so the rest are HttpOnly; storage is the origin's localStorage;
 // indexedDB its sign-in library's own databases (readSessionDbs in
-// src/signin-words.mjs), as Playwright's storageState keeps them
+// src/signin-words.mjs), as Playwright's storageState keeps them. With no
+// refresh token anywhere in it (withoutRefresh in src/no-refresh.mjs): the
+// copy can only run out, never be renewed but by the person's own browser
 export function borrowedState({ app, cookie = "", seen = [], storage = {}, indexedDB = [] }) {
   const at = new URL(app), visible = new Set(seen);
   const cookies = [];
@@ -92,7 +95,7 @@ export function borrowedState({ app, cookie = "", seen = [], storage = {}, index
     cookies.push({ name, value, domain: at.hostname.replace(/^\[|\]$/g, ""), path: "/", expires: -1, httpOnly: !visible.has(name), secure: /^__(?:Secure|Host)-/.test(name), sameSite: "Lax" });
   }
   const localStorage = Object.entries(storage).filter(([name, value]) => typeof value === "string" && !name.startsWith("vibegarden") && !name.startsWith("__vibegarden")).map(([name, value]) => ({ name, value }));
-  return { cookies, origins: localStorage.length || indexedDB.length ? [{ origin: at.origin, localStorage, ...(indexedDB.length ? { indexedDB } : {}) }] : [] };
+  return withoutRefresh({ cookies, origins: localStorage.length || indexedDB.length ? [{ origin: at.origin, localStorage, ...(indexedDB.length ? { indexedDB } : {}) }] : [] }).state;
 }
 // The same sign-in, whatever order its parts came in: the app's cookies and
 // the app origin's localStorage
@@ -105,8 +108,11 @@ export function signinPrint(state, app) {
   const dbs = savedOrigin(state, app)?.indexedDB ?? [];
   return createHash("sha256").update(JSON.stringify(dbs.length ? [cookies, storage, dbs] : [cookies, storage])).digest("hex");
 }
+// A saved sign-in as it is in its file, or null
+export const savedState = (repo, who) => (NAME.test(who) ? readFile(join(sessionsDir(repo), `${who}.json`), "utf8").then(JSON.parse).catch(() => null) : Promise.resolve(null));
 export async function savedPrint(repo, who, app) {
-  try { return signinPrint(JSON.parse(await readFile(join(sessionsDir(repo), `${who}.json`), "utf8")), app); } catch { return null; }
+  const state = await savedState(repo, who);
+  try { return state ? signinPrint(state, app) : null; } catch { return null; }
 }
 // Written whole, 0600, through a temporary file, with its mark beside it
 export async function saveBorrowed(repo, who, state) {
@@ -413,7 +419,7 @@ export async function opensWith(chromium, stateFile, hrefs, { renewals = true, s
     if (late()) return false;
     context = await (given ?? own).newContext({ storageState: stateFile, ...contextOptions(settings) });
     if (late()) return false;
-    await guardWrites(context, { reads: settings.reads ?? [], writeHosts: settings.writeHosts ?? [] }, { blocked: [] });
+    await guardWrites(context, guardOf(settings), { blocked: [] });
     const dropped = [];
     if (!renewals) await dropRenewals(context, { dropped });
     const page = await context.newPage();
@@ -466,11 +472,16 @@ export async function opensWith(chromium, stateFile, hrefs, { renewals = true, s
 // shows more there than a visitor was shown. false: it never held a
 // sign-in; true: it gets in; null: not known (it couldn't be read, there
 // is no page to judge it by, or the check ran out or broke), so nothing
-// is held against it. browser: the garden's kept one, as opensWith takes it
+// is held against it. browser: the garden's kept one, as opensWith takes it.
+// A copy that is due (it holds no refresh token, src/no-refresh.mjs) ran
+// out, which says nothing of whether it held a sign-in: null, and its
+// pages say it ran out
 export async function judgeBorrowed({ file, aim, app, settings = {}, browser = null, ms = 20_000, chromium = null }) {
   let state;
   try { state = JSON.parse(await readFile(file, "utf8")); } catch { return null; }
   if (!looksLikeSession(state)) return false;
+  const ends = copyEnds(state);
+  if (ends !== null && ends - DUE_MS <= Date.now()) return null;
   if (!aim?.paths?.length || !app) return null;
   chromium ??= (await optionalImport("playwright")).chromium;
   const signal = AbortSignal.timeout(ms);
