@@ -71,6 +71,16 @@ test("a version is compared with the lockfile HEAD has, so what isn't committed 
   await new Promise((done) => setTimeout(done, 600));
   assert.equal(await samePackages(now, then), false);
   assert.equal(await samePackages(now, ahead), true);
+
+  // Vibegarden and a builder's own plugins added since: a version from
+  // before them runs on the packages installed now, whatever its lockfile
+  await putFiles(now, { "package.json": { dependencies: { left: "1" }, devDependencies: { added: "1", vibegarden: "^0.6.3", "@lovable.dev/vite-plugin-hmr-gate": "^1" } }, "package-lock.json": "{\"at\":3}" });
+  git(repo, "commit", "--quiet", "-am", "third");
+  await new Promise((done) => setTimeout(done, 600));
+  assert.equal(await samePackages(now, ahead), true, "the same packages but the tools added since");
+  assert.equal(await samePackages(now, then), false, "a package of its own added since is another set");
+  const bumped = await tempFolder(t, "packages-bumped", { "package.json": { dependencies: { left: "2" }, devDependencies: { added: "1" } }, "package-lock.json": "{\"at\":4}" });
+  assert.equal(await samePackages(now, bumped), false, "nor another range");
 });
 
 test("what a manager said last of a failure, without its log's path or a registry's credentials", () => {

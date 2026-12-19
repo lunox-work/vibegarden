@@ -600,10 +600,18 @@ function fileRoutePath(id) {
     .map((p) => (p === "$" ? ":splat*" : p.replace(/_$/, "").replace(/^\$/, ":").replace(/\{\$(\w+)\}/g, ":$1")));
   return joinPath(...parts);
 }
-// No page: a route with server handlers and nothing to render (an API, a
-// sitemap, llms.txt), and the builder's own routes in "__" folders, such as
-// Lovable's /__mockup/preview/$ and /__component/preview/$
+// No page: a route with server handlers and nothing to render that serves a
+// file (/sitemap.xml, /llms.txt) or an endpoint (/api/…, /mcp), and the
+// builder's own routes in "__" folders, such as Lovable's
+// /__mockup/preview/$ and /__component/preview/$. A server route anywhere
+// else may answer with a page's HTML (a static site served from "/"), so it
+// stays
 const builderOwn = (id) => id.split("/").some((p) => p.startsWith("__") && p !== "__root");
+const ENDPOINT = new Set(["api", "mcp", "rpc", "trpc", "webhook", "webhooks"]);
+const endpointPath = (id) => {
+  const parts = id.split("/").filter(Boolean);
+  return ENDPOINT.has(parts[0]) || /\.[a-z0-9]+$/i.test(parts.at(-1) ?? "");
+};
 function serverOnly(call) {
   const outer = call.parent;
   const options = ts.isCallExpression(outer) && outer.expression === call ? outer.arguments[0] : null;
@@ -615,7 +623,7 @@ export async function fileRoutesIn(file, source) {
   const routes = [];
   (function visit(node) {
     if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && FILE_ROUTE.test(node.expression.text) && text(node.arguments[0]) != null) {
-      if (builderOwn(text(node.arguments[0])) || serverOnly(node)) return;
+      if (builderOwn(text(node.arguments[0])) || (serverOnly(node) && endpointPath(text(node.arguments[0])))) return;
       routes.push({ path: fileRoutePath(text(node.arguments[0])), file, line: lineOf(source, node.arguments[0]), kind: "file-route", component: node.expression.text === "getRouteApi" ? null : file });
       return;
     }
