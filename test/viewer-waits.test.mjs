@@ -144,7 +144,7 @@ test("a host busy with another sign-in check is asked again only so many times, 
 
 test("a sign-in handed over with no click whose check took too long is handed over again, so many times at most", async (t) => {
   let asked = 0;
-  const live = { take: { url: "/signin/", token: "tk", header: "x-vibegarden-take" }, mend: { url: "/mend/", token: "tok", header: "x-vibegarden-mend" }, waits: { busyTries: 3, busy: 80 } };
+  const live = { take: { url: "/signin/", token: "tk", header: "x-vibegarden-take" }, mend: { url: "/mend/", token: "tok", header: "x-vibegarden-mend" }, waits: { busyTries: 3, busy: 80, late: 120 } };
   const { page, errors, base } = await host(t, () => renderHtml(sampleGraph({ needs: { member: "none" } }), { testHooks: true, live }), ({ json }) => { asked++; json({ ok: true, took: false, retry: true, reason: "That took too long. Try again." }); });
   await page.addInitScript(() => { try { localStorage.setItem("sb-app-auth-token", "t1"); } catch {} });
   await page.goto(`${base}/`);

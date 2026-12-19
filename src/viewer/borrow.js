@@ -164,13 +164,15 @@ async function borrowOffer({ use = false, again = false, who = null, tries = 0 }
   borrowBusy = false;
   // One offered with no click whose check took too long (a slow app, a busy
   // machine) found out nothing: asked again as a busy one is, since nothing
-  // else may change to ask it again. One the person asked for says so
-  const later = answer.busy || (answer.retry && !use);
+  // else may change to ask it again, once the check that ran out has had
+  // time to end (the host is busy until it has). One the person asked for
+  // says so
+  const late = !!answer.retry && !use, later = answer.busy || late;
   if (later && !borrowQueued.has(who) && tries + 1 < (LIVE.waits?.busyTries ?? 8)) borrowQueued.set(who, { use, again, who, tries: tries + 1 });
   if (borrowQueued.size) {
     const [key, next] = borrowQueued.entries().next().value;
     borrowQueued.delete(key);
-    setTimeout(() => borrowOffer(next), later ? LIVE.waits?.busy ?? 2500 : 0);
+    setTimeout(() => borrowOffer(next), late ? LIVE.waits?.late ?? 10000 : later ? LIVE.waits?.busy ?? 2500 : 0);
   }
   return answer;
 }

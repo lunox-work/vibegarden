@@ -1,6 +1,6 @@
 # A sign-in that holds
 
-Status: plan, 18 December 2026. A to D are built. E added 19 December, and built: E8's first run is the score ([run](../runs/2026-12-19-sign-in-corpus-loop.md)); its aims are not met yet. F added 19 December, being built.
+Status: plan, 18 December 2026. A to D are built. E added 19 December, and built: E8's first run is the score ([run](../runs/2026-12-19-sign-in-corpus-loop.md)); its aims are not met yet. F added 19 December, being built; F6 is built.
 
 Since then (19 December 2026): merged with main's [one node per page](2026-12-18-one-node-per-page-design.md) and its history compared ahead in every journey ([only what has loaded, again](2026-12-18-loaded-again-design.md)). D4 is folded into that window: every journey is compared beforehand, as main does, a signed-in one with its sign-in or a demo login in the browser, on every page of a change, not only those its demo login opened. D4's rule now bounds only the copies: a page compared beforehand runs in a copy of the app on either side only for a user the person asked a copy for (`copiesAhead`, the garden's `comparedAhead`), and that user's pages are looked at again once one is. `signedInAhead` is gone.
 
@@ -480,6 +480,47 @@ For server-session apps (Next.js with Supabase, Auth.js, Better Auth, the app's 
 - **A "signed in once" tier beyond Supabase** in the corpus's tier 2: Firebase's local Auth emulator, an email and password for Auth.js and Better Auth on the copy's database where the app has that provider, and a local mailbox for magic links. The harness is the person, as for Supabase; nothing of this is in the garden.
 - **More sign-in forms found by tier 2**: sign-up first, other paths than `/login`, a form behind a button.
 - **"Still trying"** gets its own reason (`still-trying`) in place of `other`.
+
+### F6. No worse than before, on most sites
+
+Added 19 December 2026, when the person said the sign-in the garden takes with no click had got worse than it was. Before part A (18 December morning, `c4b036d`) the check a copy is judged by was looser: a page counted as opened unless it showed a sign-in form or a gate by the narrow rule, and anything a browser held was tried. A to E made it honest. F6 finds what that cost, by measure, and wins it back without a false "got in".
+
+- **A matrix of the ways most sites keep a session** (`test/signin-matrix.mjs`, `test/fixtures/signin-matrix.mjs`): a small app for each, where the person signs in in their own browser, opens the garden beside it and does nothing else; and the ways an app stops a visitor at a page behind its check. Each cell says whether the sign-in was taken with no click, which pages behind the check Member opened (each must say what only a signed-in browser is shown), whether it is kept when the garden starts again (A4), and any page counted in that a visitor is shown too. The controls, which must be refused: nothing held, a cache, a visitor's own state (an HttpOnly cookie of the app's own and an id in storage) on each gate, and a store emptied at sign-out. Run at `c4b036d`, at `92f9de4` (part F planned) and after the fixes, with `--src` for the older checkouts.
+- **Fix every cell that got in before and doesn't now**, at its cause; then the cells that never did, where the fix is small.
+- **The "opened 19 of 2 pages" line** of a demo login, seen in a real log: found and fixed.
+
+*As built (19 December 2026):* the matrix has 22 cells where the person signed in and 10 controls, each a small app on this machine with the garden beside it. It was run at the three commits on a machine other sessions kept busy (a load of 30 to 90), so a check that ran past its 20 s is part of what it saw.
+
+| Cell (how the session is kept; how a visitor is stopped) | 18 Dec morning (`c4b036d`) | 19 Dec, before F6 (`92f9de4`) | After F6 |
+|---|---|---|---|
+| Supabase in localStorage, hosted and local; sent to `/login` | in | in | in |
+| Supabase's SSR cookies, chunked, base64; sent to `/login` | in | in | in |
+| Firebase in IndexedDB; sent to `/login` | out: IndexedDB not read | in | in |
+| Auth.js's JWT, HttpOnly cookie | in | in | in |
+| Better Auth's session cookie | in | in | in |
+| The app's own JWT in localStorage, sent as a Bearer token | in | in | in |
+| The app's own HttpOnly session cookie | in | in | in |
+| The app's own session cookie a script can read (`PHPSESSID`) | in | **out**: "nothing looks like a sign-in" (A3) | in |
+| A store kept whole in localStorage (an opaque `accessToken`) | in | **out**: the same (A3) | in |
+| A token in sessionStorage | out | out | out: a known issue |
+| Clerk in development (`__session`, `__client_uat`) | in | in | in |
+| A panel that asks to sign in, no form (2 kinds) | out: the check ran past 20 s and wasn't asked again | in | in |
+| A spinner, then sent to `/login` (2 kinds) | in once, out once: the visitor's page was pictured while it was still a spinner, so there was nothing to judge by | out, the same | in |
+| Sent to a `/401` that asks everyone to log in (2 kinds) | in, by a check that called `/401` opened | **out**: judged by `/401` alone, which asks a signed-in browser too | in |
+| Every page open but one (2 kinds) | in | in | in |
+| A page 5 s slow to answer (2 kinds) | out: the check ran past 20 s and wasn't asked again | in | in |
+| Controls: nothing held, a cache, a visitor's own state (`/login`), a store emptied at sign-out | refused | refused | refused |
+| Control: a visitor's own state where pages show a spinner or `/401` | **false in** | refused | refused |
+
+What made it worse, and what changed:
+
+- **A page that asks everyone.** A visitor sent from `/dashboard` to a `/401` page that says "Please log in" to anyone was stopped by the wider rule only at `/401` itself, so the check was given `/401` alone, which says the same to a signed-in browser. Before A1 the check called `/401` opened, which let the person in and, the controls show, a visitor's own state too. Now `borrowAim` also gives the check each page a visitor was sent from to one whose own picture asks to sign in (kept, as the other pages are, for a signed-in browser sent on between them), and a page named for an error (`ERROR_PAGE`: `/401`, `/403`, `/unauthorized`, `/forbidden`, …) goes last. A copy that opens `/dashboard` is in; a visitor's state there is sent to `/401` and judged by what it shows.
+- **Sessions under names A3 didn't know.** `looksLikeSession` refused a cookie named as servers name theirs (`PHPSESSID`, `connect.sid`, `sid`, `sess`) and a store kept whole in localStorage whose token is under a camelCase key or escaped in a string (Zustand's persist, Redux Persist). The three patterns, kept in `src/signin-words.mjs` and copied in `borrow.js` and the bubble, now take those, and a JWT anywhere in a value; a token must be a string of some length, so a store emptied at sign-out still holds none, and the person signing out is still heard (E3).
+- **A visitor's spinner.** A page that shows a spinner while the app checks the session and then sends a visitor to sign in was pictured, for a visitor, while it still spun (800 ms), so it wasn't a page a visitor was stopped at. A visitor's page that says only that it is loading is now watched up to `SESSION_WAIT_MS` (6 s) more, as a signed-in user's is; one that never moves stays `waiting`, no page to judge by.
+- **A check that ran past its 20 s.** On a busy machine, or with pages slow to answer, the check ran out and nothing asked again until something changed. A no-click hand-over whose check ran out is handed over again by the garden's page (after `LIVE.waits.late`, 10 s, `busyTries` times at most) and by the bubble (three times at most). One the person asked for still says "That took too long. Try again."
+- **"Opened 19 of 2 pages".** A demo login's line in the sign-in log counted every sketch of the journey against the pages a visitor can't open (`role.demo.of`); it counts the sketches of those pages alone.
+
+Not changed: A1's rule, A2, A4 (every copy that got in was kept when the garden started again), E3's wait and the 20 s deadline. A session kept only in sessionStorage stays out ([known issues](../known-issues.md)). The changed functions: `borrowAim` and `visitorSaw` (exported) and the picture pass's wait in `src/pictures.mjs`, `SESSION_NAME` and `SESSION_VALUE` in `src/signin-words.mjs`, `src/viewer/borrow.js` and `src/viewer/bubble.js`, `borrowOffer` in `borrow.js`, the bubble's `offer`, and `followSaved`'s `sayDemo` in `src/signin-report.mjs`; `take.mjs`, `screen.mjs` and `signin.mjs` are as they were.
 
 ### Order for F
 

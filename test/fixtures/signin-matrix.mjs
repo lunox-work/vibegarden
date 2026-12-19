@@ -69,7 +69,9 @@ export const GATES = {
   spinner: "a spinner, then sent to /login",
   error401: "sent to /401, which asks everyone to log in",
   "one-closed": "every page open but one",
+  slow: "sent to /login, the page 5 s slow to answer",
 };
+const SLOW_MS = 5000;
 const BEHIND = ["/dashboard", "/settings", "/projects"];
 export const behindOf = (gate) => (gate === "one-closed" ? ["/settings"] : BEHIND);
 export const pagesOf = (gate) => ["/", "/pricing", "/login", ...BEHIND, ...(gate === "error401" ? ["/401"] : [])];
@@ -78,7 +80,7 @@ export const pagesOf = (gate) => ["/", "/pricing", "/login", ...BEHIND, ...(gate
 // kept in the browser and one kept on the server; then the controls
 export const CELLS = [
   ...Object.keys(KINDS).map((kind) => ({ id: `${kind}/redirect`, kind, gate: "redirect" })),
-  ...["panel", "spinner", "error401", "one-closed"].flatMap((gate) => ["supabase-local", "own-cookie"].map((kind) => ({ id: `${kind}/${gate}`, kind, gate }))),
+  ...["panel", "spinner", "error401", "one-closed", "slow"].flatMap((gate) => ["supabase-local", "own-cookie"].map((kind) => ({ id: `${kind}/${gate}`, kind, gate }))),
   ...["empty", "cache", "visitor"].flatMap((control) => ["supabase-local", "own-cookie"].map((kind) => ({ id: `control-${control}/${kind}`, kind, gate: "redirect", control }))),
   // A visitor's own state where a page shows a panel, a spinner or /401 in
   // its place: what a visitor is shown, or only a wait, is never in
@@ -177,7 +179,7 @@ export async function serveCell(cell) {
     const send = (status, body, headers = {}) => { res.writeHead(status, { "content-type": "text/html; charset=utf-8", ...extra, ...headers }); res.end(body); };
     const json = (status, body) => { res.writeHead(status, { "content-type": "application/json" }); res.end(JSON.stringify(body)); };
     if (path === "/api/login" && req.method === "POST") return json(200, { token: newToken() });
-    if (path === "/api/me") { const t = (req.headers.authorization ?? "").replace(/^Bearer /, ""); return issued.has(t) ? json(200, { email: EMAIL }) : json(401, { error: "not signed in" }); }
+    if (path === "/api/me") { const t = (req.headers.authorization ?? "").replace(/^Bearer /, ""); return setTimeout(() => (issued.has(t) ? json(200, { email: EMAIL }) : json(401, { error: "not signed in" })), cell.gate === "slow" ? SLOW_MS : 0); }
     if (path === "/login" && req.method === "POST") {
       const t = newToken(), next = url.searchParams.get("next") || "/dashboard";
       res.writeHead(303, { location: next, "set-cookie": kind.cookies(t).map((c) => `${c.name}=${encodeURIComponent(c.value)}; Path=/; SameSite=Lax${c.httpOnly ? "; HttpOnly" : ""}`) });
@@ -188,6 +190,7 @@ export async function serveCell(cell) {
     if (path === "/401") return send(200, html("401", UNAUTHORIZED, visitorId));
     if (spa) return send(200, html(TITLES[path], path === "/login" ? loginForm(true) : BEHIND.includes(path) ? SPINNER : openBody(path), visitorId + spaScript(cell)));
     if (path === "/login") return send(200, html("Log in", loginForm(false).replace('action="/login"', `action="/login${url.search}"`), visitorId));
+    if (cell.gate === "slow" && BEHIND.includes(path) && !req.headers["x-slow-done"]) { req.headers["x-slow-done"] = "1"; return setTimeout(() => server.emit("request", req, res), SLOW_MS); }
     const t = tokenInCookies(cell, cookiesOf(req)), who = t && issued.has(t) ? EMAIL : null;
     if (!behindOf(cell.gate).includes(path)) return send(200, html(TITLES[path], who && BEHIND.includes(path) ? signedInBody(path, who) : openBody(path), visitorId));
     if (who) return send(200, html(TITLES[path], signedInBody(path, who), visitorId));
