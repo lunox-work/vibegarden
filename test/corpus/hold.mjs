@@ -133,6 +133,8 @@ export async function holdApp({ garden, out, url, dir, entry, stand, view, log, 
           if (answer?.status === 200) last = print;
           // Each handover the garden didn't keep, said once: what the
           // record's own log then says why
+          const how = answer?.body?.renewed ? "renewed" : answer?.body?.same ? "same" : takeWord(answer);
+          events.push({ at: at(), what: `handover ${how}, ending at ${minutes((copyEnds(borrowedState({ app: url, cookie: held.cookie, seen: held.seen, storage: held.storage })) ?? t0) - t0)}` });
           if (takeWord(answer) !== "kept") say(`hold ${minutes(at())}: a handover ${takeWord(answer)}${answer?.body?.ranOut ? " (ran out here)" : ""}`);
         }
         const ends = copyEnds(borrowedState({ app: url, cookie: held.cookie, seen: held.seen, storage: held.storage })), now = Date.now();
@@ -142,11 +144,21 @@ export async function holdApp({ garden, out, url, dir, entry, stand, view, log, 
         if (due.tries >= 3 || now - due.at < 30_000) continue;
         due.tries++;
         due.at = now;
-        await page.reload({ waitUntil: "domcontentloaded", timeout: 30000 }).catch(() => {});
+        const loaded = onApp() ? await page.reload({ waitUntil: "domcontentloaded", timeout: 30000 }).then((r) => r?.status() ?? null, (e) => String(e.message).split("\n")[0]) : `opened, ${await load()}`;
+        events.push({ at: at(), what: `the person's page loaded again for a session due at ${minutes(ends - t0)}: ${loaded}` });
       } catch { /* the page closed under it */ }
     }
   })();
-  const openPage = async () => { page = await ctx.newPage(); await page.goto(home(), { waitUntil: "domcontentloaded", timeout: 30000 }).catch(() => {}); };
+  // Where the person's page stands once opened, or why it didn't open
+  // A page that never loaded is opened again, as the person would
+  const onApp = () => !!page && !page.isClosed() && page.url().startsWith(new URL(url).origin);
+  const load = () => page.goto(home(), { waitUntil: "domcontentloaded", timeout: 30000 }).then((r) => (r ? `${r.status()} at ${new URL(page.url()).pathname}` : page.url()), (e) => String(e.message).split("\n")[0]);
+  const openPage = async () => {
+    page = await ctx.newPage();
+    let why = await load();
+    for (let i = 0; i < 2 && !onApp(); i++) why = `${why}; again: ${await load()}`;
+    return why;
+  };
   const signIn = async () => {
     page ??= await ctx.newPage();
     const where = await typeIn(page, url, paths, member);
@@ -156,20 +168,23 @@ export async function holdApp({ garden, out, url, dir, entry, stand, view, log, 
   };
 
   // The copy the garden keeps for the user: live, due, or none
+  let copyEnded = null;
   const copyNow = async () => {
+    copyEnded = null;
     const saved = (await savedRoles(dir).catch(() => [])).find((r) => r.name === who);
     if (!saved?.borrowed) return "none";
     const state = await savedState(dir, who);
     // A copy is never to hold one (src/no-refresh.mjs)
     if (withoutRefresh(state ?? {}).dropped.length) copyLeaks++;
     const ends = copyEnds(state);
+    copyEnded = ends;
     return ends === null || ends - DUE_MS > Date.now() ? "live" : "due";
   };
   const check = async () => {
     await retake(current, who);
     const r = roleOf(current, who), copy = await copyNow(), said = log.view?.()?.tries?.filter((t) => t.who === who).at(-1)?.reason ?? null;
     const pageOpen = !!page && !page.isClosed();
-    const c = { at: at(), page: pageOpen ? "open" : "closed", signedOut, signin: r?.signin ?? null, observed: observed(current, who), copy, said, since: Date.now() - calm };
+    const c = { at: at(), page: pageOpen ? "open" : "closed", signedOut, signin: r?.signin ?? null, observed: observed(current, who), copy, said, since: Date.now() - calm, copyEnds: copyEnded === null ? null : copyEnded - t0 };
     Object.assign(c, judgeCheck({ ...c, pageOpen }));
     checks.push(c);
     say(`hold ${minutes(c.at)}: ${c.expect} ${c.ok === null ? "not counted" : c.ok ? "ok" : "WRONG"} (${c.signin}, copy ${c.copy}, page ${c.page}${c.said ? `, said ${c.said}` : ""})`);
@@ -189,7 +204,7 @@ export async function holdApp({ garden, out, url, dir, entry, stand, view, log, 
       if (event && at() >= event.at) {
         todo.shift();
         if (event.do === "close") { await page?.close().catch(() => {}); page = null; note("the person's page closed"); }
-        else if (event.do === "open") { await openPage(); calm = Date.now(); note("the person's page open again"); }
+        else if (event.do === "open") { const where = await openPage(); calm = Date.now(); note(`the person's page open again (${where})`); }
         else if (event.do === "restart") {
           // The garden's close closes every context of the corpus's browser,
           // the person's too: theirs comes back as it was, as a browser
@@ -244,7 +259,7 @@ export async function holdApp({ garden, out, url, dir, entry, stand, view, log, 
   const summary = holdSummary(checks, { refused, gardenRenewed, withCopy, restarted, signedOutIn });
   // The sign-in log's rows for the user over the hold, newest last
   const said = (log.view?.()?.tries ?? []).filter((t) => t.who === who).slice(-120).map((t) => ({ at: t.at - t0, way: t.way, state: t.state, outcome: t.outcome, why: t.why ?? null, n: t.n ?? 1 }));
-  const hold = { ms: at(), plan: { ttl: plan.ttl, every: plan.every, events: plan.events }, events, checks, said, byServer: heard.filter((h) => !h.person && h.from === "server" && h.status === 200).length, ...summary };
+  const hold = { ms: at(), plan: { ttl: plan.ttl, every: plan.every, events: plan.events }, events, checks, said, byServer: heard.filter((h) => !h.person && h.from === "server" && h.status === 200).length, renewals: heard.slice(-120).map((h) => ({ at: h.at - t0, by: h.person ? "person" : h.from === "server" ? "server" : "browser", token: !!sentToken(h), status: h.status })), ...summary };
   say(`hold: ${summary.words}`);
   return { tries: [{ try: "hold", expect: "users stay in 95 in 100 checks; every copy that ran out said so; a signed-out copy let go; the person never refused; nothing renewed with a copy", ok: summary.ok, got: summary.words, why: summary.ok ? null : summary.words, reason: summary.ok ? "in" : checks.some((c) => !c.ok && c.expect === "ran-out") ? "ran-out" : "other" }], garden: current === garden ? null : current, hold };
 }

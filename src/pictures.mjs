@@ -1105,6 +1105,22 @@ export async function takePictures({ baseUrl, targets, out, root = null, setting
         if (newerEnds !== null && newerEnds > ends) { held = newer; ends = newerEnds; break; }
       }
     }
+    // One that falls due while its pages are taken: the person's page
+    // renews it just after, so a newer copy is waited for as above, from
+    // when it fell due and never past its end. A page taken before its end
+    // with a copy since renewed is the user's own page, as it showed
+    let renewed = false;
+    const renewedSince = async () => {
+      if (renewed) return true;
+      if (typeof storageState !== "string" || Date.now() >= ends) return false;
+      for (const until = Math.min(ends, ends - DUE_MS + DUE_WAIT_MS); ;) {
+        const newer = await savedAt(storageState, baseUrl);
+        const newerEnds = typeof newer === "object" ? copyEnds(newer) : null;
+        if (newerEnds !== null && newerEnds > ends) return (renewed = true);
+        if (Date.now() >= until || halted()) return false;
+        await new Promise((done) => setTimeout(done, 1000));
+      }
+    };
     const context = await newContext({ ...(held ? { storageState: held } : {}), ...contextOptions(settings) });
     const idle = [], workers = new Set(), renewals = [];
     let failure = null, allIn = true;
@@ -1167,7 +1183,7 @@ export async function takePictures({ baseUrl, targets, out, root = null, setting
             if (aborted()) { allIn = false; const shot = fileFor(role, target.path, "desktop"); await dropShots(out, { screenshot: shot, parts: { desktop: partsFileOf(shot) } }, null); break; }
             if (dropped.length) entry.dropped = dropped;
             if (renewals.length) entry.renewal = true;
-            else if (ends !== null && Date.now() >= ends - DUE_MS) entry.expired = true;
+            else if (ends !== null && Date.now() >= ends - DUE_MS && !(await renewedSince())) entry.expired = true;
             if (entry.status !== "captured") allIn = false;
             done.push(entry);
             row.phase("onto the tree");
