@@ -34,10 +34,20 @@ const KEY = "corpus-made-up-key";
 const READY_MS = 150000;
 
 // The app's settings that name its Firebase project, the emulator's, and
-// its server's firebase-admin pointed at the emulator
+// its server's firebase-admin pointed at the emulator. The rest of the web
+// config is made up where the app reads it (a key, an app id): an app given
+// none never starts its client, or crashes making it, and the emulator takes
+// any. A setting is the config's when Firebase is in its name or it is the
+// bare key with only a framework's prefix (VITE_API_KEY, not OPENAI_API_KEY)
+const CONFIG = { API_KEY: "corpus-api-key", AUTH_DOMAIN: `${FIREBASE_PROJECT}.firebaseapp.com`, STORAGE_BUCKET: `${FIREBASE_PROJECT}.appspot.com`, MESSAGING_SENDER_ID: "1", SENDER_ID: "1", APP_ID: "1:1:web:corpus", PROJECT_ID: FIREBASE_PROJECT };
+const CONFIG_NAME = new RegExp(`^(?:(?:VITE|NEXT_PUBLIC|REACT_APP|EXPO_PUBLIC|PUBLIC)_)?(?:\\w*FIREBASE\\w*?_)?(${Object.keys(CONFIG).join("|")})$`);
 export function firebaseEnv(names, emulatorHost) {
   const env = { FIREBASE_AUTH_EMULATOR_HOST: emulatorHost, GCLOUD_PROJECT: FIREBASE_PROJECT, GOOGLE_CLOUD_PROJECT: FIREBASE_PROJECT };
-  for (const name of names ?? []) if (/FIREBASE\w*PROJECT_?ID$|^(?:\w+_)?PROJECT_ID$/.test(name)) env[name] = FIREBASE_PROJECT;
+  for (const name of names ?? []) {
+    if (/FIREBASE\w*PROJECT_?ID$|^(?:\w+_)?PROJECT_ID$/.test(name)) { env[name] = FIREBASE_PROJECT; continue; }
+    const m = CONFIG_NAME.exec(name);
+    if (m) env[name] = CONFIG[m[1]];
+  }
   return env;
 }
 

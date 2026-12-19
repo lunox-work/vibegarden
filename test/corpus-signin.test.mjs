@@ -174,7 +174,7 @@ test("Firebase: the made-up people made in the emulator, its sign-in hosts answe
   assert.equal(firebaseWrite({ method: "POST", path: "/identitytoolkit.googleapis.com/v1/accounts:update" }), true);
   assert.equal(firebaseWrite({ method: "POST", path: "/identitytoolkit.googleapis.com/v1/accounts:signUp" }), true, "an account made from the garden's browser is a write");
   // The app's project, the emulator's; its server's firebase-admin pointed there
-  assert.deepEqual(firebaseEnv(["NEXT_PUBLIC_FIREBASE_PROJECT_ID", "VITE_FIREBASE_API_KEY"], "127.0.0.1:9099"), { FIREBASE_AUTH_EMULATOR_HOST: "127.0.0.1:9099", GCLOUD_PROJECT: FIREBASE_PROJECT, GOOGLE_CLOUD_PROJECT: FIREBASE_PROJECT, NEXT_PUBLIC_FIREBASE_PROJECT_ID: FIREBASE_PROJECT });
+  assert.deepEqual(firebaseEnv(["NEXT_PUBLIC_FIREBASE_PROJECT_ID", "VITE_FIREBASE_API_KEY", "VITE_APP_ID", "OPENAI_API_KEY", "FIREBASE_PRIVATE_KEY"], "127.0.0.1:9099"), { FIREBASE_AUTH_EMULATOR_HOST: "127.0.0.1:9099", GCLOUD_PROJECT: FIREBASE_PROJECT, GOOGLE_CLOUD_PROJECT: FIREBASE_PROJECT, NEXT_PUBLIC_FIREBASE_PROJECT_ID: FIREBASE_PROJECT, VITE_FIREBASE_API_KEY: "corpus-api-key", VITE_APP_ID: "1:1:web:corpus" }, "a made-up web config, and no other service's key");
 });
 
 test("whether a browser holds each library's session", () => {

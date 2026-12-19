@@ -81,7 +81,9 @@ export async function forgetSignins(repo) {
 // too, without their attributes); seen names those the page's own script
 // can read, so the rest are HttpOnly; storage is the origin's localStorage;
 // indexedDB its sign-in library's own databases (readSessionDbs in
-// src/signin-words.mjs), as Playwright's storageState keeps them. With no
+// src/signin-words.mjs), turned into Playwright's storageState shape (a
+// key path is keyPath when a string, keyPathArray when a list, and left out
+// when there is none: newContext refuses any other). With no
 // refresh token anywhere in it (withoutRefresh in src/no-refresh.mjs): the
 // copy can only run out, never be renewed but by the person's own browser
 export function borrowedState({ app, cookie = "", seen = [], storage = {}, indexedDB = [] }) {
@@ -95,7 +97,13 @@ export function borrowedState({ app, cookie = "", seen = [], storage = {}, index
     cookies.push({ name, value, domain: at.hostname.replace(/^\[|\]$/g, ""), path: "/", expires: -1, httpOnly: !visible.has(name), secure: /^__(?:Secure|Host)-/.test(name), sameSite: "Lax" });
   }
   const localStorage = Object.entries(storage).filter(([name, value]) => typeof value === "string" && !name.startsWith("vibegarden") && !name.startsWith("__vibegarden")).map(([name, value]) => ({ name, value }));
-  return withoutRefresh({ cookies, origins: localStorage.length || indexedDB.length ? [{ origin: at.origin, localStorage, ...(indexedDB.length ? { indexedDB } : {}) }] : [] }).state;
+  const dbs = playwrightDbs(indexedDB);
+  return withoutRefresh({ cookies, origins: localStorage.length || dbs.length ? [{ origin: at.origin, localStorage, ...(dbs.length ? { indexedDB: dbs } : {}) }] : [] }).state;
+}
+const keyPathOf = (k) => (typeof k === "string" ? { keyPath: k } : Array.isArray(k) ? { keyPathArray: k } : {});
+// Databases as the page reads them (readSessionDbs), in Playwright's shape
+export function playwrightDbs(dbs = []) {
+  return dbs.map((d) => ({ ...d, stores: (d.stores ?? []).map(({ keyPath, keyPathArray, indexes = [], ...s }) => ({ ...s, ...keyPathOf(keyPathArray ?? keyPath), indexes: indexes.map(({ keyPath: k, keyPathArray: ka, ...x }) => ({ ...x, ...keyPathOf(ka ?? k) })) })) }));
 }
 // The same sign-in, whatever order its parts came in: the app's cookies and
 // the app origin's localStorage
