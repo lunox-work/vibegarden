@@ -2052,3 +2052,13 @@ test("the Vite plugin's middlewares come before any other plugin's, wherever ini
   // otherwise answer /vibegarden, and draw its pages before runAs
   assert.equal(vibegarden().enforce, "pre");
 });
+
+test("Vite's own client loads the bubble on every page it serves, unless the app's HTML already does or the bubble is off", () => {
+  const client = "/app/node_modules/vite/dist/client/client.mjs";
+  const on = vibegarden({ preview: true }).transform.handler("export const x = 1;", client);
+  assert.match(on.code, /^export const x = 1;/);
+  assert.match(on.code, /script\[src\$="\/vibegarden\/bubble\.js"\]/, "not twice where the page has it");
+  assert.match(on.code, /__vibegardenFrame/, "never in the garden's live frame");
+  assert.equal(vibegarden({ preview: true, bubble: false }).transform.handler("export const x = 1;", client), null);
+  assert.equal(vibegarden({ preview: true }).transform.handler("export const x = 1;", "/app/src/main.tsx"), null, "the app's own modules are left alone in a preview");
+});

@@ -21,6 +21,25 @@ import { injectBubble } from "./inject.mjs";
 import { runAs, standInServer } from "../stand-in-server.mjs";
 import { withStandIn } from "../stand-in-transform.mjs";
 
+// Vite's own client, on every page its dev server serves, loads the bubble
+// too where the page didn't already: a page the server renders itself and
+// another server streams (TanStack Start in Lovable's sandbox) can reach the
+// browser without the line injectBubble adds
+const VITE_CLIENT = /[\\/]vite[\\/]dist[\\/]client[\\/]client\.mjs$/;
+const BUBBLE_LOADER = `
+;(() => {
+  if (typeof document === "undefined" || window.__vibegardenFrame) return;
+  const add = () => {
+    if (document.querySelector('script[src$="${BASE}/bubble.js"]')) return;
+    const script = document.createElement("script");
+    script.src = "${BASE}/bubble.js";
+    script.defer = true;
+    document.head.append(script);
+  };
+  if (document.readyState === "loading") addEventListener("DOMContentLoaded", add, { once: true }); else add();
+})();
+`;
+
 export default function vibegarden({ out = null, preview = false, bubble = true, openSignin = undefined } = {}) {
   let host = null, standIn = null, root = null;
   return {
@@ -78,6 +97,7 @@ export default function vibegarden({ out = null, preview = false, bubble = true,
       order: "pre",
       handler(code, id) {
         const file = id.split("?")[0];
+        if (bubble !== false && VITE_CLIENT.test(file)) return { code: code + BUBBLE_LOADER, map: null };
         if (!standIn || id.includes("node_modules") || id.includes("\0") || !/\.[cm]?[jt]sx?$/.test(file)) return null;
         const made = withStandIn(code, { key: relative(root, file).replace(/\\/g, "/") });
         return made ? { code: made, map: null } : null;
