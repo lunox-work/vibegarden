@@ -9,7 +9,7 @@ const noBrowser = (error) => /Executable doesn't exist/.test(String(error?.messa
 // neither on the machine, Playwright's installer fetches Chromium, once.
 // installs: false never installs anything (the live garden's pictures, in
 // the background of a dev server): it fails instead
-export async function launchBrowser({ say = stderr, installChromium = runInstaller, installs = true } = {}) {
+export async function launchBrowser({ say = stderr, installChromium = runInstaller, installs = true, system = systemChromium } = {}) {
   const noInstall = () => { throw new Error("Playwright isn't installed"); };
   const { chromium } = await optionalImport("playwright", installs ? { say } : { say: () => {}, install: noInstall });
   let first;
@@ -22,8 +22,8 @@ export async function launchBrowser({ say = stderr, installChromium = runInstall
   catch (error) {
     // A Chromium the system has: a builder's sandbox (Lovable's has
     // /usr/bin/chromium) or a Linux machine with the distribution's own
-    const system = await systemChromium();
-    if (system) { try { return await chromium.launch({ headless: true, executablePath: system }); } catch {} }
+    const found = await system();
+    if (found) { try { return await chromium.launch({ headless: true, executablePath: found }); } catch {} }
     if (!noBrowser(first) || !installs) throw error;
   }
   say("Installing Chromium for the browser run (once)…");
