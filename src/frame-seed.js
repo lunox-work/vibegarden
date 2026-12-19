@@ -5,7 +5,11 @@
 //     sign-in library's IndexedDB (where Firebase keeps it) with it. That
 //     can't be done before the app's scripts run, so the page is stopped
 //     where this script stands, the databases are written, and it is loaded
-//     again: the app's code only ever runs with them in place
+//     again: the app's code only ever runs with them in place. Its
+//     sessionStorage (an app's token kept for the tab alone) is put in
+//     place too, once for each tab the frame opens in, with a mark of its
+//     own there, since a tab closed takes it and the mark in localStorage
+//     stays
 //   - A change the app makes to one of those keys (a refreshed session) goes
 //     back to the frame proxy, which writes it into the saved sign-in
 //   - A sign-in copied from the person's own browser is put in place again
@@ -32,8 +36,8 @@
   async function putDb({ name, version, stores }) {
     const make = (db, tx) => {
       for (const s of stores) {
-        const store = db.objectStoreNames.contains(s.name) ? tx.objectStore(s.name) : db.createObjectStore(s.name, { keyPath: s.keyPath ?? null, autoIncrement: !!s.autoIncrement });
-        for (const x of s.indexes ?? []) if (!store.indexNames.contains(x.name)) store.createIndex(x.name, x.keyPath, { unique: !!x.unique, multiEntry: !!x.multiEntry });
+        const store = db.objectStoreNames.contains(s.name) ? tx.objectStore(s.name) : db.createObjectStore(s.name, { keyPath: s.keyPathArray ?? s.keyPath ?? null, autoIncrement: !!s.autoIncrement });
+        for (const x of s.indexes ?? []) if (!store.indexNames.contains(x.name)) store.createIndex(x.name, x.keyPathArray ?? x.keyPath, { unique: !!x.unique, multiEntry: !!x.multiEntry });
       }
     };
     const open = (v) => { const o = v ? indexedDB.open(name, v) : indexedDB.open(name); o.onupgradeneeded = () => make(o.result, o.transaction); return asked(o); };
@@ -49,6 +53,15 @@
       }
       await new Promise((done, fail) => { tx.oncomplete = done; tx.onerror = () => fail(tx.error); tx.onabort = () => fail(tx.error); });
     } finally { db.close(); }
+  }
+  if (config.seed && config.session?.length) {
+    try {
+      const tab = window.sessionStorage;
+      if (tab.getItem(MARK) !== config.seed) {
+        for (const { name, value } of config.session) tab.setItem(name, value);
+        tab.setItem(MARK, config.seed);
+      }
+    } catch {}
   }
   if (config.seed) {
     try {

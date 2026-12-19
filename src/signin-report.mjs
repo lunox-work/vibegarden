@@ -13,7 +13,7 @@
 // docs/specs/2026-12-18-sign-in-that-holds-design.md (B)
 import { appendFile, chmod, mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { needsSignin, pictureKey, sketchKey, stoppedAtSignin } from "./pictures.mjs";
+import { needsSignin, pictureKey, sketchKey, stoppedAtSignin, visitorSaw } from "./pictures.mjs";
 import { roleUser } from "./journeys.mjs";
 import { pagesOf as pagesIn } from "./pages.mjs";
 import { reasonFor } from "./signin-reasons.mjs";
@@ -152,8 +152,9 @@ export function followSaved(log, { busy = () => false } = {}) {
       // Already said: nothing to look through (pictures only grow until a reset clears this)
       if (!role.signin || said.get(role.name) === role.signin) continue;
       const mine = role.signin === "none" ? [] : [...pictures.values()].filter((p) => p.role === role.name && p.status !== "sketch");
-      // Saved, and nothing opened with it yet: nothing to say
-      const answer = role.signin === "none" ? "none" : mine.length ? role.signin : null;
+      // Saved, and nothing opened with it yet: nothing to say. A copy that
+      // ran out (due) says so with its pages still to be taken again
+      const answer = role.signin === "none" ? "none" : mine.length || role.due ? role.signin : null;
       if (!answer || said.get(role.name) === answer) continue;
       const before = said.get(role.name);
       said.set(role.name, answer);
@@ -163,9 +164,11 @@ export function followSaved(log, { busy = () => false } = {}) {
       else {
         // The app asked to renew the copy's session, which is the person's
         // browser's to do: it ran out, wherever its pages went
-        const renewed = mine.some((p) => p.renewal), waited = mine.filter((p) => p.status === "captured" && p.waiting);
-        const why = renewed ? `the app asked to renew its session${stopped[0] ? `; ${whereTo(stopped[0])}` : waited[0] ? `; ${waited[0].path} was still loading` : ""}` : stopped[0] ? whereTo(stopped[0]) : waited[0] ? `${waited[0].path} was still loading` : null;
-        log.say(role.name, way, "no", stopped.some((p) => p.opened) || renewed ? "ran out" : "didn't get in", why, [...stopped.map((p) => ({ path: p.path, why: whereTo(p).slice(p.path.length + 1) })), ...waited.map((p) => ({ path: p.path, why: "was still loading" }))]);
+        // Or the copy, which holds no refresh token, was due (expired)
+        const renewed = mine.some((p) => p.renewal), expired = !renewed && (!!role.due || mine.some((p) => p.expired)), waited = mine.filter((p) => p.status === "captured" && p.waiting);
+        const after = stopped[0] ? `; ${whereTo(stopped[0])}` : waited[0] ? `; ${waited[0].path} was still loading` : "";
+        const why = renewed ? `the app asked to renew its session${after}` : expired ? `its session ran out${after}` : stopped[0] ? whereTo(stopped[0]) : waited[0] ? `${waited[0].path} was still loading` : null;
+        log.say(role.name, way, "no", stopped.some((p) => p.opened) || renewed || expired ? "ran out" : "didn't get in", why, [...stopped.map((p) => ({ path: p.path, why: whereTo(p).slice(p.path.length + 1) })), ...waited.map((p) => ({ path: p.path, why: "was still loading" }))]);
       }
     }
   };
@@ -173,7 +176,10 @@ export function followSaved(log, { busy = () => false } = {}) {
     const { state, opened, of } = role.demo, answer = `${state} ${opened} ${of}`;
     if (demos.get(role.name) === answer) return;
     demos.set(role.name, answer);
-    const made = [...pictures.values()].filter((p) => p.role === role.name && p.status === "sketch"), by = new Map();
+    // Counted over the pages role.demo counts (demoOf in src/pictures.mjs):
+    // those a visitor can't open, never the sign-in page. Every sketch of
+    // the journey made it "opened 19 of 2"
+    const made = [...pictures.values()].filter((p) => p.role === role.name && p.status === "sketch" && !SIGNIN_PATH.test(p.path) && !visitorSaw(pictures, p.path)), by = new Map();
     for (const p of made.filter((p) => p.screenshot)) { const way = p.copy ? "copy" : p.way ?? "demo"; by.set(way, [...(by.get(way) ?? []), p]); }
     for (const [way, pages] of by) log.note(role.name, way, "demo", `opened ${pages.length} of ${of} pages`, null, pages.map((p) => ({ path: p.path, why: null })));
     const not = made.filter((p) => !p.screenshot);
@@ -210,7 +216,7 @@ export function signinReport({ graph, pictures = new Map(), log = null, plan = n
     const why = (p) => {
       const real = role.signin === "demo" ? null : pictures.get(pictureKey(who, p.path)), sketch = sketches.get(p.path);
       if (SIGNIN_PATH.test(p.path) && (real?.landed || /^Went to/.test(sketch?.reason ?? ""))) return "the sign-in page: a signed-in person is sent on";
-      if (real?.status === "captured" && real.renewal) return "its sign-in ran out";
+      if (real?.status === "captured" && (real.renewal || real.expired)) return "its sign-in ran out";
       if (real?.status === "captured" && real.waiting) return "was still loading";
       if (real && real.status !== "captured") return real.status === "gate" ? "asks to sign in" : real.status === "redirected" ? `sent to ${real.landed}` : real.reason ?? "didn't open";
       if (sketch?.reason) return sketch.reason === "Sign-in gate" ? "asks to sign in" : sketch.reason.replace(/^Went to (.+) instead$/, "sent to $1");

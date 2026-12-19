@@ -68,7 +68,7 @@ export function createMend({ repo, garden, push = () => {}, openSignin = openSig
     const { signal } = stop, tried = [], attempt = log.begin(who, "window", `waiting for a person to sign in, from ${path}`, tried);
     const why = () => (tried.length ? tried.slice(-1 - paths.length).map((t) => `${t.path}: ${t.why}`).join("; ") : null);
     const isOther = (held) => someoneElse(held, app, garden.state?.scan?.roles ?? [], who);
-    running = openSignin({ repo, isOther, app, who, path, also: paths, settings: garden.state?.settings ?? null, kept: garden.keptFrom?.() ?? [], signal, onTry: (t) => tried.push(t) })
+    running = openSignin({ repo, isOther, app, base: garden.graph?.base ?? "", who, path, also: paths, settings: garden.state?.settings ?? null, kept: garden.keptFrom?.() ?? [], signal, onTry: (t) => tried.push(t) })
       .then(async ({ opens, is = null }) => {
         if (is) attempt.done("no", `is a ${roleUser(garden.graph?.roles?.find((r) => r.name === is) ?? { name: is })}'s`, "kept for that user instead");
         else if (opens === false) attempt.done("no", "signed in, but it doesn't get in", why());

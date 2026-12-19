@@ -12,7 +12,7 @@
 // go to the app with that very request, so a page the server draws, or a
 // check that would redirect, already knows who is asking, and to the browser
 // by Set-Cookie with whatever the app answers, a redirect included;
-// localStorage and IndexedDB by src/frame-seed.js, which goes first in
+// localStorage, IndexedDB and sessionStorage by src/frame-seed.js, which goes first in
 // every page's <head>. The app refreshes its session in the frame: a cookie its server
 // renews is written into the saved sign-in here, and the seed script sends
 // each change of its storage back for the same, so the frame and the
@@ -28,6 +28,7 @@
 import { readFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { createServer, request as httpRequest } from "node:http";
+import { ownServer } from "./ahead.mjs";
 import { forwardUpgrade, isLoopbackAddress, passOn, tiedTo } from "./forward.mjs";
 import { cookieFits, savedOrigin, savedRoles, savedSince, updateSaved } from "../signin.mjs";
 import { collectParts } from "../elements.mjs";
@@ -80,16 +81,18 @@ function setCookieOf(c) {
 // What a journey's saved sign-in holds for the app at appOrigin, and
 // whether the frame can use it. Its IndexedDB (dbs, where Firebase keeps a
 // session) is put in place by frame-seed.js too, before the app's scripts
-// run, so only a sign-in that can't be read is unusable
+// run, and its sessionStorage (session, where an app keeps its token for
+// the tab alone), so only a sign-in that can't be read is unusable
 export async function frameSignin(file, appOrigin) {
   const state = file ? await readJson(file) : null;
-  if (!state) return { usable: !file, cookies: [], storage: [], dbs: [] };
+  if (!state) return { usable: !file, cookies: [], storage: [], dbs: [], session: [] };
   const hostname = new URL(appOrigin).hostname;
   const cookies = (state.cookies ?? []).filter((c) => cookieFits(c, hostname));
   const origin = savedOrigin(state, appOrigin);
   const storage = (origin?.localStorage ?? []).map(({ name, value }) => ({ name, value }));
   const dbs = origin?.indexedDB ?? [];
-  return { usable: true, cookies, storage, dbs };
+  const session = (origin?.sessionStorage ?? []).filter((e) => typeof e?.name === "string" && typeof e.value === "string").map(({ name, value }) => ({ name, value }));
+  return { usable: true, cookies, storage, dbs, session };
 }
 
 // target(): the app's origin, or null while it has none. sessions(): the
@@ -154,8 +157,8 @@ export function createFrameProxy({ repo, target, sessions = () => savedRoles(rep
     // The journey's saved sign-in, and whether this browser has it: a
     // borrowed copy is put in place again each time it changes, the
     // person's own once, and again after they sign in anew
-    const signin = journey.storageState ? await frameSignin(journey.storageState, app.origin) : { cookies: [], storage: [], dbs: [] };
-    const stamp = journey.borrowed ? createHash("sha256").update(JSON.stringify([signin.cookies.map((c) => [c.name, c.value]), signin.storage, ...(signin.dbs.length ? [signin.dbs] : [])])).digest("hex").slice(0, 12)
+    const signin = journey.storageState ? await frameSignin(journey.storageState, app.origin) : { cookies: [], storage: [], dbs: [], session: [] };
+    const stamp = journey.borrowed ? createHash("sha256").update(JSON.stringify([signin.cookies.map((c) => [c.name, c.value]), signin.storage, ...(signin.dbs.length || signin.session.length ? [signin.dbs] : []), ...(signin.session.length ? [signin.session] : [])])).digest("hex").slice(0, 12)
       : journey.storageState ? await savedSince(journey.storageState) ?? "1" : null;
     const seeded = !stamp || cookieNames(req.headers.cookie).some(([, part]) => part === `${SEED_COOKIE}=${stamp}`);
     if (!seeded && signin.cookies.length) headers.cookie = withCookies(req.headers.cookie, signin.cookies, url.pathname);
@@ -178,7 +181,7 @@ export function createFrameProxy({ repo, target, sessions = () => savedRoles(rep
       try {
         const chunks = [];
         for await (const chunk of answer) chunks.push(chunk);
-        const config = { journey: journey.name, storage: journey.storageState ? signin.storage : [], ...(signin.dbs.length ? { dbs: signin.dbs } : {}), seed: stamp, post: journey.storageState && !journey.borrowed ? SEED_PATH : null, ...(journey.borrowed ? { renew: false } : {}), parents: [...parents], cap: PART_CAP };
+        const config = { journey: journey.name, storage: journey.storageState ? signin.storage : [], ...(signin.dbs.length ? { dbs: signin.dbs } : {}), ...(journey.storageState && signin.session.length ? { session: signin.session } : {}), seed: stamp, post: journey.storageState && !journey.borrowed ? SEED_PATH : null, ...(journey.borrowed ? { renew: false } : {}), parents: [...parents], cap: PART_CAP };
         // The parts collector the picture browser runs, for Edit page
         const tag = `<script data-vibegarden="${attr(JSON.stringify(config))}">(() => { const collectParts = ${collectParts.toString()};\n${await seedScript()}\n})();</script>`;
         const page = Buffer.concat(chunks).toString("utf8");
@@ -218,7 +221,9 @@ export function createFrameProxy({ repo, target, sessions = () => savedRoles(rep
   }
 
   function serve() {
-    const server = createServer((req, res) => { handle(req, res).catch(() => { if (!res.headersSent) res.writeHead(500); res.end(); }); });
+    // Its own: a Next dev server's garden answered ahead (ahead.mjs) leaves
+    // it alone, so the app's pages pass through it whole, bubble and all
+    const server = ownServer(createServer((req, res) => { handle(req, res).catch(() => { if (!res.headersSent) res.writeHead(500); res.end(); }); }));
     server.on("upgrade", (req, socket, head) => { upgrade(req, socket, head).catch(() => socket.destroy()); });
     servers.push(server);
     return server;

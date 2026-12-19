@@ -24,6 +24,9 @@ const SAYS_LITTLE = 240;
 // text: all the page shows; own: the same without its header, footer and
 // menus; path: where it stands, since a sign-in page asking for a sign-in
 // is the page itself, and so is a sign-up page offering a provider
+// A page named for an error (/401, /unauthorized, /errors/forbidden): it
+// says the same to everyone, signed in or not (F6)
+export const ERROR_PAGE = /(?:^|\/)(?:40[13]|error|unauthori[sz]ed|forbidden|denied|access-denied|not-?authori[sz]ed|no-?access)(?:\/|$)/i;
 export const asksForSignin = ({ text = "", own = text, path = "/" }) => !SIGNIN_PATH.test(path) && own.length <= SAYS_LITTLE && ((!SIGNUP_PATH.test(path) && SIGN_IN_GATE.test(text)) || SIGN_IN_ASKED.test(own));
 
 const LOOPBACK = new Set(["localhost", "127.0.0.1", "[::1]"]);
@@ -41,20 +44,26 @@ export const SESSION_PATHS = ["/api/auth/get-session", "/api/auth/session"];
 
 // What looks like a session: a name made for one, or a token in its value.
 // A PKCE verifier, an OAuth state or nonce is written before a sign-in is
-// done, so it isn't one. The viewer's scripts can't import, so
+// done, so it isn't one. Names as servers give them too (PHPSESSID,
+// connect.sid), and a value holding a JWT anywhere or a token under a key
+// named for one, camelCase or escaped (a store kept whole: Zustand's
+// persist, Redux Persist), with a string of some length in it: a store
+// emptied at sign-out ("token": null) holds none. The viewer's scripts can't import, so
 // src/viewer/borrow.js and src/viewer/bubble.js keep copies of these three,
 // which a unit check holds to these (test/signin-words.test.mjs)
-export const SESSION_NAME = /auth|session|token|sign|login|user|account|cred|jwt|sb-|supabase|firebase|clerk/i;
+export const SESSION_NAME = /auth|session|token|sign|login|user|account|cred|jwt|sb-|supabase|firebase|clerk|sessid|(?:^|[^a-z])(?:sid|sess)(?:[^a-z]|$)/i;
 export const NOT_SESSION = /verifier|nonce|(?:^|[-_.])state$/i;
-export const SESSION_VALUE = /^ey[\w-]+\.[\w-]+\.|"(?:access|refresh|id)_token"/;
+export const SESSION_VALUE = /(?:^|[^\w-])ey[\w-]{8,}\.[\w-]{8,}\.|\\?"(?:(?:access|refresh|id|auth|session|bearer)_?)?(?:token|jwt)\\?"\s*:\s*\\?"[^"\\]{16,}/i;
 export const sessionNamed = (name, value = "") => !NOT_SESSION.test(name) && (SESSION_NAME.test(name) || SESSION_VALUE.test(value));
 // Whether a saved state (cookies and each origin's localStorage and
-// IndexedDB, as Playwright keeps it) holds anything a sign-in could be: an
-// HttpOnly cookie, which a page's own script can't read, a cookie or key
-// that sessionNamed, or a database so named with something in it. Kept wide on purpose: a state that passes is still judged
+// IndexedDB, as Playwright keeps it, and its sessionStorage, which a copy
+// carries beside them: src/session-storage.mjs) holds anything a sign-in
+// could be: an HttpOnly cookie, which a page's own script can't read, a
+// cookie or key that sessionNamed, or a database so named with something in
+// it. Kept wide on purpose: a state that passes is still judged
 // by what it opens (opensWith in src/signin.mjs)
 export const looksLikeSession = (state) => (state?.cookies ?? []).some((c) => c.httpOnly || sessionNamed(c.name, c.value))
-  || (state?.origins ?? []).some((o) => (o.localStorage ?? []).some((e) => sessionNamed(e.name, e.value)) || (o.indexedDB ?? []).some((d) => sessionNamed(d.name ?? "") && (d.stores ?? []).some((s) => s.records?.length)));
+  || (state?.origins ?? []).some((o) => [...(o.localStorage ?? []), ...(o.sessionStorage ?? [])].some((e) => sessionNamed(e.name, e.value)) || (o.indexedDB ?? []).some((d) => sessionNamed(d.name ?? "") && (d.stores ?? []).some((s) => s.records?.length)));
 
 // A sign-in library's own database in the browser's IndexedDB (Firebase's
 // firebaseLocalStorageDb): one whose name looks like a session's, as

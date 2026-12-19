@@ -173,9 +173,9 @@ h2{margin:0 6px 2px;font-weight:400;font-size:19px;line-height:1.2}
   // borrow.js): this script runs on the app's pages, apart from the viewer.
   // Its three are src/signin-words.mjs's too, held to them by a unit check
   function handOver(base) {
-    const SESSION_NAME = /auth|session|token|sign|login|user|account|cred|jwt|sb-|supabase|firebase|clerk/i;
+    const SESSION_NAME = /auth|session|token|sign|login|user|account|cred|jwt|sb-|supabase|firebase|clerk|sessid|(?:^|[^a-z])(?:sid|sess)(?:[^a-z]|$)/i;
     const NOT_SESSION = /verifier|nonce|(?:^|[-_.])state$/i;
-    const SESSION_VALUE = /^ey[\w-]+\.[\w-]+\.|"(?:access|refresh|id)_token"/;
+    const SESSION_VALUE = /(?:^|[^\w-])ey[\w-]{8,}\.[\w-]{8,}\.|\\?"(?:(?:access|refresh|id|auth|session|bearer)_?)?(?:token|jwt)\\?"\s*:\s*\\?"[^"\\]{16,}/i;
     const named = (name, value = "") => !NOT_SESSION.test(name) && (SESSION_NAME.test(name) || SESSION_VALUE.test(value));
     const kept = () => {
       const storage = {};
@@ -188,6 +188,24 @@ h2{margin:0 6px 2px;font-weight:400;font-size:19px;line-height:1.2}
       } catch {}
       try { seen = [...new Set(document.cookie.split(/;\s*/).map((c) => c.split("=")[0]).filter(Boolean))].slice(0, 200); } catch {}
       return { storage, seen };
+    };
+    // This tab's sessionStorage, where an app keeps its token for the tab
+    // alone: only keys whose names or values look like a session's, as
+    // borrowSession in borrow.js reads them (50 keys of 64 KB at most,
+    // 256 KB in all)
+    const tab = () => {
+      const session = {};
+      let size = 0, n = 0;
+      try {
+        for (let i = 0; i < sessionStorage.length && n < 50; i++) {
+          const name = sessionStorage.key(i), value = sessionStorage.getItem(name);
+          if (!name || name.startsWith("vibegarden") || name.startsWith("__vibegarden") || typeof value !== "string" || value.length > 65536 || !named(name, value) || size + name.length + value.length > 256 * 1024) continue;
+          session[name] = value;
+          size += name.length + value.length;
+          n++;
+        }
+      } catch {}
+      return session;
     };
     // The sign-in library's own databases (Firebase's), as borrowDbs in
     // borrow.js reads them: a copy, as the three above are
@@ -217,27 +235,36 @@ h2{margin:0 6px 2px;font-weight:400;font-size:19px;line-height:1.2}
       return out;
     };
     // The part of it a sign-in is made of: when it changes, in this tab or
-    // another, the garden hears of it
-    const print = async () => { const { storage, seen } = kept(); return JSON.stringify([Object.entries(storage).filter(([k, v]) => named(k, v)).sort(), seen.filter((n) => named(n)).sort(), await dbs()]); };
-    let busy = false, queued = false, waits = 0, waiting = null, at = 0, last = null;
+    // another, the garden hears of it. A renewal changes a cookie's value,
+    // never its name, so the values of those a script can read are in it,
+    // compared here alone and never sent as they are
+    const cookies = () => { try { return document.cookie.split(/;\s*/).filter(Boolean).filter((c) => named(c.split("=")[0])).sort(); } catch { return []; } };
+    const print = async () => { const { storage, seen } = kept(), session = Object.entries(tab()).sort(); return JSON.stringify([Object.entries(storage).filter(([k, v]) => named(k, v)).sort(), seen.filter((n) => named(n)).sort(), cookies(), await dbs(), ...(session.length ? [session] : [])]); };
+    let busy = false, queued = false, waits = 0, waiting = null, at = 0, last = null, lates = 0, wanted = null;
     print().then((p) => { last ??= p; });
     // Whether this browser held a sign-in at each journey's last offer: one
     // that did and holds none now was signed out here (ended)
     const held = new Map();
     async function offer(take, who) {
       try {
-        const found = await dbs(), now = kept(), holds = found.length > 0 || Object.entries(now.storage).some(([k, v]) => named(k, v)) || now.seen.some((n) => named(n));
+        const found = await dbs(), now = kept(), session = tab(), holds = found.length > 0 || Object.keys(session).length > 0 || Object.entries(now.storage).some(([k, v]) => named(k, v)) || now.seen.some((n) => named(n));
         const ended = held.get(who ?? "") === true && !holds;
         held.set(who ?? "", holds);
-        const r = await fetch(new URL(take.url + "take", location.origin), { method: "POST", headers: { "content-type": "application/json", [take.header]: take.token }, body: JSON.stringify({ ...now, ...(found.length ? { indexedDB: found } : {}), ...(who ? { who } : {}), ...(ended ? { ended: true } : {}) }) });
-        return r.status === 409 ? "busy" : r.ok;
+        const r = await fetch(new URL(take.url + "take", location.origin), { method: "POST", headers: { "content-type": "application/json", [take.header]: take.token }, body: JSON.stringify({ ...now, ...(Object.keys(session).length ? { session } : {}), ...(found.length ? { indexedDB: found } : {}), ...(who ? { who } : {}), ...(ended ? { ended: true } : {}) }) });
+        if (r.status === 409) return "busy";
+        // Its check took too long (a slow app, a busy machine) and found
+        // out nothing: asked again as a busy one is, a few times at most
+        const body = await r.json().catch(() => null);
+        return body?.retry && lates++ < 3 ? "busy" : r.ok;
       } catch { return false; }
     }
     // Asks the garden whether it wants a sign-in, and hands this one over.
     // While it has nothing to judge one by yet (still growing, Visitor's
     // pictures not in), it asks again a little later, a while at most
-    async function ask() {
-      if (document.visibilityState !== "visible") return;
+    // changed: the sign-in here changed, which is handed over from a tab in
+    // the background too (the app renews its session there as well)
+    async function ask({ changed = false } = {}) {
+      if (!changed && document.visibilityState !== "visible") return;
       if (busy) { queued = true; return; }
       busy = true;
       at = Date.now();
@@ -247,21 +274,23 @@ h2{margin:0 6px 2px;font-weight:400;font-size:19px;line-height:1.2}
         const r = await fetch(new URL("status.json", base), { cache: "no-store" });
         take = r.ok ? (await r.json())?.take ?? null : null;
       } catch {}
+      wanted = take;
       if (take) {
         waits = 0;
         for (const who of [null, ...(take.also ?? [])]) if ((await offer(take, who)) === "busy") busyThere = true;
       }
       busy = false;
-      if (queued) { queued = false; ask(); }
+      if (queued) { queued = false; ask({ changed: true }); }
       else if (busyThere) waiting = setTimeout(ask, 2500);
       else if (!take && waits++ < 30) waiting = setTimeout(ask, 4000);
     }
     // Signed in, out or renewed: here (no event for a tab's own writes,
-    // so it is looked at every few seconds) or in another tab
+    // nor for a cookie the app's server renewed, so it is looked at every
+    // few seconds, in the background too, where a browser looks less
+    // often) or in another tab
     setInterval(async () => {
-      if (document.visibilityState !== "visible") return;
       const now = await print();
-      if (last !== null && now !== last) { last = now; ask(); }
+      if (last !== null && now !== last) { last = now; ask({ changed: true }); }
       else last ??= now;
     }, 2000);
     addEventListener("storage", async (e) => {
@@ -269,10 +298,27 @@ h2{margin:0 6px 2px;font-weight:400;font-size:19px;line-height:1.2}
       if (e.key !== null && !named(e.key, e.newValue ?? "")) return;
       last = await print();
       clearTimeout(waiting);
-      waiting = setTimeout(ask, 400);
+      waiting = setTimeout(() => ask({ changed: true }), 400);
     });
     // Back on this tab: a cookie may have changed with nothing to hear
     document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && Date.now() - at > 15000) ask(); });
+    // A request of the app's own (a sign-in or sign-out by a fetch, a move
+    // of its router) may have set or cleared a cookie no script here can
+    // read (HttpOnly): a moment after, while the garden wants a sign-in,
+    // the host's heard is asked, which carries this browser's cookies to
+    // the garden inside the dev server (src/host/take.mjs). Nothing is sent
+    // with it, and nothing comes back
+    // At most once a second, however busy the app is
+    let pinged = null;
+    const ping = () => {
+      if (!wanted || pinged) return;
+      pinged = setTimeout(() => { pinged = null; if (wanted) fetch(new URL(wanted.url + "heard", location.origin), { headers: { [wanted.header]: wanted.token }, cache: "no-store" }).catch(() => {}); }, 1000);
+    };
+    try {
+      new PerformanceObserver((list) => {
+        if (list.getEntries().some((e) => /^(?:fetch|xmlhttprequest|navigation)$/.test(e.initiatorType) && (() => { try { const u = new URL(e.name); return u.origin === location.origin && !u.pathname.startsWith(base.pathname); } catch { return false; } })())) ping();
+      }).observe({ type: "resource", buffered: false });
+    } catch {}
     ask();
   }
 })();

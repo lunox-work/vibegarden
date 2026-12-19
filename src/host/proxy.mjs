@@ -59,6 +59,16 @@ export const answers = (host, port) => asked(host, port).then((said) => said ===
 export const servesGarden = (origin) => fetch(`${origin}${BASE}/`, { signal: AbortSignal.timeout(3000) })
   .then(async (answer) => answer.ok && /Vibegarden<\/title>/.test(await answer.text()), () => false);
 
+// Whether init put the garden in this app's dev server: the Next route, or
+// the Vite plugin in its config. A run that finds the app's server not
+// answering there says so as it starts the garden beside it (src/cli.mjs)
+export async function setUpInside(dir) {
+  const read = (path) => readFile(join(dir, path), "utf8").catch(() => null);
+  for (const at of ["app", "src/app"]) for (const ext of ["ts", "js"]) if ((await read(`${at}/vibegarden/[[...path]]/route.${ext}`))?.includes("vibegarden/next")) return true;
+  for (const name of VITE_CONFIGS) if ((await read(name))?.includes("vibegarden/vite")) return true;
+  return false;
+}
+
 // Which app the garden at this origin is of: status.json's `garden`
 // (gardenId), or null where it doesn't say (an older Vibegarden, a
 // builder's preview, nothing there)

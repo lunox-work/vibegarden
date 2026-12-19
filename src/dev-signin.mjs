@@ -23,11 +23,12 @@ import { createHash } from "node:crypto";
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { contextOptions } from "./browser.mjs";
-import { dropRenewals, guardWrites } from "./guard.mjs";
+import { dropRenewals, guardOf, guardWrites } from "./guard.mjs";
 import { roleUser } from "./journeys.mjs";
 import { optionalImport } from "./optional.mjs";
 import { OPENS_LATE, cookieFits, opensWith, savedOrigin, sessionsDir, someoneElse } from "./signin.mjs";
 import { firstLine } from "./util.mjs";
+import { pageHref } from "./app-base.mjs";
 
 const NAME = /^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$/;
 const LOOPBACK = new Set(["localhost", "127.0.0.1", "[::1]"]);
@@ -126,7 +127,7 @@ async function made(how, app, { chromium, browser, settings, signal }) {
   signal?.addEventListener("abort", stop, { once: true });
   try {
     context = await (given ?? own).newContext(contextOptions(settings));
-    await guardWrites(context, { reads: settings.reads ?? [], writeHosts: settings.writeHosts ?? [] }, { blocked: [] });
+    await guardWrites(context, guardOf(settings), { blocked: [] });
     await dropRenewals(context);
     // Registered last, so asked first: the app's own address alone
     await context.route(() => true, (route) => { try { return new URL(route.request().url()).origin === at.origin ? route.fallback() : route.abort("blockedbyclient"); } catch { return route.abort("blockedbyclient"); } });
@@ -165,7 +166,7 @@ export async function tryDevSignin({ who, how, app, aim, settings = {}, roles = 
   const got = await made(how, app, { chromium, browser, settings, signal });
   if (signal.aborted) return { opened: null, why: OPENS_LATE, tried };
   if (!got.state) return { opened: false, why: got.why, tried };
-  const opened = await opensWith(chromium, got.state, aim.paths.map((p) => new URL(p, app).href), { renewals: false, settings, kept: aim.kept ?? [], seen: aim.seen ?? {}, onTry: (t) => tried.push(t), browser, signal })
+  const opened = await opensWith(chromium, got.state, aim.paths.map((p) => pageHref(p, app, aim.base)), { renewals: false, settings, kept: aim.kept ?? [], seen: aim.seen ?? {}, locales: aim.locales ?? [], onTry: (t) => tried.push(t), browser, signal, base: aim.base })
     .catch((error) => { tried.push({ path: "the browser", why: firstLine(error) }); return false; });
   if (signal.aborted) return { opened: null, why: OPENS_LATE, tried };
   if (!opened) return { opened: false, why: tried.map((t) => `${t.path}: ${t.why}`).join("; ") || "it opened none of the pages", tried };
