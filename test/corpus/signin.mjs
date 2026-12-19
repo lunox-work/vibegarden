@@ -57,6 +57,11 @@ const RAN_OUT_S = 180;
 export const PEOPLE = [{ email: "member@corpus.test", password: PASSWORD, role: null }, { email: "admin@corpus.test", password: PASSWORD, role: "admin" }];
 export const STAND_INS = ["supabase", "firebase", "authjs", "better-auth"];
 
+// The stand-in's token life, read and set through: Object.assign would copy
+// a getter's value once and drop its setter, so the ran-out try's shorter
+// tokens never reached the stand-in
+const ttlOf = (stand, from) => Object.defineProperty(stand, "ttl", { get: () => from.ttl, set: (s) => { from.ttl = s; }, enumerable: true, configurable: true });
+
 // The stand-in for an app's sign-in service, where there is one, or null:
 //   { kind, kinds, url, route(url), answers, env, heard, held(context),
 //     ttl (where it can make a session run out sooner), signOut(email,
@@ -89,10 +94,9 @@ export async function standInFor(entry, read, { appDir = null, root = null, data
     const whoFor = demo ? (user) => demoWho(user.role === "admin" && journeys.includes("admin") ? "admin" : journeys.find((j) => j !== "guest" && j !== "admin") ?? "member", journeys, demo.shapes) : null;
     const sb = await supabaseStandIn({ people: PEOPLE, shapes: demo?.shapes ?? null, whoFor, mail: (to, m) => box.deliver(to, m) });
     closing.push(async () => sb.close());
-    return Object.assign(stand, {
+    return Object.assign(ttlOf(stand, sb), {
       sb, url: sb.url, answers: sb.url, heard: sb.heard, admins: true,
       route: (u) => (SUPABASE_HOST.test(u.hostname) ? sb.url : null),
-      get ttl() { return sb.ttl; }, set ttl(s) { sb.ttl = s; },
       signOut: async (email) => sb.signOut(email), gardenRefreshes: (from) => sb.gardenRefreshes(from),
       isSignin: (h) => /^\/auth\/v1\/(?:token|logout|signup|otp|verify)$/.test(h.path),
       isWrite: (h) => !["GET", "HEAD", "OPTIONS"].includes(h.method) && !/^\/auth\/v1\/(?:token|logout|signup|otp|verify)$/.test(h.path) && !/^\/rest\/v1\/rpc\//.test(h.path),
@@ -106,9 +110,8 @@ export async function standInFor(entry, read, { appDir = null, root = null, data
     closing.push(async () => emulator.close());
     const fb = await firebaseStandIn({ emulator, people: PEOPLE });
     closing.push(async () => fb.close());
-    return Object.assign(stand, {
+    return Object.assign(ttlOf(stand, fb), {
       fb, url: fb.url, heard: fb.heard, admins: true, route: fb.route, env: { ...env, ...firebaseEnv(names, emulator.host) },
-      get ttl() { return fb.ttl; }, set ttl(s) { fb.ttl = s; },
       signOut: async (email) => fb.signOut(email), gardenRefreshes: (from) => fb.gardenRefreshes(from),
       isSignin: firebaseSignin, isWrite: firebaseWrite, said: `the Firebase Auth emulator, project ${FIREBASE_PROJECT}`,
     });

@@ -37,9 +37,20 @@ async function sessionDbsOf(context, url, state) {
   try { await page.goto(blank, { waitUntil: "load", timeout: 15000 }); return await page.evaluate(readSessionDbs, SESSION_DB_WORDS); } catch { return []; } finally { await page.close().catch(() => {}); }
 }
 
+// A context's state with its databases, else without them: reading a
+// database waits while one of the app's pages holds it open for a change of
+// version, and one app's control waited for over half an hour
+const IDB_MS = 15000;
+async function stateOf(context) {
+  let timer;
+  const late = new Promise((done) => { timer = setTimeout(() => done(null), IDB_MS); });
+  const state = await Promise.race([context.storageState({ indexedDB: true }).catch(() => null), late]).finally(() => clearTimeout(timer));
+  return state ?? context.storageState();
+}
+
 // What a browser context holds for the app, as it would be handed over
 export async function heldBy(context, url) {
-  const origin = new URL(url).origin, state = await context.storageState({ indexedDB: true });
+  const origin = new URL(url).origin, state = await stateOf(context);
   const host = new URL(url).hostname, mine = state.cookies.filter((c) => c.domain.replace(/^\./, "") === host || ["localhost", "127.0.0.1"].includes(c.domain.replace(/^\./, "")));
   const storage = Object.fromEntries((state.origins.find((o) => o.origin === origin)?.localStorage ?? []).map((e) => [e.name, e.value]));
   return { storage, seen: mine.filter((c) => !c.httpOnly).map((c) => c.name), cookie: mine.map((c) => `${c.name}=${c.value}`).join("; "), indexedDB: await sessionDbsOf(context, url, state) };
