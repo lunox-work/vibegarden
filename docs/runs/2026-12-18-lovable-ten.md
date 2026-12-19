@@ -194,3 +194,10 @@ The garden drawn over the app in the same page, proposed before, was not built: 
 - runs a plugin's `transform` on the app's own modules.
 
 Since 0.6.9 the plugin adds the same loader to the module that calls `createRootRoute`, which is on every page of a TanStack app. The app's file isn't changed, and the loader does nothing on the server. Checked on this Mac on #13's repository with the other two ways switched off, as in Lovable: the leaf is drawn once, with no hydration error.
+
+Then inside Lovable, with 0.6.9 from npm, on two of the five TanStack apps:
+
+- #12: 🟢 the leaf is in the editor's live frame, its panel says "16 pages", and **Open the garden** opens it there.
+- #11: 🔴 still no leaf. Its one page is static HTML that a server route answers, which never loads the app's script. `/vibegarden` in the preview's address opens its garden. Now in [known issues](../known-issues.md).
+
+#2, #10 and #13 weren't updated to 0.6.9.
