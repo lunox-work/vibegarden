@@ -44,7 +44,7 @@ function openSheet(name) {
   // sign-in, and back there once signed in
   const body = el("div", "sheet-body"), frame = el("iframe", "sheet-frame");
   frame.title = SHEET_WORDS.title(user);
-  frame.src = location.origin + path;
+  frame.src = location.origin + underBase(path);
   body.append(frame);
   const foot = el("div", "sheet-foot"), say = el("p", "sheet-say");
   say.setAttribute("aria-live", "polite");
@@ -124,7 +124,7 @@ function sheetAway() {
   go.addEventListener("click", () => {
     if (elsewhere) { const who = s.who; closeSheet(); tapeWindow(who); return; }
     if (s.tab && !s.tab.closed) { try { s.tab.focus(); } catch {} return; }
-    s.tab = window.open(location.origin + s.path, "_blank");
+    s.tab = window.open(location.origin + underBase(s.path), "_blank");
     if (s.tab) mendTell(s.say, SHEET_WORDS.tabbed, true);
   });
   note.append(el("p", null, SHEET_WORDS.away), go);

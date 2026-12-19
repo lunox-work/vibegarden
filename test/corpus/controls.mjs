@@ -65,6 +65,7 @@ export async function runControls({ garden, repo, url, log, browser, pages = [] 
   const context = await browser.newContext();
   try {
     const page = await context.newPage();
+    // Each at the address its picture was taken at (under the app's base)
     for (const path of pages.slice(0, 12)) await page.goto(new URL(path, url).href, { waitUntil: "load", timeout: 20000 }).then(() => page.waitForTimeout(500)).catch(() => {});
     if (!pages.length) await page.goto(url, { waitUntil: "load", timeout: 20000 }).catch(() => {});
     visitorState = takeWord(await offer(take, await heldBy(context, url)));

@@ -248,7 +248,7 @@ function borrowRenew() {
   frame.setAttribute("aria-hidden", "true");
   // The app's own code and storage, and nothing that leaves the frame
   frame.setAttribute("sandbox", "allow-scripts allow-same-origin");
-  frame.src = location.origin + "/";
+  frame.src = location.origin + underBase("/");
   document.body.append(frame);
   borrowRenewing = setTimeout(() => { frame.remove(); borrowRenewing = null; borrowAll(); }, 9000);
 }

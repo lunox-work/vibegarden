@@ -10,6 +10,8 @@ import ts from "typescript";
 import { readRoutes } from "./routes/index.mjs";
 import { byCodeUnit, lineOf } from "./routes/files.mjs";
 import { fileRoutesIn } from "./routes/code-routers.mjs";
+import { notAPage } from "./routes/paths.mjs";
+import { readAppBase } from "./app-base.mjs";
 // Test sources, generated route trees and runner configs are not app code
 import { isSource } from "./source-files.mjs";
 import { areaOf } from "./journeys.mjs";
@@ -38,7 +40,6 @@ function compared(node) {
     return ts.isBinaryExpression(p) && EQUALS.has(p.operatorToken.kind);
   }
 }
-const ASSET = /\.(?:svg|png|jpe?g|webp|gif|ico|css|json|pdf)(?:\?|$)/i;
 
 function routeFromRegex(raw) {
   if (!raw.startsWith("/^\\/")) return null;
@@ -49,7 +50,7 @@ function routeFromRegex(raw) {
 }
 
 function routeValue(value) {
-  if (!value.startsWith("/") || value.startsWith("//") || value.length > 140 || /\s/.test(value) || ASSET.test(value)) return null;
+  if (!value.startsWith("/") || value.startsWith("//") || value.length > 140 || /\s/.test(value) || notAPage(value)) return null;
   if (/^\/(?:api|brand|assets|images|fonts)(?:\/|$)/.test(value)) return null;
   if (value.includes("${")) return null;
   const path = value.split(/[?#]/)[0].replace(/\/+$/, "") || "/";
@@ -130,6 +131,9 @@ export async function scanRepository(repo, { app = null, readdir, limit } = {}) 
   const sources = found.files.filter(isSource);
   let routes = found.routes, guessed = false;
   if (!routes.length) { routes = (await guessRoutes(found.ctx, sources, prefix)).routes; guessed = true; }
+  // A file that is no page (a service worker's /sw.js, /sitemap.xml made
+  // by a route of its own) is never one to picture or judge a sign-in by
+  routes = routes.filter((r) => !notAPage(r.path));
   if (!routes.some((r) => r.path === "/")) routes.push({ path: "/", evidence: [], files: [] });
   routes.sort((a, b) => byCodeUnit(a.path, b.path));
   // An account per area, after the accounts and before the contexts
@@ -147,7 +151,10 @@ export async function scanRepository(repo, { app = null, readdir, limit } = {}) 
   const at = last();
   roles.splice(at, 0, ...[...areas].filter(([name]) => !roles.some((r) => r.name === name)).map(([name, r]) => ({ name, kind: "account", evidence: r.evidence.slice(0, 1).map((e) => ({ ...e, kind: "account-area" })) })));
   for (const role of roles) if (role.kind === "account" && role.name !== "guest") role.fields ??= areas.has(role.name) ? told.accounts.find((a) => a.name === role.name)?.fields ?? told.area(role.name) : told.member;
-  const scan = { app: found.app, webRoot: found.app, frameworks: found.frameworks, guessed, filesScanned: sources.length, ...(found.fileLimit ? { fileLimit: found.fileLimit } : {}), routes, redirects: found.redirects, roles };
+  // Where the app's pages are served (src/app-base.mjs): its routes stay as
+  // it names them
+  const base = await readAppBase(found.ctx, sources);
+  const scan = { app: found.app, webRoot: found.app, frameworks: found.frameworks, guessed, filesScanned: sources.length, ...(found.fileLimit ? { fileLimit: found.fileLimit } : {}), ...(base ? { base } : {}), routes, redirects: found.redirects, roles };
   Object.defineProperty(scan, "people", { value: people, enumerable: false });
   // Whom each page's code lets in (src/people.mjs), for whose page it is
   Object.defineProperty(scan, "guards", { value: await guardsOf(found.ctx, routes, prefix), enumerable: false });

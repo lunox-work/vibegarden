@@ -44,6 +44,8 @@ const DUE_WAIT_MS = 30_000;
 import { ERROR_PAGE, SIGNIN_PATH, elsewhere } from "./signin-words.mjs";
 import { firstLine, hasFile, shortHash, timeOf } from "./util.mjs";
 import { NO_LOG } from "./work-log.mjs";
+import { appPath, inPage, pageHref } from "./app-base.mjs";
+import { notAPage } from "./routes/paths.mjs";
 
 export const PICTURES_FILE = "pictures.json";
 // user: the journey's user (Member), where one journey is pictured by itself
@@ -198,7 +200,8 @@ export function wantedPictures(graph, pictures, { roles = ["guest"], max = MAX_P
     if (p.status === "captured" && !capturedUrl.has(p.path)) capturedUrl.set(p.path, p.url);
     if (!anyUrl.has(p.path)) anyUrl.set(p.path, p.url);
   }
-  const pathOf = (url) => (url ? new URL(url).pathname : null);
+  // An address read back to the app's own path, under its base (F8)
+  const pathOf = (url) => (url ? appPath(url, graph.base) : null);
   for (const role of roles) {
     const targets = [], later = [];
     const soonness = (page) => (page.path === "/" ? Infinity : changedAt(page));
@@ -271,7 +274,7 @@ function sketchTargets(graph, pictures, role, wants) {
     const sketch = pictures.get(sketchKey(role.name, page.path));
     if (!wants(page, sketch)) continue;
     const known = sketch?.url ?? [...pictures.values()].find((p) => p.path === page.path && p.url && (p.status === "captured" || isSketch(p)))?.url ?? null;
-    targets.push({ role: role.name, path: page.path, url: page.path.includes(":") ? (known ? new URL(known).pathname : null) : page.path, label: page.label, sketch: true });
+    targets.push({ role: role.name, path: page.path, url: page.path.includes(":") ? (known ? appPath(known, graph.base) : null) : page.path, label: page.label, sketch: true });
   }
   // The pages a visitor can't open first (stopped at sign-in, or not on
   // Visitor's tree at all): what a sketch is for. Then the rest, in tree
@@ -513,7 +516,9 @@ export function borrowAim(graph, pictures, who = null) {
   if (!role || !(needsSignin(role) || role.signin === "demo" || role.borrowed)) return null;
   const deep = (path) => path.split("/").filter(Boolean).length;
   const byDepth = (a, b) => deep(a) - deep(b) || (a < b ? -1 : 1);
-  const open = (path) => !/[:*[]/.test(path) && !SIGNIN_PATH.test(path);
+  // A file that is no page (a service worker's script) judges nothing,
+  // even from pictures kept before the scan knew it (F8)
+  const open = (path) => !/[:*[]/.test(path) && !SIGNIN_PATH.test(path) && !notAPage(path);
   const all = [...(pictures?.values() ?? [])];
   // Sent to a page whose own picture asks a visitor to sign in
   const sentToStop = (p) => p.role === "guest" && p.status === "redirected" && !!p.landed && !stoppedAtSignin(p) && open(p.path) && stoppedAtSignin(pictures?.get(pictureKey("guest", p.landed)));
@@ -531,7 +536,9 @@ export function borrowAim(graph, pictures, who = null) {
   if (!paths.length) return null;
   const judged = paths.slice(0, 4), seen = {};
   for (const path of judged) { const screen = pictures?.get(pictureKey("guest", path))?.screen; if (screen) seen[path] = screen; }
-  return { who: role.name, paths: judged, kept: [...new Set([...keptFrom(pictures), ...sent])].sort(), seen };
+  // base: where the app's pages are (src/app-base.mjs), for the check to
+  // open them there
+  return { who: role.name, paths: judged, kept: [...new Set([...keptFrom(pictures), ...sent])].filter((p) => !notAPage(p)).sort(), seen, ...(graph.base ? { base: graph.base } : {}) };
 }
 
 // A page someone else's: a signed-in account whose sign-in gets in was sent
@@ -662,15 +669,14 @@ function probesOf(targets) {
 // "pages") counts the pages with an address across every journey (a pattern
 // page joins when a link gives it one). Returns the entries
 const delay = (ms) => new Promise((end) => setTimeout(end, ms));
-// A URL's path as a route is matched: no trailing slash
-const pathOf = (url) => { try { return new URL(url).pathname.replace(/\/+$/, "") || "/"; } catch { return url; } };
 // Whether a page moves to another path before `until` (ms), history moves
-// too; false at once when the time has passed
-async function movesBefore(page, until) {
+// too (a hash router's among them); false at once when the time has passed.
+// base: where the app's pages are (src/app-base.mjs)
+async function movesBefore(page, until, base = "") {
   const left = until - Date.now();
   if (left <= 0) return false;
-  const from = pathOf(page.url());
-  return page.waitForURL((u) => (u.pathname.replace(/\/+$/, "") || "/") !== from, { timeout: left, waitUntil: "commit" }).then(() => true, () => false);
+  const from = appPath(page.url(), base);
+  return page.waitForURL((u) => appPath(u.href, base) !== from, { timeout: left, waitUntil: "commit" }).then(() => true, () => false);
 }
 
 // A target with sketch: true is opened as its journey's demo login
@@ -687,8 +693,11 @@ async function movesBefore(page, until) {
 // the pass launches its own and closes it.
 // signal: an AbortSignal. Once it aborts no new page is taken, the pass's
 // contexts are closed under the pages still open, whose results are
-// dropped, and the pass resolves with the entries it had
-export async function takePictures({ baseUrl, targets, out, root = null, settings = {}, sessions = {}, borrowed = [], routes = [], redirects = [], demo = null, ways = new Map(), lastWay = NO_LAST_WAYS, journeys = [], onPicture = () => {}, onProgress = () => {}, onTaking = () => {}, stopped = () => false, launch = launchBrowser, browser: given = null, signal = null, pagesAtOnce = PAGES_AT_ONCE, log = NO_LOG }) {
+// dropped, and the pass resolves with the entries it had.
+// base: where the app serves its pages (src/app-base.mjs, the scan's):
+// each is opened under it, and where a browser ended is read back to the
+// app's own path
+export async function takePictures({ baseUrl, base = "", targets, out, root = null, settings = {}, sessions = {}, borrowed = [], routes = [], redirects = [], demo = null, ways = new Map(), lastWay = NO_LAST_WAYS, journeys = [], onPicture = () => {}, onProgress = () => {}, onTaking = () => {}, stopped = () => false, launch = launchBrowser, browser: given = null, signal = null, pagesAtOnce = PAGES_AT_ONCE, log = NO_LOG }) {
   if (!demo) targets = targets.filter((t) => !t.sketch);
   if (!targets.length || signal?.aborted) return [];
   const aborted = () => !!signal?.aborted, halted = () => aborted() || stopped();
@@ -709,7 +718,7 @@ export async function takePictures({ baseUrl, targets, out, root = null, setting
   const stepsOf = (page, quiet, row) => ({
     settle: async () => { row.phase("going quiet", "wait"); await quiet.settle(); row.note(quiet.waited); },
     opening: async (url) => { row.phase("opening", "app"); quiet.begin(); await page.goto(url, { waitUntil: "domcontentloaded", timeout: 15000 }); row.note(quiet.loaded()); },
-    reading: () => { row.phase("reading the screen"); return snapshot(page); },
+    reading: () => { row.phase("reading the screen"); return snapshot(page, base); },
     probed: (notFound) => { row.phase("the not-found screen, looked at once", "wait"); return notFound; },
   });
   const told = (entry) => entry.reason ?? (entry.landed ? `sent to ${entry.landed}` : entry.status === "gate" ? "stopped at a sign-in" : null);
@@ -759,7 +768,7 @@ export async function takePictures({ baseUrl, targets, out, root = null, setting
     const at = new Date().toISOString();
     // The address it was opened at, kept on a failure too: a pattern page
     // has it only from a link, and is tried again at it
-    const opened = { url: new URL(target.url, baseUrl).href };
+    const opened = { url: pageHref(target.url, baseUrl, base) };
     // Sent elsewhere: to sign in when a password field or a gate stands
     // where it landed. Stopped or sent on, the screen it was shown is kept
     // (screen: its key): a sign-in that shows the same opened nothing a
@@ -783,7 +792,7 @@ export async function takePictures({ baseUrl, targets, out, root = null, setting
       // first render may send it on yet
       if (target.wait !== false) {
         row.phase("watching for a redirect", "wait", `its code may send the browser on: watched ${REDIRECT_WAIT_MS / 1000} s from its load`);
-        if (await movesBefore(page, loadedAt + REDIRECT_WAIT_MS)) { row.note("it moved"); await settle(); }
+        if (await movesBefore(page, loadedAt + REDIRECT_WAIT_MS, base)) { row.note("it moved"); await settle(); }
       }
       // A signed-in user's page still waiting: a while longer, to see the
       // page or where the app sends it. A visitor's too while it says only
@@ -791,7 +800,7 @@ export async function takePictures({ baseUrl, targets, out, root = null, setting
       // then sent to sign in): else it is no page a visitor was stopped
       // at, and a sign-in has nothing to be judged by there (F6)
       {
-        const waits = async () => { const now = await snapshot(page).catch(() => null); if (!now || elsewhere(now.url, baseUrl)) return false; const screen = await look(page, now); return role === "guest" ? screen.waiting : stillWaiting(screen); };
+        const waits = async () => { const now = await snapshot(page, base).catch(() => null); if (!now || elsewhere(now.url, baseUrl)) return false; const screen = await look(page, now); return role === "guest" ? screen.waiting : stillWaiting(screen); };
         if (await waits()) {
           row.phase("waiting for the page", "wait", `still waiting when it went quiet: watched ${SESSION_WAIT_MS / 1000} s more`);
           for (const end = Date.now() + SESSION_WAIT_MS; Date.now() < end && await waits();) await delay(400);
@@ -833,7 +842,7 @@ export async function takePictures({ baseUrl, targets, out, root = null, setting
       entry.links = await linksOf(page, target, found);
       // It left while its picture was taken: what it showed was the
       // moment before, so it counts as sent where it went
-      if (routeFor(pathOf(page.url())) !== target.path || elsewhere(page.url(), baseUrl)) {
+      if (routeFor(appPath(page.url(), base)) !== target.path || elsewhere(page.url(), baseUrl)) {
         await settle();
         const later = await reading();
         if (routeFor(later.path) !== target.path || elsewhere(later.url, baseUrl)) {
@@ -858,7 +867,7 @@ export async function takePictures({ baseUrl, targets, out, root = null, setting
       let u;
       try { u = new URL(href); } catch { continue; }
       if (u.origin !== new URL(baseUrl).origin) continue;
-      const path = u.pathname.replace(/\/+$/, "") || "/", route = routeFor(path);
+      const path = appPath(u.href, base), route = routeFor(path);
       if (route !== target.path) links.add(route);
       found(route, path);
     }
@@ -876,7 +885,7 @@ export async function takePictures({ baseUrl, targets, out, root = null, setting
   // is the page at its own address; 1 the page with nothing on it yet (a wait
   // that didn't end), kept only when no way does better; 0 not the page
   async function sketch(role, target, t, way, notFound, found, row) {
-    const { page, answered, quiet } = t, { settle, opening, reading, probed } = stepsOf(page, quiet, row), at = new Date().toISOString(), opened = { url: new URL(target.url, baseUrl).href };
+    const { page, answered, quiet } = t, { settle, opening, reading, probed } = stepsOf(page, quiet, row), at = new Date().toISOString(), opened = { url: pageHref(target.url, baseUrl, base) };
     const none = (reason, more = {}) => ({ score: 0, entry: { role, path: target.path, status: "sketch", reason, ...more, ...opened, at } });
     const sentTo = (s) => ({ ...none(`Went to ${s.path} instead`, { landed: s.path, away: true }), away: true });
     const there = async () => { const s = await reading(), away = elsewhere(s.url, baseUrl); if (away) s.path = away.at; return { s, sent: !!away || routeFor(s.path) !== target.path }; };
@@ -885,14 +894,13 @@ export async function takePictures({ baseUrl, targets, out, root = null, setting
       // it, as a person's click would: for an app whose guards look before
       // the person's profile has come
       const inside = way.inside && target.path !== "/";
-      await opening(inside ? new URL("/", baseUrl).href : opened.url);
+      await opening(inside ? pageHref("/", baseUrl, base) : opened.url);
       const loadedAt = Date.now();
       await settle();
       if (inside) {
         const before = await reading();
-        const to = new URL(opened.url);
-        if (before.path !== (to.pathname.replace(/\/+$/, "") || "/")) {
-          await moveInside(page, to.pathname + to.search);
+        if (before.path !== appPath(opened.url, base)) {
+          await moveInside(page, inPage(opened.url));
           await settle();
           const after = await reading();
           // An app that doesn't move by its address still shows its start
@@ -900,7 +908,7 @@ export async function takePictures({ baseUrl, targets, out, root = null, setting
         }
       }
       // Still here a moment after? A check that ends late may send it on yet
-      if (target.wait !== false) { row.phase("watching for a redirect", "wait"); if (await movesBefore(page, loadedAt + REDIRECT_WAIT_MS)) await settle(); }
+      if (target.wait !== false) { row.phase("watching for a redirect", "wait"); if (await movesBefore(page, loadedAt + REDIRECT_WAIT_MS, base)) await settle(); }
       let { s, sent } = await there();
       const failed = failureOf(s, answered.get(s.path), await probed(notFound));
       // retry: it may pass (as a picture's), so it never takes the place of
@@ -957,8 +965,8 @@ export async function takePictures({ baseUrl, targets, out, root = null, setting
         const context = await newContext(contextOptions(settings)), idle = [];
         await live(guard(context, way));
         const answering = await live(openDemo(context, demo, role, way, { baseUrl, journeys, settings, onDrop: (entry) => watch.blocked.push(entry) }));
-        const tab = async () => idle.pop() ?? (async () => { const page = await live(context.newPage()); return { page, answered: watchAnswers(page, baseUrl), quiet: watchQuiet(page, { ready: true }) }; })();
-        const notFound = (async () => { await slot(); const row = log.row(`${role} · demo login (${way.name}) · the app's not-found screen`); try { const t = await tab(); const probe = await live(notFoundProbe(t.page, baseUrl, t.quiet, row)); idle.push(t); return probe; } finally { row.done(); freeSlot(); } })().catch(() => null);
+        const tab = async () => idle.pop() ?? (async () => { const page = await live(context.newPage()); return { page, answered: watchAnswers(page, baseUrl, base), quiet: watchQuiet(page, { ready: true }) }; })();
+        const notFound = (async () => { await slot(); const row = log.row(`${role} · demo login (${way.name}) · the app's not-found screen`); try { const t = await tab(); const probe = await live(notFoundProbe(t.page, baseUrl, t.quiet, row, base)); idle.push(t); return probe; } finally { row.done(); freeSlot(); } })().catch(() => null);
         return { tab, idle, notFound, close: async () => { await notFound; answering.close(); await shut(context); } };
       })());
       return opened.get(way.name);
@@ -1100,7 +1108,7 @@ export async function takePictures({ baseUrl, targets, out, root = null, setting
     const context = await newContext({ ...(held ? { storageState: held } : {}), ...contextOptions(settings) });
     const idle = [], workers = new Set(), renewals = [];
     let failure = null, allIn = true;
-    const tab = async () => idle.pop() ?? (async () => { const page = await live(context.newPage()); return { page, answered: watchAnswers(page, baseUrl), quiet: watchQuiet(page) }; })();
+    const tab = async () => idle.pop() ?? (async () => { const page = await live(context.newPage()); return { page, answered: watchAnswers(page, baseUrl, base), quiet: watchQuiet(page) }; })();
     try {
       await live(guard(context));
       // A copy of the person's own sign-in: theirs to renew, never ours
@@ -1122,7 +1130,7 @@ export async function takePictures({ baseUrl, targets, out, root = null, setting
         try {
           row.phase("a new tab");
           const first = await tab();
-          const probe = await live(notFoundProbe(first.page, baseUrl, first.quiet, row));
+          const probe = await live(notFoundProbe(first.page, baseUrl, first.quiet, row, base));
           idle.push(first);
           row.done(probe && !probe.unworded ? "it has one" : "it has none of its own");
           return probe;

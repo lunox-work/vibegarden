@@ -23,6 +23,7 @@ import { keptProcess } from "../../src/kept-process.mjs";
 import { pageIn, pagesOf } from "../../src/pages.mjs";
 import { readPictures } from "../../src/pictures.mjs";
 import { freePort } from "../../src/util.mjs";
+import { pageHref } from "../../src/app-base.mjs";
 
 // The made-up token's last part, wherever it is sent
 export const MARK = demoToken({ role: "user" }, null).split(".").at(-1);
@@ -241,7 +242,7 @@ export function devServer({ dir, workspace = dir, scan, answers = null, startMs 
         let warm = null;
         if (next) {
           const w = Date.now(), paths = ["/", ...new Set((scan?.routes ?? []).map((r) => r.path).filter((p) => typeof p === "string" && p !== "/" && !/[:[*]/.test(p)))].slice(0, WARM.pages + 1);
-          for (const path of paths) if (Date.now() - w < WARM.ms) await warmUp(new URL(path, url).href, { ms: Math.min(60000, WARM.ms - (Date.now() - w)) });
+          for (const path of paths) if (Date.now() - w < WARM.ms) await warmUp(pageHref(path, url, scan?.base), { ms: Math.min(60000, WARM.ms - (Date.now() - w)) });
           warm = { ms: Date.now() - w, pages: paths.length };
         }
         return { url, close, said: () => said, ms, warm, stopped: stoppedBy };

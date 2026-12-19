@@ -11,7 +11,10 @@
 //   typeUp(page, url, paths, person, { held })     signing up first
 //   typeMagic(page, url, paths, person, { held, mailbox, origins })  by mail
 //   holds(kind, state)                whether a browser holds kind's session
+// base (an option of each): where the app serves its pages
+// (src/app-base.mjs), its paths opened under it and read back to its own
 import { setTimeout as delay } from "node:timers/promises";
+import { appPath, pageHref } from "../../src/app-base.mjs";
 
 // What a button, a tab or a link that leads to a sign-in says
 export const SIGNIN_WORDS = /\b(?:sign ?in|log ?in|login|signin|get started|iniciar sesi[oó]n|inicia sesi[oó]n|entrar|acceder|anmelden|einloggen|se connecter|connexion|accedi|masuk)\b/i;
@@ -44,12 +47,12 @@ export function signupPaths(read, more = []) {
 
 // The paths of the home page's links (and its buttons' own links) whose
 // words say sign in, or sign up with up
-export async function linksOnHome(page, url, { up = false } = {}) {
-  await page.goto(new URL("/", url).href, { waitUntil: "domcontentloaded", timeout: 30000 }).catch(() => {});
+export async function linksOnHome(page, url, { up = false, base = "" } = {}) {
+  await page.goto(pageHref("/", url, base), { waitUntil: "domcontentloaded", timeout: 30000 }).catch(() => {});
   await page.waitForLoadState("networkidle", { timeout: 8000 }).catch(() => {});
   const origin = new URL(url).origin, words = up ? SIGNUP_WORDS : SIGNIN_WORDS;
   const links = await page.$$eval("a[href]", (as) => as.map((a) => ({ href: a.href, text: `${a.textContent ?? ""} ${a.getAttribute("aria-label") ?? ""}`.trim() }))).catch(() => []);
-  return [...new Set(links.filter((l) => { try { return new URL(l.href).origin === origin && words.test(l.text); } catch { return false; } }).map((l) => new URL(l.href).pathname))].slice(0, 4);
+  return [...new Set(links.filter((l) => { try { return new URL(l.href).origin === origin && words.test(l.text); } catch { return false; } }).map((l) => appPath(l.href, base)))].slice(0, 4);
 }
 
 // Whether a browser's state (Playwright's storageState, IndexedDB with it)
@@ -100,16 +103,16 @@ async function until(held, context, ms) {
   for (let end = Date.now() + ms; Date.now() < end; await delay(500)) if (await held(context)) return true;
   return held(context);
 }
-const go = (page, url, path) => page.goto(new URL(path, url).href, { waitUntil: "domcontentloaded", timeout: 30000 }).catch(() => {});
+const go = (page, url, path, base = "") => page.goto(pageHref(path, url, base), { waitUntil: "domcontentloaded", timeout: 30000 }).catch(() => {});
 
 // Types into the app's own sign-in form, as a person would. Returns the
 // path it signed in at, or null. go: false types into the page as it is
 // (the sign-in window's). first: how long the first page may take to show
 // its form (a dev server compiling it)
-export async function typeIn(page, url, paths, { email, password }, { go: open = true, held = SUPABASE_HELD, first = 20000 } = {}) {
+export async function typeIn(page, url, paths, { email, password }, { go: open = true, held = SUPABASE_HELD, first = 20000, base = "" } = {}) {
   let n = 0;
   for (const path of open ? paths : [null]) {
-    if (open) await go(page, url, path);
+    if (open) await go(page, url, path, base);
     const field = page.locator("input[type=password]:visible");
     if (!await shows(field, n++ === 0 ? first : 8000)) {
       // A form behind a button or a tab that says sign in
@@ -120,9 +123,9 @@ export async function typeIn(page, url, paths, { email, password }, { go: open =
     await user.fill(email).catch(() => {});
     await field.first().fill(password).catch(() => {});
     await field.first().press("Enter").catch(() => {});
-    if (await until(held, page.context(), 4000)) return path ?? new URL(page.url()).pathname;
+    if (await until(held, page.context(), 4000)) return path ?? appPath(page.url(), base);
     await submit(page, field.first(), SIGNIN_WORDS);
-    if (await until(held, page.context(), 12000)) return path ?? new URL(page.url()).pathname;
+    if (await until(held, page.context(), 12000)) return path ?? appPath(page.url(), base);
     return null;
   }
   return null;
@@ -132,9 +135,9 @@ export async function typeIn(page, url, paths, { email, password }, { go: open =
 // password in every password field, a name where it asks for one, and a
 // box to tick where one must be. Returns the path it signed up at, or null.
 // Whether that also signed the person in is held's to say
-export async function typeUp(page, url, paths, { email, password, name = "Corpus Member" }, { held = SUPABASE_HELD } = {}) {
+export async function typeUp(page, url, paths, { email, password, name = "Corpus Member" }, { held = SUPABASE_HELD, base = "" } = {}) {
   for (const path of paths) {
-    await go(page, url, path);
+    await go(page, url, path, base);
     const field = page.locator("input[type=password]:visible");
     if (!await shows(field, 8000) && (!await press(page, SIGNUP_WORDS) || !await shows(field, 6000))) continue;
     // A page with a sign-in and a sign-up side, on its sign-in side
@@ -166,9 +169,9 @@ export async function typeUp(page, url, paths, { email, password, name = "Corpus
 // the link in the mailbox opened in the same page (or the code it sends
 // typed in). origins: where the link may lead (the app's, its sign-in
 // service's). Returns the path it signed in at, or null
-export async function typeMagic(page, url, paths, { email }, { held = SUPABASE_HELD, mailbox, origins = [] } = {}) {
+export async function typeMagic(page, url, paths, { email }, { held = SUPABASE_HELD, mailbox, origins = [], base = "" } = {}) {
   for (const path of paths) {
-    await go(page, url, path);
+    await go(page, url, path, base);
     const user = page.locator("input[type=email]:visible, input[name*=email i]:visible, input[autocomplete=email]:visible, input[placeholder*=mail i]:visible");
     if (!await shows(user, 8000) && (!await press(page, SIGNIN_WORDS) || !await shows(user, 6000))) continue;
     if (await visible(page.locator("input[type=password]:visible"))) continue;
