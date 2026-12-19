@@ -26,8 +26,12 @@ export const reasonKind = (reason) => String(reason).replace(/\/[^\s,;:)]*/g, "<
 
 // results: one record an app (the lines of results.jsonl)
 export function summarise(results) {
-  const cells = {}, reasons = new Map(), controlsFailed = [], runsFailed = [], outcomes = {}, tiers = {};
+  const cells = {}, reasons = new Map(), controlsFailed = [], runsFailed = [], outcomes = {}, tiers = {}, inside = { apps: 0, beside: [] };
   for (const r of results) {
+    // Where the garden ran: inside the dev server (init), or beside it
+    // after the one inside didn't answer (init.fallback)
+    if (r.inside) inside.apps++;
+    if (r.init?.fallback) inside.beside.push(r.id);
     outcomes[r.outcome] = (outcomes[r.outcome] ?? 0) + 1;
     (tiers[r.tier] ??= []).push(r.ms ?? 0);
     const cell = cells[cellName(r)] ??= { apps: 0, users: 0, got: 0, ways: {}, outcomes: {} };
@@ -57,7 +61,7 @@ export function summarise(results) {
     // A reason not on the list first: it is the list's next entry
     reasons: [...reasons.values()].map((r) => ({ reason: r.reason, n: r.n, ids: [...r.ids].sort(), words: [...r.words].sort((a, b) => b[1] - a[1]).slice(0, 3).map(([w]) => w) }))
       .sort((a, b) => (b.reason === "other") - (a.reason === "other") || b.n - a.n || (a.reason < b.reason ? -1 : 1)),
-    controlsFailed, runsFailed,
+    controlsFailed, runsFailed, inside,
   };
 }
 
@@ -85,6 +89,7 @@ export function reportText(summary, { run, against = null, diff = null, score = 
   lines.push(table(["cell", "users", "got in", "by way", "score", "aim", "met"], scoreRows(summary, score).sort((a, b) => gridIndex(a.cell) - gridIndex(b.cell)).map((r) => [r.cell, r.users, r.got, Object.entries(r.ways).map(([w, n]) => `${w} ${n}`).join(", ") || "–", r.score ?? "–", r.aim, r.met === null ? "–" : r.met ? "yes" : "no"])), "");
   const stopped = ["didn't install", "didn't start", "ran out of time"].reduce((n, o) => n + (summary.outcomes[o] ?? 0), 0);
   lines.push(`Apps that ${STOPPED_AIM.label}: ${stopped}${score ? ` (score ${score.stopped})` : ""}; aim ${STOPPED_AIM.most} at most.`, "");
+  if (summary.inside?.apps || summary.inside?.beside.length) lines.push(`The garden inside the app's dev server: ${summary.inside.apps} apps. Beside it, where the one inside didn't answer: ${summary.inside.beside.length}${summary.inside.beside.length ? ` (${summary.inside.beside.join(" ")})` : ""}.`, "");
   if (check) lines.push(check.length ? `**Check failed:** ${check.join("; ")}.` : "Check: the run holds its score.", "");
   lines.push("## Why nothing got in, most frequent first", "");
   const cellText = (t) => String(t).replaceAll("|", "\\|");

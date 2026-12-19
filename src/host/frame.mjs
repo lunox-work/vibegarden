@@ -28,6 +28,7 @@
 import { readFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { createServer, request as httpRequest } from "node:http";
+import { ownServer } from "./ahead.mjs";
 import { forwardUpgrade, isLoopbackAddress, passOn, tiedTo } from "./forward.mjs";
 import { cookieFits, savedOrigin, savedRoles, savedSince, updateSaved } from "../signin.mjs";
 import { collectParts } from "../elements.mjs";
@@ -218,7 +219,9 @@ export function createFrameProxy({ repo, target, sessions = () => savedRoles(rep
   }
 
   function serve() {
-    const server = createServer((req, res) => { handle(req, res).catch(() => { if (!res.headersSent) res.writeHead(500); res.end(); }); });
+    // Its own: a Next dev server's garden answered ahead (ahead.mjs) leaves
+    // it alone, so the app's pages pass through it whole, bubble and all
+    const server = ownServer(createServer((req, res) => { handle(req, res).catch(() => { if (!res.headersSent) res.writeHead(500); res.end(); }); }));
     server.on("upgrade", (req, socket, head) => { upgrade(req, socket, head).catch(() => socket.destroy()); });
     servers.push(server);
     return server;
