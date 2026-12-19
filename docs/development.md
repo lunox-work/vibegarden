@@ -68,7 +68,7 @@ npm test            # everything, including real-browser tests (CI on main, and 
 npm run test:unit   # CLI, scan, routes, engine, graph, journeys and last change (pre-commit)
 node --test test/e2e.test.mjs   # a whole run on a small app, sign-in included (about 25 s)
 npm run test:demo   # demo logins on twenty small apps, one per sign-in service and pattern (needs their packages once, in out/demo/packages)
-node test/demo/database.mjs   # a copy of the app on a database of its own: Next.js with Auth.js and Prisma, and with Better Auth and Drizzle (Next.js and the rest once, some 650 MB, in out/demo/database-packages or VIBEGARDEN_DATABASE_PACKAGES)
+node test/demo/database.mjs   # a copy of the app on a database of its own: Next.js with Auth.js and Prisma, with Better Auth and Drizzle, with Auth.js on Neon's HTTP driver, with Better Auth's organizations on Neon's WebSocket driver, and a Better Auth client whose server is elsewhere, `node test/demo/database.mjs <name>` for one (Next.js and the rest once, some 650 MB, in out/demo/database-packages or VIBEGARDEN_DATABASE_PACKAGES)
 node test/demo/sessions.mjs   # a copy that signs its own sessions: Next.js with Auth.js 5 and 4, iron-session, a jose cookie of its own, and Clerk (their packages once, in out/demo/session-packages/<set> or VIBEGARDEN_SESSION_PACKAGES/<set>)
 npm run test:apps   # the whole run on six apps, then their report (a few minutes); -- spa monorepo for some
 npm run preview     # the sample graph as out/preview/sample.html, for checking by eye the states a real app can't give

@@ -521,11 +521,11 @@ export async function seedOf(ctx, sources = []) {
 
 // Runs the seed in the copy, against its own database, with its made-up
 // settings and its own packages, nothing fetched. Gives what to say, or null
-async function seed(found, { dir, env }) {
+async function seed(found, { dir, env, ms = SEED_MS }) {
   const bin = join(dir, "node_modules", ".bin");
-  const result = await runQuietly("/bin/sh", ["-c", found.command], { cwd: dir, env: { ...env, PATH: `${bin}:${env.PATH ?? process.env.PATH ?? ""}`, npm_config_offline: "true", npm_config_yes: "false", CI: "1", CHECKPOINT_DISABLE: "1", PRISMA_HIDE_UPDATE_MESSAGE: "1" }, timeoutMs: SEED_MS });
+  const result = await runQuietly("/bin/sh", ["-c", found.command], { cwd: dir, env: { ...env, PATH: `${bin}:${env.PATH ?? process.env.PATH ?? ""}`, npm_config_offline: "true", npm_config_yes: "false", CI: "1", CHECKPOINT_DISABLE: "1", PRISMA_HIDE_UPDATE_MESSAGE: "1" }, timeoutMs: ms });
   if (result.code === 0) return null;
-  return `${found.from}: ${result.timedOut ? `took longer than ${SEED_MS / 1000} s` : result.code === null ? "couldn’t start" : `exited with ${result.code}`}`;
+  return `${found.from}: ${result.timedOut ? `took longer than ${ms / 1000} s` : result.code === null ? "couldn’t start" : `exited with ${result.code}`}`;
 }
 
 // The app's own push, from its own packages in the copy: Prisma's or Drizzle's
@@ -552,7 +552,7 @@ async function push(found, { dir, env, url }) {
 // the push runs with too; whos: each journey's made-up person (demoWho)
 // copy: a private copy's own folder, where Neon's stand-in may be put and
 // the app's seed run (never so for the app's own folder)
-export async function makeDatabase({ dir, home, ctx, sources, shapes, journeys, env, secret, found = null, copy = false }) {
+export async function makeDatabase({ dir, home, ctx, sources, shapes, journeys, env, secret, found = null, copy = false, seedMs = SEED_MS }) {
   found ??= await databaseOf(ctx);
   if (!found) return null;
   const whos = journeys.filter((j) => j !== "guest").map((j) => demoWho(j, journeys, shapes));
@@ -599,7 +599,7 @@ export async function makeDatabase({ dir, home, ctx, sources, shapes, journeys, 
     // Its own seed first, where it has one that writes only here; the
     // made-up people then join what it made
     const seeding = copy ? await seedOf(ctx, sources) : { none: null };
-    const seeded = seeding.command ? await seed(seeding, { dir, env: all }) : null;
+    const seeded = seeding.command ? await seed(seeding, { dir, env: all, ms: seedMs }) : null;
     if (seeded) said.push(seeded);
     const made = await furnishRows(driver, { whos, shapes, style });
     said.push(...made.said);
@@ -609,4 +609,4 @@ export async function makeDatabase({ dir, home, ctx, sources, shapes, journeys, 
 }
 
 // Where the copy's database is said to be in the Dev panel and the log
-export const databaseWords = (made) => (made ? `its own ${made.kind === "postgres" ? "Postgres" : "SQLite"} database${made.neon ? ", reached through a stand-in for Neon’s driver" : ""}, tables from its ${made.tables}${made.seed ? `, rows from ${made.seed}` : ""}, ${made.rows} row${made.rows === 1 ? "" : "s"}${made.groups?.length ? ` with the made-up people members of a made-up ${made.groups.join(" and ")}` : ""}${made.sessions ? `, sessions for ${made.sessions}` : ""}${made.said.length ? ` (${made.said.join("; ")})` : ""}` : null);
+export const databaseWords = (made) => (made ? `its own ${made.kind === "postgres" ? "Postgres" : "SQLite"} database${made.neon ? ", reached through a stand-in for Neon’s driver" : ""}, tables from its ${made.tables}${made.seed ? `, rows from ${made.seed}` : ""}, ${made.rows} row${made.rows === 1 ? "" : "s"}${made.groups?.length ? ` with the made-up people members of one ${made.groups.join(" and one ")}` : ""}${made.sessions ? `, sessions for ${made.sessions}` : ""}${made.said.length ? ` (${made.said.join("; ")})` : ""}` : null);

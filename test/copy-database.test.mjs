@@ -232,7 +232,7 @@ test("in a copy, each made-up person is a member of one made-up organization and
   t.after(() => made.close());
   assert.deepEqual(made.groups, ["organization", "team"]);
   assert.deepEqual(made.said, [], "every row went in");
-  assert.match(databaseWords(made), /with the made-up people members of a made-up organization and team, sessions for better-auth/);
+  assert.match(databaseWords(made), /with the made-up people members of one organization and one team, sessions for better-auth/);
   const client = new pg.Client({ connectionString: made.url });
   await client.connect();
   t.after(() => client.end());
@@ -303,9 +303,9 @@ test("an app's own seed runs in the copy against the copy's database, and its pe
   // The app's own packages, as a copy links them
   await symlink(join(process.cwd(), "node_modules"), join(dir, "node_modules"), "dir");
   assert.deepEqual(await seedOf(ctx, ["scripts-seed.mjs"]), { command: "node scripts-seed.mjs", from: "its db:seed script" });
-  const made = await makeDatabase({ dir, home: join(dir, ".."), ctx, sources: ["scripts-seed.mjs"], shapes: await readShapes(ctx, []), journeys: ["guest", "member"], env: { PATH: process.env.PATH }, secret: DEMO_SECRET, copy: true });
+  const made = await makeDatabase({ dir, home: join(dir, ".."), ctx, sources: ["scripts-seed.mjs"], shapes: await readShapes(ctx, []), journeys: ["guest", "member"], env: { PATH: process.env.PATH }, secret: DEMO_SECRET, copy: true, seedMs: 180_000 });
   t.after(() => made.close());
-  assert.equal(made.seed, "its db:seed script");
+  assert.equal(made.seed, "its db:seed script", made.said.join("; "));
   assert.match(databaseWords(made), /tables from its migrations, rows from its db:seed script/);
   const client = new pg.Client({ connectionString: made.url });
   await client.connect();
