@@ -1740,6 +1740,7 @@ test("this browser's own sign-in is handed over with no click for a journey that
     const r = route.request(), url = new URL(r.url());
     if (url.pathname === "/vibegarden/") return route.fulfill({ contentType: "text/html; charset=utf-8", body: renderHtml(waiting, { testHooks: true, live }) });
     if (!url.pathname.startsWith("/vibegarden/signin/")) return route.fulfill({ status: 404, body: "" });
+    if (url.pathname === "/vibegarden/signin/heard") return route.fulfill({ status: 204, body: "" });
     const action = url.pathname.split("/").pop();
     asked.push({ action, token: r.headers()["x-vibegarden-take"], type: r.headers()["content-type"], body: JSON.parse(r.postData()) });
     await route.fulfill({ contentType: "application/json", body: JSON.stringify(action === "take" ? { ok: true, took: false, who: "member" } : { ok: true }) });
@@ -1817,6 +1818,8 @@ test("a second account's tape offers this browser's sign-in by name and a sign-i
   await page.route("http://garden.test/**", async (route) => {
     const r = route.request(), url = new URL(r.url());
     if (url.pathname === "/vibegarden/") return route.fulfill({ contentType: "text/html; charset=utf-8", body: renderHtml(two, { testHooks: true, live }) });
+    // The page asks heard every few seconds, with nothing in it: no offer
+    if (url.pathname === "/vibegarden/signin/heard") return route.fulfill({ status: 204, body: "" });
     if (url.pathname.startsWith("/vibegarden/signin/")) { asked.push(JSON.parse(r.postData())); return route.fulfill({ contentType: "application/json", body: JSON.stringify({ ok: true, took: false, who: "admin" }) }); }
     if (url.pathname.startsWith("/vibegarden/mend/")) { windows.push(JSON.parse(r.postData())); return route.fulfill({ status: 202, contentType: "application/json", body: '{"ok":true}' }); }
     return route.fulfill({ status: 404, body: "" });
@@ -1864,6 +1867,8 @@ test("Sign in opens the app's own sign-in in a sheet over the garden: taken once
   await page.context().route("http://garden.test/**", async (route) => {
     const r = route.request(), url = new URL(r.url());
     if (url.pathname === "/vibegarden/") return route.fulfill({ contentType: "text/html; charset=utf-8", body: renderHtml(waiting, { testHooks: true, live }) });
+    // The page asks heard every few seconds, with nothing in it: no offer
+    if (url.pathname === "/vibegarden/signin/heard") return route.fulfill({ status: 204, body: "" });
     if (url.pathname.startsWith("/vibegarden/signin/")) { asked.push(JSON.parse(r.postData())); return route.fulfill({ contentType: "application/json", body: JSON.stringify({ ok: true, took: signedIn, who: "member" }) }); }
     if (url.pathname.startsWith("/vibegarden/mend/")) { windows.push(JSON.parse(r.postData())); return route.fulfill({ status: 202, contentType: "application/json", body: '{"ok":true}' }); }
     // The app: a visitor is sent to sign in, and back once signed in
