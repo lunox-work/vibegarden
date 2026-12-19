@@ -146,6 +146,10 @@ async function installAndOpen(entry, { first, t, record, dir, appDir, relaxed, h
     record.start = { ...record.start, database: { dropped: own.dropped, script: own.script, said: made.said } };
     say(`${entry.id}: its dev script starts a database (${own.dropped.join(", ")}): ${made.env ? "one of the copy's kind in its place" : made.said}`);
   }
+  // Next's own folder from an earlier run, which git leaves: its compiler's
+  // cache names the files where that run found them (another checkout's
+  // out/corpus), and fails on them here
+  await rm(join(appDir, ".next"), { recursive: true, force: true }).catch(() => {});
   const prepared = init && tier === 1 ? await initClone(dir, appDir) : null;
   if (prepared) record.init = { changed: prepared.changed, ms: prepared.ms, ...(prepared.said ? { said: prepared.said, reason: "no-init" } : {}) };
   if (prepared?.changed.length) {
