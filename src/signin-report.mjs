@@ -13,7 +13,7 @@
 // docs/specs/2026-12-18-sign-in-that-holds-design.md (B)
 import { appendFile, chmod, mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { needsSignin, pictureKey, sketchKey, stoppedAtSignin } from "./pictures.mjs";
+import { needsSignin, pictureKey, sketchKey, stoppedAtSignin, visitorSaw } from "./pictures.mjs";
 import { roleUser } from "./journeys.mjs";
 import { pagesOf as pagesIn } from "./pages.mjs";
 import { reasonFor } from "./signin-reasons.mjs";
@@ -173,7 +173,10 @@ export function followSaved(log, { busy = () => false } = {}) {
     const { state, opened, of } = role.demo, answer = `${state} ${opened} ${of}`;
     if (demos.get(role.name) === answer) return;
     demos.set(role.name, answer);
-    const made = [...pictures.values()].filter((p) => p.role === role.name && p.status === "sketch"), by = new Map();
+    // Counted over the pages role.demo counts (demoOf in src/pictures.mjs):
+    // those a visitor can't open, never the sign-in page. Every sketch of
+    // the journey made it "opened 19 of 2"
+    const made = [...pictures.values()].filter((p) => p.role === role.name && p.status === "sketch" && !SIGNIN_PATH.test(p.path) && !visitorSaw(pictures, p.path)), by = new Map();
     for (const p of made.filter((p) => p.screenshot)) { const way = p.copy ? "copy" : p.way ?? "demo"; by.set(way, [...(by.get(way) ?? []), p]); }
     for (const [way, pages] of by) log.note(role.name, way, "demo", `opened ${pages.length} of ${of} pages`, null, pages.map((p) => ({ path: p.path, why: null })));
     const not = made.filter((p) => !p.screenshot);

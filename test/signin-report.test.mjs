@@ -270,6 +270,22 @@ test("a demo login goes into the file once its pictures are in, by the way that 
   assert.equal(log.view().tries.some((x) => x.who === "admin" && x.way !== "saved"), false);
 });
 
+test("a demo login's line counts the pages it is judged by, as its tape does: never 19 of 2", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "vibegarden-signin-demo-count-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const file = join(dir, SIGNIN_LOG), log = createSigninLog({ file });
+  const follow = followSaved(log);
+  // The tape's count (demoOf): the two pages a visitor can't open
+  const member = role("member", { signin: "none", demo: { state: "ready", opened: 1, of: 2 } });
+  const sketch = (path, more = {}) => [`sketch member ${path}`, { role: "member", path, status: "sketch", way: "answers", screenshot: `shots${path}.jpg`, ...more }];
+  const seen = (path) => [`guest ${path}`, { role: "guest", path, status: "captured" }];
+  const pictures = new Map([seen("/"), seen("/pricing"), seen("/blog"), sketch("/"), sketch("/pricing"), sketch("/blog"), sketch("/login"), sketch("/dashboard"), sketch("/settings", { screenshot: undefined, reason: "Went to /login instead" })]);
+  follow({ roles: [role("guest"), member], nodes: [] }, pictures);
+  await log.settled();
+  const lines = (await readFile(file, "utf8")).split("\n").filter(Boolean).map((l) => JSON.parse(l)).filter((x) => x.who === "member" && x.way !== "saved");
+  assert.deepEqual(lines.map((x) => [x.way, x.outcome, x.pages.map((p) => p.path)]), [["answers", "opened 1 of 2 pages", ["/dashboard"]]]);
+});
+
 test("writing the file costs little: 2,000 finished tries", { skip: !process.env.VIBEGARDEN_TIMING }, async (t) => {
   const dir = await mkdtemp(join(tmpdir(), "vibegarden-signin-cost-"));
   t.after(() => rm(dir, { recursive: true, force: true }));

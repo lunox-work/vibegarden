@@ -463,7 +463,7 @@ export const needsSignin = (role) => role?.signin === "none" || role?.signin ===
 
 // Whether a visitor's browser opened a page and saw more there than a way
 // to sign in
-const visitorSaw = (pictures, path) => { const p = pictures?.get(pictureKey("guest", path)); return p?.status === "captured" && !p.asks && !p.waiting; };
+export const visitorSaw = (pictures, path) => { const p = pictures?.get(pictureKey("guest", path)); return p?.status === "captured" && !p.asks && !p.waiting; };
 // The pages that showed a visitor the same sign-in form as the page just
 // pictured, at addresses of their own: the app's door, which stands in front
 // of them all. Keys of the pictures (pictureKey), none while there is one
@@ -494,7 +494,15 @@ export const keptFrom = (pictures) => [...(pictures?.values() ?? [])].filter((p)
 // address to open. seen: the screen a visitor was shown at each of them,
 // where the pictures kept it ({ [path]: key }): one a sign-in shows too
 // opened nothing (opensWith in src/signin.mjs).
-// Spec: docs/specs/2026-12-14-fewer-clicks-design.md
+// A visitor sent to a page that itself asks to sign in (/dashboard to
+// /401, which says "please log in") was stopped too, though the words
+// where it landed only said so by the wider rule (stoppedOn): it is one of
+// the pages, and kept. A page named for an error (/401, /unauthorized)
+// asks everyone, signed in or not, so it judges nothing a sign-in holds:
+// it comes last, after every page a visitor was stopped at or sent from.
+// Spec: docs/specs/2026-12-14-fewer-clicks-design.md,
+// docs/specs/2026-12-18-sign-in-that-holds-design.md (F6)
+export const ERROR_PAGE = /(?:^|\/)(?:40[13]|error|unauthori[sz]ed|forbidden|denied|access-denied|not-?authori[sz]ed|no-?access)(?:\/|$)/i;
 export function borrowAim(graph, pictures, who = null) {
   const accounts = (graph?.roles ?? []).filter((r) => r.kind !== "context" && r.name !== "guest");
   const first = accounts[0], role = who ? accounts.find((r) => r.name === who) : first;
@@ -503,8 +511,11 @@ export function borrowAim(graph, pictures, who = null) {
   const byDepth = (a, b) => deep(a) - deep(b) || (a < b ? -1 : 1);
   const open = (path) => !/[:*[]/.test(path) && !SIGNIN_PATH.test(path);
   const all = [...(pictures?.values() ?? [])];
+  // Sent to a page whose own picture asks a visitor to sign in
+  const sentToStop = (p) => p.role === "guest" && p.status === "redirected" && !!p.landed && !stoppedAtSignin(p) && open(p.path) && stoppedAtSignin(pictures?.get(pictureKey("guest", p.landed)));
+  const sent = all.filter(sentToStop).map((p) => p.path);
   let paths;
-  if (role === first) paths = all.filter((p) => p.role === "guest" && stoppedAtSignin(p) && open(p.path)).map((p) => p.path).sort(byDepth);
+  if (role === first) paths = [...all.filter((p) => p.role === "guest" && stoppedAtSignin(p) && open(p.path)).map((p) => p.path), ...sent].sort((a, b) => ERROR_PAGE.test(a) - ERROR_PAGE.test(b) || byDepth(a, b));
   else {
     const pathsOf = (name) => pagesOf(graph, name).map((n) => n.path);
     const firsts = new Set(pathsOf(first.name)), own = pathsOf(role.name).filter(open).sort(byDepth);
@@ -516,7 +527,7 @@ export function borrowAim(graph, pictures, who = null) {
   if (!paths.length) return null;
   const judged = paths.slice(0, 4), seen = {};
   for (const path of judged) { const screen = pictures?.get(pictureKey("guest", path))?.screen; if (screen) seen[path] = screen; }
-  return { who: role.name, paths: judged, kept: keptFrom(pictures), seen };
+  return { who: role.name, paths: judged, kept: [...new Set([...keptFrom(pictures), ...sent])].sort(), seen };
 }
 
 // A page someone else's: a signed-in account whose sign-in gets in was sent
@@ -767,9 +778,12 @@ export async function takePictures({ baseUrl, targets, out, root = null, setting
         if (await movesBefore(page, loadedAt + REDIRECT_WAIT_MS)) { row.note("it moved"); await settle(); }
       }
       // A signed-in user's page still waiting: a while longer, to see the
-      // page or where the app sends it
-      if (role !== "guest") {
-        const waits = async () => { const now = await snapshot(page).catch(() => null); return !!now && !elsewhere(now.url, baseUrl) && stillWaiting(await look(page, now)); };
+      // page or where the app sends it. A visitor's too while it says only
+      // that it is loading (a spinner while the app checks the session,
+      // then sent to sign in): else it is no page a visitor was stopped
+      // at, and a sign-in has nothing to be judged by there (F6)
+      {
+        const waits = async () => { const now = await snapshot(page).catch(() => null); if (!now || elsewhere(now.url, baseUrl)) return false; const screen = await look(page, now); return role === "guest" ? screen.waiting : stillWaiting(screen); };
         if (await waits()) {
           row.phase("waiting for the page", "wait", `still waiting when it went quiet: watched ${SESSION_WAIT_MS / 1000} s more`);
           for (const end = Date.now() + SESSION_WAIT_MS; Date.now() < end && await waits();) await delay(400);

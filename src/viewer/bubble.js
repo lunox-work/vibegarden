@@ -173,9 +173,9 @@ h2{margin:0 6px 2px;font-weight:400;font-size:19px;line-height:1.2}
   // borrow.js): this script runs on the app's pages, apart from the viewer.
   // Its three are src/signin-words.mjs's too, held to them by a unit check
   function handOver(base) {
-    const SESSION_NAME = /auth|session|token|sign|login|user|account|cred|jwt|sb-|supabase|firebase|clerk/i;
+    const SESSION_NAME = /auth|session|token|sign|login|user|account|cred|jwt|sb-|supabase|firebase|clerk|sessid|(?:^|[^a-z])(?:sid|sess)(?:[^a-z]|$)/i;
     const NOT_SESSION = /verifier|nonce|(?:^|[-_.])state$/i;
-    const SESSION_VALUE = /^ey[\w-]+\.[\w-]+\.|"(?:access|refresh|id)_token"/;
+    const SESSION_VALUE = /(?:^|[^\w-])ey[\w-]{8,}\.[\w-]{8,}\.|\\?"(?:(?:access|refresh|id|auth|session|bearer)_?)?(?:token|jwt)\\?"\s*:\s*\\?"[^"\\]{16,}/i;
     const named = (name, value = "") => !NOT_SESSION.test(name) && (SESSION_NAME.test(name) || SESSION_VALUE.test(value));
     const kept = () => {
       const storage = {};
@@ -219,7 +219,7 @@ h2{margin:0 6px 2px;font-weight:400;font-size:19px;line-height:1.2}
     // The part of it a sign-in is made of: when it changes, in this tab or
     // another, the garden hears of it
     const print = async () => { const { storage, seen } = kept(); return JSON.stringify([Object.entries(storage).filter(([k, v]) => named(k, v)).sort(), seen.filter((n) => named(n)).sort(), await dbs()]); };
-    let busy = false, queued = false, waits = 0, waiting = null, at = 0, last = null;
+    let busy = false, queued = false, waits = 0, waiting = null, at = 0, last = null, lates = 0;
     print().then((p) => { last ??= p; });
     // Whether this browser held a sign-in at each journey's last offer: one
     // that did and holds none now was signed out here (ended)
@@ -230,7 +230,11 @@ h2{margin:0 6px 2px;font-weight:400;font-size:19px;line-height:1.2}
         const ended = held.get(who ?? "") === true && !holds;
         held.set(who ?? "", holds);
         const r = await fetch(new URL(take.url + "take", location.origin), { method: "POST", headers: { "content-type": "application/json", [take.header]: take.token }, body: JSON.stringify({ ...now, ...(found.length ? { indexedDB: found } : {}), ...(who ? { who } : {}), ...(ended ? { ended: true } : {}) }) });
-        return r.status === 409 ? "busy" : r.ok;
+        if (r.status === 409) return "busy";
+        // Its check took too long (a slow app, a busy machine) and found
+        // out nothing: asked again as a busy one is, a few times at most
+        const body = await r.json().catch(() => null);
+        return body?.retry && lates++ < 3 ? "busy" : r.ok;
       } catch { return false; }
     }
     // Asks the garden whether it wants a sign-in, and hands this one over.
