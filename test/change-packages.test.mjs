@@ -9,7 +9,7 @@ import { EventEmitter } from "node:events";
 import { mkdir, readFile, readdir, rm, stat, utimes, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
-import { LOOSE_PACKAGES, createPackages, lastWords, samePackages, workspaceFolders } from "../src/change-packages.mjs";
+import { LOOSE_PACKAGES, createPackages, lastWords, nearPackages, samePackages, satisfies, workspaceFolders } from "../src/change-packages.mjs";
 import { putFiles, tempFolder } from "./fixtures/folder.mjs";
 
 const FAILED = "This version’s packages couldn’t be installed.";
@@ -81,6 +81,33 @@ test("a version is compared with the lockfile HEAD has, so what isn't committed 
   assert.equal(await samePackages(now, then), false, "a package of its own added since is another set");
   const bumped = await tempFolder(t, "packages-bumped", { "package.json": { dependencies: { left: "2" }, devDependencies: { added: "1" } }, "package-lock.json": "{\"at\":4}" });
   assert.equal(await samePackages(now, bumped), false, "nor another range");
+});
+
+test("a version is in a range as package.json writes one, and a prerelease or a range of another kind only where named exactly", () => {
+  const cases = [
+    ["1.2.5", "^1.2.3", true], ["2.0.0", "^1.2.3", false], ["0.2.5", "^0.2.3", true], ["0.3.0", "^0.2.3", false], ["0.0.4", "^0.0.3", false],
+    ["1.2.9", "~1.2.3", true], ["1.3.0", "~1.2.3", false], ["1.9.0", "~1", true], ["1.2.3", "1.2.3", true], ["1.2.4", "=1.2.3", false],
+    ["1.5.0", "1.x", true], ["2.0.0", "1.x", false], ["3.1.0", ">=2 <4", true], ["4.0.0", ">= 2 < 4", false], ["1.4.9", "1.0.0 - 1.4", true],
+    ["1.5.0", "1.0.0 - 1.4", false], ["5.0.0", "^4 || ^5", true], ["1.0.0", "*", true], ["1.0.0", "", true], ["1.2.0", "<=1.2", true], ["1.3.0", "<=1.2", false],
+    ["1.3.0", ">1.2", true], ["1.2.9", ">1.2", false], ["1.0.0-beta.1", "^1.0.0", false], ["1.0.0-beta.1", "1.0.0-beta.1", true],
+    ["1.0.0", "npm:other@1", false], ["1.0.0", "workspace:*", false], ["1.0.0", "github:a/b", false], ["1.0.0", "latest", true],
+  ];
+  assert.deepEqual(cases.filter(([version, range, ok]) => satisfies(version, range) !== ok), []);
+});
+
+test("a version runs on the packages installed here where every one it asks for is in its range, with the same overrides", async (t) => {
+  const now = await tempFolder(t, "near-now", {
+    "package.json": { dependencies: { left: "^1.4.0" }, devDependencies: { tool: "^2.1.0" } },
+    "node_modules/left/package.json": { version: "1.4.2" }, "node_modules/tool/package.json": { version: "2.3.0" }, "node_modules/@scope/kit/package.json": { version: "3.0.1" },
+  });
+  const then = (pkg) => tempFolder(t, "near-then", { "package.json": pkg, "pnpm-lock.yaml": "old" });
+  assert.equal(await nearPackages(now, await then({ dependencies: { left: "^1.2.0" }, devDependencies: { tool: "~2.3.0" } })), true, "older ranges the installed versions are in");
+  assert.equal(await nearPackages(now, await then({ dependencies: { left: "^1.2.0", "@scope/kit": "^3" } })), true, "a scoped one");
+  assert.equal(await nearPackages(now, await then({ dependencies: { left: "^1.5.0" } })), false, "one installed below its range");
+  assert.equal(await nearPackages(now, await then({ dependencies: { left: "^0.9.0" } })), false, "another major");
+  assert.equal(await nearPackages(now, await then({ dependencies: { gone: "^1.0.0" } })), false, "one not installed here");
+  assert.equal(await nearPackages(now, await then({ dependencies: { left: "^1.2.0" }, overrides: { left: "1.2.0" } })), false, "other overrides");
+  assert.equal(await nearPackages(now, await then({ dependencies: { left: "^1.2.0" }, peerDependencies: { absent: "^1" } })), true, "a peer is the host's to bring");
 });
 
 test("what a manager said last of a failure, without its log's path or a registry's credentials", () => {

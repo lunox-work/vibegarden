@@ -9,7 +9,8 @@ import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
 import { blobHash, readBlob } from "./archive.mjs";
 import { NO_DEV, OTHER_PACKAGES, devOf } from "./change-fit.mjs";
-import { samePackages } from "./change-packages.mjs";
+import { nearestModules, nearPackages, samePackages } from "./change-packages.mjs";
+export { nearestModules };
 import { linkedArgs } from "./demo/copy.mjs";
 import { packageManager } from "./init.mjs";
 import { keptProcess } from "./kept-process.mjs";
@@ -50,6 +51,17 @@ async function addWorktree(repo, copy, rev) {
   }
 }
 
+const packageFile = (path) => PACKAGE_FILES.has(path.split("/").pop()) || path.split("/").includes("patches");
+// Whether a file that says what is installed differs between a change's two
+// versions. Where it doesn't, each may run on the packages installed here
+// where they are near enough (near: linkDependencies, nearPackages)
+export async function packagesChanged(repo, before, after) {
+  const laid = [...Object.keys(before.files ?? {}), ...Object.keys(after.files ?? {})];
+  if (laid.some(packageFile)) return true;
+  if (before.rev === after.rev) return false;
+  const changed = await git(repo, "diff", "--name-only", "--no-renames", before.rev, after.rev).then(({ stdout }) => stdout.split("\n").filter(Boolean), () => null);
+  return !changed || changed.some(packageFile);
+}
 export async function comparisonVersions(repo, recipe) {
   if (recipe?.commit && hash.test(recipe.commit)) {
     // The history read it with the commit (changes.mjs): no git call for it
@@ -94,29 +106,20 @@ async function overlay(path, files, archive) {
 }
 
 const read = (file) => readFile(file).catch(() => null);
-// The node_modules a folder's code resolves from: its own, else the nearest
-// above it, as Node looks. A builder's sandbox can keep the packages outside
-// the project (Lovable: /node_modules above /dev-server), and a copy of a
-// version elsewhere would find none. A node_modules with nothing but
-// dot-folders (Vite's .vite cache, made in the project all the same) holds
-// no packages and is passed over
-export async function nearestModules(dir) {
-  for (let at = resolve(dir); ; at = dirname(at)) {
-    const modules = join(at, "node_modules");
-    const entries = await readdir(modules).catch(() => null);
-    if (entries?.some((name) => !name.startsWith("."))) return modules;
-    if (dirname(at) === at) return join(resolve(dir), "node_modules");
-  }
-}
 // The packages installed now, or, where this version had others, its own
 // (change-packages.mjs) when they may be installed. held: what to release.
-// Gives whether any of its own came from its package.json and not from its
-// lockfile to the letter (loose): the page says so of what it shows
-async function linkDependencies({ repo, copy, app, packages, held, signal, quiet, prepared }) {
-  let loose = false;
+// mayNear: a version whose change left its packages alone (comparisonVersions)
+// runs on those installed here where they are in every range it asks for
+// (nearPackages). Gives whether any came from its package.json and not from
+// its lockfile to the letter, or are those here in its ranges (loose): the
+// page says so of what it shows; and whether any are those here (near)
+async function linkDependencies({ repo, copy, app, packages, held, signal, quiet, prepared, mayNear = false }) {
+  let loose = false, near = false;
   for (const folder of new Set(["", app ?? ""])) {
     let from = await nearestModules(join(repo, folder));
-    if (!await samePackages(join(repo, folder), join(copy, folder))) {
+    const same = await samePackages(join(repo, folder), join(copy, folder));
+    if (!same && mayNear && await nearPackages(join(repo, folder), join(copy, folder))) loose = near = true;
+    else if (!same) {
       if (!packages) throw new Error(OTHER_PACKAGES);
       const taken = await packages.take(join(copy, folder), { signal, quiet });
       held.push(taken.release);
@@ -133,7 +136,7 @@ async function linkDependencies({ repo, copy, app, packages, held, signal, quiet
     }
     await prepared?.lay(join(copy, folder), modules);
   }
-  return loose;
+  return { loose, near };
 }
 
 // What a dev server prepares at its first start, kept for the next version in
@@ -332,7 +335,7 @@ export async function withChangeCopy({ repo, app, out, version, signal, quiet = 
         const framework = devOf(pkg);
         if (!framework) throw new Error(NO_DEV);
         row.phase(packages ? "its packages" : "linking the packages");
-        const loose = await linkDependencies({ repo, copy, app, packages, held, signal, quiet, prepared });
+        const { loose } = await linkDependencies({ repo, copy, app, packages, held, signal, quiet, prepared, mayNear: !!version.near });
         if (framework === "next") await prepared?.layBuilt(dir);
         await linkEnv(repo, copy, app);
         const manager = await packageManager(dir), more = await linkedArgs(dir, framework);
@@ -471,10 +474,14 @@ export function createWarmCopies({ repo, app = null, out, packages = null, lanes
     const pkg = await shown(version.rev, join(app ?? "", "package.json")).then((bytes) => JSON.parse(String(bytes)), () => null);
     return devOf(pkg) === "vite";
   }
-  // Whether a copy's packages are the version's own
+  // Whether a copy's packages are the version's own; or, in one running on
+  // those installed here (near), whether they are near enough for it too
   async function suits(lane, version) {
     if (!lane.copy) return false;
-    for (const folder of folders) if (!await samePackages(join(lane.copy, folder), at(version.rev)(folder))) return false;
+    for (const folder of folders) {
+      const then = at(version.rev)(folder);
+      if (lane.near ? !await samePackages(join(repo, folder), then) && !(version.near && await nearPackages(join(repo, folder), then)) : !await samePackages(join(lane.copy, folder), then)) return false;
+    }
     return true;
   }
   // The copy to use: one at this version, else a free one with its packages,
@@ -496,7 +503,7 @@ export function createWarmCopies({ repo, app = null, out, packages = null, lanes
         await drop(idle[0]);
       }
       if (all.length < most) {
-        const fresh = { id: made++, busy: true, broken: false, used: Date.now(), rev: null, files: {}, server: null, copy: null, scratch: null, url: null, dir: null, idle: null, held: [], loose: false };
+        const fresh = { id: made++, busy: true, broken: false, used: Date.now(), rev: null, files: {}, server: null, copy: null, scratch: null, url: null, dir: null, idle: null, held: [], loose: false, near: false };
         all.push(fresh);
         return fresh;
       }
@@ -582,7 +589,7 @@ export function createWarmCopies({ repo, app = null, out, packages = null, lanes
     lane.dir = join(lane.copy, app ?? "");
     if (await realpath(lane.dir).catch(() => null) !== lane.dir) throw NOT_WARM;
     row.phase(packages ? "its packages" : "linking the packages");
-    lane.loose = await linkDependencies({ repo, copy: lane.copy, app, packages, held: lane.held, signal, quiet, prepared: null });
+    ({ loose: lane.loose, near: lane.near } = await linkDependencies({ repo, copy: lane.copy, app, packages, held: lane.held, signal, quiet, prepared: null, mayNear: !!version.near }));
     await linkEnv(repo, lane.copy, app);
     [lane.rev, lane.files] = [version.rev, version.files ?? {}];
     await start(lane, signal, row, first);
@@ -667,7 +674,7 @@ export function createWarmCopies({ repo, app = null, out, packages = null, lanes
       if (!packages || closed || !version?.rev) return null;
       let manager = null;
       for (const folder of folders) {
-        if (await samePackages(join(repo, folder), at(version.rev)(folder))) continue;
+        if (await samePackages(join(repo, folder), at(version.rev)(folder)) || (version.near && await nearPackages(join(repo, folder), at(version.rev)(folder)))) continue;
         const root = join(out, "worktrees");
         await mkdir(root, { recursive: true });
         const scratch = await mkdtemp(join(root, `warm-${process.pid}-ahead-`));

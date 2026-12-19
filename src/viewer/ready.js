@@ -112,12 +112,14 @@ function changedPageState(c, path) {
 // Where the host has one journey's page of a change: what it found. One it
 // hasn't settled is on its way while the host still means to look at the
 // change, and has nothing to show once it has looked (it left the page out).
-// Where the host compares nothing beforehand (asOpened) it is a button, and
-// is compared as it is opened
+// Where the host compares nothing beforehand (asOpened), or left the page for
+// later once another of the change showed something (later), it is a
+// button, and is compared as it is opened
 function comparedState(c, who, path) {
   if (wholeWhy(c)) return "none";
   const at = compared.pages[c.id]?.[who]?.[path];
   if (at) return at === "none" || ALIKE.includes(at) ? at : "open";
+  if (compared.later?.[c.id]?.[who]?.includes(path)) return "open";
   if (compared.planned?.includes(c.id)) return "coming";
   return compared.asOpened ? "open" : "unseen";
 }

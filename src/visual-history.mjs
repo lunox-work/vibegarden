@@ -40,7 +40,7 @@ import { changesBetween, inOneLine } from "./change-match.mjs";
 import { createPackages } from "./change-packages.mjs";
 import { createRules } from "./change-code.mjs";
 import { pinsOf } from "./change-pins.mjs";
-import { NOT_WARM, clearPrepared, comparisonVersions, createWarmCopies, setupPrint, sweepCopies, withChangeCopy } from "./change-copy.mjs";
+import { NOT_WARM, clearPrepared, comparisonVersions, createWarmCopies, packagesChanged, setupPrint, sweepCopies, withChangeCopy } from "./change-copy.mjs";
 import { createVersionFiles } from "./change-files.mjs";
 import { createFit } from "./change-fit.mjs";
 import { createOutside } from "./change-outside.mjs";
@@ -67,6 +67,9 @@ export const LATE_RUN = 3;
 // And how many pages of each that no tree has today (removed since, or never
 // reachable): a version that named dozens would take the whole deadline
 export const ASIDE = 4;
+// Compared beforehand, a change's pages this many at a time: once one shows
+// something, the rest are compared when they are opened
+export const FIRST_PAGES = 4;
 // From the request for a comparison to its answer: looking the change up, its
 // versions, an install, opening both sides
 export const COMPARE_MS = 90000;
@@ -246,8 +249,10 @@ export function createVisualHistory({ copiesAhead = () => null, history, soFar =
   // sentence for all but "done".
   // words: what differs on those ready, for the list: change → { lines: each
   // container's as { name, text }, once, at: journey → path → which of them }.
-  // rules: change → its rules, each with the pages it is on
-  let settled = {}, why = {}, whole = {}, ahead = {}, words = {}, rules = {}, saidText = "";
+  // rules: change → its rules, each with the pages it is on.
+  // later: change → journey → the pages not compared beforehand, another of
+  // its pages having shown something: compared when they are opened
+  let settled = {}, why = {}, whole = {}, ahead = {}, words = {}, rules = {}, later = {}, saidText = "";
   // The journeys compared as Visitor on the pages Visitor has (likeVisitor)
   let asVisitor = [];
 
@@ -257,24 +262,27 @@ export function createVisualHistory({ copiesAhead = () => null, history, soFar =
   };
   let prepared = null;
   // Whether each version looked at can be opened here, and with what (change-fit.mjs)
-  const fits = new Map(), fitOf = (version) => fits.get(`${setup} ${version.key}`);
+  const fits = new Map(), fitKey = (now, version) => `${now} ${version.key}${version.near ? " near" : ""}`, fitOf = (version) => fits.get(fitKey(setup, version));
   const unfitOf = (version) => version.reason ?? fitOf(version)?.reason ?? null, installs = (version) => !!fitOf(version)?.installs;
   async function judge(jobs) {
     const left = new Map();
-    for (const { versions } of jobs) for (const version of versions) if (version.key && !fitOf(version)) left.set(version.key, version);
+    for (const { versions } of jobs) for (const version of versions) if (version.key && !fitOf(version)) left.set(fitKey(setup, version), version);
     const queue = [...left.values()], now = setup;
-    await Promise.all(Array.from({ length: 8 }, async () => { for (let version; (version = queue.shift());) fits.set(`${now} ${version.key}`, await fit(version, now)); }));
+    await Promise.all(Array.from({ length: 8 }, async () => { for (let version; (version = queue.shift());) fits.set(fitKey(now, version), await fit(version, now)); }));
   }
   const prepare = () => (prepared ??= Promise.all([store.load(), sweepCopies(repo, out)]));
 
   // ---- What a comparison is made of ----
-  // A version by what is in it, the same for two changes that share it
+  // A version by what is in it, the same for two changes that share it.
+  // near: the change left its packages alone, so each side may run on those
+  // installed here where they are near enough (change-copy.mjs)
   const versionOf = new Map();
   async function versionsOf(recipe) {
     const key = JSON.stringify(recipe ?? null);
     if (!versionOf.has(key)) {
       const { before, after } = await comparisonVersions(repo, recipe);
-      versionOf.set(key, [before, after].map((v) => (v.reason ? v : { ...v, key: digest([v.rev, Object.entries(v.files ?? {}).sort(([a], [b]) => (a < b ? -1 : 1))]) })));
+      const near = !before.reason && !after.reason && !await packagesChanged(repo, before, after);
+      versionOf.set(key, [before, after].map((v) => (v.reason ? v : { ...v, ...(near ? { near } : {}), key: digest([v.rev, Object.entries(v.files ?? {}).sort(([a], [b]) => (a < b ? -1 : 1))]) })));
     }
     return versionOf.get(key);
   }
@@ -666,7 +674,7 @@ export function createVisualHistory({ copiesAhead = () => null, history, soFar =
   // Every open page hears of it, once
   let going = false;
   function say() {
-    const text = JSON.stringify([going, [...planned], elsewhere || byHand || !!slow, settled, why, whole, ahead, words, rules, asVisitor]);
+    const text = JSON.stringify([going, [...planned], elsewhere || byHand || !!slow, settled, why, whole, ahead, words, rules, later, asVisitor]);
     if (text === saidText) return;
     saidText = text;
     push();
@@ -726,12 +734,33 @@ export function createVisualHistory({ copiesAhead = () => null, history, soFar =
       for (const job of jobs) tried.add(triedKey(job));
       pages = jobs.length;
       if (pages) {
+        // Those likeliest to show something first: a rule's, then the one
+        // with the most of the change's files. Once one of the first few
+        // shows something the change is listed, and the rest are compared
+        // when they are opened (comparisons.later). One with no address
+        // starts nothing, and is said at once
+        const weight = (job) => (job.lost ? 1e6 : 0) + (job.rules.length ? 1000 : 0) + (entry.byPage?.[job.path]?.length ?? 0);
+        jobs.sort((a, b) => weight(b) - weight(a) || (a.path < b.path ? -1 : 1));
+        const first = jobs.filter((job) => job.lost).length + FIRST_PAGES;
         let left = 0, late = null;
-        for (const [i, found] of (await open(jobs, { stop, installs, apace: true })).entries()) {
-          // Left for its packages: not tried yet, so the round with installs takes it
-          if (!found) { left++; tried.delete(triedKey(jobs[i])); continue; }
-          note(jobs[i], found.sides);
-          late ??= found.sides.find((s) => !s.html && /took too long/.test(s.reason ?? ""))?.reason ?? null;
+        for (let from = 0; from < jobs.length;) {
+          const part = jobs.slice(from, from ? jobs.length : first);
+          from += part.length;
+          for (const [i, found] of (await open(part, { stop, installs, apace: true })).entries()) {
+            // Left for its packages: not tried yet, so the round with installs takes it
+            if (!found) { left++; tried.delete(triedKey(part[i])); continue; }
+            note(part[i], found.sides);
+            late ??= found.sides.find((s) => !s.html && /took too long/.test(s.reason ?? ""))?.reason ?? null;
+          }
+          const rest = jobs.slice(from);
+          if (!rest.length) break;
+          // The rest need the same versions: left with them
+          if (left) { left += rest.length; for (const job of rest) tried.delete(triedKey(job)); break; }
+          if (late) break;
+          if (!Object.values(settled[entry.id]?.[role] ?? {}).some((state) => SHOWS.includes(state))) continue;
+          for (const job of rest) ((later[entry.id] ??= {})[role] ??= []).push(job.path);
+          pages = from;
+          break;
         }
         if (left) log.count(left === pages ? "changes left: packages not installed" : "pages left: packages not installed");
         outcome = late ? { state: "late", why: late } : left === pages ? { state: "left", why: NEEDS_PACKAGES } : { state: "done", why: null };
@@ -892,6 +921,7 @@ export function createVisualHistory({ copiesAhead = () => null, history, soFar =
     picked.sort((a, b) => { const [x, y] = [rank(a), rank(b)]; return x[0] - y[0] || x[1] - y[1] || x[2] - y[2]; });
     say();
     debug(`prefetch: as ${roles.join(", ")}; picked ${picked.length} of ${(changes ?? []).length} changes${picked.length ? ` (${picked.map((entry) => entry.id).join(", ")})` : ""}`);
+    rulesAhead(picked);
     let lateRun = 0;
     const each = async (entry, role, i, installs) => {
       // A comparison somebody waits for goes first
@@ -935,6 +965,24 @@ export function createVisualHistory({ copiesAhead = () => null, history, soFar =
       }
     }
     return "done";
+  }
+  // The rules of every picked change read in the background, newest block
+  // first, with no version started: a change whose rules changed is listed
+  // before its turn to be compared comes. A run asked again starts over
+  let ruling = Promise.resolve(), ruleRun = 0;
+  const ruleRead = new Set();
+  function rulesAhead(entries) {
+    const run = ++ruleRun;
+    ruling = ruling.then(async () => {
+      for (const entry of entries) {
+        if (run !== ruleRun || closed || signal.aborted) return;
+        if (ruleRead.has(entry.id)) continue;
+        const ruled = await versionsOf(entry.recipe).then((versions) => rulesOf.between(entry, versions)).catch(() => null);
+        if (run !== ruleRun || closed || signal.aborted) return;
+        ruleRead.add(entry.id);
+        if (ruled?.length) { noteRules(entry.id, ruled); say(); }
+      }
+    }).catch(() => {});
   }
   // The packages of a change's versions installed in the background, one
   // change at a time, and kept for the comparison that will want them
@@ -1060,17 +1108,17 @@ export function createVisualHistory({ copiesAhead = () => null, history, soFar =
       wanted = null;
       while (fetching || reopened || answering.size) await Promise.allSettled([fetching, reopened, ...answering]);
       wanted = null;
-      await installing;
+      await Promise.all([installing, ruling]);
       await warm.close();
       warm = createWarmCopies({ repo, app, out, packages });
       warming = null;
       return await clear();
     } finally {
       // Nothing remembered outlives it
-      for (const kept of [failed, unlike, tried]) kept.clear();
+      for (const kept of [failed, unlike, tried, ruleRead]) kept.clear();
       pagesOf.clear();
       outside = createOutside();
-      [settled, why, whole, ahead, words, rules] = [{}, {}, {}, {}, {}, {}];
+      [settled, why, whole, ahead, words, rules, later] = [{}, {}, {}, {}, {}, {}, {}];
       for (const kept of [done, owed, finished, widened, planned]) kept.clear();
       await store.load({ again: true });
       if (!closed) ({ signal } = controller = new AbortController());
@@ -1106,7 +1154,7 @@ export function createVisualHistory({ copiesAhead = () => null, history, soFar =
     // which the list shows as on their way. asOpened: nothing is compared
     // beforehand here (another process holds this app's comparisons, or the
     // machine couldn't keep up): a page is compared as it is opened
-    get comparisons() { return { going, pages: settled, why, ...(planned.size ? { planned: [...planned] } : {}), ...(elsewhere || byHand ? { asOpened: true } : {}), ...(Object.keys(whole).length ? { whole } : {}), ...(Object.keys(ahead).length ? { prefetch: ahead } : {}), ...(asVisitor.length ? { asVisitor } : {}), words, rules }; },
+    get comparisons() { return { going, pages: settled, why, ...(planned.size ? { planned: [...planned] } : {}), ...(elsewhere || byHand ? { asOpened: true } : {}), ...(Object.keys(whole).length ? { whole } : {}), ...(Object.keys(ahead).length ? { prefetch: ahead } : {}), ...(asVisitor.length ? { asVisitor } : {}), ...(Object.keys(later).length ? { later } : {}), words, rules }; },
     // Settles once all that was under way has ended, its versions with it
     close() {
       closing ??= (async () => {
@@ -1116,7 +1164,7 @@ export function createVisualHistory({ copiesAhead = () => null, history, soFar =
         clearTimeout(idle);
         for (const go of asking.splice(0)) go();
         while (fetching || reopened || answering.size) await Promise.allSettled([fetching, reopened, ...answering]);
-        await installing;
+        await Promise.all([installing, ruling]);
         await unlock();
         await warm.close();
         await packages?.clear().catch(() => {});

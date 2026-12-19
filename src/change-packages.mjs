@@ -10,7 +10,7 @@
 import { execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { cp, mkdir, open, readFile, readdir, rename, rm, stat, statfs, utimes, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { digest } from "./change-store.mjs";
 import { onPath, packageManager } from "./init.mjs";
 import { keptProcess } from "./kept-process.mjs";
@@ -118,6 +118,77 @@ async function fewerWants(old, mine) {
     } catch {}
   }
   return false;
+}
+
+// The node_modules a folder's code resolves from: its own, else the nearest
+// above it, as Node looks. A builder's sandbox can keep the packages outside
+// the project (Lovable: /node_modules above /dev-server), and a copy of a
+// version elsewhere would find none. A node_modules with nothing but
+// dot-folders (Vite's .vite cache, made in the project all the same) holds
+// no packages and is passed over
+export async function nearestModules(dir) {
+  for (let at = resolve(dir); ; at = dirname(at)) {
+    const modules = join(at, "node_modules");
+    const entries = await readdir(modules).catch(() => null);
+    if (entries?.some((name) => !name.startsWith("."))) return modules;
+    if (dirname(at) === at) return join(resolve(dir), "node_modules");
+  }
+}
+
+// Whether an old version whose lockfile isn't the one installed here may run
+// on what is installed here all the same: every package its package.json asks
+// for is installed here at a version in the range it asks for, with the same
+// overrides and resolutions. Its packages may differ from those it ran with
+// (the page says so: LOOSE_PACKAGES), as an install from its package.json
+// alone may give. Only for a version whose change didn't change its packages
+// (near: change-copy.mjs). now: the folder here; then: as samePackages
+export async function nearPackages(now, then) {
+  const old = typeof then === "function" ? then : (name) => read(join(then, name));
+  let pkg, here;
+  try { [pkg, here] = await Promise.all([manifest(old("package.json")), manifest(read(join(now, "package.json")))]); } catch { return false; }
+  if (pins(pkg) !== pins(here)) return false;
+  const modules = await nearestModules(now);
+  for (const [name, range] of Object.entries(Object.assign({}, pkg.dependencies, pkg.devDependencies))) {
+    if (!/^(?:@[\w.-]+\/)?[\w.-]+$/.test(name)) return false;
+    const version = await manifest(read(join(modules, name, "package.json"))).then((p) => p.version, () => null);
+    if (typeof version !== "string" || !satisfies(version, range)) return false;
+  }
+  return true;
+}
+
+// Whether a version is in a range as package.json writes one: x-ranges, ^,
+// ~, comparisons, hyphens and ||. A prerelease only where named exactly; a
+// range of another kind (a tag, a URL, an alias) never
+const SEMVER = /^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/;
+export function satisfies(version, range) {
+  const v = SEMVER.exec(version);
+  if (!v || typeof range !== "string") return false;
+  const have = [+v[1], +v[2], +v[3]], pre = v[4] ?? null;
+  const order = (a, b) => a[0] - b[0] || a[1] - b[1] || a[2] - b[2];
+  const one = (text) => {
+    const m = /^(\^|~|>=|<=|>|<|=)?v?(\d+|[xX*])(?:\.(\d+|[xX*]))?(?:\.(\d+|[xX*]))?(?:-([0-9A-Za-z.-]+))?$/.exec(text);
+    if (!m) return false;
+    const op = m[1] ?? "", parts = [m[2], m[3], m[4]].map((p) => (p === undefined || /[xX*]/.test(p) ? null : +p));
+    const given = parts.findIndex((p) => p === null), n = given < 0 ? 3 : given;
+    if (m[5] || pre) return !!m[5] && !!pre && (op === "" || op === "=") && n === 3 && order(have, parts) === 0 && m[5] === pre;
+    const low = parts.map((p) => p ?? 0), up = (i) => [...low.slice(0, i), low[i] + 1, 0, 0].slice(0, 3);
+    const between = (from, to) => order(have, from) >= 0 && (!to || order(have, to) < 0);
+    if (n === 0) return op === "" || op === "=" || op === ">=" || op === "<=";
+    if (op === "^") { const first = low.slice(0, n).findIndex((p) => p > 0); return between(low, up(first < 0 ? n - 1 : first)); }
+    if (op === "~") return between(low, up(n >= 2 ? 1 : 0));
+    if (op === ">=") return order(have, low) >= 0;
+    if (op === ">") return n === 3 ? order(have, low) > 0 : order(have, up(n - 1)) >= 0;
+    if (op === "<") return order(have, low) < 0;
+    if (op === "<=") return n === 3 ? order(have, low) <= 0 : order(have, up(n - 1)) < 0;
+    return n === 3 ? order(have, low) === 0 : between(low, up(n - 1));
+  };
+  return range.split("||").some((part) => {
+    const text = part.trim();
+    if (text === "" || text === "latest") return !pre;
+    const hyphen = /^(\S+)\s+-\s+(\S+)$/.exec(text);
+    const all = hyphen ? [`>=${hyphen[1]}`, `<=${hyphen[2]}`] : text.replace(/(>=|<=|>|<|=|\^|~)\s+/g, "$1").split(/\s+/);
+    return all.every(one);
+  });
 }
 
 const INSTALL = {

@@ -8,7 +8,7 @@ import { existsSync } from "node:fs";
 import { readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
-import { FURTHER, LATE, LATE_ONE, LATE_RUN, SHOWN, WINDOW, createVisualHistory, journeysAhead } from "../src/visual-history.mjs";
+import { FIRST_PAGES, FURTHER, LATE, LATE_ONE, LATE_RUN, SHOWN, WINDOW, createVisualHistory, journeysAhead } from "../src/visual-history.mjs";
 import { main, site, VITE } from "./fixtures/change-site.mjs";
 import { tempFolder } from "./fixtures/folder.mjs";
 import { createWorkLog } from "../src/work-log.mjs";
@@ -225,6 +225,25 @@ test("every journey is compared beforehand; a signed-in one runs in a copy of th
   await api.prefetch({ graph, changes: [mine], role: "guest", roles: journeysAhead(graph), full: true });
   assert.equal(asMember(), 2);
   assert.deepEqual(api.comparisons.prefetch, { mine: { state: "done", why: null } });
+});
+
+test("a change's pages are compared the likeliest first, and once one of the first few shows something the rest are compared when they are opened", async (t) => {
+  const { repo, entry } = await site(t, { "src/main.js": main("Old", false) }, { "src/main.js": main("New", false) });
+  const paths = ["/", "/a", "/b", "/c", "/d", "/e"];
+  // "/e" has a file of the change's: first
+  const change = { ...entry, byPage: Object.fromEntries(paths.map((path) => [path, path === "/e" ? ["src/main.js"] : []])) };
+  const graph = { roles: [{ name: "guest" }], nodes: pagesFor("guest", ...paths) };
+  const api = createVisualHistory({ repo, out: await tempFolder(t, "ahead-later", {}), history: async () => ({ changes: [change] }) });
+  t.after(() => api.close());
+  await api.prefetch({ graph, changes: [change], role: "guest", full: true });
+  assert.equal(FIRST_PAGES, 4);
+  assert.deepEqual(api.comparisons.pages, { c: { guest: { "/": "ready", "/a": "ready", "/b": "ready", "/e": "ready" } } });
+  assert.deepEqual(api.comparisons.later, { c: { guest: ["/c", "/d"] } });
+  assert.deepEqual(api.comparisons.prefetch, { c: { state: "done", why: null } });
+  // One left for later is compared as it is opened
+  const { body } = await api.compare({ header: api.token, search: new URLSearchParams({ id: "c", path: "/c", role: "guest" }), graph });
+  assert.match(body.after.html, /New/);
+  assert.equal(api.comparisons.pages.c.guest["/c"], "ready");
 });
 
 test("asked again while it runs, it goes on with the new list after the change in hand", async (t) => {

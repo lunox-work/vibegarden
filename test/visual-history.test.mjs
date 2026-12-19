@@ -1,7 +1,8 @@
 // A page before and after a change, opened from Changes in each journey
 // (src/visual-history.mjs), and the page it opens on
 import assert from "node:assert/strict";
-import { chmod, readdir, readFile } from "node:fs/promises";
+import { execFileSync } from "node:child_process";
+import { chmod, readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
 import { launchBrowser } from "../src/browser.mjs";
@@ -217,6 +218,38 @@ test("an old version's own packages are installed unless turned off, once, with 
   assert.ok(ahead.api.comparisons.pages.c?.guest?.["/"], "its page has a before and after");
   assert.equal(await installed() - before, 1, "one install for both");
   await ahead.api.close();
+});
+
+test("a change that left its packages alone runs on those installed here where they are in its ranges, said to be loose, with no install; one that changed them installs its own", async (t) => {
+  const bin = await tempFolder(t, "fake-npm-near", { npm: NPM }), log = join(bin, "log");
+  await chmod(join(bin, "npm"), 0o755);
+  const was = { PATH: process.env.PATH, TEST_NPM_LOG: process.env.TEST_NPM_LOG, TEST_VITE: process.env.TEST_VITE };
+  Object.assign(process.env, { PATH: `${bin}:${was.PATH}`, TEST_NPM_LOG: log, TEST_VITE: VITE });
+  t.after(() => { for (const [k, v] of Object.entries(was)) if (v === undefined) delete process.env[k]; else process.env[k] = v; });
+  const show = 'await import("/node_modules/vite.js"); document.body.textContent = "Vite " + window.VITE;';
+  const installedHere = { "node_modules/vite.js": 'window.VITE = "now"', "node_modules/vite/package.json": JSON.stringify({ version: "5.2.0" }) };
+  const pkg = (range, lock) => ({ "package.json": JSON.stringify({ scripts: { dev: "vite" }, devDependencies: { vite: range } }), "package-lock.json": JSON.stringify({ vite: lock }) });
+  const ran = () => readFile(log, "utf8").then((text) => text.trim().split("\n").filter(Boolean).length, () => 0);
+  // Since the change, the app's packages moved on: another lockfile, a newer range
+  const movedOn = async (made) => {
+    for (const [file, text] of Object.entries(pkg("^5.2.0", "5.2.0"))) await writeFile(join(made.repo, file), text);
+    execFileSync("git", ["-C", made.repo, "-c", "user.name=T", "-c", "user.email=t@example.test", "-c", "commit.gpgsign=false", "commit", "-qam", "Later"]);
+  };
+  const out = await tempFolder(t, "near-out", {});
+  const alone = await site(t, { "src/main.js": show, ...installedHere, ...pkg("^5.0.0", "5.0.0") }, { "src/main.js": `${show}\n` }, () => ({ out, packages: createPackages(out) }));
+  await movedOn(alone);
+  const { before, after } = await alone.open("/", "guest");
+  assert.match(before.html ?? before.reason, /Vite now/);
+  assert.match(after.html ?? after.reason, /Vite now/);
+  assert.deepEqual([before.loose, after.loose], [true, true], "the page says its packages may differ");
+  assert.equal(await ran(), 0, "nothing installed");
+
+  // A change to its packages is about them: each side has its own
+  const bumpOut = await tempFolder(t, "near-bump", {});
+  const bump = await site(t, { "src/main.js": show, ...installedHere, ...pkg("^5.0.0", "5.0.0") }, pkg("^5.1.0", "5.1.0"), () => ({ out: bumpOut, packages: createPackages(bumpOut) }));
+  await movedOn(bump);
+  await bump.open("/", "guest");
+  assert.ok(await ran() >= 1, "installed for it");
 });
 
 test("a commit that is only on a page's own history opens too; one nobody waits for any more never starts", async (t) => {
