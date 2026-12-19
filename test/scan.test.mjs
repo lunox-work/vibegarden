@@ -83,6 +83,25 @@ test("a parameter inside a segment is a parameter, with the text beside it kept"
   assert.deepEqual((await scanRepository(tanstack)).routes.map((r) => r.path), ["/", "/files/prefix:name.txt"]);
 });
 
+test("a builder's own routes, hidden folders and server-only TanStack routes are no pages", async (t) => {
+  const root = await tempFolder(t, "scan", {
+    "package.json": JSON.stringify({ dependencies: { "@tanstack/react-router": "1", "@tanstack/react-start": "1" } }),
+    "src/routes/__root.tsx": "export const Route = createRootRoute({ component: Root });\n",
+    "src/routes/index.tsx": "export const Route = createFileRoute('/')({ component: Home });\n",
+    "src/routes/feed.tsx": "export const Route = createFileRoute('/feed')({ server: { handlers: {} }, component: Feed });\n",
+    "src/routes/api/$.ts": "export const Route = createFileRoute('/api/$')({ server: { handlers: { GET: () => new Response('') } } });\n",
+    "src/routes/sitemap[.]xml.ts": "export const Route = createFileRoute('/sitemap.xml')({ server: { handlers: {} } });\n",
+    "src/routes/[.]well-known.agent[.]json.tsx": "export const Route = createFileRoute('/.well-known/agent.json')({ component: Agent });\n",
+    "src/routes/[__mockup].preview.$.tsx": "export const Route = createFileRoute('/__mockup/preview/$')({ component: Mockup });\n",
+  });
+  assert.deepEqual((await scanRepository(root)).routes.map((r) => r.path), ["/", "/feed"]);
+  const vite = await tempFolder(t, "scan", {
+    "package.json": JSON.stringify({ dependencies: { "react-router-dom": "6" } }),
+    "src/App.tsx": 'export const App = () => <Routes><Route path="/" element={<Home />} /><Route path="/.lovable/oauth/consent" element={<Consent />} /></Routes>;\n',
+  });
+  assert.deepEqual((await scanRepository(vite)).routes.map((r) => r.path), ["/"]);
+});
+
 test("an area of the app named for an account (/admin) makes that account a journey, after the other accounts", async (t) => {
   const root = await repo(t, {
     "src/auth.ts": "export const session = authClient.useSession();\n",

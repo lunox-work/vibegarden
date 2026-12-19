@@ -1571,8 +1571,11 @@ body{background:var(--s-bg)}
   .app[data-mode=replay] .search-trigger{width:34px}
   .app[data-mode=replay] .search-box{width:34px}
   .app[data-mode=replay][data-search-open] .search-box{width:100%}
-  .summary{top:0;bottom:auto;inset-inline:auto var(--gut);height:var(--bar);display:flex;align-items:center;gap:4px;padding:0 0 0 12px;background:transparent;border:0}
-  .summary .line{font-size:13px;color:var(--muted)}
+  /* No wider than the room search leaves it (.find's right), so a long
+     notice ("Anyone with this preview link…") wraps instead of running under it */
+  .summary{top:0;bottom:auto;inset-inline:auto var(--gut);height:var(--bar);max-width:170px;display:flex;align-items:center;gap:4px;padding:0 0 0 12px;background:transparent;border:0}
+  .summary .line{font-size:13px;color:var(--muted);line-height:1.2;text-align:right;text-wrap:balance}
+  .summary .line:has(.notice){font-size:11.5px}
   .summary .theme{position:static;translate:none;width:34px;height:34px}
   .traffic-controls{position:static;transform:none}
   .summary:has(#trafficToggle:not([hidden])) .line,.summary:has(#trafficCounts:not([hidden])) .line{padding-left:6px}

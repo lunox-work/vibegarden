@@ -74,28 +74,35 @@ test("the browser: Playwright's Chromium, else Chrome, else Chromium installed o
   const said = [];
   let installs = 0;
   const installChromium = async () => { installs++; return { code: 0, tail: "" }; };
+  const system = async () => null;
 
   launches = [{ name: "chromium" }];
-  assert.equal((await launchBrowser({ installChromium, say: (l) => said.push(l) })).name, "chromium");
+  assert.equal((await launchBrowser({ system, installChromium, say: (l) => said.push(l) })).name, "chromium");
 
   launches = [missing, { name: "chrome" }];
-  const chrome = await launchBrowser({ installChromium, say: (l) => said.push(l) });
+  const chrome = await launchBrowser({ system, installChromium, say: (l) => said.push(l) });
   assert.equal(chrome.options.channel, "chrome");
   assert.equal(installs, 0);
 
   launches = [missing, new Error("browserType.launch: Chromium distribution 'chrome' is not found"), { name: "installed" }];
-  assert.equal((await launchBrowser({ installChromium, say: (l) => said.push(l) })).name, "installed");
+  assert.equal((await launchBrowser({ system, installChromium, say: (l) => said.push(l) })).name, "installed");
   assert.equal(installs, 1);
   assert.deepEqual(said, ["Installing Chromium for the browser run (once)…"]);
 
   // Chromium there but failing for another reason: that error, not an install
   const crashed = new Error("browserType.launch: Target page, context or browser has been closed");
   launches = [crashed, new Error("browserType.launch: Chromium distribution 'chrome' is not found")];
-  await assert.rejects(launchBrowser({ installChromium, say: () => {} }), /Chromium distribution 'chrome'/);
+  await assert.rejects(launchBrowser({ system, installChromium, say: () => {} }), /Chromium distribution 'chrome'/);
   assert.equal(installs, 1);
 
   launches = [missing, new Error("browserType.launch: Chromium distribution 'chrome' is not found")];
-  await assert.rejects(launchBrowser({ installChromium: async () => ({ code: 1, tail: "no space left" }), say: () => {} }), /Couldn't install Chromium: the installer exited with 1\.\n {2}no space left/);
+  await assert.rejects(launchBrowser({ system, installChromium: async () => ({ code: 1, tail: "no space left" }), say: () => {} }), /Couldn't install Chromium: the installer exited with 1\.\n {2}no space left/);
+
+  // A system Chromium (a builder's sandbox) before any install
+  launches = [missing, new Error("browserType.launch: Chromium distribution 'chrome' is not found"), { name: "system" }];
+  const sandbox = await launchBrowser({ system: async () => "/usr/bin/chromium", installChromium, say: () => {} });
+  assert.equal(sandbox.options.executablePath, "/usr/bin/chromium");
+  assert.equal(installs, 1);
 });
 
 // After the browser test: it loads Playwright from a folder of its own.

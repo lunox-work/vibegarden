@@ -721,7 +721,7 @@ test("status() counts each page once across journeys and says the stage before t
   assert.deepEqual(status({ graph: null, stage: "Reading the code…" }), { pages: 0, stage: "Reading the code…" });
 });
 
-test("preview mode: any host may read the garden, nothing may act on it, and the footer says who can see it", async (t) => {
+test("preview mode: any host may read the garden and open a before and after, nothing else may act on it, and the footer says who can see it", async (t) => {
   const root = await folder(t, APP);
   const host = createHost({ repo: root, out: join(root, "..", "out-preview"), preview: true, agentOptions: {} });
   const at = (method, path) => host.route({ method, path, host: "abc.lovableproject.com", address: "10.0.0.7" })?.type ?? null;
@@ -732,6 +732,8 @@ test("preview mode: any host may read the garden, nothing may act on it, and the
   assert.equal(at("POST", "/vibegarden/agent"), "not-allowed", "agent actions stay off even when they were asked for");
   assert.equal(at("GET", "/vibegarden/agent/callback/lovable"), "missing");
   assert.equal(at("GET", "/vibegarden/frame"), "missing", "no live frame: the app isn't on this machine");
+  assert.equal(at("POST", "/vibegarden/visual"), "visual", "a before and after, taken in the builder's sandbox");
+  assert.equal(at("POST", "/vibegarden/seen"), "not-allowed");
 
   const server = createServer((req, res) => { if (!host.handleNode(req, res)) { res.writeHead(404); res.end(); } });
   await new Promise((done) => server.listen(0, "127.0.0.1", done));

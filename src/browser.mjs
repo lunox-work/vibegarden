@@ -1,4 +1,4 @@
-import { readFile } from "node:fs/promises";
+import { access, constants, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { lastLines, optionalImport, optionalPackageDir, runQuietly, stillInstalling, whyStopped } from "./optional.mjs";
 import { stderr } from "./util.mjs";
@@ -9,7 +9,7 @@ const noBrowser = (error) => /Executable doesn't exist/.test(String(error?.messa
 // neither on the machine, Playwright's installer fetches Chromium, once.
 // installs: false never installs anything (the live garden's pictures, in
 // the background of a dev server): it fails instead
-export async function launchBrowser({ say = stderr, installChromium = runInstaller, installs = true } = {}) {
+export async function launchBrowser({ say = stderr, installChromium = runInstaller, installs = true, system = systemChromium } = {}) {
   const noInstall = () => { throw new Error("Playwright isn't installed"); };
   const { chromium } = await optionalImport("playwright", installs ? { say } : { say: () => {}, install: noInstall });
   let first;
@@ -19,12 +19,26 @@ export async function launchBrowser({ say = stderr, installChromium = runInstall
     first = error;
   }
   try { return await chromium.launch({ headless: true, channel: "chrome" }); }
-  catch (error) { if (!noBrowser(first) || !installs) throw error; }
+  catch (error) {
+    // A Chromium the system has: a builder's sandbox (Lovable's has
+    // /usr/bin/chromium) or a Linux machine with the distribution's own
+    const found = await system();
+    if (found) { try { return await chromium.launch({ headless: true, executablePath: found }); } catch {} }
+    if (!noBrowser(first) || !installs) throw error;
+  }
   say("Installing Chromium for the browser run (once)…");
   const result = await installChromium({ still: (seconds) => say(stillInstalling(seconds)) });
   const { code, tail = "" } = result;
   if (code !== 0) throw new Error(`Couldn't install Chromium: ${whyStopped(result, "the installer")}.${tail.trim() ? `\n${lastLines(tail)}` : ""}`);
   return chromium.launch({ headless: true });
+}
+
+// The first Chromium or Chrome found at the usual system places, or null
+export const SYSTEM_CHROMIUM = ["/usr/bin/chromium", "/usr/bin/chromium-browser", "/usr/bin/google-chrome", "/usr/bin/google-chrome-stable", "/snap/bin/chromium"];
+export async function systemChromium({ places = SYSTEM_CHROMIUM, has = (file) => access(file, constants.X_OK).then(() => true, () => false) } = {}) {
+  if (process.platform === "win32") return null;
+  for (const file of places) if (await has(file)) return file;
+  return null;
 }
 
 // Pictures run headless, so only Chromium's headless shell is fetched, half

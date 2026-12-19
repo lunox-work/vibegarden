@@ -194,7 +194,7 @@ export default defineConfig({ plugins: [react(), vibegarden({ preview: true })] 
 
 For Next.js App Router, the route file `app/vibegarden/[[...path]]/route.ts` loads `vibegarden/next/preview` instead of `vibegarden/next`. With a shell, `npx vibegarden init --preview` makes either edit. Without one, the skill's agent makes it ([builders.md](skills/vibegarden/builders.md)).
 
-Preview mode is read-only. It answers `GET` from any host, never accepts agent requests, and its footer says "Anyone with this preview link can see this garden." It still never runs in a build. It shows the tree without pictures: those need a browser on the same machine as the app, so they are taken once the project is synced to a computer and run there.
+Preview mode reads only. It answers `GET` from any host, and the one `POST` it takes opens a before and after, which only reads older versions; it never accepts agent requests, never signs in, and its footer says "Anyone with this preview link can see this garden." It still never runs in a build. The garden runs in the builder's sandbox beside the dev server and takes its pictures there, of every page a visitor can open, with the sandbox's own Chromium (Lovable's has one) or one it installs into the sandbox once, never on your computer. **Changes** opens a page before and after the same way, starting the older version in the sandbox. Where the sandbox's home folder has under 1 GB free, the garden keeps its files in the system's temporary folder instead. Pages behind a sign-in stay pending: to picture those, sync the project to a computer and run it there.
 
 ## Show measured traffic
 

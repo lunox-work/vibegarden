@@ -9,7 +9,8 @@ import { createServer } from "node:http";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { BROWSER_CLOSED, keptBrowser, launchBrowser } from "../src/browser.mjs";
+import { BROWSER_CLOSED, keptBrowser, launchBrowser, systemChromium } from "../src/browser.mjs";
+import { previewOut, ROOM_BYTES } from "../src/suite-paths.mjs";
 import { OPENS_LATE, borrowedState, opensWith } from "../src/signin.mjs";
 import { createSigninLog } from "../src/signin-report.mjs";
 import { TAKE_HEADER, TAKE_LATE, createTake } from "../src/host/take.mjs";
@@ -29,6 +30,26 @@ function fakeBrowser() {
   };
   return browser;
 }
+
+test("a system Chromium is found at the first usual place that has one", async () => {
+  if (process.platform === "win32") return;
+  const has = async (file) => file === "/usr/bin/chromium-browser" || file === "/usr/bin/google-chrome";
+  assert.equal(await systemChromium({ has }), "/usr/bin/chromium-browser");
+  assert.equal(await systemChromium({ has: async () => false }), null);
+});
+
+test("a builder's preview keeps its garden under the temporary folder when home has no room", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "vg-room-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const roomy = await previewOut(dir, { free: async () => ROOM_BYTES });
+  assert.ok(!roomy.startsWith(tmpdir()), roomy);
+  const was = process.env.VIBEGARDEN_RUNTIME;
+  delete process.env.VIBEGARDEN_RUNTIME;
+  t.after(() => { if (was === undefined) delete process.env.VIBEGARDEN_RUNTIME; else process.env.VIBEGARDEN_RUNTIME = was; });
+  const small = await previewOut(dir, { free: async () => 16 * 1024 ** 2 });
+  assert.equal(small, join(tmpdir(), "vibegarden", roomy.split(/[\\/]/).pop()));
+  assert.equal(process.env.VIBEGARDEN_RUNTIME, join(tmpdir(), "vibegarden", ".runtime"));
+});
 
 test("a kept browser is launched once for everyone who asks at the same time", async () => {
   const made = [];

@@ -15,7 +15,7 @@
 // vibegarden({ bubble: false }) leaves it out. openSignin is how
 // a sign-in window opens (src/signin.mjs): a test passes its own, headless
 import { appLocation, BASE, createHost } from "./core.mjs";
-import { outFor } from "../suite-paths.mjs";
+import { outFor, previewOut } from "../suite-paths.mjs";
 import { relative } from "node:path";
 import { injectBubble } from "./inject.mjs";
 import { runAs, standInServer } from "../stand-in-server.mjs";
@@ -37,7 +37,7 @@ export default function vibegarden({ out = null, preview = false, bubble = true,
         standIn.env = () => ({ ...process.env, ...(loadEnv && server.config.envDir !== false ? loadEnv(server.config.mode, server.config.envDir ?? root, "") : {}) });
         server.middlewares.use((req, res, next) => runAs(standIn, req, next));
       }
-      host = createHost({ repo, app, out: out ?? await outFor(server.config.root), preview: preview === true, openSignin });
+      host = createHost({ repo, app, out: out ?? await (preview ? previewOut : outFor)(server.config.root), preview: preview === true, openSignin });
       server.middlewares.use((req, res, next) => {
         if (host.handleNode(req, res)) return;
         if (bubble !== false) injectBubble(req, res);
@@ -53,6 +53,12 @@ export default function vibegarden({ out = null, preview = false, bubble = true,
         const origin = port ? `${server.config.server?.https ? "https" : "http"}://${name}:${port}` : null;
         if (origin) { host.garden.appAt(origin); host.setApp(origin); }
       });
+      // A server another one holds (middleware mode, a builder's wrapper):
+      // the port its config names, on this machine
+      if (!server.httpServer && server.config.server?.port) {
+        const origin = `http://localhost:${server.config.server.port}`;
+        host.garden.appAt(origin); host.setApp(origin);
+      }
       const printUrls = server.printUrls?.bind(server);
       if (printUrls) {
         server.printUrls = () => {
