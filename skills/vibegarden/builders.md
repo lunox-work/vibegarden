@@ -24,7 +24,7 @@ It installs vibegarden with the project's package manager, then edits the config
 
 **Without a shell** (Lovable, Bolt), make the edits yourself.
 
-1. In `package.json`, add `"vibegarden": "^0.6.4"` to `devDependencies`. The builder installs it.
+1. In `package.json`, add `"vibegarden": "^0.6.5"` to `devDependencies`. The builder installs it.
 2. **Vite** (`vite.config.ts`, `.js` or `.mjs`): add the import and the plugin, keeping everything else as it is.
 
    ```ts
@@ -65,7 +65,7 @@ Pages behind a sign-in stay drawn as pending: a preview garden never signs in. T
 
 ## 4. Report
 
-- Where to open the garden: in the builder's own preview, at the path `/vibegarden` (Lovable: type `/vibegarden` into the preview's address bar), or through the leaf at the bottom right of any page of the preview. Don't give a shareable or published address: those serve a build, where the garden never is, and show the app's not-found page.
+- Where to open the garden: the leaf at the bottom right of any page of the builder's own preview, then **Open the garden**; or the path `/vibegarden` in the preview (Lovable: type `/vibegarden` into the preview's address bar). Don't give a shareable or published address: those serve a build, where the garden never is, and show the app's not-found page.
 - That anyone with the preview link can see it.
 - The files you changed.
 - Don't guess page totals or picture counts: the garden counts them.

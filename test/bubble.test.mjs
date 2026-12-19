@@ -255,3 +255,21 @@ test("the bubble tells the garden which page the person opened, by its path alon
   await settle();
   assert.deepEqual(told, []);
 });
+
+test("the app's own router on the garden's address loads the page whole, once, so the dev server answers with the garden", async (t) => {
+  const root = await folder(t, APP);
+  const out = await folder(t, {});
+  const server = await createVite({ root, configFile: false, logLevel: "silent", plugins: [vibegarden({ out, preview: true })], server: { port: 0, host: "127.0.0.1", strictPort: false } });
+  await server.listen();
+  t.after(() => server.close());
+  const base = `http://localhost:${server.httpServer.address().port}`;
+  const browser = await launchBrowser();
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  await page.goto(base + "/");
+  await page.waitForFunction(() => document.getElementById("root").textContent === "the app");
+  // As a builder's page picker moves the app: its history, no load
+  await page.evaluate(() => history.pushState({}, "", "/vibegarden"));
+  await page.waitForFunction(() => document.title.includes("Vibegarden"), null, { timeout: 5000 });
+  assert.equal(new URL(page.url()).pathname, "/vibegarden");
+});

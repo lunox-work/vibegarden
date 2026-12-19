@@ -34,6 +34,21 @@
   // Not inside the garden's own live frame of the app (src/frame-seed.js)
   if (window.__vibegardenFrame) return;
   const base = new URL(".", script.src);
+  // The app's own router on the garden's address: a builder's page picker
+  // (Lovable's preview) moves the app there without loading it, so the app
+  // draws its not-found page. Loaded whole, the dev server answers with the
+  // garden. Looked at every half second and on Back; at most once in 10 s,
+  // so a garden that isn't there never reloads the page over and over
+  const gardenPath = base.pathname.replace(/\/$/, "");
+  const toGarden = () => {
+    const path = location.pathname.replace(/\/$/, "");
+    if (path !== gardenPath && !path.startsWith(`${gardenPath}/`)) return;
+    if (Date.now() - (Number(read("sessionStorage", "vibegarden:reloaded")) || 0) < 10_000) return;
+    write("sessionStorage", "vibegarden:reloaded", String(Date.now()));
+    location.reload();
+  };
+  setInterval(toGarden, 500);
+  addEventListener("popstate", toGarden);
   const driven = read("localStorage", "vibegarden:bubble") !== "show" && (navigator.webdriver || window.Cypress);
   if (!driven && window.top === window && !window.__vibegardenHands) { window.__vibegardenHands = true; handOver(base); tellSeen(base); }
   if (driven) return;
