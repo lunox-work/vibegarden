@@ -45,8 +45,10 @@ const borrowTargets = () => {
 };
 function borrowAll() { for (const who of borrowTargets()) borrowOffer({ who }); }
 // What the app keeps here: its localStorage (never the garden's own keys),
-// and the names of the cookies a script can read, so the host knows the
-// rest are HttpOnly
+// the keys of this tab's sessionStorage that look like a session's (an app
+// that keeps its token for the tab alone: this page sees it where the person
+// came here in the app's own tab, the bubble always), and the names of the
+// cookies a script can read, so the host knows the rest are HttpOnly
 function borrowKept() {
   const storage = {};
   let seen = [];
@@ -57,7 +59,26 @@ function borrowKept() {
     }
   } catch {}
   try { seen = [...new Set(document.cookie.split(/;\s*/).map((c) => c.split("=")[0]).filter(Boolean))].slice(0, 200); } catch {}
-  return { storage, seen };
+  return { storage, seen, session: borrowSession() };
+}
+// This tab's sessionStorage, by a name or value that looks like a session's
+// (sessionNamed), never the garden's own keys: at most 50 keys of 64 KB
+// each, together a quarter of what the host takes in one request
+// (MAX_SESSION in src/session-storage.mjs, which the host holds it to)
+const BORROW_SESSION_MAX = 256 * 1024;
+function borrowSession() {
+  const session = {};
+  let size = 0, n = 0;
+  try {
+    for (let i = 0; i < sessionStorage.length && n < 50; i++) {
+      const name = sessionStorage.key(i), value = sessionStorage.getItem(name);
+      if (!name || name.startsWith("vibegarden") || name.startsWith("__vibegarden") || typeof value !== "string" || value.length > 65536 || !sessionNamed(name, value) || size + name.length + value.length > BORROW_SESSION_MAX) continue;
+      session[name] = value;
+      size += name.length + value.length;
+      n++;
+    }
+  } catch {}
+  return session;
 }
 // The sign-in library's own databases in IndexedDB (Firebase's
 // firebaseLocalStorageDb), by a name that looks like a session's, as
@@ -106,8 +127,8 @@ function borrowCookies() {
 // The part of what the app keeps here that a sign-in is made of. A renewal
 // changes a value, never a name, so the values are in it
 function sessionKept() {
-  const { storage } = borrowKept();
-  return JSON.stringify([Object.entries(storage).filter(([k, v]) => sessionNamed(k, v)).sort(), borrowCookies().filter(([n]) => sessionNamed(n)).sort()]);
+  const { storage, session } = borrowKept(), tab = Object.entries(session).sort();
+  return JSON.stringify([Object.entries(storage).filter(([k, v]) => sessionNamed(k, v)).sort(), borrowCookies().filter(([n]) => sessionNamed(n)).sort(), ...(tab.length ? [tab] : [])]);
 }
 // When this browser's own session is due: the earliest end a session it
 // keeps says it has (Supabase's expires_at, Firebase's expirationTime,
@@ -132,8 +153,8 @@ function borrowEnds(dbs = []) {
       try { const v = JSON.parse(t); if (v && typeof v === "object") { look(v); return; } } catch {}
     }
   };
-  const { storage } = borrowKept();
-  for (const [k, v] of Object.entries(storage)) if (sessionNamed(k, v)) read(v);
+  const { storage, session } = borrowKept();
+  for (const [k, v] of [...Object.entries(storage), ...Object.entries(session)]) if (sessionNamed(k, v)) read(v);
   // A cookie split in pieces (name.0, name.1, …) read whole
   const whole = new Map();
   for (const [n, v] of borrowCookies()) {
@@ -173,8 +194,8 @@ let borrowBusy = false, borrowAt = 0;
 // made once for each time this page is loaded or come back to, and never for
 // each page the garden pictures
 function borrowHolds(dbs = []) {
-  const { storage, seen } = borrowKept();
-  return seen.length > 0 || dbs.length > 0 || Object.entries(storage).some(([k, v]) => sessionNamed(k, v));
+  const { storage, seen, session } = borrowKept();
+  return seen.length > 0 || dbs.length > 0 || Object.keys(session).length > 0 || Object.entries(storage).some(([k, v]) => sessionNamed(k, v));
 }
 // The journeys such an offer has been made for (null: the first signed-in user's)
 const borrowBlind = new Set();
@@ -213,7 +234,8 @@ async function borrowOffer({ use = false, again = false, who = null, tries = 0 }
   const held = sessionKept() !== "[[],[]]" || dbs.length > 0, ended = borrowHeld.get(who ?? "") === true && !held;
   borrowHeld.set(who ?? "", held);
   borrowLast = borrowPrint(dbs);
-  borrowAsking = takeCall("take", { ...borrowKept(), ...(dbs.length ? { indexedDB: dbs } : {}), ...(use ? { use: true } : {}), ...(again ? { again: true } : {}), ...(who && r !== borrowRole() ? { who } : {}), ...(ended ? { ended: true } : {}) });
+  const { session, ...kept } = borrowKept();
+  borrowAsking = takeCall("take", { ...kept, ...(Object.keys(session).length ? { session } : {}), ...(dbs.length ? { indexedDB: dbs } : {}), ...(use ? { use: true } : {}), ...(again ? { again: true } : {}), ...(who && r !== borrowRole() ? { who } : {}), ...(ended ? { ended: true } : {}) });
   const answer = await borrowAsking;
   borrowAsking = null;
   borrowBusy = false;

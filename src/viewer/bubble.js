@@ -189,6 +189,24 @@ h2{margin:0 6px 2px;font-weight:400;font-size:19px;line-height:1.2}
       try { seen = [...new Set(document.cookie.split(/;\s*/).map((c) => c.split("=")[0]).filter(Boolean))].slice(0, 200); } catch {}
       return { storage, seen };
     };
+    // This tab's sessionStorage, where an app keeps its token for the tab
+    // alone: only keys whose names or values look like a session's, as
+    // borrowSession in borrow.js reads them (50 keys of 64 KB at most,
+    // 256 KB in all)
+    const tab = () => {
+      const session = {};
+      let size = 0, n = 0;
+      try {
+        for (let i = 0; i < sessionStorage.length && n < 50; i++) {
+          const name = sessionStorage.key(i), value = sessionStorage.getItem(name);
+          if (!name || name.startsWith("vibegarden") || name.startsWith("__vibegarden") || typeof value !== "string" || value.length > 65536 || !named(name, value) || size + name.length + value.length > 256 * 1024) continue;
+          session[name] = value;
+          size += name.length + value.length;
+          n++;
+        }
+      } catch {}
+      return session;
+    };
     // The sign-in library's own databases (Firebase's), as borrowDbs in
     // borrow.js reads them: a copy, as the three above are
     const dbs = async () => {
@@ -221,7 +239,7 @@ h2{margin:0 6px 2px;font-weight:400;font-size:19px;line-height:1.2}
     // never its name, so the values of those a script can read are in it,
     // compared here alone and never sent as they are
     const cookies = () => { try { return document.cookie.split(/;\s*/).filter(Boolean).filter((c) => named(c.split("=")[0])).sort(); } catch { return []; } };
-    const print = async () => { const { storage, seen } = kept(); return JSON.stringify([Object.entries(storage).filter(([k, v]) => named(k, v)).sort(), seen.filter((n) => named(n)).sort(), cookies(), await dbs()]); };
+    const print = async () => { const { storage, seen } = kept(), session = Object.entries(tab()).sort(); return JSON.stringify([Object.entries(storage).filter(([k, v]) => named(k, v)).sort(), seen.filter((n) => named(n)).sort(), cookies(), await dbs(), ...(session.length ? [session] : [])]); };
     let busy = false, queued = false, waits = 0, waiting = null, at = 0, last = null, lates = 0, wanted = null;
     print().then((p) => { last ??= p; });
     // Whether this browser held a sign-in at each journey's last offer: one
@@ -229,10 +247,10 @@ h2{margin:0 6px 2px;font-weight:400;font-size:19px;line-height:1.2}
     const held = new Map();
     async function offer(take, who) {
       try {
-        const found = await dbs(), now = kept(), holds = found.length > 0 || Object.entries(now.storage).some(([k, v]) => named(k, v)) || now.seen.some((n) => named(n));
+        const found = await dbs(), now = kept(), session = tab(), holds = found.length > 0 || Object.keys(session).length > 0 || Object.entries(now.storage).some(([k, v]) => named(k, v)) || now.seen.some((n) => named(n));
         const ended = held.get(who ?? "") === true && !holds;
         held.set(who ?? "", holds);
-        const r = await fetch(new URL(take.url + "take", location.origin), { method: "POST", headers: { "content-type": "application/json", [take.header]: take.token }, body: JSON.stringify({ ...now, ...(found.length ? { indexedDB: found } : {}), ...(who ? { who } : {}), ...(ended ? { ended: true } : {}) }) });
+        const r = await fetch(new URL(take.url + "take", location.origin), { method: "POST", headers: { "content-type": "application/json", [take.header]: take.token }, body: JSON.stringify({ ...now, ...(Object.keys(session).length ? { session } : {}), ...(found.length ? { indexedDB: found } : {}), ...(who ? { who } : {}), ...(ended ? { ended: true } : {}) }) });
         if (r.status === 409) return "busy";
         // Its check took too long (a slow app, a busy machine) and found
         // out nothing: asked again as a busy one is, a few times at most

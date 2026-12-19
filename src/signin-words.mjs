@@ -56,12 +56,14 @@ export const NOT_SESSION = /verifier|nonce|(?:^|[-_.])state$/i;
 export const SESSION_VALUE = /(?:^|[^\w-])ey[\w-]{8,}\.[\w-]{8,}\.|\\?"(?:(?:access|refresh|id|auth|session|bearer)_?)?(?:token|jwt)\\?"\s*:\s*\\?"[^"\\]{16,}/i;
 export const sessionNamed = (name, value = "") => !NOT_SESSION.test(name) && (SESSION_NAME.test(name) || SESSION_VALUE.test(value));
 // Whether a saved state (cookies and each origin's localStorage and
-// IndexedDB, as Playwright keeps it) holds anything a sign-in could be: an
-// HttpOnly cookie, which a page's own script can't read, a cookie or key
-// that sessionNamed, or a database so named with something in it. Kept wide on purpose: a state that passes is still judged
+// IndexedDB, as Playwright keeps it, and its sessionStorage, which a copy
+// carries beside them: src/session-storage.mjs) holds anything a sign-in
+// could be: an HttpOnly cookie, which a page's own script can't read, a
+// cookie or key that sessionNamed, or a database so named with something in
+// it. Kept wide on purpose: a state that passes is still judged
 // by what it opens (opensWith in src/signin.mjs)
 export const looksLikeSession = (state) => (state?.cookies ?? []).some((c) => c.httpOnly || sessionNamed(c.name, c.value))
-  || (state?.origins ?? []).some((o) => (o.localStorage ?? []).some((e) => sessionNamed(e.name, e.value)) || (o.indexedDB ?? []).some((d) => sessionNamed(d.name ?? "") && (d.stores ?? []).some((s) => s.records?.length)));
+  || (state?.origins ?? []).some((o) => [...(o.localStorage ?? []), ...(o.sessionStorage ?? [])].some((e) => sessionNamed(e.name, e.value)) || (o.indexedDB ?? []).some((d) => sessionNamed(d.name ?? "") && (d.stores ?? []).some((s) => s.records?.length)));
 
 // A sign-in library's own database in the browser's IndexedDB (Firebase's
 // firebaseLocalStorageDb): one whose name looks like a session's, as

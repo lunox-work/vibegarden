@@ -40,6 +40,7 @@ import { roleLabel } from "./journeys.mjs";
 import { everyView, linkViews, pageNodes, pagesOf } from "./pages.mjs";
 import { stateAt } from "./signin.mjs";
 import { DUE_MS, copyEnds } from "./no-refresh.mjs";
+import { holdSessionStorage } from "./session-storage.mjs";
 const DUE_WAIT_MS = 30_000;
 import { ERROR_PAGE, SIGNIN_PATH, elsewhere } from "./signin-words.mjs";
 import { firstLine, hasFile, shortHash, timeOf } from "./util.mjs";
@@ -1110,6 +1111,9 @@ export async function takePictures({ baseUrl, base = "", targets, out, root = nu
     let failure = null, allIn = true;
     const tab = async () => idle.pop() ?? (async () => { const page = await live(context.newPage()); return { page, answered: watchAnswers(page, baseUrl, base), quiet: watchQuiet(page) }; })();
     try {
+      // Its sessionStorage, which Playwright's state has no place for, put
+      // in place before the app's scripts in each of its tabs
+      if (held && typeof held === "object") await live(holdSessionStorage(context, held));
       await live(guard(context));
       // A copy of the person's own sign-in: theirs to renew, never ours
       // renewals: those it dropped, so a page taken after one says so
@@ -1233,7 +1237,8 @@ async function savedAt(saved, baseUrl) {
 // (savedText) when it differs (0600, whole, under a temporary name). Only
 // a renewal: the file is still the one the pass began with, and every
 // cookie and stored key it held is still there with a value (a sign-out
-// takes them away; a renewal changes them)
+// takes them away; a renewal changes them). Its sessionStorage, which the
+// context's state can't hold, is kept as it was saved
 async function keepRenewed(file, context, savedText, baseUrl) {
   try {
     const now = await context.storageState({ indexedDB: true });
@@ -1243,6 +1248,12 @@ async function keepRenewed(file, context, savedText, baseUrl) {
     const has = (list, name) => list?.some((e) => e.name === name && e.value);
     if (!(was.cookies ?? []).every((c) => has(now.cookies, c.name))) return;
     for (const o of was.origins ?? []) if (!(o.localStorage ?? []).every((e) => has(now.origins?.find((x) => x.origin === o.origin)?.localStorage, e.name))) return;
+    for (const o of was.origins ?? []) {
+      if (!o.sessionStorage?.length) continue;
+      const at = now.origins?.find((x) => x.origin === o.origin);
+      if (at) at.sessionStorage = o.sessionStorage;
+      else (now.origins ??= []).push({ origin: o.origin, localStorage: [], sessionStorage: o.sessionStorage });
+    }
     const text = JSON.stringify(now, null, 2);
     if (JSON.stringify(was) === JSON.stringify(now)) return;
     const tmp = `${file}.${process.pid}.tmp`;

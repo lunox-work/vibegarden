@@ -3,11 +3,14 @@
 // its session there, and the garden pictures the signed-in pages without
 // asking the person to sign in a second time.
 //
-//   POST /vibegarden/signin/take   { storage, seen, indexedDB, use, again,
-//                                  ended }:
+//   POST /vibegarden/signin/take   { storage, seen, indexedDB, session,
+//                                  use, again, ended }:
 //                                  storage is the origin's localStorage,
 //                                  indexedDB its sign-in library's own
-//                                  databases (Firebase's), seen the
+//                                  databases (Firebase's), session the
+//                                  keys of the tab's sessionStorage that
+//                                  look like a session's (an app's own
+//                                  token kept for the tab), seen the
 //                                  names of the cookies a script can read;
 //                                  the cookies themselves come in the
 //                                  request (HttpOnly ones too). use: the
@@ -79,6 +82,7 @@ import { createHash } from "node:crypto";
 import { borrowOff, borrowedState, browserIs, dropBorrowed, opensWith, saveBorrowed, savedOrigin, savedPrint, savedState, setBorrowOff, setBrowserIs, signinPrint, whose } from "../signin.mjs";
 import { DUE_MS, copyEnds, sameSession } from "../no-refresh.mjs";
 import { pageHref } from "../app-base.mjs";
+import { MAX_SESSION_KEYS } from "../session-storage.mjs";
 
 export const TAKE_HEADER = "x-vibegarden-take";
 export const TAKE_MAX = 1024 * 1024;
@@ -106,7 +110,7 @@ export const OPENS_MS = 20_000;
 const stopBefore = (ms) => Math.min(2000, Math.max(50, Math.round(ms / 10)));
 // What a browser handed over, by name alone
 const heldIn = (state) => {
-  const names = [...state.cookies.map((c) => c.name), ...state.origins.flatMap((o) => [...o.localStorage.map((e) => e.name), ...(o.indexedDB ?? []).map((d) => d.name)])];
+  const names = [...state.cookies.map((c) => c.name), ...state.origins.flatMap((o) => [...o.localStorage.map((e) => e.name), ...(o.sessionStorage ?? []).map((e) => e.name), ...(o.indexedDB ?? []).map((d) => d.name)])];
   return `it holds ${names.slice(0, 4).join(", ")}${names.length > 4 ? ` and ${names.length - 4} more` : ""}`;
 };
 
@@ -256,11 +260,13 @@ export function createTake({ repo, garden, opens = opensInBrowser, opensMs = OPE
   // cookie of the copy's went from the browser (copyGone): where what it
   // sends now opens none of the pages, the person signed out and the copy
   // goes
-  async function take({ storage = {}, seen = [], indexedDB: dbs, use = false, again = false, who = null, ended = false }, { cookie = "", heard = false, gone = false } = {}) {
+  async function take({ storage = {}, seen = [], indexedDB: dbs, session = {}, use = false, again = false, who = null, ended = false }, { cookie = "", heard = false, gone = false } = {}) {
     if (who !== null && (typeof who !== "string" || !NAME.test(who))) return { status: 400, body: { ok: false } };
     if (!storage || typeof storage !== "object" || Array.isArray(storage) || !Array.isArray(seen)) return { status: 400, body: { ok: false } };
-    const entries = Object.entries(storage);
+    if (!session || typeof session !== "object" || Array.isArray(session)) return { status: 400, body: { ok: false } };
+    const entries = Object.entries(storage), kept = Object.entries(session);
     if (entries.length > MAX_KEYS || !entries.every(([, v]) => typeof v === "string") || seen.length > MAX_KEYS || !seen.every((n) => typeof n === "string")) return { status: 400, body: { ok: false } };
+    if (kept.length > MAX_SESSION_KEYS || !kept.every(([, v]) => typeof v === "string")) return { status: 400, body: { ok: false } };
     const indexedDB = databasesOf(dbs);
     if (!indexedDB) return { status: 400, body: { ok: false } };
     // Another user than the first: asked for by name, or already a copy
@@ -272,7 +278,7 @@ export function createTake({ repo, garden, opens = opensInBrowser, opensMs = OPE
     // again, until a sign-in is handed over or made
     if (ended === true && roles.find((r) => r.name === asked)?.borrowed) {
       const at = await garden.appAddress?.().catch(() => null);
-      const now = at ? borrowedState({ app: at, cookie, seen, storage, indexedDB }) : null;
+      const now = at ? borrowedState({ app: at, cookie, seen, storage, indexedDB, session }) : null;
       if (now && !looksLikeSession(now)) { const out = await signedOut(asked); if (out) return out; }
     }
     if (use !== true && await borrowOff(repo)) { if (asked && wanted) log.say(asked, "browser", "off", "turned off", "someone chose not to use this browser's sign-in"); return no({ off: true }); }
@@ -284,7 +290,7 @@ export function createTake({ repo, garden, opens = opensInBrowser, opensMs = OPE
     const aim = garden.borrowAim?.(who);
     const app = aim && await garden.appAddress?.();
     if (!app) { if (asked && wanted) log.say(asked, "browser", "off", aim ? "the app isn't answering" : "no page to judge it by", aim ? null : "no page has stopped a visitor at a sign-in yet"); return no(); }
-    const state = borrowedState({ app, cookie, seen, storage, indexedDB });
+    const state = borrowedState({ app, cookie, seen, storage, indexedDB, session });
     if (!state.cookies.length && !state.origins.length) { if (wanted) log.say(aim.who, "browser", "no", "none here", "this browser keeps nothing for the app"); return no(); }
     // Nothing a sign-in could be made of (looksLikeSession): no browser is
     // opened for it. A saving, not the safeguard, which is what it opens

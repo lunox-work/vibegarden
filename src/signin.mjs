@@ -29,7 +29,8 @@ import { optionalImport } from "./optional.mjs";
 import { roleLabel, roleUser } from "./journeys.mjs";
 import { SESSION_WAIT_MS, STOPPED, look, snapshot, stillWaiting, stoppedOn } from "./screen.mjs";
 import { appPath, pageHref } from "./app-base.mjs";
-import { SESSION_DB_WORDS, SESSION_PATHS, elsewhere, looksLikeSession, readSessionDbs } from "./signin-words.mjs";
+import { SESSION_DB_WORDS, SESSION_PATHS, elsewhere, looksLikeSession, readSessionDbs, sessionNamed } from "./signin-words.mjs";
+import { MAX_SESSION, MAX_SESSION_KEYS, MAX_SESSION_VALUE, SESSION_MARK, holdSessionStorage, readSessionStorage, withSessionStorage } from "./session-storage.mjs";
 import { firstLine } from "./util.mjs";
 import { DUE_MS, copyEnds, withoutRefresh } from "./no-refresh.mjs";
 import { dropRenewals, guardOf, guardWrites } from "./guard.mjs";
@@ -84,10 +85,13 @@ export async function forgetSignins(repo) {
 // indexedDB its sign-in library's own databases (readSessionDbs in
 // src/signin-words.mjs), turned into Playwright's storageState shape (a
 // key path is keyPath when a string, keyPathArray when a list, and left out
-// when there is none: newContext refuses any other). With no
+// when there is none: newContext refuses any other); session the tab's
+// sessionStorage, of which only keys whose names or values look like a
+// session's are kept (MAX_SESSION at most), carried beside localStorage
+// (src/session-storage.mjs). With no
 // refresh token anywhere in it (withoutRefresh in src/no-refresh.mjs): the
 // copy can only run out, never be renewed but by the person's own browser
-export function borrowedState({ app, cookie = "", seen = [], storage = {}, indexedDB = [] }) {
+export function borrowedState({ app, cookie = "", seen = [], storage = {}, indexedDB = [], session = {} }) {
   const at = new URL(app), visible = new Set(seen);
   const cookies = [];
   for (const part of String(cookie).split(/;\s*/)) {
@@ -99,7 +103,15 @@ export function borrowedState({ app, cookie = "", seen = [], storage = {}, index
   }
   const localStorage = Object.entries(storage).filter(([name, value]) => typeof value === "string" && !name.startsWith("vibegarden") && !name.startsWith("__vibegarden")).map(([name, value]) => ({ name, value }));
   const dbs = playwrightDbs(indexedDB);
-  return withoutRefresh({ cookies, origins: localStorage.length || dbs.length ? [{ origin: at.origin, localStorage, ...(dbs.length ? { indexedDB: dbs } : {}) }] : [] }).state;
+  const sessionStorage = [];
+  let size = 0;
+  for (const [name, value] of Object.entries(session ?? {})) {
+    if (sessionStorage.length >= MAX_SESSION_KEYS || typeof value !== "string" || value.length > MAX_SESSION_VALUE || name.startsWith("vibegarden") || name.startsWith("__vibegarden") || !sessionNamed(name, value) || size + name.length + value.length > MAX_SESSION) continue;
+    size += name.length + value.length;
+    sessionStorage.push({ name, value });
+  }
+  const any = localStorage.length || dbs.length || sessionStorage.length;
+  return withoutRefresh({ cookies, origins: any ? [{ origin: at.origin, localStorage, ...(dbs.length ? { indexedDB: dbs } : {}), ...(sessionStorage.length ? { sessionStorage } : {}) }] : [] }).state;
 }
 const keyPathOf = (k) => (typeof k === "string" ? { keyPath: k } : Array.isArray(k) ? { keyPathArray: k } : {});
 // Databases as the page reads them (readSessionDbs), in Playwright's shape
@@ -113,9 +125,11 @@ export function signinPrint(state, app) {
   const fits = (c) => { const d = String(c.domain ?? "").replace(/^\./, ""); return d === hostname || (LOOPBACK.has(d) && LOOPBACK.has(hostname)); };
   const cookies = (state?.cookies ?? []).filter(fits).map((c) => `${c.name}=${c.value}`).sort();
   const storage = (savedOrigin(state, app)?.localStorage ?? []).map((e) => [e.name, e.value]).sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
-  // Its databases, where it has any: a print of a state without stays as it was
+  // Its databases and its sessionStorage, where it has any: a print of a
+  // state without stays as it was
   const dbs = savedOrigin(state, app)?.indexedDB ?? [];
-  return createHash("sha256").update(JSON.stringify(dbs.length ? [cookies, storage, dbs] : [cookies, storage])).digest("hex");
+  const session = (savedOrigin(state, app)?.sessionStorage ?? []).map((e) => [e.name, e.value]).sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
+  return createHash("sha256").update(JSON.stringify(session.length ? [cookies, storage, dbs, session] : dbs.length ? [cookies, storage, dbs] : [cookies, storage])).digest("hex");
 }
 // A saved sign-in as it is in its file, or null
 export const savedState = (repo, who) => (NAME.test(who) ? readFile(join(sessionsDir(repo), `${who}.json`), "utf8").then(JSON.parse).catch(() => null) : Promise.resolve(null));
@@ -237,7 +251,7 @@ export function stateAt(state, app) {
 export async function whose(state, app, roles) {
   const people = roles.filter((r) => r.fields && Object.keys(r.fields).length);
   if (people.length < 2) return null;
-  const { hostname } = new URL(app), kept = savedOrigin(state, app)?.localStorage ?? [];
+  const { hostname } = new URL(app), kept = [...(savedOrigin(state, app)?.localStorage ?? []), ...(savedOrigin(state, app)?.sessionStorage ?? [])];
   const told = [], cookie = (state.cookies ?? []).filter((c) => cookieFits(c, hostname)).map((c) => `${c.name}=${c.value}`).join("; ");
   for (const path of SESSION_PATHS) {
     const said = await fetch(new URL(path, app), { headers: { cookie, accept: "application/json" }, redirect: "manual", signal: AbortSignal.timeout(3000) }).then((r) => (r.ok ? r.json() : null), () => null).catch(() => null);
@@ -380,19 +394,21 @@ const pathOf = (url) => { try { const u = new URL(url); return u.pathname.replac
 
 // The window's state: on the app or not, a password field showing, and a
 // fingerprint of what the app keeps for it (cookie names and values, the
-// app origin's localStorage, and its sign-in library's own databases in
-// IndexedDB, where Firebase keeps its session)
+// app origin's localStorage, its sign-in library's own databases in
+// IndexedDB, where Firebase keeps its session, and the tab's sessionStorage,
+// which is saved beside the rest: session)
 async function windowState(page, context, origin) {
   let url;
   try { url = page.url(); } catch { return null; }
   const onApp = (() => { try { return new URL(url).origin === origin; } catch { return false; } })();
-  if (!onApp) return { onApp, form: false, kept: null, path: null };
+  if (!onApp) return { onApp, form: false, kept: null, path: null, session: [] };
   const local = await page.evaluate(() => { const o = {}; for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); o[k] = localStorage.getItem(k); } return o; }).catch(() => null);
   const form = await page.locator("input[type=password]:visible").count().then((n) => n > 0, () => false);
   const cookies = await context.cookies(origin).catch(() => []);
   const dbs = await page.evaluate(readSessionDbs, SESSION_DB_WORDS).catch(() => []);
-  const kept = JSON.stringify([cookies.map((c) => `${c.name}=${c.value}`).sort(), Object.entries(local ?? {}).sort(), ...(dbs.length ? [dbs] : [])]);
-  return { onApp, form, kept, path: pathOf(url) };
+  const session = await page.evaluate(readSessionStorage, SESSION_MARK).catch(() => []);
+  const kept = JSON.stringify([cookies.map((c) => `${c.name}=${c.value}`).sort(), Object.entries(local ?? {}).sort(), ...(dbs.length || session.length ? [dbs] : []), ...(session.length ? [session.map((e) => [e.name, e.value]).sort()] : [])]);
+  return { onApp, form, kept, path: pathOf(url), session };
 }
 
 // Whether a browser holding the saved state (a file, or the state itself)
@@ -431,6 +447,8 @@ export async function opensWith(chromium, stateFile, hrefs, { renewals = true, s
     if (late()) return false;
     context = await (given ?? own).newContext({ storageState: stateFile, ...contextOptions(settings) });
     if (late()) return false;
+    // Its sessionStorage, which Playwright's state has no place for
+    await holdSessionStorage(context, typeof stateFile === "string" ? await readFile(stateFile, "utf8").then(JSON.parse, () => null) : stateFile);
     await guardWrites(context, guardOf(settings), { blocked: [] });
     const dropped = [];
     if (!renewals) await dropRenewals(context, { dropped });
@@ -620,7 +638,9 @@ export async function openSignin({ repo, app, base = "", who = "member", path = 
       steady = looks ? now.kept : null;
       if (session || settled) {
         await mkdir(dir, { recursive: true, mode: 0o700 });
-        await context.storageState({ path: tmp, indexedDB: true });
+        // With the tab's sessionStorage beside the rest, which Playwright's
+        // state has no place for (src/session-storage.mjs)
+        await writeFile(tmp, JSON.stringify(withSessionStorage(await context.storageState({ indexedDB: true }), origin, now?.session ?? []), null, 2), { mode: 0o600 });
         await chmod(tmp, 0o600);
         // Somebody else's account: a page can say "not for you" and still
         // open, so this is asked before any page is

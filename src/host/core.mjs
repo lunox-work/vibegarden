@@ -152,8 +152,8 @@ export function createHost({
     signin: async (who) => {
       const file = (await savedRoles(repo)).find((s) => s.name === who)?.storageState, at = file && await garden.appAddress?.();
       if (!at) return null;
-      const { cookies, storage } = await frameSignin(file, new URL(at).origin);
-      return cookies.length || storage.length ? { cookies, storage } : null;
+      const { cookies, storage, session } = await frameSignin(file, new URL(at).origin);
+      return cookies.length || storage.length || session.length ? { cookies, storage, ...(session.length ? { session } : {}) } : null;
     },
     // And, before that one, the ways its demo login opens pages
     ways: (who, path) => garden.demoWaysFor?.(who, path) ?? DEMO_WAYS,

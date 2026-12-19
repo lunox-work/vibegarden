@@ -8,7 +8,7 @@
 // the bubble).
 //
 // Where it is:
-//   - localStorage and IndexedDB values that are JSON: every refresh_token,
+//   - localStorage, sessionStorage and IndexedDB values that are JSON: every refresh_token,
 //     refreshToken and provider_refresh_token in it is made empty, the key
 //     kept, since Supabase's client throws away a session without one
 //     (Supabase's sb-<ref>-auth-token, Firebase's stsTokenManager)
@@ -119,15 +119,18 @@ export function withoutRefresh(state) {
     dropped.push(name);
     cookies.splice(at, 1, ...split(name, value).map((c) => ({ ...ordered[0], ...c })));
   }
+  // A store's keys (localStorage, and sessionStorage a copy carries beside it)
+  const stored = (list) => list.flatMap((e) => {
+    const value = valueWithout(e.value, { supabase: /^sb-.+-auth-token$/.test(e.name) });
+    if (value !== null) { dropped.push(e.name); return [{ ...e, value }]; }
+    // A key whose whole job is a refresh token, holding a plain string
+    if (REFRESH_NAME.test(e.name) && !readValue(e.value)) { dropped.push(e.name); return []; }
+    return [e];
+  });
   const origins = (state?.origins ?? []).map((o) => ({
     ...o,
-    localStorage: (o.localStorage ?? []).flatMap((e) => {
-      const value = valueWithout(e.value, { supabase: /^sb-.+-auth-token$/.test(e.name) });
-      if (value !== null) { dropped.push(e.name); return [{ ...e, value }]; }
-      // A key whose whole job is a refresh token, holding a plain string
-      if (REFRESH_NAME.test(e.name) && !readValue(e.value)) { dropped.push(e.name); return []; }
-      return [e];
-    }),
+    localStorage: stored(o.localStorage ?? []),
+    ...(o.sessionStorage ? { sessionStorage: stored(o.sessionStorage) } : {}),
     ...(o.indexedDB ? { indexedDB: o.indexedDB.map((d) => ({ ...d, stores: (d.stores ?? []).map((s) => ({ ...s, records: (s.records ?? []).map((r) => {
       if (!r?.value || typeof r.value !== "object") return r;
       const value = structuredClone(r.value);
@@ -170,7 +173,7 @@ export function copyEnds(state) {
     lookText(whole ? whole.value : parts.filter((c) => c.name !== name).sort((a, b) => Number(SUPABASE_COOKIE.exec(a.name)[2]) - Number(SUPABASE_COOKIE.exec(b.name)[2])).map((c) => c.value).join(""), true);
   }
   for (const o of state?.origins ?? []) {
-    for (const e of o.localStorage ?? []) lookText(e.value, /^sb-.+-auth-token$/.test(e.name));
+    for (const e of [...(o.localStorage ?? []), ...(o.sessionStorage ?? [])]) lookText(e.value, /^sb-.+-auth-token$/.test(e.name));
     for (const d of o.indexedDB ?? []) for (const s of d.stores ?? []) for (const r of s.records ?? []) look(r?.value);
   }
   return ends.length ? Math.min(...ends) : null;
@@ -199,7 +202,7 @@ function holders(state) {
     look(readValue(whole ? whole.value : parts.filter((c) => c.name !== name).sort((a, b) => Number(SUPABASE_COOKIE.exec(a.name)[2]) - Number(SUPABASE_COOKIE.exec(b.name)[2])).map((c) => c.value).join(""))?.json);
   }
   for (const o of state?.origins ?? []) {
-    for (const e of o.localStorage ?? []) look(readValue(e.value)?.json);
+    for (const e of [...(o.localStorage ?? []), ...(o.sessionStorage ?? [])]) look(readValue(e.value)?.json);
     for (const d of o.indexedDB ?? []) for (const st of d.stores ?? []) for (const r of st.records ?? []) look(r?.value);
   }
   return out;

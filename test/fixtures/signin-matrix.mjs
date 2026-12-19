@@ -256,11 +256,13 @@ export async function personSignsIn(page, cell, at) {
 }
 
 // What a signed-in browser holds for each kind, as Playwright's
-// storageState keeps it, with no browser: for the unit checks
+// storageState keeps it (with the tab's sessionStorage beside it, as a copy
+// carries it: src/session-storage.mjs), with no browser: for the unit checks
 export function heldState(kind, origin = "http://127.0.0.1:5173") {
   const k = KINDS[kind], t = k.token ? k.token() : jwtLike(), host = new URL(origin).hostname;
   const cookies = (k.cookies?.(t) ?? []).map((c) => ({ name: c.name, value: c.value, domain: host, path: "/", expires: -1, httpOnly: !!c.httpOnly, secure: false, sameSite: "Lax" }));
   const localStorage = Object.entries(k.local?.(t) ?? {}).map(([name, value]) => ({ name, value }));
+  const sessionStorage = Object.entries(k.session?.(t) ?? {}).map(([name, value]) => ({ name, value }));
   const indexedDB = k.idb ? [{ name: "firebaseLocalStorageDb", version: 1, stores: [{ name: "firebaseLocalStorage", autoIncrement: false, keyPath: "fbase_key", indexes: [], records: [{ value: { fbase_key: FIREBASE_KEY, value: { uid: "u-1", email: EMAIL, stsTokenManager: { refreshToken: "AMf-x", accessToken: t, expirationTime: Date.now() + 3600000 } } } }] }] }] : [];
-  return { cookies, origins: localStorage.length || indexedDB.length ? [{ origin, localStorage, ...(indexedDB.length ? { indexedDB } : {}) }] : [] };
+  return { cookies, origins: localStorage.length || indexedDB.length || sessionStorage.length ? [{ origin, localStorage, ...(indexedDB.length ? { indexedDB } : {}), ...(sessionStorage.length ? { sessionStorage } : {}) }] : [] };
 }
