@@ -301,3 +301,11 @@ test("nothing that looks like a session, nothing to try: no browser opens for an
   assert.deepEqual((await a.offer("sid=abc", { seen: [] })).body, { ok: true, took: true, who: "member" }, "an HttpOnly cookie");
   assert.equal(calls, 1);
 });
+
+test("a script runs with a real Node: this process's own, or the node on PATH where Vite runs inside another program", async () => {
+  const { nodeBinary } = await import("../src/util.mjs");
+  assert.equal(nodeBinary("/usr/local/bin/node"), "/usr/local/bin/node");
+  assert.equal(nodeBinary("/opt/node24/bin/node24"), "/opt/node24/bin/node24");
+  assert.equal(nodeBinary("/home/me/.bun/bin/bun"), "/home/me/.bun/bin/bun");
+  assert.equal(nodeBinary("/usr/bin/oj"), "node", "Lovable's dev server runs Vite inside oj");
+});

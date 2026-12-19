@@ -99,22 +99,23 @@ export async function samePackages(now, then) {
   return false;
 }
 
-// Every package the version's package.json asks for is asked for here with
-// the same range, its overrides and resolutions are the same, and what here
-// asks for besides is only such tools
+// The version's package.json asks for the same packages with the same
+// ranges as one here, overrides and resolutions alike, once the dev tools
+// its code never loads are left out of both (Vibegarden, at whatever range,
+// and a builder's own plugins), and the two differ in such tools alone
 const ADDED_TOOL = /^(?:vibegarden|lovable-tagger|@lovable\.dev\/.+)$/;
 const ASKS = ["dependencies", "devDependencies", "optionalDependencies", "peerDependencies"];
 const asks = (pkg) => Object.assign({}, ...ASKS.map((part) => pkg[part] ?? {}));
 const pins = (pkg) => JSON.stringify([pkg.overrides, pkg.resolutions, pkg.pnpm]);
+const untooled = (all) => JSON.stringify(Object.entries(all).filter(([name]) => !ADDED_TOOL.test(name)).sort(([a], [b]) => (a < b ? -1 : 1)));
 async function fewerWants(old, mine) {
   let then;
   try { then = await manifest(old("package.json")); } catch { return false; }
-  const wanted = Object.entries(asks(then));
+  const wanted = asks(then);
   for (const text of mine) {
     try {
       const pkg = await manifest(text), here = asks(pkg);
-      const added = Object.keys(here).filter((name) => !Object.hasOwn(asks(then), name));
-      if (pins(pkg) === pins(then) && added.length && added.every((name) => ADDED_TOOL.test(name)) && wanted.every(([name, range]) => here[name] === range)) return true;
+      if (pins(pkg) === pins(then) && untooled(here) === untooled(wanted) && JSON.stringify(here) !== JSON.stringify(wanted)) return true;
     } catch {}
   }
   return false;

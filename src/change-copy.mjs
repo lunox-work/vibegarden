@@ -14,7 +14,7 @@ import { linkedArgs } from "./demo/copy.mjs";
 import { packageManager } from "./init.mjs";
 import { keptProcess } from "./kept-process.mjs";
 import { LOCKFILES } from "./suite-paths.mjs";
-import { freePort } from "./util.mjs";
+import { freePort, nodeBinary } from "./util.mjs";
 import { NO_ROW } from "./work-log.mjs";
 
 const exec = promisify(execFile);
@@ -574,7 +574,7 @@ export function createWarmCopies({ repo, app = null, out, packages = null, lanes
     const own = VITE_ALONE.exec(pkg.scripts?.dev ?? "");
     const bin = own && !pkg.scripts?.predev ? await realpath(join(lane.dir, "node_modules", "vite", "bin", "vite.js")).catch(() => null) : null;
     const [command, args] = bin
-      ? [process.execPath, [bin, ...own[1].split(/\s+/).filter(Boolean), "--host", "127.0.0.1", "--port", String(port), "--strictPort"]]
+      ? [nodeBinary(), [bin, ...own[1].split(/\s+/).filter(Boolean), "--host", "127.0.0.1", "--port", String(port), "--strictPort"]]
       : [manager, devArgs(manager, "vite", "127.0.0.1", port, more)];
     lane.server = keptProcess(command, args, {
       cwd: lane.dir, quiet, heard: true, env: { ...terminalEnv(process.env), BROWSER: "none", PORT: String(port), VIBEGARDEN_HISTORICAL: "1" },

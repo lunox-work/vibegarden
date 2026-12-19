@@ -1,7 +1,7 @@
 import { access, constants, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { lastLines, optionalImport, optionalPackageDir, runQuietly, stillInstalling, whyStopped } from "./optional.mjs";
-import { stderr } from "./util.mjs";
+import { nodeBinary, stderr } from "./util.mjs";
 
 const noBrowser = (error) => /Executable doesn't exist/.test(String(error?.message));
 
@@ -53,10 +53,10 @@ export async function runInstaller({ still = null, run = runQuietly, dir = optio
   const cli = [join(dir, "cli.js"), "install"];
   const version = await readFile(join(dir, "package.json"), "utf8").then((text) => JSON.parse(text).version, () => null);
   if (shellOnly(version)) {
-    const shell = await run(process.execPath, [...cli, "--only-shell", "chromium"], { still });
+    const shell = await run(nodeBinary(), [...cli, "--only-shell", "chromium"], { still });
     if (shell.code === 0 || shell.timedOut) return shell;
   }
-  return run(process.execPath, [...cli, "chromium"], { still });
+  return run(nodeBinary(), [...cli, "chromium"], { still });
 }
 
 // The same browser on every machine, so a run repeats: size, time zone,
