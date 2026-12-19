@@ -94,6 +94,20 @@ async function overlay(path, files, archive) {
 }
 
 const read = (file) => readFile(file).catch(() => null);
+// The node_modules a folder's code resolves from: its own, else the nearest
+// above it, as Node looks. A builder's sandbox can keep the packages outside
+// the project (Lovable: /node_modules above /dev-server), and a copy of a
+// version elsewhere would find none. A node_modules with nothing but
+// dot-folders (Vite's .vite cache, made in the project all the same) holds
+// no packages and is passed over
+export async function nearestModules(dir) {
+  for (let at = resolve(dir); ; at = dirname(at)) {
+    const modules = join(at, "node_modules");
+    const entries = await readdir(modules).catch(() => null);
+    if (entries?.some((name) => !name.startsWith("."))) return modules;
+    if (dirname(at) === at) return join(resolve(dir), "node_modules");
+  }
+}
 // The packages installed now, or, where this version had others, its own
 // (change-packages.mjs) when they may be installed. held: what to release.
 // Gives whether any of its own came from its package.json and not from its
@@ -101,7 +115,7 @@ const read = (file) => readFile(file).catch(() => null);
 async function linkDependencies({ repo, copy, app, packages, held, signal, quiet, prepared }) {
   let loose = false;
   for (const folder of new Set(["", app ?? ""])) {
-    let from = join(repo, folder, "node_modules");
+    let from = await nearestModules(join(repo, folder));
     if (!await samePackages(join(repo, folder), join(copy, folder))) {
       if (!packages) throw new Error(OTHER_PACKAGES);
       const taken = await packages.take(join(copy, folder), { signal, quiet });

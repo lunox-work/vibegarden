@@ -9,7 +9,7 @@ import { byCodeUnit } from "./files.mjs";
 const FRAMEWORKS = [
   ["next", ["next"]],
   ["react-router-framework", ["@react-router/dev", "@remix-run/dev"]],
-  ["tanstack", ["@tanstack/react-router", "@tanstack/solid-router"]],
+  ["tanstack", ["@tanstack/react-router", "@tanstack/solid-router", "@tanstack/react-start", "@tanstack/solid-start"]],
   ["sveltekit", ["@sveltejs/kit"]],
   ["nuxt", ["nuxt"]],
   ["astro", ["astro"]],

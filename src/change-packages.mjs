@@ -84,11 +84,38 @@ export async function samePackages(now, then) {
   }));
   const used = locks.filter((l) => l.has);
   if (used.every((l) => l.same)) return true;
+  // A version that asks for the same packages as here but the dev tools
+  // added since (Vibegarden itself, a builder's own plugins), which its
+  // code never loads, runs on the packages installed now. Every version of
+  // a Lovable project from before Vibegarden is one, and would otherwise
+  // need an install of its own
+  if (await fewerWants(old, [head("package.json"), read(join(now, "package.json"))])) return true;
   const by = await packageManager(now), own = used.filter((l) => l.manager === by);
   if (!own.length || !own.every((l) => l.same)) return false;
   const asked = JSON.stringify(wants(await manifest(old("package.json"))));
   for (const mine of [head("package.json"), read(join(now, "package.json"))]) {
     try { if (JSON.stringify(wants(await manifest(mine))) === asked) return true; } catch {}
+  }
+  return false;
+}
+
+// Every package the version's package.json asks for is asked for here with
+// the same range, its overrides and resolutions are the same, and what here
+// asks for besides is only such tools
+const ADDED_TOOL = /^(?:vibegarden|lovable-tagger|@lovable\.dev\/.+)$/;
+const ASKS = ["dependencies", "devDependencies", "optionalDependencies", "peerDependencies"];
+const asks = (pkg) => Object.assign({}, ...ASKS.map((part) => pkg[part] ?? {}));
+const pins = (pkg) => JSON.stringify([pkg.overrides, pkg.resolutions, pkg.pnpm]);
+async function fewerWants(old, mine) {
+  let then;
+  try { then = await manifest(old("package.json")); } catch { return false; }
+  const wanted = Object.entries(asks(then));
+  for (const text of mine) {
+    try {
+      const pkg = await manifest(text), here = asks(pkg);
+      const added = Object.keys(here).filter((name) => !Object.hasOwn(asks(then), name));
+      if (pins(pkg) === pins(then) && added.length && added.every((name) => ADDED_TOOL.test(name)) && wanted.every(([name, range]) => here[name] === range)) return true;
+    } catch {}
   }
   return false;
 }

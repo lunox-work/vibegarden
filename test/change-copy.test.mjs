@@ -12,7 +12,7 @@ import { test } from "node:test";
 import { whyNot } from "../src/change-capture.mjs";
 import { NEVER_BUILT, NEVER_STARTED, NOT_WARM, NO_APP_FOLDER, NO_FILES, NO_VERSIONS, STOPPED, buildAhead, comparisonVersions, createWarmCopies, firstError, withChangeCopy } from "../src/change-copy.mjs";
 import { NO_DEV, OTHER_PACKAGES } from "../src/change-fit.mjs";
-import { tempFolder } from "./fixtures/folder.mjs";
+import { putFiles, tempFolder } from "./fixtures/folder.mjs";
 
 // A dev server that builds on its first request, as Next does: it listens
 // after LISTEN_MS, answers after BUILD_MS, and builds at once where its cache
@@ -224,4 +224,14 @@ test("a version's packages are installed ahead from its package files alone, and
   assert.equal(await warm.ahead(locked, signal), "pnpm");
   assert.deepEqual(given, [[".npmrc", "package.json", "pnpm-lock.yaml"]]);
   assert.deepEqual((await readdir(join(out, "worktrees"))).filter((name) => name.includes("ahead")), [], "its scratch folder is gone");
+});
+
+test("a copy's packages come from the node_modules the app resolves from, even above it, never a cache-only one", async (t) => {
+  const { nearestModules } = await import("../src/change-copy.mjs");
+  const root = await tempFolder(t, "modules", { "node_modules/vite/package.json": "{}", "app/node_modules/.vite/deps.json": "{}", "app/package.json": "{}" });
+  assert.equal(await nearestModules(join(root, "app")), join(root, "node_modules"), "Vite's own cache in the app is no packages: the builder keeps them above it");
+  await putFiles(join(root, "app"), { "node_modules/react/package.json": "{}" });
+  assert.equal(await nearestModules(join(root, "app")), join(root, "app", "node_modules"), "the app's own first");
+  const bare = await tempFolder(t, "modules-none", { "package.json": "{}" });
+  assert.equal(await nearestModules(bare), join(bare, "node_modules"), "none anywhere: its own place, where nothing is found");
 });
