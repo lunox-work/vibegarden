@@ -8,7 +8,7 @@ import { createServer } from "node:http";
 import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { borrowedState, dropBorrowed, opensWith, openSignin, parseSigninArgs, profileDir, saveBorrowed, savedRoles, signin, someoneElse, SIGNIN_CANCELLED, SIGNIN_CLOSED, SIGNIN_NONE } from "../src/signin.mjs";
+import { borrowedState, dropBorrowed, opensWith, openSignin, RAN_OUT, parseSigninArgs, profileDir, saveBorrowed, savedRoles, signin, someoneElse, SIGNIN_CANCELLED, SIGNIN_CLOSED, SIGNIN_NONE } from "../src/signin.mjs";
 import { isRenewal } from "../src/guard.mjs";
 import { launchBrowser } from "../src/browser.mjs";
 import { createFrameProxy } from "../src/host/frame.mjs";
@@ -188,12 +188,16 @@ test("what renews a session: a refresh grant in the address or the body, and not
   assert.equal(isRenewal("POST", "https://abc.supabase.co/rest/v1/notes", '{"text":"grant_type=refresh_token"}'), false);
 });
 
-test("a sign-in copied from the person's browser gets in, and the browser holding the copy never renews it", async (t) => {
+test("the browser holding a sign-in copied from the person's never renews it: an app that asks to has run out", async (t) => {
   const { origin, renewals } = await renewingApp(t);
   const { chromium } = await import("playwright");
   const state = borrowedState({ app: origin, cookie: "sid=1; seen=2", seen: ["seen"], storage: { [TOKEN]: "member", "vibegarden:theme": "night" } });
   assert.deepEqual(state.origins, [{ origin, localStorage: [{ name: TOKEN, value: "member" }] }]);
-  assert.equal(await opensWith(chromium, state, [`${origin}/dashboard`], { renewals: false }), true, "it opens the page");
+  // This app asks to renew as it starts: the copy's browser drops that, and
+  // a page whose renewal was dropped is no page got into (E3)
+  const whys = [];
+  assert.equal(await opensWith(chromium, state, [`${origin}/dashboard`], { renewals: false, onTry: ({ why }) => whys.push(why) }), false, "it ran out");
+  assert.deepEqual(whys, [RAN_OUT]);
   assert.deepEqual(renewals, [], "and the app's renewal never left the browser");
   assert.equal(await opensWith(chromium, borrowedState({ app: origin, storage: {} }), [`${origin}/dashboard`], { renewals: false }), false, "a browser that isn't signed in doesn't get in");
   // A sign-in of the garden's own renews as the app asks: here its own
