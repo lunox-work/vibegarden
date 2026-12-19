@@ -134,7 +134,7 @@ export function addressOf(graph, path, role) {
   return url ? new URL(url).pathname : path;
 }
 
-// signin(who): the sign-in saved for an account, { cookies, storage }, or
+// signin(who): the sign-in saved for an account, { cookies, storage, session }, or
 // null. ways(who, path): the ways a demo login is tried in there, best first
 // (change-demo.mjs). reads(): the requests that read through POST
 // (settings.reads). push(): `state` or `comparisons` changed, for every open
@@ -217,7 +217,7 @@ export function createVisualHistory({ copiesAhead = () => null, history, soFar =
 
   const signinOf = async (who) => {
     const held = who && await signin(who).catch(() => null);
-    return held ? { ...held, print: digest([held.cookies, held.storage]) } : null;
+    return held ? { ...held, print: digest([held.cookies, held.storage, ...(held.session?.length ? [held.session] : [])]) } : null;
   };
   let prepared = null;
   // Whether each version looked at can be opened here, and with what (change-fit.mjs)

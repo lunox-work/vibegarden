@@ -12,6 +12,10 @@
 // Bind this Next.js dev server to loopback. The route checks Host and the
 // address supplied by Next, since it has no access to the socket. In an app
 // builder's preview, export from vibegarden/next/preview instead.
+//
+// Where next.config goes through withVibegarden, the same host answers
+// ahead of Next's router (answerNode, through ahead.mjs), with the socket's
+// own address, and the route is reached only where that doesn't run.
 import { appLocation, createHost } from "./core.mjs";
 import { outFor, previewOut } from "../suite-paths.mjs";
 
@@ -36,8 +40,14 @@ export function nextHandlers({ preview = false } = {}) {
     const forwarded = request.headers.get("x-forwarded-for")?.split(",").at(-1).trim();
     return host.handleWeb(request, { address: forwarded });
   }
-  return { GET, HEAD: GET };
+  // Node's request and response, from the dev server's own server, before
+  // Next routes it (ahead.mjs): the same host as the route's
+  async function answerNode(req, res, { cwd = process.cwd() } = {}) {
+    const host = await hostFor(cwd);
+    if (!host.handleNode(req, res)) { res.writeHead(404, { "content-type": "text/plain; charset=utf-8" }); res.end("Not found."); }
+  }
+  return { GET, HEAD: GET, answerNode };
 }
 
-export const { GET, HEAD } = nextHandlers();
+export const { GET, HEAD, answerNode } = nextHandlers();
 export const POST = GET;

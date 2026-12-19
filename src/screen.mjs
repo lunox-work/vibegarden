@@ -1,16 +1,19 @@
 // What a browser's screen showed, and whether it counts as its page opened.
 // A sign-in gate, the app's own not-found screen and an HTTP error never do
-import { SIGNIN_PATH, asksForSignin } from "./signin-words.mjs";
+import { ERROR_PAGE, SIGNIN_PATH, asksForSignin } from "./signin-words.mjs";
 import { shortHash } from "./util.mjs";
 import { NO_ROW } from "./work-log.mjs";
+import { appPath, pageHref } from "./app-base.mjs";
 
 const NOT_FOUND = /\b404\b|not found|could ?n[o']t (?:be )?find|does ?n[o']t exist|no such page/i;
 const compact = (s) => s.replace(/\s+/g, " ").trim();
 
-function normalizedPath(url, base) {
-  const u = new URL(url, base);
-  if (u.origin !== new URL(base).origin) return null;
-  return u.pathname.replace(/\/+$/, "") || "/";
+// at: the app's address; base: where it serves its pages
+// (src/app-base.mjs), read back to the app's own path
+function normalizedPath(url, at, base = "") {
+  const u = new URL(url, at);
+  if (u.origin !== new URL(at).origin) return null;
+  return appPath(u.href, base);
 }
 
 // What the screen shows, read in the page in one go: each locator read
@@ -31,7 +34,9 @@ function readScreen() {
     overlay: !!document.querySelector("vite-error-overlay"),
   };
 }
-export async function snapshot(page) {
+// base: where the app serves its pages (src/app-base.mjs): path is the
+// app's own, under it; url is the address as the browser has it
+export async function snapshot(page, base = "") {
   // A page moving on (a sign-in redirect) between two reads is read again
   // once it has landed
   let seen = await page.evaluate(readScreen).catch(() => null);
@@ -41,18 +46,18 @@ export async function snapshot(page) {
   }
   const url = page.url();
   const text = compact(seen.text), heading = compact(seen.heading), dialog = compact(seen.dialog), selected = seen.selected.map(compact);
-  const path = new URL(url).pathname.replace(/\/+$/, "") || "/", gate = asksForSignin({ text, own: compact(seen.own), path });
+  const path = appPath(url, base) ?? "/", gate = asksForSignin({ text, own: compact(seen.own), path });
   return { url, path, heading, text, dialog, selected, gate, overlay: !!seen.overlay, key: shortHash([heading, dialog, selected.join("|"), text.slice(0, 500)].join("|"), 12) };
 }
 
 // The last HTTP status each address answered with. A server's error page
 // renders, but the page it stands in for was never opened
-export function watchAnswers(page, baseUrl) {
+export function watchAnswers(page, baseUrl, base = "") {
   const answered = new Map();
   page.on("response", (response) => {
     const request = response.request();
     try { if (!request.isNavigationRequest() || request.frame() !== page.mainFrame()) return; } catch { return; }
-    const path = normalizedPath(response.url(), baseUrl);
+    const path = normalizedPath(response.url(), baseUrl, base);
     if (path) answered.set(path, response.status());
   });
   return answered;
@@ -126,16 +131,16 @@ export function watchQuiet(page, { ready = false } = {}) {
 // language, or the app's home page for every unknown address) comes back
 // unworded: it fails no page (failureOf), and its heading names none
 // (shownAnywhere)
-export async function notFoundProbe(page, baseUrl, quiet = watchQuiet(page), row = NO_ROW) {
+export async function notFoundProbe(page, baseUrl, quiet = watchQuiet(page), row = NO_ROW, base = "") {
   try {
     row.phase("opening", "app");
     quiet.begin();
-    await page.goto(new URL(`/__vibegarden-no-such-page-${Date.now().toString(36)}`, baseUrl).href, { waitUntil: "domcontentloaded", timeout: 15000 });
+    await page.goto(pageHref(`/__vibegarden-no-such-page-${Date.now().toString(36)}`, baseUrl, base), { waitUntil: "domcontentloaded", timeout: 15000 });
     row.note(quiet.loaded());
     row.phase("going quiet", "wait");
     await quiet.settle();
     row.note(quiet.waited);
-    const probe = await snapshot(page);
+    const probe = await snapshot(page, base);
     return NOT_FOUND.test(`${probe.heading} ${probe.text.slice(0, 300)}`) ? probe : { ...probe, unworded: true };
   } catch { return null; /* no probe: only HTTP errors count */ }
 }
@@ -230,7 +235,13 @@ export const SESSION_WAIT_MS = 6000;
 // that says to sign in, at an address that isn't a door of its own), the
 // app saying this user may not open it, or the account held up
 export const STOPPED = { signin: "asked to sign in on the page", refused: "said this user may not open it", held: "said this account is on hold" };
+// A page named for an error, opened at its own address (a route's own, or
+// the address a route with a parameter was opened at): what it says is the
+// page itself, the same to everyone, never a gate in front of another. A
+// visitor sent there from another page is still stopped at that one (F6)
+export const errorPageItself = (s, path) => ERROR_PAGE.test(path) || (path.includes(":") && ERROR_PAGE.test(s?.path ?? ""));
 export function stoppedOn(s, screen, path) {
+  if (errorPageItself(s, path) && !screen.passwords) return null;
   const door = SIGNIN_PATH.test(path) || OTHER_DOOR.test(path);
   if (s.gate || asksSignin(screen, path) || (screen.prompted && !door)) return STOPPED.signin;
   if (screen.refused) return STOPPED.refused;

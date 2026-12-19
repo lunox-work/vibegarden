@@ -34,7 +34,7 @@ const BASE = "/vibegarden";
 // app's node_modules, as an install puts them, and its own packages linked.
 // Not a link to the checkout: Next takes a package whose files lie outside
 // node_modules for the app's own code, and bundles it
-async function placeCheckout(at) {
+export async function placeCheckout(at) {
   const pkg = JSON.parse(await readFile(join(HERE, "package.json"), "utf8"));
   await mkdir(at, { recursive: true });
   for (const entry of ["package.json", ...pkg.files]) await cp(join(HERE, entry), join(at, entry), { recursive: true });
@@ -154,7 +154,9 @@ export async function tryInside({ serve, deadlineMs, visitorState }) {
       try { live = JSON.parse(/const LIVE = (\{.*?\});\n/s.exec(page)?.[1] ?? "null"); } catch { live = null; }
       if (!live) await delay(2000);
     }
-    if (!live) throw new Error(`didn't start: the garden inside the dev server didn't answer (${said})${startLine(dev.said()) ? `: ${startLine(dev.said())}` : ""}`);
+    // The app started and the garden in it didn't answer: the run tries
+    // the garden beside it (noGarden), as the person's own vibegarden does
+    if (!live) throw Object.assign(new Error(`didn't start: the garden inside the dev server didn't answer (${said})${startLine(dev.said()) ? `: ${startLine(dev.said())}` : ""}`), { noGarden: true });
     w = watch(dev.url);
     let late = !await settled(w, until, dev.stopped);
     const post = async (path, token, header, body, cookie = "") => {
@@ -182,7 +184,7 @@ export async function tryInside({ serve, deadlineMs, visitorState }) {
     if (live.take) {
       const offer = async (held) => takeWord(await post("/signin/take", live.take.token, live.take.header, { storage: held.storage ?? {}, seen: held.seen ?? [] }, held.cookie ?? ""));
       controls.emptyState = await offer({});
-      const held = await visitorState(dev.url, [...pictures.values()].filter((p) => p.role === "guest" && p.status === "captured").map((p) => p.path)).catch(() => null);
+      const held = await visitorState(dev.url, [...pictures.values()].filter((p) => p.role === "guest" && p.status === "captured").map((p) => p.url ?? p.path)).catch(() => null);
       controls.visitorState = held ? await offer(held) : null;
       if (["late", "busy"].includes(controls.visitorState)) { await delay(2000); controls.visitorState = await offer(held); }
     } else controls = { emptyState: "no take in the garden", visitorState: null };

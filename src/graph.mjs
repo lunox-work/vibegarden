@@ -74,5 +74,5 @@ export function buildGraph({ repoName, scan, configRoles = [], out = null, lastC
     for (const role of roles) addView(page, role.name, area && accounts.has(area) && area !== role.name ? { not: { by: "code", for: [area] } } : notLetIn(route.path, role.name) ?? {});
     return page;
   });
-  return { version: 2, name: repoName, generatedAt: new Date().toISOString(), source: { root: repoName, app: scan.app ?? scan.webRoot ?? "", frameworks: scan.frameworks ?? [], guessed: scan.guessed ?? false, filesScanned: scan.filesScanned, ...(scan.fileLimit ? { fileLimit: scan.fileLimit } : {}) }, baseUrl: null, out, roles, nodes, edges: [] };
+  return { version: 2, name: repoName, generatedAt: new Date().toISOString(), source: { root: repoName, app: scan.app ?? scan.webRoot ?? "", frameworks: scan.frameworks ?? [], guessed: scan.guessed ?? false, filesScanned: scan.filesScanned, ...(scan.fileLimit ? { fileLimit: scan.fileLimit } : {}) }, baseUrl: null, ...(scan.base ? { base: scan.base } : {}), out, roles, nodes, edges: [] };
 }

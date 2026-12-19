@@ -67,5 +67,21 @@ test("a saved state looks like a sign-in by an HttpOnly cookie, a name made for 
   assert.equal(looksLikeSession(state([["sid", "abc", true]])), true, "an HttpOnly cookie");
   assert.equal(looksLikeSession(state([], { "sb-app-auth-token": "{}" })), true, "a key named for one");
   assert.equal(looksLikeSession(state([["x", "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.sig"]])), true, "a token's shape");
-  assert.equal(looksLikeSession(state([], { data: "{\"access_token\":\"a\"}" })), true);
+  assert.equal(looksLikeSession(state([], { data: "{\"access_token\":\"a1b2c3d4e5f6a7b8c9\"}" })), true);
+});
+
+// The ways most sites keep a session (the sign-in matrix's, test/signin-matrix.mjs):
+// each looks like one, and what a visitor or a cache holds still doesn't
+test("a session under a name a server gives it, or in a store kept whole, looks like one; one emptied at sign-out doesn't", async () => {
+  const { looksLikeSession, sessionNamed } = await import("../src/signin-words.mjs");
+  const { KINDS, heldState } = await import("./fixtures/signin-matrix.mjs");
+  for (const kind of Object.keys(KINDS)) assert.ok(looksLikeSession(heldState(kind)), kind);
+  for (const name of ["PHPSESSID", "connect.sid", "app_sess", "sid", "JSESSIONID", "laravel_session", "_myapp_session"]) assert.ok(sessionNamed(name, "a1b2c3"), name);
+  for (const name of ["sidebar-collapsed", "assessment-draft", "consider", "theme", "lang", "cache:list"]) assert.ok(!sessionNamed(name, "dark"), name);
+  const token = "c0ffee".repeat(6);
+  assert.ok(sessionNamed("app-storage", JSON.stringify({ state: { user: { id: 1 }, accessToken: token }, version: 0 })), "Zustand's persist: a camelCase key");
+  assert.ok(sessionNamed("persist:root", JSON.stringify({ auth: JSON.stringify({ token }), _persist: "{}" })), "Redux Persist: escaped inside a string");
+  assert.ok(sessionNamed("app-storage", JSON.stringify({ state: { jwt: `x.eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.sig` } })), "a JWT anywhere in it");
+  assert.ok(!sessionNamed("app-storage", JSON.stringify({ state: { user: null, accessToken: null }, version: 0 })), "emptied at sign-out");
+  assert.ok(!sessionNamed("app-storage", JSON.stringify({ state: { tokens: 3, cartTotal: 12 } })), "a count is no token");
 });

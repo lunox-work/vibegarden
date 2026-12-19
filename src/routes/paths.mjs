@@ -63,3 +63,16 @@ export function cleanRoutePath(path) {
 export function routeMatcher(path) {
   return new RegExp(`^${path.split("/").map(segmentPattern).join("/")}$`);
 }
+
+// A path that names a file no person opens as a page: a script (a service
+// worker's /sw.js), data (/manifest.webmanifest, /sitemap.xml, /robots.txt,
+// /data.json), a picture, a font, a style or a download. Never a page to
+// picture or to judge a sign-in by. A page's own extension (.html, .php),
+// a dot inside a name (/v1.2/notes, /@jane.doe) and a name a parameter
+// makes (TanStack's /files/{$name}.txt, a page of its own) are still pages
+export const NOT_A_PAGE = /\.(?:[cm]?[jt]sx?|map|json|webmanifest|xml|rss|atom|txt|csv|tsv|ya?ml|md|ico|png|jpe?g|gif|webp|avif|svg|bmp|tiff?|css|s[ac]ss|less|woff2?|ttf|otf|eot|mp[34]|webm|og[gv]|wav|m4a|mov|pdf|zip|gz|tgz|wasm)$/i;
+export function notAPage(path) {
+  if (typeof path !== "string") return false;
+  const last = path.split(/[?#]/)[0].replace(/\/+$/, "").split("/").pop();
+  return !last.includes(":") && NOT_A_PAGE.test(last);
+}

@@ -121,7 +121,7 @@ test("the bubble's panel says the stage while the garden grows, one page as one,
   assert.ok(box.x <= 12 && box.width >= 360, `panel ${JSON.stringify(box)}`);
 });
 
-test("the bubble hands this browser's sign-in to the garden while one is wanted: on load, on a sign-in in this tab, for another user that holds a copy; never driven, framed, or for a change that isn't a sign-in", async (t) => {
+test("the bubble hands this browser's sign-in to the garden while one is wanted: on load, on a sign-in or a renewal in this tab, for another user that holds a copy; never driven, framed, or for a change that isn't a sign-in", async (t) => {
   const { createServer } = await import("node:http");
   const { readFile } = await import("node:fs/promises");
   const script = await readFile(new URL("../src/viewer/bubble.js", import.meta.url), "utf8");
@@ -180,6 +180,13 @@ test("the bubble hands this browser's sign-in to the garden while one is wanted:
   await page.evaluate(() => localStorage.setItem("sb-app-auth-token", "{\"access_token\":\"b\"}"));
   await until(() => took.length >= 2, 6000);
   assert.equal(took[0].storage["sb-app-auth-token"], "{\"access_token\":\"b\"}");
+  // A cookie the app renewed (its server, Supabase's SSR client): the same
+  // name with a new value is a new sign-in, handed over
+  await page.evaluate(() => { document.cookie = "sb-app-auth-token=base64-one; path=/"; });
+  await until(() => took.some((x) => /sb-app-auth-token=base64-one/.test(x.cookie)), 6000);
+  took.length = 0;
+  await page.evaluate(() => { document.cookie = "sb-app-auth-token=base64-two; path=/"; });
+  await until(() => took.some((x) => /sb-app-auth-token=base64-two/.test(x.cookie)), 6000);
 
   // In a frame: the top window's to hand over, not the frame's
   took.length = 0;

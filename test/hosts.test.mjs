@@ -997,6 +997,54 @@ test("this browser's sign-in: handed over by the garden's page, kept only when i
   assert.equal(off.take, null);
 });
 
+test("the garden inside the app's dev server hears the app's own cookies on the person's requests to it, HttpOnly ones too (F3)", async (t) => {
+  const root = await folder(t, { ...APP, "src/App.tsx": routes("/", "/dashboard"), "src/pages/P1.tsx": page });
+  const sessions = join(root, "..", "sessions-heard");
+  const was = process.env.VIBEGARDEN_SESSIONS;
+  process.env.VIBEGARDEN_SESSIONS = sessions;
+  t.after(() => { if (was === undefined) delete process.env.VIBEGARDEN_SESSIONS; else process.env.VIBEGARDEN_SESSIONS = was; });
+  // One server for the app and the garden, as a dev server with the garden inside it
+  let host = null;
+  const server = createServer((req, res) => { if (!host?.handleNode(req, res)) res.end("ok"); });
+  await new Promise((done) => server.listen(0, "127.0.0.1", done));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const takePictures = async (opts) => {
+    for (const x of opts.targets) {
+      const at = new Date().toISOString();
+      if (x.role === "guest" && x.path === "/dashboard") opts.onPicture({ role: x.role, path: x.path, status: "redirected", landed: "/login", signin: true, at });
+      else opts.onPicture({ role: x.role, path: x.path, status: "captured", at, screenshot: `shots/${x.role}${x.path.replace(/\W/g, "-")}.png`, profiles: {}, outcomes: {}, links: [] });
+    }
+  };
+  const out = join(root, "..", "out-heard");
+  const garden = createGarden({ repo: root, out, appUrl: base, pictures: true, takePictures, throttleMs: 0 });
+  const checked = [];
+  host = createHost({ repo: root, out, garden, signinOpens: async (state, hrefs) => { checked.push({ state, hrefs }); return true; } });
+  t.after(() => { host.close(); server.close(); });
+  await garden.start();
+  for (let i = 0; i < 400 && !garden.picturing; i++) await new Promise((r) => setTimeout(r, 5));
+  for (let i = 0; i < 400 && (garden.picturing || !garden.graph); i++) { await garden.picturing; await new Promise((r) => setTimeout(r, 5)); }
+  assert.equal(garden.graph.roles.find((r) => r.name === "member")?.signin, "none");
+
+  // Not the person's browser (no sec-fetch-site), nor bubble.js, which the garden's own browsers ask for too
+  const cookie = "acme_session=Fe26.2**opaque";
+  await get(`${base}/vibegarden/status.json`, { headers: { cookie } });
+  await get(`${base}/vibegarden/bubble.js`, { headers: { cookie, "sec-fetch-site": "same-origin" } });
+  assert.equal((await get(`${base}/vibegarden/signin/heard`, { headers: { cookie, "sec-fetch-site": "same-origin" } })).status, 403, "the ping needs the page's token");
+  await new Promise((r) => setTimeout(r, 3500));
+  assert.equal(checked.length, 0, "nothing heard");
+  // The bubble's status.json, from the person's browser, with no take after it
+  await get(`${base}/vibegarden/status.json`, { headers: { cookie, "sec-fetch-site": "same-origin" } });
+  for (let i = 0; i < 100 && !garden.graph.roles.find((r) => r.name === "member")?.borrowed; i++) await new Promise((r) => setTimeout(r, 100));
+  assert.equal(checked.length, 1, "offered by the host itself, a moment later");
+  assert.deepEqual(checked[0].hrefs, [`${base}/dashboard`]);
+  assert.deepEqual(checked[0].state.cookies.map((c) => [c.name, c.httpOnly]), [["acme_session", true]]);
+  assert.equal(garden.graph.roles.find((r) => r.name === "member").borrowed, true, "taken with no click");
+  // The ping answers nothing
+  const ping = await get(`${base}/vibegarden/signin/heard`, { headers: { cookie, "sec-fetch-site": "same-origin", [TAKE_HEADER]: host.take.token } });
+  assert.equal(ping.status, 204);
+  assert.equal(ping.body, "");
+});
+
 // ---------- Vite ----------------------------------------------------------------------------------
 test("this browser's sign-in for another user, by name and only when asked; status.json hands the bubble where to give it while one is wanted", async (t) => {
   const root = await folder(t, { ...APP, "src/App.tsx": routes("/", "/dashboard", "/admin", "/admin/users"), "src/pages/P2.tsx": page, "src/pages/P3.tsx": page });

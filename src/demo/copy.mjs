@@ -19,6 +19,8 @@
 //   the made-up account that is good in the copy and nowhere else: Auth.js's
 //   sealed token, iron-session's cookie, a token the app signs itself, and
 //   Clerk's, checked with a key of the copy's own
+// - a Better Auth server in another repository is answered by the copy
+//   itself, at the address the app's settings give it (src/demo/better-auth.mjs)
 //
 // So it reads none of the person's data, saves nothing, and the app they
 // have running is never touched.
@@ -33,9 +35,9 @@ import { keptProcess } from "../kept-process.mjs";
 import { freePort, nextLikeSixteen } from "../util.mjs";
 import { DEMO_EMAIL, DEMO_ID, DEMO_NAME, demoWho } from "./account.mjs";
 import { databaseOf, databaseWords, makeDatabase } from "./database.mjs";
-import { standInNeon } from "./neon.mjs";
 import { ironSeal, readSealed, sessionPayload } from "./sealed.mjs";
 import { answerSupabase, isSupabase, sessionCookies } from "./supabase.mjs";
+import { betterAuthAnswer, betterAuthElsewhere, sessionToken } from "./better-auth.mjs";
 
 const OPEN_MS = 90000;
 export const DEMO_SECRET = "vibegarden-demo-secret-0123456789abcdef";
@@ -99,10 +101,13 @@ export async function warmUp(url, { ms = 120000, signal = null } = {}) {
 // Whether a copy could let a demo login in: the app's server draws its
 // pages, and what it asks about a sign-in is something a copy can answer.
 // A session kept as a row is, where the copy can have the database it is in
+// So is Better Auth with no database of the app's at all: its server is in
+// another repository, which the copy answers for (src/demo/better-auth.mjs)
 export function canCopy(pkg) {
   const deps = Object.keys({ ...pkg?.dependencies, ...pkg?.devDependencies });
   const rows = deps.some((d) => /^(?:pg|postgres|@prisma\/client|drizzle-orm|better-sqlite3|@libsql\/client|@neondatabase\/serverless)$/.test(d));
-  return !!serverOf(pkg) && deps.some((d) => /^(?:@supabase\/|@clerk\/|@auth\/|next-auth$|jose$|jsonwebtoken$|iron-session$)/.test(d) || (rows && /^(?:better-auth|lucia)$/.test(d)));
+  const anyDatabase = rows || deps.some((d) => /^(?:mongodb|mongoose|mysql2?|@planetscale\/|kysely$|sqlite3?$|@vercel\/postgres|@upstash\/|@electric-sql\/|typeorm$|sequelize$|knex$|@mikro-orm\/)/.test(d));
+  return !!serverOf(pkg) && deps.some((d) => /^(?:@supabase\/|@clerk\/|@auth\/|next-auth$|jose$|jsonwebtoken$|iron-session$)/.test(d) || (rows && /^(?:better-auth|lucia)$/.test(d)) || (!anyDatabase && d === "better-auth"));
 }
 
 // A made-up value for a setting the app's server reads, by its name: one a
@@ -120,7 +125,7 @@ export function madeUp(name, { answers, url, database = null }) {
   if (/(?:URL|URI|ENDPOINT|HOST|ORIGIN)$/.test(name)) return `http://${NOWHERE}`;
   if (/EMAIL|_FROM$/.test(name)) return DEMO_EMAIL;
   if (/WEBHOOK/.test(name)) return "whsec_dmliZWdhcmRlbi1kZW1v";
-  if (/STRIPE/.test(name)) return /PRICE/.test(name) ? "price_demo" : "sk_test_vibegardendemo";
+  if (/STRIPE/.test(name)) return /PRICE/.test(name) ? "price_demo" : /PUBLISHABLE|PUBLIC_KEY/.test(name) ? "pk_test_vibegardendemo" : "sk_test_vibegardendemo";
   if (/^CLERK_SECRET_KEY$/.test(name)) return "sk_test_dmliZWdhcmRlbi1kZW1v";
   if (/RESEND/.test(name)) return "re_vibegardendemo";
   if (/OPENAI|ANTHROPIC/.test(name)) return "sk-vibegarden-demo";
@@ -128,10 +133,11 @@ export function madeUp(name, { answers, url, database = null }) {
   return "demo";
 }
 
-// The names of the settings the app reads, and the values of those meant for
-// its pages. A value meant for the server is never read past its name
+// The names of the settings the app reads, the values of those meant for
+// its pages, and those a check of settings at start won't do without
+// (required). A value meant for the server is never read past its name
 export async function settingsOf(ctx, sources) {
-  const names = new Set(), shown = {};
+  const names = new Set(), shown = {}, required = new Set();
   for (const file of (ctx.files ?? []).filter((f) => /(?:^|\/)\.env(?:\.[\w.]+)?$/.test(f) && !f.includes("/")).sort()) {
     for (const m of ((await ctx.read(file)) ?? "").matchAll(/^\s*(?:export\s+)?([A-Z][A-Z0-9_]*)\s*=[ \t]*(.*)$/gm)) {
       names.add(m[1]);
@@ -144,9 +150,11 @@ export async function settingsOf(ctx, sources) {
     for (const m of text.matchAll(/\b(?:process\.env|import\.meta\.env|env)(?:\.|\[["'])([A-Z][A-Z0-9_]{2,})\b/g)) names.add(m[1]);
     // A list of settings and how each is checked (t3-env, zod)
     for (const m of text.matchAll(/\b([A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+)\s*:\s*(?:z\.|process\.env)/g)) names.add(m[1]);
+    // One checked with no way to be left out: z.string().min(1), .url()
+    for (const m of text.matchAll(/\b([A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+)\s*:\s*(z\.[^\n]*)/g)) if (!/\.(?:optional|nullish|nullable|default|catch)\(|z\.(?:optional|boolean|coerce\.boolean)\b/.test(m[2])) required.add(m[1]);
   }
-  for (const own of ["NODE_ENV", "NODE_OPTIONS", "PATH", "HOME", "CI", "VERCEL", "VERCEL_URL", "VERCEL_ENV", "NEXT_RUNTIME", "ANALYZE"]) names.delete(own);
-  return { names, shown };
+  for (const own of ["NODE_ENV", "NODE_OPTIONS", "PATH", "HOME", "CI", "VERCEL", "VERCEL_URL", "VERCEL_ENV", "NEXT_RUNTIME", "ANALYZE"]) { names.delete(own); required.delete(own); }
+  return { names, shown, required };
 }
 
 // ---- Sessions the copy takes for real ----
@@ -176,8 +184,10 @@ export function authJsCookie(claims, version, named = null) {
 // What the copy's server asks, answered. It asks with the made-up account's
 // token, which names its role, or with a key of the server's own, which
 // doesn't: that one is answered as someone who is no admin
-// clerk: the public half of the key its sessions are signed with
-async function answering(whos, shapes, clerk) {
+// clerk: the public half of the key its sessions are signed with; stood:
+// what else it stands in for, filled in once the code is read (betterAuth:
+// a Better Auth server in another repository, src/demo/better-auth.mjs)
+async function answering(whos, shapes, clerk, stood = {}) {
   const plain = whos.find((w) => !w.admin) ?? whos[0];
   const server = createServer((req, res) => {
     const chunks = [];
@@ -189,9 +199,12 @@ async function answering(whos, shapes, clerk) {
       try { role = JSON.parse(Buffer.from((req.headers.authorization ?? "").split(".")[1] ?? "", "base64url").toString()).user_role; } catch {}
       const who = whos.find((w) => w.role === role) ?? plain;
       try {
-        if (isSupabase(url)) answer = await answerSupabase({ method: req.method, url, headers: req.headers, body, text }, who, shapes);
-        else if (clerk && url.pathname === "/v1/jwks") answer = { status: 200, body: { keys: [{ ...createPublicKey(clerk).export({ format: "jwk" }), kid: "ins_demo", use: "sig", alg: "RS256" }] } };
-        else if (/^\/v1\/users\//.test(url.pathname)) answer = { status: 200, body: clerkUser(url.pathname.includes(`${DEMO_ID}_`) ? whos.find((w) => url.pathname.endsWith(`_${w.role}`)) ?? plain : plain) };
+        answer = stood.betterAuth ? betterAuthAnswer({ method: req.method, path: url.pathname, origin: req.headers.origin, cookie: req.headers.cookie }, stood.betterAuth) : null;
+        if (!answer) {
+          if (isSupabase(url)) answer = await answerSupabase({ method: req.method, url, headers: req.headers, body, text }, who, shapes);
+          else if (clerk && url.pathname === "/v1/jwks") answer = { status: 200, body: { keys: [{ ...createPublicKey(clerk).export({ format: "jwk" }), kid: "ins_demo", use: "sig", alg: "RS256" }] } };
+          else if (/^\/v1\/users\//.test(url.pathname)) answer = { status: 200, body: clerkUser(url.pathname.includes(`${DEMO_ID}_`) ? whos.find((w) => url.pathname.endsWith(`_${w.role}`)) ?? plain : plain) };
+        }
       } catch {}
       if (answer?.empty) answer = answer.empty;
       const said = answer?.text ?? (answer?.body === null || answer?.body === undefined ? "" : JSON.stringify(answer.body));
@@ -200,7 +213,13 @@ async function answering(whos, shapes, clerk) {
     });
   });
   await new Promise((done, fail) => { server.once("error", fail); server.listen(0, "127.0.0.1", done); });
-  return { url: `http://127.0.0.1:${server.address().port}`, close: () => { server.closeAllConnections?.(); server.close(); } };
+  const port = server.address().port;
+  // Also as localhost, the copy's own host, where its cookies go whatever
+  // the port: on ::1 too, for whatever localhost is found as first
+  const six = createServer(server.listeners("request")[0]);
+  await new Promise((done) => { six.once("error", () => done()); six.listen(port, "::1", done); });
+  const close = () => { for (const s of [server, six]) { s.closeAllConnections?.(); s.close(() => {}); } };
+  return { url: `http://127.0.0.1:${port}`, local: `http://localhost:${port}`, close };
 }
 // The account as Clerk's server says it, its role in its id
 const clerkUser = (who) => ({
@@ -247,13 +266,19 @@ async function linkPackages(from, to) {
 export async function furnish({ dir, home, url, framework, ctx, sources, demo, journeys, clear = async () => {} }) {
   const whos = journeys.filter((j) => j !== "guest").map((j) => demoWho(j, journeys, demo.shapes));
   const keys = demo.uses.clerk ? generateKeyPairSync("rsa", { modulusLength: 2048, publicKeyEncoding: { type: "spki", format: "pem" }, privateKeyEncoding: { type: "pkcs8", format: "pem" } }) : null;
-  const answers = await answering(whos, demo.shapes, keys?.publicKey);
+  const stood = {}, answers = await answering(whos, demo.shapes, keys?.publicKey, stood);
   let database = null;
   try {
-    const at = { answers: answers.url, url }, { names, shown } = await settingsOf(ctx, sources), env = {};
-    const sealed = await readSealed(ctx, sources);
+    const at = { answers: answers.url, url }, { names, shown, required } = await settingsOf(ctx, sources), env = {};
+    const sealed = await readSealed(ctx, sources), elsewhere = await betterAuthElsewhere(ctx, sources);
     await clear();
-    for (const name of names) env[name] = shown[name] && !/SUPABASE\w*URL$/.test(name) && !/^https?:\/\/(?:localhost|127\.0\.0\.1)/.test(shown[name]) ? shown[name] : IS_PUBLIC.test(name) && !shown[name] && !/SUPABASE/.test(name) ? shown[name] ?? "" : madeUp(name, at);
+    // A setting for its pages with no value of the app's stays empty, unless
+    // its settings check would refuse to start without one
+    for (const name of names) env[name] = shown[name] && !/SUPABASE\w*URL$/.test(name) && !/^https?:\/\/(?:localhost|127\.0\.0\.1)/.test(shown[name]) ? shown[name] : IS_PUBLIC.test(name) && !shown[name] && !/SUPABASE/.test(name) && !required.has(name) ? shown[name] ?? "" : madeUp(name, at);
+    // A Better Auth server in another repository: the copy answers its
+    // address, with the made-up people's sessions
+    for (const [name, path] of elsewhere.names) env[name] = `${answers.local}${path}`;
+    if (elsewhere.cookie) stood.betterAuth = { cookie: elsewhere.cookie, whos, shapes: demo.shapes };
     // A secret the code signs or seals a session with is ours, whatever its name
     for (const name of sealed.secrets) env[name] = DEMO_SECRET;
     // Read by Auth.js, Clerk and settings checks whether or not the app names them
@@ -272,9 +297,8 @@ export async function furnish({ dir, home, url, framework, ctx, sources, demo, j
     // can't be made leaves the address nowhere, as before
     let noDatabase = null;
     try {
-      database = await makeDatabase({ dir, home, ctx, sources, shapes: demo.shapes, journeys, env: own, secret: DEMO_SECRET, found: await databaseOf(ctx) });
+      database = await makeDatabase({ dir, home, ctx, sources, shapes: demo.shapes, journeys, env: own, secret: DEMO_SECRET, found: await databaseOf(ctx), copy: true });
       if (database) Object.assign(own, database.env);
-      if (database?.neon && !await standInNeon(dir, database.neon)) database.neon = null;
     } catch (error) { noDatabase = String(error?.message ?? error).split("\n")[0]; }
     const cookiesFor = (who) => {
       // In its own database each user is a person of their own
@@ -284,6 +308,8 @@ export async function furnish({ dir, home, url, framework, ctx, sources, demo, j
       // Auth.js with a database names the session row, not a token
       if (auth) all.push(row?.style === "authjs" ? { name: authJsCookie(claims, auth, sealed.authjsCookie).name, value: row.token } : authJsCookie(claims, auth, sealed.authjsCookie));
       if (row?.name) all.push({ name: row.name, value: row.value });
+      // A Better Auth server elsewhere, which the copy answers: their session's
+      if (elsewhere.cookie && !all.some((c) => c.name === elsewhere.cookie)) { const token = sessionToken(who); all.push({ name: elsewhere.cookie, value: encodeURIComponent(`${token}.${createHmac("sha256", DEMO_SECRET).update(token).digest("base64")}`) }); }
       // iron-session's, sealed with the secret its password names
       for (const { cookie } of sealed.iron) if (!all.some((c) => c.name === cookie)) all.push({ name: cookie, value: ironSeal(sessionPayload(who, demo.shapes, me), DEMO_SECRET) });
       if (keys) {
@@ -304,6 +330,7 @@ export async function furnish({ dir, home, url, framework, ctx, sources, demo, j
       demo.uses.supabase && "Supabase’s",
       auth && (database?.sessions === "authjs" ? "Auth.js’s, a row in its database" : "Auth.js’s sealed token"),
       database?.sessions === "better-auth" && "Better Auth’s, a row in its database",
+      elsewhere.cookie && "Better Auth’s, answered by the copy in place of its server elsewhere",
       database?.sessions === "lucia" && "Lucia’s, a row in its database",
       sealed.iron.length && "iron-session’s sealed cookie",
       tokens && "a token the app signs itself",

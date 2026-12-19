@@ -330,18 +330,21 @@ async function freeze(page, address, at, { as = null, dir = null, away = () => n
 }
 
 // A saved sign-in put in place for the version's own port. The browser still
-// drops everything but reads, so the session is never renewed here
-async function holdSignin(context, url, { cookies, storage }) {
+// drops everything but reads, so the session is never renewed here. session:
+// its sessionStorage (an app's token kept for the tab alone), put in place
+// with its localStorage
+async function holdSignin(context, url, { cookies, storage, session = [] }) {
   for (const c of cookies) {
     const secure = /^__(?:Secure|Host)-/.test(c.name);
     await context.addCookies([{ name: c.name, value: c.value, domain: url.hostname, path: c.path || "/", expires: c.expires > 0 ? c.expires : -1, httpOnly: !!c.httpOnly, secure, sameSite: c.sameSite === "Strict" ? "Strict" : "Lax" }]).catch(() => {});
   }
-  if (!storage.length) return;
-  await context.addInitScript(({ origin, storage }) => {
+  if (!storage.length && !session.length) return;
+  await context.addInitScript(({ origin, storage, session }) => {
     if (location.origin !== origin || sessionStorage.getItem("__vibegarden")) return;
     sessionStorage.setItem("__vibegarden", "1");
     for (const { name, value } of storage) localStorage.setItem(name, value);
-  }, { origin: url.origin, storage });
+    for (const { name, value } of session) sessionStorage.setItem(name, value);
+  }, { origin: url.origin, storage, session });
 }
 
 // What a version is opened with: its address, and a demo login as its own

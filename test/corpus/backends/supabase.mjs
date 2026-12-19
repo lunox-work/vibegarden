@@ -1,14 +1,19 @@
 // Tier 2's Supabase: a local server that answers as its sign-in service
 // would, so an app's own library holds a session it believes, for a made-up
 // person on nobody's account. Sign up and sign in by password, the user, a
-// refresh, a sign-out; access tokens signed with a made-up secret (HS256),
+// refresh (in the same session, each refresh token once, with Supabase's
+// reuse interval and detection), a sign-out; access tokens signed with a made-up secret (HS256),
 // as short-lived as asked; rows as a demo login's (answerSupabase in
 // src/demo/supabase.mjs) for a signed-in request, none for a visitor. Every
 // write but a sign-in is refused, and what it heard is kept.
+// A sign-in by mail (signInWithOtp) sends its link and code to mail(to,
+// text), the corpus's mailbox: the link verifies here and goes on to the
+// app with the session in its fragment, or with a code its client then
+// trades for one (PKCE, @supabase/ssr's way).
 // Started from the lab's stand-in (scripts/lab/backend.mjs).
 //
-//   const sb = await supabaseStandIn({ people: [{ email, password, role }], ttl: 3600 })
-//   sb.url, sb.anonKey, sb.heard, sb.ttl = 30, sb.signOut(email), sb.close()
+//   const sb = await supabaseStandIn({ people: [{ email, password, role }], ttl: 3600, mail })
+//   sb.url, sb.anonKey, sb.heard, sb.ttl = 30, sb.siteUrl = appUrl, sb.signOut(email), sb.close()
 import { createHash, createHmac, randomUUID } from "node:crypto";
 import { createServer } from "node:http";
 import { answerSupabase } from "../../../src/demo/supabase.mjs";
@@ -30,18 +35,26 @@ export function verify(token, { secret = STAND_IN_SECRET, now = Date.now() } = {
   if (claims.exp && claims.exp * 1000 <= now) return { claims: null, why: "expired" };
   return { claims, why: null };
 }
+// Supabase's refresh token reuse interval, in seconds
+const REUSE_S = 10;
 const idOf = (email) => { const h = createHash("sha1").update(`corpus:${email}`).digest("hex"); return `${h.slice(0, 8)}-${h.slice(8, 12)}-4${h.slice(13, 16)}-8${h.slice(17, 20)}-${h.slice(20, 32)}`; };
 const AT = "2026-01-01T00:00:00.000Z";
 
-export async function supabaseStandIn({ people = [], ttl = 3600, shapes = null, whoFor = null, now = Date.now } = {}) {
+export async function supabaseStandIn({ people = [], ttl = 3600, shapes = null, whoFor = null, mail = null, now = Date.now } = {}) {
   const users = new Map(people.map((p) => [p.email.toLowerCase(), { ...p, id: idOf(p.email.toLowerCase()) }]));
   const sessions = new Map(), refreshes = new Map(), heard = [];
-  const state = { ttl };
+  // A sign-in by mail on its way: by its link's token, and by the code a
+  // PKCE client trades
+  const links = new Map(), codes = new Map();
+  const state = { ttl, siteUrl: null };
   const userOf = (u) => ({ id: u.id, aud: "authenticated", role: "authenticated", email: u.email, email_confirmed_at: AT, confirmed_at: AT, last_sign_in_at: AT, app_metadata: { provider: "email", providers: ["email"], role: u.role ?? null }, user_metadata: { full_name: u.name ?? u.email.split("@")[0], role: u.role ?? null }, identities: [], created_at: AT, updated_at: AT, is_anonymous: false });
-  const open = (u) => {
-    const iat = Math.floor(now() / 1000), sid = randomUUID(), refresh = randomUUID().replaceAll("-", "");
-    sessions.set(sid, { email: u.email, live: true });
-    refreshes.set(refresh, sid);
+  // A sign-in opens a session; a refresh goes on in the same one, as
+  // Supabase's does, so an access token given before it still reads until
+  // it runs out
+  const open = (u, sid = randomUUID()) => {
+    const iat = Math.floor(now() / 1000), refresh = randomUUID().replaceAll("-", "");
+    if (!sessions.has(sid)) sessions.set(sid, { email: u.email, live: true });
+    refreshes.set(refresh, { sid, used: null });
     const access = sign({ sub: u.id, email: u.email, role: "authenticated", aud: "authenticated", iat, exp: iat + state.ttl, session_id: sid, user_role: u.role ?? null, app_metadata: { role: u.role ?? null } });
     return { access_token: access, refresh_token: refresh, token_type: "bearer", expires_in: state.ttl, expires_at: iat + state.ttl, user: userOf(u) };
   };
@@ -49,13 +62,14 @@ export async function supabaseStandIn({ people = [], ttl = 3600, shapes = null, 
   // Who a request's bearer token is, or why not
   const bearer = (headers) => {
     const token = /^Bearer (.+)$/i.exec(headers.authorization ?? "")?.[1];
-    const { claims, why } = verify(token);
+    const { claims, why } = verify(token, { now: now() });
     if (!claims) return { user: null, why };
     if (claims.role !== "authenticated") return { user: null, why: "anon" };
     if (!sessions.get(claims.session_id)?.live) return { user: null, why: "session_not_found" };
     return { user: users.get(claims.email), claims, why: null };
   };
 
+  let base = null;
   async function answer(req, url, text) {
     let body = {};
     try { body = text ? JSON.parse(text) : {}; } catch {}
@@ -69,11 +83,24 @@ export async function supabaseStandIn({ people = [], ttl = 3600, shapes = null, 
         return u && u.password === body.password ? { status: 200, body: open(u) } : err(400, "invalid_credentials", "Invalid login credentials");
       }
       if (grant === "refresh_token") {
-        const sid = refreshes.get(String(body.refresh_token ?? ""));
-        if (!sid || !sessions.get(sid)?.live) return err(400, "refresh_token_not_found", "Invalid Refresh Token: Refresh Token Not Found");
-        refreshes.delete(String(body.refresh_token));
-        sessions.get(sid).live = false;
-        return { status: 200, body: open(users.get(sessions.get(sid).email)) };
+        // Each refresh token once. Used again within REUSE_S it renews as
+        // Supabase's reuse interval lets it; later, the whole session ends,
+        // as Supabase's reuse detection ends it: what the app's server
+        // renewing a copy of the person's token did to the person's own
+        const token = refreshes.get(String(body.refresh_token ?? ""));
+        const session = token && sessions.get(token.sid);
+        if (!session?.live) return err(400, "refresh_token_not_found", "Invalid Refresh Token: Refresh Token Not Found");
+        if (token.used !== null && now() - token.used > REUSE_S * 1000) { session.live = false; return err(400, "refresh_token_already_used", "Invalid Refresh Token: Already Used"); }
+        token.used ??= now();
+        return { status: 200, body: open(users.get(session.email), token.sid) };
+      }
+      // A PKCE client trades the code its link brought back
+      if (grant === "pkce") {
+        const otp = codes.get(String(body.auth_code ?? ""));
+        const sent = otp && (otp.method === "plain" ? body.code_verifier : createHash("sha256").update(String(body.code_verifier ?? "")).digest("base64url"));
+        if (!otp || sent !== otp.challenge) return err(400, "flow_state_not_found", "invalid flow state, no valid flow state found");
+        codes.delete(String(body.auth_code));
+        return { status: 200, body: open(users.get(otp.email)) };
       }
       return err(400, "unsupported_grant_type", "Unsupported grant type");
     }
@@ -81,6 +108,35 @@ export async function supabaseStandIn({ people = [], ttl = 3600, shapes = null, 
       const email = String(body.email ?? "").trim().toLowerCase();
       if (!/^[^@\s]+@[^@\s]+$/.test(email) || !body.password) return err(422, "validation_failed", "Signup requires a valid email and password");
       if (!users.has(email)) users.set(email, { email, password: body.password, id: idOf(email), role: null });
+      return { status: 200, body: open(users.get(email)) };
+    }
+    // A sign-in by mail: a link (and a six-digit code) to the mailbox
+    if (req.method === "POST" && path === "/auth/v1/otp") {
+      const email = String(body.email ?? "").trim().toLowerCase();
+      if (!/^[^@\s]+@[^@\s]+$/.test(email)) return err(422, "validation_failed", "Unable to validate email address: invalid format");
+      if (!users.has(email)) { if (body.create_user === false) return err(422, "otp_disabled", "Signups not allowed for otp"); users.set(email, { email, password: null, id: idOf(email), role: null }); }
+      const token = randomUUID().replaceAll("-", ""), code = String(100000 + (parseInt(token.slice(0, 8), 16) % 900000));
+      const to = url.searchParams.get("redirect_to") ?? body.options?.emailRedirectTo ?? state.siteUrl ?? "";
+      links.set(token, { token, email, code, challenge: body.code_challenge ?? null, method: body.code_challenge_method ?? "s256", to, used: false });
+      const link = `${base}/auth/v1/verify?token=${token}&type=magiclink&redirect_to=${encodeURIComponent(to)}`;
+      await mail?.(email, { subject: "Your Magic Link", text: `Follow this link to sign in: ${link}\nOr enter this code: ${code}` });
+      return { status: 200, body: {} };
+    }
+    if (path === "/auth/v1/verify") {
+      // The link, opened: on to the app with a session, or a code for one
+      if (req.method === "GET") {
+        const otp = links.get(url.searchParams.get("token") ?? "");
+        const to = url.searchParams.get("redirect_to") || otp?.to || state.siteUrl || "/";
+        if (!otp || otp.used) return { status: 303, headers: { location: `${to}#error=access_denied&error_code=otp_expired&error_description=Email+link+is+invalid+or+has+expired` }, body: null };
+        otp.used = true;
+        if (otp.challenge) { const code = randomUUID(); codes.set(code, otp); return { status: 303, headers: { location: `${to}${to.includes("?") ? "&" : "?"}code=${code}` }, body: null }; }
+        const s = open(users.get(otp.email));
+        return { status: 303, headers: { location: `${to}#access_token=${s.access_token}&expires_at=${s.expires_at}&expires_in=${s.expires_in}&refresh_token=${s.refresh_token}&token_type=bearer&type=magiclink` }, body: null };
+      }
+      // The six-digit code, typed into the app
+      const email = String(body.email ?? "").trim().toLowerCase(), otp = [...links.values()].find((o) => o.email === email && !o.used && (o.code === String(body.token ?? "") || o.token === body.token_hash));
+      if (!otp) return err(403, "otp_expired", "Token has expired or is invalid");
+      otp.used = true;
       return { status: 200, body: open(users.get(email)) };
     }
     if (path === "/auth/v1/user") {
@@ -125,8 +181,10 @@ export async function supabaseStandIn({ people = [], ttl = 3600, shapes = null, 
   });
   await new Promise((done) => server.listen(0, "127.0.0.1", done));
   const url = `http://127.0.0.1:${server.address().port}`;
+  base = url;
   return {
     url, heard,
+    get siteUrl() { return state.siteUrl; }, set siteUrl(u) { state.siteUrl = u; },
     anonKey: sign({ role: "anon", iss: "supabase", iat: 1767225600, exp: 4070908800 }),
     get ttl() { return state.ttl; }, set ttl(s) { state.ttl = s; },
     // Every session of this person's ends, as their own sign-out would
