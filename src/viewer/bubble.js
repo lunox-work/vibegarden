@@ -222,7 +222,7 @@ h2{margin:0 6px 2px;font-weight:400;font-size:19px;line-height:1.2}
     // compared here alone and never sent as they are
     const cookies = () => { try { return document.cookie.split(/;\s*/).filter(Boolean).filter((c) => named(c.split("=")[0])).sort(); } catch { return []; } };
     const print = async () => { const { storage, seen } = kept(); return JSON.stringify([Object.entries(storage).filter(([k, v]) => named(k, v)).sort(), seen.filter((n) => named(n)).sort(), cookies(), await dbs()]); };
-    let busy = false, queued = false, waits = 0, waiting = null, at = 0, last = null, lates = 0;
+    let busy = false, queued = false, waits = 0, waiting = null, at = 0, last = null, lates = 0, wanted = null;
     print().then((p) => { last ??= p; });
     // Whether this browser held a sign-in at each journey's last offer: one
     // that did and holds none now was signed out here (ended)
@@ -256,6 +256,7 @@ h2{margin:0 6px 2px;font-weight:400;font-size:19px;line-height:1.2}
         const r = await fetch(new URL("status.json", base), { cache: "no-store" });
         take = r.ok ? (await r.json())?.take ?? null : null;
       } catch {}
+      wanted = take;
       if (take) {
         waits = 0;
         for (const who of [null, ...(take.also ?? [])]) if ((await offer(take, who)) === "busy") busyThere = true;
@@ -283,6 +284,23 @@ h2{margin:0 6px 2px;font-weight:400;font-size:19px;line-height:1.2}
     });
     // Back on this tab: a cookie may have changed with nothing to hear
     document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && Date.now() - at > 15000) ask(); });
+    // A request of the app's own (a sign-in or sign-out by a fetch, a move
+    // of its router) may have set or cleared a cookie no script here can
+    // read (HttpOnly): a moment after, while the garden wants a sign-in,
+    // the host's heard is asked, which carries this browser's cookies to
+    // the garden inside the dev server (src/host/take.mjs). Nothing is sent
+    // with it, and nothing comes back
+    // At most once a second, however busy the app is
+    let pinged = null;
+    const ping = () => {
+      if (!wanted || pinged) return;
+      pinged = setTimeout(() => { pinged = null; if (wanted) fetch(new URL(wanted.url + "heard", location.origin), { headers: { [wanted.header]: wanted.token }, cache: "no-store" }).catch(() => {}); }, 1000);
+    };
+    try {
+      new PerformanceObserver((list) => {
+        if (list.getEntries().some((e) => /^(?:fetch|xmlhttprequest|navigation)$/.test(e.initiatorType) && (() => { try { const u = new URL(e.name); return u.origin === location.origin && !u.pathname.startsWith(base.pathname); } catch { return false; } })())) ping();
+      }).observe({ type: "resource", buffered: false });
+    } catch {}
     ask();
   }
 })();

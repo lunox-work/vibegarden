@@ -16,8 +16,13 @@
 // Before this browser's own session is due, and when the garden's copy ran
 // out with no tab to renew it, the app is opened out of sight for a moment
 // so it renews its own.
+//
+// A cookie no script can read (HttpOnly) changes with nothing here to see:
+// every few seconds the page asks the host's heard, which carries this
+// browser's cookies to the garden inside the dev server, and the host
+// offers a change itself (take.mjs heard). Nothing comes back.
 // Spec: docs/specs/2026-12-13-sign-in-tape-design.md,
-// docs/specs/2026-12-18-sign-in-that-holds-design.md (F2)
+// docs/specs/2026-12-18-sign-in-that-holds-design.md (F2, F3)
 const TAKE = LIVE?.take ?? null;
 const BORROW_WORDS = {
   use: "Use this browser’s sign-in",
@@ -299,6 +304,9 @@ async function borrowTick() {
   if (borrowTicking || graph.borrowing === "off" || !borrowTargets().length) return;
   borrowTicking = true;
   try {
+    // What this browser sends the app's origin, HttpOnly cookies too, for
+    // the host to hear (take.mjs heard): nothing is sent with it or back
+    fetch(TAKE.url + "heard", { headers: { [TAKE.header]: TAKE.token }, cache: "no-store" }).catch(() => {});
     const dbs = await borrowDbs();
     if (borrowLast !== null && borrowPrint(dbs) !== borrowLast && !borrowBusy) borrowSoon({ settle: false });
     const ends = borrowEnds(dbs), now = Date.now();
