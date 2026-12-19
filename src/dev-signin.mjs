@@ -166,7 +166,7 @@ export async function tryDevSignin({ who, how, app, aim, settings = {}, roles = 
   const got = await made(how, app, { chromium, browser, settings, signal });
   if (signal.aborted) return { opened: null, why: OPENS_LATE, tried };
   if (!got.state) return { opened: false, why: got.why, tried };
-  const opened = await opensWith(chromium, got.state, aim.paths.map((p) => pageHref(p, app, aim.base)), { renewals: false, settings, kept: aim.kept ?? [], seen: aim.seen ?? {}, onTry: (t) => tried.push(t), browser, signal, base: aim.base })
+  const opened = await opensWith(chromium, got.state, aim.paths.map((p) => pageHref(p, app, aim.base)), { renewals: false, settings, kept: aim.kept ?? [], seen: aim.seen ?? {}, locales: aim.locales ?? [], onTry: (t) => tried.push(t), browser, signal, base: aim.base })
     .catch((error) => { tried.push({ path: "the browser", why: firstLine(error) }); return false; });
   if (signal.aborted) return { opened: null, why: OPENS_LATE, tried };
   if (!opened) return { opened: false, why: tried.map((t) => `${t.path}: ${t.why}`).join("; ") || "it opened none of the pages", tried };

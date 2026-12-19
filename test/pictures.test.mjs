@@ -848,6 +848,28 @@ test("in a real browser: a copy that is due waits a moment for the person's page
   assert.deepEqual(late.map((e) => [e.status, !!e.expired]), [["captured", true]]);
 });
 
+test("in a real browser: a copy that falls due while its page is taken waits for the person's renewal, and the page stays the user's (F7)", { timeout: 90000 }, async (t) => {
+  const html = (body) => `<!doctype html><html><head><title>t</title></head><body>${body}</body></html>`;
+  // A slow page: the copy falls due while it loads
+  const server = createServer((req, res) => { setTimeout(() => { res.writeHead(200, { "content-type": "text/html" }); res.end(html("<h1>Your account</h1><p>Signed in.</p>")); }, 2500); });
+  await new Promise((done) => server.listen(0, "127.0.0.1", done));
+  t.after(() => server.close());
+  const baseUrl = `http://127.0.0.1:${server.address().port}`;
+  const out = await mkdtemp(join(tmpdir(), "vibegarden-pictures-out-"));
+  t.after(() => rm(out, { recursive: true, force: true }));
+  const file = join(out, "member.json");
+  const copy = (secs, token) => writeFile(file, JSON.stringify({ cookies: [], origins: [{ origin: baseUrl, localStorage: [{ name: "sb-a-auth-token", value: JSON.stringify({ access_token: token, refresh_token: "", expires_at: Math.floor(Date.now() / 1000) + secs }) }] }] }));
+  // Due in a second; the person's page hands a renewed one over a few
+  // seconds later, once the page was taken
+  await copy(92, "t1");
+  const handed = setTimeout(() => copy(3600, "t2"), 5000);
+  t.after(() => clearTimeout(handed));
+  const started = Date.now();
+  const got = await takePictures({ baseUrl, targets: [{ role: "member", path: "/account", url: "/account" }], out, routes: [{ path: "/account" }], sessions: { member: file }, borrowed: ["member"] });
+  assert.deepEqual(got.map((e) => [e.status, !!e.expired]), [["captured", false]]);
+  assert.ok(Date.now() - started < 25000, "kept once the newer one came");
+});
+
 test("in a real browser: a page that sends the browser to a sign-in form says so", { timeout: 60000 }, async (t) => {
   const html = (body) => `<!doctype html><html><head><title>t</title></head><body>${body}</body></html>`;
   const server = createServer((req, res) => {

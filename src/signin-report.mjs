@@ -152,8 +152,9 @@ export function followSaved(log, { busy = () => false } = {}) {
       // Already said: nothing to look through (pictures only grow until a reset clears this)
       if (!role.signin || said.get(role.name) === role.signin) continue;
       const mine = role.signin === "none" ? [] : [...pictures.values()].filter((p) => p.role === role.name && p.status !== "sketch");
-      // Saved, and nothing opened with it yet: nothing to say
-      const answer = role.signin === "none" ? "none" : mine.length ? role.signin : null;
+      // Saved, and nothing opened with it yet: nothing to say. A copy that
+      // ran out (due) says so with its pages still to be taken again
+      const answer = role.signin === "none" ? "none" : mine.length || role.due ? role.signin : null;
       if (!answer || said.get(role.name) === answer) continue;
       const before = said.get(role.name);
       said.set(role.name, answer);
@@ -164,7 +165,7 @@ export function followSaved(log, { busy = () => false } = {}) {
         // The app asked to renew the copy's session, which is the person's
         // browser's to do: it ran out, wherever its pages went
         // Or the copy, which holds no refresh token, was due (expired)
-        const renewed = mine.some((p) => p.renewal), expired = !renewed && mine.some((p) => p.expired), waited = mine.filter((p) => p.status === "captured" && p.waiting);
+        const renewed = mine.some((p) => p.renewal), expired = !renewed && (!!role.due || mine.some((p) => p.expired)), waited = mine.filter((p) => p.status === "captured" && p.waiting);
         const after = stopped[0] ? `; ${whereTo(stopped[0])}` : waited[0] ? `; ${waited[0].path} was still loading` : "";
         const why = renewed ? `the app asked to renew its session${after}` : expired ? `its session ran out${after}` : stopped[0] ? whereTo(stopped[0]) : waited[0] ? `${waited[0].path} was still loading` : null;
         log.say(role.name, way, "no", stopped.some((p) => p.opened) || renewed || expired ? "ran out" : "didn't get in", why, [...stopped.map((p) => ({ path: p.path, why: whereTo(p).slice(p.path.length + 1) })), ...waited.map((p) => ({ path: p.path, why: "was still loading" }))]);

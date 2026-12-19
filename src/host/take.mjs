@@ -97,6 +97,8 @@ async function opensInBrowser(state, hrefs, settings, { browser = null, ...more 
   const kept = await Promise.resolve().then(() => (typeof browser === "function" ? browser() : browser)).catch(() => null);
   return opensWith(chromium, state, hrefs, { renewals: false, settings, ...more, browser: kept ?? null });
 }
+// How long past its deadline a check that never ended holds off the next
+const LEAVE_AFTER_MS = 30_000;
 // What the log says of a state with nothing that looks like a session
 export const NOTHING_LIKE = "nothing this browser keeps for the app looks like a sign-in";
 export const SIGNED_OUT = "this browser held the sign-in its copy was made of, and holds none now";
@@ -191,7 +193,7 @@ export function copyGone(before, now, copy = []) {
 // TAKE_LATE, never remembered as a refusal. While a check that ran out is
 // still ending, every other offer is busy (409), so checks never pile up
 // on an app that is slow to answer
-export function createTake({ repo, garden, opens = opensInBrowser, opensMs = OPENS_MS, log = NO_SIGNIN_LOG, settleMs = HEARD_SETTLE_MS } = {}) {
+export function createTake({ repo, garden, opens = opensInBrowser, opensMs = OPENS_MS, log = NO_SIGNIN_LOG, settleMs = HEARD_SETTLE_MS, leaveMs = LEAVE_AFTER_MS } = {}) {
   const token = randomBytes(16).toString("hex");
   // The prints that didn't get in for a user, newest last, each with the
   // one it was instead ({ is }), and the check under way
@@ -309,8 +311,10 @@ export function createTake({ repo, garden, opens = opensInBrowser, opensMs = OPE
     }
     // The copy the garden holds runs longer than this one (a newer one came
     // from another tab first): it stays, the newest
+    // One said to have run out (due) is renewed the same way: the same
+    // session, which got in, renewed by the person's own browser (F7)
     const ends = copyEnds(state);
-    if (role?.borrowed && role.signin === "ok" && ends !== null) {
+    if (role?.borrowed && (role.signin === "ok" || role.due) && ends !== null) {
       const kept = await savedState(repo, aim.who), held = copyEnds(kept);
       if (held !== null && held > ends) return { status: 200, body: { ok: true, took: true, who: aim.who, same: true } };
       // The same person's same session, renewed by their browser: the copy
@@ -318,7 +322,7 @@ export function createTake({ repo, garden, opens = opensInBrowser, opensMs = OPE
       // check, so the copy never stands due while a newer one waits for one
       if (held !== null && ends > held && sameSession(state, kept) && !checking) {
         await saveBorrowed(repo, aim.who, state);
-        await garden.signedIn?.();
+        await garden.signedIn?.({ renewed: aim.who });
         return { status: 200, body: { ok: true, took: true, who: aim.who, renewed: true } };
       }
     }
@@ -344,15 +348,18 @@ export function createTake({ repo, garden, opens = opensInBrowser, opensMs = OPE
     const hrefs = aim.paths.map((p) => pageHref(p, app, aim.base));
     const began = forgotten, tried = [], attempt = log.begin(aim.who, "browser", `opening ${aim.paths.join(", ")}`, tried);
     const stopping = new AbortController();
-    let due = null;
+    // left: the check ran past its deadline and half a minute more (a
+    // browser that stopped answering), and was left behind (F7)
+    let due = null, left = false;
     const stop = setTimeout(() => stopping.abort(), Math.max(0, opensMs - stopBefore(opensMs)));
     const work = (async () => {
-      const opened = await opens(state, hrefs, garden.state?.settings ?? {}, { kept: aim.kept ?? [], seen: aim.seen ?? {}, onTry: (t) => tried.push(t), browser: () => garden.browser?.(), signal: stopping.signal, base: aim.base }).catch((error) => { tried.push({ path: "the browser", why: String(error?.message ?? error).split("\n")[0] }); return false; });
+      const opened = await opens(state, hrefs, garden.state?.settings ?? {}, { kept: aim.kept ?? [], seen: aim.seen ?? {}, locales: aim.locales ?? [], onTry: (t) => tried.push(t), browser: () => garden.browser?.(), signal: stopping.signal, base: aim.base }).catch((error) => { tried.push({ path: "the browser", why: String(error?.message ?? error).split("\n")[0] }); return false; });
       // Forgotten while it was judged: it isn't kept after all
       if (began !== forgotten) { attempt.done("off", "forgotten", "the sign-ins were reset while it was tried"); return no(); }
       // Stopped before it had an answer: nothing is known of this sign-in,
       // so nothing is kept or held against it
       if (stopping.signal.aborted) { attempt.done("off", "took too long", [...tried.map((t) => `${t.path}: ${t.why ?? "opened"}`), `stopped after ${Math.round(opensMs / 1000)} s`].join("; ")); return late(); }
+      if (left) { attempt.done("off", "took too long", `stopped after ${Math.round(opensMs / 1000)} s`); return late(); }
       // It answered in time: what is left (whose it is, saving it) is not
       // cut short
       clearTimeout(stop);
@@ -388,7 +395,11 @@ export function createTake({ repo, garden, opens = opensInBrowser, opensMs = OPE
       return { status: 200, body: { ok: true, took: true, who: keeper, ...(keeper !== aim.who ? { is: keeper } : {}) } };
     })();
     // Busy until it has really ended, however long ago it was answered
-    const mine = work.catch(() => {}).finally(() => { clearTimeout(stop); if (checking === mine) checking = null; });
+    // A check that never ends holds the next one off no longer than its
+    // deadline and half a minute: it is left behind, and what it finds goes
+    const leave = setTimeout(() => { left = true; if (checking === mine) checking = null; }, opensMs + leaveMs);
+    leave.unref?.();
+    const mine = work.catch(() => {}).finally(() => { clearTimeout(stop); clearTimeout(leave); if (checking === mine) checking = null; });
     checking = mine;
     return Promise.race([work, new Promise((done) => { due = setTimeout(() => done(late()), opensMs); })]).finally(() => clearTimeout(due));
   }
