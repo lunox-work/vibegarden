@@ -41,12 +41,16 @@ export const SESSION_PATHS = ["/api/auth/get-session", "/api/auth/session"];
 
 // What looks like a session: a name made for one, or a token in its value.
 // A PKCE verifier, an OAuth state or nonce is written before a sign-in is
-// done, so it isn't one. The viewer's scripts can't import, so
+// done, so it isn't one. Names as servers give them too (PHPSESSID,
+// connect.sid), and a value holding a JWT anywhere or a token under a key
+// named for one, camelCase or escaped (a store kept whole: Zustand's
+// persist, Redux Persist), with a string of some length in it: a store
+// emptied at sign-out ("token": null) holds none. The viewer's scripts can't import, so
 // src/viewer/borrow.js and src/viewer/bubble.js keep copies of these three,
 // which a unit check holds to these (test/signin-words.test.mjs)
-export const SESSION_NAME = /auth|session|token|sign|login|user|account|cred|jwt|sb-|supabase|firebase|clerk/i;
+export const SESSION_NAME = /auth|session|token|sign|login|user|account|cred|jwt|sb-|supabase|firebase|clerk|sessid|(?:^|[^a-z])(?:sid|sess)(?:[^a-z]|$)/i;
 export const NOT_SESSION = /verifier|nonce|(?:^|[-_.])state$/i;
-export const SESSION_VALUE = /^ey[\w-]+\.[\w-]+\.|"(?:access|refresh|id)_token"/;
+export const SESSION_VALUE = /(?:^|[^\w-])ey[\w-]{8,}\.[\w-]{8,}\.|\\?"(?:(?:access|refresh|id|auth|session|bearer)_?)?(?:token|jwt)\\?"\s*:\s*\\?"[^"\\]{16,}/i;
 export const sessionNamed = (name, value = "") => !NOT_SESSION.test(name) && (SESSION_NAME.test(name) || SESSION_VALUE.test(value));
 // Whether a saved state (cookies and each origin's localStorage and
 // IndexedDB, as Playwright keeps it) holds anything a sign-in could be: an

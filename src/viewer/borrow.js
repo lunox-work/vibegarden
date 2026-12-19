@@ -84,9 +84,9 @@ async function borrowDbs() {
 // A PKCE verifier, an OAuth state or nonce is written before a sign-in
 // is done, so it isn't one. The three are copies of src/signin-words.mjs's,
 // held to them by a unit check: change them there too
-const SESSION_NAME = /auth|session|token|sign|login|user|account|cred|jwt|sb-|supabase|firebase|clerk/i;
+const SESSION_NAME = /auth|session|token|sign|login|user|account|cred|jwt|sb-|supabase|firebase|clerk|sessid|(?:^|[^a-z])(?:sid|sess)(?:[^a-z]|$)/i;
 const NOT_SESSION = /verifier|nonce|(?:^|[-_.])state$/i;
-const SESSION_VALUE = /^ey[\w-]+\.[\w-]+\.|"(?:access|refresh|id)_token"/;
+const SESSION_VALUE = /(?:^|[^\w-])ey[\w-]{8,}\.[\w-]{8,}\.|\\?"(?:(?:access|refresh|id|auth|session|bearer)_?)?(?:token|jwt)\\?"\s*:\s*\\?"[^"\\]{16,}/i;
 const sessionNamed = (name, value = "") => !NOT_SESSION.test(name) && (SESSION_NAME.test(name) || SESSION_VALUE.test(value));
 // The part of what the app keeps here that a sign-in is made of
 function sessionKept() {
@@ -108,7 +108,8 @@ async function takeCall(action, body) {
 // person asked for it (the tape's second button, the sign-in sheet), so it
 // is tried though taking is off; again: though it was refused before; who:
 // another signed-in user than the first, by name. A host busy with another
-// check is asked again a little later, LIVE.waits.busyTries times at most
+// check, or one whose check took too long, is asked again a little later,
+// LIVE.waits.busyTries times at most
 // (tries: how many it has been): after that the tape keeps its Sign in
 let borrowBusy = false, borrowAt = 0;
 // Whether this browser shows anything a sign-in could be made of: a key in
@@ -161,11 +162,17 @@ async function borrowOffer({ use = false, again = false, who = null, tries = 0 }
   const answer = await borrowAsking;
   borrowAsking = null;
   borrowBusy = false;
-  if (answer.busy && !borrowQueued.has(who) && tries + 1 < (LIVE.waits?.busyTries ?? 8)) borrowQueued.set(who, { use, again, who, tries: tries + 1 });
+  // One offered with no click whose check took too long (a slow app, a busy
+  // machine) found out nothing: asked again as a busy one is, since nothing
+  // else may change to ask it again, once the check that ran out has had
+  // time to end (the host is busy until it has). One the person asked for
+  // says so
+  const late = !!answer.retry && !use, later = answer.busy || late;
+  if (later && !borrowQueued.has(who) && tries + 1 < (LIVE.waits?.busyTries ?? 8)) borrowQueued.set(who, { use, again, who, tries: tries + 1 });
   if (borrowQueued.size) {
     const [key, next] = borrowQueued.entries().next().value;
     borrowQueued.delete(key);
-    setTimeout(() => borrowOffer(next), answer.busy ? LIVE.waits?.busy ?? 2500 : 0);
+    setTimeout(() => borrowOffer(next), late ? LIVE.waits?.late ?? 10000 : later ? LIVE.waits?.busy ?? 2500 : 0);
   }
   return answer;
 }

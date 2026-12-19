@@ -16,7 +16,7 @@ import { addView, pageIn, pageNodes } from "../src/pages.mjs";
 import { oldShape } from "./fixtures/old-shape.mjs";
 import { saveBorrowed, savedRoles } from "../src/signin.mjs";
 import { createSigninLog } from "../src/signin-report.mjs";
-import { PICTURES_FILE, PICTURES_STAGE, applyPictures, borrowAim, brokenOf, dropShots, keyless, noAnswer, pictureKey, readPictures, sketchKey, takePictures, wantedPictures, wantedSketches, withParts } from "../src/pictures.mjs";
+import { ERROR_PAGE, PICTURES_FILE, PICTURES_STAGE, applyPictures, borrowAim, brokenOf, dropShots, keyless, noAnswer, pictureKey, readPictures, sketchKey, takePictures, wantedPictures, wantedSketches, withParts } from "../src/pictures.mjs";
 
 const at = (s) => new Date(Date.UTC(2026, 11, 10, 12, 0, s)).toISOString();
 const pageNode = (path, extra = {}) => ({ id: `route:guest:${path}`, type: "page", role: "guest", path, label: path, status: "source-only", reason: null, evidence: [{ kind: "source", file: "src/App.tsx" }], ...extra });
@@ -129,6 +129,24 @@ test("this browser's sign-in goes to the first signed-in user while it has none,
   p.set(pictureKey("guest", "/dashboard"), { ...p.get(pictureKey("guest", "/dashboard")), screen: "a1b2c3d4e5f6" });
   p.set(pictureKey("guest", "/billing"), { role: "guest", path: "/billing", status: "gate", at: at(10) });
   assert.deepEqual(borrowAim(graph("none"), p), { who: "member", paths: ["/billing", "/dashboard"], kept: ["/billing", "/dashboard"], seen: { "/dashboard": "a1b2c3d4e5f6" } }, "one taken before keys were kept has none, and is judged by the rule alone");
+});
+
+test("a page that asks everyone to sign in judges nothing alone: a visitor sent there from a page is judged by that page first, and pages named for an error come last", () => {
+  const graph = { roles: [{ name: "guest", kind: "account" }, { name: "member", kind: "account", signin: "none" }], nodes: [], edges: [] };
+  // /dashboard and /settings send a visitor to /401, which says "please
+  // log in" to everyone (a gate by the wider rule alone)
+  const p = new Map([
+    [pictureKey("guest", "/401"), { role: "guest", path: "/401", status: "gate", screen: "k401", at: at(10) }],
+    [pictureKey("guest", "/dashboard"), { role: "guest", path: "/dashboard", status: "redirected", landed: "/401", screen: "k401", at: at(10) }],
+    [pictureKey("guest", "/settings"), { role: "guest", path: "/settings", status: "redirected", landed: "/401", screen: "k401", at: at(10) }],
+    // Sent somewhere that isn't stopped: the app working as built
+    [pictureKey("guest", "/old"), { role: "guest", path: "/old", status: "redirected", landed: "/pricing", screen: "kp", at: at(10) }],
+    [pictureKey("guest", "/pricing"), { role: "guest", ...captured("/pricing") }],
+  ]);
+  assert.deepEqual(borrowAim(graph, p), { who: "member", paths: ["/dashboard", "/settings", "/401"], kept: ["/401", "/dashboard", "/settings"], seen: { "/401": "k401", "/dashboard": "k401", "/settings": "k401" } });
+  assert.deepEqual(borrowAim(graph, new Map([...p].filter(([k]) => !k.endsWith("/401")))), null, "where it landed wasn't pictured: nothing says it stopped");
+  for (const path of ["/401", "/403", "/unauthorized", "/errors/forbidden", "/access-denied", "/not-authorized"]) assert.ok(ERROR_PAGE.test(path), path);
+  for (const path of ["/errands", "/denials-report", "/4011", "/dashboard"]) assert.ok(!ERROR_PAGE.test(path), path);
 });
 
 test("another signed-in user takes this browser's sign-in by name, judged by its own pages: stopped ones, then its area's, then the rest, never a pattern or the sign-in page", () => {
