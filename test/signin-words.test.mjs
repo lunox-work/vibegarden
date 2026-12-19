@@ -75,7 +75,7 @@ test("a saved state looks like a sign-in by an HttpOnly cookie, a name made for 
 test("a session under a name a server gives it, or in a store kept whole, looks like one; one emptied at sign-out doesn't", async () => {
   const { looksLikeSession, sessionNamed } = await import("../src/signin-words.mjs");
   const { KINDS, heldState } = await import("./fixtures/signin-matrix.mjs");
-  for (const kind of Object.keys(KINDS).filter((k) => !KINDS[k].session)) assert.ok(looksLikeSession(heldState(kind)), kind);
+  for (const kind of Object.keys(KINDS)) assert.ok(looksLikeSession(heldState(kind)), kind);
   for (const name of ["PHPSESSID", "connect.sid", "app_sess", "sid", "JSESSIONID", "laravel_session", "_myapp_session"]) assert.ok(sessionNamed(name, "a1b2c3"), name);
   for (const name of ["sidebar-collapsed", "assessment-draft", "consider", "theme", "lang", "cache:list"]) assert.ok(!sessionNamed(name, "dark"), name);
   const token = "c0ffee".repeat(6);
