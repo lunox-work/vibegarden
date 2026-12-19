@@ -76,6 +76,36 @@ test("a state handed over with IndexedDB keeps it under the app's origin, and it
   assert.deepEqual(borrowedState({ app }).origins, [], "nothing, as before");
 });
 
+// The library's neighbours (a heartbeat kept by key, an index on two
+// fields), as the page reads them: a key path null or a list. Playwright
+// takes neither, so the copy carries them its own way, and a browser and a
+// live frame both open with them in place
+const NEIGHBOURS = [{ name: "firebase-heartbeat-database", version: 1, stores: [{ name: "firebase-heartbeat-store", autoIncrement: false, keyPath: null, indexes: [{ name: "pair", keyPath: ["a", "b"], multiEntry: false, unique: false }], records: [{ key: "k", value: { a: 1, b: 2 } }] }, { name: "pairs", autoIncrement: false, keyPath: ["a", "b"], indexes: [], records: [{ value: { a: 3, b: 4 } }] }] }];
+test("a database whose key path is none or a list is handed over in Playwright's shape, and opens", async (t) => {
+  const app = await appServer(t);
+  const state = borrowedState({ app, indexedDB: [...dbOf("u1"), ...NEIGHBOURS] });
+  const [heartbeat, pairs] = state.origins[0].indexedDB[1].stores;
+  assert.equal("keyPath" in heartbeat, false, "none: left out");
+  assert.deepEqual(heartbeat.indexes[0].keyPathArray, ["a", "b"]);
+  assert.deepEqual(pairs.keyPathArray, ["a", "b"]);
+  assert.equal(state.origins[0].indexedDB[0].stores[0].keyPath, "fbase_key");
+  const { chromium } = await import("playwright");
+  assert.equal(await opensWith(chromium, state, [`${app}/dashboard`], { renewals: false }), true);
+  const { repo } = await sessions(t);
+  await saveBorrowed(repo, "member", state);
+  const frames = createFrameProxy({ repo, target: async () => app });
+  const port = await frames.start();
+  t.after(() => frames.close());
+  const browser = await launchBrowser();
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  await page.goto(`http://member.localhost:${port}/dashboard`);
+  await page.waitForFunction(() => document.getElementById("said")?.textContent);
+  assert.equal(await page.locator("#said").textContent(), "Dashboard as u1");
+  const kept = await page.evaluate(() => new Promise((done) => { const o = indexedDB.open("firebase-heartbeat-database"); o.onsuccess = () => { const db = o.result, tx = db.transaction(["firebase-heartbeat-store", "pairs"]); const s = tx.objectStore("firebase-heartbeat-store"), p = tx.objectStore("pairs"); const g = s.get("k"); g.onsuccess = () => done({ value: g.result, index: s.index("pair").keyPath, pairs: p.keyPath }); }; }));
+  assert.deepEqual(kept, { value: { a: 1, b: 2 }, index: ["a", "b"], pairs: ["a", "b"] });
+});
+
 test("take saves a sign-in kept in IndexedDB, refuses a malformed one, and logs its database by name alone", async (t) => {
   const { repo, dir } = await sessions(t);
   const roles = [{ name: "guest", kind: "account" }, { name: "member", kind: "account", signin: "none" }], judged = [];

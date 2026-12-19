@@ -23,7 +23,8 @@ export function sharedBrowser() {
 }
 
 // elsewhere: a Set the hosts are added to. standIn(url): the local address
-// that answers for a request to another host, or null
+// that answers for a request to another host, or null; the request's path
+// goes after it, after any path of its own
 export async function fenced(context, { elsewhere, standIn = () => null }) {
   await context.route((url) => !local(url.href), async (route) => {
     const request = route.request(), url = new URL(request.url()), to = standIn(url);
@@ -31,7 +32,9 @@ export async function fenced(context, { elsewhere, standIn = () => null }) {
     try {
       const headers = { ...request.headers() };
       delete headers.host;
-      const response = await fetch(new URL(`${url.pathname}${url.search}`, to), { method: request.method(), headers, body: ["GET", "HEAD"].includes(request.method()) ? undefined : request.postDataBuffer() ?? undefined, redirect: "manual" });
+      // The stand-in's address, and any path it gives (Firebase's emulator
+      // answers each host under a path of its own), then the request's
+      const response = await fetch(`${String(to).replace(/\/$/, "")}${url.pathname}${url.search}`, { method: request.method(), headers, body: ["GET", "HEAD"].includes(request.method()) ? undefined : request.postDataBuffer() ?? undefined, redirect: "manual" });
       const body = Buffer.from(await response.arrayBuffer());
       const back = Object.fromEntries([...response.headers].filter(([k]) => !/^(?:content-encoding|content-length|transfer-encoding|connection)$/i.test(k)));
       return route.fulfill({ status: response.status, headers: back, body });

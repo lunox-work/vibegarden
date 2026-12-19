@@ -9,6 +9,7 @@ export const REASONS = Object.freeze({
   in: "got in, and showed something a visitor isn't shown",
   renewed: "got in after the app renewed its own session",
   demo: "a demo login opened pages: sketches, not a sign-in",
+  "still-trying": "a demo login was still being tried, or its private copy made, when the garden settled",
   "no-clone": "the app's code couldn't be fetched",
   "no-install": "the app's packages didn't install",
   "no-start": "the app's dev server didn't start",
@@ -73,6 +74,8 @@ export function reasonFromWords(words) {
   return BY_WORDS.find(([re]) => re.test(text))?.[1] ?? null;
 }
 
+// A demo login's outcome while the garden is still at it (signinReport)
+const STILL_TRYING = /^trying\b|^waiting for the app and its pictures$|^a private copy of the app is running/;
 // The reason of one finished try: { state, outcome, why, way } as the
 // sign-in log has it (state "in", "no", "off", "demo"). Always a name on
 // the list; "other" where nothing matched
@@ -92,5 +95,9 @@ export function reasonFor({ state = null, outcome = "", why = null } = {}) {
   if (state === "off" || ["turned off", "cancelled", "forgotten"].includes(said)) return "off";
   if (/^closed before a sign-in$|^no sign-in in /.test(said)) return "no-sign-in";
   if (said === "the app isn't answering") return "app-error";
-  return reasonFromWords(said) === "needs-copy" ? "needs-copy" : reasonFromWords(why) ?? reasonFromWords(said) ?? "other";
+  if (reasonFromWords(said) === "needs-copy") return "needs-copy";
+  // A demo login the garden was still at (signinReport's "trying: opened 2
+  // of 5 pages so far", a private copy being made, nothing heard yet), where
+  // why names nothing that held it back
+  return reasonFromWords(why) ?? (STILL_TRYING.test(said) ? "still-trying" : reasonFromWords(said) ?? "other");
 }

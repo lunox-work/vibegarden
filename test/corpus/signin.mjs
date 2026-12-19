@@ -2,7 +2,7 @@
 // is a stand-in here (backends/), so its own library holds a session it
 // believes for a made-up person, and the harness is the person: in a
 // browser context of its own it opens the app's sign-in page and types into
-// the app's own form. Then the six tries of the spec, each a row:
+// the app's own form (forms.mjs). Then the six tries of the spec, each a row:
 //   browser          that context's state offered to take: kept, pages observed
 //   window           the sign-in window, headless: the same
 //   saved            a second garden on the same output folder: in, with no try
@@ -12,64 +12,150 @@
 //                    fresh one when the person's context offers it
 //   signed out       the person signs out, and their page says so (ended):
 //                    the copy stops getting in, said (signed-out)
-// Each row has a reason from src/signin-reasons.mjs, and why in words.
 //   someone else's   signed in as the admin: kept for the admin, not the member
-// Only Supabase has a stand-in so far; any other app stays at tier 1.
+// Each row has a reason from src/signin-reasons.mjs, and why in words.
+//
+// The stand-ins, by the app's sign-in library:
+//   supabase     backends/supabase.mjs: a password, or a link by mail
+//   firebase     the Firebase Auth emulator (backends/firebase.mjs), the
+//                made-up people made in it
+//   authjs       the app's own server on the copy's kind of database
+//   better-auth  (backends/password.mjs), the person signing up first
+// Every one has the mailbox (mailbox.mjs) for a link. An app that signs in
+// through another provider alone (Google, GitHub) has no form a made-up
+// person can use: no-form, "provider only". Any other library stays at
+// tier 1. Where a stand-in can't make a session run out sooner (Auth.js,
+// Better Auth: the app's own settings say how long one lasts) or a made-up
+// person an admin, that try is skipped, and said.
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { demoWho } from "../../src/demo/account.mjs";
+import { settingsOf } from "../../src/demo/copy.mjs";
 import { readDemo } from "../../src/demo/read.mjs";
 import { createGarden } from "../../src/garden.mjs";
 import { NO_LAST_WAYS } from "../../src/signin-ways.mjs";
 import { createTake } from "../../src/host/take.mjs";
+import { copyEnds } from "../../src/no-refresh.mjs";
 import { optionalImport } from "../../src/optional.mjs";
 import { dropBorrowed, forgetSignins, openSignin } from "../../src/signin.mjs";
 import { reasonFromWords } from "../../src/signin-reasons.mjs";
+import { FIREBASE_PROJECT, firebaseEnv, firebaseSignin, firebaseStandIn, firebaseWrite, startEmulator } from "./backends/firebase.mjs";
+import { providerOnlyWhy, readKinds } from "./backends/kinds.mjs";
+import { basePathOf, passwordStandIn, signOutByApi, signUpByApi } from "./backends/password.mjs";
 import { supabaseStandIn } from "./backends/supabase.mjs";
 import { fenced, SUPABASE_HOST } from "./browser.mjs";
 import { heldBy, offer, takeWord } from "./controls.mjs";
+import { firebaseTools } from "./fetch.mjs";
+import { heldFor, linksOnHome, signinPaths, signupPaths, typeIn, typeMagic, typeUp } from "./forms.mjs";
+import { MAIL_FETCH, mailbox } from "./mailbox.mjs";
 
+export { signinPaths, typeIn };
 export const PASSWORD = "corpus-made-up-password-1";
 const RAN_OUT_S = 180;
 export const PEOPLE = [{ email: "member@corpus.test", password: PASSWORD, role: null }, { email: "admin@corpus.test", password: PASSWORD, role: "admin" }];
+export const STAND_INS = ["supabase", "firebase", "authjs", "better-auth"];
 
-// The stand-in for an app's sign-in service, where there is one:
-// { url, route(url), heard, sb, close }, or null
-export async function standInFor(entry, read) {
-  if (read.cell.library !== "supabase") return null;
-  const demo = await readDemo(read.scan.ctx, read.scan.sources).catch(() => null);
-  const journeys = ["guest", ...read.read.people];
-  const whoFor = demo ? (user) => demoWho(user.role === "admin" && journeys.includes("admin") ? "admin" : journeys.find((j) => j !== "guest" && j !== "admin") ?? "member", journeys, demo.shapes) : null;
-  const sb = await supabaseStandIn({ people: PEOPLE, shapes: demo?.shapes ?? null, whoFor });
-  return { url: sb.url, route: (url) => (SUPABASE_HOST.test(url.hostname) ? sb.url : null), heard: sb.heard, sb, close: () => sb.close() };
+// The stand-in's token life, read and set through: Object.assign would copy
+// a getter's value once and drop its setter, so the ran-out try's shorter
+// tokens never reached the stand-in
+const ttlOf = (stand, from) => Object.defineProperty(stand, "ttl", { get: () => from.ttl, set: (s) => { from.ttl = s; }, enumerable: true, configurable: true });
+
+// The stand-in for an app's sign-in service, where there is one, or null:
+//   { kind, kinds, url, route(url), answers, env, heard, held(context),
+//     ttl (where it can make a session run out sooner), signOut(email,
+//     context, url), gardenRefreshes(from), admins, needsAccount, signUp,
+//     isSignin(h), isWrite(h), mailbox, said, unavailable, close }
+// appDir: the app's folder (a database is made from its code), root: the
+// corpus's folder (the emulator's cache), database: the app has one of the
+// copy's kind already (its dev script's own, database.mjs), log: what is
+// said on the way
+export async function standInFor(entry, read, { appDir = null, root = null, database = false, log = () => {} } = {}) {
+  const kind = read.cell.library;
+  if (!STAND_INS.includes(kind)) return null;
+  const scan = read.scan, kinds = await readKinds(scan), { names } = await settingsOf(scan.ctx, scan.sources);
+  const home = await mkdtemp(join(tmpdir(), "vibegarden-corpus-stand-in-"));
+  const box = await mailbox();
+  // Mail the app's own server sends comes here, by its settings, by
+  // RESEND_BASE_URL, or by a fetch to api.resend.com (mail-fetch.mjs)
+  const env = kinds.sends || kinds.mail ? { ...box.env(names), ...(kinds.sends ? { NODE_OPTIONS: MAIL_FETCH } : {}) } : {};
+  const closing = [async () => box.close(), async () => rm(home, { recursive: true, force: true }).catch(() => {})];
+  const stand = {
+    kind, kinds, url: null, route: () => null, answers: null, env, heard: [], held: heldFor(kind), ttl: null, admins: false, needsAccount: false, mailbox: box, said: null, unavailable: null,
+    signOut: async () => {}, gardenRefreshes: () => 0,
+    isSignin: () => false, isWrite: (h) => !["GET", "HEAD", "OPTIONS"].includes(h.method),
+    close: async () => { for (const c of closing.reverse()) await c().catch(() => {}); },
+  };
+  if (kinds.providerOnly) return stand;
+  if (kind === "supabase") {
+    const demo = await readDemo(scan.ctx, scan.sources).catch(() => null);
+    const journeys = ["guest", ...read.read.people];
+    const whoFor = demo ? (user) => demoWho(user.role === "admin" && journeys.includes("admin") ? "admin" : journeys.find((j) => j !== "guest" && j !== "admin") ?? "member", journeys, demo.shapes) : null;
+    const sb = await supabaseStandIn({ people: PEOPLE, shapes: demo?.shapes ?? null, whoFor, mail: (to, m) => box.deliver(to, m) });
+    closing.push(async () => sb.close());
+    return Object.assign(ttlOf(stand, sb), {
+      sb, url: sb.url, answers: sb.url, heard: sb.heard, admins: true,
+      route: (u) => (SUPABASE_HOST.test(u.hostname) ? sb.url : null),
+      signOut: async (email) => sb.signOut(email), gardenRefreshes: (from) => sb.gardenRefreshes(from),
+      isSignin: (h) => /^\/auth\/v1\/(?:token|logout|signup|otp|verify)$/.test(h.path),
+      isWrite: (h) => !["GET", "HEAD", "OPTIONS"].includes(h.method) && !/^\/auth\/v1\/(?:token|logout|signup|otp|verify)$/.test(h.path) && !/^\/rest\/v1\/rpc\//.test(h.path),
+    });
+  }
+  if (kind === "firebase") {
+    const tools = await firebaseTools(root, { log });
+    if (!tools.bin) return Object.assign(stand, { unavailable: tools.why });
+    let emulator;
+    try { emulator = await startEmulator({ bin: tools.bin, home }); } catch (error) { return Object.assign(stand, { unavailable: String(error.message ?? error).split("\n")[0] }); }
+    closing.push(async () => emulator.close());
+    const fb = await firebaseStandIn({ emulator, people: PEOPLE });
+    closing.push(async () => fb.close());
+    return Object.assign(ttlOf(stand, fb), {
+      fb, url: fb.url, heard: fb.heard, admins: true, route: fb.route, env: { ...env, ...firebaseEnv(names, emulator.host) },
+      signOut: async (email) => fb.signOut(email), gardenRefreshes: (from) => fb.gardenRefreshes(from),
+      isSignin: firebaseSignin, isWrite: firebaseWrite, said: `the Firebase Auth emulator, project ${FIREBASE_PROJECT}`,
+    });
+  }
+  // Auth.js, Better Auth: the app's own server on a database of the copy's kind
+  const made = database ? { env: {}, said: "on the database made for its dev script", close: async () => {}, basePath: kind === "better-auth" ? await basePathOf(scan) : "/api/auth" } : await passwordStandIn({ library: kind, dir: appDir ?? scan.root ?? "", scan, home });
+  closing.push(made.close);
+  return Object.assign(stand, {
+    env: { ...env, ...made.env }, said: made.said, needsAccount: true, basePath: made.basePath,
+    signUp: kind === "better-auth" ? (context, url, person) => signUpByApi(context, url, made.basePath, person) : null,
+    signOut: async (email, context, url) => { if (context && url) await signOutByApi(context, url, kind, made.basePath); },
+  });
 }
 
-const SIGNIN_PATHS = ["/login", "/signin", "/sign-in", "/auth", "/auth/login", "/auth/signin", "/auth/sign-in", "/account/login"];
-export const signinPaths = (garden, read) => {
-  const landed = [...(garden.pictures?.values() ?? [])].filter((p) => p.role === "guest" && p.landed).map((p) => p.landed);
-  const routes = read.scan.routes.map((r) => r.path).filter((p) => /log-?in|sign-?in|auth/i.test(p) && !p.includes(":") && !/callback|confirm|reset|forgot|sign-?up|register/i.test(p));
-  return [...new Set([...landed.map((l) => { try { return new URL(l, "http://x").pathname; } catch { return l; } }), ...routes, ...SIGNIN_PATHS])];
-};
-// Types into the app's own sign-in form, as a person would. Returns the
-// path it signed in at, or null
-export async function typeIn(page, url, paths, { email, password }, { go = true } = {}) {
-  for (const path of paths) {
-    if (go) await page.goto(new URL(path, url).href, { waitUntil: "domcontentloaded", timeout: 20000 }).catch(() => {});
-    const field = page.locator("input[type=password]:visible").first();
-    if (!await field.waitFor({ timeout: 8000 }).then(() => true, () => false)) { if (!go) return null; continue; }
-    const user = page.locator("input[type=email]:visible, input[name*=email i]:visible, input[autocomplete=email]:visible, input[autocomplete=username]:visible, input[type=text]:visible").first();
-    if (!await user.count()) continue;
-    await user.fill(email);
-    await field.fill(password);
-    await field.press("Enter");
-    for (let i = 0; i < 30; i++) {
-      await delay(500);
-      const held = await page.evaluate(() => Object.keys(localStorage).some((k) => /^sb-.*-auth-token/.test(k))).catch(() => false);
-      const cookie = (await page.context().cookies()).some((c) => /^sb-.*-auth-token/.test(c.name));
-      if (held || cookie) return path;
+// The person signs in, as they would: by a password where the app has one
+// (signing up first where their account has to be made), else by a link
+// in the mailbox. { at } the path, or { why, reason } where nothing took
+export async function signInAs(page, url, stand, person, { garden, read, paths = null } = {}) {
+  if (stand.kinds.providerOnly) return { at: null, why: providerOnlyWhy(stand.kinds), reason: "no-form" };
+  const context = page.context();
+  paths ??= signinPaths(garden, read, await linksOnHome(page, url).catch(() => []));
+  const opts = { held: stand.held };
+  if (stand.needsAccount && stand.kinds.password) {
+    // Once a person: the account made through the app's own sign-up
+    if (!stand.madeFor?.has(person.email)) {
+      const up = signupPaths(read, await linksOnHome(page, url, { up: true }).catch(() => []));
+      const at = await typeUp(page, url, [...up, ...paths.slice(0, 4)], person, opts);
+      let by = at ? `signed up at ${at}` : null;
+      if (!at && stand.signUp) { const r = await stand.signUp(context, url, person); by = r.ok ? "signed up by Better Auth's own sign-up endpoint" : null; }
+      (stand.madeFor ??= new Map()).set(person.email, by);
+      if (by && await stand.held(context)) return { at: by.replace(/^signed up at /, ""), by };
     }
-    return null;
   }
-  return null;
+  if (stand.kinds.password || !stand.kinds.mail) {
+    const at = await typeIn(page, url, paths, person, opts);
+    if (at) return { at, by: stand.madeFor?.get(person.email) ?? null };
+  }
+  if (stand.kinds.mail) {
+    const origins = [new URL(url).origin, ...(stand.url ? [new URL(stand.url).origin] : [])];
+    const at = await typeMagic(page, url, paths, person, { ...opts, mailbox: stand.mailbox, origins });
+    if (at) return { at, by: "a link by mail" };
+  }
+  const tried = paths.slice(0, 4).join(", ");
+  return { at: null, why: stand.needsAccount && !stand.madeFor?.get(person.email) ? `no sign-up form took the made-up person, and no sign-in form at ${tried}` : `no sign-in form took the made-up person at ${tried}`, reason: "no-form" };
 }
 
 // What marks a request as the person's own, for the stand-in
@@ -97,10 +183,27 @@ export async function settled(garden, ms = 120000) {
 }
 export const observed = (garden, who) => [...(garden.pictures?.values() ?? [])].filter((p) => p.role === who && p.status === "captured").length;
 export const roleOf = (garden, who) => garden.graph?.roles.find((r) => r.name === who) ?? null;
-// Whether a context's Supabase session has more than two minutes left,
-// past the margin at which its client renews it
-const freshIn = ({ storage }) => Object.entries(storage).some(([k, v]) => { if (!/^sb-.*-auth-token$/.test(k)) return false; try { return JSON.parse(v).expires_at * 1000 > Date.now() + 120000; } catch { return false; } });
+// Whether a context's session has more than two minutes left, past the
+// margin at which its client renews it (Supabase's 90 s, Firebase's 30 s)
+// (read as it would be handed over: heldBy)
+const freshIn = async (context, url) => {
+  const held = await heldBy(context, url).catch(() => null);
+  if (!held) return false;
+  const state = { cookies: await context.cookies(), origins: [{ origin: new URL(url).origin, localStorage: Object.entries(held.storage).map(([name, value]) => ({ name, value })), indexedDB: held.indexedDB }] };
+  return (copyEnds(state) ?? 0) > Date.now() + 120000;
+};
 export const retake = async (garden, who) => { garden.retakePages([...(garden.pictures?.keys() ?? [])].filter((k) => garden.pictures.get(k)?.role === who && garden.pictures.get(k)?.status !== "sketch")); garden.retryJourney(who); await settled(garden); };
+// The person signs out in their own browser: the app's own sign-out where
+// the stand-in knows it, then everything the app keeps there emptied, on a
+// blank page of the app's origin so none of its code holds it open
+async function signOutPerson(context, page, url, stand, person) {
+  await stand.signOut(person.email, context, url);
+  const blank = new URL("/__corpus-signed-out", url).href;
+  await context.route(blank, (r) => r.fulfill({ status: 200, contentType: "text/html", body: "<!doctype html><title>Signed out</title>" }));
+  await page.goto(blank, { waitUntil: "load", timeout: 15000 }).catch(() => {});
+  await page.evaluate(async () => { localStorage.clear(); sessionStorage.clear(); for (const d of (await indexedDB.databases?.().catch(() => [])) ?? []) if (d.name) await new Promise((done) => { const r = indexedDB.deleteDatabase(d.name); r.onsuccess = r.onerror = r.onblocked = () => done(); }); }).catch(() => {});
+  await context.clearCookies();
+}
 
 // The six tries: { tries, garden }, garden being the last one opened (the
 // second, from "saved" on), which the caller reads and closes
@@ -108,10 +211,13 @@ export const retake = async (garden, who) => { garden.retakePages([...(garden.pi
 // sign-in got in, before the tries that end it (state)
 export async function signinApp({ garden, out, url, dir, entry, stand, view, log, read, snapshot = null }) {
   if (!stand) return { tries: [{ try: "all", ok: null, why: `no stand-in for ${read.cell.library}: stays at tier 1`, reason: "no-stand-in" }], garden: null };
+  if (stand.unavailable) return { tries: [{ try: "all", ok: null, why: `no stand-in for ${read.cell.library}: ${stand.unavailable}`, reason: "no-stand-in" }], garden: null };
+  if (stand.kinds.providerOnly) return { tries: [{ try: "all", ok: null, why: providerOnlyWhy(stand.kinds), reason: "no-form" }], garden: null };
   const tries = [], browser = await view.launch(), member = PEOPLE[0], admin = PEOPLE[1];
   const who = roleOf(garden, "member") ? "member" : garden.graph?.roles.find((r) => r.kind === "account" && r.name !== "guest")?.name;
   if (!who) return { tries: [{ try: "all", ok: null, why: "no signed-in user on the tree", reason: "nothing-behind-a-check" }], garden: null };
-  const paths = signinPaths(garden, read);
+  stand.siteUrl = url;
+  if (stand.sb) stand.sb.siteUrl = url;
   // Each try a row, with its reason (src/signin-reasons.mjs) and, where it
   // failed, why in words: its own, else what it got
   const row = async (name, expect, fn) => {
@@ -121,6 +227,7 @@ export async function signinApp({ garden, out, url, dir, entry, stand, view, log
     const why = got.why ?? (got.ok === false ? got.got : null);
     tries.push({ try: name, expect, ...got, why, reason: got.reason ?? (got.ok ? "in" : reasonFromWords(why) ?? reasonFromWords(got.got) ?? "other"), ms: Date.now() - t });
   };
+  const skip = (name, expect, why) => tries.push({ try: name, expect, ok: null, got: "skipped", why, reason: "off", ms: 0 });
   const person = async () => browser.newContext({ extraHTTPHeaders: PERSON });
   // The sign-in the garden holds for who goes, whatever way it came: the
   // next is offered to a garden that holds none, as the first was
@@ -133,22 +240,33 @@ export async function signinApp({ garden, out, url, dir, entry, stand, view, log
   // Why the last try of who's in the sign-in log didn't get in
   const lastWhy = () => log.view?.()?.tries?.filter((t) => t.who === who && t.way === "browser").at(-1)?.why ?? null;
   let personCtx = await person(), personPage = await personCtx.newPage();
+  // Where the form was found, kept for the tries after the first
+  const paths = signinPaths(garden, read, await linksOnHome(personPage, url).catch(() => []));
+  let signedAt = null;
 
   await row("browser", "kept, and the signed-in pages observed", async () => {
-    const at = await typeIn(personPage, url, paths, member);
-    if (!at) return { ok: false, got: "no sign-in", why: `no sign-in form took the made-up person at ${paths.slice(0, 4).join(", ")}`, reason: "no-form" };
+    const got = await signInAs(personPage, url, stand, member, { garden, read, paths });
+    if (!got.at) return { ok: false, got: "no sign-in", why: got.why, reason: got.reason };
+    signedAt = got.at;
     const said = takeWord(await offer(take, await heldBy(personCtx, url)));
     await settled(current);
     const n = observed(current, who);
-    return { ok: said === "kept" && n > 0, got: `${said}; ${n} page${n === 1 ? "" : "s"} observed`, why: `signed in at ${at}` };
+    return { ok: said === "kept" && n > 0, got: `${said}; ${n} page${n === 1 ? "" : "s"} observed`, why: `signed in at ${got.at}${got.by && !got.by.startsWith("signed in") ? ` (${got.by})` : ""}` };
   });
+  // Where the person couldn't sign in at all, the tries that need them
+  // can't be made: said once, not as five failures of the garden's
+  if (!signedAt) {
+    for (const [name, expect] of [["window", "kept, and the signed-in pages observed"], ["saved", "in, with no try"], ["ran out", "said to have run out"], ["signed out", "the copy stops getting in"], ["someone else's", "kept for the admin"]]) skip(name, expect, "the made-up person couldn't sign in");
+    await personCtx.close().catch(() => {});
+    return { tries, garden: null, state: null };
+  }
 
   await row("window", "kept, and the signed-in pages observed", async () => {
     await dropBorrowed(dir, who);
     await current.signedIn();
     const { chromium } = await optionalImport("playwright");
     const aim = current.borrowAim?.(who);
-    const done = await openSignin({ repo: dir, app: url, who, path: aim?.paths[0] ?? null, also: aim?.paths.slice(1) ?? [], headless: true, waitMs: 90000, kept: current.keptFrom?.() ?? [], chromium: fencedChromium(chromium, view, stand.route), onPage: (page) => { typeIn(page, url, paths, member).catch(() => {}); } });
+    const done = await openSignin({ repo: dir, app: url, who, path: aim?.paths[0] ?? null, also: aim?.paths.slice(1) ?? [], headless: true, waitMs: 90000, kept: current.keptFrom?.() ?? [], chromium: fencedChromium(chromium, view, stand.route), onPage: (page) => { signInAs(page, url, stand, member, { garden, read, paths: [signedAt, ...paths.filter((p) => p !== signedAt)] }).catch(() => {}); } });
     await current.signedIn();
     await settled(current);
     const n = observed(current, who);
@@ -173,26 +291,27 @@ export async function signinApp({ garden, out, url, dir, entry, stand, view, log
   // good, and the person's own page renews it as it would
   state = await snapshot?.(current).catch(() => null) ?? null;
 
-  await row("ran out", "said to have run out, never renewed by the garden, and a fresh one taken", async () => {
-    stand.sb.ttl = RAN_OUT_S;
+  if (stand.ttl === null) skip("ran out", "said to have run out, never renewed by the garden, and a fresh one taken", `the stand-in can't make a ${stand.kind} session run out sooner: the app's own settings say how long one lasts`);
+  else await row("ran out", "said to have run out, never renewed by the garden, and a fresh one taken", async () => {
+    stand.ttl = RAN_OUT_S;
     await forget();
     await personCtx.close();
     personCtx = await person();
     personPage = await personCtx.newPage();
-    const signedAt = Date.now();
-    if (!await typeIn(personPage, url, paths, member)) return { ok: false, got: "no sign-in", why: "the person couldn't sign in again", reason: "no-form" };
+    const at = Date.now();
+    if (!(await signInAs(personPage, url, stand, member, { garden, read, paths: [signedAt, ...paths.filter((p) => p !== signedAt)] })).at) return { ok: false, got: "no sign-in", why: "the person couldn't sign in again", reason: "no-form" };
     const first = await offered(await heldBy(personCtx, url)), refusedWhy = first === "kept" ? null : lastWhy();
     await settled(current);
-    const refreshesBefore = stand.sb.gardenRefreshes("browser"), serverBefore = stand.sb.gardenRefreshes("server");
-    await delay(Math.max(0, signedAt + RAN_OUT_S * 1000 + 5000 - Date.now()));
+    const refreshesBefore = stand.gardenRefreshes("browser"), serverBefore = stand.gardenRefreshes("server");
+    await delay(Math.max(0, at + RAN_OUT_S * 1000 + 5000 - Date.now()));
     await retake(current, who);
-    const after = roleOf(current, who)?.signin, renewed = stand.sb.gardenRefreshes("browser") - refreshesBefore, byServer = stand.sb.gardenRefreshes("server") - serverBefore;
+    const after = roleOf(current, who)?.signin, renewed = stand.gardenRefreshes("browser") - refreshesBefore, byServer = stand.gardenRefreshes("server") - serverBefore;
     const said = [...(current.pictures?.values() ?? [])].some((p) => p.role === who && p.renewal) ? "the app asked to renew it" : null;
-    stand.sb.ttl = 3600;
+    stand.ttl = 3600;
     // The person's page renews by itself, as their browser would: until
-    // what it holds has more than Supabase's margin left
+    // what it holds has more than its library's margin left
     await personPage.reload({ waitUntil: "domcontentloaded" }).catch(() => {});
-    for (let end = Date.now() + 30000; Date.now() < end && !freshIn(await heldBy(personCtx, url)); ) await delay(1000);
+    for (let end = Date.now() + 30000; Date.now() < end && !await freshIn(personCtx, url); ) await delay(1000);
     const again = await offered(await heldBy(personCtx, url));
     await settled(current);
     // ran-out: the garden said it ran out. renewed: the app's own server
@@ -208,9 +327,7 @@ export async function signinApp({ garden, out, url, dir, entry, stand, view, log
   // As the person's own page does: it held a sign-in, holds none now, and
   // says so (ended)
   await row("signed out", "the copy stops getting in, and says so", async () => {
-    stand.sb.signOut(member.email);
-    await personCtx.clearCookies();
-    await personPage.evaluate(() => { for (const k of Object.keys(localStorage)) if (/^sb-.*-auth-token/.test(k)) localStorage.removeItem(k); }).catch(() => {});
+    await signOutPerson(personCtx, personPage, url, stand, member);
     const answer = await offer(take, { ...await heldBy(personCtx, url), ended: true });
     await retake(current, who);
     const r = roleOf(current, who)?.signin ?? "no user", out = answer.body?.signedOut === true;
@@ -219,10 +336,11 @@ export async function signinApp({ garden, out, url, dir, entry, stand, view, log
 
   const boss = current.graph?.roles.find((r) => r.kind === "account" && r.name === "admin");
   if (!boss) tries.push({ try: "someone else's", expect: "kept for the admin", ok: null, got: "skipped", why: "no admin on the tree", reason: "off" });
+  else if (!stand.admins) skip("someone else's", "kept for the admin, not the member", `the stand-in can't make a made-up person an admin on ${stand.kind}: the app's own rows say who is one`);
   else await row("someone else's", "kept for the admin, not the member", async () => {
     const ctx = await person(), page = await ctx.newPage();
     try {
-      if (!await typeIn(page, url, paths, admin)) return { ok: false, got: "no sign-in", why: "the admin couldn't sign in", reason: "no-form" };
+      if (!(await signInAs(page, url, stand, admin, { garden, read, paths: [signedAt, ...paths.filter((p) => p !== signedAt)] })).at) return { ok: false, got: "no sign-in", why: "the admin couldn't sign in", reason: "no-form" };
       const answer = await answered({ ...await heldBy(ctx, url), who: "admin", use: true });
       const ok = answer.body?.took === true && (answer.body.who ?? "admin") === "admin";
       return { ok, got: `${takeWord(answer)} for ${answer.body?.who ?? "nobody"}`, why: ok ? null : answer.body?.is ? `kept for ${answer.body.is}` : `not kept: ${takeWord(answer)}`, ...(ok ? {} : { reason: answer.body?.is ? "someone-else" : undefined }) };

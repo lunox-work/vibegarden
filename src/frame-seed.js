@@ -32,8 +32,8 @@
   async function putDb({ name, version, stores }) {
     const make = (db, tx) => {
       for (const s of stores) {
-        const store = db.objectStoreNames.contains(s.name) ? tx.objectStore(s.name) : db.createObjectStore(s.name, { keyPath: s.keyPath ?? null, autoIncrement: !!s.autoIncrement });
-        for (const x of s.indexes ?? []) if (!store.indexNames.contains(x.name)) store.createIndex(x.name, x.keyPath, { unique: !!x.unique, multiEntry: !!x.multiEntry });
+        const store = db.objectStoreNames.contains(s.name) ? tx.objectStore(s.name) : db.createObjectStore(s.name, { keyPath: s.keyPathArray ?? s.keyPath ?? null, autoIncrement: !!s.autoIncrement });
+        for (const x of s.indexes ?? []) if (!store.indexNames.contains(x.name)) store.createIndex(x.name, x.keyPathArray ?? x.keyPath, { unique: !!x.unique, multiEntry: !!x.multiEntry });
       }
     };
     const open = (v) => { const o = v ? indexedDB.open(name, v) : indexedDB.open(name); o.onupgradeneeded = () => make(o.result, o.transaction); return asked(o); };
