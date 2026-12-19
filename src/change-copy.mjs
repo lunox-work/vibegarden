@@ -108,23 +108,27 @@ async function overlay(path, files, archive) {
 const read = (file) => readFile(file).catch(() => null);
 // The packages installed now, or, where this version had others, its own
 // (change-packages.mjs) when they may be installed. held: what to release.
-// mayNear: a version whose change left its packages alone (comparisonVersions)
-// runs on those installed here where they are in every range it asks for
-// (nearPackages). Gives whether any came from its package.json and not from
-// its lockfile to the letter, or are those here in its ranges (loose): the
-// page says so of what it shows; and whether any are those here (near)
+// mayNear: a version whose change left its packages alone (packagesChanged)
+// runs on those installed here, or on a set installed for another version,
+// where they are in every range it asks for (nearPackages, packages.near).
+// Gives whether any came from its package.json and not from its lockfile to
+// the letter, or are another's in its ranges (loose): the page says so of
+// what it shows; and, by folder, where those another's came from (nearAt)
 async function linkDependencies({ repo, copy, app, packages, held, signal, quiet, prepared, mayNear = false }) {
-  let loose = false, near = false;
+  let loose = false;
+  const nearAt = new Map();
   for (const folder of new Set(["", app ?? ""])) {
     let from = await nearestModules(join(repo, folder));
     const same = await samePackages(join(repo, folder), join(copy, folder));
-    if (!same && mayNear && await nearPackages(join(repo, folder), join(copy, folder))) loose = near = true;
+    if (!same && mayNear && await nearPackages(join(repo, folder), join(copy, folder))) { loose = true; nearAt.set(folder, join(repo, folder)); }
     else if (!same) {
       if (!packages) throw new Error(OTHER_PACKAGES);
-      const taken = await packages.take(join(copy, folder), { signal, quiet });
+      const kept = mayNear ? await packages.near?.(join(copy, folder), { signal, quiet }).catch(() => null) : null;
+      const taken = kept ?? await packages.take(join(copy, folder), { signal, quiet });
       held.push(taken.release);
       from = taken.modules;
       if (taken.loose) loose = true;
+      if (kept) nearAt.set(folder, kept.dir);
     }
     const modules = await realpath(from).catch(() => null);
     if (!modules) continue;
@@ -136,7 +140,7 @@ async function linkDependencies({ repo, copy, app, packages, held, signal, quiet
     }
     await prepared?.lay(join(copy, folder), modules);
   }
-  return { loose, near };
+  return { loose, nearAt };
 }
 
 // What a dev server prepares at its first start, kept for the next version in
@@ -475,12 +479,14 @@ export function createWarmCopies({ repo, app = null, out, packages = null, lanes
     return devOf(pkg) === "vite";
   }
   // Whether a copy's packages are the version's own; or, in one running on
-  // those installed here (near), whether they are near enough for it too
+  // another's (nearAt: those installed here, or a set installed for another
+  // version), whether they are near enough for it too
   async function suits(lane, version) {
     if (!lane.copy) return false;
     for (const folder of folders) {
       const then = at(version.rev)(folder);
-      if (lane.near ? !await samePackages(join(repo, folder), then) && !(version.near && await nearPackages(join(repo, folder), then)) : !await samePackages(join(lane.copy, folder), then)) return false;
+      const under = lane.nearAt?.get(folder);
+      if (under ? !(under === join(repo, folder) && await samePackages(under, then)) && !(version.near && await nearPackages(under, then)) : !await samePackages(join(lane.copy, folder), then)) return false;
     }
     return true;
   }
@@ -503,7 +509,7 @@ export function createWarmCopies({ repo, app = null, out, packages = null, lanes
         await drop(idle[0]);
       }
       if (all.length < most) {
-        const fresh = { id: made++, busy: true, broken: false, used: Date.now(), rev: null, files: {}, server: null, copy: null, scratch: null, url: null, dir: null, idle: null, held: [], loose: false, near: false };
+        const fresh = { id: made++, busy: true, broken: false, used: Date.now(), rev: null, files: {}, server: null, copy: null, scratch: null, url: null, dir: null, idle: null, held: [], loose: false, nearAt: null };
         all.push(fresh);
         return fresh;
       }
@@ -589,7 +595,7 @@ export function createWarmCopies({ repo, app = null, out, packages = null, lanes
     lane.dir = join(lane.copy, app ?? "");
     if (await realpath(lane.dir).catch(() => null) !== lane.dir) throw NOT_WARM;
     row.phase(packages ? "its packages" : "linking the packages");
-    ({ loose: lane.loose, near: lane.near } = await linkDependencies({ repo, copy: lane.copy, app, packages, held: lane.held, signal, quiet, prepared: null, mayNear: !!version.near }));
+    ({ loose: lane.loose, nearAt: lane.nearAt } = await linkDependencies({ repo, copy: lane.copy, app, packages, held: lane.held, signal, quiet, prepared: null, mayNear: !!version.near }));
     await linkEnv(repo, lane.copy, app);
     [lane.rev, lane.files] = [version.rev, version.files ?? {}];
     await start(lane, signal, row, first);
@@ -686,7 +692,9 @@ export function createWarmCopies({ repo, app = null, out, packages = null, lanes
           await git(repo, "archive", "-o", join(scratch, "files.tar"), version.rev, "--", ...names);
           await mkdir(join(scratch, "version"));
           await exec("tar", ["-xf", join(scratch, "files.tar"), "-C", join(scratch, "version")]);
-          const taken = await packages.take(join(scratch, "version", folder), { signal, quiet: true });
+          // A set already installed that is near enough for it: nothing to install
+          const near = version.near ? await packages.near?.(join(scratch, "version", folder), { signal, quiet: true }).catch(() => null) : null;
+          const taken = near ?? await packages.take(join(scratch, "version", folder), { signal, quiet: true });
           manager ??= taken.manager ?? "";
           await taken.release();
         } catch (error) {

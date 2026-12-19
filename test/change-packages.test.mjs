@@ -108,6 +108,37 @@ test("a version runs on the packages installed here where every one it asks for 
   assert.equal(await nearPackages(now, await then({ dependencies: { gone: "^1.0.0" } })), false, "one not installed here");
   assert.equal(await nearPackages(now, await then({ dependencies: { left: "^1.2.0" }, overrides: { left: "1.2.0" } })), false, "other overrides");
   assert.equal(await nearPackages(now, await then({ dependencies: { left: "^1.2.0" }, peerDependencies: { absent: "^1" } })), true, "a peer is the host's to bring");
+  assert.equal(await nearPackages(now, await then({ dependencies: { left: "^1.2.0" }, devDependencies: { playwright: "1.0.0", "@types/node": "20.0.0", eslint: "8.0.0" } })), true, "a test, lint or type tool no page loads is passed over");
+  assert.equal(await nearPackages(now, await then({ dependencies: { left: "^1.2.0", playwright: "1.0.0" } })), false, "but not as a dependency");
+});
+
+test("a set installed for another version is taken up for one it is near enough for, loose, with nothing installed", async (t) => {
+  const out = await tempFolder(t, "near-out");
+  // A manager that installs left at the version the lockfile names
+  const ran = [], start = (command, given, { cwd }) => {
+    ran.push(cwd);
+    const exited = (async () => {
+      const version = String(await readFile(join(cwd, "package-lock.json"))).trim();
+      await mkdir(join(cwd, "node_modules", "left"), { recursive: true });
+      await writeFile(join(cwd, "node_modules", "left", "package.json"), JSON.stringify({ version }));
+      return { code: 0 };
+    })();
+    return { child: { stdout: new EventEmitter(), stderr: new EventEmitter() }, exited, end() {} };
+  };
+  const packages = createPackages(out, { has: () => true, start });
+  const version = (range, lock) => tempFolder(t, "near-version", { "package.json": { dependencies: { left: range } }, "package-lock.json": lock });
+  const signal = new AbortController().signal;
+  assert.equal(await packages.near(await version("^1.2.0", "1.2.0"), { signal }), null, "none installed yet");
+  const first = await packages.take(await version("^1.4.0", "1.4.1"), { signal });
+  await first.release();
+  assert.equal(ran.length, 1);
+
+  const near = await packages.near(await version("^1.2.0", "1.2.0"), { signal });
+  assert.ok(near, "an older range the set is in");
+  assert.deepEqual([near.modules, near.dir, near.loose], [first.modules, join(out, "packages", (await readdir(join(out, "packages"))).find((name) => /^[0-9a-f]{24}$/.test(name))), true]);
+  await near.release();
+  assert.equal(await packages.near(await version("^2.0.0", "2.0.0"), { signal }), null, "another major");
+  assert.equal(ran.length, 1, "nothing installed");
 });
 
 test("what a manager said last of a failure, without its log's path or a registry's credentials", () => {

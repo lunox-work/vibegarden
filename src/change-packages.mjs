@@ -141,14 +141,19 @@ export async function nearestModules(dir) {
 // overrides and resolutions. Its packages may differ from those it ran with
 // (the page says so: LOOSE_PACKAGES), as an install from its package.json
 // alone may give. Only for a version whose change didn't change its packages
-// (near: change-copy.mjs). now: the folder here; then: as samePackages
+// (near: change-copy.mjs). A dev dependency that is a test, lint, format or
+// type tool (TOOLING) is never loaded by a page, and is passed over. now: the
+// folder here, or a set installed for another version (createPackages:
+// near); then: as samePackages
+const TOOLING = /^(?:playwright(?:-core)?|@playwright\/.+|vitest|@vitest\/.+|jest(?:-.+)?|@jest\/.+|ts-jest|cypress|@testing-library\/.+|happy-dom|jsdom|msw|eslint(?:-.+)?|@eslint\/.+|@eslint-community\/.+|@typescript-eslint\/.+|typescript-eslint|prettier(?:-.+)?|@ianvs\/prettier-.+|stylelint(?:-.+)?|@types\/.+|typescript|knip|husky|lint-staged|commitlint|@commitlint\/.+|cspell|@changesets\/.+|globals|storybook|@storybook\/.+)$/;
 export async function nearPackages(now, then) {
   const old = typeof then === "function" ? then : (name) => read(join(then, name));
   let pkg, here;
   try { [pkg, here] = await Promise.all([manifest(old("package.json")), manifest(read(join(now, "package.json")))]); } catch { return false; }
   if (pins(pkg) !== pins(here)) return false;
   const modules = await nearestModules(now);
-  for (const [name, range] of Object.entries(Object.assign({}, pkg.dependencies, pkg.devDependencies))) {
+  const asked = { ...pkg.dependencies, ...Object.fromEntries(Object.entries(pkg.devDependencies ?? {}).filter(([name]) => !TOOLING.test(name))) };
+  for (const [name, range] of Object.entries(asked)) {
     if (!/^(?:@[\w.-]+\/)?[\w.-]+$/.test(name)) return false;
     const version = await manifest(read(join(modules, name, "package.json"))).then((p) => p.version, () => null);
     if (typeof version !== "string" || !satisfies(version, range)) return false;
@@ -403,6 +408,8 @@ export function createPackages(out, { has = onPath, start = keptProcess } = {}) 
         set.loose = made.loose === true;
         set.manager = made.manager ?? null;
       } else {
+        // Taken up as near enough (near), never installed for
+        if (!found) throw new Error("The set is no longer whole.");
         await rm(set.dir, { recursive: true, force: true });
         try {
           set.loose = await install(set.dir, from, found, options);
@@ -454,6 +461,18 @@ export function createPackages(out, { has = onPath, start = keptProcess } = {}) 
     const before = failed.get(key);
     // The index leaves one that failed for a while; a person asking doesn't wait
     if (before && (!before.error.why.retry || (options.quiet && Date.now() - before.at < AGAIN))) throw before.error;
+    try { return await hold(key, from, lock, options); } catch (error) {
+      if (error.why) {
+        const at = Date.now();
+        failed.set(key, { error, at });
+        if (error.why.retry === false) await remember(key, error, at);
+      }
+      throw error;
+    }
+  }
+  // A set taken up until release(), installed first where it isn't whole
+  // (lock: what from; null, never: it is given up instead)
+  async function hold(key, from, lock, options) {
     let set = sets.get(key);
     if (!set) sets.set(key, set = { key, dir: join(root, key), users: 0, at: Date.now(), mine: 0, whole: false, loose: false });
     // One nobody here is using is looked at again: the output folder may have
@@ -474,17 +493,29 @@ export function createPackages(out, { has = onPath, start = keptProcess } = {}) 
       held = false;
       set.users--;
       if (sets.get(key) === set) sets.delete(key);
-      if (error.why) {
-        const at = Date.now();
-        failed.set(key, { error, at });
-        if (error.why.retry === false) await remember(key, error, at);
-      }
       throw error;
     }
-    return { modules: join(set.dir, "node_modules"), loose: set.loose, manager: set.manager, release };
+    return { modules: join(set.dir, "node_modules"), dir: set.dir, loose: set.loose, manager: set.manager, release };
+  }
+  // A set already installed here, the newest first, whose packages are in
+  // every range the folder's package.json asks for (nearPackages): taken up
+  // as take() gives one, loose, with nothing installed. null where none is
+  async function near(from, options = {}) {
+    const whole = [];
+    for (const key of await readdir(root).catch(() => [])) {
+      if (!/^[0-9a-f]{24}$/.test(key)) continue;
+      const at = await modified(join(root, key, MARK));
+      if (at !== null) whole.push({ key, at });
+    }
+    for (const { key } of whole.sort((a, b) => b.at - a.at)) {
+      if (!await nearPackages(join(root, key), from)) continue;
+      const taken = await hold(key, from, null, options).catch(() => null);
+      if (taken) return { ...taken, loose: true };
+    }
+    return null;
   }
   // clear: what the garden does when it has been idle or ends. The newest few
   // sets stay for the next one. sweep: the same, for a caller to run when it
   // suits (after the tree is out)
-  return { take, clear: () => tidy(), sweep: () => tidy() };
+  return { take, near, clear: () => tidy(), sweep: () => tidy() };
 }
