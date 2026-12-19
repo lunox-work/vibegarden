@@ -57,6 +57,10 @@ const TABS = 4, MAX_ASKED = 40, FRONTS = 2;
 // (docs/specs/2026-12-18-loaded-again-design.md). Older ones join as the list
 // is read back, and those of a page whose own history is opened (widen)
 export const WINDOW = 20;
+// The list is to have the newest SHOWN changes with something to show: where
+// a window has fewer (dependency bumps, pages that look the same), the next
+// WINDOW older ones are compared too, back to FURTHER changes at most
+export const SHOWN = 10, FURTHER = 200;
 // So many changes in a row that take too long, and the machine can't keep up:
 // the rest are compared when they are opened. The work log says "Three"
 export const LATE_RUN = 3;
@@ -691,7 +695,8 @@ export function createVisualHistory({ copiesAhead = () => null, history, soFar =
       if (pages) {
         let left = 0, late = null;
         for (const [i, found] of (await open(jobs, { stop, installs, apace: true })).entries()) {
-          if (!found) { left++; continue; }
+          // Left for its packages: not tried yet, so the round with installs takes it
+          if (!found) { left++; tried.delete(triedKey(jobs[i])); continue; }
           note(jobs[i], found.sides);
           late ??= found.sides.find((s) => !s.html && /took too long/.test(s.reason ?? ""))?.reason ?? null;
         }
@@ -877,6 +882,19 @@ export function createVisualHistory({ copiesAhead = () => null, history, soFar =
       if (!finished.has(entry.id)) finish(entry.id);
       say();
     }
+    return "done";
+  }
+  // What the list shows of a change: a prompt always, a commit with a page
+  // that opens or a rule it changed (src/viewer/ready.js)
+  const SHOWS = ["ready", "rule", "new", "gone"];
+  const shows = (entry) => entry.kind === "prompt" || !!rules[entry.id]?.length || Object.values(settled[entry.id] ?? {}).some((at) => Object.values(at).some((state) => SHOWS.includes(state)));
+  // The next older ones to compare, once a run has been through those it can
+  // take (aheadAll: "done") and fewer than SHOWN of them show something
+  function further(changes) {
+    const looked = new Set(windowOf(changes));
+    if (looked.size >= FURTHER) return [];
+    if ((changes ?? []).filter((entry) => looked.has(entry.id) && shows(entry)).length >= SHOWN) return [];
+    return (changes ?? []).filter((entry) => !looked.has(entry.id)).slice(0, WINDOW).map((entry) => entry.id);
   }
   // graph: the tree. changes: the whole history in hand, newest first. role:
   // the journey, the first in order where the tree has no such. full: whether
@@ -910,7 +928,14 @@ export function createVisualHistory({ copiesAhead = () => null, history, soFar =
           const now = wanted;
           wanted = null;
           slow = null;
-          await aheadAll(now);
+          const done = await aheadAll(now);
+          // Too few to show yet: further back, newest first
+          const more = done && !wanted && !slow && !signal.aborted ? further(now.changes) : [];
+          if (!more.length) continue;
+          for (const id of more) { widened.add(id); planned.add(id); }
+          debug(`prefetch: fewer than ${SHOWN} to show, going back ${more.length} more`);
+          say();
+          wanted = now;
         }
         if (slow && !signal.aborted) { planned.clear(); say(); }
         if (!signal.aborted) log.say(slow ? "Three changes in a row took too long to compare, so the garden stopped. Any other is compared when it is opened." : "The newest changes are compared. Older ones are compared as the list is read back.");

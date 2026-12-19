@@ -8,7 +8,7 @@ import { existsSync } from "node:fs";
 import { readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
-import { LATE, LATE_ONE, LATE_RUN, WINDOW, createVisualHistory, journeysAhead } from "../src/visual-history.mjs";
+import { FURTHER, LATE, LATE_ONE, LATE_RUN, SHOWN, WINDOW, createVisualHistory, journeysAhead } from "../src/visual-history.mjs";
 import { main, site, VITE } from "./fixtures/change-site.mjs";
 import { tempFolder } from "./fixtures/folder.mjs";
 import { createWorkLog } from "../src/work-log.mjs";
@@ -144,6 +144,23 @@ test("the window is picked: the newest with a version to open, a prompt's only f
   assert.deepEqual(api.comparisons.planned, ["older"]);
   await api.prefetch({ graph, changes: [both, older], role: "guest", full: true });
   assert.deepEqual(Object.keys(api.comparisons.pages.older), ["guest"]);
+});
+
+test("a window with too few changes to show goes further back, newest first, until the list has the newest ten that show something, and no further", async (t) => {
+  const { repo, entry } = await site(t, { "src/main.js": main("Old", false) }, { "src/main.js": main("New", false) });
+  // 25 that change no page (dependency bumps), then 20 that change the home page
+  const bumps = Array.from({ length: 25 }, (_, i) => ({ ...entry, id: `bump${i}`, byPage: {} }));
+  const paged = Array.from({ length: 20 }, (_, i) => ({ ...entry, id: `page${i}`, byPage: { "/": [] } })), changes = [...bumps, ...paged];
+  const graph = { roles: [{ name: "guest" }], nodes: pagesFor("guest", "/") };
+  const api = createVisualHistory({ repo, out: await tempFolder(t, "further", {}), history: async () => ({ changes }) });
+  t.after(() => api.close());
+  await api.prefetch({ graph, changes, role: "guest", full: true });
+  assert.deepEqual([SHOWN, FURTHER], [10, 200]);
+  // The first window is bumps alone; the next takes the last five bumps and fifteen pages
+  const ids = Object.keys(api.comparisons.pages);
+  assert.deepEqual(ids.sort(), paged.slice(0, 15).map((c) => c.id).sort());
+  assert.ok(ids.every((id) => api.comparisons.pages[id].guest["/"] === "ready"), "each opens before and after");
+  assert.equal(api.comparisons.planned, undefined, "nothing left on its way");
 });
 
 test("every journey is compared beforehand; a signed-in one runs in a copy of the app only once the person asked a copy for it, and is looked at again then", async (t) => {

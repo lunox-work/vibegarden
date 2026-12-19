@@ -189,6 +189,13 @@ test("an old version's own packages are installed unless turned off, once, with 
   // (this npm knows "ci" alone): it says so, and never shows another's packages
   const shut = (await unlike.open("/", "guest")).before;
   assert.deepEqual([shut.html, shut.reason], [undefined, "This version’s packages couldn’t be installed."]);
+
+  // Compared beforehand, a version with packages of its own is left for the
+  // round with installs, and that round compares it: never left for good
+  const ahead = await make(withVite("4"), true);
+  await ahead.api.prefetch({ graph: { roles: [{ name: "guest" }], nodes: [{ type: "page", role: "guest", path: "/" }] }, changes: [ahead.entry], role: "guest", full: true });
+  assert.equal(ahead.api.comparisons.prefetch?.c?.state, "done");
+  assert.ok(ahead.api.comparisons.pages.c?.guest?.["/"], "its page has a before and after");
 });
 
 test("a commit that is only on a page's own history opens too; one nobody waits for any more never starts", async (t) => {
