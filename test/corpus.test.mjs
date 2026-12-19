@@ -5,7 +5,8 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
-import { installApp, installCommands, installEnv, lockOf, managerCommand, namedManager, relaxEngine } from "./corpus/fetch.mjs";
+import { installApp, installCommands, installEnv, lockOf, managerCommand, namedManager, nativeMissing, prismaGenerate, prismaSchemas, relaxEngine } from "./corpus/fetch.mjs";
+import { STARTS_DATABASE, withoutDatabase } from "./corpus/database.mjs";
 import { listPath, listProblems, pick } from "./corpus/list.mjs";
 import { announced, devCommand, fromOf, runsTs, startLine } from "./corpus/open.mjs";
 import { libraryOf, rowOf } from "./corpus/read.mjs";
@@ -247,4 +248,58 @@ test("the garden inside a dev server pictures as many pages as the corpus's own"
   const { pictureLimitOf } = await import("../src/garden.mjs");
   assert.equal(pictureLimitOf(insideEnv({}).VIBEGARDEN_PICTURE_LIMIT), PICTURE_LIMIT);
   for (const unset of [undefined, "", "0", "-3", "2.5", "all", "99999"]) assert.equal(pictureLimitOf(unset), null, String(unset));
+});
+
+test("an install with no scripts: this machine's native packages a lockfile left out, and Prisma's client", async (t) => {
+  const dir = await tempFolder(t, "corpus-native", {
+    // A bundler that names a native package for each machine, and has none of them
+    "node_modules/rolldown/package.json": { name: "rolldown", version: "1.0.0", optionalDependencies: { "@rolldown/binding-darwin-arm64": "1.0.0", "@rolldown/binding-linux-x64-gnu": "1.0.0", "@rolldown/binding-linux-x64-musl": "1.0.0", "@rolldown/binding-wasm32-wasi": "1.0.0" } },
+    // One whose own is there, beside it or inside it
+    "node_modules/lightningcss/package.json": { name: "lightningcss", version: "1.30.0", optionalDependencies: { "lightningcss-darwin-arm64": "1.30.0" } },
+    "node_modules/lightningcss-darwin-arm64/package.json": { name: "lightningcss-darwin-arm64", version: "1.30.0" },
+    "node_modules/@tailwindcss/oxide/package.json": { name: "@tailwindcss/oxide", version: "4.0.0", optionalDependencies: { "@tailwindcss/oxide-darwin-arm64": "4.0.0" } },
+    "node_modules/@tailwindcss/oxide/node_modules/@tailwindcss/oxide-darwin-arm64/package.json": { name: "@tailwindcss/oxide-darwin-arm64", version: "4.0.0" },
+  });
+  assert.deepEqual(await nativeMissing(dir, { platform: "darwin", arch: "arm64" }), [{ name: "@rolldown/binding-darwin-arm64", version: "1.0.0" }]);
+  assert.deepEqual(await nativeMissing(dir, { platform: "linux", arch: "x64" }), [{ name: "@rolldown/binding-linux-x64-gnu", version: "1.0.0" }], "glibc's alone on Linux");
+  assert.deepEqual(await nativeMissing(dir, { platform: "win32", arch: "x64" }), []);
+
+  // Prisma's schema in the app and in a package of its workspace; none in its packages
+  const repo = await tempFolder(t, "corpus-prisma", {
+    "package.json": { name: "app" }, "prisma/schema.prisma": 'datasource db {\n  provider = "sqlite"\n  url = env("DB_FILE")\n}\n',
+    "packages/db/package.json": { name: "db" }, "packages/db/prisma/schema/user.prisma": "model User { id Int @id }\n", "packages/db/prisma/schema/schema.prisma": 'datasource db {\n  provider = "postgresql"\n}\n',
+    "node_modules/x/schema.prisma": "",
+  });
+  assert.deepEqual((await prismaSchemas(repo)).map((s) => [s.dir.slice(repo.length), s.schema.slice(repo.length)]).sort(), [["", "/prisma/schema.prisma"], ["/packages/db", "/packages/db/prisma/schema/schema.prisma"]]);
+  const got = await prismaGenerate(repo);
+  assert.equal(got.ok, false);
+  assert.deepEqual(got.generated, []);
+  assert.match(got.why, /no prisma in its packages/);
+  assert.equal(await prismaGenerate(dir), null, "no schema, nothing run");
+});
+
+test("a dev script that starts its own database: the rest of it, without that part", () => {
+  for (const line of ["docker compose up -d", "docker-compose up", "docker compose -f dev.yml up --wait", "supabase start", "pglite-server --db=local.db", "pg_ctl -D data start", "prisma dev"]) assert.ok(STARTS_DATABASE.test(line), line);
+  for (const line of ["next dev", "docker compose down", "supabase functions serve", "node server.js"]) assert.ok(!STARTS_DATABASE.test(line), line);
+  // Side by side, a glob taking in the database's script
+  assert.deepEqual(withoutDatabase({ scripts: { dev: "run-p db-server:file dev:*", "db-server:file": "pglite-server -m 100 --db=local.db --run 'npm run db:migrate'", "dev:next": "next dev", "dev:spotlight": "npx spotlight" } }), { script: "run-p dev:*", dropped: ["db-server:file"] });
+  assert.deepEqual(withoutDatabase({ scripts: { dev: "npm-run-all --parallel dev:*", "dev:db": "docker compose up", "dev:web": "next dev" } }), { script: "npm run dev:web", dropped: ["dev:db"] });
+  assert.deepEqual(withoutDatabase({ scripts: { dev: 'concurrently -n db,web "supabase start" "vite"' } }), { script: "concurrently -n db,web vite", dropped: ["supabase start"] });
+  assert.deepEqual(withoutDatabase({ scripts: { dev: 'concurrently "npm run db" "npm run web"', db: "docker compose up", web: "next dev --turbopack" } }), { script: "npm run web", dropped: ["npm run db"] });
+  // One after another
+  assert.deepEqual(withoutDatabase({ scripts: { dev: "docker compose up -d && next dev" } }), { script: "next dev", dropped: ["docker compose up -d"] });
+  assert.deepEqual(withoutDatabase({ scripts: { dev: "npm run db:up && npm run migrate && next dev", "db:up": "supabase start" } }), { script: "npm run migrate && next dev", dropped: ["npm run db:up"] });
+  // None started, or nothing left
+  assert.equal(withoutDatabase({ scripts: { dev: "next dev" } }), null);
+  assert.equal(withoutDatabase({ scripts: { dev: "docker compose up" } }), null);
+  assert.equal(withoutDatabase({}), null);
+});
+
+test("the garden beside the app where the one inside didn't answer: said in the report", () => {
+  const s = summarise([
+    { id: "a01", tier: 1, ms: 1, outcome: "none", inside: true, cell: { row: "next", library: "clerk" }, users: [] },
+    { id: "a02", tier: 1, ms: 1, outcome: "none", init: { changed: ["next.config.ts"], fallback: { why: "the garden inside the dev server didn't answer (HTTP 404)" } }, cell: { row: "next", library: "clerk" }, users: [] },
+  ]);
+  assert.deepEqual(s.inside, { apps: 1, beside: ["a02"] });
+  assert.ok(reportText(s, { run: "now" }).includes("The garden inside the app's dev server: 1 apps. Beside it, where the one inside didn't answer: 1 (a02)."));
 });

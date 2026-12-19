@@ -12,7 +12,7 @@ import { existsSync } from "node:fs";
 import { createServer } from "node:http";
 import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { delimiter, dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
 import { demoToken } from "../../src/demo/account.mjs";
@@ -203,9 +203,13 @@ export const startLine = (text) => {
 // { url, close, said, ms, warm: { ms, pages }, stopped }, stopped() saying
 // why, once the server stopped by itself. Throws "didn't start: <first line>"
 const WARM = { pages: 12, ms: 240000 };
-export function devServer({ dir, workspace = dir, scan, answers = null, startMs = START_MS, manager = ["npm", []], tsx = null, env: more = {} }) {
+// script: a dev script to run in place of the app's own (the corpus's,
+// without the part that starts a database: database.mjs), by the shell,
+// with the packages' commands on PATH as a manager's run puts them
+export function devServer({ dir, workspace = dir, scan, answers = null, startMs = START_MS, manager = ["npm", []], tsx = null, env: more = {}, script = null }) {
   return async ({ api, base }) => {
-    const t = Date.now(), pkg = JSON.parse(await readFile(join(dir, "package.json"), "utf8"));
+    const t = Date.now(), own = JSON.parse(await readFile(join(dir, "package.json"), "utf8"));
+    const pkg = script ? { ...own, scripts: { ...own.scripts, dev: script } } : own;
     const port = await freePort(), how = devCommand(pkg, port);
     if (!how) throw new Error("didn't start: it has no dev script");
     let url = `http://${how.host}:${port}`;
@@ -213,9 +217,10 @@ export function devServer({ dir, workspace = dir, scan, answers = null, startMs 
     await mkdir(home, { recursive: true });
     const env = { ...await madeUpEnv({ scan, answers: answers ?? api.url, url, home }), ...how.env, PORT: String(port), ...more };
     if (tsx && runsTs(pkg)) env.NODE_OPTIONS = [env.NODE_OPTIONS, `--import=${tsx}`].filter(Boolean).join(" ");
-    const bin = how.bin ? [join(dir, "node_modules", ".bin", how.bin), join(workspace, "node_modules", ".bin", how.bin)].find(existsSync) : manager[0];
+    if (script && !how.bin) env.PATH = [...new Set([join(dir, "node_modules", ".bin"), join(workspace, "node_modules", ".bin")])].concat(env.PATH ?? []).join(delimiter);
+    const bin = how.bin ? [join(dir, "node_modules", ".bin", how.bin), join(workspace, "node_modules", ".bin", how.bin)].find(existsSync) : script ? "/bin/sh" : manager[0];
     if (!bin) throw new Error(`didn't start: no ${how.bin} in its packages`);
-    const args = how.bin ? how.args : [...manager[1], "run", "dev"];
+    const args = how.bin ? how.args : script ? ["-c", script] : [...manager[1], "run", "dev"];
     const server = keptProcess(bin, args, { cwd: dir, env, heard: true });
     let said = "";
     for (const s of [server.child.stdout, server.child.stderr]) s?.on("data", (c) => { said = (said + c).slice(-40000); });

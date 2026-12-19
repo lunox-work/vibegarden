@@ -31,7 +31,8 @@ import { createSigninLog, followSaved } from "../src/signin-report.mjs";
 import { options } from "./args.mjs";
 import { MADE_UP_SUPABASE, SUPABASE_HOST, sharedBrowser, viewFor } from "../test/corpus/browser.mjs";
 import { runControls } from "../test/corpus/controls.mjs";
-import { cloneApp, corepackEnv, installApp, managerCommand, namedManager, relaxEngine, tidyClone, tsxLoader } from "../test/corpus/fetch.mjs";
+import { cloneApp, corepackEnv, installApp, managerCommand, namedManager, prismaGenerate, relaxEngine, tidyClone, tsxLoader } from "../test/corpus/fetch.mjs";
+import { databaseFor, withoutDatabase } from "../test/corpus/database.mjs";
 import { initClone, insideEnv, tryInside } from "../test/corpus/inside.mjs";
 import { listPath, pick, readList } from "../test/corpus/list.mjs";
 import { devServer, runsTs, tryApp } from "../test/corpus/open.mjs";
@@ -112,15 +113,19 @@ async function openOne(entry, options) {
   const free = await freeBytes();
   if (free !== null && free < MIN_FREE) return { ...record, ms: Date.now() - t, outcome: appOutcome({ stopped: "didn't install" }), why: `not installed: ${(free / 2 ** 30).toFixed(1)} GB free, under ${MIN_FREE / 2 ** 30}` };
   say(`${entry.id}: installing`);
-  const relaxed = await relaxEngine(dir);
-  try { return await installAndOpen(entry, { first, t, record, dir, appDir, relaxed }, options); } finally { await relaxed.undo(); await tidyClone(dir); }
+  const relaxed = await relaxEngine(dir), held = { close: async () => {} };
+  try { return await installAndOpen(entry, { first, t, record, dir, appDir, relaxed, held }, options); } finally { await held.close(); await relaxed.undo(); await tidyClone(dir); }
 }
-async function installAndOpen(entry, { first, t, record, dir, appDir, relaxed }, { browser, deadlineMs, tier = 1, signin = null, init = false }) {
+async function installAndOpen(entry, { first, t, record, dir, appDir, relaxed, held }, { browser, deadlineMs, tier = 1, signin = null, init = false }) {
   const { record: read } = first;
   const installed = await installApp(dir, entry.app ?? null, ROOT, { log: say });
   const passed = [...(installed.passed ?? []), ...relaxed.passed];
   record.install = { ms: installed.ms, manager: installed.manager, ...(installed.version ? { version: installed.version } : {}), ...(passed.length ? { passed } : {}), cached: !!installed.cached };
+  if (installed.native) record.install.native = installed.native;
   if (!installed.ok) return { ...record, ms: Date.now() - t, outcome: appOutcome({ stopped: "didn't install" }), why: installed.why };
+  // Prisma's client, which the install's scripts would have made
+  const prisma = await prismaGenerate(dir, { log: say, home: join(ROOT, "cache", "prisma-home") });
+  if (prisma) record.install.prisma = prisma;
   // How its dev script is run: by the manager it names, through corepack,
   // and with tsx where it runs a .ts file with plain node
   const pkg = JSON.parse(await readFile(join(appDir, "package.json"), "utf8").catch(() => "{}"));
@@ -129,6 +134,22 @@ async function installAndOpen(entry, { first, t, record, dir, appDir, relaxed },
   // reaches an .npmrc's; the workspace's own is relaxEngine's)
   const how = { manager: managerCommand(installed.manager, named), tsx, env: { ...corepackEnv(join(ROOT, "cache")), ...(installed.manager === "pnpm" ? { npm_config_engine_strict: "false" } : {}) } };
   if (tsx) record.start = { tsx: true };
+  // A dev script that starts its own database: the copy's kind in its
+  // place, and the rest of the script (database.mjs)
+  const own = withoutDatabase(pkg);
+  if (own) {
+    const home = await mkdtemp(join(tmpdir(), "vibegarden-corpus-db-"));
+    const made = await databaseFor({ dir: appDir, scan: first.read.scan, home });
+    held.close = async () => { await made.close?.(); await rm(home, { recursive: true, force: true }).catch(() => {}); };
+    how.script = own.script;
+    Object.assign(how.env, made.env ?? {});
+    record.start = { ...record.start, database: { dropped: own.dropped, script: own.script, said: made.said } };
+    say(`${entry.id}: its dev script starts a database (${own.dropped.join(", ")}): ${made.env ? "one of the copy's kind in its place" : made.said}`);
+  }
+  // Next's own folder from an earlier run, which git leaves: its compiler's
+  // cache names the files where that run found them (another checkout's
+  // out/corpus), and fails on them here
+  await rm(join(appDir, ".next"), { recursive: true, force: true }).catch(() => {});
   const prepared = init && tier === 1 ? await initClone(dir, appDir) : null;
   if (prepared) record.init = { changed: prepared.changed, ms: prepared.ms, ...(prepared.said ? { said: prepared.said, reason: "no-init" } : {}) };
   if (prepared?.changed.length) {
@@ -150,16 +171,22 @@ async function installAndOpen(entry, { first, t, record, dir, appDir, relaxed },
       });
       Object.assign(record, got, { start: { ...record.start, ...got.start } });
     } catch (error) {
-      const why = String(error.message ?? error).split("\n")[0];
-      return { ...record, ms: Date.now() - t, outcome: "didn't start", why: why.replace(/^didn't start: /, "") };
+      const why = String(error.message ?? error).split("\n")[0].replace(/^didn't start: /, "");
+      // The app started, the garden inside it didn't answer: the garden
+      // beside it, as with --no-init, on the clone put back as it was
+      if (!error.noGarden) return { ...record, ms: Date.now() - t, outcome: "didn't start", why };
+      record.init.fallback = { why: why.slice(0, 300) };
+      say(`${entry.id}: the garden inside didn't answer; the garden beside it instead`);
     } finally {
       await view.close();
       await prepared.undo();
     }
-    record.ms = Date.now() - t;
-    record.outcome = appOutcome({ late: record.late, visitor: record.visitor, users: record.users });
-    record.failures = runFailures(record);
-    return record;
+    if (!record.init.fallback) {
+      record.ms = Date.now() - t;
+      record.outcome = appOutcome({ late: record.late, visitor: record.visitor, users: record.users });
+      record.failures = runFailures(record);
+      return record;
+    }
   }
   await prepared?.undo();
   const stand = signin ? await standInFor(entry, first.read) : null;

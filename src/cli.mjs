@@ -162,6 +162,8 @@ export function journeysLine(roles, { lanes = true } = {}) {
 }
 
 // The line that says where the saved tree is: printed once the file is there
+// An app whose dev server init set up for the garden, and which didn't answer there
+export const INSIDE_SILENT = "Your app’s dev server didn’t answer at /vibegarden, so the garden runs beside your app instead.";
 export const savedLine = (out) => `Vibegarden: ${join(out, "index.html")}`;
 
 // saved: false for a garden that hasn't written its file yet (a live run):
@@ -328,12 +330,14 @@ async function tree(argv) {
   }));
   saving.last = () => (saving.wrote ? saving.again() : Promise.resolve());
   try {
-    const { runningApp, servesGarden } = await import("./host/proxy.mjs");
+    const { runningApp, servesGarden, setUpInside } = await import("./host/proxy.mjs");
     const app = await runningApp(dir);
     // The app's own dev server serves the garden already (after init): that
     // one is opened, and no second garden pictures the same pages. It is
     // this app's by the server it is in, whatever it says of itself
     const elsewhere = app && await servesGarden(app.origin);
+    // One init set up that doesn't answer: the garden beside it, said so
+    if (app && !elsewhere && await setUpInside(dir)) console.log(INSIDE_SILENT);
     if (elsewhere) {
       const address = `${app.origin}/vibegarden/`;
       console.log(`Live garden: ${address} (already open)`);
