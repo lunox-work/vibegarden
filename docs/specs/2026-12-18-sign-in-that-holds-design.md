@@ -1,18 +1,19 @@
 # A sign-in that holds
 
-Status: plan, 18 December 2026. A to D are built. E added 19 December, and built: E8's first run is the score ([run](../runs/2026-12-19-sign-in-corpus-loop.md)); its aims are not met yet.
+Status: plan, 18 December 2026. A to D are built. E added 19 December, and built: E8's first run is the score ([run](../runs/2026-12-19-sign-in-corpus-loop.md)); its aims are not met yet. F added 19 December, being built.
 
 Since then (19 December 2026): merged with main's [one node per page](2026-12-18-one-node-per-page-design.md) and its history compared ahead in every journey ([only what has loaded, again](2026-12-18-loaded-again-design.md)). D4 is folded into that window: every journey is compared beforehand, as main does, a signed-in one with its sign-in or a demo login in the browser, on every page of a change, not only those its demo login opened. D4's rule now bounds only the copies: a page compared beforehand runs in a copy of the app on either side only for a user the person asked a copy for (`copiesAhead`, the garden's `comparedAhead`), and that user's pages are looked at again once one is. `signedInAhead` is gone.
 
 The aim: a garden gets into an app's signed-in pages without a person wherever that can be done honestly, says truthfully when it didn't, and leaves a record of why. Today each way in exists ([sign-in rules](../sign-in-rules.md), [demo login](2026-12-17-demo-login-design.md), [lunox tab](2026-12-17-lunox-tab-design.md)), but nothing measures how often they work on real apps, a failure leaves no trace, and one check was found saying "got in" for a browser that held no sign-in.
 
-This plan has four parts, in the order they are built:
+This plan has six parts, in the order they are built:
 
 - **A. An honest answer.** One rule for "stopped at a sign-in", and a sign-in counts only when it shows something a visitor wasn't shown.
 - **B. A record.** Every try at getting in is written down, with its reason, whether the dev tools are on or not.
 - **C. A corpus.** The sign-in parts alone, run against many open-source apps, cheaply, with the outcomes kept and compared from run to run.
 - **D. The gaps.** The ways in that are missing or fragile, built in the order the corpus says they matter.
 - **E. A loop that raises the rate.** The corpus made into a loop: reasons a program can read, a score kept from run to run, the honesty faults the first run found, then the fixes its reasons rank highest. Added 19 December after [the first run](../runs/2026-12-18-sign-in-corpus.md).
+- **F. A sign-in that gets in almost every time.** Every app started, a copy that holds without spending the person's session, and the copies and tiers the 61-app run found missing. Added 19 December after [that run](../runs/2026-12-19-sign-in-corpus-loop.md).
 
 A and B come first because C is worthless while "got in" can be false and a failure has no reason. D waits for C's first numbers: its order below is a guess to be corrected by them.
 
@@ -427,6 +428,65 @@ The list grows from 26 to about 60 apps, weighted to what app builders and codin
 | 5 | E7, E8 | a report from the lab's logs, by way, with nothing that names it; the list at about 60 and its first run |
 
 After each step the full corpus runs once, the score is accepted or the drop explained, and a note goes in `docs/runs/`, by stack and count alone.
+
+## F. A sign-in that gets in almost every time
+
+Added 19 December 2026, after [the 61-app run](../runs/2026-12-19-sign-in-corpus-loop.md). E made the loop and its score; F works down what that score says, toward two aims:
+
+- **The person signed in once:** 95 in 100 users stay in across restarts of the garden and sessions that run out.
+- **Nobody signed in:** 8 in 10 users get in on the four main stacks (Vite × Supabase, Next.js × Supabase, Next.js × Auth.js, Next.js × Better Auth), by a copy or a demo login said as such, and at most 2 of the 61 apps don't start.
+
+Apps that sign in only through Google, GitHub or another provider, Clerk's hosted sign-in, and a hosted Supabase stay with "the person signs in once, and it holds": F measures that they hold, not that they get in alone.
+
+One branch, one draft pull request; each phase a sub-branch built by its own session and merged in. Phases 1 and 2 first, then the whole corpus and its score; phases 3, 4 and 5 then in parallel, then the whole corpus again. Each run's note says which cells moved.
+
+Decided, 19 December 2026, by the person:
+
+1. **`/vibegarden` gets in ahead of a Next.js app's middleware through the dev config alone.** `withVibegarden` answers it in the dev server's process before Next routes the request. The app's middleware is never edited, and what `init` may change ([AGENTS.md](../../AGENTS.md)) stays as it is. Where it still doesn't answer, the garden runs beside the app.
+2. **F is done when its five phases are built and measured**, the corpus run after phases 1 and 2 and after 3 to 5, its score accepted or its drop explained. An aim not met is said, with why, in the run's note; it doesn't hold the branch.
+3. **The Firebase Auth emulator comes from the corpus's own cache** (`out/corpus/cache/tools`, as tsx does), never from `package.json`.
+
+### F1. Start every app
+
+From the run: 14 apps stopped, 11 of them Next.js apps whose garden inside the dev server didn't answer.
+
+- **Ahead of the middleware.** `withVibegarden` (the Next host, `src/host/next.mjs` and `next-config.cjs`) answers `/vibegarden` and what is under it in the dev server's own process, before Next's router, so neither the app's middleware nor a locale prefix nor an error in a page behind it sees the request. Only in development, only from this machine, as the route answers now.
+- **Else beside.** Where the garden inside still doesn't answer (the corpus asks it within a deadline), the corpus and the person's own `vibegarden` run the garden beside the app, and say so.
+- **`prisma generate`** after an install with no scripts, where the app has a Prisma schema, from its own packages: Prisma's client is otherwise missing and the app stops on its first query.
+- **A database for a dev script that starts its own** (a `docker compose up`, `supabase start` or a local Postgres in the script): the corpus gives the app the copy's kind of database (D2's) on a local port, and runs the rest of the script.
+- Target: at most 3 of 61 apps don't start.
+
+### F2. Hold, safely
+
+From the run: on a Next.js × Supabase app the app's server renewed the copy from the person's refresh token, and on another it used that token up before the person's page could.
+
+- **No refresh token in any copy.** `take` keeps the access token and drops the refresh token from every copy it saves, in storage, in cookies (Supabase's split and base64 cookies too) and in IndexedDB, before it is saved or handed to any browser. A copy then can only run out, never be renewed by anything but the person's own browser.
+- **Renewed through the person's open page.** When the person's page (the garden's own at the app's address, or the bubble on the app's pages) holds a newer session than the copy, it hands it over as it already hands over a first one, and before the copy's runs out where a page is open. With no page open the copy runs out and is said so, as now.
+- **The app's own Supabase host guarded.** The writes guard (`src/guard.mjs`) treats the Supabase host the app's code names as the app's own, as `writeHosts` would, with no setting.
+- **Measured over hours.** A tier 2 try that holds a sign-in for several hours with tokens that run out every few minutes, the person's page open part of the time: every page opened with a live copy, every one opened after it ran out said so, a signed-out copy let go, and the person's own sign-in never refused.
+
+### F3. The person's session where the app reads it
+
+For server-session apps (Next.js with Supabase, Auth.js, Better Auth, the app's own cookies), the garden inside the dev server is on the app's own origin. Find what it can already get of the person's session there (the cookies the person's browser sends with the garden's own page and the bubble's requests, HttpOnly included), write it down, then close the gap so a copy of those cookies is taken with no click, under the same checks (A1 to A3, whose it is).
+
+### F4. Copies where nobody signed in
+
+- **Neon's serverless driver** pointed at the copy's local database wherever the app reaches it (E6 built it for the copy; the corpus's apps on it still stopped).
+- **The rows a signed-in page needs**, such as an organisation and the person's membership in it, from the app's seed script where it has one (run in the copy, against the copy's database), else from its schema: a table that refers to the person's table and one other is filled with one row joining the person to a row made in that other.
+- **A Better Auth server in another repository** stood in for in the copy: the client's base address answered by the copy with the made-up person's session, as Clerk's API is.
+
+### F5. Measure what the person would see
+
+- **A "signed in once" tier beyond Supabase** in the corpus's tier 2: Firebase's local Auth emulator, an email and password for Auth.js and Better Auth on the copy's database where the app has that provider, and a local mailbox for magic links. The harness is the person, as for Supabase; nothing of this is in the garden.
+- **More sign-in forms found by tier 2**: sign-up first, other paths than `/login`, a form behind a button.
+- **"Still trying"** gets its own reason (`still-trying`) in place of `other`.
+
+### Order for F
+
+| | Part | Done when |
+|---|---|---|
+| 1 | F1, F2 | both built; the whole corpus run, its score accepted or the drop explained; a several-hour hold run measured |
+| 2 | F3, F4, F5 | built, in parallel; the whole corpus run again; its note says which cells moved and which aims are met |
 
 ## Order, and when each is done
 
