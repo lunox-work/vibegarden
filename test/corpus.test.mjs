@@ -303,3 +303,59 @@ test("the garden beside the app where the one inside didn't answer: said in the 
   assert.deepEqual(s.inside, { apps: 1, beside: ["a02"] });
   assert.ok(reportText(s, { run: "now" }).includes("The garden inside the app's dev server: 1 apps. Beside it, where the one inside didn't answer: 1 (a02)."));
 });
+
+// F2: tier 2's long hold, and a stand-in that renews as Supabase does
+test("the hold: its duration, its plan, what each check expects and the summary", async () => {
+  const { holdPlan, holdSummary, judgeCheck, parseDuration } = await import("./corpus/hold.mjs");
+  assert.deepEqual(["3h", "10m", "1h30m", "90s"].map(parseDuration), [10_800_000, 600_000, 5_400_000, 90_000]);
+  for (const bad of ["", "3", "h", "3d", "-1h"]) assert.equal(parseDuration(bad), null, bad);
+  const short = holdPlan(600_000), long = holdPlan(10_800_000);
+  assert.equal(short.ttl, 150, "never under Supabase's 90 s margin and a minute");
+  assert.equal(long.ttl, 300, "a few minutes at most");
+  for (const plan of [short, long]) {
+    const at = Object.fromEntries(plan.events.map((e) => [e.do, e.at]));
+    assert.deepEqual(plan.events.map((e) => e.do), ["close", "restart", "open", "sign-out", "sign-in"]);
+    assert.ok(at.open - at.close >= plan.ttl * 1000 + 60_000, "closed long enough for the copy to run out");
+    assert.ok(at.close < at.restart && at.restart < at.open, "started again while the page is closed");
+    assert.ok(plan.end >= at["sign-in"] + 2 * plan.every, "checks after signing in again");
+  }
+  assert.ok(long.end === 10_800_000 && long.every <= 120_000, "about a hundred checks over three hours");
+  // What a check expects
+  assert.deepEqual(judgeCheck({ pageOpen: true, signin: "ok", observed: 3, copy: "live" }), { expect: "in", ok: true });
+  assert.deepEqual(judgeCheck({ pageOpen: true, signin: "out", copy: "due", said: "ran-out" }), { expect: "in", ok: false }, "with the page open it should have been renewed");
+  assert.deepEqual(judgeCheck({ signin: "out", copy: "due", said: "ran-out" }), { expect: "ran-out", ok: true });
+  assert.deepEqual(judgeCheck({ signin: "out", copy: "due", said: "sign-in-page" }), { expect: "ran-out", ok: false }, "out, but not said to have run out");
+  assert.deepEqual(judgeCheck({ signin: "ok", observed: 2, copy: "due", said: null }), { expect: "ran-out", ok: false }, "in on a copy that ran out is no truth");
+  assert.deepEqual(judgeCheck({ signedOut: true, signin: "demo", copy: "none" }), { expect: "let-go", ok: true });
+  assert.deepEqual(judgeCheck({ signedOut: true, signin: "ok", copy: "live" }), { expect: "let-go", ok: false });
+  // The summary
+  const checks = [...Array(19).fill({ expect: "in", ok: true }), { expect: "in", ok: false }, { expect: "ran-out", ok: true }, { expect: "let-go", ok: true }];
+  const good = holdSummary(checks, { restarted: 1, signedOutIn: 1 });
+  assert.deepEqual([good.stayedIn, good.ok], [{ n: 19, of: 20 }, true]);
+  assert.match(good.words, /^users stayed in 19 of 20 checks; said it ran out 1 of 1; let go once signed out 1 of 1; the person's sign-in refused 0 times/);
+  assert.equal(holdSummary(checks, { restarted: 1, signedOutIn: 1, refused: 1 }).ok, false, "the person's own refused");
+  assert.equal(holdSummary(checks, { restarted: 1, signedOutIn: 1, gardenRenewed: 1 }).ok, false);
+  assert.equal(holdSummary(checks, { restarted: 0, signedOutIn: 1 }).ok, false, "never started again");
+  assert.equal(holdSummary([...checks, { expect: "in", ok: false }], { restarted: 1, signedOutIn: 1 }).ok, false, "19 of 21 is under 95 in 100");
+});
+
+test("the Supabase stand-in renews as Supabase does: in the same session, each refresh token once, a reuse after its interval ending the session", async (t) => {
+  const { supabaseStandIn } = await import("./corpus/backends/supabase.mjs");
+  let clock = Date.UTC(2026, 0, 1);
+  const sb = await supabaseStandIn({ people: [{ email: "m@corpus.test", password: "pw" }], ttl: 300, now: () => clock });
+  t.after(() => sb.close());
+  const post = (path, body) => fetch(sb.url + path, { method: "POST", headers: { "content-type": "application/json", apikey: sb.anonKey }, body: JSON.stringify(body) }).then(async (r) => ({ status: r.status, body: await r.json().catch(() => null) }));
+  const user = (token) => fetch(`${sb.url}/auth/v1/user`, { headers: { authorization: `Bearer ${token}` } }).then((r) => r.status);
+  const first = (await post("/auth/v1/token?grant_type=password", { email: "m@corpus.test", password: "pw" })).body;
+  const second = (await post("/auth/v1/token?grant_type=refresh_token", { refresh_token: first.refresh_token })).body;
+  assert.ok(second.access_token && second.refresh_token !== first.refresh_token);
+  assert.equal(await user(first.access_token), 200, "a token given before a refresh still reads until it runs out");
+  clock += 5000;
+  assert.equal((await post("/auth/v1/token?grant_type=refresh_token", { refresh_token: first.refresh_token })).status, 200, "used again within the reuse interval");
+  clock += 20_000;
+  const reused = await post("/auth/v1/token?grant_type=refresh_token", { refresh_token: first.refresh_token });
+  assert.equal(reused.status, 400, "used again later: refused");
+  assert.equal(reused.body.error_code, "refresh_token_already_used");
+  assert.equal((await post("/auth/v1/token?grant_type=refresh_token", { refresh_token: second.refresh_token })).status, 400, "and the whole session ended with it");
+  assert.equal(await user(second.access_token), 403);
+});

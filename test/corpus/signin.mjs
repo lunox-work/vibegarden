@@ -44,7 +44,7 @@ export async function standInFor(entry, read) {
 }
 
 const SIGNIN_PATHS = ["/login", "/signin", "/sign-in", "/auth", "/auth/login", "/auth/signin", "/auth/sign-in", "/account/login"];
-const signinPaths = (garden, read) => {
+export const signinPaths = (garden, read) => {
   const landed = [...(garden.pictures?.values() ?? [])].filter((p) => p.role === "guest" && p.landed).map((p) => p.landed);
   const routes = read.scan.routes.map((r) => r.path).filter((p) => /log-?in|sign-?in|auth/i.test(p) && !p.includes(":") && !/callback|confirm|reset|forgot|sign-?up|register/i.test(p));
   return [...new Set([...landed.map((l) => { try { return new URL(l, "http://x").pathname; } catch { return l; } }), ...routes, ...SIGNIN_PATHS])];
@@ -73,7 +73,7 @@ export async function typeIn(page, url, paths, { email, password }, { go = true 
 }
 
 // What marks a request as the person's own, for the stand-in
-const PERSON = { "x-corpus-person": "1" };
+export const PERSON = { "x-corpus-person": "1" };
 // Playwright's chromium, its contexts fenced as the garden's are
 function fencedChromium(chromium, view, standIn) {
   return new Proxy(chromium, {
@@ -87,7 +87,7 @@ function fencedChromium(chromium, view, standIn) {
   });
 }
 
-async function settled(garden, ms = 120000) {
+export async function settled(garden, ms = 120000) {
   await delay(500);
   for (let quiet = 0, end = Date.now() + ms; quiet < 6; await delay(400)) {
     quiet = garden.picturing || !garden.leafed ? 0 : quiet + 1;
@@ -95,12 +95,12 @@ async function settled(garden, ms = 120000) {
   }
   return true;
 }
-const observed = (garden, who) => [...(garden.pictures?.values() ?? [])].filter((p) => p.role === who && p.status === "captured").length;
-const roleOf = (garden, who) => garden.graph?.roles.find((r) => r.name === who) ?? null;
+export const observed = (garden, who) => [...(garden.pictures?.values() ?? [])].filter((p) => p.role === who && p.status === "captured").length;
+export const roleOf = (garden, who) => garden.graph?.roles.find((r) => r.name === who) ?? null;
 // Whether a context's Supabase session has more than two minutes left,
 // past the margin at which its client renews it
 const freshIn = ({ storage }) => Object.entries(storage).some(([k, v]) => { if (!/^sb-.*-auth-token$/.test(k)) return false; try { return JSON.parse(v).expires_at * 1000 > Date.now() + 120000; } catch { return false; } });
-const retake = async (garden, who) => { garden.retakePages([...(garden.pictures?.keys() ?? [])].filter((k) => garden.pictures.get(k)?.role === who && garden.pictures.get(k)?.status !== "sketch")); garden.retryJourney(who); await settled(garden); };
+export const retake = async (garden, who) => { garden.retakePages([...(garden.pictures?.keys() ?? [])].filter((k) => garden.pictures.get(k)?.role === who && garden.pictures.get(k)?.status !== "sketch")); garden.retryJourney(who); await settled(garden); };
 
 // The six tries: { tries, garden }, garden being the last one opened (the
 // second, from "saved" on), which the caller reads and closes

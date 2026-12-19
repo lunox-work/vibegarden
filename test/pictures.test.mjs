@@ -822,6 +822,32 @@ test("a failing page is retaken for a change elsewhere at most three times while
   assert.equal(await writingApp(t, { ignored: false, expected: 3 }), 3);
 });
 
+test("in a real browser: a copy that is due waits a moment for the person's page to hand over a renewed one, and one never renewed ran out", { timeout: 90000 }, async (t) => {
+  const html = (body) => `<!doctype html><html><head><title>t</title></head><body>${body}</body></html>`;
+  const server = createServer((req, res) => { res.writeHead(200, { "content-type": "text/html" }); res.end(html("<h1>Your account</h1><p>Signed in.</p>")); });
+  await new Promise((done) => server.listen(0, "127.0.0.1", done));
+  t.after(() => server.close());
+  const baseUrl = `http://127.0.0.1:${server.address().port}`;
+  const out = await mkdtemp(join(tmpdir(), "vibegarden-pictures-out-"));
+  t.after(() => rm(out, { recursive: true, force: true }));
+  const file = join(out, "member.json");
+  const copy = (secs, token) => writeFile(file, JSON.stringify({ cookies: [], origins: [{ origin: baseUrl, localStorage: [{ name: "sb-a-auth-token", value: JSON.stringify({ access_token: token, refresh_token: "", expires_at: Math.floor(Date.now() / 1000) + secs }) }] }] }));
+  const take = () => takePictures({ baseUrl, targets: [{ role: "member", path: "/account", url: "/account" }], out, routes: [{ path: "/account" }], sessions: { member: file }, borrowed: ["member"] });
+  // Due (within 90 s of its end): the person's page renews just after, and
+  // the newer copy is what the pages are taken with
+  await copy(60, "t1");
+  const handed = setTimeout(() => copy(3600, "t2"), 1500);
+  t.after(() => clearTimeout(handed));
+  const started = Date.now();
+  const got = await take();
+  assert.deepEqual(got.map((e) => [e.status, !!e.expired]), [["captured", false]]);
+  assert.ok(Date.now() - started < 20000, "taken once the newer one came");
+  // Never renewed and past its end: no wait, and it ran out
+  await copy(-5, "t3");
+  const late = await take();
+  assert.deepEqual(late.map((e) => [e.status, !!e.expired]), [["captured", true]]);
+});
+
 test("in a real browser: a page that sends the browser to a sign-in form says so", { timeout: 60000 }, async (t) => {
   const html = (body) => `<!doctype html><html><head><title>t</title></head><body>${body}</body></html>`;
   const server = createServer((req, res) => {
@@ -1104,6 +1130,29 @@ test("a save to a host in settings.writeHosts is never sent while a picture is t
   assert.equal(got[0].status, "captured");
   assert.ok(!log.includes("POST api.localhost /rest/v1/views"), `the listed host's save was dropped at every size (${log.join(", ")})`);
   assert.ok(log.includes("POST api.localhost /auth/v1/token"), "a request named in settings.reads goes through");
+  assert.ok(log.includes("POST other.localhost /rest/v1/notes"), "a host the guard doesn't cover isn't stopped");
+});
+
+test("the app's own Supabase is guarded with no setting: a save to it is never sent, a renewal still is, another host isn't stopped", { timeout: 120000 }, async (t) => {
+  const log = [];
+  const server = createServer((req, res) => {
+    const host = req.headers.host.split(":")[0], url = new URL(req.url, "http://x");
+    if (req.method !== "GET") { log.push(`${req.method} ${host} ${url.pathname}${url.search}`); res.writeHead(200, { "access-control-allow-origin": "*" }); res.end("{}"); return; }
+    if (url.pathname !== "/") { res.writeHead(404, { "content-type": "text/html" }); res.end("<h1>Not found</h1>"); return; }
+    res.setHeader("content-type", "text/html");
+    res.end(`<!doctype html><title>Own</title><h1>Own</h1><script>
+      const send = (host, path) => fetch("http://" + host + ":" + location.port + path, { method: "POST", mode: "no-cors", body: "{}" }).catch(() => {});
+      send("db.localhost", "/rest/v1/visits"); send("db.localhost", "/functions/v1/count"); send("db.localhost", "/auth/v1/token?grant_type=refresh_token"); send("other.localhost", "/rest/v1/notes");
+    </script>`);
+  });
+  await new Promise((done) => server.listen(0, "127.0.0.1", done));
+  t.after(() => server.close());
+  const out = await mkdtemp(join(tmpdir(), "vibegarden-pictures-own-"));
+  t.after(() => rm(out, { recursive: true, force: true }));
+  const got = await takePictures({ baseUrl: `http://127.0.0.1:${server.address().port}`, targets: [{ role: "guest", path: "/", url: "/" }], out, settings: { ownHosts: ["db.localhost"] } });
+  assert.equal(got[0].status, "captured");
+  assert.ok(!log.some((l) => /db\.localhost \/(?:rest|functions)/.test(l)), `its saves were dropped (${log.join(", ")})`);
+  assert.ok(log.includes("POST db.localhost /auth/v1/token?grant_type=refresh_token"), "a renewal goes through, as before: a copy's is dropped by dropRenewals");
   assert.ok(log.includes("POST other.localhost /rest/v1/notes"), "a host the guard doesn't cover isn't stopped");
 });
 

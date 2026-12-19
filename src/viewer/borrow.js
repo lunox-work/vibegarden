@@ -8,11 +8,16 @@
 // tape, after which its copy follows the browser's as the first's does.
 // The bubble on the app's own pages hands it over too (bubble.js).
 //
-// The browser stays the one that renews the session. When the app changes
-// what it keeps (signed in, renewed, in any tab of this origin) the new
-// copy follows; when the garden's copy ran out with no tab to renew it, the
-// app is opened out of sight for a moment so it renews its own.
-// Spec: docs/specs/2026-12-13-sign-in-tape-design.md
+// The browser stays the one that renews the session: the garden's copy
+// holds no refresh token (src/no-refresh.mjs) and only ever runs out. When
+// the app changes what it keeps (signed in, renewed, in any tab of this
+// origin, in its storage or in a cookie a script can read) the new copy
+// follows, looked at every few seconds as well as on each storage event.
+// Before this browser's own session is due, and when the garden's copy ran
+// out with no tab to renew it, the app is opened out of sight for a moment
+// so it renews its own.
+// Spec: docs/specs/2026-12-13-sign-in-tape-design.md,
+// docs/specs/2026-12-18-sign-in-that-holds-design.md (F2)
 const TAKE = LIVE?.take ?? null;
 const BORROW_WORDS = {
   use: "Use this browser’s sign-in",
@@ -88,10 +93,54 @@ const SESSION_NAME = /auth|session|token|sign|login|user|account|cred|jwt|sb-|su
 const NOT_SESSION = /verifier|nonce|(?:^|[-_.])state$/i;
 const SESSION_VALUE = /(?:^|[^\w-])ey[\w-]{8,}\.[\w-]{8,}\.|\\?"(?:(?:access|refresh|id|auth|session|bearer)_?)?(?:token|jwt)\\?"\s*:\s*\\?"[^"\\]{16,}/i;
 const sessionNamed = (name, value = "") => !NOT_SESSION.test(name) && (SESSION_NAME.test(name) || SESSION_VALUE.test(value));
-// The part of what the app keeps here that a sign-in is made of
+// The cookies a script can read here, with their values: what a sign-in is
+// made of is compared in this page alone, never sent anywhere as it is
+function borrowCookies() {
+  try { return document.cookie.split(/;\s*/).filter(Boolean).map((c) => { const eq = c.indexOf("="); return eq < 0 ? [c, ""] : [c.slice(0, eq), c.slice(eq + 1)]; }); } catch { return []; }
+}
+// The part of what the app keeps here that a sign-in is made of. A renewal
+// changes a value, never a name, so the values are in it
 function sessionKept() {
-  const { storage, seen } = borrowKept();
-  return JSON.stringify([Object.entries(storage).filter(([k, v]) => sessionNamed(k, v)).sort(), seen.filter((n) => sessionNamed(n)).sort()]);
+  const { storage } = borrowKept();
+  return JSON.stringify([Object.entries(storage).filter(([k, v]) => sessionNamed(k, v)).sort(), borrowCookies().filter(([n]) => sessionNamed(n)).sort()]);
+}
+// When this browser's own session is due: the earliest end a session it
+// keeps says it has (Supabase's expires_at, Firebase's expirationTime,
+// beside an access token; in its storage, a cookie, base64- prefixed or
+// split in .0, .1, or its library's database), in ms, else null. As
+// copyEnds in src/no-refresh.mjs reads a copy
+function borrowEnds(dbs = []) {
+  const ends = [];
+  const jwtEnd = (t) => { try { const exp = JSON.parse(atob(String(t).split(".")[1].replace(/-/g, "+").replace(/_/g, "/"))).exp; return typeof exp === "number" ? exp * 1000 : null; } catch { return null; } };
+  const look = (v, depth = 0) => {
+    if (!v || typeof v !== "object" || depth > 6) return;
+    if (Array.isArray(v) && typeof v[0] === "string" && /^ey/.test(v[0]) && jwtEnd(v[0])) ends.push(jwtEnd(v[0]));
+    const end = v.expires_at ?? v.expirationTime ?? v.expiresAt;
+    if ((typeof v.access_token === "string" || typeof v.accessToken === "string") && typeof end === "number" && end > 0) ends.push(end < 1e12 ? end * 1000 : end);
+    for (const x of Object.values(v)) if (x && typeof x === "object") look(x, depth + 1);
+  };
+  const read = (text) => {
+    if (typeof text !== "string" || !text) return;
+    let plain = text;
+    try { if (text.startsWith("base64-")) plain = new TextDecoder().decode(Uint8Array.from(atob(text.slice(7).replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0))); } catch { return; }
+    for (const t of [plain, /%[0-9a-f]{2}/i.test(plain) ? (() => { try { return decodeURIComponent(plain); } catch { return null; } })() : null]) {
+      try { const v = JSON.parse(t); if (v && typeof v === "object") { look(v); return; } } catch {}
+    }
+  };
+  const { storage } = borrowKept();
+  for (const [k, v] of Object.entries(storage)) if (sessionNamed(k, v)) read(v);
+  // A cookie split in pieces (name.0, name.1, …) read whole
+  const whole = new Map();
+  for (const [n, v] of borrowCookies()) {
+    if (!sessionNamed(n)) continue;
+    const m = /^(.+)\.(\d+)$/.exec(n);
+    if (!m) { read(v); continue; }
+    if (!whole.has(m[1])) whole.set(m[1], []);
+    whole.get(m[1])[Number(m[2])] = v;
+  }
+  for (const parts of whole.values()) read(parts.join(""));
+  for (const d of dbs) for (const st of d.stores ?? []) for (const r of st.records ?? []) look(r?.value);
+  return ends.length ? Math.min(...ends) : null;
 }
 // One the host doesn't answer in LIVE.waits.take is let go of: its answer
 // then is that it took too long, in `reason`, as the host says of a check it
@@ -158,6 +207,7 @@ async function borrowOffer({ use = false, again = false, who = null, tries = 0 }
   // now: the person signed out here, and the copy goes (ended)
   const held = sessionKept() !== "[[],[]]" || dbs.length > 0, ended = borrowHeld.get(who ?? "") === true && !held;
   borrowHeld.set(who ?? "", held);
+  borrowLast = borrowPrint(dbs);
   borrowAsking = takeCall("take", { ...borrowKept(), ...(dbs.length ? { indexedDB: dbs } : {}), ...(use ? { use: true } : {}), ...(again ? { again: true } : {}), ...(who && r !== borrowRole() ? { who } : {}), ...(ended ? { ended: true } : {}) });
   const answer = await borrowAsking;
   borrowAsking = null;
@@ -176,6 +226,11 @@ async function borrowOffer({ use = false, again = false, who = null, tries = 0 }
   }
   return answer;
 }
+// What a sign-in is made of here as it was last offered: a change since
+// (the app renewed its session in this tab or another, or its server set a
+// new cookie) is handed over by borrowTick
+let borrowLast = null;
+const borrowPrint = (dbs) => JSON.stringify([sessionKept(), dbs]);
 // The garden's copy ran out and nothing here changed since: the app, out of
 // sight at its own address, renews its own session, and its storage's
 // change brings the new copy. Once for each time it runs out
@@ -223,16 +278,48 @@ function borrowWatch() {
   sheetWatch();
 }
 
+// Every few seconds while a journey takes this browser's sign-in: a change
+// to it since it was last offered is handed over, and once this browser's
+// own session is due (within the margin at which a sign-in library renews
+// on load: 88 s, under Supabase's 90) the app is opened out of sight to
+// renew it before the garden's copy runs out. Three times at most for each
+// end, half a minute apart, so a session the app no longer renews (signed
+// out elsewhere) opens nothing more
+const BORROW_AHEAD = 88_000;
+let borrowDue = { ends: null, tries: 0, at: 0 }, borrowTicking = false, borrowHeard = null;
+// A change heard (a storage event) or seen (the tick) is handed over once,
+// a moment later, however many times it was noticed: each event waits for
+// the next to settle, and the tick for one already waiting
+function borrowSoon({ settle = true } = {}) {
+  if (borrowHeard !== null && !settle) return;
+  clearTimeout(borrowHeard);
+  borrowHeard = setTimeout(() => { borrowHeard = null; borrowBlind.clear(); borrowAll(); }, 400);
+}
+async function borrowTick() {
+  if (borrowTicking || graph.borrowing === "off" || !borrowTargets().length) return;
+  borrowTicking = true;
+  try {
+    const dbs = await borrowDbs();
+    if (borrowLast !== null && borrowPrint(dbs) !== borrowLast && !borrowBusy) borrowSoon({ settle: false });
+    const ends = borrowEnds(dbs), now = Date.now();
+    if (ends === null || ends - now > (LIVE.waits?.ahead ?? BORROW_AHEAD)) return;
+    if (borrowDue.ends !== ends) borrowDue = { ends, tries: 0, at: 0 };
+    if (borrowDue.tries >= 3 || now - borrowDue.at < (LIVE.waits?.aheadAgain ?? 30_000)) return;
+    borrowDue.tries++;
+    borrowDue.at = now;
+    borrowRenew();
+  } finally { borrowTicking = false; }
+}
+
 if (TAKE) {
+  setInterval(borrowTick, LIVE.waits?.tick ?? 3000);
   // Another tab of this origin signed in, out, or renewed
-  let heard = null;
   // A key that looks like a session's, or holds a token: the app's theme,
   // drafts and counters change nothing a sign-in is made of
   const sessionLike = (e) => e.key === null || sessionNamed(e.key, e.newValue ?? "");
   addEventListener("storage", (e) => {
     if (e.storageArea !== localStorage || (e.key ?? "").startsWith("vibegarden") || !sessionLike(e)) return;
-    clearTimeout(heard);
-    heard = setTimeout(() => { borrowBlind.clear(); borrowAll(); }, 400);
+    borrowSoon();
   });
   // Back on this tab: a cookie may have changed with nothing to hear
   const back = () => { if (document.visibilityState === "visible" && Date.now() - borrowAt > 15000) { borrowBlind.clear(); borrowAll(); } };

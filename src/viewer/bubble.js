@@ -217,8 +217,11 @@ h2{margin:0 6px 2px;font-weight:400;font-size:19px;line-height:1.2}
       return out;
     };
     // The part of it a sign-in is made of: when it changes, in this tab or
-    // another, the garden hears of it
-    const print = async () => { const { storage, seen } = kept(); return JSON.stringify([Object.entries(storage).filter(([k, v]) => named(k, v)).sort(), seen.filter((n) => named(n)).sort(), await dbs()]); };
+    // another, the garden hears of it. A renewal changes a cookie's value,
+    // never its name, so the values of those a script can read are in it,
+    // compared here alone and never sent as they are
+    const cookies = () => { try { return document.cookie.split(/;\s*/).filter(Boolean).filter((c) => named(c.split("=")[0])).sort(); } catch { return []; } };
+    const print = async () => { const { storage, seen } = kept(); return JSON.stringify([Object.entries(storage).filter(([k, v]) => named(k, v)).sort(), seen.filter((n) => named(n)).sort(), cookies(), await dbs()]); };
     let busy = false, queued = false, waits = 0, waiting = null, at = 0, last = null, lates = 0;
     print().then((p) => { last ??= p; });
     // Whether this browser held a sign-in at each journey's last offer: one
@@ -240,8 +243,10 @@ h2{margin:0 6px 2px;font-weight:400;font-size:19px;line-height:1.2}
     // Asks the garden whether it wants a sign-in, and hands this one over.
     // While it has nothing to judge one by yet (still growing, Visitor's
     // pictures not in), it asks again a little later, a while at most
-    async function ask() {
-      if (document.visibilityState !== "visible") return;
+    // changed: the sign-in here changed, which is handed over from a tab in
+    // the background too (the app renews its session there as well)
+    async function ask({ changed = false } = {}) {
+      if (!changed && document.visibilityState !== "visible") return;
       if (busy) { queued = true; return; }
       busy = true;
       at = Date.now();
@@ -256,16 +261,17 @@ h2{margin:0 6px 2px;font-weight:400;font-size:19px;line-height:1.2}
         for (const who of [null, ...(take.also ?? [])]) if ((await offer(take, who)) === "busy") busyThere = true;
       }
       busy = false;
-      if (queued) { queued = false; ask(); }
+      if (queued) { queued = false; ask({ changed: true }); }
       else if (busyThere) waiting = setTimeout(ask, 2500);
       else if (!take && waits++ < 30) waiting = setTimeout(ask, 4000);
     }
     // Signed in, out or renewed: here (no event for a tab's own writes,
-    // so it is looked at every few seconds) or in another tab
+    // nor for a cookie the app's server renewed, so it is looked at every
+    // few seconds, in the background too, where a browser looks less
+    // often) or in another tab
     setInterval(async () => {
-      if (document.visibilityState !== "visible") return;
       const now = await print();
-      if (last !== null && now !== last) { last = now; ask(); }
+      if (last !== null && now !== last) { last = now; ask({ changed: true }); }
       else last ??= now;
     }, 2000);
     addEventListener("storage", async (e) => {
@@ -273,7 +279,7 @@ h2{margin:0 6px 2px;font-weight:400;font-size:19px;line-height:1.2}
       if (e.key !== null && !named(e.key, e.newValue ?? "")) return;
       last = await print();
       clearTimeout(waiting);
-      waiting = setTimeout(ask, 400);
+      waiting = setTimeout(() => ask({ changed: true }), 400);
     });
     // Back on this tab: a cookie may have changed with nothing to hear
     document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && Date.now() - at > 15000) ask(); });

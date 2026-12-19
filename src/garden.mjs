@@ -62,7 +62,7 @@ import { canCopy, inCopy, startCopy, sweepDemoCopies } from "./demo/copy.mjs";
 import { bossOf, demoWho } from "./demo/account.mjs";
 import { withServer } from "./demo/open.mjs";
 import { readDemo } from "./demo/read.mjs";
-import { readMatcher } from "./guard.mjs";
+import { readSupabaseHosts, readMatcher } from "./guard.mjs";
 import { planStandIn } from "./stand-in-plan.mjs";
 import { standInServer } from "./stand-in-server.mjs";
 import { PICTURES_STAGE, applyPictures, borrowAim, bossWanted, doors, dropShots, dropStrayShots, isSketch, keptFrom, keyOf, keyless, needsSignin, noAnswer, notInWith, pictureKey, readPictures, retryable, sketchKey, stoppedAtSignin, takePictures as takePicturesInBrowser, wantedCopies, wantedPictures, wantedSketches, writePictures } from "./pictures.mjs";
@@ -557,6 +557,10 @@ export function createGarden({
     return timed(tl, "settings", "Reading the browser settings", async () => {
       const found = await suitePaths(repo, out, null, of?.app || null);
       const read = await loadSettings(found);
+      // The app's own Supabase, guarded as writeHosts would be, with no
+      // setting (guardWrites in src/guard.mjs)
+      const ownHosts = await readSupabaseHosts(of?.ctx, of?.sources).catch(() => []);
+      if (ownHosts.length) read.settings = { ...read.settings, ownHosts };
       if (of !== scan || gen !== generation) return false;
       // The settings too: the scenarios a change is matched with are among
       // them (viewed)
