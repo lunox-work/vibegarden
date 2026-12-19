@@ -16,8 +16,9 @@
 // points its own name at 127.0.0.1 (DNS rebinding) get nothing.
 //
 // Preview mode (an app builder's preview, served from the builder's own
-// domain) is opted into in the app's code: any host may read the garden,
-// nothing can act on it, and the footer says who can see it.
+// domain) is opted into in the app's code: any host may read the garden and
+// open a before and after (it only reads older versions), nothing else can
+// act on it, and the footer says who can see it.
 //
 // route() reduces a request to a decision; the Node adapter (handleNode) and
 // the Web one (handleWeb, for the Next route) turn it into a response
@@ -28,6 +29,7 @@ import { createHash } from "node:crypto";
 import { unheard } from "../source-files.mjs";
 import { Readable, pipeline } from "node:stream";
 import { createGarden } from "../garden.mjs";
+import { launchBrowser } from "../browser.mjs";
 import { renderHtml } from "../render.mjs";
 import { fontUrl } from "../font.mjs";
 import { trafficPath, watchTraffic } from "../traffic/cache.mjs";
@@ -115,17 +117,22 @@ export function createHost({
   // What makes the visual history: another in tests
   visualHistory = createVisualHistory,
 } = {}) {
-  // Its own pictures only of an app on this machine: never in a builder's preview
   const working = devMode() && !preview;
   const tooling = devToolsOn() && !preview;
-  garden ??= createGarden({ repo, app, out, appUrl, timings: tooling, ...(preview ? { pictures: false, prompts: false, logic: false } : {}) });
+  // A builder's preview runs in the builder's sandbox, which is this machine:
+  // the garden pictures Visitor's pages there and compares versions there,
+  // with a browser it may install (the sandbox is not the person's
+  // computer) or the sandbox's own Chromium. No sign-ins, demo logins,
+  // prompts or logic examples there
+  const launch = preview ? () => launchBrowser({ installs: true, say: () => {} }) : undefined;
+  garden ??= createGarden({ repo, app, out, appUrl, timings: tooling, ...(preview ? { launch, sketches: false, prompts: false, logic: false } : {}) });
   // What the work after the tree does, for the Dev panel (work-log.mjs)
   const logs = tooling ? { visual: createWorkLog(), logic: createWorkLog() } : { visual: NO_LOG, logic: NO_LOG };
   // How each user was got in as, for its lunox tab (signin-report.mjs)
   const signins = tooling ? createSigninLog() : NO_SIGNIN_LOG, followSignins = tooling ? followSaved(signins) : null;
   if (followSignins) garden.subscribe((s) => followSignins(s.graph, garden.pictures ?? new Map()));
-  const visual = !preview && out && garden.historyDone ? visualHistory({
-    repo, app, out, history: () => garden.historyDone(),
+  const visual = out && garden.historyDone ? visualHistory({
+    repo, app, out, history: () => garden.historyDone(), ...(launch ? { launch } : {}),
     // The history in hand, never waited for: the newest changes before the
     // whole of it is read ({ changes, full })
     soFar: () => garden.historySoFar?.() ?? null,

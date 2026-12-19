@@ -137,7 +137,7 @@ export function addressOf(graph, path, role) {
 // history doesn't list, a commit inside a merge. compareMs: a comparison's
 // deadline. log: where the Dev panel hears of each version, page and outline
 // (src/work-log.mjs)
-export function createVisualHistory({ history, soFar = () => null, find = async () => null, repo, app, out, compareMs = COMPARE_MS, signin = async () => null, ways = () => DEMO_WAYS, reads = () => [], push = () => {}, ready = () => true, busy = () => false, away = () => false, lanesMs = LANES_MS, scan = () => null, log = NO_LOG, packages = process.env.VIBEGARDEN_OLD_PACKAGES === "0" ? null : createPackages(out) }) {
+export function createVisualHistory({ history, soFar = () => null, find = async () => null, repo, app, out, compareMs = COMPARE_MS, signin = async () => null, ways = () => DEMO_WAYS, reads = () => [], push = () => {}, ready = () => true, busy = () => false, away = () => false, lanesMs = LANES_MS, scan = () => null, log = NO_LOG, launch = () => launchBrowser({ installs: false }), packages = process.env.VIBEGARDEN_OLD_PACKAGES === "0" ? null : createPackages(out) }) {
   // compare/: the folder's name since 0.6.1, with every page taken so far
   const token = randomUUID(), dir = join(out, "compare"), store = createStore(dir), versionFiles = createVersionFiles(repo, app);
   const pagesOf = createRoutes({ repo, app, out, store }), rulesOf = createRules({ repo, app, out, store, scan });
@@ -479,7 +479,7 @@ export function createVisualHistory({ history, soFar = () => null, find = async 
           installing = need().some((n) => installs(n.version));
           if (installing) { tell(); tidyLater(); }
           for (let round = 0; need().length && round < 3; round++) {
-            browser ??= await launchBrowser({ installs: false }).catch(() => null);
+            browser ??= await launch().catch(() => null);
             if (!browser) return;
             const starts = byVersion(need()), take = (wanted) => takeVersion(browser, wanted, { kept: tell, under: row, stop });
             if (apace) for (const wanted of starts) await take(wanted); else await allEnded(starts.map(take));
@@ -495,7 +495,7 @@ export function createVisualHistory({ history, soFar = () => null, find = async 
         const sides = now[i].sides.map((s) => s ?? { reason: "The browser couldn’t finish opening this page.", retry: true });
         if (!outlined(sides)) {
           stop.throwIfAborted();
-          browser ??= await launchBrowser({ installs: false }).catch(() => null);
+          browser ??= await launch().catch(() => null);
           unlike.delete(sides.map((s) => s.html).join(" "));
           row.phase("its outlines", "rows");
           if (browser) await outline(browser, sides, job, row);

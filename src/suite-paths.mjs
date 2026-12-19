@@ -1,8 +1,8 @@
 // Where an app's files are: its suite in the app, its output outside it
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
-import { stat } from "node:fs/promises";
-import { homedir } from "node:os";
+import { stat, statfs } from "node:fs/promises";
+import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
 
 // Where the saved sign-ins are kept (src/signin.mjs). The dot keeps it apart
@@ -56,6 +56,19 @@ export async function outFor(folder, app = null) {
   const rel = relative(repo, found.dir).split(sep).join("/");
   return defaultOut(repo, rel && !rel.startsWith("..") ? rel : null);
 }
+// A builder's preview keeps its garden where there is room: a sandbox's home
+// can be a small scratch disk (Lovable's root is 16 MB), so below 1 GB free
+// the output folder, and the runtime packages with it, go under the system's
+// temporary folder instead
+export const ROOM_BYTES = 1024 ** 3;
+export async function previewOut(folder, { free = freeBytes } = {}) {
+  const out = await outFor(folder);
+  if ((await free(homedir())) >= ROOM_BYTES) return out;
+  const roomy = join(tmpdir(), "vibegarden");
+  process.env.VIBEGARDEN_RUNTIME ??= join(roomy, ".runtime");
+  return join(roomy, basename(out));
+}
+const freeBytes = (dir) => statfs(dir).then((s) => s.bavail * s.bsize, () => Infinity);
 // The app's own Vibegarden files: the agent's and the user's, whose
 // `settings` the garden reads (src/settings.mjs). Both live in the app's
 // .vibegarden folder when it has one, so they are reviewed and versioned with

@@ -57,6 +57,9 @@ export async function readRoutes(repo, { app = null, readdir, limit = 20000 } = 
     const routes = await adapter.read(ctx);
     if (routes.length) used.push(adapter.name);
     for (const r of routes) {
+      // A hidden folder is never a page a person visits: /.well-known/*,
+      // a builder's own /.lovable/oauth/consent
+      if (r.path.split("/").some((p) => p.startsWith("."))) continue;
       // An address that only leads to another is no page: kept apart, with
       // where it leads, unless another route shows something there
       const to = r.redirect ?? (r.component && r.kind !== "route-config" ? await fileRedirect(ctx, r.component) : null);

@@ -13,7 +13,7 @@
 // address supplied by Next, since it has no access to the socket. In an app
 // builder's preview, export from vibegarden/next/preview instead.
 import { appLocation, createHost } from "./core.mjs";
-import { outFor } from "../suite-paths.mjs";
+import { outFor, previewOut } from "../suite-paths.mjs";
 
 export const dynamic = "force-dynamic";
 
@@ -24,7 +24,7 @@ export function nextHandlers({ preview = false } = {}) {
     // One that couldn't be made isn't kept: the next request tries again
     globalThis[key] ??= (async () => {
       const { repo, app } = await appLocation(dir);
-      const host = createHost({ repo, app, out: await outFor(dir), preview });
+      const host = createHost({ repo, app, out: await (preview ? previewOut : outFor)(dir), preview });
       host.watchFolder(dir);
       return host;
     })().catch((error) => { delete globalThis[key]; throw error; });

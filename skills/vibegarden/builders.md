@@ -10,7 +10,7 @@ Tell the user what will change, then wait for a yes:
 
 - one devDependency, `vibegarden`;
 - one line in the dev config (Vite), or one route file and one config entry (Next.js);
-- anyone with the preview link can see the garden: page names, their addresses and when each last changed. The app's source is already visible to them through the dev preview.
+- anyone with the preview link can see the garden: page names, their addresses, when each last changed, and pictures of the pages a visitor can open. The app's source is already visible to them through the dev preview.
 
 ## 2. Set it up
 
@@ -57,17 +57,18 @@ Restart the dev server if the builder doesn't, then open `<preview address>/vibe
 
 ## 3. What the preview shows
 
-The tree of the app's pages, from its routes, and when each page's code last changed where the builder keeps a git history. It has no pictures: those are taken by a browser on the same machine as the app, and a preview garden never opens one.
+The tree of the app's pages, from its routes, and when each page's code last changed where the builder keeps a git history. The garden runs in the builder's sandbox beside the dev server, and takes its own pictures of every page a visitor can open there, with the sandbox's Chromium (Lovable has one) or one it installs into the sandbox once. Under **Changes**, each change with something to show opens that page before and after: the garden starts the older version in the sandbox and pictures it. The first pictures take a minute or two; the tree comes into leaf as they arrive.
 
-To see pictures, the project has to run on a computer (for example through the builder's GitHub sync): `npm install`, start the dev server, then `npx vibegarden` in the app's folder. Never point anything at the published site or a production database.
+Pages behind a sign-in stay drawn as pending: a preview garden never signs in. To see those, the project has to run on a computer (for example through the builder's GitHub sync): `npm install`, start the dev server, then `npx vibegarden` in the app's folder. Never point anything at the published site or a production database.
 
-In a garden with pictures, **Edit page** over a page's picture lets the user click parts and write what should change on each; **Copy request** gives one request to paste into the builder's chat. When such a request reaches you ("Each note points at one part of a page…"), check each named file and line before editing: the pictures were taken on the computer, and the code may have moved since.
+**Edit page** over a page's picture lets the user click parts and write what should change on each; **Copy request** gives one request to paste into the builder's chat. When such a request reaches you ("Each note points at one part of a page…"), check each named file and line before editing: the code may have moved since the picture was taken.
 
 ## 4. Report
 
-- Where to open the garden: `<preview address>/vibegarden`, and that anyone with that link can see it.
+- Where to open the garden: in the builder's own preview, at the path `/vibegarden` (Lovable: type `/vibegarden` into the preview's address bar), or through the leaf at the bottom right of any page of the preview. Don't give a shareable or published address: those serve a build, where the garden never is, and show the app's not-found page.
+- That anyone with the preview link can see it.
 - The files you changed.
-- Don't guess page totals: the garden counts them.
+- Don't guess page totals or picture counts: the garden counts them.
 
 ## Undo
 
