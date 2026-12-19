@@ -5,7 +5,8 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
-import { installApp, installCommands, installEnv, lockOf, managerCommand, namedManager, relaxEngine } from "./corpus/fetch.mjs";
+import { installApp, installCommands, installEnv, lockOf, managerCommand, namedManager, nativeMissing, prismaGenerate, prismaSchemas, relaxEngine } from "./corpus/fetch.mjs";
+import { STARTS_DATABASE, withoutDatabase } from "./corpus/database.mjs";
 import { listPath, listProblems, pick } from "./corpus/list.mjs";
 import { announced, devCommand, fromOf, runsTs, startLine } from "./corpus/open.mjs";
 import { libraryOf, rowOf } from "./corpus/read.mjs";
@@ -247,4 +248,119 @@ test("the garden inside a dev server pictures as many pages as the corpus's own"
   const { pictureLimitOf } = await import("../src/garden.mjs");
   assert.equal(pictureLimitOf(insideEnv({}).VIBEGARDEN_PICTURE_LIMIT), PICTURE_LIMIT);
   for (const unset of [undefined, "", "0", "-3", "2.5", "all", "99999"]) assert.equal(pictureLimitOf(unset), null, String(unset));
+});
+
+test("an install with no scripts: this machine's native packages a lockfile left out, and Prisma's client", async (t) => {
+  const dir = await tempFolder(t, "corpus-native", {
+    // A bundler that names a native package for each machine, and has none of them
+    "node_modules/rolldown/package.json": { name: "rolldown", version: "1.0.0", optionalDependencies: { "@rolldown/binding-darwin-arm64": "1.0.0", "@rolldown/binding-linux-x64-gnu": "1.0.0", "@rolldown/binding-linux-x64-musl": "1.0.0", "@rolldown/binding-wasm32-wasi": "1.0.0" } },
+    // One whose own is there, beside it or inside it
+    "node_modules/lightningcss/package.json": { name: "lightningcss", version: "1.30.0", optionalDependencies: { "lightningcss-darwin-arm64": "1.30.0" } },
+    "node_modules/lightningcss-darwin-arm64/package.json": { name: "lightningcss-darwin-arm64", version: "1.30.0" },
+    "node_modules/@tailwindcss/oxide/package.json": { name: "@tailwindcss/oxide", version: "4.0.0", optionalDependencies: { "@tailwindcss/oxide-darwin-arm64": "4.0.0" } },
+    "node_modules/@tailwindcss/oxide/node_modules/@tailwindcss/oxide-darwin-arm64/package.json": { name: "@tailwindcss/oxide-darwin-arm64", version: "4.0.0" },
+  });
+  assert.deepEqual(await nativeMissing(dir, { platform: "darwin", arch: "arm64" }), [{ name: "@rolldown/binding-darwin-arm64", version: "1.0.0" }]);
+  assert.deepEqual(await nativeMissing(dir, { platform: "linux", arch: "x64" }), [{ name: "@rolldown/binding-linux-x64-gnu", version: "1.0.0" }], "glibc's alone on Linux");
+  assert.deepEqual(await nativeMissing(dir, { platform: "win32", arch: "x64" }), []);
+
+  // Prisma's schema in the app and in a package of its workspace; none in its packages
+  const repo = await tempFolder(t, "corpus-prisma", {
+    "package.json": { name: "app" }, "prisma/schema.prisma": 'datasource db {\n  provider = "sqlite"\n  url = env("DB_FILE")\n}\n',
+    "packages/db/package.json": { name: "db" }, "packages/db/prisma/schema/user.prisma": "model User { id Int @id }\n", "packages/db/prisma/schema/schema.prisma": 'datasource db {\n  provider = "postgresql"\n}\n',
+    "node_modules/x/schema.prisma": "",
+  });
+  assert.deepEqual((await prismaSchemas(repo)).map((s) => [s.dir.slice(repo.length), s.schema.slice(repo.length)]).sort(), [["", "/prisma/schema.prisma"], ["/packages/db", "/packages/db/prisma/schema/schema.prisma"]]);
+  const got = await prismaGenerate(repo);
+  assert.equal(got.ok, false);
+  assert.deepEqual(got.generated, []);
+  assert.match(got.why, /no prisma in its packages/);
+  assert.equal(await prismaGenerate(dir), null, "no schema, nothing run");
+});
+
+test("a dev script that starts its own database: the rest of it, without that part", () => {
+  for (const line of ["docker compose up -d", "docker-compose up", "docker compose -f dev.yml up --wait", "supabase start", "pglite-server --db=local.db", "pg_ctl -D data start", "prisma dev"]) assert.ok(STARTS_DATABASE.test(line), line);
+  for (const line of ["next dev", "docker compose down", "supabase functions serve", "node server.js"]) assert.ok(!STARTS_DATABASE.test(line), line);
+  // Side by side, a glob taking in the database's script
+  assert.deepEqual(withoutDatabase({ scripts: { dev: "run-p db-server:file dev:*", "db-server:file": "pglite-server -m 100 --db=local.db --run 'npm run db:migrate'", "dev:next": "next dev", "dev:spotlight": "npx spotlight" } }), { script: "run-p dev:*", dropped: ["db-server:file"] });
+  assert.deepEqual(withoutDatabase({ scripts: { dev: "npm-run-all --parallel dev:*", "dev:db": "docker compose up", "dev:web": "next dev" } }), { script: "npm run dev:web", dropped: ["dev:db"] });
+  assert.deepEqual(withoutDatabase({ scripts: { dev: 'concurrently -n db,web "supabase start" "vite"' } }), { script: "concurrently -n db,web vite", dropped: ["supabase start"] });
+  assert.deepEqual(withoutDatabase({ scripts: { dev: 'concurrently "npm run db" "npm run web"', db: "docker compose up", web: "next dev --turbopack" } }), { script: "npm run web", dropped: ["npm run db"] });
+  // One after another
+  assert.deepEqual(withoutDatabase({ scripts: { dev: "docker compose up -d && next dev" } }), { script: "next dev", dropped: ["docker compose up -d"] });
+  assert.deepEqual(withoutDatabase({ scripts: { dev: "npm run db:up && npm run migrate && next dev", "db:up": "supabase start" } }), { script: "npm run migrate && next dev", dropped: ["npm run db:up"] });
+  // None started, or nothing left
+  assert.equal(withoutDatabase({ scripts: { dev: "next dev" } }), null);
+  assert.equal(withoutDatabase({ scripts: { dev: "docker compose up" } }), null);
+  assert.equal(withoutDatabase({}), null);
+});
+
+test("the garden beside the app where the one inside didn't answer: said in the report", () => {
+  const s = summarise([
+    { id: "a01", tier: 1, ms: 1, outcome: "none", inside: true, cell: { row: "next", library: "clerk" }, users: [] },
+    { id: "a02", tier: 1, ms: 1, outcome: "none", init: { changed: ["next.config.ts"], fallback: { why: "the garden inside the dev server didn't answer (HTTP 404)" } }, cell: { row: "next", library: "clerk" }, users: [] },
+  ]);
+  assert.deepEqual(s.inside, { apps: 1, beside: ["a02"] });
+  assert.ok(reportText(s, { run: "now" }).includes("The garden inside the app's dev server: 1 apps. Beside it, where the one inside didn't answer: 1 (a02)."));
+});
+
+// F2: tier 2's long hold, and a stand-in that renews as Supabase does
+test("the hold: its duration, its plan, what each check expects and the summary", async () => {
+  const { holdPlan, holdSummary, judgeCheck, parseDuration } = await import("./corpus/hold.mjs");
+  assert.deepEqual(["3h", "10m", "1h30m", "90s"].map(parseDuration), [10_800_000, 600_000, 5_400_000, 90_000]);
+  for (const bad of ["", "3", "h", "3d", "-1h"]) assert.equal(parseDuration(bad), null, bad);
+  const short = holdPlan(600_000), long = holdPlan(10_800_000);
+  assert.equal(short.ttl, 150, "never under Supabase's 90 s margin and a minute");
+  assert.equal(long.ttl, 300, "a few minutes at most");
+  for (const plan of [short, long]) {
+    const at = Object.fromEntries(plan.events.map((e) => [e.do, e.at]));
+    assert.deepEqual(plan.events.map((e) => e.do), ["close", "restart", "open", "sign-out", "sign-in"]);
+    assert.ok(at.open - at.close >= plan.ttl * 1000 + 60_000, "closed long enough for the copy to run out");
+    assert.ok(at.close < at.restart && at.restart < at.open, "started again while the page is closed");
+    assert.ok(plan.end >= at["sign-in"] + 2 * plan.every, "checks after signing in again");
+  }
+  assert.ok(long.end === 10_800_000 && long.every <= 120_000, "about a hundred checks over three hours");
+  // What a check expects
+  assert.deepEqual(judgeCheck({ pageOpen: true, signin: "ok", observed: 3, copy: "live" }), { expect: "in", ok: true });
+  assert.deepEqual(judgeCheck({ pageOpen: true, signin: "out", copy: "due", said: "ran-out" }), { expect: "in", ok: false }, "with the page open it should have been renewed");
+  assert.deepEqual(judgeCheck({ signin: "out", copy: "due", said: "ran-out" }), { expect: "ran-out", ok: true });
+  assert.deepEqual(judgeCheck({ signin: "out", copy: "due", said: "sign-in-page" }), { expect: "ran-out", ok: false }, "out, but not said to have run out");
+  assert.deepEqual(judgeCheck({ signin: "ok", observed: 2, copy: "due", said: null }), { expect: "ran-out", ok: false }, "in on a copy that ran out is no truth");
+  assert.deepEqual(judgeCheck({ signedOut: true, signin: "demo", copy: "none" }), { expect: "let-go", ok: true });
+  assert.deepEqual(judgeCheck({ signedOut: true, signin: "ok", copy: "live" }), { expect: "let-go", ok: false });
+  // Seconds after signing in, the page opening or the garden starting again:
+  // nothing can have been handed over yet, so nothing is counted (F7)
+  assert.deepEqual(judgeCheck({ pageOpen: true, signin: "demo", copy: "none", since: 6_000 }), { expect: "settling", ok: null });
+  assert.deepEqual(judgeCheck({ pageOpen: true, signin: "demo", copy: "none", since: 31_000 }), { expect: "in", ok: false });
+  assert.deepEqual(judgeCheck({ signedOut: true, signin: "ok", copy: "live", since: 1_000 }), { expect: "let-go", ok: false }, "a sign-out is let go at once");
+  // The summary
+  const checks = [...Array(19).fill({ expect: "in", ok: true }), { expect: "in", ok: false }, { expect: "ran-out", ok: true }, { expect: "let-go", ok: true }, { expect: "settling", ok: null }];
+  const good = holdSummary(checks, { restarted: 1, signedOutIn: 1 });
+  assert.deepEqual([good.stayedIn, good.ok], [{ n: 19, of: 20 }, true]);
+  assert.match(good.words, /^users stayed in 19 of 20 checks; said it ran out 1 of 1; let go once signed out 1 of 1; the person's sign-in refused 0 times/);
+  assert.equal(holdSummary(checks, { restarted: 1, signedOutIn: 1, refused: 1 }).ok, false, "the person's own refused");
+  assert.equal(holdSummary(checks, { restarted: 1, signedOutIn: 1, gardenRenewed: 1 }).ok, false);
+  assert.equal(holdSummary(checks, { restarted: 0, signedOutIn: 1 }).ok, false, "never started again");
+  assert.equal(holdSummary([...checks, { expect: "in", ok: false }], { restarted: 1, signedOutIn: 1 }).ok, false, "19 of 21 is under 95 in 100");
+});
+
+test("the Supabase stand-in renews as Supabase does: in the same session, each refresh token once, a reuse after its interval ending the session", async (t) => {
+  const { supabaseStandIn } = await import("./corpus/backends/supabase.mjs");
+  let clock = Date.UTC(2026, 0, 1);
+  const sb = await supabaseStandIn({ people: [{ email: "m@corpus.test", password: "pw" }], ttl: 300, now: () => clock });
+  t.after(() => sb.close());
+  const post = (path, body) => fetch(sb.url + path, { method: "POST", headers: { "content-type": "application/json", apikey: sb.anonKey }, body: JSON.stringify(body) }).then(async (r) => ({ status: r.status, body: await r.json().catch(() => null) }));
+  const user = (token) => fetch(`${sb.url}/auth/v1/user`, { headers: { authorization: `Bearer ${token}` } }).then((r) => r.status);
+  const first = (await post("/auth/v1/token?grant_type=password", { email: "m@corpus.test", password: "pw" })).body;
+  const second = (await post("/auth/v1/token?grant_type=refresh_token", { refresh_token: first.refresh_token })).body;
+  assert.ok(second.access_token && second.refresh_token !== first.refresh_token);
+  assert.equal(await user(first.access_token), 200, "a token given before a refresh still reads until it runs out");
+  clock += 5000;
+  assert.equal((await post("/auth/v1/token?grant_type=refresh_token", { refresh_token: first.refresh_token })).status, 200, "used again within the reuse interval");
+  clock += 20_000;
+  const reused = await post("/auth/v1/token?grant_type=refresh_token", { refresh_token: first.refresh_token });
+  assert.equal(reused.status, 400, "used again later: refused");
+  assert.equal(reused.body.error_code, "refresh_token_already_used");
+  assert.equal((await post("/auth/v1/token?grant_type=refresh_token", { refresh_token: second.refresh_token })).status, 400, "and the whole session ended with it");
+  assert.equal(await user(second.access_token), 403);
 });

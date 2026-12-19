@@ -34,14 +34,15 @@ function askFrame() {
   }
   return liveFrame.info;
 }
-// Where the page is: its own path, or for a pattern page the address its
-// picture used; none for a pattern page never opened
+// Where the page is: its own path, under the app's base (underBase), or for
+// a pattern page the address its picture used; none for a pattern page
+// never opened
 function liveAddress(node) {
   if (node?.type !== "page") return null;
-  if (!/[:*[]/.test(node.path)) return node.path;
+  if (!/[:*[]/.test(node.path)) return underBase(node.path);
   const url = node.evidence?.find((e) => e.kind === "browser" && e.url)?.url;
   if (typeof url !== "string" || !url) return null;
-  try { const u = new URL(url, location.href); return u.pathname + u.search; } catch { return null; }
+  try { const u = new URL(url, location.href); return u.pathname + u.search + (graph?.base?.endsWith("#") ? u.hash : ""); } catch { return null; }
 }
 // Whether the open journey can be shown live: { ok } or { why }
 function liveJourney() {

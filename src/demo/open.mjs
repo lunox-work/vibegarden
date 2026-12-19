@@ -37,8 +37,10 @@ export async function openDemo(context, demo, role, way, { baseUrl, journeys, se
   // The hook's file, at any stamp Vite adds (?t=, ?v=), is answered by the
   // stand-in; the stand-in's own import of it isn't
   if (way.hook && demo.standIn) await context.route((url) => url.pathname === demo.standIn.url && !url.search.includes("vibegarden-real"), async (route) => {
-    const real = await route.fetch().then((r) => r.text(), () => "");
-    await route.fulfill({ status: 200, contentType: "text/javascript", body: standInModule(demo.standIn, role, journeys, { fuller: !!way.fuller, react: reactIn(real) }) });
+    // Its answer can be gone by the time it is read (the context closed
+    // under it): an empty one, never an error nobody catches
+    const real = await route.fetch().then((r) => r.text()).catch(() => "");
+    await route.fulfill({ status: 200, contentType: "text/javascript", body: standInModule(demo.standIn, role, journeys, { fuller: !!way.fuller, react: reactIn(real) }) }).catch(() => {});
   });
   return answering;
 }

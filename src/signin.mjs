@@ -28,9 +28,13 @@ import { join, resolve } from "node:path";
 import { optionalImport } from "./optional.mjs";
 import { roleLabel, roleUser } from "./journeys.mjs";
 import { SESSION_WAIT_MS, STOPPED, look, snapshot, stillWaiting, stoppedOn } from "./screen.mjs";
-import { SESSION_DB_WORDS, SESSION_PATHS, elsewhere, looksLikeSession, readSessionDbs } from "./signin-words.mjs";
+import { appPath, pageHref } from "./app-base.mjs";
+import { SESSION_DB_WORDS, SESSION_PATHS, elsewhere, looksLikeSession, readSessionDbs, sessionNamed } from "./signin-words.mjs";
+import { MAX_SESSION, MAX_SESSION_KEYS, MAX_SESSION_VALUE, SESSION_MARK, holdSessionStorage, readSessionStorage, withSessionStorage } from "./session-storage.mjs";
 import { firstLine } from "./util.mjs";
-import { dropRenewals, guardWrites } from "./guard.mjs";
+import { sameUnderLocale } from "./locale.mjs";
+import { DUE_MS, copyEnds, withoutRefresh } from "./no-refresh.mjs";
+import { dropRenewals, guardOf, guardWrites } from "./guard.mjs";
 import { contextOptions } from "./browser.mjs";
 import { loadSettings } from "./settings.mjs";
 import { defaultOut, homeName, sessionsRoot, suitePaths } from "./suite-paths.mjs";
@@ -80,8 +84,15 @@ export async function forgetSignins(repo) {
 // too, without their attributes); seen names those the page's own script
 // can read, so the rest are HttpOnly; storage is the origin's localStorage;
 // indexedDB its sign-in library's own databases (readSessionDbs in
-// src/signin-words.mjs), as Playwright's storageState keeps them
-export function borrowedState({ app, cookie = "", seen = [], storage = {}, indexedDB = [] }) {
+// src/signin-words.mjs), turned into Playwright's storageState shape (a
+// key path is keyPath when a string, keyPathArray when a list, and left out
+// when there is none: newContext refuses any other); session the tab's
+// sessionStorage, of which only keys whose names or values look like a
+// session's are kept (MAX_SESSION at most), carried beside localStorage
+// (src/session-storage.mjs). With no
+// refresh token anywhere in it (withoutRefresh in src/no-refresh.mjs): the
+// copy can only run out, never be renewed but by the person's own browser
+export function borrowedState({ app, cookie = "", seen = [], storage = {}, indexedDB = [], session = {} }) {
   const at = new URL(app), visible = new Set(seen);
   const cookies = [];
   for (const part of String(cookie).split(/;\s*/)) {
@@ -92,7 +103,21 @@ export function borrowedState({ app, cookie = "", seen = [], storage = {}, index
     cookies.push({ name, value, domain: at.hostname.replace(/^\[|\]$/g, ""), path: "/", expires: -1, httpOnly: !visible.has(name), secure: /^__(?:Secure|Host)-/.test(name), sameSite: "Lax" });
   }
   const localStorage = Object.entries(storage).filter(([name, value]) => typeof value === "string" && !name.startsWith("vibegarden") && !name.startsWith("__vibegarden")).map(([name, value]) => ({ name, value }));
-  return { cookies, origins: localStorage.length || indexedDB.length ? [{ origin: at.origin, localStorage, ...(indexedDB.length ? { indexedDB } : {}) }] : [] };
+  const dbs = playwrightDbs(indexedDB);
+  const sessionStorage = [];
+  let size = 0;
+  for (const [name, value] of Object.entries(session ?? {})) {
+    if (sessionStorage.length >= MAX_SESSION_KEYS || typeof value !== "string" || value.length > MAX_SESSION_VALUE || name.startsWith("vibegarden") || name.startsWith("__vibegarden") || !sessionNamed(name, value) || size + name.length + value.length > MAX_SESSION) continue;
+    size += name.length + value.length;
+    sessionStorage.push({ name, value });
+  }
+  const any = localStorage.length || dbs.length || sessionStorage.length;
+  return withoutRefresh({ cookies, origins: any ? [{ origin: at.origin, localStorage, ...(dbs.length ? { indexedDB: dbs } : {}), ...(sessionStorage.length ? { sessionStorage } : {}) }] : [] }).state;
+}
+const keyPathOf = (k) => (typeof k === "string" ? { keyPath: k } : Array.isArray(k) ? { keyPathArray: k } : {});
+// Databases as the page reads them (readSessionDbs), in Playwright's shape
+export function playwrightDbs(dbs = []) {
+  return dbs.map((d) => ({ ...d, stores: (d.stores ?? []).map(({ keyPath, keyPathArray, indexes = [], ...s }) => ({ ...s, ...keyPathOf(keyPathArray ?? keyPath), indexes: indexes.map(({ keyPath: k, keyPathArray: ka, ...x }) => ({ ...x, ...keyPathOf(ka ?? k) })) })) }));
 }
 // The same sign-in, whatever order its parts came in: the app's cookies and
 // the app origin's localStorage
@@ -101,12 +126,17 @@ export function signinPrint(state, app) {
   const fits = (c) => { const d = String(c.domain ?? "").replace(/^\./, ""); return d === hostname || (LOOPBACK.has(d) && LOOPBACK.has(hostname)); };
   const cookies = (state?.cookies ?? []).filter(fits).map((c) => `${c.name}=${c.value}`).sort();
   const storage = (savedOrigin(state, app)?.localStorage ?? []).map((e) => [e.name, e.value]).sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
-  // Its databases, where it has any: a print of a state without stays as it was
+  // Its databases and its sessionStorage, where it has any: a print of a
+  // state without stays as it was
   const dbs = savedOrigin(state, app)?.indexedDB ?? [];
-  return createHash("sha256").update(JSON.stringify(dbs.length ? [cookies, storage, dbs] : [cookies, storage])).digest("hex");
+  const session = (savedOrigin(state, app)?.sessionStorage ?? []).map((e) => [e.name, e.value]).sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
+  return createHash("sha256").update(JSON.stringify(session.length ? [cookies, storage, dbs, session] : dbs.length ? [cookies, storage, dbs] : [cookies, storage])).digest("hex");
 }
+// A saved sign-in as it is in its file, or null
+export const savedState = (repo, who) => (NAME.test(who) ? readFile(join(sessionsDir(repo), `${who}.json`), "utf8").then(JSON.parse).catch(() => null) : Promise.resolve(null));
 export async function savedPrint(repo, who, app) {
-  try { return signinPrint(JSON.parse(await readFile(join(sessionsDir(repo), `${who}.json`), "utf8")), app); } catch { return null; }
+  const state = await savedState(repo, who);
+  try { return state ? signinPrint(state, app) : null; } catch { return null; }
 }
 // Written whole, 0600, through a temporary file, with its mark beside it
 export async function saveBorrowed(repo, who, state) {
@@ -222,7 +252,7 @@ export function stateAt(state, app) {
 export async function whose(state, app, roles) {
   const people = roles.filter((r) => r.fields && Object.keys(r.fields).length);
   if (people.length < 2) return null;
-  const { hostname } = new URL(app), kept = savedOrigin(state, app)?.localStorage ?? [];
+  const { hostname } = new URL(app), kept = [...(savedOrigin(state, app)?.localStorage ?? []), ...(savedOrigin(state, app)?.sessionStorage ?? [])];
   const told = [], cookie = (state.cookies ?? []).filter((c) => cookieFits(c, hostname)).map((c) => `${c.name}=${c.value}`).join("; ");
   for (const path of SESSION_PATHS) {
     const said = await fetch(new URL(path, app), { headers: { cookie, accept: "application/json" }, redirect: "manual", signal: AbortSignal.timeout(3000) }).then((r) => (r.ok ? r.json() : null), () => null).catch(() => null);
@@ -365,19 +395,21 @@ const pathOf = (url) => { try { const u = new URL(url); return u.pathname.replac
 
 // The window's state: on the app or not, a password field showing, and a
 // fingerprint of what the app keeps for it (cookie names and values, the
-// app origin's localStorage, and its sign-in library's own databases in
-// IndexedDB, where Firebase keeps its session)
+// app origin's localStorage, its sign-in library's own databases in
+// IndexedDB, where Firebase keeps its session, and the tab's sessionStorage,
+// which is saved beside the rest: session)
 async function windowState(page, context, origin) {
   let url;
   try { url = page.url(); } catch { return null; }
   const onApp = (() => { try { return new URL(url).origin === origin; } catch { return false; } })();
-  if (!onApp) return { onApp, form: false, kept: null, path: null };
+  if (!onApp) return { onApp, form: false, kept: null, path: null, session: [] };
   const local = await page.evaluate(() => { const o = {}; for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); o[k] = localStorage.getItem(k); } return o; }).catch(() => null);
   const form = await page.locator("input[type=password]:visible").count().then((n) => n > 0, () => false);
   const cookies = await context.cookies(origin).catch(() => []);
   const dbs = await page.evaluate(readSessionDbs, SESSION_DB_WORDS).catch(() => []);
-  const kept = JSON.stringify([cookies.map((c) => `${c.name}=${c.value}`).sort(), Object.entries(local ?? {}).sort(), ...(dbs.length ? [dbs] : [])]);
-  return { onApp, form, kept, path: pathOf(url) };
+  const session = await page.evaluate(readSessionStorage, SESSION_MARK).catch(() => []);
+  const kept = JSON.stringify([cookies.map((c) => `${c.name}=${c.value}`).sort(), Object.entries(local ?? {}).sort(), ...(dbs.length || session.length ? [dbs] : []), ...(session.length ? [session.map((e) => [e.name, e.value]).sort()] : [])]);
+  return { onApp, form, kept, path: pathOf(url), session };
 }
 
 // Whether a browser holding the saved state (a file, or the state itself)
@@ -396,10 +428,13 @@ async function windowState(page, context, origin) {
 // function giving one or a promise of one; only the context made here is
 // closed. Without one, or where it can't be had, a browser is launched for
 // the check and closed after it. signal: on abort the context closes at
-// once and the check ends as one that didn't answer in time (OPENS_LATE)
+// once and the check ends as one that didn't answer in time (OPENS_LATE).
+// base: where the app serves its pages (src/app-base.mjs): hrefs are under
+// it, and where the browser ended is read back to the app's own path, as
+// kept and seen name them
 export const OPENS_LATE = "didn't answer in time", SAME_SCREEN = "shows what a visitor is shown", STILL_WAITING = "was still loading", RAN_OUT = "its session ran out: the app asked to renew it";
-export async function opensWith(chromium, stateFile, hrefs, { renewals = true, settings = {}, kept = [], seen = {}, onTry = () => {}, browser = null, signal = null } = {}) {
-  const late = () => !!signal?.aborted;
+export async function opensWith(chromium, stateFile, hrefs, { renewals = true, settings = {}, kept = [], seen = {}, locales = [], onTry = () => {}, browser = null, signal = null, base = "" } = {}) {
+  const late = () => !!signal?.aborted, pathOf = (href) => appPath(href, base);
   if (late()) return false;
   const given = await Promise.resolve().then(() => (typeof browser === "function" ? browser() : browser)).then((b) => (b?.isConnected?.() ? b : null), () => null);
   const own = given ? null : await chromium.launch();
@@ -413,7 +448,9 @@ export async function opensWith(chromium, stateFile, hrefs, { renewals = true, s
     if (late()) return false;
     context = await (given ?? own).newContext({ storageState: stateFile, ...contextOptions(settings) });
     if (late()) return false;
-    await guardWrites(context, { reads: settings.reads ?? [], writeHosts: settings.writeHosts ?? [] }, { blocked: [] });
+    // Its sessionStorage, which Playwright's state has no place for
+    await holdSessionStorage(context, typeof stateFile === "string" ? await readFile(stateFile, "utf8").then(JSON.parse, () => null) : stateFile);
+    await guardWrites(context, guardOf(settings), { blocked: [] });
     const dropped = [];
     if (!renewals) await dropRenewals(context, { dropped });
     const page = await context.newPage();
@@ -422,16 +459,18 @@ export async function opensWith(chromium, stateFile, hrefs, { renewals = true, s
       const found = await (async () => {
         await page.goto(href, { waitUntil: "domcontentloaded", timeout: 15000 });
         await page.waitForLoadState("networkidle", { timeout: 3000 }).catch(() => {});
-        let s = await snapshot(page), screen = await look(page, s);
+        let s = await snapshot(page, base), screen = await look(page, s);
         // Still waiting: a while longer, for the page or where it is sent
         for (const end = Date.now() + SESSION_WAIT_MS; stillWaiting(screen) && !elsewhere(s.url, href) && Date.now() < end && !late();) {
           await new Promise((done) => setTimeout(done, 400));
-          s = await snapshot(page);
+          s = await snapshot(page, base);
           screen = await look(page, s);
         }
         const form = await page.locator("input[type=password]:visible").count().then((n) => n > 0, () => false);
         const away = elsewhere(s.url, href);
-        if (away || (s.path !== pathOf(href) && !kept.includes(s.path))) return `sent to ${away?.at ?? s.path}`;
+        // The page itself with a language put in front (/en/dashboard) is
+        // no move (src/locale.mjs)
+        if (away || (s.path !== pathOf(href) && !kept.includes(s.path) && !sameUnderLocale(s.path, pathOf(href), locales))) return `sent to ${away?.at ?? s.path}`;
         const stopped = stoppedOn(s, screen, s.path) ?? (form ? STOPPED.signin : null);
         if (stopped) return stopped;
         // The app asked to renew the session, which this browser drops:
@@ -466,15 +505,20 @@ export async function opensWith(chromium, stateFile, hrefs, { renewals = true, s
 // shows more there than a visitor was shown. false: it never held a
 // sign-in; true: it gets in; null: not known (it couldn't be read, there
 // is no page to judge it by, or the check ran out or broke), so nothing
-// is held against it. browser: the garden's kept one, as opensWith takes it
+// is held against it. browser: the garden's kept one, as opensWith takes it.
+// A copy that is due (it holds no refresh token, src/no-refresh.mjs) ran
+// out, which says nothing of whether it held a sign-in: null, and its
+// pages say it ran out
 export async function judgeBorrowed({ file, aim, app, settings = {}, browser = null, ms = 20_000, chromium = null }) {
   let state;
   try { state = JSON.parse(await readFile(file, "utf8")); } catch { return null; }
   if (!looksLikeSession(state)) return false;
+  const ends = copyEnds(state);
+  if (ends !== null && ends - DUE_MS <= Date.now()) return null;
   if (!aim?.paths?.length || !app) return null;
   chromium ??= (await optionalImport("playwright")).chromium;
   const signal = AbortSignal.timeout(ms);
-  const opened = await opensWith(chromium, state, aim.paths.map((p) => new URL(p, app).href), { renewals: false, settings, kept: aim.kept ?? [], seen: aim.seen ?? {}, browser, signal }).catch(() => null);
+  const opened = await opensWith(chromium, state, aim.paths.map((p) => pageHref(p, app, aim.base)), { renewals: false, settings, kept: aim.kept ?? [], seen: aim.seen ?? {}, locales: aim.locales ?? [], browser, signal, base: aim.base }).catch(() => null);
   return signal.aborted ? null : opened;
 }
 
@@ -532,8 +576,10 @@ async function signinBrowser(chromium, { repo, origin, headless }) {
 // window comes to the front once it opens. onWaiting() once the window shows;
 // onPage(page) hands the window to a test, which signs in for the person.
 // isOther(state) says which other user the app takes the person for
-// (someoneElse): the sign-in is kept for that one, and returned as is
-export async function openSignin({ repo, app, who = "member", path = null, also = [], sessionPath = null, waitMs = SIGNIN_WAIT_MS, headless = false, kept = [], onWaiting = () => {}, onPage = null, chromium = null, settings = null, signal = null, isOther = async () => null, onTry = () => {} } = {}) {
+// (someoneElse): the sign-in is kept for that one, and returned as is.
+// base: where the app serves its pages (src/app-base.mjs): path and also
+// are the app's own, opened under it
+export async function openSignin({ repo, app, base = "", who = "member", path = null, also = [], sessionPath = null, waitMs = SIGNIN_WAIT_MS, headless = false, kept = [], onWaiting = () => {}, onPage = null, chromium = null, settings = null, signal = null, isOther = async () => null, onTry = () => {} } = {}) {
   if (!NAME.test(who) || who === "guest") throw new Error(`${who} can't name a sign-in: use lowercase letters, digits and dashes, like member or admin`);
   if (signal?.aborted) throw new Error(SIGNIN_CANCELLED);
   chromium ??= (await optionalImport("playwright")).chromium;
@@ -541,8 +587,8 @@ export async function openSignin({ repo, app, who = "member", path = null, also 
   // (POST /graphql) gets through the check's writes guard
   settings ??= await suitePaths(repo, defaultOut(repo)).then(loadSettings).then((r) => r.settings, () => ({}));
   const origin = new URL(app).origin;
-  const href = new URL(path ?? "/", app).href;
-  const hrefs = [href, ...(path ? also : []).map((p) => new URL(p, app).href)];
+  const href = pageHref(path ?? "/", app, base);
+  const hrefs = [href, ...(path ? also : []).map((p) => pageHref(p, app, base))];
   const dir = sessionsDir(repo), file = join(dir, `${who}.json`);
   const { context, page, close, closed } = await signinBrowser(chromium, { repo, origin, headless });
   const tmp = `${file}.${process.pid}.check`;
@@ -595,7 +641,9 @@ export async function openSignin({ repo, app, who = "member", path = null, also 
       steady = looks ? now.kept : null;
       if (session || settled) {
         await mkdir(dir, { recursive: true, mode: 0o700 });
-        await context.storageState({ path: tmp, indexedDB: true });
+        // With the tab's sessionStorage beside the rest, which Playwright's
+        // state has no place for (src/session-storage.mjs)
+        await writeFile(tmp, JSON.stringify(withSessionStorage(await context.storageState({ indexedDB: true }), origin, now?.session ?? []), null, 2), { mode: 0o600 });
         await chmod(tmp, 0o600);
         // Somebody else's account: a page can say "not for you" and still
         // open, so this is asked before any page is
@@ -607,7 +655,7 @@ export async function openSignin({ repo, app, who = "member", path = null, also 
         if (tried !== now?.kept) {
           tried = now?.kept ?? null;
           signedIn = true;
-          if (await opensWith(chromium, tmp, hrefs, { settings, kept, onTry }).catch(() => false) && !signal?.aborted) {
+          if (await opensWith(chromium, tmp, hrefs, { settings, kept, onTry, base }).catch(() => false) && !signal?.aborted) {
             await keep();
             return { file, opens: true };
           }

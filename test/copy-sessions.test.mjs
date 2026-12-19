@@ -191,3 +191,63 @@ test("Neon's stand-in is never written through a link: a node_modules that is th
   const { dir: other } = await appOf({ "node_modules/left-pad/package.json": { name: "left-pad" } });
   assert.equal(await standInNeon(other, "http://127.0.0.1:9/sql"), false, "an app without the driver gets nothing");
 });
+
+// ---- F4 ----
+// A Better Auth client whose server is in another repository, as an app
+// has it: its address a setting named in a constant, and its own server
+// asking that address who is signed in
+const ELSEWHERE = {
+  "package.json": pkg({ "better-auth": "1", "next-intl": "4" }),
+  ".env.example": "API_URL=http://localhost:4000\nNEXT_PUBLIC_AUTH_URL=http://localhost:4000/api/auth\n",
+  "services/auth-client.ts": 'import { createAuthClient } from "better-auth/react";\nconst authUrl = process.env.NEXT_PUBLIC_AUTH_URL;\nconst authClient = authUrl ? createAuthClient({ baseURL: authUrl }) : null;\nexport const useSession = authClient?.useSession;\n',
+  "services/auth-server.ts": 'import { headers } from "next/headers";\nexport const getSession = async () => {\n  const response = await fetch(`${process.env.NEXT_PUBLIC_AUTH_URL}/get-session`, { headers: { cookie: (await headers()).get("cookie") || "" } });\n  return response.ok ? response.json() : null;\n};\n',
+  "proxy.ts": 'import { getSessionCookie } from "better-auth/cookies";\nexport default function proxy(request) { return getSessionCookie(request) ? null : Response.redirect("/login"); }\n',
+};
+
+test("a Better Auth server in another repository: the copy answers its address with the made-up person's session, by the cookie it made them", async (t) => {
+  const { betterAuthElsewhere } = await import("../src/demo/better-auth.mjs");
+  const { dir, ctx, sources } = await appOf(ELSEWHERE);
+  const found = await betterAuthElsewhere(ctx, sources);
+  assert.deepEqual([...found.names], [["NEXT_PUBLIC_AUTH_URL", "/api/auth"]], "the client's address, through the name it is given to; the path its value had");
+  assert.equal(found.cookie, "better-auth.session_token");
+  const own = await appOf({ ...ELSEWHERE, "lib/auth.ts": 'import { betterAuth } from "better-auth";\nexport const auth = betterAuth({ database: pool });\n' });
+  assert.equal((await betterAuthElsewhere(own.ctx, own.sources)).names.size, 0, "a server of its own is the app's own address");
+  assert.equal(canCopy(JSON.parse(await readFile(join(dir, "package.json"), "utf8"))), true, "Better Auth with no database of the app's: its server is elsewhere");
+  assert.equal(canCopy({ ...pkg({ "better-auth": "1", mongodb: "6" }) }), false, "one on a database a copy can't have");
+
+  const demo = await readDemo(ctx, sources), journeys = ["guest", "member", "admin"];
+  const furnished = await furnish({ dir, home: join(dir, ".."), url: "http://localhost:4100", framework: "next", ctx, sources, demo, journeys });
+  t.after(() => furnished.close());
+  const at = furnished.env.NEXT_PUBLIC_AUTH_URL;
+  assert.match(at, /^http:\/\/localhost:\d+\/api\/auth$/, "on localhost, where the copy's cookies go too");
+  assert.match(furnished.sessions, /Better Auth’s, answered by the copy in place of its server elsewhere/);
+  const member = furnished.cookiesFor(demoWho("member", journeys, demo.shapes)).find((c) => c.name === "better-auth.session_token");
+  const admin = furnished.cookiesFor(demoWho("admin", journeys, demo.shapes)).find((c) => c.name === "better-auth.session_token");
+  const ask = (cookie, more = {}) => fetch(`${at.replace("localhost", "127.0.0.1")}/get-session`, { ...more, headers: { ...(cookie ? { cookie: `${cookie.name}=${cookie.value}` } : {}), ...more.headers } });
+  const said = await (await ask(member)).json();
+  assert.equal(said.user.email, DEMO_EMAIL);
+  assert.equal(said.user.role, "member");
+  assert.ok(Date.parse(said.session.expiresAt) > Date.parse("2090-01-01"));
+  assert.equal((await (await ask(admin)).json()).user.role, "admin", "each user's own");
+  assert.equal(await (await ask(null)).json(), null, "a visitor has none");
+  // The garden's browser asks from the copy's own address
+  const preflight = await ask(null, { method: "OPTIONS", headers: { origin: "http://localhost:4100" } });
+  assert.equal(preflight.status, 204);
+  assert.equal(preflight.headers.get("access-control-allow-origin"), "http://localhost:4100");
+  assert.equal(preflight.headers.get("access-control-allow-credentials"), "true");
+  assert.equal((await ask(member, { headers: { origin: "https://elsewhere.example" } })).headers.get("access-control-allow-origin"), null, "only a page on this machine");
+  const list = await (await fetch(`${at.replace("localhost", "127.0.0.1")}/organization/list`, { headers: { cookie: `${member.name}=${member.value}` } })).json();
+  assert.equal(list.length, 1, "what the client asks of an organization on load");
+});
+
+test("a setting for the app's pages stays empty in a copy unless its settings check would refuse to start without it", async (t) => {
+  const { dir, ctx, sources } = await appOf({
+    "package.json": pkg({ "next-auth": "5", "@t3-oss/env-nextjs": "0" }),
+    "env.ts": 'import { createEnv } from "@t3-oss/env-nextjs";\nimport { z } from "zod";\nexport const env = createEnv({\n  client: {\n    NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY: z.string().min(1),\n    NEXT_PUBLIC_POSTHOG_KEY: z.string().optional(),\n    NEXT_PUBLIC_SITE_NAME: z.string().default("Shop"),\n  },\n  runtimeEnv: { NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY: process.env.NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY, NEXT_PUBLIC_POSTHOG_KEY: process.env.NEXT_PUBLIC_POSTHOG_KEY, NEXT_PUBLIC_SITE_NAME: process.env.NEXT_PUBLIC_SITE_NAME },\n});\n',
+  });
+  const furnished = await furnish({ dir, home: join(dir, ".."), url: "http://localhost:4000", framework: "next", ctx, sources, demo: await readDemo(ctx, sources), journeys: ["guest", "member"] });
+  t.after(() => furnished.close());
+  assert.equal(furnished.env.NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY, "pk_test_vibegardendemo", "a publishable key, made up");
+  assert.equal(furnished.env.NEXT_PUBLIC_POSTHOG_KEY, "", "one it may do without");
+  assert.equal(furnished.env.NEXT_PUBLIC_SITE_NAME, "");
+});

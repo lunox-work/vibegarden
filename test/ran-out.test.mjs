@@ -55,3 +55,51 @@ test("the tree of a copy that ran out says so over its demo login, and the app i
   await page.waitForFunction(() => document.querySelectorAll("iframe[hidden][sandbox]").length === 1, null, { timeout: 3000 });
   assert.deepEqual(errors, []);
 });
+
+// F2: the copy holds no refresh token, so the garden's page keeps it fresh
+// from the person's own browser: a change to the sign-in here is handed
+// over without a storage event (the app's own tab, a cookie its server
+// renewed), and before this browser's session is due the app is opened out
+// of sight to renew it, a few times at most for each end
+test("the garden's page hands over a renewed sign-in by itself, and has the app renew this browser's session before the copy runs out", async (t) => {
+  const live = { take: { url: "/vibegarden/signin/", token: "tk", header: "x-vibegarden-take" }, waits: { tick: 150, aheadAgain: 300 } };
+  const g = sampleGraph();
+  Object.assign(g.roles.find((r) => r.name === "member"), { signin: "ok", borrowed: true });
+  const browser = await launchBrowser();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, reducedMotion: "reduce" });
+  const errors = [], took = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  await page.route("http://garden.test/**", (route) => {
+    const url = new URL(route.request().url());
+    if (url.pathname === "/vibegarden/") return route.fulfill({ contentType: "text/html; charset=utf-8", body: renderHtml(g, { testHooks: true, live }) });
+    if (url.pathname === "/vibegarden/signin/take") { took.push({ ...JSON.parse(route.request().postData()), cookie: route.request().headers().cookie ?? "" }); return route.fulfill({ contentType: "application/json", body: '{"ok":true,"took":true,"who":"member","same":true}' }); }
+    if (url.pathname.startsWith("/vibegarden/")) return route.fulfill({ contentType: "application/json", body: "{}" });
+    return route.fulfill({ contentType: "text/html", body: "<!doctype html><p>app</p>" });
+  });
+  const session = (secs, token) => JSON.stringify({ access_token: token, refresh_token: "r", expires_at: Math.floor(Date.now() / 1000) + secs });
+  await page.addInitScript((v) => { if (!localStorage.getItem("sb-a-auth-token")) localStorage.setItem("sb-a-auth-token", v); }, session(3600, "t1"));
+  await page.goto("http://garden.test/vibegarden/");
+  await page.waitForFunction(() => document.querySelectorAll(".pt").length > 3);
+  await page.waitForTimeout(800);
+  const first = took.length;
+  assert.ok(first >= 1, "handed over as the page opens");
+  // Renewed in this very page: no storage event, still handed over
+  await page.evaluate((v) => localStorage.setItem("sb-a-auth-token", v), session(3600, "t2"));
+  for (let i = 0; i < 30 && !took.slice(first).some((x) => /t2/.test(x.storage?.["sb-a-auth-token"] ?? "")); i++) await page.waitForTimeout(100);
+  assert.ok(took.slice(first).some((x) => /t2/.test(x.storage["sb-a-auth-token"])), "the renewed one");
+  // A cookie its server renewed, base64- prefixed as Supabase's SSR client
+  // writes it: the same name, a new value
+  const b64 = (v) => Buffer.from(v).toString("base64url");
+  await page.evaluate((v) => { document.cookie = `sb-b-auth-token=base64-${v}; path=/`; }, b64(session(3600, "c1")));
+  for (let i = 0; i < 30 && !took.some((x) => x.cookie.includes(b64(session(3600, "c1")).slice(0, 20))); i++) await page.waitForTimeout(100);
+  const before = took.length;
+  await page.evaluate((v) => { document.cookie = `sb-b-auth-token=base64-${v}; path=/`; }, b64(session(3500, "c2")));
+  for (let i = 0; i < 30 && took.length === before; i++) await page.waitForTimeout(100);
+  assert.ok(took.length > before, "a cookie's new value is handed over");
+  assert.equal(await page.locator("iframe[hidden][sandbox]").count(), 0, "nothing due yet: the app isn't opened");
+  // Due within the margin: the app, out of sight, renews this browser's own
+  await page.evaluate((v) => localStorage.setItem("sb-a-auth-token", v), session(60, "t3"));
+  await page.waitForFunction(() => document.querySelectorAll("iframe[hidden][sandbox]").length === 1, null, { timeout: 3000 });
+  assert.deepEqual(errors, []);
+});

@@ -38,3 +38,14 @@ test("a page that says more, or signs a person out, is the page", () => {
   assert.equal(judge("/about", `${long} Please log in to comment.`, { main: `${long} Please log in to comment.` }), null, "a long page with a line about comments");
   assert.equal(judge("/dashboard", "Please sign in again Log out"), null, "a page with a way out is a signed-in user's");
 });
+
+test("a page named for an error, opened at its own address, is the page: it says the same to everyone", () => {
+  assert.equal(judge("/401", "Unauthorized Access Please log in with the appropriate credentials to access this resource. Go Back Back to Home"), null, "/401 opened at its own address");
+  assert.equal(judge("/403", "Access Forbidden You don't have necessary permission to view this resource."), null, "/403 opened at its own address");
+  const { s, screen } = shown("/errors/401", "Unauthorized Please log in to continue");
+  assert.equal(stoppedOn(s, screen, "/errors/:error"), null, "a route with a parameter, opened at an error's address");
+  assert.equal(judge("/unauthorized", "Log in Email Password Log in", { passwords: 1 }), STOPPED.signin, "a sign-in form there still stops it");
+  // A visitor sent from a page to one that asks: stopped at the page it came from
+  const sent = shown("/401", "Unauthorized Please log in to continue");
+  assert.equal(stoppedOn(sent.s, sent.screen, "/dashboard"), STOPPED.signin);
+});

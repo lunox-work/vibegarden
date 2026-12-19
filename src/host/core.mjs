@@ -6,7 +6,8 @@
 //   /vibegarden/status.json   how many pages, or the stage while it grows, for the bubble
 //   /vibegarden/bubble.js   the bubble the Vite plugin puts on the app's pages
 //   /vibegarden/mend/…  a fallen branch mended: Sign in, Cancel, Try again (mend.mjs)
-//   /vibegarden/signin/… this browser's own sign-in, taken with no click (take.mjs)
+//   /vibegarden/signin/… this browser's own sign-in, taken with no click (take.mjs),
+//                        and the cookies it sends the app's origin, heard (F3)
 //   /vibegarden/seen    a page the person opened, from the bubble (seen.mjs)
 //   /vibegarden/changes the list of changes: its newest, or ?before=<id>&n= for older ones
 //
@@ -151,8 +152,8 @@ export function createHost({
     signin: async (who) => {
       const file = (await savedRoles(repo)).find((s) => s.name === who)?.storageState, at = file && await garden.appAddress?.();
       if (!at) return null;
-      const { cookies, storage } = await frameSignin(file, new URL(at).origin);
-      return cookies.length || storage.length ? { cookies, storage } : null;
+      const { cookies, storage, session } = await frameSignin(file, new URL(at).origin);
+      return cookies.length || storage.length || session.length ? { cookies, storage, ...(session.length ? { session } : {}) } : null;
     },
     // And, before that one, the ways its demo login opens pages
     ways: (who, path) => garden.demoWaysFor?.(who, path) ?? DEMO_WAYS,
@@ -490,6 +491,7 @@ export function createHost({
     if (mendAction) return { type: "mend", action: mendAction, method };
     const takeAction = take && /^\/signin\/(take|drop)$/.exec(rest)?.[1];
     if (takeAction) return { type: "take", action: takeAction, method };
+    if (take && rest === "/signin/heard") return method === "GET" ? { type: "heard" } : { type: "not-allowed" };
     if (seen && rest === "/seen") return method === "POST" ? { type: "seen" } : { type: "not-allowed" };
     if (method !== "GET" && method !== "HEAD") return { type: "not-allowed" };
     if (rest === "" || rest === "/" || rest === "/index.html") return { type: "page" };
@@ -556,6 +558,16 @@ export function createHost({
   const learnApp = (decision, origin) => {
     if (!preview && ["page", "bubble", "events"].includes(decision.type)) garden.appAt?.(origin);
   };
+  // The cookies the person's browser sends the app's origin with the
+  // garden's own page, its stream, the bubble's status.json and their pings
+  // (take.mjs heard): never with bubble.js, which every browser that opens
+  // the app's pages asks for, the garden's own among them
+  const HEARD = new Set(["page", "events", "status", "heard"]);
+  const hear = (decision, origin, header) => {
+    if (!take || !HEARD.has(decision.type)) return;
+    if (decision.type === "heard" && header(TAKE_HEADER) !== take.token) return;
+    take.heard({ cookie: header("cookie") ?? "", site: header("sec-fetch-site") ?? null, origin });
+  };
 
   // One page's history (page-history.mjs), asked for when the page is opened
   // Its changes join those compared beforehand, newest first, so the page's
@@ -589,6 +601,7 @@ export function createHost({
     const decision = route({ method: req.method, path: url.pathname, host: req.headers.host, address: req.socket?.remoteAddress });
     if (!decision) return false;
     learnApp(decision, `${req.socket?.encrypted ? "https" : "http"}://${req.headers.host}`);
+    hear(decision, `${req.socket?.encrypted ? "https" : "http"}://${req.headers.host}`, (name) => req.headers[name]);
     const send = (status, type, body, headers = {}) => { res.writeHead(status, { "content-type": type, "cache-control": "no-store", ...headers }); res.end(req.method === "HEAD" ? undefined : body); };
     if (TEXT[decision.type]) { const [status, text] = TEXT[decision.type]; send(status, "text/plain; charset=utf-8", text); return true; }
     if (decision.type === "agent" || decision.type === "agent-callback") {
@@ -648,6 +661,7 @@ export function createHost({
       })().then(({ status, body }) => send(status, "application/json; charset=utf-8", JSON.stringify(body)), () => send(500, "application/json; charset=utf-8", JSON.stringify({ ok: false })));
       return true;
     }
+    if (decision.type === "heard") { res.writeHead(req.headers[TAKE_HEADER] === take.token ? 204 : 403, { "cache-control": "no-store" }); res.end(); return true; }
     if (decision.type === "page") { page().then((html) => send(200, "text/html; charset=utf-8", html), () => send(TEXT.failed[0], "text/plain; charset=utf-8", pageFailed())); return true; }
     if (decision.type === "status") { statusBody().then((body) => send(200, "application/json; charset=utf-8", body), () => send(TEXT.failed[0], "text/plain; charset=utf-8", TEXT.failed[1])); return true; }
     if (decision.type === "parts") {
@@ -693,6 +707,7 @@ export function createHost({
     const decision = route({ method: request.method, path: url.pathname, host: request.headers.get("host") ?? url.host, address });
     if (!decision) return new Response(TEXT.missing[1], { status: 404 });
     learnApp(decision, `${url.protocol}//${request.headers.get("host") ?? url.host}`);
+    hear(decision, `${url.protocol}//${request.headers.get("host") ?? url.host}`, (name) => request.headers.get(name));
     const head = request.method === "HEAD";
     const headers = (type) => ({ "content-type": type, "cache-control": "no-store" });
     const text = ([status, message]) => new Response(head ? null : message, { status, headers: headers("text/plain; charset=utf-8") });
@@ -738,6 +753,7 @@ export function createHost({
       const { status, body } = text.length > SEEN_MAX ? { status: 413, body: { ok: false } } : await seen.respond({ method: request.method, header: (name) => request.headers.get(name), origin: `${url.protocol}//${request.headers.get("host") ?? url.host}`, text }).catch(() => ({ status: 500, body: { ok: false } }));
       return new Response(JSON.stringify(body), { status, headers: headers("application/json; charset=utf-8") });
     }
+    if (decision.type === "heard") return new Response(null, { status: request.headers.get(TAKE_HEADER) === take.token ? 204 : 403, headers: { "cache-control": "no-store" } });
     if (decision.type === "page") {
       try { return new Response(head ? null : await page(), { headers: headers("text/html; charset=utf-8") }); }
       catch { return text([TEXT.failed[0], pageFailed()]); }

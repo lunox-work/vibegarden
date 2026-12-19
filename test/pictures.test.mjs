@@ -16,7 +16,7 @@ import { addView, pageIn, pageNodes } from "../src/pages.mjs";
 import { oldShape } from "./fixtures/old-shape.mjs";
 import { saveBorrowed, savedRoles } from "../src/signin.mjs";
 import { createSigninLog } from "../src/signin-report.mjs";
-import { PICTURES_FILE, PICTURES_STAGE, applyPictures, borrowAim, brokenOf, dropShots, keyless, noAnswer, pictureKey, readPictures, sketchKey, takePictures, wantedPictures, wantedSketches, withParts } from "../src/pictures.mjs";
+import { ERROR_PAGE, PICTURES_FILE, PICTURES_STAGE, applyPictures, borrowAim, brokenOf, dropShots, keyless, noAnswer, pictureKey, readPictures, sketchKey, takePictures, wantedPictures, wantedSketches, withParts } from "../src/pictures.mjs";
 
 const at = (s) => new Date(Date.UTC(2026, 11, 10, 12, 0, s)).toISOString();
 const pageNode = (path, extra = {}) => ({ id: `route:guest:${path}`, type: "page", role: "guest", path, label: path, status: "source-only", reason: null, evidence: [{ kind: "source", file: "src/App.tsx" }], ...extra });
@@ -129,6 +129,24 @@ test("this browser's sign-in goes to the first signed-in user while it has none,
   p.set(pictureKey("guest", "/dashboard"), { ...p.get(pictureKey("guest", "/dashboard")), screen: "a1b2c3d4e5f6" });
   p.set(pictureKey("guest", "/billing"), { role: "guest", path: "/billing", status: "gate", at: at(10) });
   assert.deepEqual(borrowAim(graph("none"), p), { who: "member", paths: ["/billing", "/dashboard"], kept: ["/billing", "/dashboard"], seen: { "/dashboard": "a1b2c3d4e5f6" } }, "one taken before keys were kept has none, and is judged by the rule alone");
+});
+
+test("a page that asks everyone to sign in judges nothing alone: a visitor sent there from a page is judged by that page first, and pages named for an error come last", () => {
+  const graph = { roles: [{ name: "guest", kind: "account" }, { name: "member", kind: "account", signin: "none" }], nodes: [], edges: [] };
+  // /dashboard and /settings send a visitor to /401, which says "please
+  // log in" to everyone (a gate by the wider rule alone)
+  const p = new Map([
+    [pictureKey("guest", "/401"), { role: "guest", path: "/401", status: "gate", screen: "k401", at: at(10) }],
+    [pictureKey("guest", "/dashboard"), { role: "guest", path: "/dashboard", status: "redirected", landed: "/401", screen: "k401", at: at(10) }],
+    [pictureKey("guest", "/settings"), { role: "guest", path: "/settings", status: "redirected", landed: "/401", screen: "k401", at: at(10) }],
+    // Sent somewhere that isn't stopped: the app working as built
+    [pictureKey("guest", "/old"), { role: "guest", path: "/old", status: "redirected", landed: "/pricing", screen: "kp", at: at(10) }],
+    [pictureKey("guest", "/pricing"), { role: "guest", ...captured("/pricing") }],
+  ]);
+  assert.deepEqual(borrowAim(graph, p), { who: "member", paths: ["/dashboard", "/settings", "/401"], kept: ["/401", "/dashboard", "/settings"], seen: { "/401": "k401", "/dashboard": "k401", "/settings": "k401" } });
+  assert.deepEqual(borrowAim(graph, new Map([...p].filter(([k]) => !k.endsWith("/401")))), null, "where it landed wasn't pictured: nothing says it stopped");
+  for (const path of ["/401", "/403", "/unauthorized", "/errors/forbidden", "/access-denied", "/not-authorized"]) assert.ok(ERROR_PAGE.test(path), path);
+  for (const path of ["/errands", "/denials-report", "/4011", "/dashboard"]) assert.ok(!ERROR_PAGE.test(path), path);
 });
 
 test("another signed-in user takes this browser's sign-in by name, judged by its own pages: stopped ones, then its area's, then the rest, never a pattern or the sign-in page", () => {
@@ -804,6 +822,54 @@ test("a failing page is retaken for a change elsewhere at most three times while
   assert.equal(await writingApp(t, { ignored: false, expected: 3 }), 3);
 });
 
+test("in a real browser: a copy that is due waits a moment for the person's page to hand over a renewed one, and one never renewed ran out", { timeout: 90000 }, async (t) => {
+  const html = (body) => `<!doctype html><html><head><title>t</title></head><body>${body}</body></html>`;
+  const server = createServer((req, res) => { res.writeHead(200, { "content-type": "text/html" }); res.end(html("<h1>Your account</h1><p>Signed in.</p>")); });
+  await new Promise((done) => server.listen(0, "127.0.0.1", done));
+  t.after(() => server.close());
+  const baseUrl = `http://127.0.0.1:${server.address().port}`;
+  const out = await mkdtemp(join(tmpdir(), "vibegarden-pictures-out-"));
+  t.after(() => rm(out, { recursive: true, force: true }));
+  const file = join(out, "member.json");
+  const copy = (secs, token) => writeFile(file, JSON.stringify({ cookies: [], origins: [{ origin: baseUrl, localStorage: [{ name: "sb-a-auth-token", value: JSON.stringify({ access_token: token, refresh_token: "", expires_at: Math.floor(Date.now() / 1000) + secs }) }] }] }));
+  const take = () => takePictures({ baseUrl, targets: [{ role: "member", path: "/account", url: "/account" }], out, routes: [{ path: "/account" }], sessions: { member: file }, borrowed: ["member"] });
+  // Due (within 90 s of its end): the person's page renews just after, and
+  // the newer copy is what the pages are taken with
+  await copy(60, "t1");
+  const handed = setTimeout(() => copy(3600, "t2"), 1500);
+  t.after(() => clearTimeout(handed));
+  const started = Date.now();
+  const got = await take();
+  assert.deepEqual(got.map((e) => [e.status, !!e.expired]), [["captured", false]]);
+  assert.ok(Date.now() - started < 20000, "taken once the newer one came");
+  // Never renewed and past its end: no wait, and it ran out
+  await copy(-5, "t3");
+  const late = await take();
+  assert.deepEqual(late.map((e) => [e.status, !!e.expired]), [["captured", true]]);
+});
+
+test("in a real browser: a copy that falls due while its page is taken waits for the person's renewal, and the page stays the user's (F7)", { timeout: 90000 }, async (t) => {
+  const html = (body) => `<!doctype html><html><head><title>t</title></head><body>${body}</body></html>`;
+  // A slow page: the copy falls due while it loads
+  const server = createServer((req, res) => { setTimeout(() => { res.writeHead(200, { "content-type": "text/html" }); res.end(html("<h1>Your account</h1><p>Signed in.</p>")); }, 2500); });
+  await new Promise((done) => server.listen(0, "127.0.0.1", done));
+  t.after(() => server.close());
+  const baseUrl = `http://127.0.0.1:${server.address().port}`;
+  const out = await mkdtemp(join(tmpdir(), "vibegarden-pictures-out-"));
+  t.after(() => rm(out, { recursive: true, force: true }));
+  const file = join(out, "member.json");
+  const copy = (secs, token) => writeFile(file, JSON.stringify({ cookies: [], origins: [{ origin: baseUrl, localStorage: [{ name: "sb-a-auth-token", value: JSON.stringify({ access_token: token, refresh_token: "", expires_at: Math.floor(Date.now() / 1000) + secs }) }] }] }));
+  // Due in a second; the person's page hands a renewed one over a few
+  // seconds later, once the page was taken
+  await copy(92, "t1");
+  const handed = setTimeout(() => copy(3600, "t2"), 5000);
+  t.after(() => clearTimeout(handed));
+  const started = Date.now();
+  const got = await takePictures({ baseUrl, targets: [{ role: "member", path: "/account", url: "/account" }], out, routes: [{ path: "/account" }], sessions: { member: file }, borrowed: ["member"] });
+  assert.deepEqual(got.map((e) => [e.status, !!e.expired]), [["captured", false]]);
+  assert.ok(Date.now() - started < 25000, "kept once the newer one came");
+});
+
 test("in a real browser: a page that sends the browser to a sign-in form says so", { timeout: 60000 }, async (t) => {
   const html = (body) => `<!doctype html><html><head><title>t</title></head><body>${body}</body></html>`;
   const server = createServer((req, res) => {
@@ -1086,6 +1152,29 @@ test("a save to a host in settings.writeHosts is never sent while a picture is t
   assert.equal(got[0].status, "captured");
   assert.ok(!log.includes("POST api.localhost /rest/v1/views"), `the listed host's save was dropped at every size (${log.join(", ")})`);
   assert.ok(log.includes("POST api.localhost /auth/v1/token"), "a request named in settings.reads goes through");
+  assert.ok(log.includes("POST other.localhost /rest/v1/notes"), "a host the guard doesn't cover isn't stopped");
+});
+
+test("the app's own Supabase is guarded with no setting: a save to it is never sent, a renewal still is, another host isn't stopped", { timeout: 120000 }, async (t) => {
+  const log = [];
+  const server = createServer((req, res) => {
+    const host = req.headers.host.split(":")[0], url = new URL(req.url, "http://x");
+    if (req.method !== "GET") { log.push(`${req.method} ${host} ${url.pathname}${url.search}`); res.writeHead(200, { "access-control-allow-origin": "*" }); res.end("{}"); return; }
+    if (url.pathname !== "/") { res.writeHead(404, { "content-type": "text/html" }); res.end("<h1>Not found</h1>"); return; }
+    res.setHeader("content-type", "text/html");
+    res.end(`<!doctype html><title>Own</title><h1>Own</h1><script>
+      const send = (host, path) => fetch("http://" + host + ":" + location.port + path, { method: "POST", mode: "no-cors", body: "{}" }).catch(() => {});
+      send("db.localhost", "/rest/v1/visits"); send("db.localhost", "/functions/v1/count"); send("db.localhost", "/auth/v1/token?grant_type=refresh_token"); send("other.localhost", "/rest/v1/notes");
+    </script>`);
+  });
+  await new Promise((done) => server.listen(0, "127.0.0.1", done));
+  t.after(() => server.close());
+  const out = await mkdtemp(join(tmpdir(), "vibegarden-pictures-own-"));
+  t.after(() => rm(out, { recursive: true, force: true }));
+  const got = await takePictures({ baseUrl: `http://127.0.0.1:${server.address().port}`, targets: [{ role: "guest", path: "/", url: "/" }], out, settings: { ownHosts: ["db.localhost"] } });
+  assert.equal(got[0].status, "captured");
+  assert.ok(!log.some((l) => /db\.localhost \/(?:rest|functions)/.test(l)), `its saves were dropped (${log.join(", ")})`);
+  assert.ok(log.includes("POST db.localhost /auth/v1/token?grant_type=refresh_token"), "a renewal goes through, as before: a copy's is dropped by dropRenewals");
   assert.ok(log.includes("POST other.localhost /rest/v1/notes"), "a host the guard doesn't cover isn't stopped");
 });
 

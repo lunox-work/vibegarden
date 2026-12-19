@@ -27,6 +27,12 @@ exports.quietLog = (config, [major, minor] = [0, 0]) => {
 exports.withVibegarden = (config) => async (phase, context) => {
   const given = typeof config === "function" ? await config(phase, context) : await config;
   if (phase !== "phase-development-server" || process.env.VIBEGARDEN_HISTORICAL === "1") return given;
+  // /vibegarden answered before Next routes it (ahead.mjs): first, so the
+  // stand-in's own wrapper goes round it and takes its cookie off first
+  try {
+    const { answerAhead } = await import("./ahead.mjs");
+    answerAhead(async (req, res) => (await import("./next.mjs")).answerNode(req, res));
+  } catch { /* the route still answers, behind the app's middleware */ }
   let quiet = given ?? {};
   try {
     const { prepareNext, nextVersion } = await import("../stand-in-next.mjs");

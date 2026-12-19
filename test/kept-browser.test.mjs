@@ -213,13 +213,13 @@ test("a sign-in check counts a page only where it shows something a visitor wasn
 });
 
 // The host's side of it, with the real check in the kept browser
-async function taking(t, { origin, kept, opensMs, opens = undefined }) {
+async function taking(t, { origin, kept, opensMs, opens = undefined, leaveMs = undefined }) {
   const dir = await mkdtemp(join(tmpdir(), "vibegarden-kept-")), was = process.env.VIBEGARDEN_SESSIONS;
   process.env.VIBEGARDEN_SESSIONS = dir;
   t.after(async () => { if (was === undefined) delete process.env.VIBEGARDEN_SESSIONS; else process.env.VIBEGARDEN_SESSIONS = was; await rm(dir, { recursive: true, force: true }); });
   const roles = [{ name: "guest", kind: "account" }, { name: "member", kind: "account", signin: "none" }];
   const log = createSigninLog(), signedIn = { n: 0 };
-  const take = createTake({ repo: join(dir, "code", "app"), log, opensMs, ...(opens ? { opens } : {}), garden: { graph: { roles }, state: { scan: { roles } }, borrowAim: () => ({ who: "member", paths: ["/never"] }), appAddress: async () => origin, signedIn: async () => { signedIn.n++; }, ...(kept ? { browser: () => kept.get() } : {}) } });
+  const take = createTake({ repo: join(dir, "code", "app"), log, opensMs, ...(opens ? { opens } : {}), ...(leaveMs ? { leaveMs } : {}), garden: { graph: { roles }, state: { scan: { roles } }, borrowAim: () => ({ who: "member", paths: ["/never"] }), appAddress: async () => origin, signedIn: async () => { signedIn.n++; }, ...(kept ? { browser: () => kept.get() } : {}) } });
   const offer = (cookie, body = {}) => take.respond({ method: "POST", action: "take", origin, header: (name) => ({ [TAKE_HEADER]: take.token, "content-type": "application/json", cookie })[name], text: JSON.stringify({ storage: {}, seen: [], ...body }) });
   return { take, offer, log, signedIn, said: () => log.view().tries.map((x) => [x.way, x.state, x.outcome, x.n]) };
 }
@@ -274,6 +274,25 @@ test("the answer goes at the deadline though the check hasn't ended, and every o
   while (calls < 2) await sleep(5);
   end(true);
   assert.deepEqual((await next).body, { ok: true, took: true, who: "member" });
+  assert.equal(a.signedIn.n, 1);
+});
+
+test("a check that never ends holds the next off only a while past its deadline, and what it finds after that goes (F7)", async (t) => {
+  let end = null, calls = 0;
+  const opens = () => { calls++; return new Promise((done) => { end = done; }); };
+  const a = await taking(t, { origin: "http://localhost:5173", opensMs: 100, leaveMs: 200, opens });
+  assert.equal((await a.offer("session=x")).body.retry, true);
+  assert.equal((await a.offer("session=x")).status, 409, "busy while it may still end");
+  await sleep(350);
+  assert.equal(a.take.checking, null, "left behind");
+  const stuck = end;
+  const next = a.offer("session=y");
+  while (calls < 2) await sleep(5);
+  end(true);
+  assert.deepEqual((await next).body, { ok: true, took: true, who: "member" }, "the next is checked");
+  // The one left behind ends at last, with a yes: not kept over the newer
+  stuck(true);
+  await sleep(20);
   assert.equal(a.signedIn.n, 1);
 });
 

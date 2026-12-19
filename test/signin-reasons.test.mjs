@@ -16,7 +16,7 @@ import { createSigninLog, followSaved } from "../src/signin-report.mjs";
 import { REASON_NAMES, REASONS, isReason, reasonFor, reasonFromWords, reasonWords } from "../src/signin-reasons.mjs";
 
 test("the list: every reason the plan names, each with its words, and other for the rest", () => {
-  for (const name of ["in", "renewed", "no-start", "no-install", "timed-out", "needs-dev-server", "no-init", "secret-unknown", "session-not-in-db", "refused-by-server", "sign-in-page", "blank", "not-found", "no-session-here", "ran-out", "signed-out", "control-got-in", "other"]) {
+  for (const name of ["in", "renewed", "still-trying", "no-start", "no-install", "timed-out", "needs-dev-server", "no-init", "secret-unknown", "session-not-in-db", "refused-by-server", "sign-in-page", "blank", "not-found", "no-session-here", "ran-out", "signed-out", "control-got-in", "other"]) {
     assert.ok(isReason(name), `${name} is on the list`);
     assert.ok(reasonWords(name).length > 10, `${name} has words`);
   }
@@ -54,6 +54,12 @@ test("each kind of try the garden makes has its reason", () => {
     [{ state: "no", outcome: "opened none of 4 pages", why: "/a: Sign-in gate; Vibegarden isn't part of the app's dev server, so what that checks can't be answered" }, "needs-dev-server"],
     [{ state: "no", outcome: "opened none of 4 pages", why: "/a: Showed a blank page" }, "blank"],
     [{ state: "no", outcome: "opened none of 4 pages", why: "/a: Went to /sign-in instead" }, "sign-in-page"],
+    [{ state: null, outcome: "trying: opened 3 of 5 pages so far", why: null }, "still-trying"],
+    [{ state: null, outcome: "trying: opened 0 of 2 pages so far", why: "the app's server can answer too, through its dev server" }, "still-trying"],
+    [{ state: null, outcome: "a private copy of the app is running to make it", why: null }, "still-trying"],
+    [{ state: null, outcome: "waiting for the app and its pictures", why: null }, "still-trying"],
+    // What held it back, where why names it, comes first
+    [{ state: null, outcome: "trying: opened 0 of 4 pages so far", why: "Vibegarden isn't part of the app's dev server, so what that checks can't be answered" }, "needs-dev-server"],
     [{ state: "no", outcome: "something nobody wrote down yet", why: "a reason of its own" }, "other"],
   ];
   for (const [t, want] of cases) assert.equal(reasonFor(t), want, `${t.outcome}: ${t.why ?? ""}`);
@@ -136,6 +142,55 @@ test("a copy goes once the browser it came from is signed out, and only then", a
   // A sign-in made in the window is the person's own: never let go so
   Object.assign(member, { borrowed: false });
   assert.equal((await offer("", { ended: true })).body.signedOut, undefined);
+});
+
+// A copy holds no refresh token (F2): one that was due ran out, said so,
+// with no renewal to drop; the newest copy is kept; one offered already due
+// opens no browser and is said to have run out
+test("a copy with no refresh token: due, it ran out and is said so; the newest is kept; one offered already due opens nothing", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "vibegarden-due-")), was = process.env.VIBEGARDEN_SESSIONS;
+  process.env.VIBEGARDEN_SESSIONS = dir;
+  t.after(async () => { if (was === undefined) delete process.env.VIBEGARDEN_SESSIONS; else process.env.VIBEGARDEN_SESSIONS = was; await rm(dir, { recursive: true, force: true }); });
+  // The log: a page it didn't get into once it was due
+  const said = [], follow = followSaved({ say: (...row) => said.push(row), note() {} });
+  const pictures = (entries) => new Map(entries.map((p) => [pictureKey(p.role, p.path), p]));
+  const g = { roles: [role("guest"), role("member", { signin: "out", borrowed: true })], nodes: [] };
+  follow(g, pictures([{ role: "guest", path: "/home", status: "redirected", landed: "/login" }, { role: "member", path: "/home", status: "redirected", landed: "/login", expired: true }]));
+  assert.deepEqual(said[0].slice(0, 4), ["member", "browser", "no", "ran out"]);
+  assert.match(said[0][4], /^its session ran out; /);
+  assert.equal(reasonFor({ state: said[0][2], outcome: said[0][3], why: said[0][4] }), "ran-out");
+  // A page taken once the copy was due is no page got into, whatever it
+  // showed, and is taken again with a newer one
+  const gx = { roles: [role("guest"), role("member")], nodes: [] };
+  signinOf(gx, pictures([{ role: "guest", path: "/home", status: "redirected", landed: "/login" }, { role: "member", path: "/home", status: "captured", expired: true }]), new Set(["member"]), new Set(["member"]));
+  assert.equal(gx.roles[1].signin, "out");
+  assert.equal(notInWith({ status: "captured", expired: true }), true);
+
+  const member = role("member", { signin: "none" }), roles = [role("guest"), member], log = createSigninLog(), repo = join(dir, "code", "app"), opened = [];
+  const take = createTake({ repo, log, opens: async (state) => { opened.push(state); return true; }, garden: { graph: { roles }, state: { scan: { roles } }, borrowAim: () => ({ who: "member", paths: ["/home"] }), appAddress: async () => "http://localhost:5173", signedIn: async () => {} } });
+  const session = (ends, token) => JSON.stringify({ access_token: token, refresh_token: "r3fr3sh", expires_at: Math.floor(ends / 1000), user: { id: "u1" } });
+  const offer = (storage) => take.respond({ method: "POST", action: "take", origin: "http://localhost:5173", header: (name) => ({ [TAKE_HEADER]: take.token, "content-type": "application/json" })[name], text: JSON.stringify({ storage, seen: [] }) });
+  const now = Date.now();
+  // Already due: no browser opened, said ran out, and not again
+  const due = await offer({ "sb-a-auth-token": session(now + 30_000, "t0") });
+  assert.deepEqual(due.body, { ok: true, took: false, who: "member", ranOut: true });
+  assert.equal(opened.length, 0);
+  assert.deepEqual([log.view().tries.at(-1).outcome, log.view().tries.at(-1).reason], ["ran out", "ran-out"]);
+  await offer({ "sb-a-auth-token": session(now + 30_000, "t0") });
+  assert.equal(log.view().tries.length, 1, "said once");
+  // A live one: kept, with no refresh token
+  assert.equal((await offer({ "sb-a-auth-token": session(now + 600_000, "t2") })).body.took, true);
+  Object.assign(member, { signin: "ok", borrowed: true });
+  const saved = JSON.parse((await import("node:fs")).readFileSync(join(dir, "app", "member.json"), "utf8"));
+  assert.doesNotMatch(JSON.stringify(saved), /r3fr3sh/);
+  // An older one after it (another tab, not yet renewed): the newest stays
+  const older = await offer({ "sb-a-auth-token": session(now + 300_000, "t1") });
+  assert.deepEqual(older.body, { ok: true, took: true, who: "member", same: true });
+  assert.equal(opened.length, 1, "nothing opened for it");
+  // A newer one: judged, and kept in its place
+  assert.equal((await offer({ "sb-a-auth-token": session(now + 900_000, "t3") })).body.took, true);
+  assert.equal(opened.length, 2);
+  assert.match((await import("node:fs")).readFileSync(join(dir, "app", "member.json"), "utf8"), /t3/);
 });
 
 test("the sign-in logs' report reads its reasons from the list, and a dev sign-in's have theirs", async () => {

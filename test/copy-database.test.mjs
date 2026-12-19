@@ -3,7 +3,7 @@
 // in it and the sessions their cookies name, read back through a real driver
 import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
-import { mkdir, mkdtemp, readdir, realpath, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
@@ -11,7 +11,7 @@ import pg from "pg";
 import { DEMO_EMAIL, DEMO_ID, demoWho } from "../src/demo/account.mjs";
 import { DEMO_SECRET, furnish, madeUp } from "../src/demo/copy.mjs";
 import { readDemo } from "../src/demo/read.mjs";
-import { databaseOf, databaseWords, makeDatabase, migrationsOf, sessionCookie, sessionStyle, statementsOf } from "../src/demo/database.mjs";
+import { databaseOf, databaseWords, makeDatabase, membershipsOf, migrationsOf, seedOf, sessionCookie, sessionStyle, statementsOf, unprefixed } from "../src/demo/database.mjs";
 import { readShapes } from "../src/demo/shapes.mjs";
 import { appContext, walk } from "../src/routes/files.mjs";
 
@@ -194,4 +194,156 @@ test("a copy whose database can't be made says why, and its address stays where 
   // No migrations, and no Prisma of its own to push with
   assert.match(furnished.database, /prisma push: prisma couldn’t start|prisma push/);
   assert.match(furnished.env.DATABASE_URL, /127\.0\.0\.1:\d+/);
+});
+
+// ---- What a person belongs to (F4) ----
+// Better Auth's organization plugin, as its own migration makes it: a
+// member and a team member join a person to a group, an invitation doesn't
+const ORGANIZATIONS = `CREATE TABLE "user" ("id" text PRIMARY KEY NOT NULL, "name" text NOT NULL, "email" text NOT NULL UNIQUE, "email_verified" boolean DEFAULT false NOT NULL, "role" text, "created_at" timestamp DEFAULT now() NOT NULL, "updated_at" timestamp DEFAULT now() NOT NULL);
+CREATE TABLE "organization" ("id" text PRIMARY KEY NOT NULL, "name" text NOT NULL, "slug" text NOT NULL UNIQUE, "logo" text, "created_at" timestamp NOT NULL, "metadata" text);
+CREATE TABLE "member" ("id" text PRIMARY KEY NOT NULL, "organization_id" text NOT NULL, "user_id" text NOT NULL, "role" text DEFAULT 'member' NOT NULL, "created_at" timestamp NOT NULL);
+CREATE TABLE "team" ("id" text PRIMARY KEY NOT NULL, "name" text NOT NULL, "organization_id" text NOT NULL, "created_at" timestamp NOT NULL);
+CREATE TABLE "team_member" ("id" text PRIMARY KEY NOT NULL, "team_id" text NOT NULL, "user_id" text NOT NULL, "created_at" timestamp);
+CREATE TABLE "invitation" ("id" text PRIMARY KEY NOT NULL, "organization_id" text NOT NULL, "email" text NOT NULL, "role" text, "status" text DEFAULT 'pending' NOT NULL, "expires_at" timestamp NOT NULL, "inviter_id" text NOT NULL);
+CREATE TABLE "session" ("id" text PRIMARY KEY NOT NULL, "expires_at" timestamp NOT NULL, "token" text NOT NULL UNIQUE, "created_at" timestamp NOT NULL, "updated_at" timestamp NOT NULL, "user_id" text NOT NULL, "active_organization_id" text, "active_team_id" text);
+CREATE TABLE "post" ("id" serial PRIMARY KEY, "title" text NOT NULL);
+CREATE TABLE "like" ("user_id" text NOT NULL, "post_id" integer NOT NULL);
+ALTER TABLE "member" ADD CONSTRAINT "member_organization_id_fk" FOREIGN KEY ("organization_id") REFERENCES "organization"("id") ON DELETE cascade;
+ALTER TABLE "member" ADD CONSTRAINT "member_user_id_fk" FOREIGN KEY ("user_id") REFERENCES "user"("id") ON DELETE cascade;
+ALTER TABLE "team" ADD CONSTRAINT "team_organization_id_fk" FOREIGN KEY ("organization_id") REFERENCES "organization"("id");
+ALTER TABLE "team_member" ADD CONSTRAINT "team_member_team_id_fk" FOREIGN KEY ("team_id") REFERENCES "team"("id");
+ALTER TABLE "team_member" ADD CONSTRAINT "team_member_user_id_fk" FOREIGN KEY ("user_id") REFERENCES "user"("id");
+ALTER TABLE "invitation" ADD CONSTRAINT "invitation_organization_id_fk" FOREIGN KEY ("organization_id") REFERENCES "organization"("id");
+ALTER TABLE "invitation" ADD CONSTRAINT "invitation_inviter_id_fk" FOREIGN KEY ("inviter_id") REFERENCES "user"("id");
+ALTER TABLE "session" ADD CONSTRAINT "session_user_id_fk" FOREIGN KEY ("user_id") REFERENCES "user"("id");
+ALTER TABLE "like" ADD CONSTRAINT "like_user_id_fk" FOREIGN KEY ("user_id") REFERENCES "user"("id");
+ALTER TABLE "like" ADD CONSTRAINT "like_post_id_fk" FOREIGN KEY ("post_id") REFERENCES "post"("id");`;
+const drizzleApp = (sql, deps = {}, more = {}) => ({
+  "package.json": pkg({ "better-auth": "1", "drizzle-orm": "0.45", pg: "8", ...deps }),
+  "drizzle.config.ts": 'export default { dialect: "postgresql", schema: "./db/schema.ts" };',
+  "drizzle/meta/_journal.json": { version: "7", dialect: "postgresql", entries: [{ idx: 0, tag: "0000_init" }] },
+  "drizzle/0000_init.sql": sql,
+  ...more,
+});
+
+test("in a copy, each made-up person is a member of one made-up organization and its team, and their session names it, read off the foreign keys", async (t) => {
+  const { dir, ctx } = await appOf(drizzleApp(ORGANIZATIONS));
+  const made = await makeDatabase({ dir, home: join(dir, ".."), ctx, sources: [], shapes: await readShapes(ctx, []), journeys: ["guest", "member", "admin"], env: {}, secret: DEMO_SECRET });
+  t.after(() => made.close());
+  assert.deepEqual(made.groups, ["organization", "team"]);
+  assert.deepEqual(made.said, [], "every row went in");
+  assert.match(databaseWords(made), /with the made-up people members of one organization and one team, sessions for better-auth/);
+  const client = new pg.Client({ connectionString: made.url });
+  await client.connect();
+  t.after(() => client.end());
+  const orgs = (await client.query('select id, name, slug from "organization"')).rows;
+  assert.equal(orgs.length, 1, "one, shared by every made-up person");
+  const members = (await client.query('select m.role, u.email, m.organization_id, m.id from "member" m join "user" u on u.id = m.user_id order by u.email')).rows;
+  assert.deepEqual(members.map((m) => [m.email, m.role, m.organization_id]), [[`admin.${DEMO_EMAIL}`, "admin", orgs[0].id], [DEMO_EMAIL, "member", orgs[0].id]], "each with their own role in it");
+  assert.notEqual(members[0].id, members[1].id, "a membership's own key is its own");
+  const teams = (await client.query('select t.organization_id, count(tm.*)::int as n from "team" t join "team_member" tm on tm.team_id = t.id group by t.organization_id')).rows;
+  assert.deepEqual(teams, [{ organization_id: orgs[0].id, n: 2 }], "a team in that organization, made after it");
+  assert.equal((await client.query('select count(*)::int as n from "invitation"')).rows[0].n, 0, "an invitation joins nobody");
+  assert.equal((await client.query('select count(*)::int as n from "like"')).rows[0].n, 0, "nor does a like: a post is no group");
+  const token = decodeURIComponent(made.cookie({ journey: "member" }).value).split(".")[0];
+  const [session] = (await client.query('select active_organization_id, active_team_id from "session" where token = $1', [token])).rows;
+  assert.equal(session.active_organization_id, orgs[0].id, "the session's organization of the moment");
+  assert.ok(session.active_team_id);
+});
+
+test("a group the database has already is joined, not made again, and a person's own column naming one is filled", async (t) => {
+  const sql = `CREATE TABLE "User" ("id" serial PRIMARY KEY, "email" text NOT NULL UNIQUE, "name" text, "currentWorkspaceId" integer);
+CREATE TABLE "Workspace" ("id" serial PRIMARY KEY, "name" text NOT NULL, "ownerId" integer NOT NULL REFERENCES "User"("id"));
+CREATE TABLE "WorkspaceUser" ("workspaceId" integer NOT NULL REFERENCES "Workspace"("id"), "userId" integer NOT NULL REFERENCES "User"("id"), "role" text NOT NULL, PRIMARY KEY ("workspaceId", "userId"));
+ALTER TABLE "User" ADD CONSTRAINT "User_ws_fk" FOREIGN KEY ("currentWorkspaceId") REFERENCES "Workspace"("id");
+INSERT INTO "User" ("email", "name") VALUES ('first@example.test', 'First');
+INSERT INTO "Workspace" ("name", "ownerId") VALUES ('Already here', 1);`;
+  const { dir, ctx } = await appOf(drizzleApp(sql));
+  const made = await makeDatabase({ dir, home: join(dir, ".."), ctx, sources: [], shapes: await readShapes(ctx, []), journeys: ["guest", "member"], env: {}, secret: DEMO_SECRET });
+  t.after(() => made.close());
+  const client = new pg.Client({ connectionString: made.url });
+  await client.connect();
+  t.after(() => client.end());
+  assert.equal(made.people.get("member").id, 2, "counted after the people it has");
+  assert.deepEqual((await client.query('select "workspaceId", "userId" from "WorkspaceUser"')).rows, [{ workspaceId: 1, userId: 2 }], "the workspace it had");
+  assert.deepEqual((await client.query('select "currentWorkspaceId" from "User" where id = 2')).rows, [{ currentWorkspaceId: 1 }]);
+  assert.equal((await client.query('select count(*)::int as n from "Workspace"')).rows[0].n, 1);
+});
+
+test("a copy's SQLite joins its people to a group the same way, by the foreign keys SQLite keeps", async (t) => {
+  const { dir, ctx } = await appOf({
+    "package.json": pkg({ "better-sqlite3": "11" }),
+    "db/schema.sql": "CREATE TABLE users (id text PRIMARY KEY, email text NOT NULL UNIQUE, name text);\nCREATE TABLE teams (id text PRIMARY KEY, name text NOT NULL);\nCREATE TABLE team_members (id integer PRIMARY KEY AUTOINCREMENT, team_id text NOT NULL REFERENCES teams, user_id text NOT NULL REFERENCES users(id), role text NOT NULL);\nCREATE TABLE projects (id text PRIMARY KEY, name text NOT NULL);\nCREATE TABLE project_stars (user_id text NOT NULL REFERENCES users(id), project_id text NOT NULL REFERENCES projects(id));",
+  });
+  const made = await makeDatabase({ dir, home: join(dir, "private"), ctx, sources: [], shapes: await readShapes(ctx, []), journeys: ["guest", "member"], env: {}, secret: DEMO_SECRET });
+  t.after(() => made.close());
+  assert.deepEqual(made.groups, ["teams"]);
+  const { DatabaseSync } = await import("node:sqlite");
+  const db = new DatabaseSync(made.url, { readOnly: true });
+  t.after(() => db.close());
+  assert.deepEqual(db.prepare("select tm.user_id, t.name is not null as named from team_members tm join teams t on t.id = tm.team_id").all().map((r) => ({ ...r })), [{ user_id: DEMO_ID, named: 1 }]);
+  assert.equal(db.prepare("select count(*) as n from project_stars").get().n, 0, "a star isn't a membership: a project is a group only where the table says member");
+});
+
+test("tables named with a prefix they all share (Drizzle's pgTableCreator) are read by the names after it: the session and the membership go in", async (t) => {
+  const { dir, ctx } = await appOf({
+    "package.json": pkg({ "better-auth": "1", "drizzle-orm": "0.45", "better-sqlite3": "11" }),
+    "drizzle.config.ts": 'export default { dialect: "sqlite", schema: "./src/schema.ts" };',
+    "drizzle/meta/_journal.json": { version: "7", dialect: "sqlite", entries: [{ idx: 0, tag: "0000_init" }] },
+    "drizzle/0000_init.sql": ["CREATE TABLE `acme_user` (`id` text PRIMARY KEY NOT NULL, `name` text NOT NULL, `email` text NOT NULL UNIQUE, `email_verified` integer NOT NULL, `created_at` integer NOT NULL, `updated_at` integer NOT NULL);",
+      "CREATE TABLE `acme_organization` (`id` text PRIMARY KEY NOT NULL, `name` text NOT NULL, `slug` text NOT NULL UNIQUE, `created_at` integer NOT NULL);",
+      "CREATE TABLE `acme_member` (`id` text PRIMARY KEY NOT NULL, `organization_id` text NOT NULL REFERENCES `acme_organization`(`id`), `user_id` text NOT NULL REFERENCES `acme_user`(`id`), `role` text NOT NULL, `created_at` integer NOT NULL);",
+      "CREATE TABLE `acme_session` (`id` text PRIMARY KEY NOT NULL, `expires_at` integer NOT NULL, `token` text NOT NULL UNIQUE, `created_at` integer NOT NULL, `updated_at` integer NOT NULL, `user_id` text NOT NULL REFERENCES `acme_user`(`id`), `active_organization_id` text);"].join("\n--> statement-breakpoint\n"),
+  });
+  const made = await makeDatabase({ dir, home: join(dir, "private"), ctx, sources: [], shapes: await readShapes(ctx, []), journeys: ["guest", "member"], env: {}, secret: DEMO_SECRET });
+  t.after(() => made.close());
+  assert.deepEqual([made.sessions, made.groups], ["better-auth", ["organization"]]);
+  const { DatabaseSync } = await import("node:sqlite");
+  const db = new DatabaseSync(made.url, { readOnly: true });
+  t.after(() => db.close());
+  const [token] = decodeURIComponent(made.cookie({ journey: "member" }).value).split(".");
+  const row = db.prepare("select s.user_id, m.organization_id = s.active_organization_id as same from acme_session s join acme_member m on m.user_id = s.user_id where s.token = ?").get(token);
+  assert.deepEqual({ ...row }, { user_id: DEMO_ID, same: 1 });
+
+  const named = (...names) => unprefixed(names.map((name) => ({ name, columns: [] }))).map((t) => t.base ?? t.name);
+  assert.deepEqual(named("acme_user", "acme_session", "acme_post", "_journal"), ["user", "session", "post", "_journal"]);
+  assert.deepEqual(named("user", "user_settings", "posts", "comments"), ["user", "user_settings", "posts", "comments"], "a prefix needs a table of people after it");
+  assert.deepEqual(named("app_users", "orders", "products", "reviews", "carts"), ["app_users", "orders", "products", "reviews", "carts"], "and at least half the tables");
+});
+
+test("the tables that join a person to a group are known by their foreign keys and names alone", () => {
+  const col = (name, ref = null, more = {}) => ({ name, type: { t: "string", db: "text" }, nullable: false, defaulted: false, ...(ref ? { ref: { table: ref, column: "id" } } : {}), ...more });
+  const users = { name: "users", columns: [col("id", null, { primary: true }), col("email")] };
+  const table = (name, ...columns) => ({ name, columns: [col("id", null, { primary: true, defaulted: true }), ...columns] });
+  const tables = [users, table("organizations", col("name")), table("projects", col("name")), table("organization_members", col("user_id", "users"), col("organization_id", "organizations")),
+    table("project_members", col("member_id", "users"), col("project_id", "projects")), table("project_likes", col("user_id", "users"), col("project_id", "projects")),
+    table("invites", col("inviter_id", "users"), col("organization_id", "organizations")), table("transfers", col("user_id", "users"), col("organization_id", "organizations"), col("approver_id", "users"))];
+  assert.deepEqual(membershipsOf(tables, users).map((m) => [m.table.name, m.group.name]), [["organization_members", "organizations"], ["project_members", "projects"]]);
+});
+
+test("an app's own seed runs in the copy against the copy's database, and its people join what it made; one whose code names a database's address doesn't run", async (t) => {
+  const seedCode = 'import pg from "pg";\nconst c = new pg.Client({ connectionString: process.env.DATABASE_URL });\nawait c.connect();\nawait c.query(`insert into "organization" (id, name, slug, created_at) values (\'org-seeded\', \'Seeded\', \'seeded\', now())`);\nawait c.end();\n';
+  const files = drizzleApp(ORGANIZATIONS, {}, { "scripts-seed.mjs": seedCode });
+  files["package.json"] = { ...files["package.json"], scripts: { dev: "next dev", "db:seed": "node scripts-seed.mjs" } };
+  const { dir, ctx } = await appOf(files);
+  // The app's own packages, as a copy links them
+  await symlink(join(process.cwd(), "node_modules"), join(dir, "node_modules"), "dir");
+  assert.deepEqual(await seedOf(ctx, ["scripts-seed.mjs"]), { command: "node scripts-seed.mjs", from: "its db:seed script" });
+  const made = await makeDatabase({ dir, home: join(dir, ".."), ctx, sources: ["scripts-seed.mjs"], shapes: await readShapes(ctx, []), journeys: ["guest", "member"], env: { PATH: process.env.PATH }, secret: DEMO_SECRET, copy: true, seedMs: 180_000 });
+  t.after(() => made.close());
+  assert.equal(made.seed, "its db:seed script", made.said.join("; "));
+  assert.match(databaseWords(made), /tables from its migrations, rows from its db:seed script/);
+  const client = new pg.Client({ connectionString: made.url });
+  await client.connect();
+  t.after(() => client.end());
+  assert.deepEqual((await client.query('select organization_id from "member"')).rows, [{ organization_id: "org-seeded" }], "the organization its seed made");
+
+  const named = await appOf({ "package.json": { scripts: { seed: "tsx seed.ts" } }, "seed.ts": 'const db = new Pool({ connectionString: "postgresql://me:pw@localhost:5432/mine" });' });
+  assert.match((await seedOf(named.ctx, ["seed.ts"])).none, /names a database’s address/);
+  const fallback = await appOf({ "package.json": { scripts: { "db:seed": "tsx seed.ts" } }, "seed.ts": 'const url = process.env.DATABASE_URL ?? "postgresql://me:pw@localhost:5432/mine";' });
+  assert.equal((await seedOf(fallback.ctx, ["seed.ts"])).command, "tsx seed.ts", "an address only in place of the setting is never used: the copy gives the setting");
+  const docker = await appOf({ "package.json": { scripts: { seed: "docker compose exec db psql -f seed.sql" } } });
+  assert.match((await seedOf(docker.ctx, [])).none, /reaches more than its database/);
+  const prisma = await appOf({ "package.json": { prisma: { seed: "tsx prisma/seed.ts" } } });
+  assert.deepEqual(await seedOf(prisma.ctx, []), { command: "tsx prisma/seed.ts", from: "Prisma’s seed" });
 });
