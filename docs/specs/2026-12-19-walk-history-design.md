@@ -17,6 +17,30 @@ A prototype shows what the same work can cost. It keeps one Vite dev server runn
 
 So neither Vite nor the browser is the slow part. The time goes on how the garden gets a version running and how it orders the work.
 
+## Compared: the fast way, the careful way, and both
+
+The prototype is fast and the garden's capture is careful. Each was run on the 34 changes the garden's last run compared for Visitor (126 pages, 238 page sides over 57 versions and 8 package sets), where the garden's own answer is known: 22 pages "ready" and 104 "same". Every side was taken twice, to see whether a second look at one version gives the same page.
+
+| | the garden at `854e458` | the prototype: a picture once the network is quiet | the same, pictures taken until two in a row match | the prototype's walk with the garden's capture |
+|---|---|---|---|---|
+| time for the 238 sides, four tabs | 1,176 s (with its installs and outlines) | 158 s, and 18 s for 8 server starts | 171 s, and 46 s for 8 starts | 338 s, and 8 s for 8 starts |
+| pages that changed between two looks at one version | — | 72 of 126 | 61 of 126 | 1 of 126 |
+| of the 22 pages that differ, found to differ | 22 | 22 | 21 | 22 |
+| of the 104 pages that are the same, called different | 0 | 54 | 50 | 59 have other HTML and need an outline to say; 45 are the same byte for byte |
+| of the 22 changes that show nothing, cleared with no outline | — | not counted | 1 | 12 |
+| load on the machine | — | 12 | 11–16 | 4–10 |
+
+What this says:
+
+- **The picture can't be trusted, and waiting doesn't mend it.** The app draws sample data anew on every load, so two pictures of one version differ on half its pages. As a first look to pick which pages deserve a careful copy it clears one change in 22, and once it missed a page that does differ. It is not adopted, not even to order the work.
+- **The garden's capture is what makes two versions comparable.** It pins the clock and freezes the page, and its copy of a version is the same from one look to the next. It is kept whole, with its waits.
+- **The speed is in the walk, not in the picture.** The same capture inside the walk took 346 s where the garden took 1,176 s for the same pages: 3.4 times faster, before anything else in this spec. The walk's time does not include the outlines (81 pairs here, about a second each, two at a time beside the walk) or any install (every set was already kept).
+- **The capture is now the largest part.** In the walk a careful side costs about 5.7 s of a tab's time against 2.7 s for the picture. What is left to gain is in running more of them at once and in the "new tab" before each, which is why those two are in "Measure, then decide".
+
+So this spec takes the walk from the prototype (versions in commit order, a server that stays up, a visit that takes every page wanted of a version, one browser) and the capture, the outlines and every rule of evidence from the garden.
+
+The harness for these runs is `out/walk/look.mjs` in this worktree (untracked scratch): `node out/walk/look.mjs <app repo> <folder of kept sets> <the run's debug log>`, with `CAREFUL=1` for the garden's capture and `SETTLE=<ms>` for the matching pictures. It is the model for `--ahead` below.
+
 ## What the time goes on now
 
 Measured with `scripts/bench-compare.mjs` on eight changes (221 s in all), and read from the code. The bench opens changes as a person does, so the first four rows are measured there and the rest are read from the code path comparisons ahead take (`aheadAll` → `aheadOf` → `open` → `takeVersion` in `src/visual-history.mjs`). Measure each on that path before changing it (see [Compare](#compare)).
@@ -84,7 +108,7 @@ When a block is planned, the sets its groups need are installed in the backgroun
 ### 8. What stays as it is
 
 - **Evidence.** Every page is loaded fresh in a context of its own after the switch is seen by the dev server (`?vibegarden-seen`), never patched in place. A version on packages that are only near enough stays `loose` and says "This version’s packages may differ from the ones it ran with." A version that can't be opened says why. Nothing is called the same without both sides copied.
-- **The capture's waits.** Shorter waits were measured and dropped in [faster history](2026-12-19-faster-history-design.md): they copied a loading bar half way. The prototype's shorter wait is not carried over.
+- **The capture, whole.** Shorter waits were measured and dropped in [faster history](2026-12-19-faster-history-design.md), and the prototype's picture was measured and dropped here (see "Compared"). `capture` and `freeze` in `src/change-capture.mjs` are not changed.
 - **Who goes first.** A comparison a person waits for (`answering`) stops the walk between visits. `lanesRest`, `ready()`, `wanted` and `away` are checked between visits as they are between changes now.
 - **What the page is told.** `comparisons` keeps its shape (`settled`, `why`, `whole`, `ahead`, `words`, `rules`, `later`, `asVisitor`). The viewer needs no change. `rulesAhead` stays.
 - **Two copies at most.** The walker uses one and leaves the other for a person. A second walker on another group is in "Measure, then decide".
@@ -117,7 +141,7 @@ The same checks before and after, on the same machine, with the load said (`upti
 | late | 1 | |
 | dev-server starts and restarts | not counted | |
 
-The aim is ten changes in under five minutes from zero on that app with none late, and the same states. Say what was reached, whatever it is.
+The aim, from the run in "Compared": comparing ahead at least three times faster for the same changes (the 34 above in under 7 minutes with their outlines, where they took 19.6), ten changes worth opening in under 8 minutes from zero on that app, none late, and the same states. Say what was reached, whatever it is.
 
 4. **The suites the repo asks for** after changes to the scan, graph or pictures: the app suite, and the lab grown from zero with its timings ([development](../development.md#tests)).
 
@@ -145,7 +169,8 @@ In `test/visual-history.test.mjs`, `test/change-index.test.mjs` and `test/change
 
 ## Not in this
 
-- Shorter capture waits, a cheaper look before a full copy, or a page context shared by several pages.
+- Shorter capture waits or a page context shared by several pages.
+- A quick picture before the careful copy, to pick or order pages. Measured and dropped: see "Compared".
 - A walk for an app that isn't Vite, or for a demo login that needs a copy of its own. Those go through `aheadOf` as now.
 - Comparisons a person opens (`open`), beyond being given the walk's results.
 - Starting the dev server without its package manager where the script isn't Vite alone.
