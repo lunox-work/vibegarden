@@ -1,6 +1,6 @@
 // Start one version of the app from a detached worktree. The browser only
 // sees its loopback port, and the worktree is removed after the HTML is taken.
-import { execFile, execFileSync } from "node:child_process";
+import { execFile, execFileSync, spawn } from "node:child_process";
 import { connect } from "node:net";
 import { rmSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, stat, symlink, writeFile } from "node:fs/promises";
@@ -38,12 +38,44 @@ function inTurn(repo, work) {
   turns.set(repo, next.catch(() => {}));
   return next;
 }
+// Repositories whose git refuses worktrees: a builder's sandbox (Lovable's
+// git allows staging and committing alone, and reading). A version's files
+// are written out of the history there instead (git archive), into the
+// garden's own folder: nothing in the repository changes either way
+const noWorktrees = new Set();
+const REFUSED = /not allowed|is not a git command|unknown subcommand/i;
+export function exportTree(repo, copy, rev, paths = []) {
+  return mkdir(copy, { recursive: true }).then(() => new Promise((done, fail) => {
+    const archive = spawn("git", ["-C", repo, "archive", "--format=tar", rev, ...(paths.length ? ["--", ...paths] : [])], { stdio: ["ignore", "pipe", "pipe"] });
+    const tar = spawn("tar", ["-x", "-f", "-", "-C", copy], { stdio: ["pipe", "ignore", "pipe"] });
+    let said = "", ended = 0, failed = null;
+    for (const child of [archive, tar]) {
+      child.stderr.on("data", (chunk) => { said = (said + chunk).slice(-2000); });
+      child.on("error", (error) => { failed ??= error; });
+      child.on("close", (code) => {
+        if (code && !failed) failed = new Error(said.trim().split("\n")[0] || `exited with ${code}`);
+        if (++ended === 2) (failed ? fail(failed) : done());
+      });
+    }
+    archive.stdout.pipe(tar.stdin);
+    tar.stdin.on("error", () => {});
+  }));
+}
+// A copy git made (a worktree has its .git file), or one written out
+const isWorktree = (copy) => stat(join(copy, ".git")).then(() => true, () => false);
 async function addWorktree(repo, copy, rev) {
+  if (noWorktrees.has(repo)) return exportTree(repo, copy, rev);
   // Forced: a lane's folder is used again, and git may still have it listed
   for (let left = 3; ; left--) {
     try { return await inTurn(repo, () => git(repo, "worktree", "add", "--force", "--detach", copy, rev)); } catch (error) {
-      const there = await git(repo, "cat-file", "-e", `${rev}^{commit}`).then(() => true, () => false);
-      if (!there || left <= 1) throw error;
+      const there = await git(repo, "rev-parse", "--verify", "--quiet", `${rev}^{commit}`).then(() => true, () => false);
+      if (!there) throw error;
+      // Refused, or failing however often it is tried: written out instead
+      if (REFUSED.test(`${error?.stderr ?? ""} ${error?.message ?? ""}`) || left <= 1) {
+        if (REFUSED.test(`${error?.stderr ?? ""} ${error?.message ?? ""}`)) noWorktrees.add(repo);
+        await rm(copy, { recursive: true, force: true });
+        return exportTree(repo, copy, rev);
+      }
       await rm(copy, { recursive: true, force: true });
       await delay(100);
     }
@@ -592,6 +624,18 @@ export function createWarmCopies({ repo, app = null, out, packages = null, lanes
   // a file that changes is built again under every query it was asked with
   const served = (lane, paths) => Promise.all(paths.map((path) => fetch(new URL(`${path}?vibegarden-seen`, lane.url), { signal: AbortSignal.timeout(5000) })
     .then(async (r) => (r.ok ? await r.text() : null), () => null)));
+  // A copy written out, switched to another version: the files that differ
+  // written anew from it, those it doesn't have removed
+  async function rewrite(copy, rev, changed) {
+    const has = new Set();
+    for (let i = 0; i < changed.length; i += 200) {
+      const { stdout } = await git(repo, "ls-tree", "-r", "-z", "--name-only", rev, "--", ...changed.slice(i, i + 200));
+      for (const path of stdout.split("\0")) if (path) has.add(path);
+    }
+    for (const path of changed) if (!has.has(path)) await rm(join(copy, ...path.split("/")), { force: true });
+    const present = [...has];
+    for (let i = 0; i < present.length; i += 200) await exportTree(repo, copy, rev, present.slice(i, i + 200));
+  }
   async function switchTo(lane, version, signal, row, first) {
     const files = version.files ?? {};
     if (lane.rev === version.rev && JSON.stringify(lane.files) === JSON.stringify(files)) return;
@@ -603,9 +647,11 @@ export function createWarmCopies({ repo, app = null, out, packages = null, lanes
     // Its source files, at the paths the dev server serves them from
     const paths = restart ? [] : changed.filter((path) => path.startsWith(prefix) && SERVED.test(path) && !path.slice(prefix.length).startsWith("public/")).map((path) => `/${path.slice(prefix.length)}`);
     const was = await served(lane, paths);
-    await git(lane.copy, "checkout", "--force", "--quiet", "--detach", version.rev);
-    // What an earlier version's saved files left behind; the links stay
-    await git(lane.copy, "clean", "-fdq", "-e", "node_modules", "-e", ".env*").catch(() => {});
+    if (await isWorktree(lane.copy)) {
+      await git(lane.copy, "checkout", "--force", "--quiet", "--detach", version.rev);
+      // What an earlier version's saved files left behind; the links stay
+      await git(lane.copy, "clean", "-fdq", "-e", "node_modules", "-e", ".env*").catch(() => {});
+    } else await rewrite(lane.copy, version.rev, changed);
     await overlay(lane.copy, files, join(out, "changes"));
     [lane.rev, lane.files] = [version.rev, files];
     if (restart) {

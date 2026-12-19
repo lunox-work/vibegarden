@@ -235,3 +235,28 @@ test("a copy's packages come from the node_modules the app resolves from, even a
   const bare = await tempFolder(t, "modules-none", { "package.json": "{}" });
   assert.equal(await nearestModules(bare), join(bare, "node_modules"), "none anywhere: its own place, where nothing is found");
 });
+
+test("where git refuses worktrees, as a builder's sandbox does, versions are written out of the history and the repository is left as it was", async (t) => {
+  if (process.platform === "win32") return;
+  const real = execFileSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).trim();
+  const shim = await tempFolder(t, "git-shim", {
+    git: `#!/bin/sh\ncase " $* " in *" worktree "*|*" checkout "*|*" clean "*|*" cat-file -e "*) echo "error: this git command is not allowed. Only stage and commit your work" >&2; exit 1;; esac\nexec "${real}" "$@"\n`,
+  });
+  await chmod(join(shim, "git"), 0o755);
+  await withEnv({ PATH: `${shim}:${process.env.PATH}` }, async () => {
+    const { warm, commit, open, first, repo, out } = await viteApp(t);
+    const second = await commit({ "page.txt": "two", "src/main.js": "two", "gone.txt": "here" }, "Two");
+    const third = await commit({ "page.txt": "three" }, "Three");
+    execFileSync(real, ["-C", repo, "rm", "-q", "gone.txt"]);
+    execFileSync(real, ["-C", repo, "-c", "user.name=T", "-c", "user.email=t@example.test", "-c", "commit.gpgsign=false", "commit", "-qm", "Four"]);
+    assert.equal(await open(first), "one");
+    assert.equal(await open(second), "two");
+    assert.equal(await open(second, "/gone.txt"), "here");
+    assert.equal(await open(third), "three", "switched in place: the files that differ written anew");
+    assert.equal(await open(first), "one", "and back, the file the first version never had taken away");
+    assert.equal(await open(first, "/gone.txt"), "", "not found");
+    assert.equal(execFileSync(real, ["-C", repo, "worktree", "list"], { encoding: "utf8" }).trim().split("\n").length, 1, "git was never asked for a worktree it keeps");
+    await warm.close();
+    assert.deepEqual(await readdir(join(out, "worktrees")), []);
+  });
+});
