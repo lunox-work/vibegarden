@@ -12,6 +12,11 @@
 //        [--reason ran-out]          only the apps whose last record has this reason
 //   signin [id…]                     tier 2, on apps whose sign-in has a stand-in;
 //                                    takes --cell and --reason too
+//        [--hold 3h]                 in place of its six tries, one sign-in held
+//                                    that long (test/corpus/hold.mjs): tokens that
+//                                    run out every few minutes, the person's page
+//                                    open and closed, the garden started again,
+//                                    a sign-out and in; "users stayed in N of M"
 //   report [run] [--against <run>]   the report of a run (the newest by default),
 //        [--check] [--accept]        beside the score (test/corpus/score.json):
 //                                    --check fails a run that falls short of it,
@@ -41,12 +46,16 @@ import { appOutcome, readGarden, readSigninLog, runFailures, STOPPED_REASON } fr
 import { compare, reasonOf, reportText, summarise } from "../test/corpus/report.mjs";
 import { cellArg, checkScore, readScore, writeScore } from "../test/corpus/score.mjs";
 import { signinApp, standInFor } from "../test/corpus/signin.mjs";
+import { holdApp, parseDuration } from "../test/corpus/hold.mjs";
 
 const HERE = fileURLToPath(new URL("..", import.meta.url));
 const ROOT = resolve(process.env.VIBEGARDEN_CORPUS_OUT ?? join(HERE, "out", "corpus"));
 const argv = process.argv.slice(2), verb = argv.shift();
 const { opt, flag } = options(argv);
-const ids = argv.filter((a, i) => !a.startsWith("--") && !(i > 0 && /^--(?:jobs|against|deadline|cell|reason)$/.test(argv[i - 1])));
+const ids = argv.filter((a, i) => !a.startsWith("--") && !(i > 0 && /^--(?:jobs|against|deadline|cell|reason|hold)$/.test(argv[i - 1])));
+// --hold 3h: tier 2's long hold, for that long
+const holdMs = opt("--hold") ? parseDuration(opt("--hold")) : null;
+if (opt("--hold") && !holdMs) throw new Error(`--hold takes a duration, as 3h, 10m or 1h30m, not ${opt("--hold")}`);
 // --cell next:authjs,vite:supabase and --reason ran-out: a run of some apps alone
 const cells = opt("--cell") ? opt("--cell").split(",").map((c) => { const cell = cellArg(c.trim()); if (!cell) throw new Error(`--cell takes stack:library, as next:authjs, not ${c}`); return cell; }) : null;
 const reasonWanted = opt("--reason");
@@ -199,7 +208,7 @@ async function installAndOpen(entry, { first, t, record, dir, appDir, relaxed },
         const sent = { writes: written.length, written: written.slice(0, 20), demoToken: heard.filter((h) => h.demo).length, elsewhere: [...view.elsewhere].sort() };
         // The garden's own words about what it tried and what stopped it
         const notes = (last.log ?? []).filter((l) => l.level !== "info" || /demo login|copy|stand-in|sign-in/i.test(l.text)).slice(-12).map((l) => `${l.level}: ${l.text}`.slice(0, 300));
-        return { ...state, controls, sent, tries, notes, stopped: served?.stopped?.() ?? null };
+        return { ...state, controls, sent, tries, ...(tier2?.hold ? { hold: tier2.hold } : {}), notes, stopped: served?.stopped?.() ?? null };
       },
     });
     Object.assign(record, got.more);
@@ -246,7 +255,7 @@ async function runTier(tier) {
     const browser = sharedBrowser();
     try {
       await pool(apps, Number(opt("--jobs", "2")), async (entry) => {
-        const record = await openOne(entry, { browser, deadlineMs: Number(opt("--deadline", tier === 2 ? "300" : "180")) * 1000, all: flag("--all") || ids.length > 0 || !!cells || !!reasonWanted, tier, signin: tier === 2 ? signinApp : null, init: !flag("--no-init") });
+        const record = await openOne(entry, { browser, deadlineMs: Number(opt("--deadline", tier === 2 ? "300" : "180")) * 1000, all: flag("--all") || ids.length > 0 || !!cells || !!reasonWanted, tier, signin: tier === 2 ? (holdMs ? (args) => holdApp({ ...args, holdMs, say: (text) => say(`${entry.id}: ${text}`) }) : signinApp) : null, init: !flag("--no-init") });
         if (!record) return;
         await keep(run, record);
         if (flag("--lean")) await dropPackages(entry.id);
@@ -324,7 +333,7 @@ async function find(library) {
   say("\nNothing was added: pick and pin by hand into the list.");
 }
 
-const USAGE = "npm run corpus -- read|open|signin [id…] [--cell stack:library] [--reason <reason>] | report [run] [--against <run>] [--check] [--accept] | find <library>";
+const USAGE = "npm run corpus -- read|open|signin [id…] [--cell stack:library] [--reason <reason>] [--hold 3h] | report [run] [--against <run>] [--check] [--accept] | find <library>";
 try {
   if (verb === "read") process.exitCode = await runTier(0) ? 1 : 0;
   else if (verb === "open") process.exitCode = await runTier(1) ? 1 : 0;

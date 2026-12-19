@@ -1,7 +1,8 @@
 // Tier 2's Supabase: a local server that answers as its sign-in service
 // would, so an app's own library holds a session it believes, for a made-up
 // person on nobody's account. Sign up and sign in by password, the user, a
-// refresh, a sign-out; access tokens signed with a made-up secret (HS256),
+// refresh (in the same session, each refresh token once, with Supabase's
+// reuse interval and detection), a sign-out; access tokens signed with a made-up secret (HS256),
 // as short-lived as asked; rows as a demo login's (answerSupabase in
 // src/demo/supabase.mjs) for a signed-in request, none for a visitor. Every
 // write but a sign-in is refused, and what it heard is kept.
@@ -30,6 +31,8 @@ export function verify(token, { secret = STAND_IN_SECRET, now = Date.now() } = {
   if (claims.exp && claims.exp * 1000 <= now) return { claims: null, why: "expired" };
   return { claims, why: null };
 }
+// Supabase's refresh token reuse interval, in seconds
+const REUSE_S = 10;
 const idOf = (email) => { const h = createHash("sha1").update(`corpus:${email}`).digest("hex"); return `${h.slice(0, 8)}-${h.slice(8, 12)}-4${h.slice(13, 16)}-8${h.slice(17, 20)}-${h.slice(20, 32)}`; };
 const AT = "2026-01-01T00:00:00.000Z";
 
@@ -38,10 +41,13 @@ export async function supabaseStandIn({ people = [], ttl = 3600, shapes = null, 
   const sessions = new Map(), refreshes = new Map(), heard = [];
   const state = { ttl };
   const userOf = (u) => ({ id: u.id, aud: "authenticated", role: "authenticated", email: u.email, email_confirmed_at: AT, confirmed_at: AT, last_sign_in_at: AT, app_metadata: { provider: "email", providers: ["email"], role: u.role ?? null }, user_metadata: { full_name: u.name ?? u.email.split("@")[0], role: u.role ?? null }, identities: [], created_at: AT, updated_at: AT, is_anonymous: false });
-  const open = (u) => {
-    const iat = Math.floor(now() / 1000), sid = randomUUID(), refresh = randomUUID().replaceAll("-", "");
-    sessions.set(sid, { email: u.email, live: true });
-    refreshes.set(refresh, sid);
+  // A sign-in opens a session; a refresh goes on in the same one, as
+  // Supabase's does, so an access token given before it still reads until
+  // it runs out
+  const open = (u, sid = randomUUID()) => {
+    const iat = Math.floor(now() / 1000), refresh = randomUUID().replaceAll("-", "");
+    if (!sessions.has(sid)) sessions.set(sid, { email: u.email, live: true });
+    refreshes.set(refresh, { sid, used: null });
     const access = sign({ sub: u.id, email: u.email, role: "authenticated", aud: "authenticated", iat, exp: iat + state.ttl, session_id: sid, user_role: u.role ?? null, app_metadata: { role: u.role ?? null } });
     return { access_token: access, refresh_token: refresh, token_type: "bearer", expires_in: state.ttl, expires_at: iat + state.ttl, user: userOf(u) };
   };
@@ -49,7 +55,7 @@ export async function supabaseStandIn({ people = [], ttl = 3600, shapes = null, 
   // Who a request's bearer token is, or why not
   const bearer = (headers) => {
     const token = /^Bearer (.+)$/i.exec(headers.authorization ?? "")?.[1];
-    const { claims, why } = verify(token);
+    const { claims, why } = verify(token, { now: now() });
     if (!claims) return { user: null, why };
     if (claims.role !== "authenticated") return { user: null, why: "anon" };
     if (!sessions.get(claims.session_id)?.live) return { user: null, why: "session_not_found" };
@@ -69,11 +75,16 @@ export async function supabaseStandIn({ people = [], ttl = 3600, shapes = null, 
         return u && u.password === body.password ? { status: 200, body: open(u) } : err(400, "invalid_credentials", "Invalid login credentials");
       }
       if (grant === "refresh_token") {
-        const sid = refreshes.get(String(body.refresh_token ?? ""));
-        if (!sid || !sessions.get(sid)?.live) return err(400, "refresh_token_not_found", "Invalid Refresh Token: Refresh Token Not Found");
-        refreshes.delete(String(body.refresh_token));
-        sessions.get(sid).live = false;
-        return { status: 200, body: open(users.get(sessions.get(sid).email)) };
+        // Each refresh token once. Used again within REUSE_S it renews as
+        // Supabase's reuse interval lets it; later, the whole session ends,
+        // as Supabase's reuse detection ends it: what the app's server
+        // renewing a copy of the person's token did to the person's own
+        const token = refreshes.get(String(body.refresh_token ?? ""));
+        const session = token && sessions.get(token.sid);
+        if (!session?.live) return err(400, "refresh_token_not_found", "Invalid Refresh Token: Refresh Token Not Found");
+        if (token.used !== null && now() - token.used > REUSE_S * 1000) { session.live = false; return err(400, "refresh_token_already_used", "Invalid Refresh Token: Already Used"); }
+        token.used ??= now();
+        return { status: 200, body: open(users.get(session.email), token.sid) };
       }
       return err(400, "unsupported_grant_type", "Unsupported grant type");
     }
