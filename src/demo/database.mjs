@@ -248,12 +248,15 @@ const USER_REF = /^(?:user_?id|owner_?id|profile_?id|member_?id|account_?id|auth
 const EMAIL = /^e_?mail(?:_?address)?$/i;
 // An account is a person only where it has their address: Auth.js's and
 // Better Auth's are a provider's link to one
-const isPeople = (t) => PEOPLE.test(t.name) && (/^accounts?$/i.test(t.name) ? t.columns.some((c) => EMAIL.test(c.name)) : t.columns.some((c) => EMAIL.test(c.name) || /^(?:name|user_?name|full_?name|display_?name|role)$/i.test(c.name) || USER_REF.test(c.name)));
+// A table's name without the prefix every table of the app's has
+// (Drizzle's pgTableCreator: app_user, app_session), set by unprefixed
+const nameOf = (t) => t.base ?? t.name;
+const isPeople = (t) => PEOPLE.test(nameOf(t)) && (/^accounts?$/i.test(nameOf(t)) ? t.columns.some((c) => EMAIL.test(c.name)) : t.columns.some((c) => EMAIL.test(c.name) || /^(?:name|user_?name|full_?name|display_?name|role)$/i.test(c.name) || USER_REF.test(c.name)));
 // The column a table's rows are found by for a person
 const refOf = (t) => t.columns.find((c) => USER_REF.test(c.name) && c.unique) ?? null;
 
 // The table of people the others refer to a person by
-const peopleTable = (tables) => tables.find((t) => /^(?:users?|app_?users?)$/i.test(t.name)) ?? tables.find(isPeople) ?? null;
+const peopleTable = (tables) => tables.find((t) => /^(?:users?|app_?users?)$/i.test(nameOf(t))) ?? tables.find(isPeople) ?? null;
 const keyOf = (table) => table?.columns.find((c) => c.primary) ?? table?.columns.find((c) => c.name === "id") ?? null;
 
 // Who each journey is in the database: { journey → { id, email, token } }.
@@ -275,7 +278,7 @@ export function peopleOf(whos, tables, start = 0) {
 // up by its name and type where it must have one, else left to the database
 function valueOf(column, { who, me, person, shapes, table, first, users }) {
   const key = snake(column.name);
-  if (column.primary && (users || (column.name === "id" && PEOPLE.test(table.name) && !refOf(table)))) return me.id;
+  if (column.primary && (users || (column.name === "id" && PEOPLE.test(nameOf(table)) && !refOf(table)))) return me.id;
   if (USER_REF.test(column.name) && (!users || /^user_?id$/i.test(column.name))) return me.id;
   if (EMAIL.test(column.name)) return me.email;
   const told = [column.name, camel(column.name), key].map((n) => person[n]).find((v) => v !== undefined && v !== null);
@@ -298,6 +301,15 @@ function personRow(table, ctx) {
   }
   return row;
 }
+// Where at least half the tables share a prefix that a table of people
+// has before its own name (app_user), each is read without it
+export function unprefixed(tables) {
+  const prefixes = new Set(tables.map((t) => /^([a-z][a-z0-9]*_)/i.exec(t.name)?.[1]).filter(Boolean));
+  const prefix = [...prefixes].find((p) => tables.some((t) => new RegExp(`^${p}users?$`, "i").test(t.name)) && tables.filter((t) => t.name.startsWith(p)).length * 2 >= tables.length);
+  if (prefix) for (const t of tables) if (t.name.startsWith(prefix) && t.name.length > prefix.length) t.base = t.name.slice(prefix.length);
+  return tables;
+}
+
 // ---- What a person belongs to ----
 // An organisation, team or workspace: what an app sends a signed-in person
 // to make first (/onboarding) where they belong to none
@@ -309,7 +321,7 @@ const MEMBERSHIP = /(?:^|_)(?:members?|memberships?|users?|collaborators?|partic
 // A session's or a person's group of the moment: activeOrganizationId
 const ACTIVE = /^(?:active|current|selected|default|last)_(\w+?)_id$/;
 const singular = (name) => snake(name).replace(/ies$/, "y").replace(/(?:ss|ch|sh|x)es$/, (m) => m.slice(0, -2)).replace(/s$/, "");
-const isGroup = (group, by = null) => GROUP.test(snake(group.name)) || (!!by && LOOSE_GROUP.test(snake(group.name)) && MEMBERSHIP.test(snake(by.name)));
+const isGroup = (group, by = null) => GROUP.test(snake(nameOf(group))) || (!!by && LOOSE_GROUP.test(snake(nameOf(group))) && MEMBERSHIP.test(snake(nameOf(by))));
 
 // The tables that join a person to one row of a group, by their foreign
 // keys alone: one to the people's table in a column named for a person, one
@@ -318,12 +330,12 @@ export function membershipsOf(tables, people = peopleTable(tables)) {
   if (!people) return [];
   const out = [];
   for (const table of tables) {
-    if (table === people || SESSIONS.test(table.name)) continue;
+    if (table === people || SESSIONS.test(nameOf(table))) continue;
     const refs = table.columns.filter((c) => c.ref);
     const mine = refs.filter((c) => c.ref.table === people.name && USER_REF.test(c.name)), others = refs.filter((c) => c.ref.table !== people.name && c.ref.table !== table.name);
     if (mine.length !== 1 || others.length !== 1) continue;
     const group = tables.find((t) => t.name === others[0].ref.table);
-    if (!group || SESSIONS.test(group.name) || !isGroup(group, table)) continue;
+    if (!group || SESSIONS.test(nameOf(group)) || !isGroup(group, table)) continue;
     if (refs.some((c) => c !== mine[0] && c !== others[0] && !c.nullable && !c.defaulted)) continue;
     out.push({ table, mine: mine[0], column: others[0], group });
   }
@@ -373,7 +385,7 @@ function sessionRow(table, { me, style, joined = new Map() }) {
     const key = snake(column.name), active = ACTIVE.exec(key)?.[1];
     let value;
     // The group they were made a member of, where the session names one
-    const group = [...joined.keys()].find((name) => column.ref?.table === name || (active && singular(name) === active));
+    const group = [...joined.keys()].find((g) => column.ref?.table === g.name || (active && singular(nameOf(g)) === active));
     if (group) value = joined.get(group);
     else if (/^(?:session_?token|token)$/.test(key)) value = me.token;
     else if (column.primary || key === "id") value = style === "lucia" || !table.columns.some((c) => /^(?:session_?token|token)$/.test(snake(c.name))) ? me.token : column.type.t === "number" ? undefined : demoId(`session ${me.token}`);
@@ -412,7 +424,7 @@ export function sessionCookie(style, token, secret) {
 // lists what didn't go in and groups names those the people were made
 // members of
 export async function furnishRows(driver, { whos, shapes, style }) {
-  const tables = await driver.tables(), said = [], users = peopleTable(tables), id = keyOf(users);
+  const tables = unprefixed(await driver.tables()), said = [], users = peopleTable(tables), id = keyOf(users);
   // After the people it has already, where it counts them (an app's seed)
   const start = id?.type.t === "number" ? Number(await driver.most?.(users, id.name).catch(() => 0) ?? 0) || 0 : 0;
   const people = peopleOf(whos, tables, start);
@@ -432,14 +444,14 @@ export async function furnishRows(driver, { whos, shapes, style }) {
   };
   // People first, then what refers to them, each tried again once where it
   // needed another table's row
-  const theirs = tables.filter((t) => !SESSIONS.test(t.name) && !joining.has(t) && (isPeople(t) || refOf(t)));
+  const theirs = tables.filter((t) => !SESSIONS.test(nameOf(t)) && !joining.has(t) && (isPeople(t) || refOf(t)));
   const order = theirs.sort((a, b) => Number(!/^(?:users?|app_?users?)$/i.test(a.name)) - Number(!/^(?:users?|app_?users?)$/i.test(b.name)) || (a.name < b.name ? -1 : 1));
   let left = order.flatMap((table) => whos.map((who) => ({ table, who })));
   for (let round = 0; left.length && round < 3; round++) {
     const again = [];
     for (const { table, who } of left) {
       const me = people.get(who.journey), person = { ...demoPerson(who, shapes), id: me.id, email: me.email };
-      const users = table === order[0] && /^(?:users?|app_?users?)$/i.test(table.name);
+      const users = table === order[0] && /^(?:users?|app_?users?)$/i.test(nameOf(table));
       try { await driver.insert(table, await theirGroups(table, personRow(table, { who, me, person, shapes, table, first: who.journey === first, users }))); rows++; } catch (error) { again.push({ table, who, error }); }
     }
     if (again.length === left.length) { for (const { table, error } of again) said.push(`${table.name}: ${String(error.message).split("\n")[0]}`); break; }
@@ -459,23 +471,23 @@ export async function furnishRows(driver, { whos, shapes, style }) {
       row[m.column.name] = value;
       // Its own key is its own, not the person's
       if (key && key !== m.mine && key !== m.column) { if (key.defaulted) delete row[key.name]; else row[key.name] = key.type.t === "number" ? most + i + 1 : demoId(`${m.table.name} ${who.journey}`); }
-      try { await driver.insert(m.table, row); rows++; joined.set(m.group.name, value); } catch (error) { said.push(`${m.table.name}: ${String(error.message).split("\n")[0]}`); }
+      try { await driver.insert(m.table, row); rows++; joined.set(m.group, value); } catch (error) { said.push(`${m.table.name}: ${String(error.message).split("\n")[0]}`); }
     }
   }
   // A person's own column naming a group of the moment (currentTeamId)
   if (users) for (const column of users.columns.filter((c) => c.nullable && c.ref && c.ref.table !== users.name)) {
     const group = tables.find((t) => t.name === column.ref.table);
-    if (!group || !isGroup(group) || (memberships.some((m) => m.group === group) && !joined.has(group.name))) continue;
+    if (!group || !isGroup(group) || (memberships.some((m) => m.group === group) && !joined.has(group))) continue;
     const value = await groups.make(group);
     if (value === null) continue;
     for (const who of whos) await driver.update(users, { [column.name]: value }, { [keyOf(users).name]: people.get(who.journey).id }).catch((error) => said.push(`${users.name}: ${String(error.message).split("\n")[0]}`));
-    joined.set(group.name, value);
+    joined.set(group, value);
   }
-  const session = style && tables.find((t) => SESSIONS.test(t.name) && t.columns.some((c) => USER_REF.test(c.name)));
+  const session = style && tables.find((t) => SESSIONS.test(nameOf(t)) && t.columns.some((c) => USER_REF.test(c.name)));
   if (session) for (const who of whos) {
     try { await driver.insert(session, sessionRow(session, { me: people.get(who.journey), style, joined })); sessions++; } catch (error) { said.push(`${session.name}: ${String(error.message).split("\n")[0]}`); }
   }
-  return { people, rows, sessions: sessions ? style : null, groups: [...joined.keys()], said: [...new Set(said)] };
+  return { people, rows, sessions: sessions ? style : null, groups: [...joined.keys()].map(nameOf), said: [...new Set(said)] };
 }
 
 // Runs the migrations, each whole and else statement by statement: what

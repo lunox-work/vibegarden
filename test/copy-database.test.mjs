@@ -11,7 +11,7 @@ import pg from "pg";
 import { DEMO_EMAIL, DEMO_ID, demoWho } from "../src/demo/account.mjs";
 import { DEMO_SECRET, furnish, madeUp } from "../src/demo/copy.mjs";
 import { readDemo } from "../src/demo/read.mjs";
-import { databaseOf, databaseWords, makeDatabase, membershipsOf, migrationsOf, seedOf, sessionCookie, sessionStyle, statementsOf } from "../src/demo/database.mjs";
+import { databaseOf, databaseWords, makeDatabase, membershipsOf, migrationsOf, seedOf, sessionCookie, sessionStyle, statementsOf, unprefixed } from "../src/demo/database.mjs";
 import { readShapes } from "../src/demo/shapes.mjs";
 import { appContext, walk } from "../src/routes/files.mjs";
 
@@ -283,6 +283,32 @@ test("a copy's SQLite joins its people to a group the same way, by the foreign k
   t.after(() => db.close());
   assert.deepEqual(db.prepare("select tm.user_id, t.name is not null as named from team_members tm join teams t on t.id = tm.team_id").all().map((r) => ({ ...r })), [{ user_id: DEMO_ID, named: 1 }]);
   assert.equal(db.prepare("select count(*) as n from project_stars").get().n, 0, "a star isn't a membership: a project is a group only where the table says member");
+});
+
+test("tables named with a prefix they all share (Drizzle's pgTableCreator) are read by the names after it: the session and the membership go in", async (t) => {
+  const { dir, ctx } = await appOf({
+    "package.json": pkg({ "better-auth": "1", "drizzle-orm": "0.45", "better-sqlite3": "11" }),
+    "drizzle.config.ts": 'export default { dialect: "sqlite", schema: "./src/schema.ts" };',
+    "drizzle/meta/_journal.json": { version: "7", dialect: "sqlite", entries: [{ idx: 0, tag: "0000_init" }] },
+    "drizzle/0000_init.sql": ["CREATE TABLE `acme_user` (`id` text PRIMARY KEY NOT NULL, `name` text NOT NULL, `email` text NOT NULL UNIQUE, `email_verified` integer NOT NULL, `created_at` integer NOT NULL, `updated_at` integer NOT NULL);",
+      "CREATE TABLE `acme_organization` (`id` text PRIMARY KEY NOT NULL, `name` text NOT NULL, `slug` text NOT NULL UNIQUE, `created_at` integer NOT NULL);",
+      "CREATE TABLE `acme_member` (`id` text PRIMARY KEY NOT NULL, `organization_id` text NOT NULL REFERENCES `acme_organization`(`id`), `user_id` text NOT NULL REFERENCES `acme_user`(`id`), `role` text NOT NULL, `created_at` integer NOT NULL);",
+      "CREATE TABLE `acme_session` (`id` text PRIMARY KEY NOT NULL, `expires_at` integer NOT NULL, `token` text NOT NULL UNIQUE, `created_at` integer NOT NULL, `updated_at` integer NOT NULL, `user_id` text NOT NULL REFERENCES `acme_user`(`id`), `active_organization_id` text);"].join("\n--> statement-breakpoint\n"),
+  });
+  const made = await makeDatabase({ dir, home: join(dir, "private"), ctx, sources: [], shapes: await readShapes(ctx, []), journeys: ["guest", "member"], env: {}, secret: DEMO_SECRET });
+  t.after(() => made.close());
+  assert.deepEqual([made.sessions, made.groups], ["better-auth", ["organization"]]);
+  const { DatabaseSync } = await import("node:sqlite");
+  const db = new DatabaseSync(made.url, { readOnly: true });
+  t.after(() => db.close());
+  const [token] = decodeURIComponent(made.cookie({ journey: "member" }).value).split(".");
+  const row = db.prepare("select s.user_id, m.organization_id = s.active_organization_id as same from acme_session s join acme_member m on m.user_id = s.user_id where s.token = ?").get(token);
+  assert.deepEqual({ ...row }, { user_id: DEMO_ID, same: 1 });
+
+  const named = (...names) => unprefixed(names.map((name) => ({ name, columns: [] }))).map((t) => t.base ?? t.name);
+  assert.deepEqual(named("acme_user", "acme_session", "acme_post", "_journal"), ["user", "session", "post", "_journal"]);
+  assert.deepEqual(named("user", "user_settings", "posts", "comments"), ["user", "user_settings", "posts", "comments"], "a prefix needs a table of people after it");
+  assert.deepEqual(named("app_users", "orders", "products", "reviews", "carts"), ["app_users", "orders", "products", "reviews", "carts"], "and at least half the tables");
 });
 
 test("the tables that join a person to a group are known by their foreign keys and names alone", () => {
