@@ -2,6 +2,7 @@
 // small parent whose input closes then, and the whole group goes
 import { spawn } from "node:child_process";
 import { constants, setPriority } from "node:os";
+import { nodeBinary } from "./util.mjs";
 
 const KEEPER = `const { spawn } = require("node:child_process");
 const end = () => { try { process.kill(-process.pid, "SIGKILL"); } catch { process.exit(1); } };
@@ -12,7 +13,7 @@ spawn(command, args, { stdio: ["ignore", "inherit", "inherit"] }).on("exit", (co
 // quiet: behind everything else the machine is doing. heard: whether what it
 // says is read (child.stdout, child.stderr). exited: its exit code, or null
 export function keptProcess(command, args, { cwd, env, quiet = false, heard = false }) {
-  const child = spawn(process.execPath, ["-e", KEEPER, command, ...args], {
+  const child = spawn(nodeBinary(), ["-e", KEEPER, command, ...args], {
     cwd, env, detached: process.platform !== "win32", stdio: ["pipe", ...(heard ? ["pipe", "pipe"] : ["ignore", "ignore"])],
   });
   const exited = new Promise((done) => { child.once("exit", (code) => done({ code })); child.once("error", () => done({ code: null })); });

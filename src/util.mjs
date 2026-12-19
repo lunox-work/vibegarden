@@ -15,6 +15,10 @@ export function isLocalUrl(url) {
 export const firstLine = (error) => String(error?.message ?? error).split("\n")[0];
 
 export const stderr = (line) => process.stderr.write(`${line}\n`);
+// The Node that runs a script: this process's own where it is Node (or Bun),
+// else the `node` on PATH. A builder's dev server can run Vite inside a
+// program of its own (Lovable's `oj`), whose path takes no `-e` or script
+export const nodeBinary = (execPath = process.execPath) => (/^(?:node|nodejs|bun)(?:\d[\d.]*)?(?:\.exe)?$/i.test(basename(execPath)) ? execPath : "node");
 
 // Whether a file or folder is there
 export const exists = (path) => stat(path).then(() => true, () => false);
