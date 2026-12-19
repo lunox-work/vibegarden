@@ -30,7 +30,7 @@
 import { mkdir, readFile, readdir, rename, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { contextOptions, launchBrowser } from "./browser.mjs";
-import { DEV_ERROR, OTHER_DOOR, SESSION_WAIT_MS, STOPPED, asksSignin, failureOf, look, notFoundProbe, shownAnywhere, snapshot, stillWaiting, stoppedOn, watchAnswers, watchQuiet } from "./screen.mjs";
+import { DEV_ERROR, OTHER_DOOR, SESSION_WAIT_MS, STOPPED, asksSignin, errorPageItself, failureOf, look, notFoundProbe, shownAnywhere, snapshot, stillWaiting, stoppedOn, watchAnswers, watchQuiet } from "./screen.mjs";
 import { routeResolver } from "./graph.mjs";
 import { recordElements } from "./elements.mjs";
 import { dropRenewals, guardWrites } from "./guard.mjs";
@@ -39,7 +39,7 @@ import { NO_LAST_WAYS, probeWays } from "./signin-ways.mjs";
 import { roleLabel } from "./journeys.mjs";
 import { everyView, linkViews, pageNodes, pagesOf } from "./pages.mjs";
 import { stateAt } from "./signin.mjs";
-import { SIGNIN_PATH, elsewhere } from "./signin-words.mjs";
+import { ERROR_PAGE, SIGNIN_PATH, elsewhere } from "./signin-words.mjs";
 import { firstLine, hasFile, shortHash, timeOf } from "./util.mjs";
 import { NO_LOG } from "./work-log.mjs";
 
@@ -502,7 +502,7 @@ export const keptFrom = (pictures) => [...(pictures?.values() ?? [])].filter((p)
 // it comes last, after every page a visitor was stopped at or sent from.
 // Spec: docs/specs/2026-12-14-fewer-clicks-design.md,
 // docs/specs/2026-12-18-sign-in-that-holds-design.md (F6)
-export const ERROR_PAGE = /(?:^|\/)(?:40[13]|error|unauthori[sz]ed|forbidden|denied|access-denied|not-?authori[sz]ed|no-?access)(?:\/|$)/i;
+export { ERROR_PAGE };
 export function borrowAim(graph, pictures, who = null) {
   const accounts = (graph?.roles ?? []).filter((r) => r.kind !== "context" && r.name !== "guest");
   const first = accounts[0], role = who ? accounts.find((r) => r.name === who) : first;
@@ -762,7 +762,11 @@ export async function takePictures({ baseUrl, targets, out, root = null, setting
     // visitor couldn't (opensWith in src/signin.mjs)
     const redirected = async (s) => {
       const away = elsewhere(s.url, baseUrl);
-      const signin = away?.signin || s.gate || await page.locator("input[type=password]:visible").count().then((n) => n > 0, () => false);
+      // Sent to a page named for an error that asks to sign in (/401): that
+      // page is the same for everyone, but being sent there says this one
+      // stopped a visitor (F6)
+      const signin = away?.signin || s.gate || await page.locator("input[type=password]:visible").count().then((n) => n > 0, () => false)
+        || (!away && errorPageItself(s, s.path) && stoppedOn(s, await look(page, s), target.path) === STOPPED.signin);
       return { role, path: target.path, status: "redirected", landed: away?.at ?? s.path, ...(signin ? { signin: true } : {}), screen: s.key, at };
     };
     const gate = (s) => ({ role, path: target.path, status: "gate", screen: s.key, at });
@@ -794,7 +798,7 @@ export async function takePictures({ baseUrl, targets, out, root = null, setting
       if (elsewhere(s.url, baseUrl)) return await redirected(s);
       const failed = failureOf(s, answered.get(s.path), await probed(notFound));
       if (failed) return { role, path: target.path, status: "failed", reason: failed, ...opened, ...(/^Answered HTTP 5/.test(failed) || failed === DEV_ERROR ? { retry: true } : {}), at };
-      if (s.gate) return gate(s);
+      if (s.gate && !errorPageItself(s, target.path)) return gate(s);
       if (routeFor(s.path) !== target.path) return await redirected(s);
       shot = fileFor(role, target.path, "desktop");
       row.phase("taking the picture");
@@ -898,7 +902,7 @@ export async function takePictures({ baseUrl, targets, out, root = null, setting
       // retry: it may pass (as a picture's), so it never takes the place of
       // what an earlier try saw there
       if (failed) return none(failed, /^Answered HTTP 5/.test(failed) || failed === DEV_ERROR ? { retry: true } : {});
-      if (s.gate) return none("Sign-in gate");
+      if (s.gate && !errorPageItself(s, target.path)) return none("Sign-in gate");
       if (sent) return sentTo(s);
       const no = refusals(role);
       let screen = await look(page, s, no);

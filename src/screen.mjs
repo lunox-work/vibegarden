@@ -1,6 +1,6 @@
 // What a browser's screen showed, and whether it counts as its page opened.
 // A sign-in gate, the app's own not-found screen and an HTTP error never do
-import { SIGNIN_PATH, asksForSignin } from "./signin-words.mjs";
+import { ERROR_PAGE, SIGNIN_PATH, asksForSignin } from "./signin-words.mjs";
 import { shortHash } from "./util.mjs";
 import { NO_ROW } from "./work-log.mjs";
 
@@ -230,7 +230,13 @@ export const SESSION_WAIT_MS = 6000;
 // that says to sign in, at an address that isn't a door of its own), the
 // app saying this user may not open it, or the account held up
 export const STOPPED = { signin: "asked to sign in on the page", refused: "said this user may not open it", held: "said this account is on hold" };
+// A page named for an error, opened at its own address (a route's own, or
+// the address a route with a parameter was opened at): what it says is the
+// page itself, the same to everyone, never a gate in front of another. A
+// visitor sent there from another page is still stopped at that one (F6)
+export const errorPageItself = (s, path) => ERROR_PAGE.test(path) || (path.includes(":") && ERROR_PAGE.test(s?.path ?? ""));
 export function stoppedOn(s, screen, path) {
+  if (errorPageItself(s, path) && !screen.passwords) return null;
   const door = SIGNIN_PATH.test(path) || OTHER_DOOR.test(path);
   if (s.gate || asksSignin(screen, path) || (screen.prompted && !door)) return STOPPED.signin;
   if (screen.refused) return STOPPED.refused;

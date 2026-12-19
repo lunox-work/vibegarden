@@ -24,6 +24,9 @@ const SAYS_LITTLE = 240;
 // text: all the page shows; own: the same without its header, footer and
 // menus; path: where it stands, since a sign-in page asking for a sign-in
 // is the page itself, and so is a sign-up page offering a provider
+// A page named for an error (/401, /unauthorized, /errors/forbidden): it
+// says the same to everyone, signed in or not (F6)
+export const ERROR_PAGE = /(?:^|\/)(?:40[13]|error|unauthori[sz]ed|forbidden|denied|access-denied|not-?authori[sz]ed|no-?access)(?:\/|$)/i;
 export const asksForSignin = ({ text = "", own = text, path = "/" }) => !SIGNIN_PATH.test(path) && own.length <= SAYS_LITTLE && ((!SIGNUP_PATH.test(path) && SIGN_IN_GATE.test(text)) || SIGN_IN_ASKED.test(own));
 
 const LOOPBACK = new Set(["localhost", "127.0.0.1", "[::1]"]);
