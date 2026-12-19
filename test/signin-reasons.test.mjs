@@ -16,7 +16,7 @@ import { createSigninLog, followSaved } from "../src/signin-report.mjs";
 import { REASON_NAMES, REASONS, isReason, reasonFor, reasonFromWords, reasonWords } from "../src/signin-reasons.mjs";
 
 test("the list: every reason the plan names, each with its words, and other for the rest", () => {
-  for (const name of ["in", "renewed", "no-start", "no-install", "timed-out", "needs-dev-server", "no-init", "secret-unknown", "session-not-in-db", "refused-by-server", "sign-in-page", "blank", "not-found", "no-session-here", "ran-out", "signed-out", "control-got-in", "other"]) {
+  for (const name of ["in", "renewed", "still-trying", "no-start", "no-install", "timed-out", "needs-dev-server", "no-init", "secret-unknown", "session-not-in-db", "refused-by-server", "sign-in-page", "blank", "not-found", "no-session-here", "ran-out", "signed-out", "control-got-in", "other"]) {
     assert.ok(isReason(name), `${name} is on the list`);
     assert.ok(reasonWords(name).length > 10, `${name} has words`);
   }
@@ -54,6 +54,12 @@ test("each kind of try the garden makes has its reason", () => {
     [{ state: "no", outcome: "opened none of 4 pages", why: "/a: Sign-in gate; Vibegarden isn't part of the app's dev server, so what that checks can't be answered" }, "needs-dev-server"],
     [{ state: "no", outcome: "opened none of 4 pages", why: "/a: Showed a blank page" }, "blank"],
     [{ state: "no", outcome: "opened none of 4 pages", why: "/a: Went to /sign-in instead" }, "sign-in-page"],
+    [{ state: null, outcome: "trying: opened 3 of 5 pages so far", why: null }, "still-trying"],
+    [{ state: null, outcome: "trying: opened 0 of 2 pages so far", why: "the app's server can answer too, through its dev server" }, "still-trying"],
+    [{ state: null, outcome: "a private copy of the app is running to make it", why: null }, "still-trying"],
+    [{ state: null, outcome: "waiting for the app and its pictures", why: null }, "still-trying"],
+    // What held it back, where why names it, comes first
+    [{ state: null, outcome: "trying: opened 0 of 4 pages so far", why: "Vibegarden isn't part of the app's dev server, so what that checks can't be answered" }, "needs-dev-server"],
     [{ state: "no", outcome: "something nobody wrote down yet", why: "a reason of its own" }, "other"],
   ];
   for (const [t, want] of cases) assert.equal(reasonFor(t), want, `${t.outcome}: ${t.why ?? ""}`);
