@@ -280,3 +280,38 @@ test("the app's own router on the garden's address loads the page whole, once, s
   await page.waitForFunction(() => document.title.includes("Vibegarden"), null, { timeout: 5000 });
   assert.equal(new URL(page.url()).pathname, "/vibegarden");
 });
+
+test("a TanStack app whose HTML a builder's own server writes gets the bubble from its root route, once, and its router's move to the garden's address opens the garden", async (t) => {
+  // As Lovable's oj serves one: no line in the HTML and no client of Vite's,
+  // but the plugin's transform run on the app's modules
+  const { createServer } = await import("node:http");
+  const { readFile } = await import("node:fs/promises");
+  const script = await readFile(new URL("../src/viewer/bubble.js", import.meta.url), "utf8");
+  const route = (options) => vibegarden(options).transform.handler('const createRootRoute = (o) => o;\nexport const Route = createRootRoute({});\ndocument.getElementById("root").textContent = "the app";\n', "/app/src/routes/__root.tsx");
+  const made = route({ preview: true }).code;
+  const server = createServer((req, res) => {
+    const send = (type, body) => { res.writeHead(200, { "content-type": type, "cache-control": "no-store" }); res.end(body); };
+    if (req.url === "/vibegarden/bubble.js") return send("text/javascript", script);
+    if (req.url === "/vibegarden/status.json") return send("application/json", JSON.stringify({ pages: 3 }));
+    if (req.url === "/root.js") return send("text/javascript", made);
+    if (req.url.startsWith("/vibegarden")) return send("text/html", "<!doctype html><title>app · Vibegarden</title>");
+    send("text/html", '<!doctype html><body><div id="root"></div><script type="module" src="/root.js"></script><script type="module" src="/root.js?again"></script></body>');
+  });
+  await new Promise((done) => server.listen(0, "127.0.0.1", done));
+  t.after(() => server.close());
+  const base = `http://localhost:${server.address().port}`;
+  const browser = await launchBrowser();
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  const errors = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  await page.addInitScript(() => localStorage.setItem("vibegarden:bubble", "show"));
+  await page.goto(base + "/");
+  await page.locator("vibegarden-bubble .b").waitFor({ timeout: 5000 });
+  assert.equal(await page.locator('script[src$="/vibegarden/bubble.js"]').count(), 1);
+  await page.evaluate(() => history.pushState({}, "", "/vibegarden"));
+  await page.waitForFunction(() => document.title.includes("Vibegarden"), null, { timeout: 5000 });
+  assert.deepEqual(errors, []);
+
+  assert.equal(route({ preview: true, bubble: false }), null, "bubble: false leaves the route alone");
+});
