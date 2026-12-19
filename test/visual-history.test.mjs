@@ -85,6 +85,22 @@ document.body.innerHTML = '<h1 data-line="' + ${JSON.stringify(more)}.length + '
   assert.deepEqual(api.comparisons.pages, { c: { guest: { "/": "same", "/orders": "ready" } } });
 });
 
+test("a page that scrolls inside a shell the height of the window is compared whole: a change at its foot is outlined, and one nothing shows is the same, never unsure", async (t) => {
+  // The window's height, and a box in it that scrolls: as an admin layout does
+  const page = (foot, attr) => `document.body.style.margin = "0";
+document.body.innerHTML = '<div style="height:100vh;display:flex"><nav style="width:200px">Menu</nav><main ${attr} style="flex:1;overflow-y:auto"><h1>Same</h1><div style="height:3000px"></div><p>${foot}</p></main></div>';`;
+  const { open } = await site(t, { "src/main.js": page("Old foot", 'data-a="1"') }, { "src/main.js": page("New foot", 'data-a="2"') });
+  const orders = await open("/orders", "guest");
+  assert.equal(orders.alike, undefined);
+  assert.ok(orders.after.height > 3000, "pictured to its foot");
+  assert.ok(!orders.after.cut);
+  assert.ok(orders.boxes.length && orders.boxes.every((b) => b.y > 800), "outlined below the first screen");
+  const same = await site(t, { "src/main.js": page("Foot", 'data-a="1"') }, { "src/main.js": page("Foot", 'data-a="2"') });
+  const home = await same.open("/", "guest");
+  assert.notEqual(home.before.html, home.after.html);
+  assert.equal(home.alike, "same");
+});
+
 test("a list read through POST is compared once settings.reads lets it through, and until then isn't said to be the same", async (t) => {
   const { createServer } = await import("node:http"), asked = [];
   const backend = createServer((req, res) => {

@@ -163,6 +163,40 @@ test("a window with too few changes to show goes further back, newest first, unt
   assert.equal(api.comparisons.planned, undefined, "nothing left on its way");
 });
 
+test("in a block of the window, what may show something is compared first, and a change to tests or tooling alone is never started", async (t) => {
+  const { repo, entry } = await site(t, { "src/main.js": main("Old", false) }, { "src/main.js": main("New", false) });
+  const page = { byPage: { "/": [] }, files: [{ path: "src/main.js", added: 1, removed: 1 }] };
+  const chore = { ...entry, ...page, id: "chore", subject: "chore: tidy imports" };
+  const fix = { ...entry, ...page, id: "fix", subject: "fix: the total" };
+  const feat = { ...entry, ...page, id: "feat", subject: "feat: price badge" };
+  const tests = { ...entry, byPage: { "/": [] }, id: "tests", subject: "add tests", files: [{ path: "src/__tests__/main.test.js", added: 9, removed: 0 }, { path: "knip.config.ts", added: 1, removed: 0 }] };
+  const changes = [chore, tests, fix, feat];
+  const seen = [];
+  const api = createVisualHistory({ repo, out: await tempFolder(t, "likely", {}), history: async () => ({ changes }), push: () => { for (const id of Object.keys(api.comparisons.pages)) if (!seen.includes(id)) seen.push(id); } });
+  t.after(() => api.close());
+  await api.prefetch({ graph: { roles: [{ name: "guest" }], nodes: pagesFor("guest", "/") }, changes, role: "guest", full: true });
+  assert.deepEqual(seen, ["feat", "fix", "chore"]);
+  assert.equal(api.comparisons.prefetch?.tests, undefined, "no version started");
+  assert.equal(api.comparisons.planned, undefined);
+});
+
+test("a journey that opens pages as a visitor does is compared as Visitor: only its own pages ahead, and as itself once it has a sign-in", async (t) => {
+  const { repo, entry } = await site(t, { "src/main.js": main("Old", false) }, { "src/main.js": main("New", false) });
+  const change = { ...entry, byPage: { "/": [], "/account": [] } };
+  const member = { name: "member", kind: "account", signin: "none", demo: { state: "stuck" } };
+  const graph = (more) => ({ roles: [{ name: "guest", kind: "account" }, { ...member, ...more }], nodes: [...pagesFor("guest", "/"), ...pagesFor("member", "/", "/account")] });
+  const api = createVisualHistory({ repo, out: await tempFolder(t, "as-visitor", {}), history: async () => ({ changes: [change] }) });
+  t.after(() => api.close());
+  await api.prefetch({ graph: graph(), changes: [change], role: "guest", roles: ["guest", "member"], full: true });
+  assert.deepEqual(api.comparisons.asVisitor, ["member"]);
+  assert.deepEqual(Object.keys(api.comparisons.pages.c.guest), ["/"]);
+  assert.deepEqual(Object.keys(api.comparisons.pages.c.member), ["/account"], "Visitor's page once, as Visitor");
+  // A sign-in saved: Member is compared as itself
+  await api.prefetch({ graph: graph({ signin: "saved" }), changes: [change], role: "guest", roles: ["guest", "member"], full: true });
+  assert.equal(api.comparisons.asVisitor, undefined);
+  assert.deepEqual(Object.keys(api.comparisons.pages.c.member).sort(), ["/", "/account"]);
+});
+
 test("every journey is compared beforehand; a signed-in one runs in a copy of the app only once the person asked a copy for it, and is looked at again then", async (t) => {
   const { repo, entry } = await site(t, { "src/main.js": main("Old", false) }, { "src/main.js": main("New", false) });
   const out = await tempFolder(t, "ahead-signed-in", {});
@@ -288,7 +322,7 @@ test("the newest change is compared once Visitor’s pictures are in; the others
 // A dev server that never opens, and says each time it was started
 const stuck = (log) => `#!/usr/bin/env node\nrequire("node:fs").appendFileSync(${JSON.stringify(log)}, "start\\n");\nsetInterval(() => {}, 1000);\n`;
 
-test("a version that never opens ends at the deadline, before and on demand: said so with Try again, nothing left running, not tried again by itself, and the changes after it are left for when they are opened", async (t) => {
+test("a version that never opens ends at the deadline, before and on demand: said so with Try again, nothing left running, not tried again by itself, and the changes after it are left out of the list", async (t) => {
   const log = join(await tempFolder(t, "stuck", {}), "log");
   await writeFile(log, "");
   const work = createWorkLog();
@@ -308,8 +342,8 @@ test("a version that never opens ends at the deadline, before and on demand: sai
   await api.prefetch({ graph, changes: [entry, { ...entry, id: "d1" }, { ...entry, id: "d2" }, { ...entry, id: "d3" }], role: "guest", full: true });
   assert.equal(LATE_RUN, 3);
   assert.ok(Date.now() - asked < 45000, "it ended");
-  assert.deepEqual(api.comparisons, { going: false, pages: {}, why: {}, asOpened: true, prefetch: { c: late, d1: late, d2: late }, words: {}, rules: {} }, "no state, and a page is compared as it is opened");
-  assert.equal(work.view().status, "Three changes in a row took too long to compare, so the garden stopped. Any other is compared when it is opened.");
+  assert.deepEqual(api.comparisons, { going: false, pages: {}, why: {}, prefetch: { c: late, d1: late, d2: late }, words: {}, rules: {} }, "no state, and nothing on its way: the list shows none of them");
+  assert.equal(work.view().status, "Three changes in a row took too long to compare, so the garden stopped comparing ahead. Reading the list further back starts it again.");
   assert.deepEqual(await left(), []);
   const begun = await starts();
   assert.ok(begun <= LATE_RUN, "one version at a time");

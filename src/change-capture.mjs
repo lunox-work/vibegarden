@@ -283,8 +283,20 @@ async function freeze(page, address, at, { as = null, dir = null, away = () => n
   if (shown === "error") throw new Error("This version showed an error from the dev server.");
   // It may have needed someone signed in to draw anything
   if (shown === "blank") throw stop("This version showed a blank page.", { signin: as === "demo" || as === "visitor" });
+  // A page that scrolls inside a shell the size of the window (an admin
+  // layout's main box) is let out to its full height, that box and the boxes
+  // around it, so all of it is in the picture as a page that scrolls itself
+  // is. Both sides alike: what differs is still the change
+  await page.evaluate(() => {
+    const shells = [...document.querySelectorAll("body *")].filter((e) => e.scrollHeight > e.clientHeight + 8 && e.clientHeight > innerHeight / 2 && e.clientWidth > innerWidth / 3 && /auto|scroll/.test(getComputedStyle(e).overflowY));
+    for (const shell of shells) {
+      for (let at = shell; at && at !== document.documentElement; at = at.parentElement) {
+        for (const [name, value] of [["height", "auto"], ["max-height", "none"], ["overflow-y", "visible"]]) at.style.setProperty(name, value, "important");
+      }
+    }
+  });
   // How far down it goes, and whether some of it is out of the picture: past
-  // TALLEST, or scrolled inside a shell the size of the window
+  // TALLEST, or scrolled inside a shell that wouldn't let out
   const { tall, inner } = await page.evaluate(() => ({
     tall: document.documentElement.scrollHeight,
     inner: [...document.querySelectorAll("body, body *")].some((e) => e.scrollHeight > e.clientHeight + 8 && e.clientHeight > innerHeight / 2 && e.clientWidth > innerWidth / 3 && /auto|scroll/.test(getComputedStyle(e).overflowY) && e !== document.scrollingElement),

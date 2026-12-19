@@ -1,6 +1,7 @@
 # Only what has loaded, again
 
 Status: built 18 December 2026 (unreleased). It brings back what [only what has loaded](2026-12-16-loaded-only-design.md) did for Changes, which [a garden that grows in the open](2026-12-18-incremental-garden-design.md) had taken out, and keeps the rest of that work: the tree first, the newest changes read off git at once.
+Since then (19 December 2026, later): the likeliest to show something are compared first in each block of 20, a change only to tests, docs or tooling is never started, a journey that opens pages as a visitor does is compared as Visitor, every change that is in is listed with the newest three on their way in grey, and three late in a row no longer make every page a button ([faster to ten](2026-12-19-faster-to-ten-design.md)).
 Since then (19 December 2026): where the window has fewer than ten changes with something to show, the host compares the next twenty older ones, and again, back to 200 changes looked at (`SHOWN`, `FURTHER`, `further` in `src/visual-history.mjs`): an app whose newest commits were dependency bumps had an empty list. And a change left for its packages in the first round is compared in the round with installs, where it had stayed "left" for good: the first round counted its pages as tried.
 
 ## Why

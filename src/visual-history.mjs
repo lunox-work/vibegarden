@@ -108,6 +108,36 @@ const userOf = (graph, role) => {
   const r = (graph?.roles ?? []).find((x) => x.name === role);
   return r?.kind === "context" ? String(r.user ?? "member").toLowerCase() : role;
 };
+// Files nothing on a page is drawn from: tests, docs at the root or under
+// docs/, the settings of lint, formatting, CI and the editor. A change of
+// these alone has nothing to show, and no version of it is started
+const UNDRAWN = [
+  /(^|\/)(__tests__|__mocks__|tests?|e2e|cypress|playwright)\//, /\.(test|spec|stories)\.[cm]?[jt]sx?$/, /^([^/]+|docs\/.+)\.md$/i,
+  /(^|\/)\.(github|husky|vscode|changeset|storybook)\//, /(^|\/)\.(eslintrc|eslintignore|prettierrc|prettierignore|editorconfig|gitignore|gitattributes|npmrc|nvmrc|node-version|tool-versions)/,
+  /(^|\/)(eslint|prettier|knip|commitlint|lint-staged|vitest|jest|playwright|cypress|renovate|stylelint|cspell)\.config\.[cm]?[jt]s$/, /(^|\/)(knip|renovate|cspell|commitlint)\.jsonc?$/,
+  /(^|\/)(LICENSE|CHANGELOG|CODEOWNERS|CONTRIBUTING|SECURITY)(\.[a-z]+)?$/i,
+];
+export const undrawn = (entry) => !!entry?.files?.length && entry.files.every((f) => UNDRAWN.some((pattern) => pattern.test(f.path)));
+// How likely a change is to show something, for the order it is compared in
+// within a block of the window: 0 a prompt, a subject that says it changed
+// how something looks, or a style sheet; 2 one that says it is upkeep; 1 the rest
+const LIKELY = /\b(feat|feature|style|styles|ui|ux|layout|design|redesign|theme)\b/i, UPKEEP = /\b(chore|refactor|test|tests|docs?|lint|format|formatting|prettier|ci|build|deps|types?)\b/i;
+const STYLED = /\.(css|scss|sass|less|styl|pcss)$/i;
+export function likelihood(entry) {
+  const words = entry?.subject ?? entry?.label ?? "";
+  if (entry?.kind === "prompt" || LIKELY.test(words) || (entry?.files ?? []).some((f) => STYLED.test(f.path))) return 0;
+  return UPKEEP.test(words) ? 2 : 1;
+}
+// A journey whose user has no saved sign-in and whose demo login doesn't get
+// in opens every page as a visitor does (pictures.mjs: needsSignin,
+// role.demo): what Visitor sees of a page Visitor has is what it sees, so
+// that page is compared once, as Visitor
+export function likeVisitor(graph, role) {
+  const who = userOf(graph, role);
+  if (!who || !(graph?.roles ?? []).some((r) => r.name === "guest")) return false;
+  const user = (graph?.roles ?? []).find((r) => r.name === who) ?? (graph?.roles ?? []).find((r) => r.name === role);
+  return (user?.signin === "none" || user?.signin === "out") && user?.demo?.state !== "ready";
+}
 // The side of a page that isn't in that version, by what the change did to it
 const ABSENT = { new: { reason: "Didn’t exist yet", absent: true }, gone: { reason: "No longer a page", absent: true } };
 // The clock a change's pages are opened with: the first of its month. One for
@@ -218,6 +248,8 @@ export function createVisualHistory({ copiesAhead = () => null, history, soFar =
   // container's as { name, text }, once, at: journey → path → which of them }.
   // rules: change → its rules, each with the pages it is on
   let settled = {}, why = {}, whole = {}, ahead = {}, words = {}, rules = {}, saidText = "";
+  // The journeys compared as Visitor on the pages Visitor has (likeVisitor)
+  let asVisitor = [];
 
   const signinOf = async (who) => {
     const held = who && await signin(who).catch(() => null);
@@ -634,7 +666,7 @@ export function createVisualHistory({ copiesAhead = () => null, history, soFar =
   // Every open page hears of it, once
   let going = false;
   function say() {
-    const text = JSON.stringify([going, [...planned], elsewhere || byHand || !!slow, settled, why, whole, ahead, words, rules]);
+    const text = JSON.stringify([going, [...planned], elsewhere || byHand || !!slow, settled, why, whole, ahead, words, rules, asVisitor]);
     if (text === saidText) return;
     saidText = text;
     push();
@@ -671,7 +703,8 @@ export function createVisualHistory({ copiesAhead = () => null, history, soFar =
   // nothing was left to do
   async function aheadOf(entry, role, graph, { has, inJourney, installs = false }) {
     const own = new AbortController(), stop = AbortSignal.any([signal, own.signal]);
-    const timer = setTimeout(() => own.abort(), compareMs), began = Date.now(), name = changeName(entry) || entry.id;
+    // Installing a version's packages is part of it: twice the time then
+    const timer = setTimeout(() => own.abort(), installs ? compareMs * 2 : compareMs), began = Date.now(), name = changeName(entry) || entry.id;
     let outcome = null, pages = 0;
     try {
       const versions = await versionsOf(entry.recipe), [between, ruled] = await Promise.all([pagesOf.between(versions, signal), rulesOf.between(entry, versions)]);
@@ -819,10 +852,14 @@ export function createVisualHistory({ copiesAhead = () => null, history, soFar =
     if (!first) return;
     const pages = everyView(graph), every = new Set(pages.map((n) => n.path));
     const accounts = new Set(all.filter((r) => r.kind !== "context").map((r) => r.name));
+    // One that opens pages as a visitor does: only those Visitor doesn't have
+    const visitor = new Set(pages.filter((n) => n.role === "guest").map((n) => n.path));
+    const alike = new Set(roles.filter((role) => role !== "guest" && likeVisitor(graph, role)));
+    asVisitor = [...alike].sort();
     const journey = (role) => {
-      const has = new Set(pages.filter((n) => n.role === role).map((n) => n.path));
+      const has = new Set(pages.filter((n) => n.role === role && !(alike.has(role) && visitor.has(n.path))).map((n) => n.path));
       // One no longer in the app was in the journeys its address says (graph.mjs)
-      const inJourney = (path) => (every.has(path) ? has.has(path) : !areaOf(path) || !accounts.has(areaOf(path)) || role === areaOf(path));
+      const inJourney = (path) => (every.has(path) ? has.has(path) : alike.has(role) ? role === areaOf(path) : !areaOf(path) || !accounts.has(areaOf(path)) || role === areaOf(path));
       return { has, inJourney };
     };
     // Not the whole history: only a commit's recipe is to be trusted
@@ -830,7 +867,7 @@ export function createVisualHistory({ copiesAhead = () => null, history, soFar =
     const listed = new Map((changes ?? []).map((entry) => [entry.id, entry]));
     // What a journey has looked at, and how: a signed-in one looks again once
     // a copy is asked for it, or a journey joins the tree
-    const doneKey = (id, role) => `${id} ${role}${userOf(graph, role) && copyAhead(graph, role) ? " copy" : ""}`;
+    const doneKey = (id, role) => `${id} ${role}${userOf(graph, role) && copyAhead(graph, role) ? " copy" : ""}${alike.has(role) ? " as visitor" : ""}`;
     // A change the others have looked at is looked at again for a journey
     // that hasn't yet, or not with a copy it now has
     for (const id of windowOf(changes)) {
@@ -838,15 +875,21 @@ export function createVisualHistory({ copiesAhead = () => null, history, soFar =
       finished.delete(id);
       planned.add(id);
     }
-    const picked = [];
+    const picked = [], place = new Map(windowOf(changes).map((id, i) => [id, i]));
     for (const id of windowOf(changes)) {
       if (finished.has(id)) continue;
       const entry = listed.get(id) ?? await find(id).catch(() => null);
-      if (usable(entry)) picked.push(entry);
+      // Nothing it changed is drawn: no version started
+      if (entry && undrawn(entry)) finish(id);
+      else if (usable(entry)) picked.push(entry);
       // A prompt's waits for the whole history; one with no version, or
       // gone from the history, has nothing to compare
       else if (full || (entry && !entry.recipe)) finish(id);
     }
+    // Block by block of the window, newest first, and in a block those most
+    // likely to show something first: the list fills in where something is
+    const rank = (entry) => [Math.floor(place.get(entry.id) / WINDOW), likelihood(entry), place.get(entry.id)];
+    picked.sort((a, b) => { const [x, y] = [rank(a), rank(b)]; return x[0] - y[0] || x[1] - y[1] || x[2] - y[2]; });
     say();
     debug(`prefetch: as ${roles.join(", ")}; picked ${picked.length} of ${(changes ?? []).length} changes${picked.length ? ` (${picked.map((entry) => entry.id).join(", ")})` : ""}`);
     let lateRun = 0;
@@ -938,7 +981,7 @@ export function createVisualHistory({ copiesAhead = () => null, history, soFar =
           wanted = now;
         }
         if (slow && !signal.aborted) { planned.clear(); say(); }
-        if (!signal.aborted) log.say(slow ? "Three changes in a row took too long to compare, so the garden stopped. Any other is compared when it is opened." : "The newest changes are compared. Older ones are compared as the list is read back.");
+        if (!signal.aborted) log.say(slow ? "Three changes in a row took too long to compare, so the garden stopped comparing ahead. Reading the list further back starts it again." : "The newest changes are compared. Older ones are compared as the list is read back.");
       } finally {
         going = false;
         if (!answering.size && !mayRetry()) await clearPrepared(out);
@@ -1044,7 +1087,7 @@ export function createVisualHistory({ copiesAhead = () => null, history, soFar =
     // which the list shows as on their way. asOpened: nothing is compared
     // beforehand here (another process holds this app's comparisons, or the
     // machine couldn't keep up): a page is compared as it is opened
-    get comparisons() { return { going, pages: settled, why, ...(planned.size ? { planned: [...planned] } : {}), ...(elsewhere || byHand || slow ? { asOpened: true } : {}), ...(Object.keys(whole).length ? { whole } : {}), ...(Object.keys(ahead).length ? { prefetch: ahead } : {}), words, rules }; },
+    get comparisons() { return { going, pages: settled, why, ...(planned.size ? { planned: [...planned] } : {}), ...(elsewhere || byHand ? { asOpened: true } : {}), ...(Object.keys(whole).length ? { whole } : {}), ...(Object.keys(ahead).length ? { prefetch: ahead } : {}), ...(asVisitor.length ? { asVisitor } : {}), words, rules }; },
     // Settles once all that was under way has ended, its versions with it
     close() {
       closing ??= (async () => {
