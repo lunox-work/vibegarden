@@ -208,10 +208,15 @@ test("an old version's own packages are installed unless turned off, once, with 
 
   // Compared beforehand, a version with packages of its own is left for the
   // round with installs, and that round compares it: never left for good
-  const ahead = await make(withVite("4"), true);
-  await ahead.api.prefetch({ graph: { roles: [{ name: "guest" }], nodes: [{ type: "page", role: "guest", path: "/" }] }, changes: [ahead.entry], role: "guest", full: true });
-  assert.equal(ahead.api.comparisons.prefetch?.c?.state, "done");
+  const ahead = await make(withVite("4"), true), installed = () => readFile(log, "utf8").then((text) => text.trim().split("\n").length);
+  const before = await installed();
+  // The next one's packages are installed while the first is compared: the
+  // same set here, installed once for both
+  await ahead.api.prefetch({ graph: { roles: [{ name: "guest" }], nodes: [{ type: "page", role: "guest", path: "/" }] }, changes: [ahead.entry, { ...ahead.entry, id: "d1" }], role: "guest", full: true });
+  assert.deepEqual([ahead.api.comparisons.prefetch?.c?.state, ahead.api.comparisons.prefetch?.d1?.state], ["done", "done"]);
   assert.ok(ahead.api.comparisons.pages.c?.guest?.["/"], "its page has a before and after");
+  assert.equal(await installed() - before, 1, "one install for both");
+  await ahead.api.close();
 });
 
 test("a commit that is only on a page's own history opens too; one nobody waits for any more never starts", async (t) => {

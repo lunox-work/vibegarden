@@ -908,24 +908,42 @@ export function createVisualHistory({ copiesAhead = () => null, history, soFar =
       debug(`prefetch: ended at ${entry.id}, ${LATE_RUN} in a row that took too long`);
       return "ended";
     };
+    // Both rounds a block at a time: a block's installs don't wait on the
+    // older blocks' first round. While one change is compared with its
+    // packages, the next one's are installed
+    const blocks = [];
+    for (const entry of picked) (blocks[rank(entry)[0]] ??= []).push(entry);
     let i = 0;
-    for (const entry of picked) {
-      for (const role of roles) {
-        if (done.has(doneKey(entry.id, role))) continue;
-        if (await each(entry, role, i++, false)) return;
+    for (const block of blocks.filter(Boolean)) {
+      for (const entry of block) {
+        for (const role of roles) {
+          if (done.has(doneKey(entry.id, role))) continue;
+          if (await each(entry, role, i++, false)) return;
+        }
+        if (!roles.some((role) => owed.has(`${entry.id} ${role}`))) finish(entry.id);
+        say();
       }
-      if (!roles.some((role) => owed.has(`${entry.id} ${role}`))) finish(entry.id);
-      say();
-    }
-    for (const entry of picked) {
-      for (const role of roles) {
-        if (!owed.has(`${entry.id} ${role}`)) continue;
-        if (await each(entry, role, i++, true)) return;
+      const owing = block.filter((entry) => roles.some((role) => owed.has(`${entry.id} ${role}`)));
+      for (const [k, entry] of owing.entries()) {
+        if (owing[k + 1]) installAhead(owing[k + 1]);
+        for (const role of roles) {
+          if (!owed.has(`${entry.id} ${role}`)) continue;
+          if (await each(entry, role, i++, true)) return;
+        }
+        if (!finished.has(entry.id)) finish(entry.id);
+        say();
       }
-      if (!finished.has(entry.id)) finish(entry.id);
-      say();
     }
     return "done";
+  }
+  // The packages of a change's versions installed in the background, one
+  // change at a time, and kept for the comparison that will want them
+  let installing = Promise.resolve();
+  function installAhead(entry) {
+    installing = installing.then(async () => {
+      if (closed || signal.aborted) return;
+      for (const version of await versionsOf(entry.recipe)) if (version.rev) await warm.ahead(version, signal).catch(() => null);
+    }).catch(() => {});
   }
   // What the list shows of a change: a prompt always, a commit with a page
   // that opens or a rule it changed (src/viewer/ready.js)
@@ -1042,6 +1060,7 @@ export function createVisualHistory({ copiesAhead = () => null, history, soFar =
       wanted = null;
       while (fetching || reopened || answering.size) await Promise.allSettled([fetching, reopened, ...answering]);
       wanted = null;
+      await installing;
       await warm.close();
       warm = createWarmCopies({ repo, app, out, packages });
       warming = null;
@@ -1097,6 +1116,7 @@ export function createVisualHistory({ copiesAhead = () => null, history, soFar =
         clearTimeout(idle);
         for (const go of asking.splice(0)) go();
         while (fetching || reopened || answering.size) await Promise.allSettled([fetching, reopened, ...answering]);
+        await installing;
         await unlock();
         await warm.close();
         await packages?.clear().catch(() => {});
