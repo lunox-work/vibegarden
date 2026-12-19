@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { demoFlag, demoText, topPlan, DEMO_ID, bossOf, demoPerson, demoRow, demoToken, demoWho, isDemo } from "../src/demo/account.mjs";
 import { answerFor } from "../src/demo/answer.mjs";
-import { DEMO_SECRET, authJsCookie, canCopy, madeUp, serverOf } from "../src/demo/copy.mjs";
+import { DEMO_SECRET, authJsCookie, canCopy, devCommand, madeUp, serverOf, warmUp } from "../src/demo/copy.mjs";
 import { keyKind, readDemo } from "../src/demo/read.mjs";
 import { answerAppwrite, answerPocketBase, createConvex } from "../src/demo/services.mjs";
 import { answerSupabase } from "../src/demo/supabase.mjs";
@@ -138,13 +138,43 @@ test("a copy of the app is given nothing of the person's: every setting made up,
   const at = { answers: "http://127.0.0.1:4000", url: "http://127.0.0.1:4001" };
   for (const name of ["DATABASE_URL", "AUTH_SECRET", "STRIPE_SECRET_KEY", "OPENAI_API_KEY", "RESEND_API_KEY", "SUPABASE_SERVICE_ROLE_KEY"]) assert.ok(madeUp(name, at), name);
   assert.equal(madeUp("NEXT_PUBLIC_SUPABASE_URL", at), at.answers);
+  assert.equal(madeUp("NEXT_PUBLIC_LOGGING_LEVEL", at), "info", "a level from a list a settings check takes");
   assert.match(madeUp("DATABASE_URL", at), /127\.0\.0\.1:9\b/, "a database nothing listens at");
   assert.ok(authJsCookie({ sub: DEMO_ID }, 5).value ?? authJsCookie({ sub: DEMO_ID }, 5));
   assert.match(DEMO_SECRET, /^vibegarden-demo/);
   assert.equal(serverOf({ scripts: { dev: "next dev --turbo" } }).framework, "next");
   assert.equal(canCopy({ scripts: { dev: "next dev" }, dependencies: { next: "15", "@supabase/ssr": "0" } }), true);
-  assert.equal(canCopy({ scripts: { dev: "next dev" }, dependencies: { next: "15", "better-auth": "1" } }), false, "a session kept in the app's own database can't be made up");
+  assert.equal(canCopy({ scripts: { dev: "next dev" }, dependencies: { next: "15", "better-auth": "1" } }), false, "a session kept in a database the copy can't have can't be made up");
+  assert.equal(canCopy({ scripts: { dev: "next dev" }, dependencies: { next: "15", "better-auth": "1", "drizzle-orm": "0.45", postgres: "3" } }), true, "one kept in a database the copy has its own of");
   assert.equal(canCopy({ scripts: { dev: "vite" }, dependencies: { "@supabase/supabase-js": "2" } }), false, "a browser-only app needs none");
+});
+
+test("starting a copy: the port is the tool's own option only where the dev script runs it itself, and Next is warmed first", async (t) => {
+  // The tool itself: its own option, wherever the script's own port was
+  assert.deepEqual(devCommand({ scripts: { dev: "next dev --port 4002" }, dependencies: { next: "15" } }, 7).args, ["dev", "--hostname", "localhost", "--port", "7"]);
+  assert.deepEqual(devCommand({ scripts: { dev: "vite" } }, 4000).args, ["--host", "127.0.0.1", "--port", "4000", "--strictPort"]);
+  // A script that runs something else is run as it is: the port is PORT alone
+  for (const dev of ["run-p db-server:file dev:*", "cross-env NODE_ENV=development node index.ts", "concurrently \"vite\" \"node server\""]) {
+    const how = devCommand({ scripts: { dev } }, 9);
+    assert.equal(how.bin, null, dev);
+    assert.deepEqual(how.args, [], `nothing added to ${dev}`);
+  }
+  assert.equal(devCommand({ scripts: {} }, 1), null);
+  // The home page asked for once, redirects followed on the app's own address alone
+  const asked = [];
+  const server = createServer((req, res) => {
+    asked.push(req.url);
+    if (req.url === "/") { res.writeHead(307, { location: "/en" }); res.end(); return; }
+    if (req.url === "/en") { res.writeHead(302, { location: "https://elsewhere.example/" }); res.end(); return; }
+    res.end("ok");
+  });
+  await new Promise((done) => server.listen(0, "127.0.0.1", done));
+  t.after(() => server.close());
+  const warm = await warmUp(`http://127.0.0.1:${server.address().port}/`);
+  assert.deepEqual(asked, ["/", "/en"], "never another host");
+  assert.equal(warm.status, 302);
+  assert.ok(warm.ms >= 0);
+  assert.deepEqual(await warmUp("http://127.0.0.1:9/", { ms: 2000 }).then((w) => w.status), null, "nothing listening: no throw");
 });
 
 test("whoever runs things joins the tree once a demo login is turned away from pages, and only then", () => {

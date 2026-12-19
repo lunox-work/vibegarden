@@ -1,6 +1,6 @@
 // What a browser's screen showed, and whether it counts as its page opened.
 // A sign-in gate, the app's own not-found screen and an HTTP error never do
-import { asksForSignin } from "./signin-words.mjs";
+import { SIGNIN_PATH, asksForSignin } from "./signin-words.mjs";
 import { shortHash } from "./util.mjs";
 import { NO_ROW } from "./work-log.mjs";
 
@@ -157,3 +157,98 @@ export function failureOf(s, status, notFound) {
 // way it tells this page from nothing, so it is no name for it
 const alike = (s) => s.trim().toLowerCase();
 export const shownAnywhere = (s, notFound) => !!(s.heading && notFound?.unworded && notFound.heading && alike(notFound.heading) === alike(s.heading));
+
+// ---- Whether a screen is its page, or stands in its place ----
+// The one rule for "stopped at a sign-in", for every browser that judges
+// one: the garden's pictures and demo logins (src/pictures.mjs), a sign-in's
+// own check (opensWith in src/signin.mjs, the sign-in window's with it) and
+// the versions of a page before and after a change (src/change-capture.mjs).
+// Spec: docs/specs/2026-12-18-sign-in-that-holds-design.md
+// What stands on a screen that isn't the page: nothing drawn, a wait that
+// didn't end, an error the app shows in its place, or its sign-in form
+const WAITING = /^(?:loading|please wait|checking|authenticating|verifying|redirecting|just a moment)\b/i;
+const BROKE = /^(?:unexpected application error|something went wrong|application error|an error (?:has )?occurred|oops[,!. ]+something)/i;
+// An error of JavaScript's own, shown where the page's content should be
+const CRASHED = /cannot read propert(?:y|ies) of (?:undefined|null)|undefined is not an object|\bis not (?:a function|iterable)\b|minified react error|\bis not defined\b/i;
+// The app's own "not for you" and "sign in first", shown at the page's
+// address in its place: the page itself didn't open
+const REFUSED = /\b(?:area|page|section|screen) is (?:only |just |reserved |restricted )*(?:for|to|available to|visible to) (?:\w+ ){0,2}(?:admins?|administrators?|managers?|staff|owners?|supervisors?|coordinators?|organi[sz]ers?|moderators?|members of)\b|\b(?:access denied|not authori[sz]ed|unauthori[sz]ed|forbidden|permission denied|restricted (?:area|access)|insufficient permissions?)\b|\b(?:can['’]?t|cannot|can not) (?:see|view|open|access) this (?:page|area|section)\b|\bnot allowed\b|\b(?:do ?n[o'’]t|do not|does ?n[o'’]t) have (?:the )?(?:required |necessary |sufficient )?(?:permissions?|access|rights)\b|\b(?:admins?|administrators?|managers?|staff|owners?|supervisors?|coordinators?|stewards?|editors?|instructors?|moderators?)(?: (?:and|or|&) \w+)? only\b|\bonly (?:for |visible to |available to |open to )?(?:the )?(?:\w+ )?(?:admins?|administrators?|managers?|staff|owners?|supervisors?|coordinators?|stewards?|moderators?)(?: can\b|\.|$)|\b(?:you need|requires?) (?:to be )?(?:an? )?(?:admin|administrator|manager|owner|staff)\b|\bask (?:an?|your) (?:admin|administrator|manager|owner|supervisor)\b.{0,40}\baccess\b/i;
+const PROMPTED = /\b(?:please|must|need to|have to|required to)(?: be)? (?:log|sign)(?:ged|ed)? ?in\b|\b(?:log|sign) in to (?:continue|view|see|read|access|use|open|your|book|manage|get|start)\b|\byou(?:['’]re| are) (?:not (?:logged|signed) in|(?:logged|signed) out)\b|\bmembers only\b|\b(?:log|sign)(?:ging|ing)? in (?:is )?required\b|\bauthentication (?:is )?required\b|\brequires authentication\b/i;
+// The account itself held up, whatever page was asked for
+const HELD = /\byour (?:account|application|profile|membership|access|registration|request)\b.{0,40}\b(?:suspended|deactivated|disabled|under review|being reviewed|pending|awaiting|waiting|not (?:yet )?(?:active|approved|activated))\b|^(?:account|membership|access) (?:suspended|deactivated|disabled|pending|on hold)\b|^(?:waiting|awaiting|pending) (?:for )?(?:approval|activation|verification|review)\b/i;
+const LEAVE = /\b(?:log|sign) ?out\b/i;
+// A door of the app other than its sign-in: signing up, a reset, an invite
+export const OTHER_DOOR = /(?:^|\/)(?:sign-?up|register|join|reset|forgot|password|onboard\w*|get-started|create-account|invite|verify)(?:[-/]|$)/i;
+// One password field, and the words for signing in, at an address that
+// isn't a door of its own
+export const asksSignin = (screen, path) => screen.passwords === 1 && !SIGNIN_PATH.test(path) && !OTHER_DOOR.test(path) && /\b(?:log|sign) ?in\b/i.test(screen.text) && !/\b(?:log|sign) ?out\b|\b(?:current|change|new) password\b/i.test(screen.text);
+// What the page draws, read in it in one go: its titles, whether anything
+// is drawn, its password fields, and its own part (its <main>, else what
+// stands outside the bars and menus round it)
+function readOwn(page) {
+  return page.evaluate(() => { const shown = (e) => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0; }; const titles = [...document.querySelectorAll("h1,h2,h3,[role=heading]")].filter((h) => shown(h) && !h.closest("nav,header:not(main header),aside,footer")).map((h) => h.innerText.trim()).filter(Boolean); return { titles, drawn: [...document.querySelectorAll("img,svg,canvas,video,input,button")].some(shown), passwords: [...document.querySelectorAll("input[type=password]")].filter(shown).length, ...(() => {
+    // The page's own part: its <main>, else what stands outside the bars
+    // and menus round it
+    const squash = (t) => t.replace(/\s+/g, " ").trim().slice(0, 1200), main = [...document.querySelectorAll("main,[role=main]")].find((m) => m.getBoundingClientRect().width > 0);
+    const marks = "img,svg,canvas,video,input,button,select,textarea,table";
+    if (main) return { main: squash(main.innerText), hollow: !main.innerText.trim() && ![...main.querySelectorAll(marks)].some(shown) };
+    const round = [...document.querySelectorAll("nav,header,aside,footer,[role=navigation]")].filter(shown);
+    if (!round.length) return { main: "", hollow: false };
+    let rest = document.body.innerText;
+    for (const r of round) rest = rest.replace(r.innerText, " ");
+    return { main: squash(rest), hollow: !rest.trim() && ![...document.querySelectorAll(marks)].some((e) => shown(e) && !round.some((r) => r.contains(e))) };
+  })() }; }).catch(() => ({ titles: [], drawn: false, passwords: 0, main: "", hollow: false }));
+}
+// What a screen shows (seen: readOwn's), in the words the rules below use.
+// own: how the app would say the page isn't this user's (refusalsTo in
+// src/demo/open.mjs)
+export function screenOf(s, seen, own = null) {
+  // The page's own part, without the bar and menu round it
+  const main = seen.main || s.text, waiting = main.length <= 60 && (WAITING.test(main) || /(?:…|\.\.\.)$/.test(main));
+  // loader: nothing but that, where a page still getting its data has its title
+  const titled = seen.titles.some((t) => !WAITING.test(t) && !/(?:…|\.\.\.)$/.test(t));
+  return {
+    text: s.text, passwords: seen.passwords, blank: (!s.text && !seen.drawn) || seen.hollow, main, waiting, loader: waiting && !titled,
+    broke: BROKE.test(s.heading) || BROKE.test(s.text) || BROKE.test(main) || (CRASHED.test(main) && main.length < 400), cracked: CRASHED.test(main),
+    refused: main.length < 400 && (REFUSED.test(main) || !!own?.test(main)), held: main.length < 400 && HELD.test(main) && !REFUSED.test(main), prompted: main.length < 400 && PROMPTED.test(main) && !LEAVE.test(s.text),
+  };
+}
+export async function look(page, s, own = null) { return screenOf(s, await readOwn(page), own); }
+
+// What still stands in a page's place while it waits, for any user: a
+// wait that didn't end, nothing drawn, or an error of its own
+export const stillWaiting = (screen) => !!(screen.waiting || screen.blank || screen.text === "" || screen.broke);
+// A signed-in user's page still waiting when it went quiet (a spinner while
+// the app's client asks to renew its session) is watched this much longer
+// for the page, or for where the app sends it. One still waiting then is
+// kept as waiting: it is no sign-in got in (signinOf in src/pictures.mjs,
+// opensWith in src/signin.mjs)
+export const SESSION_WAIT_MS = 6000;
+
+// Why a screen isn't the page asked for, or null when it is: a sign-in
+// asked for in its place (a gate, a sign-in form, or a short main part
+// that says to sign in, at an address that isn't a door of its own), the
+// app saying this user may not open it, or the account held up
+export const STOPPED = { signin: "asked to sign in on the page", refused: "said this user may not open it", held: "said this account is on hold" };
+export function stoppedOn(s, screen, path) {
+  const door = SIGNIN_PATH.test(path) || OTHER_DOOR.test(path);
+  if (s.gate || asksSignin(screen, path) || (screen.prompted && !door)) return STOPPED.signin;
+  if (screen.refused) return STOPPED.refused;
+  if (screen.held) return STOPPED.held;
+  return null;
+}
+// The same, read from a browser's page as it stands. no: refusalsTo()
+export async function stoppedAt(page, path, no = null) {
+  const s = await snapshot(page);
+  return stoppedOn(s, await look(page, s, no), path);
+}
+// What stands in a page's place on the screen a demo login got, in a few
+// words, or null when it is the page: for a version of it before or after a
+// change (src/change-capture.mjs). no: refusalsTo()
+export async function inItsPlace(page, path, no = null) {
+  const s = await snapshot(page), screen = await look(page, s, no);
+  const stopped = stoppedOn(s, screen, path);
+  if (stopped) return stopped;
+  if (screen.loader) return "was still loading";
+  return screen.broke ? "showed an error of its own" : null;
+}

@@ -15,6 +15,7 @@ import { createDevTools, removable } from "../src/host/dev-tools.mjs";
 import { devToolsOn } from "../src/host/dev.mjs";
 import { PICTURES_FILE, takePictures } from "../src/pictures.mjs";
 import { forgetSignins } from "../src/signin.mjs";
+import { SIGNIN_LOG } from "../src/signin-report.mjs";
 import { NO_LOG, createWorkLog } from "../src/work-log.mjs";
 import { removeFolder } from "./fixtures/folder.mjs";
 import { oldShape } from "./fixtures/old-shape.mjs";
@@ -469,6 +470,8 @@ test("a reset of auth forgets the sign-ins and what was seen signed in, and noth
   const member = async () => (await ask("app")).users.find((u) => u.who === "member");
   assert.deepEqual([(await member()).state, (await member()).pages.opened], ["in", 2]);
   assert.doesNotMatch(JSON.stringify(await ask("app")), /s3cret-value/, "never a value");
+  const logged = async () => (await readFile(join(out, SIGNIN_LOG), "utf8").catch(() => "")).split("\n").filter(Boolean).map((l) => JSON.parse(l));
+  assert.ok((await logged()).some((x) => x.who === "member" && x.outcome === "got in"));
 
   // auth: theirs alone, and the pages seen with them
   const { run } = garden.timeline, visitor = garden.pictures.get("guest /").screenshot;
@@ -481,6 +484,7 @@ test("a reset of auth forgets the sign-ins and what was seen signed in, and noth
   assert.deepEqual((await readdir(join(out, "shots"))).filter((f) => f.startsWith("live-member")), []);
   assert.equal(garden.pictures.get("guest /").screenshot, visitor);
   assert.equal((await ask("auth", "POST")).message, "No sign-in was saved. Trying again from none.");
+  assert.ok(!(await logged()).some((x) => x.outcome === "got in"), "the log goes with them");
 
   // all: with everything else
   await save();
@@ -489,6 +493,24 @@ test("a reset of auth forgets the sign-ins and what was seen signed in, and noth
   await settle(garden);
   assert.equal(existsSync(join(sessions, "app")), false);
   assert.equal(garden.timeline.steps.find((s) => s.id === "signins").detail, "1 forgotten");
+});
+
+test("with the dev tools off a garden still writes its sign-in log, and no marked value from cookies, storage or the environment is in it", async (t) => {
+  const { root, repo, out } = await fixture(), sessions = join(root, "sessions"), mark = "m4rked-v4lue";
+  env(t, { VIBEGARDEN_DEVTOOLS: "", VIBEGARDEN_SESSIONS: sessions, VIBEGARDEN_MARKED: `env-${mark}` });
+  await mkdir(join(sessions, "app"), { recursive: true });
+  await writeFile(join(sessions, "app", "member.json"), JSON.stringify({ cookies: [{ name: "session", value: `cookie-${mark}`, domain: "localhost", path: "/" }], origins: [{ origin: "http://localhost", localStorage: [{ name: "token", value: `storage-${mark}` }] }] }));
+  const garden = createGarden({ repo, out, appUrl: await appServer(t), pictures: true, prompts: false, takePictures: fakeBrowser([]), throttleMs: 0 });
+  const host = createHost({ repo, out, garden });
+  await served(t, host);
+  t.after(() => removeFolder(root));
+  await settle(garden);
+  let text = "";
+  for (let i = 0; i < 100 && !/got in/.test(text); i++) { await new Promise((r) => setTimeout(r, 20)); text = await readFile(join(out, SIGNIN_LOG), "utf8").catch(() => ""); }
+  const rows = text.split("\n").filter(Boolean).map((l) => JSON.parse(l));
+  assert.deepEqual(rows.map((x) => [x.who, x.way, x.state, x.outcome]), [["member", "saved", "in", "got in"]]);
+  assert.match(rows[0].app.framework, /^Vite 5/);
+  assert.doesNotMatch(text, new RegExp(mark), "names only, never a value");
 });
 
 test("a request the settings come to let through has its page taken again", async (t) => {
@@ -526,11 +548,17 @@ test("the settings tab: who got in and how, what was tried and why not, and what
   assert.equal(await panel.locator(".dev-doing").count(), 0);
   assert.match(await member.textContent(), /nothing got in/);
   assert.match(await member.textContent(), /demo login waiting for the app and its pictures.*Vibegarden isn't part of the app's dev server/);
-  assert.match(await panel.locator(".dev-facts").first().textContent(), /frameworkVite 5.*renderedin the browser/);
-  assert.match(await panel.locator(".dev-facts").last().textContent(), /rolerecruiter/);
+  const facts = panel.locator(".dev-facts:not(.dev-signins)");
+  assert.match(await facts.first().textContent(), /frameworkVite 5.*renderedin the browser/);
+  assert.match(await facts.last().textContent(), /rolerecruiter/);
   // What the person building the app sees, and nothing for them to run
   assert.match(await member.locator(".dev-user-head").getAttribute("title"), /\d+ bare branches and a padlock\. Sign in, while a demo login is being made\.$/);
-  assert.doesNotMatch(await panel.locator(".dev-view").textContent(), /vibegarden signin|settings|--window/);
+  const dev = panel.locator(".dev-block", { has: page.locator(".dev-signins") });
+  assert.doesNotMatch((await panel.locator(".dev-view").textContent()).replace(await dev.textContent(), ""), /vibegarden signin|settings|--window/);
+  // But for a dev sign-in, none set: the setting, and with no door in the
+  // code, what to ask a coding agent for
+  assert.match(await dev.textContent(), /Membernone set.*no door in the code: ask your coding agent Add a sign-in for development only.*in \.vibegarden\/tests\.json \{"settings":\{"devSignin":\{"member":\{"open":"\/dev\/sign-in\?as=member"\}/);
+  assert.doesNotMatch(await dev.textContent(), /vibegarden signin|--window/);
   // The three together as one strip
   const [history, lunox] = await Promise.all([panel.locator(".dev-tab", { hasText: "history" }), tab].map((l) => l.boundingBox()));
   assert.ok(lunox.x - (history.x + history.width) < 4);

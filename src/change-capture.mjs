@@ -13,8 +13,8 @@ import { pixelsOf } from "./change-shot.mjs";
 import { assetName, digest } from "./change-store.mjs";
 import { readVersion, wayNamed } from "./change-demo.mjs";
 import { moveInside, openDemo, refusalsTo } from "./demo/open.mjs";
-import { inItsPlace } from "./pictures.mjs";
-import { SIGN_IN_GATE, SIGNIN_HOST, SIGNIN_PATH } from "./signin-words.mjs";
+import { STOPPED, inItsPlace, snapshot, stoppedAt } from "./screen.mjs";
+import { SIGNIN_HOST, SIGNIN_PATH } from "./signin-words.mjs";
 import { NO_ROW } from "./work-log.mjs";
 
 export const viewport = { width: 1280, height: 800 };
@@ -22,6 +22,11 @@ export const viewport = { width: 1280, height: 800 };
 const TALLEST = 12000;
 const csp = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; media-src data:; form-action 'none'; base-uri 'none'";
 
+// A side whose requests for data failed (an error from its server, or no
+// answer at all) shows an error or an empty state where the change may be:
+// it isn't kept, and is tried again (known issue: a page that can't show its
+// data compares as it stood)
+export const NO_DATA = "This version couldn’t load this page’s data, so it isn’t compared as it stood.";
 // Why a side didn't open. signin: signing in may open it; retry: it may open
 // on another try
 const stop = (reason, why = {}) => Object.assign(new Error(reason), { why });
@@ -234,23 +239,26 @@ async function freeze(page, address, at, { as = null, dir = null, away = () => n
   }
   const landed = new URL(page.url()).pathname;
   const wanted = new URL(address).pathname, left = away();
-  const { gate, passwords } = await page.evaluate((source) => ({
-    gate: new RegExp(source, "i").test(document.body?.innerText ?? ""),
-    passwords: [...document.querySelectorAll("input[type=password]")].filter((e) => e.getBoundingClientRect().width > 0).length,
-  }), SIGN_IN_GATE.source);
+  // A gate by the pictures' own rule (snapshot in src/screen.mjs): a page
+  // that says little else, at an address that isn't a sign-in's or a
+  // sign-up's own
+  const { gate } = await snapshot(page);
+  const passwords = await page.evaluate(() => [...document.querySelectorAll("input[type=password]")].filter((e) => e.getBoundingClientRect().width > 0).length);
   if (landed.replace(/\/$/, "") !== wanted.replace(/\/$/, "")) {
     // Nobody signed in may be sent anywhere, Home as well as a sign-in
     const nobody = (as === "demo" || as === "visitor") && !SIGNIN_PATH.test(wanted);
     throw stop(`This version sent the browser to ${landed}.`, { signin: nobody || SIGNIN_PATH.test(landed) || gate || passwords > 0 });
   }
   if (left && (SIGNIN_HOST.test(left.hostname) || SIGNIN_PATH.test(left.pathname))) throw stop(`This version sent the browser to ${left.hostname}.`, { signin: true });
-  // A sign-in standing at the page's own address. A password field alone may
-  // be a signed-in user's settings, so it counts only where nobody is
-  if (as && !SIGNIN_PATH.test(wanted) && (gate || (as === "visitor" && passwords === 1))) throw stop("This version asked for a sign-in.", { signin: true });
-  // With a demo login, whatever stands in the page's place: another way of
-  // opening it, or the person's own sign-in, may do better
-  const instead = as === "demo" && !SIGNIN_PATH.test(wanted) ? await inItsPlace(page, wanted, no) : null;
-  if (instead) throw stop(`This version ${instead}.`, { signin: true });
+  // Whatever stands at the page's own address in its place, by the
+  // pictures' own rule (stoppedAt): a sign-in, or the app saying no. A
+  // password field alone may be a signed-in user's settings, so it counts
+  // only where nobody is. With a demo login, a wait or an error too:
+  // another way of opening it, or the person's own sign-in, may do better
+  if (as && !SIGNIN_PATH.test(wanted)) {
+    const instead = (await (as === "demo" ? inItsPlace : stoppedAt)(page, wanted, no)) ?? (as === "visitor" && passwords === 1 ? STOPPED.signin : null);
+    if (instead) throw stop(instead === STOPPED.signin ? "This version asked for a sign-in." : `This version ${instead}.`, { signin: true });
+  }
   // Every picture, those further down too: one still on its way would be in
   // the page on one run and not on the next
   row.phase("fonts and images", "app");
@@ -359,7 +367,7 @@ export async function capture(browser, { url, dir, demo }, { address, at, role, 
   const as = role === "guest" ? null : held ? "signin" : how ? "demo" : "visitor";
   const opened = as ? { as } : {};
   let answering = null;
-  let context = null, left = null, partial = false;
+  let context = null, left = null, partial = false, failed = false;
   // Asked for and not answered yet. A stream that has begun to answer has
   const unanswered = new Set();
   const isRead = readMatcher(reads), data = (request) => ["fetch", "xhr"].includes(request.resourceType()) && !isTracker(new URL(request.url()));
@@ -369,8 +377,8 @@ export async function capture(browser, { url, dir, demo }, { address, at, role, 
     await guardWrites(context, { reads }, { blocked: [] });
     context.on("request", (request) => { if (data(request)) unanswered.add(request); });
     // One the page gave up itself, or the browser was kept from, says nothing here
-    context.on("requestfailed", (request) => { unanswered.delete(request); if (data(request) && !/ERR_ABORTED|BLOCKED_BY_CLIENT/.test(request.failure()?.errorText ?? "")) partial = true; });
-    context.on("response", (response) => { unanswered.delete(response.request()); if (response.status() >= 500 && data(response.request())) partial = true; });
+    context.on("requestfailed", (request) => { unanswered.delete(request); if (data(request) && !/ERR_ABORTED|BLOCKED_BY_CLIENT/.test(request.failure()?.errorText ?? "")) partial = failed = true; });
+    context.on("response", (response) => { unanswered.delete(response.request()); if (response.status() >= 500 && data(response.request())) partial = failed = true; });
     if (held) await holdSignin(context, url, held);
     await context.route("**/*", async (route) => {
       const request = route.request(), target = new URL(request.url());
@@ -385,6 +393,7 @@ export async function capture(browser, { url, dir, demo }, { address, at, role, 
     });
     if (how) answering = await openDemo(context, made, role, how, { baseUrl: url.href, journeys });
     const side = await freeze(await context.newPage(), new URL(address, url).href, at, { as, dir, away: () => left, row, frozen: () => { if (unanswered.size) partial = true; }, ...(how ? { inside: !!how.inside, no: refusalsTo(role, journeys, made) } : {}) });
+    if (failed) return { ...opened, reason: NO_DATA, retry: true };
     return { ...side, ...(partial ? { partial } : {}), ...opened };
   } catch (error) {
     return { ...opened, ...whyNot(error) };

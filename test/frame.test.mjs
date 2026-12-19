@@ -303,9 +303,12 @@ test("updateSaved changes the app origin's keys in the saved sign-in and leaves 
   await assert.rejects(updateSaved(repo, "../x", `http://localhost:${appPort}`, []));
 });
 
-test("a sign-in kept only in IndexedDB can't be used in a frame", async (t) => {
-  const { file } = await sessions(t, { cookies: [], origins: [{ origin: "http://localhost:5173", localStorage: [], indexedDB: [{ name: "firebaseLocalStorageDb" }] }] });
-  assert.equal((await frameSignin(file, "http://localhost:5173")).usable, false);
+test("a sign-in kept only in IndexedDB can be used in a frame: its databases go to the seed (test/signin-idb.test.mjs)", async (t) => {
+  const dbs = [{ name: "firebaseLocalStorageDb", version: 1, stores: [] }];
+  const { file } = await sessions(t, { cookies: [], origins: [{ origin: "http://localhost:5173", localStorage: [], indexedDB: dbs }] });
+  const signin = await frameSignin(file, "http://localhost:5173");
+  assert.equal(signin.usable, true);
+  assert.deepEqual(signin.dbs, dbs);
   assert.equal((await frameSignin(null, "http://localhost:5173")).usable, true, "Visitor needs nothing");
 });
 

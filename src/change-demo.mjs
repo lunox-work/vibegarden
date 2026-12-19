@@ -29,14 +29,16 @@ export function readVersion(dir) {
 
 // For withChangeCopy: the version read, then every .env file, key and
 // database in its folder taken away (a link alone, never what it leads to)
-// before its server starts with made-up settings
+// before anything of its own runs (its database's push, src/demo/database.mjs)
+// and its server starts with made-up settings. Its database is made from
+// that version's own declarations, so an old version never meets today's
 export const furnishWith = (journeys) => async ({ dir, copy, home, url, framework }) => {
   const read = await readVersion(dir)();
   if (!read) throw new Error("This version’s code couldn’t be read for a demo login.");
-  const furnished = await furnish({ dir, home, url, framework, ctx: read.ctx, sources: read.sources, demo: read.demo, journeys });
-  try {
+  const clear = async () => {
     for (const folder of new Set([copy, dir])) for (const name of await readdir(folder)) if (isHeld(name)) await rm(join(folder, name), { recursive: true, force: true });
     for (const file of await walk(copy)) if (isHeld(file.split("/").at(-1))) await rm(join(copy, file), { force: true });
-  } catch (error) { furnished.close(); throw error; }
+  };
+  const furnished = await furnish({ dir, home, url, framework, ctx: read.ctx, sources: read.sources, demo: read.demo, journeys, clear });
   return { ...furnished, demo: inCopy(read.demo, furnished) };
 };

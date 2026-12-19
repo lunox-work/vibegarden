@@ -38,3 +38,56 @@ export function elsewhere(url, base) {
 }
 // Where Better Auth and Auth.js say who is signed in
 export const SESSION_PATHS = ["/api/auth/get-session", "/api/auth/session"];
+
+// What looks like a session: a name made for one, or a token in its value.
+// A PKCE verifier, an OAuth state or nonce is written before a sign-in is
+// done, so it isn't one. The viewer's scripts can't import, so
+// src/viewer/borrow.js and src/viewer/bubble.js keep copies of these three,
+// which a unit check holds to these (test/signin-words.test.mjs)
+export const SESSION_NAME = /auth|session|token|sign|login|user|account|cred|jwt|sb-|supabase|firebase|clerk/i;
+export const NOT_SESSION = /verifier|nonce|(?:^|[-_.])state$/i;
+export const SESSION_VALUE = /^ey[\w-]+\.[\w-]+\.|"(?:access|refresh|id)_token"/;
+export const sessionNamed = (name, value = "") => !NOT_SESSION.test(name) && (SESSION_NAME.test(name) || SESSION_VALUE.test(value));
+// Whether a saved state (cookies and each origin's localStorage and
+// IndexedDB, as Playwright keeps it) holds anything a sign-in could be: an
+// HttpOnly cookie, which a page's own script can't read, a cookie or key
+// that sessionNamed, or a database so named with something in it. Kept wide on purpose: a state that passes is still judged
+// by what it opens (opensWith in src/signin.mjs)
+export const looksLikeSession = (state) => (state?.cookies ?? []).some((c) => c.httpOnly || sessionNamed(c.name, c.value))
+  || (state?.origins ?? []).some((o) => (o.localStorage ?? []).some((e) => sessionNamed(e.name, e.value)) || (o.indexedDB ?? []).some((d) => sessionNamed(d.name ?? "") && (d.stores ?? []).some((s) => s.records?.length)));
+
+// A sign-in library's own database in the browser's IndexedDB (Firebase's
+// firebaseLocalStorageDb): one whose name looks like a session's, as
+// Playwright's storageState keeps it ({ name, version, stores: [{ name,
+// keyPath, autoIncrement, indexes, records: [{ key?, value }] }] }). Runs in
+// a page (page.evaluate), so it holds everything it needs: the patterns come
+// as [source, flags]. Only plain values are read; a database over max
+// characters, or past the fourth, is left out. The viewer's scripts keep
+// copies (borrowDbs in src/viewer/borrow.js, the bubble's handOver)
+export async function readSessionDbs({ name: [ns, nf], not: [xs, xf], max = 256 * 1024 } = {}) {
+  const NAMED = new RegExp(ns, nf), NOT = new RegExp(xs, xf), out = [];
+  const asked = (r) => new Promise((done) => { r.onsuccess = () => done(r.result); r.onerror = () => done(null); });
+  let all = [];
+  try { all = (await indexedDB.databases()) ?? []; } catch { return out; }
+  for (const { name } of all) {
+    if (out.length >= 4 || !name || NOT.test(name) || !NAMED.test(name)) continue;
+    const db = await new Promise((done) => { try { const o = indexedDB.open(name); o.onupgradeneeded = () => o.transaction.abort(); o.onsuccess = () => done(o.result); o.onerror = () => done(null); o.onblocked = () => done(null); } catch { done(null); } });
+    if (!db) continue;
+    try {
+      const stores = [];
+      for (const store of [...db.objectStoreNames].slice(0, 20)) {
+        const s = db.transaction(store, "readonly").objectStore(store);
+        const [values, keys] = await Promise.all([asked(s.getAll(null, 200)), asked(s.getAllKeys(null, 200))]);
+        const plain = (v) => { try { return JSON.stringify(JSON.parse(JSON.stringify(v))) === JSON.stringify(v); } catch { return false; } };
+        const records = (values ?? []).map((value, i) => (s.keyPath === null ? { key: keys?.[i], value } : { value })).filter((r) => plain(r.value) && (s.keyPath !== null || ["string", "number"].includes(typeof r.key)));
+        const indexes = [...s.indexNames].map((n) => { const x = s.index(n); return { name: n, keyPath: x.keyPath, multiEntry: x.multiEntry, unique: x.unique }; });
+        stores.push({ name: store, autoIncrement: s.autoIncrement, keyPath: s.keyPath, records, indexes });
+      }
+      const found = { name, version: db.version, stores };
+      if (JSON.stringify(found).length <= max && stores.some((s) => s.records.length)) out.push(found);
+    } catch { /* closed under it */ } finally { db.close(); }
+  }
+  return out;
+}
+// Its patterns, for readSessionDbs in a page
+export const SESSION_DB_WORDS = { name: [SESSION_NAME.source, SESSION_NAME.flags], not: [NOT_SESSION.source, NOT_SESSION.flags] };

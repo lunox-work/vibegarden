@@ -2,7 +2,8 @@
 // where its pages are drawn, how it signs people in and where it checks
 // that, its database, where its backend is, and who its code tells apart.
 // Read from package.json and the code the scan already has in memory, the
-// first time the tab asks; a garden with no Dev panel never runs it.
+// first time the tab asks, or once when the sign-in log writes its first
+// line (src/signin-report.mjs), never on the way to a tree or a picture.
 //
 // readAppProfile({ repo, scan }) gives { lines, people, server }:
 //   lines   { id, label, value, where, sure }: value null when nothing says;
@@ -27,6 +28,9 @@ const BUNDLERS = first(["Vite", "vite"], ["Create React App", "react-scripts"], 
 const VIEWS = first(["React", "react"], ["Vue", "vue"], ["Svelte", "svelte"], ["Solid", "solid-js"], ["Angular", "@angular/core"]);
 const SIGNINS = first(["Auth.js", ["next-auth", "@auth/"]], ["Better Auth", "better-auth"], ["Clerk", "@clerk/"], ["Supabase Auth", "@supabase/"], ["Firebase Auth", ["firebase/auth", "firebase-admin/auth", "@firebase/auth"]], ["Auth0", "@auth0/"], ["WorkOS", "@workos-inc/"], ["Kinde", "@kinde-oss/"], ["Cognito", ["aws-amplify", "@aws-amplify/", "amazon-cognito-identity-js", "@aws-sdk/client-cognito-identity-provider"]], ["iron-session", "iron-session"], ["Passport", "passport"], ["Lucia", "lucia"]);
 const DATABASES = first(["Supabase", "@supabase/"], ["Firestore", ["firebase/firestore", "firebase-admin/firestore"]], ["Convex", "convex"], ["MongoDB", ["mongodb", "mongoose"]], ["DynamoDB", "@aws-sdk/client-dynamodb"], ["MySQL", ["mysql2", "mysql"]], ["SQLite", ["better-sqlite3", "@libsql/client", "bun:sqlite"]], ["Postgres", ["pg", "postgres", "@neondatabase/serverless", "@vercel/postgres", "@electric-sql/pglite"]]);
+// The names a profile may give, for a report that must print nothing else
+// (scripts/signin-report.mjs)
+export const PROFILE_NAMES = { framework: [...FRAMEWORKS, ...BUNDLERS].map((f) => f.name), library: SIGNINS.map((s) => s.name) };
 const ORMS = first(["Prisma", "@prisma/client"], ["Drizzle", "drizzle-orm"], ["TypeORM", "typeorm"], ["Kysely", "kysely"], ["Sequelize", "sequelize"]);
 const SERVERS = first(["Express", "express"], ["Hono", "hono"], ["Fastify", "fastify"], ["NestJS", "@nestjs/core"], ["Koa", "koa"], ["Elysia", "elysia"], ["tRPC", "@trpc/server"]);
 

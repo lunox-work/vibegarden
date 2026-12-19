@@ -12,6 +12,9 @@
 //   undone    whether all a page saves as it is drawn is undone or never sent
 //   draws     whether the pages are drawn on the server
 //   by        a print of all this: a page opened another way is opened again
+//   inside    the garden is beside the app, whose server draws its pages, and
+//             init could put it inside its dev server (Vite, Next.js): the
+//             only place what that server checks could be answered
 import { createHash } from "node:crypto";
 import { isSource } from "./source-files.mjs";
 import { UNDONE } from "./stand-in-db.mjs";
@@ -23,6 +26,8 @@ const LIBRARIES = [["next-auth", "Auth.js"], ["@auth/sveltekit", "Auth.js"], ["b
 const OTHERS = [["mongodb", "MongoDB"], ["mongoose", "MongoDB"], ["mysql2", "MySQL"], ["mysql", "MySQL"], ["@neondatabase/serverless", "Neon"], ["@vercel/postgres", "Postgres"], ["@aws-sdk/client-dynamodb", "DynamoDB"], ["firebase-admin", "Firestore"], ["typeorm", "TypeORM"], ["sequelize", "Sequelize"], ["knex", "Knex"], ["@libsql/client", "SQLite"], ["@planetscale/database", "MySQL"]];
 const PRISMA_ADAPTERS = /^@prisma\/adapter-/;
 const DRAWS = new Set(["next", "@sveltejs/kit", "@tanstack/react-start", "@tanstack/solid-start", "@react-router/dev", "@remix-run/dev", "nuxt", "astro"]);
+
+export const NOT_INSIDE = "Vibegarden isn't part of the app's dev server, so what that checks can't be answered";
 
 export async function planStandIn({ scan, state = null, read = readOwn }) {
   const { ctx } = scan;
@@ -37,7 +42,7 @@ export async function planStandIn({ scan, state = null, read = readOwn }) {
   const others = OTHERS.filter(([name]) => deps.includes(name)), databases = deps.filter((d) => UNDONE.has(d) || PRISMA_ADAPTERS.test(d));
   // A database whose writes can't be undone: only this machine's own
   const far = others.length > 0 && !databaseIsLocal(state?.env?.() ?? process.env);
-  let why = !state ? "Vibegarden isn't part of the app's dev server, so what that checks can't be answered"
+  let why = !state ? NOT_INSIDE
     : far ? `its data is in ${others[0][1]}, on another machine: what a page saves there as it is drawn couldn't be undone` : null;
   let own = {};
   if (state && !library && !far) {
@@ -50,5 +55,6 @@ export async function planStandIn({ scan, state = null, read = readOwn }) {
   const server = why ? null : state;
   const how = functions.length ? `the app's own ${functions.map((k) => k.split("#")[1]).slice(0, 2).join(" and ")}` : library?.[1] ?? null;
   const by = createHash("sha1").update(JSON.stringify([!!server, functions, people, library?.[0]])).digest("hex").slice(0, 10);
-  return { server, own, people, undone: !!server && !others.length, draws: deps.some((d) => DRAWS.has(d)), databases, by, how, why };
+  const draws = deps.some((d) => DRAWS.has(d));
+  return { server, own, people, undone: !!server && !others.length, draws, databases, by, how, why, inside: !state && draws && deps.some((d) => d === "next" || d === "vite") };
 }

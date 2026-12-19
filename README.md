@@ -37,6 +37,7 @@ You get, in `~/.vibegarden/<repo>/`:
 | `index.html` | The tree, as one page that works offline |
 | `flow.json` | The graph behind the tree |
 | `shots/`, `pictures.json` | The pictures a live garden took of each page |
+| `signin/log.jsonl` | Each try a live garden made at getting in as your app's users, and why it didn't work: names and paths only, never a cookie's or token's value. Send it when a sign-in doesn't work |
 
 ## Open a live garden
 
@@ -252,6 +253,14 @@ It can't save data: anything but a GET, HEAD or OPTIONS request to a local addre
 ```
 
 `writeHosts` lists hosts whose saves are dropped. `reads` lists requests that read through POST and may pass (`"POST /graphql"`, `"/api/**"`, or a Supabase function that only reads: `"POST /rest/v1/rpc/search_items"`), in the garden’s pictures and in before and after. `timezone` and `locale` change the browser's. Vibegarden reads only `settings` from that file and never writes to it.
+
+**Your app can sign in by itself.** Where your app has a sign-in for development only (an address that signs in a test user, or a cookie it takes in development), set it for each user in the same file, and the garden pictures their pages with no one signing in:
+
+```json
+{ "version": 1, "settings": { "devSignin": { "member": { "open": "/dev/sign-in?as=member" }, "admin": { "cookie": "dev_user", "value": "admin@example.test" } } } }
+```
+
+`open` is a path on your app, opened in the garden's own browser on this machine; `cookie` is set on your app's address. Never a password: the garden fills in no form and makes no account. It is tried after a saved sign-in and kept only when it shows that user more than a visitor sees, and the app doesn't say it is someone else; one that doesn't get in isn't tried again until you change it. Its pages count as seen, like any sign-in's. Only `tests.json` is read for it, never a file an agent wrote.
 
 ### Reading the tree
 

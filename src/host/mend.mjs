@@ -65,7 +65,7 @@ export function createMend({ repo, garden, push = () => {}, openSignin = openSig
     if (!app) return { status: 409, body: { ok: false, message: NOT_RUNNING } };
     set({ who, path, state: "waiting", opens: null, message: null });
     stop = new AbortController();
-    const { signal } = stop, attempt = log.begin(who, "window", `waiting for a person to sign in, from ${path}`), tried = [];
+    const { signal } = stop, tried = [], attempt = log.begin(who, "window", `waiting for a person to sign in, from ${path}`, tried);
     const why = () => (tried.length ? tried.slice(-1 - paths.length).map((t) => `${t.path}: ${t.why}`).join("; ") : null);
     const isOther = (held) => someoneElse(held, app, garden.state?.scan?.roles ?? [], who);
     running = openSignin({ repo, isOther, app, who, path, also: paths, settings: garden.state?.settings ?? null, kept: garden.keptFrom?.() ?? [], signal, onTry: (t) => tried.push(t) })

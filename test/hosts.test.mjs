@@ -479,6 +479,7 @@ test("before and after beforehand: asked for once Visitor's pictures are in, wit
   assert.deepEqual(Object.keys(noted.asked[0]).sort(), ["changes", "full", "graph", "role", "roles"]);
   assert.equal(noted.asked[0].graph, graph);
   assert.deepEqual(noted.asked[0].roles, graph.roles.map((r) => r.name), "every journey, Visitor's first");
+  assert.deepEqual(noted.options.copiesAhead(), [], "a copy of the app beforehand only for a user the person asked one for");
   assert.equal(noted.asked[0].changes, head.changes, "every change in hand: the visual history picks its few");
   assert.deepEqual([noted.asked[0].role, noted.asked[0].full], ["guest", false]);
   // The same list said again asks nothing
@@ -2044,4 +2045,10 @@ test("init --preview: the plugin's preview mode, switched both ways by init; Nex
   assert.doesNotMatch(await routeText(), /POST/);
   await init([], { cwd: next, say: () => {} });
   assert.match(await routeText(), /import\("vibegarden\/next"\)[\s\S]*export const POST = GET;/);
+});
+
+test("the Vite plugin's middlewares come before any other plugin's, wherever init put it in the list", () => {
+  // A framework that serves every address itself (TanStack Start) would
+  // otherwise answer /vibegarden, and draw its pages before runAs
+  assert.equal(vibegarden().enforce, "pre");
 });

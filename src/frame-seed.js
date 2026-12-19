@@ -1,7 +1,11 @@
 // Put first in every page of a live frame by src/host/frame.mjs, so it runs
 // before the app's own code. It runs in the app, not in the garden.
 //   - The journey's saved localStorage (where Supabase keeps its session) is
-//     put in place once, the first time this journey's frame opens
+//     put in place once, the first time this journey's frame opens, and its
+//     sign-in library's IndexedDB (where Firebase keeps it) with it. That
+//     can't be done before the app's scripts run, so the page is stopped
+//     where this script stands, the databases are written, and it is loaded
+//     again: the app's code only ever runs with them in place
 //   - A change the app makes to one of those keys (a refreshed session) goes
 //     back to the frame proxy, which writes it into the saved sign-in
 //   - A sign-in copied from the person's own browser is put in place again
@@ -21,11 +25,45 @@
   const MARK = "__vibegarden_seeded";
   const store = window.localStorage;
   const keys = new Set((config.storage ?? []).map((e) => e.name));
+  // Each database as it was saved: made where it isn't (its stores and
+  // indexes), its stores emptied and its records put in. One the app has at
+  // a later version keeps its own stores, and gets the records of those it has
+  const asked = (r) => new Promise((done, fail) => { r.onsuccess = () => done(r.result); r.onerror = () => fail(r.error); });
+  async function putDb({ name, version, stores }) {
+    const make = (db, tx) => {
+      for (const s of stores) {
+        const store = db.objectStoreNames.contains(s.name) ? tx.objectStore(s.name) : db.createObjectStore(s.name, { keyPath: s.keyPath ?? null, autoIncrement: !!s.autoIncrement });
+        for (const x of s.indexes ?? []) if (!store.indexNames.contains(x.name)) store.createIndex(x.name, x.keyPath, { unique: !!x.unique, multiEntry: !!x.multiEntry });
+      }
+    };
+    const open = (v) => { const o = v ? indexedDB.open(name, v) : indexedDB.open(name); o.onupgradeneeded = () => make(o.result, o.transaction); return asked(o); };
+    const db = await open(version).catch(() => open());
+    try {
+      const mine = stores.filter((s) => db.objectStoreNames.contains(s.name));
+      if (!mine.length) return;
+      const tx = db.transaction(mine.map((s) => s.name), "readwrite");
+      for (const s of mine) {
+        const store = tx.objectStore(s.name);
+        store.clear();
+        for (const r of s.records ?? []) store.keyPath === null ? store.put(r.value, r.key) : store.put(r.value);
+      }
+      await new Promise((done, fail) => { tx.oncomplete = done; tx.onerror = () => fail(tx.error); tx.onabort = () => fail(tx.error); });
+    } finally { db.close(); }
+  }
   if (config.seed) {
     try {
       const had = store.getItem(MARK);
       if (config.seed === "1" ? !had : had !== config.seed) {
         for (const { name, value } of config.storage) store.setItem(name, value);
+        if (config.dbs?.length) {
+          // Held: nothing after this script is read until it loads again
+          window.stop();
+          Promise.all(config.dbs.map((d) => putDb(d).catch(() => {}))).finally(() => {
+            try { store.setItem(MARK, config.seed); } catch {}
+            location.reload();
+          });
+          return;
+        }
         store.setItem(MARK, config.seed);
       }
     } catch {}

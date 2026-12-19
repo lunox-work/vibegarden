@@ -12,9 +12,11 @@ import { createGarden } from "../src/garden.mjs";
 import { readDemo } from "../src/demo/read.mjs";
 import { appContext, walk } from "../src/routes/files.mjs";
 import { launchBrowser } from "../src/browser.mjs";
-import { addView, pageNodes } from "../src/pages.mjs";
+import { addView, pageIn, pageNodes } from "../src/pages.mjs";
 import { oldShape } from "./fixtures/old-shape.mjs";
-import { PICTURES_FILE, PICTURES_STAGE, applyPictures, borrowAim, brokenOf, dropShots, noAnswer, pictureKey, readPictures, sketchKey, takePictures, wantedPictures, wantedSketches, withParts } from "../src/pictures.mjs";
+import { saveBorrowed, savedRoles } from "../src/signin.mjs";
+import { createSigninLog } from "../src/signin-report.mjs";
+import { PICTURES_FILE, PICTURES_STAGE, applyPictures, borrowAim, brokenOf, dropShots, keyless, noAnswer, pictureKey, readPictures, sketchKey, takePictures, wantedPictures, wantedSketches, withParts } from "../src/pictures.mjs";
 
 const at = (s) => new Date(Date.UTC(2026, 11, 10, 12, 0, s)).toISOString();
 const pageNode = (path, extra = {}) => ({ id: `route:guest:${path}`, type: "page", role: "guest", path, label: path, status: "source-only", reason: null, evidence: [{ kind: "source", file: "src/App.tsx" }], ...extra });
@@ -91,6 +93,13 @@ test("a picture kept before links were is taken again", () => {
   assert.deepEqual(wantedPictures(g, pics(old, { path: "/gate", status: "gate", at: at(10) })).map((t) => t.path), ["/"]);
 });
 
+test("a visitor's page stopped or sent on before the screen it was shown was kept is taken again", () => {
+  const kept = pics(captured("/"), { path: "/gate", status: "gate", at: at(10) }, { path: "/away", status: "redirected", landed: "/login", at: at(10) }, { path: "/new", status: "gate", screen: "a1b2c3d4e5f6", at: at(10) }, { role: "member", path: "/m", status: "gate", at: at(10) });
+  assert.deepEqual(keyless(kept), [pictureKey("guest", "/gate"), pictureKey("guest", "/away")]);
+  const g = graphOf(pageNode("/"), pageNode("/gate"), pageNode("/away"), pageNode("/new"));
+  assert.deepEqual(wantedPictures(g, kept, { again: new Set(keyless(kept)) }).map((t) => t.path).sort(), ["/away", "/gate"], "once, as the garden starts");
+});
+
 test("a signed-in user's page stopped at sign-in before its sign-in was saved is taken again", () => {
   const member = (path) => pageNode(path, { id: `route:member:${path}`, role: "member" });
   const g = { roles: [{ name: "guest", kind: "account" }, { name: "member", kind: "account" }], edges: [], nodes: [member("/m"), member("/n")] };
@@ -111,11 +120,15 @@ test("this browser's sign-in goes to the first signed-in user while it has none,
     [pictureKey("guest", "/dashboard"), { role: "guest", path: "/dashboard", status: "redirected", landed: "/auth", at: at(10) }],
     [pictureKey("guest", "/projects/:id"), { role: "guest", path: "/projects/:id", status: "redirected", landed: "/auth", at: at(10) }],
   ]);
-  assert.deepEqual(borrowAim(graph("none"), p), { who: "member", paths: ["/dashboard"], kept: ["/dashboard"] });
-  assert.deepEqual(borrowAim(graph("out"), p), { who: "member", paths: ["/dashboard"], kept: ["/dashboard"] }, "its own sign-in ran out");
-  assert.deepEqual(borrowAim(graph("ok", { borrowed: true }), p), { who: "member", paths: ["/dashboard"], kept: ["/dashboard"] });
+  assert.deepEqual(borrowAim(graph("none"), p), { who: "member", paths: ["/dashboard"], kept: ["/dashboard"], seen: {} });
+  assert.deepEqual(borrowAim(graph("out"), p), { who: "member", paths: ["/dashboard"], kept: ["/dashboard"], seen: {} }, "its own sign-in ran out");
+  assert.deepEqual(borrowAim(graph("ok", { borrowed: true }), p), { who: "member", paths: ["/dashboard"], kept: ["/dashboard"], seen: {} });
   assert.equal(borrowAim(graph("ok"), p), null, "one made in a window of its own that gets in is the person's");
   assert.equal(borrowAim(graph("none"), new Map([[pictureKey("guest", "/auth"), { role: "guest", path: "/auth", status: "gate", at: at(10) }]])), null, "the sign-in page alone judges nothing");
+  // The screen a visitor was shown there goes with each page, where it was kept
+  p.set(pictureKey("guest", "/dashboard"), { ...p.get(pictureKey("guest", "/dashboard")), screen: "a1b2c3d4e5f6" });
+  p.set(pictureKey("guest", "/billing"), { role: "guest", path: "/billing", status: "gate", at: at(10) });
+  assert.deepEqual(borrowAim(graph("none"), p), { who: "member", paths: ["/billing", "/dashboard"], kept: ["/billing", "/dashboard"], seen: { "/dashboard": "a1b2c3d4e5f6" } }, "one taken before keys were kept has none, and is judged by the rule alone");
 });
 
 test("another signed-in user takes this browser's sign-in by name, judged by its own pages: stopped ones, then its area's, then the rest, never a pattern or the sign-in page", () => {
@@ -125,7 +138,7 @@ test("another signed-in user takes this browser's sign-in by name, judged by its
     nodes: [page("member", "/"), page("member", "/dashboard"), ...["/", "/dashboard", "/login", "/admin/users", "/admin", "/admin/:id"].map((p) => page("admin", p))],
     edges: [],
   });
-  assert.deepEqual(borrowAim(graph("none"), new Map(), "admin"), { who: "admin", paths: ["/admin", "/admin/users", "/", "/dashboard"], kept: [] });
+  assert.deepEqual(borrowAim(graph("none"), new Map(), "admin"), { who: "admin", paths: ["/admin", "/admin/users", "/", "/dashboard"], kept: [], seen: {} });
   const stopped = new Map([[pictureKey("admin", "/dashboard"), { role: "admin", path: "/dashboard", status: "redirected", landed: "/login", at: at(10) }]]);
   assert.deepEqual(borrowAim(graph("out"), stopped, "admin").paths, ["/dashboard", "/admin", "/admin/users", "/"], "its own pages stopped at sign-in first");
   assert.equal(borrowAim(graph("ok"), new Map(), "admin"), null, "one made in a window of its own is the person's");
@@ -556,6 +569,81 @@ test("a page taken again on request (Try again, a sign-in) leaves none of its ol
   assert.deepEqual(await files(), ["live-guest-0-desktop.jpg", "live-guest-2-desktop.jpg"], "the picture it replaced went");
 });
 
+// This browser's sign-in copied before the garden judged it honestly: judged
+// again as the next garden starts, before its pictures are laid on the tree
+async function keptCopy(t) {
+  const { repo, out } = await fixture(t);
+  const url = await appServer(t);
+  const was = process.env.VIBEGARDEN_SESSIONS;
+  process.env.VIBEGARDEN_SESSIONS = join(out, "..", "sessions");
+  t.after(() => { if (was === undefined) delete process.env.VIBEGARDEN_SESSIONS; else process.env.VIBEGARDEN_SESSIONS = was; });
+  // A visitor is stopped at /pricing; whatever Member holds, its pages are pictured
+  const capture = fakeBrowser([]), calls = [];
+  const takePictures = async (opts) => {
+    calls.push(opts.targets.map((x) => `${x.role} ${x.path}`));
+    const stopped = opts.targets.filter((x) => x.role === "guest" && x.path === "/pricing");
+    for (const x of stopped) opts.onPicture({ role: x.role, path: x.path, status: "gate", screen: "a1b2c3d4e5f6", at: new Date().toISOString() });
+    await capture({ ...opts, targets: opts.targets.filter((x) => !stopped.includes(x)) });
+  };
+  const first = createGarden({ repo, out, appUrl: url, pictures: true, takePictures, throttleMs: 0, sketches: false });
+  await first.start();
+  await settle(first);
+  await saveBorrowed(repo, "member", { cookies: [], origins: [{ origin: url, localStorage: [{ name: "cache:list", value: "[1]" }] }] });
+  await first.signedIn();
+  await settle(first);
+  assert.equal(pageIn(first.graph, "member", "/").status, "observed", "pictured with the copy, as before");
+  first.close();
+  calls.length = 0;
+  return { repo, out, url, takePictures, calls };
+}
+
+test("a copy of this browser's sign-in that fails when the garden starts again is let go: its pages go back to pending, and the log says why", async (t) => {
+  const { repo, out, url, takePictures, calls } = await keptCopy(t);
+  const judged = [], log = createSigninLog();
+  let judge;
+  const verdict = new Promise((done) => { judge = done; });
+  const g = createGarden({ repo, out, appUrl: url, pictures: true, takePictures, throttleMs: 0, sketches: false, signinLog: log, judgeBorrowed: (asked) => { judged.push(asked); return verdict; } });
+  t.after(() => g.close());
+  await g.start();
+  const page = (role, path) => pageIn(g.graph, role, path);
+  for (let i = 0; i < 400 && !judged.length; i++) await new Promise((r) => setTimeout(r, 5));
+  assert.equal(judged.length, 1);
+  assert.deepEqual([judged[0].who, judged[0].aim.paths, judged[0].aim.seen], ["member", ["/pricing"], { "/pricing": "a1b2c3d4e5f6" }], "judged by a page a visitor is stopped at, and the screen a visitor was shown there");
+  assert.equal(judged[0].file, join(out, "..", "sessions", "app", "member.json"));
+  assert.notEqual(page("member", "/")?.status, "observed", "its pictures wait for the answer");
+  judge(false);
+  await settle(g);
+  for (let i = 0; i < 400 && g.graph.roles.find((r) => r.name === "member")?.signin !== "none"; i++) await new Promise((r) => setTimeout(r, 5));
+  assert.equal(g.graph.roles.find((r) => r.name === "member").signin, "none", "the journey needs a sign-in again");
+  assert.notEqual(page("member", "/")?.status, "observed");
+  assert.deepEqual(await savedRoles(repo), [], "the copy is gone");
+  assert.ok(!(await readPictures(out)).has(pictureKey("member", "/")), "and what it pictured");
+  assert.ok(!calls.flat().some((c) => c.startsWith("member ")), "no page was opened with it");
+  assert.deepEqual(log.view().tries.map((x) => [x.who, x.way, x.state, x.outcome, x.why]), [["member", "browser", "no", "forgotten", "it never held a sign-in"]]);
+});
+
+test("a copy that still gets in when the garden starts again keeps its pictures; one made in the window isn't judged", async (t) => {
+  const { repo, out, url, takePictures } = await keptCopy(t);
+  const judged = [];
+  const g = createGarden({ repo, out, appUrl: url, pictures: true, takePictures, throttleMs: 0, sketches: false, judgeBorrowed: async (asked) => { judged.push(asked.who); return true; } });
+  t.after(() => g.close());
+  await g.start();
+  await settle(g);
+  for (let i = 0; i < 400 && pageIn(g.graph, "member", "/")?.status !== "observed"; i++) await new Promise((r) => setTimeout(r, 5));
+  assert.deepEqual(judged, ["member"]);
+  assert.equal(pageIn(g.graph, "member", "/").status, "observed");
+  assert.equal(g.graph.roles.find((r) => r.name === "member").borrowed, true);
+  g.close();
+  // The person's own, made in the window: left alone
+  await rm(join(out, "..", "sessions", "app", "member.borrowed"));
+  const again = createGarden({ repo, out, appUrl: url, pictures: true, takePictures, throttleMs: 0, sketches: false, judgeBorrowed: async (asked) => { judged.push(asked.who); return false; } });
+  t.after(() => again.close());
+  await again.start();
+  await settle(again);
+  assert.deepEqual(judged, ["member"]);
+  assert.equal(pageIn(again.graph, "member", "/").status, "observed");
+});
+
 test("a sign-in saved outside the garden (a terminal, a reset) is picked up with no click", async (t) => {
   const { repo, out } = await fixture(t);
   const url = await appServer(t);
@@ -755,6 +843,26 @@ test("in a real browser: a page that checks its session after it rendered and se
   assert.deepEqual([by["/games"].status, by["/games"].landed, by["/games"].signin], ["redirected", "/login", true]);
   assert.equal(by["/"].status, "captured", "a page that stays is pictured");
   assert.deepEqual((await readdir(join(out, "shots"))).filter((f) => f.endsWith(".jpg")).length, 1, "no picture kept of a page that left");
+});
+
+test("in a real browser: a page of a few fixed words asking to log in stops a visitor and a signed-in user alike, and each keeps the screen it was shown", { timeout: 60000 }, async (t) => {
+  const html = (body) => `<!doctype html><html><head><title>t</title></head><body>${body}</body></html>`;
+  // No password field and no provider's button: words alone
+  const server = createServer((req, res) => {
+    res.writeHead(200, { "content-type": "text/html" });
+    res.end(req.url === "/locked" ? html('<h1>Not here</h1><p>Please log in with the right account to see this page.</p><a href="/">Back to Home</a>') : html("<h1>Home</h1>"));
+  });
+  await new Promise((done) => server.listen(0, "127.0.0.1", done));
+  t.after(() => server.close());
+  const out = await mkdtemp(join(tmpdir(), "vibegarden-pictures-out-"));
+  t.after(() => rm(out, { recursive: true, force: true }));
+  const targets = ["guest", "member"].map((role) => ({ role, path: "/locked", url: "/locked" }));
+  const got = await takePictures({ baseUrl: `http://127.0.0.1:${server.address().port}`, targets, out, routes: [{ path: "/" }, { path: "/locked" }] });
+  const by = Object.fromEntries(got.map((e) => [e.role, e]));
+  assert.deepEqual([by.guest.status, by.member.status], ["gate", "gate"], "the signed-in user's picture is no more opened than the visitor's");
+  assert.match(by.guest.screen, /^[0-9a-f]{12}$/, "the screen a visitor was shown is kept");
+  assert.equal(by.member.screen, by.guest.screen);
+  assert.deepEqual((await readdir(join(out, "shots")).catch(() => [])).filter((f) => f.endsWith(".jpg")), [], "no picture kept of either");
 });
 
 function smallApp(t) {
@@ -1724,6 +1832,9 @@ test("a demo login is never judged by a page the app gave no answer for, and suc
   // The same pages, answered: sent to sign in is a try, and a verdict
   const sent = withSketches(visitor(), sketched("member", "/", { screenshot: null, reason: "Went to /login instead" }), sketched("member", "/account", { screenshot: null, reason: "Went to /login instead" }));
   assert.deepEqual(judged(sent).roles[1].demo, { state: "stuck", opened: 0, of: 2, why: "Went to /login instead" });
+  // A garden beside an app whose server checks: the ask names vibegarden init
+  assert.equal(judged(sent, { inside: true }).roles[1].demo.init, true);
+  assert.equal(judged(withSketches(visitor(), refused("/"), refused("/account")), { inside: true }).roles[1].demo.init, undefined, "only once none got in");
   // A page that timed out is a try like any other: only no answer at all isn't
   const slow = withSketches(visitor(), sketched("member", "/account", { screenshot: null, reason: "page.goto: Timeout 15000ms exceeded.", retry: true }), sketched("member", "/", { screenshot: null, reason: "Went to /login instead" }));
   assert.equal(judged(slow).roles[1].demo.state, "stuck");

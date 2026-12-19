@@ -1,0 +1,451 @@
+# A sign-in that holds
+
+Status: plan, 18 December 2026. A to D are built. E added 19 December, and built: E8's first run is the score ([run](../runs/2026-12-19-sign-in-corpus-loop.md)); its aims are not met yet.
+
+Since then (19 December 2026): merged with main's [one node per page](2026-12-18-one-node-per-page-design.md) and its history compared ahead in every journey ([only what has loaded, again](2026-12-18-loaded-again-design.md)). D4 is folded into that window: every journey is compared beforehand, as main does, a signed-in one with its sign-in or a demo login in the browser, on every page of a change, not only those its demo login opened. D4's rule now bounds only the copies: a page compared beforehand runs in a copy of the app on either side only for a user the person asked a copy for (`copiesAhead`, the garden's `comparedAhead`), and that user's pages are looked at again once one is. `signedInAhead` is gone.
+
+The aim: a garden gets into an app's signed-in pages without a person wherever that can be done honestly, says truthfully when it didn't, and leaves a record of why. Today each way in exists ([sign-in rules](../sign-in-rules.md), [demo login](2026-12-17-demo-login-design.md), [lunox tab](2026-12-17-lunox-tab-design.md)), but nothing measures how often they work on real apps, a failure leaves no trace, and one check was found saying "got in" for a browser that held no sign-in.
+
+This plan has four parts, in the order they are built:
+
+- **A. An honest answer.** One rule for "stopped at a sign-in", and a sign-in counts only when it shows something a visitor wasn't shown.
+- **B. A record.** Every try at getting in is written down, with its reason, whether the dev tools are on or not.
+- **C. A corpus.** The sign-in parts alone, run against many open-source apps, cheaply, with the outcomes kept and compared from run to run.
+- **D. The gaps.** The ways in that are missing or fragile, built in the order the corpus says they matter.
+- **E. A loop that raises the rate.** The corpus made into a loop: reasons a program can read, a score kept from run to run, the honesty faults the first run found, then the fixes its reasons rank highest. Added 19 December after [the first run](../runs/2026-12-18-sign-in-corpus.md).
+
+A and B come first because C is worthless while "got in" can be false and a failure has no reason. D waits for C's first numbers: its order below is a guess to be corrected by them.
+
+## For whoever builds this
+
+- Read [AGENTS.md](../../AGENTS.md) and [the sign-in rules](../sign-in-rules.md) first. Each part below is its own branch in its own worktree under `.claude/worktrees/`, and its own pull request. Parts A and B are small and local; C and D are sizeable.
+- **Never edit `LUNOX.md`.** Where a finding belongs on it, tell the person and write it in `docs/runs/`.
+- **Nothing about the lab's app or a corpus app goes into a tracked file or a commit message**: no name, owner, route, table, page text or picture. Say "the lab's app", or describe a corpus app by its stack alone ("a Next.js 15 app with Auth.js and Prisma").
+- **Evidence stays honest.** No change here may turn a page from pending to observed without a real sign-in's browser having seen it. A demo login's page is a `sketch`, whatever opens it.
+- A change to which pages each journey opens in the app suite (`npm run test:apps`) is reviewed page by page and named in its commit.
+- New words a person sees go in [Words people see](../words.md).
+- When a part is built, set this record's Status, and add `Since then:` lines to the specs it changes (named in each part).
+
+## Decided
+
+18 December 2026, by the person:
+
+1. **The garden makes no sign-in on a backend that runs on this machine.** No account is created, as [the sign-in rules](../sign-in-rules.md) say. D3 builds only the `devSignin` the person sets, decided on 17 December.
+2. **The corpus's list of repositories is not tracked.** It is at the path in `VIBEGARDEN_CORPUS`, else `~/.vibegarden-corpus/repos.json`, with a tracked example of made-up addresses (`test/corpus/repos.example.json`).
+3. **Corpus apps run on the person's own machine by default**, all three tiers, with the precautions under [Running other people's code](#running-other-peoples-code).
+
+## What was seen
+
+On the lab's app on 18 December 2026, the garden reported its signed-in user as "22 of 22 pages as they are, signed in", got in by this browser's sign-in. The saved sign-in held no cookie and four entries of another app's cache. The app has no sign-in at all: a visitor opens all its pages but one, and that one is a page of fixed words.
+
+How it happened:
+
+1. The picture pass calls a page stopped at a sign-in by a wide rule: `snapshot().gate`, or `asksSignin` (one password field and the words), or `prompted` (a short main part that asks to sign in), in `takePictures` (`src/pictures.mjs`, about lines 743 to 870) and `inItsPlace` (line 619).
+2. The check a copied sign-in is judged by, `opensWith` (`src/signin.mjs`, line 373), uses a narrow one: `s.gate || a visible password field` (line 399).
+3. So a page the first rule calls a gate and the second doesn't is "opened" by any browser state at all, and `take` (`src/host/take.mjs`) keeps that state as the user's sign-in. `take` refuses only a state with nothing in it (line 101).
+4. The same screen was then pictured as `captured` for the signed-in user and `gate` for the visitor, seven seconds apart. Why the wide rule didn't hold for the signed-in user's picture is not known yet (A1 finds out).
+
+The same split is already a known issue for a version of a page before or after a change (`src/change-capture.mjs` tests the provider's line alone).
+
+Why failures on other apps can't be explained today: the log of each way tried (`createSigninLog` in `src/signin-report.mjs`) is kept in memory, and only with the dev tools on. Everywhere else it is `NO_SIGNIN_LOG`.
+
+## A. An honest answer
+
+Changes [the sign-in tape](2026-12-13-sign-in-tape-design.md) and [fewer clicks](2026-12-14-fewer-clicks-design.md).
+
+### A1. One rule for "stopped at a sign-in"
+
+- Move the whole judgement into `src/screen.mjs` as one exported function, `stoppedAt(page, path, no = null)`, returning `null` or a short reason (`"asked to sign in on the page"`, `"said this user may not open it"`, `"said this account is on hold"`). It holds what `look`, `asksSignin` and `inItsPlace` hold now; `src/pictures.mjs` keeps importing from it (`src/signin.mjs` can't import `src/pictures.mjs` without a cycle, which is why the rule split).
+- Use it in all four places: the picture pass, `opensWith`, the sign-in window's check (which calls `opensWith`), and `src/change-capture.mjs`.
+- First write the failing check: a page whose main part is a few fixed words asking to sign in, with no password field and no provider's button. A visitor's picture of it is `gate`. A signed-in user's picture of it must be `gate` too, and `opensWith` on it with any state must answer `false`. Then find why the signed-in user's picture came out `captured` and fix that at its cause.
+
+*As built:* the cause was that the picture pass read a screen's words (`look`) for a visitor alone; every journey's are read now. The rule is `stoppedOn(s, screen, path)`, with `stoppedAt` reading a page for it and `inItsPlace` built on it. Words asking to sign in don't count at a door of the app's own (`SIGNIN_PATH`, `OTHER_DOOR`), as a sign-in form already didn't, for every caller; a visitor at Home keeps its picture as before. In the pictures, only a sign-in asked for makes a signed-in user's page a `gate`: one that says this user may not open it, or that the account is on hold, stays as it was, so trees don't change beyond the case found. `opensWith` keeps its own check of a visible password field beside the rule, and a version before or after a change its visitor's one password field, so neither judges more loosely than before.
+
+### A2. A sign-in must show something a visitor wasn't shown
+
+One rule can still be fooled by words it doesn't know. This one needs no words.
+
+- `snapshot` already gives each screen a `key` (heading, dialog, selected and the first 500 characters of text, hashed). Keep it on a picture that is `gate` or `redirected` (`key`, and for one sent on, the key of the screen it landed on), in `pictures.json`.
+- `borrowAim` (`src/pictures.mjs`, line 468) hands those keys over with its `paths` (`seen: { [path]: key }`).
+- `opensWith` counts a page as opened only when it wasn't stopped (A1) **and** its screen's key differs from the visitor's for that page. The same screen is `"shows what a visitor is shown"`.
+- A page whose text changes by itself (a clock) can still differ. That is accepted: A1 and A3 stand beside it.
+- An aim with no key (pictures taken before this) is judged by A1 alone, and its pictures are taken again when the garden next grows.
+
+*As built:* the key is kept as the picture's `screen`, the field a visitor's sign-in form already kept its key in. A visitor's keyless pictures are taken again once as the garden starts (`keyless`), not by `wantedPictures`, which would ask for them again for ever where a picture never gets one. `seen` goes to this browser's sign-in alone: a sign-in the person makes in the window is judged by A1 alone.
+
+### A3. Nothing that looks like a session, nothing to try
+
+- `take` refuses, before any browser opens, a state with no HttpOnly cookie (a cookie in the request whose name is not in `seen`), no cookie or key named for a session, and no value shaped like a token. The log says `none here: nothing this browser keeps for the app looks like a sign-in`.
+- The names and shapes are `SESSION_NAME`, `NOT_SESSION` and `SESSION_VALUE` in `src/viewer/borrow.js` (lines 52 to 55). The viewer has no build step and can't import, so the same three go into `src/signin-words.mjs`, and a unit check reads `borrow.js` and fails when the two differ.
+- This is a saving, not the safeguard: A2 is. Keep it wide.
+
+*As built:* `looksLikeSession` in `src/signin-words.mjs`. `src/viewer/bubble.js` holds copies of the three too, and the unit check reads both.
+
+### A4. What was kept wrongly is let go
+
+- When a garden starts, each saved sign-in marked `.borrowed` is judged again by A1 to A3 before its pictures are laid on the tree. One that fails is dropped as `dropBorrowed` does, its pages go back to pending, and the log says `forgotten: it never held a sign-in`.
+- A sign-in made in the window is left alone: a person made it.
+
+*As built:* the tree is drawn at once; until a copy is judged none of its pictures is laid and no page is opened with it. It is judged when its lane's turn comes, after Visitor's, which has by then taken again what the aim reads. One that can't be judged now (the check ran out, or there is no page to judge it by) is laid as before. The garden hears the sign-in log through a `signinLog` option the host passes.
+
+### Checks
+
+- Unit: `stoppedAt` on each kind of screen; `take` with an empty state, a cache-only state, a visitor's own state, and a real one.
+- `test/e2e.test.mjs` and the app suite must keep every tree. An app whose signed-in pages now fall back to pending is a find: each is named in the commit, with whether the old answer was false.
+- The lab, grown from zero with no sign-in in the browser: its signed-in user asks for a sign-in or shows a demo login, and no page of theirs is observed.
+
+## B. A record
+
+Changes [the lunox tab](2026-12-17-lunox-tab-design.md), section 6.
+
+- The log is always on. `createSigninLog` keeps its ring in memory as now and also appends each finished row to `<out>/signin/log.jsonl` (file `0600`, folder `0700`). `NO_SIGNIN_LOG` stays only for a caller with no output folder.
+- A row: `{ at, ms, who, way, outcome, why, pages: [{ path, why }], app: { framework, renders, library, checked, database } }`. `app` is `readAppProfile`'s names, read once per garden. `way` gains the demo login's own ways (`answers`, `inside`, `hook`, `soft`, `declared`, `fuller`, `server`, `copy`) beside `saved`, `browser`, `window`.
+- **Names only, as now**: never a cookie's, a key's or a token's value, never page text. The check in the lunox tab's tests (marked values in cookies, storage and the environment, then a search) runs over the file too.
+- It is capped: at 1 MB the oldest half is dropped. The Dev panel's **auth** and **all** remove it.
+- The same answer again is counted on its row (`n`) and written once more only when `n` doubles, since a browser offers its sign-in every few seconds.
+- Cost: one append per finished try. Measure a garden grown from zero on the lab before and after; it must not move.
+- The lunox tab reads the ring as today. Nothing new is shown to a person, so no new words.
+
+This file is what a person sends, or a later session reads, when a sign-in didn't work on a real app. It is also what the corpus reads.
+
+As built (18 December 2026): as above, with these departures. A row also carries `state` (`in`, `no`, `off`, or `demo` for a demo login that opened pages) and `n`. `pages` keeps a try's last eight, by path without a query. A demo login is written once its pictures are in, a row for each way that opened pages, or one with way `demo` for the pages it opened none of; those rows go into the file alone, so the lunox tab shows nothing new. `app` is read when the first row is written, from the same reading the tab uses, and never waited for by a try; a row written before the code is read has `app: null`. The count `n` is per user and way: a different answer between two of the same starts it again. Nothing is written in a builder's preview, where nothing is tried. The lab was not grown before and after: appending 2,000 rows took about 3 µs a try on the caller's side and about 50 µs a row in all, off the caller's path, and following the snapshots about 0.2 µs each.
+
+## C. A corpus
+
+A new command for working on Vibegarden, outside `npm test` and the package: `npm run corpus`. It answers one question per app: **for each signed-in user, which way got in, and if none did, why?**
+
+### What keeps it light
+
+It runs the sign-in parts alone. No history, no changes, no before and after, no viewer, no traffic, no live frame, no agents.
+
+| Tier | What runs | Needs | Budget for one app |
+|---|---|---|---|
+| 0, **read** | `scan`, `readAppProfile`, `readDemo`, `planStandIn` on the files | a shallow clone | 5 s, no install, no browser |
+| 1, **open** | the app's dev server on made-up settings against a backend that knows nobody; Visitor's pictures; each demo login way | packages, one shared browser | 3 min |
+| 2, **sign in** | tier 1, with a backend that signs in a made-up person; the window, this browser's sign-in, a saved one, one that ran out | tier 1, and a stand-in the app's library accepts | 5 min |
+
+- Tier 0 runs on every app in the list, and is also the filter: an app goes on to tier 1 only when a sign-in library and at least one page behind a check were read.
+- Tier 1 is `tryApp(app, { root })` in `test/demo/run.mjs`, which already runs an app on disk through `createGarden({ history: false })`. Move it to `test/corpus/open.mjs` and have `test/demo/run.mjs` import it. It gains: a dev server that isn't Vite (start the app's own `dev` script as `startCopy` in `src/demo/copy.mjs` does, with `serverOf` and `madeUp` for the command and the settings), a limit on pages pictured for each journey (a `pictureLimit` option on `createGarden`, 12 here, unset everywhere else), and a deadline.
+- Clones are shallow and without blobs until read (`git clone --depth 1 --filter=blob:none`, then the pin fetched by its hash), kept in `out/corpus/apps/<id>`. Packages install once per lockfile hash with `--ignore-scripts`, in the package manager the lockfile names, into `out/corpus/installs/<hash>` and linked, as the lab does (`scripts/lab.mjs`, `ensureInstall`).
+- Two apps at a time, one browser between them (`keptBrowser`), a context per app.
+- An app that fails to install or start is an outcome (`didn't install`, `didn't start: <first line>`), never a crash of the run.
+
+### The list
+
+`repos.json` (where: decision 2):
+
+```json
+{ "version": 1, "apps": [
+  { "id": "a01", "repo": "https://github.com/<owner>/<repo>.git", "pin": "<full commit hash>", "app": "apps/web", "license": "MIT", "tiers": [0, 1], "expect": { "member": "demo" } }
+] }
+```
+
+- `id` is the only name that appears in results and reports. `expect` is filled in after a run is reviewed, and makes a later run a regression check.
+- Aim for 40 apps at tier 0 and 15 at tier 1 before reading anything into the numbers, spread over this grid, at least two in each cell that exists in the wild:
+
+| | Supabase | Firebase | Clerk | Auth.js | Better Auth | Lucia or own sessions | Own API with a token |
+|---|---|---|---|---|---|---|---|
+| Vite app, checked in the browser | | | | | | | |
+| Next.js, checked on the server | | | | | | | |
+| SvelteKit, Nuxt, React Router, TanStack Start | | | | | | | |
+
+  and across where the data is: hosted, a database on this machine (Prisma, Drizzle), none.
+- Finding them: `gh search code` for the library's import in `package.json` and a routes folder, permissive licence, a commit in the last year, a `dev` script, no monorepo of more than three apps. `npm run corpus -- find <library>` prints candidates; a person or the builder picks and pins. Apps made in a builder (Lovable, Bolt) and pushed to GitHub count double: they are whom Vibegarden is for.
+- Never an app that needs a paid key to start. An app whose pages are all open to a visitor is kept as a control: no user of it may ever be reported signed in.
+
+### What one run records
+
+`out/corpus/runs/<time>/<id>.json`, and one line of it in `results.jsonl`:
+
+```json
+{ "id": "a01", "pin": "…", "vibegarden": "<commit>", "tier": 1, "ms": 84210,
+  "app": { "framework": "next", "renders": "server", "library": "authjs", "checked": "server", "database": "postgres, local" },
+  "read": { "pages": 31, "behindACheck": 14, "people": ["member", "admin"], "plan": "server" },
+  "visitor": { "opened": 17, "stopped": 14, "failed": 0 },
+  "users": [ { "who": "member", "got": "demo", "way": "server", "opened": 11, "of": 14,
+               "tried": [ { "way": "answers", "outcome": "didn't get in", "why": "sent to /login", "ms": 4100 } ] } ],
+  "controls": { "emptyState": "refused", "visitorState": "refused" },
+  "sent": { "writes": 0, "demoToken": 0 },
+  "outcome": "demo" }
+```
+
+- `tried` is part B's log, as written. `outcome` is one of: `in` (a real sign-in, tier 2 only), `demo`, `some` (a demo login opened part), `none`, `nothing behind a check`, `didn't install`, `didn't start`, `ran out of time`.
+- **Controls run on every app at tier 1 and up**, and a control that isn't `refused` fails the run whatever else happened: a state with nothing in it, and the visitor's own state after its pictures, each offered to `createTake().respond` as this browser's sign-in. This is the measure of part A on real apps.
+- `sent` is what the made-up backend heard: any write, or the made-up token, fails the run (the demo suite's rule).
+
+### Tier 2: a real sign-in, with nobody's account
+
+A demo login tells nothing about the ways a real sign-in travels, and those are the ones that fail in use. Tier 2 gives the app a backend that signs a made-up person in, so the app's own library holds a session it believes.
+
+- `test/corpus/backends/supabase.mjs`: answers the sign-in service as a local server: sign up and sign in by password, the user, a refresh, a sign-out, with tokens signed by a made-up secret, and rows as `answerSupabase` in `src/demo/supabase.mjs` gives them. The app's public settings point at it. Start from the lab's stand-in (`scripts/lab/backend.mjs`), which does this for one app.
+- Then `firebase.mjs` (the same for its sign-in service, whose session the library keeps in IndexedDB), then one for Auth.js with a credentials provider where the app already has one. An app with no stand-in for its library stays at tier 1.
+- The harness is the person: in a browser context of its own it opens the app's sign-in page and types into the app's own form, as `test/apps/run.mjs` does. That context is "the person's browser".
+- What is tried, each a row:
+  1. **This browser's sign-in**: that context's storage and cookies offered to `take`. Expect kept, and the signed-in pages observed.
+  2. **The window**: `openSignin` headless. Expect the same.
+  3. **Saved**: a second garden on the same output folder. Expect it to get in with no try.
+  4. **Ran out**: the backend gives access tokens that last 30 seconds. After a minute, expect the garden to say the sign-in ran out, never to renew it itself (the backend must hear no refresh from the garden's browser), and to take a fresh one when the person's context offers it.
+  5. **Signed out** in the person's context: expect the copy to stop getting in and be said so.
+  6. **Someone else's**: sign in as the admin where the app has one; expect it kept for the admin, not the member.
+
+### Running other people's code
+
+A dev server runs the app's own config and code.
+
+- Tier 0 reads files and runs nothing of the app's.
+- Tiers 1 and 2 run on this machine (decided). Packages are installed with `--ignore-scripts`; the app is started with an environment of only what a program needs (`PATH`, a `HOME` in a temporary folder) and the made-up settings; `VIBEGARDEN_SESSIONS` is in a temporary folder; the app's hosted backend is never called (its address is the stand-in's, and anything else it asks for is recorded in `sent.elsewhere`). None of this is a sandbox: the list holds only repositories the person chose.
+
+### The report, and learning from it
+
+`npm run corpus -- report [run] [--against <run>]` prints, and writes `report.md` beside the run:
+
+- how many users got in, by way, for each cell of the grid;
+- each reason nothing got in, most frequent first, with the ids it happened on;
+- controls that failed;
+- what changed against the earlier run: users that got in and no longer do, and the reverse.
+
+Every reason is then handled the same way, and nothing is fixed on a corpus app's word alone:
+
+1. Find it in [known issues](../known-issues.md), or add it, without naming the app.
+2. Write the smallest app that shows it: a new entry in `test/demo/apps.mjs` for a demo login, in `test/apps/` for a real sign-in, or a unit check. It must fail for the same reason.
+3. Fix it. The small app passes.
+4. Run that cell of the corpus again. Set `expect` on the apps that now get in.
+5. A first run of the corpus, and each run that changes what Vibegarden does, gets a note in `docs/runs/`, by stack and count alone. What belongs on the product page is told to the person.
+
+### Commands
+
+```sh
+npm run corpus -- read [id…]        # tier 0 on all, or those named
+npm run corpus -- open [id…]        # tier 1 (CI, or with --local)
+npm run corpus -- signin [id…]      # tier 2
+npm run corpus -- report [run] [--against <run>]
+npm run corpus -- find <library>    # candidates to add, never added by itself
+```
+
+Written in `scripts/corpus.mjs` and `test/corpus/`, documented under Tests in [development](../development.md). Its own unit checks (the list's format, the report's sums, the outcome of a run that didn't install) are in `npm run test:unit`; the corpus itself is in no suite.
+
+## D. The gaps
+
+In the order to build them unless the corpus says otherwise. Each starts with the corpus's number for it, and ends with that number again.
+
+### D1. This browser's sign-in, where it is fragile
+
+- **A session kept in IndexedDB isn't read** (Firebase). `borrow.js` and the bubble hand over localStorage and cookie names only. Read the sign-in library's own database too (`firebaseLocalStorageDb`), hand it over as `indexedDB`, and save it as Playwright's `storageState` holds it (the window already saves with `indexedDB: true`). Then the live frame: `frame-seed.js` puts it in place before the app's scripts run (known issue: "A sign-in kept only in IndexedDB can't be used in the frame").
+- **`vibegarden signin` and a session in localStorage.** Known issues say it times out. The window's wait in `openSignin` now also settles on storage that changed after a form was seen (`settled`, `src/signin.mjs` about line 530). Tier 2 says which is true; fix or strike the known issue, and tell the person if the line on the product page is out of date.
+- **A second account** takes this browser's sign-in only in the Chrome window. Build the proposed **Use this browser's sign-in** and **Sign in as someone else** on a second account's tape, the person saying whose it is.
+- **A sign-in that ran out with no tab open** stays out until a tab opens; the garden never renews. That rule stays. What changes: while it is out, that user's tree shows its demo login where one is ready, said as such, in place of a tree under tape.
+
+*As built* (built before C's numbers, so not measured against the corpus): the garden's page and the bubble read IndexedDB databases whose names look like a session's (`readSessionDbs` in `src/signin-words.mjs`, copied in `borrow.js` and the bubble: four at most, plain values, 512 KB in all, so a request stays under `TAKE_MAX`) and hand them over as `indexedDB`; `take` checks their shape, saves them in Playwright's storageState shape and logs their names alone. The sign-in window's fingerprint counts them too, so a Firebase sign-in made there settles. In the live frame `frame-seed.js` stops the page, writes the databases and loads it again, so the app's scripts never run before them; changes made there aren't written back (a known issue). `vibegarden signin` already saved a session kept only in localStorage: a test now drives it, and the known issue is gone. A second account's tape leads with **Use this browser’s sign-in**, and its window button is **Sign in as someone else**; taken that way the person has said whose it is (`.browser-is`, `graph.browserIs`), the first user's copy of the same sign-in goes, and the first takes it with no click no more until the person says so on its own tape. A journey whose sign-in ran out is shown with its demo login where one is ready, as `demoOf` already did for one with none, now said (`role.ranOut`); its pages stay sketches, and the app is still opened out of sight for a copy so the person's browser renews it.
+
+### D2. A database for the copy of the app
+
+Closes "a copy of the app gets nobody into one whose server looks the person up among its own users" and "a session the app's server looks up in its own database" ([demo login](2026-12-17-demo-login-design.md), What it can't do).
+
+- Where the app's data is Postgres through `pg`, `postgres`, Drizzle or Prisma, or SQLite, the copy gets a database of its own: Postgres in the process (PGlite, served on a local port so the app's own driver connects; spike this first, with Prisma and with Drizzle), or a new SQLite file. An optional package, loaded as `src/optional.mjs` loads Playwright, and asked for only when a copy is.
+- Its tables come from what that version of the code declares, best first: its migrations run in order, else Prisma's or Drizzle's own push run inside the copy.
+- Its rows: the made-up person (`demoPerson`, `demoRow` in `src/demo/account.mjs`), one for each journey, and for a library that keeps sessions as rows (Auth.js or Better Auth with a database, Lucia) a session row for each, with the cookie that names it. Lists stay empty unless they are about the person, as now.
+- This is the copy's database alone: made in the private folder, deleted with it. It changes none of "what it may never do": no account anywhere real, no real session, none of the person's data.
+- Then the words over such a page can say "none of your data" again, where the dev server's way says "over the data your app is running on".
+
+*As built (18 December 2026):* the spike: PGlite 0.6.3 served by `@electric-sql/pglite-socket` 0.3.4 took `pg` 8, `postgres` 3, Prisma 6.19 (`db push` and its client) and Prisma 7.10 (`db push --url`, its client through `@prisma/adapter-pg`), and Drizzle 0.45 with `drizzle-kit` 0.31 (`push`, node-postgres and postgres.js), all with no change to the app. `src/demo/database.mjs` (`makeDatabase`), called from `furnish` in `src/demo/copy.mjs`, so a copy and a version in Changes each get one. Postgres is PGlite in the garden's process and in memory, not in a folder: nothing of it is written to disk (a folder was 38 MB a side), and it ends with the copy; SQLite is a new file in the copy's private folder through `node:sqlite` (Node 22.13 or later). Its tables: Prisma's migrations, Drizzle's journal, or plain SQL (a `migrations` folder's up files, dbmate's up half, else one schema file; never Supabase's), each file whole and else statement by statement, what PGlite can't run left out and counted; else Prisma's or Drizzle's own push from the copy's own packages, with the made-up settings, after the version's `.env` files are taken away (`clear`, before anything of the app's runs). Extensions PGlite carries are loaded where a migration or the schema names them. The rows are read off the tables the database ends with, not off the code: a person for each journey (the first who runs nothing has the demo login's own id and address, each other one of their own, ids counted where the table counts them), in the tables of people (an `account` only where it has an address) and those with one row for each person (a unique user column); a session row for Auth.js with an adapter and not told `strategy: "jwt"`, Better Auth (its cookie signed as `better-call` signs it, with the copy's secret) and Lucia 3 (`auth_session`). Every address-like setting that said nowhere names it, and `PGHOST` and the like. The words needed no change: a copy's pages never said `appData`, and "none of your data" is now true of a database too. PGlite is an optional package (`src/optional.mjs`, pinned, as its socket server asks for that very PGlite), installed on first use like Playwright, not in `optionalDependencies`, which would fetch 27 MB for every `npx vibegarden`. The Dev panel's copy step and a version's row say which database it ran on, or why none. Checked by `test/copy-database.test.mjs` and `node test/demo/database.mjs`: a Next.js 15 app with Auth.js 5 and Prisma 6, and one with Better Auth and Drizzle on node-postgres, both pushed by their own tools, open their dashboard for Member in a copy and send a visitor to sign in. Not tried on a real app or the lab.
+
+### D3. The app signs in by itself
+
+Phase 4 of [the lunox tab](2026-12-17-lunox-tab-design.md), decided there and not built. It is the only way to real evidence with no person at all.
+
+- `devSignin` on a person in the app's Vibegarden settings: `{ "open": "/dev/sign-in?as=…" }` (a GET on the app's own local address) or `{ "cookie": "…", "value": "…" }`. Never a password, never a form filled in, never found and used without being set.
+- It is tried second, after a saved sign-in, and judged like any other (A1, A2, and whose it is). Its pages are evidence.
+- `readAppProfile` already finds such a door in the code (`door`, `src/app-profile.mjs`). The lunox tab names it; for an app with none, the garden's ask offers words for the person's coding agent to add one that exists only in development.
+- [The sign-in rules](../sign-in-rules.md) gain "or the app does, through a dev sign-in the person set".
+- *Only if decision 1 is yes:* with no setting, where the app's sign-in service answers on this machine (a local Supabase, a Firebase emulator), the garden makes one user there for each journey and signs in as them. Never where the service is hosted. This needs its own spec first.
+
+*As built (18 December 2026):* the last bullet isn't built (decision 1). The setting is `devSignin` in the app's `.vibegarden/tests.json` alone, keyed by the journey's name: `{ "member": { "open": "/dev/sign-in?as=member" }, "admin": { "cookie": "dev_user", "value": "admin@example.test" } }`. `open` is a path only (a full address, `//host`, the garden's own `/vibegarden/` or a query naming a password is refused), `cookie` and `value` are a cookie's name and value as RFC 6265 has them, and nothing else is taken; a bad one is said as any setting is and left out. It is tried before a journey's lane, for a journey the garden draws, when no other sign-in is saved for it (`src/dev-signin.mjs`, called from `src/garden.mjs`): `open` in a fresh context of the garden's kept browser, behind the writes guard with renewals dropped and every request to another site refused, keeping what the app set for its own address; `cookie` set on the app's own origin, HttpOnly. It is then judged by `opensWith` on `borrowAim`'s pages and screens, and by `someoneElse`: one that is another user's is not kept for anyone. One that gets in is saved as `<who>.json` with `<who>.dev` holding a print of its setting, its pages taken by the lane that follows as a saved sign-in's are (renewals kept, as for one made in the window), and the log's row has way `dev`. One that doesn't leaves `<who>.dev-no` with the same print and isn't tried again until the setting changes (or **auth** forgets it); one that ran out is let go and tried once more in a run; one whose setting changes or goes is let go. Nothing is tried with no page to judge it by: the log says so, and it is tried again on the next pass. The lunox tab has a **dev sign-in** block: the door `readAppProfile` found, each user's by path without its query or cookie name, and where none is set the setting to copy, with words for a coding agent where the code shows no door. Not done: a setting for a user the garden doesn't draw is shown in the tab as such and not tried; the garden's ask outside the tab says nothing of it yet.
+
+### D4. Before and after, behind a sign-in
+
+Closes "the newest five are compared only for pages Visitor's browser opened" and, with D2, the product page's missing historical pictures for signed-in pages.
+
+- A change whose pages a signed-in user opens is compared for that user, each side opened with the demo login made from that side's own code, as `src/change-demo.mjs` does today when asked.
+- With D2, each side runs on a database built from that side's own tables, with the same made-up rows. So an old version never meets today's data or today's tables, and what differs between the sides is the change.
+- A side whose requests for data failed isn't kept as a comparison (the known issue "a page that can't show its data compares as it stood").
+- A real sign-in still comes last and only when a side stops all the same, in the garden's own browser, which there drops everything but reads.
+- Cost is the risk: a copy for each side of each change. It runs only once the person has asked for a copy for that journey, one change at a time, newest first, inside the 90 seconds a comparison has. Measure on the lab before going further.
+
+*As built (18 December 2026):* a version opened with a copy already ran with a demo login made from its own code (`furnishWith`); with D2 it runs on a database made from its own declarations, so each side has its own tables and the same made-up rows. The newest changes compared beforehand (`prefetch`) go on, after Visitor's, to each journey the garden's `comparedAhead` names: its demo login on, and a copy asked for it (**Open those pages too**, or a copy that opened its pages), in the tree's order, on the pages its demo login opened, five at most, one change at a time, newest first, each within the 90 s and the first that runs out ending that journey's; a journey asked for changes the host's key, so it is asked again. A real sign-in stays last, as `attempts` had it. Any side whose requests for data failed, an answer of 500 or more or none at all, signed in or not, isn't kept: it says "This version couldn’t load this page’s data, so it isn’t compared as it stood." and is tried again (`NO_DATA`); a 401 or 403 is the app's own answer and is kept. Not measured on the lab: the cost of a copy for each side, which is why nothing runs unasked.
+
+## E. A loop that raises the rate
+
+[The first corpus run](../runs/2026-12-18-sign-in-corpus.md) got a signed-in user in on 4 of 23 apps that opened, none at all on Auth.js, Better Auth, Clerk or an app's own session, and it found two places where "got in" outlived the sign-in. It ran before D2 and D3 were merged. E turns the corpus from a run into a loop, makes its numbers honest, then works down its reasons, biggest first. Each part below is its own sub-branch and worktree, merged into this branch.
+
+The aim, per cell of the grid (stack × sign-in library), with every control still `refused`:
+
+| Cell | First run | Aim |
+|---|---|---|
+| Vite × Supabase | 8 of 10 users | 9 of 10 |
+| Next.js × Supabase | 1 of 1 | every user |
+| Next.js × Auth.js, Better Auth | 0 | at least half the users, in a copy |
+| Next.js × Clerk | 0 | at least half the users, in a copy |
+| an app's own session or token | 0 | at least a third |
+| didn't start, install or finish | 6 of 23 apps | 2 at most |
+
+A user counts only where a page it opened shows something a visitor wasn't shown (A2). A demo login's or a copy's page stays a `sketch`.
+
+### E1. Reasons a program can read
+
+Every outcome of a try, in the corpus's record and in the sign-in log (B), carries a `reason` from a fixed list, kept in one module (`src/signin-reasons.mjs`) with a line of plain words for each. At least: `in`, `no-start`, `no-install`, `timed-out`, `needs-dev-server` (only the garden inside the dev server could answer), `secret-unknown`, `session-not-in-db`, `refused-by-server`, `sign-in-page`, `blank`, `not-found`, `no-session-here`, `ran-out`, `signed-out`, `control-got-in`. A reason not on the list is `other` with its words kept, and the report lists those first, as the list's next entries.
+
+Also, from the first run:
+
+- a failed try's `why` is filled, not left in `got` alone;
+- a user that opened none of its pages is `none`, never `in` (two admins were counted in with 0 of 9);
+- each write the backend hears after a sign-in is kept as method and path (never a body), so the report says whether the app or the garden made it.
+
+Checks: unit checks on the list and on a record of each outcome; the report's sums.
+
+*As built (19 December 2026):* `src/signin-reasons.mjs` holds the list (`REASONS`, each with its words) and `reasonFor`, which gives a finished try its reason from what the garden already says of it (state, outcome, why), so no caller had to change: every row of the sign-in log has one, in the ring and the file. Beside the plan's, the list has `renewed`, `demo`, `no-clone`, `nothing-behind-a-check`, `needs-copy`, `sent-away` (sent to a page that isn't a sign-in), `same-as-visitor`, `app-error`, `none-saved`, `no-page`, `no-sign-in`, `no-form` (the corpus's person found no form), `no-stand-in`, `someone-else` and `off`. In the corpus's record each app that stopped, each user and each try has a `reason`, and a user that didn't get in its words in `why`: the pages it missed first, then its demo login's answer, then its last try's. A user that opened none of its pages is `none` (the report says so of older records too). Each write a backend heard is kept as its method and path, and whether a browser or the app's server sent it (`sent.written`, from the request's own headers). The report groups by reason, `other` first, with the words each came with. Nothing new is shown in the garden: the reason is in the file for a program; the lunox tab shows the outcome and why, as before, with the new `signed out` and the new page whys in [Words people see](../words.md).
+
+### E2. A score kept from run to run
+
+- `npm run corpus -- report` adds a table by cell: users that got in, by way, and the aim above.
+- A tracked `test/corpus/score.json` keeps the last accepted numbers by cell and by reason, with no app id, name or page. `report --check` fails when a cell got fewer users in than its score, when a control got in, or when a run is missing a cell the score has. `report --accept` writes the new numbers, and is run only in a commit that says why they changed.
+- `open` and `signin` take `--cell <stack>:<library>` (for example `next:authjs`) and `--reason <reason>`, to run again only the apps a fix is for. A fix's commit names the cells it ran.
+
+The loop for every fix, as in [The report](#the-report-and-learning-from-it): the reason ranked highest, a small app that shows it, the fix, its cells run again, `--check`, `--accept`.
+
+*As built (19 December 2026):* `test/corpus/score.mjs`. The score has, by cell, the apps, users, users that got in and by which way, and by reason how often; how many apps didn't start, install or finish, and how many controls got in. `report` prints a table by cell beside the score and the aim above (a share of the cell's users, rounded up), and the apps that stopped against the aim of 2. A run of some apps alone (ids, `--cell`, `--reason`) writes what it was asked for in `asked.json`: `--check` then doesn't count the cells it left out as missing, and `--accept` refuses it. `--reason` reads each app's newest record over every run kept, and matches an app's, a user's or a try's reason. The first score is the first run's tier 1 (23 apps), read again by E1's rules: it was taken before A to D were merged into the corpus's runs, so the first full run after E's parts are merged replaces it, with its note in `docs/runs/`.
+
+### E3. Honest about a sign-in that ended
+
+In the first run every app that signed in still got in after its session ran out and after the person signed out, and never said so. Find which first, and write it in the commit:
+
+1. whether the Supabase stand-in (`test/corpus/backends/`) enforces a token's expiry and ends a session on sign-out; if not, it is fixed there, since it must behave as Supabase does;
+2. whether the app's own Supabase client renewed the session from its refresh token, which is right and is then recorded as `renewed`, not as `in` after `ran-out`;
+3. whether the garden counts a saved sign-in as in without opening a page it guards; that is a fault in the garden, fixed in `src/`, and a small app in `test/apps/` shows it.
+
+Done when the two tries in tier 2 give `ran-out` or `renewed`, and `signed-out`, on every app that signs in.
+
+*As built (19 December 2026):* found by running tier 2 again on two Vite × Supabase apps with what the stand-in heard and the garden's pictures kept at each step.
+
+- **The stand-in was right** on both counts, as Supabase is: a token past its time is turned away (`/auth/v1/user` and rows), a sign-out ends the session (its refresh is refused and `/auth/v1/user` answers 403), and an access token still reads rows until it runs out. Nothing changed there.
+- **The app's own client renewed nothing in the garden's browser**: the stand-in heard no refresh from it. The person's own page renewed theirs, as it should.
+- **Ran out: the garden counted a page it never saw.** With the copy's token near its end, Supabase's client asks to renew it, the garden's browser drops that, and the client tries again for about 30 s while the app shows a spinner. The pictures took the spinner as the page (`captured`) and the journey stayed in. Now a signed-in page still waiting when it went quiet is watched 6 s more (`SESSION_WAIT_MS`, `stillWaiting` in `src/screen.mjs`); one still waiting is kept with `waiting`, drawn pending ("Was still loading") and is no page got into (`signinOf`, and the check `opensWith`, which answers "was still loading"). A journey that got in nowhere but showed a wait is `out`. On another app the page drew its whole frame while its client was still trying, and only then sent the browser to sign in: so a picture taken once its journey's browser dropped a renewal (`renewal`) is no page got into either, whatever it showed, the journey is `out`, and the log says `ran out`, "the app asked to renew its session", reason `ran-out`; the check answers the same ("its session ran out"). Such pictures are drawn pending ("Was still loading", "Its sign-in ran out") and taken again with a newer sign-in (`notInWith`).
+- **Signed out: nothing told the garden.** The app never asks its server while the access token lasts, so a copy kept opening the pages for up to an hour after the person signed out, as it would on Supabase itself. The person's browser does know: the garden's page and the bubble now say, with an offer, when they held a sign-in at the last one and hold none now (`ended`), and `take` lets the copy go (`dropBorrowed`), logs `signed out` (reason `signed-out`) and has its pages taken again. A browser that never held it (another one opening the garden) says no such thing, and a sign-in made in the window is never let go so.
+- The corpus's ran-out try gives three-minute tokens, longer than the 90 s before its end at which Supabase's client renews one, so the copy is taken while still good (with two-minute ones a take that waited its turn found it already due and was refused), and is looked at again once they are up. Its signed-out try offers the person's emptied browser with `ended`, as their page would. The users recorded are those once the saved sign-in got in, before these two tries end it.
+
+Tier 2 run again on the six apps that sign in (five Vite × Supabase, one framework × Supabase rendered on its server): on all six the ran-out try gives `ran-out` and the signed-out try `signed-out`, and the person's fresh sign-in is kept after. The garden's browser renewed nothing on any; the app rendered on its server asked to renew the copy four times and was refused, the person's page having renewed it first (see [known issues](../known-issues.md)). One Vite app still fails its run on a write: it calls a Supabase function by POST on opening a page, to a hosted host the writes guard doesn't know (a known gap).
+
+### E4. Starting more apps
+
+From the first run's `no-start`, `no-install` and `timed-out`:
+
+- run the package manager the app names in `packageManager`, through corepack, at that version; pass `npm_config_engine_strict=false` for pnpm's engine check, and record that it was passed;
+- give the port as `PORT` and the host's own way (`next dev -p`, `vite --port`) only where the script runs that tool directly; never add an option to a script that runs something else;
+- run a script that names a `.ts` file with `tsx`, from the corpus's own cache;
+- warm a Next.js app before the clock: open its home page once, then start the 180 s for its users; record the warm-up time apart.
+
+These are the corpus's own, in `test/corpus/`; whatever of them `vibegarden` itself needs to start a copy (`src/demo/copy.mjs`) is moved there with a unit check.
+
+As built (19 December):
+
+- **The manager the app names.** `namedManager` reads `packageManager` (the app's folder's, else the repository's); the install runs `corepack <manager>@<version>`, and the dev script is run by the same. Yarn 2 and on gets its own options (`--mode=skip-build`, the `node-modules` linker). The record keeps `install.version` and `install.corepack`.
+- **pnpm's engine check.** `npm_config_engine_strict=false` alone didn't reach it: the app that didn't install turns it on in its `pnpm-workspace.yaml`, which wins over the environment. So pnpm also gets `--config.engine-strict=false`, and since a dev script's own `pnpm` calls (through `run-p`, which runs them by `npm_execpath`) read the workspace again, the clone's `engineStrict: true` is set to false for the run and put back (`relaxEngine`). Each is said in `install.passed`.
+- **The port.** `devCommand` moved to `src/demo/copy.mjs`: the tool's own option only where the dev script runs Next, Vite or Create React App itself; any other script is run as it is, with `PORT` alone, and where it doesn't take `PORT` the address it prints is used (`announced`). Of the two that "refused an option", one did (`run-p`, given `--port`); the other was the app's own: a checker in its Vite config that crashes on the ESLint its lockfile installs, whatever the corpus passes. A server that stops by itself during a run is now `didn't start`, with its line (`it stopped: …`), where before it ran out of time.
+- **`.ts` scripts.** A `dev` or `dev:…` script that runs `node <file>.ts` gets `NODE_OPTIONS=--import=<tsx's loader>`, tsx installed once in `out/corpus/cache/tools` (`runsTs`, `tsxLoader`).
+- **Warm-up.** The deadline now starts once the app answers, where before the dev server's start counted against it. A Next.js app is then asked for its home page and each page with an address of its own that tier 0 read (12 at most), before the clock; `start.ms`, `start.warmMs` and `start.warmed` keep that apart. `warmUp` is in `src/demo/copy.mjs`, and `startCopy` asks a Next copy for its home page before its pictures, within the copy's 90 s.
+- **A setting from a list.** `madeUp` gives a `…LOG_LEVEL` setting `info`, which the settings check of a Next.js × Clerk app took for real once its `--port` was no longer passed.
+
+Unit checks: `test/corpus.test.mjs` (the manager, the engine check, `runsTs`, `announced`), `test/demo-login.test.mjs` (`devCommand`, `warmUp`, `madeUp`).
+
+### E5. The garden inside the copy's dev server
+
+The most frequent reason in the first run (5 apps) was that the demo login waited on what only the garden inside the app's dev server can answer: the `server` way, which `vibegarden init` sets up. A corpus app is a throwaway clone, so tier 1 runs `vibegarden init` in it before starting it (`--init`, on by default; `--no-init` measures without), and records which ways got in with it. The person's own app is never changed this way: for them, the ask where `needs-dev-server` is the reason says so and names `vibegarden init`, in [Words people see](../words.md).
+
+As built (19 December):
+
+- **In the clone.** `test/corpus/inside.mjs`: `initClone` copies this checkout into the clone's `node_modules/vibegarden` (its `files`, with its own packages linked: a link to the checkout itself is outside `node_modules`, so Next bundles it as the app's code and it fails), runs `init` there with nothing installed, no browser readied and nothing opened, records `init.changed` (or `init.said`, why it changed nothing: a Nuxt app, a pages-only Next app), and puts every file back afterwards.
+- **The garden measured is the one inside the dev server**, read as the viewer reads it: its page for the tokens, its snapshots, `/vibegarden/mend/demo` to turn a ready demo login on (or ask for a copy), its pictures and sign-in log from its output folder in the dev server's own `HOME`, and the controls offered to `/vibegarden/signin/take`. Its browser is launched in the dev server, so the corpus's fence can't reach it: `test/corpus/fence.mjs`, preloaded there, gives every browser it launches a resolver that looks up no name but this machine's. A Vite app is given the local backend's address for Supabase there, not the made-up one on `supabase.co`, which that browser can no longer reach. The ways that got in are in each user's `way` (`server` among them), as before.
+- **The same page limit as the corpus's own gardens.** The garden inside takes 12 pages a journey from `VIBEGARDEN_PICTURE_LIMIT`, which the corpus puts in the dev server's environment (`insideEnv`): it had none, and two apps ran out of time picturing every page.
+- **A demo login still `trying` once its journey's pictures ended is idle**, not work under way: the first runs waited for it until the deadline.
+- **The person's own app.** `planStandIn` says `inside` where a garden beside a Vite or Next.js app whose server draws its pages could only be answered from inside its dev server; a demo login that then got into none of a journey's pages is marked `role.demo.init`, and its ask reads "A demo login couldn’t get into Member’s pages from beside your app. Run vibegarden init in your app’s folder to put the garden in your app, where it can try again." ([Words people see](../words.md)). Nothing else changes for them.
+- **Found on the way:** `withVibegarden` gave Next 15.6 (its canaries before 16) Next 15's Turbopack rules, which it refuses ("rule.loaders is not iterable"): 15.6 now gets 16's's. One rule (`nextLikeSixteen` in `src/util.mjs`) says which Next is like 16 for both that and E6's `--webpack` for a copy, which also still reads the option off an earlier canary's command line.
+- **Reasons.** A server that stopped by itself is `didn't start`, so its reason is `no-start`; a clone init couldn't set up has `init.reason`, `no-init`, which `--reason no-init` finds.
+
+### E6. Sessions the copy can sign itself
+
+A copy runs on made-up settings, so the copy chose every secret the app signs its sessions with. Where the app keeps its session in a signed or sealed cookie rather than a database, the copy makes that cookie for each made-up person, with the secret it gave the app:
+
+- Auth.js and NextAuth with JWT sessions (the default without an adapter): the session cookie sealed as the library seals it, with the copy's `AUTH_SECRET` or `NEXTAUTH_SECRET` and the cookie's name as salt; checked against the library's own `decode` in a unit check;
+- iron-session and a plain JWT cookie (`jsonwebtoken` or `jose`, HS256) where the code names the secret's variable and the cookie;
+- express-session and similar where the store is the copy's database (D2).
+
+Clerk checks a session against its own service, so made-up keys can't pass. In a copy only, its server helpers (`auth()`, `currentUser()`, `clerkMiddleware`) resolve to a stand-in that answers with the made-up person, as the `inside` and `hook` ways do in the browser. Its pages are sketches, and the words say the sign-in is stood in for.
+
+Each is a new demo way named in [the demo login spec](2026-12-17-demo-login-design.md) with a `Since then:` line, with a small app in `test/demo/apps.mjs`, and its cells run again.
+
+*As built (19 December 2026):* most of it was there already and worked: a copy already sealed Auth.js 5's and NextAuth 4's JWT session (checked now against `@auth/core`'s own `decode` and next-auth 4's), signed a jose or jsonwebtoken token under the cookie the code reads, and, for Clerk, made a key pair of its own, gave the public half to the app as `CLERK_JWT_KEY`, signed `__session` with the other and answered Clerk's API (`CLERK_API_URL`) itself. Run as a copy is run, on small Next.js 15 apps (`node test/demo/sessions.mjs`), Auth.js 5 and NextAuth 4 with no adapter, a jose token and Clerk 6 each sent a visitor to sign in and opened the dashboard for Member. So what kept the corpus's apps shut was elsewhere, and this part fixed what probing each copy found:
+
+- **iron-session**, new (`src/demo/sealed.mjs`): the cookie its options name (`cookieName`, a string or a constant), sealed as iron-session 7 to 9 seal it (`Fe26.2`, version 2, no time of ending) with the copy's secret, holding the made-up person under the names apps read (`sessionPayload`: the person, `user`, `userId`, `isLoggedIn`, an end far off). Checked against iron-session's own `unsealData`.
+- **Secrets by what the code does, not by their names**: every setting the code signs or checks a session with (`new TextEncoder().encode(process.env.X)`, `jwt.verify(t, process.env.X)`, `createSecretKey`, `password:` or `secret:` from a setting) is given the copy's secret, whatever it is called. A secret written in the code is left alone: it may be the app's real one, and a copy signs only with secrets it chose. Auth.js's session cookie under the app's own name (`cookies.sessionToken.name`, its salt from 5).
+- **Clerk: its real library, not a stand-in of its helpers.** Decided over the module alias the plan named: the copy's own key already lets `clerkMiddleware`, `auth()` and `currentUser()` run unchanged, which is truer to the app and needs nothing kept in step with Clerk's exports. What was missing was a key for its pages where the app commits none (a clone has none): Clerk refuses to start without one, so the copy makes one up naming `clerk.example.test` (`CLERK_KEY`, which the corpus shares). The pages stay sketches, said as any demo login's; the Dev panel's copy step names what was made up (next point).
+- **The Dev panel says which sessions a copy made** (`furnish(…).sessions`: "Auth.js’s sealed token", "iron-session’s sealed cookie", "Clerk’s token, signed with a key of the copy’s own" and the rest, [Words](../words.md)).
+- **Neon's serverless driver** (`src/demo/neon.mjs`), not in the plan: three of the twelve Auth.js, Better Auth and Clerk apps reach Postgres through it, over HTTP or a WebSocket, which the copy's PGlite on a port never answers. Where the app depends on it, the copy's database also answers an endpoint of its own (`serveNeon`: values as the text Postgres sends), and the copy's `node_modules/@neondatabase/serverless`, a link to the app's, is replaced by a package of the same names (`neon`, `Pool`, `Client`, `neonConfig`, `types`) that sends each query there with `fetch`, so it runs on the edge (Auth.js middleware) too. Only a folder of the copy's own is written to, never through a link. This is the module alias the plan had for Clerk, used where it was needed.
+- **Starting more copies**: the server is also found in a `dev:*` script that `dev` runs (`run-p dev:*`), and Next is given `--webpack` wherever the installed Next offers it (a 15.6 canary already served with Turbopack, which refuses linked packages).
+- **express-session**: not done. What its store holds is the app's own shape of a session (Passport's `passport.user` or a key of the app's), and its table is usually made by the store as it starts, so a row can't be read off the code cheaply. Listed in [known issues](../known-issues.md).
+
+Checked by `test/copy-sessions.test.mjs` (in `npm run test:unit`; `@auth/core` and `iron-session` are devDependencies for it) and `node test/demo/sessions.mjs` (five small Next.js 15 apps, in a sibling of `test/demo/database.mjs` rather than `test/demo/apps.mjs`, whose apps are Vite pages served in the test's own process with no server to check a cookie). Three of them, with secrets named so only reading the code finds them and Auth.js under a cookie name of its own, fail without this part.
+
+Measured by starting each corpus app's copy as the garden does and asking for its pages with each user's cookies (probes, not corpus rows): a Next.js 16 × Clerk × Drizzle app, member and owner open the dashboard and profile (the copy didn't start before: its server is in `dev:next`); a Next.js 15 canary app with its own jose session on Drizzle, member and owner open the dashboard pages (it didn't start: Turbopack); a Next.js 14 × Auth.js 5 app with Drizzle's adapter on Neon's HTTP driver, member opens the dashboard and billing (sent to sign in before: the session row was unreachable); a Next.js 16 × Better Auth app on Neon's WebSocket driver, every user is signed in and sent on to set up an organization, the rows a membership stands on not being made (an error page before). A Better Auth client whose sign-in server is in another repository still gets nobody in.
+
+The corpus, tier 1 on those 12 apps ([run](../runs/2026-12-19-copy-sessions.md), on a machine loaded about ten times over by other runs): 1 user of 12 in before E6 (D2 alone gained none there), 1 after at 180 s, 3 with a 480 s deadline and the warm-up below: the own-session app's member by a copy, 4 of 4 pages; an Auth.js app's member, 1 of 29 pages, in the browser. Its "done when" is met by the probes above for Auth.js and Clerk, and not for Better Auth, and not in the corpus for any of the three: there the Clerk app's own dev server didn't start for Visitor (E4), the Auth.js app on Neon signs its member in and then shows a blank dashboard in the garden's browser, and the Better Auth app's Visitor got an error on every page, so no copy was asked for. The load also showed that a copy's pages, compiled by Next on first visit, outlast a picture's 15 s: the garden now asks the copy for each of a journey's pages once, as that journey, before picturing them (`warmCopy` in `src/garden.mjs`, a minute and a half at most).
+
+### E7. Learning from the person's own runs
+
+- **Last time's way first.** The way that last got each user in is kept beside the sign-ins in the output folder, and tried first next time, before the order in [the lunox tab](2026-12-17-lunox-tab-design.md#5-getting-in). It changes the order, never what counts as in.
+- **What the logs say.** `npm run signin-report -- [out…]` reads the sign-in logs of the given output folders and prints, by way and by stack, how often each got in, its reasons and its median time. It prints no path, account or page. It is a development script, not a CLI command.
+
+As built (19 December 2026):
+
+- The garden walks an order of its own only for a demo login's ways (`waysOf`), so that is what is remembered: the way that last opened each user's pages, in `<out>/signin/ways.json` beside the sign-in log (0600, folder 0700; the Dev panel's auth and all remove it), never in the app's folder. The pictures' probe tries it alone first (`probeWays` in `src/signin-ways.mjs`); if it still opens every page probed, the others aren't tried, and if not, it is forgotten and the usual order is walked from its start, deciding exactly as if nothing were remembered. Each way is judged as before, and its pages stay sketches. A real sign-in has no order of the garden's to change: a saved one is always used and is itself the copy of the way that got in, this browser's waits for the page or the bubble to hand it over, and the window for the person; so nothing of it is kept. A copy of the app's lane keeps its own short order and no memory.
+- `npm run signin-report -- [out…]` (`scripts/signin-report.mjs`) reads every `~/.vibegarden/<name>` with no folder given. A row's reason is its `reason` where it has one from E1's list (`REASON_NAMES` in `src/signin-reasons.mjs`, where a dev sign-in's door that left nothing for the app is `no-session-here`), else its `outcome` as one of a fixed list (with the user or the page counts some of them name left out), else `other`; the stack is the profile's framework and sign-in library by the profile's own names alone. A demo login's opened pages are counted apart and never as in. A row repeated for the same answer counts the tries since the one before it.
+- The corpus's gardens are given no memory (`NO_LAST_WAYS`), each in a fresh output folder, so a run is never steered by the one before.
+- Run on the person's machine on 19 December, it found no sign-in log under the home folder, so there are no counts by way yet.
+
+### E8. A list that stands for the apps people make
+
+The list grows from 26 to about 60 apps, weighted to what app builders and coding agents make: Vite × Supabase, Next.js × Supabase, Next.js × Clerk, Firebase, Next.js × Auth.js, Better Auth. Candidates come from `npm run corpus -- find`, are read, and added to the untracked list by hand or by the agent doing E, with `expect` left unset. The first run on it is the new score.
+
+*As built (19 December 2026):* 61 apps, 35 added: Vite × Supabase 7, Next.js × Supabase 7, Next.js × Clerk 6, Firebase 4, Next.js × Auth.js 4, Better Auth 4, from `find` (now only a `package.json` itself, from 100 hits) and GitHub's repository search, each pinned, with `expect` unset. Tier 2 on the 25 Supabase apps, tier 1 on the rest. Its run is the score: 14 apps stopped and no cell meets its aim but Next.js × its own session ([the run](../runs/2026-12-19-sign-in-corpus-loop.md)). The garden inside a Next.js dev server that the app's middleware answers first stopped 11 of the 14.
+
+### Order for E
+
+| | Part | Done when |
+|---|---|---|
+| 1 | E1, E3 | every outcome has a reason on the list; the two tries after a sign-in ended give `ran-out`, `renewed` or `signed-out` |
+| 2 | E2 | `report --check` and `--accept`; a first score, taken with A to D merged, in `docs/runs/` |
+| 3 | E4, E5 | `no-start`, `no-install` and `timed-out` at 2 apps at most; the `needs-dev-server` apps run again with `--init` |
+| 4 | E6 | at least one Auth.js, one Better Auth and one Clerk app has a user in, in a copy |
+| 5 | E7, E8 | a report from the lab's logs, by way, with nothing that names it; the list at about 60 and its first run |
+
+After each step the full corpus runs once, the score is accepted or the drop explained, and a note goes in `docs/runs/`, by stack and count alone.
+
+## Order, and when each is done
+
+| | Part | Done when |
+|---|---|---|
+| 1 | A | the failing check passes; the lab's signed-in user is no longer observed without a sign-in; the suites keep their trees or each change is named |
+| 2 | B | a garden grown with the dev tools off leaves `signin/log.jsonl`; the marked-value search finds nothing in it |
+| 3 | C, tier 0 and 1 | 40 apps read, 15 opened, a report, every control `refused` |
+| 4 | first round of fixes | the three most frequent reasons each have a small app that shows them |
+| 5 | C, tier 2 | Supabase's stand-in; the six tries run on at least three apps |
+| 6 | D1 | tier 2's rows for it are as expected |
+| 7 | D2 | a server-checked app with Prisma and one with Drizzle open for their member in a copy |
+| 8 | D3 | an app with a dev sign-in set is observed with no person |
+| 9 | D4 | a change to a signed-in page has its before and after on the lab |
+
+Steps 6 to 9 are reordered by step 3's report.
+
+## Not known yet
+
+- Whether PGlite can stand in for the databases real apps declare (extensions, row security, triggers). D2's spike answers it; where it can't, that app keeps needing a sign-in and says so.
+- How many apps start at all on made-up settings. The copy already does this for the server-checked ones; tier 1 does it for every kind, and `didn't start` may be the most frequent outcome at first.
+- How much of tier 2 one stand-in buys. If most apps in the grid need a stand-in of their own, tier 2 stays small and D1 leans on the small apps in `test/apps/`.

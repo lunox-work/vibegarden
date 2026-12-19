@@ -2,6 +2,8 @@
 
 Status: built 12 December 2026 (unreleased).
 
+Since then (18 December, [a sign-in that holds](2026-12-18-sign-in-that-holds-design.md), D1): a sign-in kept in IndexedDB (Firebase) is used in the frame too. `frame-seed.js` stops the page where it stands, writes the saved databases, and loads it again, so the app's scripts never run without them; no journey shows its picture for want of IndexedDB.
+
 Since then: `frame-seed.js` posts `started` once the page has loaded and drawn (2.5 s after its HTML at the latest), not as soon as its scripts ran ([growing tree](2026-12-12-growing-tree-design.md)). The second part is built ([desktop pictures](2026-12-12-desktop-pictures-design.md)): the garden no longer takes tablet and phone pictures, and those sizes say "Start your app to see it at tablet and phone sizes." without a frame.
 
 Since then: a saved sign-in's cookies go to the app with the frame's first request and are set on any first answer, a redirect's too, not on the first HTML page alone, and one the app renews is written back ([lunox tab](2026-12-17-lunox-tab-design.md)).
