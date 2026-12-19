@@ -163,7 +163,7 @@ function watch(url) {
 }
 const until = async (ms, test, every = 500) => { for (const end = Date.now() + ms; Date.now() < end; await delay(every)) { const v = await test(); if (v) return v; } return null; };
 const member = (g) => g?.roles?.find((r) => r.kind !== "context" && r.name !== "guest") ?? null;
-const visitorDone = (g) => g?.roles?.find((r) => r.name === "guest")?.filling?.state === "done";
+const visitorDone = (g) => ["done", "stopped"].includes(g?.roles?.find((r) => r.name === "guest")?.filling?.state);
 
 // What the garden saved as the person's copy: { file, state }
 async function savedCopy(home) {
@@ -235,13 +235,25 @@ export async function tryApp(app, { modules, browser, src = null, waitMs = 60000
     });
     const answers = [];
     context.on("response", async (r) => { if (r.url().includes("/vibegarden/signin/take")) answers.push({ at: Date.now(), ...(await r.json().catch(() => ({ status: r.status() }))) }); });
+    context.on("requestfailed", (r) => { if (r.url().includes("/vibegarden/signin/take")) answers.push({ at: Date.now(), failed: r.failure()?.errorText ?? "failed" }); });
 
     // The garden first, as the person opens it; it grows until a visitor is
     // stopped at the dashboard and Member wants a sign-in
     const garden = await context.newPage();
     await garden.goto(`${url}/vibegarden/`);
     w = watch(url);
-    if (!await until(180000, () => visitorDone(w.state.graph) && member(w.state.graph)?.signin === "none")) throw new Error(`the garden didn't come to want Member's sign-in: stage ${JSON.stringify(w.state.stage ?? null)}, ${JSON.stringify((w.state.graph?.roles ?? []).map((r) => [r.name, r.signin, r.filling?.state, r.filling?.why]))}`);
+    // Visitor's pictures in (or stopped, on a busy machine) and a page to
+    // judge a sign-in by: status.json names whose it would be
+    const judging = async () => (await fetch(`${url}/vibegarden/status.json`).then((r) => r.json(), () => null))?.signin;
+    // A visitor's pictures stopped (it took too long, on a busy machine):
+    // Try again, as the person would press it, every half minute at most
+    let retried = 0;
+    const again = async () => {
+      if (w.state.graph?.roles?.find((r) => r.name === "guest")?.filling?.state !== "stopped" || Date.now() - retried < 30000) return;
+      retried = Date.now();
+      await garden.evaluate(() => fetch(LIVE.mend.url + "retry", { method: "POST", headers: { "content-type": "application/json", [LIVE.mend.header]: LIVE.mend.token }, body: JSON.stringify({ role: "guest" }) })).catch(() => {});
+    };
+    if (!await until(300000, async () => { const ok = visitorDone(w.state.graph) && member(w.state.graph)?.signin === "none" && await judging(); if (!ok) await again(); return ok; })) throw new Error(`the garden didn't come to want Member's sign-in: stage ${JSON.stringify(w.state.stage ?? null)}, ${JSON.stringify((w.state.graph?.roles ?? []).map((r) => [r.name, r.signin, r.filling?.state, r.filling?.why]))}`);
     found.member = member(w.state.graph).name;
 
     // Signed in on the app's own page, in a tab of its own; nothing loads again
@@ -288,6 +300,7 @@ export async function tryApp(app, { modules, browser, src = null, waitMs = 60000
       const outAt = Date.now();
       await tab.click("#signout");
       await tab.waitForURL((u) => u.pathname === "/", { timeout: 30000 }).catch(() => {});
+      found.heldAfter = (await context.cookies(url)).map((c) => `${c.name}${c.httpOnly ? " (HttpOnly)" : ""}`);
       let gone = await until(waitMs, () => !member(w.state.graph)?.borrowed);
       found.signedOut = gone ? `the copy went, ${Math.round((Date.now() - outAt) / 1000)} s after` : null;
       if (!gone) {

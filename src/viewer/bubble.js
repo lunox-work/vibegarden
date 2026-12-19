@@ -290,11 +290,11 @@ h2{margin:0 6px 2px;font-weight:400;font-size:19px;line-height:1.2}
     // the host's heard is asked, which carries this browser's cookies to
     // the garden inside the dev server (src/host/take.mjs). Nothing is sent
     // with it, and nothing comes back
+    // At most once a second, however busy the app is
     let pinged = null;
     const ping = () => {
-      if (!wanted) return;
-      clearTimeout(pinged);
-      pinged = setTimeout(() => { fetch(new URL(wanted.url + "heard", location.origin), { headers: { [wanted.header]: wanted.token }, cache: "no-store" }).catch(() => {}); }, 1000);
+      if (!wanted || pinged) return;
+      pinged = setTimeout(() => { pinged = null; if (wanted) fetch(new URL(wanted.url + "heard", location.origin), { headers: { [wanted.header]: wanted.token }, cache: "no-store" }).catch(() => {}); }, 1000);
     };
     try {
       new PerformanceObserver((list) => {

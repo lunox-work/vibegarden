@@ -43,18 +43,21 @@ test("what a sign-in may be made of: named for one, or a cookie the page's scrip
   assert.match(a, /^[0-9a-f]{64}$/, "a print, never the values");
 });
 
-test("signed out, by what the browser sends: a cookie of the copy's gone, with nothing set in its place", () => {
+test("signed out, by what the browser sends: a cookie of the copy's gone, with nothing of its name set in its place", () => {
   const copy = [{ name: "authjs.session-token", value: "eyJ.a.b", httpOnly: true }, { name: "authjs.csrf-token", value: "c", httpOnly: true }];
   const before = [["authjs.session-token", "eyJ.a.b"], ["authjs.csrf-token", "c"]];
   assert.equal(copyGone(before, [["authjs.csrf-token", "c"]], copy), true, "Auth.js's sign-out: its session token goes, the rest stays");
   assert.equal(copyGone(before, before, copy), false);
+  assert.equal(copyGone(before, [["authjs.csrf-token", "c2"], ["authjs.callback-url", "u"]], copy), true, "and a new CSRF cookie set as it signs out");
   assert.equal(copyGone(before, [["authjs.session-token", "eyJ.c.d"], ["authjs.csrf-token", "c"]], copy), false, "renewed in place");
+  assert.equal(copyGone(before, [["authjs.session-token.0", "eyJ.c"], ["authjs.session-token.1", "d"], ["authjs.csrf-token", "c"]], copy), false, "renewed, split in pieces");
   // Supabase's cookie split in two and put together again: one goes, the other changes
   const sb = [{ name: "sb-127-auth-token.0", value: "base64-a", httpOnly: false }, { name: "sb-127-auth-token.1", value: "b", httpOnly: false }];
   assert.equal(copyGone([["sb-127-auth-token.0", "base64-a"], ["sb-127-auth-token.1", "b"]], [["sb-127-auth-token", "base64-c"]], sb), false, "renewed under another name");
   assert.equal(copyGone([["sb-127-auth-token.0", "base64-a"], ["sb-127-auth-token.1", "b"]], [], sb), true, "signed out: all of it gone");
   // A cookie of other things that goes by itself (a flash message the page reads) is not a sign-out
   assert.equal(copyGone([["flash", "x"], ["acme", "1"]], [["acme", "1"]], [{ name: "flash", value: "x", httpOnly: false }, { name: "acme", value: "1", httpOnly: true }]), false);
+  assert.equal(copyGone([["sb-127-auth-token", "base64-a"]], [["sb-127-auth-token.0", "base64-b"], ["sb-127-auth-token.1", "c"]], [{ name: "sb-127-auth-token", value: "base64-a" }]), false, "split in pieces as it grew");
   assert.equal(copyGone([], [], copy), false, "nothing heard before");
 });
 
@@ -121,16 +124,16 @@ test("signed out where no script could see it: the copy goes once what the brows
   getsIn = true;
   await h.hear("authjs.csrf-token=c; authjs.session-token=eyJhbGciOiJkaXIifQ..abc.def");
   assert.equal(h.member().borrowed, true);
-  // Signed out: the session cookie goes, the CSRF cookie stays (HttpOnly, named for a token)
+  // Signed out: the session cookie goes, and a new CSRF cookie (HttpOnly, named for a token) comes
   getsIn = false;
-  await h.hear("authjs.csrf-token=c");
+  await h.hear("authjs.csrf-token=c2");
   assert.equal(h.member().borrowed, undefined, "let go");
   assert.deepEqual(await savedRoles(h.repo), []);
   const said = h.log.view().tries.map((x) => [x.outcome, x.why]);
   assert.deepEqual(said.at(-1), ["signed out", "this browser held the sign-in its copy was made of, and holds none now"]);
   // Signed in again: taken again
   getsIn = true;
-  await h.hear("authjs.csrf-token=c; authjs.session-token=eyJhbGciOiJkaXIifQ..xyz.uvw");
+  await h.hear("authjs.csrf-token=c2; authjs.session-token=eyJhbGciOiJkaXIifQ..xyz.uvw");
   assert.equal(h.member().borrowed, true);
 });
 

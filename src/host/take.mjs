@@ -60,13 +60,14 @@
 // its page doesn't offer it within a moment (HEARD_SETTLE_MS), the host
 // offers it to take as the page would, cookies alone (with the copy's own
 // storage where it has one), judged as any copy is. A cookie of the copy's
-// that the browser no longer sends, with nothing set in its place, is the
-// person signing out: what it sends now is judged, and where it opens none
-// of the pages the copy goes. Only a request from the person's browser on
-// the app's own origin is heard (sec-fetch-site same-origin, or none for a
-// page typed in): never the garden's own browsers, nor a request from
-// another site; a copy whose sign-in is in its storage is the page's to hand
-// over. Names only in the log, and nothing of it sent back.
+// that the browser no longer sends, with nothing of its name set in its
+// place, is the person signing out: what it sends now is judged, and where
+// it opens none of the pages the copy goes. Only a request from the
+// person's browser on the app's own origin is heard (sec-fetch-site
+// same-origin, or none for a page typed in): never the garden's own
+// browsers, nor a request from another site; a copy whose sign-in is in its
+// storage is the page's to hand over. Names only in the log, and nothing of
+// it sent back.
 // Spec: docs/specs/2026-12-13-sign-in-tape-design.md,
 // docs/specs/2026-12-18-sign-in-that-holds-design.md (F3)
 import { randomBytes } from "node:crypto";
@@ -169,13 +170,14 @@ export function heardPrint(pairs, readable = new Set()) {
   return held.length ? createHash("sha256").update(held.join("\n")).digest("hex") : "";
 }
 // The person signed out, by what their browser sends: a cookie of the
-// copy's that looks like a session's, sent before and not now, with no
-// cookie a sign-in may be made of set or changed in its place (a library
-// that renews splits or renames it, and sets the new one at once)
-export function copyGone(before, now, copy = [], readable = new Set()) {
-  const had = new Map(before), has = new Map(now);
-  const gone = copy.some((c) => (c.httpOnly || sessionNamed(c.name, c.value)) && had.has(c.name) && !has.has(c.name));
-  return gone && !now.some(([n, v]) => had.get(n) !== v && maybeSession([n, v], readable));
+// copy's that looks like a session's, sent before and not now, with nothing
+// of its name set in its place (a library that renews splits it in pieces,
+// name.0, name.1, or puts them together again, at once). Another cookie set
+// meanwhile doesn't keep it (Auth.js sets a new CSRF cookie as it signs out)
+const stem = (name) => name.replace(/\.\d+$/, "");
+export function copyGone(before, now, copy = []) {
+  const had = new Map(before), has = new Map(now), stems = new Set(now.map(([n]) => stem(n)));
+  return copy.some((c) => (c.httpOnly || sessionNamed(c.name, c.value)) && had.has(c.name) && !has.has(c.name) && !stems.has(stem(c.name)));
 }
 
 // log: each try and how it came out (src/signin-report.mjs). opensMs: how
@@ -233,7 +235,7 @@ export function createTake({ repo, garden, opens = opensInBrowser, opensMs = OPE
       const saved = r.borrowed ? await savedState(repo, r.name) : null;
       // Its sign-in is in its storage: the page hands that over, and sees it change
       if (saved && looksLikeSession({ cookies: [], origins: saved.origins ?? [] })) continue;
-      const gone = !!saved && copyGone(before?.pairs ?? [], pairs, saved.cookies ?? [], readable);
+      const gone = !!saved && copyGone(before?.pairs ?? [], pairs, saved.cookies ?? []);
       if (!gone && !pairs.some((p) => maybeSession(p, readable))) continue;
       const storage = Object.fromEntries((savedOrigin(saved, app)?.localStorage ?? []).filter((e) => typeof e.value === "string").map((e) => [e.name, e.value]).slice(0, MAX_KEYS));
       const seen = pairs.map(([n]) => n).filter((n) => readable.has(n));
