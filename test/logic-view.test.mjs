@@ -44,6 +44,8 @@ test("live Changes shows backend-only evidence, a saved outcome and history at d
     if (!(await panel.evaluate((p) => p.classList.contains("open")))) await page.getByRole("button", { name: "Changes", exact: true }).click();
     if (width === 1440) {
       await panel.getByRole("combobox", { name: "Filter changes by behaviour" }).selectOption("delivery-fee");
+      // The rows come in as they are ready: both, then no more
+      await panel.locator(".change").nth(1).waitFor();
       assert.equal(await panel.locator(".change").count(), 2);
     }
     await page.getByRole("button", { name: /Raise the free delivery minimum/ }).click();
