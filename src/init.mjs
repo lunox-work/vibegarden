@@ -21,7 +21,7 @@
 // link, file:) is not added to package.json, where an unpublished version
 // would break the next install
 import { existsSync, readFileSync } from "node:fs";
-import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { delimiter, dirname, join, relative, resolve, sep } from "node:path";
 import { lastLines, runQuietly, stillInstalling, whyStopped, wontStart } from "./optional.mjs";
@@ -150,9 +150,62 @@ export async function packageManager(dir, { has = onPath } = {}) {
   }
 }
 
+// pnpm 11 and on stop an install whose packages have build scripts the app
+// hasn't allowed (ERR_PNPM_IGNORED_BUILDS), the app's own esbuild included.
+// That stays a note, as in pnpm 10: allowing them is the app's choice, and
+// vibegarden needs no build script. Older pnpm takes the setting too
 export function installCommand(manager, version) {
   const spec = `vibegarden@^${version}`;
-  return { npm: ["npm", "install", "--save-dev", spec], pnpm: ["pnpm", "add", "--save-dev", spec], yarn: ["yarn", "add", "--dev", spec], bun: ["bun", "add", "--dev", spec] }[manager];
+  return { npm: ["npm", "install", "--save-dev", spec], pnpm: ["pnpm", "add", "--save-dev", "--config.strict-dep-builds=false", spec], yarn: ["yarn", "add", "--dev", spec], bun: ["bun", "add", "--dev", spec] }[manager];
+}
+// The packages whose build scripts pnpm held back, from the end of what it
+// said (pnpm 10 and 11: "Ignored build scripts: a@1, b@2."; pnpm 12 lists
+// "Packages awaiting approval:" with a build line each), and the command it
+// names for allowing them
+export function heldBuilds(tail) {
+  const text = String(tail ?? "");
+  const listed = text.match(/Ignored build scripts: ([^\n]+)/)?.[1].replace(/\.\s*$/, "").split(/,\s*/) ?? [];
+  const awaiting = text.split(/Packages awaiting approval:\n/)[1]?.split("\n").map((line) => line.match(/^\s+(\S+)\s+.*\bbuild\b/)?.[1]).filter(Boolean) ?? [];
+  const names = [...new Set([...listed, ...awaiting].map((name) => name.trim()).filter(Boolean))];
+  return names.length ? { names, approve: text.match(/Run "(pnpm approve[\w-]*)"/)?.[1] ?? "pnpm approve-builds" } : null;
+}
+
+// What an install may change in the app's files: its package.json and every
+// lockfile from its folder up to the repository's root (a workspace keeps
+// one at its root), as they were before it ran, and its node_modules folders
+async function beforeInstall(dir) {
+  const files = new Map(), modules = new Map();
+  for (let at = dir; ; at = dirname(at)) {
+    if (at === dir) files.set(join(at, "package.json"), await optionalText(join(at, "package.json")));
+    for (const [name] of LOCKFILES) {
+      const path = join(at, name), text = await optionalText(path);
+      // A lockfile new in the app's folder is the install's own
+      if (text !== null || at === dir) files.set(path, text);
+    }
+    modules.set(join(at, "node_modules"), await stat(join(at, "node_modules")).then((s) => s.mtimeMs, () => null));
+    if (dirname(at) === at || await exists(join(at, ".git"))) return { files, modules };
+  }
+}
+// Puts the package.json and lockfiles back as they were before an install
+// that stopped, and says so in words: what was put back, and whether
+// node_modules changed (init can't put that back)
+async function afterFailedInstall({ files, modules }, manager, shown) {
+  const back = [];
+  for (const [path, text] of files) {
+    const now = await optionalText(path);
+    if (now === text) continue;
+    if (text === null) await rm(path, { force: true });
+    else await writeFile(path, text);
+    back.push(shown(path));
+  }
+  let touched = false;
+  for (const [path, mtime] of modules) if (await stat(path).then((s) => s.mtimeMs, () => null) !== mtime) touched = true;
+  const names = back.length > 1 ? `${back.slice(0, -1).join(", ")} and ${back.at(-1)}` : back.join("");
+  return [
+    back.length ? `Put back ${names} as ${back.length > 1 ? "they were" : "it was"}.` : "",
+    touched ? `node_modules may still hold what ${manager} added: ${manager} install puts it back in step with package.json.` : "",
+    "Changed nothing else.",
+  ].filter(Boolean).join(" ");
 }
 
 // The version of pnpm or yarn a packageManager field pins ("pnpm@12.23.0",
@@ -672,6 +725,12 @@ export async function init(argv, { say = console.log, cwd = process.cwd(), run =
       ? `${shown(dir)} has vibegarden ${older}. To update it, init will run ${line}${files ? `, then change ${files}` : ""}.`
       : `To put /vibegarden in ${shown(dir)}, init will run ${line}${files ? `, then change ${files}` : ""}.`);
     readyBrowserNow();
+    const before = await beforeInstall(dir);
+    const stopped = async (why) => {
+      // The browser, if it is still getting ready, finishes first: nothing is left running
+      await Promise.all([browserReady, sqlReady]);
+      return new Error(`${why}. ${await afterFailedInstall(before, command[0], shown)}`);
+    };
     say(`${outdated ? "Updating" : "Installing"} vibegarden with ${command[0]}…`);
     const still = (seconds) => say(stillInstalling(seconds));
     // The app's own install is never stopped half way: a killed npm can
@@ -703,14 +762,16 @@ export async function init(argv, { say = console.log, cwd = process.cwd(), run =
     }
     const tail = result.tail ?? "";
     if (result.code !== 0) {
-      // The browser, if it is still getting ready, finishes first: nothing is left running
-      await Promise.all([browserReady, sqlReady]);
-      throw new Error(`${whyStopped(result, ran)}. Changed nothing else.${tail.trim() ? `\n${lastLines(tail)}` : ""}`);
+      const error = await stopped(whyStopped(result, ran));
+      if (tail.trim()) error.message += `\n${lastLines(tail)}`;
+      throw error;
     }
     has = vibegardenIn(dir) ?? (pnp ? "installed" : null);
-    if (!has) { await Promise.all([browserReady, sqlReady]); throw new Error(`${ran} finished, but ${shown(dir)} still can't load vibegarden. Changed nothing else.`); }
+    if (!has) throw await stopped(`${ran} finished, but ${shown(dir)} still can't load vibegarden`);
     const now = has === "installed" ? installedVersion(dir) : null;
-    if (now && olderVersion(now, own)) { await Promise.all([browserReady, sqlReady]); throw new Error(`${ran} finished, but ${shown(dir)} still has vibegarden ${now}. Changed nothing else.`); }
+    if (now && olderVersion(now, own)) throw await stopped(`${ran} finished, but ${shown(dir)} still has vibegarden ${now}`);
+    const held = command[0] === "pnpm" ? heldBuilds(tail) : null;
+    if (held) say(`pnpm didn't run the build scripts of ${held.names.join(", ")}, as it doesn't until the app allows them (${held.approve}). Vibegarden needs none.`);
     done.push(pkgPath);
     say(outdated ? `Updated vibegarden in ${shown(dir)} to ${now ?? own}` : `Installed vibegarden in ${shown(dir)}`);
   }
