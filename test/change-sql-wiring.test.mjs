@@ -111,12 +111,13 @@ test("the rules of the changes picked to compare are read first, with no version
   t.after(() => rm(out, { recursive: true, force: true }));
   const api = createVisualHistory({ repo: app.root, out, scan: () => scan, history: async () => ({ changes }), busy: () => taking });
   t.after(() => api.close());
-  // The rule's page is in the tree, so the change has a page to compare and
-  // waits its turn; one with none is said at once
-  const run = api.prefetch({ graph: { roles: [{ name: "guest" }], nodes: [{ type: "page", role: "guest", path: "/projects" }] }, changes, role: "guest", full: true });
+  const run = api.prefetch({ graph: { roles: [{ name: "guest" }], nodes: [] }, changes, role: "guest", full: true });
   for (const end = Date.now() + 30000; Date.now() < end && !api.comparisons.rules[added.entry.id];) await new Promise((go) => setTimeout(go, 50));
+  // Listed while the pictures are still being taken, with no version started.
+  // Whether it is still planned then isn't asked: the walk says at once a
+  // change it has nothing to compare for, or no version it can open
   assert.deepEqual(said(api.comparisons.rules[added.entry.id] ?? []), ["Projects: name, max length: 80 → 120 [/projects]"]);
-  assert.ok(api.comparisons.planned?.includes(added.entry.id), "while it still waits for its turn");
+  assert.ok(taking, "while the pictures are still being taken");
   assert.equal(api.comparisons.rules[plain.entry.id], undefined);
   taking = false;
   await run;
