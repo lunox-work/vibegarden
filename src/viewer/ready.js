@@ -69,8 +69,13 @@ let compared = LIVE?.visual?.comparisons ?? null, comparedText = JSON.stringify(
 const ALIKE = ["same", "unsure"], KINDS = ["new", "gone"];
 // The journeys, the open one first, where the host says one of these of it
 const journeysSaying = (c, path, states) => [role, ...journeyOrder(graph.roles).map((r) => r.name)].filter((name) => states.includes(compared?.pages[c.id]?.[name]?.[path]));
+// A journey that opens pages as a visitor does was compared as Visitor on
+// the pages Visitor has (comparisons.asVisitor, src/visual-history.mjs):
+// Visitor's page is the one that says, and opens
+const visitorFor = (who, path) => (compared?.asVisitor?.includes(who) && pageIn(graph, "guest", path) ? "guest" : who);
 function changedNode(c, path) {
-  const n = pageForChange(path), state = n && compared?.pages[c.id]?.[n.role]?.[path];
+  const here = pageForChange(path), as = here && visitorFor(here.role, path);
+  const n = as && as !== here.role ? pageIn(graph, as, path) : here, state = n && compared?.pages[c.id]?.[n.role]?.[path];
   // One that is new is new for everyone: where this journey can't open it,
   // it opens in one that can
   const [other] = ALIKE.includes(state) ? journeysSaying(c, path, ["ready", "rule", ...KINDS]) : state === "none" ? journeysSaying(c, path, KINDS) : [];
@@ -107,12 +112,14 @@ function changedPageState(c, path) {
 // Where the host has one journey's page of a change: what it found. One it
 // hasn't settled is on its way while the host still means to look at the
 // change, and has nothing to show once it has looked (it left the page out).
-// Where the host compares nothing beforehand (asOpened) it is a button, and
-// is compared as it is opened
+// Where the host compares nothing beforehand (asOpened), or left the page for
+// later once another of the change showed something (later), it is a
+// button, and is compared as it is opened
 function comparedState(c, who, path) {
   if (wholeWhy(c)) return "none";
   const at = compared.pages[c.id]?.[who]?.[path];
   if (at) return at === "none" || ALIKE.includes(at) ? at : "open";
+  if (compared.later?.[c.id]?.[who]?.includes(path)) return "open";
   if (compared.planned?.includes(c.id)) return "coming";
   return compared.asOpened ? "open" : "unseen";
 }
@@ -142,7 +149,7 @@ function noneWhy(c, path) {
 function storyState(c) {
   const target = replay?.target;
   if (!LIVE?.visual || !compared || !target) return "open";
-  const state = comparedState(c, target.role, target.path);
+  const state = comparedState(c, visitorFor(target.role, target.path), target.path);
   return state === "open" || state === "coming" ? state : null;
 }
 // One that looks alike and follows another rule: a button too, though today's
@@ -189,15 +196,16 @@ function comparedReceive(next) {
   if (mode === "replay" && historyShown) drawHistory(false, { follow: false });
 }
 
-// The changes to draw, newest first: back to the first few still on their
-// way, so the list never ends in a column of grey. older: whether more are
-// coming before them
+// The changes to draw, newest first: every one that is in, and of those
+// still on their way the newest few, so the list never ends in a column of
+// grey. The garden takes the likeliest first, so one further back may be in
+// before a newer one: it stands in its place by date. older: whether more
+// are coming than are drawn
 const COMING_ROWS = 3;
 function changesSoFar(list) {
   let coming = 0;
-  const end = list.findIndex((c) => changeComing(c) && ++coming > COMING_ROWS);
-  const rows = end < 0 ? list : list.slice(0, end);
-  return { rows, older: end >= 0 };
+  const rows = list.filter((c) => !changeComing(c) || ++coming <= COMING_ROWS);
+  return { rows, older: coming > COMING_ROWS };
 }
 
 // ---- The grey shapes ----

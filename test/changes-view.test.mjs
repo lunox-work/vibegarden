@@ -726,6 +726,29 @@ test("the newest change's picture stands over its row of pages, and only once a 
   assert.deepEqual(errors, []);
 });
 
+test("in a journey compared as Visitor, a change Visitor's page shows is listed, and its page opens as Visitor's", async (t) => {
+  const { page, errors } = await newPage(t, { reducedMotion: "reduce" });
+  const { changes: all, ...graph } = withChanges(sampleGraph());
+  const newest = { ...all.find((c) => c.kind === "commit"), id: "commit:v1s1tor", label: "Price badge", at: new Date().toISOString(), pages: ["/pricing"], pagesBehind: [], byPage: {} }, changes = [newest, ...all];
+  const asked = [];
+  await page.route("http://garden.test/vibegarden/visual?*", (route) => {
+    const headers = { "access-control-allow-origin": "*", "access-control-allow-headers": "*" };
+    if (route.request().method() === "OPTIONS") return route.fulfill({ status: 204, headers });
+    asked.push(new URL(route.request().url()).searchParams.get("role"));
+    return route.fulfill({ status: 200, headers, contentType: "application/json", body: JSON.stringify({ before: { html: "<p>Old" }, after: { html: "<p>New" }, viewport: { width: 1280, height: 800 }, boxes: [] }) });
+  });
+  const comparisons = { going: false, pages: { [newest.id]: { guest: { "/pricing": "ready" } } }, why: {}, words: {}, rules: {}, asVisitor: ["member"] };
+  await page.setContent(renderHtml(graph, { testHooks: true, live: { changes: said("k0", changes), visual: { ...VISUAL, comparisons } } }));
+  await grown(page);
+  await page.evaluate(() => vibegardenTest.setRole("member"));
+  await opened(page);
+  const row = page.locator(`#changesList .change[data-id="${newest.id}"]`);
+  await row.locator("button.change-chip").first().click();
+  await page.locator(".changed-page").waitFor();
+  assert.deepEqual(asked, ["guest"], "opened in Visitor's journey");
+  assert.deepEqual(errors, []);
+});
+
 test("before and after: the two pages first under a few lines with the rest behind one button, nothing outlined until a line is pointed at, and a side that didn't open says why once", async (t) => {
   const { page, errors } = await newPage(t, { reducedMotion: "reduce" });
   const { changes, ...graph } = withChanges(sampleGraph());

@@ -168,6 +168,23 @@ test("a warm copy starts its dev server again where a version changes what it re
   assert.equal(await started(), 2);
 });
 
+test("a warm copy keeps its dev server across a dependency bump its packages suit, and starts it again where the package.json says something the server reads", async (t) => {
+  const { commit, open, started, first } = await viteApp(t);
+  const pkg = (more) => ({ "package.json": JSON.stringify({ scripts: { dev: "vite" }, ...more }) });
+  // Its packages, its version and who made it: none of it read by the server
+  const bumped = await commit({ ...pkg({ name: "app", version: "2.0.0", dependencies: { "left-pad": "1.3.0" }, scripts: { dev: "vite", lint: "eslint ." } }), "page.txt": "bumped" }, "Bump");
+  assert.equal(await open(first), "one");
+  assert.equal(await open(bumped), "bumped");
+  assert.equal(await started(), 1, "not started again for a bump");
+  // How its modules load, and how it is started: started again
+  const typed = await commit({ ...pkg({ type: "module" }), "page.txt": "typed" }, "Type");
+  assert.equal(await open(typed), "typed");
+  assert.equal(await started(), 2);
+  const flagged = await commit({ ...pkg({ type: "module", scripts: { dev: "vite --clearScreen=false" } }), "page.txt": "flagged" }, "Dev");
+  assert.equal(await open(flagged), "flagged");
+  assert.equal(await started(), 3);
+});
+
 test("a version a warm copy can't show is left to a copy of its own: another framework, other packages, every copy busy", async (t) => {
   const { warm, commit, open, first, git } = await viteApp(t);
   // Other packages, with none to install them from: as a version's own copy says

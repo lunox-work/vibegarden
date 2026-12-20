@@ -210,8 +210,21 @@ async function freeze(page, address, at, { as = null, dir = null, away = () => n
     Real.prototype.constructor = window.Date;
     Object.defineProperty(Intl.DateTimeFormat.prototype, "format", { ...format, get() { const own = format.get.call(this); return (date = fixed) => own(date); } });
     Intl.DateTimeFormat.prototype.formatToParts = function (date = fixed) { return formatToParts.call(this, date); };
-    let seed = 1;
-    Math.random = () => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296);
+    // Each file of the app its own numbers, the same each time it is opened:
+    // with one run of them for the whole page, a file that ran a moment
+    // sooner or later than the time before moved every number after it. A
+    // file is its path, without the query a dev server adds or the hash in a
+    // built file's name
+    const seeds = new Map();
+    Math.random = () => {
+      let line = "";
+      try { line = String(new Error().stack).split("\n")[2] ?? ""; } catch {}
+      const file = (/[a-z]+:\/\/[^/\s]+(\/[^?:\s)]*)/i.exec(line)?.[1] ?? "").replace(/[-.][\w-]{8}(?=\.m?js$)/, "");
+      let seed = seeds.get(file);
+      if (seed === undefined) { seed = 1; for (let i = 0; i < file.length; i++) seed = (Math.imul(seed, 31) + file.charCodeAt(i)) >>> 0; }
+      seeds.set(file, seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0);
+      return seed / 4294967296;
+    };
     // A carousel's or a countdown's timer may or may not fire before the page
     // is frozen, so it never does
     const { setInterval: every, setTimeout: later } = window;
@@ -283,8 +296,20 @@ async function freeze(page, address, at, { as = null, dir = null, away = () => n
   if (shown === "error") throw new Error("This version showed an error from the dev server.");
   // It may have needed someone signed in to draw anything
   if (shown === "blank") throw stop("This version showed a blank page.", { signin: as === "demo" || as === "visitor" });
+  // A page that scrolls inside a shell the size of the window (an admin
+  // layout's main box) is let out to its full height, that box and the boxes
+  // around it, so all of it is in the picture as a page that scrolls itself
+  // is. Both sides alike: what differs is still the change
+  await page.evaluate(() => {
+    const shells = [...document.querySelectorAll("body *")].filter((e) => e.scrollHeight > e.clientHeight + 8 && e.clientHeight > innerHeight / 2 && e.clientWidth > innerWidth / 3 && /auto|scroll/.test(getComputedStyle(e).overflowY));
+    for (const shell of shells) {
+      for (let at = shell; at && at !== document.documentElement; at = at.parentElement) {
+        for (const [name, value] of [["height", "auto"], ["max-height", "none"], ["overflow-y", "visible"]]) at.style.setProperty(name, value, "important");
+      }
+    }
+  });
   // How far down it goes, and whether some of it is out of the picture: past
-  // TALLEST, or scrolled inside a shell the size of the window
+  // TALLEST, or scrolled inside a shell that wouldn't let out
   const { tall, inner } = await page.evaluate(() => ({
     tall: document.documentElement.scrollHeight,
     inner: [...document.querySelectorAll("body, body *")].some((e) => e.scrollHeight > e.clientHeight + 8 && e.clientHeight > innerHeight / 2 && e.clientWidth > innerWidth / 3 && /auto|scroll/.test(getComputedStyle(e).overflowY) && e !== document.scrollingElement),

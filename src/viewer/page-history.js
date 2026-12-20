@@ -151,9 +151,9 @@ function storyWhere(c) {
 function storyChanges(changes) {
   const made = historyShown?.data.created ? changes[0] : null;
   const shown = changes.filter((c) => c === made || c.kind === "prompt" || storyState(c) !== null);
+  // Every one that is in, and the newest few still on their way (changesSoFar)
   let coming = 0;
-  const newest = [...shown].reverse(), end = newest.findIndex((c) => c !== made && storyState(c) === "coming" && ++coming > COMING_ROWS);
-  return (end < 0 ? newest : newest.slice(0, end)).reverse();
+  return [...shown].reverse().filter((c) => c === made || storyState(c) !== "coming" || ++coming <= COMING_ROWS).reverse();
 }
 // The row's one item: a button, unless the host found nothing to show before
 // and after (ready.js): then words alone

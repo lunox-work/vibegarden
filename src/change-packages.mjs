@@ -10,7 +10,7 @@
 import { execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { cp, mkdir, open, readFile, readdir, rename, rm, stat, statfs, utimes, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { digest } from "./change-store.mjs";
 import { onPath, packageManager } from "./init.mjs";
 import { keptProcess } from "./kept-process.mjs";
@@ -119,6 +119,82 @@ async function fewerWants(old, mine) {
     } catch {}
   }
   return false;
+}
+
+// The node_modules a folder's code resolves from: its own, else the nearest
+// above it, as Node looks. A builder's sandbox can keep the packages outside
+// the project (Lovable: /node_modules above /dev-server), and a copy of a
+// version elsewhere would find none. A node_modules with nothing but
+// dot-folders (Vite's .vite cache, made in the project all the same) holds
+// no packages and is passed over
+export async function nearestModules(dir) {
+  for (let at = resolve(dir); ; at = dirname(at)) {
+    const modules = join(at, "node_modules");
+    const entries = await readdir(modules).catch(() => null);
+    if (entries?.some((name) => !name.startsWith("."))) return modules;
+    if (dirname(at) === at) return join(resolve(dir), "node_modules");
+  }
+}
+
+// Whether an old version whose lockfile isn't the one installed here may run
+// on what is installed here all the same: every package its package.json asks
+// for is installed here at a version in the range it asks for, with the same
+// overrides and resolutions. Its packages may differ from those it ran with
+// (the page says so: LOOSE_PACKAGES), as an install from its package.json
+// alone may give. Only for a version whose change didn't change its packages
+// (near: change-copy.mjs). A dev dependency that is a test, lint, format or
+// type tool (TOOLING) is never loaded by a page, and is passed over. now: the
+// folder here, or a set installed for another version (createPackages:
+// near); then: as samePackages
+const TOOLING = /^(?:playwright(?:-core)?|@playwright\/.+|vitest|@vitest\/.+|jest(?:-.+)?|@jest\/.+|ts-jest|cypress|@testing-library\/.+|happy-dom|jsdom|msw|eslint(?:-.+)?|@eslint\/.+|@eslint-community\/.+|@typescript-eslint\/.+|typescript-eslint|prettier(?:-.+)?|@ianvs\/prettier-.+|stylelint(?:-.+)?|@types\/.+|typescript|knip|husky|lint-staged|commitlint|@commitlint\/.+|cspell|@changesets\/.+|globals|storybook|@storybook\/.+)$/;
+export async function nearPackages(now, then) {
+  const old = typeof then === "function" ? then : (name) => read(join(then, name));
+  let pkg, here;
+  try { [pkg, here] = await Promise.all([manifest(old("package.json")), manifest(read(join(now, "package.json")))]); } catch { return false; }
+  if (pins(pkg) !== pins(here)) return false;
+  const modules = await nearestModules(now);
+  const asked = { ...pkg.dependencies, ...Object.fromEntries(Object.entries(pkg.devDependencies ?? {}).filter(([name]) => !TOOLING.test(name))) };
+  for (const [name, range] of Object.entries(asked)) {
+    if (!/^(?:@[\w.-]+\/)?[\w.-]+$/.test(name)) return false;
+    const version = await manifest(read(join(modules, name, "package.json"))).then((p) => p.version, () => null);
+    if (typeof version !== "string" || !satisfies(version, range)) return false;
+  }
+  return true;
+}
+
+// Whether a version is in a range as package.json writes one: x-ranges, ^,
+// ~, comparisons, hyphens and ||. A prerelease only where named exactly; a
+// range of another kind (a tag, a URL, an alias) never
+const SEMVER = /^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/;
+export function satisfies(version, range) {
+  const v = SEMVER.exec(version);
+  if (!v || typeof range !== "string") return false;
+  const have = [+v[1], +v[2], +v[3]], pre = v[4] ?? null;
+  const order = (a, b) => a[0] - b[0] || a[1] - b[1] || a[2] - b[2];
+  const one = (text) => {
+    const m = /^(\^|~|>=|<=|>|<|=)?v?(\d+|[xX*])(?:\.(\d+|[xX*]))?(?:\.(\d+|[xX*]))?(?:-([0-9A-Za-z.-]+))?$/.exec(text);
+    if (!m) return false;
+    const op = m[1] ?? "", parts = [m[2], m[3], m[4]].map((p) => (p === undefined || /[xX*]/.test(p) ? null : +p));
+    const given = parts.findIndex((p) => p === null), n = given < 0 ? 3 : given;
+    if (m[5] || pre) return !!m[5] && !!pre && (op === "" || op === "=") && n === 3 && order(have, parts) === 0 && m[5] === pre;
+    const low = parts.map((p) => p ?? 0), up = (i) => [...low.slice(0, i), low[i] + 1, 0, 0].slice(0, 3);
+    const between = (from, to) => order(have, from) >= 0 && (!to || order(have, to) < 0);
+    if (n === 0) return op === "" || op === "=" || op === ">=" || op === "<=";
+    if (op === "^") { const first = low.slice(0, n).findIndex((p) => p > 0); return between(low, up(first < 0 ? n - 1 : first)); }
+    if (op === "~") return between(low, up(n >= 2 ? 1 : 0));
+    if (op === ">=") return order(have, low) >= 0;
+    if (op === ">") return n === 3 ? order(have, low) > 0 : order(have, up(n - 1)) >= 0;
+    if (op === "<") return order(have, low) < 0;
+    if (op === "<=") return n === 3 ? order(have, low) <= 0 : order(have, up(n - 1)) < 0;
+    return n === 3 ? order(have, low) === 0 : between(low, up(n - 1));
+  };
+  return range.split("||").some((part) => {
+    const text = part.trim();
+    if (text === "" || text === "latest") return !pre;
+    const hyphen = /^(\S+)\s+-\s+(\S+)$/.exec(text);
+    const all = hyphen ? [`>=${hyphen[1]}`, `<=${hyphen[2]}`] : text.replace(/(>=|<=|>|<|=|\^|~)\s+/g, "$1").split(/\s+/);
+    return all.every(one);
+  });
 }
 
 const INSTALL = {
@@ -333,6 +409,8 @@ export function createPackages(out, { has = onPath, start = keptProcess } = {}) 
         set.loose = made.loose === true;
         set.manager = made.manager ?? null;
       } else {
+        // Taken up as near enough (near), never installed for
+        if (!found) throw new Error("The set is no longer whole.");
         await rm(set.dir, { recursive: true, force: true });
         try {
           set.loose = await install(set.dir, from, found, options);
@@ -384,6 +462,18 @@ export function createPackages(out, { has = onPath, start = keptProcess } = {}) 
     const before = failed.get(key);
     // The index leaves one that failed for a while; a person asking doesn't wait
     if (before && (!before.error.why.retry || (options.quiet && Date.now() - before.at < AGAIN))) throw before.error;
+    try { return await hold(key, from, lock, options); } catch (error) {
+      if (error.why) {
+        const at = Date.now();
+        failed.set(key, { error, at });
+        if (error.why.retry === false) await remember(key, error, at);
+      }
+      throw error;
+    }
+  }
+  // A set taken up until release(), installed first where it isn't whole
+  // (lock: what from; null, never: it is given up instead)
+  async function hold(key, from, lock, options) {
     let set = sets.get(key);
     if (!set) sets.set(key, set = { key, dir: join(root, key), users: 0, at: Date.now(), mine: 0, whole: false, loose: false });
     // One nobody here is using is looked at again: the output folder may have
@@ -404,17 +494,29 @@ export function createPackages(out, { has = onPath, start = keptProcess } = {}) 
       held = false;
       set.users--;
       if (sets.get(key) === set) sets.delete(key);
-      if (error.why) {
-        const at = Date.now();
-        failed.set(key, { error, at });
-        if (error.why.retry === false) await remember(key, error, at);
-      }
       throw error;
     }
-    return { modules: join(set.dir, "node_modules"), loose: set.loose, manager: set.manager, release };
+    return { modules: join(set.dir, "node_modules"), dir: set.dir, loose: set.loose, manager: set.manager, release };
+  }
+  // A set already installed here, the newest first, whose packages are in
+  // every range the folder's package.json asks for (nearPackages): taken up
+  // as take() gives one, loose, with nothing installed. null where none is
+  async function near(from, options = {}) {
+    const whole = [];
+    for (const key of await readdir(root).catch(() => [])) {
+      if (!/^[0-9a-f]{24}$/.test(key)) continue;
+      const at = await modified(join(root, key, MARK));
+      if (at !== null) whole.push({ key, at });
+    }
+    for (const { key } of whole.sort((a, b) => b.at - a.at)) {
+      if (!await nearPackages(join(root, key), from)) continue;
+      const taken = await hold(key, from, null, options).catch(() => null);
+      if (taken) return { ...taken, loose: true };
+    }
+    return null;
   }
   // clear: what the garden does when it has been idle or ends. The newest few
   // sets stay for the next one. sweep: the same, for a caller to run when it
   // suits (after the tree is out)
-  return { take, clear: () => tidy(), sweep: () => tidy() };
+  return { take, near, clear: () => tidy(), sweep: () => tidy() };
 }

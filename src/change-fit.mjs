@@ -7,7 +7,7 @@ import { execFile } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
-import { samePackages } from "./change-packages.mjs";
+import { nearPackages, samePackages } from "./change-packages.mjs";
 import { LOCKFILES } from "./suite-paths.mjs";
 
 const exec = promisify(execFile);
@@ -43,13 +43,15 @@ export function createFit({ repo, app, out, packages = false }) {
     }
     return texts.get(entry.blob);
   }
-  async function judge(has) {
+  async function judge(has, near) {
     const pkg = await textOf(has.get(at(app ?? "", "package.json")));
     let dev;
     try { dev = devOf(JSON.parse(String(pkg))); } catch {}
     if (!dev) return { reason: NO_DEV, installs: false };
     for (const folder of folders) {
-      if (!await samePackages(join(repo, folder), (name) => textOf(has.get(at(folder, name))))) return { reason: packages ? null : OTHER_PACKAGES, installs: packages };
+      const then = (name) => textOf(has.get(at(folder, name)));
+      // Near enough: it runs on those installed here (change-copy.mjs)
+      if (!await samePackages(join(repo, folder), then) && !(near && await nearPackages(join(repo, folder), then))) return { reason: packages ? null : OTHER_PACKAGES, installs: packages };
     }
     return CAN;
   }
@@ -59,9 +61,9 @@ export function createFit({ repo, app, out, packages = false }) {
   // are judged once
   return async function fit(version, setup) {
     try {
-      const has = await blobsOf(version), key = JSON.stringify([setup, files.map((file) => has.get(file)?.blob ?? null)]);
+      const has = await blobsOf(version), key = JSON.stringify([setup, !!version.near, files.map((file) => has.get(file)?.blob ?? null)]);
       if (!known.has(key)) {
-        const asked = judge(has);
+        const asked = judge(has, !!version.near);
         known.set(key, asked);
         asked.catch(() => known.delete(key));
       }
