@@ -9,7 +9,7 @@ Since then (18 December 2026): packages are installed only for a comparison a pe
 
 Since then (18 December 2026, after the re-measure): a lockfile out of step with its `package.json` is no longer refused. The packages are then installed from `package.json` in the kept folder alone (`loose`), and the page says "This version’s packages may differ from the ones it ran with."; only an install that also fails ends in "This version’s packages couldn’t be installed.", with the installer's last error line. A set is kept across gardens in `<out>/packages/<key>` (no process id in its name), under a lock file, and goes when it is beyond the newest three not in use or unused for 14 days; the quarter-hour clear and the clear on close keep those too. A version is compared with the lockfile HEAD has as well as the working folder's. The sentences say "version", not "revision".
 
-[Before and after](2026-12-16-history-index-design.md) starts an old version of the app with the packages installed now. Where that version had others, it didn't open: “This revision uses different dependencies.” With `VIBEGARDEN_OLD_PACKAGES=1` the garden installs the ones it had.
+Before and after ([only what has loaded, again](2026-12-18-loaded-again-design.md)) starts an old version of the app with the packages installed now. Where that version had others, it didn't open: “This revision uses different dependencies.” With `VIBEGARDEN_OLD_PACKAGES=1` the garden installs the ones it had.
 
 ## Which versions can use what is installed
 

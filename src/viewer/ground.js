@@ -17,7 +17,7 @@
 //   page links to it, it is planted on the tree.
 // Ink, bark, earth and sandstone only: red stays with test results.
 // Spec: docs/specs/2026-12-12-ground-design.md,
-// docs/specs/2026-12-14-sapling-design.md,
+// docs/architecture.md (Decisions: a page no link leads to),
 // docs/specs/2026-12-15-paved-nursery-design.md
 
 // How far apart two pieces on the ground keep, and how far the first keeps

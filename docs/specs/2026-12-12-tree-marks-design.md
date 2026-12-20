@@ -2,7 +2,7 @@
 
 Status: built 12 December 2026, released in 0.6.0.
 Since then: a page without a vein has a node too, in muted ink at the end of its stem, filled once opened and hollow while pending, as its Sitemap dot is, and no leader; the hollow entry ring is gone, its vein still starting a short way up its stem ([nodes](2026-12-13-tree-nodes-design.md), 2026-12-13).
-Since then: with more than one journey the viewer opens on one tree of every journey's pages with a person round it for each user; a page out of the open journey's reach is pale wood and nothing else; a padlock over a person means every journey of theirs needs a sign-in; in the view of everyone the tree draws no nodes ([one tree](2026-12-14-one-tree-design.md), 2026-12-14).
+Since then: with more than one journey the viewer opens on one tree of every journey's pages with a person round it for each user; a page out of the open journey's reach is pale wood and nothing else; a padlock over a person means every journey of theirs needs a sign-in; in the view of everyone the tree draws no nodes ([one tree](../architecture.md#decisions), 2026-12-14).
 Since then: one mark is a journey's, not a page's: tape round the tree of a signed-in user's journey that has no sign-in that gets in. It means that and nothing else ([sign-in tape](2026-12-13-sign-in-tape-design.md), 2026-12-13).
 Since then (14 December 2026): there is no Sitemap panel. The tree is the sitemap, its pages buttons and found by search, and a journey is picked by its tree in the garden and named in the trail of where you are. A search result's dot now says what the Sitemap's did: filled or a ring, in its line's colour.
 

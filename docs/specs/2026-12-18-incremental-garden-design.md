@@ -10,7 +10,7 @@ Since then: after Visitor's newest changes, those of each signed-in journey the 
 
 One command, one tree at once, the latest changes right after it, everything else arriving in the background, and no wait without an end. Before this, a bare `vibegarden` read the code, the dates and the whole history before it opened the browser, the list of changes waited for a background index of every comparison, every journey was pictured in one pass, so one slow sign-in held them all, and several waits had no end. What was measured before is in [the run note](../runs/2026-12-18-incremental-garden.md).
 
-It changes parts of three earlier records, each with a `Since then:` line: [only what has loaded](2026-12-16-loaded-only-design.md), [before and after, ready in the background](2026-12-16-history-index-design.md) and [an old version's own packages](2026-12-16-old-packages-design.md).
+It changes parts of three earlier records, each with a `Since then:` line: [only what has loaded](2026-12-16-loaded-only-design.md), before and after, ready in the background (since deleted; its lasting decisions are in [architecture](../architecture.md#decisions)) and [an old version's own packages](2026-12-16-old-packages-design.md).
 
 ## What the person sees, in order
 

@@ -1,5 +1,5 @@
 // ---------- People: a view of the one tree each -----------------------------------------------------
-// Spec: docs/specs/2026-12-14-one-tree-design.md
+// Decision: docs/architecture.md (one tree with a person round it for each user)
 // Each user stands on the trodden ring round the tree (garden.js): a
 // stylised figure without a face, in their own coat, lit from the right,
 // with a soft shadow on the lawn to the left. The one in front has their

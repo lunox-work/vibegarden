@@ -1,6 +1,6 @@
 // What each version of a page showed, kept in the output folder so a change
 // opens at once and nothing is taken twice. Every file is named for what it
-// holds. Spec: docs/specs/2026-12-16-history-index-design.md
+// holds. Spec: docs/architecture.md (Output files, compare/)
 import { createHash } from "node:crypto";
 import { chmod, mkdir, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";

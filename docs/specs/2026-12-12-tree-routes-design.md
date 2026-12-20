@@ -13,6 +13,8 @@ Since then: pending veins use longer, rounded dashes with the same gaps.
 
 Since then: a shared limb extends the longest uninterrupted solid line beyond its fork, measured along the wood. At a fork, other colours start beneath the continuing line so its centre stays visible.
 
+Since then (20 December 2026): of the design below, the single veins, the eight colours and how they are given out, Home's charcoal line and the veins growing in last still hold (`src/viewer/routes.js`). The interchange pills, the leaders, the Sitemap panel's dots and "dashed lines left out" are gone, as the lines above say.
+
 ## Why
 
 The tree in leaf looks like a tree, but it can't be navigated: once grown, the leaves hide the forks, and each label floats beside its stem with nothing tying it there, so it isn't clear which branch leads to which page, or where a page's children go next. The Sitemap panel reads like a tube map, with a colour for each route, and the tree didn't use those colours at all.
