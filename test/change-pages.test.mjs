@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { scanRepository } from "../src/scan.mjs";
 import { site } from "./fixtures/change-site.mjs";
-import { ASIDE } from "../src/visual-history.mjs";
+import { ASIDE, FIRST_PAGES } from "../src/visual-history.mjs";
 
 // The routes as the scan reads them, and a page that answers where it has no
 // route as missing() does
@@ -46,7 +46,12 @@ test("of the pages a change removed that no tree has today, a few are compared b
   entry.byPage = { "/": [] };
   await api.prefetch({ graph: { roles: [{ name: "guest" }], nodes: [{ type: "page", role: "guest", path: "/" }] }, changes: [entry], role: "guest", full: true });
   assert.equal(ASIDE, 4);
-  assert.deepEqual(api.comparisons.pages, { c: { guest: { "/": "same", ...Object.fromEntries(old.slice(0, ASIDE).map((path) => [path, "gone"])) } } });
+  // Of the few it keeps, the change's first pages are compared beforehand
+  // ("/" among them, FIRST_PAGES), and once one shows something the rest of
+  // them wait to be opened; those past the few are compared when opened
+  assert.equal(FIRST_PAGES, 4);
+  assert.deepEqual(api.comparisons.pages, { c: { guest: { "/": "same", ...Object.fromEntries(old.slice(0, FIRST_PAGES - 1).map((path) => [path, "gone"])) } } });
+  assert.deepEqual(api.comparisons.later, { c: { guest: old.slice(FIRST_PAGES - 1, ASIDE) } });
   assert.deepEqual(api.comparisons.prefetch, { c: { state: "done", why: null } });
   const last = await open(old.at(-1), "guest");
   assert.equal(last.kind, "gone");
