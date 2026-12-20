@@ -559,7 +559,7 @@ export function createGarden({
     const named = new Set(configRoles.map((r) => r.name));
     const fromName = (name) => { const found = scan?.roles?.find((r) => r.name === name); return found ? !(found.evidence ?? []).some((e) => e.kind === "role-code") : name === "member" && quietJoin; };
     const likeVisitor = firstLeafed ? new Set(fresh.roles.filter((r) => r.kind === "account" && r.name !== "guest" && !named.has(r.name) && !signedInAs.has(r.name) && !settings.devSignin?.[r.name] && fromName(r.name)).map((r) => r.name)) : null;
-    graph = applyPictures(fresh, laid, { likeVisitor, saved: signedInAs, borrowed: borrowedAs, due: dueNow(), demos: sketching && takeOwnPictures && !noBrowser && !demoBroken ? demosOn : null, copies: copyable, more: demosMore, stopped: demosStopped, inside: !!standIn?.inside, limit: pictureLimit, settled: firstLeafed });
+    graph = applyPictures(fresh, laid, { likeVisitor, saved: signedInAs, borrowed: borrowedAs, due: dueNow(), demos: sketching && takeOwnPictures && !noBrowser && !demoBroken ? demosOn : null, copies: copyable, more: demosMore, stopped: demosStopped, inside: !!standIn?.inside, limit: pictureLimit, settled: firstLeafed, halted: new Map([...fillings].filter(([, f]) => f.state === "stopped").map(([who, f]) => [who, f.why ?? null])) });
     // Addresses that only lead to another page: no pages, and said
     if (scan?.redirects?.length) graph.redirects = scan.redirects.map(({ path, to }) => ({ path, to }));
     if (borrowingOff) graph.borrowing = "off";

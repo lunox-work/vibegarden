@@ -292,14 +292,14 @@ function sketchTargets(graph, pictures, role, wants) {
 // stopped: those whose demo login they stopped using; inside: the garden
 // inside the app's dev server could try where this one couldn't; limit:
 // the pages a journey sketches at most; settled: Visitor's pictures are
-// done (demoOf);
+// done; halted: the journeys whose lane stopped, with why (demoOf);
 // likeVisitor: once Visitor's pictures are done, the users that come only
 // from a name in the code (likeVisitorOf)
-export function applyPictures(graph, pictures, { saved = null, borrowed = null, due = null, demos = null, copies = false, more = null, stopped = null, inside = false, likeVisitor = null, limit = null, settled = false } = {}) {
+export function applyPictures(graph, pictures, { saved = null, borrowed = null, due = null, demos = null, copies = false, more = null, stopped = null, inside = false, likeVisitor = null, limit = null, settled = false, halted = null } = {}) {
   if (!graph) return graph;
   signinOf(graph, pictures, saved, borrowed, due);
   likeVisitorOf(graph, pictures, likeVisitor);
-  demoOf(graph, pictures, demos, copies, more, stopped, inside, { limit, settled });
+  demoOf(graph, pictures, demos, copies, more, stopped, inside, { limit, settled, halted });
   if (!pictures?.size) { sketchesOf(graph, pictures); return graph; }
   for (const page of everyView(graph)) {
     const p = shownAs(graph, pictures, page);
@@ -380,8 +380,12 @@ export const NO_ADDRESS = "no page of theirs has an address to open yet", PAST_L
 // dev server (vibegarden init) could try what this garden can't. limit:
 // how many pages a journey sketches at most (pictureLimit in
 // src/garden.mjs), so one past it is never tried; settled: Visitor's
-// pictures are done, so no address is still to come from them
-export function demoOf(graph, pictures, demos = null, copies = false, asked = null, stopped = null, inside = false, { limit = null, settled = false } = {}) {
+// pictures are done, so no address is still to come from them. halted:
+// journey → why, those whose lane stopped (after a few failures, or too
+// long), whose pages nothing tries again until the person asks: neither a
+// demo login nor its copy will run there, so it is "stuck", never "trying"
+// or "making"
+export function demoOf(graph, pictures, demos = null, copies = false, asked = null, stopped = null, inside = false, { limit = null, settled = false, halted = null } = {}) {
   for (const role of graph.roles ?? []) {
     delete role.demo;
     delete role.ranOut;
@@ -407,9 +411,9 @@ export function demoOf(graph, pictures, demos = null, copies = false, asked = nu
     const untried = pages.filter((n) => !triedAt(n) && addressed(n));
     const none = settled && !tried.length && !untried.some(room) && !pagesOf(graph, role.name).some((n) => retryable(pictures?.get(pictureKey("guest", n.path))));
     const copied = tried.some((p) => p.copy), can = copies && !copied;
-    const state = opened ? "ready" : none ? "none" : !tried.length || left ? "trying" : !can ? "stuck" : demos.has(role.name) ? "making" : "copy";
-    // Where most were sent, said once
-    const sent = tried.map((p) => p.reason).filter(Boolean), often = [...new Set(sent)].sort((a, b) => sent.filter((x) => x === b).length - sent.filter((x) => x === a).length || (a < b ? -1 : 1))[0];
+    const state = opened ? "ready" : none ? "none" : halted?.has(role.name) ? "stuck" : !tried.length || left ? "trying" : !can ? "stuck" : demos.has(role.name) ? "making" : "copy";
+    // Where most were sent, said once; else why its lane stopped
+    const sent = tried.map((p) => p.reason).filter(Boolean), often = [...new Set(sent)].sort((a, b) => sent.filter((x) => x === b).length - sent.filter((x) => x === a).length || (a < b ? -1 : 1))[0] ?? halted?.get(role.name) ?? undefined;
     // Opened from a copy alone; or here, with some left that a copy may open
     const here = tried.some((p) => p.screenshot && !p.copy), more = state === "ready" && here && copies && !left ? tried.filter(serverKept).length : 0;
     const auto = state === "ready" && !demos.has(role.name) && !stopped?.has(role.name);

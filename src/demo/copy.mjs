@@ -36,7 +36,7 @@ import { placeAll } from "../place-packages.mjs";
 import { alive, firstLine, freePort, nextLikeSixteen } from "../util.mjs";
 import { DEMO_EMAIL, DEMO_ID, DEMO_NAME, demoWho } from "./account.mjs";
 import { databaseOf, databaseWords, makeDatabase } from "./database.mjs";
-import { ironSeal, readSealed, sessionPayload } from "./sealed.mjs";
+import { ironSeal, leanPayload, readSealed, sessionPayload } from "./sealed.mjs";
 import { answerSupabase, isSupabase, sessionCookies } from "./supabase.mjs";
 import { betterAuthAnswer, betterAuthElsewhere, sessionToken } from "./better-auth.mjs";
 
@@ -160,6 +160,10 @@ export async function settingsOf(ctx, sources) {
 
 // ---- Sessions the copy takes for real ----
 const b64 = (v) => Buffer.from(typeof v === "string" || Buffer.isBuffer(v) ? v : JSON.stringify(v)).toString("base64url");
+// The longest cookie a browser keeps, its name and value together (RFC 6265
+// asks at least this much of one; Chromium refuses a longer one outright)
+export const COOKIE_MOST = 4096;
+const fits = (name, value) => name.length + value.length <= COOKIE_MOST;
 const signed = (token, more) => { const claims = JSON.parse(Buffer.from(token.split(".")[1], "base64url").toString()), body = `${b64({ alg: "HS256", typ: "JWT" })}.${b64({ ...claims, ...more })}`; return `${body}.${createHmac("sha256", DEMO_SECRET).update(body).digest("base64url")}`; };
 // Auth.js keeps its session in a cookie it encrypts itself: version 5 with
 // AES-CBC and a tag of its own, version 4 with AES-GCM. The nonce is fixed:
@@ -310,8 +314,11 @@ export async function furnish({ dir, home, url, framework, ctx, sources, demo, j
       if (row?.name) all.push({ name: row.name, value: row.value });
       // A Better Auth server elsewhere, which the copy answers: their session's
       if (elsewhere.cookie && !all.some((c) => c.name === elsewhere.cookie)) { const token = sessionToken(who); all.push({ name: elsewhere.cookie, value: encodeURIComponent(`${token}.${createHmac("sha256", DEMO_SECRET).update(token).digest("base64")}`) }); }
+      // A session that holds the whole made-up person, or who they are
+      // alone where the whole would be longer than a browser keeps
+      const payload = sessionPayload(who, demo.shapes, me), fitted = (name, make) => { const value = make(payload); return fits(name, value) ? value : make(leanPayload(payload)); };
       // iron-session's, sealed with the secret its password names
-      for (const { cookie } of sealed.iron) if (!all.some((c) => c.name === cookie)) all.push({ name: cookie, value: ironSeal(sessionPayload(who, demo.shapes, me), DEMO_SECRET) });
+      for (const { cookie } of sealed.iron) if (!all.some((c) => c.name === cookie)) all.push({ name: cookie, value: fitted(cookie, (p) => ironSeal(p, DEMO_SECRET)) });
       if (keys) {
         const body = [b64({ alg: "RS256", cat: CLERK_SESSION, typ: "JWT", kid: "ins_demo" }), b64({ azp: url, iss: clerkIssuer(shown), sub: `${DEMO_ID}_${who.role}`, sid: "sess_demo", iat: 1767225600, nbf: 1767225600, exp: 4070908800, v: 2, metadata: { role: who.role, onboardingComplete: true }, publicMetadata: { role: who.role }, role: who.role, o: { id: "org_demo", slg: "example", rol: who.admin ? "admin" : "member" } })].join(".");
         all.push({ name: "__session", value: `${body}.${createSign("RSA-SHA256").update(body).sign(keys.privateKey, "base64url")}` }, { name: "__client_uat", value: "1767225600" }, { name: "__clerk_db_jwt", value: "dvb_demo" });
@@ -319,9 +326,10 @@ export async function furnish({ dir, home, url, framework, ctx, sources, demo, j
       // A token the app signs itself, under the cookies its code reads
       for (const [name, value] of Object.entries(demo.seedsFor(who).cookies)) {
         if (all.some((c) => c.name === name)) continue;
-        all.push({ name, value: /^[\w-]+\.[\w-]+\.[\w-]+$/.test(value) ? signed(value, sessionPayload(who, demo.shapes, me)) : value });
+        all.push({ name, value: /^[\w-]+\.[\w-]+\.[\w-]+$/.test(value) ? fitted(name, (p) => signed(value, p)) : value });
       }
-      return all;
+      // One a browser refuses would fail every page it is set for
+      return all.filter((c) => fits(c.name, c.value));
     };
     const held = database;
     // Which sessions it made, for the Dev panel

@@ -66,6 +66,11 @@ export function sessionPayload(who, shapes, me = null) {
     expires: "2099-01-01T00:00:00.000Z", expiresAt: "2099-01-01T00:00:00.000Z", iat: 1767225600, exp: 4070908800,
   };
 }
+// The same with who they are alone, and none of their profile, for a
+// cookie the whole one would make longer than a browser keeps (COOKIE_MOST
+// in src/demo/copy.mjs)
+const WHO = new Set(["id", "_id", "uid", "sub", "userId", "user_id", "email", "email_verified", "emailVerified", "name", "role", "user_role", "userRole", "roles", "permissions", "isAdmin", "is_admin", "admin", "isLoggedIn", "loggedIn", "isAuthenticated", "expires", "expiresAt", "iat", "exp"]);
+export const leanPayload = (payload) => Object.fromEntries(Object.entries(payload).filter(([key]) => WHO.has(key)));
 
 // iron-session's seal (Fe26.2, version 2): AES-256-CBC, then an HMAC-SHA256,
 // each key PBKDF2-SHA1 of the password with a salt of its own, once. The

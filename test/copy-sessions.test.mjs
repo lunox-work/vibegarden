@@ -14,7 +14,7 @@ import { decode } from "@auth/core/jwt";
 import { unsealData } from "iron-session";
 import { DEMO_EMAIL, DEMO_ID, demoWho } from "../src/demo/account.mjs";
 import { nextLikeSixteen } from "../src/util.mjs";
-import { CLERK_KEY, DEMO_SECRET, authJsCookie, canCopy, furnish, linkedArgs, serverOf } from "../src/demo/copy.mjs";
+import { CLERK_KEY, COOKIE_MOST, DEMO_SECRET, authJsCookie, canCopy, furnish, linkedArgs, serverOf } from "../src/demo/copy.mjs";
 import { NEON, serveNeon, standInNeon } from "../src/demo/neon.mjs";
 import { readDemo } from "../src/demo/read.mjs";
 import { ironSeal, readSealed, sessionPayload } from "../src/demo/sealed.mjs";
@@ -108,6 +108,28 @@ test("a copy gives each secret the code signs with the copy's own, and each pers
   assert.equal(claims.user.email, DEMO_EMAIL);
   assert.ok(Date.parse(claims.expires) > Date.parse("2090-01-01"), "a session the app reads an end from is far from ending");
   assert.equal(canCopy(JSON.parse(await readFile(join(dir, "package.json"), "utf8"))), true, "iron-session is one a copy can sign");
+});
+
+test("a person too large for a cookie is signed into it as who they are alone, so the browser takes it", async (t) => {
+  // A profile of 120 fields: the whole person signed into the token would be
+  // longer than a browser keeps, and setting it would fail every page
+  const fields = Array.from({ length: 120 }, (_, i) => `  companyDescriptionField${String(i).padStart(3, "0")}: string;`).join("\n");
+  const { dir, ctx, sources } = await appOf({
+    "package.json": pkg({ jsonwebtoken: "9" }), ".env": "APP_SIGNING=the-person's-own\n",
+    "lib/user.ts": `export interface User {\n${fields}\n}\n`,
+    "lib/token.ts": 'import jwt from "jsonwebtoken";\nimport { cookies } from "next/headers";\nexport async function me() { const t = (await cookies()).get("token")?.value; return t ? jwt.verify(t, process.env.APP_SIGNING!) : null; }\n',
+  });
+  const demo = await readDemo(ctx, sources), journeys = ["guest", "member"], who = demoWho("member", journeys, demo.shapes);
+  assert.ok(JSON.stringify(sessionPayload(who, demo.shapes)).length > COOKIE_MOST, "the whole person doesn't fit");
+  const furnished = await furnish({ dir, home: join(dir, ".."), url: "http://localhost:4000", framework: "next", ctx, sources, demo, journeys });
+  t.after(() => furnished.close());
+  const cookies = furnished.cookiesFor(who), token = cookies.find((c) => c.name === "token")?.value;
+  assert.ok(token, "kept, not left out");
+  assert.ok(cookies.every((c) => c.name.length + c.value.length <= COOKIE_MOST), "every cookie one a browser keeps");
+  const [head, body, mac] = token.split(".");
+  assert.equal(createHmac("sha256", furnished.env.APP_SIGNING).update(`${head}.${body}`).digest("base64url"), mac, "still signed with the copy's secret");
+  const claims = JSON.parse(Buffer.from(body, "base64url"));
+  assert.deepEqual([claims.sub, claims.email, claims.role, claims.isLoggedIn, claims.user, claims.companyDescriptionField000], [DEMO_ID, DEMO_EMAIL, "member", true, undefined, undefined], "who they are, and none of their profile");
 });
 
 test("Clerk in a copy: a key for its pages that names nowhere, where the app had none, and its session signed with the copy's own key", async (t) => {

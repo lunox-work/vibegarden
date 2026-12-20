@@ -270,6 +270,22 @@ test("a demo login that opened a page is used with no click, until the person st
   assert.equal(member(shown(), { saved: new Set(["member"]) }).signin, "ok", "a sign-in that gets in comes first");
 });
 
+test("a demo login whose lane stopped is stuck, with why: never a copy still being made, or a try still under way", () => {
+  const at = "2026-01-01T00:00:00.000Z";
+  const graph = () => ({ roles: [{ name: "guest", kind: "account" }, { name: "member", kind: "account" }], nodes: ["/home", "/login"].flatMap((path) => ["guest", "member"].map((role) => ({ type: "page", role, path, label: path, status: "source-only", evidence: [] }))) });
+  const visitor = [pictureKey("guest", "/home"), { role: "guest", path: "/home", status: "redirected", landed: "/login", signin: true, at }];
+  const kept = new Map([visitor, [sketchKey("member", "/home"), { role: "member", path: "/home", status: "sketch", at, url: "http://localhost:1/home", reason: "Sign-in gate" }]]);
+  const member = (pictures, more = {}) => applyPictures(graph(), pictures, { saved: new Set(), demos: new Set(["member"]), copies: true, ...more }).roles[1].demo;
+  assert.equal(member(kept).state, "making", "asked for, and its lane still to run");
+  // Its copy's lane failed on every try (a cookie the browser refused), so
+  // nothing will run there until the person asks again
+  const why = "browserContext.addCookies: Protocol error (Storage.setCookies): Invalid cookie fields";
+  assert.deepEqual(member(kept, { halted: new Map([["member", why]]) }), { state: "stuck", opened: 0, of: 1, why: "Sign-in gate" }, "where its pages were sent, as any stuck one");
+  assert.equal(member(new Map([visitor]), { halted: new Map([["member", why]]) }).state, "stuck", "nothing tried, and nothing will be: not trying for ever");
+  assert.equal(member(new Map([visitor]), { halted: new Map([["member", why]]) }).why, why, "with no page tried, why its lane stopped");
+  assert.equal(member(kept, { demos: new Set(), halted: new Map([["member", null]]) }).state, "stuck", "not offered a copy that would never run");
+});
+
 // An app whose sign-in pages are /sign-in and /sign-in-2, and where no page
 // stops a visitor: Visitor opened every page, and the pictures of the sign-in
 // pages, taken before /sign-in-2 was known for one, still say they ask.

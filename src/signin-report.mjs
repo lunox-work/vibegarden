@@ -240,7 +240,7 @@ export function signinReport({ graph, pictures = new Map(), log = null, plan = n
           : demo.state === "making" ? { state: null, outcome: "a private copy of the app is running to make it", why: server }
           : demo.state === "copy" ? { state: "no", outcome: "the app's server kept it out: needs a private copy of the app", why: server }
           : demo.state === "none" ? { state: "no", outcome: NOTHING_TO_TRY, why: demo.why ?? null }
-          : demo.state === "stuck" ? { state: "no", outcome: `opened none of ${made.length} pages`, why: [failed[0] && `${failed[0].path}: ${failed[0].reason}`, server].filter(Boolean).join("; ") }
+          : demo.state === "stuck" ? { state: "no", outcome: `opened none of ${made.length} pages`, why: [failed[0] ? `${failed[0].path}: ${failed[0].reason}` : demo.why, server].filter(Boolean).join("; ") }
           : { state: "demo", outcome: `${used ? "in use: " : ""}opened ${drew.length} of ${made.length} pages`, why: [openedBy(drew), server].filter(Boolean).join("; ") || null }) });
     }
     if (usable[who] === false) user.tried.push({ who, way: "saved", n: 1, at: null, end: null, state: "no", outcome: "can't be used in the live frame", why: "it is kept in IndexedDB alone" });
