@@ -66,7 +66,7 @@ function showChanges(how) {
   renderLatest();
 }
 function placeChanges({ fly = true, place = true } = {}) {
-  const any = hasChanges() || awaitsChanges() || !!changesHeld.failed, btn = $("changesToggle");
+  const any = hasChanges() || awaitsChanges() || !!changesHeld.failed || comparingOlder(), btn = $("changesToggle");
   const shown = any && mode === "tree";
   if (btn.hidden === shown) { btn.hidden = !shown; renderTrail(); }
   // On a phone it is a sheet, opened only by its button. Past a phone it is
@@ -114,7 +114,7 @@ const settledChanges = () => listedChanges().filter((c) => !changeComing(c));
 // read again quietly and swapped in. A message never opens or closes the
 // panel, and never moves the camera
 const CHANGES_PAGE = 100;
-const CHANGES_WORDS = { reading: "Reading the app’s history…", ready: "Getting your latest changes ready…", loading: "Loading history…", late: "That took too long. Try again.", again: "Try again" };
+const CHANGES_WORDS = { reading: "Reading the app’s history…", comparing: (found) => `Comparing older changes… ${found} of ${CHANGES_SOUGHT} found`, ready: "Getting your latest changes ready…", loading: "Loading history…", late: "That took too long. Try again.", again: "Try again" };
 const askChanges = (query = null) => askJson(`${LIVE.changesUrl}${query ? `?${new URLSearchParams(query)}` : ""}`, { cache: "no-store" }, LIVE?.waits?.changes ?? 20000);
 // shell: the garden is on a graph with no pages (it has just started, or
 // started again) and has read nothing yet: a list with nothing in it then is
@@ -224,7 +224,10 @@ async function historyAgain(button) {
   catch (error) { console.warn(error); button.disabled = false; }
 }
 // Near the oldest row drawn: more of what is in hand, else the next page.
-// Not before the list has been put at its foot (setupCompose), where it starts
+// Not before the list has been put at its foot (setupCompose), where it
+// starts. A list that doesn't fill the panel is near its oldest row from
+// the first: older ones are asked for at once, a page at a time, until it
+// does or there are none, with nothing scrolled
 function wantOlder() {
   if (!changesFoot || !isOpen("changesPanel") || mode !== "tree" || changesHeld.failed) return;
   const scroller = $("changesList").parentElement;
@@ -232,6 +235,14 @@ function wantOlder() {
   if (listedChanges().length > changesShown) { changesShown += CHANGES_PAGE; renderChanges({ fly: false, place: false }); }
   else if (older === null) olderChanges();
 }
+// The garden goes on comparing further back while fewer than this many of
+// the changes show something (SHOWN in src/visual-history.mjs)
+const CHANGES_SOUGHT = 10;
+// Those listed that show something, a prompt always, as the garden counts them
+const changesFound = () => listedChanges().filter((c) => changeState(c) === "open").length;
+// The garden is still comparing further back for changes that show
+// something (comparisons.going): the list says so, and how many it has
+const comparingOlder = () => !!LIVE?.visual && !!compared?.going && changesHeld.rows.length > 0 && !changesHeld.failed && changesFound() < CHANGES_SOUGHT;
 // The line over the oldest change drawn: what is on its way, or why it isn't
 function drawOlder() {
   const box = $("changesOlder"), { failed, reading } = changesHeld;
@@ -239,6 +250,8 @@ function drawOlder() {
   const say = failed ? [failed, act(CHANGES_WORDS.again, historyAgain)]
     : older === "late" ? [act(CHANGES_WORDS.late, () => { older = null; olderChanges(); })]
     : older === "reading" || (reading && hasChanges()) ? [CHANGES_WORDS.reading]
+    // Over a page of older ones being fetched too, so the line doesn't flicker
+    : comparingOlder() ? [CHANGES_WORDS.comparing(Math.min(changesFound(), CHANGES_SOUGHT))]
     // Only while a page of older ones is being fetched: with older changes
     // to come and nothing asked, the scroll does the work and nothing is said
     : older === "asking" && hasChanges() ? [CHANGES_WORDS.loading] : null;
@@ -708,7 +721,12 @@ function setupCompose() {
   changesFoot = keepFoot($("changesList"));
   changesToFoot();
   // Read back to the oldest drawn: older ones come in
-  $("changesList").parentElement.addEventListener("scroll", wantOlder, { passive: true });
+  const scroller = $("changesList").parentElement;
+  scroller.addEventListener("scroll", wantOlder, { passive: true });
+  // A list too short to scroll: older ones at once, and again as the panel
+  // opens or changes size
+  new ResizeObserver(() => wantOlder()).observe(scroller);
+  wantOlder();
   const form = $("changesCompose"), box = $("changesPrompt"), soon = $("changesSoon");
   const fit = () => { box.style.height = "auto"; box.style.height = `${Math.min(box.scrollHeight, 140)}px`; };
   box.addEventListener("input", fit);

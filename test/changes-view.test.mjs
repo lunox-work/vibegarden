@@ -8,6 +8,7 @@ import { test } from "node:test";
 import { launchBrowser as launch } from "../src/browser.mjs";
 import { buildGraph } from "../src/graph.mjs";
 import { renderHtml } from "../src/render.mjs";
+import { SHOWN } from "../src/visual-history.mjs";
 import { sampleGraph, withChanges } from "./fixtures/sample-graph.mjs";
 
 // ---------- Helpers -----------------------------------------------------------------------------
@@ -558,6 +559,62 @@ test("a page of older changes that never answers says so within its deadline and
   await until(async () => await count() === 60, "the page, once read");
   assert.equal(asked.length, 3);
   assert.equal(await older.isVisible(), false, "that was the last of them");
+  assert.deepEqual(errors, []);
+});
+
+// The newest twenty, of which only two look different (the rest dependency
+// bumps and pages that look the same), with eight further back that do
+const VISUAL_URL = "http://garden.test/vibegarden/visual";
+function fewShowing(graph, n = 60, ready = [1, 2, 22, 23, 25, 26, 28, 29, 31, 32]) {
+  const list = commits(n), everyone = (at) => Object.fromEntries(graph.roles.map((r) => [r.name, at]));
+  const pages = Object.fromEntries(list.filter((c) => c.pages.length).map((c, i) => [c.id, everyone({ "/pricing": ready.includes(Number(c.id.slice(-3))) ? "ready" : "same" })]));
+  return { list, compared: (more = {}) => ({ going: true, pages, why: {}, words: {}, rules: {}, ...more }) };
+}
+
+test("a first list with few rows that show something asks for older ones at once, with nothing scrolled, until the panel is full or there are none", async (t) => {
+  const graph = sampleGraph(), { list, compared } = fewShowing(graph);
+  const { page, errors } = await newPage(t, { reducedMotion: "reduce" });
+  const state = { list, head: () => said("k", list.slice(0, 20), { more: true }) };
+  const asked = await endpoint(page, state);
+  await page.setContent(renderHtml(graph, { testHooks: true, live: { changes: said("k0", list.slice(0, 20), { more: true }), changesUrl: URL_CHANGES, visual: { url: VISUAL_URL, token: "tok", comparisons: compared({ going: false }) } } }));
+  const started = Date.now();
+  await grown(page);
+  await opened(page);
+  const count = () => page.locator("#changesList .change").count();
+  await until(async () => await count() === 10, "the older ones that show something");
+  assert.ok(Date.now() - started < 4000, "within a moment of opening");
+  assert.deepEqual(asked, ["019+100"], "one page, from the oldest in hand, and the last of them");
+  assert.equal(await page.locator("#changesPanel .panel-body").evaluate((s) => s.scrollTop), await page.locator("#changesPanel .panel-body").evaluate((s) => s.scrollHeight - s.clientHeight), "still at its foot");
+  await page.waitForTimeout(200);
+  assert.equal(asked.length, 1, "none is asked for once there are no more");
+  assert.equal(await page.locator("#changesOlder").isVisible(), false);
+  assert.deepEqual(errors, []);
+});
+
+test("while the garden compares further back for changes that show something, a quiet line over the oldest row says how many it has, and goes once it has enough or stops", async (t) => {
+  const graph = sampleGraph(), { list, compared } = fewShowing(graph, 20);
+  const { page, errors } = await newPage(t, { reducedMotion: "reduce" });
+  await page.setContent(renderHtml(graph, { testHooks: true, live: { changes: said("k0", list), visual: { url: VISUAL_URL, token: "tok", comparisons: compared() } } }));
+  await grown(page);
+  await opened(page);
+  const older = page.locator("#changesOlder");
+  const hears = (comparisons) => page.evaluate((comparisons) => vibegardenTest.receive({ stage: null, notice: null, comparisons }), comparisons);
+  assert.equal(await page.locator("#changesList .change").count(), 2);
+  assert.equal(await older.innerText(), `Comparing older changes… 2 of ${SHOWN} found`);
+  assert.equal(await older.getAttribute("role"), "status");
+  assert.equal(await older.getByRole("button").count(), 0, "quiet: nothing to press");
+  // One more shows something: counted
+  const pages = compared().pages, third = list[4];
+  await hears(compared({ pages: { ...pages, [third.id]: Object.fromEntries(graph.roles.map((r) => [r.name, { "/pricing": "ready" }])) } }));
+  await until(async () => await older.innerText() === `Comparing older changes… 3 of ${SHOWN} found`, "three found");
+  // Nothing is left to compare: the line goes
+  await hears(compared({ going: false }));
+  await until(async () => !(await older.isVisible()), "the line gone");
+  // Ten show something: nothing is said though the garden is still at it
+  const ten = Object.fromEntries(list.filter((c) => c.pages.length).slice(0, SHOWN).map((c) => [c.id, Object.fromEntries(graph.roles.map((r) => [r.name, { "/pricing": "ready" }]))]));
+  await hears(compared({ pages: ten }));
+  await until(async () => await page.locator("#changesList .change").count() === SHOWN, "ten rows");
+  assert.equal(await older.isVisible(), false);
   assert.deepEqual(errors, []);
 });
 
