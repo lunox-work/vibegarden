@@ -13,7 +13,16 @@
 //   - camera moves eased over a time scaled by distance
 
 // The garden. A live page swaps it for each snapshot (applyGraph in live.js)
-let graph = linkViews(JSON.parse(document.getElementById("data").textContent));
+let graph = shownJourneys(linkViews(JSON.parse(document.getElementById("data").textContent)));
+// A user no page asks a sign-in of yet (role.signin "visitor",
+// docs/specs/2026-12-20-no-false-signin-design.md) sees what Visitor sees,
+// and nothing of theirs was seen: no journey of its own on screen, no
+// person, no bare tree. They are set aside in graph.alike, and Visitor's
+// tree says so. A page that stops a visitor brings them back
+function shownJourneys(g) {
+  const roles = g?.roles ?? [], alike = roles.filter((r) => r.signin === "visitor" && r.name !== "guest");
+  return alike.length ? { ...g, roles: roles.filter((r) => !alike.includes(r)), alike } : g;
+}
 // In a live page, what the garden is doing while it grows ("Reading the code…")
 let liveStage = null;
 // The picture pass under way: { pages, done, total, nos } (pages: the node

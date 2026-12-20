@@ -13,7 +13,7 @@ function taped(name) { return needsSignin(graph.roles.find((r) => r.name === nam
 // A journey no page asks a sign-in of yet (role.signin "visitor",
 // likeVisitorOf in src/pictures.mjs): no tape, no Sign in, and a line
 // saying so over its lawn (renderDemoBar)
-const sameAsVisitor = (name) => graph.roles.find((r) => r.name === name)?.signin === "visitor";
+const sameAsVisitor = (name) => [...graph.roles, ...(graph.alike ?? [])].find((r) => r.name === name)?.signin === "visitor";
 // While the garden is still finding a way in by itself, the ask waits: this
 // browser's own sign-in is taken with no click (borrow.js), and a demo login
 // that opens a page is used with none (demoOf in src/pictures.mjs). A line
@@ -42,7 +42,7 @@ const FILL_WORDS = {
   partial: (opened, of) => `A demo login opened ${opened} of ${of} ${of === 1 ? "page" : "pages"}.`,
   // role.signin "visitor": no page asks a sign-in of this user yet
   // (likeVisitorOf in src/pictures.mjs)
-  likeVisitor: (user) => `No page of this app asks for a sign-in yet: ${user} sees what Visitor sees.`,
+  likeVisitor: (users) => `No page of this app asks for a sign-in yet: ${users.length > 1 ? `${users.slice(0, -1).join(", ")} and ${users.at(-1)} see` : `${users[0]} sees`} what Visitor sees.`,
   likeVisitorNext: "No page of this app asks for a sign-in yet. Switch to Visitor to see this page.",
 };
 // A stopped journey's pictures, started again (retry in src/host/mend.mjs,
@@ -116,18 +116,20 @@ const demoUse = (name, on, more = false) => mendCall("demo", { who: name, on, ..
 // nothing to press: no Sign in, no padlock, until a page stops a visitor.
 // Spec: docs/specs/2026-12-20-no-false-signin-design.md
 function renderDemoBar() {
-  const r = graph.roles.find((x) => x.name === role), demo = peopleShown() && r?.signin === "demo", like = peopleShown() && r?.signin === "visitor";
+  // Visitor's tree says who sees the same as Visitor (shownJourneys, core.js)
+  const r = graph.roles.find((x) => x.name === role), demo = peopleShown() && r?.signin === "demo";
+  const alike = role === "guest" ? [...new Set((graph.alike ?? []).map(journeyUser))] : [], like = alike.length > 0;
   const stopped = fillingOf(r) === "stopped" && !taped(r.name), on = demo || stopped || like;
   const part = demo && r.demo && r.demo.opened < r.demo.of ? [r.demo.opened, r.demo.of] : null;
-  const key = on ? JSON.stringify([r.name, journeyUser(r), !!LIVE?.mend, demo, like, !!r.ranOut, r.demo?.more ?? 0, !!r.demo?.opening, !!r.demo?.appData, part, stopped, stopped ? r.filling.why ?? null : null, !!r.demo && !r.demo.opened]) : "";
+  const key = on ? JSON.stringify([r.name, journeyUser(r), !!LIVE?.mend, demo, like, !!r.ranOut, alike, r.demo?.more ?? 0, !!r.demo?.opening, !!r.demo?.appData, part, stopped, stopped ? r.filling.why ?? null : null, !!r.demo && !r.demo.opened]) : "";
   if (demoBar.dataset.key === key) return;
   const focused = demoBar.contains(document.activeElement) ? [...demoBar.querySelectorAll("button")].indexOf(document.activeElement) : -1;
   demoBar.dataset.key = key;
   demoBar.hidden = !on;
   demoBar.replaceChildren();
   if (!on) return;
-  demoBar.setAttribute("aria-label", demo ? "Demo login" : like && !stopped ? FILL_WORDS.likeVisitor(journeyUser(r)) : FILL_WORDS.stopped());
-  if (like) demoBar.append(el("p", "like-visitor", FILL_WORDS.likeVisitor(journeyUser(r))));
+  demoBar.setAttribute("aria-label", demo ? "Demo login" : like && !stopped ? FILL_WORDS.likeVisitor(alike) : FILL_WORDS.stopped());
+  if (like) demoBar.append(el("p", "like-visitor", FILL_WORDS.likeVisitor(alike)));
   if (demo) demoBar.append(el("p", null, (r.ranOut ? DEMO_WORDS.ranOut : DEMO_WORDS.on)(journeyUser(r), r.demo?.appData)));
   if (part) demoBar.append(el("p", "demo-part", FILL_WORDS.partial(...part)));
   if (stopped) demoBar.append(el("p", "fill-stopped", FILL_WORDS.stopped(r.filling.why)));
