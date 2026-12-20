@@ -1,6 +1,6 @@
 # 2026-12-19: warm copies on the lab's app
 
-The lab's app: a Vite app with 339 commits; a copy of it (APFS clone) pinned at one commit, so its installed packages are a few lockfile changes ahead of the versions compared. Load average 3 to 5 (other sessions were running). Times are from `scripts/bench-compare.mjs`, Visitor's journey, one page per change (pages A, B and C below), each change opened as a person opens it (`compare`).
+The lab's app: a copy of it (APFS clone) pinned at one commit, so its installed packages are a few lockfile changes ahead of the versions compared. Load average 3 to 5 (other sessions were running). Times are from `scripts/bench-compare.mjs`, Visitor's journey, one page per change (pages A, B and C below), each change opened as a person opens it (`compare`).
 
 ## Before: a folder of its own for every version
 
@@ -32,4 +32,4 @@ A switched version: switching its files 0.07–0.12 s, the dev server seeing the
 - This app changes its lockfile often, so neighbouring changes often need other packages, and a new copy then costs as much as before. An app whose lockfile changes rarely would mostly switch.
 - What is left of a switched change is the capture's waits, about 2.3 s a page. They keep a picture the same from run to run, and were not shortened.
 - The newest commit of this copy names a package manager version that can't be fetched, so its packages can't be installed and it can't be opened with or without warm copies. The warm-up goes on to the next change that can be opened.
-- Behaviour comparisons on a 339-commit repository took 0.4 s for three examples on two versions.
+- Behaviour comparisons on the lab's app took 0.4 s for three examples on two versions.

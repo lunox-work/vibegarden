@@ -1,6 +1,6 @@
 # 2026-12-19: four ideas for a faster history, measured on the lab's app
 
-The lab's app: a Vite app with 339 commits; a copy of it (APFS clone) pinned at one commit, its packages installed with pnpm. Times are from `scripts/bench-compare.mjs`, Visitor's journey, the newest 10 changes with a Visitor page, warm copies started ahead (`--warm`), each change opened as a person opens it. Other sessions ran app suites on the same machine throughout: load averages of 6 to 66, so whole-change times swung three to ten times between runs, and the runs that are compared below were made back to back, each in an empty output folder. Design: [faster history](../specs/2026-12-19-faster-history-design.md).
+The lab's app: a copy of it (APFS clone) pinned at one commit, its packages installed. Times are from `scripts/bench-compare.mjs`, Visitor's journey, the newest 10 changes with a Visitor page, warm copies started ahead (`--warm`), each change opened as a person opens it. Other sessions ran app suites on the same machine throughout: load averages of 6 to 66, so whole-change times swung three to ten times between runs, and the runs that are compared below were made back to back, each in an empty output folder. Design: [faster history](../specs/2026-12-19-faster-history-design.md).
 
 ## What the history needs
 

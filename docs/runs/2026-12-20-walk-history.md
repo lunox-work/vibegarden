@@ -1,6 +1,6 @@
 # 2026-12-20: comparisons ahead walked by version, on the lab's app
 
-The lab's app: a Vite app with 339 commits and pnpm. Many of its recent commits are dependency bumps with lockfiles of their own, and most of its recent code changes reorder classes or refactor. Design: [walk the history](../specs/2026-12-19-walk-history-design.md). The machine was shared with other sessions throughout, with load averages of 3 to 14, so each setting was run at least twice and is judged by its own phases as well as its totals.
+The lab's app. Many of its recent commits come with lockfiles of their own, and most of its recent code changes reorder classes or refactor. Design: [walk the history](../specs/2026-12-19-walk-history-design.md). The machine was shared with other sessions throughout, with load averages of 3 to 14, so each setting was run at least twice and is judged by its own phases as well as its totals.
 
 ## The bench: the newest 20 changes, from an empty folder
 
