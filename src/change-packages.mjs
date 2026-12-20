@@ -9,7 +9,7 @@
 // Spec: docs/specs/2026-12-16-old-packages-design.md
 import { execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { cp, mkdir, open, readFile, readdir, rename, rm, stat, statfs, utimes, writeFile } from "node:fs/promises";
+import { cp, lstat, mkdir, open, readFile, readdir, rename, rm, stat, statfs, utimes, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { digest } from "./change-store.mjs";
 import { onPath, packageManager, pinOf, throughNpx } from "./init.mjs";
@@ -23,6 +23,10 @@ import { writeWhole } from "./util.mjs";
 const KEEP = 3, KEEP_LINKED = 12, FREE = 2e9, LONGEST = 5 * 60_000, AGAIN = 5 * 60_000, DAY = 24 * 60 * 60_000;
 // A set nobody used for this long is removed
 const UNUSED = 14 * DAY;
+// The most the sets' own bytes (ownBytes) take of the output folder: past
+// it, those used longest ago go, as for their number. One with copied
+// packages takes some 400 MB, so a dozen took 5 GB before
+export const ROOM = 2e9;
 // A lock file, and the mark of a set in use, are touched this often by the
 // garden that holds them, and count as left behind this long after the last
 const BEAT = 10_000, LEFT = 60_000;
@@ -38,6 +42,62 @@ const wants = (pkg) => [pkg.dependencies, pkg.devDependencies, pkg.optionalDepen
 // detail: the installer's own last words on it, for the page to show
 const no = (reason, retry = false, detail = "") => Object.assign(new Error(reason), { why: detail ? { retry, detail } : { retry } });
 const modified = (path) => stat(path).then((s) => s.mtimeMs, () => null);
+
+// A set's own bytes: what removing it gives back to the disk. A file with
+// more than one link (pnpm's hard links into its store) is counted nowhere,
+// since its blocks stay while the store holds them; a file with one, a
+// folder and a symbolic link count the blocks they take. Two links within
+// the set itself are missed too, which no manager makes. A clone of a store
+// file (pnpm where the disk can clone, as APFS and btrfs can) has one link
+// and counts whole, though it shares its blocks until either changes: no
+// stat says which blocks are shared, so such a set is counted high
+const used = (s) => (Number.isFinite(s.blocks) ? s.blocks * 512 : s.size);
+async function ownBytes(dir) {
+  let bytes = 0;
+  for (let level = [dir]; level.length;) {
+    const next = [];
+    for (let i = 0; i < level.length; i += 64) {
+      await Promise.all(level.slice(i, i + 64).map(async (path) => {
+        const s = await lstat(path).catch(() => null);
+        if (!s) return;
+        if (s.isDirectory()) {
+          bytes += used(s);
+          for (const name of await readdir(path).catch(() => [])) next.push(join(path, name));
+        } else if (s.nlink <= 1) bytes += used(s);
+      }));
+    }
+    level = next;
+  }
+  return bytes;
+}
+// name → own bytes of each whole set among names, the sets on disk. A set
+// never changes once whole, so each is read once and kept beside the
+// packages folder; one no longer among them is left out of it. One not
+// whole yet (no mark: being installed, or left half done) counts nothing
+const SIZES = "packages-sizes.json";
+const isSet = (name) => !name.endsWith(".lock") && !name.includes(".gone-");
+async function measured(out, names) {
+  const file = join(out, SIZES);
+  const known = await readFile(file, "utf8").then(JSON.parse).catch(() => null) ?? {};
+  const sizes = {};
+  let changed = false;
+  for (const name of names) {
+    if (Number.isFinite(known[name])) { sizes[name] = known[name]; continue; }
+    const dir = join(out, "packages", name);
+    if (!await stat(join(dir, MARK)).catch(() => null)) continue;
+    sizes[name] = await ownBytes(dir);
+    changed = true;
+  }
+  if (changed || Object.keys(known).some((name) => !(name in sizes))) await writeWhole(file, JSON.stringify(sizes), { mode: 0o600 }).catch(() => {});
+  return sizes;
+}
+// The bytes old versions' package sets take of the output folder, their own
+// (ownBytes), or null where there is none
+export async function packagesSize(out) {
+  const names = (await readdir(join(out, "packages")).catch(() => [])).filter(isSet);
+  const sizes = Object.values(await measured(out, names));
+  return sizes.length ? sizes.reduce((sum, n) => sum + n, 0) : null;
+}
 
 // A file of the folder as HEAD has it, by name, or null where the folder is
 // in no repository (or one with no commit yet). What is installed now came
@@ -252,7 +312,7 @@ export function workspaceFolders(text) {
 }
 
 // start: what runs a manager (a test gives its own)
-export function createPackages(out, { has = onPath, start = keptProcess } = {}) {
+export function createPackages(out, { has = onPath, start = keptProcess, room = ROOM } = {}) {
   const root = join(out, "packages");
   // key → { dir, users, at, ready }: the sets this garden has used. A folder
   // is named for what it was installed from alone, so the next garden, or
@@ -316,15 +376,16 @@ export function createPackages(out, { has = onPath, start = keptProcess } = {}) 
     beat.unref?.();
   };
 
-  // What is on disk beyond the newest few, or unused for two weeks, goes: a
-  // set no garden is using, and what a removal or a garden that ended left.
+  // What is on disk beyond the newest few, or unused for two weeks, or past
+  // the room the sets may take (the oldest used first), goes: a set no
+  // garden is using, and what a removal or a garden that ended left.
   // It runs when a set is let go of, never when the garden starts: the scan
   // has the disk then
   let tidying = Promise.resolve();
   const tidy = (most = KEEP) => (tidying = tidying.then(() => sweep(most)).catch(() => {}));
   const linked = (manager) => manager === "pnpm";
   async function sweep(most) {
-    const now = Date.now(), idle = [];
+    const now = Date.now(), idle = [], busy = [];
     // In use, and kept, of each kind: linked from a store, or copied
     const held = { true: 0, false: 0 }, kept = { true: 0, false: 0 }, keep = { true: most === KEEP ? KEEP_LINKED : most, false: most };
     for (const set of sets.values()) if (set.users) held[linked(set.manager)]++;
@@ -333,19 +394,25 @@ export function createPackages(out, { has = onPath, start = keptProcess } = {}) 
       if (name.endsWith(".lock")) { if (now - (await modified(path) ?? now) > DAY) await rm(path, { force: true }).catch(() => {}); continue; }
       if (name.includes(".gone-")) { if (now - (await modified(path) ?? now) > LEFT) await rm(path, { recursive: true, force: true }).catch(() => {}); continue; }
       const own = sets.get(name);
-      if (own?.users) continue;
+      if (own?.users) { busy.push(name); continue; }
       const used = await modified(join(path, MARK)), mine = !!own && used !== null && Math.abs(used - own.mine) < 5;
       const at = mine ? own.at : used ?? await modified(path);
       if (at === null) continue;
       // Another garden's, in use or only just let go of
       const made = await readFile(join(path, MARK), "utf8").then(JSON.parse).catch(() => null);
       const kind = linked(made?.manager);
-      if (!mine && now - at < LEFT) { held[kind]++; continue; }
+      if (!mine && now - at < LEFT) { held[kind]++; busy.push(name); continue; }
       idle.push({ name, path, used, at, kind });
     }
+    // The sets in use take their room first; once one more doesn't fit,
+    // it and every one used before it go
+    const sizes = await measured(out, [...busy, ...idle.map((set) => set.name)]);
+    let taken = 0, fits = true;
+    for (const name of busy) taken += sizes[name] ?? 0;
     idle.sort((a, b) => b.at - a.at);
     for (const { name, path, used, at, kind } of idle) {
-      if (kept[kind] < keep[kind] - held[kind] && now - at < UNUSED) { kept[kind]++; continue; }
+      fits &&= taken + (sizes[name] ?? 0) <= room;
+      if (fits && kept[kind] < keep[kind] - held[kind] && now - at < UNUSED) { kept[kind]++; taken += sizes[name] ?? 0; continue; }
       const unlock = await guard(name, { wait: false }).catch(() => null);
       if (!unlock) continue;
       try {
