@@ -1,0 +1,82 @@
+# Changelog
+
+What changed in each release of the [`vibegarden`](https://www.npmjs.com/package/vibegarden) package, newest first. Dates are when the version reached npm. A release is a version bump merged to `main` ([how](docs/development.md#release)).
+
+## Unreleased
+
+- The history's comparisons are made ahead by version, walking back until ten changes show something, rather than change by change.
+- Signed-in pages get in on more apps: a sign-in kept in `sessionStorage` or IndexedDB, the person's HttpOnly session read where the garden runs inside the dev server, and sign-ins beyond Supabase, including Firebase.
+- A copied sign-in is held safely: no refresh token in a copy, and the person's own page renews it.
+- `/vibegarden` answers ahead of a Next.js app's middleware.
+- Pages open where the app serves them, and a page named for an error, opened at its own address, counts as a page.
+- Old versions run on a set of packages installed for a nearby version where that is close enough, so fewer installs.
+
+## 0.6.9 (2026-12-19)
+
+- The bubble's leaf shows on Lovable's TanStack Start apps.
+- The skill says how to wake a builder's preview when it shows a saved build.
+
+## 0.6.8 (2026-12-19)
+
+- Helper scripts run with a real Node, even when the dev server runs inside another program.
+- The app may pin a different `vibegarden` range than the one Vibegarden itself uses.
+
+## 0.6.7 (2026-12-19)
+
+- The bubble loads from Vite's own client, so every page of a Lovable app has it.
+
+## 0.6.6 (2026-12-19)
+
+- Old versions are written out of git's history where git refuses worktrees.
+- Every sign-in try is recorded in the output folder with a reason, and `npm run signin-report` reads those records.
+- A copy of the app can get a database of its own, with made-up people and their sessions, and sign the sessions it holds the secrets for.
+- The garden can sign in by itself through a dev sign-in the person set up.
+- A ready demo login stands in for a sign-in that ran out, and says so.
+
+## 0.6.5 (2026-12-19)
+
+- The garden opens when the app's own router lands on its address.
+
+## 0.6.4
+
+Not published to npm. Its changes came out in 0.6.5: before and after in Lovable's sandbox, and its static sites read.
+
+## 0.6.3 (2026-12-19)
+
+- Pictures and before and after work in a builder's preview.
+- One tree is drawn whoever looks; choosing a person changes only its marks. A page that is someone else's is left off the other journeys' trees.
+- Old versions are shown in warm copies: one dev server switched from version to version.
+- Changes lists only what has something to show, grey until compared.
+- Opening a plot sends the tree under the lawn and grows its young trees up.
+
+## 0.6.2 (2026-12-19)
+
+- A new layout like a modern app builder's: a top bar, a timeline, quieter colours.
+- The tree is drawn right after the scan, and the garden goes live before anything is saved. Visitor's pages are pictured first.
+- Before and after for a change: what changed on a page, part by part; the rules from the code before and after; behaviour examples; what a change's database migrations do.
+- Signed-in pages through the browser's own sign-in, then a demo login, before asking the person to sign in.
+- Each open page has its own history, and Changes filters to it.
+- `init` handles more Vite and Next.js setups, and the garden follows an app that moves port.
+- Releases publish to npm when a version bump reaches `main`.
+
+## 0.6.1 (2026-12-16)
+
+- The garden: one tree with a person round it for each user, sign-in tape on pages that need one, and fallen pages and potted saplings on the ground.
+- Sign in from the garden itself, with any account, from the app's pages.
+- The list of changes, with the prompts from Claude Code sessions that made them.
+- Before and after for each change, and behaviour history in Changes.
+- The app's name and icon on a placard beside the tree.
+- Search on every tree, addresses you can share, and a trail of where you are.
+
+## 0.6.0 (2026-12-16)
+
+- A page opens as the live app, in a frame, at every screen size; pictures are taken at desktop size only.
+- Edit page: point at a part of the running app and ask an agent to change it.
+- A tree that grows in place as pages are pictured.
+- Tests as leaves, replays and before and after were set aside in `stash/` to focus on pages and their changes.
+
+0.6.0 was published by hand, four days after its version bump, so it may hold some of what is listed under 0.6.1.
+
+## 0.1.0 to 0.5.0 (2026-12-08 to 2026-12-10)
+
+Early releases, from before this repository's public history begins. They grew a garden of an app's pages and its tests from the repository.

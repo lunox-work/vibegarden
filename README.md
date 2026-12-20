@@ -270,6 +270,10 @@ The first screen is the active journey’s sitemap, drawn as a tree. Search is c
 
 Vibegarden reads framework routes, with a path-string fallback for unknown frameworks; the footer says when pages were guessed. It does not run or write tests, create accounts, record sessions, or prove that every code path is reachable. Pictures are taken by a live garden only, of Visitor pages and of signed-in accounts with a saved sign-in; a page whose address has a parameter (`/projects/:id`) is pictured once a pictured page links to one. Pictures at tablet and phone sizes are Chromium windows, not real devices. Edit page ties parts to code only in development builds that say where each element is written. The picture browser can't save to local addresses or to the hosts in `settings.writeHosts`; a save to any other host still goes through, and nothing reports it yet. [Known issues](docs/known-issues.md) has the rest.
 
+## Contributing
+
+Bug reports, ideas and pull requests are welcome. [CONTRIBUTING.md](CONTRIBUTING.md) says how to set up and check a change, [SECURITY.md](SECURITY.md) how to report a security problem privately, and [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) how we treat each other. What changed in each release: [CHANGELOG.md](CHANGELOG.md).
+
 ## License
 
 [Apache-2.0](LICENSE), copyright 2026 The Vibegarden authors. You may use, change and redistribute Vibegarden, including the skill on its own and in commercial work. If you redistribute it or build on it, keep the [LICENSE](LICENSE) and [NOTICE](NOTICE) files with your copy and mark the files you changed. The skill folder carries its own copies of both, so they travel with it when it is installed or shared.
