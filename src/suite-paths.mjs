@@ -84,7 +84,7 @@ async function suiteFile(dir, name) {
   for (const file of [name, OLD_NAMES[name]]) if (await isFile(join(dir, file))) return join(dir, file);
   return null;
 }
-export const isDir = (path) => stat(path).then((s) => s.isDirectory(), () => false);
+const isDir = (path) => stat(path).then((s) => s.isDirectory(), () => false);
 // app: the app's folder in the repository ("apps/web"), whose own
 // .vibegarden folder comes first; then the repository's
 export async function suitePaths(repo, out, tests = null, app = null) {

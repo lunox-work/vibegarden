@@ -45,7 +45,7 @@ function inTurn(repo, work) {
 // garden's own folder: nothing in the repository changes either way
 const noWorktrees = new Set();
 const REFUSED = /not allowed|is not a git command|unknown subcommand/i;
-export function exportTree(repo, copy, rev, paths = []) {
+function exportTree(repo, copy, rev, paths = []) {
   return mkdir(copy, { recursive: true }).then(() => new Promise((done, fail) => {
     const archive = spawn("git", ["-C", repo, "archive", "--format=tar", rev, ...(paths.length ? ["--", ...paths] : [])], { stdio: ["ignore", "pipe", "pipe"] });
     const tar = spawn("tar", ["-x", "-f", "-", "-C", copy], { stdio: ["pipe", "ignore", "pipe"] });
@@ -454,7 +454,7 @@ const STARTS_WITH = /(?:^|\/)(?:vite\.config\.[cm]?[jt]s|tsconfig[^/]*\.json|pos
 // rest only says who made it. A change of these alone, the dev and predev
 // scripts the same, doesn't start it again
 const UNREAD = new Set(["dependencies", "devDependencies", "peerDependencies", "optionalDependencies", "version", "packageManager", "engines", "name", "description", "license", "author", "repository", "keywords", "homepage", "bugs", "private", "scripts"]);
-export function readByServer(pkg) {
+function readByServer(pkg) {
   const kept = Object.entries(pkg ?? {}).filter(([key]) => !UNREAD.has(key)).sort(([a], [b]) => (a < b ? -1 : 1));
   return JSON.stringify([kept, pkg?.scripts?.dev ?? null, pkg?.scripts?.predev ?? null]);
 }

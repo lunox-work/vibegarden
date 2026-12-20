@@ -23,10 +23,10 @@ const GIT = ["-c", "core.quotePath=false", "--no-optional-locks"];
 const MAX_STEPS = 5000;
 // A commit's time is in whole seconds
 const SKEW_MS = 1000;
-export const CHANGES_VERSION = 2;
+const CHANGES_VERSION = 2;
 
 // Subjects that say nothing about what changed
-export const SAYS_NOTHING = /^(changes|preceding changes|work in progress|approve tool use|code edited in lovable code editor|update plan|save plan in lovable)$/i;
+const SAYS_NOTHING = /^(changes|preceding changes|work in progress|approve tool use|code edited in lovable code editor|update plan|save plan in lovable)$/i;
 
 // A change's label from what it changed, when no words say it
 export function labelOf({ subject = "", pages = [], parts = [], files = [] }) {

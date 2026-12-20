@@ -36,7 +36,7 @@ const ADDED = /<(ide_[a-z_]+|system-reminder|browser_instruction|command-[a-z]+|
 // folders; the `cwd` inside each line decides
 export const projectKey = (path) => resolve(path).replace(/[^a-zA-Z0-9]/g, "-");
 
-export const claudeHome = () => process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude");
+const claudeHome = () => process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude");
 // Every Claude home read: the person's own, then any in
 // VIBEGARDEN_CLAUDE_HOMES (separated as PATH is), which the lab sets to
 // hold its recorded sessions without writing into the person's own

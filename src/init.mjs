@@ -61,7 +61,7 @@ const optionalText = (path) => readFile(path, "utf8").catch((error) => {
 const NOTE_START = "<!-- vibegarden:start -->", NOTE_END = "<!-- vibegarden:end -->";
 export const HOOK_MARK = "node_modules/vibegarden/bin/hook.mjs";
 // The file without the note, or null when it has none
-export function withoutAgentNote(text) {
+function withoutAgentNote(text) {
   const from = text?.indexOf(NOTE_START) ?? -1, to = text?.indexOf(NOTE_END) ?? -1;
   if (from < 0 || to < from) return null;
   const before = text.slice(0, from).replace(/\s*$/, ""), after = text.slice(to + NOTE_END.length).replace(/^\s*/, "");
@@ -69,7 +69,7 @@ export function withoutAgentNote(text) {
 }
 const isOldHook = (group) => Array.isArray(group?.hooks) && group.hooks.length === 1 && String(group.hooks[0]?.command ?? "").includes(HOOK_MARK);
 // The settings file without the old hooks: { text }, { unchanged }, or { reason } to leave it alone
-export function withoutOldHooks(text) {
+function withoutOldHooks(text) {
   if (text === null || !text.includes(HOOK_MARK)) return { unchanged: true };
   let settings;
   try { settings = JSON.parse(text); } catch { return { reason: "it isn't plain JSON" }; }
@@ -225,7 +225,7 @@ function namesExternal(source) {
 }
 const EXTERNAL_KEYS = ["serverExternalPackages", "serverComponentsExternalPackages"];
 // The line a person adds to a next.config init couldn't change
-export const nextExternalLine = (legacy = false) => (legacy ? 'experimental: { serverComponentsExternalPackages: ["vibegarden"] },' : 'serverExternalPackages: ["vibegarden"],');
+const nextExternalLine = (legacy = false) => (legacy ? 'experimental: { serverComponentsExternalPackages: ["vibegarden"] },' : 'serverExternalPackages: ["vibegarden"],');
 
 // A config made by a function, as app builders write it: defineConfig(({ mode })
 // => ({ … })), or a function that works things out first and ends by

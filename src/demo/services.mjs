@@ -12,7 +12,7 @@ const ok = (body) => ({ status: 200, body: plain(body) });
 const PEOPLE = /^(?:users?|profiles?|accounts?|members?|customers?|user_profiles?)$/i;
 // A record of a collection that is this person's, or is theirs by what it
 // points at
-export function recordOf(name, who, shapes) {
+function recordOf(name, who, shapes) {
   const row = demoRow(name, who, shapes);
   return PEOPLE.test(name) ? { ...demoPerson(who, shapes), ...Object.fromEntries(Object.entries(row).filter(([k, v]) => v !== null && k !== "id")) } : row;
 }
@@ -46,7 +46,7 @@ const related = (of, rel) => (PEOPLE.test(rel) || /^(?:user|owner|author|created
 export const isAppwrite = (url, headers) => !!headers["x-appwrite-project"] || /(?:^|\.)(?:cloud\.)?appwrite\.(?:io|global|run)$/.test(url.hostname);
 // Its collections go by ids; an app that keeps them in settings names each
 // there (VITE_APPWRITE_MEMBERS_COLLECTION_ID)
-export function appwriteName(id, env = {}) {
+function appwriteName(id, env = {}) {
   const key = Object.entries(env).find(([, v]) => v === id)?.[0];
   const said = key && snake(key).replace(/^(?:vite|next_public|react_app|public|expo_public|nuxt_public)_/, "").replace(/appwrite_?/, "").replace(/_?(?:collections?|tables?|id)(?=_|$)/g, "").replace(/^_|_$/g, "");
   return said || id;
@@ -88,7 +88,7 @@ export function answerOrganization(path, who) {
 // ---- Convex ----
 // A function's answer by its name, "neighbours:current": a person's own
 // record, a list, or what its code reads off it
-export function convexAnswer(path, args, who, shapes, known) {
+function convexAnswer(path, args, who, shapes, known) {
   const [file, fn = "default"] = path.split(":"), name = file.split("/").at(-1), key = snake(fn);
   // The person under a name of its own beside others: { user, neighbour, overdue }
   if (known && !Array.isArray(known) && Object.values(known).some((v) => v && typeof v === "object" && !Array.isArray(v))) return known;

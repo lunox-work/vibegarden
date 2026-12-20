@@ -18,7 +18,7 @@ import { join } from "node:path";
 import { claudeHomes, readPrompts } from "./transcripts.mjs";
 import { byText, writeWhole } from "./util.mjs";
 
-export const ARCHIVE_VERSION = 1;
+const ARCHIVE_VERSION = 1;
 
 // A content's name as git names a blob
 export function blobHash(bytes) {
@@ -52,7 +52,7 @@ async function ignored(dir, paths) {
   return new Set(out.split("\0").filter(Boolean));
 }
 
-export async function readSessionFile(dir, session) {
+async function readSessionFile(dir, session) {
   return JSON.parse(await readFile(join(dir, "sessions", `${session}.json`), "utf8"));
 }
 

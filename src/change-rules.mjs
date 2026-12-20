@@ -147,7 +147,7 @@ const inLoop = (node) => ts.isForStatement(node.parent) && node.parent.condition
 // it, at most this many lines, its indent taken off, and where the value is
 const SNIP_LINES = 8;
 const SNIP_STOP = new Set([K.SourceFile, K.Block, K.ModuleBlock, K.CaseBlock, K.JsxElement, K.JsxFragment, K.ClassDeclaration]);
-export function snippetOf({ here, node }) {
+function snippetOf({ here, node }) {
   const { source } = here, lineOf = (pos) => source.getLineAndCharacterOfPosition(pos).line;
   const span = (n) => lineOf(n.getEnd()) - lineOf(n.getStart(source)) + 1;
   let top = node;

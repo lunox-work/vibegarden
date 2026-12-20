@@ -116,7 +116,7 @@ export function borrowedState({ app, cookie = "", seen = [], storage = {}, index
 }
 const keyPathOf = (k) => (typeof k === "string" ? { keyPath: k } : Array.isArray(k) ? { keyPathArray: k } : {});
 // Databases as the page reads them (readSessionDbs), in Playwright's shape
-export function playwrightDbs(dbs = []) {
+function playwrightDbs(dbs = []) {
   return dbs.map((d) => ({ ...d, stores: (d.stores ?? []).map(({ keyPath, keyPathArray, indexes = [], ...s }) => ({ ...s, ...keyPathOf(keyPathArray ?? keyPath), indexes: indexes.map(({ keyPath: k, keyPathArray: ka, ...x }) => ({ ...x, ...keyPathOf(ka ?? k) })) })) }));
 }
 // The same sign-in, whatever order its parts came in: the app's cookies and
@@ -378,7 +378,7 @@ export async function signin(argv, { dir = process.cwd(), log = console.log, ope
   log(`Kept privately in ${file}`);
 }
 
-export const SIGNIN_WAIT_MS = 5 * 60_000;
+const SIGNIN_WAIT_MS = 5 * 60_000;
 // Where an app says who is signed in: Better Auth's endpoint, then Auth.js's,
 // whose user often has an email and no id
 export const SIGNIN_NONE = "No signed-in local session was detected within five minutes";

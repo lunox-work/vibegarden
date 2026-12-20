@@ -77,7 +77,7 @@ export const ASIDE = 4;
 export const FIRST_PAGES = 4;
 // From the request for a comparison to its answer: looking the change up, its
 // versions, an install, opening both sides
-export const COMPARE_MS = 90000;
+const COMPARE_MS = 90000;
 export const LATE = "Opening both versions took too long, so the garden stopped.";
 // And of the one version still to come where the other was in by then
 export const LATE_ONE = "This version took too long to open, so the garden stopped.";
@@ -92,12 +92,12 @@ const LANES_MS = 10 * 60_000;
 const debug = (...values) => { if (process.env.VIBEGARDEN_DEBUG === "1") console.error("[vibegarden]", "compare:", ...values); };
 const secs = (since) => `${((Date.now() - since) / 1000).toFixed(1)} s`;
 // Where a journey's browser was sent in place of a page (src/pictures.mjs), or null
-export function sentFrom(graph, path, role) {
+function sentFrom(graph, path, role) {
   const page = pageIn(graph, role, path);
   return /^Went to (\S+) instead$/.exec(page?.reason ?? "")?.[1] ?? null;
 }
 // Why a page a journey is sent away from has no before and after for it
-export function sentWords(role, to) {
+function sentWords(role, to) {
   const user = roleUser(role);
   return `${user}s are sent to ${to}, so there is no before and after for ${user}.`;
 }
@@ -123,13 +123,13 @@ const UNDRAWN = [
   /(^|\/)(eslint|prettier|knip|commitlint|lint-staged|vitest|jest|playwright|cypress|renovate|stylelint|cspell)\.config\.[cm]?[jt]s$/, /(^|\/)(knip|renovate|cspell|commitlint)\.jsonc?$/,
   /(^|\/)(LICENSE|CHANGELOG|CODEOWNERS|CONTRIBUTING|SECURITY)(\.[a-z]+)?$/i,
 ];
-export const undrawn = (entry) => !!entry?.files?.length && entry.files.every((f) => UNDRAWN.some((pattern) => pattern.test(f.path)));
+const undrawn = (entry) => !!entry?.files?.length && entry.files.every((f) => UNDRAWN.some((pattern) => pattern.test(f.path)));
 // How likely a change is to show something, for the order it is compared in
 // within a block of the window: 0 a prompt, a subject that says it changed
 // how something looks, or a style sheet; 2 one that says it is upkeep; 1 the rest
 const LIKELY = /\b(feat|feature|style|styles|ui|ux|layout|design|redesign|theme)\b/i, UPKEEP = /\b(chore|refactor|test|tests|docs?|lint|format|formatting|prettier|ci|build|deps|types?)\b/i;
 const STYLED = /\.(css|scss|sass|less|styl|pcss)$/i;
-export function likelihood(entry) {
+function likelihood(entry) {
   const words = entry?.subject ?? entry?.label ?? "";
   if (entry?.kind === "prompt" || LIKELY.test(words) || (entry?.files ?? []).some((f) => STYLED.test(f.path))) return 0;
   return UPKEEP.test(words) ? 2 : 1;
@@ -138,7 +138,7 @@ export function likelihood(entry) {
 // in opens every page as a visitor does (pictures.mjs: needsSignin,
 // role.demo): what Visitor sees of a page Visitor has is what it sees, so
 // that page is compared once, as Visitor
-export function likeVisitor(graph, role) {
+function likeVisitor(graph, role) {
   const who = userOf(graph, role);
   if (!who || !(graph?.roles ?? []).some((r) => r.name === "guest")) return false;
   const user = (graph?.roles ?? []).find((r) => r.name === who) ?? (graph?.roles ?? []).find((r) => r.name === role);
@@ -149,7 +149,7 @@ const ABSENT = { new: { reason: "Didn’t exist yet", absent: true }, gone: { re
 // The clock a change's pages are opened with: the first of its month. One for
 // many changes, so what one left is what the next began with, and never ahead
 // of the change, when a saved sign-in may have run out
-export const clockOf = (at) => (Number.isFinite(Date.parse(at)) ? `${new Date(at).toISOString().slice(0, 7)}-01T12:00:00.000Z` : null);
+const clockOf = (at) => (Number.isFinite(Date.parse(at)) ? `${new Date(at).toISOString().slice(0, 7)}-01T12:00:00.000Z` : null);
 const pause = (ms) => new Promise((done) => { setTimeout(done, ms).unref?.(); });
 // Every one has ended before the first failure is passed on: what they work in
 // can go then

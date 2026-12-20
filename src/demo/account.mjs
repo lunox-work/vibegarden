@@ -52,7 +52,7 @@ export function roleAmong(values, journey, journeys = [], starts = []) {
 const ROLE_WORD = /(?:^|_)(?:position|kind|standing|rank|level|title|access|tier|capacity|job|type|membership|badge|label)s?(?:_|$)/;
 // A field that says what a person may do: by its name, or by a name that may
 // mean it together with a value that names someone who runs things
-export function isRole(name, shapes, values = null) {
+function isRole(name, shapes, values = null) {
   const key = snake(name);
   return ROLE_KEY.test(key) || (ROLE_WORD.test(key) && [...(values ?? []), ...(shapes?.compared?.get(key) ?? []), ...(shapes?.starts?.get(key) ?? [])].some(bossLike));
 }
@@ -128,7 +128,7 @@ export function topPlan(values) {
   if (known.length < values.length) return values.filter((v) => rank(v) !== 0 && !SHUT.test(snake(v))).at(-1) ?? values.at(-1);
   return values.reduce((top, v) => (rank(v) >= rank(top) ? v : top), values[0]);
 }
-export function demoChoice(name, values, who, shapes = null) {
+function demoChoice(name, values, who, shapes = null) {
   const key = snake(name);
   if (PLAN.test(key) && values.length) return topPlan(values);
   if (isRole(name, shapes, values)) return roleFor(name, values, who, shapes) ?? roleAmong(values, "member", []) ?? values[0];
@@ -168,7 +168,7 @@ export function demoText(name, who, shapes, type = {}) {
   const known = TEXT.find(([re]) => re.test(key));
   return known ? known[1]() : "Example";
 }
-export function demoNumber(name) {
+function demoNumber(name) {
   const key = snake(name);
   if (/(?:^|_)(?:exp|expires_at|expires)$/.test(key)) return FUTURE_S;
   if (/(?:^|_)(?:iat|created|updated|auth_time)(?:_at)?$/.test(key)) return PAST_S;

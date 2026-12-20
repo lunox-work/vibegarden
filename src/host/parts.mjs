@@ -2,10 +2,10 @@
 // the whole. One JSON line each, { part } and last { status, body }, to a
 // page that asks for it (Accept); one that doesn't, or an answer with no
 // part before it, gets plain JSON.
-export const PARTS_TYPE = "application/x-ndjson; charset=utf-8";
+const PARTS_TYPE = "application/x-ndjson; charset=utf-8";
 const JSON_TYPE = "application/json; charset=utf-8";
 const failed = () => ({ status: 500, body: {} });
-export const wantsParts = (accept) => /\bapplication\/x-ndjson\b/.test(accept ?? "");
+const wantsParts = (accept) => /\bapplication\/x-ndjson\b/.test(accept ?? "");
 
 // run(onPart, gone) → { status, body }; gone() says nobody waits for it any
 // more. open(status, type) is called once, before

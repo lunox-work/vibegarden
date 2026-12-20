@@ -11,7 +11,7 @@ import { checkLimit, policyWords, tableName } from "./sql-words.mjs";
 import { squash } from "./util.mjs";
 
 // The folders read, relative to the app. Only Supabase's are tied to pages
-export const MIGRATIONS = [/^supabase\/migrations\/[^/]+\.sql$/, /^prisma\/migrations\/.+\/migration\.sql$/, /^drizzle\/[^/]+\.sql$/];
+const MIGRATIONS = [/^supabase\/migrations\/[^/]+\.sql$/, /^prisma\/migrations\/.+\/migration\.sql$/, /^drizzle\/[^/]+\.sql$/];
 export const isMigration = (path) => MIGRATIONS.some((re) => re.test(path));
 const isSupabase = (path) => MIGRATIONS[0].test(path);
 // Which of the three a file is in: Before is looked for in the same one
@@ -19,7 +19,7 @@ const toolOf = (path) => MIGRATIONS.findIndex((re) => re.test(path));
 
 // Nothing a person meets: said by no line, and no gap
 const SKIPPED = new Set(["IndexStmt", "CommentStmt", "VariableSetStmt", "CreateExtensionStmt", "VacuumStmt", "TransactionStmt"]);
-export const NOT_READ = "Statement not read";
+const NOT_READ = "Statement not read";
 
 const svals = (list) => (list ?? []).map((n) => n.String?.sval);
 const last = (list) => svals(list).at(-1);

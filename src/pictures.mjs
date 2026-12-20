@@ -80,7 +80,7 @@ export const keyOf = (p) => (isSketch(p) ? sketchKey(p.role, p.path) : pictureKe
 const JPEG_QUALITY = 80;
 // A picture's parts (for Edit page) are a file beside it, fetched when a
 // page's point mode opens, so the live snapshots never carry them
-export const partsFileOf = (shot) => shot.replace(/\.(?:png|jpe?g)$/i, "") + ".parts.json";
+const partsFileOf = (shot) => shot.replace(/\.(?:png|jpe?g)$/i, "") + ".parts.json";
 const shotsOf = (p) => [...new Set(Object.values(p?.profiles ?? {}).concat(p?.screenshot ?? [], Object.values(p?.parts ?? {})))].filter(Boolean);
 
 // What pictures.json holds, without entries whose picture file is gone
@@ -398,7 +398,7 @@ export function demoOf(graph, pictures, demos = null, copies = false, asked = nu
 // (url) where the path is a pattern. The page keeps its status and
 // reason: a sketch is a guess, never what the browser saw. A journey whose
 // sign-in gets in shows no sketch: its pages are pictured for real
-export function sketchesOf(graph, pictures) {
+function sketchesOf(graph, pictures) {
   const waiting = new Set((graph.roles ?? []).filter(needsSignin).map((r) => r.name));
   for (const page of everyView(graph)) {
     const s = waiting.has(page.role) && page.status !== "observed" ? pictures?.get(sketchKey(page.role, page.path)) : null;
@@ -553,7 +553,7 @@ export function borrowAim(graph, pictures, who = null) {
 // Its view says so (not, by the browser), so its tree has no such page; a
 // page nobody opened stays pending everywhere, a gap.
 // Spec: docs/specs/2026-12-18-one-node-per-page-design.md
-export function theirsOf(graph, pictures) {
+function theirsOf(graph, pictures) {
   const waiting = new Set((graph.roles ?? []).filter((r) => r.kind === "context" || needsSignin(r) || r.signin === "demo").map((r) => r.name));
   for (const node of pageNodes(graph)) {
     const opened = Object.entries(node.views).filter(([, v]) => v.status === "observed").map(([role]) => role);
