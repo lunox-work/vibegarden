@@ -2,7 +2,7 @@
 
 Status: built on 2026-12-19 (branch warm-copy-comparisons, on top of the 2026-12-18 loaded-again work).
 
-Since then: the warm-up also builds the app's modules in the copies it starts and installs the packages of every version in the window ahead ([faster history](2026-12-19-faster-history-design.md)).
+Since then: the warm-up also builds the app's modules in the copies it starts and installs the packages of every version in the window ahead ([faster history](2026-12-19-faster-history-design.md)). Comparisons ahead walk the versions in one copy kept running, and a switch across a `package.json` whose difference the dev server doesn't read (its dependencies among it) no longer starts the server again ([walk the history](2026-12-19-walk-history-design.md)).
 
 ## Why
 

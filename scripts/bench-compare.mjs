@@ -17,6 +17,13 @@
 // here, must be the same as there: a shorter wait that makes a copy differ
 // from run to run would show changes that aren't there
 //
+// --ahead: the newest --n changes with a page are compared beforehand, as a
+// garden that takes pictures compares them (prefetch), from an empty folder.
+// It prints when each change was settled and when each showed something, the
+// dev-server starts, restarts and versions opened, and where the time went.
+// --json keeps each change's states and a print of every side it kept, so
+// --stable <earlier run> says where the states or the sides differ
+//
 // The app's own repository gets worktrees while it runs: use a copy.
 import { createHash } from "node:crypto";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
@@ -48,8 +55,42 @@ const picked = changes.filter((c) => c.recipe?.commit && Object.keys(c.byPage ??
 console.log(`read in ${secs(performance.now() - t0)}: ${pages.size} visitor pages, ${changes.length} changes, ${picked.length} picked`);
 
 const log = createWorkLog();
-const visual = createVisualHistory({ repo: app, out, log, history: async () => ({ changes }), soFar: () => ({ changes, full: true }) });
+// Versions opened: rows the visual history names "version <rev>"
+let versions = 0;
+const opened = [], began = Date.now();
+const counted = (row) => (label, opts) => { if (/^version /.test(label)) { versions++; opened.push([label.slice(8), +((Date.now() - began) / 1000).toFixed(1)]); } const r = row(label, opts); return Object.create(r, { row: { value: counted(r.row) } }); };
+const told = { ...log, row: counted(log.row) };
+let push = () => {};
+const visual = createVisualHistory({ repo: app, out, log: told, history: async () => ({ changes }), soFar: () => ({ changes, full: true }), push: () => push() });
 const results = [];
+if (flag("--ahead")) {
+  const SHOWS = ["ready", "rule", "new", "gone"], began = performance.now(), settledAt = new Map(), showedAt = new Map();
+  push = () => {
+    const now = visual.comparisons, at = performance.now() - began;
+    // Left for its packages is not settled: the round with installs settles it
+    for (const [id, { state }] of Object.entries(now.prefetch ?? {})) if (state !== "left" && !settledAt.has(id)) settledAt.set(id, at);
+    for (const [id, journeys] of Object.entries(now.pages ?? {})) if (!showedAt.has(id) && Object.values(journeys).some((states) => Object.values(states).some((state) => SHOWS.includes(state)))) showedAt.set(id, at);
+    for (const id of Object.keys(now.rules ?? {})) if (!showedAt.has(id)) showedAt.set(id, at);
+  };
+  await visual.prefetch({ graph, changes: picked, role: "guest", full: true });
+  const total = performance.now() - began, now = visual.comparisons;
+  console.log(`compared ahead in ${secs(total)}: ${settledAt.size} of ${picked.length} settled, ${showedAt.size} showing`);
+  const showing = [...showedAt.values()].sort((a, b) => a - b);
+  for (const k of [1, 5, 10]) if (showing[k - 1] !== undefined) console.log(`  ${String(k).padStart(2)} showing at ${secs(showing[k - 1])}`);
+  // Each side as it was kept, opened from the store: no version is started
+  for (const c of picked) {
+    const states = now.pages?.[c.id]?.guest ?? {}, sides = {};
+    for (const [path, state] of Object.entries(states)) {
+      if (!["ready", "same", "unsure", "rule", "new", "gone"].includes(state)) continue;
+      const { body } = await visual.compare({ header: visual.token, search: new URLSearchParams({ id: c.id, path, role: "guest" }), graph });
+      sides[path] = ["before", "after"].map((side) => (body?.[side]?.html ? createHash("sha1").update(body[side].html).digest("hex").slice(0, 12) : null));
+    }
+    results.push({ round: "ahead", id: c.id.slice(7, 15), settled: settledAt.has(c.id) ? Math.round(settledAt.get(c.id)) : null, showed: showedAt.has(c.id) ? Math.round(showedAt.get(c.id)) : null,
+      outcome: now.prefetch?.[c.id] ?? null, states, why: now.why?.[c.id]?.guest ?? {}, whole: now.whole?.[c.id] ?? null, later: now.later?.[c.id]?.guest ?? [], rules: (now.rules?.[c.id] ?? []).length, sides });
+    console.log(`  ${c.id.slice(7, 15)} settled ${settledAt.has(c.id) ? secs(settledAt.get(c.id)) : "never"}: ${now.prefetch?.[c.id]?.state ?? "-"} ${JSON.stringify(states)}`);
+  }
+  results.push({ round: "ahead-total", ms: Math.round(total), showing: showing.map(Math.round) });
+}
 if (flag("--as-opened")) visual.onlyAsOpened?.();
 const read = Number(opt("--read", "0"));
 if (flag("--warm")) {
@@ -57,7 +98,7 @@ if (flag("--warm")) {
   await visual.warmUp(changes.map((c) => c.id));
   console.log(`warmed up in ${secs(performance.now() - began)}`);
 }
-for (const round of again ? ["cold", "kept"] : ["cold"]) {
+for (const round of flag("--ahead") ? [] : again ? ["cold", "kept"] : ["cold"]) {
   for (const c of picked) {
     const path = Object.keys(c.byPage).find((p) => pages.has(p));
     const began = performance.now();
@@ -80,9 +121,28 @@ for (const t of totals.slice(0, 20)) console.log(`  ${t.name.padEnd(40)} ${secs(
 const rows = [];
 const walk = (list, depth = 0) => { for (const r of list ?? []) { rows.push({ depth, label: r.label, ms: r.end === null ? null : r.end - r.start, phases: (r.phases ?? []).map((p) => [p.name, p.end === null ? null : p.end - p.start]) }); walk(r.rows, depth + 1); } };
 walk(view?.rows);
+const phase = (name) => totals.find((t) => t.name === name);
+console.log(`\nversions opened ${versions}; dev servers started ${phase("starting its dev server")?.n ?? 0}, started again ${phase("starting its dev server again")?.n ?? 0}, switched ${phase("switching its files")?.n ?? 0}`);
 // The same copies as an earlier run's
 const earlier = opt("--stable");
-if (earlier) {
+if (earlier && flag("--ahead")) {
+  const then = new Map(JSON.parse(await readFile(earlier, "utf8")).results.filter((r) => r.round === "ahead").map((r) => [r.id, r]));
+  let same = 0, both = 0, states = 0;
+  for (const r of results.filter((r) => r.round === "ahead")) {
+    const was = then.get(r.id);
+    if (!was) continue;
+    // In any order: what a page or a change came to, not when
+    const sorted = (value) => JSON.stringify(Array.isArray(value) ? [...value].sort() : value && typeof value === "object" ? Object.fromEntries(Object.entries(value).sort(([x], [y]) => (x < y ? -1 : 1))) : value);
+    for (const key of ["outcome", "states", "why", "whole", "later", "rules"]) if (sorted(was[key]) !== sorted(r[key])) { states++; console.log(`  ${r.id} ${key}: ${JSON.stringify(was[key])} → ${JSON.stringify(r[key])}`); }
+    for (const [path, pair] of Object.entries(r.sides)) for (const [i, print] of pair.entries()) {
+      const before = was.sides?.[path]?.[i];
+      if (!before || !print) continue;
+      both++;
+      if (before === print) same++; else console.log(`  differs from the earlier run: ${r.id} ${path} ${i ? "after" : "before"}`);
+    }
+  }
+  console.log(`\nstable: ${states} states differ; ${same} of ${both} sides copied the same as the earlier run`);
+} else if (earlier) {
   const then = new Map(JSON.parse(await readFile(earlier, "utf8")).results.filter((r) => r.round === "cold").map((r) => [r.id, r.hash]));
   let same = 0, both = 0;
   for (const r of results.filter((r) => r.round === "cold")) {
@@ -99,4 +159,4 @@ if (earlier) {
 const cold = results.filter((r) => r.round === "cold").map((r) => r.ms).sort((a, b) => a - b);
 if (cold.length) console.log(`cold: median ${secs(cold[cold.length >> 1])}, total ${secs(cold.reduce((a, b) => a + b, 0))}`);
 const json = opt("--json");
-if (json) await writeFile(json, JSON.stringify({ app: basename(app), results, totals, rows }, null, 2));
+if (json) await writeFile(json, JSON.stringify({ app: basename(app), versions, opened, results, totals, rows }, null, 2));

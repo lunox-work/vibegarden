@@ -11,6 +11,7 @@ import { promisify } from "node:util";
 import { createRules, SQL_MISSING } from "../src/change-code.mjs";
 import { scanRepository } from "../src/scan.mjs";
 import { sqlReader } from "../src/sql-read.mjs";
+import { createVisualHistory } from "../src/visual-history.mjs";
 
 const exec = promisify(execFile);
 
@@ -92,6 +93,32 @@ alter table public.projects alter column name set not null;
   // Prisma's lines are on no page
   const prisma = await app.commit({ "prisma/migrations/1_init/migration.sql": 'CREATE TABLE "projects" ("id" TEXT NOT NULL);\n' });
   assert.deepEqual(said(await rules.between(prisma.entry, prisma.versions)), ["Projects: new table []"]);
+});
+
+test("the rules of the changes picked to compare are read first, with no version started: one whose rules changed is listed before its turn comes", async (t) => {
+  const app = await gitApp(t, {});
+  await app.commit(APP);
+  const scan = await scanRepository(app.root);
+  const added = await app.commit({ "supabase/migrations/20260201_more.sql": "alter table public.projects drop constraint projects_name_check, add constraint projects_name_check check (char_length(name) <= 120);\n" });
+  const plain = await app.commit({ "src/lib/client.ts": "export const supabase = {} as any; // again\n" });
+  const changes = [plain, added].map(({ entry }) => ({ ...entry, at: "2026-02-01T00:00:00Z", recipe: { commit: entry.id }, byPage: {} }));
+  // A journey's pictures are being taken: the change after the newest waits
+  // for them. Its own waits don't keep a process alive: a host's server does
+  let taking = true;
+  const alive = setInterval(() => {}, 1000);
+  t.after(() => clearInterval(alive));
+  const out = await mkdtemp(join(tmpdir(), "vibegarden-sql-out-"));
+  t.after(() => rm(out, { recursive: true, force: true }));
+  const api = createVisualHistory({ repo: app.root, out, scan: () => scan, history: async () => ({ changes }), busy: () => taking });
+  t.after(() => api.close());
+  const run = api.prefetch({ graph: { roles: [{ name: "guest" }], nodes: [] }, changes, role: "guest", full: true });
+  for (const end = Date.now() + 30000; Date.now() < end && !api.comparisons.rules[added.entry.id];) await new Promise((go) => setTimeout(go, 50));
+  assert.deepEqual(said(api.comparisons.rules[added.entry.id] ?? []), ["Projects: name, max length: 80 → 120 [/projects]"]);
+  assert.ok(api.comparisons.planned?.includes(added.entry.id), "while it still waits for its turn");
+  assert.equal(api.comparisons.rules[plain.entry.id], undefined);
+  taking = false;
+  await run;
+  assert.equal(api.comparisons.planned, undefined);
 });
 
 test("without the SQL reader a change with migrations says so and nothing is kept; one without never asks for it", async (t) => {

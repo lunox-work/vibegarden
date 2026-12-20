@@ -1,7 +1,8 @@
 // A page before and after a change, opened from Changes in each journey
 // (src/visual-history.mjs), and the page it opens on
 import assert from "node:assert/strict";
-import { chmod, readdir, readFile } from "node:fs/promises";
+import { execFileSync } from "node:child_process";
+import { chmod, readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
 import { launchBrowser } from "../src/browser.mjs";
@@ -83,6 +84,22 @@ document.body.innerHTML = '<h1 data-line="' + ${JSON.stringify(more)}.length + '
   assert.deepEqual([home.alike, home.boxes], ["same", []]);
   // What each was found to be as it was opened, for every open page
   assert.deepEqual(api.comparisons.pages, { c: { guest: { "/": "same", "/orders": "ready" } } });
+});
+
+test("a page that scrolls inside a shell the height of the window is compared whole: a change at its foot is outlined, and one nothing shows is the same, never unsure", async (t) => {
+  // The window's height, and a box in it that scrolls: as an admin layout does
+  const page = (foot, attr) => `document.body.style.margin = "0";
+document.body.innerHTML = '<div style="height:100vh;display:flex"><nav style="width:200px">Menu</nav><main ${attr} style="flex:1;overflow-y:auto"><h1>Same</h1><div style="height:3000px"></div><p>${foot}</p></main></div>';`;
+  const { open } = await site(t, { "src/main.js": page("Old foot", 'data-a="1"') }, { "src/main.js": page("New foot", 'data-a="2"') });
+  const orders = await open("/orders", "guest");
+  assert.equal(orders.alike, undefined);
+  assert.ok(orders.after.height > 3000, "pictured to its foot");
+  assert.ok(!orders.after.cut);
+  assert.ok(orders.boxes.length && orders.boxes.every((b) => b.y > 800), "outlined below the first screen");
+  const same = await site(t, { "src/main.js": page("Foot", 'data-a="1"') }, { "src/main.js": page("Foot", 'data-a="2"') });
+  const home = await same.open("/", "guest");
+  assert.notEqual(home.before.html, home.after.html);
+  assert.equal(home.alike, "same");
 });
 
 test("a list read through POST is compared once settings.reads lets it through, and until then isn't said to be the same", async (t) => {
@@ -189,6 +206,50 @@ test("an old version's own packages are installed unless turned off, once, with 
   // (this npm knows "ci" alone): it says so, and never shows another's packages
   const shut = (await unlike.open("/", "guest")).before;
   assert.deepEqual([shut.html, shut.reason], [undefined, "This version’s packages couldn’t be installed."]);
+
+  // Compared beforehand, a version with packages of its own is left for the
+  // round with installs, and that round compares it: never left for good
+  const ahead = await make(withVite("4"), true), installed = () => readFile(log, "utf8").then((text) => text.trim().split("\n").length);
+  const before = await installed();
+  // The next one's packages are installed while the first is compared: the
+  // same set here, installed once for both
+  await ahead.api.prefetch({ graph: { roles: [{ name: "guest" }], nodes: [{ type: "page", role: "guest", path: "/" }] }, changes: [ahead.entry, { ...ahead.entry, id: "d1" }], role: "guest", full: true });
+  assert.deepEqual([ahead.api.comparisons.prefetch?.c?.state, ahead.api.comparisons.prefetch?.d1?.state], ["done", "done"]);
+  assert.ok(ahead.api.comparisons.pages.c?.guest?.["/"], "its page has a before and after");
+  assert.equal(await installed() - before, 1, "one install for both");
+  await ahead.api.close();
+});
+
+test("a change that left its packages alone runs on those installed here where they are in its ranges, said to be loose, with no install; one that changed them installs its own", async (t) => {
+  const bin = await tempFolder(t, "fake-npm-near", { npm: NPM }), log = join(bin, "log");
+  await chmod(join(bin, "npm"), 0o755);
+  const was = { PATH: process.env.PATH, TEST_NPM_LOG: process.env.TEST_NPM_LOG, TEST_VITE: process.env.TEST_VITE };
+  Object.assign(process.env, { PATH: `${bin}:${was.PATH}`, TEST_NPM_LOG: log, TEST_VITE: VITE });
+  t.after(() => { for (const [k, v] of Object.entries(was)) if (v === undefined) delete process.env[k]; else process.env[k] = v; });
+  const show = 'await import("/node_modules/vite.js"); document.body.textContent = "Vite " + window.VITE;';
+  const installedHere = { "node_modules/vite.js": 'window.VITE = "now"', "node_modules/vite/package.json": JSON.stringify({ version: "5.2.0" }) };
+  const pkg = (range, lock) => ({ "package.json": JSON.stringify({ scripts: { dev: "vite" }, devDependencies: { vite: range } }), "package-lock.json": JSON.stringify({ vite: lock }) });
+  const ran = () => readFile(log, "utf8").then((text) => text.trim().split("\n").filter(Boolean).length, () => 0);
+  // Since the change, the app's packages moved on: another lockfile, a newer range
+  const movedOn = async (made) => {
+    for (const [file, text] of Object.entries(pkg("^5.2.0", "5.2.0"))) await writeFile(join(made.repo, file), text);
+    execFileSync("git", ["-C", made.repo, "-c", "user.name=T", "-c", "user.email=t@example.test", "-c", "commit.gpgsign=false", "commit", "-qam", "Later"]);
+  };
+  const out = await tempFolder(t, "near-out", {});
+  const alone = await site(t, { "src/main.js": show, ...installedHere, ...pkg("^5.0.0", "5.0.0") }, { "src/main.js": `${show}\n` }, () => ({ out, packages: createPackages(out) }));
+  await movedOn(alone);
+  const { before, after } = await alone.open("/", "guest");
+  assert.match(before.html ?? before.reason, /Vite now/);
+  assert.match(after.html ?? after.reason, /Vite now/);
+  assert.deepEqual([before.loose, after.loose], [true, true], "the page says its packages may differ");
+  assert.equal(await ran(), 0, "nothing installed");
+
+  // A change to its packages is about them: each side has its own
+  const bumpOut = await tempFolder(t, "near-bump", {});
+  const bump = await site(t, { "src/main.js": show, ...installedHere, ...pkg("^5.0.0", "5.0.0") }, pkg("^5.1.0", "5.1.0"), () => ({ out: bumpOut, packages: createPackages(bumpOut) }));
+  await movedOn(bump);
+  await bump.open("/", "guest");
+  assert.ok(await ran() >= 1, "installed for it");
 });
 
 test("a commit that is only on a page's own history opens too; one nobody waits for any more never starts", async (t) => {

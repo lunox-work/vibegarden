@@ -115,3 +115,27 @@ test("a side whose requests for data failed isn't kept as it stood: it is tried 
   }
   for (const address of ["/ok", "/shut"]) assert.equal((await at(address)).reason, undefined, `${address}: answered, the app's own answer`);
 });
+
+test("each file of the app draws the same random numbers each time, whichever ran first", async (t) => {
+  // As a dev server serves the app's own file, and a build its hashed one
+  const files = { "/one.js": "one", "/two-AbCd1234.js": "two" };
+  const server = createServer((req, res) => {
+    const url = new URL(req.url, "http://x"), name = files[url.pathname];
+    if (name) { res.writeHead(200, { "content-type": "text/javascript" }); return res.end(`document.getElementById("${name}").textContent = [Math.random(), Math.random()].join(" ");`); }
+    const order = url.pathname === "/two-first" ? ["/two-AbCd1234.js", "/one.js?t=7"] : ["/one.js?t=1", "/two-AbCd1234.js"];
+    res.writeHead(200, { "content-type": "text/html" });
+    res.end(`<!doctype html><html><head><title>App</title></head><body><p id="one"></p><p id="two"></p>${order.map((src) => `<script src="${src}"></script>`).join("")}</body></html>`);
+  }).listen(0, "127.0.0.1");
+  await new Promise((done) => server.once("listening", done));
+  const browser = await launchBrowser({ installs: false });
+  t.after(async () => { await browser.close(); server.close(); });
+  const version = versionAt(new URL(`http://127.0.0.1:${server.address().port}/`), "/nowhere");
+  const drawn = async (address) => {
+    const { html } = await capture(browser, version, { address, at: "2026-01-01T00:00:00Z", role: "guest", journeys: [] });
+    return Object.fromEntries(["one", "two"].map((name) => [name, new RegExp(`id="${name}"[^>]*>([^<]*)<`).exec(html)?.[1]]));
+  };
+  const [first, second] = [await drawn("/"), await drawn("/two-first")];
+  assert.match(first.one, /^0\.\d+ 0\.\d+$/);
+  assert.deepEqual(second, first);
+  assert.notEqual(first.one, first.two, "a file's numbers of its own");
+});
