@@ -11,9 +11,9 @@
 const needsSignin = (r) => r?.signin === "none" || r?.signin === "out";
 function taped(name) { return needsSignin(graph.roles.find((r) => r.name === name)); }
 // A journey no page asks a sign-in of yet (role.signin "visitor",
-// likeVisitorOf in src/pictures.mjs): no tape, no Sign in, and a line
-// saying so over its lawn (renderDemoBar)
-const sameAsVisitor = (name) => graph.roles.find((r) => r.name === name)?.signin === "visitor";
+// likeVisitorOf in src/pictures.mjs): set aside, with no tape and no Sign
+// in (shownJourneys, core.js)
+const sameAsVisitor = (name) => [...graph.roles, ...(graph.alike ?? [])].find((r) => r.name === name)?.signin === "visitor";
 // While the garden is still finding a way in by itself, the ask waits: this
 // browser's own sign-in is taken with no click (borrow.js), and a demo login
 // that opens a page is used with none (demoOf in src/pictures.mjs). A line
@@ -41,8 +41,7 @@ const FILL_WORDS = {
   // opened and of count only the pages a visitor doesn't see
   partial: (opened, of) => `A demo login opened ${opened} of ${of} ${of === 1 ? "page" : "pages"}.`,
   // role.signin "visitor": no page asks a sign-in of this user yet
-  // (likeVisitorOf in src/pictures.mjs)
-  likeVisitor: (user) => `No page of this app asks for a sign-in yet: ${user} sees what Visitor sees.`,
+  // (likeVisitorOf in src/pictures.mjs), on a page of theirs
   likeVisitorNext: "No page of this app asks for a sign-in yet. Switch to Visitor to see this page.",
 };
 // A stopped journey's pictures, started again (retry in src/host/mend.mjs,
@@ -111,27 +110,23 @@ const demoUse = (name, on, more = false) => mendCall("demo", { who: name, on, ..
 // says how many, and the sign-in is the first thing to press. The same bar
 // is where a journey whose pictures stopped says so (role.filling), with
 // Try again, and Sign in beside it while it still needs one: a journey
-// behind its tape says it there instead (renderTapes). And where a journey
-// no page asks a sign-in of yet (role.signin "visitor") says so, with
-// nothing to press: no Sign in, no padlock, until a page stops a visitor.
-// Spec: docs/specs/2026-12-20-no-false-signin-design.md
+// behind its tape says it there instead (renderTapes).
 function renderDemoBar() {
-  const r = graph.roles.find((x) => x.name === role), demo = !!garden && r?.signin === "demo", like = !!garden && r?.signin === "visitor";
-  const stopped = fillingOf(r) === "stopped" && !taped(r.name), on = demo || stopped || like;
+  const r = graph.roles.find((x) => x.name === role), demo = peopleShown() && r?.signin === "demo";
+  const stopped = fillingOf(r) === "stopped" && !taped(r.name), on = demo || stopped;
   const part = demo && r.demo && r.demo.opened < r.demo.of ? [r.demo.opened, r.demo.of] : null;
-  const key = on ? JSON.stringify([r.name, journeyUser(r), !!LIVE?.mend, demo, like, !!r.ranOut, r.demo?.more ?? 0, !!r.demo?.opening, !!r.demo?.appData, part, stopped, stopped ? r.filling.why ?? null : null, !!r.demo && !r.demo.opened]) : "";
+  const key = on ? JSON.stringify([r.name, journeyUser(r), !!LIVE?.mend, demo, !!r.ranOut, r.demo?.more ?? 0, !!r.demo?.opening, !!r.demo?.appData, part, stopped, stopped ? r.filling.why ?? null : null, !!r.demo && !r.demo.opened]) : "";
   if (demoBar.dataset.key === key) return;
   const focused = demoBar.contains(document.activeElement) ? [...demoBar.querySelectorAll("button")].indexOf(document.activeElement) : -1;
   demoBar.dataset.key = key;
   demoBar.hidden = !on;
   demoBar.replaceChildren();
   if (!on) return;
-  demoBar.setAttribute("aria-label", demo ? "Demo login" : like && !stopped ? FILL_WORDS.likeVisitor(journeyUser(r)) : FILL_WORDS.stopped());
-  if (like) demoBar.append(el("p", "like-visitor", FILL_WORDS.likeVisitor(journeyUser(r))));
+  demoBar.setAttribute("aria-label", demo ? "Demo login" : FILL_WORDS.stopped());
   if (demo) demoBar.append(el("p", null, (r.ranOut ? DEMO_WORDS.ranOut : DEMO_WORDS.on)(journeyUser(r), r.demo?.appData)));
   if (part) demoBar.append(el("p", "demo-part", FILL_WORDS.partial(...part)));
   if (stopped) demoBar.append(el("p", "fill-stopped", FILL_WORDS.stopped(r.filling.why)));
-  if (!LIVE?.mend || (like && !stopped)) return;
+  if (!LIVE?.mend) return;
   const { more = 0, opening = false } = r.demo ?? {};
   const name = r.name, say = el("p", "tape-say"), buttons = el("div", "demo-do");
   say.setAttribute("aria-live", "polite");
@@ -248,7 +243,7 @@ function signinChoices(name, say, path = null) {
   return out;
 }
 function renderTapes() {
-  const trees = garden ? journeyOrder(graph.roles).filter((r) => taped(r.name)).map((r) => ({ role: r.name, user: journeyUser(r), label: r.label ?? roleLabel(r) })) : [];
+  const trees = peopleShown() ? journeyOrder(graph.roles).filter((r) => taped(r.name)).map((r) => ({ role: r.name, user: journeyUser(r), label: r.label ?? roleLabel(r) })) : [];
   const keyOf = (t) => JSON.stringify([t.role, t.user, t.label, graph.roles.find((r) => r.name === t.role)?.signin, !!LIVE?.mend, tapeUses(t.role), graph.roles.find((r) => r.name === t.role)?.demo?.state ?? null, !!graph.roles.find((r) => r.name === t.role)?.demo?.appData, tapeQuiet(graph.roles.find((r) => r.name === t.role)), demoIdle(graph.roles.find((r) => r.name === t.role)), fillingOf(graph.roles.find((r) => r.name === t.role)), graph.roles.find((r) => r.name === t.role)?.filling?.why ?? null]);
   const key = JSON.stringify(trees.map(keyOf));
   // Behind the ask the open tree keeps its pages' names, to be read, panned
@@ -321,7 +316,7 @@ function renderTapes() {
 }
 // Position the sign-in prompt over the active journey's tree.
 function positionTapes() {
-  if (!garden) return;
+  if (!peopleShown()) return;
   for (const box of tapesBox.children) {
     const on = box.dataset.role === role && !!model && !model.empty;
     box.hidden = !on;

@@ -166,7 +166,7 @@ stage.addEventListener("pointerleave", (e) => {
 });
 // A person shows their plank while the pointer is on them.
 stage.addEventListener("pointermove", (e) => {
-  if (!garden || e.pointerType === "touch") return;
+  if (!peopleShown() || e.pointerType === "touch") return;
   if (e.target.closest(".sign")) return;
   // The trunk in hand: the person whose journey this is shows their plank
   if (trunkHot) { setGardenHot(frontPerson()); return; }

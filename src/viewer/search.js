@@ -115,7 +115,7 @@ function pick(i) {
   if (whose) {
     // To the person whose page it is, and on to it on their tree
     search.blur();
-    if (garden) enterTree(whose.name); else setRole(whose.name);
+    if (peopleShown()) enterTree(whose.name); else setRole(whose.name);
     const page = model.pages.find((p) => p.path === n.path && !p.absent);
     if (page) choose(page.id);
     return;
