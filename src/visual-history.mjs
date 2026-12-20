@@ -136,13 +136,14 @@ function likelihood(entry) {
 }
 // A journey whose user has no saved sign-in and whose demo login doesn't get
 // in opens every page as a visitor does (pictures.mjs: needsSignin,
-// role.demo): what Visitor sees of a page Visitor has is what it sees, so
-// that page is compared once, as Visitor
+// role.demo), and so does one no page asks a sign-in of (signin "visitor",
+// likeVisitorOf): what Visitor sees of a page Visitor has is what it sees,
+// so that page is compared once, as Visitor
 function likeVisitor(graph, role) {
   const who = userOf(graph, role);
   if (!who || !(graph?.roles ?? []).some((r) => r.name === "guest")) return false;
   const user = (graph?.roles ?? []).find((r) => r.name === who) ?? (graph?.roles ?? []).find((r) => r.name === role);
-  return (user?.signin === "none" || user?.signin === "out") && user?.demo?.state !== "ready";
+  return (user?.signin === "none" || user?.signin === "out" || user?.signin === "visitor") && user?.demo?.state !== "ready";
 }
 // The side of a page that isn't in that version, by what the change did to it
 const ABSENT = { new: { reason: "Didn’t exist yet", absent: true }, gone: { reason: "No longer a page", absent: true } };

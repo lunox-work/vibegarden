@@ -3,7 +3,8 @@
 // sign-in or sign-up page
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { SIGNUP_PATH, asksForSignin } from "../src/signin-words.mjs";
+import { DOOR_PAGE, SIGNIN_PAGE, SIGNUP_PATH, asksForSignin } from "../src/signin-words.mjs";
+import { STOPPED, asksSignin, stoppedOn } from "../src/screen.mjs";
 
 const PROVIDER = "Continue with Google";
 
@@ -35,6 +36,19 @@ test("a page that only says to sign in is a gate as before, a sign-up page too; 
   assert.ok(asksForSignin({ text: "You must be signed in", path: "/register/done" }));
   assert.ok(!asksForSignin({ text: "Log in to continue Email Password", path: "/login" }));
   assert.ok(!asksForSignin({ text: `${"An article. ".repeat(40)} Log in to view comments`, path: "/blog/a" }));
+});
+
+// Spec: docs/specs/2026-12-20-no-false-signin-design.md
+test("a page that is itself a way in, another version of a sign-in page too, never asks a visitor to sign in", () => {
+  for (const path of ["/sign-in", "/sign-in-2", "/login-v2", "/signin/basic", "/en/login_2", "/auth/callback"]) assert.ok(SIGNIN_PAGE.test(path) || DOOR_PAGE.test(path), path);
+  for (const path of ["/sign-in-2", "/sign-up", "/forgot-password", "/reset-password", "/otp", "/two-factor", "/verify-email"]) assert.ok(DOOR_PAGE.test(path), path);
+  for (const path of ["/login-help", "/authors", "/settings/password", "/settings/account", "/tasks", "/", "/signing-in-today"]) assert.ok(!DOOR_PAGE.test(path), path);
+  // Its own form, at /sign-in-2: the page itself, with no gate, no ask, no stop
+  const form = { passwords: 1, text: "Sign in Email Password Forgot password? Sign in", prompted: false };
+  assert.ok(!asksForSignin({ text: "Please log in to continue", path: "/sign-in-2" }));
+  assert.ok(!asksSignin(form, "/sign-in-2"));
+  assert.equal(stoppedOn({ gate: false }, form, "/sign-in-2"), null);
+  assert.equal(stoppedOn({ gate: false }, form, "/tasks"), STOPPED.signin, "elsewhere, a sign-in form in a page's place still stops it");
 });
 
 test("an address named for signing up: its own word, never a longer one", () => {

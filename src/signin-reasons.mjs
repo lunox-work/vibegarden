@@ -91,6 +91,7 @@ export function reasonFor({ state = null, outcome = "", why = null } = {}) {
   if (said === "forgotten" && /never held a sign-in/.test(why ?? "")) return "no-session-here";
   if (said === "none saved") return "none-saved";
   if (said === "no page to judge it by") return "no-page";
+  if (said === "nothing behind a check") return "nothing-behind-a-check";
   if (/^is an? .+'s$/.test(said) || said === "someone else's") return "someone-else";
   if (state === "off" || ["turned off", "cancelled", "forgotten"].includes(said)) return "off";
   if (/^closed before a sign-in$|^no sign-in in /.test(said)) return "no-sign-in";

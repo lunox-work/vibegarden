@@ -13,6 +13,18 @@ export const SIGNIN_HOST = /(?:^|[.-])(?:accounts?|auth0?|login|signin|sso|clerk
 // With SIGNIN_PATH, the pages that offer a sign-in as what they are
 export const SIGNUP_PATH = /(?:^|\/)(?:sign-?up|register|registration|join|create-account|daftar)(?:\/|\.\w+$|$)/i;
 
+// A sign-in page by its own address, one more version of it too:
+// /sign-in, /sign-in-2, /login-v2, /signin/basic. Never a longer word
+// (/login-help)
+const SIGNIN_NAME = "(?:log-?in|sign-?in)(?:[-_]?(?:v?\\d+|alt|basic|simple|classic|cover|split|modern|minimal|page|form))?";
+export const SIGNIN_PAGE = new RegExp(`(?:^|\\/)${SIGNIN_NAME}(?:\\/|\\.\\w+$|$)`, "i");
+// A page that is itself a way in, by its own address: a sign-in page, a
+// sign-up, a forgotten or reset password, a one-time code, a second factor,
+// a magic link, an email to verify. What it shows is the page itself: it
+// never asks a visitor to sign in, and no sign-in is ever judged by it.
+// Spec: docs/specs/2026-12-20-no-false-signin-design.md
+export const DOOR_PAGE = new RegExp(`(?:^|\\/)(?:${SIGNIN_NAME}|auth|sso|masuk|sign-?up|register|registration|create-account|daftar|forgot(?:-?password)?|reset-?password|otp|2fa|mfa|two-factor|magic-link|verify-(?:email|otp|code))(?:\\/|\\.\\w+$|$)`, "i");
+
 // A provider sign-in offered in a page's text: a gate where the page says
 // little else, and content anywhere else (a sign-in page's own buttons, a
 // long page with one in its footer)
@@ -27,7 +39,7 @@ const SAYS_LITTLE = 240;
 // A page named for an error (/401, /unauthorized, /errors/forbidden): it
 // says the same to everyone, signed in or not (F6)
 export const ERROR_PAGE = /(?:^|\/)(?:40[13]|error|unauthori[sz]ed|forbidden|denied|access-denied|not-?authori[sz]ed|no-?access)(?:\/|$)/i;
-export const asksForSignin = ({ text = "", own = text, path = "/" }) => !SIGNIN_PATH.test(path) && own.length <= SAYS_LITTLE && ((!SIGNUP_PATH.test(path) && SIGN_IN_GATE.test(text)) || SIGN_IN_ASKED.test(own));
+export const asksForSignin = ({ text = "", own = text, path = "/" }) => !SIGNIN_PATH.test(path) && !SIGNIN_PAGE.test(path) && own.length <= SAYS_LITTLE && ((!SIGNUP_PATH.test(path) && SIGN_IN_GATE.test(text)) || SIGN_IN_ASKED.test(own));
 
 const LOOPBACK = new Set(["localhost", "127.0.0.1", "[::1]"]);
 // The address a browser ended at, when that is another site than the app's

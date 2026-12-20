@@ -15,7 +15,7 @@ import { answerSupabase } from "../src/demo/supabase.mjs";
 import { refusalOf, refusalsTo, waysOf, withServer } from "../src/demo/open.mjs";
 import { COPY, COPY_INSIDE } from "../src/change-demo.mjs";
 import { createGarden } from "../src/garden.mjs";
-import { applyPictures, bossWanted, pictureKey, sketchKey, wantedCopies, wantedSketches } from "../src/pictures.mjs";
+import { applyPictures, borrowAim, bossWanted, keptFrom, pictureKey, sketchKey, wantedCopies, wantedSketches } from "../src/pictures.mjs";
 import { demoRoles, demoStopped, setDemo, stopDemo } from "../src/signin.mjs";
 import { appContext, walk } from "../src/routes/files.mjs";
 import { isSource } from "../src/source-files.mjs";
@@ -268,6 +268,57 @@ test("a demo login that opened a page is used with no click, until the person st
   assert.equal(member(new Map([visitor])).signin, "none", "not before it opened a page");
   assert.equal(member(shown({ screenshot: undefined, reason: "Sign-in gate" }), { copies: true }).demo.state, "copy", "a copy only when asked for");
   assert.equal(member(shown(), { saved: new Set(["member"]) }).signin, "ok", "a sign-in that gets in comes first");
+});
+
+// An app whose sign-in pages are /sign-in and /sign-in-2, and where no page
+// stops a visitor: Visitor opened every page, and the pictures of the sign-in
+// pages, taken before /sign-in-2 was known for one, still say they ask.
+// Spec: docs/specs/2026-12-20-no-false-signin-design.md
+const quietApp = (more = [], extra = []) => {
+  const at = "2026-01-01T00:00:00.000Z", paths = ["/", "/tasks", "/settings", "/sign-in", "/sign-in-2", "/otp", "/admin", ...extra];
+  const graph = () => ({ roles: [{ name: "guest", kind: "account" }, { name: "member", kind: "account" }, { name: "admin", kind: "account" }], nodes: paths.flatMap((path) => ["guest", "member", "admin"].map((role) => ({ type: "page", role, path, label: path, status: "source-only", evidence: [], ...(path === "/admin" && role !== "admin" ? { not: { by: "code", for: ["admin"] } } : {}) }))) });
+  const seen = (path, p = {}) => [pictureKey("guest", path), { role: "guest", path, status: "captured", at, url: `http://localhost:1${path}`, screenshot: `shots${path}.jpg`, ...p }];
+  const pictures = new Map([seen("/"), seen("/tasks"), seen("/settings"), seen("/sign-in", { asks: true, screen: "s" }), seen("/sign-in-2", { asks: true, screen: "s" }), seen("/otp"), ...more]);
+  const grown = (opts = {}) => applyPictures(graph(), pictures, { saved: new Set(), demos: new Set(), likeVisitor: new Set(["member", "admin"]), ...opts });
+  return { pictures, grown, seen, at };
+};
+const roleIn = (g, name) => g.roles.find((r) => r.name === name);
+
+test("a sign-in page is never what a sign-in is judged by: not /sign-in-2, not an old picture that says it asks", () => {
+  const { pictures, grown } = quietApp();
+  const g = grown({ likeVisitor: null });
+  const member = roleIn(g, "member");
+  assert.equal(member.signin, "none", "without the rule, as before");
+  assert.equal(member.demo.of, 0, "the demo login has no page to be judged by: the sign-in pages are pages");
+  assert.deepEqual(wantedSketches(g, pictures).filter((t) => t.role === "member" && t.kept).map((t) => t.path), [], "no page a visitor can't open");
+  assert.equal(borrowAim(g, pictures), null, "this browser's sign-in has nothing to be judged by");
+  assert.deepEqual(keptFrom(pictures), []);
+});
+
+test("a user that comes only from a name is the same as Visitor while no page asks for a sign-in, and needs one once a page does", () => {
+  const { pictures, grown, at } = quietApp();
+  let g = grown();
+  const member = roleIn(g, "member");
+  assert.deepEqual([member.signin, member.state, member.label], ["visitor", "Same as Visitor", "Member · Same as Visitor"]);
+  assert.equal(member.demo, undefined, "no demo login is tried for it");
+  assert.deepEqual(wantedSketches(g, pictures).filter((t) => t.role === "member"), [], "nothing sketched");
+  assert.equal(borrowAim(g, pictures), null, "nor this browser's sign-in taken");
+  assert.ok(pageNodes(g).filter((n) => n.views.member).every((n) => n.views.member.status === "source-only" && !n.views.member.evidence?.some((e) => e.kind === "browser")), "none of its pages is drawn as opened");
+  assert.equal(roleIn(g, "admin").signin, "none", "an area's account: Visitor never opens its pages");
+  assert.equal(roleIn(grown({ likeVisitor: new Set(["admin"]) }), "member").signin, "none", "one the settings or code that checks roles name");
+  // A page Visitor will try again by itself isn't known yet
+  pictures.set(pictureKey("guest", "/tasks"), { role: "guest", path: "/tasks", status: "failed", retry: true, reason: "timeout", at });
+  assert.equal(roleIn(grown(), "member").signin, "none");
+  pictures.set(pictureKey("guest", "/tasks"), { role: "guest", path: "/tasks", status: "captured", at, screenshot: "shots/tasks.jpg" });
+  assert.equal(roleIn(grown(), "member").signin, "visitor");
+  // A page stops a visitor: the ask comes back, with what it is judged by
+  pictures.set(pictureKey("guest", "/settings"), { role: "guest", path: "/settings", status: "redirected", landed: "/sign-in", signin: true, at });
+  g = grown();
+  assert.equal(roleIn(g, "member").signin, "none");
+  assert.deepEqual(borrowAim(g, pictures)?.paths, ["/settings"]);
+  // A page that asks for a sign-in in its place does too
+  pictures.set(pictureKey("guest", "/settings"), { role: "guest", path: "/settings", status: "captured", at, screenshot: "shots/s.jpg", asks: true, screen: "s" });
+  assert.equal(roleIn(grown(), "member").signin, "none");
 });
 
 test("stopping a demo login is kept, and choosing one again clears it", async (t) => {

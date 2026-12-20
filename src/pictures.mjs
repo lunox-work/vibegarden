@@ -42,7 +42,7 @@ import { stateAt } from "./signin.mjs";
 import { DUE_MS, copyEnds } from "./no-refresh.mjs";
 import { holdSessionStorage } from "./session-storage.mjs";
 const DUE_WAIT_MS = 30_000;
-import { ERROR_PAGE, SIGNIN_PATH, elsewhere } from "./signin-words.mjs";
+import { DOOR_PAGE, ERROR_PAGE, SIGNIN_PATH, elsewhere } from "./signin-words.mjs";
 import { sameUnderLocale } from "./locale.mjs";
 import { firstLine, hasFile, shortHash, timeOf, writeWhole } from "./util.mjs";
 import { NO_LOG } from "./work-log.mjs";
@@ -280,7 +280,7 @@ function sketchTargets(graph, pictures, role, wants) {
   // The pages a visitor can't open first (stopped at sign-in, or not on
   // Visitor's tree at all): what a sketch is for. Then the rest, in tree
   // order
-  for (const t of targets) t.kept = !visitorSaw(pictures, t.path) && !SIGNIN_PATH.test(t.path);
+  for (const t of targets) t.kept = !visitorSaw(pictures, t.path) && !DOOR_PAGE.test(t.path);
   return targets.sort((a, b) => Number(b.kept) - Number(a.kept));
 }
 
@@ -289,10 +289,13 @@ function sketchTargets(graph, pictures, role, wants) {
 // demos: the journeys the person chose a demo login for; copies: whether a
 // copy of the app may be run for one; more: those they asked one for;
 // stopped: those whose demo login they stopped using; inside: the garden
-// inside the app's dev server could try where this one couldn't (demoOf)
-export function applyPictures(graph, pictures, { saved = null, borrowed = null, due = null, demos = null, copies = false, more = null, stopped = null, inside = false } = {}) {
+// inside the app's dev server could try where this one couldn't (demoOf);
+// likeVisitor: once Visitor's pictures are done, the users that come only
+// from a name in the code (likeVisitorOf)
+export function applyPictures(graph, pictures, { saved = null, borrowed = null, due = null, demos = null, copies = false, more = null, stopped = null, inside = false, likeVisitor = null } = {}) {
   if (!graph) return graph;
   signinOf(graph, pictures, saved, borrowed, due);
+  likeVisitorOf(graph, pictures, likeVisitor);
   demoOf(graph, pictures, demos, copies, more, stopped, inside);
   if (!pictures?.size) { sketchesOf(graph, pictures); return graph; }
   for (const page of everyView(graph)) {
@@ -373,7 +376,7 @@ export function demoOf(graph, pictures, demos = null, copies = false, asked = nu
     // browser couldn't load and will try again (retryable) is not known to
     // be one yet: a demo login that opened it may have opened what anyone
     // can, so it waits for Visitor's next try and says nothing meanwhile
-    const pages = pagesOf(graph, role.name).filter((n) => !SIGNIN_PATH.test(n.path) && !visitorSaw(pictures, n.path) && !retryable(pictures?.get(pictureKey("guest", n.path))));
+    const pages = pagesOf(graph, role.name).filter((n) => !DOOR_PAGE.test(n.path) && !visitorSaw(pictures, n.path) && !retryable(pictures?.get(pictureKey("guest", n.path))));
     // A sketch the app never answered (noAnswer: it had stopped) is no try
     const triedAt = (n) => { const p = pictures?.get(sketchKey(role.name, n.path)); return p && !noAnswer(p) ? p : null; };
     const tried = pages.map(triedAt).filter(Boolean), opened = tried.filter((p) => p.screenshot).length;
@@ -451,6 +454,34 @@ export function signinOf(graph, pictures, saved = null, borrowed = null, due = n
     role.signin = (stopped.length && (stopped.some((p) => p.opened) || !gotIn)) || waited || mine.some((p) => p.renewal || p.expired) ? "out" : "ok";
   }
 }
+// The users no page asks a sign-in of yet, as role.signin "visitor": each of
+// loose, the signed-in users with no sign-in that come only from a name in
+// the code (a sign-in library, a sign-in page among the routes, an area),
+// given once Visitor's pictures are done. Only while no visitor was stopped
+// at a sign-in or asked for one anywhere, and Visitor's pictures of every
+// page of the journey with an address of its own are final: an area's
+// account (/admin), whose pages a visitor never opens, stays as it is. Its
+// pages stay as the code has them: nothing is drawn as opened by it. A page
+// that stops a visitor later brings its sign-in back, at the next build.
+// Spec: docs/specs/2026-12-20-no-false-signin-design.md
+export const LIKE_VISITOR = "Same as Visitor";
+export function likeVisitorOf(graph, pictures, loose = null) {
+  if (!loose?.size) return;
+  for (const role of graph.roles ?? []) {
+    if (role.kind === "context" || role.name === "guest" || !loose.has(role.name) || role.signin !== "none") continue;
+    if (!noneAsked(pictures, pagesOf(graph, role.name).map((n) => n.path))) continue;
+    Object.assign(role, { signin: "visitor", state: LIKE_VISITOR, label: roleLabel({ ...role, label: LIKE_VISITOR }) });
+  }
+}
+// Whether Visitor's pictures say no page asks for a sign-in: some were
+// taken, none was stopped at one or asked for one, and each of paths with
+// an address of its own, a way in aside, has one that is final
+export function noneAsked(pictures, paths) {
+  const visitors = [...(pictures?.values() ?? [])].filter((p) => p.role === "guest" && !isSketch(p));
+  if (!visitors.length || visitors.some((p) => stoppedAtSignin(p) || visitorAsked(p))) return false;
+  const final = (path) => { const p = pictures.get(pictureKey("guest", path)); return !!p && !retryable(p) && !noAnswer(p); };
+  return paths.every((path) => /[:*[]/.test(path) || DOOR_PAGE.test(path) || final(path));
+}
 // A journey that needs a sign-in before the garden can look at its pages
 // The user who runs things, for an app whose pages say there is one and
 // whose addresses name none: a demo login opened pages as a signed-in user,
@@ -475,13 +506,19 @@ export const needsSignin = (role) => role?.signin === "none" || role?.signin ===
 
 // Whether a visitor's browser opened a page and saw more there than a way
 // to sign in
-export const visitorSaw = (pictures, path) => { const p = pictures?.get(pictureKey("guest", path)); return p?.status === "captured" && !p.asks && !p.waiting; };
+export const visitorSaw = (pictures, path) => { const p = pictures?.get(pictureKey("guest", path)); return p?.status === "captured" && !visitorAsked(p) && !p.waiting; };
+// A visitor's picture that asked for a sign-in in the page's place (asks),
+// at an address that isn't itself a way in (DOOR_PAGE): a picture taken
+// before /sign-in-2 was known for a sign-in page still says asks, and is
+// the page itself. Spec: docs/specs/2026-12-20-no-false-signin-design.md
+export const visitorAsked = (p) => p?.role === "guest" && !!p.asks && !DOOR_PAGE.test(p.path ?? "");
 // The pages that showed a visitor the same sign-in form as the page just
 // pictured, at addresses of their own: the app's door, which stands in front
 // of them all. Keys of the pictures (pictureKey), none while there is one
 export function doors(pictures, entry) {
-  if (!entry.asks || entry.role !== "guest") return [];
-  const same = [...pictures.values()].filter((p) => p.role === "guest" && p.asks && p.screen === entry.screen).map((p) => p.path);
+  // A sign-in page showing its own form is the page itself (visitorAsked)
+  if (!visitorAsked(entry)) return [];
+  const same = [...pictures.values()].filter((p) => visitorAsked(p) && p.screen === entry.screen).map((p) => p.path);
   // Home may be where the app's sign-in is: it stays a page a visitor saw
   return same.length > 1 ? same.filter((path) => path !== "/").map((path) => pictureKey("guest", path)) : [];
 }
@@ -490,7 +527,7 @@ export function doors(pictures, entry) {
 // shown was kept, which a sign-in is judged by (borrowAim): taken again
 // once, when the garden next grows. Keys of the pictures
 export const keyless = (pictures) => [...pictures].filter(([, p]) => p.role === "guest" && ["gate", "redirected"].includes(p.status) && !p.screen).map(([key]) => key);
-export const keptFrom = (pictures) => [...(pictures?.values() ?? [])].filter((p) => p.role === "guest" && stoppedAtSignin(p) && !/[:*[]/.test(p.path) && !SIGNIN_PATH.test(p.path)).map((p) => p.path).sort();
+export const keptFrom = (pictures) => [...(pictures?.values() ?? [])].filter((p) => p.role === "guest" && stoppedAtSignin(p) && !/[:*[]/.test(p.path) && !DOOR_PAGE.test(p.path)).map((p) => p.path).sort();
 
 // The journey this browser's own sign-in would go to, and the pages it is
 // judged by. With no who: the first signed-in user in the journeys' order,
@@ -523,7 +560,7 @@ export function borrowAim(graph, pictures, who = null) {
   const byDepth = (a, b) => deep(a) - deep(b) || (a < b ? -1 : 1);
   // A file that is no page (a service worker's script) judges nothing,
   // even from pictures kept before the scan knew it (F8)
-  const open = (path) => !/[:*[]/.test(path) && !SIGNIN_PATH.test(path) && !notAPage(path);
+  const open = (path) => !/[:*[]/.test(path) && !DOOR_PAGE.test(path) && !notAPage(path);
   const all = [...(pictures?.values() ?? [])];
   // Sent to a page whose own picture asks a visitor to sign in
   const sentToStop = (p) => p.role === "guest" && p.status === "redirected" && !!p.landed && !stoppedAtSignin(p) && open(p.path) && stoppedAtSignin(pictures?.get(pictureKey("guest", p.landed)));
