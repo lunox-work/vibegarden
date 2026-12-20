@@ -28,7 +28,7 @@ const READ = 3;
 export const SQL_MISSING = "The database setup changed. It couldn’t be read here.";
 
 // Many files of a version at once: path → its text, or null
-async function textsAt(repo, rev, paths) {
+export async function textsAt(repo, rev, paths) {
   const texts = await catFile(repo, paths.map((path) => `${rev}:${path}`));
   return new Map(paths.map((path) => [path, texts.get(`${rev}:${path}`) ?? null]));
 }

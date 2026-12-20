@@ -268,6 +268,23 @@ test("a change's pages are compared the likeliest first, and once one of the fir
   assert.equal(api.comparisons.pages.c.guest["/c"], "ready");
 });
 
+test("a commit that only reformats code is never opened, and leaves the list; the one before it is compared", async (t) => {
+  const { repo, entry } = await site(t, { "src/main.js": main("Old", false) }, { "src/main.js": main("New", false) });
+  // Quotes, semicolons and a comment: what a formatter changes
+  const tidied = `// the page\n${main("New", false).replace(/"/g, "'").replace(/;$/gm, "")}`;
+  const files = [{ path: "src/main.js", added: 1, removed: 1 }];
+  const [tidy, real] = onTop(repo, { ...entry, files, byPage: { "/": [] } }, [{ "src/main.js": tidied }]);
+  const graph = { roles: [{ name: "guest" }], nodes: pagesFor("guest", "/") };
+  const log = createWorkLog(), api = createVisualHistory({ repo, out: await tempFolder(t, "ahead-format", {}), history: async () => ({ changes: [tidy, real] }), log });
+  t.after(() => api.close());
+  await api.prefetch({ graph, changes: [tidy, real], role: "guest", full: true });
+  assert.deepEqual(Object.keys(api.comparisons.pages), ["c"]);
+  assert.equal(api.comparisons.pages.c.guest["/"], "ready");
+  assert.equal((api.comparisons.planned ?? []).includes(tidy.id), false);
+  // Its versions never started: only the real change's two
+  assert.equal(versionsOpened(log).length, 2);
+});
+
 test("asked again while it runs, it goes on with the new list after the version in hand", async (t) => {
   const { repo, entry } = await site(t, { "src/main.js": main("Old", false) }, { "src/main.js": main("New", false) });
   const out = await tempFolder(t, "ahead-again", {}), graph = { roles: [{ name: "guest" }], nodes: pagesFor("guest", "/", "/orders") };
