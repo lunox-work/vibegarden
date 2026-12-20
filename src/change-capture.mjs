@@ -26,6 +26,8 @@ const csp = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-
 // answer at all) shows an error or an empty state where the change may be:
 // it isn't kept, and is tried again (known issue: a page that can't show its
 // data compares as it stood)
+// And one whose app never began in the browser: its server's words alone
+export const NOT_BEGUN = "This version’s page didn’t finish starting, so it isn’t compared as it stood.";
 export const NO_DATA = "This version couldn’t load this page’s data, so it isn’t compared as it stood.";
 // Why a side didn't open. signin: signing in may open it; retry: it may open
 // on another try
@@ -67,13 +69,24 @@ const settled = (page) => page.evaluate((ENDLESS) => new Promise((done) => {
     }
   });
   watch.observe(document, { subtree: true, childList: true, attributes: true, attributeOldValue: true, characterData: true });
+  // A timer of the page's own, still to fire, may change it yet
+  const due = () => [...(window.__vibegardenDue?.values() ?? [])].some((at) => at + 50 > performance.now());
   (function look() {
     const now = performance.now();
-    if (now - last < 300 && now - began < 6000) { setTimeout(look, 50); return; }
+    if ((now - last < 300 || due()) && now - began < 6000) { setTimeout(look, 50); return; }
     watch.disconnect();
     done();
   })();
 }), ENDLESS).catch(() => {});
+
+// A page its server wrote (TanStack Start's, Next.js's) shows its words and
+// stands still before the app's own code has begun in it. What that code does
+// first (a window that opens, a sign-in asked for) isn't there yet, and was
+// taken for a change where only one side had it. React marks each element as
+// it takes it over. False where it never did
+const BEGIN_MS = 20_000;
+const WRITTEN = /\$_TSR\b|\b__next_f\b|id="__NEXT_DATA__"/;
+const begun = (page) => page.waitForFunction(() => [document.body, ...document.body.querySelectorAll("*")].slice(0, 400).some((e) => Object.keys(e).some((key) => /^__react(?:Fiber|Props)\$/.test(key))), null, { timeout: BEGIN_MS, polling: 100 }).then(() => true, () => false);
 
 // Every animation that ends brought to its end, and what the page does then
 // done: one the browser runs changes nothing in the document while it goes,
@@ -227,9 +240,24 @@ async function freeze(page, address, at, { as = null, dir = null, away = () => n
     };
     // A carousel's or a countdown's timer may or may not fire before the page
     // is frozen, so it never does
-    const { setInterval: every, setTimeout: later } = window;
+    const { setInterval: every, setTimeout: later, clearTimeout: forget } = window;
     window.setInterval = (fn, ms, ...args) => (ms >= 1000 ? 0 : every.call(window, fn, ms, ...args));
-    window.setTimeout = (fn, ms, ...args) => (ms >= 3000 ? 0 : later.call(window, fn, ms, ...args));
+    // One of the page's own that fires sooner is waited for (settled), since
+    // a welcome window it opens would be on one side and not on the other: the
+    // first from each place in its code. One set again from there is a
+    // carousel's as well
+    const due = (window.__vibegardenDue = new Map()), fired = new Set();
+    window.setTimeout = (fn, ms, ...args) => {
+      if (ms >= 3000) return 0;
+      if (!(ms >= 300) || typeof fn !== "function") return later.call(window, fn, ms, ...args);
+      const from = /[a-z]+:\/\/[^\s)]+/i.exec(String(new Error().stack).split("\n")[2] ?? "")?.[0];
+      if (!from) return later.call(window, fn, ms, ...args);
+      if (fired.has(from)) return ms >= 1000 ? 0 : later.call(window, fn, ms, ...args);
+      const id = later.call(window, function (...given) { due.delete(id); fired.add(from); return fn.apply(this, given); }, ms, ...args);
+      due.set(id, performance.now() + ms);
+      return id;
+    };
+    window.clearTimeout = (id) => { due.delete(id); forget.call(window, id); };
   }, Number.isFinite(Date.parse(at)) ? Date.parse(at) : Date.parse("2020-01-01T12:00:00Z"));
   row.phase("opening", "app");
   const target = new URL(address), within = inside && target.pathname !== "/";
@@ -240,6 +268,10 @@ async function freeze(page, address, at, { as = null, dir = null, away = () => n
   // A sign-in check in the app's code may send the browser on after it loads
   row.phase("network going quiet", "wait");
   await page.waitForLoadState("networkidle", { timeout: 4000 }).catch(() => row.note("still loading after 4 s"));
+  if (WRITTEN.test(await response.text().catch(() => ""))) {
+    row.phase("the app starting in the page", "app");
+    if (!await begun(page)) throw stop(NOT_BEGUN, { retry: true });
+  }
   row.phase("page standing still", "wait");
   await settled(page);
   if (within && new URL(page.url()).pathname !== target.pathname) {

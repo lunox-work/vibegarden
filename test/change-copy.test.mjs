@@ -144,8 +144,14 @@ createServer((req, res) => {
   try { res.end(readFileSync(req.url === "/" ? "page.txt" : "." + req.url.split("?")[0], "utf8")); } catch { res.writeHead(404); res.end(); }
 }).listen(port, "127.0.0.1");
 `;
-async function viteApp(t) {
-  const repo = await tempFolder(t, "warm", { "package.json": { scripts: { dev: "vite" } }, ".gitignore": "node_modules\n", "page.txt": "one", "src/main.js": "one", "node_modules/vite/bin/vite.js": VITE, "node_modules/.bin/vite": VITE });
+// The same, its watcher deaf: an address keeps what it first served
+const DEAF_VITE = VITE.replace("createServer((req, res) => {", `const kept = new Map();
+createServer((req, res) => {
+  const end = res.end.bind(res);
+  if (kept.has(req.url)) { end(kept.get(req.url)); return; }
+  res.end = (body) => { if (body !== undefined) kept.set(req.url, body); end(body); };`);
+async function viteApp(t, { vite = VITE, ...options } = {}) {
+  const repo = await tempFolder(t, "warm", { "package.json": { scripts: { dev: "vite" } }, ".gitignore": "node_modules\n", "page.txt": "one", "src/main.js": "one", "node_modules/vite/bin/vite.js": vite, "node_modules/.bin/vite": vite });
   await chmod(join(repo, "node_modules/.bin/vite"), 0o755);
   const git = (...args) => execFileSync("git", ["-C", repo, "-c", "user.name=T", "-c", "user.email=t@example.test", "-c", "commit.gpgsign=false", ...args], { encoding: "utf8" }).trim();
   git("init", "-q"); git("add", "."); git("commit", "-qm", "One");
@@ -156,7 +162,7 @@ async function viteApp(t) {
   };
   const out = await tempFolder(t, "warm-out", {});
   const starts = join(out, "starts.txt");
-  const warm = createWarmCopies({ repo, out, lanes: 1 });
+  const warm = createWarmCopies({ repo, out, lanes: 1, ...options });
   t.after(() => warm.close());
   const open = (version, path = "/") => withEnv({ STARTS: starts }, () => warm.with({ version, signal: new AbortController().signal }, async (url) => (await fetch(new URL(path, url))).text()));
   const started = async () => (await readFile(starts, "utf8").catch(() => "")).split("\n").filter(Boolean).length;
@@ -175,6 +181,19 @@ test("a warm copy shows one version after another from one start, each as its ow
   // Gone with the garden
   await warm.close();
   assert.deepEqual(await readdir(join(out, "worktrees")), []);
+});
+
+test("a warm copy whose dev server doesn't see the files it was switched to is started again, never shown as the version before", async (t) => {
+  const { commit, open, started, first } = await viteApp(t, { vite: DEAF_VITE, seenMs: 200 });
+  const second = await commit({ "page.txt": "two", "src/main.js": "two" }, "Two");
+  assert.equal(await open(first), "one");
+  assert.equal(await open(second), "two");
+  assert.equal(await started(), 2);
+  // A version that changes words alone, kept in a file imported as data
+  const worded = await commit({ "page.txt": "three", "src/words.json": "{}" }, "Words");
+  assert.equal(await open(worded), "three");
+  // and one with nothing the dev server serves as a module
+  assert.equal(await open(first), "one");
 });
 
 test("a warm copy starts its dev server again where a version changes what it reads as it starts", async (t) => {

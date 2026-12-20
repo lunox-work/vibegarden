@@ -139,3 +139,34 @@ test("each file of the app draws the same random numbers each time, whichever ra
   assert.deepEqual(second, first);
   assert.notEqual(first.one, first.two, "a file's numbers of its own");
 });
+
+// What a page shows once frozen, in words, its scripts answered after a wait
+async function words(t, pages, slow = {}) {
+  const server = createServer((req, res) => {
+    const path = new URL(req.url, "http://x").pathname, js = path.endsWith(".js");
+    setTimeout(() => { res.writeHead(pages[path] === undefined ? 404 : 200, { "content-type": js ? "text/javascript" : "text/html" }); res.end(pages[path] ?? ""); }, slow[path] ?? 0);
+  }).listen(0, "127.0.0.1");
+  await new Promise((done) => server.once("listening", done));
+  const browser = await launchBrowser({ installs: false });
+  t.after(async () => { await browser.close(); server.closeAllConnections(); server.close(); });
+  const version = versionAt(new URL(`http://127.0.0.1:${server.address().port}/`), "/nowhere");
+  const side = await capture(browser, version, { address: "/", at: "2026-01-01T00:00:00Z", role: "guest", journeys: [] });
+  return side.reason ?? side.html.replace(/<style[\s\S]*?<\/style>/g, "").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
+}
+
+test("a page its server wrote is frozen once the app has begun in it, however slow its code comes", async (t) => {
+  const page = '<!doctype html><html><head><title>App</title></head><body><h1 id="t">Replay tour</h1><script>self.$_TSR={}</script><script type="module">import("/late.js")</script></body></html>';
+  const late = 'document.body["__reactFiber$x"] = {}; document.getElementById("t").textContent = "Welcome";';
+  // Past the four seconds the network is given to go quiet
+  const said = await words(t, { "/": page, "/late.js": late }, { "/late.js": 5500 });
+  assert.match(said, /Welcome/);
+  assert.doesNotMatch(said, /Replay tour/);
+});
+
+test("a window the page opens after a moment is on every side, and what a timer turns over and over isn't", async (t) => {
+  const script = `setTimeout(() => { document.getElementById("w").textContent = "First order 10% off"; }, 1500);
+let n = 1; function next() { document.getElementById("c").textContent = "slide " + n++; setTimeout(next, 1200); } next();`;
+  const said = await words(t, { "/": '<!doctype html><html><head><title>App</title></head><body><h1>Shop</h1><p id="w"></p><p id="c"></p><script src="/app.js"></script></body></html>', "/app.js": script });
+  assert.match(said, /First order 10% off/);
+  assert.match(said, /slide 2/, "the carousel's first turn, and no more");
+});
