@@ -1,7 +1,8 @@
-import { createHash, randomUUID } from "node:crypto";
+import { createHash } from "node:crypto";
 import { watchFile, unwatchFile } from "node:fs";
-import { mkdir, readFile, realpath, rename, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile, realpath } from "node:fs/promises";
 import { dirname, join } from "node:path";
+import { writeWhole } from "../util.mjs";
 
 export async function trafficPath(out, repo, app) {
   const key = createHash("sha256").update(JSON.stringify([await realpath(repo), app ?? ""])).digest("hex").slice(0, 20);
@@ -10,13 +11,7 @@ export async function trafficPath(out, repo, app) {
 
 export async function publishTrafficFile(file, content) {
   await mkdir(dirname(file), { recursive: true });
-  const temporary = `${file}.${randomUUID()}.tmp`;
-  try {
-    await writeFile(temporary, content, { mode: 0o600, flag: "wx" });
-    await rename(temporary, file);
-  } finally {
-    await rm(temporary, { force: true });
-  }
+  await writeWhole(file, content, { mode: 0o600, flag: "wx" });
 }
 
 export function watchTraffic(file, show) {

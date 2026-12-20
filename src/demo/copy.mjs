@@ -32,7 +32,7 @@ import { cp, mkdir, mkdtemp, readFile, readdir, realpath, rm, symlink } from "no
 import { basename, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { keptProcess } from "../kept-process.mjs";
-import { freePort, nextLikeSixteen } from "../util.mjs";
+import { alive, firstLine, freePort, nextLikeSixteen } from "../util.mjs";
 import { DEMO_EMAIL, DEMO_ID, DEMO_NAME, demoWho } from "./account.mjs";
 import { databaseOf, databaseWords, makeDatabase } from "./database.mjs";
 import { ironSeal, readSealed, sessionPayload } from "./sealed.mjs";
@@ -299,7 +299,7 @@ export async function furnish({ dir, home, url, framework, ctx, sources, demo, j
     try {
       database = await makeDatabase({ dir, home, ctx, sources, shapes: demo.shapes, journeys, env: own, secret: DEMO_SECRET, found: await databaseOf(ctx), copy: true });
       if (database) Object.assign(own, database.env);
-    } catch (error) { noDatabase = String(error?.message ?? error).split("\n")[0]; }
+    } catch (error) { noDatabase = firstLine(error); }
     const cookiesFor = (who) => {
       // In its own database each user is a person of their own
       const me = database?.people.get(who.journey), row = database?.cookie(who);
@@ -401,7 +401,6 @@ const clerkIssuer = (shown) => { const key = Object.entries(shown).find(([k]) =>
 
 // Copies a garden that ended before it could tidy left behind
 export async function sweepDemoCopies(out) {
-  const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (error) { return error.code === "EPERM"; } };
   for (const name of await readdir(join(out, "demo")).catch(() => [])) {
     const pid = Number(/^copy-(\d+)-/.exec(name)?.[1]);
     if (pid && !alive(pid)) await rm(join(out, "demo", name), { recursive: true, force: true }).catch(() => {});

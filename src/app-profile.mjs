@@ -20,6 +20,7 @@
 import { readFile, readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { TEST_FILE } from "./source-files.mjs";
+import { lineAt } from "./util.mjs";
 
 const first = (...pairs) => pairs.map(([name, deps]) => ({ name, deps: [deps].flat() }));
 // name → the packages that mean it; "x/" stands for every package under a scope
@@ -38,7 +39,6 @@ const CODE = /\.(?:[cm]?[jt]sx?|svelte|vue|astro)$/;
 const named = (spec, dep) => (dep.endsWith("/") ? spec.startsWith(dep) : spec === dep || spec.startsWith(`${dep}/`));
 // A dependency a package.json names: firebase/auth is in firebase
 const listed = (deps, dep) => deps.some((d) => (dep.endsWith("/") ? d.startsWith(dep) : d === dep || (!dep.startsWith("@") && dep.startsWith(`${d}/`))));
-const lineAt = (text, i) => text.slice(0, i).split("\n").length;
 const readPackage = (dir) => readFile(join(dir, "package.json"), "utf8").then(JSON.parse, () => null);
 const depsOf = (pkg) => Object.keys({ ...pkg?.dependencies, ...pkg?.devDependencies });
 const major = (range) => /(\d+)/.exec(String(range ?? ""))?.[1] ?? null;

@@ -3,7 +3,7 @@
 // /vibegarden is the garden; every other request, HMR websockets included,
 // goes through to the app, its pages with the bubble's script line added
 // (inject.mjs). Nothing is added to the repository.
-import { readFile, realpath, stat } from "node:fs/promises";
+import { readFile, realpath } from "node:fs/promises";
 import { createServer, request as httpRequest } from "node:http";
 import { connect } from "node:net";
 import { forwardUpgrade, passOn, tiedTo } from "./forward.mjs";
@@ -12,6 +12,7 @@ import { listeners } from "./listeners.mjs";
 import { appLocation, BASE, createHost, gardenId, isLoopbackAddress, isLoopbackHost } from "./core.mjs";
 import { outFor, VITE_CONFIGS } from "../suite-paths.mjs";
 import { injectBubble } from "./inject.mjs";
+import { exists } from "../util.mjs";
 
 const USUAL_PORTS = [5173, 3000, 4321, 8080, 8000, 5174];
 const HEALTH_MS = 2000;
@@ -177,7 +178,7 @@ export function originOf(port, own, servers) {
 // `opts.servers` stands in for `listeners()` in tests (null: unknown)
 export async function runningApp(dir = process.cwd(), opts = {}) {
   const named = await configuredPort(dir);
-  if (!named && !(await stat(join(dir, "package.json")).then(() => true, () => false))) return null;
+  if (!named && !(await exists(join(dir, "package.json")))) return null;
   const servers = "servers" in opts ? opts.servers : await listeners();
   const home = await realpath(resolve(dir)).catch(() => resolve(dir));
   const own = (servers ?? []).filter((s) => s.cwd && within(s.cwd, home) && s.pid !== process.pid && !isGarden(s.command));

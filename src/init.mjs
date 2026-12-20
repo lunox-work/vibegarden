@@ -28,7 +28,7 @@ import { lastLines, runQuietly, stillInstalling, whyStopped } from "./optional.m
 import ts from "typescript";
 import { findApp } from "./routes/detect.mjs";
 import { LOCKFILES, VITE_CONFIGS, appLocation } from "./suite-paths.mjs";
-import { exists } from "./util.mjs";
+import { exists, firstLine } from "./util.mjs";
 
 const INIT_USAGE = "vibegarden init [<app folder>] [--preview] [--no-open]";
 const IMPORT_LINE = 'import vibegarden from "vibegarden/vite";';
@@ -495,7 +495,7 @@ async function openApp(url) {
   return true;
 }
 const firstSentence = (error) => {
-  const text = String(error?.message ?? error).split("\n")[0].trim();
+  const text = firstLine(error).trim();
   return /[.!?]$/.test(text) ? text : `${text}.`;
 };
 

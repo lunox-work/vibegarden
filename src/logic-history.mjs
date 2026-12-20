@@ -10,6 +10,7 @@ import { logicExamples, matchesLogic } from "./logic-config.mjs";
 import { logicKey, logicStore } from "./logic-store.mjs";
 import { stableJson } from "./archive.mjs";
 import { NO_LOG, NO_ROW, changeName } from "./work-log.mjs";
+import { firstLine } from "./util.mjs";
 
 const exec = promisify(execFile);
 const worker = fileURLToPath(new URL("./logic-worker.mjs", import.meta.url));
@@ -163,7 +164,7 @@ export function createLogicHistory({ repo, out, context, history, log = NO_LOG, 
       const reason = [NO_FILES, NO_APP_FOLDER, "A saved file is missing.", "A saved file could not be verified.", "A saved file could not be restored.", "A saved file points outside its original folder."].includes(error.message)
         ? error.message : "This version couldn't be prepared for the example.";
       // The page is told it couldn't be prepared; the Dev panel, why
-      if (!signal.aborted && reason !== error.message) row.done(`${reason} ${String(error?.message ?? error).split("\n")[0]}`, "warn");
+      if (!signal.aborted && reason !== error.message) row.done(`${reason} ${firstLine(error)}`, "warn");
       return rest(signal.aborted ? "The comparison stopped before checking this example." : reason);
     }
     return results;
@@ -302,7 +303,7 @@ export function createLogicHistory({ repo, out, context, history, log = NO_LOG, 
             row.done(signal.aborted ? "stopped" : [changeName(entry), countsOf(said)].filter(Boolean).join(" · "), missed ? "warn" : null);
             log.count("comparisons made");
           }
-        } catch (error) { row.done(`${changeName(entry)} · ${String(error?.message ?? error).split("\n")[0]}`, "warn"); throw error; }
+        } catch (error) { row.done(`${changeName(entry)} · ${firstLine(error)}`, "warn"); throw error; }
         // An unavailable one isn't kept on disk: not tried again by itself
         if (signal.aborted) return;
         tried.set(key, said.counts.changed ? "changed" : said.counts.unavailable ? "unavailable" : "same");
@@ -321,7 +322,7 @@ export function createLogicHistory({ repo, out, context, history, log = NO_LOG, 
       while (again && !closed && !clearing) {
         again = false;
         background = new AbortController();
-        await build(background.signal).catch((error) => { if (!background.signal.aborted) log.say(`Stopped: ${String(error?.message ?? error).split("\n")[0]}`); });
+        await build(background.signal).catch((error) => { if (!background.signal.aborted) log.say(`Stopped: ${firstLine(error)}`); });
       }
     })().finally(() => { indexing = background = null; push(); });
     return indexing;
@@ -372,7 +373,7 @@ export function createLogicHistory({ repo, out, context, history, log = NO_LOG, 
       const row = log.row(`${{ compare: "opened", replay: "run again", timeline: "its history", keep: "kept as expected" }[action]} · ${scenario.title}`, { detail: changeName(entry) });
       const promise = job.promise = run({ action, entry, scenario, app, example, side, entries, signal, row, onPart: (part) => { job.last = part; for (const tell of job.tell) tell(part); } }).then(
         (body) => { row.done([changeName(entry), countsOf(body), body.reason].filter(Boolean).join(" · "), body.reason || body.counts?.unavailable ? "warn" : null); return { status: 200, body }; },
-        (error) => { row.done(signal.aborted ? "stopped: it took too long, or the garden was cleared" : String(error?.message ?? error).split("\n")[0], "warn"); return { status: 500, body: { reason: "Vibegarden couldn't finish the behaviour comparison." } }; },
+        (error) => { row.done(signal.aborted ? "stopped: it took too long, or the garden was cleared" : firstLine(error), "warn"); return { status: 500, body: { reason: "Vibegarden couldn't finish the behaviour comparison." } }; },
       ).finally(() => { active.delete(key); next(); });
       return promise;
     },

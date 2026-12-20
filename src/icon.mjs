@@ -10,9 +10,10 @@
 // beside it. One over MAX_BYTES, or outside the app's folder, is passed
 // over. None found, the tag shows a tree.
 import { createHash } from "node:crypto";
-import { mkdir, readFile, readdir, rename, stat, unlink, writeFile } from "node:fs/promises";
+import { mkdir, readFile, readdir, stat, unlink } from "node:fs/promises";
 import { dirname, extname, join, resolve, sep } from "node:path";
 import { nextMetadata, readPages, tagsOf, uncommented } from "./app-head.mjs";
+import { writeWhole } from "./util.mjs";
 
 const INLINE_BYTES = 40 * 1024, MAX_BYTES = 2 * 1024 * 1024;
 const TYPES = { ".svg": "image/svg+xml", ".png": "image/png", ".ico": "image/x-icon", ".webp": "image/webp", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif" };
@@ -119,9 +120,7 @@ async function copy(bytes, ext, out) {
   const name = `icon-${createHash("sha256").update(bytes).digest("hex").slice(0, 12)}${ext}`, file = join(out, "shots", name);
   if (!(await stat(file).then((s) => s.size === bytes.length, () => false))) {
     await mkdir(dirname(file), { recursive: true });
-    const tmp = `${file}.${process.pid}.tmp`;
-    await writeFile(tmp, bytes);
-    await rename(tmp, file);
+    await writeWhole(file, bytes);
   }
   return `shots/${name}`;
 }

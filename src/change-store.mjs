@@ -2,10 +2,11 @@
 // opens at once and nothing is taken twice. Every file is named for what it
 // holds. Spec: docs/specs/2026-12-16-history-index-design.md
 import { createHash } from "node:crypto";
-import { chmod, mkdir, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readFile, readdir, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { gunzip, gzip } from "node:zlib";
+import { writeWhole } from "./util.mjs";
 
 // Raised when a page is frozen or compared in another way: older entries go
 const VERSION = 10;
@@ -24,10 +25,8 @@ export function createStore(dir) {
   const unfiled = (key) => { pages.get(entries.get(key)?.page)?.delete(key); entries.delete(key); };
   const at = (folder, name) => join(dir, folder, name);
   async function put(folder, name, bytes) {
-    const file = at(folder, name), tmp = `${file}.${process.pid}.${Math.random().toString(36).slice(2)}.tmp`;
     await mkdir(join(dir, folder), { recursive: true, mode: 0o700 });
-    await writeFile(tmp, bytes, { mode: 0o600 });
-    await rename(tmp, file);
+    await writeWhole(at(folder, name), bytes, { mode: 0o600 });
   }
   const names = (folder) => readdir(join(dir, folder)).catch(() => []);
   async function readAll(folder) {

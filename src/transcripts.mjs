@@ -20,7 +20,7 @@ import { readdir, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { delimiter, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { createInterface } from "node:readline";
-import { physicalPath } from "./util.mjs";
+import { exists, physicalPath } from "./util.mjs";
 
 const MAX_LINE = 8 * 1024 * 1024, MAX_COMMAND = 4000;
 const sortKeys = (o) => Object.fromEntries(Object.entries(o).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
@@ -131,7 +131,7 @@ function belongsTo(roots, cache) {
     let ok = !!root;
     if (ok) {
       for (let dir = cwd; dir !== root && inside(root, dir); dir = resolve(dir, "..")) {
-        if (await stat(join(dir, ".git")).then(() => true, () => false)) { ok = false; break; }
+        if (await exists(join(dir, ".git"))) { ok = false; break; }
       }
     }
     cache.set(cwd, ok);

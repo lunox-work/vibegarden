@@ -3,12 +3,11 @@
 // organisations, and Convex over its socket. As everywhere, a question about
 // the person is answered from the app's own shapes and anything else is
 // empty; nothing is sent on with the made-up account.
-import { DEMO_EMAIL, DEMO_ID, DEMO_NAME, FUNCTION, bossLike, demoId, demoPerson, demoRow, demoToken, filledIn, isDemo, rowType } from "./account.mjs";
+import { bossLike, DEMO_EMAIL, DEMO_ID, DEMO_NAME, demoId, demoPerson, demoRow, demoToken, filledIn, FUNCTION, isDemo, plain, rowType } from "./account.mjs";
 import { thing } from "./reads.mjs";
 import { snake } from "./shapes.mjs";
 
 const PAST = "2026-01-01T00:00:00.000Z", FUTURE = "2099-01-01T00:00:00.000Z";
-const plain = (value) => JSON.parse(JSON.stringify(value, (_, v) => (v === FUNCTION ? undefined : v)) ?? "null");
 const ok = (body) => ({ status: 200, body: plain(body) });
 const PEOPLE = /^(?:users?|profiles?|accounts?|members?|customers?|user_profiles?)$/i;
 // A record of a collection that is this person's, or is theirs by what it

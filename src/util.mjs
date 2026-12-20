@@ -1,6 +1,6 @@
 // Small helpers shared by the CLI and its modules
-import { createHash } from "node:crypto";
-import { realpath, stat } from "node:fs/promises";
+import { createHash, randomUUID } from "node:crypto";
+import { realpath, rename, rm, stat, writeFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { createServer } from "node:net";
 
@@ -61,3 +61,31 @@ export const timeOf = (iso) => { const t = Date.parse(iso ?? ""); return Number.
 
 // "a, b, c and 2 more"
 export const listed = (items) => `${items.slice(0, 3).join(", ")}${items.length > 3 ? ` and ${items.length - 3} more` : ""}`;
+
+// A file written whole: under a name of its own first, then renamed, so a
+// reader finds the old file or the new one and never half of one. The name
+// is this process's and random, so two writes at once never share it.
+// options go to writeFile (a mode, a flag); the folder must be there
+export async function writeWhole(path, data, options) {
+  const tmp = `${path}.${process.pid}.${randomUUID()}.tmp`;
+  try {
+    await writeFile(tmp, data, options);
+    await rename(tmp, path);
+  } catch (error) {
+    await rm(tmp, { force: true }).catch(() => {});
+    throw error;
+  }
+}
+
+// Strings in code-unit order, the same in every locale
+export const byText = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
+// A plain object: not null, not an array
+export const isObj = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
+// The line, from 1, that a text's index i is on
+export const lineAt = (text, i) => text.slice(0, i).split("\n").length;
+// Words with their first letter a capital
+export const capital = (words) => words.slice(0, 1).toUpperCase() + words.slice(1);
+// Every run of white space one space, none at either end
+export const squash = (text) => text.replace(/\s+/g, " ").trim();
+// A string to match as it is inside a regular expression
+export const escapeRegExp = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");

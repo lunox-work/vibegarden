@@ -23,7 +23,7 @@
 // does (dropRenewals in src/guard.mjs).
 // Spec: docs/specs/2026-12-13-sign-in-tape-design.md
 import { createHash } from "node:crypto";
-import { chmod, mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { optionalImport } from "./optional.mjs";
 import { roleLabel, roleUser } from "./journeys.mjs";
@@ -31,7 +31,7 @@ import { SESSION_WAIT_MS, STOPPED, look, snapshot, stillWaiting, stoppedOn } fro
 import { appPath, pageHref } from "./app-base.mjs";
 import { SESSION_DB_WORDS, SESSION_PATHS, elsewhere, looksLikeSession, readSessionDbs, sessionNamed } from "./signin-words.mjs";
 import { MAX_SESSION, MAX_SESSION_KEYS, MAX_SESSION_VALUE, SESSION_MARK, holdSessionStorage, readSessionStorage, withSessionStorage } from "./session-storage.mjs";
-import { firstLine } from "./util.mjs";
+import { exists, firstLine, writeWhole } from "./util.mjs";
 import { sameUnderLocale } from "./locale.mjs";
 import { DUE_MS, copyEnds, withoutRefresh } from "./no-refresh.mjs";
 import { dropRenewals, guardOf, guardWrites } from "./guard.mjs";
@@ -141,10 +141,9 @@ export async function savedPrint(repo, who, app) {
 // Written whole, 0600, through a temporary file, with its mark beside it
 export async function saveBorrowed(repo, who, state) {
   if (!NAME.test(who) || who === "guest") throw new Error(`${who} can't name a sign-in`);
-  const dir = sessionsDir(repo), file = join(dir, `${who}.json`), tmp = `${file}.${process.pid}.tmp`;
+  const dir = sessionsDir(repo), file = join(dir, `${who}.json`);
   await mkdir(dir, { recursive: true, mode: 0o700 });
-  await writeFile(tmp, JSON.stringify(state, null, 2), { mode: 0o600 });
-  await rename(tmp, file);
+  await writeWhole(file, JSON.stringify(state, null, 2), { mode: 0o600 });
   await rm(join(dir, `${who}${SINCE}`), { force: true });
   await rm(join(dir, `${who}${DEV}`), { force: true });
   await writeFile(join(dir, `${who}${BORROWED}`), `${new Date().toISOString()}\n`, { mode: 0o600 });
@@ -154,7 +153,7 @@ export async function saveBorrowed(repo, who, state) {
 export async function dropBorrowed(repo, who) {
   if (!NAME.test(who)) return false;
   const dir = sessionsDir(repo), mark = join(dir, `${who}${BORROWED}`);
-  if (!(await stat(mark).then(() => true, () => false))) return false;
+  if (!(await exists(mark))) return false;
   await rm(join(dir, `${who}.json`), { force: true });
   await rm(mark, { force: true });
   return true;
@@ -206,7 +205,7 @@ export async function setBrowserIs(repo, who) {
   await writeFile(file, `${who}\n`, { mode: 0o600 });
 }
 // "Don't use it": the garden takes no sign-in from the browser for this app
-export const borrowOff = (repo) => stat(join(sessionsDir(repo), NO_BORROW)).then(() => true, () => false);
+export const borrowOff = (repo) => exists(join(sessionsDir(repo), NO_BORROW));
 export async function setBorrowOff(repo, off) {
   const dir = sessionsDir(repo), file = join(dir, NO_BORROW);
   if (!off) { await rm(file, { force: true }); return; }
@@ -302,9 +301,7 @@ export async function updateSaved(repo, name, origin, entries, cookies = []) {
     else if (at >= 0) storage[at].value = String(value);
     else storage.push({ name: String(key), value: String(value) });
   }
-  const tmp = `${file}.${process.pid}.tmp`;
-  await writeFile(tmp, JSON.stringify(state, null, 2), { mode: 0o600 });
-  await rename(tmp, file);
+  await writeWhole(file, JSON.stringify(state, null, 2), { mode: 0o600 });
   return true;
 }
 

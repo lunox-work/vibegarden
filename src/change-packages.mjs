@@ -15,6 +15,7 @@ import { digest } from "./change-store.mjs";
 import { onPath, packageManager } from "./init.mjs";
 import { keptProcess } from "./kept-process.mjs";
 import { LOCKFILES } from "./suite-paths.mjs";
+import { writeWhole } from "./util.mjs";
 
 // pnpm's sets take their files from its store as clones or links, so a
 // dozen take little more room than one; those of other managers are copies
@@ -273,10 +274,8 @@ export function createPackages(out, { has = onPath, start = keptProcess } = {}) 
   const remember = (key, error, at) => (saving = saving.then(async () => {
     // Another garden with the same output folder may have written since
     const all = { ...Object.fromEntries(await kept()), [key]: { reason: error.message, at, ...(error.why.detail ? { detail: error.why.detail } : {}) } };
-    const part = `${known}.${process.pid}.tmp`;
     await mkdir(dirname(known), { recursive: true });
-    await writeFile(part, JSON.stringify(all), { mode: 0o600 });
-    await rename(part, known);
+    await writeWhole(known, JSON.stringify(all), { mode: 0o600 });
   }).catch(() => {}));
 
   // One garden at a time installs, takes up or removes a set: whoever made

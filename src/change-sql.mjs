@@ -8,6 +8,7 @@
 // src/change-code.mjs.
 // Spec: docs/specs/2026-12-18-sql-changes-design.md
 import { checkLimit, policyWords, tableName } from "./sql-words.mjs";
+import { squash } from "./util.mjs";
 
 // The folders read, relative to the app. Only Supabase's are tied to pages
 export const MIGRATIONS = [/^supabase\/migrations\/[^/]+\.sql$/, /^prisma\/migrations\/.+\/migration\.sql$/, /^drizzle\/[^/]+\.sql$/];
@@ -24,7 +25,6 @@ const svals = (list) => (list ?? []).map((n) => n.String?.sval);
 const last = (list) => svals(list).at(-1);
 const constOf = (node) => (node?.TypeCast ? constOf(node.TypeCast.arg) : node?.A_Const ?? null);
 const valueOf = (c) => (c?.sval ? c.sval.sval : c?.boolval ? !!c.boolval.boolval : c?.ival ? c.ival.ival ?? 0 : undefined);
-const folded = (text) => text.replace(/\s+/g, " ").trim();
 const codeOf = ({ file, s }) => ({ file, line: s.line, text: s.text });
 const cmdsOf = (st) => (st.cmds ?? []).map((c) => c.AlterTableCmd);
 const relOf = (st) => st.relation?.relname ?? st.table?.relname;
@@ -240,7 +240,7 @@ export function sqlLines({ added, older }) {
       case "CreateFunctionStmt": {
         const name = last(st.funcname), on = `function:${name}`;
         const was = takeDrop("function", (d) => d.name === name)?.def ?? functionAt(history, at, name);
-        if (was && folded(was.item.s.text) === folded(item.s.text)) return;
+        if (was && squash(was.item.s.text) === squash(item.s.text)) return;
         out.push(line(item, `Function ${name}: ${was ? "changed" : "new"}`, { was: was?.item, plain: false, on }));
         return;
       }

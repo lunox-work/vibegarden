@@ -9,6 +9,7 @@
 // are left out: a wrong before and after is worse than none.
 // Spec: docs/specs/2026-12-16-named-changes-design.md
 import ts from "typescript";
+import { capital, squash } from "./util.mjs";
 
 const K = ts.SyntaxKind;
 const ORDERED = new Map([[K.GreaterThanToken, ">"], [K.GreaterThanEqualsToken, ">="], [K.LessThanToken, "<"], [K.LessThanEqualsToken, "<="]]);
@@ -23,8 +24,6 @@ const GOES = { navigate: 1, redirect: 1, permanentRedirect: 1, goto: 1, navigate
 
 // maxUploadSize, MAX_UPLOAD_SIZE → "max upload size"
 const wordsOf = (name) => name.replace(/([a-z\d])([A-Z])/g, "$1 $2").replace(/([A-Z]+)([A-Z][a-z])/g, "$1 $2").replace(/[_\-.[\]$]+/g, " ").replace(/\s+/g, " ").trim().toLowerCase();
-const capital = (words) => words.slice(0, 1).toUpperCase() + words.slice(1);
-const squash = (text) => text.replace(/\s+/g, " ").trim();
 
 // ---- Values written out ----
 const bare = (node) => { while (node && (ts.isParenthesizedExpression(node) || ts.isAsExpression(node) || ts.isNonNullExpression(node) || ts.isSatisfiesExpression?.(node))) node = node.expression; return node; };

@@ -4,6 +4,7 @@ import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from
 import { stat, statfs } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
+import { exists } from "./util.mjs";
 
 // Where the saved sign-ins are kept (src/signin.mjs). The dot keeps it apart
 // from output folders, which are ~/.vibegarden/<name>
@@ -110,7 +111,7 @@ export const LOCKFILES = [["pnpm-lock.yaml", "pnpm"], ["yarn.lock", "yarn"], ["b
 export async function appLocation(dir) {
   const app = resolve(dir);
   for (let at = app; ; at = dirname(at)) {
-    if (await stat(join(at, ".git")).then(() => true, () => false)) return { repo: at, app: relative(at, app) || null };
+    if (await exists(join(at, ".git"))) return { repo: at, app: relative(at, app) || null };
     if (dirname(at) === at) return { repo: app, app: null };
   }
 }

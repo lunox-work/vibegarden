@@ -54,6 +54,7 @@ import { createStore, digest } from "./change-store.mjs";
 import { areaOf, journeyOrder, roleUser } from "./journeys.mjs";
 import { everyView, pageIn, pageNodes } from "./pages.mjs";
 import { NO_LOG, changeName } from "./work-log.mjs";
+import { firstLine } from "./util.mjs";
 
 const TABS = 4, MAX_ASKED = 40, FRONTS = 2;
 // How many of the newest changes are compared before anybody opens them, in
@@ -749,7 +750,7 @@ export function createVisualHistory({ copiesAhead = () => null, history, soFar =
       item.parts = [jobs.slice(0, first), jobs.slice(first)];
     } catch (error) {
       if (signal.aborted) throw error;
-      item.outcome = { state: "failed", why: String(error?.message ?? error).split("\n")[0] };
+      item.outcome = { state: "failed", why: firstLine(error) };
       log.say(`${changeName(entry) || "A change"} couldn’t be compared: ${item.outcome.why}`);
     }
     return item;
@@ -801,7 +802,7 @@ export function createVisualHistory({ copiesAhead = () => null, history, soFar =
       remember(job, sides);
       note(job, sides);
       say();
-    })().catch((error) => { if (!signal.aborted) log.say(`A page couldn’t be outlined: ${String(error?.message ?? error).split("\n")[0]}`); })
+    })().catch((error) => { if (!signal.aborted) log.say(`A page couldn’t be outlined: ${firstLine(error)}`); })
       .finally(() => { run.outlining.delete(work); item.settling.delete(job); item.open.delete(job); afterNote(item, run); });
     run.outlining.add(work);
   }
@@ -827,7 +828,7 @@ export function createVisualHistory({ copiesAhead = () => null, history, soFar =
     } catch (error) {
       if (signal.aborted) throw error;
       if (own.signal.aborted) return "late";
-      return { failed: String(error?.message ?? error).split("\n")[0] };
+      return { failed: firstLine(error) };
     } finally { clearTimeout(timer); release?.(); }
   }
   // Asked again with another list, stopped, or the journey's pictures are
@@ -1205,7 +1206,7 @@ export function createVisualHistory({ copiesAhead = () => null, history, soFar =
         if (!answering.size && !mayRetry()) await clearPrepared(out);
         await unlock();
       }
-    })().catch((error) => { if (!signal.aborted) log.say(`Stopped: ${String(error?.message ?? error).split("\n")[0]}`); }).finally(() => {
+    })().catch((error) => { if (!signal.aborted) log.say(`Stopped: ${firstLine(error)}`); }).finally(() => {
       // One asked for as this ended
       const next = wanted;
       [fetching, wanted] = [null, null];

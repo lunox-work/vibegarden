@@ -7,6 +7,7 @@ import { lineOf, literalText as text } from "./files.mjs";
 import { cleanRoutePath, joinPath } from "./paths.mjs";
 import { resolveImport } from "./imports.mjs";
 import { GENERATED, SOURCE } from "../source-files.mjs";
+import { escapeRegExp } from "../util.mjs";
 
 const TEST_FILE = /\.(?:test|spec|stories|e2e|cy)\.[cm]?[jt]sx?$|(?:^|\/)(?:__tests__|__mocks__|e2e|cypress|tests?)\//;
 const sources = (files) => files.filter((f) => SOURCE.test(f) && !TEST_FILE.test(f) && !GENERATED.test(f) && !f.endsWith(".d.ts"));
@@ -190,7 +191,6 @@ function mayHandOn(content) {
   return false;
 }
 const isExported = (st) => !!st.modifiers?.some((m) => m.kind === ts.SyntaxKind.ExportKeyword);
-const escapedName = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const SHOWS = ["element", "Component", "component"];
 const prop = (obj, name) => obj.properties.find((p) => (ts.isPropertyAssignment(p) || ts.isShorthandPropertyAssignment(p) || ts.isMethodDeclaration(p)) && p.name?.getText() === name);
 // A layout with no path of its own: { Component: Shell, children: [ … ] }
@@ -438,7 +438,7 @@ export const routerCode = {
     // An import of a file ends in its name: "./pages/Home", "@/pages/Home.tsx", "./pages" for pages/index
     const importing = new Map();
     const importsFile = (content, name) => {
-      if (!importing.has(name)) importing.set(name, new RegExp(`(?:^|[/"'\`])${escapedName(name)}(?:/index)?(?:\\.[cm]?[jt]sx?)?["'\`]`, "m"));
+      if (!importing.has(name)) importing.set(name, new RegExp(`(?:^|[/"'\`])${escapeRegExp(name)}(?:/index)?(?:\\.[cm]?[jt]sx?)?["'\`]`, "m"));
       return importing.get(name).test(content);
     };
     const calledAs = new Map();

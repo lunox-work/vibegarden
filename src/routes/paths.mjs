@@ -1,4 +1,5 @@
 // Route paths in one spelling: "/a/:id", a catch-all as ":rest*"
+import { escapeRegExp } from "../util.mjs";
 
 // A folder or file name in bracket style (Next.js, SvelteKit, Nuxt, Astro):
 // [id] and [[id]] are :id, [...rest] and [[...rest]] are :rest*. SvelteKit
@@ -27,16 +28,15 @@ export function segmentShape(part) {
   const kind = paramIn(part);
   return kind === "rest" ? ":*" : kind === "all" ? ":" : kind === "part" ? part.replace(INSIDE, ":") : part;
 }
-const escaped = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 // A regex source for the text one segment matches
 export function segmentPattern(part) {
   const kind = paramIn(part);
   if (kind === "rest") return ".+";
   if (kind === "all") return "[^/]+";
-  if (kind !== "part") return escaped(part);
+  if (kind !== "part") return escapeRegExp(part);
   let at = 0, out = "";
-  for (const m of part.matchAll(INSIDE)) { out += `${escaped(part.slice(at, m.index))}[^/]+`; at = m.index + m[0].length; }
-  return out + escaped(part.slice(at));
+  for (const m of part.matchAll(INSIDE)) { out += `${escapeRegExp(part.slice(at, m.index))}[^/]+`; at = m.index + m[0].length; }
+  return out + escapeRegExp(part.slice(at));
 }
 // Whether a path has a parameter anywhere in it
 export const isPattern = (path) => path.split("/").some((part) => paramIn(part));

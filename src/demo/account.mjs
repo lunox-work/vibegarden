@@ -264,6 +264,8 @@ export function demoValue(name, type, who, shapes, depth = 0) {
 // FUNCTION marks a key that holds one: the hook's stand-in makes it one
 // that does nothing; anything sent as JSON leaves it out
 export const FUNCTION = Symbol.for("vibegarden:function");
+// A value as JSON keeps it, with what stands for a function left out
+export const plain = (value) => JSON.parse(JSON.stringify(value, (_, v) => (v === FUNCTION ? undefined : v)) ?? "null");
 export function demoKeys(keys, who, shapes, depth = 0) {
   const out = {};
   for (const [name, type] of Object.entries(keys)) {
