@@ -147,7 +147,7 @@ export function followSaved(log, { busy = () => false } = {}) {
   const follow = (graph, pictures) => {
     for (const role of graph?.roles ?? []) {
       if (role.kind === "context" || role.name === "guest") continue;
-      if (role.demo && ["ready", "stuck", "copy"].includes(role.demo.state) && !busy()) sayDemo(role, pictures);
+      if (role.demo && ["ready", "stuck", "copy", "none"].includes(role.demo.state) && !busy()) sayDemo(role, pictures);
       // Already said: nothing to look through (pictures only grow until a reset clears this)
       if (!role.signin || said.get(role.name) === role.signin) continue;
       const mine = role.signin === "none" || role.signin === "visitor" ? [] : [...pictures.values()].filter((p) => p.role === role.name && p.status !== "sketch");
@@ -184,12 +184,14 @@ export function followSaved(log, { busy = () => false } = {}) {
     for (const p of made.filter((p) => p.screenshot)) { const way = p.copy ? "copy" : p.way ?? "demo"; by.set(way, [...(by.get(way) ?? []), p]); }
     for (const [way, pages] of by) log.note(role.name, way, "demo", `opened ${pages.length} of ${of} pages`, null, pages.map((p) => ({ path: p.path, why: null })));
     const not = made.filter((p) => !p.screenshot);
-    if (!by.size) log.note(role.name, "demo", "no", state === "copy" ? "the app's server kept it out: needs a private copy of the app" : `opened none of ${of} pages`, role.demo.why ?? null, not.map((p) => ({ path: p.path, why: p.reason ?? null })));
+    if (!by.size) log.note(role.name, "demo", "no", state === "none" ? NOTHING_TO_TRY : state === "copy" ? "the app's server kept it out: needs a private copy of the app" : `opened none of ${of} pages`, role.demo.why ?? null, not.map((p) => ({ path: p.path, why: p.reason ?? null })));
   };
   follow.clear = () => { said.clear(); demos.clear(); };
   return follow;
 }
 
+// A demo login with no page to try it on (role.demo "none")
+export const NOTHING_TO_TRY = "nothing to try it on";
 // The ways a demo login opens a page (waysOf in src/demo/open.mjs), said
 const OPENED_BY = { answers: "answering what the page asks", server: "the app's own server answering for them", inside: "moving on from Home", hook: "its sign-in hook answered", soft: "filling in what was missing", declared: "only what its types declare", fuller: "filling in everything", copy: "a private copy of the app" };
 const openedBy = (opened) => {
@@ -237,6 +239,7 @@ export function signinReport({ graph, pictures = new Map(), log = null, plan = n
           : demo.state === "trying" ? { state: null, outcome: made.length ? `trying: opened ${drew.length} of ${made.length} pages so far` : "waiting for the app and its pictures", why: server }
           : demo.state === "making" ? { state: null, outcome: "a private copy of the app is running to make it", why: server }
           : demo.state === "copy" ? { state: "no", outcome: "the app's server kept it out: needs a private copy of the app", why: server }
+          : demo.state === "none" ? { state: "no", outcome: NOTHING_TO_TRY, why: demo.why ?? null }
           : demo.state === "stuck" ? { state: "no", outcome: `opened none of ${made.length} pages`, why: [failed[0] && `${failed[0].path}: ${failed[0].reason}`, server].filter(Boolean).join("; ") }
           : { state: "demo", outcome: `${used ? "in use: " : ""}opened ${drew.length} of ${made.length} pages`, why: [openedBy(drew), server].filter(Boolean).join("; ") || null }) });
     }

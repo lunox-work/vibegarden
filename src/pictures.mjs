@@ -274,14 +274,15 @@ function sketchTargets(graph, pictures, role, wants) {
   for (const page of pagesOf(graph, role.name)) {
     const sketch = pictures.get(sketchKey(role.name, page.path));
     if (!wants(page, sketch)) continue;
-    const known = sketch?.url ?? [...pictures.values()].find((p) => p.path === page.path && p.url && (p.status === "captured" || isSketch(p)))?.url ?? null;
+    const known = knownUrl(pictures, page.path, sketch);
     targets.push({ role: role.name, path: page.path, url: page.path.includes(":") ? (known ? appPath(known, graph.base) : null) : page.path, label: page.label, sketch: true });
   }
   // The pages a visitor can't open first (stopped at sign-in, or not on
   // Visitor's tree at all): what a sketch is for. Then the rest, in tree
-  // order
+  // order. One with no address yet last: it can't be opened, so it never
+  // takes the place of one that can (max, and the garden's pictureLimit)
   for (const t of targets) t.kept = !visitorSaw(pictures, t.path) && !DOOR_PAGE.test(t.path);
-  return targets.sort((a, b) => Number(b.kept) - Number(a.kept));
+  return targets.sort((a, b) => Number(!!b.url) - Number(!!a.url) || Number(b.kept) - Number(a.kept));
 }
 
 // The pictures onto a fresh graph: each page's status and picture, then the
@@ -289,14 +290,16 @@ function sketchTargets(graph, pictures, role, wants) {
 // demos: the journeys the person chose a demo login for; copies: whether a
 // copy of the app may be run for one; more: those they asked one for;
 // stopped: those whose demo login they stopped using; inside: the garden
-// inside the app's dev server could try where this one couldn't (demoOf);
+// inside the app's dev server could try where this one couldn't; limit:
+// the pages a journey sketches at most; settled: Visitor's pictures are
+// done (demoOf);
 // likeVisitor: once Visitor's pictures are done, the users that come only
 // from a name in the code (likeVisitorOf)
-export function applyPictures(graph, pictures, { saved = null, borrowed = null, due = null, demos = null, copies = false, more = null, stopped = null, inside = false, likeVisitor = null } = {}) {
+export function applyPictures(graph, pictures, { saved = null, borrowed = null, due = null, demos = null, copies = false, more = null, stopped = null, inside = false, likeVisitor = null, limit = null, settled = false } = {}) {
   if (!graph) return graph;
   signinOf(graph, pictures, saved, borrowed, due);
   likeVisitorOf(graph, pictures, likeVisitor);
-  demoOf(graph, pictures, demos, copies, more, stopped, inside);
+  demoOf(graph, pictures, demos, copies, more, stopped, inside, { limit, settled });
   if (!pictures?.size) { sketchesOf(graph, pictures); return graph; }
   for (const page of everyView(graph)) {
     const p = shownAs(graph, pictures, page);
@@ -349,7 +352,11 @@ const shownAs = (graph, pictures, page) => {
 // it was tried on them and opened none, and why says where it was sent;
 // "trying": not known yet; "copy": the app's server kept it out, and it can
 // be tried on a copy of the app once the person asks (src/demo/copy.mjs);
-// "making": they asked, and that is under way. A ready one may have pages
+// "making": they asked, and that is under way; "none": once Visitor's
+// pictures are done, there is no page it could be tried on, and why says
+// so: no page of theirs has an address to open yet, or every one left is
+// past the journey's page limit. It is worked out again on every build, so
+// a page that comes to have an address is tried. A ready one may have pages
 // it couldn't open that a copy might: more, how many, and opening, once the
 // person has asked for one. appData: the app's own server answered for some,
 // so what its database holds may show in them. A ready one is on: role.signin
@@ -364,9 +371,17 @@ const DEMO_STATE = "Demo login", DIDNT_MOVE = "Didn’t move to this page";
 // from to another page of the app, which is the app's own no
 const serverKept = (p) => !p.screenshot && !p.copy && !(p.landed && !SIGNIN_PATH.test(p.landed)) && p.reason !== DIDNT_MOVE;
 
+// The address a page is opened at for a sketch: where its sketch was made,
+// else where any journey's picture or sketch of it was
+const knownUrl = (pictures, path, sketch = null) => sketch?.url ?? [...pictures.values()].find((p) => p.path === path && p.url && (p.status === "captured" || isSketch(p)))?.url ?? null;
+export const NO_ADDRESS = "no page of theirs has an address to open yet", PAST_LIMIT = "the pages left are past the journey's page limit", ALL_VISITORS = "a visitor opens every page of theirs";
+
 // inside: a stuck one is marked init, where the garden inside the app's
-// dev server (vibegarden init) could try what this garden can't
-export function demoOf(graph, pictures, demos = null, copies = false, asked = null, stopped = null, inside = false) {
+// dev server (vibegarden init) could try what this garden can't. limit:
+// how many pages a journey sketches at most (pictureLimit in
+// src/garden.mjs), so one past it is never tried; settled: Visitor's
+// pictures are done, so no address is still to come from them
+export function demoOf(graph, pictures, demos = null, copies = false, asked = null, stopped = null, inside = false, { limit = null, settled = false } = {}) {
   for (const role of graph.roles ?? []) {
     delete role.demo;
     delete role.ranOut;
@@ -380,16 +395,25 @@ export function demoOf(graph, pictures, demos = null, copies = false, asked = nu
     // A sketch the app never answered (noAnswer: it had stopped) is no try
     const triedAt = (n) => { const p = pictures?.get(sketchKey(role.name, n.path)); return p && !noAnswer(p) ? p : null; };
     const tried = pages.map(triedAt).filter(Boolean), opened = tried.filter((p) => p.screenshot).length;
+    // A page past the journey's page limit is never tried: the sketches it
+    // has hold every place (capped in src/garden.mjs)
+    const had = new Set([...(pictures?.values() ?? [])].filter((p) => isSketch(p) && p.role === role.name).map((p) => p.path));
+    const room = (n) => limit == null || had.has(n.path) || had.size < limit;
     // Every page with an address of its own tried, and none opened
-    const left = pages.some((n) => !n.path.includes(":") && !triedAt(n));
+    const left = pages.some((n) => !n.path.includes(":") && !triedAt(n) && room(n));
+    // Nothing tried, and nothing it could be: no page left with an address,
+    // or with room, and none waiting for Visitor's next try
+    const addressed = (n) => !n.path.includes(":") || !!(pictures && knownUrl(pictures, n.path, pictures.get(sketchKey(role.name, n.path))));
+    const untried = pages.filter((n) => !triedAt(n) && addressed(n));
+    const none = settled && !tried.length && !untried.some(room) && !pagesOf(graph, role.name).some((n) => retryable(pictures?.get(pictureKey("guest", n.path))));
     const copied = tried.some((p) => p.copy), can = copies && !copied;
-    const state = opened ? "ready" : !tried.length || left ? "trying" : !can ? "stuck" : demos.has(role.name) ? "making" : "copy";
+    const state = opened ? "ready" : none ? "none" : !tried.length || left ? "trying" : !can ? "stuck" : demos.has(role.name) ? "making" : "copy";
     // Where most were sent, said once
     const sent = tried.map((p) => p.reason).filter(Boolean), often = [...new Set(sent)].sort((a, b) => sent.filter((x) => x === b).length - sent.filter((x) => x === a).length || (a < b ? -1 : 1))[0];
     // Opened from a copy alone; or here, with some left that a copy may open
     const here = tried.some((p) => p.screenshot && !p.copy), more = state === "ready" && here && copies && !left ? tried.filter(serverKept).length : 0;
     const auto = state === "ready" && !demos.has(role.name) && !stopped?.has(role.name);
-    role.demo = { state, opened, of: pages.length, ...(tried.some((p) => p.screenshot && p.way === "server") ? { appData: true } : {}), ...(copied && !here ? { copy: true } : {}), ...(more ? { more, ...(asked?.has(role.name) && demos.has(role.name) ? { opening: true } : {}) } : {}), ...(state === "stuck" && often ? { why: often } : {}), ...(state === "stuck" && inside ? { init: true } : {}), ...(auto ? { auto } : {}) };
+    role.demo = { state, opened, of: pages.length, ...(tried.some((p) => p.screenshot && p.way === "server") ? { appData: true } : {}), ...(copied && !here ? { copy: true } : {}), ...(more ? { more, ...(asked?.has(role.name) && demos.has(role.name) ? { opening: true } : {}) } : {}), ...(state === "stuck" && often ? { why: often } : {}), ...(state === "none" ? { why: !pages.length ? ALL_VISITORS : untried.length ? PAST_LIMIT : NO_ADDRESS } : {}), ...(state === "stuck" && inside ? { init: true } : {}), ...(auto ? { auto } : {}) };
     // A sign-in that ran out (the garden never renews one) is stood in for
     // the same way, and said: ranOut. A fresh one takes its place
     if (state === "ready" && (demos.has(role.name) || auto)) Object.assign(role, { signin: "demo", state: DEMO_STATE, label: roleLabel({ ...role, label: DEMO_STATE }), ...(role.signin === "out" ? { ranOut: true } : {}) });

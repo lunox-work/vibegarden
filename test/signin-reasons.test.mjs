@@ -58,6 +58,7 @@ test("each kind of try the garden makes has its reason", () => {
     [{ state: null, outcome: "trying: opened 0 of 2 pages so far", why: "the app's server can answer too, through its dev server" }, "still-trying"],
     [{ state: null, outcome: "a private copy of the app is running to make it", why: null }, "still-trying"],
     [{ state: null, outcome: "waiting for the app and its pictures", why: null }, "still-trying"],
+    [{ state: "no", outcome: "nothing to try it on", why: "no page of theirs has an address to open yet" }, "nothing-to-try"],
     // What held it back, where why names it, comes first
     [{ state: null, outcome: "trying: opened 0 of 4 pages so far", why: "Vibegarden isn't part of the app's dev server, so what that checks can't be answered" }, "needs-dev-server"],
     [{ state: "no", outcome: "something nobody wrote down yet", why: "a reason of its own" }, "other"],

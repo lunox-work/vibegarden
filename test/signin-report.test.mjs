@@ -165,6 +165,10 @@ test("each user: how the garden got in, what the person building the app sees, a
   assert.deepEqual(told(null, { sketching: false }), ["turned off", null]);
   const admins = graph.roles[2], kept = { role: "admin", path: "/admin", status: "sketch", reason: "Went to /login instead" };
   pictures.set("sketch admin /admin", kept);
+  admins.demo = { state: "none", why: "no page of theirs has an address to open yet" };
+  assert.deepEqual(told(null), ["nothing to try it on", "no page of theirs has an address to open yet"]);
+  assert.equal(admin.state, "no");
+  assert.match(report()[2].sees, /Only Sign in, until someone does\.$/);
   admins.demo = { state: "copy" };
   assert.deepEqual(told({ server: null, why }), ["the app's server kept it out: needs a private copy of the app", why]);
   assert.match(report()[2].sees, /Make a demo login, which runs a private copy of the app\.$/);

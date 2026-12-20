@@ -29,6 +29,9 @@ Open problems found on real-app runs ([first run](runs/2026-12-05-first-real-run
 
 ## Demo logins
 
+- **A demo login can be judged by a page Visitor never opened at a real address.** Only Visitor's pictures tell which pages anyone can open, and a pattern page Visitor's guessed address didn't open (`/:locale` tried at `/ai`) has none: a demo login that opens it at the address a sketch led to counts it as one a visitor can't ([run](runs/2026-12-20-still-trying-again.md#still-to-look-at)). *Proposed:* count a page for a demo login only where Visitor was tried at an address that opens something.
+- **A guessed address a visitor is sent to sign-in from is dropped like a wrong one.** On a Next.js app with `[locale]` routes, every guess for a page behind a check (`/en/dashboard`) was sent to `/en/sign-in` and dropped, so the run said nothing stopped a visitor, and no signed-in page had an address for its demo login. *Proposed:* keep a guess that was sent to a sign-in page as that page's gate, where an address that doesn't exist isn't sent there too.
+
 - **Clerk 6 waits for a second script the demo login doesn't stand in for.** `@clerk/react` 6 loads `@clerk/ui` beside `clerk-js`. The demo login answers `clerk-js` alone, so where the UI script doesn't load (a test with a made-up key), Clerk never says it has loaded, and the page stays at its "checking access" screen ("Was still loading"). Whether the real UI script and the stand-in `clerk-js` work together wasn't tested. *Proposed:* a demo app on `@clerk/react` 6 in `test/demo/apps.mjs`, then answer the UI script as the stand-in needs.
 
 - **A page fed by a backend in another repository is empty or says it failed.** The made-up person has no token that backend would take, so it answers as it answers a visitor. A dev sign-in the person sets (`devSignin` in settings) is a real session and gets past it, where the app has a door for one.
