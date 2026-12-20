@@ -18,6 +18,7 @@ import { CLERK_KEY, DEMO_SECRET, authJsCookie, canCopy, furnish, linkedArgs, ser
 import { NEON, serveNeon, standInNeon } from "../src/demo/neon.mjs";
 import { readDemo } from "../src/demo/read.mjs";
 import { ironSeal, readSealed, sessionPayload } from "../src/demo/sealed.mjs";
+import { placePackages } from "../src/place-packages.mjs";
 import { appContext, walk } from "../src/routes/files.mjs";
 
 const base = await realpath(await mkdtemp(join(tmpdir(), "vibegarden-copy-sessions-")));
@@ -179,6 +180,16 @@ test("Neon's driver in a copy reaches the copy's own database: its queries, valu
   const [, after] = await sql.transaction([sql`update "user" set admin = true where id = ${"u1"}`, sql`select admin from "user"`]);
   assert.deepEqual(after, [{ admin: true }]);
   await assert.rejects(sql`insert into "user" (id, email, seen) values ('u2', ${DEMO_EMAIL}, now())`, (error) => error.code === "23505" && error.name === "NeonDbError", "Postgres's own error, with its code");
+});
+
+test("Neon's stand-in takes the driver's place where the copy has its files as hard links, and the app's stay as they were", async () => {
+  const { app } = await copyWithNeon(), copy = join(base, `copy${n++}`), own = join(app, "node_modules/@neondatabase/serverless/package.json");
+  await mkdir(copy);
+  assert.equal(await standInNeon(app, "http://127.0.0.1:9/sql"), false, "files with one name alone are the app's own");
+  await placePackages(join(app, "node_modules"), join(copy, "node_modules"), { inside: true });
+  assert.equal(await standInNeon(copy, "http://127.0.0.1:9/sql"), true);
+  assert.equal(JSON.parse(await readFile(own, "utf8")).version, "1.0.0");
+  assert.equal(JSON.parse(await readFile(join(copy, "node_modules/@neondatabase/serverless/package.json"), "utf8")).version, "0.0.0-vibegarden");
 });
 
 test("Neon's stand-in is never written through a link: a node_modules that is the app's own is left alone", async () => {

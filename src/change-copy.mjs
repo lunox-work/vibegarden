@@ -14,6 +14,7 @@ export { nearestModules };
 import { linkedArgs } from "./demo/copy.mjs";
 import { packageManager } from "./init.mjs";
 import { keptProcess } from "./kept-process.mjs";
+import { placeAll } from "./place-packages.mjs";
 import { LOCKFILES } from "./suite-paths.mjs";
 import { alive, exists, freePort, nodeBinary } from "./util.mjs";
 import { NO_ROW } from "./work-log.mjs";
@@ -148,7 +149,7 @@ const read = (file) => readFile(file).catch(() => null);
 // what it shows; and, by folder, where those another's came from (nearAt)
 async function linkDependencies({ repo, copy, app, packages, held, signal, quiet, prepared, mayNear = false }) {
   let loose = false;
-  const nearAt = new Map();
+  const nearAt = new Map(), placed = [];
   for (const folder of new Set(["", app ?? ""])) {
     let from = await nearestModules(join(repo, folder));
     const same = await samePackages(join(repo, folder), join(copy, folder));
@@ -163,15 +164,10 @@ async function linkDependencies({ repo, copy, app, packages, held, signal, quiet
       if (kept) nearAt.set(folder, kept.dir);
     }
     const modules = await realpath(from).catch(() => null);
-    if (!modules) continue;
-    const target = join(copy, folder, "node_modules");
-    await mkdir(target);
-    for (const entry of await readdir(modules, { withFileTypes: true })) {
-      if (/^\.(?:vite(?:-temp)?|cache)$/.test(entry.name)) continue;
-      await symlink(join(modules, entry.name), join(target, entry.name), entry.isDirectory() ? "dir" : "file");
-    }
-    await prepared?.lay(join(copy, folder), modules);
+    if (modules) placed.push([join(copy, folder, "node_modules"), modules]);
   }
+  await placeAll(placed);
+  for (const [target, modules] of placed) await prepared?.lay(dirname(target), modules);
   return { loose, nearAt };
 }
 
@@ -284,6 +280,12 @@ function keepLive(tree) {
   return tree;
 }
 
+// pnpm checks a folder's packages before it runs a script there and puts
+// them in again where they look moved: in a copy, under a home of its own,
+// they always do, and it would fetch them all. Both spellings: pnpm 11 and
+// later read only their own
+const AS_PLACED = { npm_config_verify_deps_before_run: "false", pnpm_config_verify_deps_before_run: "false" };
+const asPlaced = (manager) => (manager === "pnpm" ? AS_PLACED : {});
 function devArgs(manager, framework, host, port, more) {
   const flags = ["--host", host, "--port", String(port), "--strictPort"];
   if (framework === "next") flags.splice(0, flags.length, "--hostname", host, "--port", String(port), ...more);
@@ -384,7 +386,7 @@ export async function withChangeCopy({ repo, app, out, version, signal, quiet = 
           row.phase(bare ? "its dev server, without its predev" : "starting its dev server", "app");
           server = keptProcess(manager, devArgs(manager, framework, host, port, more), {
             cwd: dir, quiet, heard: true,
-            env: { ...(furnished?.env ?? terminalEnv(process.env)), BROWSER: "none", PORT: String(port), VIBEGARDEN_HISTORICAL: "1", ...(bare ? { npm_config_ignore_scripts: "true", npm_config_enable_pre_post_scripts: "false" } : {}) },
+            env: { ...(furnished?.env ?? terminalEnv(process.env)), BROWSER: "none", PORT: String(port), VIBEGARDEN_HISTORICAL: "1", ...asPlaced(manager), ...(bare ? { npm_config_ignore_scripts: "true", npm_config_enable_pre_post_scripts: "false" } : {}) },
           });
           let said = "";
           const closed = [server.child.stdout, server.child.stderr].map((stream) => new Promise((done) => {
@@ -598,7 +600,7 @@ export function createWarmCopies({ repo, app = null, out, packages = null, lanes
       ? [nodeBinary(), [bin, ...own[1].split(/\s+/).filter(Boolean), "--host", "127.0.0.1", "--port", String(port), "--strictPort"]]
       : [manager, devArgs(manager, "vite", "127.0.0.1", port, more)];
     lane.server = keptProcess(command, args, {
-      cwd: lane.dir, quiet, heard: true, env: { ...terminalEnv(process.env), BROWSER: "none", PORT: String(port), VIBEGARDEN_HISTORICAL: "1" },
+      cwd: lane.dir, quiet, heard: true, env: { ...terminalEnv(process.env), BROWSER: "none", PORT: String(port), VIBEGARDEN_HISTORICAL: "1", ...asPlaced(manager) },
     });
     // Read to its end, or the server would wait to be heard; its first error
     // is told in the Dev panel where it stops

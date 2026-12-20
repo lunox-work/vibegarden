@@ -178,7 +178,9 @@ const CRASHED = /cannot read propert(?:y|ies) of (?:undefined|null)|undefined is
 // The app's own "not for you" and "sign in first", shown at the page's
 // address in its place: the page itself didn't open
 const REFUSED = /\b(?:area|page|section|screen) is (?:only |just |reserved |restricted )*(?:for|to|available to|visible to) (?:\w+ ){0,2}(?:admins?|administrators?|managers?|staff|owners?|supervisors?|coordinators?|organi[sz]ers?|moderators?|members of)\b|\b(?:access denied|not authori[sz]ed|unauthori[sz]ed|forbidden|permission denied|restricted (?:area|access)|insufficient permissions?)\b|\b(?:can['’]?t|cannot|can not) (?:see|view|open|access) this (?:page|area|section)\b|\bnot allowed\b|\b(?:do ?n[o'’]t|do not|does ?n[o'’]t) have (?:the )?(?:required |necessary |sufficient )?(?:permissions?|access|rights)\b|\b(?:admins?|administrators?|managers?|staff|owners?|supervisors?|coordinators?|stewards?|editors?|instructors?|moderators?)(?: (?:and|or|&) \w+)? only\b|\bonly (?:for |visible to |available to |open to )?(?:the )?(?:\w+ )?(?:admins?|administrators?|managers?|staff|owners?|supervisors?|coordinators?|stewards?|moderators?)(?: can\b|\.|$)|\b(?:you need|requires?) (?:to be )?(?:an? )?(?:admin|administrator|manager|owner|staff)\b|\bask (?:an?|your) (?:admin|administrator|manager|owner|supervisor)\b.{0,40}\baccess\b/i;
-const PROMPTED = /\b(?:please|must|need to|have to|required to)(?: be)? (?:log|sign)(?:ged|ed)? ?in\b|\b(?:log|sign) in to (?:continue|view|see|read|access|use|open|your|book|manage|get|start)\b|\byou(?:['’]re| are) (?:not (?:logged|signed) in|(?:logged|signed) out)\b|\bmembers only\b|\b(?:log|sign)(?:ging|ing)? in (?:is )?required\b|\bauthentication (?:is )?required\b|\brequires authentication\b/i;
+// "Sign in to" do whatever the page is for; not to take part in one that is
+// there to read (leave a comment), nor to change accounts
+const PROMPTED = /\b(?:please|must|need to|have to|required to)(?: be)? (?:log|sign)(?:ged|ed)? ?in\b|\b(?:log|sign) in to (?!(?:a|an|another|other|switch|leave|add|post|write|comment|reply|like|follow|vote|rate|review)\b)[a-z]+|\byou(?:['’]re| are) (?:not (?:logged|signed) in|(?:logged|signed) out)\b|\bmembers only\b|\b(?:log|sign)(?:ging|ing)? in (?:is )?required\b|\bauthentication (?:is )?required\b|\brequires authentication\b/i;
 // The account itself held up, whatever page was asked for
 const HELD = /\byour (?:account|application|profile|membership|access|registration|request)\b.{0,40}\b(?:suspended|deactivated|disabled|under review|being reviewed|pending|awaiting|waiting|not (?:yet )?(?:active|approved|activated))\b|^(?:account|membership|access) (?:suspended|deactivated|disabled|pending|on hold)\b|^(?:waiting|awaiting|pending) (?:for )?(?:approval|activation|verification|review)\b/i;
 const LEAVE = /\b(?:log|sign) ?out\b/i;
@@ -196,12 +198,16 @@ function readOwn(page) {
     // and menus round it
     const squash = (t) => t.replace(/\s+/g, " ").trim().slice(0, 1200), main = [...document.querySelectorAll("main,[role=main]")].find((m) => m.getBoundingClientRect().width > 0);
     const marks = "img,svg,canvas,video,input,button,select,textarea,table";
-    if (main) return { main: squash(main.innerText), hollow: !main.innerText.trim() && ![...main.querySelectorAll(marks)].some(shown) };
+    // No words, and nothing drawn but a few marks that spin: a wait
+    const spins = (e) => { for (let at = e; at && at !== document.body; at = at.parentElement) if (getComputedStyle(at).animationName !== "none" && getComputedStyle(at).animationIterationCount === "infinite") return true; return false; };
+    const spinner = (drawn) => drawn.length > 0 && drawn.length <= 3 && drawn.every((e) => /^(?:svg|img|canvas)$/i.test(e.tagName) && spins(e));
+    const own = (words, drawn) => ({ main: squash(words), hollow: !words.trim() && !drawn.length, spinner: !words.trim() && spinner(drawn) });
+    if (main) return own(main.innerText, [...main.querySelectorAll(marks)].filter(shown));
     const round = [...document.querySelectorAll("nav,header,aside,footer,[role=navigation]")].filter(shown);
     if (!round.length) return { main: "", hollow: false };
     let rest = document.body.innerText;
     for (const r of round) rest = rest.replace(r.innerText, " ");
-    return { main: squash(rest), hollow: !rest.trim() && ![...document.querySelectorAll(marks)].some((e) => shown(e) && !round.some((r) => r.contains(e))) };
+    return own(rest, [...document.querySelectorAll(marks)].filter((e) => shown(e) && !round.some((r) => r.contains(e))));
   })() }; }).catch(() => ({ titles: [], drawn: false, passwords: 0, main: "", hollow: false }));
 }
 // What a screen shows (seen: readOwn's), in the words the rules below use.
@@ -209,7 +215,7 @@ function readOwn(page) {
 // src/demo/open.mjs)
 export function screenOf(s, seen, own = null) {
   // The page's own part, without the bar and menu round it
-  const main = seen.main || s.text, waiting = main.length <= 60 && (WAITING.test(main) || /(?:…|\.\.\.)$/.test(main));
+  const main = seen.main || s.text, waiting = !!seen.spinner || (main.length <= 60 && (WAITING.test(main) || /(?:…|\.\.\.)$/.test(main)));
   // loader: nothing but that, where a page still getting its data has its title
   const titled = seen.titles.some((t) => !WAITING.test(t) && !/(?:…|\.\.\.)$/.test(t));
   return {

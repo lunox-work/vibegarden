@@ -885,6 +885,20 @@ test("in a real browser: a page that sends the browser to a sign-in form says so
   assert.deepEqual(got.map((e) => [e.status, e.landed, e.signin]), [["redirected", "/login", true]]);
 });
 
+test("in a real browser: a visitor shown only a spinner under the app's bar has seen no page, and one with words or a picture of its own has", { timeout: 60000 }, async (t) => {
+  const html = (body) => `<!doctype html><html><head><title>t</title><style>@keyframes s{to{transform:rotate(1turn)}}.spin{animation:s 1s linear infinite}</style></head><body><header><a href="/">Shop</a> <a href="/login">Sign in</a></header>${body}</body></html>`;
+  const ring = '<svg class="spin" width="40" height="40" viewBox="0 0 40 40"><circle cx="20" cy="20" r="16" stroke="red" fill="none"/></svg>';
+  const pages = { "/profile": `<main>${ring}</main>`, "/orders": `<main><h1>Orders</h1>${ring}</main>`, "/gallery": '<main><img src="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 width=%22600%22 height=%22400%22/%3E" width="600" height="400"></main>' };
+  const server = createServer((req, res) => { res.writeHead(200, { "content-type": "text/html" }); res.end(html(pages[req.url] ?? "<main><h1>Home</h1></main>")); });
+  await new Promise((done) => server.listen(0, "127.0.0.1", done));
+  t.after(() => server.close());
+  const out = await mkdtemp(join(tmpdir(), "vibegarden-pictures-out-"));
+  t.after(() => rm(out, { recursive: true, force: true }));
+  const paths = Object.keys(pages);
+  const got = await takePictures({ baseUrl: `http://127.0.0.1:${server.address().port}`, targets: paths.map((path) => ({ role: "guest", path, url: path })), out, routes: paths.map((path) => ({ path })) });
+  assert.deepEqual(Object.fromEntries(got.map((e) => [e.path, [e.status, !!e.waiting]])), { "/profile": ["captured", true], "/orders": ["captured", false], "/gallery": ["captured", false] });
+});
+
 test("in a real browser: a page that checks its session after it rendered and sends a visitor to sign in is not pictured", { timeout: 60000 }, async (t) => {
   const html = (body) => `<!doctype html><html><head><title>t</title></head><body>${body}</body></html>`;
   const signIn = '<h1>Sign in</h1><input type="email"><input type="password">';

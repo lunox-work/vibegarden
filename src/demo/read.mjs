@@ -85,6 +85,34 @@ function readKeys(source, shapes, found) {
   })(source);
 }
 
+// What the app's own code shows in a page's place to one who may not open it,
+// in its own words and language: a text returned where a check of the
+// person's role fails ("if (!isAdmin) return <p>…</p>"). Not where what is
+// missing is the thing itself ("if (!owner)", a role still being read), nor
+// a wait, nor a single word
+const CHECKS_ROLE = /[Aa]dmin|ADMIN|\b[Rr]oles?\b|Roles?\b|[Pp]ermission|[Mm]oderator|[Ss]uper_?[Uu]ser|\bis(?:Owner|Manager|Staff)\b|[Aa]llowed\b|[Aa]uthori[sz]ed\b|\bcan[A-Z]\w*/;
+const ABSENT = /^!\s*[\w.?]*\b(?:roles?|owner|permissions?|data|user|session)$/i;
+const NO_REFUSAL = /\bnot found\b|\bloading\b|(?:…|\.\.\.)$/i;
+export function readRefusals(sources) {
+  const said = new Set();
+  const words = (node) => {
+    const parts = [];
+    (function visit(n) { if (ts.isJsxText(n)) parts.push(n.text); else if (ts.isStringLiteralLike(n) && ts.isJsxExpression(n.parent)) parts.push(n.text); ts.forEachChild(n, visit); })(node);
+    return parts.join(" ").replace(/\s+/g, " ").trim();
+  };
+  const returned = (n) => (ts.isBlock(n) ? n.statements.find(ts.isReturnStatement) : ts.isReturnStatement(n) ? n : null)?.expression ?? null;
+  const visit = (n) => {
+    if (ts.isIfStatement(n)) {
+      const check = n.expression.getText(), shown = check.includes("!") && CHECKS_ROLE.test(check) && !ABSENT.test(check.trim()) ? unwrap(returned(n.thenStatement)) : null;
+      const text = shown && (ts.isJsxElement(shown) || ts.isJsxFragment(shown)) ? words(shown) : "";
+      if (text.length >= 8 && text.length <= 200 && /\p{L}\S*\s+\p{L}/u.test(text) && !NO_REFUSAL.test(text)) said.add(text);
+    }
+    ts.forEachChild(n, visit);
+  };
+  for (const source of sources) if (source?.statements) visit(source);
+  return [...said].sort();
+}
+
 // sources: the app's own files (scan.mjs). Returns what answerDemo reads
 export async function readDemo(ctx, sources) {
   const pkg = await ctx.read("package.json").then(JSON.parse).catch(() => ({})) ?? {};
@@ -152,7 +180,7 @@ export async function readDemo(ctx, sources) {
   const record = (entry, who) => (who.fuller && !shapes.lists.has(entry.name) && shapes.named.get(entry.name)?.size ? JSON.stringify(filledIn(entry.name, {}, who, shapes)) : null);
   const values = (map, who) => Object.fromEntries([...map].filter(([, e]) => e.kind !== "record" || record(e, who)).sort(([a], [b]) => (a < b ? -1 : 1)).map(([key, entry]) => [key, valueFor(entry, who)]));
   return {
-    shapes, standIn, uses, supabaseRefs, sessionKeys: [...found.sessionKeys].sort(), lists: found.lists, wraps: found.wraps, enveloped, env, superjson: has(/^superjson$/),
+    shapes, standIn, uses, supabaseRefs, refusals: readRefusals(asking), sessionKeys: [...found.sessionKeys].sort(), lists: found.lists, wraps: found.wraps, enveloped, env, superjson: has(/^superjson$/),
     auth0: uses.auth0 ? { clientId, nonce: null } : null,
     seedsFor: (who) => ({ local: values(found.local, who), session: values(found.session, who), cookies: values(found.cookies, who) }),
   };

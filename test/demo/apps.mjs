@@ -104,6 +104,29 @@ const check = (role: string | null) => ({ children }: any) => {
 };
 const Guard = check(null), AdminGuard = check("admin");` }),
   }),
+  app("supabase-refusal-own-words", "Lovable: anyone signed in gets in, and the team's page itself says no to all but the admin, in the app's own language", {
+    "package.json": react({ "@supabase/supabase-js": "2" }), ...supabase,
+    "src/integrations/supabase/types.ts": database([table("user_roles", 'id: string; user_id: string; role: Database["public"]["Enums"]["app_role"]')], { enums: 'app_role: "admin" | "user"' }),
+    "src/App.tsx": routed("Guard", "Guard", { before: `import { useEffect, useState } from "react";
+import { supabase } from "./integrations/supabase/client";
+function Guard({ children }: any) {
+  const [ok, setOk] = useState<boolean | null>(null);
+  useEffect(() => { supabase.auth.getUser().then(({ data: { user } }) => setOk(!!user)); }, []);
+  if (ok === null) return null;
+  return ok ? children : <Navigate to="/login" replace />;
+}
+function Team() {
+  const [isAdmin, setIsAdmin] = useState<boolean | null>(null);
+  useEffect(() => { supabase.auth.getUser().then(async ({ data: { user } }) => {
+    if (!user) return setIsAdmin(false);
+    const { data } = await supabase.from("user_roles").select("role").eq("user_id", user.id).eq("role", "admin").maybeSingle();
+    setIsAdmin(!!data);
+  }); }, []);
+  if (isAdmin === null) return null;
+  if (!isAdmin) return <div className="p-8">Esta área é exclusiva para administradores da empresa.</div>;
+  return <main><h1>Team page</h1></main>;
+}`, extra: '<Route path="/team" element={<Guard><Team /></Guard>} />' }),
+  }, { admin: [...EVERY, "/admin", "/team"], kept: ["/admin", "/team"] }),
   app("supabase-in-pages", "Cursor: no hook at all, each page asks Supabase and its tables for itself", {
     "package.json": react({ "@supabase/supabase-js": "2" }), ...supabase,
     "src/integrations/supabase/types.ts": database([table("organizations", "id: string; name: string; plan: string"), table("members", "id: number; user_id: string; organization_id: string; role: string", '[{ foreignKeyName: "m"; columns: ["organization_id"]; isOneToOne: false; referencedRelation: "organizations"; referencedColumns: ["id"] }]'), table("projects", "id: string; organization_id: string; title: string")]),
@@ -128,6 +151,23 @@ export default function ${n}() {
 `])),
     "src/App.tsx": routed("Open", "Open", { before: "const Open = ({ children }: any) => children;" }),
   }),
+  app("supabase-gate-in-place", "Bolt: a gate that asks for a sign-in in the page's place, with no form and no redirect", {
+    "package.json": react({ "@supabase/supabase-js": "2" }), ...supabase, "src/integrations/supabase/types.ts": "export type Database = any;\n",
+    "src/App.tsx": routed("AuthGate", "AuthGate", { before: `import { useEffect, useState } from "react";
+import { Link } from "react-router-dom";
+import { supabase } from "./integrations/supabase/client";
+function AuthGate({ children }: any) {
+  const [state, setState] = useState<"loading" | "in" | "out">("loading");
+  useEffect(() => {
+    supabase.auth.getSession().then(({ data }) => setState(data.session ? "in" : "out"));
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((_e, s) => setState(s ? "in" : "out"));
+    return () => subscription.unsubscribe();
+  }, []);
+  if (state === "loading") return <p>Preparing your workspace…</p>;
+  if (state === "out") return <main><h2>Your own workspace</h2><p>Sign in to save your watchlist and keep your settings wherever you are.</p><Link to="/login">Sign in or create account</Link></main>;
+  return children;
+}` }),
+  }, { admin: [], kept: [] }),
   app("supabase-zustand", "Bolt: a Zustand store that loads the session, an is_admin column, a paid plan", {
     "package.json": react({ "@supabase/supabase-js": "2", zustand: "5" }), ...supabase, "src/integrations/supabase/types.ts": "export type Database = any;\n",
     "src/types.ts": 'export interface Profile { id: string; email: string; is_admin: boolean; subscription_status: "active" | "inactive" | "trialing"; credits: number }\n',

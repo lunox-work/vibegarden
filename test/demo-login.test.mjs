@@ -12,7 +12,7 @@ import { DEMO_SECRET, authJsCookie, canCopy, devCommand, madeUp, serverOf, warmU
 import { keyKind, readDemo } from "../src/demo/read.mjs";
 import { answerAppwrite, answerPocketBase, createConvex } from "../src/demo/services.mjs";
 import { answerSupabase } from "../src/demo/supabase.mjs";
-import { refusalOf, waysOf, withServer } from "../src/demo/open.mjs";
+import { refusalOf, refusalsTo, waysOf, withServer } from "../src/demo/open.mjs";
 import { COPY, COPY_INSIDE } from "../src/change-demo.mjs";
 import { createGarden } from "../src/garden.mjs";
 import { applyPictures, bossWanted, pictureKey, sketchKey, wantedCopies, wantedSketches } from "../src/pictures.mjs";
@@ -371,4 +371,21 @@ test("a page the dev server let the demo login into has its versions run with ma
   assert.ok(!garden.demoWaysFor("member", "/dashboard").includes(COPY), "nothing is run before the person uses it");
   assert.equal(await garden.useDemo("member", true), true);
   assert.deepEqual(garden.demoWaysFor("member", "/dashboard"), [COPY, COPY_INSIDE]);
+});
+
+test("a no in the app's own words and language is read from its code: shown where a check of the role fails, not where something is missing or on its way", async (t) => {
+  const demo = await demoOf(t, { "src/Team.tsx": `
+    export function Team() {
+      if (!role) return <p>Reading your role now</p>;
+      if (!owner) return <p>This shop has no owner</p>;
+      if (!isAdmin && loading) return <p>Loading the team</p>;
+      if (!isAdmin) return <div>Esta área é exclusiva para administradores (empresa).</div>;
+      if (role !== "manager") { return <><h2>Solo per i responsabili</h2><p>Chiedi accesso.</p></>; }
+      if (isAdmin) return <p>Welcome back to the team</p>;
+      if (!candidate) return <p>No such candidate here</p>;
+      if (!canEdit) return <p>Nope</p>;
+    }` });
+  assert.deepEqual(demo.refusals, ["Esta área é exclusiva para administradores (empresa).", "Solo per i responsabili Chiedi accesso."]);
+  assert.ok(refusalsTo("member", journeys, demo).test("Team Esta área é exclusiva para administradores (empresa)."));
+  assert.ok(!refusalsTo("admin", journeys, demo)?.test("Esta área é exclusiva para administradores (empresa)."), "whoever runs things is kept from nothing");
 });

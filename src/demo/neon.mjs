@@ -18,7 +18,7 @@
 // which finds nothing there.
 // Spec: docs/specs/2026-12-18-sign-in-that-holds-design.md (E6)
 import { createServer } from "node:http";
-import { lstat, mkdir, readdir, realpath, symlink, unlink, writeFile } from "node:fs/promises";
+import { lstat, mkdir, readdir, realpath, rm, symlink, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 export const NEON = "@neondatabase/serverless";
@@ -137,6 +137,10 @@ module.exports = { neon, Pool, Client, neonConfig, types, NeonDbError, DatabaseE
 
 const ESM = 'import m from "./index.cjs";\nexport const { neon, Pool, Client, neonConfig, types, NeonDbError, DatabaseError } = m;\nexport default m;\n';
 const own = async (path) => { try { const s = await lstat(path); return s.isDirectory() && !s.isSymbolicLink(); } catch { return false; } };
+// A package whose files are the app's own under a second name, as a copy that
+// needs its packages inside it has them (src/place-packages.mjs): taking its
+// folder away takes the copy's names alone
+const placed = async (path) => await own(path) && await lstat(join(path, "package.json")).then((s) => s.nlink > 1, () => false);
 const linked = async (path) => { try { return (await lstat(path)).isSymbolicLink(); } catch { return false; } };
 
 // Puts the stand-in in dir's node_modules, where the copy has linked the
@@ -155,8 +159,9 @@ export async function standInNeon(dir, url) {
     made = true;
   } else if (!await own(scope)) return false;
   const at = join(scope, "serverless");
-  // A link to the app's own goes; anything else is left as it is
-  if (!made) { if (await linked(at)) await unlink(at); else return false; }
+  // A link to the app's own goes, or its files' second names; anything else
+  // is left as it is
+  if (!made) { if (await linked(at)) await unlink(at); else if (await placed(at)) await rm(at, { recursive: true }); else return false; }
   await mkdir(at);
   await writeFile(join(at, "package.json"), `${JSON.stringify({ name: NEON, version: "0.0.0-vibegarden", main: "./index.cjs", module: "./index.mjs", exports: { ".": { import: "./index.mjs", require: "./index.cjs", default: "./index.cjs" }, "./package.json": "./package.json" } }, null, 2)}\n`);
   await writeFile(join(at, "index.cjs"), neonSource(url));
