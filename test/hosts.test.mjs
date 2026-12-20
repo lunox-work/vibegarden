@@ -21,7 +21,7 @@ import * as NEXT_PREVIEW from "../src/host/next-preview.mjs";
 import { MISSES, SILENT, asked, startProxy } from "../src/host/proxy.mjs";
 import { BUBBLE_TAG, injectBubble, withBubble } from "../src/host/inject.mjs";
 import { gzipSync } from "node:zlib";
-import { init as realInit, installCommand, readsAsBefore, DOCUMENT_BUBBLE, NEXT_BUBBLE_IMPORT, nextBubbleElement, nextDocument, olderVersion, packageManager, vibegardenIn, withNextBubble, withNextExternal, withVitePlugin } from "../src/init.mjs";
+import { init as realInit, heldBuilds, installCommand, readsAsBefore, DOCUMENT_BUBBLE, NEXT_BUBBLE_IMPORT, nextBubbleElement, nextDocument, olderVersion, packageManager, vibegardenIn, withNextBubble, withNextExternal, withVitePlugin } from "../src/init.mjs";
 import { fileURLToPath } from "node:url";
 import { putFiles, tempFolder, tempHome } from "./fixtures/folder.mjs";
 import { oldShape } from "./fixtures/old-shape.mjs";
@@ -1980,6 +1980,7 @@ test("init says what it will do, then installs vibegarden with the app's package
 
 // What corepack's shim leaves when it can't start the pnpm a package.json
 // pins (pnpm 12 ships bin/pnpm.mjs where it looks for bin/pnpm.cjs)
+const BUILDS = "--config.strict-dep-builds=false";
 const SHIM = "node:internal/modules/cjs/loader:1404\n  throw err;\n  ^\n\nError: Cannot find module '/home/sam/.cache/node/corepack/v1/pnpm/12.23.0/bin/pnpm.cjs'\n    at Function._resolveFilename (node:internal/modules/cjs/loader:1401:15)\n    at Function._load (node:internal/modules/cjs/loader:1211:37) {\n  code: 'MODULE_NOT_FOUND',\n  requireStack: []\n}\n\nNode.js v22.17.1\n";
 test("init runs the pinned pnpm or yarn through npx where the one on PATH won't start, and where that won't either says so in one sentence, never with a stack", async (t) => {
   const config = 'import react from "@vitejs/plugin-react";\nexport default { plugins: [react()] };\n';
@@ -1996,12 +1997,12 @@ test("init runs the pinned pnpm or yarn through npx where the one on PATH won't 
   const app = await folder(t, files("pnpm@12.23.0+sha512.abc")), calls = [], said = [];
   const result = await init([], { cwd: app, say: (l) => said.push(l), run: machine(calls) });
   assert.deepEqual(calls, [
-    ["pnpm", "add", "--save-dev", spec],
+    ["pnpm", "add", "--save-dev", BUILDS, spec],
     ["pnpm", "--version"],
     ["npx", "-y", "-p", "pnpm@12.23.0", "pnpm", "--version"],
-    ["npx", "-y", "-p", "pnpm@12.23.0", "pnpm", "add", "--save-dev", spec],
+    ["npx", "-y", "-p", "pnpm@12.23.0", "pnpm", "add", "--save-dev", BUILDS, spec],
   ]);
-  assert.ok(said.includes(`pnpm on this computer couldn't start, so init runs the pnpm 12.23.0 the app names through npx: npx -y -p pnpm@12.23.0 pnpm add --save-dev ${spec}`), said.join("\n"));
+  assert.ok(said.includes(`pnpm on this computer couldn't start, so init runs the pnpm 12.23.0 the app names through npx: npx -y -p pnpm@12.23.0 pnpm add --save-dev ${BUILDS} ${spec}`), said.join("\n"));
   assert.ok(result.changed.includes(join(app, "vite.config.ts")));
   assert.match(await readFile(join(app, "vite.config.ts"), "utf8"), /vibegarden\(\)/);
 
@@ -2013,21 +2014,64 @@ test("init runs the pinned pnpm or yarn through npx where the one on PATH won't 
   // npx can't start it either: one sentence, and nothing changed
   const stuck = await folder(t, files("pnpm@12.23.0"));
   const error = await init([], { cwd: stuck, say: () => {}, run: machine([], { npx: false }) }).then(() => assert.fail("init went on"), (e) => e);
-  assert.equal(error.message, `The package manager pnpm, not Vibegarden, couldn't start here (pnpm --version failed, and so did npx -y -p pnpm@12.23.0 pnpm --version), so init changed nothing; once pnpm starts, run pnpm add --save-dev ${spec} and then vibegarden init again.`);
+  assert.equal(error.message, `The package manager pnpm, not Vibegarden, couldn't start here (pnpm --version failed, and so did npx -y -p pnpm@12.23.0 pnpm --version), so init changed nothing; once pnpm starts, run pnpm add --save-dev ${BUILDS} ${spec} and then vibegarden init again.`);
   assert.doesNotMatch(error.message, /MODULE_NOT_FOUND|\n|at Function/);
   assert.equal(await readFile(join(stuck, "vite.config.ts"), "utf8"), config);
 
   // No pinned version to run instead
   const bare = await folder(t, { ...files(undefined), "pnpm-lock.yaml": "lockfileVersion: '9.0'\n" }), tried = [];
-  await assert.rejects(init([], { cwd: bare, say: () => {}, run: machine(tried) }), { message: `The package manager pnpm, not Vibegarden, couldn't start here (pnpm --version failed), so init changed nothing; once pnpm starts, run pnpm add --save-dev ${spec} and then vibegarden init again.` });
+  await assert.rejects(init([], { cwd: bare, say: () => {}, run: machine(tried) }), { message: `The package manager pnpm, not Vibegarden, couldn't start here (pnpm --version failed), so init changed nothing; once pnpm starts, run pnpm add --save-dev ${BUILDS} ${spec} and then vibegarden init again.` });
   assert.equal(tried.length, 2);
 
   // It starts after all, and the install itself stopped so: said without the stack
   const starts = await folder(t, files("pnpm@12.23.0"));
   const later = async (command, args) => ({ code: args[0] === "--version" ? 0 : 1, tail: SHIM });
   const failed = await init([], { cwd: starts, say: () => {}, run: later }).then(() => assert.fail("init went on"), (e) => e);
-  assert.match(failed.message, new RegExp(`^pnpm add --save-dev vibegarden@\\^${OWN_VERSION.replaceAll(".", "\\.")} couldn't start\\. Changed nothing else\\.\\n`));
+  assert.match(failed.message, new RegExp(`^pnpm add --save-dev ${BUILDS} vibegarden@\\^${OWN_VERSION.replaceAll(".", "\\.")} couldn't start\\. Changed nothing else\\.\\n`));
   assert.doesNotMatch(failed.message, /^\s+at /m);
+});
+
+// What pnpm 12 says when it stops on the app's own esbuild, and what pnpm 11
+// and 12 say when that is a note
+const IGNORED = 'Error: ERR_PNPM_IGNORED_BUILDS\n\n  × adding a new package\n  ╰─▶ Ignored build scripts: esbuild@0.25.12\n  help: Run "pnpm approve-builds" to pick which dependencies should be allowed to run scripts.\n';
+const NOTE_11 = 'devDependencies:\n+ vibegarden 0.6.9\n\nIgnored build scripts: esbuild@0.25.12, sharp@0.34.1.\nRun "pnpm approve-builds" to pick which dependencies should be allowed to run scripts.\nDone in 699ms using pnpm v11.29.1\n';
+const NOTE_12 = 'devDependencies:\n+ vibegarden 0.6.9\n\nPackages awaiting approval:\n  esbuild  build\n  vibegarden  skills\n\nRun "pnpm approve" to review the packages awaiting approval.\nDone in 51ms using pnpm v12.30.1\n';
+test("an install that stops puts package.json and the lockfile back and says what else it may have left; pnpm's held-back builds are a note", async (t) => {
+  const config = 'import react from "@vitejs/plugin-react";\nexport default { plugins: [react()] };\n';
+  const lock = "lockfileVersion: '9.0'\n";
+  const files = { ".git/HEAD": "ref: refs/heads/main\n", ...APP, "vite.config.ts": config, "pnpm-lock.yaml": lock, "package.json": { name: "held", devDependencies: { vite: "6" } } };
+  // pnpm writes package.json, its lockfile and node_modules, then stops
+  const halfway = (tail) => async (command, args, options) => {
+    await fakeInstall([])(command, args, options);
+    await writeFile(join(options.cwd, "pnpm-lock.yaml"), lock + "importers: {}\n");
+    return { code: 1, tail };
+  };
+  const app = await folder(t, files), pkgText = await readFile(join(app, "package.json"), "utf8");
+  const error = await init([], { cwd: app, say: () => {}, run: halfway(IGNORED) }).then(() => assert.fail("init went on"), (e) => e);
+  assert.ok(error.message.startsWith(`pnpm add --save-dev ${BUILDS} vibegarden@^${OWN_VERSION} exited with 1. Put back package.json and pnpm-lock.yaml as they were. node_modules may still hold what pnpm added: pnpm install puts it back in step with package.json. Changed nothing else.\n`), error.message);
+  assert.match(error.message, /Ignored build scripts: esbuild/);
+  assert.equal(await readFile(join(app, "package.json"), "utf8"), pkgText);
+  assert.equal(await readFile(join(app, "pnpm-lock.yaml"), "utf8"), lock);
+  assert.equal(await readFile(join(app, "vite.config.ts"), "utf8"), config);
+
+  // A lockfile the install wrote where there was none goes again
+  const { "pnpm-lock.yaml": _, ...unlocked } = files;
+  const npmApp = await folder(t, unlocked);
+  const wrote = async (command, args, options) => {
+    await writeFile(join(options.cwd, "package-lock.json"), "{}");
+    return { code: 1, tail: "" };
+  };
+  await assert.rejects(init([], { cwd: npmApp, say: () => {}, run: wrote }), { message: `npm install --save-dev vibegarden@^${OWN_VERSION} exited with 1. Put back package-lock.json as it was. Changed nothing else.` });
+  await assert.rejects(stat(join(npmApp, "package-lock.json")), { code: "ENOENT" });
+
+  // pnpm 10 and on hold back the app's own build scripts: init goes on and says so
+  assert.deepEqual(heldBuilds(NOTE_11), { names: ["esbuild@0.25.12", "sharp@0.34.1"], approve: "pnpm approve-builds" });
+  assert.deepEqual(heldBuilds(NOTE_12), { names: ["esbuild"], approve: "pnpm approve" });
+  assert.equal(heldBuilds("Done in 1s\n"), null);
+  const noted = await folder(t, files), said = [];
+  const result = await init([], { cwd: noted, say: (l) => said.push(l), run: async (command, args, options) => ({ ...(await fakeInstall([])(command, args, options)), tail: NOTE_12 }) });
+  assert.ok(result.changed.includes(join(noted, "vite.config.ts")));
+  assert.ok(said.includes("pnpm didn't run the build scripts of esbuild, as it doesn't until the app allows them (pnpm approve). Vibegarden needs none."), said.join("\n"));
 });
 
 test("init updates an older vibegarden in the app before it writes anything; never downgrades or touches a linked copy", async (t) => {
@@ -2046,7 +2090,7 @@ test("init updates an older vibegarden in the app before it writes anything; nev
 
   // An install that leaves the old version says so, and writes nothing
   const stuck = await folder(t, files);
-  await assert.rejects(init(["--yes"], { cwd: stuck, say: () => {}, run: fakeInstall([], { version: "0.0.9" }) }), /still has vibegarden 0\.0\.9\. Changed nothing else\.$/);
+  await assert.rejects(init(["--yes"], { cwd: stuck, say: () => {}, run: fakeInstall([], { version: "0.0.9" }) }), /still has vibegarden 0\.0\.9\. Put back package\.json as it was\. Changed nothing else\.$/);
 
   for (const [a, b, want] of [["0.3.0", "0.4.0", true], ["0.10.0", "0.9.0", false], ["0.4.0", "0.4.0", false], ["0.3.9", "0.4.0", true], ["1.0.0", "0.99.0", false]]) assert.equal(olderVersion(a, b), want, `${a} < ${b}`);
   // A newer copy than this init is left alone
