@@ -111,7 +111,9 @@ test("the rules of the changes picked to compare are read first, with no version
   t.after(() => rm(out, { recursive: true, force: true }));
   const api = createVisualHistory({ repo: app.root, out, scan: () => scan, history: async () => ({ changes }), busy: () => taking });
   t.after(() => api.close());
-  const run = api.prefetch({ graph: { roles: [{ name: "guest" }], nodes: [] }, changes, role: "guest", full: true });
+  // The rule's page is in the tree, so the change has a page to compare and
+  // waits its turn; one with none is said at once
+  const run = api.prefetch({ graph: { roles: [{ name: "guest" }], nodes: [{ type: "page", role: "guest", path: "/projects" }] }, changes, role: "guest", full: true });
   for (const end = Date.now() + 30000; Date.now() < end && !api.comparisons.rules[added.entry.id];) await new Promise((go) => setTimeout(go, 50));
   assert.deepEqual(said(api.comparisons.rules[added.entry.id] ?? []), ["Projects: name, max length: 80 → 120 [/projects]"]);
   assert.ok(api.comparisons.planned?.includes(added.entry.id), "while it still waits for its turn");
