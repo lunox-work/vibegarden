@@ -2142,10 +2142,10 @@ test("each journey says where its pictures are, on its plank and its tape: waiti
 
 // A journey no page asks a sign-in of yet (role.signin "visitor", from
 // likeVisitorOf in src/pictures.mjs) sees what Visitor sees: no person, no
-// journey of its own to pick and no bare tree; Visitor's tree says so, with
-// nothing to press. A page that stops a visitor brings it back.
+// journey of its own to pick, no bare tree and no line about it. A page
+// that stops a visitor brings it back.
 // Spec: docs/specs/2026-12-20-no-false-signin-design.md
-test("a user no page asks a sign-in of is set aside, Visitor's tree says they see the same, and they come back once a page asks", async (t) => {
+test("a user no page asks a sign-in of is set aside, with nothing said, and comes back once a page asks", async (t) => {
   const { page, errors } = await newPage(t, { reducedMotion: "reduce" });
   const live = { mend: { url: "http://garden.test/vibegarden/mend/", token: "tok", header: "x-vibegarden-mend" } };
   const base = sampleGraph({ roles: ["guest", "member"], needs: { member: "none" } });
@@ -2155,14 +2155,11 @@ test("a user no page asks a sign-in of is set aside, Visitor's tree says they se
   assert.equal(await page.evaluate(() => vibegardenTest.garden?.people.length), 0, "Visitor alone on the lawn");
   assert.equal(await page.locator('.sign.person[data-user="Member"]').count(), 0, "no person for Member");
   assert.equal(await page.evaluate(() => vibegardenTest.role), "guest");
-  const bar = await page.evaluate(() => { const b = document.getElementById("demoBar"); return b.hidden ? null : { said: [...b.querySelectorAll("p")].map((p) => p.textContent), buttons: b.querySelectorAll("button").length, label: b.getAttribute("aria-label") }; });
-  const line = "No page of this app asks for a sign-in yet: Member sees what Visitor sees.";
-  assert.deepEqual(bar, { said: [line], buttons: 0, label: line });
+  assert.equal(await page.locator("#demoBar").isHidden(), true, "no line over the lawn");
   assert.equal(await page.locator('.tape:not(.going)[data-role="member"]').count(), 0, "no ask");
   // A page stops a visitor: Member needs a sign-in again, and stands on the lawn
   await page.evaluate((g) => vibegardenTest.receive({ graph: g }), base);
   await page.waitForFunction(() => vibegardenTest.garden?.people.length === 2, null, { timeout: 5000 });
-  assert.equal(await page.evaluate(() => document.getElementById("demoBar").hidden || !document.querySelector("#demoBar .like-visitor")), true, "the line goes");
   assert.deepEqual(errors, []);
 });
 

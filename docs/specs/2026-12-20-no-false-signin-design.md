@@ -1,7 +1,7 @@
 # No false sign-in: a user no page asks for is the same as Visitor
 
 Status: built 20 December 2026.
-Since then: on 21 December the person chose to take such a user out of the viewer (`shownJourneys` in `src/viewer/core.js`): it has no person on the lawn, no journey to pick and no bare tree of its own, and the line over the lawn is on Visitor's tree. The engine, the evidence and the CLI summary are as below.
+Since then: on 21 December the person chose to take such a user out of the viewer (`shownJourneys` in `src/viewer/core.js`): it has no person on the lawn, no journey to pick and no bare tree of its own, and the line over the lawn is gone: Visitor stands alone. The engine, the evidence and the CLI summary are as below.
 
 ## Why
 
