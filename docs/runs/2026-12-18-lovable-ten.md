@@ -1,6 +1,6 @@
 # Run: Vibegarden on thirteen Lovable apps, 2026-12-18 and 19
 
-Status: done on 2026-12-19, with fixes released in 0.6.3 to 0.6.8. Thirteen apps: the first ten, and three more added on 12-19 (a portfolio, an AI chat app, a booking app).
+Status: done on 2026-12-19, with fixes released in 0.6.3 to 0.6.8. Thirteen apps: the first ten, and three more added on 12-19 (a portfolio, an AI chat app, a booking app). Run again on 0.6.10 and widened to twenty-one apps: [2026-12-21](2026-12-21-lovable-twenty.md).
 
 ## Question
 
