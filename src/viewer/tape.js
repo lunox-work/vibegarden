@@ -28,8 +28,9 @@ const tapeQuiet = (r) => !!LIVE?.mend && r?.demo?.state === "trying" && (r.filli
 // A demo login isn't being made for a journey whose pictures aren't being
 // taken: its tape has no busy button for one, and no line about one. A
 // journey the garden has said nothing of yet (no role.filling: the first
-// seconds, where Visitor's go first) goes by the pass under way
-const demoIdle = (r) => r?.demo?.state === "trying" && (r.filling ? r.filling.state !== "taking" : !(liveTaking && (!liveTaking.role || liveTaking.role === r.name)));
+// seconds, where Visitor's go first) goes by the pass under way. Nor for
+// one with no page to try it on ("none", demoOf in src/pictures.mjs)
+const demoIdle = (r) => r?.demo?.state === "none" || (r?.demo?.state === "trying" && (r.filling ? r.filling.state !== "taking" : !(liveTaking && (!liveTaking.role || liveTaking.role === r.name))));
 const FILL_WORDS = {
   queued: "Waiting its turn",
   // Under Next: on a page never tried, while its journey is being pictured

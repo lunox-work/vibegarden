@@ -1995,6 +1995,35 @@ test("a demo login is never judged by a page the app gave no answer for, and suc
   assert.equal(judged(slow).roles[1].demo.state, "stuck");
 });
 
+test("a demo login with no page it could be tried on says so once Visitor's pictures are done, never trying for ever", () => {
+  // Visitor opens / and /account: Member's own page is a pattern no
+  // picture has an address for, so its demo login has nothing to open
+  const open = () => pics(captured("/"), captured("/account"));
+  assert.equal(judged(open()).roles[1].demo.state, "trying", "while Visitor's pictures may still give it one");
+  assert.deepEqual(judged(open(), { settled: true }).roles[1].demo, { state: "none", opened: 0, of: 1, why: "no page of theirs has an address to open yet" });
+  // Its pages a visitor opens may be sketched, and say nothing of it; its
+  // own one, with no address, comes last, so it holds no place before them
+  assert.deepEqual(wantedSketches(judged(open(), { settled: true }), open()).map((t) => [t.path, t.url]), [["/", "/"], ["/account", "/account"], ["/projects/:id", null]]);
+  assert.equal(judged(open(), { settled: true }).roles[1].signin, "none", "it still needs a sign-in");
+  // A page that comes to have an address (another journey's picture) is
+  // tried: worked out on each build
+  const known = open();
+  known.set(pictureKey("admin", "/projects/:id"), { role: "admin", ...captured("/projects/:id", { url: "http://localhost:5210/projects/7" }) });
+  assert.equal(judged(known, { settled: true }).roles[1].demo.state, "trying");
+  // A visitor opens every page of theirs: nothing to judge one by
+  const all = open();
+  all.set(pictureKey("guest", "/projects/:id"), captured("/projects/:id", { url: "http://localhost:5210/projects/7" }));
+  assert.deepEqual(judged(all, { settled: true }).roles[1].demo, { state: "none", opened: 0, of: 0, why: "a visitor opens every page of theirs" });
+  // Visitor's page that will be tried again may still be Member's own
+  const again = pics(captured("/"), { path: "/account", status: "failed", reason: "page.goto: Timeout 15000ms exceeded.", url: "http://localhost:5210/account", retry: true, tries: 1, at: at(1) });
+  assert.equal(judged(again, { settled: true }).roles[1].demo.state, "trying");
+  // The journey's page limit: a page past it is never tried, so what was
+  // tried is the verdict, not a wait for the rest
+  const kept = withSketches(pics({ path: "/", status: "gate", at: at(1) }, { path: "/account", status: "gate", at: at(1) }), sketched("member", "/", { screenshot: null, reason: "Went to /login instead" }));
+  assert.equal(judged(kept, { settled: true }).roles[1].demo.state, "trying", "no limit: /account is still to be tried");
+  assert.deepEqual(judged(kept, { settled: true, limit: 1 }).roles[1].demo, { state: "stuck", opened: 0, of: 3, why: "Went to /login instead" });
+});
+
 test("a journey no demo login gets into is asked nothing new: only a page whose code changed since is tried again", () => {
   const visitor = () => pics(captured("/"), { path: "/account", status: "gate", at: at(1) });
   const turned = () => withSketches(visitor(), sketched("member", "/", { screenshot: null, reason: "Went to /login instead" }), sketched("member", "/account", { screenshot: null, reason: "Went to /login instead" }));

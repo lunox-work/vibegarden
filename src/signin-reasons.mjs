@@ -10,6 +10,7 @@ export const REASONS = Object.freeze({
   renewed: "got in after the app renewed its own session",
   demo: "a demo login opened pages: sketches, not a sign-in",
   "still-trying": "a demo login was still being tried, or its private copy made, when the garden settled",
+  "nothing-to-try": "a demo login had no page to try it on: none of the user's pages had an address yet, or those left were past the page limit",
   "no-clone": "the app's code couldn't be fetched",
   "no-install": "the app's packages didn't install",
   "no-start": "the app's dev server didn't start",
@@ -92,6 +93,7 @@ export function reasonFor({ state = null, outcome = "", why = null } = {}) {
   if (said === "none saved") return "none-saved";
   if (said === "no page to judge it by") return "no-page";
   if (said === "nothing behind a check") return "nothing-behind-a-check";
+  if (said === "nothing to try it on") return "nothing-to-try";
   if (/^is an? .+'s$/.test(said) || said === "someone else's") return "someone-else";
   if (state === "off" || ["turned off", "cancelled", "forgotten"].includes(said)) return "off";
   if (/^closed before a sign-in$|^no sign-in in /.test(said)) return "no-sign-in";

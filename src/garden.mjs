@@ -321,12 +321,13 @@ export function createGarden({
   // they replace, whose files go once the new picture is saved
   const first = new Set(), replaced = new Map();
   // The targets within pictureLimit: a page pictured already may be taken
-  // again, a new one only while its journey has room
+  // again, a new one only while its journey has room. One with no address
+  // yet isn't taken, so it holds no place
   const capped = (targets, sketch = false) => {
     if (pictureLimit == null) return targets;
     const had = new Map(), mine = (role) => had.get(role) ?? had.set(role, new Set()).get(role);
     for (const p of pictures.values()) if (isSketch(p) === sketch) mine(p.role).add(p.path);
-    return targets.filter((t) => { const kept = mine(t.role); if (!kept.has(t.path) && kept.size >= pictureLimit) return false; kept.add(t.path); return true; });
+    return targets.filter((t) => { if (!t.url) return true; const kept = mine(t.role); if (!kept.has(t.path) && kept.size >= pictureLimit) return false; kept.add(t.path); return true; });
   };
   // Addresses the person's browser opened, for pattern pages no picture has
   // one for (seenPath)
@@ -558,7 +559,7 @@ export function createGarden({
     const named = new Set(configRoles.map((r) => r.name));
     const fromName = (name) => { const found = scan?.roles?.find((r) => r.name === name); return found ? !(found.evidence ?? []).some((e) => e.kind === "role-code") : name === "member" && quietJoin; };
     const likeVisitor = firstLeafed ? new Set(fresh.roles.filter((r) => r.kind === "account" && r.name !== "guest" && !named.has(r.name) && !signedInAs.has(r.name) && !settings.devSignin?.[r.name] && fromName(r.name)).map((r) => r.name)) : null;
-    graph = applyPictures(fresh, laid, { likeVisitor, saved: signedInAs, borrowed: borrowedAs, due: dueNow(), demos: sketching && takeOwnPictures && !noBrowser && !demoBroken ? demosOn : null, copies: copyable, more: demosMore, stopped: demosStopped, inside: !!standIn?.inside });
+    graph = applyPictures(fresh, laid, { likeVisitor, saved: signedInAs, borrowed: borrowedAs, due: dueNow(), demos: sketching && takeOwnPictures && !noBrowser && !demoBroken ? demosOn : null, copies: copyable, more: demosMore, stopped: demosStopped, inside: !!standIn?.inside, limit: pictureLimit, settled: firstLeafed, halted: new Map([...fillings].filter(([, f]) => f.state === "stopped").map(([who, f]) => [who, f.why ?? null])) });
     // Addresses that only lead to another page: no pages, and said
     if (scan?.redirects?.length) graph.redirects = scan.redirects.map(({ path, to }) => ({ path, to }));
     if (borrowingOff) graph.borrowing = "off";
