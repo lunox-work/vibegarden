@@ -42,6 +42,7 @@ import { furnishWith, wayNamed } from "./change-demo.mjs";
 import { changesBetween, inOneLine } from "./change-match.mjs";
 import { createPackages } from "./change-packages.mjs";
 import { createRules } from "./change-code.mjs";
+import { formattingOnly } from "./change-formatting.mjs";
 import { pinsOf } from "./change-pins.mjs";
 import { NOT_WARM, clearPrepared, comparisonVersions, createWarmCopies, packagesChanged, setupPrint, sweepCopies, withChangeCopy } from "./change-copy.mjs";
 import { createVersionFiles } from "./change-files.mjs";
@@ -124,6 +125,19 @@ const UNDRAWN = [
   /(^|\/)(LICENSE|CHANGELOG|CODEOWNERS|CONTRIBUTING|SECURITY)(\.[a-z]+)?$/i,
 ];
 const undrawn = (entry) => !!entry?.files?.length && entry.files.every((f) => UNDRAWN.some((pattern) => pattern.test(f.path)));
+const drawnFrom = (entry) => (entry?.files ?? []).map((f) => f.path).filter((path) => !UNDRAWN.some((pattern) => pattern.test(path)));
+// So many of a window's changes planned at once: git and the module graph
+// read, no version started
+const PLANNING = 4;
+// Each of list through work, so many at a time, the results in its order
+async function inTurns(list, most, work) {
+  const results = new Array(list.length);
+  let next = 0;
+  await Promise.all(Array.from({ length: Math.min(most, list.length) }, async () => {
+    while (next < list.length) { const i = next++; results[i] = await work(list[i]); }
+  }));
+  return results;
+}
 // How likely a change is to show something, for the order it is compared in
 // within a block of the window: 0 a prompt, a subject that says it changed
 // how something looks, or a style sheet; 2 one that says it is upkeep; 1 the rest
@@ -756,6 +770,7 @@ export function createVisualHistory({ copiesAhead = () => null, history, soFar =
     }
     return item;
   }
+  const hasBeforeAfter = () => Object.values(settled).some((at) => Object.values(at ?? {}).some((states) => Object.values(states ?? {}).includes("ready")));
   const showsIn = ({ entry, role }) => Object.values(settled[entry.id]?.[role] ?? {}).some((state) => SHOWS.includes(state));
   // An item is done with: how it came out is said, and its change is
   // finished once every journey's is
@@ -982,6 +997,17 @@ export function createVisualHistory({ copiesAhead = () => null, history, soFar =
   // byHand: the garden takes no pictures, so it compares nothing beforehand
   let planned = new Set(), widened = new Set(), elsewhere = false, byHand = false;
   const done = new Set();
+  // "<change> <journey>" whose first pages showed nothing and whose rest is
+  // kept until SHOWN changes show something or there is no further to go
+  // (aheadAll: firstOnly). Still planned, so drawn as on its way
+  const owed = new Set();
+  // A commit that only reformats code, read once: id → whether it does
+  const reformatted = new Map();
+  function formattingOf(entry) {
+    if (!entry?.recipe?.commit) return Promise.resolve(false);
+    if (!reformatted.has(entry.id)) reformatted.set(entry.id, versionsOf(entry.recipe).then(([before, after]) => formattingOnly(repo, { before, after }, drawnFrom(entry))).catch(() => false));
+    return reformatted.get(entry.id);
+  }
   const windowOf = (changes) => [...new Set([...(changes ?? []).slice(0, WINDOW).map((entry) => entry.id), ...widened])];
   // The ids the newest changes have now, before anything is compared: the
   // list holds a change on its way from the first moment (src/host/core.mjs)
@@ -1053,7 +1079,7 @@ export function createVisualHistory({ copiesAhead = () => null, history, soFar =
   // none showed something. The list fills from its newest. A version that
   // needs packages of its own is walked once they are installed beside the
   // walk. LATE_RUN versions in a row that take too long end it
-  async function aheadAll({ graph, changes, role: asked, roles: chosen, full }) {
+  async function aheadAll({ graph, changes, role: asked, roles: chosen, full, firstOnly = false }) {
     const all = graph.roles ?? [], order = journeyOrder(all).map((r) => r.name);
     const first = order.includes(asked) ? asked : order[0];
     const roles = chosen ? [first, ...order.filter((name) => name !== first && chosen.includes(name))] : [first];
@@ -1087,8 +1113,9 @@ export function createVisualHistory({ copiesAhead = () => null, history, soFar =
     for (const id of windowOf(changes)) {
       if (finished.has(id)) continue;
       const entry = listed.get(id) ?? await find(id).catch(() => null);
-      // Nothing it changed is drawn: no version started
+      // Nothing it changed is drawn, or it only reformats code: no version started
       if (entry && undrawn(entry)) finish(id);
+      else if (usable(entry) && await formattingOf(entry)) { debug(`prefetch: ${id} “${changeName(entry) || id}” only reformats code: nothing compared`); finish(id); }
       else if (usable(entry)) picked.push(entry);
       // A prompt's waits for the whole history; one with no version, or
       // gone from the history, has nothing to compare
@@ -1109,17 +1136,23 @@ export function createVisualHistory({ copiesAhead = () => null, history, soFar =
         // A comparison somebody waits for goes first
         while (answering.size && !signal.aborted) await pause(200);
         if (stopping(block[0].id)) return;
-        const items = [];
-        for (const entry of block) for (const role of roles) if (!done.has(doneKey(entry.id, role))) items.push(await itemOf(entry, role, graph, journey(role), place.get(entry.id)));
+        // Planned a few at a time. One whose rest is kept waits for the pass
+        // after the first pages, and that pass plans the rest alone
+        const pairs = block.flatMap((entry) => roles.filter((role) => !done.has(doneKey(entry.id, role)) && !(firstOnly && owed.has(doneKey(entry.id, role)))).map((role) => [entry, role]));
+        if (!firstOnly) for (const [entry, role] of pairs) owed.delete(doneKey(entry.id, role));
+        const items = await inTurns(pairs, PLANNING, ([entry, role]) => itemOf(entry, role, graph, journey(role), place.get(entry.id)));
         for (const item of items) run.unended.set(item.entry.id, (run.unended.get(item.entry.id) ?? 0) + 1);
         // Nothing to compare, or it couldn't be planned: said at once
         for (const item of items) if (item.outcome || !item.parts[0].length) conclude(item, run);
         say();
         try {
-          for (const part of [0, 1]) if (await walkPass(items, part, run)) return;
+          for (const part of firstOnly ? [0] : [0, 1]) if (await walkPass(items, part, run)) return;
+          // First pages first: one whose first pages showed nothing keeps its rest
+          if (firstOnly) for (const item of items) if (!item.ended && item.parts[1].length && !item.open.size && !item.settling.size) owed.add(doneKey(item.entry.id, item.role));
         } finally {
-          // The pages of one a run ended before are looked at by the next
-          for (const item of items) if (!item.ended) for (const job of item.parts.flat()) tried.delete(triedKey(job));
+          // The pages of one a run ended before are looked at by the next; of
+          // one that keeps its rest, only the rest
+          for (const item of items) if (!item.ended) for (const job of (owed.has(doneKey(item.entry.id, item.role)) ? item.parts[1] : item.parts.flat())) tried.delete(triedKey(job));
         }
       }
     } finally {
@@ -1191,10 +1224,21 @@ export function createVisualHistory({ copiesAhead = () => null, history, soFar =
           const now = wanted;
           wanted = null;
           slow = null;
-          const done = await aheadAll(now);
+          // First pages first once the list has a before and after: until
+          // then a window's changes are compared whole, so the first one
+          // whose before and after is past its first pages comes as soon
+          const done = await aheadAll({ ...now, firstOnly: hasBeforeAfter() });
           // Too few to show yet: further back, newest first
           const more = done && !wanted && !slow && !signal.aborted ? further(now.changes) : [];
-          if (!more.length) continue;
+          if (!more.length) {
+            // Then the rest of the pages of those whose first showed nothing
+            if (done && owed.size && !wanted && !slow && !signal.aborted) {
+              debug(`prefetch: the rest of the pages of ${owed.size} change${owed.size === 1 ? "" : "s"} in a journey`);
+              await aheadAll(now);
+              owed.clear();
+            }
+            continue;
+          }
           for (const id of more) { widened.add(id); planned.add(id); }
           debug(`prefetch: fewer than ${SHOWN} to show, going back ${more.length} more`);
           say();
