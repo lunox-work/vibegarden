@@ -20,7 +20,8 @@ import { NO_LOG, createWorkLog } from "../src/work-log.mjs";
 import { removeFolder } from "./fixtures/folder.mjs";
 import { oldShape } from "./fixtures/old-shape.mjs";
 
-function fakeBrowser(calls) {
+// asks: the paths whose picture asks a visitor to sign in in the page's place
+function fakeBrowser(calls, asks = []) {
   return async ({ targets, out, onPicture, onProgress }) => {
     calls.push(targets.map((t) => t.path));
     await mkdir(join(out, "shots"), { recursive: true });
@@ -28,7 +29,7 @@ function fakeBrowser(calls) {
     for (const [i, t] of targets.entries()) {
       const shot = `shots/live-${t.role}-${i}-${Date.now()}-desktop.png`;
       await writeFile(join(out, shot), "png");
-      onPicture({ role: t.role, path: t.path, status: "captured", at: new Date().toISOString(), url: `http://localhost${t.url}`, screenshot: shot, heading: null, summary: "", profiles: { desktop: shot }, outcomes: { desktop: { status: "captured" } } });
+      onPicture({ role: t.role, path: t.path, status: "captured", at: new Date().toISOString(), url: `http://localhost${t.url}`, screenshot: shot, heading: null, summary: "", profiles: { desktop: shot }, outcomes: { desktop: { status: "captured" } }, ...(t.role === "guest" && asks.includes(t.path) ? { asks: true, screen: "form" } : {}) });
       onProgress(i + 1, targets.length, "pages");
     }
   };
@@ -532,7 +533,9 @@ test("the settings tab: who got in and how, what was tried and why not, and what
   const { root, repo, out } = await fixture();
   env(t, { VIBEGARDEN_DEVTOOLS: "1", VIBEGARDEN_SESSIONS: join(root, "sessions") });
   await writeFile(join(repo, "src", "auth.tsx"), 'export const useSession = () => useContext(X);\nexport const Gate = () => { const { session } = useSession(); if (session.user.role !== "recruiter") return <Navigate to="/login" />; };\n');
-  const garden = createGarden({ repo, out, appUrl: await appServer(t), pictures: true, prompts: false, takePictures: fakeBrowser([]), throttleMs: 0 });
+  // A page that asks a visitor to sign in: Member needs one of its own
+  // (one no page asks of is the same as Visitor, and tries nothing)
+  const garden = createGarden({ repo, out, appUrl: await appServer(t), pictures: true, prompts: false, takePictures: fakeBrowser([], ["/pricing"]), throttleMs: 0 });
   const url = await served(t, createHost({ repo, out, garden })), browser = await launchBrowser();
   t.after(() => browser.close());
   t.after(() => removeFolder(root));
