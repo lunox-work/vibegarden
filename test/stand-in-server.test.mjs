@@ -26,7 +26,6 @@ import { tempFolder } from "./fixtures/folder.mjs";
 
 const STATE = Symbol.for("vibegarden.stand-in");
 const client = { who: "client", fields: { persona: "client", role: "admin" } };
-const wrapAs = (who, extra = {}) => standInWrap({ as: () => who, ...extra });
 // One dev server's state for a test, gone with it
 function state(t) { delete globalThis[STATE]; const s = standInServer("vite"); t.after(() => { delete globalThis[STATE]; }); return s; }
 

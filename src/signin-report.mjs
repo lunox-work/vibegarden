@@ -189,7 +189,6 @@ export function followSaved(log, { busy = () => false } = {}) {
   return follow;
 }
 
-const list = (items, n = 3) => `${items.slice(0, n).join(", ")}${items.length > n ? ` and ${items.length - n} more` : ""}`;
 // The ways a demo login opens a page (waysOf in src/demo/open.mjs), said
 const OPENED_BY = { answers: "answering what the page asks", server: "the app's own server answering for them", inside: "moving on from Home", hook: "its sign-in hook answered", soft: "filling in what was missing", declared: "only what its types declare", fuller: "filling in everything", copy: "a private copy of the app" };
 const openedBy = (opened) => {

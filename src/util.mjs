@@ -59,10 +59,5 @@ export const freePort = () => new Promise((resolve, reject) => {
 // An ISO time in milliseconds; 0 when missing or not a time
 export const timeOf = (iso) => { const t = Date.parse(iso ?? ""); return Number.isNaN(t) ? 0 : t; };
 
-const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-// "8 Dec", in UTC; a value that isn't a time comes back as it is
-export const shortDate = (iso) => { const d = new Date(iso); return Number.isNaN(d.getTime()) ? iso : `${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]}`; };
-
-export const quote = (v) => `“${v}”`;
 // "a, b, c and 2 more"
 export const listed = (items) => `${items.slice(0, 3).join(", ")}${items.length > 3 ? ` and ${items.length - 3} more` : ""}`;

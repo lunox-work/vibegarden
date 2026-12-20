@@ -85,8 +85,6 @@ const ENDING = 5000;
 // Where nothing is known yet of which opens the app's pages
 export const DEMO_WAYS = ["answers", "inside", "hook"];
 const NO_ADDRESS = "The browser has no concrete address for this page.";
-// Why a change compared beforehand was left for when it is opened
-export const NEEDS_PACKAGES = "This version’s packages aren’t installed here. Opening it installs them.";
 // How long the newest changes wait for the journeys' pictures before going on
 const LANES_MS = 10 * 60_000;
 // Each step of a comparison on stderr, with VIBEGARDEN_DEBUG=1 (as src/garden.mjs)
