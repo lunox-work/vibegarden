@@ -35,6 +35,7 @@
     "preview": "node scripts/preview.mjs",
     "install:local": "node scripts/install-local.mjs",
     "try": "node scripts/try.mjs",
+    "fresh": "node scripts/fresh-run.mjs",
     "lab": "node scripts/lab.mjs",
     "corpus": "node scripts/corpus.mjs",
     "signin-report": "node scripts/signin-report.mjs"

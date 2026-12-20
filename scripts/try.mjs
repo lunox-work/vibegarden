@@ -7,6 +7,12 @@
 //                               (Verdaccio) for the length of the try
 //   npm run try -- --published  what is on npm now, after a release
 //   npm run try -- --open       leave the app running at the end and open it
+//   npm run try -- --keep       leave it running without opening it, until
+//                               stopped: then the copy is removed too. npm run
+//                               fresh uses it; a SIGUSR2 starts the dev server
+//                               again on the same port, its output kept
+//   --dev-log <file>            the dev server's output, VIBEGARDEN_DEBUG lines
+//                               among them, written to <file>
 // (--agent, one real Claude Code session checked for a change recorded before
 // and after, is set aside with that feature: stash/README.md)
 //
@@ -17,7 +23,7 @@
 // the registry npx and init's npm install read from differs. The app's own
 // dev server runs against the lab's stand-in backend, never its hosted one.
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { appendFileSync, existsSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
@@ -29,11 +35,11 @@ const VERDACCIO = "verdaccio@6.11.4"; // 7.x needs Node 24
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
 const argv = process.argv.slice(2);
-const { flag } = options(argv);
-const known = new Set(["--published", "--open", "--help", "-h"]);
-const unknown = argv.filter((a) => !known.has(a));
+const { flag, opt } = options(argv);
+const known = new Set(["--published", "--open", "--keep", "--help", "-h"]), valued = new Set(["--dev-log"]);
+const unknown = argv.filter((a, i) => !known.has(a) && !valued.has(a) && !valued.has(argv[i - 1]));
 if (flag("--help") || flag("-h") || unknown.length) {
-  console.log("Usage: npm run try [-- --published] [-- --open]");
+  console.log("Usage: npm run try [-- --published] [-- --open | --keep] [-- --dev-log <file>]");
   process.exit(unknown.length ? 1 : 0);
 }
 const published = flag("--published");
@@ -58,7 +64,12 @@ function cleanup() {
   if (work) rmSync(work, { recursive: true, force: true });
   if (!keepApp) for (const dir of [tryRoot, output]) rmSync(dir, { recursive: true, force: true });
 }
+// Ctrl-C, or a kill: the registry, the stand-in and the app's dev server
+// are each in a process group of their own, and outlive this one unless
+// stopped here
 process.on("SIGINT", () => { cleanup(); process.exit(130); });
+process.on("SIGTERM", () => { cleanup(); process.exit(143); });
+const devLog = opt("--dev-log");
 
 function stop(message) {
   console.error(`\n${message}`);
@@ -71,10 +82,10 @@ function run(cmd, args, { cwd = existsSync(app) ? app : root, env = cleanEnv, qu
   if (out.status !== 0) stop(`${cmd} ${args.join(" ")} exited with ${out.status}.${quiet ? `\n${(out.stderr || out.stdout || "").trim().split("\n").slice(-12).join("\n")}` : ""}`);
   return out.stdout?.trim() ?? "";
 }
-function background(cmd, args, { cwd, env }) {
+function background(cmd, args, { cwd, env, log = null }) {
   const child = spawn(cmd, args, { cwd, env, detached: true, stdio: ["ignore", "pipe", "pipe"] });
   let tail = "";
-  const keep = (b) => { tail = (tail + b).slice(-4000); };
+  const keep = (b) => { tail = (tail + b).slice(-4000); if (log) appendFileSync(log, b); };
   child.stdout.on("data", keep); child.stderr.on("data", keep);
   children.add(child);
   return { child, tail: () => tail };
@@ -199,7 +210,8 @@ background(process.execPath, [join(root, "scripts", "lab", "backend.mjs"), "--po
 const standIn = { VITE_SUPABASE_URL: `http://127.0.0.1:${backendPort}`, VITE_SUPABASE_PUBLISHABLE_KEY: "lab-anon-key", VITE_SUPABASE_PROJECT_ID: "lab" };
 // The dev script alone: what the app runs before it (a predev that needs the
 // builder's own tools, bunx) is left out, as install scripts are
-const dev = background("npm", ["run", "--ignore-scripts", "dev", "--", "--host", "127.0.0.1", "--port", String(appPort), "--strictPort"], { cwd: app, env: { ...cleanEnv, ...standIn, BROWSER: "none" } });
+const startDev = () => background("npm", ["run", "--ignore-scripts", "dev", "--", "--host", "127.0.0.1", "--port", String(appPort), "--strictPort"], { cwd: app, env: { ...cleanEnv, ...standIn, BROWSER: "none" }, log: devLog });
+let dev = startDev();
 const up = await waitFor(APP, 60, dev);
 check(up, `the app answers at ${APP}`, `its last lines:\n${dev.tail()}`);
 if (up) {
@@ -216,11 +228,18 @@ if (up) {
 
 const failed = results.filter((r) => !r.ok).length;
 console.log(`\n${failed ? `${failed} of ${results.length} checks failed` : `All ${results.length} checks passed`} for vibegarden ${source.version}${published ? " from npm" : " from this checkout"}.`);
-if (flag("--open") && up && !failed) {
+if ((flag("--open") || flag("--keep")) && up && !failed) {
   console.log(`The app is running at ${APP}: the bubble is in its bottom right corner. Stop with Ctrl-C.`);
   if (registry) kill(registry); // the app no longer needs it
-  keepApp = true;
-  spawnSync("open", [APP]);
+  if (flag("--open")) { keepApp = true; spawnSync("open", [APP]); }
+  // The same garden started again on what it kept, as after a person's
+  // restart: the dev server alone, on the same port
+  process.on("SIGUSR2", async () => {
+    kill(dev);
+    for (let i = 0; i < 40 && await fetch(APP).then(() => true, () => false); i++) await new Promise((r) => setTimeout(r, 250));
+    dev = startDev();
+    console.log(await waitFor(APP, 60, dev) ? `The app is running again at ${APP}.` : `The app didn't start again. Its last lines:\n${dev.tail()}`);
+  });
   await new Promise(() => {});
 }
 cleanup();

@@ -59,9 +59,14 @@ The lab's garden has a **Dev** bubble at its bottom right (and Shift+D), which g
 npm run try                 # this checkout, without publishing
 npm run try -- --published  # what is on npm now, after a release
 npm run try -- --open       # leave the app running at the end and open it
+npm run try -- --keep       # leave it running without opening it, until stopped; then the copy is removed
 ```
 
 Without `--published` the checkout is packed under a one-off version, the next patch marked as a try with the time (`0.6.10-try.20261220093000` for 0.6.9) and served by a local npm registry ([Verdaccio](https://verdaccio.org), run through npx for the length of the try, in a temporary folder), so npx and init's own `npm install` take the same path as after a real release: only the registry differs. Nothing reaches npmjs.com. A try takes under a minute. (`--agent`, one real Claude Code session, was set aside with the hooks: see [the stash](../stash/README.md).)
+
+### Timing a first run
+
+`npm run fresh` is a try that clicks nothing and keeps time: the same fresh copy, init and dev server, then it reads the garden's event stream until ten changes show something (or `--limit <seconds>`, 900 by default). It prints, counted from the moment the dev server starts: the tree, each user's pictures and sign-in, the first change listed, the first before and after, the tenth change showing something, the package sets installed for old versions and how long each took, and how the compared pages came out. `--warm` then starts the dev server again on what the run kept and times that too; `--published` times what is on npm. Everything it read is kept in `out/fresh/<time>/` (the stream, the dev server's output with `VIBEGARDEN_DEBUG=1`, the sign-in log, `report.json`). Note the load average it prints: other work on the machine moves every number, so compare runs made back to back.
 
 ## Tests
 
