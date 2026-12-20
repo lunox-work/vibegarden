@@ -17,7 +17,7 @@ The first real run of scenario leaves, against a throwaway copy of a small artic
 
 After a failed save, the inline field editor calls `focus()` on its input while the input is still `disabled` during the save. Focus falls to `<body>`, so Escape (handled on the input) and typing do nothing until the user clicks back. A Playwright probe confirmed it. The fix is to focus after the saving state clears. It failed once per signed-in role, three times in all.
 
-### Flow Tree fixes made during the run
+### Vibegarden fixes made during the run (it was called Flow Tree then)
 
 - A page that loads with a selected tab (the article editor's "Write") was typed as an interface state. Since states are not drawn, `/articles/new` and `/articles/:id` showed as source-only. An arrival is now always a page.
 - `/` → `/articles` and `/articles/ideas` → `/trend` showed as source-only. A redirecting route is now observed, with a "Redirects to …" reason and a Redirect edge.
