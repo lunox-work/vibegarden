@@ -52,6 +52,10 @@ test("the summary says where the tree is and names the journeys by who", () => {
   // Journeys grouped by who, as the viewer's picker shows them
   const roles = [{ name: "guest" }, { name: "owner", kind: "context" }, { name: "member" }, { name: "newcomer", user: "New account", state: "Signed in" }];
   assert.equal(summaryLines({ out: "/o", graph: { ...graph, roles } })[1], "Journeys: Visitor · Member: Signed in, Owner · New account: Signed in");
+  // The room old versions' packages take of the output folder, only where there are any
+  assert.deepEqual(summaryLines({ out: "/o", graph }, { packages: 1.234e9 }), ["Vibegarden: /o/index.html", "Journeys: Member: Signed in", "Old versions’ packages: 1.2 GB, cleared past 2 GB"]);
+  assert.equal(summaryLines({ out: "/o", graph }, { packages: 431e6 }).at(-1), "Old versions’ packages: 431 MB, cleared past 2 GB");
+  assert.equal(summaryLines({ out: "/o", graph }, { packages: 20e3 }).at(-1), "Old versions’ packages: 1 MB, cleared past 2 GB");
 });
 
 test("the summary never calls a journey Signed in when nobody is: it says what the browser shows, and names the saved file only once it is written", () => {

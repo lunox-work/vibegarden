@@ -59,7 +59,7 @@ Vibegarden: <out>/index.html
 Journeys: Visitor · Member: Signed in, Owner
 ```
 
-A run that goes live prints `Live garden: <address>` first, with the app's address and how to stop it; `Journeys:` follows once the code is read and `Vibegarden:` once the file is saved. A journey nobody is signed in to reads `Member: needs a sign-in` (`Member: Same as Visitor` where no page asks for a sign-in yet), and one whose pictures stopped or wait reads `Member: Stopped` or `Member: Waiting its turn`. Where another app's garden holds port 5199, the address printed is on the next free port.
+A run that goes live prints `Live garden: <address>` first, with the app's address and how to stop it; `Journeys:` follows once the code is read and `Vibegarden:` once the file is saved. A journey nobody is signed in to reads `Member: needs a sign-in` (`Member: Same as Visitor` where no page asks for a sign-in yet), and one whose pictures stopped or wait reads `Member: Stopped` or `Member: Waiting its turn`. Where another app's garden holds port 5199, the address printed is on the next free port. Where old versions' own packages are kept in the output folder, a last line says how much room they take, `Old versions’ packages: 1.2 GB, cleared past 2 GB`: the sets used longest ago go past 2 GB.
 
 `--json` gives the same as data: `tree`, `journeys`, and each page's `path`, `name`, `journey`, `status` and `changed` (when its code last changed).
 

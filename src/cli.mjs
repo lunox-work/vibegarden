@@ -12,6 +12,7 @@ import { firstLine, physicalPath, writeWhole } from "./util.mjs";
 import { journeyOrder, roleState, roleUser } from "./journeys.mjs";
 import { everyView, pageNodes } from "./pages.mjs";
 import { journeyRoles } from "./signin.mjs";
+import { ROOM, packagesSize } from "./change-packages.mjs";
 
 export const USAGE = "vibegarden [<folder>] [--live] [--port N] [--json] [--config roles.json] [--out DIR] [--app DIR] [--open | --no-open]";
 
@@ -159,9 +160,16 @@ export function journeysLine(roles, { lanes = true } = {}) {
 export const INSIDE_SILENT = "Your app’s dev server didn’t answer at /vibegarden, so the garden runs beside your app instead.";
 export const savedLine = (out) => `Vibegarden: ${join(out, "index.html")}`;
 
+// Bytes as a person reads them: "1.2 GB", "430 MB"
+export const sizeWords = (bytes) => (bytes >= 1e9 ? `${(Math.round(bytes / 1e8) / 10).toLocaleString("en-US")} GB` : `${Math.max(1, Math.round(bytes / 1e6))} MB`);
+// The room old versions' packages take of the output folder
+// (packagesSize in src/change-packages.mjs), where there are any
+export const packagesLine = (bytes) => `Old versions’ packages: ${sizeWords(bytes)}, cleared past ${sizeWords(ROOM)}`;
+
 // saved: false for a garden that hasn't written its file yet (a live run):
-// the file's line is left out, and printed when it is written (savedLine)
-export function summaryLines({ out, graph }, { saved = true, lanes = true } = {}) {
+// the file's line is left out, and printed when it is written (savedLine).
+// packages: the bytes old versions' packages take, null for none
+export function summaryLines({ out, graph }, { saved = true, lanes = true, packages = null } = {}) {
   const lines = saved ? [savedLine(out)] : [];
   // Only the Home every tree has, with nothing in the code behind it
   if (graph.nodes && !pageNodes(graph).some((n) => n.evidence?.length)) lines.push(`No pages found in ${graph.name}. Run vibegarden in your app's folder, or pass --app.`);
@@ -169,6 +177,7 @@ export function summaryLines({ out, graph }, { saved = true, lanes = true } = {}
   if (graph.source?.fileLimit) lines.push(`Stopped at ${graph.source.fileLimit.toLocaleString("en-US")} files, so pages may be missing.`);
   for (const problem of graph.settingProblems ?? []) lines.push(`Setting not used: ${problem}`);
   lines.push(`Journeys: ${journeysLine(graph.roles, { lanes })}`);
+  if (packages !== null) lines.push(packagesLine(packages));
   return lines;
 }
 
@@ -298,7 +307,7 @@ async function tree(argv) {
   if (!wantsLive(opt)) {
     const result = await run(opt);
     if (opt.json) console.log(JSON.stringify(runJson(result), null, 2));
-    else for (const line of summaryLines(result)) console.log(line);
+    else for (const line of summaryLines(result, { packages: await packagesSize(result.out) })) console.log(line);
     if (shouldOpen(opt)) openFile(join(result.out, "index.html"));
     return;
   }
@@ -310,7 +319,10 @@ async function tree(argv) {
   const made = await prepare(opt, { keep: true, appUrl: () => live.origin }), { garden, out } = made;
   let started = null;
   const start = () => { if (!started) { started = garden.start(); started.catch(() => {}); } return started; };
-  const summary = async (how) => { for (const line of summaryLines({ out, graph: await start() }, how)) console.log(line); };
+  const summary = async (how) => {
+    const graph = await start();
+    for (const line of summaryLines({ out, graph }, { ...how, packages: await packagesSize(out) })) console.log(line);
+  };
   // The saved files, one write at a time. again: now. last: once more as the
   // command stops, only after a first write (the history is read by then)
   const saving = { queue: Promise.resolve(), wrote: false, said: false };
