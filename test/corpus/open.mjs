@@ -111,6 +111,10 @@ export async function tryApp(app, { modules = null, root = null, log = () => {},
     if (late && !keepLate) throw new Error("the garden never settled");
     const wrong = [], opened = {}, demo = {}, ways = {};
     const roles = garden.graph.roles.filter((r) => r.kind === "account").map((r) => r.name);
+    // A demo login still being tried, or its copy made, is waited for to the
+    // deadline: the garden is quiet meanwhile, so settled alone ends at once
+    const making = () => roles.some((r) => ["trying", "making"].includes(garden.graph.roles.find((x) => x.name === r)?.demo?.state));
+    while (!late && making()) late = !await settled(garden, until);
     for (const role of roles) {
       demo[role] = garden.graph.roles.find((r) => r.name === role).demo ?? null;
       if (demo[role]?.state === "ready") await garden.useDemo(role, true);
@@ -119,7 +123,7 @@ export async function tryApp(app, { modules = null, root = null, log = () => {},
     // is known (a demo login may still be making up its mind)
     for (let round = 0, asked = new Set(); copies && !late && round < 3; round++) {
       const now = roles.filter((r) => !asked.has(r) && garden.graph.roles.find((x) => x.name === r)?.demo?.state === "copy");
-      if (!now.length) { if (roles.some((r) => ["trying", "making"].includes(garden.graph.roles.find((x) => x.name === r)?.demo?.state))) { late = !await settled(garden, until); continue; } break; }
+      if (!now.length) { if (making()) { while (!late && making()) late = !await settled(garden, until); continue; } break; }
       for (const role of now) { asked.add(role); await garden.useDemo(role, true); }
       late = !await settled(garden, until);
       for (const role of roles) demo[role] = garden.graph.roles.find((r) => r.name === role).demo ?? null;
