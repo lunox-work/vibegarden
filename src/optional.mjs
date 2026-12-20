@@ -106,14 +106,24 @@ export function runQuietly(command, args, { cwd, env = undefined, timeoutMs = IN
 // anything but plain letters, digits and - . / : = @ _
 export const windowsQuote = (arg) => (/^[\w\-.\/:=@]+$/.test(arg) ? arg : `"${arg.replace(/"/g, '""')}"`);
 
+// What a program says when it never got going: Node couldn't find its own
+// file (corepack's pnpm shim looks for bin/pnpm.cjs, where pnpm 12 ships
+// bin/pnpm.mjs), or corepack stopped before handing over. Only lines of
+// Node's or corepack's own: a package's install script failing the same way
+// is printed under its manager's prefix (npm error …)
+const WONT_START = /^Error: Cannot find module |^\s*code: '(?:ERR_)?MODULE_NOT_FOUND'|corepack[\\/]dist[\\/]/m;
+// Whether a command run with runQuietly stopped before it began its work
+export const wontStart = ({ code, timedOut, tail }) => !timedOut && code !== 0 && (code === null || WONT_START.test(tail ?? ""));
+
 // Why a command run with runQuietly didn't finish: "npm exited with 1",
 // "npm couldn't start", "npm took longer than 5 minutes"
-export function whyStopped({ code, timedOut }, name) {
-  if (timedOut) return `${name} took longer than ${Math.round(INSTALL_TIMEOUT_MS / 60_000)} minutes`;
-  return code === null ? `${name} couldn't start` : `${name} exited with ${code}`;
+export function whyStopped(result, name) {
+  if (result.timedOut) return `${name} took longer than ${Math.round(INSTALL_TIMEOUT_MS / 60_000)} minutes`;
+  return wontStart(result) ? `${name} couldn't start` : `${name} exited with ${result.code}`;
 }
 
-export const lastLines = (text, n = 5) => text.trim().split("\n").slice(-n).map((line) => `  ${line}`).join("\n");
+// The end of what a command said, indented; Node's stack lines are left out
+export const lastLines = (text, n = 5) => text.trim().split("\n").filter((line) => !/^\s+at \S/.test(line)).slice(-n).map((line) => `  ${line}`).join("\n");
 
 async function npmInstall(dir, spec, { still = null } = {}) {
   return runQuietly("npm", ["install", "--no-audit", "--no-fund", "--loglevel=error", spec], { cwd: dir, still });

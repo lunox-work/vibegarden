@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { link, mkdir, mkdtemp, readFile, readdir, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { OPTIONAL, isMissing, optionalImport, packageOf, runQuietly, stillInstalling, whyStopped, windowsQuote } from "../src/optional.mjs";
+import { OPTIONAL, isMissing, lastLines, optionalImport, packageOf, runQuietly, stillInstalling, whyStopped, windowsQuote } from "../src/optional.mjs";
 import { launchBrowser, runInstaller, shellOnly } from "../src/browser.mjs";
 
 // Runtime folder for this file; optionalImport reads it on every call
@@ -139,6 +139,12 @@ test("a long install says it is still going, and one past its time is stopped", 
   assert.equal(whyStopped(stuck, "npm"), "npm took longer than 5 minutes");
   assert.equal(whyStopped({ code: 1 }, "npm"), "npm exited with 1");
   assert.equal(whyStopped({ code: null }, "npm"), "npm couldn't start");
+  // A manager Node couldn't load, or corepack stopped before handing over to
+  const shim = "node:internal/modules/cjs/loader:1404\n  throw err;\n\nError: Cannot find module '/x/corepack/v1/pnpm/12.23.0/bin/pnpm.cjs'\n    at Function._load (node:internal/modules/cjs/loader:1211:37) {\n  code: 'MODULE_NOT_FOUND',\n  requireStack: []\n}\n\nNode.js v22.17.1\n";
+  assert.equal(whyStopped({ code: 1, tail: shim }, "pnpm"), "pnpm couldn't start");
+  assert.equal(whyStopped({ code: 1, tail: "Internal Error: no such version\n    at fetch (/n/lib/node_modules/corepack/dist/lib/corepack.cjs:22058:11)\n" }, "pnpm"), "pnpm couldn't start");
+  assert.equal(whyStopped({ code: 1, tail: "npm error Error: Cannot find module 'x'\nnpm error   code: 'MODULE_NOT_FOUND'\n" }, "npm"), "npm exited with 1", "an install script's own failure, under npm's prefix, is npm running");
+  assert.doesNotMatch(lastLines(shim), /^\s+at /m, "Node's stack lines are left out");
   assert.equal(stillInstalling(20), "Still installing… 20 s");
   // cmd.exe reads ^ as its own: a range goes in quotes on Windows
   assert.equal(windowsQuote("vibegarden@^0.6.0"), '"vibegarden@^0.6.0"');
