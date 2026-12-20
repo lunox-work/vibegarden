@@ -1,6 +1,6 @@
 # Behaviour history
 
-Status: built 16 December 2026 (unreleased).
+Status: built 16 December 2026, released in 0.6.0.
 Since then: the index is always on, and `VIBEGARDEN_COMPARE=0` no longer turns it off ([only what has loaded](2026-12-16-loaded-only-design.md)).
 Since then (17 December 2026): the code calls this the logic history (`src/logic-history.mjs`). The setting is still `settings.behavior`, the folder `behavior/`, and people still read **Behaviour**.
 Since then: examples also run in the background, several at once, and an answer comes in parts ([Ready and as it comes](#ready-and-as-it-comes)).
@@ -30,7 +30,7 @@ The live host accepts local, token-checked requests for stored scenario IDs and 
 
 Up to four examples run side by side, each still in two fresh processes. Before and After are prepared together, and **Find when this changed** checks several revisions at once, newest first.
 
-After the [before and after index](2026-12-16-history-index-design.md), the garden compares every configured example of the changes it matches, newest change first, so opening one only reads what is kept. The person chose this on 16 December 2026: naming an example in the settings is consent to run it on old versions, in the same restricted worker. What the person asks for goes first. `VIBEGARDEN_COMPARE=0` turns it off with the index. An unavailable outcome isn't kept on disk, and is tried once by each garden.
+After the before and after index (since replaced: [only what has loaded, again](2026-12-18-loaded-again-design.md)), the garden compares every configured example of the changes it matches, newest change first, so opening one only reads what is kept. The person chose this on 16 December 2026: naming an example in the settings is consent to run it on old versions, in the same restricted worker. What the person asks for goes first. `VIBEGARDEN_COMPARE=0` turns it off with the index. An unavailable outcome isn't kept on disk, and is tried once by each garden.
 
 An answer still being worked out comes in parts over the same request (`src/host/parts.mjs`): one JSON line each, the whole last. A page that doesn't ask for parts gets plain JSON.
 

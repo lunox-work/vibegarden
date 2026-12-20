@@ -1,6 +1,6 @@
 # 2026-12-19: time to ten changes worth opening on the lab's app
 
-The lab's app: a Vite app with 339 commits, its newest ten each a dependency bump with its own pnpm lockfile, so nearly every old version needs packages of its own. Two journeys: Visitor and Member (a demo login). Each run starts from zero (`npm run lab -- reset --keep`, which leaves pnpm's own store in place), with the garden open in a browser that reads the list back. Load average 5 to 40 throughout: other sessions were running test suites. Times are seconds from the start, read from the host's event stream. [The spec](../specs/2026-12-19-faster-to-ten-design.md) says what changed.
+The lab's app, whose newest ten changes each come with a lockfile of their own, so nearly every old version needs packages of its own. Two journeys: Visitor and Member (a demo login). Each run starts from zero (`npm run lab -- reset --keep`, which leaves the package manager's own store in place), with the garden open in a browser that reads the list back. Load average 5 to 40 throughout: other sessions were running test suites. Times are seconds from the start, read from the host's event stream. [The spec](../specs/2026-12-19-faster-to-ten-design.md) says what changed.
 
 | | first run (4656130) | shell, Visitor-like, likeliest first (dc9815b) | rounds by block, installs ahead (e4bed64) | rules first, near packages, kept sets (854e458) |
 |---|---|---|---|---|

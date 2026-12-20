@@ -83,6 +83,7 @@ import { borrowOff, borrowedState, browserIs, dropBorrowed, opensWith, saveBorro
 import { DUE_MS, copyEnds, sameSession } from "../no-refresh.mjs";
 import { pageHref } from "../app-base.mjs";
 import { MAX_SESSION_KEYS } from "../session-storage.mjs";
+import { firstLine } from "../util.mjs";
 
 export const TAKE_HEADER = "x-vibegarden-take";
 export const TAKE_MAX = 1024 * 1024;
@@ -100,13 +101,13 @@ async function opensInBrowser(state, hrefs, settings, { browser = null, ...more 
 // How long past its deadline a check that never ended holds off the next
 const LEAVE_AFTER_MS = 30_000;
 // What the log says of a state with nothing that looks like a session
-export const NOTHING_LIKE = "nothing this browser keeps for the app looks like a sign-in";
+const NOTHING_LIKE = "nothing this browser keeps for the app looks like a sign-in";
 export const SIGNED_OUT = "this browser held the sign-in its copy was made of, and holds none now";
-export const RAN_OUT_HERE = "this browser's own session is due to be renewed: the app renews it when one of its pages is open here";
+const RAN_OUT_HERE = "this browser's own session is due to be renewed: the app renews it when one of its pages is open here";
 // A check that didn't end in time: said, with Try again, and not held
 // against the sign-in
 export const TAKE_LATE = "That took too long. Try again.";
-export const OPENS_MS = 20_000;
+const OPENS_MS = 20_000;
 // The check is stopped this long before the answer is due, so it has
 // closed what it opened by then
 const stopBefore = (ms) => Math.min(2000, Math.max(50, Math.round(ms / 10)));
@@ -136,7 +137,7 @@ function databasesOf(dbs) {
 // How long the host waits, after hearing a change, for the person's page to
 // offer it itself (the bubble's status.json, then its take): one the page
 // offers is the page's, with its storage, and isn't offered twice
-export const HEARD_SETTLE_MS = 3000;
+const HEARD_SETTLE_MS = 3000;
 const HEARD_MAX = 200;
 // A request's Cookie header as [name, value] pairs, as the browser sent them
 // to the app's origin: the first of each name, never the garden's own
@@ -353,7 +354,7 @@ export function createTake({ repo, garden, opens = opensInBrowser, opensMs = OPE
     let due = null, left = false;
     const stop = setTimeout(() => stopping.abort(), Math.max(0, opensMs - stopBefore(opensMs)));
     const work = (async () => {
-      const opened = await opens(state, hrefs, garden.state?.settings ?? {}, { kept: aim.kept ?? [], seen: aim.seen ?? {}, locales: aim.locales ?? [], onTry: (t) => tried.push(t), browser: () => garden.browser?.(), signal: stopping.signal, base: aim.base }).catch((error) => { tried.push({ path: "the browser", why: String(error?.message ?? error).split("\n")[0] }); return false; });
+      const opened = await opens(state, hrefs, garden.state?.settings ?? {}, { kept: aim.kept ?? [], seen: aim.seen ?? {}, locales: aim.locales ?? [], onTry: (t) => tried.push(t), browser: () => garden.browser?.(), signal: stopping.signal, base: aim.base }).catch((error) => { tried.push({ path: "the browser", why: firstLine(error) }); return false; });
       // Forgotten while it was judged: it isn't kept after all
       if (began !== forgotten) { attempt.done("off", "forgotten", "the sign-ins were reset while it was tried"); return no(); }
       // Stopped before it had an answer: nothing is known of this sign-in,

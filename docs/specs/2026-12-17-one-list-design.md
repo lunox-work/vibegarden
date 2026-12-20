@@ -1,6 +1,6 @@
 # One list down the left: an open page's changes are Changes, filtered
 
-Status: built 17 December 2026 (unreleased). It changes how [a page's history](2026-12-16-page-history-design.md) looks and is named; what is in it, and where it comes from, stays as it was.
+Status: built 17 December 2026, released in 0.6.2. It changes how [a page's history](2026-12-16-page-history-design.md) looks and is named; what is in it, and where it comes from, stays as it was.
 
 ## Why
 

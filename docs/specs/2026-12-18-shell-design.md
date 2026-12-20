@@ -1,6 +1,6 @@
 # The viewer's shell: a top bar, a column and a timeline
 
-Status: Built (2026-12-18, the ui-ux-changes branch). Directed change by change by the person in one session; this records what was decided.
+Status: built 18 December 2026, released in 0.6.2. Directed change by change by the person in one session; this records what was decided.
 
 ## What changed
 

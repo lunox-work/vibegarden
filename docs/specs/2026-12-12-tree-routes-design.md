@@ -1,6 +1,6 @@
 # Routes on the tree: which branch leads where
 
-Status: built 12 December 2026 (unreleased).
+Status: built 12 December 2026, released in 0.6.0.
 Since then: a vein means a person can click their way to the page, by links the browser saw ([marks](2026-12-12-tree-marks-design.md)). Only those pages have a line, a colour and a stop; a page without one has a muted leader and a muted dot in the Sitemap panel. A line carries on into the first child its page links to, and a page reached from another branch starts its line at a hollow ring up its own stem. "Every stop looks the same whatever the page's status" still holds for the pages that have one.
 Since then: every page ends in one node at the end of its stem, the same circle for all, filled or hollow as its page was opened or is pending, in its route colour or muted ink; the interchange pill, the entry ring and the leaders are gone, each label sits level with its node, and the node, not the wood, is what a pointer finds ([nodes](2026-12-13-tree-nodes-design.md), 2026-12-13).
 Since then (14 December 2026): there is no Sitemap panel. The tree is the sitemap, its pages buttons and found by search, and a journey is picked by its tree in the garden and named in the trail of where you are. A search result's dot now says what the Sitemap's did: filled or a ring, in its line's colour.
@@ -12,6 +12,8 @@ Since then: a route line takes the pointer. Hover lights the opened pages linked
 Since then: pending veins use longer, rounded dashes with the same gaps.
 
 Since then: a shared limb extends the longest uninterrupted solid line beyond its fork, measured along the wood. At a fork, other colours start beneath the continuing line so its centre stays visible.
+
+Since then (20 December 2026): of the design below, the single veins, the eight colours and how they are given out, Home's charcoal line and the veins growing in last still hold (`src/viewer/routes.js`). The interchange pills, the leaders, the Sitemap panel's dots and "dashed lines left out" are gone, as the lines above say.
 
 ## Why
 

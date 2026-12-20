@@ -1,6 +1,6 @@
 # Help builders set up analytics
 
-Status: proposed.
+Status: proposed 8 December 2026, not pursued. No provider is read: `src/` has no reader for any analytics service, and traffic comes only from a file (`vibegarden traffic`, [analytics tree](2026-12-08-analytics-tree-design.md)).
 
 Vibegarden should recognise likely tracking, point the builder to an existing installer, skill, or builder guide, and verify that the resulting data can feed the [tree](2026-12-08-analytics-tree-design.md). The setup feature is a small index with a handoff and a verification step. The provider workflow owns code changes, account setup, and deployment.
 

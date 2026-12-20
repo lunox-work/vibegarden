@@ -10,7 +10,7 @@
 //
 // Spec: docs/specs/2026-12-17-demo-login-design.md
 import { readMatcher } from "../guard.mjs";
-import { DEMO_EMAIL, DEMO_ID, DEMO_NAME, FUNCTION, TENANT, demoId, demoKeys, demoPerson, demoRow, rowType, demoSession, demoToken, demoWho, filledBy, filledIn, isDemo } from "./account.mjs";
+import { DEMO_EMAIL, DEMO_ID, DEMO_NAME, demoId, demoKeys, demoPerson, demoRow, demoSession, demoToken, demoWho, filledBy, filledIn, FUNCTION, isDemo, plain, rowType, TENANT } from "./account.mjs";
 import { clerkScript, demoInit } from "./browser.mjs";
 import { createFirebase, firebaseAccount, isFirebase } from "./firebase.mjs";
 import { answerAppwrite, answerOrganization, answerPocketBase, createConvex, isAppwrite } from "./services.mjs";
@@ -90,7 +90,6 @@ export function wrapped(wrap, path, who, shapes) {
   return out;
 }
 // As JSON carries it: a key that holds a function is left out
-const plain = (value) => JSON.parse(JSON.stringify(value, (_, v) => (v === FUNCTION ? undefined : v)) ?? "null");
 // The typed answer with the person's fields where it has any of their own
 // (id, email), and the envelope's round it
 function meAt(path, demo, asked) {

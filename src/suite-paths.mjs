@@ -4,6 +4,7 @@ import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from
 import { stat, statfs } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
+import { exists } from "./util.mjs";
 
 // Where the saved sign-ins are kept (src/signin.mjs). The dot keeps it apart
 // from output folders, which are ~/.vibegarden/<name>
@@ -83,7 +84,7 @@ async function suiteFile(dir, name) {
   for (const file of [name, OLD_NAMES[name]]) if (await isFile(join(dir, file))) return join(dir, file);
   return null;
 }
-export const isDir = (path) => stat(path).then((s) => s.isDirectory(), () => false);
+const isDir = (path) => stat(path).then((s) => s.isDirectory(), () => false);
 // app: the app's folder in the repository ("apps/web"), whose own
 // .vibegarden folder comes first; then the repository's
 export async function suitePaths(repo, out, tests = null, app = null) {
@@ -110,7 +111,7 @@ export const LOCKFILES = [["pnpm-lock.yaml", "pnpm"], ["yarn.lock", "yarn"], ["b
 export async function appLocation(dir) {
   const app = resolve(dir);
   for (let at = app; ; at = dirname(at)) {
-    if (await stat(join(at, ".git")).then(() => true, () => false)) return { repo: at, app: relative(at, app) || null };
+    if (await exists(join(at, ".git"))) return { repo: at, app: relative(at, app) || null };
     if (dirname(at) === at) return { repo: app, app: null };
   }
 }

@@ -35,7 +35,7 @@
 // (the garden asks; a host that knows sooner says so: appGone, appBack).
 import { execFile, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { readdir as listDir, mkdir, readFile, rename, stat, writeFile } from "node:fs/promises";
+import { readdir as listDir, mkdir, readFile, stat } from "node:fs/promises";
 import { promisify } from "node:util";
 import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { scanRepository } from "./scan.mjs";
@@ -68,7 +68,7 @@ import { readSupabaseHosts, readMatcher } from "./guard.mjs";
 import { planStandIn } from "./stand-in-plan.mjs";
 import { standInServer } from "./stand-in-server.mjs";
 import { PICTURES_STAGE, applyPictures, borrowAim, bossWanted, doors, dropShots, dropStrayShots, isSketch, keptFrom, keyOf, keyless, needsSignin, noAnswer, notInWith, pictureKey, readPictures, retryable, sketchKey, stoppedAtSignin, takePictures as takePicturesInBrowser, wantedCopies, wantedPictures, wantedSketches, writePictures } from "./pictures.mjs";
-import { isLocalUrl } from "./util.mjs";
+import { firstLine, isLocalUrl, listed, writeWhole } from "./util.mjs";
 import { syncArchive } from "./archive.mjs";
 import { buildChanges, changesForGraph, writeChanges } from "./changes.mjs";
 import { createPageHistories } from "./page-history.mjs";
@@ -362,7 +362,7 @@ export function createGarden({
       tree.reject(error);
       if (started !== run) return;
       failed = error;
-      log(`couldn't read the app: ${String(error?.message ?? error).split("\n")[0]}`, "error");
+      log(`couldn't read the app: ${firstLine(error)}`, "error");
       // Nothing is being read any more: a host already showing the shell
       // hears it, and asks why (failure)
       setStage(null);
@@ -643,7 +643,7 @@ export function createGarden({
     const of = scan, gen = generation;
     const live = () => of === scan && gen === generation;
     const land = (redraw) => { if (redraw && graph && !closed && live()) { build(); publish(); } };
-    const fact = (id, reading) => reading.then(land, (error) => log(`${id}: ${String(error?.message ?? error).split("\n")[0]}`, "warn"));
+    const fact = (id, reading) => reading.then(land, (error) => log(`${id}: ${firstLine(error)}`, "warn"));
     const appDir = of.app ? join(repo, of.app) : repo;
     const landDates = (read) => {
       if (!live()) return read;
@@ -695,7 +695,7 @@ export function createGarden({
       datesFailed = false;
       changes = read;
       if (graph) { build(); publish(); schedulePictures(0); }
-    }, (error) => { datesReading = null; log(`git: ${String(error?.message ?? error).split("\n")[0]}`, "warn"); });
+    }, (error) => { datesReading = null; log(`git: ${firstLine(error)}`, "warn"); });
   }
 
   async function start(tl = timeline, tree = treeRun) {
@@ -819,7 +819,7 @@ export function createGarden({
         headFresh = !history || !!historyRun;
         tellChanges();
       } while (headAgain && !closed);
-    })().catch((error) => log(`history: the newest changes: ${String(error?.message ?? error).split("\n")[0]}`, "warn")).finally(() => { headRun = null; });
+    })().catch((error) => log(`history: the newest changes: ${firstLine(error)}`, "warn")).finally(() => { headRun = null; });
   }
   function readHistory() {
     if (!keepHistory || !historyDir() || closed) return historyRun ?? Promise.resolve(history);
@@ -854,7 +854,7 @@ export function createGarden({
           tellChanges();
         } while (historyAgain && !closed);
       } catch (error) {
-        log(`history: ${String(error?.message ?? error).split("\n")[0]}`, "warn");
+        log(`history: ${firstLine(error)}`, "warn");
         // Nothing more is coming: the list keeps what it has and says so
         if (gen === generation && !closed) { historyFailed = HISTORY_FAILED; historyRetrying = false; tellChanges(); }
       } finally { historyRun = null; }
@@ -1142,7 +1142,7 @@ export function createGarden({
         const attempt = signinLog.begin(who, "dev", said, tried);
         if (!aim) { attempt.done("off", "no page to judge it by", "no page has stopped a visitor at a sign-in yet"); return false; }
         const got = await Promise.resolve().then(() => tryDev({ who, how, app: baseUrl, aim, settings, roles: scan?.roles ?? [], browser: () => browsers.get() }))
-          .catch((error) => ({ opened: null, why: String(error?.message ?? error).split("\n")[0], tried: [] }));
+          .catch((error) => ({ opened: null, why: firstLine(error), tried: [] }));
         tried.push(...(got.tried ?? []));
         if (gone() || !graph) return false;
         if (got.opened === null) { attempt.done("off", got.why === OPENS_LATE ? "took too long" : "not tried", got.why ?? null); return false; }
@@ -1649,7 +1649,7 @@ export function createGarden({
         queued = null;
         const ignored = await gitIgnored(repo, work.files.filter((f) => !READ_IF_IGNORED.test(f)));
         const files = work.files.filter((f) => !ignored.has(f));
-        if (ignored.size) log(`files git ignores, not read again: ${[...ignored].slice(0, 3).join(", ")}${ignored.size > 3 ? ` and ${ignored.size - 3} more` : ""}`);
+        if (ignored.size) log(`files git ignores, not read again: ${listed([...ignored])}`);
         if (!files.length) continue;
         work.settings = files.some((f) => SETTINGS_FILE.test(f));
         work.code = files.some((f) => !SETTINGS_FILE.test(f));
@@ -1684,7 +1684,7 @@ export function createGarden({
         // A request the guard dropped from a page may be let through now
         const read = work.settings && readMatcher(settings.reads);
         for (const [key, p] of read ? pictures : []) if (p.dropped?.some((d) => { const [method, path] = d.split(" "); return path.startsWith("/") && read(method, path); })) allowed.push(key);
-        update.done(`${files.slice(0, 3).join(", ")}${files.length > 3 ? ` and ${files.length - 3} more` : ""}: garden read again`);
+        update.done(`${listed(files)}: garden read again`);
         if (allowed.length) retakePages(allowed);
         if (!work.code && JSON.stringify(settings.devSignin ?? null) !== devWas) schedulePictures(0);
         if (work.code) {
@@ -1953,8 +1953,8 @@ export function createGarden({
   }
   let addressesWrite = Promise.resolve();
   function writeAddresses() {
-    const text = JSON.stringify(Object.fromEntries(addresses)) + "\n", file = join(out, ADDRESSES_FILE), tmp = `${file}.${process.pid}.tmp`;
-    addressesWrite = addressesWrite.then(() => mkdir(out, { recursive: true })).then(() => writeFile(tmp, text).then(() => rename(tmp, file))).catch((error) => log(`addresses: couldn't save: ${error.message}`, "error"));
+    const text = JSON.stringify(Object.fromEntries(addresses)) + "\n", file = join(out, ADDRESSES_FILE);
+    addressesWrite = addressesWrite.then(() => mkdir(out, { recursive: true })).then(() => writeWhole(file, text)).catch((error) => log(`addresses: couldn't save: ${error.message}`, "error"));
     return addressesWrite;
   }
   // A page the person opened in their own browser (the bubble): its path
@@ -1991,7 +1991,7 @@ export function createGarden({
     // code can't be read
     treeDone() { if (!started || failed) begin(); return treeRun.promise; },
     // Why the last start failed, in one line, or null
-    get failure() { return failed ? String(failed.message ?? failed).split("\n")[0] : null; },
+    get failure() { return failed ? firstLine(failed) : null; },
     seenPath,
     retakePages,
     retryJourney,

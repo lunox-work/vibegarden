@@ -221,7 +221,7 @@ test("the tree draws; a page opens from the tree and search; journeys switch", a
   assert.deepEqual(errors, []);
 });
 
-// Spec: docs/specs/2026-12-14-one-tree-design.md
+// Decision: docs/architecture.md (one tree with a person round it for each user)
 test("the viewer opens on an interactive journey and switches directly between journeys", async (t) => {
   const graph = sampleGraph({ roles: ["guest", "member", "owner", "admin"] });
   graph.nodes = graph.nodes.filter((n) => !(n.role === "guest" && n.path === "/dashboard/team"));
@@ -917,7 +917,7 @@ test("a continuing route keeps its colour through a fork", async (t) => {
   assert.deepEqual(errors, []);
 });
 
-// Spec: docs/specs/2026-12-14-one-tree-design.md
+// Decision: docs/architecture.md (one tree with a person round it for each user)
 test("changing view keeps the leaves: a page in leaf stays in leaf, with no outlines", async (t) => {
   const { page, errors } = await newPage(t);
   await page.setContent(renderHtml(sampleGraph(), { testHooks: true }));

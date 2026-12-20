@@ -11,14 +11,14 @@
 // it was copied. A prompt it still has is copied again, since its turn may
 // have gone on. Only files inside the app that git doesn't ignore are kept.
 // Writes are whole files, renamed into place, and only when they change.
-import { createHash, randomUUID } from "node:crypto";
+import { createHash } from "node:crypto";
 import { execFile } from "node:child_process";
-import { mkdir, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile, readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { claudeHomes, readPrompts } from "./transcripts.mjs";
+import { byText, writeWhole } from "./util.mjs";
 
-export const ARCHIVE_VERSION = 1;
-const byText = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
+const ARCHIVE_VERSION = 1;
 
 // A content's name as git names a blob
 export function blobHash(bytes) {
@@ -36,9 +36,7 @@ export function stableJson(value) {
 async function writeIfChanged(file, text) {
   const old = await readFile(file, "utf8").catch(() => null);
   if (old === text) return false;
-  const temp = `${file}.${process.pid}.tmp`;
-  await writeFile(temp, text);
-  await rename(temp, file);
+  await writeWhole(file, text);
   return true;
 }
 
@@ -54,7 +52,7 @@ async function ignored(dir, paths) {
   return new Set(out.split("\0").filter(Boolean));
 }
 
-export async function readSessionFile(dir, session) {
+async function readSessionFile(dir, session) {
   return JSON.parse(await readFile(join(dir, "sessions", `${session}.json`), "utf8"));
 }
 
@@ -75,14 +73,7 @@ export async function archiveBlob(dir, bytes) {
   const folder = join(dir, "blobs"), file = join(folder, hash);
   if (await readFile(file).then(() => true, () => false)) return { hash, written: false };
   await mkdir(folder, { recursive: true });
-  const temp = `${file}.${randomUUID()}.tmp`;
-  try {
-    await writeFile(temp, bytes);
-    await rename(temp, file);
-  } catch (error) {
-    await rm(temp, { force: true });
-    throw error;
-  }
+  await writeWhole(file, bytes);
   return { hash, written: true };
 }
 

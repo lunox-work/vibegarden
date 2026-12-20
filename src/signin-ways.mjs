@@ -11,8 +11,9 @@
 // got in; this browser's waits for the garden's page or the bubble to hand
 // it over, and the window for the person.
 // Spec: docs/specs/2026-12-18-sign-in-that-holds-design.md (E7)
-import { chmod, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readFile, rm } from "node:fs/promises";
 import { dirname, join } from "node:path";
+import { writeWhole } from "./util.mjs";
 
 export const LAST_WAYS = join("signin", "ways.json");
 const NAME = /^[a-z][a-z -]{0,30}$/;
@@ -62,9 +63,7 @@ export function lastWays(file) {
     if (JSON.stringify(next) === JSON.stringify(was)) return;
     await mkdir(dirname(file), { recursive: true, mode: 0o700 });
     await chmod(dirname(file), 0o700).catch(() => {});
-    const temp = `${file}.${process.pid}.tmp`;
-    await writeFile(temp, JSON.stringify(next), { mode: 0o600 });
-    await rename(temp, file);
+    await writeWhole(file, JSON.stringify(next), { mode: 0o600 });
   }).catch(() => {}));
   return {
     first: async (who) => { await queue; return (await read())[who] ?? null; },

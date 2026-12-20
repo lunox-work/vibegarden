@@ -1,0 +1,52 @@
+# The picture browser and your settings
+
+What the browser that takes the pictures does, what it installs, and what you can set in the app's `.vibegarden/tests.json`. The [README](../../README.md#settings) has the short version.
+
+## The picture browser
+
+The browser that takes the pictures runs at 1280 × 800 in UTC, en-US, light colour scheme, with reduced motion. Tablet (768 px) and phone (390 px) are the live frame's: your app laid out at that width in a browser window, not phone emulation, so the page's own breakpoints and code decide the layout. Without a running app, those sizes say to start it.
+
+It can't save data: anything but a GET, HEAD or OPTIONS request to a local address, the app's or its API's on another port, is stopped in the browser, and so is one to a host in `writeHosts` below.
+
+### What it installs, and where
+
+The first command that needs a browser on a machine (`vibegarden init`, a bare `vibegarden` at a terminal, else the first `signin`) installs Playwright, and Chromium when there is no Chrome, into `~/.vibegarden/.runtime` (once, about a minute). Pictures are taken headless, so only Chromium's headless shell is fetched, the smaller download; the sign-in window is your own Chrome. A long install says "Still installing…" every ten seconds and is stopped after five minutes. Agent requests to Lovable and Replit install their client the same way. For an app with database migrations, `vibegarden init` installs the SQL reader (PostgreSQL’s own parser, about 2 MB) the same way; a garden in your dev server never installs it itself. An app that has Playwright among its own packages, with vibegarden installed beside it, uses that one instead.
+
+## The settings file
+
+An app with a hosted backend names it in `.vibegarden/tests.json` in the app's folder, so saves there are stopped too:
+
+```json
+{ "version": 1, "settings": { "writeHosts": ["abc.supabase.co"], "reads": ["POST /auth/v1/token"], "timezone": "Asia/Jakarta", "locale": "id-ID" } }
+```
+
+| Setting | What it does |
+|---|---|
+| `writeHosts` | Hosts whose saves are dropped |
+| `reads` | Requests that read through POST and may pass (`"POST /graphql"`, `"/api/**"`, or a Supabase function that only reads: `"POST /rest/v1/rpc/search_items"`), in the garden’s pictures and in before and after |
+| `timezone`, `locale` | The browser's time zone and language, in place of UTC and en-US |
+| `devSignin` | Each user's sign-in for development, below |
+| `behavior` | Named examples to compare before and after: [behaviour](behaviour.md) |
+
+Vibegarden reads only `settings` from that file and never writes to it. A value it can't use is left out, and the summary and the footer say so ("Setting not used: …").
+
+### Your app can sign in by itself
+
+Where your app has a sign-in for development only (an address that signs in a test user, or a cookie it takes in development), set it for each user in the same file, and the garden pictures their pages with no one signing in:
+
+```json
+{ "version": 1, "settings": { "devSignin": { "member": { "open": "/dev/sign-in?as=member" }, "admin": { "cookie": "dev_user", "value": "admin@example.test" } } } }
+```
+
+`open` is a path on your app, opened in the garden's own browser on this machine; `cookie` is set on your app's address. Never a password: the garden fills in no form and makes no account. It is tried after a saved sign-in and kept only when it shows that user more than a visitor sees, and the app doesn't say it is someone else; one that doesn't get in isn't tried again until you change it. Its pages count as seen, like any sign-in's. Only `tests.json` is read for it, never a file an agent wrote.
+
+## Switches
+
+| Variable | Effect |
+|---|---|
+| `VIBEGARDEN_AGENTS=1` | Turn on **Ask an agent** in a live garden ([README](../../README.md#ask-an-agent-from-the-garden)) |
+| `VIBEGARDEN_PICTURES=0` | A live garden takes no pictures of its own |
+| `VIBEGARDEN_BORROW=0` | Never take a copy of your browser's own sign-in ([sign-in](sign-in.md#your-browsers-own-sign-in)) |
+| `VIBEGARDEN_SKETCH=0` | No demo logins ([sign-in](sign-in.md#a-demo-login)) |
+| `VIBEGARDEN_OLD_PACKAGES=0` | Never install an old version's own packages ([changes](changes.md#old-versions-packages)) |
+| `VIBEGARDEN_PROMPTS=0` | Don't read Claude Code's prompts; the commits are still listed ([changes](changes.md#where-the-prompts-come-from)) |

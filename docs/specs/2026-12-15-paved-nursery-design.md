@@ -1,7 +1,7 @@
 # A paved bed round the trunk, its saplings grouped by kind
 
-Status: built 15 December 2026 (unreleased). It changes the [sapling](2026-12-14-sapling-design.md) spec: the nursery in front of the trunk and the furrow rows give way to the paved bed, and a sapling up close gives way to its group opening in place.
-Since then (15 December): the bed opens from the active journey’s fitted tree. An open group’s trail has a back-to-sitemap button and, with multiple journeys, a **Journey** selector.
+Status: built 15 December 2026, released in 0.6.0. It changes the sapling of 14 December (its lasting decision is in [architecture](../architecture.md#decisions)): the nursery in front of the trunk and the furrow rows give way to the paved bed, and a sapling up close gives way to its group opening in place.
+Since then (15 December 2026): the bed opens from the active journey’s fitted tree. An open group’s trail has a back-to-sitemap button and, with multiple journeys, a **Journey** selector.
 
 Built as below, with these changes: the bed is the tree's ground, so it stays put when the lens goes round to a person (as the tree does) and turns only when a stone opens, the lens with it in a garden; the grown saplings stand in a row across the front of their stone rather than spread over it; and the canvas reads "Sign-in: 3 pages no link reaches yet: each page is a button". Then the bed was laid in grass: a stone only where saplings stand (no centre stone, no plain stones), grass on every side of each, and on one tree a round of grass under the bed in place of the earth.
 
@@ -9,9 +9,9 @@ Since then: the stones are plots of tilled soil (brown earth with furrows along 
 
 Since then: a resting sapling is a small seedling with a short green stem and two broad leaves. The stem rises from the soil as the leaves open (2026-12-15).
 
-Since then (18 December): the grown saplings stand in a fenced grid of cells, not a row: see [the fenced plot](2026-12-18-fenced-plot-design.md).
+Since then (18 December 2026): the grown saplings stand in a fenced grid of cells, not a row: see [the fenced plot](2026-12-18-fenced-plot-design.md).
 
-Since then (18 December): the main tree no longer recedes but burrows into the lawn where it stands, the seedlings sink and the young trees push up out of their cells, each with soil thrown up; the move takes 1.3 s: see [the burrow](2026-12-18-burrow-design.md).
+Since then (18 December 2026): the main tree no longer recedes but burrows into the lawn where it stands, the seedlings sink and the young trees push up out of their cells, each with soil thrown up; the move takes 1.3 s: see [the burrow](2026-12-18-burrow-design.md).
 
 Since then: opening a plot contracts the lawn around it. The main tree, people and other plots recede towards the back of the lawn. The selected soil rounds out as it turns, taking the furrows and seedling roots with it. Clicking outside the soil returns to the garden.
 

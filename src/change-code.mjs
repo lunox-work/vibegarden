@@ -16,6 +16,7 @@ import { importsReader, pageFiles, sharedFiles } from "./last-change.mjs";
 import { resolveImport } from "./routes/imports.mjs";
 import { isSource } from "./source-files.mjs";
 import { sqlReader } from "./sql-read.mjs";
+import { byText } from "./util.mjs";
 
 // A change of more files than this is a rewrite, and its rules no news
 const MAX_FILES = 400, MAX_USERS = 60;
@@ -25,7 +26,6 @@ const MAX_FILES = 400, MAX_USERS = 60;
 const READ = 3;
 // What a change with migrations says where the SQL reader isn't installed
 export const SQL_MISSING = "The database setup changed. It couldn’t be read here.";
-const byText = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 
 // Many files of a version at once: path → its text, or null
 async function textsAt(repo, rev, paths) {

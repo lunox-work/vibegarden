@@ -1,10 +1,10 @@
 # Walk the history: comparisons ahead by version, not by change
 
-Status: built on 20 December 2026 (branch `changes-last-ten`), on top of [warm copies](2026-12-19-warm-copies-design.md), [faster history](2026-12-19-faster-history-design.md) and [faster to ten](2026-12-19-faster-to-ten-design.md). Measured in [the run note](../runs/2026-12-20-walk-history.md). On the lab's app from zero, ten changes worth opening came in 772 s, where they had taken 1,468 s, and none came in late. That is short of the 8 minutes aimed at, because the walk waits on installs. Where the build differs from the design below, and what "Measure, then decide" came to, is under [Built](#built).
+Status: built 20 December 2026, unreleased, on top of [warm copies](2026-12-19-warm-copies-design.md), [faster history](2026-12-19-faster-history-design.md) and [faster to ten](2026-12-19-faster-to-ten-design.md). Measured in [the run note](../runs/2026-12-20-walk-history.md). On the lab's app from zero, ten changes worth opening came in 772 s, where they had taken 1,468 s, and none came in late. That is short of the 8 minutes aimed at, because the walk waits on installs. Where the build differs from the design below, and what "Measure, then decide" came to, is under [Built](#built).
 
 ## Why
 
-On the lab's app (a Vite app with 339 commits, pnpm), a garden grown from zero lists its tenth change worth opening after 24.5 minutes. Over that whole run, comparing ahead took 1,476 s for 37 changes, about 40 s a change: 22 of them took 30 s or less, the slowest 180 s, and 25 of the 37 showed nothing.
+On the lab's app, a garden grown from zero lists its tenth change worth opening after 24.5 minutes. Over that whole run, comparing ahead took 1,476 s for 37 changes, about 40 s a change: 22 of them took 30 s or less, the slowest 180 s, and 25 of the 37 showed nothing.
 
 A prototype shows what the same work can cost. It keeps one Vite dev server running in one worktree, linked to a package set already installed, and for each version runs `git checkout --force --detach`, opens four pages in four tabs of one browser context, waits for the network to go quiet and takes a picture.
 

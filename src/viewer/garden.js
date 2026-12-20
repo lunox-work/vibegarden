@@ -1,5 +1,5 @@
 // ---------- The garden: one tree, a person for each view of it -----------------------------------
-// Spec: docs/specs/2026-12-14-one-tree-design.md
+// Decision: docs/architecture.md (one tree with a person round it for each user)
 // With more than one journey the one tree (every journey's pages, model.js)
 // stands on a round lawn, and round it, on a ring of trodden grass, stands
 // a person for each user: Visitor, Member, Admin. Each person is a view of

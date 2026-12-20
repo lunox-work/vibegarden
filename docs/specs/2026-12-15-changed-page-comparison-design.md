@@ -1,11 +1,11 @@
 # Changed pages side by side
 
-Status: Built
+Status: built 15 December 2026, released in 0.6.0.
 Since then: a page's own button in Changes, and the last change's message, open it in one click, in place of **Open the page**, and it says which change it shows: [See what changed](2026-12-16-see-changes-design.md).
 
 Since then: the whole page is compared, and only a page with something to outline is offered ([2026-12-16](2026-12-16-loaded-only-design.md)).
 
-Since then: comparisons are taken in the background and kept in the output folder, not when they are opened and only while the host runs ([2026-12-16](2026-12-16-history-index-design.md)).
+Since then: comparisons are taken in the background and kept in the output folder, not when they are opened and only while the host runs (2026-12-16; since then compared ahead in a window, [only what has loaded, again](2026-12-18-loaded-again-design.md)).
 
 Since then (17 December 2026): signed-in pages open with a [demo login](2026-12-17-demo-login-design.md#before-and-after-a-change), both sides in the same way, in place of the sign-in hook's stand-in.
 

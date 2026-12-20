@@ -13,7 +13,7 @@ import ts from "typescript";
 import { ARRAY, OWN, merged, transparent, usage } from "./reads.mjs";
 import { namedShape, typeOf, unwrap, zodOne } from "./shapes.mjs";
 
-const nameOf = (n) => (n && (ts.isIdentifier(n) || ts.isStringLiteralLike(n)) ? n.text : null);
+export const nameOf = (n) => (n && (ts.isIdentifier(n) || ts.isStringLiteralLike(n)) ? n.text : null);
 // What a fetch gives beside its answer
 const ENVELOPE = /^(?:ok|status|statusText|headers|json|text|blob|data|body|error|errors|message|success|request|config|isSuccess|isFetching|unwrap|loading|reload|refresh)$/;
 // A function's name that says nothing of which address it asks

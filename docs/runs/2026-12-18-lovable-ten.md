@@ -80,19 +80,19 @@ Lane B also measures the engine across the ten apps: is the tree right, are the 
 | 3 | Our landing page (remix) | One-page marketing | Vite + RR, 2026 | 1 | none | Remix | Full (pilot) |
 | 1 | Lovable template: a store | Shop | Current (TanStack) | ~5 | none | Use template | Full |
 | 2 | Lovable template: a dashboard | Dashboard | Current | ~5–10 | none | Use template | Short |
-| 4 | [openlakehouse-io](https://github.com/open-lakehouse/openlakehouse-io) | Marketing + blog | Vite + RR6, routes in `AppRoutes.tsx` | 33 | none | Blank project + push | Short |
-| 5 | [kasirgratisan](https://github.com/jipraks/kasirgratisan) | Point-of-sale dashboard | Vite + RR6, nested | 30 | none | Blank project + push | Full |
-| 6 | [global-goods-atlas-explorer](https://github.com/carlsbox/global-goods-atlas-explorer) | Reference site on public Supabase | Vite + RR6, lazy, 790 Lovable commits | ~15 | none | Blank project + push | Short |
-| 7 | [ultra-tool-works-70](https://github.com/hamzasaab786/ultra-tool-works-70) | Tool suite (stress) | Vite + RR6, lazy | 146 | optional | Blank project + push | Short |
-| 8 | [serpent-chompy](https://github.com/stormwild/serpent-chompy) | Game | Vite + RR6 | 2 | none | Blank project + push | Short |
-| 9 | [Recall](https://github.com/code3reaper/Recall) | Supabase sign-in | Vite + RR6, `ProtectedRoute` | 7 | Supabase | Blank project + push | Short |
-| 10 | [queer-game-vault](https://github.com/Mike-Demo/queer-game-vault) | Today's scaffold, `_authenticated/` | TanStack Start | ~20 | Supabase | Blank project + push | Full |
+| 4 | App 4, open source | Marketing + blog | Vite + RR6, routes in `AppRoutes.tsx` | 33 | none | Blank project + push | Short |
+| 5 | App 5, open source | Point-of-sale dashboard | Vite + RR6, nested | 30 | none | Blank project + push | Full |
+| 6 | App 6, open source | Reference site on public Supabase | Vite + RR6, lazy, 790 Lovable commits | ~15 | none | Blank project + push | Short |
+| 7 | App 7, open source | Tool suite (stress) | Vite + RR6, lazy | 146 | optional | Blank project + push | Short |
+| 8 | App 8, open source | Game | Vite + RR6 | 2 | none | Blank project + push | Short |
+| 9 | App 9, open source | Supabase sign-in | Vite + RR6, `ProtectedRoute` | 7 | Supabase | Blank project + push | Short |
+| 10 | App 10, open source | Today's scaffold, `_authenticated/` | TanStack Start | ~20 | Supabase | Blank project + push | Full |
 
 An outside app gets in like this: create a blank Lovable project, connect it to GitHub (which creates a private repo), push the app's history to that repo's main, and let Lovable pull it in. Its Lovable commits then read as history. Each repo keeps its LICENSE (all MIT or Apache-2.0) and stays private. For the sign-in apps, the first pass covers the Visitor journey only: are gated pages pending with an honest reason? Setting up test accounts waits for a yes.
 
 ## Getting the apps in (done)
 
-All ten are Lovable projects named "VG test 01" to "VG test 10", each synced to a private `roshan7058/vg-test-…` repo. No credits were spent.
+All ten are Lovable projects named "VG test 01" to "VG test 10", each synced to a private GitHub repo. No credits were spent.
 
 - **Templates (#1, #2):** Remix, which needs the template's responsibility box ticked. A remixed template brings 3–4 commits and no prompt history. The store (#1) is Vite + React Router. The dashboard (#2) is TanStack Start with Lovable Cloud.
 - **Outside apps:** remix a project on the same scaffold without its history, connect it to GitHub, then force-push the outside app's history to main. Lovable asks "A push to your repository replaced your Lovable work". **Keep repository version** runs the pushed app, sometimes after "Update preview" or a preview reload.
@@ -121,9 +121,9 @@ On Lovable's current scaffold, TanStack server routes and Lovable's own route fi
 
 | # | App | Kind | Stack | Pages | Sign-in |
 |---|---|---|---|---|---|
-| 11 | [Portfolio-Pessoal-1](https://github.com/MargareteSM/Portfolio-Pessoal-1) | Personal portfolio, 78 Lovable commits | TanStack Start, its one page a server route serving static HTML | 1 | none |
-| 12 | [fireside-ai](https://github.com/tahsan2544/fireside-ai) | AI chat app, 99 Lovable commits | TanStack Start + Supabase, `_authenticated/` | 16 | Supabase |
-| 13 | [retroplay-booking](https://github.com/wagnercampos5/retroplay-booking) | Booking app | TanStack Start + Supabase | 2 | Supabase (admin) |
+| 11 | App 11, open source | Personal portfolio, 78 Lovable commits | TanStack Start, its one page a server route serving static HTML | 1 | none |
+| 12 | App 12, open source | AI chat app, 99 Lovable commits | TanStack Start + Supabase, `_authenticated/` | 16 | Supabase |
+| 13 | App 13, open source | Booking app | TanStack Start + Supabase | 2 | Supabase (admin) |
 
 All MIT. #12 and #13 got placeholder Supabase values in one extra commit, as #9 and #10 did.
 
@@ -187,7 +187,7 @@ The garden drawn over the app in the same page, proposed before, was not built: 
 
 ## Why some apps had no leaf (0.6.9)
 
-#10 and #12 had no leaf in the live frame either. Both are TanStack Start apps. Lovable runs its projects on its own Vite-compatible server, [oj](https://github.com/lovablelabs/oj) (0.5.20 in #10's sandbox), and for a Start app oj:
+#10 and #12 had no leaf in the live frame either. Both are TanStack Start apps. Lovable runs its projects on its own Vite-compatible server, oj (0.5.20 in #10's sandbox), and for a Start app oj:
 
 - writes the page's HTML itself, so neither `transformIndexHtml` nor the line our middleware adds reaches it;
 - serves its own client (`/@oj/client.js`, `/@oj-start/client-entry.js`) in place of Vite's, so the loader 0.6.7 put in Vite's client never runs;

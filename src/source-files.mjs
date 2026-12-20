@@ -25,7 +25,7 @@ export const skippedFolder = (folder) => {
   return OUTPUT_DIRS.has(name) && !PAGES_FOLDER.test(at < 0 ? "" : folder.slice(0, at));
 };
 // Whether a file, as a "/" path relative to the app's folder, is in one
-export const inSkippedFolder = (file) => {
+const inSkippedFolder = (file) => {
   const parts = file.split("/");
   for (let i = 1; i < parts.length; i++) if (skippedFolder(parts.slice(0, i).join("/"))) return true;
   return false;

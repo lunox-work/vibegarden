@@ -1,6 +1,6 @@
 # A tree with weight: gravity, and a sway at rest
 
-Status: built 12 December 2026 (unreleased).
+Status: built 12 December 2026, released in 0.6.0.
 
 ## Why
 

@@ -1,7 +1,7 @@
 # Five apps in continuous integration
 
-Status: built 13 December 2026 (unreleased). Adds to [a whole run in CI](2026-12-13-e2e-ci-design.md).
-Since then: the apps run on every push to `main` only, not on a pull request (2026-12-18, see [a whole run in CI](2026-12-13-e2e-ci-design.md)). A sixth app, rendered on its server with three kinds of user ([lunox tab](2026-12-17-lunox-tab-design.md), section 8).
+Status: built 13 December 2026, in the checkout, not the package. Adds to [a whole run in CI](2026-12-13-e2e-ci-design.md).
+Since then: the apps run on every push to `main` only, not on a pull request (2026-12-18, see [a whole run in CI](2026-12-13-e2e-ci-design.md)). There are six apps now, not the five of the title: a sixth, rendered on its server with three kinds of user ([lunox tab](2026-12-17-lunox-tab-design.md), section 8), is `test/apps/server.mjs`.
 
 ## Why
 

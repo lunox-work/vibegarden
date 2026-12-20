@@ -17,9 +17,8 @@ import { readFile } from "node:fs/promises";
 import { basename } from "node:path";
 import { devSigninProblem } from "./dev-signin.mjs";
 import { logicProblem } from "./logic-config.mjs";
-import { firstLine } from "./util.mjs";
+import { firstLine, isObj } from "./util.mjs";
 
-const isObj = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
 const nonEmpty = (v) => typeof v === "string" && v.trim() !== "";
 // Intl throws a RangeError for a language it doesn't know. Zones are
 // checked against the IANA list: Node also takes offsets ("+07:00") and any

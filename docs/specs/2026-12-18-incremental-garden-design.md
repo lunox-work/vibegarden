@@ -1,6 +1,6 @@
 # A garden that grows in the open
 
-Status: built 18 December 2026 (unreleased).
+Status: built 18 December 2026, released in 0.6.2.
 
 Since then: re-measured the same day on four other real apps and the app suite, and changed where they showed it wrong; see [After the re-measure](#after-the-re-measure). Those changes were then run on the same apps, and what that found was changed too; see [After the runs on real apps](#after-the-runs-on-real-apps), which changes when the prefetch waits.
 Since then (18 December 2026): Changes lists a change once it has something to show again, grey while the garden still means to look at it, and a changed page opens only once it is compared; the garden compares the newest 20 changes in every journey, and older ones as they are read back ([only what has loaded, again](2026-12-18-loaded-again-design.md)). “Every change is listed”, “no grey rows” and the prefetch of five below are how it was.
@@ -10,7 +10,7 @@ Since then: after Visitor's newest changes, those of each signed-in journey the 
 
 One command, one tree at once, the latest changes right after it, everything else arriving in the background, and no wait without an end. Before this, a bare `vibegarden` read the code, the dates and the whole history before it opened the browser, the list of changes waited for a background index of every comparison, every journey was pictured in one pass, so one slow sign-in held them all, and several waits had no end. What was measured before is in [the run note](../runs/2026-12-18-incremental-garden.md).
 
-It changes parts of three earlier records, each with a `Since then:` line: [only what has loaded](2026-12-16-loaded-only-design.md), [before and after, ready in the background](2026-12-16-history-index-design.md) and [an old version's own packages](2026-12-16-old-packages-design.md).
+It changes parts of three earlier records, each with a `Since then:` line: [only what has loaded](2026-12-16-loaded-only-design.md), before and after, ready in the background (since deleted; its lasting decisions are in [architecture](../architecture.md#decisions)) and [an old version's own packages](2026-12-16-old-packages-design.md).
 
 ## What the person sees, in order
 

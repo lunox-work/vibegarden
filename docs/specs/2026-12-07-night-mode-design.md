@@ -1,11 +1,11 @@
 # Night mode
 
 Date: 2026-12-07
-Status: built 2026-12-07
+Status: built 7 December 2026, released in 0.1.0.
 
 Since then: the accent is indigo by day and a pale indigo at night, not gold. The Traffic overlay and the tube map's route colours switch with the theme without blending.
 
-Since then: on 2026-12-12 leaves and the tube map were set aside ([the stash](../../stash/README.md)); the leaf greens, the broken red and the pale pending stay in the palette (`src/viewer/theme.js`) for when they come back.
+Since then (12 December 2026): leaves and the tube map were set aside ([the stash](../../stash/README.md)); the leaf greens, the broken red and the pale pending stay in the palette (`src/viewer/theme.js`) for when they come back.
 
 A second look for the viewer, the same garden at night, with a toggle that
 blends every colour from one to the other.

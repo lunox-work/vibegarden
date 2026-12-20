@@ -20,19 +20,18 @@
 // Specs: docs/specs/2026-12-17-lunox-tab-design.md (5, phase 4),
 // docs/specs/2026-12-18-sign-in-that-holds-design.md (D3)
 import { createHash } from "node:crypto";
-import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { contextOptions } from "./browser.mjs";
 import { dropRenewals, guardOf, guardWrites } from "./guard.mjs";
 import { roleUser } from "./journeys.mjs";
 import { optionalImport } from "./optional.mjs";
 import { OPENS_LATE, cookieFits, opensWith, savedOrigin, sessionsDir, someoneElse } from "./signin.mjs";
-import { firstLine } from "./util.mjs";
+import { firstLine, isObj, writeWhole } from "./util.mjs";
 import { pageHref } from "./app-base.mjs";
 
 const NAME = /^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$/;
 const LOOPBACK = new Set(["localhost", "127.0.0.1", "[::1]"]);
-const isObj = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
 // A cookie's name and value as RFC 6265 has them: no spaces, quotes,
 // commas, semicolons or backslashes
 const COOKIE_NAME = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]{1,128}$/;
@@ -83,10 +82,9 @@ export const devRefused = (repo, who) => readMark(repo, who, DEV_NO);
 // any other mark of the user's goes, since this is its sign-in now
 export async function saveDev(repo, who, state, print) {
   if (!NAME.test(who) || who === "guest") throw new Error(`${who} can't name a sign-in`);
-  const dir = sessionsDir(repo), file = join(dir, `${who}.json`), tmp = `${file}.${process.pid}.tmp`;
+  const dir = sessionsDir(repo), file = join(dir, `${who}.json`);
   await mkdir(dir, { recursive: true, mode: 0o700 });
-  await writeFile(tmp, JSON.stringify(state, null, 2), { mode: 0o600 });
-  await rename(tmp, file);
+  await writeWhole(file, JSON.stringify(state, null, 2), { mode: 0o600 });
   for (const ext of [".borrowed", ".since", DEV_NO]) await rm(mark(repo, who, ext), { force: true });
   await writeFile(mark(repo, who, DEV), `${print}\n`, { mode: 0o600 });
   return file;

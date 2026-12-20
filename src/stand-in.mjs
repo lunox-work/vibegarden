@@ -192,7 +192,7 @@ function storeKeys(source, name, shapes) {
 // one it builds, "store" for a store's, "direct" for a session or user it
 // keeps in state, else null. contextOf(name) finds a context the file
 // imports: { source, name }
-export async function hookShape(source, name, shapes, contextOf = async () => null) {
+async function hookShape(source, name, shapes, contextOf = async () => null) {
   const store = storeKeys(source, name, shapes);
   if (store && Object.keys(store).length) return { kind: "store", keys: store };
   const fn = declaredFunction(source, name);
@@ -292,10 +292,10 @@ const PERSON = /^(?:user|currentUser|authUser|me|account)$/, RECORD = /^(?:profi
 
 // The person, with what every library's own user has besides: a Supabase
 // app reads user_metadata, a Firebase one uid and displayName
-export function standInUser(who, shapes) {
+function standInUser(who, shapes) {
   return { ...demoPerson(who, shapes), ...demoUser(who, shapes), uid: DEMO_ID, displayName: DEMO_NAME, photoURL: null, emailVerified: true, name: DEMO_NAME, getIdToken: FUNCTION };
 }
-export function standInValues(standIn, who) {
+function standInValues(standIn, who) {
   const { shapes } = standIn, person = () => demoPerson(who, shapes);
   const out = {};
   for (const [key, type] of Object.entries(standIn.shape.keys)) {

@@ -25,7 +25,7 @@ function saplingNow(roleName, id) {
 }
 
 // ---------- One tree, whoever looks ------------------------------------------------------------
-// Specs: docs/specs/2026-12-14-one-tree-design.md, 2026-12-18-one-node-per-page-design.md
+// Specs: docs/specs/2026-12-18-one-node-per-page-design.md, and docs/architecture.md (Decisions)
 // Every page is laid out once, in the same place whoever looks: a person's
 // view changes its marks, never its shape. A page the journey in front
 // doesn't have stands in its place (absent), so the wood keeps its shape.

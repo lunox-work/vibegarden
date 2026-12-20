@@ -1,6 +1,6 @@
 # A page's history, from its first commit to now
 
-Status: built 16 December 2026 (unreleased).
+Status: built 16 December 2026, released in 0.6.2.
 Since then (17 December 2026): an old version's own packages are installed with nothing to click, as [everywhere else](2026-12-16-named-changes-design.md#old-packages-by-default) (An old version with other packages, below).
 
 Since then: an open page's history looks as Changes does and is called that, in the same place, unfolded, with the timeline below as a view of it: [one list](2026-12-17-one-list-design.md).
@@ -32,7 +32,7 @@ The Details panel went (17 December 2026): an open page has its History and its 
 - The history isn't on the graph. The page asks the host for one page's when it opens (`GET /vibegarden/history?path=`), and keeps it until the app's history changes. A saved file has no host, so it carries them all (`pageHistories`).
 - git is read once for all the pages, the first time one is asked for, and again only after a commit or a prompt (`src/page-history.mjs`).
 - The folded changes are drawn when they are first opened.
-- The index ([before and after](2026-12-16-history-index-design.md)) doesn't take the changes inside a merge beforehand: that could be many times the work for pages nobody opens. They are taken when opened, and kept. It takes the open page's own first.
+- The index (since replaced: [only what has loaded, again](2026-12-18-loaded-again-design.md)) doesn't take the changes inside a merge beforehand: that could be many times the work for pages nobody opens. They are taken when opened, and kept. It takes the open page's own first.
 - Moving quickly along the timeline opens only where the person stops. The host opens two comparisons at a time, the last asked for first, and drops one nobody waits for any more before it starts.
 
 ## An old version with other packages

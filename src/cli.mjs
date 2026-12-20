@@ -1,14 +1,14 @@
 // The vibegarden command: read the app's pages from its code, write
 // flow.json and the viewer, then keep the garden live beside the app's dev
 // server. Never writes into the scanned repository
-import { readFile, mkdir, realpath, rename, stat, writeFile } from "node:fs/promises";
+import { readFile, mkdir, realpath, stat } from "node:fs/promises";
 import { basename, resolve, join, relative, isAbsolute, sep } from "node:path";
 import { spawn } from "node:child_process";
 import { createGarden, STAGES } from "./garden.mjs";
 import { outFor } from "./suite-paths.mjs";
 import { renderHtml } from "./render.mjs";
 import { withParts } from "./pictures.mjs";
-import { physicalPath } from "./util.mjs";
+import { firstLine, physicalPath, writeWhole } from "./util.mjs";
 import { journeyOrder, roleState, roleUser } from "./journeys.mjs";
 import { everyView, pageNodes } from "./pages.mjs";
 import { journeyRoles } from "./signin.mjs";
@@ -67,13 +67,6 @@ export function parseArgs(argv) {
 
 // Progress in plain words, on stderr so a piped summary stays clean
 const progressLine = (stream = process.stderr) => ({ say(text) { stream.write(text + "\n"); } });
-
-// One file at a time, each complete before it takes its name
-async function writeWhole(path, text) {
-  const tmp = `${path}.${process.pid}.tmp`;
-  await writeFile(tmp, text);
-  await rename(tmp, path);
-}
 
 // The output folder (outFor): named as the live hosts name theirs, so an
 // app below a monorepo's root (apps/web) lays the pictures its own dev
@@ -221,7 +214,7 @@ export function readyPictures(garden, { launch = null, say = (line) => process.s
     await browser.close();
     garden.browserReady?.();
   })().catch((error) => {
-    const first = String(error?.message ?? error).split("\n")[0].trim();
+    const first = firstLine(error).trim();
     say(`Couldn't get the browser ready: ${/[.!?]$/.test(first) ? first : `${first}.`} The garden has no pictures until it is: stop it and run vibegarden again to try once more.`);
   });
 }
@@ -295,8 +288,6 @@ const STOP_MS = 3000;
 // How many ports past the first a garden looks at for a free one
 const PORTS_ON = 20;
 
-const firstLine = (error) => String(error?.message ?? error).split("\n")[0].trim();
-
 // `vibegarden`
 async function tree(argv) {
   const opt = parseArgs(argv);
@@ -346,7 +337,7 @@ async function tree(argv) {
       // In the background, beside the live garden. A failure is said in one
       // line and the garden stays up: its page says the same, and a saved
       // file tries again
-      const failed = (error) => { if (!live.stopped) console.error(`vibegarden: ${firstLine(error)}`); };
+      const failed = (error) => { if (!live.stopped) console.error(`vibegarden: ${firstLine(error).trim()}`); };
       (async () => { await summary({ saved: false }); await saving.again(); })().catch(failed);
       // And once every journey's pictures have ended, each time they do:
       // how the journeys ended where that reads differently now, and the

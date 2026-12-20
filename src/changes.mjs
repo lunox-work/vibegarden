@@ -10,28 +10,28 @@
 // prompt made: an app built in Lovable, a hand commit, one with no
 // transcripts on this machine
 import { execFile } from "node:child_process";
-import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { mkdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { commitUrl, originOf, pageFiles, whoMade } from "./last-change.mjs";
 import { backendParts, pageParts } from "./behind.mjs";
 import { archiveBlob, readArchive, readBlob, stableJson } from "./archive.mjs";
+import { byText, listed, writeWhole } from "./util.mjs";
 
 const exec = promisify(execFile);
 const GIT = ["-c", "core.quotePath=false", "--no-optional-locks"];
 const MAX_STEPS = 5000;
 // A commit's time is in whole seconds
 const SKEW_MS = 1000;
-export const CHANGES_VERSION = 2;
-const byText = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
+const CHANGES_VERSION = 2;
 
 // Subjects that say nothing about what changed
-export const SAYS_NOTHING = /^(changes|preceding changes|work in progress|approve tool use|code edited in lovable code editor|update plan|save plan in lovable)$/i;
+const SAYS_NOTHING = /^(changes|preceding changes|work in progress|approve tool use|code edited in lovable code editor|update plan|save plan in lovable)$/i;
 
 // A change's label from what it changed, when no words say it
 export function labelOf({ subject = "", pages = [], parts = [], files = [] }) {
   if (subject && !SAYS_NOTHING.test(subject)) return subject;
-  if (pages.length) return `Changed ${pages.slice(0, 3).join(", ")}${pages.length > 3 ? ` and ${pages.length - 3} more` : ""}`;
+  if (pages.length) return `Changed ${listed(pages)}`;
   if (parts.length) return `Changed ${parts.slice(0, 2).map((p) => `${p.kind} ${p.name}`).join(", ")}`;
   if (files.length) return `Changed ${files[0]}${files.length > 1 ? ` and ${files.length - 1} more` : ""}`;
   return "No files changed";
@@ -448,8 +448,7 @@ export async function writeChanges(dir, history) {
   await mkdir(dir, { recursive: true });
   const file = join(dir, "changes.json"), text = stableJson(history);
   if ((await readFile(file, "utf8").catch(() => null)) === text) return false;
-  await writeFile(`${file}.${process.pid}.tmp`, text);
-  await rename(`${file}.${process.pid}.tmp`, file);
+  await writeWhole(file, text);
   return true;
 }
 

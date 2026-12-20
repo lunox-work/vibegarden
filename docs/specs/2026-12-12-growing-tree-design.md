@@ -1,18 +1,20 @@
 # A tree that shows it is growing
 
-Status: built 12 December 2026 (unreleased).
+Status: built 12 December 2026, released in 0.6.0.
 
 Since then: the tree is solid wood for every page and comes into leaf as pages are opened ([leafy tree](2026-12-12-leafy-tree-design.md)): the glow on the page being pictured and its branch filling dark gave way to its leaves showing in outline and then growing in. Its label's line stays.
 
 Since then: the browser no longer takes one page at a time. Every journey is pictured at once, each in its own browser context, and so are its branches, a tab a page, up to four pages open at once across the pass. `picturing` adds `pages`, the page in progress in each tab (`page` is the latest of them); the shown tree marks each of its own, every one with its leaves in outline and its label's line, and each page keeps the number it started with. `takePictures` says when a tab is done with `onTaking({ role, path: null, tab })`.
 
-Since then (14 December): the line under the label of the page being pictured is gone, with its bar and its number: the leaves in outline say it on the branch, and the footer says how far the pass has got. `picturing` keeps `done` and `total`.
+Since then (14 December 2026): the line under the label of the page being pictured is gone, with its bar and its number: the leaves in outline say it on the branch, and the footer says how far the pass has got. `picturing` keeps `done` and `total`.
 
-Since then (14 December): the chip at the foot of the tree is gone. A stage with no page to point at is said in the footer, on the tree as beside an open page, and nothing floats over the tree or the garden.
+Since then (14 December 2026): the chip at the foot of the tree is gone. A stage with no page to point at is said in the footer, on the tree as beside an open page, and nothing floats over the tree or the garden.
 
-Since then (14 December): the open page's address is pushed, not replaced: every move the person makes is a step Back and Forward retrace, and a tree in the garden has an address of its own, `#tree=<journey>` (`address.js`, see [architecture](../architecture.md)).
+Since then (14 December 2026): the open page's address is pushed, not replaced: every move the person makes is a step Back and Forward retrace, and a tree in the garden has an address of its own, `#tree=<journey>` (`address.js`, see [architecture](../architecture.md)).
 
 Since then (14 December 2026): there is no Sitemap panel. The tree is the sitemap, its pages buttons and found by search, and a journey is picked by its tree in the garden and named in the trail of where you are.
+
+Since then (18 December 2026): journeys are no longer pictured at once. They take their turn one at a time, Visitor's first, and only a journey's own branches are taken at once, up to four tabs ("One journey at a time, Visitor's first" in [architecture](../architecture.md#decisions)). The line above on every journey at once no longer holds.
 
 ## Why
 
