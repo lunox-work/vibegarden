@@ -154,7 +154,8 @@ function installs(start) {
   if (!existsSync(folder)) return [];
   return readdirSync(folder).filter((n) => !n.startsWith(".") && !n.endsWith(".lock")).map((name) => {
     const at = statSync(join(folder, name)), mark = join(folder, name, ".vibegarden-packages.json");
-    const whole = existsSync(mark) ? statSync(mark).mtimeMs : null;
+    // The mark's birth: the garden touches it while the set is in use
+    const whole = existsSync(mark) ? statSync(mark).birthtimeMs : null;
     return { began: +((at.birthtimeMs - start) / 1000).toFixed(1), whole: whole && +((whole - start) / 1000).toFixed(1), took: whole && +((whole - at.birthtimeMs) / 1000).toFixed(1) };
   }).sort((a, b) => a.began - b.began);
 }
