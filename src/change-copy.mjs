@@ -463,6 +463,14 @@ function readByServer(pkg) {
 // A source file the dev server serves at its own path, so it can be asked
 // whether it has seen the new one yet
 const SERVED = /\.(?:[cm]?[jt]sx?|vue|svelte|css|scss|sass|less)$/;
+// And one served as a module only where it is asked for as an import: asked
+// for plainly, it is read from the disk, whatever the pages are given
+const IMPORTED = /\.(?:json|mdx?)$/;
+// How long a running dev server has to see the files of the version it was
+// switched to, and how long once it has been too slow at it. Past it the
+// server is started again: no page is opened while it may serve the version
+// before
+const SEEN_MS = 8000, SEEN_AGAIN_MS = 1000;
 const WARM_IDLE_MS = 30 * 60_000;
 // "vite", or "vite" with flags of its own and nothing after them
 const VITE_ALONE = /^\s*vite((?:\s+--?[\w-]+(?:=[\w.-]+)?)*)\s*$/;
@@ -508,7 +516,7 @@ export async function buildAhead(base, signal, { most = 3000, ms = 30_000, at = 
   });
   return !until.aborted;
 }
-export function createWarmCopies({ repo, app = null, out, packages = null, lanes: most = 2, idleMs = WARM_IDLE_MS, quiet = false, openMs = 45000, firstMs = 120000 }) {
+export function createWarmCopies({ repo, app = null, out, packages = null, lanes: most = 2, idleMs = WARM_IDLE_MS, quiet = false, openMs = 45000, firstMs = 120000, seenMs = SEEN_MS }) {
   const all = [];
   let closed = false, made = 0;
   const folders = [...new Set(["", app ?? ""])];
@@ -551,7 +559,7 @@ export function createWarmCopies({ repo, app = null, out, packages = null, lanes
         await drop(idle[0]);
       }
       if (all.length < most) {
-        const fresh = { id: made++, busy: true, broken: false, used: Date.now(), rev: null, files: {}, server: null, copy: null, scratch: null, url: null, dir: null, idle: null, held: [], loose: false, nearAt: null };
+        const fresh = { id: made++, busy: true, broken: false, used: Date.now(), rev: null, files: {}, server: null, copy: null, scratch: null, url: null, dir: null, idle: null, held: [], loose: false, nearAt: null, seenMs };
         all.push(fresh);
         return fresh;
       }
@@ -658,9 +666,10 @@ export function createWarmCopies({ repo, app = null, out, packages = null, lanes
   }
   // What the dev server serves for each of these source files now, by path.
   // Asked under a query of its own, so it is never the page's own request;
-  // a file that changes is built again under every query it was asked with
-  const served = (lane, paths) => Promise.all(paths.map((path) => fetch(new URL(`${path}?vibegarden-seen`, lane.url), { signal: AbortSignal.timeout(5000) })
-    .then(async (r) => (r.ok ? await r.text() : null), () => null)));
+  // a file that changes is built again under every query it was asked with.
+  // null for one it can't build, undefined where it never answered
+  const served = (lane, paths) => Promise.all(paths.map((path) => fetch(new URL(`${path}?${IMPORTED.test(path) ? "import&" : ""}vibegarden-seen`, lane.url), { signal: AbortSignal.timeout(5000) })
+    .then(async (r) => (r.ok ? await r.text() : null)).catch(() => undefined)));
   // A copy written out, switched to another version: the files that differ
   // written anew from it, those it doesn't have removed
   async function rewrite(copy, rev, changed) {
@@ -682,7 +691,7 @@ export function createWarmCopies({ repo, app = null, out, packages = null, lanes
     const changed = [...new Set([...stdout.split("\n").filter(Boolean), ...Object.keys(lane.files), ...Object.keys(files)])];
     const restart = await restarts(changed, lane.rev, version.rev, { ...lane.files, ...files });
     // Its source files, at the paths the dev server serves them from
-    const paths = restart ? [] : changed.filter((path) => path.startsWith(prefix) && SERVED.test(path) && !path.slice(prefix.length).startsWith("public/")).map((path) => `/${path.slice(prefix.length)}`);
+    const paths = restart ? [] : changed.filter((path) => path.startsWith(prefix) && (SERVED.test(path) || IMPORTED.test(path)) && !path.slice(prefix.length).startsWith("public/")).map((path) => `/${path.slice(prefix.length)}`);
     const was = await served(lane, paths);
     if (await isWorktree(lane.copy)) {
       await git(lane.copy, "checkout", "--force", "--quiet", "--detach", version.rev);
@@ -691,26 +700,36 @@ export function createWarmCopies({ repo, app = null, out, packages = null, lanes
     } else await rewrite(lane.copy, version.rev, changed);
     await overlay(lane.copy, files, join(out, "changes"));
     [lane.rev, lane.files] = [version.rev, files];
-    if (restart) {
+    const again = async () => {
       row.phase("starting its dev server again", "app");
       lane.server.end();
       await Promise.race([lane.server.exited, delay(2000, undefined, { ref: false })]);
       lane.server = null;
       await linkEnv(repo, lane.copy, app);
       await start(lane, signal, row, first);
-      return;
-    }
+    };
+    if (restart) { await again(); return; }
+    if (!paths.length) return;
     // Until the dev server has seen every file that changed: what it serves
-    // for each is no longer what it served before
+    // for each is no longer what it served before. One it couldn't build
+    // before says nothing either way, and the others speak for it
     row.phase("its dev server seeing them", "wait");
-    const until = Date.now() + 3000;
-    let left = paths.map((path, i) => [path, was[i]]);
-    while (left.length && Date.now() < until) {
+    const until = Date.now() + lane.seenMs;
+    let left = paths.map((path, i) => [path, was[i]]).filter(([, before]) => before !== null);
+    const told = left.length > 0 && left.every(([, before]) => before !== undefined);
+    while (told && left.length && Date.now() < until) {
       signal.throwIfAborted();
       const now = await served(lane, left.map(([path]) => path));
-      left = left.filter(([, before], i) => now[i] === before);
-      if (left.length) await delay(40);
+      left = left.filter(([, before], i) => now[i] === before || now[i] === undefined);
+      if (left.length) await delay(40, null, { signal });
     }
+    if (told && !left.length) return;
+    // It may still serve the version before, as one did for minutes in
+    // Lovable's sandbox, where both sides came out the same: started again,
+    // it reads the files as they are
+    if (told) lane.seenMs = Math.min(lane.seenMs, SEEN_AGAIN_MS);
+    row.note("its dev server didn’t say it had seen the files: started again");
+    await again();
   }
   return {
     fits,

@@ -4,6 +4,7 @@ What changed in each release of the [`vibegarden`](https://www.npmjs.com/package
 
 ## Unreleased
 
+- A change is no longer missed where an old version's dev server is slow to see the files it was switched to, as in Lovable: it is started again, and never pictured as the version before.
 - The history's comparisons are made ahead by version, walking back until ten changes show something, rather than change by change.
 - Signed-in pages get in on more apps: a sign-in kept in `sessionStorage` or IndexedDB, the person's HttpOnly session read where the garden runs inside the dev server, and sign-ins beyond Supabase, including Firebase.
 - A copied sign-in is held safely: no refresh token in a copy, and the person's own page renews it.
