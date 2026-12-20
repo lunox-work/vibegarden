@@ -2306,6 +2306,14 @@ test("a pointer on its way from a fallen page's label to its card keeps the card
   });
   await page.setContent(renderHtml(sampleGraph({ roles: ["member"] }), { testHooks: true, live: { mend: { url: "http://garden.test/vibegarden/mend/", token: "tok", header: "x-vibegarden-mend" } } }));
   await grown(page);
+  // The page lies on the lawn: with the view dragged down, its card opens
+  // above it, over the tree's wood
+  const on = await page.locator('.pt[aria-label^="Billing,"] .tag').boundingBox();
+  await page.mouse.move(on.x + on.width / 2, on.y - 200);
+  await page.mouse.down();
+  await page.mouse.move(on.x + on.width / 2, on.y + 20, { steps: 8 });
+  await page.mouse.up();
+  await page.waitForTimeout(700);
   const label = await page.locator('.pt[aria-label^="Billing,"] .tag').boundingBox();
   await page.mouse.move(label.x + label.width / 2, label.y + label.height / 2, { steps: 4 });
   const card = page.locator(".mend.on");
@@ -2439,7 +2447,8 @@ test("a live garden grows into each snapshot in place: a new page, the open page
   await page.waitForTimeout(1000);
   await settled();
   // The flight to it may still be landing on a busy machine
-  const off = () => { const f = vibegardenTest.fitView(), c = vibegardenTest.cam; return Math.abs(f.x - c.x) + Math.abs(f.y - c.y) + Math.abs(f.k - c.k) * 100; };
+  // Fitted, or held where the whole garden still shows (restView, camera.js)
+  const off = () => { const f = vibegardenTest.restView(vibegardenTest.cam), c = vibegardenTest.cam; return Math.abs(f.x - c.x) + Math.abs(f.y - c.y) + Math.abs(f.k - c.k) * 100; };
   await page.waitForFunction(`(${off})() < 1`, null, { timeout: 5000 }).catch(() => {});
   const fitted = await page.evaluate(off);
   assert.ok(fitted < 1, `the camera fits the new tree (off by ${fitted})`);

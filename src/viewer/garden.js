@@ -175,12 +175,16 @@ function stepLens(now) {
   return true;
 }
 
-// In a person's view the tree is fitted with the person looking at it, who
-// stands at the foot of the frame, where the lens has gone round to
-function personBounds(b) {
-  if (!peopleShown()) return b;
-  const g = garden, at = flatAt(g.skew ?? 0, g.R);
-  return { minX: Math.min(b.minX, at.x - g.h * 0.4), maxX: Math.max(b.maxX, at.x + g.h * 0.4), minY: Math.min(b.minY, at.y - g.h * 0.16), maxY: b.maxY };
+// The tree is fitted with the whole lawn under it, its near edge and the
+// soil below that in view, never cut off at the foot of the frame; the
+// person looking at it stands on the lawn, where the lens has gone round to
+function gardenBounds(b) {
+  if (!garden) return b;
+  const g = garden, L = g.lawnR, deep = L * ISO;
+  const out = { minX: Math.min(b.minX, -L), maxX: Math.max(b.maxX, L), minY: Math.min(b.minY, -deep - g.thick * 1.1), maxY: Math.max(b.maxY, deep) };
+  if (!peopleShown()) return out;
+  const at = flatAt(g.skew ?? 0, g.R);
+  return { minX: Math.min(out.minX, at.x - g.h * 0.4), maxX: Math.max(out.maxX, at.x + g.h * 0.4), minY: Math.min(out.minY, at.y - g.h * 0.16), maxY: out.maxY };
 }
 
 // The person under a screen point: the nearest one whose figure is there,
