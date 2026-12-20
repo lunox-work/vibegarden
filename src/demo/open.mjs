@@ -73,7 +73,12 @@ export function refusalOf(names) {
   if (!said) return null;
   return new RegExp(`\\b(?:${said})s?(?: (?:and|or|&) \\w+)? only\\b|\\bonly (?:\\w+ ){0,3}(?:${said})s?\\b|\\b(?:ask|contact) (?:an?|the|your) (?:${said})\\b|\\b(?:for|to) (?:${said})s only\\b`, "i");
 }
+// With what the app's own code says in a page's place to one whose role may
+// not open it (readRefusals in read.mjs), in any language. Not for whoever
+// runs things: the app has nothing it keeps from them
 export function refusalsTo(role, journeys, demo) {
-  const as = demoWho(role, journeys, demo.shapes).role, boss = bossOf(demo.shapes);
-  return refusalOf([...journeys.filter((j) => j !== "guest" && j !== "member"), ...roleValues(demo.shapes).filter(bossLike), ...(boss ? [boss] : [])].filter((n) => n !== role && n !== as));
+  const who = demoWho(role, journeys, demo.shapes), as = who.role, boss = bossOf(demo.shapes);
+  const named = refusalOf([...journeys.filter((j) => j !== "guest" && j !== "member"), ...roleValues(demo.shapes).filter(bossLike), ...(boss ? [boss] : [])].filter((n) => n !== role && n !== as));
+  const own = who.admin ? [] : (demo.refusals ?? []).map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+  return own.length ? new RegExp([...(named ? [named.source] : []), ...own].join("|"), "i") : named;
 }

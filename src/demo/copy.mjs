@@ -28,10 +28,11 @@
 import { createCipheriv, createHmac, createPublicKey, createSign, generateKeyPairSync, hkdfSync } from "node:crypto";
 import { createServer } from "node:http";
 import { constants } from "node:fs";
-import { cp, mkdir, mkdtemp, readFile, readdir, realpath, rm, symlink } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readFile, readdir, realpath, rm } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { keptProcess } from "../kept-process.mjs";
+import { placeAll } from "../place-packages.mjs";
 import { alive, firstLine, freePort, nextLikeSixteen } from "../util.mjs";
 import { DEMO_EMAIL, DEMO_ID, DEMO_NAME, demoWho } from "./account.mjs";
 import { databaseOf, databaseWords, makeDatabase } from "./database.mjs";
@@ -238,16 +239,15 @@ async function copyCode(from, to) {
     filter: (path) => path === from || (!LEFT.test(basename(path)) && !isHeld(basename(path))),
   });
 }
-// The packages as the app has them, each linked, so what the copy prepares
-// for itself (.vite, .cache) is its own
-async function linkPackages(from, to) {
-  const modules = await realpath(join(from, "node_modules")).catch(() => null);
-  if (!modules) return;
-  await mkdir(join(to, "node_modules"), { recursive: true });
-  for (const entry of await readdir(modules, { withFileTypes: true })) {
-    if (/^\.(?:vite(?:-temp)?|cache)$/.test(entry.name)) continue;
-    await symlink(join(modules, entry.name), join(to, "node_modules", entry.name), entry.isDirectory() ? "dir" : "file").catch(() => {});
+// The packages as the app has them (place-packages.mjs), so what the copy
+// prepares for itself (.vite, .cache) is its own
+async function linkPackages(from, to, folders) {
+  const placed = [];
+  for (const folder of folders) {
+    const modules = await realpath(join(from, folder, "node_modules")).catch(() => null);
+    if (modules) placed.push([join(to, folder, "node_modules"), modules]);
   }
+  await placeAll(placed);
 }
 
 // Starts the app's copy for these journeys: { url, cookiesFor(who), close }.
@@ -374,7 +374,7 @@ export async function startCopy({ repo, app = null, out, ctx, sources, demo, jou
   };
   try {
     await copyCode(repo, root);
-    for (const folder of new Set(["", app ?? ""])) await linkPackages(join(repo, folder), join(root, folder));
+    await linkPackages(repo, root, new Set(["", app ?? ""]));
     signal?.throwIfAborted();
     const port = await freePort(), url = `http://${serve.host}:${port}`;
     furnished = await furnish({ dir: home, home: scratch, url, framework: serve.framework, ctx, sources, demo, journeys });

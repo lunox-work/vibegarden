@@ -43,7 +43,9 @@ export async function tsconfigAliases(read) {
       const targets = (Array.isArray(given) ? given : [given]).filter((t) => typeof t === "string");
       return {
         prefix: exact ? key : key.slice(0, -1), exact,
-        targets: targets.map((t) => posix.join(baseUrl, exact ? t : t.slice(0, -1)).replace(/^\.\//, "") + (exact || !t.endsWith("/*") ? "" : "/")).map((t) => t.replace(/\/\/$/, "/")),
+        // "./*", as Next.js writes it for an app with no src folder, is the
+        // app's own folder: no prefix at all
+        targets: targets.map((t) => { const at = posix.join(baseUrl, exact ? t : t.slice(0, -1)).replace(/^\.(?:\/|$)/, ""); return at + (exact || !t.endsWith("/*") || !at ? "" : "/"); }).map((t) => t.replace(/\/\/$/, "/")),
       };
     });
     const usable = aliases.filter((a) => a.targets.length);

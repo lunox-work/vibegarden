@@ -5,7 +5,7 @@ import { readRoutes } from "../src/routes/index.mjs";
 import { scanRepository } from "../src/scan.mjs";
 import { bracketSegment, isPattern, paramIn, routeMatcher } from "../src/routes/paths.mjs";
 import { shapeOf } from "../src/change-routes.mjs";
-import { parseJsonc, tsconfigAliases } from "../src/routes/imports.mjs";
+import { parseJsonc, resolveImport, tsconfigAliases } from "../src/routes/imports.mjs";
 import { tempFolder } from "./fixtures/folder.mjs";
 
 const repo = (t, files) => tempFolder(t, "routes", files);
@@ -53,6 +53,13 @@ test("tsconfig paths survive globs, comments and trailing commas", async () => {
     { prefix: "#lib", exact: true, targets: ["lib/index.ts"] },
     { prefix: "@/", exact: false, targets: ["src/"] },
   ]);
+});
+
+test("an alias for the app's own folder, as Next.js writes it with no src folder, leads into the app", async () => {
+  const aliases = await tsconfigAliases(async (name) => (name === "tsconfig.json" ? '{ "compilerOptions": { "paths": { "@/*": ["./*"] } } }' : null));
+  assert.deepEqual(aliases, [{ prefix: "@/", exact: false, targets: [""] }]);
+  const files = new Set(["app/products/page.tsx", "components/products/ProductsView.tsx"]);
+  assert.equal(resolveImport("app/products/page.tsx", "@/components/products/ProductsView", (f) => files.has(f), aliases), "components/products/ProductsView.tsx");
 });
 
 test("Next.js: app and pages folders, without groups, slots, private folders, intercepts or endpoints", async (t) => {

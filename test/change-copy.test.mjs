@@ -98,6 +98,23 @@ test("a dev server that stops says its first error line, without its colours or 
   assert.equal(whyNot(error).retry, true);
 });
 
+// pnpm as it is from version 10: before a script it checks the packages, and
+// where they look moved (as they always do in a copy) it would fetch them all
+// again. This one stops there instead, unless told they are as placed
+const PNPM = `#!/usr/bin/env node
+const { spawnSync } = require("node:child_process"), [, , , script, ...args] = process.argv;
+if (process.env.pnpm_config_verify_deps_before_run !== "false") { console.error("Error: The modules directory has to be recreated"); process.exit(1); }
+process.exit(spawnSync("node_modules/.bin/next", [script, ...args], { stdio: "inherit" }).status ?? 1);
+`;
+test("a version of a pnpm app starts on the packages placed in its copy, with no install before its dev server", async (t) => {
+  const bin = await tempFolder(t, "fake-pnpm", { pnpm: PNPM });
+  await chmod(join(bin, "pnpm"), 0o755);
+  const { repo, git, start } = await app(t);
+  await writeFile(join(repo, "pnpm-lock.yaml"), "lockfileVersion: '9.0'\n");
+  git("add", "."); git("commit", "-qm", "pnpm");
+  assert.equal(await withEnv({ PATH: `${bin}:${process.env.PATH}` }, () => start()), "new 1 /");
+});
+
 test("the first error line of what a dev server said", () => {
   assert.equal(firstError("> app@1 dev\n> next dev\n\n ready\n"), null, "nothing that names an error is nothing to say");
   assert.equal(firstError("npm error code ELIFECYCLE\nnpm error Missing script\n"), "npm error code ELIFECYCLE", "the package manager's own, where nothing else was said");

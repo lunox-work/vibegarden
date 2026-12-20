@@ -19,6 +19,13 @@ test("a page of a few fixed words asking to log in, with no password field and n
   assert.equal(judge("/reports", "Sign in to continue"), STOPPED.signin);
 });
 
+test("a page asking to sign in to do what it is for stops a visitor, whatever that is; one asking it for a comment, or another account, doesn't", () => {
+  assert.equal(judge("/watchlist", "Your own workspace Sign in to personalise your view Sign in or create account"), STOPPED.signin);
+  assert.equal(judge("/watchlist", "Sign in to save your watchlist and keep your settings wherever you are."), STOPPED.signin);
+  assert.equal(judge("/posts/1", "A short post Three lines of it. Sign in to leave a comment"), null);
+  assert.equal(judge("/home", "Home Two orders on their way Sign in to another account"), null);
+});
+
 test("a sign-in form or a provider's button in the page's place stops it; at a door of its own it is the page", () => {
   assert.equal(judge("/settings", "Log in Email Password Log in", { passwords: 1 }), STOPPED.signin, "a sign-in form");
   assert.equal(judge("/billing", "Continue with Google"), STOPPED.signin, "a provider's button, and little else");
