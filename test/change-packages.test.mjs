@@ -6,10 +6,11 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { EventEmitter } from "node:events";
-import { mkdir, readFile, readdir, rm, stat, utimes, writeFile } from "node:fs/promises";
+import { randomBytes } from "node:crypto";
+import { link, mkdir, readFile, readdir, rm, stat, utimes, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
-import { LOOSE_PACKAGES, createPackages, lastWords, nearPackages, samePackages, satisfies, workspaceFolders } from "../src/change-packages.mjs";
+import { LOOSE_PACKAGES, ROOM, createPackages, lastWords, packagesSize, nearPackages, samePackages, satisfies, workspaceFolders } from "../src/change-packages.mjs";
 import { putFiles, tempFolder } from "./fixtures/folder.mjs";
 
 const FAILED = "This version’s packages couldn’t be installed.";
@@ -405,6 +406,77 @@ test("pnpm's sets, linked from its store, are kept by the dozen; other managers'
   }
   const marks = await Promise.all((await readdir(root)).filter((name) => !name.endsWith(".lock")).map((name) => readFile(join(root, name, MARK), "utf8").then(JSON.parse)));
   assert.deepEqual(marks.map((m) => m.manager).sort(), ["npm", "npm", "npm", "pnpm", "pnpm", "pnpm", "pnpm", "pnpm"]);
+});
+
+// A manager whose every set holds a megabyte: its own copy, or with store,
+// a hard link to the one file in that store, as pnpm's are
+function heavy(store = null) {
+  const start = (command, given, { cwd }) => ({
+    child: { stdout: new EventEmitter(), stderr: new EventEmitter() },
+    exited: (async () => {
+      const dir = join(cwd, "node_modules", "left");
+      await mkdir(dir, { recursive: true });
+      if (store) await link(store, join(dir, "index.js"));
+      else await writeFile(join(dir, "index.js"), randomBytes(MB));
+      return { code: 0 };
+    })(),
+    end() {},
+  });
+  return { has: () => true, start };
+}
+const MB = 1024 * 1024;
+const sets = async (root) => (await readdir(root)).filter((name) => !name.endsWith(".lock")).sort();
+const keyOf = (taken) => taken.modules.split("/").at(-2);
+
+test("past the room they may take, the sets used longest ago go first, and never one in use", async (t) => {
+  assert.equal(ROOM, 2e9);
+  const out = await tempFolder(t, "packages-out"), root = join(out, "packages");
+  const packages = createPackages(out, { ...heavy(), room: 2.5 * MB });
+  const folders = [];
+  for (let i = 0; i < 4; i++) folders.push(await tempFolder(t, `packages-room${i}`, app(`{"at":${i}}`)));
+  assert.equal(await packagesSize(out), null, "none yet");
+  const names = [];
+  for (const from of folders.slice(0, 3)) {
+    const taken = await ask(packages, from);
+    names.push(keyOf(taken));
+    await taken.release();
+    await new Promise((done) => setTimeout(done, 5));
+  }
+  assert.deepEqual(await sets(root), names.slice(1).sort(), "three of a megabyte don't fit in two and a half: the one used longest ago went");
+  const size = await packagesSize(out);
+  assert.ok(size >= 2 * MB && size < 2.5 * MB, String(size));
+
+  // One in use takes its room first, and stays however little is left
+  const held = await ask(packages, folders[3]);
+  await (await ask(packages, folders[2])).release();
+  assert.deepEqual(await sets(root), [keyOf(held), names[2]].sort(), "the newest idle one stays beside the one in use; the older goes");
+  // Another garden on the folder, with less room: the idle one, let go of
+  // a while ago, goes; the one this garden uses stays
+  await aged(join(root, names[2], MARK), 2 * 60_000);
+  const small = createPackages(out, { ...heavy(), room: MB / 2 });
+  await small.sweep();
+  assert.ok(await exists(held.modules), "a set in use is never removed, past the room or not");
+  assert.deepEqual(await sets(root), [keyOf(held)]);
+  await held.release();
+});
+
+test("a set's files linked from pnpm's store take no room of its own, so they don't count", async (t) => {
+  const out = await tempFolder(t, "packages-out"), root = join(out, "packages");
+  const store = join(await tempFolder(t, "packages-store"), "file");
+  await writeFile(store, randomBytes(MB));
+  const packages = createPackages(out, { ...heavy(store), room: 1.5 * MB });
+  for (let i = 0; i < 3; i++) {
+    const from = await tempFolder(t, `packages-linked${i}`, { "package.json": { dependencies: { left: "1" } }, "pnpm-lock.yaml": `at: ${i}\n` });
+    await (await ask(packages, from)).release();
+  }
+  assert.equal((await sets(root)).length, 3, "three sets of linked megabytes stay in a megabyte and a half");
+  assert.ok(await packagesSize(out) < MB / 2, "and the room they take is their folders' alone");
+
+  // A copy of the same megabyte is the set's own, and counts
+  const copies = createPackages(out, { ...heavy(), room: 1.5 * MB });
+  await (await ask(copies, await tempFolder(t, "packages-copied", app()))).release();
+  assert.ok(await packagesSize(out) >= MB);
+  assert.equal((await sets(root)).length, 4);
 });
 
 // What corepack's shim leaves when it can't start the pnpm a package.json

@@ -42,7 +42,7 @@ A revision that used other packages than those installed now needs them to run.
 
 - Where its change left its packages alone, it runs on those installed now, or on a set the garden installed for another version, as long as they are in every range its `package.json` asks for (test, lint and type tools aside). Its page says “This version’s packages may differ from the ones it ran with.”
 - Otherwise its own are installed from its lockfile into the output folder (`packages/`), one set at a time while the other revisions are compared, and its revisions are compared once they are in; for a change you open that the garden didn't compare by itself, when you open it. Where the lockfile is out of step with its `package.json`, they are installed from `package.json` instead, and the page says the same line.
-- This downloads from your registry, makes that first open slower and never runs a package’s install scripts. The newest few sets are kept for next time, and one unused for two weeks goes.
+- This downloads from your registry, makes that first open slower and never runs a package’s install scripts. The newest few sets are kept for next time, as long as they take no more than 2 GB of the output folder together (pnpm’s, linked from its store, take little of their own); past that, or unused for two weeks, the one used longest ago goes, and never one a garden is using. The summary says how much they take: “Old versions’ packages: 1.2 GB, cleared past 2 GB”.
 - `VIBEGARDEN_OLD_PACKAGES=0` turns it off. A page on either side of such a revision then says it has no before and after, unless the change added or removed a page that opens without them.
 
 ## Where the prompts come from
