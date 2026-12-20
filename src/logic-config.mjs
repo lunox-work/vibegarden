@@ -1,8 +1,8 @@
 // Explicit scenarios in the app's Vibegarden settings. Paths are relative
 // to the app, while a Changes entry names files from the repository root.
 import { logicKey } from "./logic-store.mjs";
+import { isObj } from "./util.mjs";
 
-const object = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
 const text = (v, max = 100) => typeof v === "string" && v.trim().length > 0 && v.length <= max;
 const id = (v) => text(v, 64) && /^[a-z0-9][a-z0-9._-]*$/.test(v);
 const file = (v) => text(v, 300) && !/[\\:*?\0]/.test(v) && v.split("/").every((p) => p && p !== "." && p !== ".." && p !== ".git");
@@ -18,25 +18,25 @@ export function logicProblem(scenarios) {
   if (!Array.isArray(scenarios) || scenarios.length > 20) return "behavior must be a list of up to 20 scenarios";
   for (const [i, scenario] of scenarios.entries()) {
     const field = `behavior[${i}]`;
-    if (!object(scenario) || !id(scenario.id) || !text(scenario.title)) return `${field} needs an id and title`;
+    if (!isObj(scenario) || !id(scenario.id) || !text(scenario.title)) return `${field} needs an id and title`;
     if (!file(scenario.module) || !/\.[cm]?[jt]s$/.test(scenario.module)) return `${field}.module must be an app-relative JavaScript or TypeScript file`;
     if (scenario.watch !== undefined && (!list(scenario.watch, 40) || !scenario.watch.every(file))) return `${field}.watch must list app-relative files or folders`;
     if (scenario.method !== undefined && (typeof scenario.method !== "string" || !method.test(scenario.method))) return `${field}.method must be a supported HTTP method`;
     if (scenario.clock !== undefined && (typeof scenario.clock !== "string" || !stamp.test(scenario.clock) || !Number.isFinite(Date.parse(scenario.clock)))) return `${field}.clock must be a UTC timestamp`;
     if (!text(scenario.path, 1000) || !address.test(scenario.path)) return `${field}.path must be a local request path`;
-    if ((!Array.isArray(scenario.observe) || scenario.observe.length > 8) || !scenario.observe.every((o) => object(o) && text(o.title) &&
+    if ((!Array.isArray(scenario.observe) || scenario.observe.length > 8) || !scenario.observe.every((o) => isObj(o) && text(o.title) &&
       typeof o.pointer === "string" && o.pointer.length <= 250 && pointer.test(o.pointer) &&
       (o.source === undefined || ["response", "fixture", "headers"].includes(o.source)) &&
-      (o.labels === undefined || (object(o.labels) && Object.values(o.labels).every((value) => text(value)))))) {
+      (o.labels === undefined || (isObj(o.labels) && Object.values(o.labels).every((value) => text(value)))))) {
       return `${field}.observe must name up to eight JSON response fields with a title and JSON pointer`;
     }
-    if (!list(scenario.cases, 8) || !scenario.cases.every((c) => object(c) && id(c.id) && text(c.title) &&
-      (c.query === undefined || (object(c.query) && Object.values(c.query).every(scalar))) &&
+    if (!list(scenario.cases, 8) || !scenario.cases.every((c) => isObj(c) && id(c.id) && text(c.title) &&
+      (c.query === undefined || (isObj(c.query) && Object.values(c.query).every(scalar))) &&
       (c.body === undefined || !["GET", "HEAD"].includes(scenario.method ?? "GET"))) || !distinct(scenario.cases)) {
       return `${field}.cases must give up to eight examples with distinct ids and titles, scalar query values, and a body only for a write method`;
     }
     const vary = scenario.vary;
-    if (vary !== undefined && (!object(vary) || !text(vary.query) || (vary.label !== undefined && !text(vary.label)) || !list(vary.values, 7) || !vary.values.every((v) => scalar(v) && String(v).length <= 100) ||
+    if (vary !== undefined && (!isObj(vary) || !text(vary.query) || (vary.label !== undefined && !text(vary.label)) || !list(vary.values, 7) || !vary.values.every((v) => scalar(v) && String(v).length <= 100) ||
       new Set(vary.values.map(String)).size !== vary.values.length || scenario.cases.length + vary.values.length > 8 ||
       scenario.cases.some((example) => example.id.startsWith("variant-")))) {
       return `${field}.vary must name a query parameter and distinct values, with at most eight examples in total and no variant-* case ids`;

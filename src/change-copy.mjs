@@ -15,7 +15,7 @@ import { linkedArgs } from "./demo/copy.mjs";
 import { packageManager } from "./init.mjs";
 import { keptProcess } from "./kept-process.mjs";
 import { LOCKFILES } from "./suite-paths.mjs";
-import { freePort, nodeBinary } from "./util.mjs";
+import { alive, exists, freePort, nodeBinary } from "./util.mjs";
 import { NO_ROW } from "./work-log.mjs";
 
 const exec = promisify(execFile);
@@ -45,7 +45,7 @@ function inTurn(repo, work) {
 // garden's own folder: nothing in the repository changes either way
 const noWorktrees = new Set();
 const REFUSED = /not allowed|is not a git command|unknown subcommand/i;
-export function exportTree(repo, copy, rev, paths = []) {
+function exportTree(repo, copy, rev, paths = []) {
   return mkdir(copy, { recursive: true }).then(() => new Promise((done, fail) => {
     const archive = spawn("git", ["-C", repo, "archive", "--format=tar", rev, ...(paths.length ? ["--", ...paths] : [])], { stdio: ["ignore", "pipe", "pipe"] });
     const tar = spawn("tar", ["-x", "-f", "-", "-C", copy], { stdio: ["pipe", "ignore", "pipe"] });
@@ -63,7 +63,7 @@ export function exportTree(repo, copy, rev, paths = []) {
   }));
 }
 // A copy git made (a worktree has its .git file), or one written out
-const isWorktree = (copy) => stat(join(copy, ".git")).then(() => true, () => false);
+const isWorktree = (copy) => exists(join(copy, ".git"));
 async function addWorktree(repo, copy, rev) {
   if (noWorktrees.has(repo)) return exportTree(repo, copy, rev);
   // Forced: a lane's folder is used again, and git may still have it listed
@@ -193,7 +193,7 @@ function preparedIn(out, lane) {
   const put = async (kept, at) => {
     // A folder is made only for one that was kept: an empty one would be the
     // version's own to its dev server
-    if (await stat(kept).then(() => true, () => false)) await mkdir(dirname(at), { recursive: true }).catch(() => {});
+    if (await exists(kept)) await mkdir(dirname(at), { recursive: true }).catch(() => {});
     await rename(kept, at).catch(() => {});
     laid.push([at, kept]);
   };
@@ -245,7 +245,6 @@ export async function setupPrint(repo, app, packages = null) {
 
 // The versions of a garden that ended before it could tidy: their folders
 // are named for its process
-const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (error) { return error.code === "EPERM"; } };
 export async function sweepCopies(repo, out) {
   let swept = false;
   for (const root of [join(out, "worktrees"), join(out, "behavior", "worktrees")]) {
@@ -455,7 +454,7 @@ const STARTS_WITH = /(?:^|\/)(?:vite\.config\.[cm]?[jt]s|tsconfig[^/]*\.json|pos
 // rest only says who made it. A change of these alone, the dev and predev
 // scripts the same, doesn't start it again
 const UNREAD = new Set(["dependencies", "devDependencies", "peerDependencies", "optionalDependencies", "version", "packageManager", "engines", "name", "description", "license", "author", "repository", "keywords", "homepage", "bugs", "private", "scripts"]);
-export function readByServer(pkg) {
+function readByServer(pkg) {
   const kept = Object.entries(pkg ?? {}).filter(([key]) => !UNREAD.has(key)).sort(([a], [b]) => (a < b ? -1 : 1));
   return JSON.stringify([kept, pkg?.scripts?.dev ?? null, pkg?.scripts?.predev ?? null]);
 }

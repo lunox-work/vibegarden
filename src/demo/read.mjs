@@ -7,12 +7,11 @@ import ts from "typescript";
 import { journeysOf, readPeople } from "../people.mjs";
 import { readStandIn } from "../stand-in.mjs";
 import { DEMO_EMAIL, DEMO_ID, FUNCTION, demoFlag, demoKeys, demoPerson, demoToken, filledIn } from "./account.mjs";
-import { addressOf, readAddresses } from "./addresses.mjs";
+import { addressOf, nameOf, readAddresses } from "./addresses.mjs";
 import { readShapes, snake, typeOf, unwrap } from "./shapes.mjs";
 
 // The settings an app gives its own pages: never a key meant for a server
 const PUBLIC = /^\s*(?:export\s+)?((?:VITE|NEXT_PUBLIC|REACT_APP|PUBLIC|EXPO_PUBLIC|GATSBY|NUXT_PUBLIC)_\w+)\s*=\s*["']?([^"'\r\n#]*)/gm;
-const nameOf = (n) => (n && (ts.isIdentifier(n) || ts.isStringLiteralLike(n)) ? n.text : null);
 
 // What a key an app keeps in the browser is for, by its name and by whether
 // its value is read as JSON; null for one that has nothing to do with a

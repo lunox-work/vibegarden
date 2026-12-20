@@ -27,7 +27,7 @@
 // Home, and every pictured page a reachable page links to (reachOf). Links
 // are seen, never followed: the browser doesn't click.
 // Spec: docs/specs/2026-12-12-tree-marks-design.md
-import { mkdir, readFile, readdir, rename, unlink, writeFile } from "node:fs/promises";
+import { mkdir, readFile, readdir, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { contextOptions, launchBrowser } from "./browser.mjs";
 import { DEV_ERROR, OTHER_DOOR, SESSION_WAIT_MS, STOPPED, asksSignin, errorPageItself, failureOf, look, notFoundProbe, shownAnywhere, snapshot, stillWaiting, stoppedOn, watchAnswers, watchQuiet } from "./screen.mjs";
@@ -44,7 +44,7 @@ import { holdSessionStorage } from "./session-storage.mjs";
 const DUE_WAIT_MS = 30_000;
 import { ERROR_PAGE, SIGNIN_PATH, elsewhere } from "./signin-words.mjs";
 import { sameUnderLocale } from "./locale.mjs";
-import { firstLine, hasFile, shortHash, timeOf } from "./util.mjs";
+import { firstLine, hasFile, shortHash, timeOf, writeWhole } from "./util.mjs";
 import { NO_LOG } from "./work-log.mjs";
 import { appPath, inPage, pageHref } from "./app-base.mjs";
 import { notAPage } from "./routes/paths.mjs";
@@ -80,7 +80,7 @@ export const keyOf = (p) => (isSketch(p) ? sketchKey(p.role, p.path) : pictureKe
 const JPEG_QUALITY = 80;
 // A picture's parts (for Edit page) are a file beside it, fetched when a
 // page's point mode opens, so the live snapshots never carry them
-export const partsFileOf = (shot) => shot.replace(/\.(?:png|jpe?g)$/i, "") + ".parts.json";
+const partsFileOf = (shot) => shot.replace(/\.(?:png|jpe?g)$/i, "") + ".parts.json";
 const shotsOf = (p) => [...new Set(Object.values(p?.profiles ?? {}).concat(p?.screenshot ?? [], Object.values(p?.parts ?? {})))].filter(Boolean);
 
 // What pictures.json holds, without entries whose picture file is gone
@@ -136,18 +136,17 @@ export async function withParts(graph, out) {
   return copy;
 }
 
-// One write of a file at a time in this process, in the order asked for: two
-// at once would share the temporary file, and the second's rename find it gone
+// One write of a file at a time in this process, in the order asked for, so
+// the last one asked for is the one left
 const picturesWriting = new Map();
 export function writePictures(out, pictures) {
-  const file = join(out, PICTURES_FILE), tmp = `${file}.${process.pid}.tmp`;
+  const file = join(out, PICTURES_FILE);
   const pages = [...pictures.values()].sort((a, b) => a.role.localeCompare(b.role) || a.path.localeCompare(b.path));
   // Written after each picture, so kept small: no indentation
   const text = `${JSON.stringify({ version: 1, pages })}\n`;
   const write = (picturesWriting.get(file) ?? Promise.resolve()).catch(() => {}).then(async () => {
     await mkdir(out, { recursive: true });
-    await writeFile(tmp, text);
-    await rename(tmp, file);
+    await writeWhole(file, text);
   });
   picturesWriting.set(file, write);
   write.catch(() => {}).finally(() => { if (picturesWriting.get(file) === write) picturesWriting.delete(file); });
@@ -399,7 +398,7 @@ export function demoOf(graph, pictures, demos = null, copies = false, asked = nu
 // (url) where the path is a pattern. The page keeps its status and
 // reason: a sketch is a guess, never what the browser saw. A journey whose
 // sign-in gets in shows no sketch: its pages are pictured for real
-export function sketchesOf(graph, pictures) {
+function sketchesOf(graph, pictures) {
   const waiting = new Set((graph.roles ?? []).filter(needsSignin).map((r) => r.name));
   for (const page of everyView(graph)) {
     const s = waiting.has(page.role) && page.status !== "observed" ? pictures?.get(sketchKey(page.role, page.path)) : null;
@@ -554,7 +553,7 @@ export function borrowAim(graph, pictures, who = null) {
 // Its view says so (not, by the browser), so its tree has no such page; a
 // page nobody opened stays pending everywhere, a gap.
 // Spec: docs/specs/2026-12-18-one-node-per-page-design.md
-export function theirsOf(graph, pictures) {
+function theirsOf(graph, pictures) {
   const waiting = new Set((graph.roles ?? []).filter((r) => r.kind === "context" || needsSignin(r) || r.signin === "demo").map((r) => r.name));
   for (const node of pageNodes(graph)) {
     const opened = Object.entries(node.views).filter(([, v]) => v.status === "observed").map(([role]) => role);
@@ -1280,9 +1279,7 @@ async function keepRenewed(file, context, savedText, baseUrl) {
     }
     const text = JSON.stringify(now, null, 2);
     if (JSON.stringify(was) === JSON.stringify(now)) return;
-    const tmp = `${file}.${process.pid}.tmp`;
-    await writeFile(tmp, text, { mode: 0o600 });
-    await rename(tmp, file);
+    await writeWhole(file, text, { mode: 0o600 });
   } catch { /* kept as it was */ }
 }
 

@@ -9,7 +9,7 @@
 // Spec: docs/specs/2026-12-14-pictures-and-bubble-design.md
 import { BASE } from "./core.mjs";
 
-export const BUBBLE_SRC = `${BASE}/bubble.js`;
+const BUBBLE_SRC = `${BASE}/bubble.js`;
 export const BUBBLE_TAG = `<script src="${BUBBLE_SRC}" defer></script>`;
 const MAX_PAGE = 5 * 1024 * 1024;
 
@@ -22,7 +22,7 @@ export function withBubble(html) {
 }
 
 // Whether a request is for a page: a browser's navigation asks for HTML
-export const asksForPage = (req) => req.method === "GET" && /\btext\/html\b/i.test(String(req.headers.accept ?? ""));
+const asksForPage = (req) => req.method === "GET" && /\btext\/html\b/i.test(String(req.headers.accept ?? ""));
 
 // Wraps a Node response so a page written to it gets the bubble. Returns
 // whether it is watching (a page's request), so a proxy can ask the app for

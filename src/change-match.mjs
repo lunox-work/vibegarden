@@ -7,6 +7,7 @@
 // No browser or files. The same two pages give the same lines: ties go to
 // the first in page order.
 // Spec: docs/specs/2026-12-16-named-changes-design.md
+import { byText, capital } from "./util.mjs";
 
 const CONTAINERS = new Set(["header", "nav", "footer", "main", "aside", "section", "article", "form", "dialog", "item", "table", "box"]);
 // Named for what it is, whatever stands in it: the same on every page
@@ -20,7 +21,6 @@ const WORDED = new Set(["heading", "button", "link", "field", "text"]);
 // many parts, in so many containers
 const SWEEPING = /^(?:colour changed|font changed|corners (?:rounder|squarer)|shadow (?:added|removed|changed))$/, SWEPT = { parts: 12, containers: 4 };
 const MANY = 4, STYLES = 3, MARKS = 40, GROUPS = 40, BLOCK = 8;
-const order = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 const cut = (words, most = 40) => (words.length > most ? `${words.slice(0, most - 1).trimEnd()}…` : words);
 const quoted = (words, most) => `“${cut(words, most)}”`;
 // Two long ones from just before where they part, so the difference is read
@@ -31,7 +31,6 @@ function fromTo(from, to) {
   const skip = Math.max(from.length, to.length) > 40 && a.slice(0, n).join(" ").length > 15 ? Math.max(0, n - 2) : 0;
   return [a, b].map((words) => quoted(`${skip ? "…" : ""}${words.slice(skip).join(" ")}`, 60)).join(" → ");
 }
-const capital = (words) => words.slice(0, 1).toUpperCase() + words.slice(1);
 const plural = (kind, n) => `${n} ${PLURAL[kind] ?? `${NOUN[kind].toLowerCase()}s`}`;
 
 // The parts as a tree: each with its children, what is in it, and its words
@@ -351,7 +350,7 @@ function linesOf(container, said) {
       return { ...line, box, same: null, text: `${change}${rest ? `; ${rest}` : ""}` };
     }
     return { ...line, box, same: rest, text: own ? capital(rest) : `${called(part)}${called(part).endsWith("”") || /^(?:more|less)/.test(rest) ? apart : " "}${rest}`, many: (n) => `${called(part, true)} and ${n - 1} more${apart}${rest}` };
-  }).sort((p, q) => p.box[1] - q.box[1] || p.box[0] - q.box[0] || order(p.text, q.text));
+  }).sort((p, q) => p.box[1] - q.box[1] || p.box[0] - q.box[0] || byText(p.text, q.text));
   const lines = new Map();
   for (const [i, row] of rows.entries()) { const key = row.same ?? `#${i}`; (lines.get(key) ?? lines.set(key, []).get(key)).push(row); }
   return [...lines.values()].flatMap((alike) => {

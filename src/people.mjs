@@ -18,6 +18,7 @@
 // it: { persona: "client", role: "admin" } (src/stand-in-wrap.mjs).
 // Spec: docs/specs/2026-12-17-lunox-tab-design.md
 import { areaOf } from "./journeys.mjs";
+import { lineAt } from "./util.mjs";
 
 const COMPARES = /(?:([\w$?!.]+?)\??\.)?\b(role|persona|kind|type|status|userType|user_type|accountType|account_type|audience)\s*[!=]==?\s*["'`]([a-z][\w-]{1,30})["'`]/gi;
 // The same said to a guard: a component's prop, or a function's argument
@@ -45,7 +46,6 @@ const camel = (s) => s.replace(/_(\w)/g, (_, c) => c.toUpperCase());
 export const slug = (v) => v.replace(/([a-z])([A-Z])/g, "$1-$2").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
 const said = (v) => { const s = slug(v).replace(/-/g, " "); return s[0].toUpperCase() + s.slice(1); };
 const quoted = (text) => [...text.matchAll(/["']([\w-]+)["']/g)].map((x) => x[1]);
-const lineAt = (text, i) => text.slice(0, i).split("\n").length;
 
 // [{ name, values, where }]: each field compared where it decides
 export async function readPeople(ctx, sources, prefix = "") {

@@ -28,12 +28,6 @@ async function fileRedirect(ctx, file) {
 
 const ADAPTERS = [next, reactRouterFramework, tanstack, sveltekit, nuxt, astro, routerCode];
 
-// Framework names in words, for a person or an agent reading flow.json
-export const FRAMEWORK_NAMES = {
-  next: "Next.js", "react-router-framework": "React Router routes", tanstack: "TanStack Router",
-  sveltekit: "SvelteKit", nuxt: "Nuxt", astro: "Astro", "router-code": "router code",
-};
-
 // fileLimit: how many files were read when the app has more, else null
 export async function readRoutes(repo, { app = null, readdir, limit = 20000 } = {}) {
   const found = await findApp(repo, app);

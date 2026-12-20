@@ -8,7 +8,8 @@ import { promisify } from "node:util";
 import ts from "typescript";
 
 import { skippedFolder } from "../source-files.mjs";
-export const byCodeUnit = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
+import { byText } from "../util.mjs";
+export { byText as byCodeUnit };
 
 const exec = promisify(execFile);
 // What git ignores under root, as "/" paths relative to it: a folder ignored
@@ -32,7 +33,7 @@ export async function walk(root, { limit = 20000, readdir = fsReaddir, skip = ne
   async function at(dir) {
     let entries;
     try { entries = await readdir(dir, { withFileTypes: true }); } catch { return; }
-    entries = [...entries].sort((a, b) => byCodeUnit(a.name, b.name));
+    entries = [...entries].sort((a, b) => byText(a.name, b.name));
     for (const entry of entries) {
       if (full) return;
       const path = relative(root, join(dir, entry.name)).split(sep).join("/");

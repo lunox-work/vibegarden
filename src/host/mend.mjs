@@ -31,6 +31,7 @@ import { randomBytes } from "node:crypto";
 import { NO_SIGNIN_LOG } from "../signin-report.mjs";
 import { roleUser } from "../journeys.mjs";
 import { openSignin as openSigninWindow, someoneElse, SIGNIN_CANCELLED, SIGNIN_CLOSED, SIGNIN_NONE } from "../signin.mjs";
+import { firstLine } from "../util.mjs";
 
 export const MEND_HEADER = "x-vibegarden-mend";
 const NAME = /^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$/;
@@ -40,7 +41,7 @@ const MAX_BODY = 16 * 1024;
 // install's. Anything else (a browser's own error) is said as "Couldn’t
 // open the sign-in window." by the page
 const said = (error) => {
-  const line = String(error?.message ?? error).split("\n")[0];
+  const line = firstLine(error);
   return [SIGNIN_NONE, SIGNIN_CLOSED, NOT_RUNNING].includes(line) || /^Couldn't install /.test(line) ? line : null;
 };
 
@@ -77,7 +78,7 @@ export function createMend({ repo, garden, push = () => {}, openSignin = openSig
         await garden.signedIn?.();
       }, (error) => {
         if (signal.aborted || error?.message === SIGNIN_CANCELLED) attempt.done("off", "cancelled");
-        else attempt.done("no", error?.message === SIGNIN_CLOSED ? "closed before a sign-in" : error?.message === SIGNIN_NONE ? "no sign-in in five minutes" : "couldn't open", error?.message === SIGNIN_CLOSED || error?.message === SIGNIN_NONE ? null : String(error?.message ?? error).split("\n")[0]);
+        else attempt.done("no", error?.message === SIGNIN_CLOSED ? "closed before a sign-in" : error?.message === SIGNIN_NONE ? "no sign-in in five minutes" : "couldn't open", error?.message === SIGNIN_CLOSED || error?.message === SIGNIN_NONE ? null : firstLine(error));
         set(signal.aborted || error?.message === SIGNIN_CANCELLED ? null : { who, path, state: "failed", opens: null, message: said(error) });
       })
       .finally(() => { running = null; stop = null; });

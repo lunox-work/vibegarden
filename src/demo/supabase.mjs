@@ -15,7 +15,7 @@ const PLAIN = new Set(["select", "order", "limit", "offset", "on_conflict", "col
 const eqOf = (value) => /^eq\.(.*)$/s.exec(value)?.[1]?.replace(/^"(.*)"$/, "$1") ?? /^(?:in\.\(|cs\.\{)"?([^,")}]*)/.exec(value)?.[1] ?? /^is\.(true|false)$/.exec(value)?.[1] ?? null;
 
 // select=id,name,role:roles(name),org:organizations!fk(*) read into parts
-export function readSelect(text) {
+function readSelect(text) {
   return topLevel(text || "*").map((part) => {
     const m = /^(?:\.\.\.)?(?:([\w$]+):)?([\w$*]+)(![\w$!]+)?(?:\(([\s\S]*)\))?/.exec(part.trim());
     if (!m) return null;
@@ -45,7 +45,7 @@ function demoFilled(name, who, shapes) {
 }
 
 // The rows a read is answered with: an array, or null to ask the backend
-export function rowsFor(table, params, who, shapes, { single = false } = {}) {
+function rowsFor(table, params, who, shapes, { single = false } = {}) {
   const given = {};
   let mine = false;
   for (const [key, value] of params) {
@@ -68,13 +68,13 @@ export function rowsFor(table, params, who, shapes, { single = false } = {}) {
   const row = demoRow(table, who, shapes, given), parts = readSelect(params.get("select"));
   return [chosen(row, parts, table, who, shapes)];
 }
-export const hasRole = (value, who) => {
+const hasRole = (value, who) => {
   const bare = (v) => String(v).toLowerCase().replace(/[\s_-]/g, "");
   return bare(value) === bare(who.role) || (who.admin ? adminLike(String(value)) : roleAmong([String(value)], "member", who.journeys) === value && !who.known);
 };
 
 // A database function's answer, or undefined for one nothing is known of
-export function rpcAnswer(name, args, who, shapes) {
+function rpcAnswer(name, args, who, shapes) {
   const key = snake(name), returns = shapes.functions.get(name) ?? { t: "unknown" };
   const asked = Object.entries(args ?? {}).filter(([, v]) => typeof v === "string" && !isDemo(v)).map(([k, v]) => [snake(k), v]);
   if (/role|admin|permission/.test(key) && (returns.t === "boolean" || (returns.t === "unknown" && /^(?:is|has|check|can|user_has)_/.test(key)))) {

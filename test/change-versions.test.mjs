@@ -10,7 +10,7 @@ import { readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
 import { OTHER_PACKAGES } from "../src/change-fit.mjs";
-import { LATE, NEEDS_PACKAGES, createVisualHistory } from "../src/visual-history.mjs";
+import { LATE, createVisualHistory } from "../src/visual-history.mjs";
 import { main, site, VITE } from "./fixtures/change-site.mjs";
 import { tempFolder } from "./fixtures/folder.mjs";
 import { createWorkLog } from "../src/work-log.mjs";
@@ -230,7 +230,6 @@ test("versions with other packages are walked after the rest, once their package
   // Those on the packages here first, newest first (5, 2, 1), then 4 and 3
   const order = asked.filter((url) => /^\/src\/n\d/.test(url)).map((url) => url[6]).filter((n, i, all) => all.indexOf(n) === i);
   assert.deepEqual(order, ["5", "2", "1", "4", "3"]);
-  assert.equal(NEEDS_PACKAGES, "This version’s packages aren’t installed here. Opening it installs them.");
 });
 
 test("a version whose packages can't be installed is never started, says the installer's words once for each change, and the walk goes on", async (t) => {

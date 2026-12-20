@@ -11,13 +11,14 @@
 // paths and times, never a value, an email, a query or a page's text.
 // Specs: docs/specs/2026-12-17-lunox-tab-design.md,
 // docs/specs/2026-12-18-sign-in-that-holds-design.md (B)
-import { appendFile, chmod, mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { appendFile, chmod, mkdir, readFile, rm, stat } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { needsSignin, pictureKey, sketchKey, stoppedAtSignin, visitorSaw } from "./pictures.mjs";
 import { roleUser } from "./journeys.mjs";
 import { pagesOf as pagesIn } from "./pages.mjs";
 import { reasonFor } from "./signin-reasons.mjs";
 import { SIGNIN_PATH } from "./signin-words.mjs";
+import { writeWhole } from "./util.mjs";
 
 const MOST = 120;
 export const WAYS = { saved: "saved sign-in", dev: "dev sign-in", browser: "this browser's sign-in", window: "sign-in window", demo: "demo login" };
@@ -47,9 +48,7 @@ export function signinFile(file, { app = null, most = 1024 * 1024 } = {}) {
   };
   const halve = async () => {
     const text = await readFile(file, "utf8"), from = text.indexOf("\n", Math.floor(text.length / 2)) + 1, kept = from > 0 ? text.slice(from) : "";
-    const next = `${file}.${process.pid}.tmp`;
-    await writeFile(next, kept, { mode: 0o600 });
-    await rename(next, file);
+    await writeWhole(file, kept, { mode: 0o600 });
     size = Buffer.byteLength(kept);
   };
   const put = async (row) => {
@@ -189,7 +188,6 @@ export function followSaved(log, { busy = () => false } = {}) {
   return follow;
 }
 
-const list = (items, n = 3) => `${items.slice(0, n).join(", ")}${items.length > n ? ` and ${items.length - n} more` : ""}`;
 // The ways a demo login opens a page (waysOf in src/demo/open.mjs), said
 const OPENED_BY = { answers: "answering what the page asks", server: "the app's own server answering for them", inside: "moving on from Home", hook: "its sign-in hook answered", soft: "filling in what was missing", declared: "only what its types declare", fuller: "filling in everything", copy: "a private copy of the app" };
 const openedBy = (opened) => {
