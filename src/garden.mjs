@@ -41,6 +41,7 @@ import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { scanRepository } from "./scan.mjs";
 import { buildGraph, routeResolver } from "./graph.mjs";
 import { areaOf, journeyOrder, roleUser } from "./journeys.mjs";
+import { SIGNIN_PAGE } from "./signin-words.mjs";
 import { everyView, pageIn, pageNodes } from "./pages.mjs";
 import { matchesLogic } from "./logic-config.mjs";
 import { logicKey } from "./logic-store.mjs";
@@ -67,7 +68,7 @@ import { readDemo } from "./demo/read.mjs";
 import { readSupabaseHosts, readMatcher } from "./guard.mjs";
 import { planStandIn } from "./stand-in-plan.mjs";
 import { standInServer } from "./stand-in-server.mjs";
-import { PICTURES_STAGE, applyPictures, borrowAim, bossWanted, doors, dropShots, dropStrayShots, isSketch, keptFrom, keyOf, keyless, needsSignin, noAnswer, notInWith, pictureKey, readPictures, retryable, sketchKey, stoppedAtSignin, takePictures as takePicturesInBrowser, wantedCopies, wantedPictures, wantedSketches, writePictures } from "./pictures.mjs";
+import { PICTURES_STAGE, applyPictures, borrowAim, bossWanted, doors, dropShots, dropStrayShots, isSketch, keptFrom, keyOf, keyless, needsSignin, noAnswer, noneAsked, notInWith, pictureKey, readPictures, retryable, sketchKey, stoppedAtSignin, takePictures as takePicturesInBrowser, visitorAsked, wantedCopies, wantedPictures, wantedSketches, writePictures } from "./pictures.mjs";
 import { firstLine, isLocalUrl, listed, writeWhole } from "./util.mjs";
 import { syncArchive } from "./archive.mjs";
 import { buildChanges, changesForGraph, writeChanges } from "./changes.mjs";
@@ -404,6 +405,9 @@ export function createGarden({
   // has been. firstLeafed: Visitor's lane has, or it wanted nothing, which
   // is all the first comparisons wait for (src/visual-history.mjs)
   let leafed = false, firstLeafed = false;
+  // Visitor's lane has ended: the users no page asks a sign-in of are known
+  // now (likeVisitor in build), so the tree is built again with them
+  const visitorLeafed = () => { if (firstLeafed) return; firstLeafed = true; if (graph && !closed) build(); };
   // No address for the app, or it didn't answer when last asked: nothing is
   // on its way, so no journey says it is waiting its turn
   let appDown = !appUrl;
@@ -436,7 +440,13 @@ export function createGarden({
   // Before a first pass has ended (passed), and while one is due, a journey
   // not yet looked at is waiting its turn
   let passed = false;
-  const fillingOf = (r) => ({ ...(fillings.get(r.name) ?? { state: !passed || picturing || pictureTimer ? "queued" : restOf(r.name), done: 0, of: 0 }) });
+  // A journey at rest says afresh which: one the same as Visitor needs a
+  // sign-in again once a page stops a visitor, and back
+  const fillingOf = (r) => {
+    const f = fillings.get(r.name);
+    if (!f) return { state: !passed || picturing || pictureTimer ? "queued" : restOf(r.name), done: 0, of: 0 };
+    return f.state === "done" || f.state === "needs-signin" ? { ...f, state: restOf(r.name) } : { ...f };
+  };
   function fill(who, patch) {
     const next = { done: 0, of: 0, ...fillings.get(who), ...patch };
     if (next.state !== "stopped") delete next.why;
@@ -528,13 +538,27 @@ export function createGarden({
     const someone = fresh.roles.some((r) => r.kind === "account" && r.name !== "guest" && !areas.has(r.name));
     // Nor does one who only saw pages that never finished or that broke, in
     // an app with a sign-in: what its check does while nothing answers it
-    const joined = !someone && ([...pictures.values()].some((p) => p.role === "guest" && (stoppedAtSignin(p) || p.asks)) || (signsIn && [...pictures.values()].filter((p) => p.role === "guest" && p.waiting).length > 1)) ? [...journeys, { name: "member" }] : journeys;
+    // A sign-in page that asks is the page itself (visitorAsked)
+    const stopsJoin = !someone && ([...pictures.values()].some((p) => p.role === "guest" && (stoppedAtSignin(p) || visitorAsked(p))) || (signsIn && [...pictures.values()].filter((p) => p.role === "guest" && p.waiting).length > 1));
+    // An app with a sign-in page of its own where, once Visitor's pictures
+    // are done, no page asks for one: Member joins all the same, the same
+    // as Visitor (likeVisitorOf in src/pictures.mjs) until a page stops a
+    // visitor. Spec: docs/specs/2026-12-20-no-false-signin-design.md
+    const quietJoin = !someone && !stopsJoin && firstLeafed && (scan?.routes ?? []).some((r) => SIGNIN_PAGE.test(r.path)) && noneAsked(pictures, (scan?.routes ?? []).filter((r) => !areaOf(r.path)).map((r) => r.path));
+    const joined = stopsJoin || quietJoin ? [...journeys, { name: "member" }] : journeys;
     if (joined !== journeys) fresh = drawn(joined);
     // Whoever runs things, where only being turned away tells of them
     const boss = sketching ? bossWanted(fresh, pictures, demoBoss) : null;
     if (boss) fresh = drawn([...(joined.length ? joined : fresh.roles.filter((r) => r.kind === "account").map((r) => ({ name: r.name }))), { name: boss }]);
     const laid = doubted.size ? new Map([...pictures].filter(([, p]) => !doubted.has(p.role) || isSketch(p))) : pictures;
-    graph = applyPictures(fresh, laid, { saved: signedInAs, borrowed: borrowedAs, due: dueNow(), demos: sketching && takeOwnPictures && !noBrowser && !demoBroken ? demosOn : null, copies: copyable, more: demosMore, stopped: demosStopped, inside: !!standIn?.inside });
+    // The signed-in users that come only from a name in the code, the same
+    // as Visitor while no page asks for a sign-in, once Visitor's pictures
+    // are done: never one the settings name, one with a saved or a dev
+    // sign-in, or one code that checks roles names (src/people.mjs)
+    const named = new Set(configRoles.map((r) => r.name));
+    const fromName = (name) => { const found = scan?.roles?.find((r) => r.name === name); return found ? !(found.evidence ?? []).some((e) => e.kind === "role-code") : name === "member" && quietJoin; };
+    const likeVisitor = firstLeafed ? new Set(fresh.roles.filter((r) => r.kind === "account" && r.name !== "guest" && !named.has(r.name) && !signedInAs.has(r.name) && !settings.devSignin?.[r.name] && fromName(r.name)).map((r) => r.name)) : null;
+    graph = applyPictures(fresh, laid, { likeVisitor, saved: signedInAs, borrowed: borrowedAs, due: dueNow(), demos: sketching && takeOwnPictures && !noBrowser && !demoBroken ? demosOn : null, copies: copyable, more: demosMore, stopped: demosStopped, inside: !!standIn?.inside });
     // Addresses that only lead to another page: no pages, and said
     if (scan?.redirects?.length) graph.redirects = scan.redirects.map(({ path, to }) => ({ path, to }));
     if (borrowingOff) graph.borrowing = "off";
@@ -1438,7 +1462,7 @@ export function createGarden({
         if (plan === late) {
           log(`pictures: ${who}'s took longer than ${seconds(laneMs ?? LANE_MS)} before its first page: stopped`, "warn");
           fill(who, { state: "stopped", why: LANE_LATE });
-          if (who === "guest") firstLeafed = true;
+          if (who === "guest") visitorLeafed();
           publish();
           continue;
         }
@@ -1448,7 +1472,7 @@ export function createGarden({
         if (epoch !== epochOf(who)) { went.delete(who); continue; }
         if (!plan?.targets.some((t) => t.url)) {
           // Nothing to take: it says where it is, and why where it needs a sign-in
-          if (plan) { fill(who, { state: restOf(who) }); if (who === "guest") firstLeafed = true; publish(); }
+          if (plan) { if (who === "guest") visitorLeafed(); fill(who, { state: restOf(who) }); publish(); }
           continue;
         }
         if (!(await appAnswers())) return;
@@ -1490,7 +1514,7 @@ export function createGarden({
         // A sign-in saved during its lane: what is left is taken with the
         // new one, in this pass
         if (end === "outdated") { for (const t of plan.wanted) if (!pictures.has(pictureKey(t.role, t.path))) taken.delete(pictureKey(t.role, t.path)); went.delete(who); }
-        else if (who === "guest") { firstLeafed = true; publish(); }
+        else if (who === "guest") { visitorLeafed(); publish(); }
       }
       if (gone() || !graph) return;
       whole = !signingOut;

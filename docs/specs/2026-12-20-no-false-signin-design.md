@@ -1,6 +1,6 @@
 # No false sign-in: a user no page asks for is the same as Visitor
 
-Status: proposed 20 December 2026.
+Status: built 20 December 2026.
 
 ## Why
 

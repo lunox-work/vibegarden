@@ -274,7 +274,8 @@ export function createTake({ repo, garden, opens = opensInBrowser, opensMs = OPE
     if (!indexedDB) return { status: 400, body: { ok: false } };
     // Another user than the first: asked for by name, or already a copy
     const roles = garden.graph?.roles ?? [], first = roles.find((r) => r.kind !== "context" && r.name !== "guest")?.name;
-    const asked = who ?? first, wanted = roles.find((r) => r.name === asked)?.signin !== "ok";
+    // One no page asks a sign-in of yet (signin "visitor") wants none either
+    const asked = who ?? first, wanted = !["ok", "visitor"].includes(roles.find((r) => r.name === asked)?.signin);
     // This browser held a sign-in a moment ago and holds none now (ended,
     // which its page says only then): the person signed out, or let it
     // end. The copy taken from it goes with it, and its pages are pending
