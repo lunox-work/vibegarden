@@ -59,6 +59,8 @@ test("the summary never calls a journey Signed in when nobody is: it says what t
   assert.equal(journeysLine(roles), "Visitor · Member: needs a sign-in, Owner · Admin: needs a sign-in");
   // A sign-in that gets in, and a demo login under its own name
   assert.equal(journeysLine([{ name: "guest" }, { name: "member", signin: "ok" }, { name: "admin", signin: "demo", state: "Demo login" }]), "Visitor · Member: Signed in · Admin: Demo login");
+  // No page asks a sign-in of it yet (likeVisitorOf in src/pictures.mjs): never "needs a sign-in"
+  assert.equal(journeysLine([{ name: "guest" }, { name: "member", signin: "visitor", state: "Same as Visitor", filling: { state: "done" } }]), "Visitor · Member: Same as Visitor");
   // Where its pictures are, as its plank says; a journey that needs a sign-in keeps that
   assert.equal(journeysLine([{ name: "guest", filling: { state: "done" } }, { name: "member", signin: "ok", filling: { state: "stopped", why: "It took too long, so the garden stopped." } }, { name: "admin", signin: "ok", filling: { state: "queued" } }, { name: "staff", signin: "none", filling: { state: "stopped" } }]),
     "Visitor · Member: Stopped · Admin: Waiting its turn · Staff: needs a sign-in");

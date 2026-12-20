@@ -1,6 +1,6 @@
 // What a browser's screen showed, and whether it counts as its page opened.
 // A sign-in gate, the app's own not-found screen and an HTTP error never do
-import { ERROR_PAGE, SIGNIN_PATH, asksForSignin } from "./signin-words.mjs";
+import { DOOR_PAGE, ERROR_PAGE, SIGNIN_PATH, asksForSignin } from "./signin-words.mjs";
 import { shortHash } from "./util.mjs";
 import { NO_ROW } from "./work-log.mjs";
 import { appPath, pageHref } from "./app-base.mjs";
@@ -188,7 +188,7 @@ const LEAVE = /\b(?:log|sign) ?out\b/i;
 export const OTHER_DOOR = /(?:^|\/)(?:sign-?up|register|join|reset|forgot|password|onboard\w*|get-started|create-account|invite|verify)(?:[-/]|$)/i;
 // One password field, and the words for signing in, at an address that
 // isn't a door of its own
-export const asksSignin = (screen, path) => screen.passwords === 1 && !SIGNIN_PATH.test(path) && !OTHER_DOOR.test(path) && /\b(?:log|sign) ?in\b/i.test(screen.text) && !/\b(?:log|sign) ?out\b|\b(?:current|change|new) password\b/i.test(screen.text);
+export const asksSignin = (screen, path) => screen.passwords === 1 && !SIGNIN_PATH.test(path) && !OTHER_DOOR.test(path) && !DOOR_PAGE.test(path) && /\b(?:log|sign) ?in\b/i.test(screen.text) && !/\b(?:log|sign) ?out\b|\b(?:current|change|new) password\b/i.test(screen.text);
 // What the page draws, read in it in one go: its titles, whether anything
 // is drawn, its password fields, and its own part (its <main>, else what
 // stands outside the bars and menus round it)
@@ -248,7 +248,7 @@ export const STOPPED = { signin: "asked to sign in on the page", refused: "said 
 export const errorPageItself = (s, path) => ERROR_PAGE.test(path) || (path.includes(":") && ERROR_PAGE.test(s?.path ?? ""));
 export function stoppedOn(s, screen, path) {
   if (errorPageItself(s, path) && !screen.passwords) return null;
-  const door = SIGNIN_PATH.test(path) || OTHER_DOOR.test(path);
+  const door = SIGNIN_PATH.test(path) || OTHER_DOOR.test(path) || DOOR_PAGE.test(path);
   if (s.gate || asksSignin(screen, path) || (screen.prompted && !door)) return STOPPED.signin;
   if (screen.refused) return STOPPED.refused;
   if (screen.held) return STOPPED.held;

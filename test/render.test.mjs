@@ -2140,6 +2140,32 @@ test("each journey says where its pictures are, on its plank and its tape: waiti
   assert.deepEqual(errors, []);
 });
 
+// A journey no page asks a sign-in of yet (role.signin "visitor", from
+// likeVisitorOf in src/pictures.mjs): no padlock and no Sign in, a line over
+// its lawn that says so, and its pages pending, pointing to Visitor's.
+// Spec: docs/specs/2026-12-20-no-false-signin-design.md
+test("a journey no page asks a sign-in of says it is the same as Visitor, with nothing to press and its pages pending", async (t) => {
+  const { page, errors } = await newPage(t, { reducedMotion: "reduce" });
+  const live = { mend: { url: "http://garden.test/vibegarden/mend/", token: "tok", header: "x-vibegarden-mend" } };
+  const base = sampleGraph({ roles: ["guest", "member"], needs: { member: "none" } });
+  const graph = filled(base, { guest: "done", member: "done" }, { member: { signin: "visitor", state: "Same as Visitor", label: "Member · Same as Visitor" } });
+  await page.setContent(renderHtml(graph, { testHooks: true, live }));
+  await grown(page);
+  const plank = await page.locator('.sign.person[data-user="Member"]').evaluate((b) => [b.querySelector(".sign-state").textContent, b.getAttribute("aria-label"), b.classList.contains("locked")]);
+  assert.deepEqual(plank, ["Same as Visitor", "Member · Same as Visitor: see the app as Member", false], "no padlock, no Sign in");
+  await pickJourney(page, "member");
+  const bar = await page.evaluate(() => { const b = document.getElementById("demoBar"); return b.hidden ? null : { said: [...b.querySelectorAll("p")].map((p) => p.textContent), buttons: b.querySelectorAll("button").length, label: b.getAttribute("aria-label") }; });
+  const line = "No page of this app asks for a sign-in yet: Member sees what Visitor sees.";
+  assert.deepEqual(bar, { said: [line], buttons: 0, label: line });
+  assert.equal(await page.evaluate(() => document.querySelector(".app").hasAttribute("data-taped")), false, "its tree stays open");
+  assert.equal(await page.locator('.tape:not(.going)[data-role="member"]').count(), 0, "no ask");
+  await pick(page, "Pricing");
+  await page.waitForFunction(() => !!document.querySelector("#view .noshot .next"), null, { timeout: 3000 });
+  assert.equal(await page.locator("#view .noshot .next").textContent(), "Next: No page of this app asks for a sign-in yet. Switch to Visitor to see this page.");
+  assert.equal(await page.locator("#view .noshot .mend-do").count(), 0, "no Sign in on its pages");
+  assert.deepEqual(errors, []);
+});
+
 test("a retry the garden refuses says so, and the button can be pressed again", async (t) => {
   const { page, errors } = await newPage(t, { reducedMotion: "reduce" });
   await page.route("http://garden.test/vibegarden/mend/*", async (route) => {

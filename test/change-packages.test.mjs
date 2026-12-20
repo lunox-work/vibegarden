@@ -406,3 +406,46 @@ test("pnpm's sets, linked from its store, are kept by the dozen; other managers'
   const marks = await Promise.all((await readdir(root)).filter((name) => !name.endsWith(".lock")).map((name) => readFile(join(root, name, MARK), "utf8").then(JSON.parse)));
   assert.deepEqual(marks.map((m) => m.manager).sort(), ["npm", "npm", "npm", "pnpm", "pnpm", "pnpm", "pnpm", "pnpm"]);
 });
+
+// What corepack's shim leaves when it can't start the pnpm a package.json
+// pins (pnpm 12 ships bin/pnpm.mjs where it looks for bin/pnpm.cjs)
+const SHIM = "node:internal/modules/cjs/loader:1404\n  throw err;\n  ^\n\nError: Cannot find module '/home/sam/.cache/node/corepack/v1/pnpm/12.23.0/bin/pnpm.cjs'\n    at Function._resolveFilename (node:internal/modules/cjs/loader:1401:15)\n    at Function._load (node:internal/modules/cjs/loader:1211:37) {\n  code: 'MODULE_NOT_FOUND',\n  requireStack: []\n}\n\nNode.js v22.17.1\n";
+test("a manager on PATH that won't start: the version the package.json pins runs through npx, and where that won't either, the set fails without a stack", async (t) => {
+  const pinned = { "package.json": { dependencies: { left: "1" }, packageManager: "pnpm@12.23.0" }, "pnpm-lock.yaml": "lockfileVersion: '9.0'\n" };
+  // npx: whether npx starts that version
+  const broken = (npx) => {
+    const ran = [];
+    const start = (command, given, { cwd }) => {
+      ran.push([command, ...given]);
+      const child = { stdout: new EventEmitter(), stderr: new EventEmitter() };
+      const exited = (async () => {
+        await new Promise(setImmediate);
+        if (command === "pnpm" || !npx) { child.stderr.emit("data", SHIM); return { code: 1 }; }
+        if (given.includes("--version")) return { code: 0 };
+        await mkdir(join(cwd, "node_modules", "left"), { recursive: true });
+        return { code: 0 };
+      })();
+      return { child, exited, end() {} };
+    };
+    return { ran, options: { has: () => true, start } };
+  };
+  const out = await tempFolder(t, "packages-out");
+  const works = broken(true);
+  const taken = await ask(createPackages(out, works.options), await tempFolder(t, "packages-pinned", pinned));
+  assert.ok(await exists(join(taken.modules, "left")));
+  assert.deepEqual(works.ran.map((r) => r.slice(0, 6)), [
+    ["pnpm", "install", "--frozen-lockfile", "--ignore-scripts", "--prod=false", "--prefer-offline"],
+    ["pnpm", "--version"],
+    ["npx", "-y", "-p", "pnpm@12.23.0", "pnpm", "--version"],
+    ["npx", "-y", "-p", "pnpm@12.23.0", "pnpm", "install"],
+  ]);
+  await taken.release();
+
+  const tried = "The package manager pnpm couldn’t start here: pnpm --version failed, and so did npx -y -p pnpm@12.23.0 pnpm --version.";
+  const fails = broken(false);
+  await assert.rejects(ask(createPackages(await tempFolder(t, "packages-out"), fails.options), await tempFolder(t, "packages-pinned", pinned)), { message: FAILED, why: { retry: true, detail: tried } });
+  assert.equal(fails.ran.length, 3, "the install, then the two checks");
+  // No pin: nothing to fall back on
+  const bare = { ...pinned, "package.json": { dependencies: { left: "1" } } };
+  await assert.rejects(ask(createPackages(await tempFolder(t, "packages-out"), broken(true).options), await tempFolder(t, "packages-bare", bare)), { message: FAILED, why: { retry: true, detail: "The package manager pnpm couldn’t start here: pnpm --version failed." } });
+});

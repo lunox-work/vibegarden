@@ -69,3 +69,29 @@ test("a page whose code lets in only some kinds of person is theirs: every other
   assert.deepEqual(whose("/inbox"), { guest: true, client: true, recruiter: true, candidate: true });
   assert.deepEqual([...scan.guards.keys()].sort(), ["/client", "/client/reports", "/hire", "/team"]);
 });
+
+// A pathless `_authenticated` folder whose route only sets a layout (no
+// beforeLoad, no redirect) lets everyone in: it names nobody, and no page
+// is anyone's. Member comes only once the garden's pictures say so
+// (likeVisitorOf in src/pictures.mjs, the same as Visitor where no page asks).
+// Spec: docs/specs/2026-12-20-no-false-signin-design.md
+test("a layout-only _authenticated folder is no gate: no user, no page anyone's, the sign-in pages are pages", async (t) => {
+  const root = await tempFolder(t, "layout-only");
+  const route = (path, body = "() => null") => `import { createFileRoute } from "@tanstack/react-router";\nexport const Route = createFileRoute("${path}")({ component: ${body} });\n`;
+  await putFiles(root, {
+    "package.json": { name: "app", dependencies: { "@tanstack/react-router": "1", react: "19", vite: "7" } },
+    "src/routes/__root.tsx": 'import { createRootRoute, Outlet } from "@tanstack/react-router";\nexport const Route = createRootRoute({ component: () => <Outlet /> });\n',
+    "src/routes/_authenticated/route.tsx": 'import { createFileRoute } from "@tanstack/react-router";\nimport { AuthenticatedLayout } from "@/components/layout/authenticated-layout";\nexport const Route = createFileRoute("/_authenticated")({ component: AuthenticatedLayout });\n',
+    "src/components/layout/authenticated-layout.tsx": 'import { Outlet } from "@tanstack/react-router";\nexport function AuthenticatedLayout() { return <div className="layout"><Outlet /></div>; }\n',
+    "src/routes/_authenticated/index.tsx": route("/_authenticated/"),
+    "src/routes/_authenticated/tasks/index.tsx": route("/_authenticated/tasks/"),
+    "src/routes/(auth)/sign-in.tsx": route("/(auth)/sign-in"),
+    "src/routes/(auth)/sign-in-2.tsx": route("/(auth)/sign-in-2"),
+    "src/routes/(auth)/otp.tsx": route("/(auth)/otp"),
+  });
+  const scan = await scanRepository(root), graph = buildGraph({ repoName: "app", scan });
+  assert.deepEqual(scan.routes.map((r) => r.path), ["/", "/otp", "/sign-in", "/sign-in-2", "/tasks"]);
+  assert.deepEqual(scan.roles.map((r) => r.name), ["guest"], "no user from the folder's name");
+  assert.equal(scan.guards.size, 0, "the layout lets everyone in");
+  assert.ok(graph.nodes.every((n) => !n.views.guest.not), "every page is Visitor's");
+});

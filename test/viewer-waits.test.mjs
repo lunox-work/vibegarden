@@ -51,6 +51,14 @@ const watchHeld = (page, selector, name = null) => page.evaluate(([selector, nam
   window.heldWatch.observe(document, { subtree: true, childList: true, attributes: true, attributeFilter: ["disabled"] });
 }, [selector, name]);
 const wasHeld = (page) => page.evaluate(() => window.heldSeen);
+// The host's answer to a sign-in handed over (/signin/take), from `answer`.
+// The page also tells the host every few seconds what this browser sends
+// (/signin/heard): no offer, and not counted as one
+const takes = (answer) => ({ url, json }) => { if (url.pathname !== "/signin/take") return json({ ok: true }); json(...answer()); };
+// Until the page has nothing more to hand over: no offer under way, read,
+// queued or waiting to be asked again. What was asked by then is all it
+// asks, however slow the machine
+const settled = (page) => page.waitForFunction(() => vibegardenTest.borrowIdle(), null, { timeout: 10000 });
 const said = (page, selector, words) => page.waitForFunction(([selector, words]) => document.querySelector(selector)?.textContent === words, [selector, words], { timeout: 5000 });
 
 test("a sign-in window, a retry and a cancel the host never answers end with the sentence, and their buttons can be pressed again", async (t) => {
@@ -126,31 +134,31 @@ test("this browser's sign-in the host never answers about ends, and its button c
 test("a host busy with another sign-in check is asked again only so many times, and the tape keeps its Sign in", async (t) => {
   let asked = 0;
   const live = { take: { url: "/signin/", token: "tk", header: "x-vibegarden-take" }, mend: { url: "/mend/", token: "tok", header: "x-vibegarden-mend" }, waits: { busyTries: 3, busy: 80 } };
-  const { page, errors, base } = await host(t, () => renderHtml(sampleGraph({ needs: { member: "none" } }), { testHooks: true, live }), ({ json }) => { asked++; json({ ok: false, busy: true }, 409); });
+  const { page, errors, base } = await host(t, () => renderHtml(sampleGraph({ needs: { member: "none" } }), { testHooks: true, live }), takes(() => { asked++; return [{ ok: false, busy: true }, 409]; }));
   await page.addInitScript(() => { try { localStorage.setItem("sb-app-auth-token", "t1"); } catch {} });
   await page.goto(`${base}/`);
   await grown(page);
-  await until(page, () => asked === 3, "three tries");
-  await page.waitForTimeout(700);
+  await until(page, () => asked >= 3, "three tries");
+  await settled(page);
   assert.equal(asked, 3, "and no more");
   assert.equal(await page.locator(".tape .tape-go").count(), 1);
   // A change in what the browser holds is a new ask, with its own tries
   await page.evaluate(() => { localStorage.setItem("sb-app-auth-token", "t2"); dispatchEvent(new StorageEvent("storage", { key: "sb-app-auth-token", storageArea: localStorage })); });
-  await until(page, () => asked === 6, "three more");
-  await page.waitForTimeout(500);
-  assert.equal(asked, 6);
+  await until(page, () => asked >= 6, "three more");
+  await settled(page);
+  assert.equal(asked, 6, "and no more");
   assert.deepEqual(errors, []);
 });
 
 test("a sign-in handed over with no click whose check took too long is handed over again, so many times at most", async (t) => {
   let asked = 0;
   const live = { take: { url: "/signin/", token: "tk", header: "x-vibegarden-take" }, mend: { url: "/mend/", token: "tok", header: "x-vibegarden-mend" }, waits: { busyTries: 3, busy: 80, late: 120 } };
-  const { page, errors, base } = await host(t, () => renderHtml(sampleGraph({ needs: { member: "none" } }), { testHooks: true, live }), ({ json }) => { asked++; json({ ok: true, took: false, retry: true, reason: "That took too long. Try again." }); });
+  const { page, errors, base } = await host(t, () => renderHtml(sampleGraph({ needs: { member: "none" } }), { testHooks: true, live }), takes(() => { asked++; return [{ ok: true, took: false, retry: true, reason: "That took too long. Try again." }]; }));
   await page.addInitScript(() => { try { localStorage.setItem("sb-app-auth-token", "t1"); } catch {} });
   await page.goto(`${base}/`);
   await grown(page);
-  await until(page, () => asked === 3, "three tries");
-  await page.waitForTimeout(700);
+  await until(page, () => asked >= 3, "three tries");
+  await settled(page);
   assert.equal(asked, 3, "and no more");
   assert.deepEqual(errors, []);
 });

@@ -18,7 +18,7 @@ npx -y vibegarden@latest init
 
 It says what it will do, then does it, asking nothing, at a terminal or from a script or an agent alike:
 
-- It installs vibegarden with your package manager (npm, pnpm, yarn or bun). A copy linked from a checkout (`npm link vibegarden`) stays out of `package.json`.
+- It installs vibegarden with your package manager (npm, pnpm, yarn or bun). Where the pnpm or yarn on your computer won't start (corepack's shim can't start pnpm 12, for one), it runs the version your `packageManager` names through npx instead, and says so; where that won't start either, it changes nothing and says which command failed and the line to run yourself. A copy linked from a checkout (`npm link vibegarden`) stays out of `package.json`.
 - On Vite, it adds the plugin to `vite.config.*` (also where the config is a function, or keeps its plugins in a list of its own first). A Vite app with no `vite.config` but its own `index.html` (Vite's vanilla template) gets a `vite.config.js` with just the plugin.
 - On Next.js, it adds the route, and the bubble's two lines in the root layout (`app/layout.tsx`), loaded in development only, and in `pages/_document` when the app has a pages folder too. It also wraps what `next.config` exports, in development only, so a demo login can open pages your server checks; a build gets your own config as it was. Next 14 and older get `experimental.serverComponentsExternalPackages`, the name they know, in place of `serverExternalPackages`.
 - On Nuxt it changes nothing, and points at a bare `npx vibegarden`.

@@ -17,7 +17,7 @@ import { needsSignin, pictureKey, sketchKey, stoppedAtSignin, visitorSaw } from 
 import { roleUser } from "./journeys.mjs";
 import { pagesOf as pagesIn } from "./pages.mjs";
 import { reasonFor } from "./signin-reasons.mjs";
-import { SIGNIN_PATH } from "./signin-words.mjs";
+import { DOOR_PAGE, SIGNIN_PATH } from "./signin-words.mjs";
 import { writeWhole } from "./util.mjs";
 
 const MOST = 120;
@@ -150,14 +150,16 @@ export function followSaved(log, { busy = () => false } = {}) {
       if (role.demo && ["ready", "stuck", "copy"].includes(role.demo.state) && !busy()) sayDemo(role, pictures);
       // Already said: nothing to look through (pictures only grow until a reset clears this)
       if (!role.signin || said.get(role.name) === role.signin) continue;
-      const mine = role.signin === "none" ? [] : [...pictures.values()].filter((p) => p.role === role.name && p.status !== "sketch");
+      const mine = role.signin === "none" || role.signin === "visitor" ? [] : [...pictures.values()].filter((p) => p.role === role.name && p.status !== "sketch");
       // Saved, and nothing opened with it yet: nothing to say. A copy that
       // ran out (due) says so with its pages still to be taken again
-      const answer = role.signin === "none" ? "none" : mine.length || role.due ? role.signin : null;
+      const answer = role.signin === "none" || role.signin === "visitor" ? role.signin : mine.length || role.due ? role.signin : null;
       if (!answer || said.get(role.name) === answer) continue;
       const before = said.get(role.name);
       said.set(role.name, answer);
-      if (answer === "none") { log.say(role.name, "saved", "no", before ? "forgotten" : "none saved"); continue; }
+      // No page asks a sign-in of it yet (likeVisitorOf in src/pictures.mjs)
+      if (answer === "visitor") { log.say(role.name, "saved", "off", "nothing behind a check", "no page of this app asks for a sign-in yet: the same as Visitor"); continue; }
+      if (answer === "none") { log.say(role.name, "saved", "no", before && before !== "visitor" ? "forgotten" : "none saved"); continue; }
       const way = role.borrowed ? "browser" : role.dev ? "dev" : "saved", stopped = stoppedOf(pictures, role.name);
       if (answer === "ok") log.say(role.name, way, "in", "got in", `opened ${(mine.find((p) => p.status === "captured" && pictures.get(pictureKey("guest", p.path))?.status !== "captured") ?? mine.find((p) => p.status === "captured"))?.path ?? "a page"}`, mine.map((p) => ({ path: p.path, why: p.status === "captured" ? null : p.status })));
       else {
@@ -178,7 +180,7 @@ export function followSaved(log, { busy = () => false } = {}) {
     // Counted over the pages role.demo counts (demoOf in src/pictures.mjs):
     // those a visitor can't open, never the sign-in page. Every sketch of
     // the journey made it "opened 19 of 2"
-    const made = [...pictures.values()].filter((p) => p.role === role.name && p.status === "sketch" && !SIGNIN_PATH.test(p.path) && !visitorSaw(pictures, p.path)), by = new Map();
+    const made = [...pictures.values()].filter((p) => p.role === role.name && p.status === "sketch" && !DOOR_PAGE.test(p.path) && !visitorSaw(pictures, p.path)), by = new Map();
     for (const p of made.filter((p) => p.screenshot)) { const way = p.copy ? "copy" : p.way ?? "demo"; by.set(way, [...(by.get(way) ?? []), p]); }
     for (const [way, pages] of by) log.note(role.name, way, "demo", `opened ${pages.length} of ${of} pages`, null, pages.map((p) => ({ path: p.path, why: null })));
     const not = made.filter((p) => !p.screenshot);
@@ -223,6 +225,8 @@ export function signinReport({ graph, pictures = new Map(), log = null, plan = n
     user.bare = pages.filter((p) => !shown(p)).map((p) => ({ path: p.path, why: why(p) }));
     user.missing = pages.filter(shown).map((p) => ({ path: p.path, requests: (p.status === "observed" && role.signin !== "demo" ? pictures.get(pictureKey(who, p.path)) : sketches.get(p.path))?.dropped ?? [] })).filter((m) => m.requests.length);
     if (who === "guest") return { ...user, how: "needs no sign-in", state: null, sees: `${opened.length} of ${all} pages as they are.` };
+    // No page asks a sign-in of it yet: Visitor's pages are its own for now
+    if (role.signin === "visitor") return { ...user, how: "needs no sign-in yet: no page stops a visitor", state: null, tried: tries.filter((t) => t.who === who), sees: `${all} bare branches, with a line over the tree: no page of this app asks for a sign-in yet, so Visitor's pages are the ones to see.` };
     user.tried = tries.filter((t) => t.who === who);
     const demo = role.demo ?? null, used = role.signin === "demo", server = plan && (plan.server ? `the app's server can answer too, through ${plan.how}` : plan.why);
     if (needsSignin(role) || used) {

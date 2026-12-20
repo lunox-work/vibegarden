@@ -95,7 +95,7 @@ const mendWho = (r) => signinName(r);
 // so the garden hasn't tried it. In a live garden its first sign-in is a
 // button where the command would be. So is a pending page of a journey
 // whose sign-in ran out (tape.js): the journey's trouble, not the page's
-const firstSignin = (page) => !page.broken && page.role !== "guest" && ((page.status === "source-only" && !page.reason) || (page.status !== "observed" && taped(page.role)));
+const firstSignin = (page) => !page.broken && page.role !== "guest" && !sameAsVisitor(page.role) && ((page.status === "source-only" && !page.reason) || (page.status !== "observed" && taped(page.role)));
 
 // What mends page n, as an element: its buttons and a line saying how it
 // goes. For the card and an open page's empty frame

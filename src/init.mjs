@@ -24,7 +24,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { delimiter, dirname, join, relative, resolve, sep } from "node:path";
-import { lastLines, runQuietly, stillInstalling, whyStopped } from "./optional.mjs";
+import { lastLines, runQuietly, stillInstalling, whyStopped, wontStart } from "./optional.mjs";
 import ts from "typescript";
 import { findApp } from "./routes/detect.mjs";
 import { LOCKFILES, VITE_CONFIGS, appLocation } from "./suite-paths.mjs";
@@ -154,6 +154,32 @@ export function installCommand(manager, version) {
   const spec = `vibegarden@^${version}`;
   return { npm: ["npm", "install", "--save-dev", spec], pnpm: ["pnpm", "add", "--save-dev", spec], yarn: ["yarn", "add", "--dev", spec], bun: ["bun", "add", "--dev", spec] }[manager];
 }
+
+// The version of pnpm or yarn a packageManager field pins ("pnpm@12.23.0",
+// with or without its +sha512 hash), or null
+export function pinOf(field) {
+  const [, manager, version] = String(field ?? "").match(/^(pnpm|yarn)@(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)(?:\+.*)?$/) ?? [];
+  return manager ? { manager, version } : null;
+}
+// The pin of the nearest package.json that names a manager, from the folder
+// up to its repository's root
+export async function pinnedManager(dir) {
+  for (let at = dir; ; at = dirname(at)) {
+    const field = JSON.parse((await optionalText(join(at, "package.json"))) ?? "{}").packageManager;
+    if (field) return pinOf(field);
+    if (dirname(at) === at || await exists(join(at, ".git"))) return null;
+  }
+}
+// What runs that very version through npx, for where the manager on PATH
+// won't start (corepack's shim can't start pnpm 12). Yarn 2 and on is
+// published as @yarnpkg/cli-dist; the yarn package stops at 1
+export function throughNpx({ manager, version }) {
+  const pkg = manager === "yarn" && Number(version.split(".")[0]) >= 2 ? `@yarnpkg/cli-dist@${version}` : `${manager}@${version}`;
+  return ["npx", "-y", "-p", pkg, manager];
+}
+// How long `<manager> --version` may take to say whether it starts: corepack
+// or npx may download the manager first
+export const STARTS_WITHIN_MS = 60_000;
 
 async function ownVersion() {
   return JSON.parse(await readFile(new URL("../package.json", import.meta.url), "utf8")).version;
@@ -651,6 +677,24 @@ export async function init(argv, { say = console.log, cwd = process.cwd(), run =
     // The app's own install is never stopped half way: a killed npm can
     // leave node_modules half written. Its progress lines still show
     let result = await run(command[0], command.slice(1), { cwd: dir, still, timeoutMs: null });
+    // The manager itself wouldn't start, so it wrote nothing: where the app
+    // pins its version, that version runs through npx instead
+    let ran = line;
+    if (wontStart(result)) {
+      const starts = async (cmd) => (await run(cmd[0], [...cmd.slice(1), "--version"], { cwd: dir, timeoutMs: STARTS_WITHIN_MS })).code === 0;
+      if (!await starts([command[0]])) {
+        const pin = await pinnedManager(dir), npx = pin?.manager === command[0] ? throughNpx(pin) : null;
+        const tried = `${command[0]} --version failed${npx ? `, and so did ${[...npx, "--version"].join(" ")}` : ""}`;
+        if (!npx || !await starts(npx)) {
+          await Promise.all([browserReady, sqlReady]);
+          throw new Error(`The package manager ${command[0]}, not Vibegarden, couldn't start here (${tried}), so init changed nothing; once ${command[0]} starts, run ${line} and then vibegarden init again.`);
+        }
+        const fallback = [...npx, ...command.slice(1)];
+        ran = fallback.join(" ");
+        say(`${command[0]} on this computer couldn't start, so init runs the ${command[0]} ${pin.version} the app names through npx: ${ran}`);
+        result = await run(fallback[0], fallback.slice(1), { cwd: dir, still, timeoutMs: null });
+      }
+    }
     // App builders install with bun, which doesn't hold packages to their peer
     // ranges; npm stops on the app's own disagreements (vibegarden has no peers)
     if (result.code !== 0 && command[0] === "npm" && /ERESOLVE|eresolve-report/.test(result.tail ?? "")) {
@@ -661,12 +705,12 @@ export async function init(argv, { say = console.log, cwd = process.cwd(), run =
     if (result.code !== 0) {
       // The browser, if it is still getting ready, finishes first: nothing is left running
       await Promise.all([browserReady, sqlReady]);
-      throw new Error(`${whyStopped(result, line)}. Changed nothing else.${tail.trim() ? `\n${lastLines(tail)}` : ""}`);
+      throw new Error(`${whyStopped(result, ran)}. Changed nothing else.${tail.trim() ? `\n${lastLines(tail)}` : ""}`);
     }
     has = vibegardenIn(dir) ?? (pnp ? "installed" : null);
-    if (!has) { await Promise.all([browserReady, sqlReady]); throw new Error(`${line} finished, but ${shown(dir)} still can't load vibegarden. Changed nothing else.`); }
+    if (!has) { await Promise.all([browserReady, sqlReady]); throw new Error(`${ran} finished, but ${shown(dir)} still can't load vibegarden. Changed nothing else.`); }
     const now = has === "installed" ? installedVersion(dir) : null;
-    if (now && olderVersion(now, own)) { await Promise.all([browserReady, sqlReady]); throw new Error(`${line} finished, but ${shown(dir)} still has vibegarden ${now}. Changed nothing else.`); }
+    if (now && olderVersion(now, own)) { await Promise.all([browserReady, sqlReady]); throw new Error(`${ran} finished, but ${shown(dir)} still has vibegarden ${now}. Changed nothing else.`); }
     done.push(pkgPath);
     say(outdated ? `Updated vibegarden in ${shown(dir)} to ${now ?? own}` : `Installed vibegarden in ${shown(dir)}`);
   }

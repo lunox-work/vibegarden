@@ -5,8 +5,9 @@ import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
 import { mkdir, mkdtemp, readdir, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, sep } from "node:path";
 import { test } from "node:test";
+import { fileURLToPath } from "node:url";
 import pg from "pg";
 import { DEMO_EMAIL, DEMO_ID, demoWho } from "../src/demo/account.mjs";
 import { DEMO_SECRET, furnish, madeUp } from "../src/demo/copy.mjs";
@@ -326,8 +327,11 @@ test("an app's own seed runs in the copy against the copy's database, and its pe
   const files = drizzleApp(ORGANIZATIONS, {}, { "scripts-seed.mjs": seedCode });
   files["package.json"] = { ...files["package.json"], scripts: { dev: "next dev", "db:seed": "node scripts-seed.mjs" } };
   const { dir, ctx } = await appOf(files);
-  // The app's own packages, as a copy links them
-  await symlink(join(process.cwd(), "node_modules"), join(dir, "node_modules"), "dir");
+  // The app's own packages, as a copy links them: the folder pg is found in
+  // from here, wherever that is (a worktree may have none of its own and
+  // find the one above it)
+  const pgAt = fileURLToPath(import.meta.resolve("pg"));
+  await symlink(pgAt.slice(0, pgAt.lastIndexOf(`${sep}node_modules${sep}`) + `${sep}node_modules`.length), join(dir, "node_modules"), "dir");
   assert.deepEqual(await seedOf(ctx, ["scripts-seed.mjs"]), { command: "node scripts-seed.mjs", from: "its db:seed script" });
   const made = await makeDatabase({ dir, home: join(dir, ".."), ctx, sources: ["scripts-seed.mjs"], shapes: await readShapes(ctx, []), journeys: ["guest", "member"], env: { PATH: process.env.PATH }, secret: DEMO_SECRET, copy: true, seedMs: 180_000 });
   t.after(() => made.close());

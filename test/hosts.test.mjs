@@ -1978,6 +1978,58 @@ test("init says what it will do, then installs vibegarden with the app's package
   assert.equal(await readFile(join(failing, "vite.config.ts"), "utf8"), config);
 });
 
+// What corepack's shim leaves when it can't start the pnpm a package.json
+// pins (pnpm 12 ships bin/pnpm.mjs where it looks for bin/pnpm.cjs)
+const SHIM = "node:internal/modules/cjs/loader:1404\n  throw err;\n  ^\n\nError: Cannot find module '/home/sam/.cache/node/corepack/v1/pnpm/12.23.0/bin/pnpm.cjs'\n    at Function._resolveFilename (node:internal/modules/cjs/loader:1401:15)\n    at Function._load (node:internal/modules/cjs/loader:1211:37) {\n  code: 'MODULE_NOT_FOUND',\n  requireStack: []\n}\n\nNode.js v22.17.1\n";
+test("init runs the pinned pnpm or yarn through npx where the one on PATH won't start, and where that won't either says so in one sentence, never with a stack", async (t) => {
+  const config = 'import react from "@vitejs/plugin-react";\nexport default { plugins: [react()] };\n';
+  const files = (packageManager) => ({ ...APP, "vite.config.ts": config, "package.json": { name: "pm", packageManager, devDependencies: { vite: "6" } } });
+  // A machine whose pnpm and yarn won't start; npx starts them when it may
+  const machine = (calls, { npx = true } = {}) => async (command, args, options) => {
+    calls.push([command, ...args]);
+    if (command !== "npx" || !npx) return { code: 1, tail: SHIM };
+    if (args.at(-1) === "--version") return { code: 0, tail: "12.23.0\n" };
+    return fakeInstall([])(command, args, options);
+  };
+  const spec = `vibegarden@^${OWN_VERSION}`;
+
+  const app = await folder(t, files("pnpm@12.23.0+sha512.abc")), calls = [], said = [];
+  const result = await init([], { cwd: app, say: (l) => said.push(l), run: machine(calls) });
+  assert.deepEqual(calls, [
+    ["pnpm", "add", "--save-dev", spec],
+    ["pnpm", "--version"],
+    ["npx", "-y", "-p", "pnpm@12.23.0", "pnpm", "--version"],
+    ["npx", "-y", "-p", "pnpm@12.23.0", "pnpm", "add", "--save-dev", spec],
+  ]);
+  assert.ok(said.includes(`pnpm on this computer couldn't start, so init runs the pnpm 12.23.0 the app names through npx: npx -y -p pnpm@12.23.0 pnpm add --save-dev ${spec}`), said.join("\n"));
+  assert.ok(result.changed.includes(join(app, "vite.config.ts")));
+  assert.match(await readFile(join(app, "vite.config.ts"), "utf8"), /vibegarden\(\)/);
+
+  // Yarn 2 and on is published as @yarnpkg/cli-dist
+  const berry = [];
+  await init([], { cwd: await folder(t, files("yarn@4.5.0")), say: () => {}, run: machine(berry) });
+  assert.deepEqual(berry.at(-1), ["npx", "-y", "-p", "@yarnpkg/cli-dist@4.5.0", "yarn", "add", "--dev", spec]);
+
+  // npx can't start it either: one sentence, and nothing changed
+  const stuck = await folder(t, files("pnpm@12.23.0"));
+  const error = await init([], { cwd: stuck, say: () => {}, run: machine([], { npx: false }) }).then(() => assert.fail("init went on"), (e) => e);
+  assert.equal(error.message, `The package manager pnpm, not Vibegarden, couldn't start here (pnpm --version failed, and so did npx -y -p pnpm@12.23.0 pnpm --version), so init changed nothing; once pnpm starts, run pnpm add --save-dev ${spec} and then vibegarden init again.`);
+  assert.doesNotMatch(error.message, /MODULE_NOT_FOUND|\n|at Function/);
+  assert.equal(await readFile(join(stuck, "vite.config.ts"), "utf8"), config);
+
+  // No pinned version to run instead
+  const bare = await folder(t, { ...files(undefined), "pnpm-lock.yaml": "lockfileVersion: '9.0'\n" }), tried = [];
+  await assert.rejects(init([], { cwd: bare, say: () => {}, run: machine(tried) }), { message: `The package manager pnpm, not Vibegarden, couldn't start here (pnpm --version failed), so init changed nothing; once pnpm starts, run pnpm add --save-dev ${spec} and then vibegarden init again.` });
+  assert.equal(tried.length, 2);
+
+  // It starts after all, and the install itself stopped so: said without the stack
+  const starts = await folder(t, files("pnpm@12.23.0"));
+  const later = async (command, args) => ({ code: args[0] === "--version" ? 0 : 1, tail: SHIM });
+  const failed = await init([], { cwd: starts, say: () => {}, run: later }).then(() => assert.fail("init went on"), (e) => e);
+  assert.match(failed.message, new RegExp(`^pnpm add --save-dev vibegarden@\\^${OWN_VERSION.replaceAll(".", "\\.")} couldn't start\\. Changed nothing else\\.\\n`));
+  assert.doesNotMatch(failed.message, /^\s+at /m);
+});
+
 test("init updates an older vibegarden in the app before it writes anything; never downgrades or touches a linked copy", async (t) => {
   const config = 'import react from "@vitejs/plugin-react";\nimport vibegarden from "vibegarden/vite";\nexport default { plugins: [react(), vibegarden()] };\n';
   const files = { ".git/HEAD": "ref: refs/heads/main\n", "package-lock.json": "{}", ...installedAt("0.0.9"), "vite.config.ts": config, "package.json": { name: "up", devDependencies: { vibegarden: "^0.0.9", vite: "6" } } };

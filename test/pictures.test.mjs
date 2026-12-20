@@ -1561,7 +1561,9 @@ test("lanes: a demo login that is never read doesn't hold Visitor's first pictur
   // A sketch, as the real browser would give it
   how.member = async (opts) => { for (const x of opts.targets) opts.onPicture({ role: x.role, path: x.path, status: "sketch", at: new Date().toISOString(), url: `http://localhost${x.url}`, heading: "Plans", summary: "", reason: "Went to /login instead" }); };
   let held = true;
-  const g = createGarden({ repo, out, appUrl: await appServer(t), pictures: true, takePictures: take, throttleMs: 0, laneMs: 400, readDemoLogin: (...read) => (held ? new Promise(() => {}) : readDemo(...read)) });
+  // Member named in the settings: no page stops a visitor here, and a user
+  // only the code's sign-in library names would be the same as Visitor
+  const g = createGarden({ repo, out, configRoles: [{ name: "member" }], appUrl: await appServer(t), pictures: true, takePictures: take, throttleMs: 0, laneMs: 400, readDemoLogin: (...read) => (held ? new Promise(() => {}) : readDemo(...read)) });
   t.after(() => g.close());
   // As a stream hears it (src/host/core.mjs): a graph is sent once, as it
   // was when it was first seen, and never again for what was written on it
@@ -1591,6 +1593,56 @@ test("lanes: a demo login that is never read doesn't hold Visitor's first pictur
   await quiet(g);
   assert.deepEqual(calls[1].targets, ["sketch member /", "sketch member /pricing"]);
   assert.equal(lane(g, "member").state, "needs-signin", "the demo login opened nothing: the person is asked to sign in");
+});
+
+// An app whose pages sit under a layout-only _authenticated folder, with
+// sign-in pages of its own (/sign-in, /sign-in-2), where no page stops a
+// visitor. Visitor's pictures of the sign-in pages ask, as a sign-in page
+// does. Member joins once Visitor's are done, the same as Visitor: no
+// Sign in, no demo login, none of its pages opened.
+// Spec: docs/specs/2026-12-20-no-false-signin-design.md
+test("lanes: a user no page asks a sign-in of is the same as Visitor once Visitor's pictures are done, and asks again once a page stops a visitor", async (t) => {
+  const { repo, out } = await fixture(t);
+  await signedInAs(t, out);
+  const route = (path) => `import { createFileRoute } from "@tanstack/react-router";\nexport const Route = createFileRoute("${path}")({ component: () => null });\n`;
+  await rm(join(repo, "src"), { recursive: true });
+  for (const [path, text] of Object.entries({
+    "package.json": JSON.stringify({ dependencies: { "@tanstack/react-router": "1", react: "19", vite: "7" } }),
+    "src/routes/__root.tsx": 'import { createRootRoute, Outlet } from "@tanstack/react-router";\nexport const Route = createRootRoute({ component: () => <Outlet /> });\n',
+    "src/routes/_authenticated/route.tsx": 'import { createFileRoute, Outlet } from "@tanstack/react-router";\nexport const Route = createFileRoute("/_authenticated")({ component: () => <div><Outlet /></div> });\n',
+    "src/routes/_authenticated/index.tsx": route("/_authenticated/"),
+    "src/routes/_authenticated/tasks/index.tsx": route("/_authenticated/tasks/"),
+    "src/routes/(auth)/sign-in.tsx": route("/(auth)/sign-in"),
+    "src/routes/(auth)/sign-in-2.tsx": route("/(auth)/sign-in-2"),
+  })) { await mkdir(join(repo, path, ".."), { recursive: true }); await writeFile(join(repo, path), text); }
+  const { take, calls, how } = laneBrowser();
+  let stopTasks = false;
+  how.guest = async (opts) => {
+    for (const x of opts.targets) {
+      const shot = `shots/live-guest-${x.path.length}-desktop.png`;
+      await mkdir(join(out, "shots"), { recursive: true });
+      await writeFile(join(out, shot), "png");
+      if (stopTasks && x.path === "/tasks") opts.onPicture({ role: "guest", path: x.path, status: "redirected", landed: "/sign-in", signin: true, at: new Date().toISOString(), url: `http://localhost${x.url}` });
+      else opts.onPicture({ ...captured(x.path), role: "guest", screenshot: shot, at: new Date().toISOString(), ...(x.path.startsWith("/sign-in") ? { asks: true, screen: "form" } : {}) });
+    }
+  };
+  const g = createGarden({ repo, out, appUrl: await appServer(t), pictures: true, takePictures: take, throttleMs: 0, laneMs: 2000 });
+  t.after(() => g.close());
+  await g.start();
+  assert.deepEqual(g.graph.roles.map((r) => r.name), ["guest"], "nobody but Visitor before Visitor's pictures");
+  assert.ok(await waitFor(() => g.leafed && !g.picturing));
+  await quiet(g);
+  const member = g.graph.roles.find((r) => r.name === "member");
+  assert.deepEqual([member?.signin, member?.state, lane(g, "member")?.state], ["visitor", "Same as Visitor", "done"]);
+  assert.equal(member.demo, undefined, "no demo login");
+  assert.deepEqual(calls.map((c) => c.role), ["guest"], "nothing opened as Member");
+  assert.ok(seenOf(g, "member").every((s) => s.endsWith(" source-only")), "its pages stay pending");
+  // /tasks, taken again, now sends a visitor to sign in
+  stopTasks = true;
+  assert.equal(g.retakePages([pictureKey("guest", "/tasks")]), 1);
+  assert.ok(await waitFor(() => g.graph.roles.find((r) => r.name === "member")?.signin === "none", 5000), "the ask comes back");
+  await quiet(g);
+  assert.equal(lane(g, "member").state, "needs-signin");
 });
 
 test("lanes: one past its deadline is stopped and says why, the next still runs, and it runs again when asked", async (t) => {

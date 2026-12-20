@@ -12,8 +12,9 @@ import { randomBytes } from "node:crypto";
 import { cp, mkdir, open, readFile, readdir, rename, rm, stat, statfs, utimes, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { digest } from "./change-store.mjs";
-import { onPath, packageManager } from "./init.mjs";
+import { onPath, packageManager, pinOf, throughNpx } from "./init.mjs";
 import { keptProcess } from "./kept-process.mjs";
+import { wontStart } from "./optional.mjs";
 import { LOCKFILES } from "./suite-paths.mjs";
 import { writeWhole } from "./util.mjs";
 
@@ -359,9 +360,10 @@ export function createPackages(out, { has = onPath, start = keptProcess } = {}) 
     }
   }
 
-  async function run(dir, manager, args, { signal, quiet }) {
+  // command: the manager, or what runs it through npx
+  async function run(dir, command, args, { signal, quiet }) {
     const { NODE_ENV: _, ...env } = process.env;
-    const { child, exited, end } = start(manager, args, {
+    const { child, exited, end } = start(command[0], [...command.slice(1), ...args], {
       cwd: dir, quiet, heard: true,
       env: { ...env, CI: "1", npm_config_ignore_scripts: "true", YARN_ENABLE_SCRIPTS: "false", YARN_NODE_LINKER: "node-modules" },
     });
@@ -388,14 +390,30 @@ export function createPackages(out, { has = onPath, start = keptProcess } = {}) 
       if (await stat(join(from, file)).catch(() => null)) await cp(join(from, file), join(dir, file), { recursive: true });
     }
     const by = manager === "yarn" && /^__metadata:/m.test(String(text)) ? "berry" : manager;
-    let done = await run(dir, manager, INSTALL[by], options), loose = false;
+    let command = [manager];
+    let done = await run(dir, command, INSTALL[by], options), loose = false;
+    if (wontStart({ code: done.code, tail: done.said })) {
+      command = await starting(dir, manager, options) ?? command;
+      if (command[0] !== manager) done = await run(dir, command, INSTALL[by], options);
+    }
     if (done.code !== 0 && UNLIKE.test(done.said)) {
       loose = true;
-      done = await run(dir, manager, LOOSE[by], options);
+      done = await run(dir, command, LOOSE[by], options);
     }
     if (done.code !== 0) throw no(FAILED, true, lastWords(done.said));
     if (!await stat(join(dir, "node_modules")).catch(() => null)) throw no(FAILED);
     return loose;
+  }
+  // The manager on PATH stopped before it began (corepack's shim can't start
+  // pnpm 12): null where it does start after all, else the version the
+  // package.json pins, run through npx, as init does. Where neither starts,
+  // the set fails with what was tried, and never the manager's stack
+  async function starting(dir, manager, options) {
+    if ((await run(dir, [manager], ["--version"], options)).code === 0) return null;
+    const pin = pinOf((await manifest(read(join(dir, "package.json"))).catch(() => ({}))).packageManager);
+    const npx = pin?.manager === manager ? throughNpx(pin) : null;
+    if (npx && (await run(dir, npx, ["--version"], options)).code === 0) return npx;
+    throw no(FAILED, true, `The package manager ${manager} couldn’t start here: ${manager} --version failed${npx ? `, and so did ${[...npx, "--version"].join(" ")}` : ""}.`);
   }
   // The set on disk where it is whole, else installed now: one garden at a
   // time, so a second waits and then finds the first's
