@@ -1,12 +1,12 @@
 # Details panel: out of the way, in plain words
 
-Status — Built 10 December 2026. Checked on the sample preview at 1440, 1000 and 390 px.
+Status: built 10 December 2026, released in 0.6.0. Checked on the sample preview at 1440, 1000 and 390 px.
 
 Since then: the CLI's summary names tests by the same sentence (`shownTest`, the name the viewer gets through `SHARED_NAMES`); only `COVERAGE.md` and the prompts keep the names from the test files.
 
-Since then: on 2026-12-12 tests, behaviours and the end-on view were set aside ([the stash](../../stash/README.md)). Details shows a page alone, without tabs: its name, whether the browser opened it, what to do next, its last change, and one box for the agent (**Address**, **Where it is in the code**, **What changed**).
+Since then (12 December 2026): tests, behaviours and the end-on view were set aside ([the stash](../../stash/README.md)). Details shows a page alone, without tabs: its name, whether the browser opened it, what to do next, its last change, and one box for the agent (**Address**, **Where it is in the code**, **What changed**).
 
-Since then: on 2026-12-17 the Details panel was removed, and what changed became the page's [History](2026-12-16-page-history-design.md).
+Since then (17 December 2026): the Details panel was removed, and what changed became the page's [History](2026-12-16-page-history-design.md).
 
 ## Problem
 

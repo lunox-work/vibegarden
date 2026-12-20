@@ -1,10 +1,10 @@
 # Code behind a page: backend changes on the tree, as a vein
 
-Status — Built 10 December 2026. Verified on throwaway git repositories (a Vite app on Supabase with an Express server beside it, and a Next.js app with route handlers), and on the sample preview at 1440, 1000 and 390 px, day and night. Not yet tried on a real app with a backend: no such test app is checked out on the machine this was built on, and the local apps tried (three monorepos with guessed pages, one marketing site) have no backend in the app's folder.
+Status: built 10 December 2026, released in 0.6.0. Verified on throwaway git repositories (a Vite app on Supabase with an Express server beside it, and a Next.js app with route handlers), and on the sample preview at 1440, 1000 and 390 px, day and night. Not yet tried on a real app with a backend: no such test app is checked out on the machine this was built on, and the local apps tried (three monorepos with guessed pages, one marketing site) have no backend in the app's folder.
 
-Since then: on 2026-12-12 Details lost its tabs ([the stash](../../stash/README.md)); the change behind a page is on **What changed** in the box for the agent at the foot of a page's Details.
+Since then (12 December 2026): Details lost its tabs ([the stash](../../stash/README.md)); the change behind a page is on **What changed** in the box for the agent at the foot of a page's Details.
 
-Since then: on 2026-12-17 the Details panel was removed; what changed on a page is its [History](2026-12-16-page-history-design.md).
+Since then (17 December 2026): the Details panel was removed; what changed on a page is its [History](2026-12-16-page-history-design.md).
 
 ## Problem
 

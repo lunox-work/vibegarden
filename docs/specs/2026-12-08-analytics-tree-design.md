@@ -1,8 +1,10 @@
 # Show analytics in the tree
 
-Status: file import and Traffic view implemented. Provider connections proposed.
+Status: partly built. The file import and the Traffic view were built 8 December 2026 and released in 0.1.0. Provider connections were proposed and not pursued: nothing in `src/` reads a provider.
 
 Since then: as built, an acquisition entry is counted only for an event that carries `entry: true` and a `source`; the manifest also needs `metric` and takes an optional `sample` (the README has the format). The acceptance fixtures named below were not written: `test/traffic.test.mjs` uses the two sample files and one inline fixture, at one width.
+
+Since then (17 December 2026): what this record says of test verdicts, leaf colours tied to tests, the replay and Details is gone. Tests and the replay were set aside on 12 December ([the stash](../../stash/README.md)), and Details was removed on 17 December. Page views show in the Traffic view's list and overlay alone. The PostHog connection and the [setup plan](2026-12-08-analytics-setup-design.md) were not pursued.
 
 Since then (14 December 2026): there is no Sitemap panel. The tree is the sitemap, its pages buttons and found by search, and a journey is picked by its tree in the garden and named in the trail of where you are.
 

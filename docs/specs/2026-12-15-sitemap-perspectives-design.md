@@ -1,10 +1,10 @@
 # Sitemaps, people and states
 
-Status: proposed 15 December 2026. Revises each person's own tree (14 December, since replaced by [one node per page](2026-12-18-one-node-per-page-design.md)) and the viewer behavior in [account areas](2026-12-13-account-areas-design.md).
+Status: partly built. Proposed 15 December 2026. The **Person** and **State** pickers and switching on an open page are built, and so is the shared sitemap, through [one node per page](2026-12-18-one-node-per-page-design.md), all released by 0.6.9. Separate actor trees (`settings.trees`) are not built. Revises each person's own tree (14 December, since replaced by [one node per page](2026-12-18-one-node-per-page-design.md)) and the viewer behavior in [account areas](2026-12-13-account-areas-design.md).
 
 Since then: the **Person** and **State** pickers and switching on an open page are built. Shared route geometry and actor trees remain proposed.
 
-Since then (18 December): the shared sitemap is taken up by [one node per page](2026-12-18-one-node-per-page-design.md), where a page that is someone else's is not drawn rather than muted. Actor trees remain proposed here.
+Since then (18 December 2026): the shared sitemap is taken up by [one node per page](2026-12-18-one-node-per-page-design.md), where a page that is someone else's is not drawn rather than muted. Actor trees remain proposed here.
 
 ## One sitemap by default
 

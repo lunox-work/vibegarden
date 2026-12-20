@@ -1,6 +1,6 @@
 # Saplings by the trunk, and a sapling up close
 
-Status: built 14 December 2026 (unreleased). Replaces the pot of the [ground](2026-12-12-ground-design.md) spec: a page no link leads to now grows by the trunk as a sapling.
+Status: built 14 December 2026, released in 0.6.0. Replaces the pot of the [ground](2026-12-12-ground-design.md) spec: a page no link leads to now grows by the trunk as a sapling.
 
 Since then: the [paved bed](2026-12-15-paved-nursery-design.md) replaces the nursery in front of the trunk and the furrow rows, and a sapling up close gives way to its stone opening in place, its saplings growing where they stand.
 The [app tag](2026-12-15-trunk-app-tag-design.md) replaces the wooden placard and stays out of the stone's view.

@@ -1,11 +1,11 @@
 # One tree, a person for each view of it
 
-Status: built 14 December 2026 (unreleased). Replaces the garden of 13 December (every journey's tree in a grid of fenced cells; in git history), whose lasting decisions are now in [architecture](../architecture.md#decisions). Changes [sign-in tape](2026-12-13-sign-in-tape-design.md): no cordon round a tree; a person who needs a sign-in is locked.
-Since then (15 December): the viewer opens on the active journey’s interactive tree. The **Journey** menu and the people around the tree switch journeys directly. The Everyone view and its zoom-out gesture were removed.
+Status: built 14 December 2026, released in 0.6.0. Replaces the garden of 13 December (every journey's tree in a grid of fenced cells; in git history), whose lasting decisions are now in [architecture](../architecture.md#decisions). Changes [sign-in tape](2026-12-13-sign-in-tape-design.md): no cordon round a tree; a person who needs a sign-in is locked.
+Since then (15 December 2026): the viewer opens on the active journey’s interactive tree. The **Journey** menu and the people around the tree switch journeys directly. The Everyone view and its zoom-out gesture were removed.
 
-Since then (14 December): choosing someone no longer turns the ring or walks them in. The people stay where they stand and the lens goes round the tree to stand behind them, going in as it goes round, in one move; the lawn turns under it with the people on it, while the tree, its ground and the placard face the lens. In a person's view a pointer on anyone shows their plank, and an unlocked plank under the pointer says "Click to see the app as Visitor" (not for the person whose view is open). The points below that this changes are updated.
+Since then (14 December 2026): choosing someone no longer turns the ring or walks them in. The people stay where they stand and the lens goes round the tree to stand behind them, going in as it goes round, in one move; the lawn turns under it with the people on it, while the tree, its ground and the placard face the lens. In a person's view a pointer on anyone shows their plank, and an unlocked plank under the pointer says "Click to see the app as Visitor" (not for the person whose view is open). The points below that this changes are updated.
 
-Since then (18 December): every view is this one tree again, the same shape whoever looks, with only its marks changing ([one node per page](2026-12-18-one-node-per-page-design.md)); the own shapes of 14 December are gone.
+Since then (18 December 2026): every view is this one tree again, the same shape whoever looks, with only its marks changing ([one node per page](2026-12-18-one-node-per-page-design.md)); the own shapes of 14 December are gone.
 
 ## Why
 

@@ -1,8 +1,8 @@
 # Account areas: an Admin's pages are on Admin's tree
 
-Status: built 13 December 2026 (unreleased). Changes [On the ground](2026-12-12-ground-design.md) for these pages, and adds to the journeys in [architecture](../architecture.md#journeys).
+Status: built 13 December 2026, released in 0.6.0. Changes [On the ground](2026-12-12-ground-design.md) for these pages, and adds to the journeys in [architecture](../architecture.md#journeys).
 
-Since then (14 December): an area's account is listed after the app's own accounts, and doesn't count as one when a visitor stopped at sign-in brings Member in. Before, an app with `/admin` and no sign-in code the scan knew had Admin alone, and this browser's sign-in went to Admin, judged by a member's pages.
+Since then (14 December 2026): an area's account is listed after the app's own accounts, and doesn't count as one when a visitor stopped at sign-in brings Member in. Before, an app with `/admin` and no sign-in code the scan knew had Admin alone, and this browser's sign-in went to Admin, judged by a member's pages.
 
 Since then (14 December 2026): there is no Sitemap panel. The tree is the sitemap, its pages buttons and found by search, and a journey is picked by its tree in the garden and named in the trail of where you are.
 

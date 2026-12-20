@@ -1,7 +1,7 @@
 # The tree burrows as a plot opens, the young trees push up
 
-Status: built 18 December 2026 (unreleased).
-Since then: on 19 December the trees also shrink into small trees before they go under, and grow out of them as they come up (below).
+Status: built 18 December 2026, released in 0.6.9.
+Since then (19 December 2026): the trees also shrink into small trees before they go under, and grow out of them as they come up (below).
 
 ## What changes
 

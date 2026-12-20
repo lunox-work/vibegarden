@@ -1,12 +1,12 @@
 # Faster to ten changes worth opening
 
-Status: built, 19 December 2026.
+Status: built 19 December 2026, unreleased.
 
 Since then: 5 is replaced: installs no longer start inside a change's turn or in a second round, but one set at a time beside a walk of the versions, whose versions on those sets go last ([walk the history](2026-12-19-walk-history-design.md)).
 
 ## Why
 
-A first run on a real app (339 commits, two journeys, every old version on packages of its own) listed its first change at 1.5 min, its fifth at 17 min and its eighth at 30 min, then stopped comparing ahead at 40 min after three changes in a row took over 90 s, and listed every page-changing change of the history as a button nobody had checked. Of 129 pages compared, 11 looked different, 57 the same and 61 "unsure". Member, whose pages that app opens to anyone, was compared again for every change.
+A first run on the lab's app (two journeys, every old version on packages of its own) listed its first change at 1.5 min, its fifth at 17 min and its eighth at 30 min, then stopped comparing ahead at 40 min after three changes in a row took over 90 s, and listed every page-changing change of the history as a button nobody had checked. Of 129 pages compared, 11 looked different, 57 the same and 61 "unsure". Member, whose pages that app opens to anyone, was compared again for every change.
 
 ## What changes
 

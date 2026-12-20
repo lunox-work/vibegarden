@@ -1,6 +1,6 @@
 # A garden that grows in the open
 
-Status: built 18 December 2026 (unreleased).
+Status: built 18 December 2026, released in 0.6.2.
 
 Since then: re-measured the same day on four other real apps and the app suite, and changed where they showed it wrong; see [After the re-measure](#after-the-re-measure). Those changes were then run on the same apps, and what that found was changed too; see [After the runs on real apps](#after-the-runs-on-real-apps), which changes when the prefetch waits.
 Since then (18 December 2026): Changes lists a change once it has something to show again, grey while the garden still means to look at it, and a changed page opens only once it is compared; the garden compares the newest 20 changes in every journey, and older ones as they are read back ([only what has loaded, again](2026-12-18-loaded-again-design.md)). “Every change is listed”, “no grey rows” and the prefetch of five below are how it was.

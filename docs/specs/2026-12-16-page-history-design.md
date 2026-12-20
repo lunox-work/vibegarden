@@ -1,6 +1,6 @@
 # A page's history, from its first commit to now
 
-Status: built 16 December 2026 (unreleased).
+Status: built 16 December 2026, released in 0.6.2.
 Since then (17 December 2026): an old version's own packages are installed with nothing to click, as [everywhere else](2026-12-16-named-changes-design.md#old-packages-by-default) (An old version with other packages, below).
 
 Since then: an open page's history looks as Changes does and is called that, in the same place, unfolded, with the timeline below as a view of it: [one list](2026-12-17-one-list-design.md).

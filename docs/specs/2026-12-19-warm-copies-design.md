@@ -1,12 +1,12 @@
 # Warm copies: a before and after in the time its pages take
 
-Status: built on 2026-12-19 (branch warm-copy-comparisons, on top of the 2026-12-18 loaded-again work).
+Status: built 19 December 2026, on top of the 2026-12-18 loaded-again work, released in 0.6.9.
 
 Since then: the warm-up also builds the app's modules in the copies it starts and installs the packages of every version in the window ahead ([faster history](2026-12-19-faster-history-design.md)). Comparisons ahead walk the versions in one copy kept running, and a switch across a `package.json` whose difference the dev server doesn't read (its dependencies among it) no longer starts the server again ([walk the history](2026-12-19-walk-history-design.md)).
 
 ## Why
 
-A before and after started each version from nothing: a worktree checked out, its packages linked or installed, its dev server started, its first page built, then the pages, then all of it removed. Measured on the lab's app (a Vite app with 339 commits), four changes opened one after another took 3.7 to 9.3 s each. Over 7 versions, 11.5 s went on packages and 10.4 s on starting dev servers. The capture's own waits (opening, the network going quiet, the page standing still, freezing it) came to about 2.3 s a page.
+A before and after started each version from nothing: a worktree checked out, its packages linked or installed, its dev server started, its first page built, then the pages, then all of it removed. Measured on the lab's app, four changes opened one after another took 3.7 to 9.3 s each. Over 7 versions, 11.5 s went on packages and 10.4 s on starting dev servers. The capture's own waits (opening, the network going quiet, the page standing still, freezing it) came to about 2.3 s a page.
 
 The aim: a change opened from the list shows its before and after in 1 to 3 s, made then, with nothing built for it beforehand.
 
@@ -35,7 +35,7 @@ On the lab's app, with copies started ahead (`node scripts/bench-compare.mjs --a
 
 What is left in 2.7 s is the capture: opening 0.14 s, the network going quiet 0.7 s, the page standing still twice (0.3 and 0.8 s), freezing it 0.4 s. Those waits are what make a picture the same from one run to the next, so they are kept as they are. Notes: [docs/runs/2026-12-19-warm-copies.md](../runs/2026-12-19-warm-copies.md).
 
-Behaviour comparisons were timed too. One example set, two versions, on the same 339-commit repository, took 0.4 s (each checkout 0.05–0.12 s; each example run twice, 0.1 s). They were left as they are.
+Behaviour comparisons were timed too. One example set, two versions, on the same app, took 0.4 s (each checkout 0.05–0.12 s; each example run twice, 0.1 s). They were left as they are.
 
 ## Not done
 

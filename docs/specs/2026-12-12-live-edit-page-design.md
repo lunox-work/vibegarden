@@ -1,6 +1,6 @@
 # Edit page on the live page
 
-Status: built 12 December 2026 (unreleased).
+Status: built 12 December 2026, released in 0.6.0.
 
 The third of three parts after the [live frame](2026-12-12-live-frame-design.md) and [desktop pictures](2026-12-12-desktop-pictures-design.md). Point and ask itself is [its own design](2026-12-10-point-and-ask-design.md); this moves it from a picture onto the running app.
 

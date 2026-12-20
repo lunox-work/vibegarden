@@ -1,6 +1,6 @@
 # Only what has loaded
 
-Status: built 16 December 2026 (unreleased).
+Status: built 16 December 2026, released in 0.6.2.
 Since then: a page that looks alike and follows another rule, read from the code, is a button too (`"rule"` in `comparisons`), and a change whose only news is a rule is listed ([named changes](2026-12-16-named-changes-design.md)).
 Since then: a version's own packages are installed unless `VIBEGARDEN_OLD_PACKAGES=0`, a page the change added or removed is a button that says so (`"new"`, `"gone"` in `comparisons`), and a page whose data was still on its way counts as "unsure" ([named changes](2026-12-16-named-changes-design.md)).
 Since then (17 December 2026): a changed page is a button only once the host has settled it. One it hasn't is a grey shape while `going`, and is left out once the index stops short of it, where it had been a button taken as it was opened. An open page's History follows the same rule: a change on its way is its grey shape, and one with nothing to open (alike, or a version that can't be opened) is its words with no button (`comparedState`, `storyState` in `src/viewer/ready.js`). Opening a page's History has the index take the commits inside merges on that page, on that page alone (`histories`, `pageChanges` in `src/visual-history.mjs`), and `VIBEGARDEN_COMPARE=0` no longer turns the index off.

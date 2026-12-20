@@ -1,6 +1,6 @@
 # Before and after, ready in the background
 
-Status: built 16 December 2026 (unreleased).
+Status: built 16 December 2026, released in 0.6.0.
 Since then: the index is always on, and `VIBEGARDEN_COMPARE=0` no longer turns it off ([only what has loaded](2026-12-16-loaded-only-design.md)).
 Since then (17 December 2026): the code calls this the visual history, beside the [logic history](2026-12-16-behavior-history-design.md); the Dev panel resets the two together. The folder is still `compare/`. Signed-in pages open with a [demo login](2026-12-17-demo-login-design.md#before-and-after-a-change), and those that stopped open again once a copy of the app has been used for one, as after a sign-in.
 Since then: a page is compared and shown from top to end, not its first screen alone, and one with nothing to outline has no before and after ([only what has loaded](2026-12-16-loaded-only-design.md)). Requests in `settings.reads` pass, and are part of a capture's key.

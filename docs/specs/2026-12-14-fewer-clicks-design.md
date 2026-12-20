@@ -1,10 +1,10 @@
 # Fewer clicks: sign-in from the app's pages, any account, no prompt, a better window, lighter pictures
 
-Status: built 14 December 2026 (unreleased): all five parts. The trip in the same tab through the bubble, from the sign-in tape spec, is still not built.
+Status: built 14 December 2026, released in 0.6.0: all five parts. The trip in the same tab through the bubble, from the sign-in tape spec, is still not built.
 
-Since then (19 December, [a sign-in that holds](2026-12-18-sign-in-that-holds-design.md#e3-honest-about-a-sign-in-that-ended), E3): a page that shows only a wait opens nothing for the check ("was still loading"), and an offer saying this browser's sign-in ended (`ended`) lets the copy taken from it go.
+Since then (19 December 2026, [a sign-in that holds](2026-12-18-sign-in-that-holds-design.md#e3-honest-about-a-sign-in-that-ended), E3): a page that shows only a wait opens nothing for the check ("was still loading"), and an offer saying this browser's sign-in ended (`ended`) lets the copy taken from it go.
 
-Since then (18 December, [a sign-in that holds](2026-12-18-sign-in-that-holds-design.md), part A): a copy handed over is judged by the pictures' own rule for what stands in a page's place, and by the screen a visitor was shown there (`borrowAim`'s `seen`).
+Since then (18 December 2026, [a sign-in that holds](2026-12-18-sign-in-that-holds-design.md), part A): a copy handed over is judged by the pictures' own rule for what stands in a page's place, and by the screen a visitor was shown there (`borrowAim`'s `seen`).
 
 The aim: setting up and signing in take one step where they can't take none, and the garden grows faster on less.
 

@@ -1,8 +1,8 @@
 # Start an agent task from the garden
 
-Status: implemented for local dev hosts.
+Status: built 8 December 2026 for local dev hosts, released in 0.1.0.
 
-Since then: on 2026-12-12 tests were set aside ([the stash](../../stash/README.md)), so a request starts from a page or from Point and ask's notes, and the garden no longer reruns a test after a Claude Code edit.
+Since then (12 December 2026): tests were set aside ([the stash](../../stash/README.md)), so a request starts from a page or from Point and ask's notes, and the garden no longer reruns a test after a Claude Code edit. The paragraph below on rerunning a test after a local edit describes the stashed work.
 
 A page or test in the live garden can start an agent task. The person describes the desired change and sees the target and evidence before sending. The dev server builds the request from the selected graph node. The action needs an explicitly enabled dev host, the page token and the same origin. Project identifiers come from the person or dev server configuration.
 

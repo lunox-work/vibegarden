@@ -1,14 +1,14 @@
 # Last change: when each page's code last changed, from git
 
-Status — Built 10 December 2026. Verified on throwaway git repositories (React Router, and a Next.js monorepo app with an `[id]` folder), on the sample preview at 1440, 1000 and 390 px, day and night, and with a bare `vibegarden` run on a real React Router app with 150 commits (32 of 32 pages dated, 83 ms of git, 0.4 s for the whole run). Not yet tried on a Lovable project synced to GitHub, or inside Lovable's preview.
+Status: built 10 December 2026, released in 0.6.0. Verified on throwaway git repositories (React Router, and a Next.js monorepo app with an `[id]` folder), on the sample preview at 1440, 1000 and 390 px, day and night, and with a bare `vibegarden` run on a real React Router app with 150 commits (32 of 32 pages dated, 83 ms of git, 0.4 s for the whole run). Not yet tried on a Lovable project synced to GitHub, or inside Lovable's preview.
 
 Since then: tried on a Lovable export through the lab's history index, which runs `whoMade` over its commits ([the lab](2026-12-11-lab-design.md)). Bolt's bot is recognised as well, a commit carries `url` when the origin is a known host, and the log leaves merges out.
 
-Since then: on 2026-12-12 the Agent tab became a box at the foot of a page's Details ([the stash](../../stash/README.md)); **What changed** there lists the page's code change and the change behind it, and no test events.
+Since then (12 December 2026): the Agent tab became a box at the foot of a page's Details ([the stash](../../stash/README.md)); **What changed** there lists the page's code change and the change behind it, and no test events.
 
-Since then: on 2026-12-17 a git that is there but too slow or failing is told apart from no git (`failed` on `readChanges`'s result). A live garden keeps the dates it had through such a read, and reads once more in the background with 30 s to finish, publishing the dates when they land.
+Since then (17 December 2026): a git that is there but too slow or failing is told apart from no git (`failed` on `readChanges`'s result). A live garden keeps the dates it had through such a read, and reads once more in the background with 30 s to finish, publishing the dates when they land.
 
-Since then: on 2026-12-17 the Details panel was removed; what changed on a page is its [History](2026-12-16-page-history-design.md).
+Since then (17 December 2026): the Details panel was removed; what changed on a page is its [History](2026-12-16-page-history-design.md).
 
 ## Problem
 

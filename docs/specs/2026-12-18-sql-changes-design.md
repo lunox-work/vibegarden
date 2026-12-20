@@ -1,6 +1,6 @@
 # SQL changes, from the migrations
 
-Status: built 18 December 2026 (unreleased).
+Status: built 18 December 2026, released in 0.6.2.
 
 A change that edits the code can already show [rules from the code](2026-12-17-logic-before-after-design.md) ("Max upload size: 10 MB → 100 MB"). A change that adds a database migration shows nothing today, though it may decide who can read a table, which fields are required or how long a name may be. This design reads a change's SQL migrations and says each new statement as a line, beside the rules.
 

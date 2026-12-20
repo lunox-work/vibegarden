@@ -1,6 +1,6 @@
 # Changed pages side by side
 
-Status: Built
+Status: built 15 December 2026, released in 0.6.0.
 Since then: a page's own button in Changes, and the last change's message, open it in one click, in place of **Open the page**, and it says which change it shows: [See what changed](2026-12-16-see-changes-design.md).
 
 Since then: the whole page is compared, and only a page with something to outline is offered ([2026-12-16](2026-12-16-loaded-only-design.md)).

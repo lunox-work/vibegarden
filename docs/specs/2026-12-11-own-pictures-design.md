@@ -1,8 +1,8 @@
 # The live garden takes its own pictures
 
-Status: built 11 December 2026 (unreleased).
+Status: built 11 December 2026, released in 0.6.0.
 
-Since then: on 2026-12-12 the test run and its crawl were set aside ([the stash](../../stash/README.md)), so these are the garden's only pictures: nothing from a last run is carried under them (`carryBrowser` is stashed), and a bare `vibegarden` keeps the pictures a live garden took. What a screen showed is read by `src/screen.mjs`, and the writes guard is `src/guard.mjs`. Also on 2026-12-12, an open page shows the live app in a frame over its picture while the app runs ([live frame](2026-12-12-live-frame-design.md)); the pictures stay for the tree's hover, a stopped app and saved files, and are taken at desktop only ([desktop pictures](2026-12-12-desktop-pictures-design.md)).
+Since then (12 December 2026): the test run and its crawl were set aside ([the stash](../../stash/README.md)), so these are the garden's only pictures: nothing from a last run is carried under them (`carryBrowser` is stashed), and a bare `vibegarden` keeps the pictures a live garden took. What a screen showed is read by `src/screen.mjs`, and the writes guard is `src/guard.mjs`. Also on 2026-12-12, an open page shows the live app in a frame over its picture while the app runs ([live frame](2026-12-12-live-frame-design.md)); the pictures stay for the tree's hover, a stopped app and saved files, and are taken at desktop only ([desktop pictures](2026-12-12-desktop-pictures-design.md)).
 
 Since then: "The rest come on the next change or restart" no longer holds. A pass still takes at most 60 pages a journey, and another follows at once while any page with an address is left untaken since the last change, so an app with more pages is pictured whole without an edit (2026-12-17).
 
