@@ -234,19 +234,36 @@ async function byPathspec(dir, paths) {
   return found;
 }
 
-// A git that notes every call (its own process id, then its arguments) and,
-// while `hang` is there, stays 30 s after a log has been written out
+// A git that notes every call (its own process id, then its arguments). A
+// log it reads plain notes how it ends: `ended` and git's code once git has
+// written all of it, or `stopped` when it is told to end first. While `hang`
+// is there it stays after a log has been written out, until it is ended
 async function watchedGit(t) {
   const bin = await mkdtemp(join(tmpdir(), "vibegarden-watched-git-"));
-  const { stdout: real } = await exec("which", ["git"]);
-  await writeFile(join(bin, "git"), `#!/bin/sh\necho "$$ $*" >> ${bin}/calls\ncase "$*" in *--name-only*) if [ -f ${bin}/hang ]; then ${real.trim()} "$@"; exec sleep 30; fi;; esac\nexec ${real.trim()} "$@"\n`, { mode: 0o755 });
+  const { stdout } = await exec("which", ["git"]);
+  const real = stdout.trim();
+  await writeFile(join(bin, "git"), `#!/bin/sh
+echo "$$ $*" >> ${bin}/calls
+case "$*" in *--name-only*)
+  trap 'echo "$$ stopped" >> ${bin}/ends; [ -n "$git" ] && kill $git 2>/dev/null; exit 143' TERM
+  ${real} "$@" & git=$!
+  wait $git; code=$?
+  echo "$$ ended $code" >> ${bin}/ends
+  [ -f ${bin}/hang ] && exec sleep 600
+  exit $code;;
+esac
+exec ${real} "$@"
+`, { mode: 0o755 });
   await firstRun(join(bin, "git"));
   await rm(join(bin, "calls"), { force: true });
   const path = process.env.PATH;
   process.env.PATH = `${bin}:${path}`;
   t.after(async () => { process.env.PATH = path; await rm(bin, { recursive: true, force: true }); });
+  const lines = async (file) => (await readFile(join(bin, file), "utf8").catch(() => "")).split("\n").filter(Boolean).map((line) => ({ pid: Number(line.split(" ")[0]), args: line.slice(line.indexOf(" ") + 1) }));
   return {
-    calls: async () => (await readFile(join(bin, "calls"), "utf8").catch(() => "")).split("\n").filter(Boolean).map((line) => ({ pid: Number(line.split(" ")[0]), args: line.slice(line.indexOf(" ") + 1) })),
+    calls: () => lines("calls"),
+    // How the log read by process `pid` ended, once it has
+    ended: async (pid) => { for (;;) { const end = (await lines("ends")).find((e) => e.pid === pid); if (end) return end.args; await new Promise((r) => setTimeout(r, 50)); } },
     clear: () => rm(join(bin, "calls"), { force: true }),
     hang: () => writeFile(join(bin, "hang"), ""),
   };
@@ -345,34 +362,43 @@ test("git is stopped as soon as every file has its commit, long before the whole
   t.after(() => rm(root, { recursive: true, force: true }));
   await exec("git", ["-C", root, "init", "-q", "-b", "main"]);
   await longHistory(root, 4500);
-  const timed = async (paths) => { const start = performance.now(); const found = await lastCommits(root, paths, Date.now() + 60000); return { found, ms: performance.now() - start }; };
-  // The quickest of three each, so another process's burst doesn't decide
-  const quickest = async (paths) => { let best = null; for (let i = 0; i < 3; i++) { const run = await timed(paths); if (!best || run.ms < best.ms) best = run; } return best; };
-  const whole = await quickest(["a.txt", "b.txt", "never.txt"]);
-  t.diagnostic(`the whole log: ${whole.ms.toFixed(0)} ms`);
-  const early = await quickest(["a.txt", "b.txt"]);
-  t.diagnostic(`stopped early: ${early.ms.toFixed(0)} ms`);
-  assert.equal(early.found.get("a.txt").subject, "The newest");
-  assert.equal(early.found.get("a.txt"), early.found.get("b.txt"), "one commit for both");
-  assert.deepEqual(early.found.get("a.txt").files, ["a.txt", "b.txt"]);
+  // The whole log is far more than a pipe holds, so git can't have written
+  // it all before it is read: one stopped early still had lines to give
+  const { stdout: all } = await exec("git", ["-C", root, "log", "--name-only", "--no-merges"], { maxBuffer: 64 * 1024 * 1024 });
+  assert.ok(all.length > 1024 * 1024, `the whole log is ${all.length} bytes`);
+  const git = await watchedGit(t);
+  // Each read's answer, and how its git ended. Time enough on a busy
+  // machine: this is about when git is stopped, not how fast
+  const read = async (paths) => {
+    await git.clear();
+    const found = await lastCommits(root, paths, Date.now() + 60000);
+    const [log] = (await git.calls()).filter((c) => /--name-only/.test(c.args));
+    return { found, end: await git.ended(log.pid) };
+  };
+  const whole = await read(["a.txt", "b.txt", "never.txt"]);
   assert.equal(whole.found.get("a.txt").subject, "The newest");
   assert.equal(whole.found.has("never.txt"), false);
   assert.equal(whole.found.cut, undefined, "the whole log was read, to its end");
-  assert.ok(early.ms < whole.ms / 3, `stopping early took ${early.ms.toFixed(0)} ms, the whole log ${whole.ms.toFixed(0)} ms`);
+  assert.equal(whole.end, "ended 0", "git wrote the whole log out");
+  const early = await read(["a.txt", "b.txt"]);
+  assert.equal(early.found.get("a.txt").subject, "The newest");
+  assert.equal(early.found.get("a.txt"), early.found.get("b.txt"), "one commit for both");
+  assert.deepEqual(early.found.get("a.txt").files, ["a.txt", "b.txt"]);
+  assert.equal(early.found.cut, undefined);
+  assert.equal(early.end, "stopped", "git was stopped with most of the log still to write");
 
   // The same with a git that stays after its last line: the answer doesn't
-  // wait for it, and the process is ended
-  const git = await watchedGit(t);
+  // wait for it, as git won't end before the deadline, and it is ended
   await git.hang();
-  const start = Date.now();
-  const found = await lastCommits(root, ["a.txt", "b.txt"], Date.now() + 25000);
-  assert.ok(Date.now() - start < 15000, "no wait for git to end by itself");
-  assert.equal(found.cut, undefined);
+  await git.clear();
+  const found = await lastCommits(root, ["a.txt", "b.txt"], Date.now() + 60000);
+  assert.equal(found.cut, undefined, "no wait for git to end by itself");
   assert.equal(found.get("b.txt").subject, "The newest");
   const [log] = (await git.calls()).filter((c) => /--name-only/.test(c.args));
-  assert.ok(await until(() => gone(log.pid), 10000), "git was ended");
-  // A file never found is given up on at the deadline, with what was found
-  const late = await lastCommits(root, ["a.txt", "never.txt"], Date.now() + 1500);
+  assert.ok(await until(() => gone(log.pid), 60000), "git was ended");
+  // A file never found is given up on at the deadline, with what was found:
+  // git, staying, never ends the read itself
+  const late = await lastCommits(root, ["a.txt", "never.txt"], Date.now() + 5000);
   assert.equal(late.cut, true);
   assert.equal(late.get("a.txt").subject, "The newest");
 });
