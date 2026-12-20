@@ -111,6 +111,9 @@ function drawPerson(p, now, { lock = true, lockOnly = false } = {}) {
   const pose = { h, back, side, breathe, stride: p.stride, walk: p.walk, wave: p.wave, t, seed };
   const colours = personColours(p), greys = greyColours();
   const fill = p.unlockT0 ? easeInOutCubic(clamp(u / 0.7, 0, 1)) : null;
+  // Drawn whole and then faded as one, so a see-through person never shows
+  // their legs through the coat or the neck through the face
+  inLayer({ x0: -h * 0.62, y0: -h * 0.06, x1: h * 0.62, y1: h * 1.12 }, () => {
   if (fill != null) {
     // Colour fills them from the feet up
     figure(greys, pose, true);
@@ -123,9 +126,36 @@ function drawPerson(p, now, { lock = true, lockOnly = false } = {}) {
     figure(colours, pose, false);
     if (p.grey > 0.005) { ctx.save(); ctx.globalAlpha *= p.grey; figure(greys, pose, true); ctx.restore(); }
   }
+  });
   // The padlock over the head of one who needs a sign-in, springing off
   // when the sign-in gets in
   if (lock && locking) padlock(p, h, now, u2);
+  ctx.restore();
+}
+// Draws into a canvas of its own at full strength, then puts that on the
+// stage at the current alpha. box is in the current coordinates
+let personLayer = null;
+function inLayer(box, draw) {
+  const a = ctx.globalAlpha;
+  if (a >= 0.999) { draw(); return; }
+  const m = ctx.getTransform();
+  const pts = [[box.x0, box.y0], [box.x1, box.y0], [box.x0, box.y1], [box.x1, box.y1]].map(([x, y]) => m.transformPoint(new DOMPoint(x, y)));
+  const lx = Math.floor(Math.min(...pts.map((q) => q.x))), ly = Math.floor(Math.min(...pts.map((q) => q.y)));
+  const w = Math.ceil(Math.max(...pts.map((q) => q.x))) - lx, hgt = Math.ceil(Math.max(...pts.map((q) => q.y))) - ly;
+  if (!(w > 0 && hgt > 0) || w > 4096 || hgt > 4096) { draw(); return; }
+  personLayer ??= document.createElement("canvas");
+  if (personLayer.width < w || personLayer.height < hgt) { personLayer.width = Math.max(personLayer.width, w); personLayer.height = Math.max(personLayer.height, hgt); }
+  const lc = personLayer.getContext("2d");
+  lc.setTransform(1, 0, 0, 1, 0, 0);
+  lc.globalAlpha = 1;
+  lc.clearRect(0, 0, w, hgt);
+  lc.setTransform(m.a, m.b, m.c, m.d, m.e - lx, m.f - ly);
+  const stage = ctx;
+  ctx = lc;
+  try { draw(); } finally { ctx = stage; }
+  ctx.save();
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.drawImage(personLayer, 0, 0, w, hgt, lx, ly, w, hgt);
   ctx.restore();
 }
 function personColours(p) {
@@ -167,13 +197,20 @@ function figure(c, { h, back, side, breathe, stride, walk, wave, t, seed }, flat
   // The arm away from the light, behind the coat
   const shoulderY = Y(0.765) + by;
   const arm = (sx, lit, raise) => {
-    // Hanging, a little out from the hip; raised, about the shoulder, waving
-    const a = raise * (2.45 + Math.sin(t * 9.5 + seed) * 0.32 * raise), dx = Math.sign(sx);
-    const hx = X(sx) + dx * Math.sin(a) * h * 0.3 + dx * (1 - raise) * h * 0.035 * wide, hy = shoulderY - Math.cos(a) * h * 0.3;
-    ctx.strokeStyle = rgbCss(lit ? c.coatLit : c.coatShade); ctx.lineWidth = h * 0.078;
-    ctx.beginPath(); ctx.moveTo(X(sx * 0.9), shoulderY); ctx.lineTo(hx, hy); ctx.stroke();
+    // Hanging, a little out from the hip. Raised, a friendly wave: the
+    // upper arm out to the side, bent at the elbow, the forearm up beside
+    // the head and the open hand rocking from side to side
+    const dx = Math.sign(sx), rock = Math.sin(t * 9 + seed) * 0.34 * raise;
+    const a1 = lerp(0.1, 1.85, raise), a2 = lerp(0.04, Math.PI - 0.14 + rock, raise), L = h * 0.155;
+    const sx0 = X(sx * 0.9), ex = sx0 + dx * Math.sin(a1) * L, ey = shoulderY - Math.cos(a1) * L;
+    const hx = ex + dx * Math.sin(a2) * L, hy = ey - Math.cos(a2) * L;
+    ctx.strokeStyle = rgbCss(lit ? c.coatLit : c.coatShade); ctx.lineWidth = h * 0.074;
+    ctx.beginPath(); ctx.moveTo(sx0, shoulderY); ctx.lineTo(ex, ey); ctx.lineTo(hx, hy); ctx.stroke();
+    // The hand, a little longer along the forearm, open when raised
     ctx.fillStyle = rgbCss(c.skin);
-    ctx.beginPath(); ctx.arc(hx, hy, h * 0.036, 0, TAU); ctx.fill();
+    ctx.save(); ctx.translate(hx, hy); ctx.rotate(-dx * a2);
+    ctx.beginPath(); ctx.ellipse(0, -h * 0.012 * raise, h * (0.034 + 0.006 * raise), h * (0.036 + 0.014 * raise), 0, 0, TAU); ctx.fill();
+    ctx.restore();
   };
   arm(-0.165, flat, 0);
   ctx.fillStyle = rgbCss(c.coat); ctx.fill(coat);
@@ -194,18 +231,45 @@ function figure(c, { h, back, side, breathe, stride, walk, wave, t, seed }, flat
   // Neck and head; the head turns a touch now and then
   const turn = Math.sin(t * 0.37 + seed) * 0.012 * h, hx = turn - side * h * 0.008, hy = Y(0.895) + by, hr = h * 0.098;
   ctx.fillStyle = rgbCss(c.skinShade); ctx.fillRect(-h * 0.03, Y(0.8) + by, h * 0.06, h * 0.06);
+  // Seen from the front, hair behind the face frames it down to the ears
+  const front = Math.max(0, -back), rear = Math.max(0, back);
+  if (front > 0.05) {
+    ctx.save();
+    ctx.beginPath(); ctx.rect(hx - hr * 2, hy - hr * 0.3, hr * 4, hr * 3); ctx.clip();
+    ctx.fillStyle = rgbCss(c.hair);
+    ctx.beginPath(); ctx.ellipse(hx, hy + hr * 0.08, hr * (1 + 0.1 * front), hr * 1.06, 0, 0, TAU); ctx.fill();
+    ctx.restore();
+  }
   ctx.fillStyle = rgbCss(c.skin);
   ctx.beginPath(); ctx.arc(hx, hy, hr, 0, TAU); ctx.fill();
-  // Hair over the back of the head: all of it seen from behind, the crown
-  // seen from the front, the back half in profile
+  // Hair: a rounded cap a little fuller than the head. From the front it
+  // ends in a soft, even fringe across the forehead; from behind it comes
+  // down to the nape; in profile it covers the back of the head
+  const edge = hy + hr * (0.46 * front - 0.52 * rear + 0.05 * (1 - front - rear)), tilt = 0;
   ctx.save();
-  ctx.beginPath(); ctx.arc(hx, hy, hr * 1.04, 0, TAU); ctx.clip();
+  ctx.beginPath(); ctx.arc(hx, hy + hr * 0.05, hr * 1.1, 0, TAU); ctx.clip();
   ctx.fillStyle = rgbCss(c.hair);
-  const hairX = hx + side * hr * 0.55 * (1 - Math.abs(back) * 0.6), hairY = hy + hr * (back < 0 ? 0.62 : 0.15) * (1 - back) * 0.9;
-  ctx.beginPath(); ctx.arc(hairX, hairY + (back > 0 ? -hr * 0.12 * back : 0), hr * (back > 0 ? 1.08 : 1), 0, TAU); ctx.fill();
+  ctx.beginPath();
+  ctx.moveTo(hx - hr * 2, edge - hr * 2 * tilt);
+  ctx.lineTo(hx - hr, edge - hr * tilt);
+  // Three soft locks across the forehead, as much as the face is seen
+  for (let i = 0; i < 3; i++) {
+    const xa = hx - hr + (i * 2 * hr) / 3, xb = xa + (2 * hr) / 3, dip = hr * 0.16 * front;
+    ctx.quadraticCurveTo((xa + xb) / 2, edge + ((xa + xb) / 2 - hx) * tilt - dip, xb, edge + (xb - hx) * tilt);
+  }
+  ctx.lineTo(hx + hr * 2, edge + hr * 2 * tilt);
+  ctx.lineTo(hx + hr * 2, hy + hr * 3); ctx.lineTo(hx - hr * 2, hy + hr * 3);
+  ctx.closePath(); ctx.fill();
+  // Turned aside, the back of the head, away from the tree they look at,
+  // is hair down to the nape: never a lock across the face
+  const turned = 1 - Math.abs(back);
+  if (turned > 0.05) {
+    ctx.beginPath(); ctx.arc(hx + Math.sign(side) * hr * 0.78, hy + hr * 0.12, hr * (0.3 + 0.62 * turned), 0, TAU); ctx.fill();
+  }
   if (!flat) {
-    ctx.fillStyle = rgbCss(toneOf(c.hair, 0.25), 0.55);
-    ctx.beginPath(); ctx.arc(hx + hr * 0.38, hy + hr * 0.42, hr * 0.42, 0, TAU); ctx.fill();
+    // Light on the crown, from the right
+    ctx.fillStyle = rgbCss(toneOf(c.hair, 0.28), 0.5);
+    ctx.beginPath(); ctx.ellipse(hx + hr * 0.32, hy + hr * 0.78, hr * 0.42, hr * 0.2, -0.35, 0, TAU); ctx.fill();
   }
   ctx.restore();
   if (flat) { ctx.strokeStyle = col("silhouetteEdge"); ctx.lineWidth = h * 0.014; ctx.beginPath(); ctx.arc(hx, hy, hr, 0, TAU); ctx.stroke(); }

@@ -8,7 +8,7 @@ function treeBox() {
   const narrow = free.x1 - free.x0 < 520;
   // Room either side for the labels beside the outermost nodes, in screen
   // pixels since labels don't scale with the tree
-  return { b: personBounds(model.bounds), top: 34, side: narrow ? 10 : 36 + 70, bottom: 30, wide: narrow ? 30 : 0 };
+  return { b: gardenBounds(model.bounds), top: 34, side: narrow ? 10 : 36 + 70, bottom: 30, wide: narrow ? 30 : 0 };
 }
 function fitView() {
   if (!model || model.empty) return { x: 0, y: 0, k: 1 };
