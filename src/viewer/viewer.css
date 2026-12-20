@@ -321,7 +321,10 @@ select,input{border:1px solid var(--line);background:var(--field);padding:7px 10
 .changes-older[hidden]{display:none}
 .changes-older::before{content:"";width:12px;height:12px;border:1.6px solid var(--line);border-top-color:var(--accent);border-radius:50%;animation:older-turn .9s linear infinite}
 @keyframes older-turn{to{rotate:360deg}}
-#changesPanel .panel-body{overflow-anchor:none}
+/* The newest change is at the foot, as in a chat: a list shorter than the
+   panel, still loading too, sits on the prompt, never at the top */
+#changesPanel .panel-body{overflow-anchor:none;display:flex;flex-direction:column}
+#changesPanel .panel-body::before{content:"";flex:1 1 0}
 /* Where it stopped, with a button to ask again: no turning mark */
 .changes-older.asks{flex-wrap:wrap;text-align:center}
 .changes-older.asks::before{content:none}
