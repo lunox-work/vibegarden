@@ -1,6 +1,6 @@
 # Walk the history: comparisons ahead by version, not by change
 
-Status: not built. Written on 19 December 2026 for whoever builds it, on branch `changes-last-ten`, on top of [warm copies](2026-12-19-warm-copies-design.md), [faster history](2026-12-19-faster-history-design.md) and [faster to ten](2026-12-19-faster-to-ten-design.md).
+Status: built on 20 December 2026 (branch `changes-last-ten`), on top of [warm copies](2026-12-19-warm-copies-design.md), [faster history](2026-12-19-faster-history-design.md) and [faster to ten](2026-12-19-faster-to-ten-design.md). Measured in [the run note](../runs/2026-12-20-walk-history.md). On the lab's app from zero, ten changes worth opening came in 772 s, where they had taken 1,468 s, and none came in late. That is short of the 8 minutes aimed at, because the walk waits on installs. Where the build differs from the design below, and what "Measure, then decide" came to, is under [Built](#built).
 
 ## Why
 
@@ -112,6 +112,23 @@ When a block is planned, the sets its groups need are installed in the backgroun
 - **Who goes first.** A comparison a person waits for (`answering`) stops the walk between visits. `lanesRest`, `ready()`, `wanted` and `away` are checked between visits as they are between changes now.
 - **What the page is told.** `comparisons` keeps its shape (`settled`, `why`, `whole`, `ahead`, `words`, `rules`, `later`, `asVisitor`). The viewer needs no change. `rulesAhead` stays.
 - **Two copies at most.** The walker uses one and leaves the other for a person. A second walker on another group is in "Measure, then decide".
+
+## Built
+
+What differs from the design below:
+
+- **The order** (2): in each part of a pass, the likeliest change's visits go first, and then the history's order, newest first. A visit is as likely as the likeliest change it serves, so a change's two sides stay one after the other. Strictly newest first, the bench's first change showing something came at 103–107 s, after a run of upkeep changes that show nothing. With the likeliest first it came at 46–60 s, and the totals stayed within the runs' spread. The installs go in the same order.
+- **Every job is walked** (1): `aheadOf` is gone. A version that runs in a folder of its own (a demo login that needs a copy of its own, an app warm copies can't take) is a visit like any other, with its start counted as a heavy thing.
+- **The capture changed in one place** (8): `--stable` found a dashboard whose chart drew its bars from `Math.random`, and a side whose bars had moved over by one. With one run of random numbers for the whole page, a module that ran a moment sooner or later took another's number. Each of the app's files now draws its own numbers, keyed by its path without a dev server's query or a build's hash, and the store's version went up. The waits and the freeze are as they were.
+- **Installs after the copy** (5): in the first run of the lab from zero, a pass started its installs as soon as it was planned, and the walk's first copy waited behind one. The installs now begin once the walk has a copy running, or once only versions that need an install are left.
+- **The `package.json` rule** (4): across the bench's 37 switches the dev server was started again twice, and every side was copied byte for byte as in the run before. No page was seen reloaded by Vite finding a new dependency.
+
+Measure, then decide:
+
+- **A second walker: dropped.** 300 s against 275 and 295 s with one. The two walkers kept taking each other's copy, so dev servers started 13 times against 2.
+- **More tabs: not built.** A visit averaged 3.5 pages, under its 4 tabs.
+- **Contexts made ahead: not built.** "A new tab" came to 34–92 s over 140 sides opened four at a time, so it could save at most about 20 s of a 275 s run.
+- **Walking beside the pictures: not built.** The lab run waited 7.7 s for pictures in all.
 
 ## Measure, then decide
 

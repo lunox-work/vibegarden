@@ -210,8 +210,21 @@ async function freeze(page, address, at, { as = null, dir = null, away = () => n
     Real.prototype.constructor = window.Date;
     Object.defineProperty(Intl.DateTimeFormat.prototype, "format", { ...format, get() { const own = format.get.call(this); return (date = fixed) => own(date); } });
     Intl.DateTimeFormat.prototype.formatToParts = function (date = fixed) { return formatToParts.call(this, date); };
-    let seed = 1;
-    Math.random = () => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296);
+    // Each file of the app its own numbers, the same each time it is opened:
+    // with one run of them for the whole page, a file that ran a moment
+    // sooner or later than the time before moved every number after it. A
+    // file is its path, without the query a dev server adds or the hash in a
+    // built file's name
+    const seeds = new Map();
+    Math.random = () => {
+      let line = "";
+      try { line = String(new Error().stack).split("\n")[2] ?? ""; } catch {}
+      const file = (/[a-z]+:\/\/[^/\s]+(\/[^?:\s)]*)/i.exec(line)?.[1] ?? "").replace(/[-.][\w-]{8}(?=\.m?js$)/, "");
+      let seed = seeds.get(file);
+      if (seed === undefined) { seed = 1; for (let i = 0; i < file.length; i++) seed = (Math.imul(seed, 31) + file.charCodeAt(i)) >>> 0; }
+      seeds.set(file, seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0);
+      return seed / 4294967296;
+    };
     // A carousel's or a countdown's timer may or may not fire before the page
     // is frozen, so it never does
     const { setInterval: every, setTimeout: later } = window;

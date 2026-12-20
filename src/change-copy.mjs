@@ -418,6 +418,15 @@ export const NOT_WARM = Symbol("not warm");
 // What a dev server reads as it starts, not as it runs: changed, the server
 // is started again
 const STARTS_WITH = /(?:^|\/)(?:vite\.config\.[cm]?[jt]s|tsconfig[^/]*\.json|postcss\.config\.[cm]?[jt]s|tailwind\.config\.[cm]?[jt]s|\.env(?:\.[^/]*)?|package\.json|index\.html)$/;
+// What of a package.json a running dev server doesn't read, its packages
+// being those the copy has: its packages are judged apart (suits), and the
+// rest only says who made it. A change of these alone, the dev and predev
+// scripts the same, doesn't start it again
+const UNREAD = new Set(["dependencies", "devDependencies", "peerDependencies", "optionalDependencies", "version", "packageManager", "engines", "name", "description", "license", "author", "repository", "keywords", "homepage", "bugs", "private", "scripts"]);
+export function readByServer(pkg) {
+  const kept = Object.entries(pkg ?? {}).filter(([key]) => !UNREAD.has(key)).sort(([a], [b]) => (a < b ? -1 : 1));
+  return JSON.stringify([kept, pkg?.scripts?.dev ?? null, pkg?.scripts?.predev ?? null]);
+}
 // A source file the dev server serves at its own path, so it can be asked
 // whether it has seen the new one yet
 const SERVED = /\.(?:[cm]?[jt]sx?|vue|svelte|css|scss|sass|less)$/;
@@ -490,6 +499,7 @@ export function createWarmCopies({ repo, app = null, out, packages = null, lanes
     }
     return true;
   }
+  const same = (lane, version) => lane.rev === version.rev && JSON.stringify(lane.files) === JSON.stringify(version.files ?? {});
   // The copy to use: one at this version, else a free one with its packages,
   // else a new one, else the free one used longest ago, ended for a new one,
   // else the next freed
@@ -497,8 +507,7 @@ export function createWarmCopies({ repo, app = null, out, packages = null, lanes
     for (;;) {
       if (closed) throw NOT_WARM;
       const free = all.filter((lane) => !lane.busy && !lane.broken);
-      const same = (lane) => lane.rev === version.rev && JSON.stringify(lane.files) === JSON.stringify(version.files ?? {});
-      let lane = free.find(same);
+      let lane = free.find((one) => same(one, version));
       if (!lane) for (const one of free) if (await suits(one, version)) { lane = one; break; }
       if (lane && !lane.busy) { lane.busy = true; clearTimeout(lane.idle); return lane; }
       if (closed) throw NOT_WARM;
@@ -600,6 +609,20 @@ export function createWarmCopies({ repo, app = null, out, packages = null, lanes
     [lane.rev, lane.files] = [version.rev, version.files ?? {}];
     await start(lane, signal, row, first);
   }
+  // Whether a switch from one version to another starts the dev server
+  // again: a file it reads as it starts has changed. A package.json of the
+  // app's own folders, not laid over the version, counts only where what the
+  // server reads of it differs (readByServer); the copy's packages suit both
+  const own = new Set(folders.map((folder) => join(folder, "package.json").split(sep).join("/")));
+  async function restarts(changed, from, to, laid) {
+    for (const path of changed) {
+      if (!STARTS_WITH.test(path)) continue;
+      if (!own.has(path) || Object.hasOwn(laid, path)) return true;
+      const [a, b] = await Promise.all([from, to].map((rev) => shown(rev, path).then((bytes) => (bytes ? JSON.parse(String(bytes)) : null), () => null)));
+      if (!a || !b || readByServer(a) !== readByServer(b)) return true;
+    }
+    return false;
+  }
   // What the dev server serves for each of these source files now, by path.
   // Asked under a query of its own, so it is never the page's own request;
   // a file that changes is built again under every query it was asked with
@@ -612,7 +635,7 @@ export function createWarmCopies({ repo, app = null, out, packages = null, lanes
     const { stdout } = await git(repo, "diff", "--name-only", "--no-renames", lane.rev, version.rev);
     const prefix = app ? `${app.split(sep).join("/")}/` : "";
     const changed = [...new Set([...stdout.split("\n").filter(Boolean), ...Object.keys(lane.files), ...Object.keys(files)])];
-    const restart = changed.some((path) => STARTS_WITH.test(path));
+    const restart = await restarts(changed, lane.rev, version.rev, { ...lane.files, ...files });
     // Its source files, at the paths the dev server serves them from
     const paths = restart ? [] : changed.filter((path) => path.startsWith(prefix) && SERVED.test(path) && !path.slice(prefix.length).startsWith("public/")).map((path) => `/${path.slice(prefix.length)}`);
     const was = await served(lane, paths);
@@ -673,10 +696,18 @@ export function createWarmCopies({ repo, app = null, out, packages = null, lanes
         return true;
       } catch (error) { if (error !== NOT_WARM) throw error; return false; }
     },
+    // Whether a copy running now shows this version with nothing started: one
+    // at it, or one whose packages suit it
+    async running(version) {
+      if (!await fits(version)) return false;
+      for (const lane of all) if (!lane.broken && lane.server && (same(lane, version) || await suits(lane, version))) return true;
+      return false;
+    },
     // A version's packages installed ahead, where they aren't those the app
     // has, and kept for the copy that will want them: the manager that
-    // installed them, or null where none were needed or none could be
-    async ahead(version, signal) {
+    // installed them, or null where none were needed or none could be.
+    // strict: one that couldn't be installed throws, so its caller says why
+    async ahead(version, signal, { strict = false } = {}) {
       if (!packages || closed || !version?.rev) return null;
       let manager = null;
       for (const folder of folders) {
@@ -699,6 +730,7 @@ export function createWarmCopies({ repo, app = null, out, packages = null, lanes
           await taken.release();
         } catch (error) {
           signal?.throwIfAborted();
+          if (strict) throw error;
           return null;
         } finally { await rm(scratch, { recursive: true, force: true }).catch(() => {}); }
       }

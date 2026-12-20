@@ -5,7 +5,7 @@
 // test/change-index.test.mjs
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -139,7 +139,7 @@ async function history(t, steps, more = {}) {
     const open = async (id, path) => (await api.compare({ header: api.token, search: new URLSearchParams({ id, path, role: "guest" }), graph })).body;
     return { api, out, open, read, asked: await read() };
   };
-  return { run, repo };
+  return { run, repo, askedSoFar: () => readFileSync(asked, "utf8").split("\n").filter(Boolean) };
 }
 const pagesAsked = (asked) => asked.filter((url) => /^\/src\/(?:home|orders)\.js$/.test(url)).length;
 const startsOf = (asked) => asked.filter((line) => /^(?:cold|warm)$/.test(line));
@@ -205,31 +205,51 @@ test("a change one of whose versions can't be opened here is never started, and 
   assert.deepEqual(api.comparisons.whole, { c1: why });
 });
 
-test("nothing is installed for a change compared beforehand: it keeps its button, and opening it installs", async (t) => {
+test("versions with other packages are walked after the rest, once their packages are installed beside the walk after its copy has started, and every change is compared", async (t) => {
   const step = (n, pkg) => ({ "src/main.js": `await import("/src/n${n}.js").catch(() => {}); document.body.textContent = ${n};`, "package.json": JSON.stringify({ scripts: { dev: "vite" }, devDependencies: { vite: String(pkg) } }), "package-lock.json": `{"lockfileVersion":3,"n":${pkg}}` });
   // The two before the last ran with others than those installed
-  const { run, repo } = await history(t, [step(1, 5), step(2, 5), step(3, 6), step(4, 7), step(5, 5)]);
+  const { run, repo, askedSoFar } = await history(t, [step(1, 5), step(2, 5), step(3, 6), step(4, 7), step(5, 5)]);
   const taken = [];
+  let firstAhead = null;
   const packages = {
-    async take(from) { taken.push(from); return { modules: join(repo, "node_modules"), release: async () => {} }; },
+    async take(from) {
+      if (/-ahead-/.test(from)) firstAhead ??= askedSoFar().join(" ");
+      taken.push(from);
+      return { modules: join(repo, "node_modules"), release: async () => {} };
+    },
     clear: async () => {},
   };
-  const { api, asked, open } = await run({ packages });
-  assert.equal(taken.length, 0);
-  // Only the oldest change has both versions on the packages here
-  assert.deepEqual(api.comparisons.pages, { c3: { guest: { "/": "ready", "/orders": "ready" } } });
-  // And each of the others says why it was left
-  const left = { state: "left", why: NEEDS_PACKAGES };
+  const { api, asked } = await run({ packages });
+  // Installed ahead, from their package files alone, outside any deadline,
+  // once the walk's copy had shown its first version
+  assert.ok(taken.some((from) => /-ahead-/.test(from)), taken.join(" "));
+  assert.match(firstAhead ?? "", /\/src\/n5/);
+  // Every change compared, nothing left for its packages
+  assert.deepEqual(api.comparisons.pages, Object.fromEntries(["c0", "c1", "c2", "c3"].map((id) => [id, { guest: { "/": "ready", "/orders": "ready" } }])));
+  assert.deepEqual(api.comparisons.prefetch, Object.fromEntries(["c0", "c1", "c2", "c3"].map((id) => [id, { state: "done", why: null }])));
+  // Those on the packages here first, newest first (5, 2, 1), then 4 and 3
+  const order = asked.filter((url) => /^\/src\/n\d/.test(url)).map((url) => url[6]).filter((n, i, all) => all.indexOf(n) === i);
+  assert.deepEqual(order, ["5", "2", "1", "4", "3"]);
   assert.equal(NEEDS_PACKAGES, "This version’s packages aren’t installed here. Opening it installs them.");
-  assert.deepEqual(api.comparisons.prefetch, { c0: left, c1: left, c2: left, c3: { state: "done", why: null } });
-  assert.deepEqual(asked.filter((url) => /^\/src\/n\d/.test(url)).map((url) => url[6]).filter((n, i, all) => all.indexOf(n) === i).sort(), ["1", "2"]);
-  const { before, after } = await open("c0", "/");
-  assert.equal(taken.length, 1, "the one version of it that needs its own");
-  assert.ok(before.html && after.html);
-  assert.equal(api.comparisons.pages.c0.guest["/"], "ready");
-  assert.equal(api.comparisons.prefetch.c0, undefined, "looked at now: no longer left");
-  // A change with one page says the same: left, not failed
-  const one = await run({ packages, pages: ["/"] });
-  assert.deepEqual(one.api.comparisons.prefetch, { c0: left, c1: left, c2: left, c3: { state: "done", why: null } });
-  assert.deepEqual(one.api.comparisons.pages, { c3: { guest: { "/": "ready" } } });
+});
+
+test("a version whose packages can't be installed is never started, says the installer's words once for each change, and the walk goes on", async (t) => {
+  const step = (n, pkg) => ({ "src/main.js": `document.body.textContent = ${n};`, "package.json": JSON.stringify({ scripts: { dev: "vite" }, devDependencies: { vite: String(pkg) } }), "package-lock.json": `{"lockfileVersion":3,"n":${pkg}}` });
+  // The middle version asks for packages nobody can have
+  const { run, repo } = await history(t, [step(1, 5), step(2, 5), step(3, 6), step(4, 5)]);
+  const tries = [];
+  const packages = {
+    async take(from) {
+      const lock = await readFile(join(from, "package-lock.json"), "utf8").catch(() => "");
+      if (/"n":6/.test(lock)) { tries.push(from); throw new Error("npm error code E404\nnpm error 404 Not Found"); }
+      return { modules: join(repo, "node_modules"), release: async () => {} };
+    },
+    clear: async () => {},
+  };
+  const { api } = await run({ packages });
+  assert.equal(tries.length, 1, "tried once, ahead");
+  // Both changes that have it: no before and after, said once for each
+  assert.deepEqual(api.comparisons.whole, { c0: "npm error code E404", c1: "npm error code E404" });
+  assert.deepEqual(api.comparisons.pages.c2, { guest: { "/": "ready", "/orders": "ready" } });
+  assert.deepEqual(Object.keys(api.comparisons.prefetch).sort(), ["c0", "c1", "c2"]);
 });
