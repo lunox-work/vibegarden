@@ -744,7 +744,9 @@ test("in a journey compared as Visitor, a change Visitor's page shows is listed,
   await opened(page);
   const row = page.locator(`#changesList .change[data-id="${newest.id}"]`);
   await row.locator("button.change-chip").first().click();
-  await page.locator(".changed-page").waitFor();
+  // The page stands before it has asked for its two versions: they are there
+  // once it has
+  await page.waitForFunction(() => document.querySelectorAll(".changed-side iframe").length === 2);
   assert.deepEqual(asked, ["guest"], "opened in Visitor's journey");
   assert.deepEqual(errors, []);
 });
