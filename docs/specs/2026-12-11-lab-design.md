@@ -1,12 +1,12 @@
 # The lab: a real app-builder app inside this checkout
 
-Status: built 2026-12-11: `npm run lab` with reset, time travel, the linked newcomer path and the history index; `npm run try` runs on a temporary clone of the lab's mirror. Not yet done: one real agent session in the lab, and retiring the old test app (on the owner's word).
+Status: built 11 December 2026, in the checkout, not the package: `npm run lab` with reset, time travel, the linked newcomer path and the history index; `npm run try` runs on a temporary clone of the lab's mirror. Not yet done: one real agent session in the lab.
 Since then: the lab's garden has a Dev panel, on only with `VIBEGARDEN_DEVTOOLS=1` since 2026-12-12, which `npm run lab` always sets (2026-12-11, `src/viewer/dev.js`, `src/host/dev-tools.mjs`): start from zero, restart, retake pictures, rebuild the history index and reset the lab from the page, with each stage's timing (the log and inspector it had at first were dropped on 2026-12-12: timings only). Since 2026-12-17 it resets all, the tree or the history; the lab's own app and index are reset from the terminal. See [development](../development.md#the-lab).
-Since then: on 2026-12-17 the Dev panel got a log again, of where the time goes (`src/work-log.mjs`): each page of a picture pass by its phases, and tabs for the before and after index and the behaviour examples.
-Since then: on 2026-12-14 two real Claude Code sessions were recorded against the pin (each under `lab/sessions/<name>/`; one of nine prompts: a question, an edit to a page, a short follow-up, an edit to a shared header, a backend function, commits one and two at a time, a question that edits nothing, an edit left uncommitted; each: its transcript, checkpoints, the commits it made as a bundle and what it left uncommitted), and `npm run lab -- changes` rebuilds each with the pin's history from nothing and checks the changes against `lab/changes/<pin>.expected.json` ([changes](2026-12-14-changes-design.md)). A recording is kept under `lab/`, so `--repo` removes it with the rest.
-Since then: on 2026-12-12 the lab moved to another public Lovable export, chosen for tests of its own. The stand-in answers read-only functions too (`seed/rpc/<name>.json`). Phase 0 and the history numbers below are from the first app; it is kept, with its seed, under `lab/previous/`.
-Since then: on 2026-12-18 the lab moved again, to a larger public Lovable export with staff roles and a guest portal, the old app and its recordings cleared. The stand-in answers an edge function read by GET from `seed/functions/<name>.json`; the install falls back when the export's npm lockfile lags its `package.json`; and what the app's own Vite plugins write into the clone as it starts is put back.
-Since then: on 2026-12-13 the stand-in signs in a made-up user, so the garden's **Sign in** can be tried in the lab: any email with any password, or Continue with Google by the implicit flow as `member@lab.local`; `admin@lab.local` is an admin by its row in `seed/user_roles.json`. Its tokens are unsigned and nothing checks them. An edit to `backend.mjs` restarts it.
+Since then (17 December 2026): the Dev panel got a log again, of where the time goes (`src/work-log.mjs`): each page of a picture pass by its phases, and tabs for the before and after index and the behaviour examples.
+Since then (14 December 2026): two real Claude Code sessions were recorded against the pin (each under `lab/sessions/<name>/`; one of nine prompts: a question, an edit to a page, a short follow-up, an edit to a shared header, a backend function, commits one and two at a time, a question that edits nothing, an edit left uncommitted; each: its transcript, checkpoints, the commits it made as a bundle and what it left uncommitted), and `npm run lab -- changes` rebuilds each with the pin's history from nothing and checks the changes against `lab/changes/<pin>.expected.json` ([changes](2026-12-14-changes-design.md)). A recording is kept under `lab/`, so `--repo` removes it with the rest.
+Since then (12 December 2026): the lab moved to another app. The stand-in answers read-only functions too (`seed/rpc/<name>.json`). Phase 0 and the history numbers below are from the first app; it is kept, with its seed, under `lab/previous/`.
+Since then (18 December 2026): the lab moved again, to another app, the old app and its recordings cleared. The stand-in answers an edge function read by GET from `seed/functions/<name>.json`; the install falls back when the export's npm lockfile lags its `package.json`; and what the app's own Vite plugins write into the clone as it starts is put back.
+Since then (13 December 2026): the stand-in signs in a made-up user, so the garden's **Sign in** can be tried in the lab: any email with any password, or Continue with Google by the implicit flow as `member@lab.local`; `admin@lab.local` is an admin by its row in `seed/user_roles.json`. Its tokens are unsigned and nothing checks them. An edit to `backend.mjs` restarts it.
 
 ## Why
 
@@ -60,7 +60,7 @@ lab/                     ignored by git, rebuilt by npm run lab
 
 ## What Phase 0 showed (2026-12-11)
 
-On a public Lovable export: Vite 5, React Router, Supabase, 16 routes, no tests, 389 commits over five months (385 by Lovable), 284 on the first-parent line.
+On the lab's first app.
 
 - Install: 402 packages in 15 s with the flags above; a plain `npm ci` stops on a React 19 peer range.
 - Start to an answering garden: about 3 s cold; a restart, 0.7–0.8 s listening and 1.0–1.1 s to the first garden page.

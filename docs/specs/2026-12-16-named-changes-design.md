@@ -1,6 +1,6 @@
 # Changes that say what changed
 
-Status: built 16 and 17 December 2026 (unreleased).
+Status: built 16 and 17 December 2026, released in 0.6.2.
 Since then (17 December 2026): `src/change-html.mjs` is `src/visual-history.mjs` and the viewer's `change-html.js` is `visual.js`, the names the visual history goes by, and the changes on the person's screen are read before the rest.
 Since then (17 December 2026): a rule is shown [before and after](2026-12-17-logic-before-after-design.md), as a dashed tag on its field or link where that is certain, else two cards, with its code; still never an outline.
 

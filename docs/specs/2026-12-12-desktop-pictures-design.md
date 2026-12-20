@@ -1,6 +1,6 @@
 # The garden pictures each page at desktop only
 
-Status: built 12 December 2026 (unreleased).
+Status: built 12 December 2026, released in 0.6.0.
 
 The second of three parts after the [live frame](2026-12-12-live-frame-design.md). The third moves **Edit page** into the frame.
 

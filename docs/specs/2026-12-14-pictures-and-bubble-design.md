@@ -1,6 +1,7 @@
 # Pictures that keep up, and the bubble on every dev server
 
-Status: built 14 December 2026 (unreleased): all ten parts. A link from another journey gives its address in the next pass, which starts at once, not in the pass under way.
+Status: built 14 December 2026, released in 0.6.0: all ten parts. A link from another journey gives its address in the next pass, which starts at once, not in the pass under way.
+Since then: `test/host.test.mjs` and `test/init.test.mjs`, named under the tests below, don't exist. The host's checks and `init`'s are in `test/hosts.test.mjs`.
 
 The aim: a live garden's pictures follow what the person sees in their app, and the bubble is on the app's pages whichever dev server serves them. It closes the picture and bubble gaps in [known issues](../known-issues.md): shared code that retakes no page, pattern pages pictured only by a link, a picture taken before a sign-in redirect, a bubble on Vite alone, and a monorepo's two output folders. Owner and Collaborator journeys stay unpictured: picturing them would rest on a guess about who owns a record.
 

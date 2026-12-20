@@ -1,6 +1,6 @@
 # Each project keeps its own folders, whatever it is called
 
-Status: built 17 December 2026 (unreleased).
+Status: built 17 December 2026, released in 0.6.2.
 
 ## Why
 

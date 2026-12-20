@@ -1,12 +1,12 @@
 # Faster history: four ideas, each measured
 
-Status: built on 2026-12-19 (branch faster-history-captures, on top of [warm copies](2026-12-19-warm-copies-design.md)). One of the four ideas is kept, two were measured and dropped, and one was already built.
+Status: built 19 December 2026, on top of [warm copies](2026-12-19-warm-copies-design.md), released in 0.6.9. One of the four ideas is kept, two were measured and dropped, and one was already built.
 
 Since then: comparisons ahead go by version, not by change, and install their packages beside the walk ([walk the history](2026-12-19-walk-history-design.md)).
 
 ## Why
 
-With warm copies, a change a running copy can take shows its before and after in about 2.9 s. A change whose versions need other packages still took 8 to 9 s, and on the lab's app (a Vite app with 339 commits) the newest 20 changes span 15 different lockfiles: many of them are a dependency bump, whose before and after each need a set of their own. The aim stays a before and after in 1 to 3 s, made when it is opened.
+With warm copies, a change a running copy can take shows its before and after in about 2.9 s. A change whose versions need other packages still took 8 to 9 s, and on the lab's app the newest 20 changes span 15 different lockfiles: many of them are a dependency bump, whose before and after each need a set of their own. The aim stays a before and after in 1 to 3 s, made when it is opened.
 
 ## How each idea was judged
 

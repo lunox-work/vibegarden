@@ -2,7 +2,7 @@
 // same files shows it without being opened: the files its dev server sent the
 // browser, and those it reads without saying so. In doubt the whole app has
 // to be the same, or the page is always opened.
-// Spec: docs/specs/2026-12-16-history-index-design.md
+// Decision: docs/architecture.md (a page is opened once for all the versions made from the same files)
 import { execFile } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import { isAbsolute, join, relative, sep } from "node:path";

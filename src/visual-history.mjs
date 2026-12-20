@@ -30,7 +30,7 @@
 // sent to sign in is the app as built.
 // Specs: docs/specs/2026-12-15-changed-page-comparison-design.md,
 // docs/specs/2026-12-18-loaded-again-design.md (the window),
-// docs/specs/2026-12-18-incremental-garden-design.md (on demand), docs/specs/2026-12-16-history-index-design.md,
+// docs/specs/2026-12-18-incremental-garden-design.md (on demand), docs/architecture.md (Output files, compare/),
 // docs/specs/2026-12-16-named-changes-design.md,
 // docs/specs/2026-12-19-walk-history-design.md (the walk)
 import { randomUUID } from "node:crypto";

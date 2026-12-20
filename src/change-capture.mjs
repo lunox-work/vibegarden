@@ -3,7 +3,7 @@
 // The same page gives the same HTML each time: a fixed clock, a seeded
 // random, no timer longer than a page takes to settle.
 // Specs: docs/specs/2026-12-15-changed-page-comparison-design.md,
-// docs/specs/2026-12-16-history-index-design.md
+// docs/architecture.md (Decisions: a historical page should repeat)
 import { contextOptions } from "./browser.mjs";
 import { guardWrites, isRenewal, readMatcher } from "./guard.mjs";
 import { isTracker } from "./change-outside.mjs";

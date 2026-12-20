@@ -1,6 +1,6 @@
 # The app's favicon on the trunk
 
-Status: built 15 December 2026 (unreleased).
+Status: built 15 December 2026, released in 0.6.0.
 Since then: the plate follows the center and angle of the bark, and the vein passes behind it. At the fitted zoom and whenever the plate would be narrower than 19 screen pixels, three small glints fade into one another around a warm point in place of the plate. As the zoom changes, the two markers fade out and in one after the other. The metal eases up to its full size as it appears and shrinks gently as it fades. With reduced motion the markers switch instantly and the point stays still.
 Since then: the card and the browser tab's title show the app's own name from its code, where they had shown its folder's, and an icon over 40 KB is copied beside the pictures, where it was passed over ([the name](#the-name), [the icon](#the-icon)).
 Since then: pointing at the trunk or the tag sends light up through [the whole app](2026-12-15-names-on-grass-design.md) and says whose eyes it is seen through; the tag's card carries the same words.

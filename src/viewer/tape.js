@@ -1,6 +1,6 @@
 // ---------- A journey that needs a sign-in ---------------------------------------------------------
 // Spec: docs/specs/2026-12-13-sign-in-tape-design.md, changed by
-// docs/specs/2026-12-14-one-tree-design.md
+// docs/architecture.md (Decisions: one tree with a person round it)
 // A signed-in user's journey with no sign-in saved, or with one that no
 // longer gets in (role.signin "none" or "out", from signinOf in
 // src/pictures.mjs), is asked for once. Round the one tree its person
