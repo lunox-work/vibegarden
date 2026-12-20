@@ -189,7 +189,8 @@ export async function tryInside({ serve, deadlineMs, visitorState }) {
       if (["late", "busy"].includes(controls.visitorState)) { await delay(2000); controls.visitorState = await offer(held); }
     } else controls = { emptyState: "no take in the garden", visitorState: null };
     const heard = api.heard;
-    const sent = { writes: heard.filter((h) => !["GET", "HEAD", "OPTIONS"].includes(h.method)).length, demoToken: heard.filter((h) => h.demo).length, elsewhere: ["(the garden's browser looks up no other name)"] };
+    const wrote = heard.filter((h) => !["GET", "HEAD", "OPTIONS"].includes(h.method));
+    const sent = { writes: wrote.length, written: wrote.slice(0, 20).map((h) => ({ method: h.method, path: h.url.split("?")[0], from: h.from })), demoToken: heard.filter((h) => h.demo).length, elsewhere: ["(the garden's browser looks up no other name)"] };
     // What was still under way at the deadline, in the garden's own terms
     const g = w.state;
     const notes = late ? [`stage: ${JSON.stringify(g.stage ?? null)}`, `picturing: ${JSON.stringify(g.picturing ?? null)}`.slice(0, 300), ...(g.graph?.roles ?? []).map((r) => `${r.name}: filling ${r.filling?.state ?? "–"}${r.filling?.why ? ` (${r.filling.why})` : ""}, demo ${r.demo?.state ?? "–"}`)] : [];
