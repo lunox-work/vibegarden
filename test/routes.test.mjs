@@ -60,6 +60,8 @@ test("an alias for the app's own folder, as Next.js writes it with no src folder
   assert.deepEqual(aliases, [{ prefix: "@/", exact: false, targets: [""] }]);
   const files = new Set(["app/products/page.tsx", "components/products/ProductsView.tsx"]);
   assert.equal(resolveImport("app/products/page.tsx", "@/components/products/ProductsView", (f) => files.has(f), aliases), "components/products/ProductsView.tsx");
+  // A file imported for its text or its address, as Vite writes it, is that file
+  assert.equal(resolveImport("src/routes/index.tsx", "../../public/index.html?raw", (f) => f === "public/index.html"), "public/index.html");
 });
 
 test("Next.js: app and pages folders, without groups, slots, private folders, intercepts or endpoints", async (t) => {

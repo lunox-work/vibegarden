@@ -9,7 +9,9 @@ function candidates(base) {
 }
 
 // aliases: [{ prefix: "@/", targets: ["src/"] }], from tsconfigAliases
-export function resolveImport(from, specifier, has, aliases = []) {
+export function resolveImport(from, asked, has, aliases = []) {
+  // "./page.html?raw", as Vite imports a file's own text or address: the file
+  const specifier = asked.replace(/\?[^/]*$/, "");
   let bases = [];
   if (specifier.startsWith(".")) bases = [posix.normalize(posix.join(posix.dirname(from), specifier))];
   else for (const { prefix, exact, targets } of aliases) {
