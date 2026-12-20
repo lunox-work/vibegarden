@@ -2225,7 +2225,7 @@ test("a new live journey can be selected without changing the active tree", asyn
   const live = { mend: { url: "http://garden.test/vibegarden/mend/", token: "tok", header: "x-vibegarden-mend" } };
   await page.setContent(renderHtml(sampleGraph({ roles: ["guest"] }), { testHooks: true, live }));
   await grown(page);
-  assert.equal(await page.evaluate(() => vibegardenTest.garden), null, "one journey has no garden");
+  assert.deepEqual(await page.evaluate(() => vibegardenTest.garden?.people.length), 0, "one journey stands on the lawn, with no people");
   // A visitor was sent to sign in, so Member joined, needing a sign-in
   await page.evaluate((g) => vibegardenTest.receive({ graph: g }), sampleGraph({ roles: ["guest", "member"], needs: { member: "none" } }));
   // Member is among the people round the tree, the app's menu lists them

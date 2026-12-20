@@ -116,7 +116,7 @@ const demoUse = (name, on, more = false) => mendCall("demo", { who: name, on, ..
 // nothing to press: no Sign in, no padlock, until a page stops a visitor.
 // Spec: docs/specs/2026-12-20-no-false-signin-design.md
 function renderDemoBar() {
-  const r = graph.roles.find((x) => x.name === role), demo = !!garden && r?.signin === "demo", like = !!garden && r?.signin === "visitor";
+  const r = graph.roles.find((x) => x.name === role), demo = peopleShown() && r?.signin === "demo", like = peopleShown() && r?.signin === "visitor";
   const stopped = fillingOf(r) === "stopped" && !taped(r.name), on = demo || stopped || like;
   const part = demo && r.demo && r.demo.opened < r.demo.of ? [r.demo.opened, r.demo.of] : null;
   const key = on ? JSON.stringify([r.name, journeyUser(r), !!LIVE?.mend, demo, like, !!r.ranOut, r.demo?.more ?? 0, !!r.demo?.opening, !!r.demo?.appData, part, stopped, stopped ? r.filling.why ?? null : null, !!r.demo && !r.demo.opened]) : "";
@@ -248,7 +248,7 @@ function signinChoices(name, say, path = null) {
   return out;
 }
 function renderTapes() {
-  const trees = garden ? journeyOrder(graph.roles).filter((r) => taped(r.name)).map((r) => ({ role: r.name, user: journeyUser(r), label: r.label ?? roleLabel(r) })) : [];
+  const trees = peopleShown() ? journeyOrder(graph.roles).filter((r) => taped(r.name)).map((r) => ({ role: r.name, user: journeyUser(r), label: r.label ?? roleLabel(r) })) : [];
   const keyOf = (t) => JSON.stringify([t.role, t.user, t.label, graph.roles.find((r) => r.name === t.role)?.signin, !!LIVE?.mend, tapeUses(t.role), graph.roles.find((r) => r.name === t.role)?.demo?.state ?? null, !!graph.roles.find((r) => r.name === t.role)?.demo?.appData, tapeQuiet(graph.roles.find((r) => r.name === t.role)), demoIdle(graph.roles.find((r) => r.name === t.role)), fillingOf(graph.roles.find((r) => r.name === t.role)), graph.roles.find((r) => r.name === t.role)?.filling?.why ?? null]);
   const key = JSON.stringify(trees.map(keyOf));
   // Behind the ask the open tree keeps its pages' names, to be read, panned
@@ -321,7 +321,7 @@ function renderTapes() {
 }
 // Position the sign-in prompt over the active journey's tree.
 function positionTapes() {
-  if (!garden) return;
+  if (!peopleShown()) return;
   for (const box of tapesBox.children) {
     const on = box.dataset.role === role && !!model && !model.empty;
     box.hidden = !on;

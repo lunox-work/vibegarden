@@ -1,8 +1,9 @@
 // ---------- The garden: one tree, a person for each view of it -----------------------------------
 // Decision: docs/architecture.md (one tree with a person round it for each user)
-// With more than one journey the one tree (every journey's pages, model.js)
-// stands on a round lawn, and round it, on a ring of trodden grass, stands
-// a person for each user: Visitor, Member, Admin. Each person is a view of
+// The one tree (every journey's pages, model.js) stands on a round lawn
+// from the first frame, so a journey that joins later only brings its
+// person, never the ground. With more than one journey, round it on a ring
+// of trodden grass stands a person for each user: Visitor, Member, Admin. Each person is a view of
 // the tree. The people stay where they stand: a click takes the lens round
 // the tree until it is behind them, and in over their shoulder to the tree
 // as they see it, in one move. The lawn turns under the lens with the
@@ -28,6 +29,8 @@ const wrapAngle = (a) => { a = (a + Math.PI) % TAU; if (a < 0) a += TAU; return 
 // The lawn stays under the tree beside an open page too, where the tree
 // waits in the home button; the people fade from it (peopleK, people.js)
 const gardenShown = () => !!garden;
+// Anyone standing on the lawn: there is more than one journey
+function peopleShown() { return !!garden?.people.length; }
 
 // The users, in the journeys' order, each with their journeys
 function gardenUsers() {
@@ -70,9 +73,9 @@ function groundReach(m) {
 
 // The people, the ring and the lawn, from the users and the one tree. People
 // keep their places by user; one who moves to another place on the ring
-// walks there
+// walks there. One journey has the lawn and no people
 function layoutGarden() {
-  if (!oneTree() || !model) {
+  if (!model) {
     garden = null;
     setGardenHot(null);
     renderSigns();
@@ -80,7 +83,7 @@ function layoutGarden() {
   }
   // The people and the lawn are sized by the tree, the same whoever looks
   const tree = model;
-  const now = moveStart(), users = gardenUsers(), old = garden?.people ?? [];
+  const now = moveStart(), users = oneTree() ? gardenUsers() : [], old = garden?.people ?? [];
   const open = graph.roles.find((r) => r.name === role);
   if (open) lastState.set(journeyUser(open), role);
   const h = personHeight(tree), reach = groundReach(tree);
@@ -121,9 +124,9 @@ function layoutGarden() {
   // behind the person of the open journey. With an even number the one
   // opposite would stand right behind the trunk, so the lens is turned a
   // little off them, the same for everyone
-  const step = TAU / people.length, front = people.find((p) => p.roles.includes(role)) ?? people[0];
+  const step = TAU / Math.max(1, people.length), front = people.find((p) => p.roles.includes(role)) ?? people[0];
   const skew = people.length % 2 ? 0 : -Math.min(step * 0.22, 0.32);
-  const lens = wrapAngle(front.slot * step - skew);
+  const lens = front ? wrapAngle(front.slot * step - skew) : lensA ?? 0;
   for (const p of people) {
     p.home = wrapAngle(p.slot * step);
     // Where they stand as the lens will see them, once it is round
@@ -137,8 +140,10 @@ function layoutGarden() {
   garden = { people, step, skew, h, R, lawnR, thick: clamp(lawnR * 0.045, 9, 26), lawn: garden?.lawnR === lawnR ? garden.lawn : null };
   if (gardenHot) gardenHot = garden.people.find((p) => p.user === gardenHot.user) ?? null;
   // A first garden: people rise out of the lawn one after another as the
-  // wood reaches the crown; one who joins later rises at once
-  for (const p of people) if (p.born == null) p.born = fresh ? growStart + GROW_MS * 0.55 + p.slot * 150 : now;
+  // wood reaches the crown; one who joins later rises at once, and the
+  // first people on a lawn that stood empty one after another from now
+  const first = !old.length;
+  for (const p of people) if (p.born == null) p.born = fresh ? growStart + GROW_MS * 0.55 + p.slot * 150 : now + (first ? p.slot * 150 : 0);
   renderSigns();
 }
 // A person walks round the ring to angle goal, the short way, over a time
@@ -173,7 +178,7 @@ function stepLens(now) {
 // In a person's view the tree is fitted with the person looking at it, who
 // stands at the foot of the frame, where the lens has gone round to
 function personBounds(b) {
-  if (!garden) return b;
+  if (!peopleShown()) return b;
   const g = garden, at = flatAt(g.skew ?? 0, g.R);
   return { minX: Math.min(b.minX, at.x - g.h * 0.4), maxX: Math.max(b.maxX, at.x + g.h * 0.4), minY: Math.min(b.minY, at.y - g.h * 0.16), maxY: b.maxY };
 }
