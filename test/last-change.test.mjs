@@ -158,12 +158,13 @@ test("outside git there are no times, and the garden carries them onto every jou
 // call made meanwhile waits with it. Later runs start at once
 const firstRun = (script) => exec(script, ["--version"], { timeout: 120000 }).catch(() => {});
 
-// A git whose status takes 4 s while `slow` is there, as on a large repo or
-// a busy disk: past the 3 s a read is given
+// A git whose status doesn't answer while `slow` is there, as on a large
+// repo or a busy disk: whatever a read is given runs out, however fast or
+// slow this machine is. Off, a status held meanwhile answers
 async function slowGit(t) {
   const bin = await mkdtemp(join(tmpdir(), "vibegarden-slow-git-"));
   const { stdout: real } = await exec("which", ["git"]);
-  await writeFile(join(bin, "git"), `#!/bin/sh\ncase "$*" in *status*) [ -f ${bin}/slow ] && sleep 4;; esac\nexec ${real.trim()} "$@"\n`, { mode: 0o755 });
+  await writeFile(join(bin, "git"), `#!/bin/sh\ncase "$*" in *status*) while [ -f ${bin}/slow ]; do sleep 0.05; done;; esac\nexec ${real.trim()} "$@"\n`, { mode: 0o755 });
   await firstRun(join(bin, "git"));
   const path = process.env.PATH;
   process.env.PATH = `${bin}:${path}`;
@@ -176,7 +177,8 @@ test("a slow git says so, apart from no git at all; the garden keeps the dates i
   const root = await mkdtemp(join(tmpdir(), "vibegarden-no-git-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   for (const [path, text] of Object.entries(ROUTER_APP)) { await mkdir(dirname(join(root, path)), { recursive: true }); await writeFile(join(root, path), text); }
-  assert.equal((await readChanges(await scanRepository(root))).failed, undefined, "outside git, nothing failed");
+  // Time enough on a busy machine: this is about no git, not how fast
+  assert.equal((await readChanges(await scanRepository(root), { timeoutMs: 120000 })).failed, undefined, "outside git, nothing failed");
 
   const app = await gitApp(t, ROUTER_APP);
   await app.commit("First pages", "2026-11-20T10:00:00Z");
@@ -185,25 +187,37 @@ test("a slow git says so, apart from no git at all; the garden keeps the dates i
   assert.equal((await readChanges(await scanRepository(app.root))).failed, true);
 
   // A first read that timed out: no dates yet, then one more read with
-  // longer to finish brings them
+  // longer to finish brings them, once git answers
   const out = await mkdtemp(join(tmpdir(), "vibegarden-last-change-out-"));
   t.after(() => rm(out, { recursive: true, force: true }));
-  const garden = createGarden({ repo: app.root, out, lastRun: false, throttleMs: 0 });
+  // The garden's own reads, each with the time it gives git. One read again
+  // has longer than the first, here as long as this machine needs: a busy
+  // one can use the whole 30 s before git answers at all
+  const gave = [];
+  const readDates = (scan, options = {}) => { gave.push(options.timeoutMs ?? null); return readChanges(scan, options.timeoutMs ? { timeoutMs: 600000 } : options); };
+  const garden = createGarden({ repo: app.root, out, lastRun: false, throttleMs: 0, readDates });
   t.after(() => garden.close());
-  const dated = () => oldShape(garden.graph).nodes.filter((n) => n.type === "page" && n.lastChange).length;
-  const seen = [];
-  garden.subscribe((s) => seen.push(s));
+  const pagesOf = (graph) => oldShape(graph).nodes.filter((n) => n.type === "page");
+  const dated = () => pagesOf(garden.graph).filter((n) => n.lastChange).length;
+  // The first snapshot from now on that `ok` says yes to
+  const published = (ok) => new Promise((done) => { const off = garden.subscribe((s) => { if (ok(s.graph)) { off(); done(s); } }); });
   await garden.start();
   assert.equal(dated(), 0);
-  // The second read has 30 s; on a busy machine it can need most of them
-  assert.ok(await until(() => dated() >= 2, 60000), "the dates come in the background");
-  assert.ok(oldShape(seen.at(-1).graph).nodes.some((n) => n.lastChange), "and go out to the viewer");
+  const datedOut = published((graph) => pagesOf(graph).filter((n) => n.lastChange).length >= 2);
+  await git.off();
+  await datedOut;
+  assert.ok(dated() >= 2, "the dates come in the background, and go out to the viewer");
+  assert.deepEqual(gave, [null, 30000], "the first read has the usual time, the one again 30 s");
 
   // A later read that times out keeps the dates the garden had
+  await git.on();
   await app.append("src/pages/Pricing.tsx", "// seats\n");
   await garden.changed([join(app.root, "src/pages/Pricing.tsx")]);
   assert.ok(dated() >= 2, "the last good dates stay");
+  // and the read after it, once git answers, brings the change
+  const changedOut = published((graph) => pagesOf(graph).some((n) => n.lastChange?.uncommitted));
   await git.off();
+  await changedOut;
 });
 
 // How the dates were read before: every wanted path given to git as a
@@ -295,11 +309,13 @@ test("the log is read by one git process however many files there are, and none 
   const git = await watchedGit(t);
   await git.clear();
   // Time enough on a busy machine: this is about how git is asked, not how fast
-  const { pages, failed } = await readChanges(scan, { timeoutMs: 30000 });
+  const { pages, failed } = await readChanges(scan, { timeoutMs: 120000 });
   assert.equal(failed, undefined);
   assert.equal(pages.get("/").subject, "Part seven");
   assert.equal(pages.get("/").file, "src/parts/Part7.tsx");
-  const logs = (await git.calls()).filter((c) => / log /.test(` ${c.args} `));
+  // This repository's: a read left from an earlier test (a garden's, in the
+  // background) may still be asking git about its own
+  const logs = (await git.calls()).filter((c) => c.args.includes(` -C ${app.root} `) && / log /.test(` ${c.args} `));
   assert.equal(logs.length, 1, logs.map((c) => c.args).join("\n"));
   assert.doesNotMatch(logs[0].args, /Part\d|\.tsx| -- /, "no pathspecs");
 });

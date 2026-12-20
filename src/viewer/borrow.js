@@ -187,6 +187,10 @@ async function takeCall(action, body) {
 // LIVE.waits.busyTries times at most
 // (tries: how many it has been): after that the tape keeps its Sign in
 let borrowBusy = false, borrowAt = 0;
+// Offers still reading what this browser holds (before borrowBusy), and
+// those waiting to be asked again: with borrowBusy, borrowQueued and
+// borrowHeard, whether anything is yet to be handed over (borrowIdle)
+let borrowReading = 0, borrowLater = 0;
 // Whether this browser shows anything a sign-in could be made of: a key in
 // its storage that looks like a session's, or a cookie a script can read.
 // With neither, the one thing it may still hold is a cookie no script sees
@@ -214,7 +218,8 @@ async function borrowOffer({ use = false, again = false, who = null, tries = 0 }
   // takes it only when they say so on its own tape
   if (!use && r === borrowRole() && graph.browserIs && graph.browserIs !== r?.name) return null;
   // Read first: the library's databases can only be read by waiting
-  const dbs = await borrowDbs();
+  borrowReading++;
+  const dbs = await borrowDbs().finally(() => borrowReading--);
   // Nothing here to hand over that the page can see: once, then not again
   // until the person is back on this tab or the app keeps something
   if (!use && !borrowQueuedTry(tries) && !borrowHolds(dbs)) {
@@ -249,10 +254,12 @@ async function borrowOffer({ use = false, again = false, who = null, tries = 0 }
   if (borrowQueued.size) {
     const [key, next] = borrowQueued.entries().next().value;
     borrowQueued.delete(key);
-    setTimeout(() => borrowOffer(next), late ? LIVE.waits?.late ?? 10000 : later ? LIVE.waits?.busy ?? 2500 : 0);
+    borrowLater++;
+    setTimeout(() => { borrowLater--; borrowOffer(next); }, late ? LIVE.waits?.late ?? 10000 : later ? LIVE.waits?.busy ?? 2500 : 0);
   }
   return answer;
 }
+const borrowIdle = () => !borrowBusy && !borrowReading && !borrowLater && !borrowQueued.size && borrowHeard === null;
 // What a sign-in is made of here as it was last offered: a change since
 // (the app renewed its session in this tab or another, or its server set a
 // new cookie) is handed over by borrowTick
@@ -330,7 +337,9 @@ async function borrowTick() {
     // the host to hear (take.mjs heard): nothing is sent with it or back
     fetch(TAKE.url + "heard", { headers: { [TAKE.header]: TAKE.token }, cache: "no-store" }).catch(() => {});
     const dbs = await borrowDbs();
-    if (borrowLast !== null && borrowPrint(dbs) !== borrowLast && !borrowBusy) borrowSoon({ settle: false });
+    // Not while an offer reads: it hands over what it read, and borrowLast is
+    // only its own once it has
+    if (borrowLast !== null && borrowPrint(dbs) !== borrowLast && !borrowBusy && !borrowReading) borrowSoon({ settle: false });
     const ends = borrowEnds(dbs), now = Date.now();
     if (ends === null || ends - now > (LIVE.waits?.ahead ?? BORROW_AHEAD)) return;
     if (borrowDue.ends !== ends) borrowDue = { ends, tries: 0, at: 0 };
