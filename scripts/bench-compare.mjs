@@ -17,6 +17,12 @@
 // here, must be the same as there: a shorter wait that makes a copy differ
 // from run to run would show changes that aren't there
 //
+// --by day: the newest --n days, each as one change (first state to last)
+//
+// --days <k>: the commits of the newest k days with a Visitor page, with --n large
+//
+// --later (with --ahead): then compare the pages a change left to be opened
+//
 // --ahead: the newest --n changes with a page are compared beforehand, as a
 // garden that takes pictures compares them (prefetch), from an empty folder.
 // It prints when each change was settled and when each showed something, the
@@ -30,6 +36,7 @@ import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { basename, join, resolve } from "node:path";
 import { options } from "./args.mjs";
 import { buildChanges } from "../src/changes.mjs";
+import { dayEntries, dayOf } from "../src/change-days.mjs";
 import { buildGraph } from "../src/graph.mjs";
 import { pagesOf } from "../src/pages.mjs";
 import { scanRepository } from "../src/scan.mjs";
@@ -51,7 +58,15 @@ const scan = await scanRepository(app);
 const graph = buildGraph({ repoName: basename(app), scan });
 const pages = new Set(pagesOf(graph, "guest").filter((x) => !/[:*[\]]/.test(x.path)).map((x) => x.path));
 const { changes } = await buildChanges({ app, scan, dir: join(out, "changes") });
-const picked = changes.filter((c) => c.recipe?.commit && Object.keys(c.byPage ?? {}).some((p) => pages.has(p))).slice(0, n);
+// --by day: each day's commits are one change (src/change-days.mjs)
+const day = opt("--by") === "day";
+// --days <k>: only the commits of the newest k days that have a Visitor page,
+// whichever the grain, so a per-change and a per-day run cover the same code
+const hasPage = (c) => c.recipe?.commit && Object.keys(c.byPage ?? {}).some((p) => pages.has(p));
+const keptDays = opt("--days") ? new Set([...new Set(changes.filter(hasPage).map((c) => dayOf(c.at)))].slice(0, Number(opt("--days")))) : null;
+const within = keptDays ? changes.filter((c) => c.kind === "commit" && keptDays.has(dayOf(c.at))) : changes;
+const asked = day ? dayEntries(within) : within;
+const picked = asked.filter((c) => c.recipe?.commit && Object.keys(c.byPage ?? {}).some((p) => pages.has(p))).slice(0, n);
 console.log(`read in ${secs(performance.now() - t0)}: ${pages.size} visitor pages, ${changes.length} changes, ${picked.length} picked`);
 
 const log = createWorkLog();
@@ -61,7 +76,7 @@ const opened = [], began = Date.now();
 const counted = (row) => (label, opts) => { if (/^version /.test(label)) { versions++; opened.push([label.slice(8), +((Date.now() - began) / 1000).toFixed(1)]); } const r = row(label, opts); return Object.create(r, { row: { value: counted(r.row) } }); };
 const told = { ...log, row: counted(log.row) };
 let push = () => {};
-const visual = createVisualHistory({ repo: app, out, log: told, history: async () => ({ changes }), soFar: () => ({ changes, full: true }), push: () => push() });
+const visual = createVisualHistory({ repo: app, out, log: told, history: async () => ({ changes: day ? asked : changes }), soFar: () => ({ changes: day ? asked : changes, full: true }), push: () => push() });
 const results = [];
 if (flag("--ahead")) {
   const SHOWS = ["ready", "rule", "new", "gone"], began = performance.now(), settledAt = new Map(), showedAt = new Map();
@@ -88,6 +103,19 @@ if (flag("--ahead")) {
     results.push({ round: "ahead", id: c.id.slice(7, 15), settled: settledAt.has(c.id) ? Math.round(settledAt.get(c.id)) : null, showed: showedAt.has(c.id) ? Math.round(showedAt.get(c.id)) : null,
       outcome: now.prefetch?.[c.id] ?? null, states, why: now.why?.[c.id]?.guest ?? {}, whole: now.whole?.[c.id] ?? null, later: now.later?.[c.id]?.guest ?? [], rules: (now.rules?.[c.id] ?? []).length, sides });
     console.log(`  ${c.id.slice(7, 15)} settled ${settledAt.has(c.id) ? secs(settledAt.get(c.id)) : "never"}: ${now.prefetch?.[c.id]?.state ?? "-"} ${JSON.stringify(states)}`);
+  }
+  // --later: the pages left to be opened (the rest of a change, past the first
+  // that shows something) are compared as a person opening each would, and
+  // what each came to is told, in the time it took
+  if (flag("--later")) {
+    const began = performance.now(), found = {};
+    for (const c of picked) for (const path of now.later?.[c.id]?.guest ?? []) {
+      const at = performance.now();
+      await visual.compare({ header: visual.token, search: new URLSearchParams({ id: c.id, path, role: "guest" }), graph });
+      found[`${c.id.slice(7, 15)} ${path}`] = [visual.comparisons.pages?.[c.id]?.guest?.[path] ?? null, Math.round(performance.now() - at)];
+    }
+    console.log(`later pages compared in ${secs(performance.now() - began)}: ${JSON.stringify(found)}`);
+    results.push({ round: "later", found });
   }
   results.push({ round: "ahead-total", ms: Math.round(total), showing: showing.map(Math.round) });
 }
