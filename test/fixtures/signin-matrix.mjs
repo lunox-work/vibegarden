@@ -60,6 +60,9 @@ export const KINDS = {
   // the key nor the value says "session" or holds a JWT
   appwrite: { mode: "spa", stack: "Vite × Appwrite", deps: { appwrite: "17" }, local: (t) => ({ cookieFallback: JSON.stringify({ a_session_65f2c1d0a4: t }) }), token: () => opaque(32) },
   // Clerk in development: its short session JWT and the client's mark
+  // ... as it lives: a session JWT that ends in a minute, made anew every 15 s
+  // by the app's own tab (clerk-js), which the garden's copy has no way to do
+  "clerk-live": { mode: "ssr", stack: "Next.js × Clerk (development), the session as it lives", deps: { "@clerk/nextjs": "6", next: "15" }, short: 60, cookies: (t) => [{ name: "__session", value: t, httpOnly: false }, { name: "__client_uat", value: String(Math.floor(Date.now() / 1000)), httpOnly: false }, { name: "__clerk_db_jwt", value: `dvb_${opaque(12)}`, httpOnly: false }] },
   clerk: { mode: "ssr", stack: "Next.js × Clerk (development)", deps: { "@clerk/nextjs": "6", next: "15" }, cookies: (t) => [{ name: "__session", value: t, httpOnly: false }, { name: "__client_uat", value: String(Math.floor(Date.now() / 1000)), httpOnly: false }, { name: "__clerk_db_jwt", value: `dvb_${opaque(12)}`, httpOnly: false }] },
 };
 const supabaseSession = (t) => JSON.stringify({ access_token: t, token_type: "bearer", expires_in: 3600, expires_at: Math.floor(Date.now() / 1000) + 3600, refresh_token: opaque(6), user: { id: "u-1", aud: "authenticated", role: "authenticated", email: EMAIL } });
@@ -98,7 +101,7 @@ export const pagesOf = (gate) => ["/", "/pricing", "/login", ...BEHIND, ...(gate
 // Every cell, by id: each kind sent to /login, and every gate on a kind
 // kept in the browser and one kept on the server; then the controls
 export const CELLS = [
-  ...Object.keys(KINDS).map((kind) => ({ id: `${kind}/redirect`, kind, gate: "redirect" })),
+  ...Object.keys(KINDS).map((kind) => ({ id: `${kind}/redirect`, kind, gate: "redirect", ...(KINDS[kind].short ? { hold: 150000 } : {}) })),
   ...["panel", "spinner", "error401", "home", "notfound", "one-closed", "slow", "locale"].flatMap((gate) => ["supabase-local", "own-cookie"].map((kind) => ({ id: `${kind}/${gate}`, kind, gate }))),
   ...["empty", "cache", "visitor"].flatMap((control) => ["supabase-local", "own-cookie"].map((kind) => ({ id: `control-${control}/${kind}`, kind, gate: "redirect", control }))),
   // A visitor's own state where a page shows a panel, a spinner or /401 in
@@ -109,6 +112,13 @@ export const CELLS = [
   // An app served under a base path (Vite's base: "/app/"): every page,
   // its links and where it sends a visitor are under it (F8)
   ...["supabase-local", "own-cookie"].map((kind) => ({ id: `${kind}/base`, kind, gate: "redirect", base: BASE })),
+  // The same once the person has closed their tabs: nothing makes the
+  // session anew, the copy ends within the minute, and the garden must say
+  // so (its sign-in out) once it has, not go on saying it is in
+  { id: "control-ended/clerk-live", kind: "clerk-live", gate: "redirect", control: "ended", hold: 150000, closed: true },
+  // (clerk-live/redirect, a session that ends in a minute and is made anew by
+  // the person's tab, is held 150 s after it is taken, then the garden's copy
+  // opens a page: hold)
   { id: "control-visitor/own-cookie-base", kind: "own-cookie", gate: "redirect", control: "visitor", base: BASE },
 ];
 
@@ -196,7 +206,7 @@ function tokenInCookies(cell, jar) {
     const whole = jar["sb-127-auth-token"] ?? Object.keys(jar).filter((n) => /^sb-127-auth-token\.\d+$/.test(n)).sort((a, b) => Number(a.split(".").pop()) - Number(b.split(".").pop())).map((n) => jar[n]).join("");
     try { return JSON.parse(Buffer.from(whole.replace(/^base64-/, ""), "base64url").toString()).access_token ?? null; } catch { return null; }
   }
-  const name = { authjs: "authjs.session-token", "better-auth": "better-auth.session_token", "own-cookie": "sid", "own-cookie-readable": "PHPSESSID", clerk: "__session" }[cell.kind];
+  const name = { authjs: "authjs.session-token", "better-auth": "better-auth.session_token", "own-cookie": "sid", "own-cookie-readable": "PHPSESSID", clerk: "__session", "clerk-live": "__session" }[cell.kind];
   return jar[name] ?? null;
 }
 
@@ -205,7 +215,9 @@ function tokenInCookies(cell, jar) {
 // HttpOnly cookie and a key in storage) in the visitor control
 export async function serveCell(cell) {
   const kind = KINDS[cell.kind], issued = new Set(), spa = kind.mode === "spa";
-  const newToken = () => { const t = kind.token ? kind.token() : jwtLike(); issued.add(t); return t; };
+  const newToken = () => { const t = kind.token ? kind.token() : jwtLike(kind.short ? { exp: Math.floor(Date.now() / 1000) + kind.short } : {}); issued.add(t); return t; };
+  // A token the server made, and where it has an end, not past it
+  const live = (t) => { if (!t || !issued.has(t)) return false; if (!kind.short) return true; try { return JSON.parse(Buffer.from(t.split(".")[1], "base64url").toString()).exp * 1000 > Date.now(); } catch { return false; } };
   // Under a base: a page outside it is Vite's 404, its Home sent to it, and
   // every address the app writes (a link, a form, where it sends the
   // browser) under it. Its API stays at the root
@@ -234,7 +246,13 @@ export async function serveCell(cell) {
     const send = (status, body, headers = {}) => { res.writeHead(status, { "content-type": "text/html; charset=utf-8", ...extra, ...headers }); res.end(body); };
     const json = (status, body) => { res.writeHead(status, { "content-type": "application/json" }); res.end(JSON.stringify(body)); };
     if (path === "/api/login" && req.method === "POST") return json(200, { token: newToken() });
-    if (path === "/api/me") { const t = (req.headers.authorization ?? "").replace(/^Bearer /, ""); return setTimeout(() => (issued.has(t) ? json(200, { email: EMAIL }) : json(401, { error: "not signed in" })), cell.gate === "slow" ? SLOW_MS : 0); }
+    if (path === "/api/me") { const t = (req.headers.authorization ?? "").replace(/^Bearer /, ""); return setTimeout(() => (live(t) ? json(200, { email: EMAIL }) : json(401, { error: "not signed in" })), cell.gate === "slow" ? SLOW_MS : 0); }
+    // The app's own tab asking for the session to be made anew
+    if (path === "/api/refresh" && req.method === "POST") {
+      if (!live(tokenInCookies(cell, cookiesOf(req)))) return json(401, { error: "not signed in" });
+      res.writeHead(200, { "content-type": "application/json", "set-cookie": kind.cookies(newToken()).map((c) => `${c.name}=${encodeURIComponent(c.value)}; Path=/; SameSite=Lax${c.httpOnly ? "; HttpOnly" : ""}`) });
+      return res.end("{}");
+    }
     if (path === "/login" && req.method === "POST") {
       const t = newToken(), next = url.searchParams.get("next") || `${lang}/dashboard`;
       res.writeHead(303, { location: next, "set-cookie": kind.cookies(t).map((c) => `${c.name}=${encodeURIComponent(c.value)}; Path=/; SameSite=Lax${c.httpOnly ? "; HttpOnly" : ""}`) });
@@ -246,9 +264,9 @@ export async function serveCell(cell) {
     if (spa) return send(200, html(TITLES[path], path === "/login" ? loginForm(true) : BEHIND.includes(path) ? SPINNER : openBody(path), visitorId + spaScript(cell)));
     if (path === "/login") return send(200, html("Log in", loginForm(false).replace('action="/login"', `action="${lang}/login${url.search}"`), visitorId));
     if (cell.gate === "slow" && BEHIND.includes(path) && !req.headers["x-slow-done"]) { req.headers["x-slow-done"] = "1"; return setTimeout(() => server.emit("request", req, res), SLOW_MS); }
-    const t = tokenInCookies(cell, cookiesOf(req)), who = t && issued.has(t) ? EMAIL : null;
+    const t = tokenInCookies(cell, cookiesOf(req)), who = live(t) ? EMAIL : null;
     if (!behindOf(cell.gate).includes(path)) return send(200, html(TITLES[path], who && BEHIND.includes(path) ? signedInBody(path, who) : openBody(path), visitorId));
-    if (who) return send(200, html(TITLES[path], signedInBody(path, who), visitorId));
+    if (who) return send(200, html(TITLES[path], signedInBody(path, who), visitorId + (kind.short ? `setInterval(() => fetch("/api/refresh", { method: "POST" }), 15000);` : "")));
     if (cell.gate === "panel") return send(200, html(TITLES[path], PANEL, visitorId));
     if (cell.gate === "spinner") return send(200, html(TITLES[path], SPINNER, `${visitorId}setTimeout(() => location.replace("/login?next=" + encodeURIComponent(${JSON.stringify(path)})), 1500);`));
     if (cell.gate === "error401") { res.writeHead(302, { location: "/401", ...extra }); return res.end(); }
