@@ -78,6 +78,10 @@ test("a saved state looks like a sign-in by an HttpOnly cookie, a name made for 
   assert.equal(looksLikeSession(state([], { "cache:list": "[1,2]", "ui-theme": "dark", "recent": "{\"q\":\"x\"}", "lang": "en" })), false, "another app's cache");
   assert.equal(looksLikeSession(state([["theme", "dark"]], { lang: "en" })), false, "a visitor's own: cookies its script reads, settings");
   assert.equal(looksLikeSession(state([], { "pkce-code-verifier": "abc", "oauth.state": "x" })), false, "a sign-in begun, not done");
+  // A secret under names that say nothing of a session, as Appwrite's client keeps it, or a cookie that says "logged in"
+  assert.equal(looksLikeSession(state([], { cookieFallback: JSON.stringify({ a_session_65f2c1d0a4: "0f3a9c1be47d58a26e0c9b7d41a3f85e" }) })), true, "Appwrite's cookieFallback");
+  assert.equal(looksLikeSession(state([["wordpress_logged_in_5d41402abc", "admin|1767225600|abcdef"]])), true, "a cookie named for being logged in");
+  assert.equal(looksLikeSession(state([], { bearer: "0f3a9c1be47d58a26e0c9b7d41a3f85e" })), true, "a key named bearer");
   assert.equal(looksLikeSession(state([["sid", "abc", true]])), true, "an HttpOnly cookie");
   assert.equal(looksLikeSession(state([], { "sb-app-auth-token": "{}" })), true, "a key named for one");
   assert.equal(looksLikeSession(state([["x", "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.sig"]])), true, "a token's shape");

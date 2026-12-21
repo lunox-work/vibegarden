@@ -52,6 +52,10 @@ export const KINDS = {
   "persisted-store": { mode: "spa", stack: "Vite × a store persisted in localStorage", deps: { zustand: "5" }, local: (t) => ({ "app-storage": JSON.stringify({ state: { user: { id: "u-1", email: EMAIL }, accessToken: t }, version: 0 }) }), token: () => opaque() },
   // A session the app keeps for the tab alone
   "session-storage": { mode: "spa", stack: "Vite × its own token in sessionStorage", deps: {}, session: (t) => ({ auth: JSON.stringify({ token: t }) }) },
+  // Appwrite's client: a secret under a name of its own, in an object it
+  // calls cookieFallback, where a cookie can't be set across sites. Neither
+  // the key nor the value says "session" or holds a JWT
+  appwrite: { mode: "spa", stack: "Vite × Appwrite", deps: { appwrite: "17" }, local: (t) => ({ cookieFallback: JSON.stringify({ a_session_65f2c1d0a4: t }) }), token: () => opaque(32) },
   // Clerk in development: its short session JWT and the client's mark
   clerk: { mode: "ssr", stack: "Next.js × Clerk (development)", deps: { "@clerk/nextjs": "6", next: "15" }, cookies: (t) => [{ name: "__session", value: t, httpOnly: false }, { name: "__client_uat", value: String(Math.floor(Date.now() / 1000)), httpOnly: false }, { name: "__clerk_db_jwt", value: `dvb_${opaque(12)}`, httpOnly: false }] },
 };
@@ -134,6 +138,7 @@ function spaScript(cell) {
   const kind = KINDS[cell.kind];
   const read = kind.idb
     ? `new Promise((done) => { const o = indexedDB.open("firebaseLocalStorageDb", 1); o.onupgradeneeded = () => o.result.createObjectStore("firebaseLocalStorage", { keyPath: "fbase_key" }); o.onerror = () => done(null); o.onsuccess = () => { const db = o.result; const r = db.transaction("firebaseLocalStorage").objectStore("firebaseLocalStorage").get(${JSON.stringify(FIREBASE_KEY)}); r.onsuccess = () => done(r.result?.value?.stsTokenManager?.accessToken ?? null); r.onerror = () => done(null); }; })`
+    : cell.kind === "appwrite" ? 'Promise.resolve(Object.values(JSON.parse(localStorage.getItem("cookieFallback") || "{}"))[0] ?? null)'
     : cell.kind === "own-jwt" ? 'Promise.resolve(localStorage.getItem("token"))'
     : cell.kind === "persisted-store" ? 'Promise.resolve(JSON.parse(localStorage.getItem("app-storage") || "{}").state?.accessToken ?? null)'
     : cell.kind === "session-storage" ? 'Promise.resolve(JSON.parse(sessionStorage.getItem("auth") || "{}").token ?? null)'

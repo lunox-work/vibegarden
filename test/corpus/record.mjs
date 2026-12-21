@@ -78,7 +78,9 @@ export function readGarden(garden, { log = null, file = null, plan = null } = {}
   if (!graph) return { visitor: null, users: [] };
   const guest = [...pictures.values()].filter((p) => p.role === "guest" && p.status !== "sketch");
   const stoppedPaths = new Set(guest.filter((p) => stoppedAtSignin(p)).map((p) => p.path));
-  const visitor = { opened: guest.filter((p) => p.status === "captured" && !p.waiting).length, stopped: stoppedPaths.size, failed: guest.filter((p) => p.status === "failed").length };
+  const visitor = { opened: guest.filter((p) => p.status === "captured" && !p.waiting).length, stopped: stoppedPaths.size, failed: guest.filter((p) => p.status === "failed").length,
+    // Where each page left a visitor (path, status, and where it landed), never what it showed
+    pages: guest.map((p) => ({ path: p.path, status: p.status, ...(p.landed ? { landed: p.landed } : {}), ...(p.waiting ? { waiting: true } : {}) })).sort((a, b) => (a.path < b.path ? -1 : 1)).slice(0, 40) };
   const report = signinReport({ graph, pictures, log, plan });
   const users = report.filter((u) => u.who !== "guest" && u.kind !== "context").map((u) => {
     const role = graph.roles.find((r) => r.name === u.who);

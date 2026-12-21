@@ -63,7 +63,7 @@ export const SESSION_PATHS = ["/api/auth/get-session", "/api/auth/session"];
 // emptied at sign-out ("token": null) holds none. The viewer's scripts can't import, so
 // src/viewer/borrow.js and src/viewer/bubble.js keep copies of these three,
 // which a unit check holds to these (test/signin-words.test.mjs)
-export const SESSION_NAME = /auth|session|token|sign|login|user|account|cred|jwt|sb-|supabase|firebase|clerk|sessid|(?:^|[^a-z])(?:sid|sess)(?:[^a-z]|$)/i;
+export const SESSION_NAME = /auth|session|token|sign|login|user|account|cred|jwt|sb-|supabase|firebase|clerk|sessid|logged[-_]?in|cookiefallback|bearer|(?:^|[^a-z])(?:sid|sess)(?:[^a-z]|$)/i;
 export const NOT_SESSION = /verifier|nonce|(?:^|[-_.])state$/i;
 export const SESSION_VALUE = /(?:^|[^\w-])ey[\w-]{8,}\.[\w-]{8,}\.|\\?"(?:(?:access|refresh|id|auth|session|bearer)_?)?(?:token|jwt)\\?"\s*:\s*\\?"[^"\\]{16,}/i;
 export const sessionNamed = (name, value = "") => !NOT_SESSION.test(name) && (SESSION_NAME.test(name) || SESSION_VALUE.test(value));

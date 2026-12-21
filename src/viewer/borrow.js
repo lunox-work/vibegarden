@@ -115,7 +115,7 @@ async function borrowDbs() {
 // A PKCE verifier, an OAuth state or nonce is written before a sign-in
 // is done, so it isn't one. The three are copies of src/signin-words.mjs's,
 // held to them by a unit check: change them there too
-const SESSION_NAME = /auth|session|token|sign|login|user|account|cred|jwt|sb-|supabase|firebase|clerk|sessid|(?:^|[^a-z])(?:sid|sess)(?:[^a-z]|$)/i;
+const SESSION_NAME = /auth|session|token|sign|login|user|account|cred|jwt|sb-|supabase|firebase|clerk|sessid|logged[-_]?in|cookiefallback|bearer|(?:^|[^a-z])(?:sid|sess)(?:[^a-z]|$)/i;
 const NOT_SESSION = /verifier|nonce|(?:^|[-_.])state$/i;
 const SESSION_VALUE = /(?:^|[^\w-])ey[\w-]{8,}\.[\w-]{8,}\.|\\?"(?:(?:access|refresh|id|auth|session|bearer)_?)?(?:token|jwt)\\?"\s*:\s*\\?"[^"\\]{16,}/i;
 const sessionNamed = (name, value = "") => !NOT_SESSION.test(name) && (SESSION_NAME.test(name) || SESSION_VALUE.test(value));
