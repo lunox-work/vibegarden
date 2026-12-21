@@ -76,11 +76,16 @@ function noteLine(node) {
 // a sign-in, a demo login shown for it didn't open it, its sign-in doesn't
 // get in there, or the app sent the browser to sign in. Never one a demo
 // login opened (its sketch is its picture for now), nor a page with no
-// address a demo login has nothing to open by. Its frame wears the padlock
+// address a demo login has nothing to open by, nor a page a visitor opens.
+// Its frame wears the padlock
 // (wallMark, tape.js) and the footer counts its journey's (renderHeadline)
 const SIGNIN_STOP = /^Went to \/(?:.*\/)?(?:log-?in|sign-?in|auth)\b/i;
+// A signed-in user's page a visitor opens isn't behind a sign-in, however
+// its journey stands
+const visitorOpens = (path) => pagesOf(graph, "guest").some((g) => g.path === path && g.status === "observed");
 function walledOff(n) {
   if (!n || n.status === "observed" || n.removed || sketchOf(n)) return false;
+  if (n.role !== "guest" && visitorOpens(n.path)) return false;
   if (taped(n.role) || n.broken?.why === "signin" || n.reason === "Sign-in gate" || SIGNIN_STOP.test(n.reason ?? "")) return true;
   return graph.roles.find((r) => r.name === n.role)?.signin === "demo" && (!n.path.includes(":") || !!n.reason);
 }

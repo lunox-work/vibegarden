@@ -276,7 +276,7 @@ select,input{border:1px solid var(--line);background:var(--field);padding:7px 10
    under the pointer lifts the shackle, and a sign-in waiting holds it open */
 :root{--shackle:#7f877e}
 :root[data-theme=night]{--shackle:#a3ab9f}
-.wall-mark{position:relative;display:grid;place-items:center;width:136px;height:60px;margin:0 0 2px;pointer-events:none}
+.wall-mark{position:relative;display:grid;place-items:center;width:136px;height:60px;margin:0 0 8px;pointer-events:none}
 .wall-band{position:absolute;left:0;right:0;top:50%;height:9px;margin-top:7px;border-radius:2px;background:repeating-linear-gradient(-48deg,var(--tape) 0 8px,color-mix(in srgb,var(--tape) 45%,var(--tape-ink)) 8px 11px);opacity:.8;rotate:-3deg;transform-origin:0 50%;box-shadow:0 1px 0 color-mix(in srgb,var(--tape-ink) 16%,transparent);animation:wall-band .5s var(--ease-out) both}
 .wall-mark svg{position:relative;display:block;overflow:visible;filter:drop-shadow(0 6px 7px color-mix(in srgb,var(--shade) 20%,transparent));animation:wall-in .46s var(--ease-out) .08s both}
 .wall-shackle{transform-box:fill-box;transform-origin:100% 100%;transition:translate .28s var(--ease-out),rotate .28s var(--ease-out);animation:wall-shut .6s cubic-bezier(.34,1.56,.64,1) .3s both}
@@ -298,8 +298,10 @@ select,input{border:1px solid var(--line);background:var(--field);padding:7px 10
 .noshot .wall-tried{max-width:40ch;color:var(--muted)}
 .tape-ask .tape-preview{max-width:30ch;color:var(--ink-2)}
 .mend-preview{color:var(--ink-2)}
-/* The footer's count of them: a press opens the first */
-.line .wall-count{display:inline-flex;align-items:center;gap:7px;padding:0;border:0;background:none;font:inherit;color:var(--amber-ink);cursor:pointer;text-decoration:underline dotted color-mix(in srgb,var(--tape) 75%,transparent);text-underline-offset:4px;transition:color .15s ease}
+/* The count of them beside the footer's line: a press opens the first */
+.summary .wall-line{flex:none}
+.summary:has(#wallLine:not([hidden])){max-width:none}
+.line .wall-count{white-space:nowrap;display:inline-flex;align-items:center;gap:7px;padding:0;border:0;background:none;font:inherit;color:var(--amber-ink);cursor:pointer;text-decoration:underline dotted color-mix(in srgb,var(--tape) 75%,transparent);text-underline-offset:4px;transition:color .15s ease}
 .line .wall-count svg{flex:none;translate:0 -1px}
 .line .wall-count:is(:hover,:focus-visible){color:var(--ink)}
 @media(prefers-reduced-motion:reduce){.wall-band,.wall-mark svg,.wall-shackle{animation:none!important;transition:none!important}}
