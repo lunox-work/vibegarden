@@ -2,6 +2,10 @@
 
 What changed in each release of the [`vibegarden`](https://www.npmjs.com/package/vibegarden) package, newest first. Dates are when the version reached npm. A release is a version bump merged to `main` ([how](docs/development.md#release)).
 
+## Unreleased
+
+- Reads apps' code with TypeScript 6.0, the last version with the JavaScript compiler API the scan uses.
+
 ## 0.6.10 (2026-12-21)
 
 - A change is no longer missed where an old version's dev server is slow to see the files it was switched to, as in Lovable: it is started again, and never pictured as the version before.
