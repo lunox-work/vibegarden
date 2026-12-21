@@ -10,6 +10,7 @@ import { STARTS_DATABASE, withoutDatabase } from "./corpus/database.mjs";
 import { listPath, listProblems, pick } from "./corpus/list.mjs";
 import { announced, devCommand, fromOf, runsTs, startLine } from "./corpus/open.mjs";
 import { libraryOf, rowOf } from "./corpus/read.mjs";
+import { normal, readRecording, strippedRecording } from "./corpus/recording.mjs";
 import { STOPPED_REASON, appOutcome, runFailures, userOutcome, userReason } from "./corpus/record.mjs";
 import { isReason, reasonFor } from "../src/signin-reasons.mjs";
 import { compare, reasonKind, reportText, summarise } from "./corpus/report.mjs";
@@ -363,4 +364,35 @@ test("the Supabase stand-in renews as Supabase does: in the same session, each r
   assert.equal(reused.body.error_code, "refresh_token_already_used");
   assert.equal((await post("/auth/v1/token?grant_type=refresh_token", { refresh_token: second.refresh_token })).status, 400, "and the whole session ended with it");
   assert.equal(await user(second.access_token), 403);
+});
+
+// The recording measurement (test/corpus/recording.mjs): what a recording
+// carries, what it repeats, and the recording with no refresh token
+const entryOf = (method, url, { headers = [], body = "", reply = "{}", status = 200, setCookie = null } = {}) => ({ request: { method, url, headers, cookies: [], postData: body ? { text: body } : undefined }, response: { status, headers: setCookie ? [{ name: "Set-Cookie", value: setCookie }] : [], cookies: [], content: { text: reply } } });
+const recording = (...entries) => ({ log: { version: "1.2", entries } });
+test("a recording's addresses put what changes as a word, and its token fields are named, never held", () => {
+  assert.equal(normal("/rest/v1/orders/123/items/0f8fad5b-d9cb-469f-a165-8dd3c1d3a1b7"), "/rest/v1/orders/{id}/items/{id}");
+  assert.equal(normal("/auth/v1/user"), "/auth/v1/user");
+  const read = readRecording(recording(
+    entryOf("POST", "https://x.supabase.co/auth/v1/token?grant_type=password", { reply: JSON.stringify({ access_token: "a", refresh_token: "r", user: { id: "u" } }) }),
+    entryOf("GET", "https://x.supabase.co/rest/v1/items?select=*", { headers: [{ name: "Authorization", value: "Bearer secret" }], reply: "[1]" }),
+    entryOf("GET", "https://x.supabase.co/rest/v1/items?select=id", { headers: [{ name: "Authorization", value: "Bearer secret" }], reply: "[2]" }),
+  ));
+  assert.deepEqual(read.carry.find((c) => c.method === "POST").where, ["response body access_token", "response body refresh_token"]);
+  assert.deepEqual(read.carry.find((c) => c.method === "GET").where, ["request header authorization"]);
+  assert.equal(JSON.stringify(read).includes("secret"), false, "no value is kept");
+  assert.deepEqual(read.repeatsDiffering.map((r) => r.key), ["GET x.supabase.co/rest/v1/items"], "the same address asked twice with different answers");
+  assert.deepEqual(read.queryVariants.map((q) => [q.key, q.queries]), [["GET x.supabase.co/rest/v1/items", 2]]);
+});
+test("the recording with no refresh token drops renewals, blanks refresh fields, and takes the access token off requests", () => {
+  const { har, done } = strippedRecording(recording(
+    entryOf("POST", "https://x.supabase.co/auth/v1/token?grant_type=refresh_token", { body: '{"refresh_token":"r"}' }),
+    entryOf("POST", "https://x.supabase.co/auth/v1/token?grant_type=password", { reply: JSON.stringify({ access_token: "a", refresh_token: "r" }), setCookie: "sb-x-auth-token=abc; Path=/" }),
+    entryOf("GET", "https://x.supabase.co/rest/v1/items", { headers: [{ name: "Authorization", value: "Bearer secret" }, { name: "Accept", value: "*/*" }] }),
+  ));
+  assert.deepEqual(done, { renewals: 1, fields: 1, cookies: 1, headers: 1 });
+  assert.equal(har.log.entries.length, 2);
+  assert.deepEqual(JSON.parse(har.log.entries[0].response.content.text), { access_token: "a", refresh_token: "" });
+  assert.deepEqual(har.log.entries[0].response.headers, []);
+  assert.deepEqual(har.log.entries[1].request.headers.map((h) => h.name), ["Accept"]);
 });
