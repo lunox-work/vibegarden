@@ -81,6 +81,8 @@ function leafStart(n, now, had) {
     if (had) return { ...had, grow: growStart, loadT0: null, lead: false };
     for (const was of leafState.values()) if (was.path === path) return { ...was, grow: growStart, loadT0: null, lead: false };
   }
+  // Arriving by a link or a refresh, a tree stands in leaf at once
+  if (arriving && growStart === -Infinity) return { g: leafTarget(n, now), o: 0, grow: growStart, loadT0: null, path, lead: false };
   return { g: 0, o: 0, grow: growStart, loadT0: null, path, lead: fresh };
 }
 

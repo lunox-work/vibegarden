@@ -64,7 +64,7 @@ test("signed out, by what the browser sends: a cookie of the copy's gone, with n
 // A take on a garden whose first signed-in user wants a sign-in. opens: the
 // check, given the state and the pages. Its roles follow what is saved, as
 // the garden's do (signedIn)
-async function hearing(t, { opens = async () => true, app = "http://127.0.0.1:3000", settleMs = 20 } = {}) {
+async function hearing(t, { opens = async () => true, app = "http://127.0.0.1:3000", settleMs = 20, fronts = false } = {}) {
   const dir = await tempFolder(t, "heard"), was = process.env.VIBEGARDEN_SESSIONS;
   process.env.VIBEGARDEN_SESSIONS = join(dir, "sessions");
   t.after(() => { if (was === undefined) delete process.env.VIBEGARDEN_SESSIONS; else process.env.VIBEGARDEN_SESSIONS = was; });
@@ -75,7 +75,7 @@ async function hearing(t, { opens = async () => true, app = "http://127.0.0.1:30
     borrowAim: (who) => (!who || who === "member" ? { who: "member", paths: ["/dashboard"] } : null),
     signedIn: async () => { const saved = (await savedRoles(repo)).find((r) => r.name === "member"); Object.assign(roles[1], saved?.borrowed ? { signin: "ok", borrowed: true } : { signin: "none", borrowed: undefined }); },
   };
-  const take = createTake({ repo, garden, log, settleMs, opens: async (state, hrefs) => { checked.push(state); return opens(state, hrefs); } });
+  const take = createTake({ repo, garden, log, settleMs, fronts, opens: async (state, hrefs) => { checked.push(state); return opens(state, hrefs); } });
   const hear = async (cookie, { site = "same-origin", origin = app } = {}) => { await take.heard({ cookie, site, origin }); await new Promise((done) => setTimeout(done, settleMs + 20)); await take.hearing; };
   const offer = (cookie, body = {}, site = "same-origin") => take.respond({ method: "POST", action: "take", origin: app, header: (name) => ({ [TAKE_HEADER]: take.token, "content-type": "application/json", cookie, "sec-fetch-site": site })[name], text: JSON.stringify({ storage: {}, seen: [], ...body }) });
   return { take, hear, offer, checked, roles, repo, log, member: () => roles[1] };
@@ -183,4 +183,21 @@ test("taking off, the person's say and a busy check hold for what is heard too",
   await first;
   await busy.hear("two_session=2");
   assert.equal(busy.checked.length, 2, "the one heard while busy is judged on the next request");
+});
+
+// The garden as a proxy in front of the app (startProxy): the person's browser
+// is on the proxy's own origin, not the app's
+test("in front of the app, an HttpOnly session heard on the proxy's own origin is taken; beside it, on a port of its own, it is not", async (t) => {
+  const proxy = "http://localhost:4100";
+  const beside = await hearing(t);
+  await beside.hear("acme_session=Fe26.2**one", { origin: proxy });
+  assert.equal(beside.member().borrowed, undefined, "beside the app: another origin's, not heard");
+  const front = await hearing(t, { fronts: true });
+  await front.hear("acme_session=Fe26.2**one", { origin: proxy });
+  assert.equal(front.member().borrowed, true, "in front: taken");
+  const n = front.checked.length;
+  await front.hear("acme_session=Fe26.2**two", { origin: proxy });
+  assert.equal(front.checked.length, n + 1, "and its renewal, made anew by the app, is taken again");
+  await front.hear("acme_session=Fe26.2**three", { origin: proxy, site: "cross-site" });
+  assert.equal(front.checked.length, n + 1, "a page on another site is still not heard");
 });

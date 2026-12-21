@@ -164,6 +164,15 @@ export function copyEnds(state) {
   const pieces = new Map();
   for (const c of state?.cookies ?? []) {
     const supabase = SUPABASE_COOKIE.exec(c.name);
+    // Clerk's session: a JWT of a minute, made anew by its script in the
+    // person's tab. Due at its end, not 90 s before it (DUE_MS would make
+    // every copy of it due the moment it is taken): pushed later by DUE_MS,
+    // which due and ranOutAt take off again
+    // A session a server keeps behind a cookie it can't be read through (Auth.js's
+    // encrypted JWT, Better Auth's signed token): the cookie's own end, which
+    // is the session's, as its library sets it (maxAge) and renews it
+    if (!supabase && SERVER_SESSION.test(c.name)) { if (c.expires > 0) ends.push(c.expires * 1000); continue; }
+    if (!supabase && CLERK_SESSION.test(c.name)) { const exp = jwtEnd(c.value); if (exp) ends.push(exp + DUE_MS); continue; }
     if (!supabase) { lookText(c.value); continue; }
     if (!pieces.has(supabase[1])) pieces.set(supabase[1], []);
     pieces.get(supabase[1]).push(c);
@@ -214,6 +223,9 @@ export function sameSession(a, b) {
   const mine = holders(a), theirs = holders(b);
   return mine.some((x) => theirs.some((y) => x.sub === y.sub && (!x.sid || !y.sid || x.sid === y.sid)));
 }
+// Auth.js's (v4 and v5, chunked, __Secure- and __Host- prefixed) and Better Auth's
+const SERVER_SESSION = /^(?:__(?:Secure|Host)-)?(?:authjs|next-auth)\.session-token(?:\.\d+)?$|^(?:__(?:Secure|Host)-)?better-auth\.session_token$/;
+const CLERK_SESSION = /^__session(?:_[\w-]+)?$/;
 // A JWT's exp, in ms, or null
 function jwtEnd(token) {
   try { const exp = JSON.parse(Buffer.from(String(token).split(".")[1], "base64url").toString()).exp; return typeof exp === "number" ? exp * 1000 : null; } catch { return null; }

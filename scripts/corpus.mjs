@@ -14,6 +14,9 @@
 //                                    (Supabase, Firebase's emulator, Auth.js and
 //                                    Better Auth on a local database, a mailbox
 //                                    for links); takes --cell and --reason too
+//        [--recording]               in place of its six tries, whether the signed-in page
+//                                    opens from a recording of its own responses, with
+//                                    no live backend (test/corpus/recording.mjs)
 //        [--hold 3h]                 in place of its six tries, one sign-in held
 //                                    that long (test/corpus/hold.mjs): tokens that
 //                                    run out every few minutes, the person's page
@@ -50,6 +53,7 @@ import { compare, reasonOf, reportText, summarise } from "../test/corpus/report.
 import { cellArg, checkScore, readScore, writeScore } from "../test/corpus/score.mjs";
 import { signinApp, standInFor } from "../test/corpus/signin.mjs";
 import { holdApp, parseDuration } from "../test/corpus/hold.mjs";
+import { recordingApp } from "../test/corpus/recording.mjs";
 
 const HERE = fileURLToPath(new URL("..", import.meta.url));
 const ROOT = resolve(process.env.VIBEGARDEN_CORPUS_OUT ?? join(HERE, "out", "corpus"));
@@ -245,7 +249,7 @@ async function installAndOpen(entry, { first, t, record, dir, appDir, relaxed, h
         const sent = { writes: written.length, written: written.slice(0, 20), demoToken: heard.filter((h) => h.demo).length, elsewhere: [...view.elsewhere].sort() };
         // The garden's own words about what it tried and what stopped it
         const notes = (last.log ?? []).filter((l) => l.level !== "info" || /demo login|copy|stand-in|sign-in/i.test(l.text)).slice(-12).map((l) => `${l.level}: ${l.text}`.slice(0, 300));
-        return { ...state, controls, sent, tries, ...(tier2?.hold ? { hold: tier2.hold } : {}), notes, stopped: served?.stopped?.() ?? null };
+        return { ...state, controls, sent, tries, ...(tier2?.hold ? { hold: tier2.hold } : {}), ...(tier2?.recording ? { recording: tier2.recording } : {}), notes, stopped: served?.stopped?.() ?? null };
       },
     });
     Object.assign(record, got.more);
@@ -292,7 +296,7 @@ async function runTier(tier) {
     const browser = sharedBrowser();
     try {
       await pool(apps, Number(opt("--jobs", "2")), async (entry) => {
-        const record = await openOne(entry, { browser, deadlineMs: Number(opt("--deadline", tier === 2 ? "300" : "180")) * 1000, all: flag("--all") || ids.length > 0 || !!cells || !!reasonWanted, tier, signin: tier === 2 ? (holdMs ? (args) => holdApp({ ...args, holdMs, say: (text) => say(`${entry.id}: ${text}`) }) : signinApp) : null, init: !flag("--no-init") });
+        const record = await openOne(entry, { browser, deadlineMs: Number(opt("--deadline", tier === 2 ? "300" : "180")) * 1000, all: flag("--all") || ids.length > 0 || !!cells || !!reasonWanted, tier, signin: tier === 2 ? (holdMs ? (args) => holdApp({ ...args, holdMs, say: (text) => say(`${entry.id}: ${text}`) }) : flag("--recording") ? recordingApp : signinApp) : null, init: !flag("--no-init") });
         if (!record) return;
         await keep(run, record);
         if (flag("--lean")) await dropPackages(entry.id);

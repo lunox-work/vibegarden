@@ -33,6 +33,7 @@ process.env.VIBEGARDEN_SESSIONS = sessions;
 // Sketches (a demo login) aside: the matrix measures this browser's sign-in
 process.env.VIBEGARDEN_SKETCH = "0";
 const { startProxy } = await import(pathToFileURL(join(src, "src/host/proxy.mjs")).href);
+const { savedState } = await import(pathToFileURL(join(src, "src/signin.mjs")).href);
 const { chromium } = await import(pathToFileURL(join(src, "node_modules/playwright/index.mjs")).href);
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 
@@ -54,6 +55,8 @@ async function grow({ root, out, origin, page = null, cell }) {
     if (page) {
       page.on("response", async (r) => { if (!r.url().includes("/vibegarden/signin/take")) return; lastTake = Date.now(); answers.push(await r.json().catch(() => ({ status: r.status() }))); });
       await personSignsIn(page, cell, proxy.address);
+      // The app's own tab, open beside the garden, where a session is made anew
+      if (KINDS[cell.kind].short) { const tab = await page.context().newPage(); await tab.goto(`${proxy.address}/dashboard`); }
       await page.goto(`${proxy.address}/vibegarden/`);
     }
     const behind = behindOf(cell.gate), started = Date.now();
@@ -68,6 +71,18 @@ async function grow({ root, out, origin, page = null, cell }) {
       if (guestDone && (answers.length || !page) && Date.now() - lastTake > 20000 && Date.now() - started > 45000 && member?.signin !== "ok") break;
       if (Date.now() - started > CELL_MS) break;
     }
+    // Held: the person's tab stays open while the copy ages, then a browser of
+    // its own opens a page with the copy the garden keeps now
+    let held = null;
+    if (cell.hold && page) {
+      if (cell.closed) for (const open of page.context().pages()) await open.close().catch(() => {});
+      await sleep(cell.hold);
+      const now = memberOf(garden), kept = await savedState(root, now?.name ?? "member");
+      let ok = false;
+      if (kept) { const c = await page.context().browser().newContext({ storageState: kept }); const p = await c.newPage(); await p.goto(`${origin}/dashboard`, { waitUntil: "domcontentloaded" }).catch(() => {}); ok = await p.getByText(WELCOME).first().waitFor({ timeout: 8000 }).then(() => true, () => false); await c.close(); }
+      const dated = (kept?.cookies ?? []).filter((x) => x.expires > 0).map((x) => x.expires * 1000), jwt = (kept?.cookies ?? []).find((x) => x.name === "__session")?.value?.split(".")[1];
+      held = { signin: now?.signin ?? null, copyOpens: ok, ends: dated.length ? Math.min(...dated) - Date.now() : jwt ? JSON.parse(Buffer.from(jwt, "base64url").toString()).exp * 1000 - Date.now() : null };
+    }
     const member = memberOf(garden), mine = picturesOf(garden, member?.name);
     const opened = mine.filter((p) => behind.includes(p.path) && openedOf(p) && welcomed(p)).map((p) => p.path).sort();
     // Counted in, but showing what a visitor is shown
@@ -75,7 +90,7 @@ async function grow({ root, out, origin, page = null, cell }) {
     let log = [];
     try { log = (await readFile(join(out, "signin", "log.jsonl"), "utf8")).trim().split("\n").filter(Boolean).slice(before).map((l) => JSON.parse(l)); } catch {}
     const visitor = picturesOf(garden, "guest").filter((p) => behind.includes(p.path) || p.path === "/401").map((p) => `${p.path} ${p.status}${p.landed ? ` to ${p.landed}` : ""}${p.waiting ? " waiting" : ""}`).sort();
-    return { visitor, member: member?.name ?? null, signin: member?.signin ?? null, borrowed: !!member?.borrowed, opened, falseIn, answers, log: log.filter((l) => l.way === "browser" || l.way === "saved").map((l) => `${l.way} ${l.state} ${l.outcome}: ${l.why ?? ""}${l.pages?.length ? ` [${l.pages.map((p) => `${p.path}: ${p.why ?? "opened"}`).join("; ")}]` : ""}`.slice(0, 400)) };
+    return { held, visitor, member: member?.name ?? null, signin: member?.signin ?? null, borrowed: !!member?.borrowed, opened, falseIn, answers, log: log.filter((l) => l.way === "browser" || l.way === "saved").map((l) => `${l.way} ${l.state} ${l.outcome}: ${l.why ?? ""}${l.pages?.length ? ` [${l.pages.map((p) => `${p.path}: ${p.why ?? "opened"}`).join("; ")}]` : ""}`.slice(0, 400)) };
   } finally { await proxy.close().catch(() => {}); }
 }
 
@@ -94,7 +109,7 @@ async function runCell(cell, browser) {
     // judged afresh (A4) and its pages taken again
     const taken = first.borrowed && first.signin === "ok";
     const again = taken ? await grow({ root, out, origin: app.origin, cell }) : null;
-    return { id: cell.id, kind: cell.kind, gate: cell.gate, control: cell.control ?? null, taken, opened: first.opened, falseIn: [...first.falseIn, ...(again?.falseIn ?? [])], visitor: first.visitor, signin: first.signin, kept: again ? again.borrowed && again.signin === "ok" && again.opened.length > 0 : null, keptOpened: again?.opened ?? null, answers: first.answers.map((a) => (a.took ? "took" : a.busy ? "busy" : a.retry ? "late" : a.off ? "off" : a.signedOut ? "signed out" : `no${a.status ? ` ${a.status}` : ""}`)), log: [...first.log, ...(again?.log ?? []).map((l) => `again ${l}`)], seconds: Math.round((Date.now() - began) / 1000) };
+    return { id: cell.id, kind: cell.kind, gate: cell.gate, control: cell.control ?? null, held: first.held, taken, opened: first.opened, falseIn: [...first.falseIn, ...(again?.falseIn ?? [])], visitor: first.visitor, signin: first.signin, kept: again ? again.borrowed && again.signin === "ok" && again.opened.length > 0 : null, keptOpened: again?.opened ?? null, answers: first.answers.map((a) => (a.took ? "took" : a.busy ? "busy" : a.retry ? "late" : a.off ? "off" : a.signedOut ? "signed out" : `no${a.status ? ` ${a.status}` : ""}`)), log: [...first.log, ...(again?.log ?? []).map((l) => `again ${l}`)], seconds: Math.round((Date.now() - began) / 1000) };
   } catch (error) {
     return { id: cell.id, kind: cell.kind, gate: cell.gate, control: cell.control ?? null, error: String(error?.message ?? error).split("\n")[0], seconds: Math.round((Date.now() - began) / 1000) };
   } finally {
@@ -107,7 +122,7 @@ async function runCell(cell, browser) {
 
 // A cell's word: in (taken, no false page), refused (a control refused, as
 // it must be), FALSE IN, or out
-export const verdict = (r) => (r.error ? `error: ${r.error}` : r.falseIn?.length || (r.control && r.taken) ? "FALSE IN" : r.control ? "refused" : r.taken && r.opened.length ? "in" : "out");
+export const verdict = (r) => (r.error ? `error: ${r.error}` : r.falseIn?.length || (r.control && r.taken) ? "FALSE IN" : r.control ? "refused" : r.taken && r.opened.length && (!r.held || r.held.copyOpens) ? "in" : "out");
 
 const browser = await chromium.launch();
 const results = [];
@@ -116,7 +131,7 @@ await Promise.all(Array.from({ length: Math.max(1, atOnce) }, async () => {
   for (let cell = queue.shift(); cell; cell = queue.shift()) {
     const r = await runCell(cell, browser);
     results.push(r);
-    console.log(`${verdict(r).padEnd(8)} ${r.id.padEnd(36)} opened ${r.opened?.join(" ") || "-"}; kept ${r.kept ?? "-"}; ${r.seconds} s; ${r.answers?.join(", ") ?? ""}${verdict(r) === "in" || verdict(r) === "refused" ? "" : `\n         member ${r.signin}; visitor ${r.visitor?.join(", ")}`}${r.log?.length ? `\n         ${r.log.join("\n         ")}` : ""}`);
+    console.log(`${verdict(r).padEnd(8)} ${r.id.padEnd(36)} opened ${r.opened?.join(" ") || "-"}; kept ${r.kept ?? "-"}; ${r.seconds} s; ${r.held ? `after the hold: sign-in ${r.held.signin}, the copy ${r.held.copyOpens ? "opens" : "does not open"} a page (its session ends in ${Math.round((r.held.ends ?? 0) / 1000)} s); ` : ""}${r.answers?.join(", ") ?? ""}${verdict(r) === "in" || verdict(r) === "refused" ? "" : `\n         member ${r.signin}; visitor ${r.visitor?.join(", ")}`}${r.log?.length ? `\n         ${r.log.join("\n         ")}` : ""}`);
   }
 }));
 await browser.close();

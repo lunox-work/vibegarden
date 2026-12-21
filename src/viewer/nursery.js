@@ -24,7 +24,7 @@
 let bedFx = null;
 // The stone under the pointer or the keyboard: its group's key
 let bedHot = null;
-const BED_MOVE_MS = reduceMotion ? 0 : 1300;
+const BED_MOVE_MS = reduceMotion ? 0 : 880;
 const bedLabel = (o) => `${o.name}: ${plural(o.pages, "helper page")}: each page is a button`;
 const bedWords = (g) => `${g.name} · ${plural(g.pages, "page")}`;
 

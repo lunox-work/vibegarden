@@ -9,7 +9,7 @@
 // as in the new, so the first and last frames are exactly the two trees.
 // A snapshot that lands while a move is under way starts the next move from
 // the frame on screen, as fast as that one was going (easeFrom, camera.js)
-const RESHAPE_MS = reduceMotion ? 0 : 820;
+const RESHAPE_MS = reduceMotion ? 0 : 560;
 let reshapeFx = null;
 
 // A move of journey `name` from tree `from` to tree `to`, starting now:

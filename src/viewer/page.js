@@ -169,7 +169,14 @@ for (const b of $("sizes").querySelectorAll("button")) b.onclick = () => {
   const names = Object.keys(SIZES), same = screenSize === b.dataset.size;
   if (same && narrow()) return;
   screenSize = same ? names[(names.indexOf(screenSize) + 1) % names.length] : b.dataset.size;
-  renderSnapshot();
+  // The live app's frame grows or narrows to the size; a picture of the page
+  // cross-fades to the one at that size
+  const wrap = liveFrame.wrap;
+  wrap?.classList.add("resizing");
+  clearTimeout(wrap?.resizing);
+  if (wrap) wrap.resizing = setTimeout(() => wrap.classList.remove("resizing"), 600);
+  markSizes(replay.steps[replay.i]);
+  if (wrap?.isConnected) renderSnapshot(); else morph(renderSnapshot);
   if (same) $("sizes").querySelector(`[data-size="${screenSize}"]`)?.focus();
 };
 // Ask an agent for the open page, where agents are on (agent-actions.js)

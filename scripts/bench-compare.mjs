@@ -17,6 +17,24 @@
 // here, must be the same as there: a shorter wait that makes a copy differ
 // from run to run would show changes that aren't there
 //
+// --by day: the newest --n days, each as one change (first state to last)
+//
+// --before <date>: with --days, only days up to that date (2025-03-08)
+// --days <k>: the commits of the newest k days with a Visitor page, with --n large
+//
+// --net tally|record|replay [--net-file <file>]: arm A (docs/runs/2026-12-21-recorded-network.md).
+// tally counts every page's data requests and leaves them be; record opens each
+// Visitor page of the app as it is now (its dev server on a port of its own),
+// keeps what its data requests were answered with in the file, and ends; replay
+// answers every version's data requests from that file and fails what it holds
+// no answer for, then prints what was asked, matched and not
+//
+// --waits still=<ms>,idle=<ms>,bars=1: shorter waits before a copy, and a bar fixed along the top taken out of it
+//
+// --stand-in <k> (with --by day, --ahead): a day with a page that showed an error or a blank is tried with up to k older ends
+//
+// --later (with --ahead): then compare the pages a change left to be opened
+//
 // --ahead: the newest --n changes with a page are compared beforehand, as a
 // garden that takes pictures compares them (prefetch), from an empty folder.
 // It prints when each change was settled and when each showed something, the
@@ -30,6 +48,11 @@ import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { basename, join, resolve } from "node:path";
 import { options } from "./args.mjs";
 import { buildChanges } from "../src/changes.mjs";
+import { spawn } from "node:child_process";
+import { launchBrowser } from "../src/browser.mjs";
+import { capture, net, versionAt, waits } from "../src/change-capture.mjs";
+import { createTape } from "./net-tape.mjs";
+import { dayEntries, dayOf } from "../src/change-days.mjs";
 import { buildGraph } from "../src/graph.mjs";
 import { pagesOf } from "../src/pages.mjs";
 import { scanRepository } from "../src/scan.mjs";
@@ -51,9 +74,39 @@ const scan = await scanRepository(app);
 const graph = buildGraph({ repoName: basename(app), scan });
 const pages = new Set(pagesOf(graph, "guest").filter((x) => !/[:*[\]]/.test(x.path)).map((x) => x.path));
 const { changes } = await buildChanges({ app, scan, dir: join(out, "changes") });
-const picked = changes.filter((c) => c.recipe?.commit && Object.keys(c.byPage ?? {}).some((p) => pages.has(p))).slice(0, n);
+// --by day: each day's commits are one change (src/change-days.mjs)
+const day = opt("--by") === "day";
+// --days <k>: only the commits of the newest k days that have a Visitor page,
+// whichever the grain, so a per-change and a per-day run cover the same code
+const until = opt("--before") ?? "9999";
+const hasPage = (c) => dayOf(c.at) <= until && c.recipe?.commit && Object.keys(c.byPage ?? {}).some((p) => pages.has(p));
+const keptDays = opt("--days") ? new Set([...new Set(changes.filter(hasPage).map((c) => dayOf(c.at)))].slice(0, Number(opt("--days")))) : null;
+const within = keptDays ? changes.filter((c) => c.kind === "commit" && keptDays.has(dayOf(c.at))) : changes;
+const asked = day ? dayEntries(within) : within;
+const picked = asked.filter((c) => c.recipe?.commit && Object.keys(c.byPage ?? {}).some((p) => pages.has(p))).slice(0, n);
 console.log(`read in ${secs(performance.now() - t0)}: ${pages.size} visitor pages, ${changes.length} changes, ${picked.length} picked`);
 
+// --waits still=150,idle=250,bars=1: shorter waits before a copy (src/change-capture.mjs waits)
+for (const pair of (opt("--waits") ?? "").split(",").filter(Boolean)) { const [k, v] = pair.split("="); waits[k] = k === "bars" ? v === "1" : Number(v); }
+const mode = opt("--net"), netFile = resolve(opt("--net-file", join("out", "bench", "net.json")));
+if (mode === "record") {
+  const tape = createTape("record", netFile), port = 5299, url = new URL(`http://127.0.0.1:${port}`);
+  const server = spawn("node", [join(app, "node_modules", "vite", "bin", "vite.js"), "--port", String(port), "--strictPort", "--host", "127.0.0.1"], { cwd: app, stdio: "ignore" });
+  for (let i = 0; i < 120; i++) { if (await fetch(url).then(() => true, () => false)) break; await new Promise((r) => setTimeout(r, 500)); }
+  const browser = await launchBrowser({ installs: false });
+  net.tape = tape;
+  const wanted = [...pages].sort();
+  for (const address of wanted) {
+    const side = await capture(browser, versionAt(url, app), { address, at: "2026-12-01T12:00:00.000Z", role: "guest", journeys: ["guest"] });
+    console.log(`recorded ${address}: ${side.reason ?? "ok"}${side.partial ? " (partial)" : ""}`);
+  }
+  await tape.save();
+  console.log(JSON.stringify(tape.summary()));
+  await browser.close(); server.kill();
+  process.exit(0);
+}
+const tape = mode ? createTape(mode, netFile) : null;
+if (tape) { if (mode === "replay") await tape.load(); net.tape = tape; }
 const log = createWorkLog();
 // Versions opened: rows the visual history names "version <rev>"
 let versions = 0;
@@ -61,7 +114,7 @@ const opened = [], began = Date.now();
 const counted = (row) => (label, opts) => { if (/^version /.test(label)) { versions++; opened.push([label.slice(8), +((Date.now() - began) / 1000).toFixed(1)]); } const r = row(label, opts); return Object.create(r, { row: { value: counted(r.row) } }); };
 const told = { ...log, row: counted(log.row) };
 let push = () => {};
-const visual = createVisualHistory({ repo: app, out, log: told, history: async () => ({ changes }), soFar: () => ({ changes, full: true }), push: () => push() });
+const visual = createVisualHistory({ repo: app, out, log: told, history: async () => ({ changes: day ? asked : changes }), soFar: () => ({ changes: day ? asked : changes, full: true }), push: () => push() });
 const results = [];
 if (flag("--ahead")) {
   const SHOWS = ["ready", "rule", "new", "gone"], began = performance.now(), settledAt = new Map(), showedAt = new Map();
@@ -89,6 +142,44 @@ if (flag("--ahead")) {
       outcome: now.prefetch?.[c.id] ?? null, states, why: now.why?.[c.id]?.guest ?? {}, whole: now.whole?.[c.id] ?? null, later: now.later?.[c.id]?.guest ?? [], rules: (now.rules?.[c.id] ?? []).length, sides });
     console.log(`  ${c.id.slice(7, 15)} settled ${settledAt.has(c.id) ? secs(settledAt.get(c.id)) : "never"}: ${now.prefetch?.[c.id]?.state ?? "-"} ${JSON.stringify(states)}`);
   }
+  // --stand-in <k>: a day whose version showed an error or a blank page is tried again
+  // with an older end: the day's own earlier commits as its after, then the
+  // commits before its before. Told: which stood in, and what came of it
+  if (opt("--stand-in") && day) {
+    const k = Number(opt("--stand-in")), bad = /error from the dev server|blank page/;
+    for (const c of picked.filter((x) => Object.values(now.why?.[x.id]?.guest ?? {}).some((w) => bad.test(w)))) {
+      const members = c.members ?? [], tries = [];
+      for (let j = 1; j <= Math.min(k, members.length - 1); j++) tries.push({ how: `after is ${j} commit${j > 1 ? "s" : ""} earlier in the day`, recipe: { commit: members[j].recipe.commit, ...(c.recipe.parent ? { parent: c.recipe.parent } : {}) }, spans: members.length - j });
+      for (let j = 1; j <= k && c.recipe.parent; j++) {
+        const parent = (await new Promise((done) => spawn("git", ["-C", app, "rev-parse", `${c.recipe.parent}~${j}`]).stdout.on("data", (d) => done(String(d).trim())).on("end", () => done(null))));
+        if (parent) tries.push({ how: `before is ${j} commit${j > 1 ? "s" : ""} earlier than the day’s`, recipe: { commit: c.recipe.commit, parent }, spans: members.length + j });
+      }
+      let said = "no version of those stood in";
+      for (const [i, t] of tries.entries()) {
+        const entry = { ...c, id: `${c.id}~${i}`, recipe: t.recipe };
+        asked.push(entry);
+        await visual.prefetch({ graph, changes: [entry], role: "guest", full: true });
+        const states = visual.comparisons.pages?.[entry.id]?.guest ?? {}, why = visual.comparisons.why?.[entry.id]?.guest ?? {};
+        const shown = Object.values(states).filter((s) => ["ready", "same"].includes(s)).length, broken = Object.values(why).filter((w) => bad.test(w)).length;
+        console.log(`  ${c.id} stand-in ${t.how}: ${shown} pages compared, ${broken} still broken`);
+        if (shown && !broken) { said = `${t.how}; ${shown} pages compared; the comparison spans ${t.spans} of ${members.length} commits`; break; }
+      }
+      console.log(`  ${c.id}: ${said}`);
+    }
+  }
+  // --later: the pages left to be opened (the rest of a change, past the first
+  // that shows something) are compared as a person opening each would, and
+  // what each came to is told, in the time it took
+  if (flag("--later")) {
+    const began = performance.now(), found = {};
+    for (const c of picked) for (const path of now.later?.[c.id]?.guest ?? []) {
+      const at = performance.now();
+      await visual.compare({ header: visual.token, search: new URLSearchParams({ id: c.id, path, role: "guest" }), graph });
+      found[`${c.id.slice(7, 15)} ${path}`] = [visual.comparisons.pages?.[c.id]?.guest?.[path] ?? null, Math.round(performance.now() - at)];
+    }
+    console.log(`later pages compared in ${secs(performance.now() - began)}: ${JSON.stringify(found)}`);
+    results.push({ round: "later", found });
+  }
   results.push({ round: "ahead-total", ms: Math.round(total), showing: showing.map(Math.round) });
 }
 if (flag("--as-opened")) visual.onlyAsOpened?.();
@@ -112,6 +203,7 @@ for (const round of flag("--ahead") ? [] : again ? ["cold", "kept"] : ["cold"]) 
   }
 }
 await visual.close();
+if (tape) { console.log(`\nnet ${mode}: ${JSON.stringify(tape.summary())}`); results.push({ round: "net", ...tape.summary() }); }
 
 // Where the time went: each phase's total over every row, and the slowest rows
 const view = log.view();

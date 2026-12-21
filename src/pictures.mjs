@@ -30,7 +30,7 @@
 import { mkdir, readFile, readdir, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { contextOptions, launchBrowser } from "./browser.mjs";
-import { DEV_ERROR, OTHER_DOOR, SESSION_WAIT_MS, STOPPED, asksSignin, errorPageItself, failureOf, look, notFoundProbe, shownAnywhere, snapshot, stillWaiting, stoppedOn, watchAnswers, watchQuiet } from "./screen.mjs";
+import { DEV_ERROR, NOT_FOUND_SHOWN, OTHER_DOOR, SESSION_WAIT_MS, STOPPED, asksSignin, errorPageItself, failureOf, look, notFoundProbe, shownAnywhere, snapshot, stillWaiting, stoppedOn, watchAnswers, watchQuiet } from "./screen.mjs";
 import { routeResolver } from "./graph.mjs";
 import { recordElements } from "./elements.mjs";
 import { dropRenewals, guardOf, guardWrites } from "./guard.mjs";
@@ -439,7 +439,27 @@ function sketchesOf(graph, pictures) {
 }
 
 // What a picture kept of a page stopped at sign-in: a gate, or sent to one
+// A visitor shown the app's not-found page at a page the code declares: a
+// guard that draws it in place of the page (`if (!user) return <NotFound />`)
+// keeps it for those signed in. Like sentHome, a reason to look and no
+// proof: a sign-in judged by it must show the page itself, not that screen
+// again (opensWith in src/signin.mjs). Whether the code declares the page
+// is the caller's to say; a pattern page and a way in never
+export const shownNotFound = (p) => p?.role === "guest" && p.status === "failed" && p.reason === NOT_FOUND_SHOWN && !!p.screen && !/[:*[]/.test(p.path ?? "") && !DOOR_PAGE.test(p.path ?? "") && !ERROR_PAGE.test(p.path ?? "");
 export const stoppedAtSignin = (p) => p?.status === "gate" || (p?.status === "redirected" && (!!p.signin || SIGNIN_PATH.test(p.landed ?? "")));
+// A visitor sent home: a page that sent them up to Home or to a page above
+// it (/dashboard to /, /app/settings to /app), where nothing asks them to
+// sign in. `if (!user) router.push("/")` is how many apps keep a page for
+// those signed in. It is not proof of a gate (a page may send everyone up),
+// so it is only a reason to look: a sign-in judged by it must open the page
+// itself and show something the visitor, sent up, was not shown
+// (opensWith in src/signin.mjs). Never from a way in, nor one sent to
+// another place than above it (/old to /new)
+export const sentHome = (p) => {
+  if (p?.role !== "guest" || p.status !== "redirected" || !p.landed || stoppedAtSignin(p) || DOOR_PAGE.test(p.path ?? "") || ERROR_PAGE.test(p.path ?? "")) return false;
+  const up = (p.path ?? "").replace(/\/+$/, "");
+  return up !== "" && up.startsWith(`${p.landed.replace(/\/+$/, "")}/`) && up !== p.landed;
+};
 // A signed-in user's picture that says its sign-in didn't get in there:
 // stopped at sign-in, only a wait, or taken after the app asked to renew
 // the session (renewal) or once a copy with no refresh token was due
@@ -506,7 +526,7 @@ export function likeVisitorOf(graph, pictures, loose = null) {
 // an address of its own, a way in aside, has one that is final
 export function noneAsked(pictures, paths) {
   const visitors = [...(pictures?.values() ?? [])].filter((p) => p.role === "guest" && !isSketch(p));
-  if (!visitors.length || visitors.some((p) => stoppedAtSignin(p) || visitorAsked(p))) return false;
+  if (!visitors.length || visitors.some((p) => stoppedAtSignin(p) || visitorAsked(p) || sentHome(p) || (shownNotFound(p) && paths.includes(p.path)))) return false;
   const final = (path) => { const p = pictures.get(pictureKey("guest", path)); return !!p && !retryable(p) && !noAnswer(p); };
   return paths.every((path) => /[:*[]/.test(path) || DOOR_PAGE.test(path) || final(path));
 }
@@ -593,8 +613,19 @@ export function borrowAim(graph, pictures, who = null) {
   // Sent to a page whose own picture asks a visitor to sign in
   const sentToStop = (p) => p.role === "guest" && p.status === "redirected" && !!p.landed && !stoppedAtSignin(p) && open(p.path) && stoppedAtSignin(pictures?.get(pictureKey("guest", p.landed)));
   const sent = all.filter(sentToStop).map((p) => p.path);
+  // Pages a visitor was sent home from judge a sign-in after those a visitor
+  // was stopped at (a way to tell a signed-in browser, never proof of one)
+  const home = all.filter((p) => sentHome(p) && open(p.path)).map((p) => p.path);
+  // The same where the app draws its not-found page in a declared page's
+  // place: the visitor's screen is kept, so a sign-in that shows that again
+  // opened nothing
+  const declared = new Set(pageNodes(graph).filter((n) => n.evidence?.some((e) => e.kind === "source")).map((n) => n.path));
+  const hidden = all.filter((p) => shownNotFound(p) && open(p.path) && declared.has(p.path)).map((p) => p.path);
   let paths;
-  if (role === first) paths = [...all.filter((p) => p.role === "guest" && stoppedAtSignin(p) && open(p.path)).map((p) => p.path), ...sent].sort((a, b) => ERROR_PAGE.test(a) - ERROR_PAGE.test(b) || byDepth(a, b));
+  if (role === first) {
+    paths = [...all.filter((p) => p.role === "guest" && stoppedAtSignin(p) && open(p.path)).map((p) => p.path), ...sent].sort((a, b) => ERROR_PAGE.test(a) - ERROR_PAGE.test(b) || byDepth(a, b));
+    if (!paths.length) paths = [...new Set([...home, ...hidden])].sort(byDepth);
+  }
   else {
     const pathsOf = (name) => pagesOf(graph, name).map((n) => n.path);
     const firsts = new Set(pathsOf(first.name)), own = pathsOf(role.name).filter(open).sort(byDepth);
@@ -608,7 +639,7 @@ export function borrowAim(graph, pictures, who = null) {
   for (const path of judged) { const screen = pictures?.get(pictureKey("guest", path))?.screen; if (screen) seen[path] = screen; }
   // base: where the app's pages are (src/app-base.mjs), for the check to
   // open them there
-  return { who: role.name, paths: judged, kept: [...new Set([...keptFrom(pictures), ...sent])].filter((p) => !notAPage(p)).sort(), seen, ...(graph.base ? { base: graph.base } : {}) };
+  return { who: role.name, paths: judged, kept: [...new Set([...keptFrom(pictures), ...sent])].filter((p) => !notAPage(p)).sort(), seen, ...(judged.some((p) => hidden.includes(p)) ? { notFound: judged.filter((p) => hidden.includes(p)) } : {}), ...(graph.base ? { base: graph.base } : {}) };
 }
 
 // A page someone else's: a signed-in account whose sign-in gets in was sent
@@ -883,7 +914,7 @@ export async function takePictures({ baseUrl, base = "", targets, out, root = nu
       const s = await reading();
       if (elsewhere(s.url, baseUrl)) return await redirected(s);
       const failed = failureOf(s, answered.get(s.path), await probed(notFound));
-      if (failed) return { role, path: target.path, status: "failed", reason: failed, ...opened, ...(/^Answered HTTP 5/.test(failed) || failed === DEV_ERROR ? { retry: true } : {}), at };
+      if (failed) return { role, path: target.path, status: "failed", reason: failed, ...(role === "guest" && failed === NOT_FOUND_SHOWN ? { screen: s.key } : {}), ...opened, ...(/^Answered HTTP 5/.test(failed) || failed === DEV_ERROR ? { retry: true } : {}), at };
       if (s.gate && !errorPageItself(s, target.path)) return gate(s);
       if (!itself(s.path, target)) return await redirected(s);
       shot = fileFor(role, target.path, "desktop");

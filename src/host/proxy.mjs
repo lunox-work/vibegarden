@@ -217,7 +217,7 @@ export async function startProxy({ dir = process.cwd(), url = null, at = null, p
   const follows = !url;
   const portOf = (to) => Number(to.port || 80);
   if (portOf(target) === port) throw new Error("Choose a proxy port different from your app's port.");
-  const host = createHost({ repo, app, out: out ?? await outFor(dir), appUrl: () => target.origin, openSignin, ...(garden ? { garden } : {}) });
+  const host = createHost({ repo, app, out: out ?? await outFor(dir), appUrl: () => target.origin, fronts: true, openSignin, ...(garden ? { garden } : {}) });
   onTarget ??= (origin) => host.garden?.appAt?.(origin);
   const hostOf = (to) => to.hostname.replace(/^\[|\]$/g, "");
   const sockets = new Set();

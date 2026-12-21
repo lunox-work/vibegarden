@@ -194,7 +194,7 @@ export function copyGone(before, now, copy = []) {
 // TAKE_LATE, never remembered as a refusal. While a check that ran out is
 // still ending, every other offer is busy (409), so checks never pile up
 // on an app that is slow to answer
-export function createTake({ repo, garden, opens = opensInBrowser, opensMs = OPENS_MS, log = NO_SIGNIN_LOG, settleMs = HEARD_SETTLE_MS, leaveMs = LEAVE_AFTER_MS } = {}) {
+export function createTake({ repo, garden, opens = opensInBrowser, opensMs = OPENS_MS, log = NO_SIGNIN_LOG, settleMs = HEARD_SETTLE_MS, leaveMs = LEAVE_AFTER_MS, fronts = false } = {}) {
   const token = randomBytes(16).toString("hex");
   // The prints that didn't get in for a user, newest last, each with the
   // one it was instead ({ is }), and the check under way
@@ -223,7 +223,9 @@ export function createTake({ repo, garden, opens = opensInBrowser, opensMs = OPE
     if (String(cookie).length > TAKE_MAX) return null;
     return (async () => {
       const app = await garden.appAddress?.().catch(() => null);
-      if (!app || !fromPerson({ site, origin, app })) return;
+      // In front of the app (a proxy), the person's browser is on the garden's own
+      // origin and the app's cookies come with it: its address is the app's
+      if (!app || !fromPerson({ site, origin, app: fronts ? origin : app })) return;
       const pairs = cookiePairs(cookie), print = heardPrint(pairs, readable);
       if (offered) { clearTimeout(heardWait); heardWait = null; heardLast = { print, pairs }; return; }
       if (heardLast?.print === print) return;
@@ -355,7 +357,7 @@ export function createTake({ repo, garden, opens = opensInBrowser, opensMs = OPE
     let due = null, left = false;
     const stop = setTimeout(() => stopping.abort(), Math.max(0, opensMs - stopBefore(opensMs)));
     const work = (async () => {
-      const opened = await opens(state, hrefs, garden.state?.settings ?? {}, { kept: aim.kept ?? [], seen: aim.seen ?? {}, locales: aim.locales ?? [], onTry: (t) => tried.push(t), browser: () => garden.browser?.(), signal: stopping.signal, base: aim.base }).catch((error) => { tried.push({ path: "the browser", why: firstLine(error) }); return false; });
+      const opened = await opens(state, hrefs, garden.state?.settings ?? {}, { kept: aim.kept ?? [], seen: aim.seen ?? {}, notFound: aim.notFound ?? [], locales: aim.locales ?? [], onTry: (t) => tried.push(t), browser: () => garden.browser?.(), signal: stopping.signal, base: aim.base }).catch((error) => { tried.push({ path: "the browser", why: firstLine(error) }); return false; });
       // Forgotten while it was judged: it isn't kept after all
       if (began !== forgotten) { attempt.done("off", "forgotten", "the sign-ins were reset while it was tried"); return no(); }
       // Stopped before it had an answer: nothing is known of this sign-in,

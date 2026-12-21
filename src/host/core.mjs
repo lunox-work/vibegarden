@@ -42,6 +42,7 @@ import { createDevTools, DEV_HEADER } from "./dev-tools.mjs";
 import { createLogicHistory } from "../logic-history.mjs";
 import { NO_LOG, createWorkLog } from "../work-log.mjs";
 import { answerNode, answerWeb } from "./parts.mjs";
+import { daysOf } from "../change-days.mjs";
 import { DEMO_WAYS, createVisualHistory, journeysAhead } from "../visual-history.mjs";
 import { createFrameProxy, frameSignin } from "./frame.mjs";
 import { createMend, MEND_HEADER } from "./mend.mjs";
@@ -117,6 +118,9 @@ export async function gardenId(repo, app = null) {
 export function createHost({
   repo, app = null, out, garden = null, batchMs = 50, beatMs = BEAT_MS,
   agentOptions = process.env.VIBEGARDEN_AGENTS === "1" ? {} : null, appUrl, preview = false, openSignin = undefined, signinOpens = undefined,
+  // The garden is a proxy in front of the app (startProxy): the person's
+  // browser reaches the app through the garden's own origin
+  fronts = false,
   // What makes the visual history: another in tests
   visualHistory = createVisualHistory,
 } = {}) {
@@ -142,10 +146,10 @@ export function createHost({
   const logs = tooling ? { visual: createWorkLog(), logic: createWorkLog() } : { visual: NO_LOG, logic: NO_LOG };
   if (followSignins) garden.subscribe((s) => followSignins(s.graph, garden.pictures ?? new Map()));
   const visual = out && garden.historyDone ? visualHistory({
-    repo, app, out, history: () => garden.historyDone(), ...(launch ? { launch } : {}),
+    repo, app, out, history: async () => daysOf(await garden.historyDone()), ...(launch ? { launch } : {}),
     // The history in hand, never waited for: the newest changes before the
     // whole of it is read ({ changes, full })
-    soFar: () => garden.historySoFar?.() ?? null,
+    soFar: () => daysOf(garden.historySoFar?.() ?? null),
     // A commit inside a merge, on a page's own history alone
     find: (id) => garden.pageHistories?.entry(id) ?? null,
     // The sign-in the garden's own pictures of that user are taken with
@@ -298,7 +302,7 @@ export function createHost({
     // Overtaken meanwhile: a newer list asks by itself, a reset starts over
     if (closed || key !== prefetch.seen || !h?.changes || !garden.graph) return;
     const roles = journeysAhead(garden.graph);
-    try { await visual.prefetch?.({ graph: garden.graph, changes: h.changes, role: "guest", roles, full: !!h.full }); } catch { return; }
+    try { await visual.prefetch?.({ graph: garden.graph, changes: daysOf(h).changes, role: "guest", roles, full: !!h.full }); } catch { return; }
     if (key === prefetch.seen) prefetch.ended = true;
   }
   function prefetchDue() {
@@ -425,7 +429,7 @@ export function createHost({
   const mend = preview ? null : createMend({ repo, garden, openSignin, push: () => { for (const s of streams) s.write(`data: ${JSON.stringify({ stage: garden.stage, notice: said(), mend: mend.state })}\n\n`); }, log: signins });
   // This browser's own sign-in (take.mjs): never in a builder's preview,
   // whose visitors aren't the person at this machine
-  const take = preview || process.env.VIBEGARDEN_BORROW === "0" ? null : createTake({ repo, garden, opens: signinOpens, log: signins });
+  const take = preview || process.env.VIBEGARDEN_BORROW === "0" ? null : createTake({ repo, garden, opens: signinOpens, log: signins, fronts });
   // The pages the person opens, from the bubble (seen.mjs): never in a
   // builder's preview either
   const seen = preview ? null : createSeen({ garden });

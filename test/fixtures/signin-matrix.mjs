@@ -37,7 +37,13 @@ export const KINDS = {
   "supabase-ssr": { mode: "ssr", stack: "Next.js × Supabase SSR cookies", deps: { "@supabase/ssr": "0", next: "15" }, cookies: (t) => chunks("sb-127-auth-token", `base64-${Buffer.from(supabaseSession(t)).toString("base64url")}`) },
   // Firebase: the user and its tokens in its own IndexedDB database
   firebase: { mode: "spa", stack: "Vite × Firebase", deps: { firebase: "11" }, idb: true },
+  // localForage (Ionic's storage and the like): a token under a key of the
+  // app's own, in a database named for the library, not for a session
+  localforage: { mode: "spa", stack: "Vite × a token in localForage's IndexedDB", deps: { localforage: "1" }, idb: "localforage", token: () => opaque(32) },
   // Auth.js: an encrypted JWT in an HttpOnly cookie
+  // ... a session that ends in 90 s, its cookie with a Max-Age, made anew every
+  // 15 s by the person's tab (Auth.js's session update); the copy can't
+  "authjs-live": { mode: "ssr", stack: "Next.js × Auth.js, the session as it lives", deps: { "next-auth": "5", next: "15" }, short: 90, maxAge: true, cookies: (t) => [{ name: "authjs.session-token", value: t, httpOnly: true }], token: () => `eyJhbGciOiJkaXIiLCJlbmMiOiJBMjU2Q0JDLUhTNTEyIn0..${opaque(8)}.${opaque(40)}.${opaque(8)}` },
   authjs: { mode: "ssr", stack: "Next.js × Auth.js", deps: { "next-auth": "5", next: "15" }, cookies: (t) => [{ name: "authjs.session-token", value: t, httpOnly: true }], token: () => `eyJhbGciOiJkaXIiLCJlbmMiOiJBMjU2Q0JDLUhTNTEyIn0..${opaque(8)}.${opaque(40)}.${opaque(8)}` },
   // Better Auth: an opaque signed token in an HttpOnly cookie
   "better-auth": { mode: "ssr", stack: "Next.js × Better Auth", deps: { "better-auth": "1", next: "15" }, cookies: (t) => [{ name: "better-auth.session_token", value: t, httpOnly: true }], token: () => `${opaque(16)}.${randomBytes(32).toString("base64url")}` },
@@ -52,7 +58,14 @@ export const KINDS = {
   "persisted-store": { mode: "spa", stack: "Vite × a store persisted in localStorage", deps: { zustand: "5" }, local: (t) => ({ "app-storage": JSON.stringify({ state: { user: { id: "u-1", email: EMAIL }, accessToken: t }, version: 0 }) }), token: () => opaque() },
   // A session the app keeps for the tab alone
   "session-storage": { mode: "spa", stack: "Vite × its own token in sessionStorage", deps: {}, session: (t) => ({ auth: JSON.stringify({ token: t }) }) },
+  // Appwrite's client: a secret under a name of its own, in an object it
+  // calls cookieFallback, where a cookie can't be set across sites. Neither
+  // the key nor the value says "session" or holds a JWT
+  appwrite: { mode: "spa", stack: "Vite × Appwrite", deps: { appwrite: "17" }, local: (t) => ({ cookieFallback: JSON.stringify({ a_session_65f2c1d0a4: t }) }), token: () => opaque(32) },
   // Clerk in development: its short session JWT and the client's mark
+  // ... as it lives: a session JWT that ends in a minute, made anew every 15 s
+  // by the app's own tab (clerk-js), which the garden's copy has no way to do
+  "clerk-live": { mode: "ssr", stack: "Next.js × Clerk (development), the session as it lives", deps: { "@clerk/nextjs": "6", next: "15" }, short: 60, cookies: (t) => [{ name: "__session", value: t, httpOnly: false }, { name: "__client_uat", value: String(Math.floor(Date.now() / 1000)), httpOnly: false }, { name: "__clerk_db_jwt", value: `dvb_${opaque(12)}`, httpOnly: false }] },
   clerk: { mode: "ssr", stack: "Next.js × Clerk (development)", deps: { "@clerk/nextjs": "6", next: "15" }, cookies: (t) => [{ name: "__session", value: t, httpOnly: false }, { name: "__client_uat", value: String(Math.floor(Date.now() / 1000)), httpOnly: false }, { name: "__clerk_db_jwt", value: `dvb_${opaque(12)}`, httpOnly: false }] },
 };
 const supabaseSession = (t) => JSON.stringify({ access_token: t, token_type: "bearer", expires_in: 3600, expires_at: Math.floor(Date.now() / 1000) + 3600, refresh_token: opaque(6), user: { id: "u-1", aud: "authenticated", role: "authenticated", email: EMAIL } });
@@ -68,6 +81,10 @@ export const GATES = {
   panel: "a panel asking to sign in, no form",
   spinner: "a spinner, then sent to /login",
   error401: "sent to /401, which asks everyone to log in",
+  // `if (!user) router.push("/")`: sent home, to a page that asks nothing
+  home: "sent home, to /",
+  // `if (!user) return <NotFound />`: the app's own not-found page in place
+  notfound: "the not-found page in its place",
   "one-closed": "every page open but one",
   slow: "sent to /login, the page 5 s slow to answer",
   // next-intl's middleware: every address sent on to its language first
@@ -87,17 +104,24 @@ export const pagesOf = (gate) => ["/", "/pricing", "/login", ...BEHIND, ...(gate
 // Every cell, by id: each kind sent to /login, and every gate on a kind
 // kept in the browser and one kept on the server; then the controls
 export const CELLS = [
-  ...Object.keys(KINDS).map((kind) => ({ id: `${kind}/redirect`, kind, gate: "redirect" })),
-  ...["panel", "spinner", "error401", "one-closed", "slow", "locale"].flatMap((gate) => ["supabase-local", "own-cookie"].map((kind) => ({ id: `${kind}/${gate}`, kind, gate }))),
+  ...Object.keys(KINDS).map((kind) => ({ id: `${kind}/redirect`, kind, gate: "redirect", ...(KINDS[kind].short ? { hold: 150000 } : {}) })),
+  ...["panel", "spinner", "error401", "home", "notfound", "one-closed", "slow", "locale"].flatMap((gate) => ["supabase-local", "own-cookie"].map((kind) => ({ id: `${kind}/${gate}`, kind, gate }))),
   ...["empty", "cache", "visitor"].flatMap((control) => ["supabase-local", "own-cookie"].map((kind) => ({ id: `control-${control}/${kind}`, kind, gate: "redirect", control }))),
   // A visitor's own state where a page shows a panel, a spinner or /401 in
   // its place: what a visitor is shown, or only a wait, is never in
-  ...["panel", "spinner", "error401", "locale"].map((gate) => ({ id: `control-visitor/own-cookie-${gate}`, kind: "own-cookie", gate, control: "visitor" })),
+  ...["panel", "spinner", "error401", "home", "notfound", "locale"].map((gate) => ({ id: `control-visitor/own-cookie-${gate}`, kind: "own-cookie", gate, control: "visitor" })),
   // Signed in, then out: the store kept whole, emptied
   { id: "control-signed-out/persisted-store", kind: "persisted-store", gate: "redirect", control: "signed-out" },
   // An app served under a base path (Vite's base: "/app/"): every page,
   // its links and where it sends a visitor are under it (F8)
   ...["supabase-local", "own-cookie"].map((kind) => ({ id: `${kind}/base`, kind, gate: "redirect", base: BASE })),
+  // The same once the person has closed their tabs: nothing makes the
+  // session anew, the copy ends within the minute, and the garden must say
+  // so (its sign-in out) once it has, not go on saying it is in
+  { id: "control-ended/clerk-live", kind: "clerk-live", gate: "redirect", control: "ended", hold: 150000, closed: true },
+  // (clerk-live/redirect, a session that ends in a minute and is made anew by
+  // the person's tab, is held 150 s after it is taken, then the garden's copy
+  // opens a page: hold)
   { id: "control-visitor/own-cookie-base", kind: "own-cookie", gate: "redirect", control: "visitor", base: BASE },
 ];
 
@@ -132,13 +156,18 @@ const loginForm = (spa) => `<h1>Log in</h1><form ${spa ? 'id="login"' : 'method=
 // the visitor as the gate does
 function spaScript(cell) {
   const kind = KINDS[cell.kind];
-  const read = kind.idb
+  const read = kind.idb === "localforage"
+    ? `new Promise((done) => { const o = indexedDB.open("localforage", 2); o.onupgradeneeded = () => o.result.createObjectStore("keyvaluepairs"); o.onerror = () => done(null); o.onsuccess = () => { const r = o.result.transaction("keyvaluepairs").objectStore("keyvaluepairs").get("authToken"); r.onsuccess = () => done(r.result ?? null); r.onerror = () => done(null); }; })`
+    : kind.idb
     ? `new Promise((done) => { const o = indexedDB.open("firebaseLocalStorageDb", 1); o.onupgradeneeded = () => o.result.createObjectStore("firebaseLocalStorage", { keyPath: "fbase_key" }); o.onerror = () => done(null); o.onsuccess = () => { const db = o.result; const r = db.transaction("firebaseLocalStorage").objectStore("firebaseLocalStorage").get(${JSON.stringify(FIREBASE_KEY)}); r.onsuccess = () => done(r.result?.value?.stsTokenManager?.accessToken ?? null); r.onerror = () => done(null); }; })`
+    : cell.kind === "appwrite" ? 'Promise.resolve(Object.values(JSON.parse(localStorage.getItem("cookieFallback") || "{}"))[0] ?? null)'
     : cell.kind === "own-jwt" ? 'Promise.resolve(localStorage.getItem("token"))'
     : cell.kind === "persisted-store" ? 'Promise.resolve(JSON.parse(localStorage.getItem("app-storage") || "{}").state?.accessToken ?? null)'
     : cell.kind === "session-storage" ? 'Promise.resolve(JSON.parse(sessionStorage.getItem("auth") || "{}").token ?? null)'
     : `Promise.resolve(JSON.parse(localStorage.getItem(${JSON.stringify(Object.keys(kind.local("x"))[0])}) || "{}").access_token ?? null)`;
-  const save = kind.idb
+  const save = kind.idb === "localforage"
+    ? `(t) => new Promise((done) => { const o = indexedDB.open("localforage", 2); o.onupgradeneeded = () => o.result.createObjectStore("keyvaluepairs"); o.onsuccess = () => { const tx = o.result.transaction("keyvaluepairs", "readwrite"); tx.objectStore("keyvaluepairs").put(t, "authToken"); tx.oncomplete = () => done(); }; })`
+    : kind.idb
     ? `(t) => new Promise((done) => { const o = indexedDB.open("firebaseLocalStorageDb", 1); o.onupgradeneeded = () => o.result.createObjectStore("firebaseLocalStorage", { keyPath: "fbase_key" }); o.onsuccess = () => { const tx = o.result.transaction("firebaseLocalStorage", "readwrite"); tx.objectStore("firebaseLocalStorage").put({ fbase_key: ${JSON.stringify(FIREBASE_KEY)}, value: { uid: "u-1", email: ${JSON.stringify(EMAIL)}, stsTokenManager: { refreshToken: "AMf-${opaque(8)}", accessToken: t, expirationTime: Date.now() + 3600000 }, apiKey: "AIzaSyFakeKeyForTheMatrix0000", appName: "[DEFAULT]" } }); tx.oncomplete = () => done(); }; })`
     : kind.session ? `(t) => { for (const [k, v] of Object.entries((${kind.session.toString()})(t))) sessionStorage.setItem(k, v); }`
     : `(t) => { const EMAIL = ${JSON.stringify(EMAIL)}; ${kind.local === KINDS["supabase-local"].local || kind.local === KINDS["supabase-hosted"].local ? `const opaque = () => Math.random().toString(16).slice(2); const supabaseSession = ${supabaseSessionInPage};` : ""} for (const [k, v] of Object.entries((${kind.local.toString()})(t))) localStorage.setItem(k, v); }`;
@@ -160,6 +189,8 @@ async function draw() {
   if (GATE === "panel") root.innerHTML = ${JSON.stringify(PANEL)};
   else if (GATE === "spinner") setTimeout(() => location.replace("/login?next=" + encodeURIComponent(path)), 1500);
   else if (GATE === "error401") location.replace("/401");
+  else if (GATE === "home") location.replace(BASE + "/");
+  else if (GATE === "notfound") root.innerHTML = "<h1>Page not found</h1>";
   // Under a base the server writes it in only where the address is a
   // literal, so this one, built from LANG, carries it itself
   else location.replace(BASE + LANG + "/login?next=" + encodeURIComponent(LANG + path));
@@ -178,7 +209,7 @@ function tokenInCookies(cell, jar) {
     const whole = jar["sb-127-auth-token"] ?? Object.keys(jar).filter((n) => /^sb-127-auth-token\.\d+$/.test(n)).sort((a, b) => Number(a.split(".").pop()) - Number(b.split(".").pop())).map((n) => jar[n]).join("");
     try { return JSON.parse(Buffer.from(whole.replace(/^base64-/, ""), "base64url").toString()).access_token ?? null; } catch { return null; }
   }
-  const name = { authjs: "authjs.session-token", "better-auth": "better-auth.session_token", "own-cookie": "sid", "own-cookie-readable": "PHPSESSID", clerk: "__session" }[cell.kind];
+  const name = { authjs: "authjs.session-token", "better-auth": "better-auth.session_token", "own-cookie": "sid", "own-cookie-readable": "PHPSESSID", clerk: "__session", "clerk-live": "__session", "authjs-live": "authjs.session-token" }[cell.kind];
   return jar[name] ?? null;
 }
 
@@ -187,7 +218,11 @@ function tokenInCookies(cell, jar) {
 // HttpOnly cookie and a key in storage) in the visitor control
 export async function serveCell(cell) {
   const kind = KINDS[cell.kind], issued = new Set(), spa = kind.mode === "spa";
-  const newToken = () => { const t = kind.token ? kind.token() : jwtLike(); issued.add(t); return t; };
+  const lives = new Map();
+  const newToken = () => { const t = kind.token ? kind.token() : jwtLike(kind.short ? { exp: Math.floor(Date.now() / 1000) + kind.short } : {}); issued.add(t); if (kind.short) lives.set(t, Date.now() + kind.short * 1000); return t; };
+  const setCookies = (t) => kind.cookies(t).map((c) => `${c.name}=${encodeURIComponent(c.value)}; Path=/; SameSite=Lax${c.httpOnly ? "; HttpOnly" : ""}${kind.maxAge ? `; Max-Age=${kind.short}` : ""}`);
+  // A token the server made, and where it has an end, not past it
+  const live = (t) => !!t && issued.has(t) && (!kind.short || lives.get(t) > Date.now());
   // Under a base: a page outside it is Vite's 404, its Home sent to it, and
   // every address the app writes (a link, a form, where it sends the
   // browser) under it. Its API stays at the root
@@ -216,10 +251,16 @@ export async function serveCell(cell) {
     const send = (status, body, headers = {}) => { res.writeHead(status, { "content-type": "text/html; charset=utf-8", ...extra, ...headers }); res.end(body); };
     const json = (status, body) => { res.writeHead(status, { "content-type": "application/json" }); res.end(JSON.stringify(body)); };
     if (path === "/api/login" && req.method === "POST") return json(200, { token: newToken() });
-    if (path === "/api/me") { const t = (req.headers.authorization ?? "").replace(/^Bearer /, ""); return setTimeout(() => (issued.has(t) ? json(200, { email: EMAIL }) : json(401, { error: "not signed in" })), cell.gate === "slow" ? SLOW_MS : 0); }
+    if (path === "/api/me") { const t = (req.headers.authorization ?? "").replace(/^Bearer /, ""); return setTimeout(() => (live(t) ? json(200, { email: EMAIL }) : json(401, { error: "not signed in" })), cell.gate === "slow" ? SLOW_MS : 0); }
+    // The app's own tab asking for the session to be made anew
+    if (path === "/api/refresh" && req.method === "POST") {
+      if (!live(tokenInCookies(cell, cookiesOf(req)))) return json(401, { error: "not signed in" });
+      res.writeHead(200, { "content-type": "application/json", "set-cookie": setCookies(newToken()) });
+      return res.end("{}");
+    }
     if (path === "/login" && req.method === "POST") {
       const t = newToken(), next = url.searchParams.get("next") || `${lang}/dashboard`;
-      res.writeHead(303, { location: next, "set-cookie": kind.cookies(t).map((c) => `${c.name}=${encodeURIComponent(c.value)}; Path=/; SameSite=Lax${c.httpOnly ? "; HttpOnly" : ""}`) });
+      res.writeHead(303, { location: next, "set-cookie": setCookies(t) });
       return res.end();
     }
     if (!pagesOf(cell.gate).includes(path)) return send(404, html("Not found", "<h1>Page not found</h1>"));
@@ -228,12 +269,14 @@ export async function serveCell(cell) {
     if (spa) return send(200, html(TITLES[path], path === "/login" ? loginForm(true) : BEHIND.includes(path) ? SPINNER : openBody(path), visitorId + spaScript(cell)));
     if (path === "/login") return send(200, html("Log in", loginForm(false).replace('action="/login"', `action="${lang}/login${url.search}"`), visitorId));
     if (cell.gate === "slow" && BEHIND.includes(path) && !req.headers["x-slow-done"]) { req.headers["x-slow-done"] = "1"; return setTimeout(() => server.emit("request", req, res), SLOW_MS); }
-    const t = tokenInCookies(cell, cookiesOf(req)), who = t && issued.has(t) ? EMAIL : null;
+    const t = tokenInCookies(cell, cookiesOf(req)), who = live(t) ? EMAIL : null;
     if (!behindOf(cell.gate).includes(path)) return send(200, html(TITLES[path], who && BEHIND.includes(path) ? signedInBody(path, who) : openBody(path), visitorId));
-    if (who) return send(200, html(TITLES[path], signedInBody(path, who), visitorId));
+    if (who) return send(200, html(TITLES[path], signedInBody(path, who), visitorId + (kind.short ? `setInterval(() => fetch("/api/refresh", { method: "POST" }), 15000);` : "")));
     if (cell.gate === "panel") return send(200, html(TITLES[path], PANEL, visitorId));
     if (cell.gate === "spinner") return send(200, html(TITLES[path], SPINNER, `${visitorId}setTimeout(() => location.replace("/login?next=" + encodeURIComponent(${JSON.stringify(path)})), 1500);`));
     if (cell.gate === "error401") { res.writeHead(302, { location: "/401", ...extra }); return res.end(); }
+    if (cell.gate === "notfound") return send(200, html("Not found", "<h1>Page not found</h1>", visitorId));
+    if (cell.gate === "home") { res.writeHead(302, { location: "/", ...extra }); return res.end(); }
     res.writeHead(302, { location: `${lang}/login?next=${encodeURIComponent(lang + path)}`, ...extra });
     res.end();
   });
@@ -277,6 +320,6 @@ export function heldState(kind, origin = "http://127.0.0.1:5173") {
   const cookies = (k.cookies?.(t) ?? []).map((c) => ({ name: c.name, value: c.value, domain: host, path: "/", expires: -1, httpOnly: !!c.httpOnly, secure: false, sameSite: "Lax" }));
   const localStorage = Object.entries(k.local?.(t) ?? {}).map(([name, value]) => ({ name, value }));
   const sessionStorage = Object.entries(k.session?.(t) ?? {}).map(([name, value]) => ({ name, value }));
-  const indexedDB = k.idb ? [{ name: "firebaseLocalStorageDb", version: 1, stores: [{ name: "firebaseLocalStorage", autoIncrement: false, keyPath: "fbase_key", indexes: [], records: [{ value: { fbase_key: FIREBASE_KEY, value: { uid: "u-1", email: EMAIL, stsTokenManager: { refreshToken: "AMf-x", accessToken: t, expirationTime: Date.now() + 3600000 } } } }] }] }] : [];
+  const indexedDB = k.idb === "localforage" ? [{ name: "localforage", version: 2, stores: [{ name: "keyvaluepairs", autoIncrement: false, keyPath: null, indexes: [], records: [{ key: "authToken", value: t }] }] }] : k.idb ? [{ name: "firebaseLocalStorageDb", version: 1, stores: [{ name: "firebaseLocalStorage", autoIncrement: false, keyPath: "fbase_key", indexes: [], records: [{ value: { fbase_key: FIREBASE_KEY, value: { uid: "u-1", email: EMAIL, stsTokenManager: { refreshToken: "AMf-x", accessToken: t, expirationTime: Date.now() + 3600000 } } } }] }] }] : [];
   return { cookies, origins: localStorage.length || indexedDB.length || sessionStorage.length ? [{ origin, localStorage, ...(indexedDB.length ? { indexedDB } : {}), ...(sessionStorage.length ? { sessionStorage } : {}) }] : [] };
 }

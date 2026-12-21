@@ -2,7 +2,7 @@
 // comes in, and keeps the access token, its end and the user (F2)
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { copyEnds, withoutRefresh } from "../src/no-refresh.mjs";
+import { DUE_MS, copyEnds, withoutRefresh } from "../src/no-refresh.mjs";
 import { borrowedState } from "../src/signin.mjs";
 
 const b64 = (v) => Buffer.from(JSON.stringify(v)).toString("base64url");
@@ -133,4 +133,24 @@ test("a kept copy that is due ran out: judged neither in nor never signed in, as
   const root = await tempFolder(t, "due-copy", { "member.json": state([], [{ name: "sb-abc-auth-token", value: JSON.stringify(due) }]) });
   const chromium = { launch: () => { throw new Error("no browser is opened for it"); } };
   assert.equal(await judgeBorrowed({ file: `${root}/member.json`, aim: { paths: ["/home"] }, app: APP, chromium }), null);
+});
+
+test("Clerk's session cookie, a JWT of a minute, ends at its end, due then and not 90 s before", () => {
+  const jwt = (exp) => `e30.${Buffer.from(JSON.stringify({ sub: "u-1", exp })).toString("base64url")}.sig`;
+  const exp = Math.floor(Date.now() / 1000) + 60;
+  const state = (value, name = "__session") => ({ cookies: [{ name, value, domain: "localhost", path: "/" }, { name: "__client_uat", value: "1", domain: "localhost", path: "/" }], origins: [] });
+  assert.equal(copyEnds(state(jwt(exp))), exp * 1000 + DUE_MS, "shifted so that due falls at its end");
+  assert.equal(copyEnds(state(jwt(exp), "__session_Ab12")), exp * 1000 + DUE_MS, "a session of another instance");
+  assert.equal(copyEnds(state("not-a-jwt")), null, "no end it says");
+  assert.equal(copyEnds(state(jwt(exp), "csrf_token")), null, "another cookie's JWT says nothing");
+  assert.equal(copyEnds(state(jwt(exp))) - DUE_MS > Date.now(), true, "a fresh copy is not due");
+  assert.equal(copyEnds(state(jwt(Math.floor(Date.now() / 1000) - 5))) - DUE_MS <= Date.now(), true, "one past its end is");
+});
+
+test("a session kept behind a cookie no script reads (Auth.js, Better Auth) ends where the cookie does", () => {
+  const at = Math.floor(Date.now() / 1000) + 3600;
+  const state = (name, expires) => ({ cookies: [{ name, value: "x", domain: "localhost", path: "/", expires, httpOnly: true }], origins: [] });
+  for (const name of ["authjs.session-token", "__Secure-authjs.session-token", "next-auth.session-token", "authjs.session-token.0", "better-auth.session_token"]) assert.equal(copyEnds(state(name, at)), at * 1000, name);
+  assert.equal(copyEnds(state("authjs.session-token", -1)), null, "a session cookie of the browser's: no end");
+  assert.equal(copyEnds(state("theme", at)), null, "another cookie's end says nothing");
 });

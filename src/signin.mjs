@@ -27,7 +27,7 @@ import { chmod, mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/
 import { join, resolve } from "node:path";
 import { optionalImport } from "./optional.mjs";
 import { roleLabel, roleUser } from "./journeys.mjs";
-import { SESSION_WAIT_MS, STOPPED, look, snapshot, stillWaiting, stoppedOn } from "./screen.mjs";
+import { SESSION_WAIT_MS, STOPPED, look, readsNotFound, snapshot, stillWaiting, stoppedOn } from "./screen.mjs";
 import { appPath, pageHref } from "./app-base.mjs";
 import { SESSION_DB_WORDS, SESSION_PATHS, elsewhere, looksLikeSession, readSessionDbs, sessionNamed } from "./signin-words.mjs";
 import { MAX_SESSION, MAX_SESSION_KEYS, MAX_SESSION_VALUE, SESSION_MARK, holdSessionStorage, readSessionStorage, withSessionStorage } from "./session-storage.mjs";
@@ -430,7 +430,7 @@ async function windowState(page, context, origin) {
 // it, and where the browser ended is read back to the app's own path, as
 // kept and seen name them
 export const OPENS_LATE = "didn't answer in time", SAME_SCREEN = "shows what a visitor is shown", STILL_WAITING = "was still loading", RAN_OUT = "its session ran out: the app asked to renew it";
-export async function opensWith(chromium, stateFile, hrefs, { renewals = true, settings = {}, kept = [], seen = {}, locales = [], onTry = () => {}, browser = null, signal = null, base = "" } = {}) {
+export async function opensWith(chromium, stateFile, hrefs, { renewals = true, settings = {}, kept = [], seen = {}, notFound = [], locales = [], onTry = () => {}, browser = null, signal = null, base = "" } = {}) {
   const late = () => !!signal?.aborted, pathOf = (href) => appPath(href, base);
   if (late()) return false;
   const given = await Promise.resolve().then(() => (typeof browser === "function" ? browser() : browser)).then((b) => (b?.isConnected?.() ? b : null), () => null);
@@ -463,6 +463,13 @@ export async function opensWith(chromium, stateFile, hrefs, { renewals = true, s
           s = await snapshot(page, base);
           screen = await look(page, s);
         }
+        // The not-found page a guard draws while the session is still being
+        // read: a moment longer for it to give way to the page
+        for (const end = Date.now() + 4000; notFound.includes(pathOf(href)) && readsNotFound(s) && !elsewhere(s.url, href) && Date.now() < end && !late();) {
+          await new Promise((done) => setTimeout(done, 400));
+          s = await snapshot(page, base);
+          screen = await look(page, s);
+        }
         const form = await page.locator("input[type=password]:visible").count().then((n) => n > 0, () => false);
         const away = elsewhere(s.url, href);
         // The page itself with a language put in front (/en/dashboard) is
@@ -476,6 +483,9 @@ export async function opensWith(chromium, stateFile, hrefs, { renewals = true, s
         if (dropped.length) return RAN_OUT;
         if (stillWaiting(screen)) return STILL_WAITING;
         const visitor = seen && Object.hasOwn(seen, pathOf(href)) ? seen[pathOf(href)] : null;
+        // Where the visitor was shown the app's not-found page, so is a
+        // browser that reads as one: the guard keeps its page for no one it let in
+        if (notFound.includes(pathOf(href)) && readsNotFound(s)) return SAME_SCREEN;
         return visitor && visitor === s.key ? SAME_SCREEN : null;
       })().catch((error) => `didn't load: ${firstLine(error)}`);
       // Stopped while it opened: whatever it showed, it wasn't in time
@@ -515,7 +525,7 @@ export async function judgeBorrowed({ file, aim, app, settings = {}, browser = n
   if (!aim?.paths?.length || !app) return null;
   chromium ??= (await optionalImport("playwright")).chromium;
   const signal = AbortSignal.timeout(ms);
-  const opened = await opensWith(chromium, state, aim.paths.map((p) => pageHref(p, app, aim.base)), { renewals: false, settings, kept: aim.kept ?? [], seen: aim.seen ?? {}, locales: aim.locales ?? [], browser, signal, base: aim.base }).catch(() => null);
+  const opened = await opensWith(chromium, state, aim.paths.map((p) => pageHref(p, app, aim.base)), { renewals: false, settings, kept: aim.kept ?? [], seen: aim.seen ?? {}, notFound: aim.notFound ?? [], locales: aim.locales ?? [], browser, signal, base: aim.base }).catch(() => null);
   return signal.aborted ? null : opened;
 }
 
