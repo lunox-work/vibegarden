@@ -17,6 +17,18 @@ import { STOPPED, inItsPlace, snapshot, stoppedAt } from "./screen.mjs";
 import { SIGNIN_HOST, SIGNIN_PATH } from "./signin-words.mjs";
 import { NO_ROW } from "./work-log.mjs";
 
+// A recording of the page's data requests for a bench to put in place of the
+// network (scripts/net-tape.mjs): { open({ address, origin }) → a handler for
+// each of its data requests, or null, with a close({ partial }) } . Never set
+// in the garden
+export const net = { tape: null };
+// The waits before a copy, for a bench to try shorter ones (scripts/bench-compare.mjs
+// --waits). still: how long the page must not change; idle: null for the
+// browser's own "network idle" (500 ms), else how long nothing may be in flight;
+// bars: take out a bar fixed along the top of the page before it is copied.
+// Never set in the garden
+export const waits = { still: 300, idle: null, bars: false };
+
 export const viewport = { width: 1280, height: 800 };
 // A page is compared and shown from its top to its end, or to here
 const TALLEST = 12000;
@@ -50,7 +62,7 @@ const fromHtml = (text) => text.replaceAll("&quot;", '"').replaceAll("&lt;", "<"
 // those elements, with the properties that keep changing, are remembered
 // for the freeze, which lays them at rest
 const ENDLESS = 1500;
-const settled = (page) => page.evaluate((ENDLESS) => new Promise((done) => {
+const settled = (page) => page.evaluate(([ENDLESS, STILL]) => new Promise((done) => {
   const began = performance.now(), moving = new Map();
   const endless = (window.__vibegardenEndless ??= new Map());
   const read = (text) => new Map((text ?? "").split(";").map((d) => [d.slice(0, d.indexOf(":")).trim(), d.slice(d.indexOf(":") + 1).trim()]).filter(([k]) => k));
@@ -73,11 +85,11 @@ const settled = (page) => page.evaluate((ENDLESS) => new Promise((done) => {
   const due = () => [...(window.__vibegardenDue?.values() ?? [])].some((at) => at + 50 > performance.now());
   (function look() {
     const now = performance.now();
-    if ((now - last < 300 || due()) && now - began < 6000) { setTimeout(look, 50); return; }
+    if ((now - last < STILL || due()) && now - began < 6000) { setTimeout(look, 50); return; }
     watch.disconnect();
     done();
   })();
-}), ENDLESS).catch(() => {});
+}), [ENDLESS, waits.still]).catch(() => {});
 
 // A page its server wrote (TanStack Start's, Next.js's) shows its words and
 // stands still before the app's own code has begun in it. What that code does
@@ -210,6 +222,15 @@ async function freeze(page, address, at, { as = null, dir = null, away = () => n
       for (const url of named) assets.set(sameFile(url), asset);
     }).catch(() => {}));
   });
+  let pending = 0, active = Date.now();
+  page.on("request", () => { pending++; active = Date.now(); });
+  for (const end of ["requestfinished", "requestfailed"]) page.on(end, () => { pending = Math.max(0, pending - 1); active = Date.now(); });
+  // The network quiet: the browser's own idle, or the bench's shorter one
+  const quiet = async (limit) => {
+    if (waits.idle === null) return page.waitForLoadState("networkidle", { timeout: limit });
+    const end = Date.now() + limit;
+    while (pending > 0 || Date.now() - active < waits.idle) { if (Date.now() > end) throw new Error("still loading"); await new Promise((done) => setTimeout(done, 25)); }
+  };
   await page.addInitScript((fixed) => {
     // The date alone stands still. Playwright's own fixed clock makes the
     // page's timer coarse too, and an animation library then leaves out a
@@ -267,7 +288,7 @@ async function freeze(page, address, at, { as = null, dir = null, away = () => n
   if (!response?.ok()) throw stop("The browser couldn’t open this page.", { retry: true });
   // A sign-in check in the app's code may send the browser on after it loads
   row.phase("network going quiet", "wait");
-  await page.waitForLoadState("networkidle", { timeout: 4000 }).catch(() => row.note("still loading after 4 s"));
+  await quiet(4000).catch(() => row.note("still loading after 4 s"));
   if (WRITTEN.test(await response.text().catch(() => ""))) {
     row.phase("the app starting in the page", "app");
     if (!await begun(page)) throw stop(NOT_BEGUN, { retry: true });
@@ -277,7 +298,7 @@ async function freeze(page, address, at, { as = null, dir = null, away = () => n
   if (within && new URL(page.url()).pathname !== target.pathname) {
     const words = () => page.evaluate(() => document.body?.innerText ?? ""), start = await words();
     await moveInside(page, target.pathname + target.search);
-    await page.waitForLoadState("networkidle", { timeout: 4000 }).catch(() => {});
+    await quiet(4000).catch(() => {});
     await settled(page);
     // An app that doesn't move by its address still shows its start
     if (await words() === start) throw stop("This version didn’t move to this page.", { signin: true });
@@ -347,6 +368,7 @@ async function freeze(page, address, at, { as = null, dir = null, away = () => n
     inner: [...document.querySelectorAll("body, body *")].some((e) => e.scrollHeight > e.clientHeight + 8 && e.clientHeight > innerHeight / 2 && e.clientWidth > innerWidth / 3 && /auto|scroll/.test(getComputedStyle(e).overflowY) && e !== document.scrollingElement),
   }));
   frozen();
+  if (waits.bars) await page.evaluate(() => { for (const e of document.querySelectorAll("body *")) { const s = getComputedStyle(e), r = e.getBoundingClientRect(); if (s.position === "fixed" && r.top <= 1 && r.height > 0 && r.height <= 6 && r.width > 0) e.remove(); } });
   // A font the page was still waiting for, or was refused
   const unloaded = await page.evaluate(() => [...document.fonts].some((face) => face.status === "loading" || face.status === "error")).catch(() => false);
   // As text: the app's own rules on scripts keep no expression out
@@ -432,6 +454,7 @@ export async function capture(browser, { url, dir, demo }, { address, at, role, 
   const unanswered = new Set();
   const isRead = readMatcher(reads), data = (request) => ["fetch", "xhr"].includes(request.resourceType()) && !isTracker(new URL(request.url()));
   row.phase("a new tab");
+  const tape = net.tape?.open({ address, origin: url.origin }) ?? null;
   try {
     context = await browser.newContext({ ...contextOptions(), viewport });
     await guardWrites(context, { reads }, { blocked: [] });
@@ -449,6 +472,7 @@ export async function capture(browser, { url, dir, demo }, { address, at, role, 
         if (data(request) && !isRenewal(request.method(), request.url(), request.postData() ?? "")) partial = true;
         return route.abort("blockedbyclient");
       }
+      if (tape && data(request) && await tape.answer(route, request)) return;
       if (!await outside(route)) return route.fallback();
     });
     if (how) answering = await openDemo(context, made, role, how, { baseUrl: url.href, journeys });
@@ -457,7 +481,7 @@ export async function capture(browser, { url, dir, demo }, { address, at, role, 
     return { ...side, ...(partial ? { partial } : {}), ...opened };
   } catch (error) {
     return { ...opened, ...whyNot(error) };
-  } finally { answering?.close(); await context?.close().catch(() => {}); }
+  } finally { answering?.close(); await context?.close().catch(() => {}); tape?.close({ partial: partial || failed }); }
 }
 // Why a page, or a whole version, didn't open
 export function whyNot(error) {
