@@ -28,3 +28,19 @@ test("a day that begins at a root commit has no parent", () => {
 });
 
 test("dayOf is the local day", () => assert.equal(dayOf(noon("2026-04-18")), "2026-04-18"));
+
+test("daysOf: off it is the history itself; on, a multi-commit day is one entry in the newest commit's place and prompts stay", async () => {
+  const { daysOf } = await import("../src/change-days.mjs");
+  const prompt = { id: "prompt:1", kind: "prompt", at: noon("2026-04-18"), recipe: { base: "a" } };
+  const history = { changes: [commit("c", "b", noon("2026-04-18"), {}), prompt, commit("b", "a", noon("2026-04-18"), {}), commit("a", "z", noon("2026-04-17"), {})] };
+  delete process.env.VIBEGARDEN_DAYS;
+  assert.equal(daysOf(history), history);
+  process.env.VIBEGARDEN_DAYS = "1";
+  try {
+    const on = daysOf(history);
+    assert.deepEqual(on.changes.map((c) => c.id), ["day:2026-04-18", "prompt:1", "commit:a"]);
+    assert.equal(on.changes[0].url, undefined);
+    assert.deepEqual(Object.keys(on.changes[0].members[0]).sort(), ["at", "id", "label"]);
+    assert.equal(daysOf({ ...history }).changes[0], on.changes[0], "the same entries for the same list");
+  } finally { delete process.env.VIBEGARDEN_DAYS; }
+});

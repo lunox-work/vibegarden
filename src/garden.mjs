@@ -72,6 +72,7 @@ import { PICTURES_STAGE, applyPictures, borrowAim, bossWanted, doors, dropShots,
 import { firstLine, isLocalUrl, listed, writeWhole } from "./util.mjs";
 import { syncArchive } from "./archive.mjs";
 import { buildChanges, changesForGraph, writeChanges } from "./changes.mjs";
+import { daysOf } from "./change-days.mjs";
 import { createPageHistories } from "./page-history.mjs";
 import { promptsPrint } from "./transcripts.mjs";
 import { NO_LOG, createWorkLog } from "./work-log.mjs";
@@ -580,8 +581,9 @@ export function createGarden({
   // (changesForGraph), and on each change the logic examples the settings
   // name for it. Kept for each history until the settings or the app change
   const views = new WeakMap();
-  function viewed(h) {
-    if (!h) return [];
+  function viewed(history) {
+    if (!history) return [];
+    const h = daysOf(history);
     const scenarios = showLogic && settings.behavior?.length ? settings.behavior : null, app = scan?.app || null;
     const kept = views.get(h);
     if (kept && kept.scenarios === scenarios && kept.app === app) return kept.rows;
