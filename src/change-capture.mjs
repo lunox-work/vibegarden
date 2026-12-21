@@ -17,6 +17,12 @@ import { STOPPED, inItsPlace, snapshot, stoppedAt } from "./screen.mjs";
 import { SIGNIN_HOST, SIGNIN_PATH } from "./signin-words.mjs";
 import { NO_ROW } from "./work-log.mjs";
 
+// A recording of the page's data requests for a bench to put in place of the
+// network (scripts/net-tape.mjs): { open({ address, origin }) → a handler for
+// each of its data requests, or null, with a close({ partial }) } . Never set
+// in the garden
+export const net = { tape: null };
+
 export const viewport = { width: 1280, height: 800 };
 // A page is compared and shown from its top to its end, or to here
 const TALLEST = 12000;
@@ -432,6 +438,7 @@ export async function capture(browser, { url, dir, demo }, { address, at, role, 
   const unanswered = new Set();
   const isRead = readMatcher(reads), data = (request) => ["fetch", "xhr"].includes(request.resourceType()) && !isTracker(new URL(request.url()));
   row.phase("a new tab");
+  const tape = net.tape?.open({ address, origin: url.origin }) ?? null;
   try {
     context = await browser.newContext({ ...contextOptions(), viewport });
     await guardWrites(context, { reads }, { blocked: [] });
@@ -449,6 +456,7 @@ export async function capture(browser, { url, dir, demo }, { address, at, role, 
         if (data(request) && !isRenewal(request.method(), request.url(), request.postData() ?? "")) partial = true;
         return route.abort("blockedbyclient");
       }
+      if (tape && data(request) && await tape.answer(route, request)) return;
       if (!await outside(route)) return route.fallback();
     });
     if (how) answering = await openDemo(context, made, role, how, { baseUrl: url.href, journeys });
@@ -457,7 +465,7 @@ export async function capture(browser, { url, dir, demo }, { address, at, role, 
     return { ...side, ...(partial ? { partial } : {}), ...opened };
   } catch (error) {
     return { ...opened, ...whyNot(error) };
-  } finally { answering?.close(); await context?.close().catch(() => {}); }
+  } finally { answering?.close(); await context?.close().catch(() => {}); tape?.close({ partial: partial || failed }); }
 }
 // Why a page, or a whole version, didn't open
 export function whyNot(error) {

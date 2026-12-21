@@ -22,6 +22,13 @@
 // --before <date>: with --days, only days up to that date (2025-03-08)
 // --days <k>: the commits of the newest k days with a Visitor page, with --n large
 //
+// --net tally|record|replay [--net-file <file>]: arm A (docs/runs/2026-12-21-recorded-network.md).
+// tally counts every page's data requests and leaves them be; record opens each
+// Visitor page of the app as it is now (its dev server on a port of its own),
+// keeps what its data requests were answered with in the file, and ends; replay
+// answers every version's data requests from that file and fails what it holds
+// no answer for, then prints what was asked, matched and not
+//
 // --later (with --ahead): then compare the pages a change left to be opened
 //
 // --ahead: the newest --n changes with a page are compared beforehand, as a
@@ -37,6 +44,10 @@ import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { basename, join, resolve } from "node:path";
 import { options } from "./args.mjs";
 import { buildChanges } from "../src/changes.mjs";
+import { spawn } from "node:child_process";
+import { launchBrowser } from "../src/browser.mjs";
+import { capture, net, versionAt } from "../src/change-capture.mjs";
+import { createTape } from "./net-tape.mjs";
 import { dayEntries, dayOf } from "../src/change-days.mjs";
 import { buildGraph } from "../src/graph.mjs";
 import { pagesOf } from "../src/pages.mjs";
@@ -71,6 +82,25 @@ const asked = day ? dayEntries(within) : within;
 const picked = asked.filter((c) => c.recipe?.commit && Object.keys(c.byPage ?? {}).some((p) => pages.has(p))).slice(0, n);
 console.log(`read in ${secs(performance.now() - t0)}: ${pages.size} visitor pages, ${changes.length} changes, ${picked.length} picked`);
 
+const mode = opt("--net"), netFile = resolve(opt("--net-file", join("out", "bench", "net.json")));
+if (mode === "record") {
+  const tape = createTape("record", netFile), port = 5299, url = new URL(`http://127.0.0.1:${port}`);
+  const server = spawn("node", [join(app, "node_modules", "vite", "bin", "vite.js"), "--port", String(port), "--strictPort", "--host", "127.0.0.1"], { cwd: app, stdio: "ignore" });
+  for (let i = 0; i < 120; i++) { if (await fetch(url).then(() => true, () => false)) break; await new Promise((r) => setTimeout(r, 500)); }
+  const browser = await launchBrowser({ installs: false });
+  net.tape = tape;
+  const wanted = [...pages].sort();
+  for (const address of wanted) {
+    const side = await capture(browser, versionAt(url, app), { address, at: "2026-12-01T12:00:00.000Z", role: "guest", journeys: ["guest"] });
+    console.log(`recorded ${address}: ${side.reason ?? "ok"}${side.partial ? " (partial)" : ""}`);
+  }
+  await tape.save();
+  console.log(JSON.stringify(tape.summary()));
+  await browser.close(); server.kill();
+  process.exit(0);
+}
+const tape = mode ? createTape(mode, netFile) : null;
+if (tape) { if (mode === "replay") await tape.load(); net.tape = tape; }
 const log = createWorkLog();
 // Versions opened: rows the visual history names "version <rev>"
 let versions = 0;
@@ -142,6 +172,7 @@ for (const round of flag("--ahead") ? [] : again ? ["cold", "kept"] : ["cold"]) 
   }
 }
 await visual.close();
+if (tape) { console.log(`\nnet ${mode}: ${JSON.stringify(tape.summary())}`); results.push({ round: "net", ...tape.summary() }); }
 
 // Where the time went: each phase's total over every row, and the slowest rows
 const view = log.view();
