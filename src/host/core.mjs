@@ -117,6 +117,9 @@ export async function gardenId(repo, app = null) {
 export function createHost({
   repo, app = null, out, garden = null, batchMs = 50, beatMs = BEAT_MS,
   agentOptions = process.env.VIBEGARDEN_AGENTS === "1" ? {} : null, appUrl, preview = false, openSignin = undefined, signinOpens = undefined,
+  // The garden is a proxy in front of the app (startProxy): the person's
+  // browser reaches the app through the garden's own origin
+  fronts = false,
   // What makes the visual history: another in tests
   visualHistory = createVisualHistory,
 } = {}) {
@@ -425,7 +428,7 @@ export function createHost({
   const mend = preview ? null : createMend({ repo, garden, openSignin, push: () => { for (const s of streams) s.write(`data: ${JSON.stringify({ stage: garden.stage, notice: said(), mend: mend.state })}\n\n`); }, log: signins });
   // This browser's own sign-in (take.mjs): never in a builder's preview,
   // whose visitors aren't the person at this machine
-  const take = preview || process.env.VIBEGARDEN_BORROW === "0" ? null : createTake({ repo, garden, opens: signinOpens, log: signins });
+  const take = preview || process.env.VIBEGARDEN_BORROW === "0" ? null : createTake({ repo, garden, opens: signinOpens, log: signins, fronts });
   // The pages the person opens, from the bubble (seen.mjs): never in a
   // builder's preview either
   const seen = preview ? null : createSeen({ garden });

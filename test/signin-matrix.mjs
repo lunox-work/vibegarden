@@ -80,7 +80,8 @@ async function grow({ root, out, origin, page = null, cell }) {
       const now = memberOf(garden), kept = await savedState(root, now?.name ?? "member");
       let ok = false;
       if (kept) { const c = await page.context().browser().newContext({ storageState: kept }); const p = await c.newPage(); await p.goto(`${origin}/dashboard`, { waitUntil: "domcontentloaded" }).catch(() => {}); ok = await p.getByText(WELCOME).first().waitFor({ timeout: 8000 }).then(() => true, () => false); await c.close(); }
-      held = { signin: now?.signin ?? null, copyOpens: ok, ends: kept ? (kept.cookies.find((x) => x.name === "__session")?.value ?? "").split(".")[1] ? JSON.parse(Buffer.from(kept.cookies.find((x) => x.name === "__session").value.split(".")[1], "base64url").toString()).exp * 1000 - Date.now() : null : null };
+      const dated = (kept?.cookies ?? []).filter((x) => x.expires > 0).map((x) => x.expires * 1000), jwt = (kept?.cookies ?? []).find((x) => x.name === "__session")?.value?.split(".")[1];
+      held = { signin: now?.signin ?? null, copyOpens: ok, ends: dated.length ? Math.min(...dated) - Date.now() : jwt ? JSON.parse(Buffer.from(jwt, "base64url").toString()).exp * 1000 - Date.now() : null };
     }
     const member = memberOf(garden), mine = picturesOf(garden, member?.name);
     const opened = mine.filter((p) => behind.includes(p.path) && openedOf(p) && welcomed(p)).map((p) => p.path).sort();
