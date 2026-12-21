@@ -2801,6 +2801,10 @@ test("hovering a page on the tree shows a small picture of what a click opens", 
   assert.ok(pricing.shot, "the sample's Pricing page has a picture");
   await page.mouse.move(pricing.x, pricing.y);
   await shown();
+  // Measured once it and the hovered label have come to rest: the peek slides
+  // and grows in for a quarter of a second
+  await page.evaluate(() => Promise.all([".peek", ".pt.hot"].flatMap((s) => document.querySelector(s)?.getAnimations({ subtree: true }) ?? [])
+    .filter((a) => Number.isFinite(a.effect?.getComputedTiming().endTime)).map((a) => a.finished.catch(() => {}))));
   assert.equal(await peek.locator("img").getAttribute("src"), pricing.shot);
   const box = await peek.boundingBox(), tag = await page.locator(".pt.hot .tag").boundingBox(), more = await page.locator(".pt.hot .tag .more").boundingBox();
   assert.ok(box.width <= 140 && box.height <= 180, `the picture stays small (${Math.round(box.width)}×${Math.round(box.height)})`);
