@@ -2,6 +2,7 @@
 
 Status: built 20 December 2026.
 Since then: on 21 December the person chose to take such a user out of the viewer (`shownJourneys` in `src/viewer/core.js`): it has no person on the lawn, no journey to pick and no bare tree of its own, and the line over the lawn is gone: Visitor stands alone. The engine, the evidence and the CLI summary are as below.
+Since then: on 21 December a page that sends a visitor up to Home or above it (`if (!user) router.push("/")`: `sentHome` in `src/pictures.mjs`) is no longer "nothing asks" in an app with a sign-in page of its own: Member joins and keeps its ask, and this browser's sign-in is judged by opening that page (it must open the page itself and show more than the page the visitor was sent to). The sign-in matrix's `home` gate found it: such an app never had a sign-in taken with no click.
 
 ## Why
 

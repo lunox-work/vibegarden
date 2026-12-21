@@ -75,6 +75,8 @@ export const GATES = {
   panel: "a panel asking to sign in, no form",
   spinner: "a spinner, then sent to /login",
   error401: "sent to /401, which asks everyone to log in",
+  // `if (!user) router.push("/")`: sent home, to a page that asks nothing
+  home: "sent home, to /",
   "one-closed": "every page open but one",
   slow: "sent to /login, the page 5 s slow to answer",
   // next-intl's middleware: every address sent on to its language first
@@ -95,11 +97,11 @@ export const pagesOf = (gate) => ["/", "/pricing", "/login", ...BEHIND, ...(gate
 // kept in the browser and one kept on the server; then the controls
 export const CELLS = [
   ...Object.keys(KINDS).map((kind) => ({ id: `${kind}/redirect`, kind, gate: "redirect" })),
-  ...["panel", "spinner", "error401", "one-closed", "slow", "locale"].flatMap((gate) => ["supabase-local", "own-cookie"].map((kind) => ({ id: `${kind}/${gate}`, kind, gate }))),
+  ...["panel", "spinner", "error401", "home", "one-closed", "slow", "locale"].flatMap((gate) => ["supabase-local", "own-cookie"].map((kind) => ({ id: `${kind}/${gate}`, kind, gate }))),
   ...["empty", "cache", "visitor"].flatMap((control) => ["supabase-local", "own-cookie"].map((kind) => ({ id: `control-${control}/${kind}`, kind, gate: "redirect", control }))),
   // A visitor's own state where a page shows a panel, a spinner or /401 in
   // its place: what a visitor is shown, or only a wait, is never in
-  ...["panel", "spinner", "error401", "locale"].map((gate) => ({ id: `control-visitor/own-cookie-${gate}`, kind: "own-cookie", gate, control: "visitor" })),
+  ...["panel", "spinner", "error401", "home", "locale"].map((gate) => ({ id: `control-visitor/own-cookie-${gate}`, kind: "own-cookie", gate, control: "visitor" })),
   // Signed in, then out: the store kept whole, emptied
   { id: "control-signed-out/persisted-store", kind: "persisted-store", gate: "redirect", control: "signed-out" },
   // An app served under a base path (Vite's base: "/app/"): every page,
@@ -172,6 +174,7 @@ async function draw() {
   if (GATE === "panel") root.innerHTML = ${JSON.stringify(PANEL)};
   else if (GATE === "spinner") setTimeout(() => location.replace("/login?next=" + encodeURIComponent(path)), 1500);
   else if (GATE === "error401") location.replace("/401");
+  else if (GATE === "home") location.replace(BASE + "/");
   // Under a base the server writes it in only where the address is a
   // literal, so this one, built from LANG, carries it itself
   else location.replace(BASE + LANG + "/login?next=" + encodeURIComponent(LANG + path));
@@ -246,6 +249,7 @@ export async function serveCell(cell) {
     if (cell.gate === "panel") return send(200, html(TITLES[path], PANEL, visitorId));
     if (cell.gate === "spinner") return send(200, html(TITLES[path], SPINNER, `${visitorId}setTimeout(() => location.replace("/login?next=" + encodeURIComponent(${JSON.stringify(path)})), 1500);`));
     if (cell.gate === "error401") { res.writeHead(302, { location: "/401", ...extra }); return res.end(); }
+    if (cell.gate === "home") { res.writeHead(302, { location: "/", ...extra }); return res.end(); }
     res.writeHead(302, { location: `${lang}/login?next=${encodeURIComponent(lang + path)}`, ...extra });
     res.end();
   });

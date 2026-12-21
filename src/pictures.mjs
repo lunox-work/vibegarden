@@ -440,6 +440,19 @@ function sketchesOf(graph, pictures) {
 
 // What a picture kept of a page stopped at sign-in: a gate, or sent to one
 export const stoppedAtSignin = (p) => p?.status === "gate" || (p?.status === "redirected" && (!!p.signin || SIGNIN_PATH.test(p.landed ?? "")));
+// A visitor sent home: a page that sent them up to Home or to a page above
+// it (/dashboard to /, /app/settings to /app), where nothing asks them to
+// sign in. `if (!user) router.push("/")` is how many apps keep a page for
+// those signed in. It is not proof of a gate (a page may send everyone up),
+// so it is only a reason to look: a sign-in judged by it must open the page
+// itself and show something the visitor, sent up, was not shown
+// (opensWith in src/signin.mjs). Never from a way in, nor one sent to
+// another place than above it (/old to /new)
+export const sentHome = (p) => {
+  if (p?.role !== "guest" || p.status !== "redirected" || !p.landed || stoppedAtSignin(p) || DOOR_PAGE.test(p.path ?? "") || ERROR_PAGE.test(p.path ?? "")) return false;
+  const up = (p.path ?? "").replace(/\/+$/, "");
+  return up !== "" && up.startsWith(`${p.landed.replace(/\/+$/, "")}/`) && up !== p.landed;
+};
 // A signed-in user's picture that says its sign-in didn't get in there:
 // stopped at sign-in, only a wait, or taken after the app asked to renew
 // the session (renewal) or once a copy with no refresh token was due
@@ -506,7 +519,7 @@ export function likeVisitorOf(graph, pictures, loose = null) {
 // an address of its own, a way in aside, has one that is final
 export function noneAsked(pictures, paths) {
   const visitors = [...(pictures?.values() ?? [])].filter((p) => p.role === "guest" && !isSketch(p));
-  if (!visitors.length || visitors.some((p) => stoppedAtSignin(p) || visitorAsked(p))) return false;
+  if (!visitors.length || visitors.some((p) => stoppedAtSignin(p) || visitorAsked(p) || sentHome(p))) return false;
   const final = (path) => { const p = pictures.get(pictureKey("guest", path)); return !!p && !retryable(p) && !noAnswer(p); };
   return paths.every((path) => /[:*[]/.test(path) || DOOR_PAGE.test(path) || final(path));
 }
@@ -593,8 +606,14 @@ export function borrowAim(graph, pictures, who = null) {
   // Sent to a page whose own picture asks a visitor to sign in
   const sentToStop = (p) => p.role === "guest" && p.status === "redirected" && !!p.landed && !stoppedAtSignin(p) && open(p.path) && stoppedAtSignin(pictures?.get(pictureKey("guest", p.landed)));
   const sent = all.filter(sentToStop).map((p) => p.path);
+  // Pages a visitor was sent home from judge a sign-in after those a visitor
+  // was stopped at (a way to tell a signed-in browser, never proof of one)
+  const home = all.filter((p) => sentHome(p) && open(p.path)).map((p) => p.path);
   let paths;
-  if (role === first) paths = [...all.filter((p) => p.role === "guest" && stoppedAtSignin(p) && open(p.path)).map((p) => p.path), ...sent].sort((a, b) => ERROR_PAGE.test(a) - ERROR_PAGE.test(b) || byDepth(a, b));
+  if (role === first) {
+    paths = [...all.filter((p) => p.role === "guest" && stoppedAtSignin(p) && open(p.path)).map((p) => p.path), ...sent].sort((a, b) => ERROR_PAGE.test(a) - ERROR_PAGE.test(b) || byDepth(a, b));
+    if (!paths.length) paths = [...new Set(home)].sort(byDepth);
+  }
   else {
     const pathsOf = (name) => pagesOf(graph, name).map((n) => n.path);
     const firsts = new Set(pathsOf(first.name)), own = pathsOf(role.name).filter(open).sort(byDepth);
