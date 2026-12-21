@@ -19,6 +19,7 @@
 //
 // --by day: the newest --n days, each as one change (first state to last)
 //
+// --before <date>: with --days, only days up to that date (2025-03-08)
 // --days <k>: the commits of the newest k days with a Visitor page, with --n large
 //
 // --later (with --ahead): then compare the pages a change left to be opened
@@ -62,7 +63,8 @@ const { changes } = await buildChanges({ app, scan, dir: join(out, "changes") })
 const day = opt("--by") === "day";
 // --days <k>: only the commits of the newest k days that have a Visitor page,
 // whichever the grain, so a per-change and a per-day run cover the same code
-const hasPage = (c) => c.recipe?.commit && Object.keys(c.byPage ?? {}).some((p) => pages.has(p));
+const until = opt("--before") ?? "9999";
+const hasPage = (c) => dayOf(c.at) <= until && c.recipe?.commit && Object.keys(c.byPage ?? {}).some((p) => pages.has(p));
 const keptDays = opt("--days") ? new Set([...new Set(changes.filter(hasPage).map((c) => dayOf(c.at)))].slice(0, Number(opt("--days")))) : null;
 const within = keptDays ? changes.filter((c) => c.kind === "commit" && keptDays.has(dayOf(c.at))) : changes;
 const asked = day ? dayEntries(within) : within;
