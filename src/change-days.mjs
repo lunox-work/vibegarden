@@ -32,7 +32,7 @@ export function dayEntries(changes) {
     return {
       ...newest, id: `day:${day}`, day, count: list.length, label: `${day}: ${list.length} commits`, labelFrom: "day",
       files, byPage, added: list.reduce((n, c) => n + (c.added ?? 0), 0), removed: list.reduce((n, c) => n + (c.removed ?? 0), 0),
-      recipe: { commit: newest.recipe.commit, ...(oldest.recipe.parent ? { parent: oldest.recipe.parent } : {}) },
+      members: list, recipe: { commit: newest.recipe.commit, ...(oldest.recipe.parent ? { parent: oldest.recipe.parent } : {}) },
     };
   });
 }
