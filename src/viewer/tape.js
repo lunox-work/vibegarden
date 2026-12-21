@@ -10,6 +10,26 @@
 // pending (points.js), and search still opens every page.
 const needsSignin = (r) => r?.signin === "none" || r?.signin === "out";
 function taped(name) { return needsSignin(graph.roles.find((r) => r.name === name)); }
+// A page still shut once every way in has been tried (walledOff, pending.js)
+// says so with the journey's own padlock, and the footer counts them. In a
+// builder's preview (LIVE.preview) sign-ins are off on purpose, so where a
+// saved file names the command, a preview says plainly that it can't
+const WALL_WORDS = {
+  count: (n) => `${n} ${n === 1 ? "page" : "pages"} behind a sign-in`,
+  countTitle: (user) => `See how to open ${user}’s pages`,
+  preview: "Pages behind a sign-in can’t be pictured in this preview yet. Open your app with Vibegarden on your own computer to see them.",
+  previewNext: "Open your app with Vibegarden on your own computer and sign in there: pages behind a sign-in can’t be pictured in this preview yet.",
+};
+// The padlock, as round the tree (padlock in people.js): an ochre body lit
+// from the right, a metal shackle, an ink keyhole, on a short strip of the
+// tape. It settles in as the frame opens, lifts its shackle while Sign in is
+// under the pointer, and stays open while a sign-in waits (viewer.css)
+function wallMark() {
+  const mark = el("div", "wall-mark");
+  mark.setAttribute("aria-hidden", "true");
+  mark.innerHTML = '<span class="wall-band"></span><svg viewBox="0 0 40 46" width="40" height="46"><g class="wall-shackle"><path d="M12.5 22V14.5a7.5 7.5 0 0 1 15 0V22"/></g><rect class="wall-shade" x="6" y="21" width="28" height="22" rx="5.5"/><rect class="wall-body" x="6" y="19.5" width="28" height="22" rx="5.5"/><rect class="wall-glint" x="22" y="22.5" width="6" height="15.5" rx="2.5"/><circle class="wall-key" cx="20" cy="28.6" r="2.7"/><rect class="wall-key" x="18.9" y="29.6" width="2.2" height="6" rx="1.1"/></svg>';
+  return mark;
+}
 // A journey no page asks a sign-in of yet (role.signin "visitor",
 // likeVisitorOf in src/pictures.mjs): set aside, with no tape and no Sign
 // in (shownJourneys, core.js)
@@ -282,8 +302,12 @@ function renderTapes() {
       const filling = fillingOf(r);
       if (LIVE?.mend) {
         ask.append(...signinChoices(t.role, say));
+      } else if (LIVE?.preview) {
+        // A builder's preview takes no sign-in: said, with no command a
+        // vibecoder there has nowhere to run
+        ask.append(el("p", "tape-why tape-preview", WALL_WORDS.preview));
       } else {
-        // A saved file or a builder's preview has no window to open
+        // A saved file has no window to open
         const command = `vibegarden signin ${t.role}`, line = el("div", "mend-line");
         const code = el("code", "mend-command", command);
         code.title = command;
@@ -291,6 +315,10 @@ function renderTapes() {
         ask.append(line);
       }
       ask.prepend(el("p", "tape-lead", tapeWords(t, r)));
+      // The padlock its person stands under, small, over what it needs
+      const mark = wallMark();
+      mark.classList.add("small");
+      ask.prepend(mark);
       // Where its pictures are, under what it needs: waiting behind another
       // journey's, or stopped and why
       if (filling === "queued" || filling === "stopped") ask.querySelector(".tape-lead").after(el("p", `tape-why tape-fill ${filling}`, filling === "queued" ? FILL_WORDS.queued : FILL_WORDS.stopped(r.filling.why)));

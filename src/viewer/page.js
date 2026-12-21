@@ -66,10 +66,13 @@ function pictureFrame(step) {
   if (screenSize !== "desktop") f.classList.add(`size-${screenSize}`);
   const noShot = (missing = false) => {
     const empty = el("div", "noshot");
+    // Still shut after every way in: the padlock over it, as round the tree
+    const wall = !sized.note && walledOff(node);
+    if (wall) { empty.classList.add("wall"); empty.append(wallMark()); }
     empty.append(el("code", null, node.path), el("h3", null, node.label));
     const note = sized.note ?? (missing && hasSizes(node) && screenSize !== "desktop" ? `The ${SIZES[screenSize].toLowerCase()} picture is missing.` : null) ?? noteOf(node);
     empty.append(el("p", null, note));
-    if (!sized.note) empty.append(...[noteLine(node), nextLine(node)].filter(Boolean));
+    if (!sized.note) empty.append(...[noteLine(node), nextLine(node), wall ? wallTried(node) : null].filter(Boolean));
     // The sign-in or Try again it names, as buttons in a live garden (mend.js)
     const mend = sized.note ? null : mendActions(node);
     if (mend) empty.append(mend);

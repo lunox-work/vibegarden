@@ -15,8 +15,8 @@
 //   with no sign-in that gets in is asked once, round its tree (tape.js):
 //   neither has a card.
 // - No picture: Try again, and Ask an agent where agents are on.
-// - A saved file or a builder's preview has no window to open: the card
-//   gives the command, with Copy.
+// - A saved file has no window to open: the card gives the command, with
+//   Copy. A builder's preview takes no sign-in, and says so plainly.
 // - On a sapling (no link to it): Ask an agent, asking for a link to it, where
 //   agents are on; otherwise what to ask for.
 // Spec: docs/specs/2026-12-12-ground-design.md
@@ -143,6 +143,9 @@ function mendActions(n) {
       }, "quiet");
       box.append(other);
     }
+  } else if (b.why === "signin" && LIVE?.preview) {
+    // A builder's preview takes no sign-in: said, with no command
+    box.append(el("p", "mend-lead mend-preview", WALL_WORDS.preview));
   } else if (b.why === "signin") {
     const command = `vibegarden signin ${mendWho(r)}`;
     const line = el("div", "mend-line");

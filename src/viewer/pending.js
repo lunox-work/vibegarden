@@ -16,7 +16,7 @@ const pendingText = (p) => (p.removed ? "Not in your app today" : p.status === "
 const signinName = (r) => (r.kind === "context" ? String(r.user ?? "member").toLowerCase() : r.name);
 // In a live garden the sign-in is a button beside the line (mend.js), so
 // the line names no command
-const SIGNIN_NEXT = (name) => (LIVE?.mend ? "Sign in once: the garden then pictures this journey's pages." : `Sign in once with vibegarden signin ${name}: the garden then pictures this journey's pages.`);
+const SIGNIN_NEXT = (name) => (LIVE?.preview ? WALL_WORDS.previewNext : LIVE?.mend ? "Sign in once: the garden then pictures this journey's pages." : `Sign in once with vibegarden signin ${name}: the garden then pictures this journey's pages.`);
 // A pending page the garden never got to, in a journey whose pictures
 // stopped (role.filling, tape.js)
 const laneStopped = (node) => !!LIVE && node.status !== "observed" && !node.reason && !node.broken && graph.roles.find((x) => x.name === node.role)?.filling?.state === "stopped";
@@ -68,4 +68,26 @@ function noteLine(node) {
   const p = el("p", "mend-lead");
   p.append(el("strong", null, "Note: "), node.reason);
   return p;
+}
+
+// ---------- Behind a sign-in -------------------------------------------------------------------
+// A page still shut once the garden has tried every way in it has (a saved
+// or dev sign-in, this browser's own, a demo login): its journey still needs
+// a sign-in, a demo login shown for it didn't open it, its sign-in doesn't
+// get in there, or the app sent the browser to sign in. Never one a demo
+// login opened (its sketch is its picture for now), nor a page with no
+// address a demo login has nothing to open by. Its frame wears the padlock
+// (wallMark, tape.js) and the footer counts its journey's (renderHeadline)
+const SIGNIN_STOP = /^Went to \/(?:.*\/)?(?:log-?in|sign-?in|auth)\b/i;
+function walledOff(n) {
+  if (!n || n.status === "observed" || n.removed || sketchOf(n)) return false;
+  if (taped(n.role) || n.broken?.why === "signin" || n.reason === "Sign-in gate" || SIGNIN_STOP.test(n.reason ?? "")) return true;
+  return graph.roles.find((r) => r.name === n.role)?.signin === "demo" && (!n.path.includes(":") || !!n.reason);
+}
+// What was tried and didn't get in, said once in the frame: a demo login
+// that opened none of the journey's pages (the tape says the same)
+function wallTried(node) {
+  const r = graph.roles.find((x) => x.name === node.role);
+  if (!r?.demo || r.demo.state !== "stuck") return null;
+  return el("p", "wall-tried", (r.demo.init ? DEMO_WORDS.stuckInit : DEMO_WORDS.stuck)(journeyUser(r)));
 }
