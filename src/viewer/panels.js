@@ -30,7 +30,7 @@ function measureFree() {
     // The shell (viewer.css): the tree's pane, under the top bar and right
     // of the column, inside its gutter
     const css = getComputedStyle(app), bar = parseFloat(css.getPropertyValue("--bar")), gut = parseFloat(css.getPropertyValue("--gut"));
-    free = { x0: changesWanted() ? $("changesPanel").offsetWidth : gut, x1: AW - gut, y0: bar + 8, y1: AH - gut };
+    free = { x0: changesWanted() ? $("changesPanel").offsetWidth : gut, x1: AW - gut, y0: bar + 8, y1: AH - gut - (BUILDER === "lovable" ? ROOM_FLOOR : 0) };
   }
   stage.style.setProperty("--pb", `${AH - free.y1}px`);
   // The line over the lawn (tape.js) keeps to the room left

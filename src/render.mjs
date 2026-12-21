@@ -53,6 +53,7 @@ const PARTS = [
   "changes.js", // the app's history down the left of the tree: changes, their prompts and pages
   "page-history.js", // an open page's timeline, down its left
   "shell.js", // the bar over the column: the app's name and its menu, the timeline as a panel of its own, the column folded away
+  "room.js", // in a builder's preview: one left panel at a time, and the tip that makes room
   "latest.js", // the last change, as a message under the Changes button while the list is closed
   "headline.js", // the footer line
   "live.js", // a live page: snapshots from the event stream, applyGraph

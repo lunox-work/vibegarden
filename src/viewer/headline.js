@@ -19,6 +19,16 @@ function laneSetup() {
   if (typeof r.filling.step === "string" && r.filling.step.trim()) return r.filling.step.trim();
   return r.demo?.state === "trying" || r.demo?.state === "making" ? SETUP_WORDS.demo(journeyUser(r)) : null;
 }
+// In a builder's preview its sharing notice is a small tag, with the whole
+// sentence on hover and for a screen reader (room.js)
+function noticeNode(words) {
+  const n = el("span", "n notice");
+  if (!PREVIEW || !/^Anyone with this preview link/.test(words)) { n.textContent = words; return n; }
+  n.classList.add("shared");
+  n.title = words;
+  n.append(el("span", "", ROOM_WORDS.shared), el("span", "sr", ` (${words})`));
+  return n;
+}
 function renderHeadline() {
   const line = $("headLine");
   line.textContent = "";
@@ -26,7 +36,7 @@ function renderHeadline() {
   // page count: it said little, and the tree shows the pages
   const add = (...nodes) => { if (line.firstChild) line.append(el("span", "sep", " · ")); line.append(...nodes); };
   // A live garden still growing says what it is doing first
-  if (liveNotice) add(el("span", "n notice", liveNotice));
+  if (liveNotice) add(noticeNode(liveNotice));
   if (liveStage) add(el("span", "n growing", laneSetup() ?? liveStage));
   if (graph.source?.guessed) add(el("span", "n guessed", "Pages guessed from paths in the code"));
   // The scan ended before the app's last file (src/routes/files.mjs)

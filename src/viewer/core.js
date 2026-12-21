@@ -41,6 +41,17 @@ let liveApp = typeof LIVE?.app === "string" ? LIVE.app : null;
 const APP_DOWN = /^Your app isn['’]t running/;
 const APP_DOWN_WORDS = "Your app isn't running.";
 let appDown = APP_DOWN.test(LIVE?.notice ?? "");
+// In an app builder's preview (Lovable, Bolt, Replit) the builder's own chat
+// stands left of the garden, so the garden adds no second left panel while
+// the preview is narrow (room.js). The builder is named from the preview's
+// address, where it can tell: a test names it in LIVE.builder
+const PREVIEW = LIVE?.preview === true;
+const BUILDER = PREVIEW ? (LIVE?.builder ?? (/(^|\.)(lovable\.app|lovableproject\.com)$/.test(location.hostname) ? "lovable" : null)) : null;
+const ROOM_WIDE = 1000;
+// Lovable floats its own edit toolbar over the bottom of its preview: the
+// tree, an open page and its pictures keep this much clear of it
+const ROOM_FLOOR = 56;
+const roomy = () => innerWidth >= ROOM_WIDE;
 const $ = (id) => document.getElementById(id);
 const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
 const TAU = Math.PI * 2;
