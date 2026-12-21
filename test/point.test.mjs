@@ -301,6 +301,7 @@ test("Point and ask: hover names a part, a click pins a note, Wider part moves i
   assert.equal(await page.locator(".parts-note").textContent(), "No parts were recorded for this picture.");
   assert.equal(await page.locator(".note-pin").count(), 0, "a note belongs to the picture it was made on");
   await chooseSize(page, "desktop");
+  await page.waitForFunction(() => document.querySelectorAll(".note-pin").length === 2, null, { timeout: 3000 }).catch(() => {});
   assert.equal(await page.locator(".note-pin").count(), 2);
 
   await page.getByRole("button", { name: "Clear notes" }).click();
