@@ -15,7 +15,7 @@ function taped(name) { return needsSignin(graph.roles.find((r) => r.name === nam
 // builder's preview (LIVE.preview) sign-ins are off on purpose, so where a
 // saved file names the command, a preview says plainly that it can't
 const WALL_WORDS = {
-  count: (n) => `${n} ${n === 1 ? "page" : "pages"} behind a sign-in`,
+  count: (n) => `${n} ${n === 1 ? "page needs" : "pages need"} a sign-in`,
   countTitle: (user) => `See how to open ${user}’s pages`,
   preview: "Pages behind a sign-in can’t be pictured in this preview yet. Open your app with Vibegarden on your own computer to see them.",
   previewNext: "Open your app with Vibegarden on your own computer and sign in there: pages behind a sign-in can’t be pictured in this preview yet.",
