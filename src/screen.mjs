@@ -147,13 +147,16 @@ export async function notFoundProbe(page, baseUrl, quiet = watchQuiet(page), row
 
 // Why a screen doesn't count as its page opened, or null when it does
 export const DEV_ERROR = "Showed an error from the dev server";
+export const NOT_FOUND_SHOWN = "Showed the app's not-found page";
+// Whether a screen reads as the app's not-found page, by its words
+export const readsNotFound = (s) => NOT_FOUND.test(`${s?.heading ?? ""} ${(s?.text ?? "").slice(0, 300)}`);
 export function failureOf(s, status, notFound) {
   if (status >= 400) return `Answered HTTP ${status}`;
   if (s.overlay) return DEV_ERROR;
   // Same screen, or the same not-found heading when a dev overlay or
   // badge changes the rest of the text
   const same = notFound && !notFound.unworded && (s.key === notFound.key || (notFound.heading && s.heading === notFound.heading && NOT_FOUND.test(`${s.heading} ${s.text.slice(0, 300)}`)));
-  if (same && !/(?:^|\/)(?:404|not-?found)(?:\/|$)/i.test(s.path)) return "Showed the app's not-found page";
+  if (same && !/(?:^|\/)(?:404|not-?found)(?:\/|$)/i.test(s.path)) return NOT_FOUND_SHOWN;
   return null;
 }
 // Whether a screen's heading is the one an address that doesn't exist shows
