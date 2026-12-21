@@ -214,11 +214,19 @@ export async function signinApp({ garden, out, url, dir, entry, stand, view, log
   if (!stand) return { tries: [{ try: "all", ok: null, why: `no stand-in for ${read.cell.library}: stays at tier 1`, reason: "no-stand-in" }], garden: null };
   if (stand.unavailable) return { tries: [{ try: "all", ok: null, why: `no stand-in for ${read.cell.library}: ${stand.unavailable}`, reason: "no-stand-in" }], garden: null };
   if (stand.kinds.providerOnly) return { tries: [{ try: "all", ok: null, why: providerOnlyWhy(stand.kinds), reason: "no-form" }], garden: null };
-  const tries = [], browser = await view.launch(), member = PEOPLE[0], admin = PEOPLE[1];
-  const who = roleOf(garden, "member") ? "member" : garden.graph?.roles.find((r) => r.kind === "account" && r.name !== "guest")?.name;
+  const tries = [], browser = await view.launch(), admin = PEOPLE[1];
+  // The person who has a page to be judged by: Member, else whoever does (an
+  // app whose only page behind a check is an area's, /admin, has it for Admin
+  // alone), else the first user on the tree
+  const accounts = (garden.graph?.roles ?? []).filter((r) => r.kind === "account" && r.name !== "guest").map((r) => r.name);
+  const who = ["member", ...accounts].find((name) => roleOf(garden, name) && garden.borrowAim?.(name)) ?? (roleOf(garden, "member") ? "member" : accounts[0]);
   if (!who) return { tries: [{ try: "all", ok: null, why: "no signed-in user on the tree", reason: "nothing-behind-a-check" }], garden: null };
   stand.siteUrl = url;
   if (stand.sb) stand.sb.siteUrl = url;
+  // Who the harness is: the admin where the page to be judged by is the admin's
+  const member = who === "admin" ? admin : PEOPLE[0];
+  // What a context holds, offered for the user the page to be judged by is for
+  const heldAs = async (ctx) => ({ ...await heldBy(ctx, url), ...(who === "admin" ? { who: "admin", use: true } : {}) });
   // Each try a row, with its reason (src/signin-reasons.mjs) and, where it
   // failed, why in words: its own, else what it got
   const row = async (name, expect, fn) => {
@@ -249,7 +257,7 @@ export async function signinApp({ garden, out, url, dir, entry, stand, view, log
     const got = await signInAs(personPage, url, stand, member, { garden, read, paths });
     if (!got.at) return { ok: false, got: "no sign-in", why: got.why, reason: got.reason };
     signedAt = got.at;
-    const said = takeWord(await offer(take, await heldBy(personCtx, url)));
+    const said = takeWord(await offer(take, await heldAs(personCtx)));
     await settled(current);
     const n = observed(current, who);
     return { ok: said === "kept" && n > 0, got: `${said}; ${n} page${n === 1 ? "" : "s"} observed`, why: `signed in at ${got.at}${got.by && !got.by.startsWith("signed in") ? ` (${got.by})` : ""}` };
@@ -301,7 +309,7 @@ export async function signinApp({ garden, out, url, dir, entry, stand, view, log
     personPage = await personCtx.newPage();
     const at = Date.now();
     if (!(await signInAs(personPage, url, stand, member, { garden, read, paths: [signedAt, ...paths.filter((p) => p !== signedAt)] })).at) return { ok: false, got: "no sign-in", why: "the person couldn't sign in again", reason: "no-form" };
-    const first = await offered(await heldBy(personCtx, url)), refusedWhy = first === "kept" ? null : lastWhy();
+    const first = await offered(await heldAs(personCtx)), refusedWhy = first === "kept" ? null : lastWhy();
     await settled(current);
     const refreshesBefore = stand.gardenRefreshes("browser"), serverBefore = stand.gardenRefreshes("server");
     await delay(Math.max(0, at + RAN_OUT_S * 1000 + 5000 - Date.now()));
@@ -313,7 +321,7 @@ export async function signinApp({ garden, out, url, dir, entry, stand, view, log
     // what it holds has more than its library's margin left
     await personPage.reload({ waitUntil: "domcontentloaded" }).catch(() => {});
     for (let end = Date.now() + 30000; Date.now() < end && !await freshIn(personCtx, url); ) await delay(1000);
-    const again = await offered(await heldBy(personCtx, url));
+    const again = await offered(await heldAs(personCtx));
     await settled(current);
     // ran-out: the garden said it ran out. renewed: the app's own server
     // renewed it from the copy's refresh token, as its client does (the
@@ -329,14 +337,15 @@ export async function signinApp({ garden, out, url, dir, entry, stand, view, log
   // says so (ended)
   await row("signed out", "the copy stops getting in, and says so", async () => {
     await signOutPerson(personCtx, personPage, url, stand, member);
-    const answer = await offer(take, { ...await heldBy(personCtx, url), ended: true });
+    const answer = await offer(take, { ...await heldAs(personCtx), ended: true });
     await retake(current, who);
     const r = roleOf(current, who)?.signin ?? "no user", out = answer.body?.signedOut === true;
     return { ok: r !== "ok" && out, got: `${r}; ${out ? "said signed out" : `take: ${takeWord(answer)}`}`, why: out ? "the person's browser holds no sign-in now" : r === "ok" ? "still counted in after the person signed out" : "out, but not said to be signed out", reason: out ? "signed-out" : r === "ok" ? "in" : "other" };
   });
 
   const boss = current.graph?.roles.find((r) => r.kind === "account" && r.name === "admin");
-  if (!boss) tries.push({ try: "someone else's", expect: "kept for the admin", ok: null, got: "skipped", why: "no admin on the tree", reason: "off" });
+  if (who === "admin") skip("someone else's", "kept for the admin, not the member", "the person signed in as the admin: it is theirs");
+  else if (!boss) tries.push({ try: "someone else's", expect: "kept for the admin", ok: null, got: "skipped", why: "no admin on the tree", reason: "off" });
   else if (!stand.admins) skip("someone else's", "kept for the admin, not the member", `the stand-in can't make a made-up person an admin on ${stand.kind}: the app's own rows say who is one`);
   else await row("someone else's", "kept for the admin, not the member", async () => {
     const ctx = await person(), page = await ctx.newPage();
