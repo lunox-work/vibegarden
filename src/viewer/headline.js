@@ -38,6 +38,31 @@ function renderHeadline() {
     n.title = unused.map((p) => `Setting not used: ${p}`).join("\n");
     add(n);
   }
+  renderWallLine();
 }
 renderHeadline();
 
+
+// The pages of the journey shown that are still shut once every way in was
+// tried (walledOff, pending.js), counted for a signed-in user on a line of
+// their own beside the footer's, never while the garden is still finding its
+// way in: a press opens the first, its frame saying why and holding what
+// there is to press
+function renderWallLine() {
+  const line = $("wallLine");
+  const r = graph.roles.find((x) => x.name === role);
+  const walled = r && r.name !== "guest" && !tapeQuiet(r) ? pagesOf(graph, r.name).filter(walledOff) : [];
+  const key = walled.length ? JSON.stringify([r.name, walled.length, walled[0].id]) : "";
+  if (line.dataset.key === key) return;
+  line.dataset.key = key;
+  line.replaceChildren();
+  line.hidden = !walled.length;
+  if (!walled.length) return;
+  const first = walled.find((n) => !n.path.includes(":")) ?? walled[0];
+  const b = el("button", "wall-count", WALL_WORDS.count(walled.length));
+  b.type = "button";
+  b.title = WALL_WORDS.countTitle(journeyUser(r));
+  b.insertAdjacentHTML("afterbegin", '<svg viewBox="0 0 10 13" width="10" height="13" aria-hidden="true"><path d="M3 6.2V4.2a2 2 0 0 1 4 0v2" fill="none" stroke="var(--shackle)" stroke-width="1.4" stroke-linecap="round"/><rect x="1" y="5.6" width="8" height="6.6" rx="1.8" fill="var(--tape)"/></svg>');
+  b.addEventListener("click", (e) => { e.stopPropagation(); choose(first.id); });
+  line.append(b);
+}

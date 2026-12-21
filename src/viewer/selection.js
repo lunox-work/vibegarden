@@ -75,6 +75,8 @@ function setRole(name, { keep = false } = {}) {
   userMovedCamera = false;
   if (!keep) { camAnim = null; Object.assign(cam, treeView()); }
   positionPoints();
+  // The footer counts this journey's pages behind a sign-in
+  renderHeadline();
 }
 
 // ---------- Where you are --------------------------------------------------------------------
