@@ -6,7 +6,7 @@ import { appPath, baseOf, inPage, pageHref } from "../src/app-base.mjs";
 import { notAPage } from "../src/routes/paths.mjs";
 import { scanRepository } from "../src/scan.mjs";
 import { snapshot } from "../src/screen.mjs";
-import { borrowAim, noneAsked, pictureKey, sentHome, wantedPictures } from "../src/pictures.mjs";
+import { borrowAim, noneAsked, pictureKey, sentHome, shownNotFound, wantedPictures } from "../src/pictures.mjs";
 import { tempFolder } from "./fixtures/folder.mjs";
 
 const APP = 'import { Routes, Route } from "react-router-dom";\nexport const App = () => (<Routes><Route path="/" element={<a />} /><Route path="/login" element={<a />} /><Route path="/boards" element={<a />} /></Routes>);\n';
@@ -111,6 +111,24 @@ test("a visitor sent home is a page a sign-in is judged by, but only one sent up
   assert.deepEqual(borrowAim(graph, p), { who: "member", paths: ["/dashboard", "/settings"], kept: [], seen: {} }, "its pages judge a sign-in");
   p.set(...guest("/billing", "gate"));
   assert.deepEqual(borrowAim(graph, p).paths, ["/billing"], "a page a visitor was stopped at comes first, and alone");
+});
+
+// A guard that draws the app's not-found page in place of a declared page
+test("a visitor shown the app's not-found page at a declared page is a reason to look, judged by that screen again", () => {
+  const gone = (path, screen = "k1") => [pictureKey("guest", path), { role: "guest", path, status: "failed", reason: "Showed the app's not-found page", ...(screen ? { screen } : {}), at: at(10) }];
+  assert.equal(shownNotFound(gone("/protected")[1]), true);
+  assert.equal(shownNotFound(gone("/protected", null)[1]), false, "its screen wasn't kept: nothing to judge by");
+  assert.equal(shownNotFound(gone("/boards/:id")[1]), false, "a pattern page");
+  assert.equal(shownNotFound(gone("/login")[1]), false, "a way in");
+  assert.equal(shownNotFound({ ...gone("/protected")[1], reason: "Answered HTTP 500" }), false);
+  const page = (path) => ({ id: path, type: "page", path, label: path, evidence: [{ kind: "source" }], views: {} });
+  const graph = { roles: [{ name: "guest", kind: "account" }, { name: "member", kind: "account", signin: "none" }], nodes: [page("/"), page("/protected"), page("/linked")], edges: [] };
+  const p = new Map([[pictureKey("guest", "/"), { role: "guest", path: "/", status: "captured", at: at(10) }], gone("/protected")]);
+  assert.equal(noneAsked(p, ["/", "/protected"]), false, "a page that shows a visitor not-found is not 'nothing asks'");
+  assert.equal(noneAsked(p, ["/"]), true, "a page the journey doesn't have says nothing");
+  assert.deepEqual(borrowAim(graph, p), { who: "member", paths: ["/protected"], kept: [], seen: { "/protected": "k1" }, notFound: ["/protected"] });
+  const noSource = { ...graph, nodes: [page("/"), { ...page("/protected"), evidence: [] }] };
+  assert.equal(borrowAim(noSource, p), null, "a page only a link found may simply not exist");
 });
 
 test("a pattern page's address, from a picture taken under the base, is the app's own path again", () => {

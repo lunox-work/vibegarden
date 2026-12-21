@@ -355,7 +355,7 @@ export function createTake({ repo, garden, opens = opensInBrowser, opensMs = OPE
     let due = null, left = false;
     const stop = setTimeout(() => stopping.abort(), Math.max(0, opensMs - stopBefore(opensMs)));
     const work = (async () => {
-      const opened = await opens(state, hrefs, garden.state?.settings ?? {}, { kept: aim.kept ?? [], seen: aim.seen ?? {}, locales: aim.locales ?? [], onTry: (t) => tried.push(t), browser: () => garden.browser?.(), signal: stopping.signal, base: aim.base }).catch((error) => { tried.push({ path: "the browser", why: firstLine(error) }); return false; });
+      const opened = await opens(state, hrefs, garden.state?.settings ?? {}, { kept: aim.kept ?? [], seen: aim.seen ?? {}, notFound: aim.notFound ?? [], locales: aim.locales ?? [], onTry: (t) => tried.push(t), browser: () => garden.browser?.(), signal: stopping.signal, base: aim.base }).catch((error) => { tried.push({ path: "the browser", why: firstLine(error) }); return false; });
       // Forgotten while it was judged: it isn't kept after all
       if (began !== forgotten) { attempt.done("off", "forgotten", "the sign-ins were reset while it was tried"); return no(); }
       // Stopped before it had an answer: nothing is known of this sign-in,
