@@ -58,6 +58,22 @@ Of the 30 days, 3 had a page that showed an error from the dev server (6 pages) 
 
 Skipping none is what it had to do; but it names twice the pages, because the app's layout, header and providers ran on every page (43 modules ran on all 21, 74 on half or more), so a change to any of them names every page. As a selector it opens more than the scan, not fewer. As a veto on the scan's pages (a page the scan names, that coverage doesn't) it was not measured. Modules only; lines weren't tried.
 
+## More tabs for the bigger visits a day makes: no
+
+A day's visit takes more pages of a version than a commit's (up to 12), so the 4 tabs might now be the limit. `VIBEGARDEN_BENCH_TABS` (inert in the garden) sets them; the newest 6 days per day, long waits, the bar out, each setting against the reference sides (every run 64 of 64 the same, 0 states differ).
+
+| tabs | in all | first showing | load at the start |
+|---|---|---|---|
+| 4 | 97.0 s, 112.2 s | 28 s, 33 s | 14.7, 17.1 |
+| 8 | 89.0 s, 96.8 s | 25 s, 30 s | 13.1, 19.3 |
+| 12 | 101.7 s | 27 s | 14.1 |
+
+8 tabs is at most 8% quicker and 12 is no quicker than 4, inside what the load moves a run by. Not significant.
+
+## Where a side's time goes now
+
+From one 6-day run's work log: a page's side takes about 3.3 s, in a tab of its own: a new tab 0.1, opening 0.3, the network going quiet 0.9, the page standing still 1.0 and again 0.3, freezing the page about 0.5. A version with 7 pages is two rounds of 4 tabs, about 6 s. The first "standing still" is 1.0 s whatever its setting is (see above): the app's own timers, which the capture waits out so a window that opens late isn't on one side alone, are the floor. What is left of a run is the number of sides times that, spread over the tabs; the day grain, which takes fewer sides, is the one thing in these notes that changed it.
+
 ## What would be significant, and what wouldn't
 
 The day grain, in the list, as a header over the commits compared first, is the one measured gain, and it is also what made the list whole to the oldest changes. The rest is within the noise of a shared machine or gives nothing on this app. Not measured: the day grain through the garden's own list and the lab from zero (installs weren't the cost here: "its packages" was 1.7 s of 251), and any of these on an app whose days hold dozens of commits.

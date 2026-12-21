@@ -57,7 +57,8 @@ import { everyView, pageIn, pageNodes } from "./pages.mjs";
 import { NO_LOG, changeName } from "./work-log.mjs";
 import { firstLine } from "./util.mjs";
 
-const TABS = 4, MAX_ASKED = 40, FRONTS = 2;
+// TABS: a bench may try more (VIBEGARDEN_BENCH_TABS), never set in the garden
+const TABS = Number(process.env.VIBEGARDEN_BENCH_TABS) || 4, MAX_ASKED = 40, FRONTS = 2;
 // How many of the newest changes are compared before anybody opens them, in
 // every journey: the list shows a change once it has something to show
 // (docs/specs/2026-12-18-loaded-again-design.md). Older ones join as the list
