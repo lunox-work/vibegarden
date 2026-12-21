@@ -8,6 +8,12 @@ updates:
     groups:
       npm-minor-and-patch:
         update-types: [minor, patch]
+    ignore:
+      # TypeScript 7 has no JavaScript compiler API (createSourceFile,
+      # forEachChild, SyntaxKind), which the scan parses with. 6.x is its
+      # last line; moving on means porting the scan to another parser.
+      - dependency-name: typescript
+        versions: [">=7"]
 
   - package-ecosystem: github-actions
     directory: /
