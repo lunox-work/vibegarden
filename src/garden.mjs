@@ -68,7 +68,7 @@ import { readDemo } from "./demo/read.mjs";
 import { readSupabaseHosts, readMatcher } from "./guard.mjs";
 import { planStandIn } from "./stand-in-plan.mjs";
 import { standInServer } from "./stand-in-server.mjs";
-import { PICTURES_STAGE, applyPictures, borrowAim, bossWanted, doors, dropShots, dropStrayShots, isSketch, keptFrom, keyOf, keyless, needsSignin, noAnswer, noneAsked, notInWith, pictureKey, readPictures, retryable, sketchKey, stoppedAtSignin, takePictures as takePicturesInBrowser, visitorAsked, wantedCopies, wantedPictures, wantedSketches, writePictures } from "./pictures.mjs";
+import { PICTURES_STAGE, applyPictures, borrowAim, bossWanted, doors, dropShots, dropStrayShots, isSketch, keptFrom, keyOf, keyless, needsSignin, noAnswer, noneAsked, notInWith, pictureKey, readPictures, retryable, sentHome, sketchKey, stoppedAtSignin, takePictures as takePicturesInBrowser, visitorAsked, wantedCopies, wantedPictures, wantedSketches, writePictures } from "./pictures.mjs";
 import { firstLine, isLocalUrl, listed, writeWhole } from "./util.mjs";
 import { syncArchive } from "./archive.mjs";
 import { buildChanges, changesForGraph, writeChanges } from "./changes.mjs";
@@ -545,8 +545,12 @@ export function createGarden({
     // are done, no page asks for one: Member joins all the same, the same
     // as Visitor (likeVisitorOf in src/pictures.mjs) until a page stops a
     // visitor. Spec: docs/specs/2026-12-20-no-false-signin-design.md
-    const quietJoin = !someone && !stopsJoin && firstLeafed && (scan?.routes ?? []).some((r) => SIGNIN_PAGE.test(r.path)) && noneAsked(pictures, (scan?.routes ?? []).filter((r) => !areaOf(r.path)).map((r) => r.path));
-    const joined = stopsJoin || quietJoin ? [...journeys, { name: "member" }] : journeys;
+    // A visitor sent home from a page (sentHome in src/pictures.mjs), in an
+    // app with a sign-in page of its own, is the same sign: the page is kept
+    // for someone, and a sign-in is judged by opening it
+    const homeJoin = !someone && !stopsJoin && (scan?.routes ?? []).some((r) => SIGNIN_PAGE.test(r.path)) && [...pictures.values()].some(sentHome);
+    const quietJoin = !someone && !stopsJoin && !homeJoin && firstLeafed && (scan?.routes ?? []).some((r) => SIGNIN_PAGE.test(r.path)) && noneAsked(pictures, (scan?.routes ?? []).filter((r) => !areaOf(r.path)).map((r) => r.path));
+    const joined = stopsJoin || homeJoin || quietJoin ? [...journeys, { name: "member" }] : journeys;
     if (joined !== journeys) fresh = drawn(joined);
     // Whoever runs things, where only being turned away tells of them
     const boss = sketching ? bossWanted(fresh, pictures, demoBoss) : null;

@@ -6,7 +6,7 @@ import { appPath, baseOf, inPage, pageHref } from "../src/app-base.mjs";
 import { notAPage } from "../src/routes/paths.mjs";
 import { scanRepository } from "../src/scan.mjs";
 import { snapshot } from "../src/screen.mjs";
-import { borrowAim, pictureKey, wantedPictures } from "../src/pictures.mjs";
+import { borrowAim, noneAsked, pictureKey, sentHome, wantedPictures } from "../src/pictures.mjs";
 import { tempFolder } from "./fixtures/folder.mjs";
 
 const APP = 'import { Routes, Route } from "react-router-dom";\nexport const App = () => (<Routes><Route path="/" element={<a />} /><Route path="/login" element={<a />} /><Route path="/boards" element={<a />} /></Routes>);\n';
@@ -91,6 +91,26 @@ test("a sign-in is never judged by a file, even a picture of one kept before the
   assert.equal(borrowAim(graph, p), null, "nothing but files and the sign-in page: no page to judge by");
   p.set(pictureKey("guest", "/boards"), { role: "guest", path: "/boards", status: "redirected", landed: "/login", at: at(10) });
   assert.deepEqual(borrowAim(graph, p), { who: "member", paths: ["/boards"], kept: ["/boards"], seen: {}, base: "/app/" });
+});
+
+// `if (!user) router.push("/")`: a visitor sent up to Home, where nothing
+// asks to sign in, is a reason to judge a sign-in by opening the page, not
+// proof of a gate
+test("a visitor sent home is a page a sign-in is judged by, but only one sent up, never to another page or a way in", () => {
+  const guest = (path, status, landed) => [pictureKey("guest", path), { role: "guest", path, status, ...(landed ? { landed } : {}), at: at(10) }];
+  assert.equal(sentHome(guest("/dashboard", "redirected", "/")[1]), true);
+  assert.equal(sentHome(guest("/app/settings", "redirected", "/app")[1]), true, "to a page above it");
+  assert.equal(sentHome(guest("/old", "redirected", "/new")[1]), false, "to another place: a redirect for everyone");
+  assert.equal(sentHome(guest("/docs", "redirected", "/docs/intro")[1]), false, "down, not up");
+  assert.equal(sentHome(guest("/dashboard", "redirected", "/login")[1]), false, "to a sign-in: that is stopped, not sent home");
+  assert.equal(sentHome(guest("/sign-up", "redirected", "/")[1]), false, "a way in");
+  assert.equal(sentHome(guest("/pricing", "captured")[1]), false, "opened");
+  const graph = { roles: [{ name: "guest", kind: "account" }, { name: "member", kind: "account", signin: "none" }], nodes: [], edges: [] };
+  const p = new Map([guest("/", "captured"), guest("/pricing", "captured"), guest("/dashboard", "redirected", "/"), guest("/settings", "redirected", "/")]);
+  assert.equal(noneAsked(p, ["/", "/pricing", "/dashboard"]), false, "a page that sent a visitor home is not 'nothing asks'");
+  assert.deepEqual(borrowAim(graph, p), { who: "member", paths: ["/dashboard", "/settings"], kept: [], seen: {} }, "its pages judge a sign-in");
+  p.set(...guest("/billing", "gate"));
+  assert.deepEqual(borrowAim(graph, p).paths, ["/billing"], "a page a visitor was stopped at comes first, and alone");
 });
 
 test("a pattern page's address, from a picture taken under the base, is the app's own path again", () => {
