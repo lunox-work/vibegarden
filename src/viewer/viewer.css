@@ -289,8 +289,8 @@ select,input{border:1px solid var(--line);background:var(--field);padding:7px 10
 @keyframes wall-band{from{opacity:0;scale:0 1}}
 @keyframes wall-shut{from{transform:translateY(-5px) rotate(-16deg)}}
 @keyframes wall-breathe{50%{translate:0 -2px}}
-:is(.noshot.wall:has(.mend-do .primary:is(:hover,:focus-visible)),.tape-ask:has(.tape-go:is(:hover,:focus-visible))) .wall-shackle{transform:translateY(-3px) rotate(-12deg)}
-:is(.noshot.wall:has(.mend-say.waiting),.tape-ask:has(.tape-say.waiting)) .wall-shackle{transform:translateY(-4px) rotate(-18deg)}
+:is(.noshot.wall:has(.mend-do .primary:is(:hover,:focus-visible)),.tape-ask:has(.tape-go:is(:hover,:focus-visible))) .wall-shackle{transform:translateY(-4px) rotate(-16deg)}
+:is(.noshot.wall:has(.mend-say.waiting),.tape-ask:has(.tape-say.waiting)) .wall-shackle{transform:translateY(-6px) rotate(-24deg)}
 :is(.noshot.wall:has(.mend-say.waiting),.tape-ask:has(.tape-say.waiting)) .wall-mark svg{animation:wall-breathe 1.6s ease-in-out infinite}
 .wall-mark.small{width:auto;height:auto;margin:-2px 0 0}
 .wall-mark.small .wall-band{display:none}
