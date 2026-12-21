@@ -170,7 +170,7 @@ test("the history of changes: every prompt and change under its day, each with a
   assert.equal(await page.locator(".change-lines").count(), 0, "no lines of code at rest");
   // A change no prompt made: its maker, not where it is kept
   assert.equal(await row("Add an archive button").locator(".change-from b").innerText(), "Lovable");
-  assert.equal(await row("Add an archive button").locator(".maker").innerText(), "L");
+  assert.equal(await row("Add an archive button").locator(".maker.farmer svg").count(), 1, "a person has a farmer's face, not a letter");
   // The newest alone shows its page
   assert.equal(await page.locator(".change.last").count(), 1);
   assert.equal(await yearly.evaluate((li) => li.classList.contains("last")), true);
@@ -267,7 +267,7 @@ test("the last change: a message under the closed Changes button naming its page
   const three = { id: "commit:aaaaaaa2", label: "A new footer", by: "Lovable", pages: ["/", "/signup", "/pricing", "/blog"] };
   await add("k1", [two, { ...two, id: "commit:aaaaaaa0" }]);
   assert.equal(await quiet(), false);
-  assert.match(await words(), /^L Lovable just now Edited Home and Sign up Open the page/);
+  assert.match(await words(), /^Lovable just now Edited Home and Sign up Open the page/);
   assert.equal(await page.locator("#changesNew").textContent(), "2 new");
   assert.equal(await panelOpen(page), false, "a message never opens the list");
   // A page's name opens that page

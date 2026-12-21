@@ -1,11 +1,25 @@
 // ---------- Search ------------------------------------------------------------------------------
 const search = $("search"), searchTrigger = $("searchTrigger");
+// Search sits collapsed to its button, and over an open page its address is
+// in the page's bar. On the sitemap the bar shows the app's home path, "/",
+// in that place, the whole address its tooltip (where one is known), and the
+// button opens search over it
 function updateSearchMode(expanded = false) {
   const replaying = mode === "replay";
+  const address = !replaying ? urlOf("/") : "";
+  const collapsed = replaying || !!address;
   app.toggleAttribute("data-search-open", replaying && expanded);
-  $("searchField").hidden = replaying && !expanded;
-  searchTrigger.hidden = !replaying || expanded;
-  searchTrigger.setAttribute("aria-expanded", String(replaying && expanded));
+  $("searchField").hidden = collapsed && !expanded;
+  searchTrigger.hidden = !collapsed || expanded;
+  searchTrigger.setAttribute("aria-expanded", String(collapsed && expanded));
+  const shown = $("treeUrl");
+  shown.hidden = !address || expanded;
+  if (address) {
+    $("treeUrlPath").textContent = "/";
+    shown.title = address;
+    // Live, as over an open page, while the app answers
+    $("treeLive").hidden = !LIVE?.frame || appDown;
+  }
 }
 
 function openSearch() {

@@ -1,6 +1,6 @@
 // ---------- Headline -----------------------------------------------------------------------------
-// The footer says what the garden is doing while it grows, then how many
-// pages it drew
+// The footer says what the garden is doing while it grows, and what it is
+// unsure of; no count of pages
 // What the footer counts, worked out again for each new graph: a page in
 // two journeys is one page
 let pageCount = 0;
@@ -22,23 +22,21 @@ function laneSetup() {
 function renderHeadline() {
   const line = $("headLine");
   line.textContent = "";
-  const sep = () => el("span", "sep", " · ");
+  // Each thing the line says stands after a dot, but the first. There is no
+  // page count: it said little, and the tree shows the pages
+  const add = (...nodes) => { if (line.firstChild) line.append(el("span", "sep", " · ")); line.append(...nodes); };
   // A live garden still growing says what it is doing first
-  if (liveNotice) line.append(el("span", "n notice", liveNotice), sep());
-  // and no count while it has none yet: "0 pages" under "Reading the code…"
-  // would read as an empty app
-  if (liveStage) line.append(el("span", "n growing", laneSetup() ?? liveStage), sep());
-  if (pageCount || !liveStage) line.append(el("span", "n", plural(pageCount, "page")));
-  else line.lastChild?.remove();
-  if (graph.source?.guessed) line.append(sep(), el("span", "n guessed", "Pages guessed from paths in the code"));
+  if (liveNotice) add(el("span", "n notice", liveNotice));
+  if (liveStage) add(el("span", "n growing", laneSetup() ?? liveStage));
+  if (graph.source?.guessed) add(el("span", "n guessed", "Pages guessed from paths in the code"));
   // The scan ended before the app's last file (src/routes/files.mjs)
-  if (graph.source?.fileLimit) line.append(sep(), el("span", "n guessed", `Stopped at ${graph.source.fileLimit.toLocaleString("en-US")} files, so pages may be missing`));
+  if (graph.source?.fileLimit) add(el("span", "n guessed", `Stopped at ${graph.source.fileLimit.toLocaleString("en-US")} files, so pages may be missing`));
   // A setting the picture browser left out, named in full on hover
   const unused = graph.settingProblems ?? [];
   if (unused.length) {
     const n = el("span", "n guessed", plural(unused.length, "setting") + " not used");
     n.title = unused.map((p) => `Setting not used: ${p}`).join("\n");
-    line.append(sep(), n);
+    add(n);
   }
 }
 renderHeadline();

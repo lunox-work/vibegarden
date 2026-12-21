@@ -79,6 +79,6 @@ function flyTo(target, fixedDur, ease = easeInOutCubic) {
   if (reduceMotion || fixedDur === 0) { camAnim = null; Object.assign(cam, goal); positionPoints(); return; }
   const from = { ...cam }, now = moveStart();
   const dist = Math.hypot((goal.x - from.x) * from.k, (goal.y - from.y) * from.k) + Math.abs(Math.log(goal.k / from.k)) * 400;
-  const way = carryOn(ease === easeInOutCubic ? camAnim : null, now, fixedDur ?? clamp(dist * 1.1, 340, 900), ease);
+  const way = carryOn(ease === easeInOutCubic ? camAnim : null, now, fixedDur ?? clamp(dist * 0.7, 220, 560), ease);
   camAnim = { from, to: target, t0: now, dur: way.dur, ease: way.ease, W0: W, H0: H };
 }

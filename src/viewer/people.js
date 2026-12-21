@@ -14,7 +14,7 @@
 // Coats in the garden's colours for people, never green or red
 const COATS = ["coatBlue", "coatPlum", "coatOchre", "coatViolet", "coatInk"];
 const HAIRS = ["hair0", "hair1", "hair2", "hair3"];
-const UNLOCK_MS = 950, SHAKE_MS = 520, RISE_MS = 620, LOCK_MS = 720;
+const UNLOCK_MS = 950, SHAKE_MS = 520, RISE_MS = 440, LOCK_MS = 720;
 // How much the people show: all of them round the tree, none beside an open
 // page, where the tree waits in the home button. They sink into the lawn as
 // a page opens and come back up out of it as the tree returns

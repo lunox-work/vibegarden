@@ -422,9 +422,6 @@ test("a journey that needs a sign-in: no word of a demo login before its turn, i
   await until(page, async () => (await page.locator("#headLine").innerText()).startsWith("Making a demo login for Member…"), "the set-up is said");
   await hears(page, { stage: "Taking pictures of Member’s pages… 3 of 12", picturing: { role: "member", pages: [], done: 3, total: 12 } });
   await until(page, async () => (await page.locator("#headLine").innerText()).startsWith("Taking pictures of Member’s pages… 3 of 12"), "then the count");
-  // The separator is set in a face whose dot has a width
-  assert.doesNotMatch(await page.locator("#headLine .sep").first().evaluate((s) => getComputedStyle(s).fontFamily), /Overpass/);
-  assert.ok(await page.locator("#headLine .sep").first().evaluate((s) => { const r = document.createRange(); r.selectNodeContents(s); return r.getBoundingClientRect().width > 8; }), "the dot stands clear of the count");
 
   // Stopped: an opened page of it says so, with Try again beside Sign in
   await hears(page, { picturing: null, graph: withMember({ demo: { state: "trying", opened: 0, of: 12 }, filling: { state: "stopped", done: 0, of: 12, why: "It took too long, so the garden stopped." } }) });

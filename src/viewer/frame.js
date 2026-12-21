@@ -15,7 +15,6 @@ const FRAME_WIDTHS = { tablet: 768, phone: 390 };
 const FRAME_WAIT_MS = 5000, FRAME_GIVE_UP_MS = 60000;
 const FRAME_ASK_MS = 10000;
 const PARTS_WAIT_MS = 3000;
-const SAVES_LINE = "This is your app, live: what you do here saves.";
 const liveFrame = { info: null, asking: null, at: 0, key: null, wrap: null, iframe: null, origin: null, timer: null, giveUp: null, fresh: false, node: null, parts: null, shown: null, view: null, failed: null, asks: 0 };
 
 // What the host says: the frame proxy's port (null while the app has no
@@ -84,6 +83,7 @@ function appReceive(snapshot) {
   const moved = at !== liveApp;
   [appDown, liveApp] = [down, at];
   base = baseOf(graph);
+  updateSearchMode(document.activeElement === search);
   if (down) { liveFrameUnload(); if (pointing) { pointing = false; noteOpen = null; } }
   // Asked again once it is back, or somewhere else
   else liveFrame.at = 0;
@@ -120,7 +120,7 @@ function withLiveFrame(f, node) {
   const iframe = el("iframe");
   Object.assign(iframe, { title: `${node.label}, live`, src: key });
   iframe.setAttribute("allow", "clipboard-write");
-  layer.append(iframe, el("p", "live-note", SAVES_LINE));
+  layer.append(iframe);
   f.append(layer);
   f.classList.add("live-wait");
   Object.assign(liveFrame, { key, wrap: f, iframe, origin, parts: null, shown: null });
@@ -233,6 +233,7 @@ function showLiveParts(layer, node, map) {
 function markLive() {
   const on = !!liveFrame.wrap?.isConnected && liveFrame.wrap.classList.contains("live-on");
   $("liveMark").hidden = !on;
+  if (on) landArrival();
 }
 addEventListener("message", (e) => {
   const { iframe, wrap, origin } = liveFrame;

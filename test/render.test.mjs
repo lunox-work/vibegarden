@@ -158,7 +158,7 @@ test("the tree draws; a page opens from the tree and search; journeys switch", a
   assert.equal(await page.locator(".pt").count(), member.length);
   assert.equal(await page.locator("#pagesPanel, #outline").count(), 0);
   assert.equal(await page.getByRole("button", { name: "Sitemap", exact: true }).count(), 0);
-  assert.equal(await page.locator("#headLine").textContent(), `${pageCount(graph)} pages`);
+  assert.equal(await page.locator("#headLine").textContent(), "", "no count of pages");
   // A page the browser opened is named by its label and address; a pending one says why
   assert.equal(await page.locator('.pt[aria-label^="Pricing,"]').getAttribute("aria-label"), "Pricing, /pricing");
   assert.equal(await page.locator('.pt[aria-label^="Enterprise,"]').getAttribute("aria-label"), "Enterprise, /pricing/enterprise, Pending, found in the code, never opened");
@@ -217,7 +217,7 @@ test("the tree draws; a page opens from the tree and search; journeys switch", a
   await pick(page, "Dashboard");
   await heading(page, "Dashboard");
   assert.equal(await page.locator("#view .noshot .next").textContent(), "Next: Visitors are sent to sign in here. Switch to a signed-in journey to see it.");
-  assert.equal(await page.locator("#headLine").textContent(), `${pageCount(graph)} pages`, "a page in two journeys is one page");
+  assert.equal(await page.locator("#headLine").textContent(), "", "no count of pages");
   assert.deepEqual(errors, []);
 });
 
@@ -555,7 +555,7 @@ test("a phone keeps search above the tree and the summary above the dock", async
   const dockBounds = await page.locator(".toggles").boundingBox();
   assert.equal(searchBounds.x * 2 + searchBounds.width, 390, "search is centered");
   assert.equal(summaryBounds.y + summaryBounds.height, dockBounds.y, "summary sits above the dock");
-  assert.equal(await page.locator("#headLine").innerText(), `${pageCount(graph)} pages`);
+  assert.equal(await page.locator("#headLine").innerText(), "");
   assert.ok(await page.evaluate(() => document.documentElement.scrollHeight <= innerHeight && document.documentElement.scrollWidth <= innerWidth));
 
   // The dock holds the journey selector. Search opens a page over the tree.
@@ -841,7 +841,7 @@ test("an empty journey says so instead of drawing", async (t) => {
   const errors = [];
   page.on("pageerror", (e) => errors.push(e.message));
   await page.setContent(renderHtml(graph));
-  assert.equal(await page.locator("#headLine").textContent(), "0 pages");
+  assert.equal(await page.locator("#headLine").textContent(), "");
   assert.deepEqual(errors, []);
 });
 
@@ -1401,27 +1401,27 @@ test("the camera and seedling move together on the way in and out", async (t) =>
     return { zoom: T.cam.k, size: seedling.lie.scale, moving: T.bedMoving, rooted };
   });
   const rest = await pose();
-  // The move takes 1.3 s; under the ground, between sinking and pushing up,
+  // The move takes 0.88 s; under the ground, between sinking and pushing up,
   // the seedling moves to its cell and takes its size there (bedSeat)
   await page.locator('.stone[data-key="path:changelog"]').dispatchEvent("click");
-  await page.clock.fastForward(540);
+  await page.clock.fastForward(365);
   const comingIn = await pose();
-  await page.clock.fastForward(800);
+  await page.clock.fastForward(515);
   const open = await pose();
-  assert.ok(comingIn.moving && !open.moving, "opens in under 1.35 s");
+  assert.ok(comingIn.moving && !open.moving, "opens in under 0.9 s");
   assert.ok(rest.zoom < comingIn.zoom && comingIn.zoom < open.zoom, "the camera is moving in");
   assert.ok(rest.size < comingIn.size && comingIn.size < open.size, "the seedling grows during the zoom");
   assert.ok(comingIn.rooted, "its foot stays inside the soil as it turns and rounds out");
 
   await page.keyboard.press("Escape");
-  await page.clock.fastForward(750);
+  await page.clock.fastForward(510);
   const comingOut = await pose();
   assert.ok(comingOut.moving);
   assert.ok(rest.zoom < comingOut.zoom && comingOut.zoom < open.zoom, "the camera is moving out");
   assert.ok(rest.size < comingOut.size && comingOut.size < open.size, "the seedling shrinks during the zoom");
   assert.ok(comingOut.rooted, "its foot stays inside the same soil as the move reverses");
-  await page.clock.fastForward(600);
-  assert.deepEqual(await pose(), rest, "back at rest in under 1.35 s");
+  await page.clock.fastForward(400);
+  assert.deepEqual(await pose(), rest, "back at rest in under 0.9 s");
   assert.deepEqual(errors, []);
 });
 
@@ -2414,7 +2414,7 @@ test("a live garden grows into each snapshot in place: a new page, the open page
   await grown(page);
   const pagesNow = () => page.evaluate(() => vibegardenTest.model.pages.map((p) => p.path));
   assert.ok(!(await pagesNow()).includes(gone));
-  assert.equal(await page.locator("#headLine").textContent(), "27 pages");
+  assert.equal(await page.locator("#headLine").textContent(), "");
 
   // An open page stays open as the garden grows, and the footer says what it is doing
   await openPage(page, "Project");
@@ -2428,7 +2428,7 @@ test("a live garden grows into each snapshot in place: a new page, the open page
   assert.equal(await page.evaluate(() => vibegardenTest.selected), chosen);
   assert.deepEqual(await page.evaluate(() => window.kept.modes), [], "the open page never gives way to the tree");
   assert.ok(await page.evaluate(() => document.querySelector("#view .frame") === window.kept.frame), "its frame is the same one, not drawn again");
-  assert.equal(await page.locator("#headLine").textContent(), "Taking pictures of the pages… 3 of 13 · 28 pages");
+  assert.equal(await page.locator("#headLine").textContent(), "Taking pictures of the pages… 3 of 13");
   await heading(page, "Project");
   await toSitemap(page);
   await modeIs(page, "tree");
@@ -2449,7 +2449,7 @@ test("a live garden grows into each snapshot in place: a new page, the open page
   await page.waitForFunction(`(${off})() < 1`, null, { timeout: 5000 }).catch(() => {});
   const fitted = await page.evaluate(off);
   assert.ok(fitted < 1, `the camera fits the new tree (off by ${fitted})`);
-  assert.equal(await page.locator("#headLine").textContent(), "27 pages", "the stage line goes when the garden is done");
+  assert.equal(await page.locator("#headLine").textContent(), "", "the stage line goes when the garden is done");
 
   const box = await page.locator("#stage").boundingBox();
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
@@ -2473,7 +2473,7 @@ test("a live garden grows into each snapshot in place: a new page, the open page
   assert.equal(await page.locator(".taking-line, .pt.taking").count(), 0, "no line under a label");
   assert.equal(await places(), resting, "no label moves");
   assert.equal(await stageShown(), true, "the footer says it on the tree");
-  assert.equal(await page.locator("#headLine").textContent(), "Taking pictures of the pages… 4 of 13 · 28 pages");
+  assert.equal(await page.locator("#headLine").textContent(), "Taking pictures of the pages… 4 of 13");
   assert.equal(await page.locator("#growing, #borrowed, .growing-chip").count(), 0, "no chip over the tree");
   await page.evaluate(() => vibegardenTest.receive({ stage: null, picturing: null }));
   assert.equal(await stageShown(), false);
@@ -2484,7 +2484,7 @@ test("a live garden grows into each snapshot in place: a new page, the open page
   assert.ok(model && (await page.evaluate(() => vibegardenTest.model === window.modelBefore)));
   // A notice from the host comes first in the footer
   await page.evaluate(() => vibegardenTest.receive({ stage: null, notice: "Your app isn't running at :5173" }));
-  assert.equal(await page.locator("#headLine").textContent(), "Your app isn't running at :5173 · 28 pages");
+  assert.equal(await page.locator("#headLine").textContent(), "Your app isn't running at :5173");
   assert.deepEqual(errors, []);
 });
 
@@ -2801,6 +2801,10 @@ test("hovering a page on the tree shows a small picture of what a click opens", 
   assert.ok(pricing.shot, "the sample's Pricing page has a picture");
   await page.mouse.move(pricing.x, pricing.y);
   await shown();
+  // Measured once it and the hovered label have come to rest: the peek slides
+  // and grows in for a quarter of a second
+  await page.evaluate(() => Promise.all([".peek", ".pt.hot"].flatMap((s) => document.querySelector(s)?.getAnimations({ subtree: true }) ?? [])
+    .filter((a) => Number.isFinite(a.effect?.getComputedTiming().endTime)).map((a) => a.finished.catch(() => {}))));
   assert.equal(await peek.locator("img").getAttribute("src"), pricing.shot);
   const box = await peek.boundingBox(), tag = await page.locator(".pt.hot .tag").boundingBox(), more = await page.locator(".pt.hot .tag .more").boundingBox();
   assert.ok(box.width <= 140 && box.height <= 180, `the picture stays small (${Math.round(box.width)}×${Math.round(box.height)})`);

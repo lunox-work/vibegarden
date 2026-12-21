@@ -14,13 +14,13 @@
 // rows: newest first. head: the ids of the newest, as the garden last sent
 // them. tail: the oldest in hand, where the next page is asked from. stale:
 // the older rows are from before the head moved, and are to be read again
-const changesHeld = { rows: [], head: [], tail: null, key: null, more: false, reading: false, failed: null, stale: false };
+const changesHeld = { rows: [], head: [], tail: null, key: null, more: false, reading: false, failed: null, stale: false, loaded: false };
 const allChanges = () => changesHeld.rows;
 // Newest first, the garden's own order where two are of the same moment
 const newestFirst = (rows) => [...rows].sort((a, b) => (Date.parse(b.at) || 0) - (Date.parse(a.at) || 0));
 // A whole list: a saved garden's graph, the page's first frame
 function changesReplace({ list = [], key = null, more = false, reading = false, failed = null }) {
-  Object.assign(changesHeld, { rows: [...list], head: list.map((c) => c.id), tail: list.at(-1)?.id ?? null, key, more: !!more, reading: !!reading, failed: failed ?? null, stale: false });
+  Object.assign(changesHeld, { rows: [...list], head: list.map((c) => c.id), tail: list.at(-1)?.id ?? null, key, more: !!more, reading: !!reading, failed: failed ?? null, stale: false, loaded: true });
 }
 // A graph that carries its changes: they are the list
 function changesFromGraph(g) {
@@ -36,7 +36,7 @@ function changesMerge({ list, key = null, more = false, reading = false, failed 
   const kept = !list.length && !reading && !failed ? [] : changesHeld.rows.filter((c) => !ids.has(c.id));
   Object.assign(changesHeld, {
     rows: kept.length ? newestFirst([...list, ...kept]) : [...list], head: list.length ? list.map((c) => c.id) : changesHeld.head,
-    tail: kept.length ? changesHeld.tail : list.at(-1)?.id ?? null, key, more: kept.length ? changesHeld.more && !!more : !!more, reading: !!reading, failed: failed ?? null, stale: kept.length > 0,
+    tail: kept.length ? changesHeld.tail : list.at(-1)?.id ?? null, key, more: kept.length ? changesHeld.more && !!more : !!more, reading: !!reading, failed: failed ?? null, stale: kept.length > 0, loaded: true,
   });
   return kept.length;
 }

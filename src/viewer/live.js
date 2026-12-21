@@ -30,6 +30,7 @@ function applyGraph(next) {
   renderChanges({ place: firstTree });
   promptCtx = promptContext(graph);
   base = baseOf(graph);
+  updateSearchMode(document.activeElement === search);
   // The journey on screen gone: start over on another, as a switch would
   if (!graph.roles.some((r) => r.name === role)) setRole(openingJourney());
   else refreshRole({ from, camFrom, moved, growing, grew, rolesChanged: JSON.stringify(graph.roles) !== rolesBefore });
@@ -99,7 +100,7 @@ function refreshTree({ from, camFrom, moved, growing, grew, rolesChanged }, runn
     return;
   }
   const flying = !!camAnim && performance.now() < treeMotionEnd;
-  if (first) { growStart = performance.now(); camAnim = null; Object.assign(cam, treeView()); positionPoints(); return; }
+  if (first) { growStart = freshStart(); camAnim = null; Object.assign(cam, treeView()); positionPoints(); return; }
   // A stone opening or closing, or open: the camera carries on, and the
   // tree takes its new shape where it lands
   if (bedFx || (wasOpen && !lost)) { renderStones(); positionPoints({ decide: false }); treeNeedsPaint = true; return; }
