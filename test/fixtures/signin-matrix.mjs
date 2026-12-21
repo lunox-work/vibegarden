@@ -38,6 +38,9 @@ export const KINDS = {
   // Firebase: the user and its tokens in its own IndexedDB database
   firebase: { mode: "spa", stack: "Vite × Firebase", deps: { firebase: "11" }, idb: true },
   // Auth.js: an encrypted JWT in an HttpOnly cookie
+  // ... a session that ends in 90 s, its cookie with a Max-Age, made anew every
+  // 15 s by the person's tab (Auth.js's session update); the copy can't
+  "authjs-live": { mode: "ssr", stack: "Next.js × Auth.js, the session as it lives", deps: { "next-auth": "5", next: "15" }, short: 90, maxAge: true, cookies: (t) => [{ name: "authjs.session-token", value: t, httpOnly: true }], token: () => `eyJhbGciOiJkaXIiLCJlbmMiOiJBMjU2Q0JDLUhTNTEyIn0..${opaque(8)}.${opaque(40)}.${opaque(8)}` },
   authjs: { mode: "ssr", stack: "Next.js × Auth.js", deps: { "next-auth": "5", next: "15" }, cookies: (t) => [{ name: "authjs.session-token", value: t, httpOnly: true }], token: () => `eyJhbGciOiJkaXIiLCJlbmMiOiJBMjU2Q0JDLUhTNTEyIn0..${opaque(8)}.${opaque(40)}.${opaque(8)}` },
   // Better Auth: an opaque signed token in an HttpOnly cookie
   "better-auth": { mode: "ssr", stack: "Next.js × Better Auth", deps: { "better-auth": "1", next: "15" }, cookies: (t) => [{ name: "better-auth.session_token", value: t, httpOnly: true }], token: () => `${opaque(16)}.${randomBytes(32).toString("base64url")}` },
@@ -188,7 +191,7 @@ function tokenInCookies(cell, jar) {
     const whole = jar["sb-127-auth-token"] ?? Object.keys(jar).filter((n) => /^sb-127-auth-token\.\d+$/.test(n)).sort((a, b) => Number(a.split(".").pop()) - Number(b.split(".").pop())).map((n) => jar[n]).join("");
     try { return JSON.parse(Buffer.from(whole.replace(/^base64-/, ""), "base64url").toString()).access_token ?? null; } catch { return null; }
   }
-  const name = { authjs: "authjs.session-token", "better-auth": "better-auth.session_token", "own-cookie": "sid", "own-cookie-readable": "PHPSESSID", clerk: "__session", "clerk-live": "__session" }[cell.kind];
+  const name = { authjs: "authjs.session-token", "better-auth": "better-auth.session_token", "own-cookie": "sid", "own-cookie-readable": "PHPSESSID", clerk: "__session", "clerk-live": "__session", "authjs-live": "authjs.session-token" }[cell.kind];
   return jar[name] ?? null;
 }
 
@@ -197,9 +200,11 @@ function tokenInCookies(cell, jar) {
 // HttpOnly cookie and a key in storage) in the visitor control
 export async function serveCell(cell) {
   const kind = KINDS[cell.kind], issued = new Set(), spa = kind.mode === "spa";
-  const newToken = () => { const t = kind.token ? kind.token() : jwtLike(kind.short ? { exp: Math.floor(Date.now() / 1000) + kind.short } : {}); issued.add(t); return t; };
+  const lives = new Map();
+  const newToken = () => { const t = kind.token ? kind.token() : jwtLike(kind.short ? { exp: Math.floor(Date.now() / 1000) + kind.short } : {}); issued.add(t); if (kind.short) lives.set(t, Date.now() + kind.short * 1000); return t; };
+  const setCookies = (t) => kind.cookies(t).map((c) => `${c.name}=${encodeURIComponent(c.value)}; Path=/; SameSite=Lax${c.httpOnly ? "; HttpOnly" : ""}${kind.maxAge ? `; Max-Age=${kind.short}` : ""}`);
   // A token the server made, and where it has an end, not past it
-  const live = (t) => { if (!t || !issued.has(t)) return false; if (!kind.short) return true; try { return JSON.parse(Buffer.from(t.split(".")[1], "base64url").toString()).exp * 1000 > Date.now(); } catch { return false; } };
+  const live = (t) => !!t && issued.has(t) && (!kind.short || lives.get(t) > Date.now());
   // Under a base: a page outside it is Vite's 404, its Home sent to it, and
   // every address the app writes (a link, a form, where it sends the
   // browser) under it. Its API stays at the root
@@ -232,12 +237,12 @@ export async function serveCell(cell) {
     // The app's own tab asking for the session to be made anew
     if (path === "/api/refresh" && req.method === "POST") {
       if (!live(tokenInCookies(cell, cookiesOf(req)))) return json(401, { error: "not signed in" });
-      res.writeHead(200, { "content-type": "application/json", "set-cookie": kind.cookies(newToken()).map((c) => `${c.name}=${encodeURIComponent(c.value)}; Path=/; SameSite=Lax${c.httpOnly ? "; HttpOnly" : ""}`) });
+      res.writeHead(200, { "content-type": "application/json", "set-cookie": setCookies(newToken()) });
       return res.end("{}");
     }
     if (path === "/login" && req.method === "POST") {
       const t = newToken(), next = url.searchParams.get("next") || `${lang}/dashboard`;
-      res.writeHead(303, { location: next, "set-cookie": kind.cookies(t).map((c) => `${c.name}=${encodeURIComponent(c.value)}; Path=/; SameSite=Lax${c.httpOnly ? "; HttpOnly" : ""}`) });
+      res.writeHead(303, { location: next, "set-cookie": setCookies(t) });
       return res.end();
     }
     if (!pagesOf(cell.gate).includes(path)) return send(404, html("Not found", "<h1>Page not found</h1>"));

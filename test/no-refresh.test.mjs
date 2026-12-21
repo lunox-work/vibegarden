@@ -146,3 +146,11 @@ test("Clerk's session cookie, a JWT of a minute, ends at its end, due then and n
   assert.equal(copyEnds(state(jwt(exp))) - DUE_MS > Date.now(), true, "a fresh copy is not due");
   assert.equal(copyEnds(state(jwt(Math.floor(Date.now() / 1000) - 5))) - DUE_MS <= Date.now(), true, "one past its end is");
 });
+
+test("a session kept behind a cookie no script reads (Auth.js, Better Auth) ends where the cookie does", () => {
+  const at = Math.floor(Date.now() / 1000) + 3600;
+  const state = (name, expires) => ({ cookies: [{ name, value: "x", domain: "localhost", path: "/", expires, httpOnly: true }], origins: [] });
+  for (const name of ["authjs.session-token", "__Secure-authjs.session-token", "next-auth.session-token", "authjs.session-token.0", "better-auth.session_token"]) assert.equal(copyEnds(state(name, at)), at * 1000, name);
+  assert.equal(copyEnds(state("authjs.session-token", -1)), null, "a session cookie of the browser's: no end");
+  assert.equal(copyEnds(state("theme", at)), null, "another cookie's end says nothing");
+});
