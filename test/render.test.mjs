@@ -2682,12 +2682,16 @@ test("a page's last change shows beside its picture, alone without one, and stay
   await page.goto(pathToFileURL(join(dir, "index.html")).href);
   await grown(page);
   const peek = page.locator(".peek");
-  const hover = async (label) => {
+  // The peek shows after a short wait and keeps the last page's words while
+  // hidden, so wait for it to show rather than for a fixed time: under load
+  // the old words were read
+  const hover = async (label, { shows = true } = {}) => {
     await page.mouse.move(4, 4);
     await page.waitForFunction(() => !document.querySelector(".peek").classList.contains("on"), null, { timeout: 2000 });
     const p = await nodeOf(page, label);
     await page.mouse.move(p.x, p.y);
-    await page.waitForTimeout(500);
+    if (shows) await page.waitForFunction(() => document.querySelector(".peek").classList.contains("on"), null, { timeout: 5000 });
+    else await page.waitForTimeout(500);
   };
 
   // A picture and work not committed, minutes old: the dot pulses
@@ -2711,7 +2715,7 @@ test("a page's last change shows beside its picture, alone without one, and stay
   assert.equal(await peek.locator(".peek-ago").textContent(), "Changed 2 weeks ago");
   assert.equal(await peek.locator(".peek-ago").getAttribute("data-fresh"), "older");
   // Neither a change nor a picture: nothing
-  await hover("Enterprise");
+  await hover("Enterprise", { shows: false });
   assert.equal(await peek.evaluate((e) => e.classList.contains("on")), false);
 
   // Two hours on, the words move with the clock
