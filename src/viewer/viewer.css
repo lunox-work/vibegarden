@@ -279,7 +279,7 @@ select,input{border:1px solid var(--line);background:var(--field);padding:7px 10
 .wall-mark{position:relative;display:grid;place-items:center;width:136px;height:60px;margin:0 0 8px;pointer-events:none}
 .wall-band{position:absolute;left:0;right:0;top:50%;height:9px;margin-top:7px;border-radius:2px;background:repeating-linear-gradient(-48deg,var(--tape) 0 8px,color-mix(in srgb,var(--tape) 45%,var(--tape-ink)) 8px 11px);opacity:.8;rotate:-3deg;transform-origin:0 50%;box-shadow:0 1px 0 color-mix(in srgb,var(--tape-ink) 16%,transparent);animation:wall-band .5s var(--ease-out) backwards}
 .wall-mark svg{position:relative;display:block;overflow:visible;filter:drop-shadow(0 6px 7px color-mix(in srgb,var(--shade) 20%,transparent));animation:wall-in .46s var(--ease-out) .08s backwards}
-.wall-shackle{transform-box:fill-box;transform-origin:100% 100%;transition:translate .28s var(--ease-out),rotate .28s var(--ease-out);animation:wall-shut .6s cubic-bezier(.34,1.56,.64,1) .3s backwards}
+.wall-shackle{transform-box:fill-box;transform-origin:100% 100%;transition:transform .28s var(--ease-out);animation:wall-shut .6s cubic-bezier(.34,1.56,.64,1) .3s backwards}
 .wall-shackle path{fill:none;stroke:var(--shackle);stroke-width:3.4;stroke-linecap:round}
 .wall-shade{fill:color-mix(in srgb,var(--tape) 76%,var(--tape-ink))}
 .wall-body{fill:var(--tape)}
@@ -287,10 +287,10 @@ select,input{border:1px solid var(--line);background:var(--field);padding:7px 10
 .wall-key{fill:var(--tape-ink)}
 @keyframes wall-in{from{opacity:0;translate:0 6px;scale:.92}}
 @keyframes wall-band{from{opacity:0;scale:0 1}}
-@keyframes wall-shut{from{translate:0 -5px;rotate:-16deg}}
+@keyframes wall-shut{from{transform:translateY(-5px) rotate(-16deg)}}
 @keyframes wall-breathe{50%{translate:0 -2px}}
-:is(.noshot.wall:has(.mend-do .primary:is(:hover,:focus-visible)),.tape-ask:has(.tape-go:is(:hover,:focus-visible))) .wall-shackle{translate:0 -3px;rotate:-12deg}
-:is(.noshot.wall:has(.mend-say.waiting),.tape-ask:has(.tape-say.waiting)) .wall-shackle{translate:0 -4px;rotate:-18deg}
+:is(.noshot.wall:has(.mend-do .primary:is(:hover,:focus-visible)),.tape-ask:has(.tape-go:is(:hover,:focus-visible))) .wall-shackle{transform:translateY(-3px) rotate(-12deg)}
+:is(.noshot.wall:has(.mend-say.waiting),.tape-ask:has(.tape-say.waiting)) .wall-shackle{transform:translateY(-4px) rotate(-18deg)}
 :is(.noshot.wall:has(.mend-say.waiting),.tape-ask:has(.tape-say.waiting)) .wall-mark svg{animation:wall-breathe 1.6s ease-in-out infinite}
 .wall-mark.small{width:auto;height:auto;margin:-2px 0 0}
 .wall-mark.small .wall-band{display:none}
