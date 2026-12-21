@@ -173,7 +173,7 @@ h2{margin:0 6px 2px;font-weight:400;font-size:19px;line-height:1.2}
   // borrow.js): this script runs on the app's pages, apart from the viewer.
   // Its three are src/signin-words.mjs's too, held to them by a unit check
   function handOver(base) {
-    const SESSION_NAME = /auth|session|token|sign|login|user|account|cred|jwt|sb-|supabase|firebase|clerk|sessid|logged[-_]?in|cookiefallback|bearer|(?:^|[^a-z])(?:sid|sess)(?:[^a-z]|$)/i;
+    const SESSION_NAME = /auth|session|token|sign|login|user|account|cred|jwt|sb-|supabase|firebase|clerk|sessid|logged[-_]?in|cookiefallback|bearer|localforage|ionicstorage|ngforage|(?:^|[^a-z])(?:sid|sess)(?:[^a-z]|$)/i;
     const NOT_SESSION = /verifier|nonce|(?:^|[-_.])state$/i;
     const SESSION_VALUE = /(?:^|[^\w-])ey[\w-]{8,}\.[\w-]{8,}\.|\\?"(?:(?:access|refresh|id|auth|session|bearer)_?)?(?:token|jwt)\\?"\s*:\s*\\?"[^"\\]{16,}/i;
     const named = (name, value = "") => !NOT_SESSION.test(name) && (SESSION_NAME.test(name) || SESSION_VALUE.test(value));

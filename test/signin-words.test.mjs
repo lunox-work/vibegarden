@@ -81,6 +81,8 @@ test("a saved state looks like a sign-in by an HttpOnly cookie, a name made for 
   // A secret under names that say nothing of a session, as Appwrite's client keeps it, or a cookie that says "logged in"
   assert.equal(looksLikeSession(state([], { cookieFallback: JSON.stringify({ a_session_65f2c1d0a4: "0f3a9c1be47d58a26e0c9b7d41a3f85e" }) })), true, "Appwrite's cookieFallback");
   assert.equal(looksLikeSession(state([["wordpress_logged_in_5d41402abc", "admin|1767225600|abcdef"]])), true, "a cookie named for being logged in");
+  assert.equal(looksLikeSession({ cookies: [], origins: [{ origin: "http://localhost:5173", localStorage: [], indexedDB: [{ name: "localforage", version: 2, stores: [{ name: "keyvaluepairs", autoIncrement: false, keyPath: null, indexes: [], records: [{ key: "authToken", value: "0f3a9c1be47d58a26e0c9b7d41a3f85e" }] }] }] }] }), true, "a token in localForage's database");
+  assert.equal(looksLikeSession({ cookies: [], origins: [{ origin: "http://localhost:5173", localStorage: [], indexedDB: [{ name: "localforage", version: 2, stores: [{ name: "keyvaluepairs", autoIncrement: false, keyPath: null, indexes: [], records: [] }] }] }] }), false, "an empty one");
   assert.equal(looksLikeSession(state([], { bearer: "0f3a9c1be47d58a26e0c9b7d41a3f85e" })), true, "a key named bearer");
   assert.equal(looksLikeSession(state([["sid", "abc", true]])), true, "an HttpOnly cookie");
   assert.equal(looksLikeSession(state([], { "sb-app-auth-token": "{}" })), true, "a key named for one");

@@ -37,6 +37,9 @@ export const KINDS = {
   "supabase-ssr": { mode: "ssr", stack: "Next.js × Supabase SSR cookies", deps: { "@supabase/ssr": "0", next: "15" }, cookies: (t) => chunks("sb-127-auth-token", `base64-${Buffer.from(supabaseSession(t)).toString("base64url")}`) },
   // Firebase: the user and its tokens in its own IndexedDB database
   firebase: { mode: "spa", stack: "Vite × Firebase", deps: { firebase: "11" }, idb: true },
+  // localForage (Ionic's storage and the like): a token under a key of the
+  // app's own, in a database named for the library, not for a session
+  localforage: { mode: "spa", stack: "Vite × a token in localForage's IndexedDB", deps: { localforage: "1" }, idb: "localforage", token: () => opaque(32) },
   // Auth.js: an encrypted JWT in an HttpOnly cookie
   authjs: { mode: "ssr", stack: "Next.js × Auth.js", deps: { "next-auth": "5", next: "15" }, cookies: (t) => [{ name: "authjs.session-token", value: t, httpOnly: true }], token: () => `eyJhbGciOiJkaXIiLCJlbmMiOiJBMjU2Q0JDLUhTNTEyIn0..${opaque(8)}.${opaque(40)}.${opaque(8)}` },
   // Better Auth: an opaque signed token in an HttpOnly cookie
@@ -136,14 +139,18 @@ const loginForm = (spa) => `<h1>Log in</h1><form ${spa ? 'id="login"' : 'method=
 // the visitor as the gate does
 function spaScript(cell) {
   const kind = KINDS[cell.kind];
-  const read = kind.idb
+  const read = kind.idb === "localforage"
+    ? `new Promise((done) => { const o = indexedDB.open("localforage", 2); o.onupgradeneeded = () => o.result.createObjectStore("keyvaluepairs"); o.onerror = () => done(null); o.onsuccess = () => { const r = o.result.transaction("keyvaluepairs").objectStore("keyvaluepairs").get("authToken"); r.onsuccess = () => done(r.result ?? null); r.onerror = () => done(null); }; })`
+    : kind.idb
     ? `new Promise((done) => { const o = indexedDB.open("firebaseLocalStorageDb", 1); o.onupgradeneeded = () => o.result.createObjectStore("firebaseLocalStorage", { keyPath: "fbase_key" }); o.onerror = () => done(null); o.onsuccess = () => { const db = o.result; const r = db.transaction("firebaseLocalStorage").objectStore("firebaseLocalStorage").get(${JSON.stringify(FIREBASE_KEY)}); r.onsuccess = () => done(r.result?.value?.stsTokenManager?.accessToken ?? null); r.onerror = () => done(null); }; })`
     : cell.kind === "appwrite" ? 'Promise.resolve(Object.values(JSON.parse(localStorage.getItem("cookieFallback") || "{}"))[0] ?? null)'
     : cell.kind === "own-jwt" ? 'Promise.resolve(localStorage.getItem("token"))'
     : cell.kind === "persisted-store" ? 'Promise.resolve(JSON.parse(localStorage.getItem("app-storage") || "{}").state?.accessToken ?? null)'
     : cell.kind === "session-storage" ? 'Promise.resolve(JSON.parse(sessionStorage.getItem("auth") || "{}").token ?? null)'
     : `Promise.resolve(JSON.parse(localStorage.getItem(${JSON.stringify(Object.keys(kind.local("x"))[0])}) || "{}").access_token ?? null)`;
-  const save = kind.idb
+  const save = kind.idb === "localforage"
+    ? `(t) => new Promise((done) => { const o = indexedDB.open("localforage", 2); o.onupgradeneeded = () => o.result.createObjectStore("keyvaluepairs"); o.onsuccess = () => { const tx = o.result.transaction("keyvaluepairs", "readwrite"); tx.objectStore("keyvaluepairs").put(t, "authToken"); tx.oncomplete = () => done(); }; })`
+    : kind.idb
     ? `(t) => new Promise((done) => { const o = indexedDB.open("firebaseLocalStorageDb", 1); o.onupgradeneeded = () => o.result.createObjectStore("firebaseLocalStorage", { keyPath: "fbase_key" }); o.onsuccess = () => { const tx = o.result.transaction("firebaseLocalStorage", "readwrite"); tx.objectStore("firebaseLocalStorage").put({ fbase_key: ${JSON.stringify(FIREBASE_KEY)}, value: { uid: "u-1", email: ${JSON.stringify(EMAIL)}, stsTokenManager: { refreshToken: "AMf-${opaque(8)}", accessToken: t, expirationTime: Date.now() + 3600000 }, apiKey: "AIzaSyFakeKeyForTheMatrix0000", appName: "[DEFAULT]" } }); tx.oncomplete = () => done(); }; })`
     : kind.session ? `(t) => { for (const [k, v] of Object.entries((${kind.session.toString()})(t))) sessionStorage.setItem(k, v); }`
     : `(t) => { const EMAIL = ${JSON.stringify(EMAIL)}; ${kind.local === KINDS["supabase-local"].local || kind.local === KINDS["supabase-hosted"].local ? `const opaque = () => Math.random().toString(16).slice(2); const supabaseSession = ${supabaseSessionInPage};` : ""} for (const [k, v] of Object.entries((${kind.local.toString()})(t))) localStorage.setItem(k, v); }`;
@@ -282,6 +289,6 @@ export function heldState(kind, origin = "http://127.0.0.1:5173") {
   const cookies = (k.cookies?.(t) ?? []).map((c) => ({ name: c.name, value: c.value, domain: host, path: "/", expires: -1, httpOnly: !!c.httpOnly, secure: false, sameSite: "Lax" }));
   const localStorage = Object.entries(k.local?.(t) ?? {}).map(([name, value]) => ({ name, value }));
   const sessionStorage = Object.entries(k.session?.(t) ?? {}).map(([name, value]) => ({ name, value }));
-  const indexedDB = k.idb ? [{ name: "firebaseLocalStorageDb", version: 1, stores: [{ name: "firebaseLocalStorage", autoIncrement: false, keyPath: "fbase_key", indexes: [], records: [{ value: { fbase_key: FIREBASE_KEY, value: { uid: "u-1", email: EMAIL, stsTokenManager: { refreshToken: "AMf-x", accessToken: t, expirationTime: Date.now() + 3600000 } } } }] }] }] : [];
+  const indexedDB = k.idb === "localforage" ? [{ name: "localforage", version: 2, stores: [{ name: "keyvaluepairs", autoIncrement: false, keyPath: null, indexes: [], records: [{ key: "authToken", value: t }] }] }] : k.idb ? [{ name: "firebaseLocalStorageDb", version: 1, stores: [{ name: "firebaseLocalStorage", autoIncrement: false, keyPath: "fbase_key", indexes: [], records: [{ value: { fbase_key: FIREBASE_KEY, value: { uid: "u-1", email: EMAIL, stsTokenManager: { refreshToken: "AMf-x", accessToken: t, expirationTime: Date.now() + 3600000 } } } }] }] }] : [];
   return { cookies, origins: localStorage.length || indexedDB.length || sessionStorage.length ? [{ origin, localStorage, ...(indexedDB.length ? { indexedDB } : {}), ...(sessionStorage.length ? { sessionStorage } : {}) }] : [] };
 }
