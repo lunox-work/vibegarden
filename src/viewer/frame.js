@@ -195,6 +195,15 @@ function holdLiveFrame() {
   }
   for (const x of layer.querySelectorAll(".parts, .note-card")) x.remove();
   liveFrame.shown = null;
+  // A frame still easing to its size lays the app out at every width on the
+  // way: its parts are read once it has come to rest, or they would sit
+  // where the app was mid-way
+  const easing = iframe.getAnimations?.().filter((a) => a.transitionProperty !== "opacity") ?? [];
+  if (easing.length) {
+    liveFrame.parts = null;
+    Promise.all(easing.map((a) => a.finished.catch(() => {}))).then(() => { if (liveFrame.iframe === iframe) holdLiveFrame(); });
+    return;
+  }
   const ask = { at, id: ++liveFrame.asks, map: null };
   liveFrame.parts = ask;
   try { iframe.contentWindow.postMessage({ vibegarden: "garden", type: "parts", id: ask.id }, liveFrame.origin); } catch {}
