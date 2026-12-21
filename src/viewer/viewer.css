@@ -299,7 +299,7 @@ select,input{border:1px solid var(--line);background:var(--field);padding:7px 10
 .tape-ask .tape-preview{max-width:30ch;color:var(--ink-2)}
 .mend-preview{color:var(--ink-2)}
 /* The count of them beside the footer's line: a press opens the first */
-.summary .wall-line{flex:none}
+.summary .wall-line{flex:0 1 auto;min-width:0}
 .line .wall-count{display:inline-flex;align-items:center;gap:7px;text-align:inherit;text-wrap:balance;padding:0;border:0;background:none;font:inherit;color:var(--amber-ink);cursor:pointer;text-decoration:underline dotted color-mix(in srgb,var(--tape) 75%,transparent);text-underline-offset:4px;transition:color .15s ease}
 .line .wall-count svg{flex:none;translate:0 -1px}
 .line .wall-count:is(:hover,:focus-visible){color:var(--ink)}
