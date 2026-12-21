@@ -1702,13 +1702,19 @@ body{background:var(--s-bg)}
 /* In a builder's preview (room.js): one left panel at a time. The two tools
    in the bar say their names, so they never pass for the builder's own icons
    just above them, and the prompt box goes: asking is the builder's chat's */
-.tool-word{display:none}
+.tool-word,.tool-alt{display:none}
 .app[data-preview] #changesCompose{display:none}
 @media(width > 680px){
+  /* Changes says its name; Timeline keeps an icon, the timeline's own, so
+     neither passes for the builder's history clock and panel icons, and the
+     app's name keeps its room. Folded away, the bar is as wide as it needs */
   .app[data-preview] .topbar-tools{gap:4px}
-  .app[data-preview] .topbar-tools button:has(.tool-word){width:auto;padding:0 10px;font-size:12.5px;font-weight:550;letter-spacing:0}
+  .app[data-preview] .topbar-tools button:has(.tool-word){width:auto;padding:0 9px;font-size:12px;font-weight:550;letter-spacing:0}
   .app[data-preview] .topbar-tools button:has(.tool-word) svg{display:none}
   .app[data-preview] .tool-word{display:inline}
+  .app[data-preview] #timelineToggle > svg:first-child{display:none}
+  .app[data-preview] #timelineToggle > .tool-alt{display:block}
+  .app[data-preview][data-column-closed] .topbar{width:auto;max-width:calc(100% - 420px)}
   .app[data-preview] #columnToggle[aria-expanded=true]{background:var(--hover);color:var(--ink)}
   .app[data-preview][data-column-closed] #columnToggle{color:var(--muted)}
   /* Lovable floats its edit toolbar over the bottom of its preview */
@@ -1719,14 +1725,17 @@ body{background:var(--s-bg)}
 /* The tip that makes room: under the bar, at the pane's top left, beside the
    edge the builder's chat is behind. A small window shows the move: the chat
    slides away and the garden takes its place */
-.room-tip{position:absolute;z-index:9;left:calc(var(--col,10px) + 14px);top:calc(var(--bar,0px) + 14px);width:min(328px,calc(100% - 28px));box-sizing:border-box;display:grid;grid-template-columns:104px minmax(0,1fr);gap:12px 14px;align-items:center;padding:14px 14px 14px 12px;background:var(--panel);border:1px solid var(--line);border-radius:var(--r-card);box-shadow:0 22px 44px -26px color-mix(in srgb,var(--shade) 55%,transparent),0 2px 6px -3px color-mix(in srgb,var(--shade) 18%,transparent);animation:room-in .5s var(--sheet) both}
+.room-tip{position:absolute;z-index:9;left:calc(var(--col,10px) + 14px);top:calc(var(--bar,0px) + 14px);width:min(312px,calc(100% - 28px));box-sizing:border-box;display:grid;grid-template-columns:88px minmax(0,1fr);grid-template-rows:auto auto;gap:10px 14px;align-items:center;padding:14px 14px 14px 12px;background:var(--panel);border:1px solid var(--line);border-radius:var(--r-card);box-shadow:0 22px 44px -26px color-mix(in srgb,var(--shade) 55%,transparent),0 2px 6px -3px color-mix(in srgb,var(--shade) 18%,transparent);animation:room-in .5s var(--sheet) both}
 .room-tip[hidden],.room-edge[hidden]{display:none}
 .room-tip h2{margin:0 0 4px;font-size:14px;font-weight:650;line-height:1.25;letter-spacing:-.01em;color:var(--ink)}
 .room-tip p{margin:0;font-size:12.5px;line-height:1.45;color:var(--muted)}
-.room-ok{grid-column:2;justify-self:start}
+.room-ok{grid-column:2;justify-self:start;height:30px;padding:0 14px;border:0;border-radius:var(--r-ctl);background:var(--ink);color:var(--on-ink);font:inherit;font-size:12.5px;font-weight:600;transition:transform .16s var(--ease-out),opacity .15s ease}
+.room-ok:hover{opacity:.88}
+.room-ok:active{transform:scale(.96)}
+.room-ok:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .room-tip[data-state=made] .room-ok{display:none}
 .room-tip.going{animation:room-out .26s ease-in both}
-.room-art{width:104px;height:auto;align-self:start;overflow:visible}
+.room-art{grid-row:1/3;width:88px;height:auto;align-self:center;overflow:visible}
 .room-art .room-window{fill:var(--field);stroke:var(--line)}
 .room-art .room-chat rect{fill:var(--chip);stroke:none}
 .room-art .room-chat path{stroke:var(--tick);stroke-width:2.2;stroke-linecap:round}
@@ -1754,8 +1763,8 @@ body{background:var(--s-bg)}
 @keyframes room-tree{0%,24%{translate:0 0}44%,78%{translate:-19px 0}96%,100%{translate:0 0}}
 @keyframes room-hint{0%{opacity:1;translate:0 0}10%{translate:-3px 0}20%{opacity:1;translate:0 0}32%,84%{opacity:0}100%{opacity:1}}
 /* The edge the chat is behind glows twice, in the tape's ochre */
-.room-edge{position:fixed;z-index:9;left:0;top:0;bottom:0;width:26px;pointer-events:none;background:linear-gradient(90deg,color-mix(in srgb,var(--tape) 45%,transparent),transparent);opacity:0;animation:room-edge 2.2s ease-in-out .5s 2}
+.room-edge{position:fixed;z-index:9;left:0;top:0;bottom:0;width:34px;pointer-events:none;background:linear-gradient(90deg,color-mix(in srgb,var(--tape) 80%,transparent),color-mix(in srgb,var(--tape) 22%,transparent) 45%,transparent);box-shadow:inset 3px 0 0 color-mix(in srgb,var(--tape) 90%,transparent);opacity:0;animation:room-edge 1.8s ease-in-out .15s 3}
 @keyframes room-edge{0%,100%{opacity:0}45%{opacity:1}}
 .app[data-mode=replay] :is(.room-tip,.room-edge){display:none}
-@media(max-width:680px){.room-tip{left:10px;top:58px;width:calc(100% - 20px);max-width:340px}}
-@media(prefers-reduced-motion:reduce){.room-tip,.room-tip.going,.room-tip *,.room-edge{animation:none!important}.room-edge{opacity:.6}}
+@media(max-width:680px){.room-tip{left:0;right:0;top:58px;width:calc(100% - 20px);max-width:340px;margin-inline:auto}}
+@media(prefers-reduced-motion:reduce){.room-tip,.room-tip.going,.room-tip *,.room-edge{animation:none!important}.room-edge{opacity:.8}}

@@ -13,8 +13,8 @@ const BUILDER_NAMES = { lovable: "Lovable", bolt: "Bolt", replit: "Replit" };
 const ROOM_WORDS = {
   title: "Give your garden the whole window",
   body: (who) => (who
-    ? `Hide ${who}’s chat with the panel button at its top. Your changes then show here, with pictures. Open the chat again whenever you want to ask ${who} for something.`
-    : "Hide the chat beside this preview. Your changes then show here, with pictures. Open the chat again whenever you want to ask for something."),
+    ? `Hide ${who}’s chat with the panel button at its top. Your changes then show here, with pictures.`
+    : "Hide the chat beside this preview. Your changes then show here, with pictures."),
   made: "Room to grow",
   madeBody: "Your changes are down the left now.",
   shared: "Shared preview",
@@ -40,6 +40,13 @@ function showRoomTip() {
   tip.hidden = false;
   $("roomEdge").hidden = false;
   app.setAttribute("data-room-tip", "ask");
+  roomRefit();
+}
+// The tree is framed clear of the tip while it shows (measureFree), and
+// takes the room back when it goes
+function roomRefit() {
+  measureFree();
+  if (mode === "tree" && !userMovedCamera) flyTo(treeView);
 }
 function hideRoomTip() {
   const tip = $("roomTip");
@@ -47,7 +54,7 @@ function hideRoomTip() {
   markRoomTipSeen();
   $("roomEdge").hidden = true;
   if (tip.hidden) return;
-  const gone = () => { tip.hidden = true; tip.classList.remove("going"); app.removeAttribute("data-room-tip"); };
+  const gone = () => { if (tip.hidden) return; tip.hidden = true; tip.classList.remove("going"); app.removeAttribute("data-room-tip"); roomRefit(); };
   // Focus inside goes back to the page, not to nowhere
   if (tip.contains(document.activeElement)) stage.focus?.({ preventScroll: true });
   if (reduceMotion) { gone(); return; }
