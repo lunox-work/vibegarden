@@ -93,8 +93,8 @@ function layoutGarden() {
   // only grows while the same people stand on it, so a tree that shrinks
   // never pulls everyone in after it
   const same = garden && garden.people.length === users.length && garden.people.every((p, i) => p.user === users[i].user);
-  const R = Math.max(crown * 0.7, reach + h * 1.1, h * 3, same ? garden.R : 0);
-  const lawnR = R + h * 1.15;
+  const R = Math.max(crown * 0.7, reach + h * 1.1, h * 1.6, same ? garden.R : 0);
+  const lawnR = R + h * 0.6;
   const people = users.map((u, i) => {
     const was = old.find((p) => p.user === u.user);
     const p = was ?? { user: u.user, seed: hash(u.user), born: null, a: null, r: null, tw: null, walk: 0, stride: 0, hov: 0, wave: 0, alpha: 1, grey: null, unlockT0: null, shakeT0: null };
@@ -147,12 +147,12 @@ function layoutGarden() {
   renderSigns();
 }
 // A person walks round the ring to angle goal, the short way, over a time
-// scaled by how far it is: about a second for half the ring
+// scaled by how far it is: about 0.8 s for half the ring
 function turnPerson(p, goal, now) {
   const from = p.a, delta = wrapAngle(goal - from);
   if (Math.abs(delta) < 1e-4) { p.tw = null; p.a = goal; return; }
   if (reduceMotion) { p.a = goal; p.tw = null; return; }
-  p.tw = { from, delta, t0: now, dur: 520 + 620 * (Math.abs(delta) / Math.PI) };
+  p.tw = { from, delta, t0: now, dur: 360 + 420 * (Math.abs(delta) / Math.PI) };
 }
 // The lens goes round to angle goal, the short way, over a time scaled by
 // how far it is; a turn that takes over from one going the same way leaves
@@ -162,7 +162,7 @@ function turnLens(goal, now) {
   if (lensTw && Math.abs(wrapAngle(lensTw.from + lensTw.delta - goal)) < 1e-4) return;
   if (Math.abs(delta) < 1e-4 || reduceMotion) { lensA = goal; lensTw = null; treeNeedsPaint = true; return; }
   const going = lensTw && Math.sign(lensTw.delta) === Math.sign(delta) ? lensTw : null;
-  const way = carryOn(going, now, 700 + 600 * (Math.abs(delta) / Math.PI));
+  const way = carryOn(going, now, 460 + 400 * (Math.abs(delta) / Math.PI));
   lensTw = { from: lensA, delta, t0: now, dur: way.dur, ease: way.ease };
   treeNeedsPaint = true;
 }

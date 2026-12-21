@@ -1,4 +1,4 @@
-:root{interpolate-size:allow-keywords;--sans:"Overpass",ui-sans-serif,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;view-transition-name:none;--side:288px;--list:clamp(var(--side),25vw,420px);--morph:.56s;--sheet:cubic-bezier(.32,.72,0,1);--ease-out:cubic-bezier(.23,1,.32,1);--dock:0px}
+:root{--device-r-tablet:16px;--device-r-phone:26px;interpolate-size:allow-keywords;--sans:"Overpass",ui-sans-serif,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;view-transition-name:none;--side:288px;--list:clamp(var(--side),25vw,420px);--morph:.38s;--sheet:cubic-bezier(.32,.72,0,1);--ease-out:cubic-bezier(.23,1,.32,1);--dock:0px}
 *{box-sizing:border-box}
 html,body{height:100%;overflow:hidden;overscroll-behavior:none}
 body{margin:0;background:var(--paper);color:var(--ink);font-family:var(--sans);-webkit-font-smoothing:antialiased}
@@ -34,7 +34,7 @@ select,input{border:1px solid var(--line);background:var(--field);padding:7px 10
 :is(.toggles button,.history-toggle)[aria-expanded=true]{background:var(--ink);border-color:var(--ink);color:var(--on-ink)}
 @media(hover:hover){.toggles button[aria-expanded=false]:hover{background:var(--hover)}}
 /* Stage: the tree fills the window; panels float over it */
-.stage{--tree-motion:.64s;--tree-ease:cubic-bezier(.333333,0,.666667,1);position:absolute;z-index:3;inset:0;overflow:hidden;touch-action:none;cursor:grab;user-select:none;-webkit-user-select:none;transform-origin:top left;clip-path:inset(0);transition:transform var(--tree-motion) var(--tree-ease),clip-path .22s var(--ease-out)}
+.stage{--tree-motion:.42s;--tree-ease:cubic-bezier(.333333,0,.666667,1);position:absolute;z-index:3;inset:0;overflow:hidden;touch-action:none;cursor:grab;user-select:none;-webkit-user-select:none;transform-origin:top left;clip-path:inset(0);transition:transform var(--tree-motion) var(--tree-ease),clip-path .22s var(--ease-out)}
 .app .stage:is(.on-section,.on-route){cursor:pointer}
 .app .stage.on-tree{cursor:pointer}
 /* A carving in the bark, with a slightly larger touch target. */
@@ -533,21 +533,23 @@ button.crumb:active{transform:scale(.97)}
 .frame .live{position:absolute;inset:0;overflow:hidden}
 .frame .live iframe{position:absolute;top:0;left:50%;border:0;background:#fff;transform-origin:top center;opacity:0;transition:opacity .3s ease}
 .frame .live:is([data-size=tablet],[data-size=phone]) iframe{box-shadow:0 0 0 1px var(--line-2),0 10px 28px -12px color-mix(in srgb,var(--shade) 45%,transparent)}
+/* The screen sizes have rounded corners, like the devices; the app's frame
+   moves between them (a size click only, so a frame arriving isn't animated) */
+.frame .live iframe{border-radius:0}
+.frame .live[data-size=tablet] iframe{border-radius:var(--device-r-tablet)}
+.frame .live[data-size=phone] iframe{border-radius:var(--device-r-phone)}
+.frame.resizing .live iframe{transition:opacity .3s ease,width .42s var(--ease-out),border-radius .42s var(--ease-out)}
+@media(prefers-reduced-motion:reduce){.frame.resizing .live iframe{transition:none}}
 .frame.live-on .live iframe{opacity:1}
 /* Past 5 s without a word from the app: out of sight while it loads */
 .frame.live-late .live{visibility:hidden;pointer-events:none}
 .frame.live-on > :not(.live){visibility:hidden}
 /* The saves line shows for a while over the app, then stays as the Live marker's tooltip */
-.live-note{position:absolute;left:12px;bottom:10px;margin:0;font-size:11px;color:var(--muted);background:var(--chrome);border:1px solid var(--line-2);border-radius:999px;padding:3px 10px;pointer-events:none;opacity:0}
-.frame.live-on .live-note{animation:live-note 6s ease .2s both}
 /* Edit page holds the app still: the layer over it takes the pointer */
-.frame .live.held .live-note{display:none}
-@keyframes live-note{0%,100%{opacity:0}6%,88%{opacity:1}}
 .live-mark{flex:none;display:inline-flex;align-items:center;gap:5px;font-size:11px;font-weight:600;letter-spacing:.04em;color:var(--accent)}
 .live-mark::before{content:"";width:6px;height:6px;border-radius:50%;background:currentColor;box-shadow:0 0 0 3px color-mix(in srgb,currentColor 22%,transparent)}
 .live-mark[hidden]{display:none}
-@media(prefers-reduced-motion:reduce){.frame .live iframe{transition:none}.frame.live-on .live-note{animation-name:live-note-still}}
-@keyframes live-note-still{0%,99%{opacity:1}100%{opacity:0}}
+@media(prefers-reduced-motion:reduce){.frame .live iframe{transition:none}}
 /* A row: glyph, then the title with its kind under it, then the result,
    so a long title has the width to itself */
 @keyframes state-in{from{opacity:0;transform:translateY(10px) scale(.97)}}
@@ -560,7 +562,7 @@ button.crumb:active{transform:scale(.97)}
 .controls button:disabled{opacity:.32;cursor:default}
 @media(hover:hover){.controls button:not(:disabled):hover{background:var(--hover)}}
 .panel-head{display:flex;align-items:flex-start;justify-content:space-between;gap:8px;padding:13px 10px 11px 18px;border-bottom:1px solid var(--line)}
-.panel-body{position:relative;flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;padding:6px 8px 10px}
+.panel-body{position:relative;flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;padding:6px 16px 10px 8px}
 .close{flex:none;border:0;background:transparent;width:28px;height:28px;margin:-4px 0;border-radius:50%;font-size:20px;line-height:1;color:var(--muted);transition:background-color .15s ease}
 @media(hover:hover){.close:hover{background:var(--hover-3);color:var(--ink)}}
 .glide{position:absolute;left:0;top:0;z-index:0;pointer-events:none;border-radius:4px;background:var(--glide);opacity:0;transition:transform .34s var(--sheet),width .34s var(--sheet),height .34s var(--sheet),opacity .2s ease}
@@ -1509,7 +1511,7 @@ body{background:var(--s-bg)}
 .url{border:0;border-radius:var(--r-chip);background:var(--s-sunken);padding:5px 12px}
 .live-mark{color:var(--s-ink-2)}
 .live-mark::before{background:var(--green);box-shadow:0 0 0 3px color-mix(in srgb,var(--green) 22%,transparent)}
-.frame-note,.live-note{border-radius:var(--r-chip)}
+.frame-note{border-radius:var(--r-chip)}
 .chrome .point{border-radius:var(--r-chip);box-shadow:none}
 .chrome .point svg{color:var(--s-muted)}
 .chrome .point[aria-pressed=true]{background:var(--s-ink);border-color:var(--s-ink);color:var(--s-bg);box-shadow:none}
@@ -1557,7 +1559,7 @@ body{background:var(--s-bg)}
      its own: the bar is over it. Its title stays for a screen reader */
   .panel.left{left:0;top:var(--bar);width:var(--list);height:calc(100% - var(--bar));border:0;border-radius:0;box-shadow:none;background:var(--s-bg);transform:none}
   .panel.left .panel-head{position:absolute;width:1px;height:1px;padding:0;border:0;overflow:hidden;clip-path:inset(50%)}
-  .panel.left .panel-body{padding-inline:12px 10px}
+  .panel.left .panel-body{padding-inline:12px 16px}
   .panel.left .close,#changesToggle,.history-toggle,.toggles [data-panel],.panel.left .story-view,.last-change{display:none!important}
   .story-month{background:linear-gradient(var(--s-bg) 76%,transparent)}
   .story-bar{padding:0 12px 6px 12px}
@@ -1680,3 +1682,20 @@ body{background:var(--s-bg)}
 .dev-step.running .dev-name-text .dev-state{animation:dev-pulse 1.2s ease-in-out infinite}
 @keyframes dev-pulse{50%{opacity:.45}}
 @media(prefers-reduced-motion:reduce){.dev-step.running .dev-name-text .dev-state{animation:none}}
+/* A person who made a change is a farmer of their own (farmerOf in changes.js): the badge is their tint, the face fills it */
+.maker.farmer{border-radius:50%;background:var(--tint,var(--s-sunken));overflow:hidden;width:34px;height:34px;box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--ink) 9%,transparent)}
+.last-change > .maker.farmer{width:44px;height:44px}
+.changed-by > .maker.farmer{width:38px;height:38px}
+.maker.farmer svg{display:block;width:100%;height:100%}
+/* On the sitemap the bar names the app's address, search collapsed to its button (updateSearchMode in search.js) */
+.tree-url{position:absolute;inset:0 42px 0 0;display:flex;align-items:center;padding:0 14px;border-radius:var(--r-ctl);background:var(--s-sunken);color:var(--muted);font:12.5px ui-monospace,Menlo,monospace;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;user-select:text;-webkit-user-select:text;cursor:text}
+.tree-url[hidden]{display:none}
+.tree-url .live-mark{width:auto;margin:0 10px 0 0;font:600 12px/1 var(--sans);letter-spacing:.02em}
+.app[data-mode=tree] .search-trigger:not([hidden]){width:34px}
+/* Arriving by a link or a refresh: the page moves at once (setMode in panels.js) */
+.app[data-arriving] *,.app[data-arriving] *::before,.app[data-arriving] *::after{transition:none!important}
+.app[data-landing] :is(.stage,.points,.signs,.tapes,.demo-bar){visibility:hidden}
+@keyframes arrive-in{from{opacity:0;filter:blur(14px)}to{opacity:1;filter:blur(0)}}
+.replay.arrive-wait{opacity:0}
+.replay.arrive{animation:arrive-in .6s var(--ease-out) both}
+@media(prefers-reduced-motion:reduce){.replay.arrive{animation:none}}

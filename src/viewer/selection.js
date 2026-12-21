@@ -29,7 +29,7 @@ function select(id) {
     const oldChain = prevPage ? chainOf(prevPage) : [], chain = chainOf(page);
     const shared = chain.filter((n) => oldChain.includes(n)).pop();
     const fromArc = shared ? shared.arc1 : chainStart(chain), tip = chain[chain.length - 1];
-    selFx = { t0: performance.now(), from: fromArc, dur: clamp((tip.arc1 - fromArc) * 2.4, 280, 720), old: oldChain.filter((n) => !chain.includes(n)) };
+    selFx = { t0: performance.now(), from: fromArc, dur: clamp((tip.arc1 - fromArc) * 1.6, 200, 480), old: oldChain.filter((n) => !chain.includes(n)) };
   } else if (!page) selFx = null;
   for (const n of model.branches) {
     const on = n.page === page;
@@ -65,7 +65,7 @@ function setRole(name, { keep = false } = {}) {
   hotSec = null; focusSec = null; secFlash = null; muteA = 0; lit.clear(); muteStyle.textContent = "";
   stage.classList.remove("on-section"); delete stage.dataset.section;
   renderTrail();
-  if (!keep) growStart = performance.now();
+  if (!keep) growStart = freshStart();
   buildPoints();
   setMode("tree");
   noteAddress();

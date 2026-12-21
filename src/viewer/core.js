@@ -55,6 +55,14 @@ function mulberry32(a) { return () => { a |= 0; a = (a + 0x6d2b79f5) | 0; let t 
 function hash(str) { let h = 2166136261; for (let i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = Math.imul(h, 16777619); } return h >>> 0; }
 
 const GROW_MS = reduceMotion ? 0 : 1500;
+// A page that opens from a link (#open=, #tree=) or from a refresh shows its
+// tree already grown: growing in is for a first visit. Until the person
+// first touches the page, a tree "starts" long ago (freshStart), so it
+// stands whole, its leaves, veins and people with it
+const ARRIVED_AT = performance.now();
+let arriving = (() => { try { return /^#(?:open|tree)=/.test(location.hash) || performance.getEntriesByType("navigation")[0]?.type === "reload"; } catch { return false; } })();
+for (const type of ["pointerdown", "keydown", "wheel"]) addEventListener(type, () => { arriving = false; app.removeAttribute("data-arriving"); app.removeAttribute("data-landing"); }, { capture: true, once: true });
+const freshStart = () => (arriving && performance.now() - ARRIVED_AT < 8000 ? -Infinity : performance.now());
 // An opened page is the normal case and says nothing at rest
 const PAGE_TEXT = { observed: "", "source-only": "Pending", blocked: "Pending" };
 const plural = (n, one, many = one + "s") => `${n} ${n === 1 ? one : many}`;
@@ -97,6 +105,20 @@ let free = { x0: 0, x1: 0, y0: 0, y1: 0 };
 let mode = "tree";
 let replay = null;
 const app = document.querySelector(".app");
+// Arriving by a link or a refresh, nothing slides or fades into its place
+// for a moment (data-arriving, held a while longer by each move that comes
+// with the arrival), and a link to a page keeps the sitemap out of sight
+// until the page is open (data-landing), so it never shows a frame of it
+let arrivingTimer = 0;
+function holdArriving(ms) {
+  app.setAttribute("data-arriving", "");
+  clearTimeout(arrivingTimer);
+  arrivingTimer = setTimeout(() => app.removeAttribute("data-arriving"), ms);
+}
+if (arriving) {
+  holdArriving(1600);
+  if (/^#open=/.test(location.hash)) { app.setAttribute("data-landing", ""); setTimeout(() => app.removeAttribute("data-landing"), 5000); }
+}
 // The path to the selected page grows up from where it leaves the
 // previous one, and the abandoned part fades
 let selFx = null;

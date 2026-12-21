@@ -53,10 +53,41 @@ function placeTreeDock() {
   return { x: (b.minX + b.maxX) / 2, y: (b.minY + b.maxY) / 2, k };
 }
 let treeMotionEnd = 0;
+// The page, held out of sight on arrival, comes in out of focus (setMode)
+function landArrival() {
+  const r = $("replay");
+  clearTimeout(landArrival.timer);
+  if (!r.classList.contains("arrive-wait")) return;
+  r.classList.remove("arrive-wait");
+  void r.offsetWidth;
+  r.classList.add("arrive");
+  r.addEventListener("animationend", () => r.classList.remove("arrive"), { once: true });
+}
 function setMode(next) {
   if (next === mode) return;
   clearRouteHover();
-  const duration = reduceMotion ? 0 : parseFloat(getComputedStyle(stage).getPropertyValue("--tree-motion")) * 1000;
+  // Arriving by a link or a refresh, the page is simply there: no flight of
+  // the tree into its corner, and no transition on what it moves (core.js)
+  const instant = arriving && performance.now() - ARRIVED_AT < 8000;
+  if (instant) {
+    holdArriving(900);
+    app.removeAttribute("data-landing");
+    // The tree is already in its button: the lawn and the people are gone, not going
+    peopleK = next === "tree" ? 1 : 0;
+    // The page itself comes in out of focus, not snapping into place. With a
+    // live app it waits a moment for the bar's Live mark and sizes, so they
+    // come in with the page rather than after it
+    if (next === "replay" && !reduceMotion) {
+      const r = $("replay");
+      r.classList.remove("arrive");
+      if (LIVE) {
+        r.classList.add("arrive-wait");
+        clearTimeout(landArrival.timer);
+        landArrival.timer = setTimeout(landArrival, 450);
+      } else { r.classList.add("arrive"); r.addEventListener("animationend", () => r.classList.remove("arrive"), { once: true }); }
+    }
+  }
+  const duration = reduceMotion || instant ? 0 : parseFloat(getComputedStyle(stage).getPropertyValue("--tree-motion")) * 1000;
   // The list stands where it stood, and what is in it changes: no panel
   // leaves as another comes in
   if (!narrow() && PANELS.some(isOpen)) {
