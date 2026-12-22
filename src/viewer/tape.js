@@ -19,6 +19,7 @@ const WALL_WORDS = {
   countTitle: (user) => `See how to open ${user}’s pages`,
   preview: "Pages behind a sign-in can’t be pictured in this preview yet. Open your app with Vibegarden on your own computer to see them.",
   previewNext: "Open your app with Vibegarden on your own computer and sign in there: pages behind a sign-in can’t be pictured in this preview yet.",
+  previewDemo: "The demo login couldn’t open it. Open your app with Vibegarden on your own computer and sign in there to see it.",
 };
 // The padlock, as round the tree (padlock in people.js): an ochre body lit
 // from the right, a metal shackle, an ink keyhole, on a short strip of the
@@ -44,7 +45,7 @@ const sameAsVisitor = (name) => [...graph.roles, ...(graph.alike ?? [])].find((r
 // (role.filling, src/garden.mjs). Only a journey being pictured is still
 // finding its way in: one waiting its turn or stopped has its ask, with
 // something to press. A graph that doesn't say goes by the pass
-const tapeQuiet = (r) => !!LIVE?.mend && r?.demo?.state === "trying" && (r.filling ? r.filling.state === "taking" : !!(liveStage || liveTaking));
+const tapeQuiet = (r) => !!(LIVE?.mend || LIVE?.preview) && r?.demo?.state === "trying" && (r.filling ? r.filling.state === "taking" : !!(liveStage || liveTaking));
 // A demo login isn't being made for a journey whose pictures aren't being
 // taken: its tape has no busy button for one, and no line about one. A
 // journey the garden has said nothing of yet (no role.filling: the first

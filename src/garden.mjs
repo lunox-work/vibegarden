@@ -66,7 +66,7 @@ import { bossOf, demoWho } from "./demo/account.mjs";
 import { withServer } from "./demo/open.mjs";
 import { readDemo } from "./demo/read.mjs";
 import { readSupabaseHosts, readMatcher } from "./guard.mjs";
-import { planStandIn } from "./stand-in-plan.mjs";
+import { browserDrawn, planStandIn } from "./stand-in-plan.mjs";
 import { standInServer } from "./stand-in-server.mjs";
 import { PICTURES_STAGE, applyPictures, borrowAim, bossWanted, doors, dropShots, dropStrayShots, isSketch, keptFrom, keyOf, keyless, needsSignin, noAnswer, noneAsked, notInWith, pictureKey, readPictures, retryable, sentHome, shownNotFound, sketchKey, stoppedAtSignin, takePictures as takePicturesInBrowser, visitorAsked, wantedCopies, wantedPictures, wantedSketches, writePictures } from "./pictures.mjs";
 import { firstLine, isLocalUrl, listed, writeWhole } from "./util.mjs";
@@ -193,7 +193,7 @@ export const pictureLimitOf = (value) => (/^[1-9]\d{0,3}$/.test(String(value ?? 
 
 export function createGarden({
   repo, app = null, out = defaultOut(repo, app), name = basename(repo), configRoles = [], readdir, onStage = () => {}, throttleMs = SNAPSHOT_MS,
-  appUrl = null, pictures: takeOwnPictures = process.env.VIBEGARDEN_PICTURES !== "0", sketches: sketching = process.env.VIBEGARDEN_SKETCH !== "0", takePictures = takePicturesInBrowser, pictureDelayMs = PICTURE_DELAY_MS, pictureRetryMs = PICTURE_RETRY_MS,
+  appUrl = null, pictures: takeOwnPictures = process.env.VIBEGARDEN_PICTURES !== "0", sketches = process.env.VIBEGARDEN_SKETCH !== "0", takePictures = takePicturesInBrowser, pictureDelayMs = PICTURE_DELAY_MS, pictureRetryMs = PICTURE_RETRY_MS,
   sessionsPollMs = SESSIONS_POLL_MS, timings = false,
   // A lane's deadline, where it isn't the usual one (tests), and what
   // launches the one browser the garden keeps: nothing is ever installed
@@ -263,6 +263,11 @@ export function createGarden({
   // src/pictures.mjs). Shown with one, when theirs works (src/demo/); what the
   // app's code says of it, read once for each reading of the code and only
   // when one is to be tried; and the ways that open its pages
+  // sketches: whether demo logins are tried: true, false, or "browser", only
+  // where the app's pages are drawn in the browser alone (browserDrawn) and
+  // never in a copy of the app: a builder's preview. Known with the code
+  // (readTree), and off until then
+  let sketching = sketches === true;
   let demosOn = new Set(), demosMore = new Set(), demosStopped = new Set(), demoRead = null, demoBroken = false, demoWays = new Map(), demoBoss = null, signsIn = false;
   // Whether a copy of the app may be run for one its own server keeps out
   // (src/demo/copy.mjs), and whether it could at all (runsAsCopy); how many
@@ -657,7 +662,8 @@ export function createGarden({
     demoWays = new Map();
     const pkg = await Promise.resolve(read.ctx?.read("package.json")).then(JSON.parse).catch(() => null);
     if (scan !== read) return false;
-    runsAsCopy = canCopy(pkg);
+    if (sketches === "browser") sketching = browserDrawn(pkg);
+    runsAsCopy = sketches !== "browser" && canCopy(pkg);
     copyable = sketching && runsAsCopy;
     copyFailed = 0;
     signsIn = sketching && ((read.routes ?? []).some((r) => /(?:^|\/)(?:log-?in|sign-?in)(?:\/|$)/i.test(r.path)) || Object.keys({ ...pkg?.dependencies }).some((d) => /^(?:@clerk\/|@auth0\/|@supabase\/|firebase$|better-auth$|next-auth$|@convex-dev\/auth$|appwrite$|pocketbase$|@base44\/|@descope\/|@kinde|@stackframe\/|@workos)/.test(d)));
@@ -1953,8 +1959,11 @@ export function createGarden({
   // takes only a copy's is opened so once the person has asked for one. A
   // page this user was turned away from is tried once. The app's own server
   // answered for (server) is this one's alone: a version of it that needs as
-  // much is run with made-up settings, as a copy is, once the person uses it
+  // much is run with made-up settings, as a copy is, once the person uses it.
+  // None where demo logins are off (a builder's preview of an app whose
+  // server draws its pages): a before and after goes by the same rule
   function demoWaysFor(who, path) {
+    if (!sketching) return [];
     const mine = [...pictures.values()].filter((p) => isSketch(p) && p.role === who), kept = pictures.get(sketchKey(who, path));
     if (demosOn.has(who) && runsAsCopy && kept?.screenshot && kept.way === "server") return [COPY, COPY_INSIDE];
     const copied = demosOn.has(who) && mine.some((p) => p.copy && p.screenshot);
