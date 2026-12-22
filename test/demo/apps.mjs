@@ -293,6 +293,11 @@ const Guard = check(false), AdminGuard = check(true);` }),
     "src/main.tsx": main('<ClerkProvider publishableKey={"pk_test_" + btoa("demo.clerk.accounts.dev$")} clerkJSUrl="{{API}}/npm/@clerk/clerk-js@5/dist/clerk.browser.js"><App /></ClerkProvider>', 'import { ClerkProvider } from "@clerk/clerk-react";'),
     "src/App.tsx": routed("Guard", "AdminGuard", { before: 'import { SignedIn, SignedOut, useUser, useAuth, UserButton } from "@clerk/clerk-react";\nconst Guard = ({ children }: any) => <><SignedIn><UserButton />{children}</SignedIn><SignedOut><Navigate to="/login" /></SignedOut></>;\nconst AdminGuard = ({ children }: any) => { const { user, isLoaded } = useUser(); const { isSignedIn } = useAuth(); if (!isLoaded) return <p>Loading…</p>; return isSignedIn && user?.publicMetadata.role === "admin" ? children : <Navigate to="/login" />; };' }),
   }),
+  app("clerk-core-3", "Clerk's current React library: Show, its UI in a second script, the role in the account's public metadata", {
+    "package.json": react({ "@clerk/react": "6" }),
+    "src/main.tsx": main('<ClerkProvider publishableKey={"pk_test_" + btoa("demo.clerk.accounts.dev$")}><App /></ClerkProvider>', 'import { ClerkProvider } from "@clerk/react";'),
+    "src/App.tsx": routed("Guard", "AdminGuard", { before: 'import { Show, useUser, useAuth, UserButton } from "@clerk/react";\nconst Guard = ({ children }: any) => { const { isLoaded, isSignedIn } = useAuth(); if (!isLoaded) return <p>Checking access…</p>; return isSignedIn ? <><Show when="signed-in"><UserButton />{children}</Show></> : <Navigate to="/login" />; };\nconst AdminGuard = ({ children }: any) => { const { user, isLoaded } = useUser(); if (!isLoaded) return <p>Checking access…</p>; return user?.publicMetadata.role === "admin" ? children : <Navigate to="/login" />; };' }),
+  }),
   app("auth0", "Auth0: its React library, signed in silently", {
     "package.json": react({ "@auth0/auth0-react": "2" }), ".env": "VITE_AUTH0_DOMAIN=demo-app.us.auth0.com\nVITE_AUTH0_CLIENT_ID=abcdefghijklmnopqrstuvwxyz012345\n",
     "src/main.tsx": main("<Auth0Provider domain={import.meta.env.VITE_AUTH0_DOMAIN} clientId={import.meta.env.VITE_AUTH0_CLIENT_ID} authorizationParams={{ redirect_uri: window.location.origin }}><App /></Auth0Provider>", 'import { Auth0Provider } from "@auth0/auth0-react";'),

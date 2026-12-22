@@ -62,6 +62,12 @@ export function demoInit({ origin, seeds, supabase, keys, firebase, convex, soft
   }
 }
 
+// Clerk's screens, as its newer libraries load them: there, and drawing
+// nothing, as the parts of the script below do
+export function clerkUiScript() {
+  return `window.__internal_ClerkUICtor = class { static version = "1.0.0"; };`;
+}
+
 // Clerk's script, as the app's page loads it from Clerk: the account signed
 // in, its parts drawing nothing. Served in the real one's place, since the
 // real one asks Clerk's server for a session
@@ -78,12 +84,12 @@ export function clerkScript(account) {
     const session = { id: "sess_demo", status: "active", user, actor: null, tasks: null, currentTask: null, factorVerificationAge: [0, 0], lastActiveOrganizationId: membership.organization.id, lastActiveAt: at(a.since), expireAt: at(a.until), abandonAt: at(a.until), lastActiveToken: { getRawString: () => a.token, jwt: { claims: a.claims, header: {} } }, publicUserData: { firstName: a.name, lastName: "Example", identifier: a.email, imageUrl: "" },
       getToken: async () => a.token, checkAuthorization: (p = {}) => (p.role ? a.admin || !/admin/i.test(p.role) : a.admin || !p.permission), touch: later, end: later, remove: later, reload: async () => session };
     const client = { id: "client_demo", sessions: [session], activeSessions: [session], signedInSessions: [session], lastActiveSessionId: session.id, signIn: { status: null }, signUp: { status: null }, createdAt: at(a.since), updatedAt: at(a.since) };
-    const heard = new Set(), state = { client, session, user, organization: membership.organization };
+    const heard = new Set(), watching = new Set(), state = { client, session, user, organization: membership.organization };
     const base = {
-      ...state, loaded: false, status: "loading", version: "5.0.0", isSignedIn: true, isStandardBrowser: true, isSatellite: false, instanceType: "development", sdkMetadata: {}, telemetry: { record: none }, billing: {}, apiKeys: {}, __internal_country: null,
-      load: async (options) => { base.options = options ?? {}; base.loaded = true; base.status = "ready"; for (const f of heard) f(state); },
+      ...state, __internal_lastEmittedResources: state, loaded: false, status: "loading", version: "5.0.0", isSignedIn: true, isStandardBrowser: true, isSatellite: false, instanceType: "development", sdkMetadata: {}, telemetry: { record: none }, billing: {}, apiKeys: {}, __internal_country: null,
+      load: async (options) => { base.options = options ?? {}; base.loaded = true; base.status = "ready"; for (const f of watching) f(base.status); for (const f of heard) f(state); },
       addListener: (f) => { heard.add(f); f(state); return () => heard.delete(f); },
-      on: (event, f, options) => { if (event === "status" && (options?.notify || base.loaded)) f(base.status); }, off: none,
+      on: (event, f, options) => { if (event !== "status") return; watching.add(f); if (options?.notify || base.loaded) f(base.status); }, off: (event, f) => { watching.delete(f); },
       signOut: later, setActive: later, getOrganization: async () => membership.organization, navigate: async (to) => { if (to) location.assign(to); }, authenticateWithRedirect: later, handleRedirectCallback: later,
     };
     const named = (key) => (/^(?:build|get)\w*Url$/.test(key) ? () => location.origin + "/" : /^(?:mount|unmount|open|close|redirect|__unstable|__internal|__experimental|prefetch|handle|join|create)/.test(key) ? none : undefined);
