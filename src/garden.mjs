@@ -197,6 +197,8 @@ export function createGarden({
   repo, app = null, out = defaultOut(repo, app), name = basename(repo), configRoles = [], readdir, onStage = () => {}, throttleMs = SNAPSHOT_MS,
   appUrl = null, pictures: takeOwnPictures = process.env.VIBEGARDEN_PICTURES !== "0", sketches = process.env.VIBEGARDEN_SKETCH !== "0", takePictures = takePicturesInBrowser, pictureDelayMs = PICTURE_DELAY_MS, pictureRetryMs = PICTURE_RETRY_MS,
   sessionsPollMs = SESSIONS_POLL_MS, timings = false,
+  // Whether past days are read and pictured before anyone asks for one (warmTrees)
+  daysAhead = takeOwnPictures && process.env.VIBEGARDEN_WARM_PICTURES !== "0",
   // A lane's deadline, where it isn't the usual one (tests), and what
   // launches the one browser the garden keeps: nothing is ever installed
   laneMs = null, launch = () => launchBrowser({ installs: false }),
@@ -887,7 +889,7 @@ export function createGarden({
           history = built;
           if (before !== null && before !== JSON.stringify(viewed(built))) fullSeq++;
           historyFailed = null;
-          warmTrees().catch(() => {});
+          if (daysAhead) warmTrees().catch(() => {});
           // The newest changes are the whole history's from here, unless
           // another read is already asked for
           if (!historyAgain) { headFresh = false; historyRetrying = false; }
@@ -939,6 +941,9 @@ export function createGarden({
   const pastScans = new Map(), pastShots = new Map();
   const pastQueues = [Promise.resolve(), Promise.resolve()], pastLoad = [0, 0];
   let warmingTrees = false;
+  // Ends every version being read or run: the garden closing, or starting again from nothing
+  let pastStop = new AbortController();
+  const pastEnded = async () => { pastStop.abort(); await Promise.allSettled([...pastQueues, ...pastScans.values()]); };
   // A version with other packages than the ones installed has its own installed first (change-packages.mjs)
   let pastPackagesOf;
   const pastPackages = () => (process.env.VIBEGARDEN_OLD_PACKAGES === "0" ? null : (pastPackagesOf ??= createPackages(out)));
@@ -1007,7 +1012,7 @@ export function createGarden({
   }
   function pastPictures(commit, found) {
     if (pastShots.has(commit)) return pastShots.get(commit);
-    const job = { entries: new Map(), done: false, why: null };
+    const job = { entries: new Map(), done: false, why: null }, { signal } = pastStop;
     pastShots.set(commit, job);
     // The less busy of two, each with a lane of its own
     const way = pastLoad[1] < pastLoad[0] ? 1 : 0;
@@ -1020,6 +1025,7 @@ export function createGarden({
     });
     job.run = pastQueues[way] = pastQueues[way].then(async () => {
       try {
+        signal.throwIfAborted();
         const kept = await readKept(commit, "version.json");
         if (wholeKept(kept)) { job.entries = new Map(kept.entries); return; }
         const graph = buildGraph({ repoName: name, scan: found, configRoles: journeys });
@@ -1036,11 +1042,10 @@ export function createGarden({
           log(`time machine: ${commit.slice(0, 7)}: ${job.entries.size} pictures from ${base.from.slice(0, 7)}, ${targets.length} to take`);
         }
         if (targets.length) {
-          const signal = new AbortController().signal;
           await withChangeCopy({ repo, app, out, signal, quiet: true, lane: `time${way}`, packages: pastPackages(), version: { rev: commit, near: true } }, async (url) => {
             // A page that timed out (an old version's first compile is slow) is tried once more
             let todo = targets;
-            for (let attempt = 0; attempt < 2 && todo.length; attempt++) {
+            for (let attempt = 0; attempt < 2 && todo.length && !signal.aborted; attempt++) {
               const taken = await takePicturesInBrowser({
                 baseUrl: url.origin, base: found.base ?? "", targets: todo, out: pastDir(commit), routes: found.routes ?? [], redirects: found.redirects ?? [],
                 settings, journeys: ["guest"], browser: () => browsers.get(), signal,
@@ -1052,6 +1057,7 @@ export function createGarden({
             for (const entry of job.entries.values()) if (blank(entry)) entry.again = true;
           });
         }
+        signal.throwIfAborted();
         const seen = [...job.entries.values()].some((entry) => entry.status === "captured");
         if (!seen) { job.why = "None of this version’s pages opened."; log(`time machine: ${commit.slice(0, 7)}: ${job.why}`, "warn"); }
         // What was cut short is not kept, and is tried again when asked a minute on
@@ -1059,6 +1065,7 @@ export function createGarden({
         else setTimeout(() => { if (pastShots.get(commit) === job) pastShots.delete(commit); }, 60_000).unref?.();
       } catch (error) {
         job.why = firstLine(error);
+        if (signal.aborted) { if (pastShots.get(commit) === job) pastShots.delete(commit); return; }
         setTimeout(() => { if (pastShots.get(commit) === job) pastShots.delete(commit); }, 60_000).unref?.();
         log(`time machine: ${commit.slice(0, 7)}: ${job.why}${error?.why?.detail ? ` (${String(error.why.detail).slice(-300)})` : ""}`, "warn");
       } finally { job.done = true; pastLoad[way]--; }
@@ -1087,10 +1094,11 @@ export function createGarden({
   // nothing started (a tree kept before the files were is read again)
   function pastScan(commit) {
     if (!pastScans.has(commit)) {
+      const { signal } = pastStop;
       const read = (async () => {
         const kept = await readKept(commit, "tree.json");
         if (kept?.found && "files" in kept) return kept.found;
-        const [found, files] = await withChangeTree({ repo, app, out, version: { rev: commit }, signal: new AbortController().signal }, async (dir) => {
+        const [found, files] = await withChangeTree({ repo, app, out, version: { rev: commit }, signal }, async (dir) => {
           const scan = await scanRepository(dir, { readdir });
           return [scan, await pageFileMap(scan).catch(() => null)];
         });
@@ -1143,9 +1151,10 @@ export function createGarden({
   async function warmTrees() {
     if (warmingTrees || closed || !out) return;
     warmingTrees = true;
+    const { signal } = pastStop;
     try {
       for (const row of commitRows()) {
-        if (closed) break;
+        if (signal.aborted) break;
         const commit = row.id.slice("commit:".length);
         if (pastScans.has(commit)) continue;
         const kept = await readKept(commit, "tree.json");
@@ -1153,14 +1162,13 @@ export function createGarden({
         await pastScan(commit);
         await new Promise((done) => setTimeout(done, 50));
       }
-      await warmPictures();
+      if (!signal.aborted) await warmPictures(signal);
     } finally { warmingTrees = false; }
   }
   // Then the pictures of each day's last commit (what a day in Changes opens), newest day first
   // after Live's: one version at a time, behind any a person asked for, so a day clicked is
   // ready by the time it is. A version that cannot be run is left to say so when asked
-  async function warmPictures() {
-    if (process.env.VIBEGARDEN_WARM_PICTURES === "0") return;
+  async function warmPictures(signal) {
     const days = new Set(), rows = commitRows(), todo = [];
     for (const row of rows.slice(1)) {
       const day = new Date(row.at).toDateString();
@@ -1170,7 +1178,7 @@ export function createGarden({
     }
     // Two at a time, a version each, a gap after every one
     const work = async () => {
-      for (let commit = todo.shift(); commit && !closed; commit = todo.shift()) {
+      for (let commit = todo.shift(); commit && !signal.aborted; commit = todo.shift()) {
         if (pastShots.has(commit) || wholeKept(await readKept(commit, "version.json"))) continue;
         const found = await pastScan(commit);
         if (!found) continue;
@@ -2042,6 +2050,11 @@ export function createGarden({
     stage = STAGES.code;
     const tl = timeline = newTimeline(kind);
     await settle(tl);
+    // Past days too: their files may go with the output folder
+    await pastEnded();
+    pastStop = new AbortController();
+    pastScans.clear();
+    pastShots.clear();
     if (clean) await clean((id, label, opts) => step(tl, id, label, opts));
     scan = paths = changes = graph = firstCommitDate = null;
     settings = {};
@@ -2388,7 +2401,8 @@ export function createGarden({
     // are being read or couldn't be ({ key, list, more, reading, failed })
     get changes() { return (changesNow ??= changesOf()); },
     changesPage,
-    treeAt,
+    // Only where the garden takes pictures: a day shows what a browser saw of it
+    treeAt: takeOwnPictures && out ? treeAt : undefined,
     // The whole list as the viewer has it, for a saved file: the whole
     // history when it is read, else its newest changes
     changesList: () => viewed(history ?? head),
@@ -2406,6 +2420,6 @@ export function createGarden({
     pageHistories,
     // Settles once a history build under way has stopped writing to out
     // and the browser has closed, the lane in hand ended under it
-    close() { closed = true; clearTimeout(dueTimer); copying?.abort(); lane?.stop.abort(); clearTimeout(timer); clearTimeout(pictureTimer); clearInterval(sessionsTimer); clearInterval(historyTimer); timer = null; subscribers.clear(); return Promise.all([historyRun, copying && picturing, browsers.close()]).then(() => {}); },
+    close() { closed = true; clearTimeout(dueTimer); copying?.abort(); lane?.stop.abort(); clearTimeout(timer); clearTimeout(pictureTimer); clearInterval(sessionsTimer); clearInterval(historyTimer); timer = null; subscribers.clear(); return Promise.all([historyRun, copying && picturing, pastEnded(), browsers.close()]).then(() => {}); },
   };
 }

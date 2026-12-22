@@ -24,6 +24,14 @@ A page that a change added or removed says **New** or **Removed**, and opens bes
 
 Open a page and the list stays where it is, filtered to that page: when it was created, every prompt and commit that changed it since, the newest at the foot, and **Live**, the page as it is now. Click any change to see the page before and after it, the same view as from the tree. It looks inside merged branches and follows a file that was renamed, so it goes back to the page's first commit.
 
+## The app on a past day
+
+Click a day in **Changes**, or pick one on the reel under the tree, and the garden shows the app as that day's last commit left it: the pages it had then, with their pictures. **Live** goes back. It only looks: your app and its files stay as they are.
+
+- A day the garden hasn't opened yet reads **Building**, and what you were looking at stays until it is ready. One that can't be built says why.
+- A signed-in user's pages are on a past day's tree with no picture.
+- Past days are made ready in the background, two versions at a time, and kept in the output folder. `VIBEGARDEN_WARM_PICTURES=0` makes each one only when you pick it. In an app builder's preview that is always so.
+
 ## How the garden compares
 
 The local garden opens each changed page at both revisions, works out where they differ and keeps the result, so a comparison opens at once.

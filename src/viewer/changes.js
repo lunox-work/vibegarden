@@ -347,6 +347,8 @@ const dayOf = (at) => new Date(at).toDateString();
 // A day is a button: the app as that day's last commit left it (time.js)
 function dayMark(li, live = false) {
   if (!li.dataset.day) return [];
+  // No garden to ask for another day (a saved file): the day, as words
+  if (!live && !LIVE?.timeUrl) { const said = el("span", "change-on", li.dataset.day); said.title = new Date(li.dataset.when).toLocaleDateString(undefined, { dateStyle: "long" }); return [said]; }
   // The newest day while the app answers: one pill, "● Live · Nov 28"
   const b = el("button", live ? "change-on is-live" : "change-on", live ? `Live · ${li.dataset.day}` : li.dataset.day);
   b.type = "button";

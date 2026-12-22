@@ -1,6 +1,6 @@
 # Time machine: click a date in Changes to see the app as it was
 
-Status: designed 21 December 2026; phases 1 and 2 built (the day is a button; the tree, the pictures and the bar follow it; an old version's packages are installed as for a comparison). Phase 3's held live updates and paler later changes are in too. Branch `uiux`.
+Status: designed 21 December 2026; phases 1 and 2 built (the day is a button; the tree, the pictures and the bar follow it; an old version's packages are installed as for a comparison). Phase 3's held live updates and paler later changes are in too. Merged 23 December 2026, with closing the garden or starting it again ending the versions under way, no day offered where the garden takes no pictures, and tests (`test/time-machine.test.mjs`).
 
 ## What a person sees
 
