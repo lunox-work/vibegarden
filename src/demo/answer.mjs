@@ -11,7 +11,7 @@
 // Spec: docs/specs/2026-12-17-demo-login-design.md
 import { readMatcher } from "../guard.mjs";
 import { DEMO_EMAIL, DEMO_ID, DEMO_NAME, demoId, demoKeys, demoPerson, demoRow, demoSession, demoToken, demoWho, filledBy, filledIn, FUNCTION, isDemo, plain, rowType, TENANT } from "./account.mjs";
-import { clerkScript, demoInit } from "./browser.mjs";
+import { clerkScript, clerkUiScript, demoInit } from "./browser.mjs";
 import { createFirebase, firebaseAccount, isFirebase } from "./firebase.mjs";
 import { answerAppwrite, answerOrganization, answerPocketBase, createConvex, isAppwrite } from "./services.mjs";
 import { answerSupabase, isSupabase, sessionCookies } from "./supabase.mjs";
@@ -188,6 +188,9 @@ export async function answerDemo(context, demo, journey, { baseUrl, journeys = [
     try {
       if (!/^https?:$/.test(url.protocol)) return await route.fallback();
       if (type === "script" && /\/@clerk\/clerk-js@?[^/]*\/dist\/clerk(?:\.[\w-]+)*\.js$/.test(url.pathname)) return await route.fulfill({ status: 200, headers: { ...cors, "content-type": "text/javascript" }, body: clerkScript(clerkAccount(who, shapes)) });
+      // Its newer libraries load the screens in a script of their own and
+      // wait for it before anything else
+      if (type === "script" && /\/@clerk\/ui@?[^/]*\/dist\/ui(?:\.[\w-]+)*\.js$/.test(url.pathname)) return await route.fulfill({ status: 200, headers: { ...cors, "content-type": "text/javascript" }, body: clerkUiScript() });
       // Auth0's silent sign-in: a hidden frame that tells the page a code
       if (auth0 && type === "document" && url.hostname.endsWith(".auth0.com") && url.pathname === "/authorize" && url.searchParams.get("response_mode") === "web_message") {
         auth0.nonce = url.searchParams.get("nonce");
