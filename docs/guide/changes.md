@@ -28,9 +28,10 @@ Open a page and the list stays where it is, filtered to that page: when it was c
 
 Click a day in **Changes**, or pick one on the reel under the tree, and the garden shows the app as that day's last commit left it: the pages it had then, with their pictures. **Live** goes back. It only looks: your app and its files stay as they are.
 
-- A day the garden hasn't opened yet reads **Building**, and what you were looking at stays until it is ready. One that can't be built says why.
+- A day the garden hasn't opened yet reads **Building**, and what you were looking at stays until it is ready. The day you are on is built before any other you passed. One that can't be built says why.
+- A day shows what was committed by its end. A prompt's work counts from the day it was committed, so a day with prompts alone goes to the last day before it that changed the app.
 - A signed-in user's pages are on a past day's tree with no picture.
-- Past days are made ready in the background once the newest changes are compared, two versions at a time, and kept in the output folder. `VIBEGARDEN_WARM_PICTURES=0` makes one only when you pick it or the day beside it. In an app builder's preview that is always so.
+- The newest 60 past days are made ready in the background once the newest changes are compared, two versions at a time; an older one when you pick it. They are kept in the output folder, where a version nobody has opened for a day goes once there are more than 90. `VIBEGARDEN_WARM_PICTURES=0` makes one only when you pick it or the day beside it. In an app builder's preview that is always so.
 
 ## How the garden compares
 

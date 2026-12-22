@@ -156,17 +156,27 @@ function foldedOf({ graph, head }) {
   return folded;
 }
 
+// What git said last of one commit's line: the same commit over the same
+// history (a shallow clone can be deepened) reads the same, and a rebuild
+// after a prompt, with no commit since, doesn't ask again
+const logs = new Map();
+async function lineLog(dir, count, { graph, head }) {
+  const key = `${dir}\0${count}`, of = `${head} ${graph.size}`, kept = logs.get(key);
+  if (kept?.of === of) return kept.stdout;
+  const { stdout } = await exec("git", [...GIT, "-C", dir, "log", "--first-parent", "--diff-merges=first-parent", "--relative", "--numstat", "--no-renames",
+    `-n${count}`, "--format=%x1e%H%x1f%P%x1f%ct%x1f%an%x1f%ae%x1f%B%x1d", head ?? "HEAD"], { maxBuffer: 256 * 1024 * 1024 });
+  logs.set(key, { of, stdout });
+  return stdout;
+}
+
 // The current branch's newest `limit` first-parent steps, oldest first, those
 // that touch the app: a merge is one step, diffed against its first parent.
 // more: the line goes on past them. since: the oldest commit time among the
 // steps counted, whether they touch the app or not
 async function stepsOf(dir, limit) {
-  const [{ stdout }, dag] = await Promise.all([
-    // One more than asked for, to know whether there are more
-    exec("git", [...GIT, "-C", dir, "log", "--first-parent", "--diff-merges=first-parent", "--relative", "--numstat", "--no-renames",
-      `-n${limit + 1}`, "--format=%x1e%H%x1f%P%x1f%ct%x1f%an%x1f%ae%x1f%B%x1d", "HEAD"], { maxBuffer: 256 * 1024 * 1024 }),
-    graphOf(dir),
-  ]);
+  // One more than asked for, to know whether there are more
+  const dag = await graphOf(dir);
+  const stdout = await lineLog(dir, limit + 1, dag);
   const records = stdout.split("\x1e").filter((record) => record.includes("\x1d"));
   const more = records.length > limit;
   const steps = [];
@@ -197,11 +207,23 @@ async function stepsOf(dir, limit) {
   return { steps, more, since };
 }
 
+// What a commit holds at a path never changes, so it is asked of git once. Let
+// go all at once past MAX_HELD
+const held = new Map();
+const MAX_HELD = 500000;
+
 // Each (commit, path) pair's blob hash, or null where the path isn't there
-async function blobsAt(dir, prefix, pairs) {
-  const out = new Map();
+async function blobsAt(dir, prefix, wanted) {
+  const out = new Map(), pairs = [];
+  const nameOf = ([sha, path]) => `${sha}:${prefix}${path}`;
+  for (const pair of wanted) {
+    const kept = held.get(`${dir}\0${nameOf(pair)}`);
+    if (kept === undefined) pairs.push(pair);
+    else out.set(pair.join("\0"), kept);
+  }
   if (!pairs.length) return out;
-  const input = pairs.map(([sha, path]) => `${sha}:${prefix}${path}`).join("\n") + "\n";
+  if (held.size + pairs.length > MAX_HELD) held.clear();
+  const input = pairs.map(nameOf).join("\n") + "\n";
   const text = await new Promise((done, fail) => {
     const child = execFile("git", [...GIT, "-C", dir, "cat-file", "--batch-check=%(objectname) %(objecttype)"], { maxBuffer: 64 * 1024 * 1024 }, (error, stdout) => (error ? fail(error) : done(stdout)));
     child.stdin.on("error", () => {});
@@ -209,7 +231,9 @@ async function blobsAt(dir, prefix, pairs) {
   });
   text.split("\n").slice(0, pairs.length).forEach((line, i) => {
     const [hash, type] = line.split(" ");
-    out.set(pairs[i].join("\0"), type === "blob" ? hash : null);
+    const found = type === "blob" ? hash : null;
+    out.set(pairs[i].join("\0"), found);
+    held.set(`${dir}\0${nameOf(pairs[i])}`, found);
   });
   return out;
 }
@@ -282,13 +306,25 @@ async function turnsOf(dir, sessions, since = -Infinity) {
   return turns;
 }
 
+// Every way a command may name one of these files: its path, or an end of it
+// after a "/". Read once for a build, so each word of each command is one look
+function bySuffix(known) {
+  const names = new Map();
+  for (const path of known) {
+    for (let at = 0; at >= 0; at = path.indexOf("/", at) + 1 || -1) {
+      const end = path.slice(at);
+      (names.get(end) ?? names.set(end, []).get(end)).push(path);
+    }
+  }
+  return names;
+}
+
 // The app files a shell command names
-function namedFiles(commands, known) {
+function namedFiles(commands, suffixes) {
   const names = new Set();
   for (const command of commands) {
     for (const token of command.match(/[\w@.\-/[\]]+\.[A-Za-z0-9]+/g) ?? []) {
-      const clean = token.replace(/^\.\//, "");
-      for (const path of known) if (path === clean || path.endsWith(`/${clean}`)) names.add(path);
+      for (const path of suffixes.get(token.replace(/^\.\//, "")) ?? []) names.add(path);
     }
   }
   return names;
@@ -297,8 +333,8 @@ function namedFiles(commands, known) {
 // ---- the build
 
 // app: the app's folder (in git); scan: scanRepository's result for it;
-// dir: the archive's folder. Returns { version, changes, more }, newest
-// first. Outside git, no changes.
+// dir: the archive's folder. Returns { version, changes, more, commits },
+// newest first. Outside git, no changes.
 //
 // limit: how many first-parent steps to read, newest first; more says the
 // history goes on past them. A limited build is for listing the newest
@@ -364,9 +400,10 @@ export async function buildChanges({ app, scan, dir, limit = MAX_STEPS }) {
   for (const t of editing) for (const l of landing.get(t.id)) landed.get(l.step.sha).add(l.path);
   const allPaths = new Set([...steps.flatMap((s) => s.files.map((f) => f.path)), ...editing.flatMap((t) => t.files.map((f) => f.path))]);
   const byShell = new Map();
+  const suffixes = bySuffix(allPaths);
   for (const t of turns) {
     if (t.files.length || !t.prompt.shell) continue;
-    const named = namedFiles(t.prompt.commands, allPaths);
+    const named = namedFiles(t.prompt.commands, suffixes);
     const s = steps.find((x) => x.at >= t.promptAt - SKEW_MS && !explained.get(x.sha) && x.files.some((f) => named.has(f.path) && !landed.get(x.sha).has(f.path)));
     if (!s) continue;
     const files = s.files.filter((f) => named.has(f.path) && !landed.get(s.sha).has(f.path));
@@ -440,7 +477,8 @@ export async function buildChanges({ app, scan, dir, limit = MAX_STEPS }) {
   // Newest first; commits made in the same second in git's order
   const order = new Map(steps.map((s, i) => [`commit:${s.sha}`, i]));
   changes.sort((a, b) => byText(b.at, a.at) || (order.get(b.id) ?? -1) - (order.get(a.id) ?? -1) || byText(a.id, b.id));
-  return { version: CHANGES_VERSION, changes, more };
+  // Every step and its time, newest first, [sha, ms]: one whose files were all prompts' has no row of its own above
+  return { version: CHANGES_VERSION, changes, more, commits: steps.map((s) => [s.sha, s.at]).reverse() };
 }
 
 // Writes <dir>/changes.json, renamed into place, only when it changed

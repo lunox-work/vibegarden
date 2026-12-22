@@ -19,13 +19,12 @@ import { createReadStream } from "node:fs";
 import { readdir, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { delimiter, isAbsolute, join, relative, resolve, sep } from "node:path";
-import { createInterface } from "node:readline";
 import { exists, physicalPath } from "./util.mjs";
 
 const MAX_LINE = 8 * 1024 * 1024, MAX_COMMAND = 4000;
 const sortKeys = (o) => Object.fromEntries(Object.entries(o).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
 // Lines that are never a prompt or an edit, told apart before parsing:
-// tool results are most of a transcript, and the largest lines
+// tool results are most of a transcript, and the largest lines (see lines)
 const TOOL_RESULT = /"type":\s*"tool_result"/;
 const NOT_A_PROMPT = /^\s*(<command-|<local-command|<bash-input>|<bash-stdout>|<task-notification>|This session is being continued from a previous conversation|\[Request interrupted by user)/;
 // Context an editor or Claude Code adds around the person's words
@@ -65,13 +64,37 @@ async function jsonlFiles(dir) {
   return out;
 }
 
+// A file's JSON lines, split as bytes so that only a line that is kept is
+// decoded: tool results without an edit are most of a transcript
+const TOOL_WORD = Buffer.from('"tool_result"'), PATCH_WORD = Buffer.from('"structuredPatch"');
 async function* lines(file) {
-  const input = createReadStream(file, { encoding: "utf8" });
-  const reader = createInterface({ input, crlfDelay: Infinity });
+  const input = createReadStream(file, { highWaterMark: 1 << 20 });
+  let held = [], length = 0;
+  const take = (end) => {
+    const line = held.length ? Buffer.concat([...held, end]) : end;
+    held = [];
+    length = 0;
+    if (line[0] !== 123 || line.length > MAX_LINE) return null;
+    const tool = line.indexOf(TOOL_WORD) >= 0 && line.indexOf(PATCH_WORD) < 0;
+    const text = line.toString("utf8");
+    return tool && TOOL_RESULT.test(text) ? null : text;
+  };
   try {
-    for await (const line of reader) {
-      if (line.length > MAX_LINE || !line.startsWith("{")) continue;
-      yield line;
+    for await (const chunk of input) {
+      let at = 0;
+      for (let end = chunk.indexOf(10); end >= 0; end = chunk.indexOf(10, at)) {
+        const line = take(chunk.subarray(at, end));
+        at = end + 1;
+        if (line !== null) yield line;
+      }
+      if (at === chunk.length) continue;
+      // Past MAX_LINE nothing more of the line is held, only that it was long
+      length += chunk.length - at;
+      held = length > MAX_LINE ? [Buffer.alloc(1)] : [...held, chunk.subarray(at)];
+    }
+    if (held.length) {
+      const line = take(Buffer.alloc(0));
+      if (line !== null) yield line;
     }
   } finally { input.destroy(); }
 }
@@ -162,7 +185,6 @@ async function readSession(file, extra, roots, owns) {
     turn.commands.push(...commands);
   };
   for await (const line of lines(file)) {
-    if (TOOL_RESULT.test(line) && !line.includes('"structuredPatch"')) continue;
     const entry = parse(line);
     if (!entry) continue;
     if (entry.type === "user") {
@@ -245,28 +267,46 @@ export async function promptsPrint(app, { home = claudeHomes() } = {}) {
   }
 }
 
+// How a session's files stand: each one's size and time, taken before they are
+// read, so one written meanwhile reads differently the next time
+async function stampOf(files) {
+  const marks = await Promise.all(files.map((file) => stat(file).then((s) => `${file}@${s.mtimeMs}:${s.size}`, () => file)));
+  return marks.join("|");
+}
+
 // home: a Claude home or a list of them (claudeHomes). homeOf: the home
-// each session was read from, where its checkpoints are
-export async function readPrompts(app, { home = claudeHomes() } = {}) {
-  const empty = { sessions: 0, prompts: [], homeOf: new Map() };
+// each session was read from, where its checkpoints are. read: what an
+// earlier call returned as `read`: a session whose files stand as they did
+// is not opened, and none of its prompts is returned
+export async function readPrompts(app, { home = claudeHomes(), read = {} } = {}) {
+  const empty = { sessions: 0, prompts: [], homeOf: new Map(), read: {} };
   try {
     const roots = [...new Set([resolve(app), await physicalPath(resolve(app))])];
     const dirs = [];
     for (const h of homesOf(home)) for (const dir of await projectDirs(roots, h)) dirs.push([h, dir]);
     const owns = belongsTo(roots, new Map());
-    const seen = new Set(), all = [], homeOf = new Map();
+    const seen = new Set(), all = [], homeOf = new Map(), now = {};
     let sessions = 0;
     for (const [h, dir] of dirs) {
       const entries = await readdir(dir, { withFileTypes: true }).catch(() => []);
       for (const entry of entries) {
         if (!entry.isFile() || !entry.name.endsWith(".jsonl")) continue;
         const id = entry.name.slice(0, -".jsonl".length);
-        const extra = await jsonlFiles(join(dir, id, "subagents"));
-        const prompts = (await readSession(join(dir, entry.name), extra, roots, owns)).filter((p) => {
+        const file = join(dir, entry.name);
+        const extra = (await jsonlFiles(join(dir, id, "subagents"))).sort();
+        const stamp = await stampOf([file, ...extra]);
+        if (read[file]?.stamp === stamp) {
+          // Its prompts still count as seen: a resumed session repeats them
+          for (const prompt of read[file].ids) seen.add(prompt);
+          now[file] = read[file];
+          continue;
+        }
+        const prompts = (await readSession(file, extra, roots, owns)).filter((p) => {
           if (!p.id || seen.has(p.id)) return false;
           seen.add(p.id);
           return true;
         });
+        now[file] = { stamp, ids: prompts.map((p) => p.id) };
         if (prompts.length) { sessions++; homeOf.set(id, h); }
         for (const p of prompts) if (!homeOf.has(p.session)) homeOf.set(p.session, h);
         all.push(...prompts);
@@ -276,6 +316,7 @@ export async function readPrompts(app, { home = claudeHomes() } = {}) {
     return {
       sessions,
       homeOf,
+      read: now,
       prompts: all.map(({ id, session, at, branch, cwd, text, images, files, shell, changes, commands, snapshot, deltas }) => ({
         id, session, at, branch, cwd: within(roots, cwd) ?? "", text, images, edits: [...files].sort(), shell, changes, commands, snapshot: sortKeys(snapshot), deltas: sortKeys(deltas),
       })),

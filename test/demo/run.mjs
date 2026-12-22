@@ -19,12 +19,14 @@ import { fileURLToPath } from "node:url";
 import { tryApp } from "../corpus/open.mjs";
 import { APPS } from "./apps.mjs";
 
-const PACKAGES = ["@auth0/auth0-react@2", "@base44/sdk@0.8", "@clerk/clerk-react@5", "@supabase/supabase-js@2", "@tanstack/react-query@5", "@trpc/client@11", "@trpc/react-query@11", "@trpc/server@11", "@vitejs/plugin-react@4", "axios@1", "better-auth@1", "firebase@13", "js-cookie@3", "jwt-decode@4", "pinia@4", "pocketbase@0.29", "react@18", "react-dom@18", "react-router-dom@6", "superjson@2", "vite@6", "vue@3", "vue-router@4", "wouter@3", "zustand@5"];
+const PACKAGES = ["@auth0/auth0-react@2", "@base44/sdk@0.8", "@clerk/clerk-react@5", "@clerk/react@6", "@supabase/supabase-js@2", "@tanstack/react-query@5", "@trpc/client@11", "@trpc/react-query@11", "@trpc/server@11", "@vitejs/plugin-react@4", "axios@1", "better-auth@1", "firebase@13", "js-cookie@3", "jwt-decode@4", "pinia@4", "pocketbase@0.29", "react@18", "react-dom@18", "react-router-dom@6", "superjson@2", "vite@6", "vue@3", "vue-router@4", "wouter@3", "zustand@5"];
 const there = (path) => access(path).then(() => true, () => false);
 
 async function packages() {
   const dir = resolve(process.env.VIBEGARDEN_DEMO_PACKAGES ?? fileURLToPath(new URL("../../out/demo/packages", import.meta.url)));
-  if (!await there(join(dir, "node_modules/vite"))) {
+  // All of them, so one added to the list since is installed too
+  const names = PACKAGES.map((p) => p.slice(0, p.lastIndexOf("@")));
+  if (!(await Promise.all(names.map((n) => there(join(dir, "node_modules", n))))).every(Boolean)) {
     await mkdir(dir, { recursive: true });
     await writeFile(join(dir, "package.json"), JSON.stringify({ name: "demo-packages", private: true }));
     console.log("Installing the test apps' libraries (once)…");

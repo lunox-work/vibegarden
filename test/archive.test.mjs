@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { execFile } from "node:child_process";
-import { mkdtemp, mkdir, writeFile, readFile, readdir, rm, realpath } from "node:fs/promises";
+import { appendFile, mkdtemp, mkdir, writeFile, readFile, readdir, rm, realpath } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
@@ -89,4 +89,20 @@ test("sessions from a second Claude home are read, their checkpoints from that h
   assert.deepEqual(await syncArchive(app, dir, { home: [empty, home] }), { sessions: 1, blobs: 2 });
   const [p1] = (await readArchive(dir))[0].prompts;
   assert.deepEqual(p1.deltas, { "src/About.tsx": blobHash("<About />\n") }, "the backup came from the session's own home");
+});
+
+test("a session copied once is read again when it grows, or when the copy is gone", async (t) => {
+  const { app, home, dir, project } = await setup(t);
+  await syncArchive(app, dir, { home });
+  const file = join(dir, "sessions", "s1.json");
+  const before = await readFile(file, "utf8");
+
+  await appendFile(join(project, "s1.jsonl"), `${JSON.stringify({ sessionId: "s1", cwd: app, type: "user", uuid: "p3", timestamp: "2026-12-01T10:09:00.000Z", origin: { kind: "human" }, message: { content: "And a footer" } })}\n`);
+  assert.equal((await syncArchive(app, dir, { home })).sessions, 1);
+  assert.deepEqual((await readArchive(dir))[0].prompts.map((p) => p.id), ["p1", "p2", "p3"]);
+
+  await rm(join(dir, "sessions"), { recursive: true });
+  assert.equal((await syncArchive(app, dir, { home })).sessions, 1);
+  assert.equal((await readArchive(dir))[0].prompts.length, 3);
+  assert.notEqual(await readFile(file, "utf8"), before);
 });
