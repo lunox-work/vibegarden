@@ -97,6 +97,11 @@ test("where some pages need the app's own server, the bar offers a private copy 
 
   assert.match(await page.locator("#demoBar").textContent(), /a made-up account, with none of your data\./);
 
+  // Lists the garden put sample rows in
+  admin.demo.samples = true;
+  page = await open();
+  assert.match(await page.locator("#demoBar").textContent(), /a made-up account, with sample data and none of yours\./);
+
   Object.assign(admin.demo, { opening: true, appData: true });
   page = await open();
   assert.match(await page.locator("#demoBar").textContent(), /You’re seeing Admin’s pages with a demo login: a made-up account, over the data your app is running on\./);

@@ -39,6 +39,8 @@ In an app builder's preview, a demo login is used only on a Vite app whose serve
 
 Where your dev server can't answer, the button is **Make a demo login**: it runs a private copy of your app for a minute or so, with made-up settings and without your `.env` files, then deletes it. Where only some pages need that, the garden shows the others at once and offers **Open those pages too**. A page that needs a real record of that person's still needs **Sign in**. `VIBEGARDEN_SKETCH=0` turns demo logins off.
 
+**On Supabase, a list that would be empty has a few sample rows**, such as "Sample order 1", so a page of cards or a table shows how it looks, and a card leads to its own page. They are made up from your code and saved nowhere, and the garden then says "with sample data and none of yours". A page that breaks on one is shown with its lists empty. Tables of roles, permissions, invitations and bans get none.
+
 Pages before and after a change are opened the same way: a signed-in user's with a demo login made from that version's code, showing none of your data. One that still stops at a sign-in opens with the sign-in the garden has saved, or offers **Sign in** ([Changes](changes.md)).
 
 ## Your app's own dev sign-in

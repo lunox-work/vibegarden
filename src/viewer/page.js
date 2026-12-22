@@ -83,7 +83,7 @@ function pictureFrame(step) {
   const down = appDown ? el("p", "frame-note app-down-note", sized.shot ? `${APP_DOWN_WORDS} ${SAVED_WORDS.note}` : APP_DOWN_WORDS) : null;
   if (down) { f.classList.add("app-down"); down.setAttribute("role", "status"); f.append(down); }
   if (sized.shot) {
-    if (demoShot(node)) { f.classList.add("demo"); const note = el("div", "sketch-note"); note.append(el("p", null, DEMO_WORDS.line(demoShot(node).appData))); f.append(note); }
+    if (demoShot(node)) { f.classList.add("demo"); const note = el("div", "sketch-note"); note.append(el("p", null, DEMO_WORDS.line(demoShot(node)))); f.append(note); }
     // A picture that has gone missing falls back to the note
     const img = el("img");
     img.alt = `Picture of ${node.label}`;
@@ -101,7 +101,7 @@ function pictureFrame(step) {
 function sketchFrame(f, node, noShot) {
   f.classList.add("sketched");
   const note = el("div", "sketch-note");
-  note.append(el("p", null, DEMO_WORDS.line(node.sketch.appData)));
+  note.append(el("p", null, DEMO_WORDS.line(node.sketch)));
   const mend = mendActions(node);
   // What the buttons do, where there are none (a saved file)
   note.append(...[noteLine(node), mend ?? nextLine(node)].filter(Boolean));

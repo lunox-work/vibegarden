@@ -1407,6 +1407,37 @@ test("in a real browser: a sketch answers the app's sign-in hook in its own cont
   assert.ok(app.hits.includes("/src/hooks/useAuth.js?vibegarden-real"), "the stand-in passes on the real module's other exports");
 });
 
+test("in a real browser: a list has sample rows and says so, a page that breaks on one has none, and each keeps the picture of the way that opened it", { timeout: 120000 }, async (t) => {
+  const main = `const at = location.pathname, root = document.getElementById("root");
+if (!localStorage.getItem("sb-app-auth-token")) location.replace("/login");
+else if (at === "/account") root.innerHTML = "<h1>Your account</h1><p>All you have here, in one place</p>";
+else {
+  const rows = await (await fetch("/rest/v1" + at + "?select=*")).json();
+  root.innerHTML = "<h1>" + at.slice(1) + "</h1>" + (rows.map((r) => "<p>" + (at === "/reports" ? r.title.split(": ")[1].trim() : r.title) + "</p>").join("") || "<p>Nothing here yet</p>");
+}`;
+  const server = createServer((req, res) => {
+    const path = new URL(req.url, "http://x").pathname, [type, body] = path.startsWith("/rest/") ? ["application/json", "[]"] : path === "/main.js" ? ["text/javascript", main]
+      : ["text/html", path === "/login" ? '<!doctype html><h1>Sign in</h1><input type="email"><input type="password">' : '<!doctype html><title>t</title><div id="root"></div><script type="module" src="/main.js"></script>'];
+    res.writeHead(200, { "content-type": type }); res.end(body);
+  });
+  t.after(() => server.close());
+  await new Promise((done) => server.listen(0, "127.0.0.1", done));
+  const url = `http://127.0.0.1:${server.address().port}`, out = await mkdtemp(join(tmpdir(), "vibegarden-pictures-out-")), repo = join(out, "app");
+  t.after(() => rm(out, { recursive: true, force: true }));
+  await mkdir(join(repo, "supabase/migrations"), { recursive: true });
+  await mkdir(join(repo, "src"));
+  await writeFile(join(repo, "package.json"), JSON.stringify({ dependencies: { "@supabase/supabase-js": "2" }, devDependencies: { vite: "6" } }));
+  await writeFile(join(repo, "src/client.ts"), `import { createClient } from "@supabase/supabase-js";\nexport const supabase = createClient("${url}", "anon");\n`);
+  await writeFile(join(repo, "supabase/migrations/1.sql"), "create table public.orders (id uuid primary key, title text not null);\ncreate table public.reports (id uuid primary key, title text not null);\n");
+  const files = await walk(repo), demo = await readDemo(appContext(repo, files), files.filter((f) => /\.ts$/.test(f)));
+  const paths = ["/account", "/orders", "/reports"], got = await takePictures({ baseUrl: url, out, demo, journeys: ["guest", "member"], routes: paths.map((path) => ({ path })), targets: paths.map((path) => ({ role: "member", path, url: path, sketch: true, kept: true })) });
+  const by = Object.fromEntries(got.map((e) => [e.path, e])), shown = async (path) => readFile(join(out, by[path].parts.desktop), "utf8");
+  assert.deepEqual(paths.map((p) => [by[p].way, by[p].samples ?? false]), [["samples", false], ["samples", true], ["answers", false]]);
+  assert.match(await shown("/orders"), /Sample order 3/, "not the picture a later way took");
+  assert.match(await shown("/reports"), /Nothing here yet/);
+  assert.equal((await readdir(join(out, "shots"))).filter((f) => f.endsWith(".jpg")).length, 3, "and no other way's is left");
+});
+
 test("the garden sketches a journey that needs a sign-in after the real pictures, and drops each sketch once a sign-in pictures its page", async (t) => {
   const { repo, out } = await fixture(t);
   await writeFile(join(repo, "src/useAuth.tsx"), 'import { createContext, useContext } from "react";\nimport { supabase } from "./supabase";\nconst Ctx = createContext({ user: null, loading: true });\nsupabase.auth.getSession();\nexport const useAuth = () => useContext(Ctx);\n');
