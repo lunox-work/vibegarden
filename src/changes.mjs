@@ -156,17 +156,26 @@ function foldedOf({ graph, head }) {
   return folded;
 }
 
+// What git said last of one commit's line: the same commit reads the same, and
+// a rebuild after a prompt, with no commit since, asks nothing again
+const logs = new Map();
+async function lineLog(dir, count) {
+  const head = (await exec("git", [...GIT, "-C", dir, "rev-parse", "HEAD"])).stdout.trim();
+  const key = `${dir}\0${count}`, kept = logs.get(key);
+  if (kept?.head === head) return kept.stdout;
+  const { stdout } = await exec("git", [...GIT, "-C", dir, "log", "--first-parent", "--diff-merges=first-parent", "--relative", "--numstat", "--no-renames",
+    `-n${count}`, "--format=%x1e%H%x1f%P%x1f%ct%x1f%an%x1f%ae%x1f%B%x1d", head], { maxBuffer: 256 * 1024 * 1024 });
+  logs.set(key, { head, stdout });
+  return stdout;
+}
+
 // The current branch's newest `limit` first-parent steps, oldest first, those
 // that touch the app: a merge is one step, diffed against its first parent.
 // more: the line goes on past them. since: the oldest commit time among the
 // steps counted, whether they touch the app or not
 async function stepsOf(dir, limit) {
-  const [{ stdout }, dag] = await Promise.all([
-    // One more than asked for, to know whether there are more
-    exec("git", [...GIT, "-C", dir, "log", "--first-parent", "--diff-merges=first-parent", "--relative", "--numstat", "--no-renames",
-      `-n${limit + 1}`, "--format=%x1e%H%x1f%P%x1f%ct%x1f%an%x1f%ae%x1f%B%x1d", "HEAD"], { maxBuffer: 256 * 1024 * 1024 }),
-    graphOf(dir),
-  ]);
+  // One more than asked for, to know whether there are more
+  const [stdout, dag] = await Promise.all([lineLog(dir, limit + 1), graphOf(dir)]);
   const records = stdout.split("\x1e").filter((record) => record.includes("\x1d"));
   const more = records.length > limit;
   const steps = [];
@@ -197,11 +206,23 @@ async function stepsOf(dir, limit) {
   return { steps, more, since };
 }
 
+// What a commit holds at a path never changes, so it is asked of git once. Let
+// go all at once past MAX_HELD
+const held = new Map();
+const MAX_HELD = 500000;
+
 // Each (commit, path) pair's blob hash, or null where the path isn't there
-async function blobsAt(dir, prefix, pairs) {
-  const out = new Map();
+async function blobsAt(dir, prefix, wanted) {
+  const out = new Map(), pairs = [];
+  const nameOf = ([sha, path]) => `${sha}:${prefix}${path}`;
+  for (const pair of wanted) {
+    const kept = held.get(`${dir}\0${nameOf(pair)}`);
+    if (kept === undefined) pairs.push(pair);
+    else out.set(pair.join("\0"), kept);
+  }
   if (!pairs.length) return out;
-  const input = pairs.map(([sha, path]) => `${sha}:${prefix}${path}`).join("\n") + "\n";
+  if (held.size + pairs.length > MAX_HELD) held.clear();
+  const input = pairs.map(nameOf).join("\n") + "\n";
   const text = await new Promise((done, fail) => {
     const child = execFile("git", [...GIT, "-C", dir, "cat-file", "--batch-check=%(objectname) %(objecttype)"], { maxBuffer: 64 * 1024 * 1024 }, (error, stdout) => (error ? fail(error) : done(stdout)));
     child.stdin.on("error", () => {});
@@ -209,7 +230,9 @@ async function blobsAt(dir, prefix, pairs) {
   });
   text.split("\n").slice(0, pairs.length).forEach((line, i) => {
     const [hash, type] = line.split(" ");
-    out.set(pairs[i].join("\0"), type === "blob" ? hash : null);
+    const found = type === "blob" ? hash : null;
+    out.set(pairs[i].join("\0"), found);
+    held.set(`${dir}\0${nameOf(pairs[i])}`, found);
   });
   return out;
 }

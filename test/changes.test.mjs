@@ -300,7 +300,8 @@ async function manyMerges(app, merges) {
 }
 
 test("a history of 300 merges is read with as many git processes as one of 3", async (t) => {
-  const small = await setup(t), big = await setup(t);
+  const small = await setup(t), big = await setup(t), warm = await setup(t);
+  await manyMerges(warm.app, 3);
   await manyMerges(small.app, 3);
   await manyMerges(big.app, 300);
   // Every git process in this test goes through a script that counts it
@@ -322,10 +323,11 @@ test("a history of 300 merges is read with as many git processes as one of 3", a
       process.env.PATH = path;
     }
   };
-  // And once the way it is counted, its count dropped: the first such run is
+  // And once the way it is counted, on a repository of its own so the two
+  // counted are both first reads, its count dropped: the first such run is
   // the one slowed down, and under load its origin lookup outran its
   // 3 s limit before the script could count it
-  await counted(small);
+  await counted(warm);
   const few = await counted(small), many = await counted(big);
   assert.equal(few.history.changes.length, 4);
   assert.equal(many.history.changes.length, 301);
@@ -337,6 +339,16 @@ test("a history of 300 merges is read with as many git processes as one of 3", a
   assert.ok(merges.every((c) => c.commits.length === 2 && `commit:${c.commits[1]}` === c.id));
   assert.deepEqual(merges[0].commits, await gitFolded(big.git, merges[0].id.slice("commit:".length)));
   assert.equal(many.history.more, false);
+  // Built again with no commit since, git isn't asked for the log or a file
+  // already asked about; a commit since and it is
+  const again = await counted(big);
+  assert.ok(again.calls < many.calls, `${again.calls} git processes again, ${many.calls} the first time`);
+  assert.deepEqual(again.history, many.history);
+  await big.git(["commit", "-q", "--allow-empty", "-m", "Nothing yet"]);
+  await writeFile(join(big.app, "new.txt"), "new\n");
+  await big.git(["add", "new.txt"]);
+  await big.git(["commit", "-q", "-m", "A new file"]);
+  assert.equal((await counted(big)).history.changes[0].label, "A new file");
 });
 
 const shortOf = (c) => [c.id, c.kind === "prompt" ? c.text : c.label, c.files, c.landed ?? null, c.commits ?? null];
