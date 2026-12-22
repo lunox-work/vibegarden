@@ -18,7 +18,13 @@ function updateSearchMode(expanded = false) {
     $("treeUrlPath").textContent = "/";
     shown.title = address;
     // Live, as over an open page, while the app answers
-    $("treeLive").hidden = !LIVE?.frame || appDown;
+    const mark = $("treeLive");
+    mark.hidden = !LIVE?.frame || appDown;
+    // Looking at a past date: its day in the Live mark's place, and a way back
+    mark.textContent = timeView ? `Viewing ${timeView.label}` : "Live";
+    mark.classList.toggle("past", !!timeView);
+    $("treeBack").hidden = !timeView;
+    if (timeView) mark.hidden = false;
   }
 }
 

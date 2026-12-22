@@ -33,9 +33,11 @@ function routeStyle(css) {
 // coming in as the front reaches it. A tree moving into a new shape, or
 // reduced motion, has them at once
 const VEIN_DELAY = 1500, VEIN_GROW_MS = 1000;
+// A tree grown before draws its veins as the wood finishes (growQuick, core.js)
+const VEIN_QUICK_AT = 0.7, VEIN_QUICK_MS = 450;
 function veinFront(now) {
   if (!GROW_MS || growStart === -Infinity) return Infinity;
-  const t = (now - growStart - GROW_MS - VEIN_DELAY) / VEIN_GROW_MS;
+  const t = growQuick ? (now - growStart - GROW_MS * VEIN_QUICK_AT) / VEIN_QUICK_MS : (now - growStart - GROW_MS - VEIN_DELAY) / VEIN_GROW_MS;
   if (t >= 1) return Infinity;
   // A tree docked beside an open page draws only when asked
   treeNeedsPaint = true;

@@ -276,8 +276,8 @@ const LOOSE = {
   berry: ["install", "--no-immutable"],
   bun: ["install", "--no-save", "--ignore-scripts"],
 };
-// The lockfile and package.json of one version don't agree
-const UNLIKE = /\bEUSAGE\b|package-lock\.json (?:or npm-shrinkwrap\.json )?are in sync|ERR_PNPM_OUTDATED_LOCKFILE|lockfile needs to be updated|YN0028|lockfile had changes/;
+// The lockfile and package.json of one version don't agree, or the lockfile itself is broken
+const UNLIKE = /\bEUSAGE\b|package-lock\.json (?:or npm-shrinkwrap\.json )?are in sync|ERR_PNPM_OUTDATED_LOCKFILE|ERR_PNPM_BROKEN_LOCKFILE|lockfile needs to be updated|YN0028|lockfile had changes/;
 // What a manager reads beside the two
 const BESIDE = [".npmrc", ".yarnrc", ".yarnrc.yml", ".yarn/releases", ".yarn/plugins", ".yarn/patches", "bunfig.toml", "pnpm-workspace.yaml", "patches"];
 

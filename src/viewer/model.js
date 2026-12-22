@@ -30,12 +30,32 @@ function saplingNow(roleName, id) {
 // view changes its marks, never its shape. A page the journey in front
 // doesn't have stands in its place (absent), so the wood keeps its shape.
 const oneTree = () => graph.roles.length > 1;
+// While a journey's pictures are due the tree has only what a link is known to lead to (and the
+// pages above them): a page the garden has not yet found a way to is not on it, so the tree is
+// never grown larger than what is known and cut back. Once the pass is over each page not
+// reached is a sapling, or a bare branch where it has no picture (see reachable)
+function heldPaths() {
+  if (!(graph.roles ?? []).some((r) => picturesDue(r.name))) return null;
+  const reached = [];
+  for (const v of everyView(graph)) if (reachable(v)) reached.push(v.path);
+  if (!reached.length && !pageNodes(graph).some((n) => n.path === "/")) return null;
+  // A page already on the tree stays on it (a pass over a tree grown before keeps its shape), and
+  // so does the one a link opens
+  const had = new Set([...(treeModel()?.info?.values() ?? [])].map((x) => x.page.path));
+  const asked = askedPath;
+  const held = new Set();
+  for (const n of pageNodes(graph)) {
+    const pre = n.path.endsWith("/") ? n.path : n.path + "/";
+    if (n.path !== "/" && n.path !== asked && !had.has(n.path) && !reached.some((r) => r === n.path || r.startsWith(pre))) held.add(n.path);
+  }
+  return held;
+}
 function viewPages(roleName, whole) {
-  const own = pagesOf(graph, roleName);
+  const held = heldPaths(), own = pagesOf(graph, roleName).filter((p) => !held?.has(p.path));
   if (!whole) return own;
   const have = new Set(own.map((p) => p.path)), out = [...own];
   for (const n of pageNodes(graph)) {
-    if (have.has(n.path)) continue;
+    if (have.has(n.path) || held?.has(n.path)) continue;
     have.add(n.path);
     out.push({ id: `absent:${roleName}:${n.path}`, role: roleName, type: "page", path: n.path, label: n.label, status: "source-only", absent: true, evidence: [] });
   }

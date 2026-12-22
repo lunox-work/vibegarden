@@ -15,7 +15,7 @@
 // Twigs and leaves are laid out from the stem of whatever tree is drawn, so
 // they ride along while it changes shape. Decoration only: no buttons, no
 // words, never hit (the label and the wood are what you hover and click)
-const LEAF_UP_MS = 1200, LEAF_DOWN_MS = 500;
+const LEAF_UP_MS = 1200, LEAF_UP_QUICK_MS = 450, LEAF_DOWN_MS = 500;
 // The outlines of a page being pictured: how fast they draw in and fade, and
 // how long the light takes to run through them
 const LINE_UP_MS = 800, LINE_DOWN_MS = 900, SHIMMER_MS = 1700;
@@ -41,6 +41,8 @@ function leafTarget(n, now) {
   // A page drawing back out of the tree in a move drops its leaves (reshape.js)
   if (!pictured(p) || p.ghost) return 0;
   if (!GROW_MS) return 1;
+  // A tree grown before: a page's leaves open as its wood is reached
+  if (growQuick) return now >= growStart + GROW_MS * (1 - (1 - clamp(n.arc0 / ((model.maxArc || 1) * 1.04), 0, 1)) ** (1 / 3)) * 0.9 ? 1 : 0;
   const at = growStart + GROW_MS + 150 + (n.arc0 / (model.maxArc || 1)) * 700 + (hash(p.id) % 180);
   return now >= at ? 1 : 0;
 }
@@ -59,7 +61,7 @@ function leafGrowth(n, now, dt) {
   if (!st || (st.grow !== growStart && growStart !== -Infinity)) { st = leafStart(n, now, st); leafState.set(id, st); }
   const loading = leafLoading(n.page);
   if (loading) st.loadT0 ??= now;
-  st.g = leafEase(st.g, leafTarget(n, now), dt, LEAF_UP_MS, LEAF_DOWN_MS);
+  st.g = leafEase(st.g, leafTarget(n, now), dt, growQuick ? LEAF_UP_QUICK_MS : LEAF_UP_MS, LEAF_DOWN_MS);
   st.o = leafEase(st.o, loading ? 1 : 0, dt, LINE_UP_MS, LINE_DOWN_MS);
   if (!st.o && !loading) st.loadT0 = null;
   // Outlines ahead of the green are for leaves coming in, not once they are
