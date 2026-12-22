@@ -35,7 +35,7 @@
 // (the garden asks; a host that knows sooner says so: appGone, appBack).
 import { execFile, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { readdir as listDir, mkdir, readFile, stat } from "node:fs/promises";
+import { readdir as listDir, mkdir, readFile, rm, stat, utimes } from "node:fs/promises";
 import { promisify } from "node:util";
 import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { scanRepository } from "./scan.mjs";
@@ -74,7 +74,7 @@ import { PICTURES_STAGE, applyPictures, borrowAim, bossWanted, doors, dropShots,
 import { firstLine, isLocalUrl, listed, writeWhole } from "./util.mjs";
 import { syncArchive } from "./archive.mjs";
 import { buildChanges, changesForGraph, writeChanges } from "./changes.mjs";
-import { daysOf } from "./change-days.mjs";
+import { dayOf, daysOf } from "./change-days.mjs";
 import { createPageHistories } from "./page-history.mjs";
 import { promptsPrint } from "./transcripts.mjs";
 import { NO_LOG, createWorkLog } from "./work-log.mjs";
@@ -170,6 +170,9 @@ const within = (work, ms) => new Promise((done, fail) => {
 // by itself (timelineRows), since every snapshot carries the timeline. Past
 // MAX_STEPS the oldest go, after those the garden began with
 const MAX_STEPS = 120, FIRST_STEPS = 30;
+// The time machine: how many past days are made ready ahead, and how many versions' pictures are kept
+// (some 1.5 MB each on an app of 26 pages)
+const PAST_DAYS_AHEAD = 60, PAST_KEPT = 90;
 export function newTimeline(kind = "start") {
   return { run: `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`, kind, at: Date.now(), t0: performance.now(), steps: [] };
 }
@@ -197,7 +200,7 @@ export function createGarden({
   repo, app = null, out = defaultOut(repo, app), name = basename(repo), configRoles = [], readdir, onStage = () => {}, throttleMs = SNAPSHOT_MS,
   appUrl = null, pictures: takeOwnPictures = process.env.VIBEGARDEN_PICTURES !== "0", sketches = process.env.VIBEGARDEN_SKETCH !== "0", takePictures = takePicturesInBrowser, pictureDelayMs = PICTURE_DELAY_MS, pictureRetryMs = PICTURE_RETRY_MS,
   sessionsPollMs = SESSIONS_POLL_MS, timings = false,
-  // Whether past days are read and pictured before anyone asks for one (warmTrees)
+  // Whether past days are read and pictured before anyone asks for one (warmDays)
   daysAhead = takeOwnPictures && process.env.VIBEGARDEN_WARM_PICTURES !== "0",
   // A lane's deadline, where it isn't the usual one (tests), and what
   // launches the one browser the garden keeps: nothing is ever installed
@@ -817,21 +820,22 @@ export function createGarden({
   // none (the first thing a page hears, before anything is read)
   let commitsKnown = false;
   const historyDir = () => (out ? join(out, "changes") : null);
-  // What the list of changes says now: { key, list, more, reading, failed }.
+  // What the list of changes says now: { key, list, more, reading, failed, commits }.
+  // commits: every commit in hand and its time, for the version a day ended at (time.js).
   // reading: nothing is listed yet and something will be, or a failed read is
   // being tried again. more: older changes exist, or the whole history is
   // still to come. key: new whenever any of it is, or the settings' logic
   // examples, the app, or the whole history in hand
   let changesNow = null;
   function changesOf() {
-    const shown = headFresh && head ? head : history ?? head, rows = viewed(shown);
+    const shown = headFresh && head ? head : history ?? head, rows = viewed(shown), commits = shown?.commits ?? [];
     const list = rows.slice(0, HEAD_CHANGES);
     const unasked = !commitsKnown && keepHistory && !!historyDir() && !closed;
     const reading = !historyFailed && (unasked ? !head && !history : historyDue && ((!head && !history) || historyRetrying));
     const more = rows.length > list.length || (shown === head && !!head?.more) || (historyDue && !historyFailed && !history);
     const full = !!history && (historyDue || history.changes.length > 0);
-    const key = createHash("sha1").update(JSON.stringify([generation, list, more, reading, historyFailed, full, fullSeq, (showLogic && settings.behavior) || null, scan?.app || null])).digest("hex").slice(0, 16);
-    return { key, list, more, reading, failed: historyFailed };
+    const key = createHash("sha1").update(JSON.stringify([generation, list, commits, more, reading, historyFailed, full, fullSeq, (showLogic && settings.behavior) || null, scan?.app || null])).digest("hex").slice(0, 16);
+    return { key, list, more, reading, failed: historyFailed, commits };
   }
   // Whether it says something else now
   function setChanges() {
@@ -931,42 +935,42 @@ export function createGarden({
     return historyDue || historyRun ? coming : null;
   }
   // The app as one commit had it, for the time machine (docs/specs/2026-12-21-time-machine-design.md).
-  // Kept in <out>/time/<commit>/ and never made twice: tree.json, the routes the
-  // commit had (read for every commit in the background once the newest changes are compared,
-  // or when a day is asked for), and version.json, the pictures taken of its
-  // pages. A version's pictures are built from a neighbour's where the commit
-  // changed no page (pastDelta), and a version is run only for the pages that
-  // changed. null for anything that isn't a commit of this repository
+  // Kept in <out>/time/<commit>/: tree.json, the routes the commit had, and version.json, the pictures
+  // taken of its pages. Made when a day is asked for, and for the newest days in the background once
+  // the newest changes are compared (warmDays). A version's pictures are built from a neighbour's where
+  // no file of the page changed between them (pastChanged), and a version is run only for the other
+  // pages. null for anything that isn't a commit of this repository
   const pastScans = new Map(), pastShots = new Map();
-  const pastQueues = [Promise.resolve(), Promise.resolve()], pastLoad = [0, 0];
-  let warmingTrees = false;
+  // Versions whose pictures are to be taken, two at a time, and what each lane is on
+  const pastWaiting = [], pastLanes = [null, null];
+  // The versions a page of this run has been given: never tidied away under it
+  const pastUsed = new Set();
+  let pastAsks = 0, pastTidying = null, pastGrown = false, warming = false, warmAgain = false;
   // Ends every version being read or run: the garden closing, or starting again from nothing
   let pastStop = new AbortController();
-  const pastEnded = async () => { pastStop.abort(); await Promise.allSettled([...pastQueues, ...pastScans.values()]); };
+  const pastEnded = async () => { pastStop.abort(); await Promise.allSettled([...[...pastShots.values()].map((job) => job.run), ...pastScans.values(), pastTidying]); };
   // A version with other packages than the ones installed has its own installed first (change-packages.mjs)
   let pastPackagesOf;
   const pastPackages = () => (process.env.VIBEGARDEN_OLD_PACKAGES === "0" ? null : (pastPackagesOf ??= createPackages(out)));
   const pastPrefix = (commit) => `time/${commit}/`;
   const pastDir = (commit) => join(out, "time", commit);
-  const isCommit = (commit) => typeof commit === "string" && /^[0-9a-f]{7,64}$/.test(commit);
+  // Whole hashes only, so a commit has one folder
+  const isCommit = (commit) => typeof commit === "string" && /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(commit);
   const readKept = (commit, file) => readFile(join(pastDir(commit), file), "utf8").then(JSON.parse, () => null);
   const keep = async (commit, file, data) => { await mkdir(pastDir(commit), { recursive: true }); await writeWhole(join(pastDir(commit), file), JSON.stringify(data)); };
-  // The commits of the history, newest first, with what each changed
-  const commitRows = () => viewed(history ?? head).filter((c) => c.kind === "commit" && c.id.startsWith("commit:"));
+  // Used now: what was used longest ago is tidied away first
+  const touchPast = (commit) => { const now = new Date(); return utimes(join(pastDir(commit), "version.json"), now, now).catch(() => {}); };
+  // The commits of the history, newest first, [sha, ms]: those with no row of their own in the list too
+  const pastCommits = () => (history ?? head)?.commits ?? [];
+  // The last commit of each of the newest days before the newest commit's, which is Live: what a day in Changes opens
+  function daysBefore() {
+    const days = new Map();
+    for (const [sha, at] of pastCommits()) { const day = dayOf(at); if (!days.has(day)) days.set(day, sha); }
+    return [...days.values()].slice(1, 1 + PAST_DAYS_AHEAD);
+  }
   // Files that change no page's looks: the lockfiles, notes, tests, CI. (The garden says of a change
   // to nothing but these that there is nothing to compare, as here)
   const NOT_LOOKS = /(?:^|\/)(?:pnpm-lock\.yaml|package-lock\.json|yarn\.lock|bun\.lockb?|package\.json|LICENSE[^/]*|\.gitignore|\.github\/.+|\.husky\/.+|\.vscode\/.+|\.editorconfig|\.prettier[^/]*|\.eslint[^/]*|eslint\.config\.[^/]+|knip\.[^/]+|.+\.md|.+\.(?:test|spec)\.[cm]?[jt]sx?|__tests__\/.+)$/i;
-  // The pages a change put in a different state than the version before it, or null for every page. The
-  // change's own pages (row.pages) are the pages whose files, or components and styles they import, it
-  // touched, so a shared component counts only for the pages that reach it; a helper module that no page
-  // owns changes no look by being edited (src/changes.mjs, DRAWS). Only a changed file that no page
-  // reaches (the entry, global styles, the build's config) may change them all
-  function changedPages(row) {
-    const owned = new Set(Object.values(row.byPage ?? {}).flatMap((p) => p.files ?? []));
-    const shared = new Set(row.shared ?? []);
-    if ((row.files ?? []).some((f) => !owned.has(f.path) && !shared.has(f.path) && !NOT_LOOKS.test(f.path))) return null;
-    return new Set([...(row.pages ?? []), ...(row.pagesBehind ?? [])]);
-  }
   // Whether a kept version is whole: no picture of it timed out or was cut short (retry), which a later look may do better
   // A picture of a page that said nothing is blank until it has been tried again (again), so a page
   // that really is empty is not tried for ever; a blank one is never borrowed
@@ -982,94 +986,133 @@ export function createGarden({
     return { entries: new Map(kept.entries), done: true, why: null };
   }
   // The nearest version in the history (either way, within a few dozen commits) whose pictures
-  // are in hand to start from, and the pages the commits between differ in: { job, changed, from },
-  // changed null for all pages
+  // are in hand to start from, and the pages the two differ in: { job, changed, from }, changed
+  // null for every page, as where it can't be told
   async function pastBase(commit) {
-    const rows = commitRows(), at = rows.findIndex((c) => c.id === `commit:${commit}`);
+    const commits = pastCommits(), at = commits.findIndex(([sha]) => sha === commit);
     if (at < 0) return null;
     for (let d = 1; d <= 60; d++) {
-      // Older: the commits after it, up to this one. Newer: the commits after this one, up to it
       for (const other of [at + d, at - d]) {
-        if (other < 0 || other >= rows.length) continue;
-        const id = rows[other].id.slice("commit:".length), job = await readVersion(id);
+        const id = commits[other]?.[0], job = id && await readVersion(id);
         if (!job) continue;
-        const between = other > at ? rows.slice(at, other) : rows.slice(other, at);
-        // From the files of each page in the two versions; failing that, from the changes listed between them
-        let changed = await pastChanged(commit, id);
-        if (changed === undefined) {
-          changed = new Set();
-          for (const row of between) {
-            const pages = changedPages(row);
-            if (!pages) { changed = null; break; }
-            for (const page of pages) changed.add(page);
-          }
-        }
-        return { job, changed, from: id };
+        await touchPast(id);
+        return { job, changed: (await pastChanged(commit, id)) ?? null, from: id };
       }
     }
     return null;
   }
-  function pastPictures(commit, found) {
-    if (pastShots.has(commit)) return pastShots.get(commit);
-    const job = { entries: new Map(), done: false, why: null }, { signal } = pastStop;
+  // The pictures of a version: { entries, done, why, run }, taken when its turn comes. level: 2 for
+  // the day a person is on now, 1 for another asked for, 0 for one made ahead
+  function pastPictures(commit, found, level = 0) {
+    const had = pastShots.get(commit);
+    if (had) {
+      // The day looked at now goes first, as often as it is said; any other keeps the place it has
+      if (level > (had.level ?? 2) || level === 2) { had.level = level; had.asked = ++pastAsks; }
+      return had;
+    }
+    const job = { commit, found, level, asked: ++pastAsks, entries: new Map(), done: false, why: null, signal: pastStop.signal };
+    job.run = new Promise((done) => { job.ended = done; });
     pastShots.set(commit, job);
-    // The less busy of two, each with a lane of its own
-    const way = pastLoad[1] < pastLoad[0] ? 1 : 0;
-    pastLoad[way]++;
+    pastWaiting.push(job);
+    pastNext();
+    return job;
+  }
+  // The one a person is on, then what was asked for last, then those ahead in their order
+  const sooner = (a, b) => (a.level !== b.level ? a.level > b.level : a.level ? a.asked > b.asked : a.asked < b.asked);
+  function pastNext() {
+    if (pastTidying) return;
+    for (const lane of pastLanes.keys()) {
+      if (pastLanes[lane] || !pastWaiting.length) continue;
+      const job = pastWaiting.reduce((first, other) => (sooner(other, first) ? other : first));
+      pastWaiting.splice(pastWaiting.indexOf(job), 1);
+      pastLanes[lane] = job;
+      takeVersion(job, lane).finally(() => { pastLanes[lane] = null; job.ended(); tidyPast(); pastNext(); });
+    }
+  }
+  async function takeVersion(job, lane) {
+    const { commit, found, signal } = job;
     const prefix = pastPrefix(commit), lay = (entry) => ({
       ...entry,
       ...(entry.screenshot ? { screenshot: prefix + entry.screenshot } : {}),
       ...(entry.profiles ? { profiles: Object.fromEntries(Object.entries(entry.profiles).map(([size, file]) => [size, file ? prefix + file : file])) } : {}),
       ...(entry.parts ? { parts: Object.fromEntries(Object.entries(entry.parts).map(([size, file]) => [size, file ? prefix + file : file])) } : {}),
     });
-    job.run = pastQueues[way] = pastQueues[way].then(async () => {
-      try {
-        signal.throwIfAborted();
-        const kept = await readKept(commit, "version.json");
-        if (wholeKept(kept)) { job.entries = new Map(kept.entries); return; }
-        const graph = buildGraph({ repoName: name, scan: found, configRoles: journeys });
-        let targets = wantedPictures(graph, new Map(), { roles: ["guest"] });
-        // A neighbour's pictures stand for the pages this commit left alone
-        const base = await pastBase(commit);
-        if (base) {
-          const taking = new Set(targets.map((t) => t.path));
-          for (const [key, entry] of base.job.entries) {
-            if (!taking.has(entry.path) || blank(entry)) continue;
-            if (base.changed && !base.changed.has(entry.path)) { job.entries.set(key, entry); taking.delete(entry.path); }
+    try {
+      signal.throwIfAborted();
+      const kept = await readKept(commit, "version.json");
+      if (wholeKept(kept)) { job.entries = new Map(kept.entries); return; }
+      const graph = buildGraph({ repoName: name, scan: found, configRoles: journeys });
+      let targets = wantedPictures(graph, new Map(), { roles: ["guest"] });
+      // A neighbour's pictures stand for the pages this commit left alone
+      const base = await pastBase(commit);
+      if (base) {
+        const taking = new Set(targets.map((t) => t.path));
+        for (const [key, entry] of base.job.entries) {
+          if (!taking.has(entry.path) || blank(entry)) continue;
+          if (base.changed && !base.changed.has(entry.path)) { job.entries.set(key, entry); taking.delete(entry.path); }
+        }
+        targets = targets.filter((t) => taking.has(t.path));
+        log(`time machine: ${commit.slice(0, 7)}: ${job.entries.size} pictures from ${base.from.slice(0, 7)}, ${targets.length} to take`);
+      }
+      if (targets.length) {
+        await withChangeCopy({ repo, app, out, signal, quiet: true, lane: `time${lane}`, packages: pastPackages(), version: { rev: commit, near: true } }, async (url) => {
+          // A page that timed out (an old version's first compile is slow) is tried once more
+          let todo = targets;
+          for (let attempt = 0; attempt < 2 && todo.length && !signal.aborted; attempt++) {
+            const taken = await takePicturesInBrowser({
+              baseUrl: url.origin, base: found.base ?? "", targets: todo, out: pastDir(commit), routes: found.routes ?? [], redirects: found.redirects ?? [],
+              settings, journeys: ["guest"], browser: () => browsers.get(), signal,
+              onPicture: (entry) => job.entries.set(keyOf(entry), lay(entry)),
+            });
+            for (const entry of taken ?? []) job.entries.set(keyOf(entry), lay(entry));
+            todo = todo.filter((t) => [...job.entries.values()].some((entry) => entry.path === t.path && needsAgain(entry)));
           }
-          targets = targets.filter((t) => taking.has(t.path));
-          log(`time machine: ${commit.slice(0, 7)}: ${job.entries.size} pictures from ${base.from.slice(0, 7)}, ${targets.length} to take`);
-        }
-        if (targets.length) {
-          await withChangeCopy({ repo, app, out, signal, quiet: true, lane: `time${way}`, packages: pastPackages(), version: { rev: commit, near: true } }, async (url) => {
-            // A page that timed out (an old version's first compile is slow) is tried once more
-            let todo = targets;
-            for (let attempt = 0; attempt < 2 && todo.length && !signal.aborted; attempt++) {
-              const taken = await takePicturesInBrowser({
-                baseUrl: url.origin, base: found.base ?? "", targets: todo, out: pastDir(commit), routes: found.routes ?? [], redirects: found.redirects ?? [],
-                settings, journeys: ["guest"], browser: () => browsers.get(), signal,
-                onPicture: (entry) => job.entries.set(keyOf(entry), lay(entry)),
-              });
-              for (const entry of taken ?? []) job.entries.set(keyOf(entry), lay(entry));
-              todo = todo.filter((t) => [...job.entries.values()].some((entry) => entry.path === t.path && needsAgain(entry)));
-            }
-            for (const entry of job.entries.values()) if (blank(entry)) entry.again = true;
-          });
-        }
-        signal.throwIfAborted();
-        const seen = [...job.entries.values()].some((entry) => entry.status === "captured");
-        if (!seen) { job.why = "None of this version’s pages opened."; log(`time machine: ${commit.slice(0, 7)}: ${job.why}`, "warn"); }
-        // What was cut short is not kept, and is tried again when asked a minute on
-        if (job.entries.size && seen && [...job.entries.values()].every((entry) => !needsAgain(entry))) await keep(commit, "version.json", { done: true, entries: [...job.entries] }).catch(() => {});
-        else setTimeout(() => { if (pastShots.get(commit) === job) pastShots.delete(commit); }, 60_000).unref?.();
-      } catch (error) {
-        job.why = firstLine(error);
-        if (signal.aborted) { if (pastShots.get(commit) === job) pastShots.delete(commit); return; }
-        setTimeout(() => { if (pastShots.get(commit) === job) pastShots.delete(commit); }, 60_000).unref?.();
-        log(`time machine: ${commit.slice(0, 7)}: ${job.why}${error?.why?.detail ? ` (${String(error.why.detail).slice(-300)})` : ""}`, "warn");
-      } finally { job.done = true; pastLoad[way]--; }
-    });
-    return job;
+          for (const entry of job.entries.values()) if (blank(entry)) entry.again = true;
+        });
+      }
+      signal.throwIfAborted();
+      const seen = [...job.entries.values()].some((entry) => entry.status === "captured");
+      if (!seen) { job.why = "None of this version’s pages opened."; log(`time machine: ${commit.slice(0, 7)}: ${job.why}`, "warn"); }
+      // What was cut short is not kept, and is tried again when asked a minute on
+      if (job.entries.size && seen && [...job.entries.values()].every((entry) => !needsAgain(entry))) await keep(commit, "version.json", { done: true, entries: [...job.entries] }).then(() => { pastGrown = true; }, () => {});
+      else setTimeout(() => { if (pastShots.get(commit) === job) pastShots.delete(commit); }, 60_000).unref?.();
+    } catch (error) {
+      job.why = firstLine(error);
+      if (signal.aborted) { if (pastShots.get(commit) === job) pastShots.delete(commit); return; }
+      setTimeout(() => { if (pastShots.get(commit) === job) pastShots.delete(commit); }, 60_000).unref?.();
+      log(`time machine: ${commit.slice(0, 7)}: ${job.why}${error?.why?.detail ? ` (${String(error.why.detail).slice(-300)})` : ""}`, "warn");
+    } finally { job.done = true; }
+  }
+  // Versions nobody has used for a day go once there are more than PAST_KEPT with pictures, the longest
+  // unused first, and routes kept for no day. Never the days made ahead, what a page of this run was given,
+  // or a picture another version kept has borrowed. Only while no version is being taken
+  function tidyPast() {
+    if (!pastGrown || pastTidying || pastWaiting.length || pastLanes.some(Boolean) || closed || !pastCommits().length) return;
+    pastGrown = false;
+    pastTidying = sweepPast().catch((error) => log(`time machine: tidying: ${firstLine(error)}`, "warn")).finally(() => { pastTidying = null; pastNext(); });
+  }
+  async function sweepPast() {
+    const ahead = new Set(daysBefore()), now = Date.now(), kept = [];
+    const when = (...path) => stat(join(out, "time", ...path)).then((s) => s.mtimeMs, () => 0);
+    for (const commit of (await listDir(join(out, "time")).catch(() => [])).filter(isCommit)) {
+      const text = await readFile(join(pastDir(commit), "version.json"), "utf8").catch(() => null);
+      const at = Math.max(...await Promise.all([when(commit), when(commit, "version.json"), when(commit, "tree.json"), when(commit, "shots")]));
+      kept.push({ commit, text, at, held: ahead.has(commit) || pastUsed.has(commit) || now - at < 86_400_000 });
+    }
+    kept.sort((a, b) => b.held - a.held || b.at - a.at);
+    let room = PAST_KEPT;
+    const goes = kept.filter((v) => { const stays = v.held || (v.text !== null && room > 0); if (v.text !== null) room--; return !stays; });
+    if (!goes.length) return;
+    const going = new Set(goes), borrowed = new Set();
+    for (const v of kept) if (!going.has(v)) for (const [path] of (v.text ?? "").matchAll(/time\/[0-9a-f]{40,64}\/[^"\\]+/g)) borrowed.add(path);
+    for (const { commit } of goes) {
+      pastShots.delete(commit);
+      pastScans.delete(commit);
+      if (![...borrowed].some((path) => path.startsWith(pastPrefix(commit)))) { await rm(pastDir(commit), { recursive: true, force: true }); continue; }
+      for (const file of ["version.json", "tree.json"]) await rm(join(pastDir(commit), file), { force: true });
+      for (const file of await listDir(join(pastDir(commit), "shots")).catch(() => [])) if (!borrowed.has(`${pastPrefix(commit)}shots/${file}`)) await rm(join(pastDir(commit), "shots", file), { recursive: true, force: true });
+    }
+    log(`time machine: ${goes.length} old versions tidied away`);
   }
   // Each page's files as a commit had them, for the pages it shows and what they import (and the
   // app's frame, layouts and styles): { all: [repo-relative paths], pages: { route path: [indexes] } }.
@@ -1125,67 +1168,68 @@ export function createGarden({
     for (const map of [a.files, b.files]) for (const [path, at] of Object.entries(map.pages)) if (!at.length || at.some((i) => hit.has(map.all[i]))) changed.add(path);
     return changed;
   }
-  // before: the commit's own parent. stored: only a version already whole, never the start of one
-  async function treeAt(commit, { before = false, stored = false } = {}) {
+  // before: the commit's own parent. stored: only a version already whole, never the start of one.
+  // want: the day a person is on now, whose pictures go before any other's
+  async function treeAt(commit, { before = false, stored = false, want = false } = {}) {
     if (!isCommit(commit)) return null;
     if (before) {
       commit = await run("git", ["-C", repo, "rev-parse", `${commit}^`]).then(({ stdout }) => stdout.trim(), () => null);
       if (!isCommit(commit)) return null;
     }
+    await pastTidying;
+    pastUsed.add(commit);
     // A version kept whole is read at once, not in the queue behind pictures being taken
     if (!pastShots.has(commit)) {
       const kept = await readKept(commit, "version.json");
-      if (wholeKept(kept) && !pastShots.has(commit)) pastShots.set(commit, { entries: new Map(kept.entries), done: true, why: null, run: Promise.resolve() });
+      if (wholeKept(kept) && !pastShots.has(commit)) { pastShots.set(commit, { entries: new Map(kept.entries), done: true, why: null, run: Promise.resolve() }); await touchPast(commit); }
     }
     if (stored && !(await readVersion(commit))) return null;
     const found = await pastScan(commit);
     if (!found) return null;
-    const job = pastPictures(commit, found);
+    const job = pastPictures(commit, found, want ? 2 : 1);
     const graph = buildGraph({ repoName: name, scan: found, configRoles: journeys });
     if (job.entries.size) applyPictures(graph, job.entries);
     return { ...graph, past: commit, taking: !job.done, ...(job.why ? { whyNot: job.why } : {}) };
   }
-  // Every commit's routes, newest first, once the newest changes are compared (readDaysAhead): cheap (a checkout and a
-  // scan, no browser), kept, so a day asked for later is at once. Never while closed
-  async function warmTrees() {
-    if (warmingTrees || closed || !out) return;
-    warmingTrees = true;
-    const { signal } = pastStop;
+  // The newest days, once the newest changes are compared (readDaysAhead): the routes of each first (a
+  // checkout and a scan, no browser), then its pictures, newest day first, behind any a person asked for,
+  // so a day clicked is ready by the time it is. A version that cannot be run is left to say so when asked.
+  // Asked again meanwhile (a new commit): once more when done. Never while closed
+  async function warmDays() {
+    if (closed || !out) return;
+    if (warming) { warmAgain = true; return; }
+    warming = true;
     try {
-      for (const row of commitRows()) {
-        if (signal.aborted) break;
-        const commit = row.id.slice("commit:".length);
-        if (pastScans.has(commit)) continue;
-        const kept = await readKept(commit, "tree.json");
-        if (kept?.found && "files" in kept) continue;
-        await pastScan(commit);
-        await new Promise((done) => setTimeout(done, 50));
-      }
-      if (!signal.aborted) await warmPictures(signal);
-    } finally { warmingTrees = false; }
-  }
-  // Then the pictures of each day's last commit (what a day in Changes opens), newest day first
-  // after Live's: one version at a time, behind any a person asked for, so a day clicked is
-  // ready by the time it is. A version that cannot be run is left to say so when asked
-  async function warmPictures(signal) {
-    const days = new Set(), rows = commitRows(), todo = [];
-    for (const row of rows.slice(1)) {
-      const day = new Date(row.at).toDateString();
-      if (days.has(day) || day === new Date(rows[0]?.at).toDateString()) continue;
-      days.add(day);
-      todo.push(row.id.slice("commit:".length));
-    }
-    // Two at a time, a version each, a gap after every one
-    const work = async () => {
-      for (let commit = todo.shift(); commit && !signal.aborted; commit = todo.shift()) {
-        if (pastShots.has(commit) || wholeKept(await readKept(commit, "version.json"))) continue;
-        const found = await pastScan(commit);
-        if (!found) continue;
-        await pastPictures(commit, found).run;
-        await new Promise((done) => setTimeout(done, 300));
-      }
-    };
-    await Promise.all([work(), work()]);
+      do {
+        warmAgain = false;
+        const { signal } = pastStop;
+        // The newest alone are in hand until the whole history is read
+        await historyRun;
+        const days = daysBefore();
+        for (const commit of days) {
+          if (signal.aborted) break;
+          if (pastScans.has(commit)) continue;
+          const kept = await readKept(commit, "tree.json");
+          if (kept?.found && "files" in kept) continue;
+          await pastScan(commit);
+          await new Promise((done) => setTimeout(done, 50));
+        }
+        // Two at a time, a version each, a gap after every one
+        const work = async () => {
+          for (let commit = days.shift(); commit && !signal.aborted; commit = days.shift()) {
+            if (pastShots.has(commit) || wholeKept(await readKept(commit, "version.json"))) continue;
+            const found = await pastScan(commit);
+            if (!found || signal.aborted) continue;
+            await pastPictures(commit, found).run;
+            await new Promise((done) => setTimeout(done, 300));
+          }
+        };
+        await Promise.all([work(), work()]);
+        // What an earlier run left, too
+        pastGrown = true;
+        tidyPast();
+      } while (warmAgain && !closed);
+    } finally { warming = false; }
   }
   const pageHistories = createPageHistories({ repo, history: async () => { await started; return (historyRun ? await historyRun : null) ?? history; }, scan: () => scan });
   // A commit moves git's HEAD log; a prompt writes its session's transcript
@@ -2054,6 +2098,7 @@ export function createGarden({
     pastStop = new AbortController();
     pastScans.clear();
     pastShots.clear();
+    pastUsed.clear();
     if (clean) await clean((id, label, opts) => step(tl, id, label, opts));
     scan = paths = changes = graph = firstCommitDate = null;
     settings = {};
@@ -2404,7 +2449,7 @@ export function createGarden({
     treeAt: takeOwnPictures && out ? treeAt : undefined,
     // The host asks for it once the newest changes are compared: a version run
     // for a past day takes the machine from theirs
-    readDaysAhead() { if (daysAhead && !closed) warmTrees().catch(() => {}); },
+    readDaysAhead() { if (daysAhead && !closed) warmDays().catch(() => {}); },
     // The whole list as the viewer has it, for a saved file: the whole
     // history when it is read, else its newest changes
     changesList: () => viewed(history ?? head),

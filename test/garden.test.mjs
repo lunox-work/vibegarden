@@ -376,13 +376,13 @@ test("the changes: never on the graph; being read with the tree, the newest 20 l
   const history = heldHistory({ head: true });
   t.after(() => { history.letHead(); history.letFull(); });
   const g = garden(t, root, { out, prompts: false, buildHistory: history.build });
-  assert.deepEqual(g.changes, { key: g.changes.key, list: [], more: false, reading: true, failed: null }, "being read from the first thing a page hears, before git was asked: never an app with no changes");
+  assert.deepEqual(g.changes, { key: g.changes.key, list: [], more: false, reading: true, failed: null, commits: [] }, "being read from the first thing a page hears, before git was asked: never an app with no changes");
   assert.equal(g.historySoFar(), null);
   const keys = [g.changes.key];
   const first = await g.treeDone();
   assert.ok(!("changes" in first) && !("readingChanges" in first), "the tree carries no history, and never waits for one");
   assert.ok(await until(() => g.changes.reading));
-  assert.deepEqual(g.changes, { key: g.changes.key, list: [], more: true, reading: true, failed: null });
+  assert.deepEqual(g.changes, { key: g.changes.key, list: [], more: true, reading: true, failed: null, commits: [] });
   keys.push(g.changes.key);
 
   // The newest 20, as soon as they are read: the whole history is still on its way

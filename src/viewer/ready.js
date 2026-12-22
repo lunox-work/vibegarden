@@ -13,14 +13,16 @@
 // (docs/specs/2026-12-18-loaded-again-design.md)
 // rows: newest first. head: the ids of the newest, as the garden last sent
 // them. tail: the oldest in hand, where the next page is asked from. stale:
-// the older rows are from before the head moved, and are to be read again
-const changesHeld = { rows: [], head: [], tail: null, key: null, more: false, reading: false, failed: null, stale: false, loaded: false };
+// the older rows are from before the head moved, and are to be read again.
+// commits: every commit the garden has read and its time, newest first, [sha,
+// ms]: one a prompt wrote whole has no row of its own (time.js)
+const changesHeld = { rows: [], commits: [], head: [], tail: null, key: null, more: false, reading: false, failed: null, stale: false, loaded: false };
 const allChanges = () => changesHeld.rows;
 // Newest first, the garden's own order where two are of the same moment
 const newestFirst = (rows) => [...rows].sort((a, b) => (Date.parse(b.at) || 0) - (Date.parse(a.at) || 0));
 // A whole list: a saved garden's graph, the page's first frame
-function changesReplace({ list = [], key = null, more = false, reading = false, failed = null }) {
-  Object.assign(changesHeld, { rows: [...list], head: list.map((c) => c.id), tail: list.at(-1)?.id ?? null, key, more: !!more, reading: !!reading, failed: failed ?? null, stale: false, loaded: true });
+function changesReplace({ list = [], commits = [], key = null, more = false, reading = false, failed = null }) {
+  Object.assign(changesHeld, { rows: [...list], commits, head: list.map((c) => c.id), tail: list.at(-1)?.id ?? null, key, more: !!more, reading: !!reading, failed: failed ?? null, stale: false, loaded: true });
 }
 // A graph that carries its changes: they are the list
 function changesFromGraph(g) {
@@ -30,11 +32,14 @@ function changesFromGraph(g) {
 // added, and every other row in hand stays. Returns how many rows are not of
 // this head: older pages, and any the history has lost, which only reading
 // those pages again can tell apart
-function changesMerge({ list, key = null, more = false, reading = false, failed = null }) {
+function changesMerge({ list, commits = [], key = null, more = false, reading = false, failed = null }) {
   const ids = new Set(list.map((c) => c.id));
   // Read, and there is no history: nothing to keep
   const kept = !list.length && !reading && !failed ? [] : changesHeld.rows.filter((c) => !ids.has(c.id));
+  // The newest commits alone, until the whole history is read again: those before them stay
+  const since = commits.at(-1)?.[1] ?? Infinity;
   Object.assign(changesHeld, {
+    commits: kept.length ? [...commits, ...changesHeld.commits.filter(([, at]) => at < since)] : commits,
     rows: kept.length ? newestFirst([...list, ...kept]) : [...list], head: list.length ? list.map((c) => c.id) : changesHeld.head,
     tail: kept.length ? changesHeld.tail : list.at(-1)?.id ?? null, key, more: kept.length ? changesHeld.more && !!more : !!more, reading: !!reading, failed: failed ?? null, stale: kept.length > 0, loaded: true,
   });
@@ -56,7 +61,7 @@ function changesSwap(older, more) {
 }
 // A fresh run (clearChanges, changes.js): none, and being read again
 function changesEmpty() {
-  Object.assign(changesHeld, { rows: [], head: [], tail: null, key: null, more: false, reading: true, failed: null, stale: false });
+  Object.assign(changesHeld, { rows: [], commits: [], head: [], tail: null, key: null, more: false, reading: true, failed: null, stale: false });
 }
 if (LIVE?.changes) changesReplace(LIVE.changes);
 else changesReplace({ list: graph.changes ?? [], reading: !!graph.readingChanges });
