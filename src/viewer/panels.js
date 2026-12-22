@@ -26,11 +26,17 @@ function measureFree() {
     free = { x0: 0, x1: AW, y0: find.offsetTop + find.offsetHeight + 6, y1: $("summary").offsetTop };
     const open = PANELS.map($).find((p) => p.classList.contains("open"));
     if (open) free.y1 = open.offsetTop;
+    // The tip that makes room in a builder's preview (room.js) sits under the search
+    const tip = $("roomTip");
+    if (!tip.hidden && mode === "tree") free.y0 = Math.max(free.y0, tip.offsetTop + tip.offsetHeight + 6);
   } else {
     // The shell (viewer.css): the tree's pane, under the top bar and right
     // of the column, inside its gutter
     const css = getComputedStyle(app), bar = parseFloat(css.getPropertyValue("--bar")), gut = parseFloat(css.getPropertyValue("--gut"));
-    free = { x0: changesWanted() ? $("changesPanel").offsetWidth : gut, x1: AW - gut, y0: bar + 8, y1: AH - gut };
+    free = { x0: changesWanted() ? $("changesPanel").offsetWidth : gut, x1: AW - gut, y0: bar + 8, y1: AH - gut - (BUILDER === "lovable" ? ROOM_FLOOR : 0) };
+    // and right of the tip that makes room in a builder's preview (room.js)
+    const tip = $("roomTip");
+    if (!tip.hidden && tip.dataset.state === "ask" && mode === "tree") free.x0 = Math.max(free.x0, tip.offsetLeft + tip.offsetWidth + 12);
   }
   stage.style.setProperty("--pb", `${AH - free.y1}px`);
   // The line over the lawn (tape.js) keeps to the room left

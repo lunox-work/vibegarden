@@ -14,6 +14,7 @@ setupTraffic();
 setupCompose();
 setupHistory();
 setupShell();
+setupRoom();
 requestAnimationFrame(frame);
 setupDev();
 connectLive();
