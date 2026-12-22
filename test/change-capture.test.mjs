@@ -216,3 +216,28 @@ test("two frozen pages that differ in names alone are drawn alike, and anything 
     ['<svg><path d="M0"></path></svg>', '<svg><path d="M1"></path></svg>', "a shape"],
   ]) assert.ok(!alike(a, b), what);
 });
+
+test("what most of a page's elements share is said once, and each is drawn as it was", async (t) => {
+  const page = `<!doctype html><html><head><style>.b::before{content:"•";color:red}.a::after{content:"!";color:blue}p{margin:3px 7px}.r{direction:rtl;padding-left:9px}</style></head><body>
+${'<p class="b">many</p>'.repeat(6)}<p class="a">after alone</p><p class="r b">the other way</p><section dir="rtl"><p>inside</p></section></body></html>`;
+  const server = createServer((_, res) => { res.writeHead(200, { "content-type": "text/html" }); res.end(page); }).listen(0, "127.0.0.1");
+  await new Promise((done) => server.once("listening", done));
+  const browser = await launchBrowser({ installs: false });
+  t.after(async () => { await browser.close(); server.close(); });
+  const url = new URL(`http://127.0.0.1:${server.address().port}/`);
+  const side = await capture(browser, versionAt(url, "/nowhere"), { address: "/", at: "2026-01-01T00:00:00Z", role: "guest", journeys: [] });
+  assert.equal(side.reason, undefined);
+  const tab = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+  // Every property of every element, and of what stands before and after it,
+  // but two the browser words otherwise once each is set, with nothing drawn
+  const drawn = () => tab.evaluate(() => [...document.querySelectorAll("body, body *")].map((e) => [null, "::before", "::after"].map((pseudo) => {
+    const style = getComputedStyle(e, pseudo);
+    return pseudo && ["none", "normal"].includes(style.content) ? "nothing" : [...style].filter((key) => !/^(?:-|animation|transition|app-region$|text-decoration$)/.test(key)).map((key) => `${key}:${style.getPropertyValue(key)}`).join(";");
+  })));
+  await tab.goto(url.href);
+  const live = await drawn();
+  await tab.setContent(side.html);
+  assert.deepEqual(await drawn(), live);
+  const rules = /<style>([\s\S]*?)<\/style>/.exec(side.html)[1].split("\n"), whole = rules.find((r) => r.startsWith("[data-vg-style]{"));
+  assert.ok(whole && rules.filter((r) => /^\[data-vg-style="/.test(r)).every((r) => r.length < whole.length / 2), "each element's own rule holds only what it has otherwise");
+});

@@ -53,6 +53,25 @@ A frozen page's only rules go by names of its own, so what the app called its pa
 
 An install takes 0.75 s on a quiet machine and took over 12 s at a load of 33: what it waits for is the machine.
 
+## A smaller frozen page
+
+A frozen page gave each distinct element a rule with every property a browser has, nearly all of them the same from one element to the next. What most elements share is now one rule ahead of the others (`shared` in `copyOf`), and each keeps what it has otherwise.
+
+| | before | now |
+|---|---|---|
+| 21 pages of the lab's app, as HTML | 120.8 MB | 7.7 MB |
+| the same, as kept (gzip) | 1.91 MB | 0.82 MB |
+| a frame shows one (8 pages, 4 times each, in pairs, load 20) | 459 ms | 140 ms |
+| a picture of one (the same) | 560 ms | 291 ms |
+
+With the shared rule written back into the others, 21 of 21 pages are the page the code before froze, to the letter, and 8 of 8 pictures have the same pixels. On the 6 days 0 states differ. That run took 97 s at a load of 7 to 18, the app's own steps taking about twice as long as in the run of 62.5 s, so no whole run says yet what it saves. What was kept in the older form is made again.
+
+Looked into beside it and dropped:
+
+- **Shorter waits, now the page's timers go early:** 1,456 → 1,297 ms a page at best (150 and 100 ms, from 500 and 300; 16 of 16 the same). Working out that nothing is left that could change a page would save no more than that.
+- **A picture encoded faster** (`optimizeForSpeed`): 39 ms, from 65, and the browser's own way of taking it gave other pixels in 11 of 12.
+- **Fewer requests looked at by the guard:** a page with 196 requests loads in 756 ms, and in 575 with none looked at. It is what keeps the browser from writing, so it stays.
+
 ## Not done
 
 - **An install is still waited for.** The same install took 3 s in one run and 41 s in the next, by how busy the machine was. Where every version left needs one, the walk has nothing else to do.

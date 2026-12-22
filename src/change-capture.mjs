@@ -140,7 +140,7 @@ function copyOf(partsOf) {
   if (originals.length > 5000) throw new Error("This page is too large to compare.");
   const root = document.documentElement.cloneNode(true);
   const copies = [root, ...root.querySelectorAll("*")];
-  const rules = [], styles = new Map();
+  const rules = [], styles = new Map(), drawnBy = new Map();
   // React numbers the ids it makes (useId) in the order things happened to
   // render, so they are numbered again in the order they stand in the page
   const made = new Map();
@@ -151,12 +151,24 @@ function copyOf(partsOf) {
   const names = [...getComputedStyle(document.documentElement)].filter((key) => !key.startsWith("-webkit-") && !key.startsWith("--") && !key.startsWith("animation") && !key.startsWith("transition"));
   function styleOf(source, pseudo) {
     const style = getComputedStyle(source, pseudo);
-    let said = "";
-    for (const key of names) {
-      const value = style.getPropertyValue(key);
-      if (value) said += `${key}:${value.includes("url(") ? renumbered(value) : value};`;
+    return names.map((key) => { const value = style.getPropertyValue(key); return value.includes("url(") ? renumbered(value) : value; });
+  }
+  const ruled = (over, selector, values) => { (drawnBy.get(over) ?? drawnBy.set(over, []).get(over)).push({ selector, values }); };
+  // Nearly every value is the same on nearly every element: what most have is
+  // said once for all of them, ahead of what each has otherwise, which is a
+  // page a sixteenth the size. A value some have none of is said by each, and
+  // so is a ::before's content, or one would stand where only ::after does
+  function shared() {
+    for (const [over, all] of drawnBy) {
+      const most = names.map((key, i) => {
+        const counts = new Map();
+        for (const { values } of all) counts.set(values[i], (counts.get(values[i]) ?? 0) + 1);
+        return key === "content" || counts.has("") ? null : [...counts].reduce((a, b) => (b[1] > a[1] ? b : a))[0];
+      });
+      const said = (values) => names.map((key, i) => (values[i] ? `${key}:${values[i]};` : "")).join("");
+      rules.push(`${over}{${said(most)}}`);
+      for (const { selector, values } of all) rules.push(`${selector}{${said(values.map((value, i) => (value === most[i] ? "" : value)))}}`);
     }
-    return said;
   }
   for (let i = 0; i < originals.length; i++) {
     const source = originals[i], copy = copies[i];
@@ -177,10 +189,10 @@ function copyOf(partsOf) {
     copy.removeAttribute("style");
     // Set on those there when the pictures were asked for, so not on one that came later
     if (source instanceof HTMLImageElement) copy.removeAttribute("loading");
-    const style = styleOf(source);
+    const values = styleOf(source), style = values.join("\n");
     if (!styles.has(style)) {
       styles.set(style, styles.size);
-      rules.push(`[data-vg-style="${styles.get(style)}"]{${style}}`);
+      ruled("[data-vg-style]", `[data-vg-style="${styles.get(style)}"]`, values);
     }
     copy.setAttribute("data-vg-style", String(styles.get(style)));
     if (source instanceof HTMLImageElement && source.currentSrc) copy.setAttribute("src", source.currentSrc);
@@ -195,9 +207,10 @@ function copyOf(partsOf) {
     for (const pseudo of ["::before", "::after"]) {
       if (["none", "normal"].includes(getComputedStyle(source, pseudo).content)) continue;
       copy.setAttribute("data-vg-pseudo", String(i));
-      rules.push(`[data-vg-pseudo="${i}"]${pseudo}{${styleOf(source, pseudo)}}`);
+      ruled(`[data-vg-pseudo]${pseudo}`, `[data-vg-pseudo="${i}"]${pseudo}`, styleOf(source, pseudo));
     }
   }
+  shared();
   function fonts(sheet) {
     try {
       for (const rule of sheet.cssRules) {
