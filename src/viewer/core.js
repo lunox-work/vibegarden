@@ -65,7 +65,13 @@ const smooth = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t
 function mulberry32(a) { return () => { a |= 0; a = (a + 0x6d2b79f5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
 function hash(str) { let h = 2166136261; for (let i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = Math.imul(h, 16777619); } return h >>> 0; }
 
-const GROW_MS = reduceMotion ? 0 : 1500;
+// How long the wood takes to grow. A tree this browser has grown before (a
+// later visit, another journey) grows quickly, its leaves and veins coming in
+// with its wood; only the first growth is slow (freshStart)
+const GROW_FULL_MS = reduceMotion ? 0 : 1500, GROW_QUICK_MS = reduceMotion ? 0 : 650;
+const GREW_KEY = "vibegarden:grew";
+let GROW_MS = GROW_FULL_MS, growQuick = false, lastFresh = null;
+const grewBefore = (() => { try { return localStorage.getItem(GREW_KEY) === "1"; } catch { return false; } })();
 // A page that opens from a link (#open=, #tree=) or from a refresh shows its
 // tree already grown: growing in is for a first visit. Until the person
 // first touches the page, a tree "starts" long ago (freshStart), so it
@@ -73,7 +79,15 @@ const GROW_MS = reduceMotion ? 0 : 1500;
 const ARRIVED_AT = performance.now();
 let arriving = (() => { try { return /^#(?:open|tree)=/.test(location.hash) || performance.getEntriesByType("navigation")[0]?.type === "reload"; } catch { return false; } })();
 for (const type of ["pointerdown", "keydown", "wheel"]) addEventListener(type, () => { arriving = false; app.removeAttribute("data-arriving"); app.removeAttribute("data-landing"); }, { capture: true, once: true });
-const freshStart = () => (arriving && performance.now() - ARRIVED_AT < 8000 ? -Infinity : performance.now());
+function freshStart() {
+  const now = performance.now();
+  if (arriving && now - ARRIVED_AT < 8000) return -Infinity;
+  growQuick = grewBefore || (lastFresh !== null && now - lastFresh > GROW_FULL_MS);
+  GROW_MS = growQuick ? GROW_QUICK_MS : GROW_FULL_MS;
+  lastFresh = now;
+  try { localStorage.setItem(GREW_KEY, "1"); } catch {}
+  return now;
+}
 // An opened page is the normal case and says nothing at rest
 const PAGE_TEXT = { observed: "", "source-only": "Pending", blocked: "Pending" };
 const plural = (n, one, many = one + "s") => `${n} ${n === 1 ? one : many}`;
@@ -103,6 +117,11 @@ function openingJourney() {
 let awaitsTree = !!graph.shell;
 const keepJourney = (name) => { try { localStorage.setItem(JOURNEY_KEY, name); } catch {} };
 let role = openingJourney(), selected = null, query = "";
+// The time machine (time.js): the date being looked at, null for Live; the
+// live graph held while it is, and which request is the latest
+let timeView = null, heldGraph = null, timeTurn = 0;
+// The page a link asked to open, when the tree holds back pages not yet known (model.js)
+let askedPath = null;
 let model = null;
 const cam = { x: 0, y: 0, k: 1 };
 let camAnim = null, userMovedCamera = false;

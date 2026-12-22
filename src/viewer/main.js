@@ -10,6 +10,9 @@ resize();
 void $("changesPanel").offsetWidth;
 app.removeAttribute("data-starting");
 setRole(role);
+// The bar's address (and its Live mark) are in place from the first frame,
+// not the search field it swaps for a moment later
+if (LIVE?.frame) updateSearchMode();
 setupTraffic();
 setupCompose();
 setupHistory();

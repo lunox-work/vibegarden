@@ -49,4 +49,5 @@ Where your app has a sign-in for development only (an address that signs in a te
 | `VIBEGARDEN_BORROW=0` | Never take a copy of your browser's own sign-in ([sign-in](sign-in.md#your-browsers-own-sign-in)) |
 | `VIBEGARDEN_SKETCH=0` | No demo logins ([sign-in](sign-in.md#a-demo-login)) |
 | `VIBEGARDEN_OLD_PACKAGES=0` | Never install an old version's own packages ([changes](changes.md#old-versions-packages)) |
+| `VIBEGARDEN_WARM_PICTURES=0` | Don't make past days ready in the background: one is made when you pick it ([changes](changes.md#the-app-on-a-past-day)) |
 | `VIBEGARDEN_PROMPTS=0` | Don't read Claude Code's prompts; the commits are still listed ([changes](changes.md#where-the-prompts-come-from)) |

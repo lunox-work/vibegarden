@@ -22,7 +22,7 @@ const liveFrame = { info: null, asking: null, at: 0, key: null, wrap: null, ifra
 // whenever it said no; an answer that changes redraws the open page
 function askFrame() {
   // Not while the app is down: there is nothing of it to show in a frame
-  if (!LIVE?.frame || appDown) return null;
+  if (!LIVE?.frame || appDown || timeView) return null;
   const recent = liveFrame.info?.port && performance.now() - liveFrame.at < FRAME_ASK_MS;
   if (!recent && !liveFrame.asking) {
     liveFrame.asking = fetch(LIVE.frame, { cache: "no-store" }).then((r) => (r.ok ? r.json() : null)).catch(() => null).then((info) => {
@@ -240,6 +240,8 @@ function showLiveParts(layer, node, map) {
 }
 // The Live marker in the address bar, while the frame shows
 function markLive() {
+  // Looking at a past day: its date stands where Live does (time.js)
+  if (timeView) return;
   const on = !!liveFrame.wrap?.isConnected && liveFrame.wrap.classList.contains("live-on");
   $("liveMark").hidden = !on;
   if (on) landArrival();

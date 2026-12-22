@@ -11,6 +11,7 @@ import { execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { cp, lstat, mkdir, open, readFile, readdir, rename, rm, stat, statfs, utimes, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
+import { shareNatives } from "./change-natives.mjs";
 import { digest } from "./change-store.mjs";
 import { onPath, packageManager, pinOf, throughNpx } from "./init.mjs";
 import { keptProcess } from "./kept-process.mjs";
@@ -275,8 +276,8 @@ const LOOSE = {
   berry: ["install", "--no-immutable"],
   bun: ["install", "--no-save", "--ignore-scripts"],
 };
-// The lockfile and package.json of one version don't agree
-const UNLIKE = /\bEUSAGE\b|package-lock\.json (?:or npm-shrinkwrap\.json )?are in sync|ERR_PNPM_OUTDATED_LOCKFILE|lockfile needs to be updated|YN0028|lockfile had changes/;
+// The lockfile and package.json of one version don't agree, or the lockfile itself is broken
+const UNLIKE = /\bEUSAGE\b|package-lock\.json (?:or npm-shrinkwrap\.json )?are in sync|ERR_PNPM_OUTDATED_LOCKFILE|ERR_PNPM_BROKEN_LOCKFILE|lockfile needs to be updated|YN0028|lockfile had changes/;
 // What a manager reads beside the two
 const BESIDE = [".npmrc", ".yarnrc", ".yarnrc.yml", ".yarn/releases", ".yarn/plugins", ".yarn/patches", "bunfig.toml", "pnpm-workspace.yaml", "patches"];
 
@@ -499,6 +500,8 @@ export function createPackages(out, { has = onPath, start = keptProcess, room = 
         try {
           set.loose = await install(set.dir, from, found, options);
           set.manager = found.manager;
+          // macOS checks each new program file as it is first loaded
+          if (process.platform === "darwin") await shareNatives(join(set.dir, "node_modules"), join(out, "natives")).catch(() => {});
           await writeFile(mark, JSON.stringify({ loose: set.loose, manager: found.manager }), { mode: 0o600 });
         } catch (error) {
           await rm(set.dir, { recursive: true, force: true }).catch(() => {});

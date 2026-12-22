@@ -57,7 +57,7 @@ import { resolveParts } from "../elements.mjs";
 
 export const BASE = "/vibegarden";
 export const PREVIEW_NOTICE = "Anyone with this preview link can see this garden.";
-const MEDIA = /^media\/(shots\/[\w.-]+)$/;
+const MEDIA = /^media\/((?:time\/[0-9a-f]{7,64}\/)?shots\/[\w.-]+)$/;
 const TYPES = { ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp", ".gif": "image/gif", ".ico": "image/x-icon", ".svg": "image/svg+xml" };
 // A picture's parts, beside it (partsFileOf in src/pictures.mjs): fetched
 // when a page's Edit page opens, never carried by a snapshot
@@ -143,7 +143,7 @@ export function createHost({
   const followSignins = out && !preview ? followSaved(signins, { busy: () => !!garden.picturing }) : null;
   // and the way that last opened each user's pages, tried first next time
   const ways = out && !preview ? lastWays(join(out, LAST_WAYS)) : NO_LAST_WAYS;
-  garden ??= createGarden({ repo, app, out, appUrl, timings: tooling, signinLog: signins, lastWays: ways, ...(preview ? { launch, sketches: process.env.VIBEGARDEN_SKETCH !== "0" && "browser", prompts: false, logic: false } : {}) });
+  garden ??= createGarden({ repo, app, out, appUrl, timings: tooling, signinLog: signins, lastWays: ways, ...(preview ? { launch, sketches: process.env.VIBEGARDEN_SKETCH !== "0" && "browser", prompts: false, logic: false, daysAhead: false } : {}) });
   // What the work after the tree does, for the Dev panel (work-log.mjs)
   const logs = tooling ? { visual: createWorkLog(), logic: createWorkLog() } : { visual: NO_LOG, logic: NO_LOG };
   if (followSignins) garden.subscribe((s) => followSignins(s.graph, garden.pictures ?? new Map()));
@@ -305,7 +305,8 @@ export function createHost({
     if (closed || key !== prefetch.seen || !h?.changes || !garden.graph) return;
     const roles = journeysAhead(garden.graph);
     try { await visual.prefetch?.({ graph: garden.graph, changes: daysOf(h).changes, role: "guest", roles, full: !!h.full }); } catch { return; }
-    if (key === prefetch.seen) prefetch.ended = true;
+    // Then the past days, which would have run beside them (the time machine)
+    if (key === prefetch.seen) { prefetch.ended = true; garden.readDaysAhead?.(); }
   }
   function prefetchDue() {
     if (!visual || closed) return;
@@ -493,6 +494,7 @@ export function createHost({
     if (logic && rest === "/logic") return method === "POST" ? { type: "logic" } : { type: "not-allowed" };
     if (garden.pageHistories && rest === "/history") return method === "GET" ? { type: "history" } : { type: "not-allowed" };
     if (garden.changesPage && rest === "/changes") return method === "GET" ? { type: "changes" } : { type: "not-allowed" };
+    if (garden.treeAt && rest === "/time") return method === "GET" ? { type: "time" } : { type: "not-allowed" };
     if (visual && rest === "/visual") return method === "POST" ? { type: "visual" } : { type: "not-allowed" };
     if (rest === "/parts" && frames) return method === "POST" ? { type: "parts" } : { type: "not-allowed" };
     const mendAction = mend && /^\/mend\/(signin|demo|retry|cancel)$/.exec(rest)?.[1];
@@ -538,7 +540,7 @@ export function createHost({
     return shell;
   }
   const page = async () => renderHtml(await pageGraph(), {
-    traffic, live: { events: `${BASE}/events`, media: `${BASE}/media/`, ...appSaid(), ...(preview ? { preview: true } : {}), ...(garden.pageHistories ? { history: `${BASE}/history` } : {}), ...(garden.changes ? { changes: garden.changes } : {}), ...(garden.changesPage ? { changesUrl: `${BASE}/changes` } : {}), ...(logic ? { logic: { url: `${BASE}/logic`, ...(logicEnabled() ? { token: logic.token } : {}) } } : {}), ...(visual ? { visual: { url: `${BASE}/visual`, token: visual.token, comparisons: comparisons() } } : {}), ...(frames ? { frame: `${BASE}/frame`, parts: `${BASE}/parts` } : {}), ...(agents ? { agents: { url: `${BASE}/agent`, token: agents.token } } : {}), ...(mend ? { mend: { url: `${BASE}/mend/`, token: mend.token, header: MEND_HEADER } } : {}), ...(take ? { take: { url: `${BASE}/signin/`, token: take.token, header: TAKE_HEADER, appPort: await appPort() } } : {}), ...(dev ? { dev: dev.id } : {}), ...(devTools ? { devTools: { url: `${BASE}/dev/`, token: devTools.token, header: DEV_HEADER } } : {}) },
+    traffic, live: { events: `${BASE}/events`, media: `${BASE}/media/`, ...appSaid(), ...(preview ? { preview: true } : {}), ...(garden.pageHistories ? { history: `${BASE}/history` } : {}), ...(garden.changes ? { changes: garden.changes } : {}), ...(garden.changesPage ? { changesUrl: `${BASE}/changes` } : {}), ...(garden.treeAt ? { timeUrl: `${BASE}/time` } : {}), ...(logic ? { logic: { url: `${BASE}/logic`, ...(logicEnabled() ? { token: logic.token } : {}) } } : {}), ...(visual ? { visual: { url: `${BASE}/visual`, token: visual.token, comparisons: comparisons() } } : {}), ...(frames ? { frame: `${BASE}/frame`, parts: `${BASE}/parts` } : {}), ...(agents ? { agents: { url: `${BASE}/agent`, token: agents.token } } : {}), ...(mend ? { mend: { url: `${BASE}/mend/`, token: mend.token, header: MEND_HEADER } } : {}), ...(take ? { take: { url: `${BASE}/signin/`, token: take.token, header: TAKE_HEADER, appPort: await appPort() } } : {}), ...(dev ? { dev: dev.id } : {}), ...(devTools ? { devTools: { url: `${BASE}/dev/`, token: devTools.token, header: DEV_HEADER } } : {}) },
   });
   // Answers at once, even while the garden is still growing
   // While a sign-in is wanted, where the bubble hands this browser's over:
@@ -602,6 +604,13 @@ export function createHost({
     return page ? { status: 200, body: JSON.stringify(page) } : { status: 404, body: "{}" };
   }
 
+  // The app as one commit had it (garden.treeAt): its graph with no pictures,
+  // or 404 for a commit this repository doesn't have
+  async function timeBody(url) {
+    const graph = await garden.treeAt(url.searchParams.get("at"), { before: url.searchParams.has("before"), stored: url.searchParams.has("stored") });
+    return graph ? { status: 200, body: JSON.stringify(graph) } : { status: 404, body: "{}" };
+  }
+
   // Node's http: Vite's dev server, the proxy. Returns false when the path
   // isn't Vibegarden's, so the request goes on to the app
   function handleNode(req, res) {
@@ -635,6 +644,10 @@ export function createHost({
     if (decision.type === "changes") {
       try { const { status, body } = changesBody(url); send(status, "application/json; charset=utf-8", body); }
       catch { send(500, "application/json; charset=utf-8", "{}"); }
+      return true;
+    }
+    if (decision.type === "time") {
+      timeBody(url).then(({ status, body }) => send(status, "application/json; charset=utf-8", body), () => send(500, "application/json; charset=utf-8", "{}"));
       return true;
     }
     if (decision.type === "dev") {
@@ -736,6 +749,10 @@ export function createHost({
     if (decision.type === "history") {
       const body = await historyBody(url).catch(() => null);
       return new Response(head ? null : body ?? "{}", { status: body ? 200 : 500, headers: headers("application/json; charset=utf-8") });
+    }
+    if (decision.type === "time") {
+      const answer = await timeBody(url).catch(() => ({ status: 500, body: "{}" }));
+      return new Response(head ? null : answer.body, { status: answer.status, headers: headers("application/json; charset=utf-8") });
     }
     if (decision.type === "changes") {
       let answer;

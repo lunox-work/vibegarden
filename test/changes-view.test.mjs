@@ -160,7 +160,8 @@ test("the history of changes: every prompt and change under its day, each with a
   assert.equal(await page.locator("#changesList > li").first().locator(".change-on").count(), 1);
   // A prompt: the person's words, then who answered and the pages it changed
   const yearly = row("Show yearly prices");
-  assert.equal(await yearly.locator(".change-from").innerText(), "Claude Code");
+  // (its name alone: just after midnight this is the day's first change, and says the day too)
+  assert.equal(await yearly.locator(".change-from b").innerText(), "Claude Code");
   assert.equal(await yearly.locator(".maker svg").count(), 1);
   assert.deepEqual(await chips("Show yearly prices"), ["Pricing"]);
   assert.equal(await yearly.locator(".change-time").innerText(), "3 min ago");

@@ -37,7 +37,8 @@ function renderHeadline() {
   const add = (...nodes) => { if (line.firstChild) line.append(el("span", "sep", " · ")); line.append(...nodes); };
   // A live garden still growing says what it is doing first
   if (liveNotice) add(noticeNode(liveNotice));
-  if (liveStage) add(el("span", "n growing", laneSetup() ?? liveStage));
+  if (timeView) { if (graph.taking) add(el("span", "n growing", "Opening this version…")); else if (graph.whyNot) add(el("span", "n notice", graph.whyNot)); }
+  else if (liveStage) add(el("span", "n growing", laneSetup() ?? liveStage));
   if (graph.source?.guessed) add(el("span", "n guessed", "Pages guessed from paths in the code"));
   // The scan ended before the app's last file (src/routes/files.mjs)
   if (graph.source?.fileLimit) add(el("span", "n guessed", `Stopped at ${graph.source.fileLimit.toLocaleString("en-US")} files, so pages may be missing`));

@@ -57,6 +57,7 @@ const PARTS = [
   "latest.js", // the last change, as a message under the Changes button while the list is closed
   "headline.js", // the footer line
   "live.js", // a live page: snapshots from the event stream, applyGraph
+  "time.js", // the time machine: a day in Changes puts the garden at the end of that day
   "dev.js", // working on Vibegarden (VIBEGARDEN_DEVTOOLS=1): timings and resets
   "input.js", // pointer, wheel, buttons and keys
   "main.js", // start
@@ -73,6 +74,8 @@ function sharedScript() {
 
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 const asset = (name) => readFileSync(new URL(`./viewer/${name}`, import.meta.url), "utf8");
+// Vibegarden's own tab icon: a drawing, with a small picture for browsers that take no drawing
+const tabIcon = () => `<link rel="icon" href="data:image/png;base64,${readFileSync(new URL("./viewer/favicon.png", import.meta.url)).toString("base64")}" sizes="32x32" type="image/png"><link rel="icon" href="data:image/svg+xml,${encodeURIComponent(asset("favicon.svg").trim())}" sizes="any" type="image/svg+xml">`;
 // An inline script must never close its own tag
 const inline = (code) => code.replace(/<\/(script)/gi, "<\\/$1");
 
@@ -89,6 +92,7 @@ function viewerScript(testHooks, live, traffic) {
 export function renderHtml(graph, { testHooks = false, live = null, traffic = null } = {}) {
   const slots = {
     name: esc(graph.title ?? graph.name),
+    icon: tabIcon(),
     base: live?.media ? `<base href="${esc(live.media)}">` : "",
     style: fontCss() + asset("viewer.css"),
     data: JSON.stringify(graph).replace(/</g, "\\u003c"),

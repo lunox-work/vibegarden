@@ -161,6 +161,8 @@ function receive(snapshot) {
   // and the agent keep working on this page without a reload
   for (const [name, token] of Object.entries(snapshot.tokens ?? {})) if (LIVE?.[name] && typeof token === "string") LIVE[name].token = token;
   devReceive(snapshot);
+  // Looking at a past date: the live graph waits to be drawn on the way back (time.js)
+  if (timeView && snapshot.graph) { heldGraph = snapshot.graph; snapshot = { ...snapshot, graph: undefined }; }
   // The app's changes, before a graph of the same message is drawn beside them
   if (snapshot.changes) changesReceive(snapshot.changes, !!(snapshot.graph ?? graph)?.shell);
   else changesNudge();
@@ -180,7 +182,7 @@ function receive(snapshot) {
   // The pass is over: the pages no link leads to grow as saplings, held
   // back while it ran (saplingNow in model.js)
   // (not after a reset: the graph here is the one that went)
-  else if (passing && !liveTaking && !devWantsGraph()) applyGraph(graph);
+  else if (passing && !liveTaking && !devWantsGraph() && !timeView) applyGraph(graph);
   // (and the tape, which stays quiet only while the garden is at work)
   else if (stageChanged) { renderHeadline(); if (graph) renderTapes(); }
   if (Object.hasOwn(snapshot, "traffic") && JSON.stringify(snapshot.traffic) !== JSON.stringify(trafficData)) setTraffic(snapshot.traffic);

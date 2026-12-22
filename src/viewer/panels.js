@@ -33,7 +33,7 @@ function measureFree() {
     // The shell (viewer.css): the tree's pane, under the top bar and right
     // of the column, inside its gutter
     const css = getComputedStyle(app), bar = parseFloat(css.getPropertyValue("--bar")), gut = parseFloat(css.getPropertyValue("--gut"));
-    free = { x0: changesWanted() ? $("changesPanel").offsetWidth : gut, x1: AW - gut, y0: bar + 8, y1: AH - gut - (BUILDER === "lovable" ? ROOM_FLOOR : 0) };
+    free = { x0: changesWanted() ? $("changesPanel").offsetWidth : gut, x1: AW - gut, y0: bar + 8, y1: AH - gut - (BUILDER === "lovable" ? ROOM_FLOOR : 0) - (app.hasAttribute("data-time-slider") ? 78 : 0) };
     // and right of the tip that makes room in a builder's preview (room.js)
     const tip = $("roomTip");
     if (!tip.hidden && tip.dataset.state === "ask" && mode === "tree") free.x0 = Math.max(free.x0, tip.offsetLeft + tip.offsetWidth + 12);
@@ -51,8 +51,11 @@ function placeTreeDock() {
   const k = Math.min((W - 12) / width, (H - 12) / height, 2.2);
   const bw = back.offsetWidth, bh = back.offsetHeight;
   const scale = Math.min((bw - 4) / (width * k), (bh - 4) / (height * k));
-  const x = replayPanel.offsetLeft + back.offsetLeft + (bw - W * scale) / 2;
-  const y = replayPanel.offsetTop + back.offsetTop + (bh - H * scale) / 2;
+  // The button's place in the panel, through whatever it sits in
+  let ox = 0, oy = 0;
+  for (let e = back; e && e !== replayPanel; e = e.offsetParent) { ox += e.offsetLeft; oy += e.offsetTop; }
+  const x = replayPanel.offsetLeft + ox + (bw - W * scale) / 2;
+  const y = replayPanel.offsetTop + oy + (bh - H * scale) / 2;
   const clipX = Math.max(0, (W - bw / scale) / 2), clipY = Math.max(0, (H - bh / scale) / 2);
   stage.style.setProperty("--tree-dock", `translate(${x}px,${y}px) scale(${scale})`);
   stage.style.setProperty("--tree-crop", `inset(${clipY}px ${clipX}px)`);
