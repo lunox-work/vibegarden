@@ -156,16 +156,16 @@ function foldedOf({ graph, head }) {
   return folded;
 }
 
-// What git said last of one commit's line: the same commit reads the same, and
-// a rebuild after a prompt, with no commit since, asks nothing again
+// What git said last of one commit's line: the same commit over the same
+// history (a shallow clone can be deepened) reads the same, and a rebuild
+// after a prompt, with no commit since, doesn't ask again
 const logs = new Map();
-async function lineLog(dir, count) {
-  const head = (await exec("git", [...GIT, "-C", dir, "rev-parse", "HEAD"])).stdout.trim();
-  const key = `${dir}\0${count}`, kept = logs.get(key);
-  if (kept?.head === head) return kept.stdout;
+async function lineLog(dir, count, { graph, head }) {
+  const key = `${dir}\0${count}`, of = `${head} ${graph.size}`, kept = logs.get(key);
+  if (kept?.of === of) return kept.stdout;
   const { stdout } = await exec("git", [...GIT, "-C", dir, "log", "--first-parent", "--diff-merges=first-parent", "--relative", "--numstat", "--no-renames",
-    `-n${count}`, "--format=%x1e%H%x1f%P%x1f%ct%x1f%an%x1f%ae%x1f%B%x1d", head], { maxBuffer: 256 * 1024 * 1024 });
-  logs.set(key, { head, stdout });
+    `-n${count}`, "--format=%x1e%H%x1f%P%x1f%ct%x1f%an%x1f%ae%x1f%B%x1d", head ?? "HEAD"], { maxBuffer: 256 * 1024 * 1024 });
+  logs.set(key, { of, stdout });
   return stdout;
 }
 
@@ -175,7 +175,8 @@ async function lineLog(dir, count) {
 // steps counted, whether they touch the app or not
 async function stepsOf(dir, limit) {
   // One more than asked for, to know whether there are more
-  const [stdout, dag] = await Promise.all([lineLog(dir, limit + 1), graphOf(dir)]);
+  const dag = await graphOf(dir);
+  const stdout = await lineLog(dir, limit + 1, dag);
   const records = stdout.split("\x1e").filter((record) => record.includes("\x1d"));
   const more = records.length > limit;
   const steps = [];
