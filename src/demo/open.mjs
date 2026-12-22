@@ -8,7 +8,26 @@ import { standInWrap } from "../stand-in-wrap.mjs";
 import { bossLike, bossOf, demoWho, roleValues } from "./account.mjs";
 import { answerDemo } from "./answer.mjs";
 
+// Whether a list of the app's can be given sample rows (supabase.mjs): its
+// tables are declared
+const listable = (demo) => !!demo?.uses?.supabase && [...(demo.shapes?.tables?.values() ?? [])].some((t) => Object.keys(t.columns ?? {}).length);
+// The same way with the lists empty
+export const withoutSamples = (way) => ({ samples: "answers", "samples inside": "inside" })[way] ?? way;
+// The ways that opened a user's pages, best first: { way, good } each, by
+// how many of the pages it was asked about. One with sample rows that opened
+// any goes before those without: a page that breaks on a row falls through
+// to its lists empty by itself, and the others keep theirs
+export const orderOf = (tally, all) => {
+  const rows = (x) => Number(!!x.way.samples && x.good >= 1);
+  return tally.filter((x) => x.good).sort((a, b) => rows(b) - rows(a) || b.good - a.good || all.indexOf(a.way) - all.indexOf(b.way)).map((x) => x.way);
+};
+// Last time's way (src/signin-ways.mjs), unless it is one with the lists
+// empty that sample rows may now do better than: that is looked for again
+export const rememberedOf = (name, all) => (name && all.some((w) => w.samples && w.name !== name && withoutSamples(w.name) === name) ? null : name);
 // The ways a demo login is tried, in their order (the spec's ladder).
+// samples: a list that would be empty has a few made-up rows, first, so a
+// page that breaks on one is opened with its lists empty by the ways after;
+// not where the app's server draws the pages, and asks for the lists itself
 // server: the app's own dev server answers as this user too, for what it
 // checks itself (demo.server, src/stand-in-plan.mjs): early where it draws
 // the pages, else once the browser's answers have been tried
@@ -16,8 +35,9 @@ export function waysOf(demo) {
   const hook = !!demo?.standIn;
   // In a copy of the app (copy.mjs) the server decides: its answers hold
   if (demo?.inCopy) return [{ name: "answers" }, { name: "inside", inside: true }];
+  const samples = demo?.server?.draws || !(demo?.samples ?? listable(demo)) ? [] : [{ name: "samples", samples: true }, { name: "samples inside", samples: true, inside: true }];
   const server = demo?.server ? [{ name: "server", server: true }] : [], early = !!demo?.server?.draws;
-  return [{ name: "answers" }, ...(early ? server : []), { name: "inside", inside: true }, ...(hook ? [{ name: "hook", hook }] : []), { name: "soft", soft: true }, { name: "declared", inside: true, declared: true }, ...(early ? [] : server), { name: "fuller", inside: true, hook, fuller: true, soft: true }];
+  return [...samples, { name: "answers" }, ...(early ? server : []), { name: "inside", inside: true }, ...(hook ? [{ name: "hook", hook }] : []), { name: "soft", soft: true }, { name: "declared", inside: true, declared: true }, ...(early ? [] : server), { name: "fuller", inside: true, hook, fuller: true, soft: true }];
 }
 
 // What the code says of the app (readDemo), with who each journey is as the
@@ -31,9 +51,9 @@ export function withServer(demo, plan) {
 
 // Puts a journey's demo login into a context, in one way. Returns what to
 // close() once its pages are done
-export async function openDemo(context, demo, role, way, { baseUrl, journeys, settings = {}, onDrop = () => {} }) {
+export async function openDemo(context, demo, role, way, { baseUrl, journeys, settings = {}, onDrop = () => {}, onSample = () => {} }) {
   if (way.server) await askServer(context, demo, role, { baseUrl, journeys });
-  const answering = await answerDemo(context, demo, role, { baseUrl, journeys, settings, onDrop, harmless: way.server && demo.server.undone ? (request) => serverFunction(request, baseUrl) : null, fuller: !!way.fuller, declared: !!way.declared, soft: !!way.soft });
+  const answering = await answerDemo(context, demo, role, { baseUrl, journeys, settings, onDrop, harmless: way.server && demo.server.undone ? (request) => serverFunction(request, baseUrl) : null, fuller: !!way.fuller, declared: !!way.declared, soft: !!way.soft, samples: !!way.samples, onSample });
   // The hook's file, at any stamp Vite adds (?t=, ?v=), is answered by the
   // stand-in; the stand-in's own import of it isn't
   if (way.hook && demo.standIn) await context.route((url) => url.pathname === demo.standIn.url && !url.search.includes("vibegarden-real"), async (route) => {

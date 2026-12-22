@@ -160,6 +160,10 @@ function likeVisitor(graph, role) {
   const user = (graph?.roles ?? []).find((r) => r.name === who) ?? (graph?.roles ?? []).find((r) => r.name === role);
   return (user?.signin === "none" || user?.signin === "out" || user?.signin === "visitor") && user?.demo?.state !== "ready";
 }
+// The journeys that open pages as their own user now, not as a visitor does:
+// one that joins them has pages compared only as Visitor so far, so the host
+// asks for the comparisons again (prefetchDue in src/host/core.mjs)
+export const journeysIn = (graph) => journeysAhead(graph).filter((role) => role !== "guest" && !likeVisitor(graph, role));
 // The side of a page that isn't in that version, by what the change did to it
 const ABSENT = { new: { reason: "Didn’t exist yet", absent: true }, gone: { reason: "No longer a page", absent: true } };
 // The clock a change's pages are opened with: the first of its month. One for

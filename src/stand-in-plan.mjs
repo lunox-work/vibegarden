@@ -27,6 +27,20 @@ const OTHERS = [["mongodb", "MongoDB"], ["mongoose", "MongoDB"], ["mysql2", "MyS
 const PRISMA_ADAPTERS = /^@prisma\/adapter-/;
 const DRAWS = new Set(["next", "@sveltejs/kit", "@tanstack/react-start", "@tanstack/solid-start", "@react-router/dev", "@remix-run/dev", "nuxt", "astro"]);
 
+// Whether an app's pages are drawn in the browser alone: a Vite app with no
+// framework whose own server draws them, or checks who is signed in as it
+// does. A page's own request carries the made-up cookies (forward in
+// src/demo/answer.mjs takes them off its requests for data alone), so a
+// server that draws the page could pass them on to its backend, or draw it
+// over its data; one that sends the same file to everyone does neither. The
+// only apps a builder's preview takes a demo login for (sketches: "browser"
+// in src/garden.mjs). Not known is no
+const ALSO_DRAWS = ["@tanstack/start", "@solidjs/start", "@analogjs/platform", "@builder.io/qwik-city", "@qwik.dev/router", "vike", "vite-plugin-ssr", "vinxi", "waku", "@redwoodjs/vite", "rwsdk"];
+export function browserDrawn(pkg) {
+  const deps = Object.keys({ ...pkg?.dependencies, ...pkg?.devDependencies });
+  return deps.includes("vite") && !deps.some((d) => DRAWS.has(d) || ALSO_DRAWS.includes(d));
+}
+
 export const NOT_INSIDE = "Vibegarden isn't part of the app's dev server, so what that checks can't be answered";
 
 export async function planStandIn({ scan, state = null, read = readOwn }) {
@@ -54,7 +68,8 @@ export async function planStandIn({ scan, state = null, read = readOwn }) {
   if (!why && !library && !functions.length) why = "how the app's server knows who is signed in wasn't found in its code";
   const server = why ? null : state;
   const how = functions.length ? `the app's own ${functions.map((k) => k.split("#")[1]).slice(0, 2).join(" and ")}` : library?.[1] ?? null;
-  const by = createHash("sha1").update(JSON.stringify([!!server, functions, people, library?.[0]])).digest("hex").slice(0, 10);
   const draws = deps.some((d) => DRAWS.has(d));
+  // samples: such a page made before lists had sample rows is made again
+  const by = createHash("sha1").update(JSON.stringify([!!server, functions, people, library?.[0], ...(!draws && library?.[1] === "Supabase" ? ["samples"] : [])])).digest("hex").slice(0, 10);
   return { server, own, people, undone: !!server && !others.length, draws, databases, by, how, why, inside: !state && draws && deps.some((d) => d === "next" || d === "vite") };
 }

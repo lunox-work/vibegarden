@@ -30,7 +30,7 @@ function nextStep(node) {
   if (node.status !== "observed" && needsSignin(r)) return SIGNIN_NEXT(signinName(r));
   // No page asks a sign-in of this user yet: Visitor's page is the one to see
   if (node.status !== "observed" && r.signin === "visitor") return FILL_WORDS.likeVisitorNext;
-  if (node.status !== "observed" && r.signin === "demo") return node.path.includes(":") && !node.reason ? "No page the demo login opened links here yet." : `Sign in as ${journeyUser(r)} to see it: the demo login couldn’t open it.`;
+  if (node.status !== "observed" && r.signin === "demo") return node.path.includes(":") && !node.reason ? "No page the demo login opened links here yet." : LIVE?.preview ? WALL_WORDS.previewDemo : `Sign in as ${journeyUser(r)} to see it: the demo login couldn’t open it.`;
   // Sent to another page: the Note says where
   if (node.status === "blocked" && node.reason && node.reason !== "Sign-in gate") return null;
   if (node.status === "source-only") {

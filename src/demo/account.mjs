@@ -344,8 +344,37 @@ export function demoRow(table, asked, shapes, given = {}) {
   // What the code reads off such a record and no column gives it
   if (!Object.keys(columns).length) Object.assign(row, { id: demoId(thing(table)), ...row, ...filledIn(table, row, who, shapes) });
   else for (const name of Object.keys(columns)) if (columns[name].t === "json" && row[name] && !Object.keys(row[name]).length) row[name] = filledIn(name, row[name], who, shapes);
+  return askedOf(row, columns, given);
+}
+// The row with the values it was asked for by, as the column keeps them
+function askedOf(row, columns, given) {
   for (const [name, value] of Object.entries(given)) row[name] = columns[name]?.t === "number" ? Number(value) : columns[name]?.t === "boolean" ? value === "true" || value === true : value;
   return row;
+}
+
+// ---- Sample rows ----
+// The nth (from 0) of a few rows of a table, for a list that would be empty:
+// demoRow's, told apart from the others. The same code gives the same rows.
+// Only for a table the code declares: nothing is guessed of one it doesn't
+const MONEY = /price|amount|total|cost|revenue|budget|cents|salary|fee|sum/, SAMPLE_DAY = 86_400_000;
+export function sampleRow(table, n, who, shapes, given = {}) {
+  const columns = columnsOf(table, shapes), row = demoRow(table, who, shapes), what = thing(table).replace(/_/g, " ");
+  const vary = (name, type, value) => {
+    const key = snake(name);
+    if (value === null || value === undefined) return value;
+    if (key === "id") return typeof value === "number" ? n + 1 : n ? demoId(`${what} ${n + 1}`) : value;
+    if (/(?:^|_)id$/.test(key) || isRole(name, shapes, type.values)) return value;
+    // Each of the states the app has, the one in good standing first
+    if (type.values?.length) { const all = [value, ...type.values.filter((v) => v !== value)]; return all[n % all.length]; }
+    if (typeof value === "string" && value.startsWith(PAST.slice(0, 10))) { const at = new Date(Date.parse(PAST) - n * SAMPLE_DAY).toISOString(); return value.length === 10 ? at.slice(0, 10) : at; }
+    if (value === 0) return MONEY.test(key) ? (n + 1) * 10 : n + 1;
+    if (value === DEMO_EMAIL && n) return DEMO_EMAIL.replace("@", `${n + 1}@`);
+    if (value === DEMO_NAME && /^(?:full|first|given|display|user|customer|client|author|contact|owner|member)_?name$/.test(key)) return n ? `${DEMO_NAME} ${n + 1}` : value;
+    if (value === DEMO_NAME || (value === "Example" && /^(?:title|label|subject|heading|name)$/.test(key))) return `Sample ${what} ${n + 1}`;
+    return value === "Example" ? `Example ${n + 1}` : value;
+  };
+  for (const [name, type] of Object.entries(columns)) row[name] = vary(name, type, row[name]);
+  return askedOf(row, columns, given);
 }
 // Names of types and tables that hold the signed-in person, the likeliest first
 const PEOPLE = ["AuthUser", "CurrentUser", "SessionUser", "User", "SelectUser", "UserProfile", "Profile", "Account", "Me", "Member", "Customer"];

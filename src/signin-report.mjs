@@ -193,7 +193,7 @@ export function followSaved(log, { busy = () => false } = {}) {
 // A demo login with no page to try it on (role.demo "none")
 export const NOTHING_TO_TRY = "nothing to try it on";
 // The ways a demo login opens a page (waysOf in src/demo/open.mjs), said
-const OPENED_BY = { answers: "answering what the page asks", server: "the app's own server answering for them", inside: "moving on from Home", hook: "its sign-in hook answered", soft: "filling in what was missing", declared: "only what its types declare", fuller: "filling in everything", copy: "a private copy of the app" };
+const OPENED_BY = { samples: "answering what the page asks, with sample rows", "samples inside": "moving on from Home, with sample rows", answers: "answering what the page asks", server: "the app's own server answering for them", inside: "moving on from Home", hook: "its sign-in hook answered", soft: "filling in what was missing", declared: "only what its types declare", fuller: "filling in everything", copy: "a private copy of the app" };
 const openedBy = (opened) => {
   const by = new Map();
   for (const p of opened) { const way = p.copy ? "copy" : p.way; if (way) by.set(way, (by.get(way) ?? 0) + 1); }
@@ -245,7 +245,7 @@ export function signinReport({ graph, pictures = new Map(), log = null, plan = n
     }
     if (usable[who] === false) user.tried.push({ who, way: "saved", n: 1, at: null, end: null, state: "no", outcome: "can't be used in the live frame", why: "it is kept in IndexedDB alone" });
     const kept = role.borrowed ? WAYS.browser : role.dev ? WAYS.dev : WAYS.saved;
-    const ready = demo?.state === "ready", as = `${article(name)}, made up, ${demo?.appData ? "over the data the app is running on" : "with none of anyone's data"}`;
+    const ready = demo?.state === "ready", as = `${article(name)}, made up, ${demo?.appData ? "over the data the app is running on" : demo?.samples ? "with sample data and none of anyone's" : "with none of anyone's data"}`;
     user.state = got ? "in" : ready ? "demo" : "no";
     user.how = got ? kept : used ? "demo login" : ready ? "demo login, offered" : role.signin === "out" ? `${kept}, no longer gets in` : "nothing got in";
     const asked = demo?.state === "copy" ? "Sign in, or Make a demo login, which runs a private copy of the app" : demo?.state === "making" || demo?.state === "trying" ? "Sign in, while a demo login is being made" : "Only Sign in, until someone does";

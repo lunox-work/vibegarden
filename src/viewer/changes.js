@@ -109,8 +109,9 @@ function changesWanted() {
   let kept = changesChoice;
   try { kept = localStorage.getItem(CHANGES_KEY) ?? kept; } catch {}
   // Past a phone the list is the shell's left column: there until it is
-  // folded away from the bar (shell.js)
-  return kept ? kept === "open" : !narrow();
+  // folded away from the bar (shell.js). In a builder's preview it waits
+  // folded while the preview is narrow, beside the builder's chat (room.js)
+  return kept ? kept === "open" : PREVIEW ? roomy() : !narrow();
 }
 function chooseChanges(on) {
   changesChoice = on ? "open" : "closed";

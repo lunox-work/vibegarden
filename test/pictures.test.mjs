@@ -16,6 +16,7 @@ import { addView, pageIn, pageNodes } from "../src/pages.mjs";
 import { oldShape } from "./fixtures/old-shape.mjs";
 import { saveBorrowed, savedRoles } from "../src/signin.mjs";
 import { createSigninLog } from "../src/signin-report.mjs";
+import { browserDrawn } from "../src/stand-in-plan.mjs";
 import { ERROR_PAGE, PICTURES_FILE, PICTURES_STAGE, applyPictures, borrowAim, brokenOf, dropShots, keyless, noAnswer, pictureKey, readPictures, sketchKey, takePictures, wantedPictures, wantedSketches, withParts } from "../src/pictures.mjs";
 
 const at = (s) => new Date(Date.UTC(2026, 11, 10, 12, 0, s)).toISOString();
@@ -1406,6 +1407,37 @@ test("in a real browser: a sketch answers the app's sign-in hook in its own cont
   assert.ok(app.hits.includes("/src/hooks/useAuth.js?vibegarden-real"), "the stand-in passes on the real module's other exports");
 });
 
+test("in a real browser: a list has sample rows and says so, a page that breaks on one has none, and each keeps the picture of the way that opened it", { timeout: 120000 }, async (t) => {
+  const main = `const at = location.pathname, root = document.getElementById("root");
+if (!localStorage.getItem("sb-app-auth-token")) location.replace("/login");
+else if (at === "/account") root.innerHTML = "<h1>Your account</h1><p>All you have here, in one place</p>";
+else {
+  const rows = await (await fetch("/rest/v1" + at + "?select=*")).json();
+  root.innerHTML = "<h1>" + at.slice(1) + "</h1>" + (rows.map((r) => "<p>" + (at === "/reports" ? r.title.split(": ")[1].trim() : r.title) + "</p>").join("") || "<p>Nothing here yet</p>");
+}`;
+  const server = createServer((req, res) => {
+    const path = new URL(req.url, "http://x").pathname, [type, body] = path.startsWith("/rest/") ? ["application/json", "[]"] : path === "/main.js" ? ["text/javascript", main]
+      : ["text/html", path === "/login" ? '<!doctype html><h1>Sign in</h1><input type="email"><input type="password">' : '<!doctype html><title>t</title><div id="root"></div><script type="module" src="/main.js"></script>'];
+    res.writeHead(200, { "content-type": type }); res.end(body);
+  });
+  t.after(() => server.close());
+  await new Promise((done) => server.listen(0, "127.0.0.1", done));
+  const url = `http://127.0.0.1:${server.address().port}`, out = await mkdtemp(join(tmpdir(), "vibegarden-pictures-out-")), repo = join(out, "app");
+  t.after(() => rm(out, { recursive: true, force: true }));
+  await mkdir(join(repo, "supabase/migrations"), { recursive: true });
+  await mkdir(join(repo, "src"));
+  await writeFile(join(repo, "package.json"), JSON.stringify({ dependencies: { "@supabase/supabase-js": "2" }, devDependencies: { vite: "6" } }));
+  await writeFile(join(repo, "src/client.ts"), `import { createClient } from "@supabase/supabase-js";\nexport const supabase = createClient("${url}", "anon");\n`);
+  await writeFile(join(repo, "supabase/migrations/1.sql"), "create table public.orders (id uuid primary key, title text not null);\ncreate table public.reports (id uuid primary key, title text not null);\n");
+  const files = await walk(repo), demo = await readDemo(appContext(repo, files), files.filter((f) => /\.ts$/.test(f)));
+  const paths = ["/account", "/orders", "/reports"], got = await takePictures({ baseUrl: url, out, demo, journeys: ["guest", "member"], routes: paths.map((path) => ({ path })), targets: paths.map((path) => ({ role: "member", path, url: path, sketch: true, kept: true })) });
+  const by = Object.fromEntries(got.map((e) => [e.path, e])), shown = async (path) => readFile(join(out, by[path].parts.desktop), "utf8");
+  assert.deepEqual(paths.map((p) => [by[p].way, by[p].samples ?? false]), [["samples", false], ["samples", true], ["answers", false]]);
+  assert.match(await shown("/orders"), /Sample order 3/, "not the picture a later way took");
+  assert.match(await shown("/reports"), /Nothing here yet/);
+  assert.equal((await readdir(join(out, "shots"))).filter((f) => f.endsWith(".jpg")).length, 3, "and no other way's is left");
+});
+
 test("the garden sketches a journey that needs a sign-in after the real pictures, and drops each sketch once a sign-in pictures its page", async (t) => {
   const { repo, out } = await fixture(t);
   await writeFile(join(repo, "src/useAuth.tsx"), 'import { createContext, useContext } from "react";\nimport { supabase } from "./supabase";\nconst Ctx = createContext({ user: null, loading: true });\nsupabase.auth.getSession();\nexport const useAuth = () => useContext(Ctx);\n');
@@ -1470,6 +1502,27 @@ test("VIBEGARDEN_SKETCH=0: no demo login is tried, and none is offered", async (
     assert.equal(g.graph.roles.find((r) => r.name === "member").signin, "none");
     assert.equal(calls.some((n) => n > 0), sketches);
     assert.equal(!!g.graph.roles.find((r) => r.name === "member").demo, sketches);
+  }
+});
+
+// A builder's preview (src/host/core.mjs)
+test("sketches: \"browser\" takes a demo login only where the app's pages are drawn in the browser alone, and never offers a copy of the app", async (t) => {
+  for (const [deps, drawn] of [[{ vite: "6" }, true], [{ vite: "6", express: "5" }, true], [{ vite: "6", "@tanstack/react-start": "1" }, false], [{ vite: "6", "@sveltejs/kit": "2" }, false], [{ next: "15" }, false], [{ react: "18" }, false]]) assert.equal(browserDrawn({ dependencies: deps }), drawn, JSON.stringify(deps));
+  assert.equal(browserDrawn(null), false, "a package.json that can't be read isn't known to be");
+  for (const [deps, tried] of [[{ vite: "6" }, true], [{ vite: "6", "@tanstack/react-start": "1" }, false]]) {
+    const { repo, out } = await fixture(t);
+    await writeFile(join(repo, "package.json"), JSON.stringify({ name: "app", scripts: { dev: "vite" }, dependencies: { react: "18", "react-router-dom": "6", ...deps } }));
+    await writeFile(join(repo, "src/useAuth.tsx"), 'import { createContext, useContext } from "react";\nconst Ctx = createContext({ user: null });\nsupabase.auth.getSession();\nexport const useAuth = () => useContext(Ctx);\n');
+    const url = await appServer(t), calls = [];
+    const g = createGarden({ repo, out, appUrl: url, pictures: true, sketches: "browser", takePictures: async (opts) => { calls.push(opts.targets.filter((t) => t.sketch).length); await fakeBrowser([])(opts); }, throttleMs: 0, configRoles: [{ name: "member" }] });
+    t.after(() => g.close());
+    await g.start();
+    await settle(g);
+    const { demo } = g.graph.roles.find((r) => r.name === "member");
+    assert.equal(calls.some((n) => n > 0), tried, JSON.stringify(deps));
+    assert.equal(!!demo, tried, JSON.stringify(deps));
+    assert.ok(!["copy", "making"].includes(demo?.state), "no private copy of the app is offered");
+    assert.equal(g.demoWaysFor("member", "/pricing").length > 0, tried, `a before and after goes by the same rule: ${JSON.stringify(deps)}`);
   }
 });
 

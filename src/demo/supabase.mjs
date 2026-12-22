@@ -2,7 +2,8 @@
 // its session, its user, and the rows about that person, shaped by the
 // app's own tables. Every other read goes on to the backend as a visitor's;
 // nothing that would change data does.
-import { FUNCTION, ROLE_KEY, adminLike, columnsOf, demoFlag, demoRow, demoSession, demoUser, demoValue, isDemo, roleAmong, topPlan } from "./account.mjs";
+import { FUNCTION, ROLE_KEY, adminLike, columnsOf, demoFlag, demoRow, demoSession, demoUser, demoValue, isDemo, roleAmong, sampleRow, topPlan } from "./account.mjs";
+import { thing } from "./reads.mjs";
 import { snake, topLevel } from "./shapes.mjs";
 
 const AUTH = /\/auth\/v1\/(.+?)\/?$/, REST = /\/rest\/v1\/(.+?)\/?$/, EDGE = /\/functions\/v1\/(.+?)\/?$/;
@@ -32,16 +33,56 @@ function chosen(row, parts, table, who, shapes, depth = 0) {
     const other = relation?.table ?? p.name, points = !!relation || Object.keys(row).some((c) => snake(c).replace(/_id$/, "") === other.replace(/ies$/, "y").replace(/s$/, "")) || !!shapes.tables.get(table)?.columns[p.name];
     const held = (points || (!shapes.tables.get(table) && !/s$/.test(p.as)) || PERSON.test(other)) && depth < 3 ? chosen(demoRow(other, who, shapes), p.inner, other, who, shapes, depth + 1) : null;
     if (p.spread) Object.assign(out, held ?? {});
-    else out[p.as] = points || !shapes.tables.get(table) ? held : held ? [held] : [];
+    else out[p.as] = points || !shapes.tables.get(table) ? held : held ? [held] : depth < 2 ? samples(other, new URLSearchParams({ limit: 2, ...under(table, row, other, shapes) }), who, shapes, { parts: p.inner, depth: depth + 1 }) : [];
   }
   return out;
 }
+// The column by which a record under this one points back at it
+const under = (table, row, other, shapes) => {
+  const back = Object.entries(columnsOf(other, shapes)).find(([name, type]) => type.ref === table || snake(name) === `${thing(table)}_id`)?.[0];
+  return back && row.id !== undefined && row.id !== null ? { [back]: `eq.${row.id}` } : {};
+};
 // A column of a table the code never declares
 function demoFilled(name, who, shapes) {
   const key = snake(name);
   const t = /^(?:is|has|can)_|(?:completed|verified|enabled|active|approved)$/.test(key) ? "boolean" : /_count$|^count$|amount|credits|balance|price/.test(key) ? "number" : "string";
   const v = demoValue(name, { t }, who, shapes);
   return v === undefined || v === FUNCTION ? null : v;
+}
+
+// A few made-up rows for a list that would be empty (who.samples: the ways
+// that have them, waysOf in open.mjs), so a page of cards or a table is
+// drawn with some, and leads to one's own page. They keep to what the list
+// was asked for. None of a table that says who someone is or shuts them out
+// (roles, permissions, bans): one row there would open or close pages this
+// person has no say in; none of one the code never declares; and none past
+// the first page, or a list that loads more would never end
+const WHO = /role|permission|admin|privilege|access|grant|polic(?:y|ies)|invit|(?:^|_)(?:bans?|banned|blocked|user_blocks?|block_?lists?|black_?lists?|suspen\w*|restrict\w*|deleted|revoked)(?:_|$)/, SAMPLES = 3;
+const passes = { neq: (a, b) => String(a) !== b, gt: (a, b) => a > b, gte: (a, b) => a >= b, lt: (a, b) => a < b, lte: (a, b) => a <= b };
+function samples(table, params, who, shapes, { parts = null, depth = 0 } = {}) {
+  const columns = columnsOf(table, shapes), key = snake(table);
+  if (!who.samples || !Object.keys(columns).length || WHO.test(key) || Number(params.get("offset")) > 0) return [];
+  const given = {}, tests = [];
+  let each = null;
+  for (const [name, value] of params) {
+    if (PLAIN.has(name) || !columns[name]) continue;
+    const [, op, text] = /^(\w+)\.(.*)$/s.exec(value) ?? [];
+    if (op === "in") each = [name, text.replace(/^\(|\)$/g, "").split(",").map((v) => v.replace(/^"|"$/g, "")).filter(Boolean)];
+    else if (passes[op]) tests.push((row) => row[name] === null || passes[op](row[name], typeof row[name] === "number" ? Number(text) : text));
+    else if (op === "is" && text === "null") given[name] = null;
+    else if (eqOf(value) !== null) given[name] = eqOf(value);
+  }
+  const limit = params.get("limit") === null ? SAMPLES : Number(params.get("limit"));
+  const rows = Array.from({ length: each ? Math.min(SAMPLES, each[1].length) : SAMPLES }, (_, n) => sampleRow(table, n, who, shapes, { ...given, ...(each ? { [each[0]]: each[1][n] } : {}) }));
+  return rows.filter((row) => tests.every((pass) => pass(row))).slice(0, limit).map((row) => chosen(row, parts ?? readSelect(params.get("select")), table, who, shapes, depth));
+}
+
+// One record asked for by itself: the sample a list showed under that id,
+// so a card and the page it leads to say the same
+function oneOf(table, who, shapes, given) {
+  if (!who.samples || PERSON.test(table) || !Object.keys(columnsOf(table, shapes)).length) return demoRow(table, who, shapes, given);
+  const all = Array.from({ length: SAMPLES }, (_, n) => sampleRow(table, n, who, shapes, given)), own = Array.from({ length: SAMPLES }, (_, n) => sampleRow(table, n, who, shapes).id);
+  return all[Math.max(0, own.findIndex((id) => String(id) === String(given.id)))];
 }
 
 // The rows a read is answered with: an array, or null to ask the backend
@@ -64,8 +105,8 @@ function rowsFor(table, params, who, shapes, { single = false } = {}) {
   }
   const columns = columnsOf(table, shapes);
   const oneEach = Object.entries(given).some(([k, v]) => isDemo(v) && columns[k]?.unique);
-  if (!single && !PERSON.test(table) && !oneEach && !isDemo(given.id)) return [];
-  const row = demoRow(table, who, shapes, given), parts = readSelect(params.get("select"));
+  if (!single && !PERSON.test(table) && !oneEach && !isDemo(given.id)) return samples(table, params, who, shapes);
+  const row = oneOf(table, who, shapes, given), parts = readSelect(params.get("select"));
   return [chosen(row, parts, table, who, shapes)];
 }
 const hasRole = (value, who) => {
@@ -117,6 +158,8 @@ export function answerSupabase({ method, url, headers, body }, who, shapes) {
   const count = /count=/.test(headers.prefer ?? "");
   const rows = (list, status = 200) => (single && !list.length ? { status: 406, body: { code: "PGRST116", details: "The result contains 0 rows", hint: null, message: "JSON object requested, multiple (or no) rows returned" } }
     : { status, body: method === "HEAD" ? null : single ? list[0] : list, headers: { "content-range": list.length ? `0-${list.length - 1}/${count ? list.length : "*"}` : `*/${count ? 0 : "*"}` } });
+  // samples: what it holds is a sample's, for the page to say so
+  const said = (answer, made) => (who.samples && made ? { ...answer, samples: true } : answer);
   if (name.startsWith("rpc/")) {
     const fn = name.slice(4), args = read ? Object.fromEntries(url.searchParams) : body ?? {}, value = rpcAnswer(fn, args, who, shapes);
     // One that only reads, by its name, and asks nothing of this person
@@ -125,11 +168,12 @@ export function answerSupabase({ method, url, headers, body }, who, shapes) {
   }
   if (read) {
     const own = rowsFor(name, url.searchParams, who, shapes, { single });
-    if (own) return rows(own);
+    if (own) return said(rows(own), own.length && !PERSON.test(name));
     // One record asked for that a visitor can't see: made up, so the page
     // that shows it can be seen
-    const made = single ? rows([chosen(demoRow(name, who, shapes, Object.fromEntries([...url.searchParams].filter(([k, v]) => !PLAIN.has(k) && eqOf(v) !== null).map(([k, v]) => [k, eqOf(v)]))), readSelect(url.searchParams.get("select")), name, who, shapes)]) : rows([]);
-    return { forward: true, empty: made };
+    const list = single ? null : samples(name, url.searchParams, who, shapes);
+    const made = single ? rows([chosen(oneOf(name, who, shapes, Object.fromEntries([...url.searchParams].filter(([k, v]) => !PLAIN.has(k) && eqOf(v) !== null).map(([k, v]) => [k, eqOf(v)]))), readSelect(url.searchParams.get("select")), name, who, shapes)]) : rows(list);
+    return { forward: true, empty: said(made, single || list.length) };
   }
   // A save: never sent; answered as if it had been, so the app goes on
   if (!/return=representation/.test(headers.prefer ?? "")) return { status: method === "POST" ? 201 : 204, body: null };

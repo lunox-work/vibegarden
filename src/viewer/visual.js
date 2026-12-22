@@ -24,7 +24,7 @@ const CHANGED_WORDS = {
   // A side opened with packages installed from its package.json, its lockfile
   // being out of step (LOOSE_PACKAGES in src/change-packages.mjs, the same words)
   loose: "This version’s packages may differ from the ones it ran with.",
-  as: { demo: () => DEMO_WORDS.line(), visitor: () => "Opened as a visitor.", signin: (user) => `Opened with ${user}’s sign-in.` },
+  as: { demo: (user, side) => DEMO_WORDS.line(side), visitor: () => "Opened as a visitor.", signin: (user) => `Opened with ${user}’s sign-in.` },
 };
 // The comparisons the host is opening again, from a snapshot
 let changedAgain = null;
@@ -267,7 +267,7 @@ function changeSide(label, side, viewport, user, signedIn, change = null) {
     figure.append(empty);
     return figure;
   }
-  if (side.as && (side.html || side.as === "signin")) figure.append(el("p", "changed-message", CHANGED_WORDS.as[side.as](user)));
+  if (side.as && (side.html || side.as === "signin")) figure.append(el("p", "changed-message", CHANGED_WORDS.as[side.as](user, side)));
   // It didn't open: an empty frame in its place. Why is said once, over
   // both sides (renderChangedPage)
   if (!side.html) {

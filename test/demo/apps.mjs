@@ -104,6 +104,63 @@ const check = (role: string | null) => ({ children }: any) => {
 };
 const Guard = check(null), AdminGuard = check("admin");` }),
   }),
+  app("supabase-lists", "Lovable: orders in a list of cards with a page each, a page that breaks on a row, and a ban that shuts a person out", {
+    "package.json": react({ "@supabase/supabase-js": "2" }), ...supabase,
+    "src/integrations/supabase/types.ts": database([
+      table("orders", 'id: string; user_id: string; title: string; total: number; status: Database["public"]["Enums"]["order_status"]; created_at: string'),
+      table("order_items", "id: number; order_id: string; name: string; quantity: number", '[{ foreignKeyName: "order_items_order_id_fkey"; columns: ["order_id"]; isOneToOne: false; referencedRelation: "orders"; referencedColumns: ["id"] }]'),
+      table("reports", "id: string; title: string"), table("user_bans", "id: string; user_id: string; reason: string"), table("user_roles", 'id: string; user_id: string; role: Database["public"]["Enums"]["app_role"]'),
+    ], { enums: 'app_role: "admin" | "user"; order_status: "paid" | "pending" | "refunded"' }),
+    "src/pages/Orders.tsx": `import { useEffect, useState } from "react";
+import { Link } from "react-router-dom";
+import { supabase } from "../integrations/supabase/client";
+export default function Orders() {
+  const [orders, setOrders] = useState<any[] | null>(null);
+  useEffect(() => { supabase.from("orders").select("*, order_items(name, quantity)").order("created_at", { ascending: false }).then(({ data }) => setOrders(data ?? [])); }, []);
+  if (!orders) return <p>Loading…</p>;
+  return <main><h1>Orders page</h1>{orders.length ? orders.map((o) => <article key={o.id}><h2><Link to={"/orders/" + o.id}>{o.title}</Link></h2><p>{o.status} · {o.total.toFixed(2)} · {o.order_items.length} items</p></article>) : <p>No orders yet</p>}</main>;
+}
+`,
+    "src/pages/Order.tsx": `import { useEffect, useState } from "react";
+import { useParams } from "react-router-dom";
+import { supabase } from "../integrations/supabase/client";
+export default function Order() {
+  const { id } = useParams(), [order, setOrder] = useState<any>(null);
+  useEffect(() => { supabase.from("orders").select("*").eq("id", id!).single().then(({ data }) => setOrder(data)); }, [id]);
+  return order ? <main><h1>Order: {order.title}</h1><p>{order.status}</p></main> : <p>Loading…</p>;
+}
+`,
+    // Its titles hold more than their type says: a made-up one breaks it
+    "src/pages/Reports.tsx": `import { useEffect, useState } from "react";
+import { supabase } from "../integrations/supabase/client";
+const quarter = (title: string) => title.split(": ")[1].trim();
+export default function Reports() {
+  const [reports, setReports] = useState<any[] | null>(null);
+  useEffect(() => { supabase.from("reports").select("*").then(({ data }) => setReports(data ?? [])); }, []);
+  if (!reports) return <p>Loading…</p>;
+  return <main><h1>Reports page</h1>{reports.map((r) => <p key={r.id}>{quarter(r.title)}</p>)}{!reports.length && <p>No reports yet</p>}</main>;
+}
+`,
+    "src/App.tsx": routed("Guard", "AdminGuard", { before: `import { useEffect, useState } from "react";
+import { supabase } from "./integrations/supabase/client";
+import Orders from "./pages/Orders";
+import Order from "./pages/Order";
+import Reports from "./pages/Reports";
+const check = (role: string | null) => ({ children }: any) => {
+  const [ok, setOk] = useState<boolean | null>(null);
+  useEffect(() => { supabase.auth.getUser().then(async ({ data: { user } }) => {
+    if (!user) return setOk(false);
+    const { data: bans } = await supabase.from("user_bans").select("id").eq("user_id", user.id);
+    if (bans?.length) return setOk(false);
+    if (!role) return setOk(true);
+    const { data } = await supabase.from("user_roles").select("role").eq("user_id", user.id).eq("role", role as any);
+    setOk(!!data?.length);
+  }); }, []);
+  if (ok === null) return null;
+  return ok ? children : <Navigate to="/login" replace />;
+};
+const Guard = check(null), AdminGuard = check("admin");`, extra: '<Route path="/orders" element={<Guard><Orders /></Guard>} />\n    <Route path="/orders/:id" element={<Guard><Order /></Guard>} />\n    <Route path="/reports" element={<Guard><Reports /></Guard>} />' }),
+  }, { member: [...EVERY, "/orders", "/orders/:id", "/reports"], admin: [...EVERY, "/orders", "/orders/:id", "/reports", "/admin"] }),
   app("supabase-refusal-own-words", "Lovable: anyone signed in gets in, and the team's page itself says no to all but the admin, in the app's own language", {
     "package.json": react({ "@supabase/supabase-js": "2" }), ...supabase,
     "src/integrations/supabase/types.ts": database([table("user_roles", 'id: string; user_id: string; role: Database["public"]["Enums"]["app_role"]')], { enums: 'app_role: "admin" | "user"' }),

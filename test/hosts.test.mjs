@@ -582,6 +582,23 @@ test("the changes the list waits on: planned from the newest before Visitor's pi
   assert.deepEqual(noted.warmed.at(-1), ["commit:b", "commit:a"]);
 });
 
+// A page behind the sign-in was compared as Visitor, who is stopped there,
+// and never again: its history stayed empty once the user was in
+test("before and after beforehand: asked for again once a user's demo login or sign-in gets in, and not for a journey still trying", async (t) => {
+  const root = await folder(t, APP), { noted, make } = notedVisual();
+  const garden = readingGarden({
+    firstLeafed: true, changes: { key: "k1", list: [], more: false, reading: false, failed: null },
+    historySoFar: () => ({ changes: [{ id: "c1" }], full: true }), historyDone: () => new Promise(() => {}),
+  });
+  const host = createHost({ repo: root, out: join(root, "..", "out-prefetch-in"), garden, visualHistory: make });
+  t.after(() => host.close());
+  const as = async (member) => { garden.grow({ ...grown(), roles: [{ name: "guest", kind: "account" }, { name: "member", kind: "account", ...member }] }); garden.tell(); await tick(); return noted.asked.length; };
+  assert.equal(await as({ signin: "none", demo: { state: "trying" } }), 1, "Visitor's pictures are in");
+  assert.equal(await as({ signin: "none", demo: { state: "trying", of: 2 } }), 1, "still trying: nothing new to open");
+  assert.equal(await as({ signin: "demo", demo: { state: "ready" } }), 2, "the demo login is in");
+  assert.equal(await as({ signin: "demo", demo: { state: "ready", opened: 2 } }), 2, "said again, asked once");
+});
+
 test("a host without Visitor's pictures or without a prefetch asks for nothing, and still answers", async (t) => {
   const root = await folder(t, APP), { noted, make } = notedVisual();
   // A garden that never says firstLeafed

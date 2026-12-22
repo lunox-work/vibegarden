@@ -12,7 +12,7 @@ import { DEMO_SECRET, authJsCookie, canCopy, devCommand, madeUp, serverOf, warmU
 import { keyKind, readDemo } from "../src/demo/read.mjs";
 import { answerAppwrite, answerPocketBase, createConvex } from "../src/demo/services.mjs";
 import { answerSupabase } from "../src/demo/supabase.mjs";
-import { refusalOf, refusalsTo, waysOf, withServer } from "../src/demo/open.mjs";
+import { refusalOf, refusalsTo, waysOf, withServer, orderOf, rememberedOf } from "../src/demo/open.mjs";
 import { COPY, COPY_INSIDE } from "../src/change-demo.mjs";
 import { createGarden } from "../src/garden.mjs";
 import { applyPictures, borrowAim, bossWanted, keptFrom, pictureKey, sketchKey, wantedCopies, wantedSketches } from "../src/pictures.mjs";
@@ -106,6 +106,50 @@ test("a member gets no role that runs things; whoever does is named as the app n
   assert.equal(bossOf((await roles('export const ok = (me) => me.role === "owner" || me.role === "viewer";\n')).shapes), "admin");
   assert.equal(bossOf((await roles("export const ok = (me) => me.isAdmin;\n")).shapes), "admin");
   assert.equal(bossOf((await roles("export const name = (me) => me.name;\n")).shapes), null, "an app that tells nobody apart");
+});
+
+const ORDERS = `${SQL}
+create type public.order_status as enum ('paid', 'pending', 'refunded');
+create table public.orders (id uuid primary key, user_id uuid references auth.users(id), title text not null, total numeric not null, status order_status not null default 'pending', created_at timestamptz default now());
+create table public.order_items (id bigint primary key, order_id uuid references public.orders(id), name text, quantity integer);
+create table public.user_bans (id uuid primary key, user_id uuid references auth.users(id), reason text);
+`;
+test("sample rows: a list has three, the same each time, that keep to what was asked; and none where a row would let someone in or keep them out", async (t) => {
+  const demo = await demoOf(t, { "supabase/migrations/1.sql": ORDERS }, { "@supabase/supabase-js": "2" }), who = { ...member(demo), samples: true };
+  const read = (path, as = who) => { const got = answerSupabase({ method: "GET", url: new URL(`https://a.supabase.co/rest/v1/${path}`), headers: {} }, as, demo.shapes); return got.empty ?? got; };
+  const all = read("orders?select=*");
+  assert.equal(all.body.length, 3);
+  assert.equal(all.samples, true, "said to be samples");
+  assert.deepEqual(read("orders?select=*"), all, "the same each time");
+  assert.equal(new Set(all.body.map((r) => r.id)).size, 3, "each a record of its own");
+  assert.ok(all.body.every((r) => isDemo(r.id)), "and known for a made-up one");
+  assert.deepEqual(all.body.map((r) => r.title), ["Sample order 1", "Sample order 2", "Sample order 3"]);
+  assert.deepEqual(new Set(all.body.map((r) => r.status)), new Set(["paid", "pending", "refunded"]), "each state the app has");
+  assert.ok(all.body.every((r) => r.total > 0));
+  // Asked for some of them
+  assert.deepEqual(read("orders?select=*&status=eq.pending").body.map((r) => r.status), ["pending", "pending", "pending"]);
+  assert.equal(read("orders?select=*&status=neq.paid").body.every((r) => r.status !== "paid"), true);
+  assert.equal(read("orders?select=*&limit=1").body.length, 1);
+  assert.deepEqual(read("orders?select=*&offset=3&limit=3").body, [], "a second page is empty, so a list that loads more ends");
+  assert.deepEqual(read("orders?select=*&created_at=gt.2030-01-01").body, []);
+  assert.equal(read(`orders?select=*&user_id=eq.${DEMO_ID}`).body.length, 3, "their own");
+  assert.ok(read("orders?select=id,order_items(name,quantity)").body.every((r) => r.order_items.length && r.order_items[0].name), "with what stands under each");
+  assert.ok(read("orders?select=id,order_items(order_id)").body.every((r) => r.order_items.every((i) => i.order_id === r.id)), "and belongs to it");
+  assert.deepEqual(read(`orders?select=title,status&id=eq.${all.body[1].id}`).body, [{ title: all.body[1].title, status: all.body[1].status }], "a card's own page says what the card did");
+  // One row there would say who they are or shut them out
+  for (const table of ["user_roles", `user_roles?user_id=eq.${DEMO_ID}&role=eq.admin`, "user_bans", `user_bans?user_id=eq.${DEMO_ID}`]) assert.deepEqual(read(table).body, [], table);
+  assert.deepEqual(read("nothing_declares_this?select=*").body, []);
+  assert.deepEqual(read("orders?select=*", member(demo)).body, [], "only in the way that has them");
+});
+
+test("a page that breaks on a sample row gives up its own rows alone, and last time's way without them doesn't stand in the way", () => {
+  const all = waysOf({ uses: { supabase: true }, samples: true }), way = (name) => all.find((w) => w.name === name);
+  const names = (tally) => orderOf(tally.map(([name, good]) => ({ way: way(name), good })), all).map((w) => w.name);
+  assert.deepEqual(names([["samples", 2], ["samples inside", 2], ["answers", 3]]), ["samples", "samples inside", "answers"]);
+  assert.deepEqual(names([["samples", 0], ["samples inside", 0.1], ["answers", 2], ["inside", 3]]), ["inside", "answers", "samples inside"], "one that opened nothing isn't first");
+  assert.equal(rememberedOf("answers", all), null, "looked for again");
+  assert.equal(rememberedOf("samples inside", all), "samples inside");
+  assert.equal(rememberedOf("answers", waysOf({})), "answers", "where there are no samples to have");
 });
 
 test("nothing is saved, and the app's own answer to a visitor comes first", async (t) => {
@@ -390,6 +434,9 @@ test("of two ordinary kinds of user, Member is one and the other has a journey o
 test("the app's own dev server is one of the ways: early where it draws the pages, late where it doesn't, never in a copy", () => {
   const names = (demo) => waysOf(demo).map((w) => w.name);
   assert.deepEqual(names({}), ["answers", "inside", "soft", "declared", "fuller"]);
+  // Sample rows first, where a table is declared; empty lists behind them
+  const listed = names({ uses: { supabase: true }, shapes: { tables: new Map([["orders", { columns: { id: { t: "string" } } }]]) } });
+  assert.deepEqual(listed, ["samples", "samples inside", "answers", "inside", "soft", "declared", "fuller"]);
   assert.deepEqual(names({ server: { draws: true } }), ["answers", "server", "inside", "soft", "declared", "fuller"]);
   assert.deepEqual(names({ server: { draws: false }, standIn: {} }), ["answers", "inside", "hook", "soft", "declared", "server", "fuller"]);
   assert.deepEqual(names({ server: { draws: true }, inCopy: true }), ["answers", "inside"]);
@@ -438,6 +485,37 @@ test("a page the dev server let the demo login into has its versions run with ma
   assert.ok(!garden.demoWaysFor("member", "/dashboard").includes(COPY), "nothing is run before the person uses it");
   assert.equal(await garden.useDemo("member", true), true);
   assert.deepEqual(garden.demoWaysFor("member", "/dashboard"), [COPY, COPY_INSIDE]);
+});
+
+test("a version is opened with sample rows first where they worked, and with its lists empty next, in case it breaks on one", async (t) => {
+  const root = await tempFolder(t, "demo-samples", {
+    "app/package.json": { scripts: { dev: "vite" }, dependencies: { react: "18", "react-router-dom": "6", "@supabase/supabase-js": "2" }, devDependencies: { vite: "6" } },
+    "app/src/App.tsx": 'import { createClient } from "@supabase/supabase-js";\nimport { Navigate, Route, Routes } from "react-router-dom";\nexport const supabase = createClient("http://127.0.0.1:1", "anon");\nconst Guard = ({ user, children }) => (user ? children : <Navigate to="/login" />);\nexport default () => <Routes><Route path="/" element={<p />} /><Route path="/login" element={<p />} /><Route path="/orders" element={<Guard><p /></Guard>} /><Route path="/reports" element={<Guard><p /></Guard>} /></Routes>;\n',
+  });
+  process.env.VIBEGARDEN_SESSIONS = join(root, "sessions");
+  t.after(() => { delete process.env.VIBEGARDEN_SESSIONS; });
+  const server = createServer((_, res) => res.end("ok"));
+  await new Promise((done) => server.listen(0, "127.0.0.1", done));
+  t.after(() => server.close());
+  const takePictures = async ({ targets, out, onPicture }) => {
+    await mkdir(join(out, "shots"), { recursive: true });
+    for (const [i, t] of targets.entries()) {
+      const shot = `shots/${t.sketch ? "sketch" : "live"}-${t.role}-${i}-desktop.jpg`, at = new Date().toISOString(), url = `http://localhost${t.url}`;
+      await writeFile(join(out, shot), "jpg");
+      if (t.sketch) onPicture({ role: t.role, path: t.path, status: "sketch", ...(t.path === "/reports" ? { way: "answers" } : { way: "samples", ...(t.path === "/orders" ? { samples: true } : {}) }), at, url, screenshot: shot, heading: null, summary: "", links: [] });
+      else if (["/orders", "/reports"].includes(t.path)) onPicture({ role: t.role, path: t.path, status: "redirected", landed: "/login", at });
+      else onPicture({ role: t.role, path: t.path, status: "captured", at, url, screenshot: shot, heading: null, summary: "", profiles: { desktop: shot }, outcomes: { desktop: { status: "captured" } }, links: [] });
+    }
+  };
+  const garden = createGarden({ repo: join(root, "app"), out: join(root, "out"), appUrl: `http://127.0.0.1:${server.address().port}`, takePictures, history: false, throttleMs: 0 });
+  t.after(() => garden.close());
+  await garden.start();
+  const member = () => garden.graph.roles.find((r) => r.name === "member"), shown = (path) => garden.graph.nodes.find((n) => n.path === path).views.member.evidence.at(-1);
+  for (let i = 0; i < 400 && !(member()?.demo?.state === "ready" && member().demo.opened === 2); i++) await new Promise((r) => setTimeout(r, 10));
+  assert.deepEqual([member().demo.state, member().demo.samples], ["ready", true]);
+  assert.deepEqual([shown("/orders").samples, shown("/reports").samples], [true, undefined], "said of the page that has them alone");
+  assert.deepEqual(garden.demoWaysFor("member", "/orders").slice(0, 2), ["samples", "answers"]);
+  assert.equal(garden.demoWaysFor("member", "/reports")[0], "answers", "the way that opened it here");
 });
 
 test("a no in the app's own words and language is read from its code: shown where a check of the role fails, not where something is missing or on its way", async (t) => {

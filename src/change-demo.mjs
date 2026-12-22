@@ -13,7 +13,7 @@ import { isSource } from "./source-files.mjs";
 
 // Those of a version run with made-up settings, beside the ones in the browser
 export const COPY = "copy", COPY_INSIDE = "copy inside";
-const WAYS = new Map([...waysOf({ standIn: true }), { name: COPY, copy: true }, { name: COPY_INSIDE, copy: true, inside: true }].map((way) => [way.name, way]));
+const WAYS = new Map([...waysOf({ standIn: true, samples: true }), { name: COPY, copy: true }, { name: COPY_INSIDE, copy: true, inside: true }].map((way) => [way.name, way]));
 export const wayNamed = (name) => WAYS.get(name) ?? null;
 
 // Read once a start, and only for a signed-in user's page. Its .env files

@@ -10,7 +10,7 @@ Tell the user what will change, then wait for a yes:
 
 - one devDependency, `vibegarden`;
 - one line in the dev config (Vite), or one route file and one config entry (Next.js);
-- anyone with the preview link can see the garden: page names, their addresses, when each last changed, and pictures of the pages a visitor can open. The app's source is already visible to them through the dev preview.
+- anyone with the preview link can see the garden: page names, their addresses, when each last changed, and pictures of its pages: those a visitor can open and, on a Vite app whose server draws no pages, those behind the sign-in, opened with a made-up account and none of the users' data. The app's source is already visible to them through the dev preview.
 
 ## 2. Set it up
 
@@ -59,7 +59,7 @@ Restart the dev server if the builder doesn't, then open `<preview address>/vibe
 
 The tree of the app's pages, from its routes, and when each page's code last changed where the builder keeps a git history. The garden runs in the builder's sandbox beside the dev server, and takes its own pictures of every page a visitor can open there, with the sandbox's Chromium (Lovable has one) or one it installs into the sandbox once. Under **Changes**, each change with something to show opens that page before and after: the garden starts the older version in the sandbox and pictures it. The first pictures take a minute or two; the tree comes into leaf as they arrive.
 
-Pages behind a sign-in stay drawn as pending: a preview garden never signs in. To see those, the project has to run on a computer (for example through the builder's GitHub sync): `npm install`, start the dev server, then `npx vibegarden` in the app's folder. Never point anything at the published site or a production database.
+Pages behind a sign-in: a preview garden never signs in as anyone. On a Vite app whose pages are drawn in the browser alone (React Router, Lovable's older stack), it opens them with a demo login, a made-up account that exists only in the garden's own browser: no account is created and none of the users' data is shown. On Next.js, TanStack Start and any other app whose server draws its pages, and for a page a demo login can't open, they stay drawn as pending. To see those, the project has to run on a computer (for example through the builder's GitHub sync): `npm install`, start the dev server, then `npx vibegarden` in the app's folder. Never point anything at the published site or a production database.
 
 **Edit page** over a page's picture lets the user click parts and write what should change on each; **Copy request** gives one request to paste into the builder's chat. When such a request reaches you ("Each note points at one part of a page…"), check each named file and line before editing: the code may have moved since the picture was taken.
 

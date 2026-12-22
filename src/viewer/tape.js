@@ -19,6 +19,7 @@ const WALL_WORDS = {
   countTitle: (user) => `See how to open ${user}’s pages`,
   preview: "Pages behind a sign-in can’t be pictured in this preview yet. Open your app with Vibegarden on your own computer to see them.",
   previewNext: "Open your app with Vibegarden on your own computer and sign in there: pages behind a sign-in can’t be pictured in this preview yet.",
+  previewDemo: "The demo login couldn’t open it. Open your app with Vibegarden on your own computer and sign in there to see it.",
 };
 // The padlock, as round the tree (padlock in people.js): an ochre body lit
 // from the right, a metal shackle, an ink keyhole, on a short strip of the
@@ -44,7 +45,7 @@ const sameAsVisitor = (name) => [...graph.roles, ...(graph.alike ?? [])].find((r
 // (role.filling, src/garden.mjs). Only a journey being pictured is still
 // finding its way in: one waiting its turn or stopped has its ask, with
 // something to press. A graph that doesn't say goes by the pass
-const tapeQuiet = (r) => !!LIVE?.mend && r?.demo?.state === "trying" && (r.filling ? r.filling.state === "taking" : !!(liveStage || liveTaking));
+const tapeQuiet = (r) => !!(LIVE?.mend || LIVE?.preview) && r?.demo?.state === "trying" && (r.filling ? r.filling.state === "taking" : !!(liveStage || liveTaking));
 // A demo login isn't being made for a journey whose pictures aren't being
 // taken: its tape has no busy button for one, and no line about one. A
 // journey the garden has said nothing of yet (no role.filling: the first
@@ -101,28 +102,31 @@ const tapesBox = $("tapes");
 // (role.demo, from demoOf in src/pictures.mjs). Nothing is offered that
 // wasn't seen to work: until then the button waits, and one that opened
 // nothing says so. Spec: docs/specs/2026-12-17-demo-login-design.md
+// Whose data its pages show: the app's own (its server drew some of them:
+// appData), sample rows the garden made up (samples), or none
+const demoData = (d) => (d?.appData ? "over the data your app is running on" : d?.samples ? "with sample data and none of yours" : "with none of your data");
 const DEMO_WORDS = {
   use: "Use a demo login",
   make: "Make a demo login",
   trying: "Making a demo login…",
-  // data: the app's own server drew some of its pages (role.demo.appData)
-  what: (data = false) => `A demo login is a made-up account. It shows your pages ${data ? "over the data your app is running on" : "with none of your data"}, and changes nothing.`,
+  // d: role.demo, a page's sketch, or a side of a comparison
+  what: (d) => `A demo login is a made-up account. It shows your pages ${demoData(d)}, and changes nothing.`,
   copy: "Making one runs a private copy of your app for a minute or so. Your own app and its data stay as they are.",
   making: "A private copy of your app is running to make it. This can take a minute or two.",
   stuck: (user) => `A demo login couldn’t get into ${user}’s pages, so they need a real one.`,
   // role.demo.init: only the garden inside the app's dev server could try
   stuckInit: (user) => `A demo login couldn’t get into ${user}’s pages from beside your app. Run vibegarden init in your app’s folder to put the garden in your app, where it can try again.`,
-  on: (user, data = false) => `You’re seeing ${user}’s pages with a demo login: a made-up account, ${data ? "over the data your app is running on" : "with none of your data"}.`,
+  on: (user, d) => `You’re seeing ${user}’s pages with a demo login: a made-up account, ${demoData(d)}.`,
   // Its sign-in ran out (role.ranOut): the demo login stands in until a
   // fresh one is handed over
-  ranOut: (user, data = false) => `${user}’s sign-in ran out, so you’re seeing their pages with a demo login meanwhile: a made-up account, ${data ? "over the data your app is running on" : "with none of your data"}.`,
+  ranOut: (user, d) => `${user}’s sign-in ran out, so you’re seeing their pages with a demo login meanwhile: a made-up account, ${demoData(d)}.`,
   stop: "Stop using it",
   failed: "Couldn’t turn the demo login on. Try again.",
   quiet: (user) => `Opening ${user}’s pages…`,
   more: (n) => `${n === 1 ? "1 page needs" : `${n} pages need`} your app’s server. A private copy can try, and your own app stays as it is.`,
   open: (n) => (n === 1 ? "Open that page too" : "Open those pages too"),
   opening: "A private copy of your app is running to open the rest. This can take a minute or two.",
-  line: (data = false) => `Opened with a demo login: a made-up account, ${data ? "over the data your app is running on" : "with none of your data"}.`,
+  line: (d) => `Opened with a demo login: a made-up account, ${demoData(d)}.`,
 };
 const demoUse = (name, on, more = false) => mendCall("demo", { who: name, on, ...(more ? { more } : {}) });
 // The journeys shown with one, each with a line over the lawn that says so
@@ -135,7 +139,7 @@ function renderDemoBar() {
   const r = graph.roles.find((x) => x.name === role), demo = peopleShown() && r?.signin === "demo";
   const stopped = fillingOf(r) === "stopped" && !taped(r.name), on = demo || stopped;
   const part = demo && r.demo && r.demo.opened < r.demo.of ? [r.demo.opened, r.demo.of] : null;
-  const key = on ? JSON.stringify([r.name, journeyUser(r), !!LIVE?.mend, demo, !!r.ranOut, r.demo?.more ?? 0, !!r.demo?.opening, !!r.demo?.appData, part, stopped, stopped ? r.filling.why ?? null : null, !!r.demo && !r.demo.opened]) : "";
+  const key = on ? JSON.stringify([r.name, journeyUser(r), !!LIVE?.mend, demo, !!r.ranOut, r.demo?.more ?? 0, !!r.demo?.opening, demoData(r.demo), part, stopped, stopped ? r.filling.why ?? null : null, !!r.demo && !r.demo.opened]) : "";
   if (demoBar.dataset.key === key) return;
   const focused = demoBar.contains(document.activeElement) ? [...demoBar.querySelectorAll("button")].indexOf(document.activeElement) : -1;
   demoBar.dataset.key = key;
@@ -143,7 +147,7 @@ function renderDemoBar() {
   demoBar.replaceChildren();
   if (!on) return;
   demoBar.setAttribute("aria-label", demo ? "Demo login" : FILL_WORDS.stopped());
-  if (demo) demoBar.append(el("p", null, (r.ranOut ? DEMO_WORDS.ranOut : DEMO_WORDS.on)(journeyUser(r), r.demo?.appData)));
+  if (demo) demoBar.append(el("p", null, (r.ranOut ? DEMO_WORDS.ranOut : DEMO_WORDS.on)(journeyUser(r), r.demo)));
   if (part) demoBar.append(el("p", "demo-part", FILL_WORDS.partial(...part)));
   if (stopped) demoBar.append(el("p", "fill-stopped", FILL_WORDS.stopped(r.filling.why)));
   if (!LIVE?.mend) return;
@@ -264,7 +268,7 @@ function signinChoices(name, say, path = null) {
 }
 function renderTapes() {
   const trees = peopleShown() ? journeyOrder(graph.roles).filter((r) => taped(r.name)).map((r) => ({ role: r.name, user: journeyUser(r), label: r.label ?? roleLabel(r) })) : [];
-  const keyOf = (t) => JSON.stringify([t.role, t.user, t.label, graph.roles.find((r) => r.name === t.role)?.signin, !!LIVE?.mend, tapeUses(t.role), graph.roles.find((r) => r.name === t.role)?.demo?.state ?? null, !!graph.roles.find((r) => r.name === t.role)?.demo?.appData, tapeQuiet(graph.roles.find((r) => r.name === t.role)), demoIdle(graph.roles.find((r) => r.name === t.role)), fillingOf(graph.roles.find((r) => r.name === t.role)), graph.roles.find((r) => r.name === t.role)?.filling?.why ?? null]);
+  const keyOf = (t) => JSON.stringify([t.role, t.user, t.label, graph.roles.find((r) => r.name === t.role)?.signin, !!LIVE?.mend, tapeUses(t.role), graph.roles.find((r) => r.name === t.role)?.demo?.state ?? null, demoData(graph.roles.find((r) => r.name === t.role)?.demo), tapeQuiet(graph.roles.find((r) => r.name === t.role)), demoIdle(graph.roles.find((r) => r.name === t.role)), fillingOf(graph.roles.find((r) => r.name === t.role)), graph.roles.find((r) => r.name === t.role)?.filling?.why ?? null]);
   const key = JSON.stringify(trees.map(keyOf));
   // Behind the ask the open tree keeps its pages' names, to be read, panned
   // over and searched; a press on one opens it pending, its frame holding
@@ -322,7 +326,7 @@ function renderTapes() {
       // Where its pictures are, under what it needs: waiting behind another
       // journey's, or stopped and why
       if (filling === "queued" || filling === "stopped") ask.querySelector(".tape-lead").after(el("p", `tape-why tape-fill ${filling}`, filling === "queued" ? FILL_WORDS.queued : FILL_WORDS.stopped(r.filling.why)));
-      if (LIVE?.mend && r.demo && !demoIdle(r)) ask.append(el("p", "tape-why", r.demo.state === "stuck" ? (r.demo.init ? DEMO_WORDS.stuckInit : DEMO_WORDS.stuck)(t.user) : r.demo.state === "making" ? DEMO_WORDS.making : r.demo.state === "copy" ? `${DEMO_WORDS.what()} ${DEMO_WORDS.copy}` : DEMO_WORDS.what(r.demo.appData)));
+      if (LIVE?.mend && r.demo && !demoIdle(r)) ask.append(el("p", "tape-why", r.demo.state === "stuck" ? (r.demo.init ? DEMO_WORDS.stuckInit : DEMO_WORDS.stuck)(t.user) : r.demo.state === "making" ? DEMO_WORDS.making : r.demo.state === "copy" ? `${DEMO_WORDS.what()} ${DEMO_WORDS.copy}` : DEMO_WORDS.what(r.demo)));
       ask.append(say);
       // The ask's own: a press on it never pans the garden or flies into a tree
       for (const type of ["pointerdown", "click", "dblclick"]) ask.addEventListener(type, (e) => e.stopPropagation());

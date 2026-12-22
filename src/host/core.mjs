@@ -43,7 +43,7 @@ import { createLogicHistory } from "../logic-history.mjs";
 import { NO_LOG, createWorkLog } from "../work-log.mjs";
 import { answerNode, answerWeb } from "./parts.mjs";
 import { daysOf } from "../change-days.mjs";
-import { DEMO_WAYS, createVisualHistory, journeysAhead } from "../visual-history.mjs";
+import { DEMO_WAYS, createVisualHistory, journeysAhead, journeysIn } from "../visual-history.mjs";
 import { createFrameProxy, frameSignin } from "./frame.mjs";
 import { createMend, MEND_HEADER } from "./mend.mjs";
 import { createTake, TAKE_HEADER, TAKE_MAX } from "./take.mjs";
@@ -129,8 +129,10 @@ export function createHost({
   // A builder's preview runs in the builder's sandbox, which is this machine:
   // the garden pictures Visitor's pages there and compares versions there,
   // with a browser it may install (the sandbox is not the person's
-  // computer) or the sandbox's own Chromium. No sign-ins, demo logins,
-  // prompts or logic examples there
+  // computer) or the sandbox's own Chromium. No sign-ins, prompts or logic
+  // examples there, and a demo login only where the app's pages are drawn in
+  // the browser alone (sketches: "browser" in src/garden.mjs): it holds no
+  // account, and shows no more than the app's code and a visitor's data
   const launch = preview ? () => launchBrowser({ installs: true, say: () => {} }) : undefined;
   // How each user was got in as, for its lunox tab and in the output folder
   // (signin-report.mjs), dev tools or not: each finished try is one line of
@@ -141,7 +143,7 @@ export function createHost({
   const followSignins = out && !preview ? followSaved(signins, { busy: () => !!garden.picturing }) : null;
   // and the way that last opened each user's pages, tried first next time
   const ways = out && !preview ? lastWays(join(out, LAST_WAYS)) : NO_LAST_WAYS;
-  garden ??= createGarden({ repo, app, out, appUrl, timings: tooling, signinLog: signins, lastWays: ways, ...(preview ? { launch, sketches: false, prompts: false, logic: false } : {}) });
+  garden ??= createGarden({ repo, app, out, appUrl, timings: tooling, signinLog: signins, lastWays: ways, ...(preview ? { launch, sketches: process.env.VIBEGARDEN_SKETCH !== "0" && "browser", prompts: false, logic: false } : {}) });
   // What the work after the tree does, for the Dev panel (work-log.mjs)
   const logs = tooling ? { visual: createWorkLog(), logic: createWorkLog() } : { visual: NO_LOG, logic: NO_LOG };
   if (followSignins) garden.subscribe((s) => followSignins(s.graph, garden.pictures ?? new Map()));
@@ -277,9 +279,9 @@ export function createHost({
   let traffic = null, trafficWatcher = null, closed = false, closing = null;
   // Before and after for the newest changes, in every journey, made
   // beforehand: planned from the first list, asked for when Visitor's
-  // pictures are in, and again whenever the list of changes, or the users
-  // the person asked a copy of the app for (comparedAhead), say something
-  // else after that (its key). A signed-in journey is opened with its
+  // pictures are in, and again whenever the list of changes, the users the
+  // person asked a copy of the app for (comparedAhead), or those whose own
+  // pages open now (journeysIn), say something else after that (its key). A signed-in journey is opened with its
   // sign-in or a demo login in the browser; only those users' pages run in
   // a copy of the app on either side (copiesAhead), and they are looked at
   // again once one is asked for. The host hands over the whole history in
@@ -317,8 +319,10 @@ export function createHost({
     // The newest are on their way in the list from the first moment
     if (garden.changes?.list) visual.plan?.(garden.changes.list.map((c) => c.id));
     if (!garden.graph || !garden.firstLeafed) { prefetch.seen = null; prefetch.ended = false; return; }
-    // A copy asked for a user: its pages are looked at again with one
-    const key = `${garden.changes?.key ?? ""} ${(garden.comparedAhead?.() ?? []).join(" ")}`;
+    // A copy asked for a user: its pages are looked at again with one. And a
+    // user whose sign-in or demo login got in since: their pages were
+    // compared as Visitor, who is stopped at them
+    const key = `${garden.changes?.key ?? ""} ${(garden.comparedAhead?.() ?? []).join(" ")} in ${journeysIn(garden.graph).join(" ")}`;
     if (key === prefetch.seen) return;
     prefetch.seen = key;
     prefetch.ended = false;
