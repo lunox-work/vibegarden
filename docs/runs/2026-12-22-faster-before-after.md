@@ -72,6 +72,19 @@ Looked into beside it and dropped:
 - **A picture encoded faster** (`optimizeForSpeed`): 39 ms, from 65, and the browser's own way of taking it gave other pixels in 11 of 12.
 - **Fewer requests looked at by the guard:** a page with 196 requests loads in 756 ms, and in 575 with none looked at. It is what keeps the browser from writing, so it stays.
 
+## All of it together
+
+The newest 6 days again, the code before this work and the code after it in turn, twice each, each in an empty output folder. Every run came to the same states.
+
+| in the order run | load at the start | in all | first showing | second showing |
+|---|---|---|---|---|
+| before | 5.7 | 204.1 s | 50 s | 167 s |
+| after | 11.7 | 71.4 s | 29 s | 63 s |
+| after | 7.7 | 52.6 s | 20 s | 45 s |
+| before | 6.4 | 165.6 s | 33 s | 148 s |
+
+The code before took 81.9 s in its best run, at a load of 4, so the most careful reading is 81.9 → 52.6 s, a third less. The rest of the difference is how it does on a busy machine: in its second run here the walk stood still for 65 s before one version, and in its first for 26 and 16 s. The code after stood still for 6.5 s at most between the visits that could be told apart. Why the long one stood still wasn't looked into; the earlier one like it was macOS checking native files.
+
 ## Not done
 
 - **An install is still waited for.** The same install took 3 s in one run and 41 s in the next, by how busy the machine was. Where every version left needs one, the walk has nothing else to do.
