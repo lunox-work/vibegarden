@@ -30,7 +30,7 @@ Click a day in **Changes**, or pick one on the reel under the tree, and the gard
 
 - A day the garden hasn't opened yet reads **Building**, and what you were looking at stays until it is ready. One that can't be built says why.
 - A signed-in user's pages are on a past day's tree with no picture.
-- Past days are made ready in the background, two versions at a time, and kept in the output folder. `VIBEGARDEN_WARM_PICTURES=0` makes each one only when you pick it. In an app builder's preview that is always so.
+- Past days are made ready in the background once the newest changes are compared, two versions at a time, and kept in the output folder. `VIBEGARDEN_WARM_PICTURES=0` makes one only when you pick it or the day beside it. In an app builder's preview that is always so.
 
 ## How the garden compares
 

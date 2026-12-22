@@ -60,11 +60,14 @@ test("days are read ahead only when asked to be, and none is offered where the g
   const still = garden(t, a);
   await still.start();
   await still.historyDone();
+  still.readDaysAhead();
   await new Promise((r) => setTimeout(r, 300));
   assert.ok(!existsSync(join(a.out, "time")), "nothing read ahead");
   const b = { ...a, out: `${a.out}-ahead` }, ahead = garden(t, b, { daysAhead: true });
   await ahead.start();
   await ahead.historyDone();
+  assert.ok(!existsSync(join(b.out, "time")), "not before the host says the newest changes are compared");
+  ahead.readDaysAhead();
   assert.ok(await until(() => existsSync(join(b.out, "time", a.first, "tree.json")) && existsSync(join(b.out, "time", a.last, "tree.json"))));
 });
 

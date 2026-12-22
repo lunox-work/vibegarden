@@ -889,7 +889,6 @@ export function createGarden({
           history = built;
           if (before !== null && before !== JSON.stringify(viewed(built))) fullSeq++;
           historyFailed = null;
-          if (daysAhead) warmTrees().catch(() => {});
           // The newest changes are the whole history's from here, unless
           // another read is already asked for
           if (!historyAgain) { headFresh = false; historyRetrying = false; }
@@ -933,7 +932,7 @@ export function createGarden({
   }
   // The app as one commit had it, for the time machine (docs/specs/2026-12-21-time-machine-design.md).
   // Kept in <out>/time/<commit>/ and never made twice: tree.json, the routes the
-  // commit had (read for every commit in the background once the history is in,
+  // commit had (read for every commit in the background once the newest changes are compared,
   // or when a day is asked for), and version.json, the pictures taken of its
   // pages. A version's pictures are built from a neighbour's where the commit
   // changed no page (pastDelta), and a version is run only for the pages that
@@ -1146,7 +1145,7 @@ export function createGarden({
     if (job.entries.size) applyPictures(graph, job.entries);
     return { ...graph, past: commit, taking: !job.done, ...(job.why ? { whyNot: job.why } : {}) };
   }
-  // Every commit's routes, newest first, once the history is read: cheap (a checkout and a
+  // Every commit's routes, newest first, once the newest changes are compared (readDaysAhead): cheap (a checkout and a
   // scan, no browser), kept, so a day asked for later is at once. Never while closed
   async function warmTrees() {
     if (warmingTrees || closed || !out) return;
@@ -2403,6 +2402,9 @@ export function createGarden({
     changesPage,
     // Only where the garden takes pictures: a day shows what a browser saw of it
     treeAt: takeOwnPictures && out ? treeAt : undefined,
+    // The host asks for it once the newest changes are compared: a version run
+    // for a past day takes the machine from theirs
+    readDaysAhead() { if (daysAhead && !closed) warmTrees().catch(() => {}); },
     // The whole list as the viewer has it, for a saved file: the whole
     // history when it is read, else its newest changes
     changesList: () => viewed(history ?? head),

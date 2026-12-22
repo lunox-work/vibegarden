@@ -305,7 +305,8 @@ export function createHost({
     if (closed || key !== prefetch.seen || !h?.changes || !garden.graph) return;
     const roles = journeysAhead(garden.graph);
     try { await visual.prefetch?.({ graph: garden.graph, changes: daysOf(h).changes, role: "guest", roles, full: !!h.full }); } catch { return; }
-    if (key === prefetch.seen) prefetch.ended = true;
+    // Then the past days, which would have run beside them (the time machine)
+    if (key === prefetch.seen) { prefetch.ended = true; garden.readDaysAhead?.(); }
   }
   function prefetchDue() {
     if (!visual || closed) return;
