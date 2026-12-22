@@ -37,9 +37,25 @@ The first visit of one run took 57 s for 4 pages. Its dev server had been up for
 
 The walk stood still while a copy of the app was started for a version with other packages, 2 to 5 s each time, and nothing in the work log said so (it does now). The copy not in use is started meanwhile. Only for the very next version, with no install under way and nobody waiting for a comparison, and only after a version that opened in time: a machine that can't keep up isn't given two at once. Where the next version still waits for its install there is nothing to start, as in the newest 3 days here.
 
+## Later the same day: work that needn't be done
+
+The machine's load went from 6 to 62 with other sessions' browser tests, so these were judged by counting where they could be.
+
+| idea | result | |
+|---|---|---|
+| No pictures of two pages that differ only in names that draw nothing (a class, a role, a label, a `data-` name) | 7 of 15 pairs of the 6 days, none that a picture finds different | **kept** |
+| One set of packages for lockfiles that agree on all a page can load | the newest 20 commits need 14 sets, from 15 | dropped |
+| Pages left out where their own files were only reformatted, in a commit that does more | 13 of some 150 pages in 40 changes, 12 of them in one commit | dropped |
+| Each code file asked of the dev server once a version, handed to every page | the bench's own processor time 3.5 s, from 2.3 s, and the pages later (one round) | dropped |
+| A tab's context kept for the next page, its storage wiped, for the browser's cache | nothing came from the cache while requests go through the guard | dropped |
+
+A frozen page's only rules go by names of its own, so what the app called its parts can't change how it is drawn. An `id` still counts, since a shape may be filled from one. With this the 6 days came to the same states and 64 of 64 sides, with 8 pairs pictured. That run took 190 s at loads of 17 to 29, with nearly every phase 1.5 to 5 times as long as at a load of 5, so what it saves in time isn't known.
+
+An install takes 0.75 s on a quiet machine and took over 12 s at a load of 33: what it waits for is the machine.
+
 ## Not done
 
-- **An install is still waited for.** The same install took 3 s in one run and 41 s in the next. Where every version left needs one, the walk has nothing else to do.
+- **An install is still waited for.** The same install took 3 s in one run and 41 s in the next, by how busy the machine was. Where every version left needs one, the walk has nothing else to do.
 - **A version is visited twice,** for a change's first pages and then for the rest: 5 of the 13 visits here.
 - **The lab from zero** wasn't run: other sessions were using the machine.
 - **Signed-in journeys, Next.js, and npm, yarn or bun** weren't timed.

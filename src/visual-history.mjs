@@ -37,7 +37,7 @@ import { randomUUID } from "node:crypto";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { launchBrowser } from "./browser.mjs";
-import { areasOf, capture, pixelsBoth, shotOf, versionAt, viewport, whyNot } from "./change-capture.mjs";
+import { areasOf, capture, drawnAlike, pixelsBoth, shotOf, versionAt, viewport, whyNot } from "./change-capture.mjs";
 import { furnishWith, wayNamed } from "./change-demo.mjs";
 import { changesBetween, inOneLine } from "./change-match.mjs";
 import { createPackages } from "./change-packages.mjs";
@@ -507,6 +507,12 @@ export function createVisualHistory({ copiesAhead = () => null, history, soFar =
     const row = under.row(`outlines ${job.role} ${job.address}`, { detail: job.title });
     const said = (text) => [job.title, text].filter(Boolean).join(" · ");
     try {
+      const texts = await Promise.all([pageOf(a), pageOf(b)]);
+      if (!texts.includes(null) && drawnAlike(...texts)) {
+        await store.setBoxes(a, b, []);
+        log.count("outlines without a picture");
+        return row.done(said("nothing differs"));
+      }
       row.phase("a picture of each side");
       let failure = null;
       const pair = await Promise.all([shots(a, browser), shots(b, browser)]).catch((error) => { failure = error; return null; });

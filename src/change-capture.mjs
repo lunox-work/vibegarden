@@ -522,6 +522,14 @@ export function whyNot(error) {
   return { reason: browserFailed ? "The browser couldn’t finish opening this page." : `${text.split("\n")[0]}${said}`, ...(signin ? { signin: true } : retry ? { retry: true } : {}) };
 }
 
+// Whether two frozen pages are drawn alike whatever else they say. A frozen
+// page's only rules go by its own data-vg names (copyOf), so a class, a role or
+// a label for a reader draws nothing. An id may be one a shape is filled
+// from, so it counts. False says nothing: their pictures tell
+const TAG = /<[a-zA-Z][^\s/>]*(?:\s+[^\s=>"/]+(?:="[^"]*")?)*\s*\/?>/g, UNDRAWN = /(\s+)([^\s=>"/]+)((?:="[^"]*")?)/g;
+const drawing = (html) => html.replace(TAG, (tag) => tag.replace(UNDRAWN, (all, _, name) => (/^(?:class|for|role|title|tabindex|aria-.+|data-(?!vg-).+)$/.test(name) ? "" : all)));
+export const drawnAlike = (a, b) => a === b || drawing(a) === drawing(b);
+
 // A frozen page as a person scrolling through it would see it
 export async function shotOf(browser, html) {
   const context = await browser.newContext({ ...contextOptions(), viewport });

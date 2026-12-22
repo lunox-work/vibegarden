@@ -6,7 +6,7 @@ import { readFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { test } from "node:test";
 import { launchBrowser } from "../src/browser.mjs";
-import { capture, versionAt } from "../src/change-capture.mjs";
+import { capture, drawnAlike, versionAt } from "../src/change-capture.mjs";
 import { createStore } from "../src/change-store.mjs";
 import { tempFolder } from "./fixtures/folder.mjs";
 
@@ -199,4 +199,20 @@ test("a page's timers go early in their order, never ahead of an answer it waits
     came[name] = side.reason ?? [...side.html.matchAll(/<p[^>]*>([^<]*)<\/p>/g)].map((m) => m[1]);
   }));
   assert.deepEqual(came, CAME);
+});
+
+test("two frozen pages that differ in names alone are drawn alike, and anything that may be drawn counts", () => {
+  const page = (more) => `<!doctype html><html><head><style>[data-vg-style="0"]{color:red;}</style></head><body data-vg-style="0">${more}</body></html>`;
+  const alike = (a, b) => drawnAlike(page(a), page(b));
+  assert.ok(alike('<p class="a [&>svg]:b" data-vg-style="0">x</p>', '<p class="b" role="note" aria-label="Say" data-state="on" data-vg-style="0">x</p>'));
+  assert.ok(alike('<input class="a" disabled="" data-vg-style="0">', '<input disabled="" data-vg-style="0">'));
+  for (const [a, b, what] of [
+    ['<p data-vg-style="0">x</p>', '<p data-vg-style="1">x</p>', "its style"],
+    ["<p>x</p>", "<p>y</p>", "its words"],
+    ["<p>class=a</p>", "<p>class=b</p>", "words that read as a name"],
+    ['<img alt="a class=1 title x">', '<img alt="a class=2 title y">', "words in a picture's text"],
+    ['<svg><path id="a"></path></svg>', '<svg><path id="b"></path></svg>', "an id"],
+    ['<input value="1">', '<input value="2">', "a value"],
+    ['<svg><path d="M0"></path></svg>', '<svg><path d="M1"></path></svg>', "a shape"],
+  ]) assert.ok(!alike(a, b), what);
 });
