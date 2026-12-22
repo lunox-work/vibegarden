@@ -97,12 +97,15 @@ stage.addEventListener("wheel", (e) => {
   // up and down along the way never zooms; a pinch (ctrl) or an up and
   // down scroll zooms
   const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? H : 1;
-  if (!e.ctrlKey && Math.abs(e.deltaX) > Math.abs(e.deltaY)) {
+  if (!e.ctrlKey && !e.metaKey && Math.abs(e.deltaX) > Math.abs(e.deltaY)) {
     camAnim = null; userMovedCamera = true;
     cam.x += (e.deltaX * unit) / cam.k;
     pointsFollow();
     return;
   }
+  // With a history, a scroll goes through its days (time.js) and a pinch or a ⌘ or Ctrl scroll
+  // zooms; an open bed is left first
+  if (!e.ctrlKey && !e.metaKey && !(bedOpen && e.deltaY > 0) && timeScroll(e.deltaY * unit)) return;
   if (e.deltaY > 0 && cam.k <= treeView().k * 1.001) { if (bedOpen) closeBed(); return; }
   camAnim = null; userMovedCamera = true;
   const r = stage.getBoundingClientRect();
@@ -228,6 +231,7 @@ stage.addEventListener("pointerup", (e) => {
 stage.addEventListener("pointercancel", () => { press = null; });
 // The docked tree beside an open page goes back to it, as the trail does
 $("back").onclick = toTree;
+$("backArrow").onclick = toTree;
 
 const togglePanel = (id, on) => (id === "changesPanel" ? openChanges(on) : id === "historyPanel" ? openHistory(on) : openPanel(id, on));
 for (const b of document.querySelectorAll("[data-panel]")) b.onclick = () => togglePanel(b.dataset.panel, !isOpen(b.dataset.panel));

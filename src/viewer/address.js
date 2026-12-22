@@ -99,6 +99,8 @@ function retryHashOpen() {
   if (want.kind === "open") {
     const found = pageById(graph, want.value);
     if (!found) return;
+    // A page the tree has held back is let on, so that it can be opened
+    if (heldPaths()?.has(found.page.path)) { askedPath = found.page.path; applyGraph(graph); return; }
     hashTarget = null;
     if (found.role && found.role !== role && graph.roles.some((r) => r.name === found.role)) setRole(found.role);
     const n = pageIn(graph, role, found.page.path) ?? found.page;

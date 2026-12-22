@@ -256,12 +256,21 @@ let changesShown = CHANGES_PAGE;
 // null; "asking"; "reading", the garden hasn't read that far; "late", the
 // answer didn't come
 let older = null, olderTurn = 0;
+const LOAD_FILL_MS = 4000, LOAD_FILL_HOLD_MS = 450;
 async function olderChanges() {
   const before = changesHeld.tail;
   if (!LIVE?.changesUrl || !changesHeld.more || !before || older === "asking" || catching) return;
   const turn = ++olderTurn;
   older = "asking";
   changesAsked = performance.now();
+  // A page opening on a list too short to fill the panel asks for older
+  // rows at once: the list waits for them (a moment at most) rather than
+  // showing a gap and "Loading history…" that the older rows then jump into
+  const body = $("changesList").parentElement;
+  if (performance.now() < LOAD_FILL_MS && body.clientHeight && body.scrollHeight <= body.clientHeight + 1) {
+    body.classList.add("filling");
+    setTimeout(() => body.classList.remove("filling"), LOAD_FILL_HOLD_MS);
+  }
   drawOlder();
   try {
     const page = await askChanges({ before, n: CHANGES_PAGE });
@@ -283,6 +292,7 @@ async function olderChanges() {
     older = error.status === 404 ? "reading" : "late";
   }
   renderChanges({ fly: false, place: false });
+  body.classList.remove("filling");
 }
 // The history couldn't be read: asked for again, which starts the read
 async function historyAgain(button) {
@@ -330,16 +340,38 @@ function drawOlder() {
   box.replaceChildren(...(say ?? []));
 }
 
-// The day a change is under: "Today", "Yesterday", "Tuesday", "25 August"
+// The day a change is under: "Today", "Yesterday", "Tuesday", "Oct 10"
 const dayOf = (at) => new Date(at).toDateString();
 // The day, at the right of the maker's name on the first change of each (li.dataset.day)
-const dayMark = (li) => (li.dataset.day ? [el("span", "change-on", li.dataset.day)] : []);
+// A day is a button: the app as that day's last commit left it (time.js)
+function dayMark(li, live = false) {
+  if (!li.dataset.day) return [];
+  // The newest day while the app answers: one pill, "● Live · Nov 28"
+  const b = el("button", live ? "change-on is-live" : "change-on", live ? `Live · ${li.dataset.day}` : li.dataset.day);
+  b.type = "button";
+  b.dataset.when = li.dataset.when;
+  b.dataset.text = b.textContent;
+  b.title = b.dataset.title = live ? "Back to the app as it is now" : timeTitle(li.dataset.when);
+  // Live is where the garden already is: it does nothing there, and brings back the day left from a past one
+  b.onclick = live ? () => { if (timeView || timeWant) timeChoose(li.dataset.when); } : () => timeChoose(li.dataset.when);
+  return [b];
+}
+// The newest change is the app as it runs now: while the app answers, a
+// "Live" mark, before the day, or at the foot where the row has no name over it
+function liveMark(li) {
+  if (!li.classList.contains("last") || !LIVE?.frame || appDown) return null;
+  const b = el("button", "live-mark", "Live");
+  b.type = "button";
+  b.title = "Back to the app as it is now";
+  b.onclick = () => timeLive();
+  return b;
+}
 function dayText(at, now = new Date()) {
   const d = new Date(at), days = Math.round((new Date(now.toDateString()) - new Date(d.toDateString())) / DAY);
   if (days < 1) return "Today";
   if (days < 2) return "Yesterday";
   if (days < 7) return d.toLocaleDateString(undefined, { weekday: "long" });
-  return d.toLocaleDateString(undefined, { day: "numeric", month: "long", ...(d.getFullYear() === now.getFullYear() ? {} : { year: "numeric" }) });
+  return d.toLocaleDateString(undefined, { day: "numeric", month: "short" });
 }
 function setLogicFilter(entries) {
   let filter = $("logicFilter");
@@ -383,6 +415,7 @@ function chatRows(changes, fill) {
     // In a row by the same maker: one name over them all
     li.classList.toggle("follows", c.kind === "commit" && before?.kind === "commit" && makerOf(before) === makerOf(c));
     li.dataset.day = due;
+    li.dataset.when = c.at;
     const row = fill(li, c);
     // One still on its way is a grey shape: the day waits for the next
     if (row === li) due = "";
@@ -449,11 +482,12 @@ function renderChanges({ fly = true, place = true } = {}) {
       // In a row by the same maker: one name over them all
       const follows = c.kind === "commit" && before?.kind === "commit" && makerOf(before) === makerOf(c), on = due;
       due = "";
-      row(c.id, `${keys.get(c)}|${follows}|${c === last}|${on}|${here ?? ""}`, () => {
+      row(c.id, `${keys.get(c)}|${follows}|${c === last}|${on}|${here ?? ""}|${c === last && !!LIVE?.frame && !appDown}`, () => {
         const li = el("li", "change");
         // Here in grey a moment ago: it comes in
         li.classList.toggle("arrived", was.get(c.id)?.says === "coming");
         li.dataset.day = on;
+        li.dataset.when = c.at;
         li.classList.toggle("follows", follows);
         li.classList.toggle("last", c === last);
         return fillChange(li, c);
@@ -470,6 +504,7 @@ function renderChanges({ fly = true, place = true } = {}) {
     renderTimeline();
   } else drawOlder();
   markChangeShown();
+  markTime();
   renderLastPicture();
   showChanges({ fly, place });
   wantOlder();
@@ -492,18 +527,20 @@ function keepChangesPlace(draw) {
   const seen = (changesFoot?.at() ?? true) ? null : [...$("changesList").querySelectorAll(".change")].find((li) => li.getBoundingClientRect().bottom > top);
   const id = seen?.dataset.id, y = seen?.getBoundingClientRect().top;
   draw();
-  const now = id && changeRow(id);
-  if (now) scroller.scrollTop += now.getBoundingClientRect().top - y;
+  const now = id && changeRow(id), by = now ? now.getBoundingClientRect().top - y : 0;
+  // Only where it moved: setting a scroll, even where it is, stops one still on its way
+  if (by) scroller.scrollTop += by;
   changesToFoot();
 }
 // Midnight: "Today" is yesterday
 setInterval(() => { if (changesDay && changesDay !== dayOf(Date.now())) { renderChanges({ fly: false }); renderHistory(); } }, 60e3);
 // A list keeps to its foot, the newest, as a chat does, until the person
 // scrolls up to read; it goes back once they scroll down to it again.
-// to: at the foot, if it keeps to it (again: from now on). leave: it doesn't
+// to: at the foot, if it keeps to it (again: from now on). leave: it doesn't,
+// and for ms it isn't taken back while it scrolls away
 function keepFoot(list) {
   const scroller = list.parentElement;
-  let at = true, top = null;
+  let at = true, top = null, away = 0;
   const put = () => { scroller.scrollTop = scroller.scrollHeight; top = scroller.scrollTop; };
   const to = ({ again = false } = {}) => {
     if (again) at = true;
@@ -514,7 +551,8 @@ function keepFoot(list) {
   // A scroll where the list was put (the panel changing size) is not the
   // person's: only one that moves it says where they are
   scroller.addEventListener("scroll", () => {
-    if (scroller.scrollTop === top) return;
+    // On its way elsewhere (leave), its first steps are still at the foot
+    if (scroller.scrollTop === top || performance.now() < away) return;
     at = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 24;
   }, { passive: true });
   // The panel grows into place as it opens, and the list as its words
@@ -522,7 +560,7 @@ function keepFoot(list) {
   const follow = new ResizeObserver(() => to());
   follow.observe(scroller);
   follow.observe(list);
-  return { to, leave: () => { at = false; }, at: () => at };
+  return { to, leave: (ms = 0) => { at = false; away = performance.now() + ms; }, at: () => at };
 }
 let changesFoot = null;
 const changesToFoot = () => changesFoot?.to();
@@ -615,6 +653,24 @@ function logicChip(c) {
   return chip;
 }
 
+// A page the change took out of the app has no picture of today: its picture is from the version
+// just before the change, where the time machine already holds one (a card never starts the
+// building of a version)
+const goneShots = new Map();
+function goneShot(c, path) {
+  const key = `${c.id}|${path}`;
+  if (goneShots.has(key)) return goneShots.get(key);
+  goneShots.set(key, null);
+  if (!LIVE?.timeUrl || !c.id.startsWith("commit:")) return null;
+  fetch(`${LIVE.timeUrl}?${new URLSearchParams({ at: c.id.slice(7), before: "1", stored: "1" })}`, { cache: "no-store" }).then((r) => (r.ok ? r.json() : null)).then((g) => {
+    if (!g || g.taking || !timeSeen(g)) return;
+    for (const r of g.roles) {
+      const n = pagesOf(g, r.name).find((p) => p.path === path && p.status === "observed"), src = n && pagePeekShot(n);
+      if (src) { goneShots.set(key, { src, label: n.label }); renderLastPicture(); return; }
+    }
+  }).catch(() => {});
+  return null;
+}
 // The last change's first page, as it is now. Today's picture is what the
 // newest change left, and no older one: so only there, and never a picture
 // taken before the change
@@ -623,17 +679,19 @@ function lastPicture(c) {
   // picture that opened nothing would come and go as the host looked
   const path = (LIVE?.visual ? comparedPages(c) : openPages(c))[0], n = path && changedNode(c, path), src = n && pagePeekShot(n);
   const at = n?.evidence?.find((e) => e.screenshot)?.at;
-  if (!src || (at && Date.parse(at) < Date.parse(c.at))) return null;
+  let shot = src && !(at && Date.parse(at) < Date.parse(c.at)) ? { src, label: n.label } : null;
+  if (!shot && path && !n && LIVE?.visual) shot = goneShot(c, path);
+  if (!shot) return null;
   const box = el("button", "change-picture"), img = el("img");
   box.type = "button";
-  box.dataset.src = src;
-  box.setAttribute("aria-label", `${n.label}: ${seeWords().toLowerCase()}`);
+  box.dataset.src = shot.src;
+  box.setAttribute("aria-label", `${shot.label}: ${seeWords().toLowerCase()}`);
   img.alt = "";
   img.decoding = "async";
-  img.src = src;
+  img.src = shot.src;
   img.onerror = () => box.remove();
   box.append(img, el("span", "change-see-both", seeWords()));
-  box.onclick = () => openChangedPage(changedNode(c, path) ?? n, c);
+  box.onclick = () => openChangedPage(changedNode(c, path) ?? removedPage(c, path) ?? n, c);
   return box;
 }
 // The garden took it again, or took it at all
@@ -662,7 +720,9 @@ function fillChange(li, c) {
   if (!changedPages(c).length) head.append(el("span", "sr", ". No pages changed"));
   head.onclick = () => openChange(open ? null : c.id, true);
   const from = el("p", "change-from"), card = el("div", "change-card");
-  from.append(makerMark(makerOf(c)), el("b", null, makerOf(c)), ...dayMark(li));
+  const live = liveMark(li);
+  const merged = !!live && !li.classList.contains("follows") && !!li.dataset.day;
+  from.append(makerMark(makerOf(c)), el("b", null, makerOf(c)), ...(live && !li.classList.contains("follows") && !merged ? [live] : []), ...dayMark(li, merged));
   const foot = el("div", "change-foot"), picture = li.classList.contains("last") ? lastPicture(c) : null;
   // One whose only change is in a rule no page reaches has no button. One no
   // page of which opens, and an example that comes out otherwise: Behaviour
@@ -673,7 +733,7 @@ function fillChange(li, c) {
   else if (!changedPages(c).length) { const none = el("span", "change-none", "No pages changed"); none.setAttribute("aria-hidden", "true"); chips.append(none); }
   // A prompt whose pages all look the same: listed all the same, and said
   else if (!shownPages(c).length && !changedLogic(c) && !changedRules(c).length) chips.append(el("span", "change-none", "No visible changes"));
-  foot.append(chips, changeTime(c));
+  foot.append(chips, ...(live && li.classList.contains("follows") ? [live] : []), changeTime(c));
   if (!prompt) card.append(head);
   const said = open ? null : saidAtRest(c);
   if (said) card.append(said);

@@ -1541,7 +1541,7 @@ test("the app tag sits flush on the trunk and leaves the exposed route vein clic
     const icon = tag.locator("#appTagIcon");
     const animations = () => glint.evaluate((el) => Array.from(el.children, (spark) => getComputedStyle(spark).animationName));
     await glint.waitFor({ state: "visible" });
-    assert.equal(await icon.isVisible(), false, "the fitted view shows only the glimmer");
+    await icon.waitFor({ state: "visible" });
     assert.deepEqual(await animations(), ["none", "none", "none"], "only the still point shows with reduced motion");
     await page.emulateMedia({ reducedMotion: "no-preference" });
     assert.deepEqual(await animations(), ["app-tag-shine", "app-tag-shine", "app-tag-shine"]);
@@ -1561,9 +1561,9 @@ test("the app tag sits flush on the trunk and leaves the exposed route vein clic
     await tag.hover();
     await page.mouse.wheel(0, width === 1440 ? -180 : -600);
     await icon.waitFor({ state: "visible" });
-    assert.equal(await glint.isVisible(), false, "the closer view shows only the carving");
+    await glint.waitFor({ state: "hidden" });
     const iconShare = await icon.evaluate((img) => parseFloat(getComputedStyle(img).width) / img.parentElement.clientWidth);
-    assert.ok(iconShare > 0.85, "the favicon fills the carving");
+    assert.ok(iconShare > 0.55 && iconShare < 0.7, "the favicon sits in the carving with wood round it");
 
     const finish = await tag.evaluate((el) => ({
       blend: getComputedStyle(el.querySelector("img")).mixBlendMode,
@@ -1589,7 +1589,7 @@ test("the app tag sits flush on the trunk and leaves the exposed route vein clic
     }
     await page.mouse.wheel(0, width === 1440 ? 1200 : 700);
     await glint.waitFor({ state: "visible" });
-    assert.equal(await icon.isVisible(), false, "zooming back out restores only the glimmer");
+    assert.equal(await icon.isVisible(), true, "zooming back out keeps the carving, under the glimmer");
     if (width === 390) await tag.tap();
     else await tag.click();
     await card.waitFor({ state: "visible" });
@@ -2213,6 +2213,23 @@ test("saplings are planted once every journey's pictures are in, whoever looks",
   await page.waitForTimeout(200);
   assert.equal(await off(), "sapling");
   await page.evaluate(() => vibegardenTest.receive({ stage: null, picturing: null }));
+  await page.waitForFunction(() => [...vibegardenTest.model.info.values()].find((n) => n.page.path === "/changelog")?.off === "sapling", null, { timeout: 5000 });
+  assert.deepEqual(errors, []);
+});
+
+test("a tree still being learnt has only the pages a link is known to lead to, and the rest come once it is", async (t) => {
+  const { page, errors } = await newPage(t, { reducedMotion: "reduce" });
+  const base = sampleGraph({ roles: ["guest"] });
+  const paths = () => page.evaluate(() => [...vibegardenTest.model.info.values()].map((n) => n.page.path));
+  // Pictures being taken on a first tree: Changelog, which no page links to yet, is not on it, so
+  // the tree is never grown larger than what is known and cut back
+  await page.setContent(renderHtml(filled(base, { guest: "taking" }), { testHooks: true, live: {} }));
+  await grown(page);
+  const during = await paths();
+  assert.ok(during.includes("/") && during.length > 1, "what a link leads to is on it");
+  assert.ok(!during.includes("/changelog"), "a page no link is known to lead to waits");
+  // The pass is over: it is planted, as before
+  await page.evaluate((g) => vibegardenTest.receive({ stage: null, picturing: null, graph: g }), filled(base, { guest: "done" }));
   await page.waitForFunction(() => [...vibegardenTest.model.info.values()].find((n) => n.page.path === "/changelog")?.off === "sapling", null, { timeout: 5000 });
   assert.deepEqual(errors, []);
 });

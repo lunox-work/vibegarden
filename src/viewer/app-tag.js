@@ -32,6 +32,44 @@ function setAppTagDetails() {
   $("appTagUnknown").hidden = known;
 }
 
+// How far back a past day is, scratched into the wood in the favicon's place: each letter as the
+// strokes of a knife, after its width on a grid 10 high
+const SCRATCHES = {
+  "-": [5, "0,5 4.5,5"],
+  0: [6, "1.5,0 4.5,0 6,2 6,8 4.5,10 1.5,10 0,8 0,2 1.5,0"],
+  1: [5, "0.5,2.5 3,0 3,10"],
+  2: [6, "0,2 1.5,0 4.5,0 6,2 6,3.5 0,10 6,10"],
+  3: [6, "0,1 1.5,0 4.5,0 6,1.5 6,3.5 3,5 6,6.5 6,8.5 4.5,10 1.5,10 0,9"],
+  4: [6, "4.5,10 4.5,0 0,7 6,7"],
+  5: [6, "6,0 0.5,0 0,4.5 4,4.2 6,6 6,8.5 4,10 0,9.5"],
+  6: [6, "5,0 1.5,2 0,5.5 0,8.5 1.5,10 4.5,10 6,8.5 6,6.5 4.5,5 0,5.8"],
+  7: [6, "0,0 6,0 2,10"],
+  8: [6, "1.5,0 4.5,0 6,1.5 6,3.5 4.5,5 1.5,5 0,3.5 0,1.5 1.5,0", "1.5,5 0,6.5 0,8.5 1.5,10 4.5,10 6,8.5 6,6.5 4.5,5"],
+  9: [6, "6,4.2 1.5,5 0,3.5 0,1.5 1.5,0 4.5,0 6,1.5 6,4.5 4.5,8 1,10"],
+  d: [5, "5,0 5,10", "5,4.5 3.5,3.5 1.5,3.5 0,5 0,8.5 1.5,10 3.5,10 5,9"],
+  m: [7, "0,10 0,3.5", "0,5 1.5,3.5 2.5,3.5 3.5,5 3.5,10", "3.5,5 5,3.5 6,3.5 7,5 7,10"],
+  y: [6, "0,3.5 3,9", "6,3.5 1.5,12"],
+};
+function scratchAppTag(text) {
+  let x = 0, path = "", n = 0;
+  for (const letter of text) {
+    const [width, ...strokes] = SCRATCHES[letter];
+    for (const stroke of strokes) {
+      // A hand isn't a ruler: each point a little off, the same way every time
+      path += "M" + stroke.split(" ").map((p) => {
+        const [px, py] = p.split(",").map(Number);
+        n++;
+        return `${(x + px + Math.sin(n * 12.9) * .28).toFixed(2)} ${(py + Math.sin(n * 7.7) * .28).toFixed(2)}`;
+      }).join("L");
+    }
+    x += width + 2.4;
+  }
+  const scratch = $("appTagScratch");
+  scratch.setAttribute("viewBox", `-1.5 -1.5 ${x + .6} 15`);
+  // The light lip under each cut
+  scratch.innerHTML = `<path class="lip" d="${path}"/><path d="${path}"/>`;
+}
+
 // Sample the icon once at the size of the carving.
 function tintAppTag() {
   const { naturalWidth, naturalHeight } = appTagIcon;
@@ -94,7 +132,8 @@ function positionAppTag(drawn, now) {
   const t = 0.38, p = bez(stem, t), at = root.sway ? swayAt(root.sway, p) : p;
   const { x, y } = toScreen(at.x, at.y);
   const carvingWidth = Math.min(radAt(stem, t) * 1.55, stem.len / 2) * cam.k;
-  // At the fitted zoom or when the icon would be too small, use the glint in place of the carving.
+  // At the fitted zoom or when the icon would be too small, the glint: with an icon the carving
+  // stays under it, no smaller than reads.
   const glint = carvingWidth < 19 || cam.k <= fitView().k * 1.05;
   const hitWidth = glint ? 0 : carvingWidth;
   const halfW = Math.max(24, hitWidth) / 2, halfH = Math.max(28, hitWidth * 1.56) / 2;
@@ -106,10 +145,15 @@ function positionAppTag(drawn, now) {
   }
 
   setAppTagDetails();
+  const ago = timeView?.ago;
+  if (ago !== appTag.dataset.ago) {
+    if (ago) { appTag.dataset.ago = ago; scratchAppTag(ago); }
+    else delete appTag.dataset.ago;
+  }
   const tangent = bezTan(stem, t);
   const swayAngle = root.sway ? Math.atan2(root.sway[1], root.sway[0]) : 0;
   appTag.toggleAttribute("data-glint", glint);
-  appTag.style.setProperty("--tag-width", `${carvingWidth.toFixed(2)}px`);
+  appTag.style.setProperty("--tag-width", `${(glint ? Math.max(ago ? 28 : 22, carvingWidth) : carvingWidth).toFixed(2)}px`);
   appTag.style.setProperty("--tag-tilt", `${(Math.atan2(tangent.x, tangent.y) - swayAngle).toFixed(4)}rad`);
   const bark = stem.colour;
   if (appTag.style.getPropertyValue("--tag-bark") !== bark) appTag.style.setProperty("--tag-bark", bark);

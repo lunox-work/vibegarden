@@ -59,7 +59,7 @@ select,input{border:1px solid var(--line);background:var(--field);padding:7px 10
 }
 .app-tag-carving::before{
   content:"";
-  position:absolute;inset:-28% 0;z-index:-1;pointer-events:none;
+  position:absolute;inset:-42% -4%;z-index:-1;pointer-events:none;
   clip-path:polygon(
     2% 61%,7% 46%,9% 34%,14% 31%,17% 20%,23% 28%,28% 25%,
     33% 9%,37% 8%,39% 19%,44% 16%,49% 0%,54% 5%,60% 24%,
@@ -68,16 +68,15 @@ select,input{border:1px solid var(--line);background:var(--field);padding:7px 10
     71% 95%,67% 96%,63% 88%,58% 91%,52% 98%,46% 89%,41% 87%,
     36% 100%,29% 94%,26% 82%,21% 87%,16% 78%,11% 81%,7% 72%,4% 73%
   );
+  /* The bark's own grain and side light run across it, and its edge is all but bark again */
   background:
-    radial-gradient(ellipse at 48% 50%,color-mix(in srgb,var(--tag-tint,transparent) 13%,transparent),transparent 67%),
-    linear-gradient(180deg,#53331967,transparent 20% 79%,#6b45273d),
-    linear-gradient(94deg,transparent 8%,#57381842 15%,transparent 20% 31%,#85592b30 36%,transparent 40% 71%,#69401c43 76%,transparent 82%),
-    repeating-linear-gradient(87deg,transparent 0 2.7px,#774a291f 3.1px 3.7px,transparent 4.1px 6.8px),
-    linear-gradient(102deg,
-      color-mix(in srgb,var(--tag-bark) 55%,var(--tag-sapwood)) 0%,
-      var(--tag-sapwood) 23%,
-      color-mix(in srgb,var(--tag-bark) 22%,var(--tag-sapwood)) 82%,
-      color-mix(in srgb,var(--tag-bark) 46%,var(--tag-sapwood))
+    radial-gradient(ellipse at 48% 50%,color-mix(in srgb,var(--tag-tint,transparent) 11%,transparent),transparent 67%),
+    repeating-linear-gradient(88deg,transparent 0 2.4px,color-mix(in srgb,#1d120b 32%,transparent) 2.8px 3.4px,transparent 3.8px 6.2px),
+    linear-gradient(90deg,#ffe8c414,transparent 38%,#1a0f0852),
+    radial-gradient(closest-side,
+      color-mix(in srgb,var(--tag-sapwood) 76%,var(--tag-bark)) 46%,
+      color-mix(in srgb,var(--tag-sapwood) 44%,var(--tag-bark)) 80%,
+      color-mix(in srgb,var(--tag-sapwood) 16%,var(--tag-bark))
     )
 }
 /* Short scores beyond the cut edge catch light on one side of the grain. */
@@ -85,7 +84,7 @@ select,input{border:1px solid var(--line);background:var(--field);padding:7px 10
   --tag-score:radial-gradient(ellipse closest-side,var(--tag-cut-light) 12%,transparent);
   --tag-groove:radial-gradient(ellipse closest-side,var(--tag-cut-shadow) 20%,transparent);
   content:"";
-  position:absolute;inset:-46% -12%;z-index:-2;pointer-events:none;
+  position:absolute;inset:-46% -12%;z-index:-2;pointer-events:none;opacity:.6;
   background:
     var(--tag-score) 13% 26% / 3.8% 25% no-repeat,
     var(--tag-groove) 10% 28% / 4.3% 26% no-repeat,
@@ -101,9 +100,9 @@ select,input{border:1px solid var(--line);background:var(--field);padding:7px 10
 }
 :root[data-theme=night] .app-tag-carving{--tag-sapwood:#ad8d69}
 .app-tag-carving img{
-  width:91%;aspect-ratio:1;object-fit:contain;rotate:calc(0rad - var(--tag-tilt));
-  filter:grayscale(.65) contrast(1.05);mix-blend-mode:multiply;
-  mask-image:radial-gradient(closest-side,#000 72%,transparent 106%)
+  width:62%;aspect-ratio:1;object-fit:contain;rotate:calc(0rad - var(--tag-tilt));
+  opacity:.9;filter:grayscale(.7) sepia(.4) drop-shadow(0 .7px 0 #ffe2b866);mix-blend-mode:multiply;
+  mask-image:radial-gradient(closest-side,#000 92%,transparent 130%)
 }
 .app-tag-symbol{width:65%;aspect-ratio:1;background:#5d4028;clip-path:polygon(50% 1%,73% 30%,63% 30%,87% 58%,73% 58%,97% 83%,58% 83%,58% 99%,42% 99%,42% 83%,3% 83%,27% 58%,13% 58%,37% 30%,27% 30%)}
 .app-tag-carving img:not([hidden]) + .app-tag-symbol{display:none}
@@ -133,9 +132,22 @@ select,input{border:1px solid var(--line);background:var(--field);padding:7px 10
   background:radial-gradient(ellipse,#fff6df 15%,#e0b370 79%);
   animation:app-tag-shine 7.2s ease-in-out infinite
 }
-.app-tag-glint > span:first-child{width:7px;height:9px;translate:-5px 4px}
-.app-tag-glint > span:nth-child(2){animation-delay:-2.4s}
-.app-tag-glint > span:last-child{width:6px;height:8px;translate:6px -5px;animation-delay:-4.8s}
+.app-tag-glint > span:first-of-type{width:7px;height:9px;translate:-5px 4px}
+.app-tag-glint > span:nth-of-type(2){animation-delay:-2.4s}
+.app-tag-glint > span:last-of-type{width:6px;height:8px;translate:6px -5px;animation-delay:-4.8s}
+/* With something on it, a favicon or how far back, the carving stays at the fitted zoom too, and the
+   glints move out round it */
+.app-tag[data-glint]:is(:has(#appTagIcon:not([hidden])),[data-ago]) .app-tag-carving{visibility:visible;opacity:1;scale:1}
+.app-tag:is(:has(#appTagIcon:not([hidden])),[data-ago]) .app-tag-glint{background:none}
+.app-tag:is(:has(#appTagIcon:not([hidden])),[data-ago]) .app-tag-glint > span:first-of-type{translate:-12px 9px}
+.app-tag:is(:has(#appTagIcon:not([hidden])),[data-ago]) .app-tag-glint > span:nth-of-type(2){translate:12px 3px}
+.app-tag:is(:has(#appTagIcon:not([hidden])),[data-ago]) .app-tag-glint > span:last-of-type{translate:10px -13px}
+/* A past day: how far back, cut into the wood where the favicon was */
+.app-tag-scratch{display:none;width:88%;overflow:visible;rotate:calc(0rad - var(--tag-tilt));fill:none;stroke-linecap:round;stroke-linejoin:round}
+.app-tag-scratch path{stroke:#2a180b;stroke-width:1.5}
+.app-tag-scratch path.lip{stroke:#ffe4b8;stroke-width:1.1;opacity:.7;transform:translate(.7px,.9px)}
+.app-tag[data-ago] .app-tag-scratch{display:block}
+.app-tag[data-ago] .app-tag-carving > :is(img,.app-tag-symbol){display:none}
 .app-tag:not([data-glint]) .app-tag-glint > span{animation-play-state:paused}
 @keyframes app-tag-shine{
   0%,100%{opacity:0;scale:.72}
@@ -558,6 +570,7 @@ button.crumb:active{transform:scale(.97)}
 .controls button{border:0;background:transparent;border-radius:999px;min-width:32px;height:28px;padding:0 8px;font-size:15px;line-height:1;transition:background-color .15s ease,transform .16s var(--ease-out),opacity .15s ease}
 .controls .back{width:42px;height:36px;padding:0;margin-right:4px;background:var(--chip)}
 .controls .back:active{transform:none}
+.back-arrow{display:none}
 .controls button:active{transform:scale(.92)}
 .controls button:disabled{opacity:.32;cursor:default}
 @media(hover:hover){.controls button:not(:disabled):hover{background:var(--hover)}}
@@ -791,6 +804,7 @@ kbd{font:10px ui-monospace,Menlo,monospace;border:1px solid var(--line);border-b
 /* A very long history: only the rows in view are laid out */
 .changes.long > .story-row{content-visibility:auto;contain-intrinsic-size:auto 88px}
 .as-timeline .changes.long > .story-row{contain-intrinsic-size:auto 54px}
+.panel-body.filling{opacity:0}
 .changes.arriving > *{animation:fadeIn .24s var(--ease-out) backwards}
 .story-say{list-style:none;margin:10px 8px;font-size:12.5px;line-height:1.45;color:var(--muted)}
 .story-say .copy{display:flex;margin-top:8px}
@@ -1590,7 +1604,19 @@ body{background:var(--s-bg)}
      page all sit in the bar, and the page fills the pane under it. The
      window's own box goes, so its parts take their places in the bar's row */
   .replay{bottom:var(--gut);grid-template-columns:auto minmax(0,1fr) minmax(220px,460px) minmax(230px,1fr);grid-template-rows:auto auto minmax(0,1fr);gap:0 10px}
-  .replay > .timeline{grid-area:1/1;margin-bottom:var(--top-gap)}
+  /* The way back sits at the bar's far left, before the app's name: an arrow, then the tree in its
+     button. The bar leaves room for it and lets a click through where it has nothing of its own */
+  .replay{grid-template-columns:34px minmax(0,1fr) minmax(220px,460px) minmax(230px,1fr)}
+  .replay > .timeline{position:absolute;top:0;left:calc(var(--gut) - var(--col));gap:0}
+  .back-arrow{display:inline-flex;align-items:center;justify-content:center;width:22px;height:34px;padding:0;margin:0;border:0;border-radius:var(--r-ctl);background:transparent;color:var(--s-ink-2)}
+  .back-arrow svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+  /* The name is pushed along as the way back comes in, at the pace of the tree's own flight */
+  .topbar{transition:padding-left var(--tree-motion,.42s) var(--sheet),width var(--tree-motion,.42s) var(--sheet)}
+  .back-arrow{opacity:0;translate:-8px 0;transition:opacity .2s ease,translate var(--tree-motion,.42s) var(--sheet)}
+  .app[data-mode=replay] .back-arrow{opacity:1;translate:0 0;transition-delay:.14s}
+  .app[data-mode=replay] .topbar{pointer-events:none;padding-left:calc(var(--gut) + 22px + 34px + 4px)}
+  .app[data-mode=replay]:not([data-column-closed]) .topbar{width:calc(var(--list) + 38px)}
+  .app[data-mode=replay] .topbar > *{pointer-events:auto}
   .replay-head{grid-area:1/2;min-height:34px;margin:0 0 var(--top-gap)!important;padding-right:0}
   .screen{display:contents}
   .chrome{grid-area:1/3;min-width:0;margin-bottom:var(--top-gap);padding:0;border:0;background:transparent}
@@ -1611,7 +1637,6 @@ body{background:var(--s-bg)}
   .live-mark{position:relative;z-index:1;width:38px;margin:0 -56px 0 12px}
   .live-mark:not([hidden]) + .url{padding-left:58px}
   .chrome .point{height:34px;margin-left:0;padding:0 12px 0 10px;border-color:var(--s-line);border-radius:var(--r-ctl);font-size:13px}
-  .app[data-column-closed] .replay > .timeline{margin-left:calc(var(--head) - var(--gut))}
   .app[data-column-closed] .topbar{width:max-content;max-width:var(--list);padding-right:6px}
 }
 }
@@ -1661,7 +1686,42 @@ body{background:var(--s-bg)}
 @media(prefers-reduced-motion:reduce){.app-menu,.layover{transition:none}}
 @media(max-width:680px){.layover,.app-menu{display:none!important}}
 /* The day, at the right of the maker's name on its first change */
+.change-from .live-mark,.change-foot .live-mark{width:auto;padding:3px 9px 3px 8px;border-radius:999px;color:var(--ink);background:color-mix(in srgb,var(--green) 16%,transparent);font:600 11.5px/1 var(--sans);letter-spacing:.02em}
+.change-from .live-mark{margin:0 0 0 auto}
+.change-from .live-mark + .change-on{margin-left:10px}
+.change-foot .live-mark{margin:0 0 0 auto;align-self:center}
 .change-on{margin-left:auto;font-size:11.5px;color:var(--muted);white-space:nowrap}
+button.change-on{margin-right:-7px;padding:3px 7px;border:0;border-radius:6px;background:none;font:inherit;font-size:11.5px;cursor:pointer;transition:background-color .15s,color .15s}
+button.change-on:hover{background:var(--s-hover,var(--hover));color:var(--ink)}
+button.change-on[aria-pressed=true]{background:color-mix(in srgb,var(--accent) 14%,transparent);color:var(--accent);font-weight:600}
+button.change-on[aria-busy]{opacity:.6}
+button.change-on.is-building{display:inline-flex;align-items:center;gap:6px;padding:3px 10px;border-radius:999px;background:color-mix(in srgb,var(--muted) 14%,transparent);color:var(--ink-2);opacity:1}
+button.change-on.is-building::before{content:"";width:9px;height:9px;border:1.5px solid currentColor;border-top-color:transparent;border-radius:50%;animation:buildspin .8s linear infinite}
+@keyframes buildspin{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion:reduce){button.change-on.is-building::before{animation:none}}
+button.change-on.ready{display:inline-flex;align-items:center;gap:6px}
+button.change-on.ready::after{content:"";width:7px;height:7px;border-radius:50%;background:var(--accent)}
+button.change-on:disabled{cursor:default;pointer-events:auto}
+button.change-on:disabled:hover{background:none;color:var(--muted)}
+button.change-on:disabled:not([aria-busy]){opacity:.45}
+button.change-on.is-live{display:inline-flex;align-items:center;gap:6px;padding:3px 10px 3px 8px;border-radius:999px;color:var(--ink);background:color-mix(in srgb,var(--green) 16%,transparent);font-weight:600}
+button.change-on.is-live::before{content:"";width:6px;height:6px;border-radius:50%;background:var(--green);box-shadow:0 0 0 3px color-mix(in srgb,var(--green) 22%,transparent)}
+button.change-on.is-live:hover{background:color-mix(in srgb,var(--green) 26%,transparent)}
+.app[data-past] button.change-on.is-live{background:none;color:var(--muted);font-weight:400}
+.app[data-past] button.change-on.is-live::before{background:var(--muted);box-shadow:none}
+button.change-on[aria-pressed=true]{padding:3px 10px;border-radius:999px}
+button.change-on.is-live,button.change-on[aria-pressed=true],button.change-on.is-building,button.change-on.ready{margin-right:0}
+.change.after-time{opacity:.45}
+button.live-mark{border:0;font-family:inherit;cursor:pointer}
+.app[data-past] .change-from .live-mark,.app[data-past] .change-foot .live-mark{background:none;color:var(--muted)}
+.tree-url .live-mark.past,.chrome .live-mark.past{color:var(--accent)}
+.chrome .live-mark.past{width:auto;margin:0 8px 0 12px}
+.chrome .live-mark.past:not([hidden]) + .url{padding-left:12px}
+.chrome .live-mark.past::before{background:var(--accent);box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 22%,transparent)}
+.app[data-past] :is(#pointAsk,#pageAsk){display:none}
+.tree-url .live-mark.past::before{background:var(--accent);box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 22%,transparent)}
+.tree-back{margin-left:auto;padding:4px 10px;border:0;border-radius:999px;background:color-mix(in srgb,var(--green) 16%,transparent);color:var(--ink);font:600 11.5px/1 var(--sans);cursor:pointer}
+.tree-back[hidden]{display:none}
 .changes > .change:first-child{margin-top:8px}
 /* The change shown before and after, in the column */
 .changes > .change.on .change-card{border-color:var(--s-tick)}
@@ -1699,3 +1759,59 @@ body{background:var(--s-bg)}
 .replay.arrive-wait{opacity:0}
 .replay.arrive{animation:arrive-in .6s var(--ease-out) both}
 @media(prefers-reduced-motion:reduce){.replay.arrive{animation:none}}
+@media(prefers-reduced-motion:reduce){.topbar,.back-arrow,.app[data-mode=replay] .back-arrow{transition:none}}
+/* The time machine's reel, under the tree: a capsule where the days pass under a node that stays in
+   the middle, one day showing on each side */
+.time-slider{position:absolute;z-index:6;left:var(--free-x,50%);bottom:calc(var(--gut,16px) + 8px);translate:-50% 0;width:min(520px,calc(var(--free-w,100%) - 160px));animation:time-in .45s var(--sheet) backwards}
+@keyframes time-in{from{opacity:0;transform:translateY(12px)}}
+.time-slider[hidden],.app[data-mode=replay] .time-slider{display:none}
+.time-reel{position:relative;width:100%;height:60px;cursor:grab;touch-action:none;user-select:none;-webkit-user-select:none;overflow:hidden;outline:none}
+.time-reel:active{cursor:grabbing}
+/* No ring round the reel: from the keyboard, the node’s halo says the focus is here, a wider one */
+.time-reel:focus-visible{outline:none}
+.time-reel:focus-visible .time-node{box-shadow:0 0 0 1.5px var(--green),0 0 0 7px color-mix(in srgb,var(--green) 32%,transparent)}
+.time-days{position:absolute;inset:0;-webkit-mask-image:linear-gradient(90deg,transparent 2%,#000 30%,#000 70%,transparent 98%);mask-image:linear-gradient(90deg,transparent 2%,#000 30%,#000 70%,transparent 98%)}
+.time-day{position:absolute;left:50%;top:0;width:120px;height:100%;transition:translate .26s var(--ease-out),opacity .2s ease,visibility 0s}
+.time-day.gone{visibility:hidden;transition:translate .26s var(--ease-out),opacity .2s ease,visibility 0s .2s}
+.time-day:not(.first)::before,.time-day:not(.newest)::after{content:"";position:absolute;width:112px;top:20px;height:2px;background:var(--line)}
+.time-day:not(.first)::before{right:calc(50% + 4px)}
+.time-day:not(.newest)::after{left:calc(50% + 4px)}
+.time-tick{position:absolute;left:50%;top:17px;width:8px;height:8px;translate:-50% 0;border-radius:50%;background:var(--tick);transition:scale .35s ease}
+.time-day.on .time-tick{scale:0}
+.time-date{position:absolute;left:0;right:0;top:34px;text-align:center;font:500 11.5px/16px var(--sans);color:var(--muted);white-space:nowrap;word-spacing:.12em;transition:scale .26s var(--ease-out),color .2s ease}
+.time-day:hover .time-date{color:var(--ink)}
+.time-day.on .time-date{color:var(--green-ink);font-weight:700;scale:1.14}
+
+.time-node{position:absolute;left:50%;top:12px;width:18px;height:18px;box-sizing:border-box;translate:-50% 0;border:4px solid var(--frame);border-radius:50%;background:var(--green);box-shadow:0 0 0 1.5px var(--green),0 0 0 6px color-mix(in srgb,var(--green) 16%,transparent);pointer-events:none;transition:background-color .25s ease,box-shadow .35s ease}
+.time-reel.is-live .time-node::before{content:"";position:absolute;inset:-7px;border-radius:50%;border:1.5px solid var(--green);opacity:0;animation:time-pulse 2.4s ease-out infinite}
+@keyframes time-pulse{0%{transform:scale(.7);opacity:.7}70%,100%{transform:scale(1.5);opacity:0}}
+.time-reel.is-building .time-node{background:var(--frame);box-shadow:none}
+.time-reel.is-building .time-node::before{display:none}
+.time-reel.is-building .time-node::after{content:"";position:absolute;inset:-6px;border-radius:50%;background:conic-gradient(from 0deg,transparent 8%,var(--green));-webkit-mask:radial-gradient(farthest-side,transparent calc(100% - 3px),#000 calc(100% - 2.5px));mask:radial-gradient(farthest-side,transparent calc(100% - 3px),#000 calc(100% - 2.5px));animation:buildspin .7s linear infinite}
+.time-said{position:absolute;left:50%;bottom:calc(100% + 6px);translate:-50% 0;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;border:1px solid var(--line);border-radius:999px;background:var(--frame);padding:4px 14px;font:600 12px/16px var(--sans);color:var(--muted);box-shadow:0 6px 16px -10px color-mix(in srgb,var(--shade) 45%,transparent)}
+.time-said:empty{display:none}
+.time-said.ready{background:var(--mark);color:var(--ink);cursor:pointer;animation:time-in .35s var(--sheet)}
+@media(width <= 680px){.time-slider{display:none}}
+@media(prefers-reduced-motion:reduce){.time-slider,.time-said.ready,.time-reel .time-node::before,.time-reel .time-node::after{animation:none!important}.time-day,.time-day.gone,.time-tick,.time-date,.time-node{transition:none}}
+/* Where you are in time looks the same wherever it is said: the reel's node, the day's button in
+   Changes and the bar over a page. One green, one ringed dot */
+button.change-on[aria-pressed=true]{display:inline-flex;align-items:center;gap:8px;padding:3px 10px;background:color-mix(in srgb,var(--green) 16%,transparent);color:var(--green-ink);font-weight:700}
+.app:not([data-past]) button.change-on.is-live{gap:8px;color:var(--green-ink);font-weight:700}
+.app:not([data-past]) button.change-on.is-live::before,button.change-on[aria-pressed=true]::before,.tree-url .live-mark.past::before,.chrome .live-mark.past::before{content:"";width:8px;height:8px;box-sizing:border-box;border:1.5px solid var(--frame);border-radius:50%;background:var(--green);box-shadow:0 0 0 1px var(--green),0 0 0 4px color-mix(in srgb,var(--green) 18%,transparent)}
+.tree-url .live-mark.past,.chrome .live-mark.past{color:var(--green-ink)}
+button.change-on.is-building::before{border-color:var(--green);border-top-color:transparent}
+button.change-on.ready::after{background:var(--green)}
+/* The day the reel stands on, one straight line beside its cards in Changes: what a scroll of either
+   side picks. While that day loads it dims, and drops of light run down it from the farmer: each a
+   long tail to a bright head, the same size and pace however long the day (moved, not repainted, so
+   it stays smooth while the tree is drawn) */
+.time-rail{position:absolute;width:3px;border-radius:2px;overflow:hidden;background:var(--green);pointer-events:none;transition:top .28s var(--ease-out),height .28s var(--ease-out),background-color .4s ease}
+/* A moment's wait before it says so: a day that is there at once doesn't blink */
+.time-rail.is-loading{background:color-mix(in srgb,var(--green) 18%,transparent);transition:top .28s var(--ease-out),height .28s var(--ease-out),background-color .2s ease .18s}
+.time-rail.is-loading::after{content:"";position:absolute;inset:-220px 0 0;background:linear-gradient(to bottom,transparent 30%,color-mix(in srgb,var(--green) 28%,transparent) 60%,color-mix(in srgb,var(--green) 75%,transparent) 84%,var(--green) 95%,transparent) 0 0/100% 220px repeat-y;animation:time-stream 1.15s linear infinite,time-show .2s ease .18s backwards}
+@keyframes time-show{from{opacity:0}}
+@keyframes time-stream{to{transform:translateY(220px)}}
+.changes .change-from .maker{position:relative;z-index:1}
+/* The name starts where the cards' words do */
+#changesList .change-from{gap:11px}
+@media(prefers-reduced-motion:reduce){.time-rail{transition:none}.time-rail.is-loading{background:color-mix(in srgb,var(--green) 50%,transparent)}.time-rail.is-loading::after{display:none}}

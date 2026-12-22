@@ -57,7 +57,7 @@ import { resolveParts } from "../elements.mjs";
 
 export const BASE = "/vibegarden";
 export const PREVIEW_NOTICE = "Anyone with this preview link can see this garden.";
-const MEDIA = /^media\/(shots\/[\w.-]+)$/;
+const MEDIA = /^media\/((?:time\/[0-9a-f]{7,64}\/)?shots\/[\w.-]+)$/;
 const TYPES = { ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp", ".gif": "image/gif", ".ico": "image/x-icon", ".svg": "image/svg+xml" };
 // A picture's parts, beside it (partsFileOf in src/pictures.mjs): fetched
 // when a page's Edit page opens, never carried by a snapshot
@@ -489,6 +489,7 @@ export function createHost({
     if (logic && rest === "/logic") return method === "POST" ? { type: "logic" } : { type: "not-allowed" };
     if (garden.pageHistories && rest === "/history") return method === "GET" ? { type: "history" } : { type: "not-allowed" };
     if (garden.changesPage && rest === "/changes") return method === "GET" ? { type: "changes" } : { type: "not-allowed" };
+    if (garden.treeAt && rest === "/time") return method === "GET" ? { type: "time" } : { type: "not-allowed" };
     if (visual && rest === "/visual") return method === "POST" ? { type: "visual" } : { type: "not-allowed" };
     if (rest === "/parts" && frames) return method === "POST" ? { type: "parts" } : { type: "not-allowed" };
     const mendAction = mend && /^\/mend\/(signin|demo|retry|cancel)$/.exec(rest)?.[1];
@@ -534,7 +535,7 @@ export function createHost({
     return shell;
   }
   const page = async () => renderHtml(await pageGraph(), {
-    traffic, live: { events: `${BASE}/events`, media: `${BASE}/media/`, ...appSaid(), ...(garden.pageHistories ? { history: `${BASE}/history` } : {}), ...(garden.changes ? { changes: garden.changes } : {}), ...(garden.changesPage ? { changesUrl: `${BASE}/changes` } : {}), ...(logic ? { logic: { url: `${BASE}/logic`, ...(logicEnabled() ? { token: logic.token } : {}) } } : {}), ...(visual ? { visual: { url: `${BASE}/visual`, token: visual.token, comparisons: comparisons() } } : {}), ...(frames ? { frame: `${BASE}/frame`, parts: `${BASE}/parts` } : {}), ...(agents ? { agents: { url: `${BASE}/agent`, token: agents.token } } : {}), ...(mend ? { mend: { url: `${BASE}/mend/`, token: mend.token, header: MEND_HEADER } } : {}), ...(take ? { take: { url: `${BASE}/signin/`, token: take.token, header: TAKE_HEADER, appPort: await appPort() } } : {}), ...(dev ? { dev: dev.id } : {}), ...(devTools ? { devTools: { url: `${BASE}/dev/`, token: devTools.token, header: DEV_HEADER } } : {}) },
+    traffic, live: { events: `${BASE}/events`, media: `${BASE}/media/`, ...appSaid(), ...(garden.pageHistories ? { history: `${BASE}/history` } : {}), ...(garden.changes ? { changes: garden.changes } : {}), ...(garden.changesPage ? { changesUrl: `${BASE}/changes` } : {}), ...(garden.treeAt ? { timeUrl: `${BASE}/time` } : {}), ...(logic ? { logic: { url: `${BASE}/logic`, ...(logicEnabled() ? { token: logic.token } : {}) } } : {}), ...(visual ? { visual: { url: `${BASE}/visual`, token: visual.token, comparisons: comparisons() } } : {}), ...(frames ? { frame: `${BASE}/frame`, parts: `${BASE}/parts` } : {}), ...(agents ? { agents: { url: `${BASE}/agent`, token: agents.token } } : {}), ...(mend ? { mend: { url: `${BASE}/mend/`, token: mend.token, header: MEND_HEADER } } : {}), ...(take ? { take: { url: `${BASE}/signin/`, token: take.token, header: TAKE_HEADER, appPort: await appPort() } } : {}), ...(dev ? { dev: dev.id } : {}), ...(devTools ? { devTools: { url: `${BASE}/dev/`, token: devTools.token, header: DEV_HEADER } } : {}) },
   });
   // Answers at once, even while the garden is still growing
   // While a sign-in is wanted, where the bubble hands this browser's over:
@@ -598,6 +599,13 @@ export function createHost({
     return page ? { status: 200, body: JSON.stringify(page) } : { status: 404, body: "{}" };
   }
 
+  // The app as one commit had it (garden.treeAt): its graph with no pictures,
+  // or 404 for a commit this repository doesn't have
+  async function timeBody(url) {
+    const graph = await garden.treeAt(url.searchParams.get("at"), { before: url.searchParams.has("before"), stored: url.searchParams.has("stored") });
+    return graph ? { status: 200, body: JSON.stringify(graph) } : { status: 404, body: "{}" };
+  }
+
   // Node's http: Vite's dev server, the proxy. Returns false when the path
   // isn't Vibegarden's, so the request goes on to the app
   function handleNode(req, res) {
@@ -631,6 +639,10 @@ export function createHost({
     if (decision.type === "changes") {
       try { const { status, body } = changesBody(url); send(status, "application/json; charset=utf-8", body); }
       catch { send(500, "application/json; charset=utf-8", "{}"); }
+      return true;
+    }
+    if (decision.type === "time") {
+      timeBody(url).then(({ status, body }) => send(status, "application/json; charset=utf-8", body), () => send(500, "application/json; charset=utf-8", "{}"));
       return true;
     }
     if (decision.type === "dev") {
@@ -732,6 +744,10 @@ export function createHost({
     if (decision.type === "history") {
       const body = await historyBody(url).catch(() => null);
       return new Response(head ? null : body ?? "{}", { status: body ? 200 : 500, headers: headers("application/json; charset=utf-8") });
+    }
+    if (decision.type === "time") {
+      const answer = await timeBody(url).catch(() => ({ status: 500, body: "{}" }));
+      return new Response(head ? null : answer.body, { status: answer.status, headers: headers("application/json; charset=utf-8") });
     }
     if (decision.type === "changes") {
       let answer;
