@@ -382,6 +382,9 @@ test("a limit reads the newest steps and says whether there are more; what it li
   assert.deepEqual(twoWith.changes.map(shortOf), fullWith.changes.slice(0, twoWith.changes.length).map(shortOf));
   const p2 = twoWith.changes.find((c) => c.id === "prompt:p2");
   assert.deepEqual(p2.landed, [c3]);
+  // Every step is said with its time, one a prompt wrote whole (no row of its own) too
+  assert.deepEqual(full.commits.map(([sha]) => sha), (await git(["log", "--first-parent", "--format=%H"])).stdout.trim().split("\n"));
+  assert.ok(full.commits.every(([, at]) => Number.isFinite(at)));
   assert.deepEqual(twoWith.changes.find((c) => c.id === `commit:${c3}`).files.map((f) => f.path), ["c.txt"], "the prompt's file is the prompt's");
   // Its base is inside the window here, so its recipe is the full build's too
   assert.deepEqual(p2.recipe, { base: c2, files: { "a.txt": blobHash("one\ntwo\n") } });

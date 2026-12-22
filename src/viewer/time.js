@@ -6,24 +6,24 @@
 // graph waits (live.js) and is drawn again on the way back. Spec:
 // docs/specs/2026-12-21-time-machine-design.md
 const timeTitle = (when) => `${new Date(when).toLocaleDateString(undefined, { dateStyle: "long" })}: see the app as it was`;
-// The newest commit of the local day `when` falls in, from the changes in hand
-// (newest first). A day of prompts only has the commits they landed
+// Every commit and its time, newest first, as the garden read them. A prompt's row stands on the day it
+// was typed, and what it wrote may be committed days later: only a commit's own time says its day
+const appCommits = () => (changesHeld.commits.length ? changesHeld.commits
+  : allChanges().filter((c) => c.kind === "commit" && c.id.startsWith("commit:")).map((c) => [c.id.slice("commit:".length), Date.parse(c.at)]));
+const dayEnd = (when) => { const d = new Date(when); return new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1).getTime(); };
+// The app as the local day `when` falls in left it: the newest commit made by its end, which on a day
+// nothing was committed is an earlier day's
 function dayCommit(when) {
-  const day = dayOf(when);
-  for (const c of allChanges()) {
-    if (dayOf(c.at) !== day) continue;
-    if (c.kind === "commit" && c.id.startsWith("commit:")) return c.id.slice("commit:".length);
-    if (c.kind === "prompt" && c.landed?.length) return c.landed.at(-1);
-  }
-  return null;
+  const end = dayEnd(when);
+  return appCommits().find(([, at]) => at < end)?.[0] ?? null;
 }
-const newestCommit = () => allChanges().find((c) => c.kind === "commit" && c.id.startsWith("commit:"))?.id.slice("commit:".length) ?? null;
+const newestCommit = () => appCommits()[0]?.[0] ?? null;
 // The graph of one commit, with the pictures taken so far: users the live
 // graph sets aside as seeing what Visitor sees stay set aside, since an old
 // version has no pictures to say otherwise
-async function pastGraph(commit) {
+async function pastGraph(commit, want = false) {
   try {
-    const past = JSON.parse(await pastSaid(commit));
+    const past = JSON.parse(await pastSaid(commit, want));
     const alike = new Set(((heldGraph ?? graph)?.alike ?? []).map((r) => r.name));
     past.roles = past.roles.map((r) => (alike.has(r.name) ? { ...r, signin: "visitor" } : r));
     // The trunk keeps the app's mark: an old version is read without one
@@ -32,12 +32,13 @@ async function pastGraph(commit) {
   } catch { return null; }
 }
 // What the host says of a commit. A version whole and seen doesn't change: kept, so going back to
-// it, or on to one asked for ahead, is at once
+// it, or on to one asked for ahead, is at once. want: the day picked now, whose pictures the garden
+// takes before any other's
 const timeKept = new Map(), timeAskedFor = new Map(), TIME_KEPT = 40;
-function pastSaid(commit) {
+function pastSaid(commit, want = false) {
   if (timeKept.has(commit)) return Promise.resolve(timeKept.get(commit));
   if (!timeAskedFor.has(commit)) {
-    timeAskedFor.set(commit, fetch(`${LIVE.timeUrl}?at=${encodeURIComponent(commit)}`, { cache: "no-store" }).then(async (r) => {
+    timeAskedFor.set(commit, fetch(`${LIVE.timeUrl}?at=${encodeURIComponent(commit)}${want ? "&want=1" : ""}`, { cache: "no-store" }).then(async (r) => {
       if (!r.ok) throw new Error(String(r.status));
       const text = await r.text(), past = JSON.parse(text);
       if (!past.taking && timeSeen(past)) {
@@ -51,6 +52,7 @@ function pastSaid(commit) {
 }
 // Days being built (their pictures taken) and days that can't be (day → why): a day's button is
 // disabled in either, and the view stays on the version last looked at
+const TIME_LOST = 20;
 const timeBuilding = new Set(), timeBroken = new Map(), timeReady = new Set();
 // A version with something seen in it: a tree of pages no browser has opened is never drawn
 const timeSeen = (g) => !g.whyNot && (g.nodes ?? []).some((n) => Object.values(n.views ?? {}).some((v) => v?.status === "observed"));
@@ -62,25 +64,29 @@ async function timeTo(when) {
   if (commit === newestCommit()) { timeLive(); return; }
   if (timeView?.commit === commit || timeBuilding.has(day) || timeBroken.has(day)) return;
   const turn = ++timeTurn;
-  let past = await pastGraph(commit);
-  if (!past) return;
+  let past = await pastGraph(commit, true);
   // Not ready to show: the day says it is building, and what was on screen stays. Before a browser
   // has seen a version's pages its tree has them all, and most then leave it
-  const building = !!past.taking;
+  const building = !!past?.taking;
   if (building) {
     timeBuilding.add(day);
     markTime();
-    for (let i = 0; past?.taking && i < 150; i++) {
-      await new Promise((done) => setTimeout(done, 1200));
-      past = (await pastGraph(commit)) ?? past;
+    // As long as the garden says it is on its way, which may be behind other days: only a garden that
+    // no longer answers ends it
+    for (let i = 0, lost = 0; past.taking && lost < TIME_LOST; i++) {
+      await new Promise((done) => setTimeout(done, i < 100 ? 1200 : 3000));
+      const next = await pastGraph(commit, timeWant === day);
+      if (next) [past, lost] = [next, 0];
+      else lost++;
     }
     timeBuilding.delete(day);
+    if (past.taking) past = null;
   }
-  if (!timeSeen(past)) {
-    timeBroken.set(day, past.whyNot ?? "This version couldn’t be built.");
+  if (!past || !timeSeen(past)) {
+    timeBroken.set(day, past?.whyNot ?? "This version couldn’t be built.");
     markTime();
-    // The garden tries such a version again after a minute
-    setTimeout(() => { timeBroken.delete(day); markTime(); }, 90_000);
+    // The garden tries such a version again after a minute. One it gave no answer for may be there sooner
+    setTimeout(() => { timeBroken.delete(day); markTime(); }, past ? 90_000 : 10_000);
     return;
   }
   // Built: what is on screen stays, and the day says it is ready (a dot) until it is clicked
@@ -89,7 +95,7 @@ async function timeTo(when) {
   if (turn !== timeTurn) return;
   timeReady.delete(day);
   if (!timeView) heldGraph = graph;
-  timeView = { commit, day, label: dayText(when), ago: timeAgo(when), until: new Date(new Date(when).getFullYear(), new Date(when).getMonth(), new Date(when).getDate() + 1).getTime() };
+  timeView = { commit, day, label: dayText(when), ago: timeAgo(when), until: dayEnd(when) };
   app.setAttribute("data-past", "");
   if (mode === "replay") { replay = null; setMode("tree"); }
   applyGraph(past);
@@ -134,12 +140,16 @@ function timeLive() {
 let timeWant = null, timeStops = [], timeGo = 0;
 function timeDays() {
   const days = new Map();
-  // A day with a commit, or a prompt that landed one (dayCommit)
-  for (const c of listedChanges()) {
-    const day = dayOf(c.at);
-    if (!days.has(day) && (c.kind === "commit" ? c.id.startsWith("commit:") : c.kind === "prompt" && c.landed?.length)) days.set(day, c.at);
-  }
-  return [...days].map(([day, when]) => ({ day, when })).reverse();
+  for (const c of listedChanges()) if (!days.has(dayOf(c.at))) days.set(dayOf(c.at), c.at);
+  // A day that left the app as the day before it did (only prompts, or work committed later) is no stop
+  // of its own: its button goes to the day its version is from (timeChoose)
+  let last = null;
+  return [...days].reverse().flatMap(([day, when]) => {
+    const commit = dayCommit(when);
+    if (!commit || commit === last) return [];
+    last = commit;
+    return [{ day, when }];
+  });
 }
 const timeStopAt = () => {
   const day = timeWant ?? timeView?.day, i = timeStops.findIndex((s) => s.day === day);
@@ -308,9 +318,8 @@ function timeFetchNear() {
 }
 // A date clicked in Changes
 function timeChoose(when) {
-  const i = timeStops.findIndex((s) => s.day === dayOf(when));
+  const end = dayEnd(when), i = timeStops.findLastIndex((s) => dayEnd(s.when) <= end);
   if (i >= 0) timePick(i, { atOnce: true });
-  else timeTo(when);
 }
 let timeAsk = 0, timeAsking = false, timeSettling = false, timeSettle = 0;
 // The tree at rest: moved into its shape, the camera still, its wood and leaves grown

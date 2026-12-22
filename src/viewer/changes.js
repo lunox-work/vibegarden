@@ -347,8 +347,8 @@ const dayOf = (at) => new Date(at).toDateString();
 // A day is a button: the app as that day's last commit left it (time.js)
 function dayMark(li, live = false) {
   if (!li.dataset.day) return [];
-  // No garden to ask for another day (a saved file): the day, as words
-  if (!live && !LIVE?.timeUrl) { const said = el("span", "change-on", li.dataset.day); said.title = new Date(li.dataset.when).toLocaleDateString(undefined, { dateStyle: "long" }); return [said]; }
+  // No garden to ask for another day (a saved file), or nothing committed by then: the day, as words
+  if (!live && !(LIVE?.timeUrl && dayCommit(li.dataset.when))) { const said = el("span", "change-on", li.dataset.day); said.title = new Date(li.dataset.when).toLocaleDateString(undefined, { dateStyle: "long" }); return [said]; }
   // The newest day while the app answers: one pill, "● Live · Nov 28"
   const b = el("button", live ? "change-on is-live" : "change-on", live ? `Live · ${li.dataset.day}` : li.dataset.day);
   b.type = "button";
@@ -485,7 +485,7 @@ function renderChanges({ fly = true, place = true } = {}) {
       // In a row by the same maker: one name over them all
       const follows = c.kind === "commit" && before?.kind === "commit" && makerOf(before) === makerOf(c), on = due;
       due = "";
-      row(c.id, `${keys.get(c)}|${follows}|${c === last}|${on}|${here ?? ""}|${c === last && !!LIVE?.frame && !appDown}`, () => {
+      row(c.id, `${keys.get(c)}|${follows}|${c === last}|${on}|${!!on && !!dayCommit(c.at)}|${here ?? ""}|${c === last && !!LIVE?.frame && !appDown}`, () => {
         const li = el("li", "change");
         // Here in grey a moment ago: it comes in
         li.classList.toggle("arrived", was.get(c.id)?.says === "coming");
@@ -659,19 +659,21 @@ function logicChip(c) {
 // A page the change took out of the app has no picture of today: its picture is from the version
 // just before the change, where the time machine already holds one (a card never starts the
 // building of a version)
-const goneShots = new Map();
+const goneShots = new Map(), goneWaits = new Map();
 function goneShot(c, path) {
   const key = `${c.id}|${path}`;
   if (goneShots.has(key)) return goneShots.get(key);
-  goneShots.set(key, null);
   if (!LIVE?.timeUrl || !c.id.startsWith("commit:")) return null;
+  goneShots.set(key, null);
+  // Not in hand yet: asked again while the card stands there, less and less often
+  const later = () => setTimeout(() => { goneShots.delete(key); goneWaits.set(key, Math.min(300_000, wait * 2)); renderLastPicture(); }, wait), wait = goneWaits.get(key) ?? 10_000;
   fetch(`${LIVE.timeUrl}?${new URLSearchParams({ at: c.id.slice(7), before: "1", stored: "1" })}`, { cache: "no-store" }).then((r) => (r.ok ? r.json() : null)).then((g) => {
-    if (!g || g.taking || !timeSeen(g)) return;
-    for (const r of g.roles) {
+    if (g && !g.taking && timeSeen(g)) for (const r of g.roles) {
       const n = pagesOf(g, r.name).find((p) => p.path === path && p.status === "observed"), src = n && pagePeekShot(n);
       if (src) { goneShots.set(key, { src, label: n.label }); renderLastPicture(); return; }
     }
-  }).catch(() => {});
+    later();
+  }).catch(later);
   return null;
 }
 // The last change's first page, as it is now. Today's picture is what the

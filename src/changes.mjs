@@ -297,8 +297,8 @@ function namedFiles(commands, known) {
 // ---- the build
 
 // app: the app's folder (in git); scan: scanRepository's result for it;
-// dir: the archive's folder. Returns { version, changes, more }, newest
-// first. Outside git, no changes.
+// dir: the archive's folder. Returns { version, changes, more, commits },
+// newest first. Outside git, no changes.
 //
 // limit: how many first-parent steps to read, newest first; more says the
 // history goes on past them. A limited build is for listing the newest
@@ -440,7 +440,8 @@ export async function buildChanges({ app, scan, dir, limit = MAX_STEPS }) {
   // Newest first; commits made in the same second in git's order
   const order = new Map(steps.map((s, i) => [`commit:${s.sha}`, i]));
   changes.sort((a, b) => byText(b.at, a.at) || (order.get(b.id) ?? -1) - (order.get(a.id) ?? -1) || byText(a.id, b.id));
-  return { version: CHANGES_VERSION, changes, more };
+  // Every step and its time, newest first, [sha, ms]: one whose files were all prompts' has no row of its own above
+  return { version: CHANGES_VERSION, changes, more, commits: steps.map((s) => [s.sha, s.at]).reverse() };
 }
 
 // Writes <dir>/changes.json, renamed into place, only when it changed

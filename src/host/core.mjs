@@ -604,10 +604,10 @@ export function createHost({
     return page ? { status: 200, body: JSON.stringify(page) } : { status: 404, body: "{}" };
   }
 
-  // The app as one commit had it (garden.treeAt): its graph with no pictures,
-  // or 404 for a commit this repository doesn't have
+  // The app as one commit had it (garden.treeAt): its graph with the pictures
+  // taken so far, or 404 for a commit this repository doesn't have
   async function timeBody(url) {
-    const graph = await garden.treeAt(url.searchParams.get("at"), { before: url.searchParams.has("before"), stored: url.searchParams.has("stored") });
+    const graph = await garden.treeAt(url.searchParams.get("at"), { before: url.searchParams.has("before"), stored: url.searchParams.has("stored"), want: url.searchParams.has("want") });
     return graph ? { status: 200, body: JSON.stringify(graph) } : { status: 404, body: "{}" };
   }
 
