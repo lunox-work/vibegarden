@@ -129,8 +129,10 @@ export function createHost({
   // A builder's preview runs in the builder's sandbox, which is this machine:
   // the garden pictures Visitor's pages there and compares versions there,
   // with a browser it may install (the sandbox is not the person's
-  // computer) or the sandbox's own Chromium. No sign-ins, demo logins,
-  // prompts or logic examples there
+  // computer) or the sandbox's own Chromium. No sign-ins, prompts or logic
+  // examples there, and a demo login only where the app's pages are drawn in
+  // the browser alone (sketches: "browser" in src/garden.mjs): it holds no
+  // account, and shows no more than the app's code and a visitor's data
   const launch = preview ? () => launchBrowser({ installs: true, say: () => {} }) : undefined;
   // How each user was got in as, for its lunox tab and in the output folder
   // (signin-report.mjs), dev tools or not: each finished try is one line of
@@ -141,7 +143,7 @@ export function createHost({
   const followSignins = out && !preview ? followSaved(signins, { busy: () => !!garden.picturing }) : null;
   // and the way that last opened each user's pages, tried first next time
   const ways = out && !preview ? lastWays(join(out, LAST_WAYS)) : NO_LAST_WAYS;
-  garden ??= createGarden({ repo, app, out, appUrl, timings: tooling, signinLog: signins, lastWays: ways, ...(preview ? { launch, sketches: false, prompts: false, logic: false } : {}) });
+  garden ??= createGarden({ repo, app, out, appUrl, timings: tooling, signinLog: signins, lastWays: ways, ...(preview ? { launch, sketches: process.env.VIBEGARDEN_SKETCH !== "0" && "browser", prompts: false, logic: false } : {}) });
   // What the work after the tree does, for the Dev panel (work-log.mjs)
   const logs = tooling ? { visual: createWorkLog(), logic: createWorkLog() } : { visual: NO_LOG, logic: NO_LOG };
   if (followSignins) garden.subscribe((s) => followSignins(s.graph, garden.pictures ?? new Map()));
