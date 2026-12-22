@@ -68,7 +68,8 @@ export async function planStandIn({ scan, state = null, read = readOwn }) {
   if (!why && !library && !functions.length) why = "how the app's server knows who is signed in wasn't found in its code";
   const server = why ? null : state;
   const how = functions.length ? `the app's own ${functions.map((k) => k.split("#")[1]).slice(0, 2).join(" and ")}` : library?.[1] ?? null;
-  const by = createHash("sha1").update(JSON.stringify([!!server, functions, people, library?.[0]])).digest("hex").slice(0, 10);
   const draws = deps.some((d) => DRAWS.has(d));
+  // samples: such a page made before lists had sample rows is made again
+  const by = createHash("sha1").update(JSON.stringify([!!server, functions, people, library?.[0], ...(!draws && library?.[1] === "Supabase" ? ["samples"] : [])])).digest("hex").slice(0, 10);
   return { server, own, people, undone: !!server && !others.length, draws, databases, by, how, why, inside: !state && draws && deps.some((d) => d === "next" || d === "vite") };
 }

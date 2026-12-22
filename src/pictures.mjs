@@ -34,7 +34,8 @@ import { DEV_ERROR, NOT_FOUND_SHOWN, OTHER_DOOR, SESSION_WAIT_MS, STOPPED, asksS
 import { routeResolver } from "./graph.mjs";
 import { recordElements } from "./elements.mjs";
 import { dropRenewals, guardOf, guardWrites } from "./guard.mjs";
-import { moveInside, openDemo, refusalsTo, serverFunction, waysOf } from "./demo/open.mjs";
+import { isDemo } from "./demo/account.mjs";
+import { moveInside, openDemo, orderOf, refusalsTo, rememberedOf, serverFunction, waysOf } from "./demo/open.mjs";
 import { NO_LAST_WAYS, probeWays } from "./signin-ways.mjs";
 import { roleLabel } from "./journeys.mjs";
 import { everyView, linkViews, pageNodes, pagesOf } from "./pages.mjs";
@@ -199,7 +200,8 @@ export function wantedPictures(graph, pictures, { roles = ["guest"], max = MAX_P
   for (const p of pictures.values()) {
     if (!p?.url) continue;
     if (p.status === "captured" && !capturedUrl.has(p.path)) capturedUrl.set(p.path, p.url);
-    if (!anyUrl.has(p.path)) anyUrl.set(p.path, p.url);
+    // Never a made-up record's: no real browser is sent to it
+    if (!p.samples && !isDemo(p.url) && !anyUrl.has(p.path)) anyUrl.set(p.path, p.url);
   }
   // An address read back to the app's own path, under its base (F8)
   const pathOf = (url) => (url ? appPath(url, graph.base) : null);
@@ -316,7 +318,7 @@ export function applyPictures(graph, pictures, { saved = null, borrowed = null, 
       // parts: the files its parts are in, per size; elements, parts an
       // older pictures.json kept inside that couldn't move out
       const { url, screenshot, summary, profiles, outcomes, parts, elements, at } = p;
-      Object.assign(page, { status: "observed", reason: null, evidence: [{ kind: "browser", url, screenshot, summary, ...(profiles ? { profiles } : {}), ...(outcomes ? { outcomes } : {}), ...(parts ? { parts } : {}), ...(elements ? { elements } : {}), at, live: true, ...(isSketch(p) ? { demo: true, ...(p.way === "server" ? { appData: true } : {}) } : {}) }] });
+      Object.assign(page, { status: "observed", reason: null, evidence: [{ kind: "browser", url, screenshot, summary, ...(profiles ? { profiles } : {}), ...(outcomes ? { outcomes } : {}), ...(parts ? { parts } : {}), ...(elements ? { elements } : {}), at, live: true, ...(isSketch(p) ? { demo: true, ...(p.way === "server" ? { appData: true } : {}), ...(p.samples ? { samples: true } : {}) } : {}) }] });
       // The heading the picture showed is kept beside the page's name
       // (page.heading), which stays the one the code gave it: a name never
       // changes under the person as pictures come in, and a long heading or
@@ -359,7 +361,8 @@ const shownAs = (graph, pictures, page) => {
 // a page that comes to have an address is tried. A ready one may have pages
 // it couldn't open that a copy might: more, how many, and opening, once the
 // person has asked for one. appData: the app's own server answered for some,
-// so what its database holds may show in them. A ready one is on: role.signin
+// so what its database holds may show in them; samples: some have sample
+// rows in their lists. A ready one is on: role.signin
 // is then "demo", and the pages are drawn from what it opened. The person
 // chose it (demos), or it is on by default (auto), unless they stopped
 // using it (stopped). demos left out: no demo login here (no browser, or
@@ -417,7 +420,7 @@ export function demoOf(graph, pictures, demos = null, copies = false, asked = nu
     // Opened from a copy alone; or here, with some left that a copy may open
     const here = tried.some((p) => p.screenshot && !p.copy), more = state === "ready" && here && copies && !left ? tried.filter(serverKept).length : 0;
     const auto = state === "ready" && !demos.has(role.name) && !stopped?.has(role.name);
-    role.demo = { state, opened, of: pages.length, ...(tried.some((p) => p.screenshot && p.way === "server") ? { appData: true } : {}), ...(copied && !here ? { copy: true } : {}), ...(more ? { more, ...(asked?.has(role.name) && demos.has(role.name) ? { opening: true } : {}) } : {}), ...(state === "stuck" && often ? { why: often } : {}), ...(state === "none" ? { why: !pages.length ? ALL_VISITORS : untried.length ? PAST_LIMIT : NO_ADDRESS } : {}), ...(state === "stuck" && inside ? { init: true } : {}), ...(auto ? { auto } : {}) };
+    role.demo = { state, opened, of: pages.length, ...(tried.some((p) => p.screenshot && p.way === "server") ? { appData: true } : {}), ...(tried.some((p) => p.screenshot && p.samples) ? { samples: true } : {}), ...(copied && !here ? { copy: true } : {}), ...(more ? { more, ...(asked?.has(role.name) && demos.has(role.name) ? { opening: true } : {}) } : {}), ...(state === "stuck" && often ? { why: often } : {}), ...(state === "none" ? { why: !pages.length ? ALL_VISITORS : untried.length ? PAST_LIMIT : NO_ADDRESS } : {}), ...(state === "stuck" && inside ? { init: true } : {}), ...(auto ? { auto } : {}) };
     // A sign-in that ran out (the garden never renews one) is stood in for
     // the same way, and said: ranOut. A fresh one takes its place
     if (state === "ready" && (demos.has(role.name) || auto)) Object.assign(role, { signin: "demo", state: DEMO_STATE, label: roleLabel({ ...role, label: DEMO_STATE }), ...(role.signin === "out" ? { ranOut: true } : {}) });
@@ -433,7 +436,7 @@ function sketchesOf(graph, pictures) {
   const waiting = new Set((graph.roles ?? []).filter(needsSignin).map((r) => r.name));
   for (const page of everyView(graph)) {
     const s = waiting.has(page.role) && page.status !== "observed" ? pictures?.get(sketchKey(page.role, page.path)) : null;
-    if (s?.screenshot) page.sketch = { screenshot: s.screenshot, at: s.at, heading: s.heading ?? null, ...(s.way === "server" ? { appData: true } : {}), ...(page.path.includes(":") && s.url ? { url: s.url } : {}) };
+    if (s?.screenshot) page.sketch = { screenshot: s.screenshot, at: s.at, heading: s.heading ?? null, ...(s.way === "server" ? { appData: true } : {}), ...(s.samples ? { samples: true } : {}), ...(page.path.includes(":") && s.url ? { url: s.url } : {}) };
     else delete page.sketch;
   }
 }
@@ -827,7 +830,9 @@ export async function takePictures({ baseUrl, base = "", targets, out, root = nu
   });
   const told = (entry) => entry.reason ?? (entry.landed ? `sent to ${entry.landed}` : entry.status === "gate" ? "stopped at a sign-in" : null);
   const stamp = Date.now().toString(36);
-  const fileFor = (role, path, size, sketch = false) => `shots/${sketch ? "sketch" : "live"}-${role}-${shortHash(path)}-${stamp}-${size}.jpg`.replace(/[^a-z0-9_./-]/gi, "-");
+  // way: a demo login's. Two may open the same page, one of them with sample
+  // rows, so each has a file of its own
+  const fileFor = (role, path, size, way = null) => `shots/${way ? "sketch" : "live"}-${role}-${shortHash(way ? `${path} ${way}` : path)}-${stamp}-${size}.jpg`.replace(/[^a-z0-9_./-]/gi, "-");
   const browser = given ? (typeof given === "function" ? await given() : given) : await launch({ installs: false });
   // Every context the pass makes, until it closes: closed under their pages
   // when the signal aborts, and whatever is left at the end
@@ -1032,7 +1037,7 @@ export async function takePictures({ baseUrl, base = "", targets, out, root = nu
       if (screen.broke) return none("Showed an error of its own");
       // Its loading screen is no picture of the page
       if (screen.loader) return none("Was still loading");
-      const shot = fileFor(role, target.path, "desktop", true);
+      const shot = fileFor(role, target.path, "desktop", way.name);
       row.phase("taking the picture");
       await page.screenshot({ path: join(out, shot), type: "jpeg", quality: JPEG_QUALITY, animations: "disabled" });
       if (!(await hasFile(join(out, shot)))) throw new Error("The screenshot wasn't saved");
@@ -1061,6 +1066,8 @@ export async function takePictures({ baseUrl, base = "", targets, out, root = nu
   // first, until one opens it. Spec: docs/specs/2026-12-17-demo-login-design.md
   async function demoJourney(role) {
     const mine = targets.filter((t) => t.role === role && t.sketch), opened = new Map(), tried = new Map();
+    // The tabs whose page now open was given sample rows
+    const sampled = new WeakSet();
     const pending = new Map(mine.filter((t) => !t.url).map((t) => [t.path, t]));
     const queue = mine.filter((t) => t.url);
     if (!queue.length) return;
@@ -1068,7 +1075,7 @@ export async function takePictures({ baseUrl, base = "", targets, out, root = nu
       if (!opened.has(way.name)) opened.set(way.name, (async () => {
         const context = await newContext(contextOptions(settings)), idle = [];
         await live(guard(context, way));
-        const answering = await live(openDemo(context, demo, role, way, { baseUrl, journeys, settings, onDrop: (entry) => watch.blocked.push(entry) }));
+        const answering = await live(openDemo(context, demo, role, way, { baseUrl, journeys, settings, onDrop: (entry) => watch.blocked.push(entry), onSample: (page) => sampled.add(page) }));
         const tab = async () => idle.pop() ?? (async () => { const page = await live(context.newPage()); return { page, answered: watchAnswers(page, baseUrl, base), quiet: watchQuiet(page, { ready: true }) }; })();
         const notFound = (async () => { await slot(); const row = log.row(`${role} · demo login (${way.name}) · the app's not-found screen`); try { const t = await tab(); const probe = await live(notFoundProbe(t.page, baseUrl, t.quiet, row, base)); idle.push(t); return probe; } finally { row.done(); freeSlot(); } })().catch(() => null);
         return { tab, idle, notFound, close: async () => { await notFound; answering.close(); await shut(context); } };
@@ -1106,8 +1113,10 @@ export async function takePictures({ baseUrl, base = "", targets, out, root = nu
         try {
           row.phase("a new tab");
           t = await c.tab();
+          sampled.delete(t.page);
           const from = watch.blocked.length, r = await live(sketch(role, target, t, way, c.notFound, found, row)), dropped = r.entry.screenshot ? droppedOf(t.page, from) : [];
           if (dropped.length) r.entry.dropped = dropped;
+          if (sampled.has(t.page)) r.entry.samples = true;
           row.done(r.entry.reason ?? undefined, r.score ? null : "warn");
           return r;
         } finally { if (t) c.idle.push(t); row.done(); freeSlot(); }
@@ -1123,7 +1132,7 @@ export async function takePictures({ baseUrl, base = "", targets, out, root = nu
         // is for someone else: signed in, and no other way changes that
         const told = (r) => r.refused || (r.away && theirs.has(routeFor(r.entry.landed)) && !OTHER_DOOR.test(r.entry.landed) && !STEP.test(r.entry.landed));
         // The way that opened them last time first (src/signin-ways.mjs)
-        const remembered = probes.length ? await lastWay.first(role).catch(() => null) : null;
+        const remembered = probes.length ? rememberedOf(await lastWay.first(role).catch(() => null), all) : null;
         const probed = await probeWays(probes.length ? all : [], remembered, async (way) => {
           if (halted()) return null;
           const got = await Promise.all(probes.map((t) => inWay(way, t)));
@@ -1133,7 +1142,7 @@ export async function takePictures({ baseUrl, base = "", targets, out, root = nu
         });
         if (!probed) return;
         if (probed.remembered === "failed") lastWay.forget(role);
-        order = probed.tally.filter((x) => x.good).sort((a, b) => b.good - a.good || all.indexOf(a.way) - all.indexOf(b.way)).map((x) => x.way);
+        order = orderOf(probed.tally, all);
         works = order.length > 0;
         if (works) { ways.set(role, order.map((w) => w.name)); lastWay.learn(role, order[0].name); }
         else order = all.slice(0, 1);

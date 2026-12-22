@@ -169,8 +169,8 @@ function procedure(name, who, demo) {
 // (demoWho). The app's hook is swapped, and its pages reached from inside,
 // by whoever opens them (src/pictures.mjs). harmless(request): one that may
 // save and is let through all the same; onDrop(entry): one that isn't
-export async function answerDemo(context, demo, journey, { baseUrl, journeys = [], fuller = false, declared = false, soft = false, settings = {}, harmless = null, onDrop = () => {} }) {
-  const who = { ...demoWho(journey, journeys, demo.shapes, { fuller }), declared, rows: soft }, { shapes } = demo;
+export async function answerDemo(context, demo, journey, { baseUrl, journeys = [], fuller = false, declared = false, soft = false, settings = {}, harmless = null, samples = false, onDrop = () => {}, onSample = () => {} }) {
+  const who = { ...demoWho(journey, journeys, demo.shapes, { fuller }), declared, rows: soft, samples }, { shapes } = demo;
   const named = (name) => namedShape(name, shapes), app = new URL(baseUrl), fire = createFirebase(who, shapes, named);
   const local = (h) => /^(?:localhost|127\.0\.0\.1|\[::1\])$/.test(h), reads = readMatcher(settings.reads ?? []);
   const auth0 = demo.auth0 ? { ...demo.auth0 } : null;
@@ -180,7 +180,8 @@ export async function answerDemo(context, demo, journey, { baseUrl, journeys = [
   const cookies = [...(demo.cookiesFor?.(who) ?? [...demo.supabaseRefs.flatMap((ref) => sessionCookies(ref, who, shapes)), ...Object.entries(seeds.cookies).map(([name, value]) => ({ name, value }))]), ...(demo.auth0?.clientId ? [`auth0.${demo.auth0.clientId}.is.authenticated`, `_legacy_auth0.${demo.auth0.clientId}.is.authenticated`].map((name) => ({ name, value: "true" })) : [])];
   if (cookies.length) await context.addCookies(cookies.map((c) => ({ ...c, domain: app.hostname.replace(/^\[|\]$/g, ""), path: "/", sameSite: "Lax" })));
   const cors = { "access-control-allow-origin": app.origin, "access-control-allow-credentials": "true", "access-control-expose-headers": "content-range, x-http-session-id, x-client-wire-protocol, x-total-count", "cache-control": "no-store" };
-  const reply = (route, { status, body, text, headers = {} }) => route.fulfill({ status, headers: { ...cors, ...(text === undefined && body !== null ? { "content-type": "application/json" } : {}), ...headers }, body: text ?? (body === null || body === undefined ? "" : (soft ? SOFT : "") + JSON.stringify(body)) });
+  // onSample(page): a list on that page was given sample rows
+  const reply = (route, { status, body, text, headers = {}, samples: sampled = false }) => { if (sampled) { try { onSample(route.request().frame().page()); } catch { /* a worker's */ } } return route.fulfill({ status, headers: { ...cors, ...(text === undefined && body !== null ? { "content-type": "application/json" } : {}), ...headers }, body: text ?? (body === null || body === undefined ? "" : (soft ? SOFT : "") + JSON.stringify(body)) }); };
 
   await context.route(() => true, async (route) => {
     const request = route.request(), type = request.resourceType(), url = new URL(request.url());

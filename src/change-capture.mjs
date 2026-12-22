@@ -475,7 +475,7 @@ export async function capture(browser, { url, dir, demo }, { address, at, role, 
       if (tape && data(request) && await tape.answer(route, request)) return;
       if (!await outside(route)) return route.fallback();
     });
-    if (how) answering = await openDemo(context, made, role, how, { baseUrl: url.href, journeys });
+    if (how) answering = await openDemo(context, made, role, how, { baseUrl: url.href, journeys, onSample: () => { opened.samples = true; } });
     const side = await freeze(await context.newPage(), new URL(address, url).href, at, { as, dir, away: () => left, row, frozen: () => { if (unanswered.size) partial = true; }, ...(how ? { inside: !!how.inside, no: refusalsTo(role, journeys, made) } : {}) });
     if (failed) return { ...opened, reason: NO_DATA, retry: true };
     return { ...side, ...(partial ? { partial } : {}), ...opened };

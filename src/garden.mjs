@@ -63,7 +63,7 @@ import { NO_SIGNIN_LOG } from "./signin-report.mjs";
 import { LAST_WAYS, NO_LAST_WAYS, lastWays } from "./signin-ways.mjs";
 import { canCopy, inCopy, startCopy, sweepDemoCopies } from "./demo/copy.mjs";
 import { bossOf, demoWho } from "./demo/account.mjs";
-import { withServer } from "./demo/open.mjs";
+import { withServer, withoutSamples } from "./demo/open.mjs";
 import { readDemo } from "./demo/read.mjs";
 import { readSupabaseHosts, readMatcher } from "./guard.mjs";
 import { browserDrawn, planStandIn } from "./stand-in-plan.mjs";
@@ -1971,7 +1971,10 @@ export function createGarden({
     const worked = new Map();
     for (const p of mine) if (p.screenshot && p.way && p.way !== "server" && !p.copy) worked.set(p.way, (worked.get(p.way) ?? 0) + 1);
     const first = kept?.screenshot && !kept.copy && kept.way !== "server" ? [kept.way] : [], most = [...worked].sort(([a, n], [b, m]) => m - n || (a < b ? -1 : 1)).map(([way]) => way);
-    return [...new Set([...first, ...most, ...DEMO_WAYS])].filter(Boolean).slice(0, kept?.away && !kept.screenshot ? 1 : DEMO_WAYS.length);
+    const best = [...new Set([...first, ...most, ...DEMO_WAYS])].filter(Boolean);
+    if (kept?.away && !kept.screenshot) return best.slice(0, 1);
+    // A version that breaks on a sample row is opened with its lists empty next
+    return [...new Set(best.slice(0, DEMO_WAYS.length).flatMap((way) => [way, withoutSamples(way)]))];
   }
 
   // The signed-in journeys whose newest changes are compared beforehand, as
