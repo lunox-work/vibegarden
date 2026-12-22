@@ -1618,6 +1618,14 @@ body{background:var(--s-bg)}
   .summary .theme{position:static;translate:none;width:34px;height:34px}
   .traffic-controls{position:static;transform:none}
   .summary:has(#trafficToggle:not([hidden])) .line,.summary:has(#trafficCounts:not([hidden])) .line{padding-left:6px}
+  /* A notice and the count behind a sign-in stand one over the other: side by
+     side, the notice left the count a word's width, and it ran out of the bar */
+  .summary:has(#headLine:not(:empty)):has(#wallLine:not([hidden])){display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-content:center;gap:2px 0;padding-left:0}
+  .summary:has(#headLine:not(:empty)):has(#wallLine:not([hidden])) :is(.traffic-controls,.theme){grid-row:1/3}
+  .summary:has(#headLine:not(:empty)):has(#wallLine:not([hidden])) .theme{grid-column:3}
+  .summary:has(#headLine:not(:empty)):has(#wallLine:not([hidden])) .line{grid-column:2;font-size:11px;line-height:1.15}
+  .summary:has(#headLine:not(:empty)) #wallLine .wall-count{gap:3px;letter-spacing:-.01em}
+  .summary:has(#headLine:not(:empty)) #wallLine .wall-count svg{width:10px}
   .traffic-panel{left:auto;right:0;top:calc(100% - 4px);bottom:auto;border-radius:var(--r-card)}
   /* An open page is the pane, with nothing round it: the way back (the tree,
      in its button), where you are, the screen sizes, the address and Edit
