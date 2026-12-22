@@ -837,7 +837,7 @@ export function createVisualHistory({ copiesAhead = () => null, history, soFar =
       const browser = await browserOf(run);
       if (!browser) return "no browser";
       await inTurn(() => false, stop, async () => {
-        if (starts && !cold) await warm.ready(version, stop, { build: true });
+        if (starts && !cold) await startCopy(version, stop);
         await takeVersion(browser, wants, { stop });
       });
       stop.throwIfAborted();
@@ -847,6 +847,25 @@ export function createVisualHistory({ copiesAhead = () => null, history, soFar =
       if (own.signal.aborted) return "late";
       return { failed: firstLine(error) };
     } finally { clearTimeout(timer); release?.(); }
+  }
+  // A copy of the app started at a version, told in a row of its own
+  async function startCopy(version, stop) {
+    const row = log.row(`a copy for ${versionName(version)}`);
+    try { return await warm.ready(version, stop, { build: true, row }); } finally { row.done(); }
+  }
+  // While one version's pages are opened, the copy not in use is started at
+  // the next where that one needs a start of its own, so the walk doesn't
+  // stand still for it. Only the very next: a later one's start could end
+  // the copy a version before it would have used. Not while somebody waits for
+  // a comparison, which may want that copy, nor after one that took too
+  // long or failed (run.opens): one at a time then
+  async function startNext(visit) {
+    if (!visit || answering.size || copied(visit.wants[0]) || (visit.installs && installFailed.has(visit.version.key))) return;
+    if (await warm.running(visit.version).catch(() => true)) return;
+    // Not behind an install: the walk would wait for that too
+    if (heavy.held) return;
+    const release = await heavy.take();
+    try { await startCopy(visit.version, AbortSignal.any([signal, AbortSignal.timeout(compareMs)])); } catch {} finally { release(); }
   }
   // Asked again with another list, stopped, or the journey's pictures are
   // being taken again: the walk ends before the next version
@@ -918,7 +937,11 @@ export function createVisualHistory({ copiesAhead = () => null, history, soFar =
           }
           await lanesRest([...visit.jobs].some((job) => job.id === run.first));
           if (stopping(`version ${versionName(visit.version)}`)) return "ended";
-          const how = await visitOne(visit.version, these, run);
+          const after = nextVisit(queue, sets), soon = run.opens && after >= 0 ? startNext(queue[after]) : null;
+          const began = Date.now(), how = await visitOne(visit.version, these, run);
+          debug(`visited ${versionName(visit.version)}: ${these.length} pages, ${secs(began)}${visit.installs ? ", its own packages" : ""}`);
+          await soon;
+          run.opens = how === null;
           run.copyUp = true;
           install();
           const served = [...new Set([...visit.jobs].map((job) => itemOfJob.get(job)))].filter((item) => !item.ended);
@@ -965,7 +988,10 @@ export function createVisualHistory({ copiesAhead = () => null, history, soFar =
       const ran = installing.then(async () => {
         if (closed || signal.aborted) return;
         const release = await heavy.take();
-        try { await warm.ahead(version, signal, { strict: true }); } catch (error) { if (!signal.aborted) installFailed.set(version.key, error); } finally { release(); }
+        const row = log.row(`packages for ${versionName(version)}`), began = Date.now();
+        row.phase("installing its packages");
+        try { await warm.ahead(version, signal, { strict: true }); } catch (error) { if (!signal.aborted) installFailed.set(version.key, error); } finally { row.done(); release(); }
+        debug(`installed for ${versionName(version)}: ${secs(began)}`);
       }).catch(() => {});
       installing = ran;
       installed.set(version.key, ran);
@@ -1131,7 +1157,7 @@ export function createVisualHistory({ copiesAhead = () => null, history, soFar =
     rulesAhead(picked);
     const blocks = [];
     for (const entry of picked) (blocks[rank(entry)[0]] ??= []).push(entry);
-    const run = { browser: null, launching: null, copyUp: false, lateRun: 0, outlining: new Set(), outlines: createGate(2), first: picked[0]?.id ?? null, unended: new Map(), doneKey };
+    const run = { browser: null, launching: null, copyUp: false, opens: false, lateRun: 0, outlining: new Set(), outlines: createGate(2), first: picked[0]?.id ?? null, unended: new Map(), doneKey };
     try {
       for (const block of blocks.filter(Boolean)) {
         // A comparison somebody waits for goes first

@@ -29,7 +29,7 @@
 // answers every version's data requests from that file and fails what it holds
 // no answer for, then prints what was asked, matched and not
 //
-// --waits still=<ms>,idle=<ms>,bars=1: shorter waits before a copy, and a bar fixed along the top taken out of it
+// --waits still=<ms>,idle=<ms>,bars=1: shorter waits before a copy, and a bar fixed along the top taken out of it; virtual=1: the page’s clock run ahead
 //
 // --stand-in <k> (with --by day, --ahead): a day with a page that showed an error or a blank is tried with up to k older ends
 //
@@ -87,7 +87,7 @@ const picked = asked.filter((c) => c.recipe?.commit && Object.keys(c.byPage ?? {
 console.log(`read in ${secs(performance.now() - t0)}: ${pages.size} visitor pages, ${changes.length} changes, ${picked.length} picked`);
 
 // --waits still=150,idle=250,bars=1: shorter waits before a copy (src/change-capture.mjs waits)
-for (const pair of (opt("--waits") ?? "").split(",").filter(Boolean)) { const [k, v] = pair.split("="); waits[k] = k === "bars" ? v === "1" : Number(v); }
+for (const pair of (opt("--waits") ?? "").split(",").filter(Boolean)) { const [k, v] = pair.split("="); waits[k] = typeof waits[k] === "boolean" ? v === "1" : Number(v); }
 const mode = opt("--net"), netFile = resolve(opt("--net-file", join("out", "bench", "net.json")));
 if (mode === "record") {
   const tape = createTape("record", netFile), port = 5299, url = new URL(`http://127.0.0.1:${port}`);

@@ -170,3 +170,33 @@ let n = 1; function next() { document.getElementById("c").textContent = "slide "
   assert.match(said, /First order 10% off/);
   assert.match(said, /slide 2/, "the carousel's first turn, and no more");
 });
+
+// A page's own timers go early once nothing is in flight, so a copy doesn't
+// sit through them; what comes by any other way than a timer is still waited for
+const COMING = {
+  timers: `setTimeout(() => say(performance.now() < 2800 ? "early" : "late"), 2900);`,
+  order: `setTimeout(() => say("third"), 900); setTimeout(() => say("first"), 100); setTimeout(() => say("second"), 400);`,
+  nested: `setTimeout(() => setTimeout(() => say("inner"), 400), 500);`,
+  cleared: `const id = setTimeout(() => say("cleared"), 900); setTimeout(() => clearTimeout(id), 350);`,
+  givesup: `const c = new AbortController(), id = setTimeout(() => c.abort(), 2500); fetch("/slow", { signal: c.signal }).then((r) => r.text()).then((x) => { clearTimeout(id); say(x); }, () => say("gave up"));`,
+  database: `const o = indexedDB.open("d", 1); o.onupgradeneeded = () => o.result.createObjectStore("s"); o.onsuccess = () => { const s = o.result.transaction("s", "readwrite").objectStore("s"); s.put("kept", 1); s.get(1).onsuccess = (e) => say(e.target.result); };`,
+  frames: `let n = 0; const next = () => (++n < 30 ? requestAnimationFrame(next) : say("drawn")); next();`,
+};
+const CAME = { timers: ["early"], order: ["first", "second", "third"], nested: ["inner"], cleared: [], givesup: ["answered"], database: ["kept"], frames: ["drawn"] };
+test("a page's timers go early in their order, never ahead of an answer it waits for, and what else it waits for is in the copy", async (t) => {
+  const server = createServer((req, res) => {
+    const path = new URL(req.url, "http://x").pathname.slice(1);
+    if (path === "slow") { setTimeout(() => res.end("answered"), 1200); return; }
+    res.writeHead(200, { "content-type": "text/html" });
+    res.end(`<!doctype html><html><body><h1>Page</h1><script>const say = (text) => { const p = document.createElement("p"); p.textContent = text; document.body.append(p); }; ${COMING[path] ?? ""}</script></body></html>`);
+  }).listen(0, "127.0.0.1");
+  await new Promise((done) => server.once("listening", done));
+  const browser = await launchBrowser({ installs: false });
+  t.after(async () => { await browser.close(); server.close(); });
+  const version = versionAt(new URL(`http://127.0.0.1:${server.address().port}/`), "/nowhere"), came = {};
+  await Promise.all(Object.keys(COMING).map(async (name) => {
+    const side = await capture(browser, version, { address: `/${name}`, at: "2026-01-01T00:00:00Z", role: "guest", journeys: [] });
+    came[name] = side.reason ?? [...side.html.matchAll(/<p[^>]*>([^<]*)<\/p>/g)].map((m) => m[1]);
+  }));
+  assert.deepEqual(came, CAME);
+});
