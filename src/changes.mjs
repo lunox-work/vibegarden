@@ -282,13 +282,25 @@ async function turnsOf(dir, sessions, since = -Infinity) {
   return turns;
 }
 
+// Every way a command may name one of these files: its path, or an end of it
+// after a "/". Read once for a build, so each word of each command is one look
+function bySuffix(known) {
+  const names = new Map();
+  for (const path of known) {
+    for (let at = 0; at >= 0; at = path.indexOf("/", at) + 1 || -1) {
+      const end = path.slice(at);
+      (names.get(end) ?? names.set(end, []).get(end)).push(path);
+    }
+  }
+  return names;
+}
+
 // The app files a shell command names
-function namedFiles(commands, known) {
+function namedFiles(commands, suffixes) {
   const names = new Set();
   for (const command of commands) {
     for (const token of command.match(/[\w@.\-/[\]]+\.[A-Za-z0-9]+/g) ?? []) {
-      const clean = token.replace(/^\.\//, "");
-      for (const path of known) if (path === clean || path.endsWith(`/${clean}`)) names.add(path);
+      for (const path of suffixes.get(token.replace(/^\.\//, "")) ?? []) names.add(path);
     }
   }
   return names;
@@ -364,9 +376,10 @@ export async function buildChanges({ app, scan, dir, limit = MAX_STEPS }) {
   for (const t of editing) for (const l of landing.get(t.id)) landed.get(l.step.sha).add(l.path);
   const allPaths = new Set([...steps.flatMap((s) => s.files.map((f) => f.path)), ...editing.flatMap((t) => t.files.map((f) => f.path))]);
   const byShell = new Map();
+  const suffixes = bySuffix(allPaths);
   for (const t of turns) {
     if (t.files.length || !t.prompt.shell) continue;
-    const named = namedFiles(t.prompt.commands, allPaths);
+    const named = namedFiles(t.prompt.commands, suffixes);
     const s = steps.find((x) => x.at >= t.promptAt - SKEW_MS && !explained.get(x.sha) && x.files.some((f) => named.has(f.path) && !landed.get(x.sha).has(f.path)));
     if (!s) continue;
     const files = s.files.filter((f) => named.has(f.path) && !landed.get(s.sha).has(f.path));

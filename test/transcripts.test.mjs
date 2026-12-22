@@ -160,5 +160,36 @@ test("only sessions run in the app: not a sibling folder, not a repository insid
 
 test("no transcripts is an empty list, never an error", async (t) => {
   const { app, base } = await setup(t);
-  assert.deepEqual(await readPrompts(app, { home: join(base, "nowhere") }), { sessions: 0, prompts: [], homeOf: new Map() });
+  assert.deepEqual(await readPrompts(app, { home: join(base, "nowhere") }), { sessions: 0, prompts: [], homeOf: new Map(), read: {} });
+});
+
+test("a line is whole however the file is read: CRLF, no last newline, longer than a chunk or too long to keep", async (t) => {
+  const { app, home, dir } = await setup(t);
+  const line = (at, words) => JSON.stringify({ sessionId: "s1", ...prompt(app, at, words) });
+  const long = `Long ${"é".repeat(2 * 1024 * 1024)}`;
+  await writeFile(join(dir, "s1.jsonl"), [
+    line("2026-12-01T10:00:00.000Z", "Ends in CRLF"),
+    line("2026-12-01T10:01:00.000Z", long),
+    line("2026-12-01T10:02:00.000Z", `Too long ${"x".repeat(9 * 1024 * 1024)}`),
+    line("2026-12-01T10:03:00.000Z", "No newline after it"),
+  ].join("\r\n"));
+  const { prompts } = await readPrompts(app, { home });
+  assert.deepEqual(prompts.map((p) => p.text), ["Ends in CRLF", long, "No newline after it"]);
+});
+
+test("a session that stands as it was read is not read again, and its prompts still count as seen", async (t) => {
+  const { app, home, dir, session } = await setup(t);
+  const first = prompt(app, "2026-12-01T10:00:00.000Z", "First");
+  await session("s1", [first]);
+  const once = await readPrompts(app, { home });
+  assert.deepEqual(once.prompts.map((p) => p.text), ["First"]);
+  assert.deepEqual((await readPrompts(app, { home, read: once.read })).prompts, []);
+  // Resumed in a second file, which repeats the first prompt
+  await session("s2", [first, prompt(app, "2026-12-01T11:00:00.000Z", "Second")]);
+  const then = await readPrompts(app, { home, read: once.read });
+  assert.deepEqual(then.prompts.map((p) => p.text), ["Second"]);
+  // Written again, or a subagent's file beside it: read once more
+  await session("s1", [first], { a1: [edited(app, "2026-12-01T10:00:05.000Z", join(app, "src/About.tsx"))] });
+  const [again] = (await readPrompts(app, { home, read: then.read })).prompts;
+  assert.deepEqual([again.text, again.edits], ["First", ["src/About.tsx"]]);
 });
