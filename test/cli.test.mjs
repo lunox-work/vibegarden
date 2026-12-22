@@ -398,8 +398,12 @@ test("the running app is its own server whatever its home answers, never a port 
   const { runningApp } = await import("../src/host/proxy.mjs");
   const { createServer } = await import("node:http");
   const dir = await realpath(await mkdtemp(join(tmpdir(), "vibegarden-status-")));
-  await writeFile(join(dir, "package.json"), JSON.stringify({ scripts: { dev: "next dev" } }));
   const listen = async (status) => { const s = createServer((req, res) => { res.statusCode = status; res.end(); }); await new Promise((r) => s.listen(0, "127.0.0.1", r)); return s; };
+  // The app names a port nothing listens on: with none, the usual ones are
+  // asked for real, and another project's server on 5173 fails this
+  const closed = await listen(204), named = closed.address().port;
+  await new Promise((r) => closed.close(r));
+  await writeFile(join(dir, "package.json"), JSON.stringify({ scripts: { dev: `next dev -p ${named}` } }));
   const servers = { missing: await listen(404), broken: await listen(500), signin: await listen(401), frame: await listen(421), socket: await listen(426), fine: await listen(204) };
   t.after(async () => { for (const s of Object.values(servers)) await new Promise((r) => s.close(r)); await rm(dir, { recursive: true, force: true }); });
   const at = (name) => servers[name].address().port;
