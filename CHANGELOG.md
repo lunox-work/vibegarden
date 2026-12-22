@@ -5,6 +5,7 @@ What changed in each release of the [`vibegarden`](https://www.npmjs.com/package
 ## Unreleased
 
 - Reads apps' code with TypeScript 6.0, the last version with the JavaScript compiler API the scan uses.
+- Before and after come sooner: a page's own timers aren't sat through, the next version starts while one is being copied, and on macOS an old version's packages no longer wait to be checked again. A kept page is a sixteenth the size, so a comparison opens sooner; those already kept are made again once.
 
 ## 0.6.10 (2026-12-21)
 

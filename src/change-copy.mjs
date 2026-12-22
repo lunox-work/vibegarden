@@ -756,9 +756,9 @@ export function createWarmCopies({ repo, app = null, out, packages = null, lanes
     // Started at a version, nothing opened in it: so the first comparison
     // asked for finds it running, and with build, the app's modules built.
     // Whether it is
-    async ready(version, signal, { build = false } = {}) {
+    async ready(version, signal, { build = false, row = NO_ROW } = {}) {
       try {
-        await this.with({ version, signal }, async (url) => { if (build) await buildAhead(url, signal); });
+        await this.with({ version, signal, row }, async (url) => { if (!build) return; row.phase("building its modules", "app"); await buildAhead(url, signal); });
         return true;
       } catch (error) { if (error !== NOT_WARM) throw error; return false; }
     },

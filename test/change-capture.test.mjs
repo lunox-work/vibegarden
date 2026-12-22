@@ -6,7 +6,7 @@ import { readFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { test } from "node:test";
 import { launchBrowser } from "../src/browser.mjs";
-import { capture, versionAt } from "../src/change-capture.mjs";
+import { capture, drawnAlike, versionAt } from "../src/change-capture.mjs";
 import { createStore } from "../src/change-store.mjs";
 import { tempFolder } from "./fixtures/folder.mjs";
 
@@ -169,4 +169,75 @@ let n = 1; function next() { document.getElementById("c").textContent = "slide "
   const said = await words(t, { "/": '<!doctype html><html><head><title>App</title></head><body><h1>Shop</h1><p id="w"></p><p id="c"></p><script src="/app.js"></script></body></html>', "/app.js": script });
   assert.match(said, /First order 10% off/);
   assert.match(said, /slide 2/, "the carousel's first turn, and no more");
+});
+
+// A page's own timers go early once nothing is in flight, so a copy doesn't
+// sit through them; what comes by any other way than a timer is still waited for
+const COMING = {
+  timers: `setTimeout(() => say(performance.now() < 2800 ? "early" : "late"), 2900);`,
+  order: `setTimeout(() => say("third"), 900); setTimeout(() => say("first"), 100); setTimeout(() => say("second"), 400);`,
+  nested: `setTimeout(() => setTimeout(() => say("inner"), 400), 500);`,
+  cleared: `const id = setTimeout(() => say("cleared"), 900); setTimeout(() => clearTimeout(id), 350);`,
+  givesup: `const c = new AbortController(), id = setTimeout(() => c.abort(), 2500); fetch("/slow", { signal: c.signal }).then((r) => r.text()).then((x) => { clearTimeout(id); say(x); }, () => say("gave up"));`,
+  database: `const o = indexedDB.open("d", 1); o.onupgradeneeded = () => o.result.createObjectStore("s"); o.onsuccess = () => { const s = o.result.transaction("s", "readwrite").objectStore("s"); s.put("kept", 1); s.get(1).onsuccess = (e) => say(e.target.result); };`,
+  frames: `let n = 0; const next = () => (++n < 30 ? requestAnimationFrame(next) : say("drawn")); next();`,
+};
+const CAME = { timers: ["early"], order: ["first", "second", "third"], nested: ["inner"], cleared: [], givesup: ["answered"], database: ["kept"], frames: ["drawn"] };
+test("a page's timers go early in their order, never ahead of an answer it waits for, and what else it waits for is in the copy", async (t) => {
+  const server = createServer((req, res) => {
+    const path = new URL(req.url, "http://x").pathname.slice(1);
+    if (path === "slow") { setTimeout(() => res.end("answered"), 1200); return; }
+    res.writeHead(200, { "content-type": "text/html" });
+    res.end(`<!doctype html><html><body><h1>Page</h1><script>const say = (text) => { const p = document.createElement("p"); p.textContent = text; document.body.append(p); }; ${COMING[path] ?? ""}</script></body></html>`);
+  }).listen(0, "127.0.0.1");
+  await new Promise((done) => server.once("listening", done));
+  const browser = await launchBrowser({ installs: false });
+  t.after(async () => { await browser.close(); server.close(); });
+  const version = versionAt(new URL(`http://127.0.0.1:${server.address().port}/`), "/nowhere"), came = {};
+  await Promise.all(Object.keys(COMING).map(async (name) => {
+    const side = await capture(browser, version, { address: `/${name}`, at: "2026-01-01T00:00:00Z", role: "guest", journeys: [] });
+    came[name] = side.reason ?? [...side.html.matchAll(/<p[^>]*>([^<]*)<\/p>/g)].map((m) => m[1]);
+  }));
+  assert.deepEqual(came, CAME);
+});
+
+test("two frozen pages that differ in names alone are drawn alike, and anything that may be drawn counts", () => {
+  const page = (more) => `<!doctype html><html><head><style>[data-vg-style="0"]{color:red;}</style></head><body data-vg-style="0">${more}</body></html>`;
+  const alike = (a, b) => drawnAlike(page(a), page(b));
+  assert.ok(alike('<p class="a [&>svg]:b" data-vg-style="0">x</p>', '<p class="b" role="note" aria-label="Say" data-state="on" data-vg-style="0">x</p>'));
+  assert.ok(alike('<input class="a" disabled="" data-vg-style="0">', '<input disabled="" data-vg-style="0">'));
+  for (const [a, b, what] of [
+    ['<p data-vg-style="0">x</p>', '<p data-vg-style="1">x</p>', "its style"],
+    ["<p>x</p>", "<p>y</p>", "its words"],
+    ["<p>class=a</p>", "<p>class=b</p>", "words that read as a name"],
+    ['<img alt="a class=1 title x">', '<img alt="a class=2 title y">', "words in a picture's text"],
+    ['<svg><path id="a"></path></svg>', '<svg><path id="b"></path></svg>', "an id"],
+    ['<input value="1">', '<input value="2">', "a value"],
+    ['<svg><path d="M0"></path></svg>', '<svg><path d="M1"></path></svg>', "a shape"],
+  ]) assert.ok(!alike(a, b), what);
+});
+
+test("what most of a page's elements share is said once, and each is drawn as it was", async (t) => {
+  const page = `<!doctype html><html><head><style>.b::before{content:"•";color:red}.a::after{content:"!";color:blue}p{margin:3px 7px}.r{direction:rtl;padding-left:9px}</style></head><body>
+${'<p class="b">many</p>'.repeat(6)}<p class="a">after alone</p><p class="r b">the other way</p><section dir="rtl"><p>inside</p></section></body></html>`;
+  const server = createServer((_, res) => { res.writeHead(200, { "content-type": "text/html" }); res.end(page); }).listen(0, "127.0.0.1");
+  await new Promise((done) => server.once("listening", done));
+  const browser = await launchBrowser({ installs: false });
+  t.after(async () => { await browser.close(); server.close(); });
+  const url = new URL(`http://127.0.0.1:${server.address().port}/`);
+  const side = await capture(browser, versionAt(url, "/nowhere"), { address: "/", at: "2026-01-01T00:00:00Z", role: "guest", journeys: [] });
+  assert.equal(side.reason, undefined);
+  const tab = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+  // Every property of every element, and of what stands before and after it,
+  // but two the browser words otherwise once each is set, with nothing drawn
+  const drawn = () => tab.evaluate(() => [...document.querySelectorAll("body, body *")].map((e) => [null, "::before", "::after"].map((pseudo) => {
+    const style = getComputedStyle(e, pseudo);
+    return pseudo && ["none", "normal"].includes(style.content) ? "nothing" : [...style].filter((key) => !/^(?:-|animation|transition|app-region$|text-decoration$)/.test(key)).map((key) => `${key}:${style.getPropertyValue(key)}`).join(";");
+  })));
+  await tab.goto(url.href);
+  const live = await drawn();
+  await tab.setContent(side.html);
+  assert.deepEqual(await drawn(), live);
+  const rules = /<style>([\s\S]*?)<\/style>/.exec(side.html)[1].split("\n"), whole = rules.find((r) => r.startsWith("[data-vg-style]{"));
+  assert.ok(whole && rules.filter((r) => /^\[data-vg-style="/.test(r)).every((r) => r.length < whole.length / 2), "each element's own rule holds only what it has otherwise");
 });

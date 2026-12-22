@@ -407,14 +407,16 @@ test("the running app is its own server whatever its home answers, never a port 
   const servers = { missing: await listen(404), broken: await listen(500), signin: await listen(401), frame: await listen(421), socket: await listen(426), fine: await listen(204) };
   t.after(async () => { for (const s of Object.values(servers)) await new Promise((r) => s.close(r)); await rm(dir, { recursive: true, force: true }); });
   const at = (name) => servers[name].address().port;
+  // Whatever really runs on this machine's usual ports is another app's
+  const others = [5173, 3000, 4321, 8080, 8000, 5174].map((port) => ({ pid: 2, port, cwd: "/elsewhere/another-app", command: "node vite" }));
   const own = (...names) => names.map((name) => ({ pid: 1, port: at(name), cwd: dir, command: "node next dev" }));
   for (const name of ["missing", "broken", "signin"]) assert.equal((await runningApp(dir, { servers: own(name) }))?.port, String(at(name)), `a home that answers ${name} is still the app`);
   assert.equal((await runningApp(dir, { servers: own("frame", "missing") })).port, String(at("missing")));
   assert.equal((await runningApp(dir, { servers: own("missing", "fine") })).port, String(at("fine")), "a good answer comes first");
-  assert.equal(await runningApp(dir, { servers: own("frame", "socket") }), null, "a live frame's port and a websocket's are not the app");
+  assert.equal(await runningApp(dir, { servers: [...own("frame", "socket"), ...others] }), null, "a live frame's port and a websocket's are not the app");
   // The folder is still what decides: the same answer from another app's folder is not taken
-  assert.equal(await runningApp(dir, { servers: [{ pid: 1, port: at("missing"), cwd: "/elsewhere/other-app", command: "node next dev" }] }), null);
-  assert.equal(await runningApp(dir, { servers: [{ pid: 1, port: at("missing"), cwd: `${dir}-other`, command: "node next dev" }] }), null, "nor from a folder that only begins with the same name");
+  assert.equal(await runningApp(dir, { servers: [...others, { pid: 1, port: at("missing"), cwd: "/elsewhere/other-app", command: "node next dev" }] }), null);
+  assert.equal(await runningApp(dir, { servers: [...others, { pid: 1, port: at("missing"), cwd: `${dir}-other`, command: "node next dev" }] }), null, "nor from a folder that only begins with the same name");
 });
 
 // ---------- init and a next.config whose export is wrapped ------------------------------------------

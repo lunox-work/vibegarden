@@ -57,39 +57,44 @@ function sameFile(address) {
 }
 const fromHtml = (text) => text.replaceAll("&quot;", '"').replaceAll("&lt;", "<").replaceAll("&gt;", ">").replaceAll("&amp;", "&");
 
-// The document unchanged for a moment, or long enough waited. What moves
-// without end (a pulsing shape drawn by a script) doesn't keep it waiting:
-// those elements, with the properties that keep changing, are remembered
-// for the freeze, which lays them at rest
-const ENDLESS = 1500;
-const settled = (page) => page.evaluate(([ENDLESS, STILL]) => new Promise((done) => {
-  const began = performance.now(), moving = new Map();
-  const endless = (window.__vibegardenEndless ??= new Map());
+// The page watched from its start: when its document last changed, and when
+// it last asked for a frame. What moves without end (a pulsing shape drawn by
+// a script) is no change: those elements, with the properties that keep
+// changing, are remembered for the freeze, which lays them at rest
+const ENDLESS = 1500, DRAWING = 600;
+function watched(ENDLESS) {
+  const moving = new Map(), endless = (window.__vibegardenEndless = new Map()), seen = (window.__vibegardenSeen = { changed: performance.now(), frame: -Infinity });
   const read = (text) => new Map((text ?? "").split(";").map((d) => [d.slice(0, d.indexOf(":")).trim(), d.slice(d.indexOf(":") + 1).trim()]).filter(([k]) => k));
-  let last = began;
-  const watch = new MutationObserver((records) => {
+  new MutationObserver((records) => {
     const now = performance.now();
     for (const { type, attributeName, target, oldValue } of records) {
-      if (type !== "attributes" || attributeName !== "style") { last = now; continue; }
+      if (type !== "attributes" || attributeName !== "style") { seen.changed = now; continue; }
       let m = moving.get(target);
       if (!m || now - m.last > 250) moving.set(target, m = { first: now, keys: new Set() });
       m.last = now;
       const was = read(oldValue), is = read(target.getAttribute("style"));
       for (const key of new Set([...was.keys(), ...is.keys()])) if (was.get(key) !== is.get(key)) m.keys.add(key);
       if (endless.has(target) || now - m.first >= ENDLESS) endless.set(target, new Set([...(endless.get(target) ?? []), ...m.keys]));
-      else last = now;
+      else seen.changed = now;
     }
-  });
-  watch.observe(document, { subtree: true, childList: true, attributes: true, attributeOldValue: true, characterData: true });
-  // A timer of the page's own, still to fire, may change it yet
-  const due = () => [...(window.__vibegardenDue?.values() ?? [])].some((at) => at + 50 > performance.now());
+  }).observe(document, { subtree: true, childList: true, attributes: true, attributeOldValue: true, characterData: true });
+  const { requestAnimationFrame: next } = window;
+  window.requestAnimationFrame = (fn) => { seen.frame = performance.now(); return next.call(window, fn); };
+}
+// The document unchanged for a moment, or long enough waited. Watched from
+// its start, so a page that stood still while the network went quiet has been
+// waited for already. calm: nothing is in flight, so its timers needn't be
+// sat through (__vibegardenHurry). One that draws frame after frame may be on
+// its way to showing something, and is waited for a little (DRAWING)
+const settled = (page, calm) => page.evaluate(([STILL, DRAWING, calm]) => new Promise((done) => {
+  const began = performance.now(), seen = window.__vibegardenSeen;
+  seen.from ??= began;
   (function look() {
-    const now = performance.now();
-    if ((now - last < STILL || due()) && now - began < 6000) { setTimeout(look, 50); return; }
-    watch.disconnect();
-    done();
+    if (calm) window.__vibegardenHurry();
+    const now = performance.now(), drawing = now - seen.frame < 60 && now - seen.from < DRAWING;
+    if ((now - seen.changed < STILL || window.__vibegardenDue.size || drawing) && now - began < 6000) setTimeout(look, 25); else done();
   })();
-}), [ENDLESS, waits.still]).catch(() => {});
+}), [waits.still, DRAWING, calm]).catch(() => {});
 
 // A page its server wrote (TanStack Start's, Next.js's) shows its words and
 // stands still before the app's own code has begun in it. What that code does
@@ -135,17 +140,35 @@ function copyOf(partsOf) {
   if (originals.length > 5000) throw new Error("This page is too large to compare.");
   const root = document.documentElement.cloneNode(true);
   const copies = [root, ...root.querySelectorAll("*")];
-  const rules = [], styles = new Map();
+  const rules = [], styles = new Map(), drawnBy = new Map();
   // React numbers the ids it makes (useId) in the order things happened to
   // render, so they are numbered again in the order they stand in the page
   const made = new Map();
   const renumbered = (value) => value.replace(/:[rR][0-9a-zA-Z]+:|«[rR][0-9a-zA-Z]+»|\b_[rR]_[0-9a-zA-Z]+_/g, (id) => made.get(id) ?? made.set(id, `:r${made.size.toString(36)}:`).get(id));
   const skip = "script,style,link,meta,base,iframe,object,embed,template,noscript";
+  // The names of a style's properties are the same for every element but for
+  // the page's own (--name), and listing them takes longer than reading them
+  const names = [...getComputedStyle(document.documentElement)].filter((key) => !key.startsWith("-webkit-") && !key.startsWith("--") && !key.startsWith("animation") && !key.startsWith("transition"));
   function styleOf(source, pseudo) {
     const style = getComputedStyle(source, pseudo);
-    return [...style].filter((key) => !key.startsWith("-webkit-") && !key.startsWith("--") && !key.startsWith("animation") && !key.startsWith("transition"))
-      .map((key) => [key, style.getPropertyValue(key)]).filter(([, value]) => value)
-      .map(([key, value]) => `${key}:${value.includes("url(") ? renumbered(value) : value};`).join("");
+    return names.map((key) => { const value = style.getPropertyValue(key); return value.includes("url(") ? renumbered(value) : value; });
+  }
+  const ruled = (over, selector, values) => { (drawnBy.get(over) ?? drawnBy.set(over, []).get(over)).push({ selector, values }); };
+  // Nearly every value is the same on nearly every element: what most have is
+  // said once for all of them, ahead of what each has otherwise, which is a
+  // page a sixteenth the size. A value some have none of is said by each, and
+  // so is a ::before's content, or one would stand where only ::after does
+  function shared() {
+    for (const [over, all] of drawnBy) {
+      const most = names.map((key, i) => {
+        const counts = new Map();
+        for (const { values } of all) counts.set(values[i], (counts.get(values[i]) ?? 0) + 1);
+        return key === "content" || counts.has("") ? null : [...counts].reduce((a, b) => (b[1] > a[1] ? b : a))[0];
+      });
+      const said = (values) => names.map((key, i) => (values[i] ? `${key}:${values[i]};` : "")).join("");
+      rules.push(`${over}{${said(most)}}`);
+      for (const { selector, values } of all) rules.push(`${selector}{${said(values.map((value, i) => (value === most[i] ? "" : value)))}}`);
+    }
   }
   for (let i = 0; i < originals.length; i++) {
     const source = originals[i], copy = copies[i];
@@ -166,10 +189,10 @@ function copyOf(partsOf) {
     copy.removeAttribute("style");
     // Set on those there when the pictures were asked for, so not on one that came later
     if (source instanceof HTMLImageElement) copy.removeAttribute("loading");
-    const style = styleOf(source);
+    const values = styleOf(source), style = values.join("\n");
     if (!styles.has(style)) {
       styles.set(style, styles.size);
-      rules.push(`[data-vg-style="${styles.get(style)}"]{${style}}`);
+      ruled("[data-vg-style]", `[data-vg-style="${styles.get(style)}"]`, values);
     }
     copy.setAttribute("data-vg-style", String(styles.get(style)));
     if (source instanceof HTMLImageElement && source.currentSrc) copy.setAttribute("src", source.currentSrc);
@@ -184,9 +207,10 @@ function copyOf(partsOf) {
     for (const pseudo of ["::before", "::after"]) {
       if (["none", "normal"].includes(getComputedStyle(source, pseudo).content)) continue;
       copy.setAttribute("data-vg-pseudo", String(i));
-      rules.push(`[data-vg-pseudo="${i}"]${pseudo}{${styleOf(source, pseudo)}}`);
+      ruled(`[data-vg-pseudo]${pseudo}`, `[data-vg-pseudo="${i}"]${pseudo}`, styleOf(source, pseudo));
     }
   }
+  shared();
   function fonts(sheet) {
     try {
       for (const rule of sheet.cssRules) {
@@ -225,12 +249,19 @@ async function freeze(page, address, at, { as = null, dir = null, away = () => n
   let pending = 0, active = Date.now();
   page.on("request", () => { pending++; active = Date.now(); });
   for (const end of ["requestfinished", "requestfailed"]) page.on(end, () => { pending = Math.max(0, pending - 1); active = Date.now(); });
-  // The network quiet: the browser's own idle, or the bench's shorter one
+  // The network quiet: the browser's own idle, or the bench's shorter one.
+  // The page's timers go early meanwhile, whenever nothing is in flight
   const quiet = async (limit) => {
+    let over = false;
+    const hurrying = (async () => { while (!over) { if (!pending) await page.evaluate(() => window.__vibegardenHurry()).catch(() => {}); await new Promise((done) => setTimeout(done, 50)); } })();
+    try { await idle(limit); } finally { over = true; await hurrying; }
+  };
+  const idle = async (limit) => {
     if (waits.idle === null) return page.waitForLoadState("networkidle", { timeout: limit });
     const end = Date.now() + limit;
     while (pending > 0 || Date.now() - active < waits.idle) { if (Date.now() > end) throw new Error("still loading"); await new Promise((done) => setTimeout(done, 25)); }
   };
+  await page.addInitScript(watched, ENDLESS);
   await page.addInitScript((fixed) => {
     // The date alone stands still. Playwright's own fixed clock makes the
     // page's timer coarse too, and an animation library then leaves out a
@@ -274,9 +305,21 @@ async function freeze(page, address, at, { as = null, dir = null, away = () => n
       const from = /[a-z]+:\/\/[^\s)]+/i.exec(String(new Error().stack).split("\n")[2] ?? "")?.[0];
       if (!from) return later.call(window, fn, ms, ...args);
       if (fired.has(from)) return ms >= 1000 ? 0 : later.call(window, fn, ms, ...args);
-      const id = later.call(window, function (...given) { due.delete(id); fired.add(from); return fn.apply(this, given); }, ms, ...args);
-      due.set(id, performance.now() + ms);
+      const run = () => { due.delete(id); fired.add(from); return fn.apply(window, args); };
+      const id = later.call(window, run, ms), set = performance.now();
+      due.set(id, { set, at: set + ms, run });
       return id;
+    };
+    // Those now, in the order they would fire, each once any shorter one set
+    // with it has had its turn. Only with nothing in flight: one that gives up
+    // on an answer is cleared by the answer
+    window.__vibegardenHurry = () => {
+      const now = performance.now();
+      for (const [id, { run }] of [...due].filter(([, t]) => now - t.set >= 300).sort(([, a], [, b]) => a.at - b.at)) {
+        if (!due.has(id)) continue;
+        forget.call(window, id);
+        try { run(); } catch (error) { later.call(window, () => { throw error; }, 0); }
+      }
     };
     window.clearTimeout = (id) => { due.delete(id); forget.call(window, id); };
   }, Number.isFinite(Date.parse(at)) ? Date.parse(at) : Date.parse("2020-01-01T12:00:00Z"));
@@ -294,12 +337,12 @@ async function freeze(page, address, at, { as = null, dir = null, away = () => n
     if (!await begun(page)) throw stop(NOT_BEGUN, { retry: true });
   }
   row.phase("page standing still", "wait");
-  await settled(page);
+  await settled(page, !pending);
   if (within && new URL(page.url()).pathname !== target.pathname) {
     const words = () => page.evaluate(() => document.body?.innerText ?? ""), start = await words();
     await moveInside(page, target.pathname + target.search);
     await quiet(4000).catch(() => {});
-    await settled(page);
+    await settled(page, !pending);
     // An app that doesn't move by its address still shows its start
     if (await words() === start) throw stop("This version didn’t move to this page.", { signin: true });
   }
@@ -338,7 +381,7 @@ async function freeze(page, address, at, { as = null, dir = null, away = () => n
     await page.evaluate(() => Promise.race([document.fonts.ready, new Promise((done) => setTimeout(done, 2900))])).catch(() => {});
   }
   row.phase("page standing still", "wait");
-  await settled(page);
+  await settled(page, !pending);
   row.phase("animations to their end");
   await atRest(page);
   row.phase("freezing the page");
@@ -491,6 +534,14 @@ export function whyNot(error) {
   const said = typeof detail === "string" && detail.trim() ? ` It said: “${detail.trim().replaceAll("“", "\"").replaceAll("”", "\"")}”` : "";
   return { reason: browserFailed ? "The browser couldn’t finish opening this page." : `${text.split("\n")[0]}${said}`, ...(signin ? { signin: true } : retry ? { retry: true } : {}) };
 }
+
+// Whether two frozen pages are drawn alike whatever else they say. A frozen
+// page's only rules go by its own data-vg names (copyOf), so a class, a role or
+// a label for a reader draws nothing. An id may be one a shape is filled
+// from, so it counts. False says nothing: their pictures tell
+const TAG = /<[a-zA-Z][^\s/>]*(?:\s+[^\s=>"/]+(?:="[^"]*")?)*\s*\/?>/g, UNDRAWN = /(\s+)([^\s=>"/]+)((?:="[^"]*")?)/g;
+const drawing = (html) => html.replace(TAG, (tag) => tag.replace(UNDRAWN, (all, _, name) => (/^(?:class|for|role|title|tabindex|aria-.+|data-(?!vg-).+)$/.test(name) ? "" : all)));
+export const drawnAlike = (a, b) => a === b || drawing(a) === drawing(b);
 
 // A frozen page as a person scrolling through it would see it
 export async function shotOf(browser, html) {
