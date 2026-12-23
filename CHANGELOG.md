@@ -8,7 +8,11 @@ What changed in each release of the [`vibegarden`](https://www.npmjs.com/package
 - Migrations written for SQLite (Drizzle, Prisma) are read, and are on the pages that use their tables; triggers, grants, renames, allowed values and changed rows have words. A statement that can't be read no longer hides the rest of its file.
 - A list that was still loading is no longer named as a change: what a page asks for as its code starts is waited for before it is compared.
 - A rule or an API route is on the pages that use it by name, through the app's own shared code too, not on every page that imports the file.
+
+## 0.6.12 (2026-12-23)
+
 - The first before and after comes sooner, most of all on a busy computer: a page is compared as soon as both its sides are in, only the packages it needs are installed first, and a browser tab is ready for each page opened at once.
+- From 1 December to 6 January the tree is a Christmas fir, with a star on top, small warm lights and a little snow behind it. Every page keeps its place to click, its name and its line. The people round it dress up: Santa, an elf, and the rest in winter clothes. The glowing star switch beside the sun/moon brings the usual tree back, and the choice is remembered.
 
 ## 0.6.11 (2026-12-23)
 

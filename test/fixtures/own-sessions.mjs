@@ -12,3 +12,7 @@ if (!process.env.VIBEGARDEN_SESSIONS) {
   process.env.VIBEGARDEN_SESSIONS = dir;
   process.on("exit", () => rmSync(dir, { recursive: true, force: true }));
 }
+
+// The viewer's tests are of the ordinary tree, whatever the day they run
+// (src/viewer/festive.js); test/festive.test.mjs is Christmas's own
+process.env.VIBEGARDEN_CHRISTMAS ??= "0";

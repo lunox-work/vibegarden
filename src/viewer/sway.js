@@ -213,7 +213,7 @@ function swayStep(now) {
     for (let j = 0; j < c.sprigs.length; j++) {
       const sp = c.sprigs[j], g = c.groups[sp.g], m = g.m, f = sp.from;
       if (sp.ux == null) { const u = unitV(sp.to.x - f.x, sp.to.y - f.y); sp.ux = u.x; sp.uy = u.y; sp.own = (j * 0.61803) % 1; }
-      const mine = g.tip ? 1 : SPRIG_OWN;
+      const mine = sp.skirt ? 0 : g.tip ? 1 : SPRIG_OWN;
       const phi = amp * mine * (GIVE_SPRIG * (0.75 + 0.5 * sp.own) * (sp.ux * g.lift - sp.uy * g.w) + SHAKE * shakeOf(g.w, sp.own, j, t));
       const c1 = Math.cos(phi * 0.5), s1 = Math.sin(phi * 0.5), c2 = Math.cos(phi), s2 = Math.sin(phi);
       const cx = f.x + c1 * (sp.c.x - f.x) - s1 * (sp.c.y - f.y), cy = f.y + s1 * (sp.c.x - f.x) + c1 * (sp.c.y - f.y);
@@ -255,6 +255,7 @@ function swayTwigs(into, n) {
   c.groups.forEach((g, i) => into.addPath(paths[i], new DOMMatrix(g.m)));
   const stage = sprigStage(n);
   if (stage) for (const sp of c.sprigs) {
+    if (sp.skirt) continue;
     const p = sp.at_, f = stage === 1 ? 1 : sprigGrowth(n, sp);
     if (f > 0) sprigGrown(into, p[0], p[1], p[2], p[3], p[4], p[5], sp.r, f);
   }

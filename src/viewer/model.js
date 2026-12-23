@@ -270,11 +270,15 @@ function buildTree(roleName, shape = null, only = null, whole = false) {
   R.len = curveLen({ from: R.from, c1: R.c1, c2: R.c2, to: R.pos }); R.arc0 = 0; R.arc1 = R.len; R.limbs = [];
   // The crown spreads from the first fork, a little wider than it is tall
   const O = R.pos;
+  // At Christmas the tree is a fir (fir.js); a sapling's own tree never is.
+  // In a move it is the one it is leaving, then the one it is becoming
+  const fir = shape ? shape.fir : festive && !only ? layFir(R, onTree) : null;
+  if (shape && fir) for (const n of info.values()) { n.pole = n === R || shape.pole.has(n.page.id); n.attach = shape.attach.get(n.page.id) ?? null; }
   if (shape) (function place(n) { for (const k of n.kids) { k.depth = n.depth + 1; k.theta = shape.theta.get(k.page.id); k.pos = shape.pos.get(k.page.id); place(k); } })(R);
-  else (function place(n, a0, a1) {
-    if (!n.kids.length) return;
+  const fan = (n, a0, a1, all = n.kids) => {
+    if (!all.length) return;
     const ordered = [];
-    [...n.kids].sort((a, b) => b.weight - a.weight || a.page.path.localeCompare(b.page.path)).forEach((k, i) => (i % 2 ? ordered.push(k) : ordered.unshift(k)));
+    [...all].sort((a, b) => b.weight - a.weight || a.page.path.localeCompare(b.page.path)).forEach((k, i) => (i % 2 ? ordered.push(k) : ordered.unshift(k)));
     const sum = ordered.reduce((s, k) => s + (k.off ? 0 : k.span), 0);
     let cursor = a0;
     for (const k of ordered) {
@@ -298,9 +302,20 @@ function buildTree(roleName, shape = null, only = null, whole = false) {
       // Never closer to the parent than a short stem
       const dx = k.pos.x - n.pos.x, dy = k.pos.y - n.pos.y, d = Math.hypot(dx, dy);
       if (d < 26) { k.pos.x = n.pos.x + (dx / (d || 1)) * 26; k.pos.y = n.pos.y + (dy / (d || 1)) * 26; }
-      place(k, theta - own / 2, theta + own / 2);
+      fan(k, theta - own / 2, theta + own / 2);
     }
-  })(R, -A, A);
+  };
+  if (!shape && !fir) fan(R, -A, A);
+  // What leaves a fir for the ground grows from its page as it would on any
+  // tree: it needs a shape to lie in, and no room on a bough
+  if (fir && !shape) {
+    let side = 1;
+    for (const n of info.values()) if (n.pos && !n.off) for (const k of n.kids) if (k.off) {
+      // Off the pole they go to either side in turn
+      const to = n.side ?? (side = -side);
+      fan(n, to * 0.9 - 0.25, to * 0.9 + 0.25, [k]);
+    }
+  }
 
   // Wood. Each page's stem runs from where its parent's wood lets it go to
   // the page. Siblings do not all leave their parent at one point: they are
@@ -336,7 +351,7 @@ function buildTree(roleName, shape = null, only = null, whole = false) {
     const c = curve(p, dir, k.pos, realKids(k).length ? 0.28 : 0.5, 0.55, k.page.path, (realKids(k).length ? 0.35 : 0.8) * thin);
     Object.assign(k, { from: p, c1: c.c1, c2: c.c2, endDir: c.endDir, len: c.len, arc0: arc, arc1: arc + c.len, limbs: via });
     k.angle = Math.atan2(k.pos.x - p.x, k.pos.y - p.y);
-    const g = fork(k, [...k.kids].filter((c) => !c.off).sort((a, b) => a.theta - b.theta), k.pos, k.endDir, k.arc1, []);
+    const g = crownFrom(k);
     // A page whose children all left tapers to a tip of its own
     k.tipR = realKids(k).some((c) => !c.off) ? g : k.r * 0.42;
     breakOff(k);
@@ -387,7 +402,30 @@ function buildTree(roleName, shape = null, only = null, whole = false) {
     }
     return girth;
   }
-  R.tipR = fork(R, [...R.kids].filter((c) => !c.off).sort((a, b) => a.theta - b.theta), R.pos, R.endDir, R.arc1, []) || R.r * 0.42;
+  // The wood a page's own pages grow from: forks, or the fir's pole
+  function crownFrom(n) {
+    const kids = n.kids.filter((c) => !c.off);
+    return fir && n.pole ? pole(n, kids) : fork(n, kids.sort((a, b) => a.theta - b.theta), n.pos, n.endDir, n.arc1, []);
+  }
+  // Up a fir's pole from page n, a limb to each bough in turn, so its lines
+  // and its wood are drawn as any fork's are; then the next page on the pole
+  function pole(n, kids) {
+    const up = (k) => k.attach ?? k.pos.y + FIR_DROOP * Math.abs(k.pos.x);
+    const boughs = kids.filter((k) => !k.pole).sort((a, b) => up(a) - up(b)), next = kids.filter((k) => k.pole);
+    let p = n.pos, arc = n.arc1, via = [], girth = 0, below = null;
+    boughs.forEach((k, i) => {
+      const q = { x: 0, y: Math.max(up(k), p.y + 1) }, len = Math.hypot(q.x - p.x, q.y - p.y), rest = [...boughs.slice(i), ...next];
+      const limb = { from: p, c1: { x: lerp(p.x, q.x, 0.35), y: lerp(p.y, q.y, 0.35) }, c2: { x: lerp(p.x, q.x, 0.7), y: lerp(p.y, q.y, 0.7) }, to: q, endDir: { x: 0, y: 1 }, len, limb: true, pole: true, owner: n, pages: [], r0: girthOf(Math.max(wsum(rest), 1e-6)), arc0: arc, arc1: arc + len, next: [] };
+      limb.r1 = limb.r0;
+      if (below) below.r1 = limb.r0; else girth = limb.r0;
+      limbs.push(limb);
+      below = limb; via = [...via, limb]; arc = limb.arc1; p = q;
+      stem(k, q, { x: Math.sign(k.pos.x) || 1, y: -0.1 }, arc, via);
+    });
+    for (const k of next) { stem(k, p, { x: 0, y: 1 }, arc, via); if (!below) girth = Math.max(girth, k.r); }
+    return girth;
+  }
+  R.tipR = crownFrom(R) || R.r * 0.42;
   breakOff(R);
   // Then down onto the ground beneath the crown, a sapling grown as a tree
   // of its own first so it can be planted small
@@ -463,7 +501,7 @@ function buildTree(roleName, shape = null, only = null, whole = false) {
 
   const roots = makeRoots(R, rMax, only ? root.path : "");
   let minX = Infinity, maxX = -Infinity, maxY = -Infinity;
-  const m = { empty: false, role: roleName, whole, salt, all, byId, pages, info, linksFrom, root: R, branches, segments, roots, maxArc, rMax, ground, bed: shape ? shape.bed ?? null : ground.bed ?? null, sapling: only ? { id: root.id } : null };
+  const m = { empty: false, role: roleName, whole, salt, all, byId, pages, info, linksFrom, root: R, branches, segments, roots, maxArc, rMax, ground, bed: shape ? shape.bed ?? null : ground.bed ?? null, sapling: only ? { id: root.id } : null, fir };
   // Room round the tips for the leaves (leaves.js), which reach further on a
   // bigger crown
   const pad = 40 * Math.max(1, crownScale(m));
@@ -474,6 +512,8 @@ function buildTree(roleName, shape = null, only = null, whole = false) {
     if (box) { minX = Math.min(minX, box.x0); maxX = Math.max(maxX, box.x1); maxY = Math.max(maxY, box.y1); continue; }
     minX = Math.min(minX, n.pos.x - pad); maxX = Math.max(maxX, n.pos.x + pad); maxY = Math.max(maxY, n.pos.y + pad * 0.9);
   }
+  // A fir's point, and the star over it (festive.js)
+  if (fir) { maxY = Math.max(maxY, fir.apex + 26 * crownScale(m)); minX = Math.min(minX, -fir.wide - pad * 0.4); maxX = Math.max(maxX, fir.wide + pad * 0.4); }
   // How far towards the viewer the pieces on a garden's lawn come (ground.js)
   m.low = Math.min(0, ...ground.flatMap((f) => offUnder(f).flatMap((n) => [n.pos.y, n.from.y])), ...ground.map((f) => f.lie.rest?.y ?? 0));
   m.bounds = { minX, maxX, minY: Math.min(-46, m.low - pad * 0.6), maxY };
