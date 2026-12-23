@@ -4,12 +4,17 @@ What changed in each release of the [`vibegarden`](https://www.npmjs.com/package
 
 ## Unreleased
 
+- The first before and after comes sooner, most of all on a busy computer: a page is compared as soon as both its sides are in, only the packages it needs are installed first, and a browser tab is ready for each page opened at once.
+
+## 0.6.11 (2026-12-23)
+
 - Reads apps' code with TypeScript 6.0, the last version with the JavaScript compiler API the scan uses.
 - Before and after come sooner: a page's own timers aren't sat through, the next version starts while one is being copied, the next page's tab is opened while one is still in use, and on macOS an old version's packages no longer wait to be checked again. A kept page is a sixteenth the size, so a comparison opens sooner; those already kept are made again once.
 - A day in Changes opens the app as it was then: its tree and its pages' pictures, with **Live** to go back, and a reel of the days under the tree. The newest 60 past days are made ready in the background, and old versions are tidied away.
 - An old version that pins pnpm 12 opens where `pnpm` is corepack's, which can't start it: its dev server is started with the pnpm its `package.json` pins.
 - A garden whose port is taken moves past every port another program holds, not only those that answer, in place of stopping with "Port … is busy".
 - A TanStack Start app is named by its root route's title, and shows the icon linked there. Before, it went by its folder's name (`dev-server` in Lovable), as one that still has the starter's title does.
+- With the column folded away, as in Lovable's preview beside its chat, an open page's title and address no longer stand over the app's name in the bar.
 - A page opened in the garden no longer flashes white as the live app takes its picture's place, and one open at a refresh comes in once, not twice.
 - In a builder's preview, a signed-in user's pages on a TanStack Start app (Lovable's newer stack) are pictured with a demo login, before and after a change too.
 - A demo login's made-up session no longer reaches the app's own server in a builder's preview, or on a computer for a Vite app drawn in the browser or on TanStack Start. Its cookie did before, and a server could pass it on to its backend, which refused it.

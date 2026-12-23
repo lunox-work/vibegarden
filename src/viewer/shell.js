@@ -192,5 +192,5 @@ function setupShell() {
     stops[at + step].focus();
   });
   markColumn();
-  new ResizeObserver(placeHead).observe($("topbar"));
+  new ResizeObserver(placeHead).observe($("topbar"), { box: "border-box" });
 }

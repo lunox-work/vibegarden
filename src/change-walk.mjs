@@ -42,6 +42,14 @@ export const walkOrder = (visits) => [...visits].sort((a, b) => Number(a.install
 // The installs: the likeliest to show something first, then newest first
 export const installOrder = (visits) => visits.filter((visit) => visit.installs).sort((a, b) => a.likely - b.likely || a.place - b.place || (a.start < b.start ? -1 : 1));
 
+// Whether the install at this place in their order may begin. Installs and the
+// starts of copies take turns, so one too early holds back what the walk opens
+// next. While a version that needs none is still to be walked, they go on
+// beside the walk. Once every one left needs its own, each waits until those
+// before it are up (up: a Set of starts): the first change to show wants two
+// versions, and not the third's packages before the second's start
+export const mayInstall = (at, order, { queue, up }) => queue.some((visit) => !visit.installs) || order.slice(0, at).every((visit) => up.has(visit.start));
+
 // The next visit to make: the first in order whose packages are ready (ready:
 // a Set of starts whose install has ended), or -1 where every one left waits
 // on an install

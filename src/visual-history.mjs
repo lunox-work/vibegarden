@@ -50,7 +50,7 @@ import { createFit } from "./change-fit.mjs";
 import { createOutside } from "./change-outside.mjs";
 import { createRoutes, shapeOf } from "./change-routes.mjs";
 import { createKept } from "./change-shot.mjs";
-import { createGate, installOrder, nextVisit, visitsOf, walkOrder } from "./change-walk.mjs";
+import { createGate, installOrder, mayInstall, nextVisit, visitsOf, walkOrder } from "./change-walk.mjs";
 import { createStore, digest } from "./change-store.mjs";
 import { areaOf, journeyOrder, roleUser } from "./journeys.mjs";
 import { everyView, pageIn, pageNodes } from "./pages.mjs";
@@ -415,7 +415,7 @@ export function createVisualHistory({ copiesAhead = () => null, history, soFar =
     const mine = [], others = [];
     for (const want of wanted) {
       const under = taking.get(want.key);
-      if (under) { others.push(under.then(kept)); continue; }
+      if (under) { others.push(under.then(() => kept(want))); continue; }
       mine.push(want);
     }
     const queue = [...mine];
@@ -426,7 +426,7 @@ export function createVisualHistory({ copiesAhead = () => null, history, soFar =
         if (!queue.length) return null;
         const want = queue.shift();
         // Another comparison took it meanwhile
-        if (taking.has(want.key) || store.get(want.key)?.html) { others.push(taking.get(want.key)); continue; }
+        if (taking.has(want.key) || store.get(want.key)?.html) { others.push(Promise.resolve(taking.get(want.key)).then(() => kept(want))); continue; }
         if (!await madeAlike(want)) return want;
         log.count("pages reused");
       }
@@ -470,7 +470,7 @@ export function createVisualHistory({ copiesAhead = () => null, history, soFar =
                 });
               taking.set(want.key, work);
               try { await work; } finally { page.done(); taking.delete(want.key); }
-              kept();
+              kept(want);
             }
           }));
         });
@@ -837,9 +837,10 @@ export function createVisualHistory({ copiesAhead = () => null, history, soFar =
   // One visit: every page wanted of one version, under the deadline of one
   // comparison. A copy started on a set, or a version run in a folder of its
   // own, waits its turn with the installs first, outside the deadline, and a
-  // copy started has the app's modules built as it starts. Gives null, "late",
-  // "no browser", or { failed: why }
-  async function visitOne(version, wants, run) {
+  // copy started has the app's modules built as it starts. up(): the version
+  // answers, and the turn it took is given back; kept(want): a page of it is
+  // in. Gives null, "late", "no browser", or { failed: why }
+  async function visitOne(version, wants, run, { up = () => {}, kept = () => {} } = {}) {
     const cold = copied(wants[0]), starts = cold || !await warm.running(version).catch(() => false);
     const release = starts ? await heavy.take() : null;
     const own = new AbortController(), stop = AbortSignal.any([signal, own.signal]);
@@ -848,8 +849,9 @@ export function createVisualHistory({ copiesAhead = () => null, history, soFar =
       const browser = await browserOf(run);
       if (!browser) return "no browser";
       await inTurn(() => false, stop, async () => {
-        if (starts && !cold) await startCopy(version, stop);
-        await takeVersion(browser, wants, { stop });
+        if (starts && !cold) { await startCopy(version, stop); release(); }
+        if (!cold) up();
+        await takeVersion(browser, wants, { stop, kept });
       });
       stop.throwIfAborted();
       return null;
@@ -870,13 +872,13 @@ export function createVisualHistory({ copiesAhead = () => null, history, soFar =
   // the copy a version before it would have used. Not while somebody waits for
   // a comparison, which may want that copy, nor after one that took too
   // long or failed (run.opens): one at a time then
-  async function startNext(visit) {
+  async function startNext(visit, up) {
     if (!visit || answering.size || copied(visit.wants[0]) || (visit.installs && installFailed.has(visit.version.key))) return;
     if (await warm.running(visit.version).catch(() => true)) return;
     // Not behind an install: the walk would wait for that too
     if (heavy.held) return;
     const release = await heavy.take();
-    try { await startCopy(visit.version, AbortSignal.any([signal, AbortSignal.timeout(compareMs)])); } catch {} finally { release(); }
+    try { await startCopy(visit.version, AbortSignal.any([signal, AbortSignal.timeout(compareMs)])); up(); } catch {} finally { release(); }
   }
   // Asked again with another list, stopped, or the journey's pictures are
   // being taken again: the walk ends before the next version
@@ -914,21 +916,39 @@ export function createVisualHistory({ copiesAhead = () => null, history, soFar =
       if (!need.length) settle(job, sides.map((s) => s ?? { reason: "The browser couldn’t finish opening this page.", retry: true }), itemOfJob.get(job), run);
       return need;
     };
+    // The rounds that have ended: what they had still to install isn't begun
+    const over = new Set();
+    let current = null;
     try {
       for (let round = 0; round < 3; round++) {
         const wants = jobs.filter(live).flatMap(needOf);
         if (!wants.length) break;
-        const queue = walkOrder(visitsOf(wants, { startOf, at: (job) => itemOfJob.get(job), installs }));
+        const queue = current = walkOrder(visitsOf(wants, { startOf, at: (job) => itemOfJob.get(job), installs }));
         // Their packages installed one at a time beside the walk, the
         // likeliest first, once the walk has a copy running (the copy's start
         // goes before them) or has nothing else to visit; a version waiting
-        // on its set is walked once it is
-        const sets = new Set(), toInstall = installOrder(queue);
-        let installing = false;
-        const install = () => {
+        // on its set is walked once it is. Where every one left needs its
+        // own, each waits for the one before it to be up (mayInstall)
+        const sets = new Set(), up = new Set(), toInstall = installOrder(queue);
+        let installing = false, starts = null;
+        const install = async () => {
           if (installing) return;
           installing = true;
-          for (const visit of toInstall) installFor(visit.version).then(() => sets.add(visit.start));
+          for (const [i, visit] of toInstall.entries()) {
+            while (!over.has(queue) && !mayInstall(i, toInstall, { queue, up })) await pause(50);
+            if (over.has(queue)) return;
+            await installFor(visit.version);
+            sets.add(visit.start);
+            startSoon();
+          }
+        };
+        // The next version started beside the pages of the one being opened
+        // (starts: those under way, null between two visits)
+        const startSoon = () => {
+          const after = starts && run.opens ? nextVisit(queue, sets) : -1;
+          if (after < 0) return;
+          const next = queue[after];
+          starts.push(startNext(next, () => up.add(next.start)));
         };
         if (run.copyUp) install();
         while (queue.length) {
@@ -936,22 +956,32 @@ export function createVisualHistory({ copiesAhead = () => null, history, soFar =
           while (answering.size && !signal.aborted) await pause(200);
           if (stopping(`version ${versionName(queue[0].version)}`)) return "ended";
           const at = nextVisit(queue, sets);
-          if (at < 0) { install(); await Promise.race(queue.map((visit) => installFor(visit.version))); continue; }
+          if (at < 0) { install(); const [soonest] = installOrder(queue); await installFor(soonest.version); sets.add(soonest.start); continue; }
           const [visit] = queue.splice(at, 1), these = visit.wants.filter((want) => want.jobs.some(live));
-          if (!these.length) continue;
+          if (!these.length) { up.add(visit.start); continue; }
           // Its packages couldn't be installed: said for each page, nothing started
           const unmade = visit.installs && installFailed.get(visit.version.key);
           if (unmade) {
+            up.add(visit.start);
             for (const want of these) await keep(want, { ...whyNot(unmade), whole: true });
             for (const job of visit.jobs) if (live(job)) needOf(job);
             continue;
           }
           await lanesRest([...visit.jobs].some((job) => job.id === run.first));
           if (stopping(`version ${versionName(visit.version)}`)) return "ended";
-          const after = nextVisit(queue, sets), soon = run.opens && after >= 0 ? startNext(queue[after]) : null;
-          const began = Date.now(), how = await visitOne(visit.version, these, run);
+          starts = [];
+          startSoon();
+          const began = Date.now(), how = await visitOne(visit.version, these, run, {
+            up: () => { up.add(visit.start); if (visit.installs) { run.copyUp = true; install(); } },
+            // A page with both its sides is said now, not once the version's
+            // last page is in
+            kept: (want) => { for (const job of want.jobs) if (live(job)) needOf(job); },
+          });
           debug(`visited ${versionName(visit.version)}: ${these.length} pages, ${secs(began)}${visit.installs ? ", its own packages" : ""}`);
-          await soon;
+          const under = starts;
+          starts = null;
+          await Promise.all(under);
+          up.add(visit.start);
           run.opens = how === null;
           run.copyUp = true;
           install();
@@ -976,12 +1006,14 @@ export function createVisualHistory({ copiesAhead = () => null, history, soFar =
           }
           for (const job of visit.jobs) if (live(job)) needOf(job);
         }
+        over.add(queue);
       }
       // What still needs a side is given up for this run: it is compared
       // when it is opened
       for (const job of jobs.filter(live)) { const item = itemOfJob.get(job); item.open.delete(job); afterNote(item, run); }
       return null;
     } finally {
+      over.add(current);
       // Each pass ends with its pages said: the next decides by them
       while (run.outlining.size) await Promise.allSettled([...run.outlining]);
     }

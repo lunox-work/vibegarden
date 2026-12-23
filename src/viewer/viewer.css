@@ -1698,6 +1698,16 @@ body{background:var(--s-bg)}
   .live-mark:not([hidden]) + .url{padding-left:58px}
   .chrome .point{height:34px;margin-left:0;padding:0 12px 0 10px;border-color:var(--s-line);border-radius:var(--r-ctl);font-size:13px}
   .app[data-column-closed] .topbar{width:max-content;max-width:var(--list);padding-right:6px}
+  /* With the column folded away the pane starts at the bar's left, under the
+     app's name: an open page's part of the bar begins after it (--head) */
+  .app[data-column-closed] .replay{grid-template-columns:calc(var(--head) - var(--col)) minmax(0,1fr) minmax(120px,460px) minmax(230px,1fr)}
+}
+/* Little room for all of it, as in a builder's preview beside its chat: the
+   address says which page it is, and the coat whose view */
+@media(680px < width < 1000px){
+  .app[data-column-closed] .replay{grid-template-columns:calc(var(--head) - var(--col)) 0 minmax(0,1fr) 230px;column-gap:6px}
+  .app[data-column-closed] .replay-head{overflow:hidden}
+  .app[data-mode=replay][data-column-closed] .topbar-who > span:last-child{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
 }
 }
 /* On a phone the same corners: the dock's buttons and the last change */
@@ -1805,6 +1815,7 @@ button.live-mark{border:0;font-family:inherit;cursor:pointer}
 /* A person who made a change is a farmer of their own (farmerOf in changes.js): the badge is their tint, the face fills it */
 .maker.farmer{border-radius:50%;background:var(--tint,var(--s-sunken));overflow:hidden;width:34px;height:34px;box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--ink) 9%,transparent)}
 .last-change > .maker.farmer{width:44px;height:44px}
+.changed-by:has(> .maker.farmer){grid-template-columns:38px minmax(0,1fr)}
 .changed-by > .maker.farmer{width:38px;height:38px}
 .maker.farmer svg{display:block;width:100%;height:100%}
 /* On the sitemap the bar names the app's address, search collapsed to its button (updateSearchMode in search.js) */

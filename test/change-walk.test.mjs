@@ -3,7 +3,7 @@
 // order, those needing an install after the rest
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { createGate, installOrder, nextVisit, placeOf, visitsOf, walkOrder } from "../src/change-walk.mjs";
+import { createGate, installOrder, mayInstall, nextVisit, placeOf, visitsOf, walkOrder } from "../src/change-walk.mjs";
 
 // Three changes one after the other, newest first: c0 from v2 to v3, c1
 // from v1 to v2, c2 from v0 to v1. A change's before is the next one's after
@@ -63,4 +63,13 @@ test("one heavy thing at a time, each in its turn", async () => {
   await third;
   assert.deepEqual(order, ["second", "third"]);
   assert.equal(gate.held, false);
+});
+
+test("an install goes on beside a version that needs none, and else waits for the version before it to be up", () => {
+  const [a, b, c] = ["a", "b", "c"].map((start) => ({ start, installs: true })), order = [a, b, c];
+  assert.equal(mayInstall(2, order, { queue: [{ start: "x", installs: false }, a, b, c], up: new Set() }), true);
+  assert.equal(mayInstall(0, order, { queue: order, up: new Set() }), true, "the first waits for nothing");
+  assert.equal(mayInstall(1, order, { queue: order, up: new Set() }), false);
+  assert.equal(mayInstall(1, order, { queue: [b, c], up: new Set(["a"]) }), true);
+  assert.equal(mayInstall(2, order, { queue: [b, c], up: new Set(["a"]) }), false, "the third's not before the second's start");
 });
