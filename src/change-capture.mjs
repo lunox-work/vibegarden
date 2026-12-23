@@ -547,9 +547,10 @@ export const drawnAlike = (a, b) => a === b || drawing(a) === drawing(b);
 
 // A frozen page as a person scrolling through it would see it
 export async function shotOf(browser, html) {
-  const context = await browser.newContext({ ...contextOptions(), viewport });
+  // One of the tabs kept ready where there is one: its own would start behind
+  // those, one after another
+  const { context, page } = await takeTab(browser, { ...contextOptions(), viewport });
   try {
-    const page = await context.newPage();
     // An image's first attribute counts: each is drawn with the page, where
     // decoding="async" may miss the screenshot even once it is decoded
     await page.setContent(html.replace(/<img(?=[\s>])/g, '<img loading="eager" decoding="sync"'));

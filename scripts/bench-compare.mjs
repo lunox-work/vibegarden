@@ -112,7 +112,7 @@ if (mode === "record") {
 }
 const tape = mode ? createTape(mode, netFile) : null;
 if (tape) { if (mode === "replay") await tape.load(); net.tape = tape; }
-const log = createWorkLog();
+const log = createWorkLog({ max: 5000 }); // every row kept: the first ones say what the first result waited for
 // Versions opened: rows the visual history names "version <rev>"
 let versions = 0;
 const opened = [], began = Date.now();
@@ -216,7 +216,7 @@ const totals = [...(view?.totals ?? [])].sort((a, b) => b.ms - a.ms);
 console.log("\nwhere the time went (sum over rows, side by side counts twice):");
 for (const t of totals.slice(0, 20)) console.log(`  ${t.name.padEnd(40)} ${secs(t.ms).padStart(8)}  ×${t.n}`);
 const rows = [];
-const walk = (list, depth = 0) => { for (const r of list ?? []) { rows.push({ depth, label: r.label, ms: r.end === null ? null : r.end - r.start, phases: (r.phases ?? []).map((p) => [p.name, p.end === null ? null : p.end - p.start]) }); walk(r.rows, depth + 1); } };
+const walk = (list, depth = 0) => { for (const r of list ?? []) { rows.push({ depth, label: r.label, at: r.start, ms: r.end === null ? null : r.end - r.start, phases: (r.phases ?? []).map((p) => [p.name, p.end === null ? null : p.end - p.start]) }); walk(r.rows, depth + 1); } };
 walk(view?.rows);
 const phase = (name) => totals.find((t) => t.name === name);
 console.log(`\nversions opened ${versions}; dev servers started ${phase("starting its dev server")?.n ?? 0}, started again ${phase("starting its dev server again")?.n ?? 0}, switched ${phase("switching its files")?.n ?? 0}`);
