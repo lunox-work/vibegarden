@@ -1,6 +1,6 @@
 # Every backend change says something
 
-Status: built 23 December 2026. Checked on four apps and in the viewer at 1440, 1000 and 390 px; a comparison made by a garden of a page whose only change is behind it was not seen ([run](../runs/2026-12-23-claude-code-backend-changes.md)).
+Status: built 23 December 2026. Checked on four apps and in the viewer at 1440, 1000 and 390 px ([run](../runs/2026-12-23-claude-code-backend-changes.md)).
 
 [Rules](2026-12-17-logic-before-after-design.md) and [migrations](2026-12-18-sql-changes-design.md) say some changes to the code behind an app. The rest said nothing: a commit to an API route, a check before pages open, an edge function or a scheduled job had no line, no page looked different, and Changes left it out. On three real apps built with Claude Code and one made for the purpose, 38 of 187 commits touched the backend and said nothing, and every SQLite migration read "Statement not read" ([run](../runs/2026-12-23-claude-code-backend-changes.md)).
 

@@ -49,7 +49,12 @@ The scratch app's live garden, at 1440, 1000 and 390 px:
 - Every commit in the table is a card with its line, those on no page too. An opened card shows each line with its code; nothing scrolls sideways.
 - A card whose line was on a page said "No pages changed" until that page had been compared. It now has a grey shape there, as other pages on their way do.
 - A new file's code was highlighted from its first line to its last. It has no highlight now.
-- Over a page: "This page looks the same. The change is in the code behind it.", with the line and its code under **Behind this page**. This was looked at with the garden's own page and lines but a comparison written by hand: the machine was too busy (load 40 to 60 on 8 cores) for a version of the app to open in time, and the garden said so ("Opening both versions took too long"). **A real comparison of a backend change, from commit to page, was not seen.** The real apps were read, not opened in the viewer.
+- Over a page: "This page looks the same. The change is in the code behind it.", with the line and its code under **Behind this page**. Seen from commit to page on Contact, for the edge function.
+- **A change was claimed that never was.** The commit that adds a redirect said "“Free Free” added; “Team $15 a month” added" on Pricing, and so did the one that rounds prices up. The page's code began after the network had first gone quiet, and only then asked for its plans; Before was frozen with the list still empty. The garden knew (`partial`) and said it all the same. What a page asks for as it starts is now waited for, up to 8 s (`src/change-capture.mjs`).
+
+With that, the 13 changes the garden compared, in both journeys, are as their diffs say. Eleven look the same and say what is behind them. Two show: "“Team $12 a month” → “Team $15 a month”", and for the 401 a visitor's Settings without its name.
+
+At a load of 40 to 60 on 8 cores, no old version opened in time at first, and the garden said so. The three public apps were read, not opened in the viewer.
 
 ## Time
 
