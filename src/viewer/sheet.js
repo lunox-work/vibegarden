@@ -131,9 +131,14 @@ function sheetAway() {
   s.body.append(note);
   go.focus();
 }
+// Whether a real sign-in is still to be had for a journey: it needs one, or
+// is shown with a demo login meanwhile (borrowLacks), which a real one
+// always takes the place of
+const sheetWants = (name) => borrowLacks(graph.roles.find((r) => r.name === name));
 // The journey no longer needs a sign-in (another tab signed in, the
-// window did): nothing left to ask
-function sheetWatch() { if (sheet && !taped(sheet.who)) closeSheet({ done: true }); }
+// window did): nothing left to ask. Not one that a demo login came to be
+// shown for, or was already: the person may be typing
+function sheetWatch() { if (sheet && !sheetWants(sheet.who)) closeSheet({ done: true }); }
 // /vibegarden/#signin=member, where `vibegarden signin` sends the default
 // browser: taken with no click when this browser is signed in already,
 // else the sheet
@@ -142,9 +147,9 @@ async function sheetFromHash() {
   if (!m) return;
   try { history.replaceState(history.state, "", location.pathname + location.search); } catch {}
   const name = m[1];
-  if (!sheetFor(name) || !taped(name)) return;
+  if (!sheetFor(name) || !sheetWants(name)) return;
   const answer = await (borrowAsking ?? borrowOffer({ use: true }));
-  if ((answer?.took && !answer.is) || !taped(name)) return;
+  if ((answer?.took && !answer.is) || !sheetWants(name)) return;
   openSheet(name);
 }
 addEventListener("hashchange", sheetFromHash);

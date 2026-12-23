@@ -79,7 +79,7 @@ function changedActions(change, sides) {
     change.asks = who;
     box.append(el("p", "changed-message", again ? CHANGED_WORDS.again(user) : CHANGED_WORDS.signin(user)), button(again ? "Sign in again" : "Sign in", async (b) => {
       // In the garden where that journey still needs one, else the window
-      if (taped(who) && sheetFor(who)) { openSheet(who); return; }
+      if (sheetFor(who) && sheetWants(who)) { openSheet(who); return; }
       b.disabled = true;
       mendTell(say, MEND_WORDS.waiting, true);
       const [path, ...paths] = tapeAims(who), answer = await mendCall("signin", { who, path, paths });

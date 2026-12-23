@@ -2070,6 +2070,75 @@ test("a journey that needs a sign-in is taped: one Sign in for its whole tree, i
 // journey that waits, stopped or needs a sign-in says so and always leaves
 // something to press
 const filled = (graph, states, more = {}) => ({ ...graph, roles: graph.roles.map((r) => ({ ...r, ...(states[r.name] ? { filling: { state: states[r.name], done: 0, of: 5, ...(states[r.name] === "stopped" ? { why: "It took too long, so the garden stopped." } : {}) } } : {}), ...(more[r.name] ?? {}) })) });
+test("a journey shown with a demo login still leads to a real sign-in: the count, the page it couldn't open, the sheet that stays while the person types, and a second account's two ways", async (t) => {
+  const { page, errors } = await newPage(t, { reducedMotion: "reduce" });
+  const live = { frame: "/vibegarden/frame", mend: { url: "/vibegarden/mend/", token: "tok", header: "x-vibegarden-mend" }, take: { url: "/vibegarden/signin/", token: "tk", header: "x-vibegarden-take" } };
+  const reasons = { "/onboarding": "Went to /dashboard instead", "/settings": "Went to /settings/profile instead", "/dashboard/projects": "Went to / instead" };
+  const base = sampleGraph({ roles: ["guest", "member", "admin"] });
+  const demo = (opened) => ({ ...base,
+    roles: base.roles.map((r) => (r.name === "guest" ? r : { ...r, signin: "demo", demo: { state: "ready", opened, of: 12 } })),
+    nodes: base.nodes.map((n) => {
+      if (n.role === "guest") return n;
+      if (reasons[n.path]) return { ...n, status: "blocked", reason: reasons[n.path], ...(n.path === "/dashboard/projects" ? { door: true } : {}) };
+      return { ...n, status: "observed", reason: null };
+    }) });
+  const asked = [];
+  await page.context().route("http://garden.test/**", async (route) => {
+    const url = new URL(route.request().url());
+    if (url.pathname === "/vibegarden/") return route.fulfill({ contentType: "text/html; charset=utf-8", body: renderHtml(demo(10), { testHooks: true, live }) });
+    // Its old sign-in is still kept, so the host would show it live
+    if (url.pathname === "/vibegarden/frame") return route.fulfill({ contentType: "application/json", body: JSON.stringify({ port: 9, journeys: [{ name: "member", usable: true }, { name: "guest", usable: true }] }) });
+    if (url.pathname === "/vibegarden/signin/heard") return route.fulfill({ status: 204, body: "" });
+    if (url.pathname.startsWith("/vibegarden/signin/")) { asked.push(JSON.parse(route.request().postData())); return route.fulfill({ contentType: "application/json", body: '{"ok":true,"took":false,"who":"member"}' }); }
+    return route.fulfill({ contentType: "text/html", body: '<!doctype html><h1>Log in</h1><form><input type="email"><input type="password"></form>' });
+  });
+  await page.goto("http://garden.test/vibegarden/");
+  await grown(page);
+  await pickJourney(page, "member");
+
+  // One page: not the one sent on to a page below it, nor a way in itself (door)
+  const count = page.locator("#wallLine .wall-count");
+  assert.equal(await count.locator("span").textContent(), "1 page needs a sign-in");
+  await count.click();
+  const go = page.locator(".noshot .mend-choices .tape-go");
+  await go.waitFor({ timeout: 4000 });
+  assert.deepEqual(await page.locator(".noshot .mend-choices button").allTextContents(), ["Sign in"], "something to press, and no demo login on offer: it is shown with one");
+
+  // Nor the app's own sign-in form over them, in a live frame
+  await page.waitForTimeout(500);
+  assert.deepEqual([await page.locator("#view .frame iframe, #view iframe").count(), await go.isVisible()], [0, true]);
+
+  // The sheet stays when the demo login opens more meanwhile
+  await go.click();
+  const sheet = page.locator(".sheet"), email = page.frameLocator(".sheet-frame").locator("input[type=email]");
+  await email.fill("sam@");
+  await page.evaluate((g) => vibegardenTest.receive({ graph: g }), demo(11));
+  await page.waitForTimeout(500);
+  assert.equal(await sheet.count(), 1, "still open");
+  assert.equal(await email.inputValue(), "sam@", "with what was typed");
+  // And goes once a real sign-in got in some other way
+  const signed = demo(11);
+  signed.roles.find((r) => r.name === "member").signin = "ok";
+  await page.evaluate((g) => vibegardenTest.receive({ graph: g }), signed);
+  await sheet.waitFor({ state: "detached", timeout: 3000 });
+
+  // `vibegarden signin member`'s address opens it too
+  await page.evaluate((g) => vibegardenTest.receive({ graph: g }), demo(11));
+  await page.evaluate(() => { location.hash = "#signin=member"; });
+  await sheet.waitFor({ timeout: 4000 });
+  await sheet.locator(".close").click();
+
+  // A second account: this browser's own by name first, on the bar over its tree
+  await page.goto("http://garden.test/vibegarden/");
+  await grown(page);
+  await pickJourney(page, "admin");
+  assert.deepEqual(await page.locator("#demoBar .demo-do button").allTextContents(), ["Use this browser’s sign-in", "Sign in as someone else", "Stop using it"]);
+  await page.locator("#demoBar .tape-use").click();
+  await page.waitForFunction(() => document.querySelector("#demoBar .tape-say").textContent === "This browser’s sign-in doesn’t open Admin’s pages.", null, { timeout: 4000 });
+  assert.ok(asked.some((b) => b.who === "admin" && b.use), "asked for Admin, by the person's press");
+  assert.deepEqual(errors, []);
+});
+
 test("each journey says where its pictures are, on its plank and its tape: waiting its turn, stopped with Try again and Sign in, or as before", async (t) => {
   const { page, errors } = await newPage(t, { reducedMotion: "reduce" });
   const asked = [];

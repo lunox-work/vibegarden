@@ -414,7 +414,11 @@ async function windowState(page, context, origin) {
 // by the pictures' own rule (stoppedOn in src/screen.mjs) nor a password
 // field, and it shows something a visitor wasn't shown there (seen: the
 // key of the screen a visitor was shown, by path, where the pictures kept
-// one). The first that opens is enough. renewals: false for a
+// one). The first that opens is enough, unless the next two show the very
+// same screen at addresses of their own: an app that says "this account has
+// no profile" on every page, in whatever language, let nobody in. One that
+// differs, is sent on, or doesn't answer soon says nothing against it, and
+// with fewer than two more to try the first stands. renewals: false for a
 // borrowed sign-in, which this browser must never renew. Like every
 // browser that opens the app's pages, it sits behind the writes guard with
 // the app's settings, and is pinned as a picture's browser is. kept: every
@@ -429,7 +433,7 @@ async function windowState(page, context, origin) {
 // base: where the app serves its pages (src/app-base.mjs): hrefs are under
 // it, and where the browser ended is read back to the app's own path, as
 // kept and seen name them
-export const OPENS_LATE = "didn't answer in time", SAME_SCREEN = "shows what a visitor is shown", STILL_WAITING = "was still loading", RAN_OUT = "its session ran out: the app asked to renew it";
+export const OPENS_LATE = "didn't answer in time", SAME_SCREEN = "shows what a visitor is shown", SAME_EVERYWHERE = "shows the same screen on every page", STILL_WAITING = "was still loading", RAN_OUT = "its session ran out: the app asked to renew it";
 export async function opensWith(chromium, stateFile, hrefs, { renewals = true, settings = {}, kept = [], seen = {}, notFound = [], locales = [], onTry = () => {}, browser = null, signal = null, base = "" } = {}) {
   const late = () => !!signal?.aborted, pathOf = (href) => appPath(href, base);
   if (late()) return false;
@@ -440,6 +444,22 @@ export async function opensWith(chromium, stateFile, hrefs, { renewals = true, s
   let context = null, shutting = null;
   const shut = () => (shutting ??= context ? context.close().catch(() => {}) : null);
   const stop = () => { shut(); };
+  // Whether the two addresses after one that opened show its very screen
+  const sameEverywhere = async (page, href, all) => {
+    const next = all.slice(all.indexOf(href) + 1, all.indexOf(href) + 3);
+    if (next.length < 2) return false;
+    try {
+      const first = await snapshot(page, base);
+      if (first.path !== pathOf(href) || !first.text) return false;
+      for (const other of next) {
+        await page.goto(other, { waitUntil: "domcontentloaded", timeout: 3000 });
+        await page.waitForLoadState("networkidle", { timeout: 2000 }).catch(() => {});
+        const s = await snapshot(page, base);
+        if (s.path !== pathOf(other) || s.key !== first.key) return false;
+      }
+      return !late();
+    } catch { return false; }
+  };
   signal?.addEventListener("abort", stop, { once: true });
   try {
     if (late()) return false;
@@ -490,6 +510,7 @@ export async function opensWith(chromium, stateFile, hrefs, { renewals = true, s
       })().catch((error) => `didn't load: ${firstLine(error)}`);
       // Stopped while it opened: whatever it showed, it wasn't in time
       const why = late() ? OPENS_LATE : found;
+      if (why === null && await sameEverywhere(page, href, hrefs)) { onTry({ path: pathOf(href), why: SAME_EVERYWHERE }); return false; }
       onTry({ path: pathOf(href), why });
       if (why === null) return true;
     }

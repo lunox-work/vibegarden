@@ -7,9 +7,9 @@
 // so each is made a link to the one already checked.
 // Measured in docs/runs/2026-12-22-faster-before-after.md
 import { createHash, randomBytes } from "node:crypto";
-import { createReadStream } from "node:fs";
-import { link, lstat, mkdir, readdir, rename, rm, stat, utimes } from "node:fs/promises";
-import { join } from "node:path";
+import { constants, createReadStream } from "node:fs";
+import { copyFile, link, lstat, mkdir, readFile, readdir, rename, rm, stat, utimes } from "node:fs/promises";
+import { dirname, join, relative } from "node:path";
 import { pipeline } from "node:stream/promises";
 
 // Packages made for one machine say so in their names (@esbuild/darwin-arm64,
@@ -70,4 +70,36 @@ export async function shareNatives(modules, kept) {
     if (at?.nlink === 1 && Date.now() - at.mtimeMs > UNUSED) await rm(join(kept, name), { force: true }).catch(() => {});
   }
   return linked;
+}
+
+// A set is installed with no package's own script run, so one that is built
+// or fetched by its script (better-sqlite3, bcrypt) has no .node file, and an
+// app that opens its database with it stops at once. The person's own install
+// has that file: where the package is there at the very same version, its
+// .node files are copied to the set, each where it was. Nothing is built or
+// fetched for it. How many were copied
+export async function borrowBuilt(modules, installed) {
+  const names = [];
+  for (const { name } of await list(installed)) {
+    if (name.startsWith("@")) for (const one of await list(join(installed, name))) names.push(join(name, one.name));
+    else if (!name.startsWith(".")) names.push(name);
+  }
+  const versionIn = (dir) => readFile(join(dir, "package.json"), "utf8").then((text) => JSON.parse(text).version, () => null);
+  let copied = 0;
+  for (const name of names) {
+    const from = join(installed, name), to = join(modules, name);
+    if (!await stat(join(from, "binding.gyp")).catch(() => null)) continue;
+    const version = await versionIn(from);
+    if (!version || version !== await versionIn(to)) continue;
+    for await (const file of files(from)) {
+      const at = relative(from, file);
+      if (!at.endsWith(".node") || /(?:^|[\\/])node_modules[\\/]/.test(at)) continue;
+      try {
+        await mkdir(dirname(join(to, at)), { recursive: true });
+        await copyFile(file, join(to, at), constants.COPYFILE_EXCL | constants.COPYFILE_FICLONE);
+        copied++;
+      } catch {}
+    }
+  }
+  return copied;
 }

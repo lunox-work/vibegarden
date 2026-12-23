@@ -139,7 +139,7 @@ function renderDemoBar() {
   const r = graph.roles.find((x) => x.name === role), demo = peopleShown() && r?.signin === "demo";
   const stopped = fillingOf(r) === "stopped" && !taped(r.name), on = demo || stopped;
   const part = demo && r.demo && r.demo.opened < r.demo.of ? [r.demo.opened, r.demo.of] : null;
-  const key = on ? JSON.stringify([r.name, journeyUser(r), !!LIVE?.mend, demo, !!r.ranOut, r.demo?.more ?? 0, !!r.demo?.opening, demoData(r.demo), part, stopped, stopped ? r.filling.why ?? null : null, !!r.demo && !r.demo.opened]) : "";
+  const key = on ? JSON.stringify([r.name, journeyUser(r), !!LIVE?.mend, demo, !!r.ranOut, r.demo?.more ?? 0, !!r.demo?.opening, demoData(r.demo), part, tapeSecond(r.name), stopped, stopped ? r.filling.why ?? null : null, !!r.demo && !r.demo.opened]) : "";
   if (demoBar.dataset.key === key) return;
   const focused = demoBar.contains(document.activeElement) ? [...demoBar.querySelectorAll("button")].indexOf(document.activeElement) : -1;
   demoBar.dataset.key = key;
@@ -155,9 +155,13 @@ function renderDemoBar() {
   const name = r.name, say = el("p", "tape-say"), buttons = el("div", "demo-do");
   say.setAttribute("aria-live", "polite");
   const button = (text, cls, onclick) => { const b = el("button", `copy mend-b ${cls}`, text); b.type = "button"; b.addEventListener("click", async () => { b.disabled = true; try { await onclick(); } finally { b.disabled = false; } }); return b; };
-  if (stopped) buttons.append(fillAgain(name, say));
-  // Still in need of a sign-in: shown with a demo login, or one that opened nothing
-  if (demo || (stopped && name !== "guest" && r.demo && !r.demo.opened)) buttons.append(button("Sign in", part ? "primary" : "", async () => { if (sheetFor(name)) openSheet(name); else await tapeWindow(name, say); }));
+  // Still in need of a sign-in: shown with a demo login, or one that opened
+  // nothing. A second account is asked as on its tape (signinChoices, with
+  // Try again among them): this browser's own sign-in first, by name
+  const asks = demo || (stopped && name !== "guest" && r.demo && !r.demo.opened), second = asks && tapeSecond(name);
+  if (second) buttons.append(...signinChoices(name, say));
+  else if (stopped) buttons.append(fillAgain(name, say));
+  if (asks && !second) buttons.append(button("Sign in", part ? "primary" : "", async () => { if (sheetFor(name)) openSheet(name); else await tapeWindow(name, say); }));
   if (demo) buttons.append(button(DEMO_WORDS.stop, "quiet", () => demoUse(name, false)));
   demoBar.append(buttons);
   if (demo && more) {
@@ -252,7 +256,8 @@ function signinChoices(name, say, path = null) {
   }
   // Its pictures stopped: started again from here, beside the sign-in
   if (fillingOf(r) === "stopped") out.push(fillAgain(name, say));
-  if (r.demo && r.demo.state !== "stuck" && !demoIdle(r)) {
+  // Not one the journey is shown with already
+  if (r.demo && r.signin !== "demo" && r.demo.state !== "stuck" && !demoIdle(r)) {
     const ready = r.demo.state === "ready" || r.demo.state === "copy", demo = el("button", "copy mend-b tape-demo", r.demo.state === "copy" ? DEMO_WORDS.make : ready ? DEMO_WORDS.use : DEMO_WORDS.trying);
     demo.type = "button";
     demo.disabled = !ready;

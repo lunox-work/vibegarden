@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { chmod, mkdir, readFile, readdir, stat, utimes, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
-import { shareNatives } from "../src/change-natives.mjs";
+import { borrowBuilt, shareNatives } from "../src/change-natives.mjs";
 import { tempFolder } from "./fixtures/folder.mjs";
 
 const TOOL = "x".repeat(200_000);
@@ -39,4 +39,17 @@ test("a native file no set has any more goes after two weeks", async (t) => {
   await utimes(join(kept, "old"), then, then);
   await shareNatives(join(kept, "nothing"), kept);
   assert.deepEqual(await readdir(kept), ["new"]);
+});
+
+test("a package its own script builds has its .node files from the person's install, at the very same version alone", async (t) => {
+  const pkg = (name, version, built) => ({
+    [`node_modules/${name}/package.json`]: JSON.stringify({ name, version }), [`node_modules/${name}/binding.gyp`]: "{}",
+    ...(built ? { [`node_modules/${name}/build/Release/it.node`]: built, [`node_modules/${name}/build/Release/obj.o`]: "left by the build" } : {}),
+  });
+  const mine = await set(t, { ...pkg("better-sqlite3", "12.1.0", "sqlite"), ...pkg("@scope/bcrypt", "6.0.0", "bcrypt"), ...pkg("canvas", "3.0.0", "canvas"), ...pkg("own", "1.0.0", "mine") });
+  const theirs = await set(t, { ...pkg("better-sqlite3", "12.1.0"), ...pkg("@scope/bcrypt", "6.0.0"), ...pkg("canvas", "2.0.0"), ...pkg("own", "1.0.0", "its own") });
+  assert.equal(await borrowBuilt(theirs.modules, mine.modules), 2);
+  const at = (name, file = "it.node") => theirs.text(`node_modules/${name}/build/Release/${file}`).catch(() => null);
+  assert.deepEqual([await at("better-sqlite3"), await at("@scope/bcrypt"), await at("canvas"), await at("own"), await at("better-sqlite3", "obj.o")], ["sqlite", "bcrypt", null, "its own", null]);
+  assert.equal(await borrowBuilt(theirs.modules, mine.modules), 0, "once");
 });

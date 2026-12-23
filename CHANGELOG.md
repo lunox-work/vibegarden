@@ -14,6 +14,10 @@ What changed in each release of the [`vibegarden`](https://www.npmjs.com/package
 - Migrations written for SQLite (Drizzle, Prisma) are read, and are on the pages that use their tables; triggers, grants, renames, allowed values and changed rows have words. A statement that can't be read no longer hides the rest of its file.
 - A list that was still loading is no longer named as a change: what a page asks for as its code starts is waited for before it is compared.
 - A rule or an API route is on the pages that use it by name, through the app's own shared code too, not on every page that imports the file.
+- Pages behind a sign-in have their before and after in Next.js apps with a SQLite file, a compiled package (better-sqlite3) or a setting that names the app's own address (`BETTER_AUTH_URL`). An old version runs on a copy of the database, never on yours.
+- A sign-in made after a demo login was in use has its before and after made again as you, and a page like `/tools/:id` has one once the garden knows an address for it.
+- A sign-in is no longer turned down, nor a user's pictures stopped, because the app was slow to open its pages.
+- "1 page needs a sign-in" leads to a page with something to press where an old sign-in ran out, and leaves out pages no sign-in would open. A second user on a demo login can use this browser's sign-in.
 
 ## 0.6.12 (2026-12-23)
 

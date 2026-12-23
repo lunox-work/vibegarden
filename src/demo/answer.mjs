@@ -170,6 +170,17 @@ function procedure(name, who, demo) {
   return [];
 }
 
+// The made-up cookies, put in a context's store for the app's host. A name
+// that starts __Secure- or __Host- (what Better Auth and Auth.js call theirs
+// on https, and a middleware often asks for beside the plain one) is refused
+// by the browser unless the cookie is marked secure; localhost and 127.0.0.1
+// are sent one so marked over http all the same. One the browser won't take
+// is left out: it must not cost the journey its demo login
+export async function giveCookies(context, cookies, hostname) {
+  const all = cookies.map((c) => ({ ...c, domain: hostname.replace(/^\[|\]$/g, ""), path: "/", sameSite: "Lax", ...(/^__(?:Secure|Host)-/i.test(c.name) ? { secure: true } : {}) }));
+  try { await context.addCookies(all); } catch { for (const c of all) await context.addCookies([c]).catch(() => {}); }
+}
+
 // Puts journey's demo login into a context. fuller: the last way tried
 // (demoWho). The app's hook is swapped, and its pages reached from inside,
 // by whoever opens them (src/pictures.mjs). harmless(request): one that may
@@ -188,7 +199,7 @@ export async function answerDemo(context, demo, journey, { baseUrl, journeys = [
   const tells = tellsOf(MARK, cookies);
   if (apart) await context.addInitScript(pageCookies, { origin: app.origin, cookies: cookies.map(({ name, value }) => ({ name, value: String(value) })) });
   await context.addInitScript(demoInit, { origin: app.origin, seeds, keys: demo.sessionKeys, supabase: demo.uses.supabase ? JSON.stringify(demoSession(who, shapes)) : null, firebase: demo.uses.firebase ? firebaseAccount(who, shapes) : null, convex: demo.uses.convex ? demoToken(who, shapes) : null, soft, mark: SOFT });
-  if (cookies.length && !apart) await context.addCookies(cookies.map((c) => ({ ...c, domain: app.hostname.replace(/^\[|\]$/g, ""), path: "/", sameSite: "Lax" })));
+  if (cookies.length && !apart) await giveCookies(context, cookies, app.hostname);
   const cors = { "access-control-allow-origin": app.origin, "access-control-allow-credentials": "true", "access-control-expose-headers": "content-range, x-http-session-id, x-client-wire-protocol, x-total-count", "cache-control": "no-store" };
   // onSample(page): a list on that page was given sample rows
   const reply = (route, { status, body, text, headers = {}, samples: sampled = false }) => { if (sampled) { try { onSample(route.request().frame().page()); } catch { /* a worker's */ } } return route.fulfill({ status, headers: { ...cors, ...(text === undefined && body !== null ? { "content-type": "application/json" } : {}), ...headers }, body: text ?? (body === null || body === undefined ? "" : (soft ? SOFT : "") + JSON.stringify(body)) }); };

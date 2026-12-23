@@ -56,7 +56,7 @@ const BY_WORDS = [
   [/\bsecret\b/i, "secret-unknown"],
   [/session[^;]*(?:database|\brows?\b)|(?:database|\brows?\b)[^;]*session/i, "session-not-in-db"],
   [/shows what a visitor is shown|same screen as a visitor/i, "same-as-visitor"],
-  [/may not open it|account is on hold|said this user|said this account/i, "refused-by-server"],
+  [/may not open it|account is on hold|same screen on every page|said this user|said this account/i, "refused-by-server"],
   [/asks? to sign in|asked to sign in|sign-in gate|sign-in form/i, "sign-in-page"],
   [SIGNIN_AT, "sign-in-page"],
   [/went to [^\s;,]*\/(?:log-?in|sign-?in|auth)\b/i, "sign-in-page"],
