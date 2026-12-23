@@ -130,8 +130,8 @@ export function createHost({
   // the garden pictures Visitor's pages there and compares versions there,
   // with a browser it may install (the sandbox is not the person's
   // computer) or the sandbox's own Chromium. No sign-ins, prompts or logic
-  // examples there, and a demo login only where the app's pages are drawn in
-  // the browser alone (sketches: "browser" in src/garden.mjs): it holds no
+  // examples there, and a demo login only in the garden's own browser, the
+  // app's server told nothing of it (sketches: "browser" in src/garden.mjs): it holds no
   // account, and shows no more than the app's code and a visitor's data
   const launch = preview ? () => launchBrowser({ installs: true, say: () => {} }) : undefined;
   // How each user was got in as, for its lunox tab and in the output folder
@@ -163,6 +163,7 @@ export function createHost({
     },
     // And, before that one, the ways its demo login opens pages
     ways: (who, path) => garden.demoWaysFor?.(who, path) ?? DEMO_WAYS,
+    apart: () => garden.demosApart ?? preview,
     // A copy of the app for the pages compared beforehand: only for a user
     // the person asked a copy for
     copiesAhead: () => garden.comparedAhead?.() ?? [],

@@ -8,6 +8,8 @@ What changed in each release of the [`vibegarden`](https://www.npmjs.com/package
 - Before and after come sooner: a page's own timers aren't sat through, the next version starts while one is being copied, and on macOS an old version's packages no longer wait to be checked again. A kept page is a sixteenth the size, so a comparison opens sooner; those already kept are made again once.
 - A day in Changes opens the app as it was then: its tree and its pages' pictures, with **Live** to go back, and a reel of the days under the tree. The newest 60 past days are made ready in the background, and old versions are tidied away.
 - An old version that pins pnpm 12 opens where `pnpm` is corepack's, which can't start it: its dev server is started with the pnpm its `package.json` pins.
+- In a builder's preview, a signed-in user's pages on a TanStack Start app (Lovable's newer stack) are pictured with a demo login, before and after a change too.
+- A demo login's made-up session no longer reaches the app's own server in a builder's preview, or on a computer for a Vite app drawn in the browser or on TanStack Start. Its cookie did before, and a server could pass it on to its backend, which refused it.
 
 ## 0.6.10 (2026-12-21)
 

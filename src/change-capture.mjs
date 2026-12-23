@@ -486,7 +486,7 @@ export function versionAt(url, dir, framework = null, furnished = null) {
 // in. reads: the requests that read through POST (settings.reads), the only
 // ones let through that aren't a GET. outside(): what it asks of other sites
 // (change-outside.mjs)
-export async function capture(browser, { url, dir, demo }, { address, at, role, journeys, held = null, way = null, reads = [], outside = async () => false, row = NO_ROW }) {
+export async function capture(browser, { url, dir, demo }, { address, at, role, journeys, held = null, way = null, apart = false, reads = [], outside = async () => false, row = NO_ROW }) {
   const made = role === "guest" || held || !way ? null : await demo(), how = made && wayNamed(way);
   // How a signed-in user's page is opened: "demo", "visitor" or "signin"
   const as = role === "guest" ? null : held ? "signin" : how ? "demo" : "visitor";
@@ -518,7 +518,7 @@ export async function capture(browser, { url, dir, demo }, { address, at, role, 
       if (tape && data(request) && await tape.answer(route, request)) return;
       if (!await outside(route)) return route.fallback();
     });
-    if (how) answering = await openDemo(context, made, role, how, { baseUrl: url.href, journeys, onSample: () => { opened.samples = true; } });
+    if (how) answering = await openDemo(context, made, role, how, { baseUrl: url.href, journeys, apart, onSample: () => { opened.samples = true; } });
     const side = await freeze(await context.newPage(), new URL(address, url).href, at, { as, dir, away: () => left, row, frozen: () => { if (unanswered.size) partial = true; }, ...(how ? { inside: !!how.inside, no: refusalsTo(role, journeys, made) } : {}) });
     if (failed) return { ...opened, reason: NO_DATA, retry: true };
     return { ...side, ...(partial ? { partial } : {}), ...opened };

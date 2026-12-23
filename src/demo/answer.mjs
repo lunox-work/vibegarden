@@ -11,6 +11,7 @@
 // Spec: docs/specs/2026-12-17-demo-login-design.md
 import { readMatcher } from "../guard.mjs";
 import { DEMO_EMAIL, DEMO_ID, DEMO_NAME, demoId, demoKeys, demoPerson, demoRow, demoSession, demoToken, demoWho, filledBy, filledIn, FUNCTION, isDemo, plain, rowType, TENANT } from "./account.mjs";
+import { pageCookies, tellsOf } from "./apart.mjs";
 import { clerkScript, clerkUiScript, demoInit } from "./browser.mjs";
 import { createFirebase, firebaseAccount, isFirebase } from "./firebase.mjs";
 import { answerAppwrite, answerOrganization, answerPocketBase, createConvex, isAppwrite } from "./services.mjs";
@@ -168,21 +169,34 @@ function procedure(name, who, demo) {
 // Puts journey's demo login into a context. fuller: the last way tried
 // (demoWho). The app's hook is swapped, and its pages reached from inside,
 // by whoever opens them (src/pictures.mjs). harmless(request): one that may
-// save and is let through all the same; onDrop(entry): one that isn't
-export async function answerDemo(context, demo, journey, { baseUrl, journeys = [], fuller = false, declared = false, soft = false, settings = {}, harmless = null, samples = false, onDrop = () => {}, onSample = () => {} }) {
+// save and is let through all the same; onDrop(entry): one that isn't.
+// apart: nothing made up reaches the app's own server either (apart.mjs):
+// its cookies are the page's alone, and what still names the account's
+// token goes without it, or not at all where it is in the address or body
+export async function answerDemo(context, demo, journey, { baseUrl, journeys = [], fuller = false, declared = false, soft = false, settings = {}, harmless = null, samples = false, apart = false, onDrop = () => {}, onSample = () => {} }) {
   const who = { ...demoWho(journey, journeys, demo.shapes, { fuller }), declared, rows: soft, samples }, { shapes } = demo;
   const named = (name) => namedShape(name, shapes), app = new URL(baseUrl), fire = createFirebase(who, shapes, named);
   const local = (h) => /^(?:localhost|127\.0\.0\.1|\[::1\])$/.test(h), reads = readMatcher(settings.reads ?? []);
   const auth0 = demo.auth0 ? { ...demo.auth0 } : null;
   const spec = { ...demo, auth0, reads, own: (url) => url.origin === app.origin || local(url.hostname) };
   const seeds = demo.seedsFor(who);
-  await context.addInitScript(demoInit, { origin: app.origin, seeds, keys: demo.sessionKeys, supabase: demo.uses.supabase ? JSON.stringify(demoSession(who, shapes)) : null, firebase: demo.uses.firebase ? firebaseAccount(who, shapes) : null, convex: demo.uses.convex ? demoToken(who, shapes) : null, soft, mark: SOFT });
   const cookies = [...(demo.cookiesFor?.(who) ?? [...demo.supabaseRefs.flatMap((ref) => sessionCookies(ref, who, shapes)), ...Object.entries(seeds.cookies).map(([name, value]) => ({ name, value }))]), ...(demo.auth0?.clientId ? [`auth0.${demo.auth0.clientId}.is.authenticated`, `_legacy_auth0.${demo.auth0.clientId}.is.authenticated`].map((name) => ({ name, value: "true" })) : [])];
-  if (cookies.length) await context.addCookies(cookies.map((c) => ({ ...c, domain: app.hostname.replace(/^\[|\]$/g, ""), path: "/", sameSite: "Lax" })));
+  const tells = tellsOf(MARK, cookies);
+  if (apart) await context.addInitScript(pageCookies, { origin: app.origin, cookies: cookies.map(({ name, value }) => ({ name, value: String(value) })) });
+  await context.addInitScript(demoInit, { origin: app.origin, seeds, keys: demo.sessionKeys, supabase: demo.uses.supabase ? JSON.stringify(demoSession(who, shapes)) : null, firebase: demo.uses.firebase ? firebaseAccount(who, shapes) : null, convex: demo.uses.convex ? demoToken(who, shapes) : null, soft, mark: SOFT });
+  if (cookies.length && !apart) await context.addCookies(cookies.map((c) => ({ ...c, domain: app.hostname.replace(/^\[|\]$/g, ""), path: "/", sameSite: "Lax" })));
   const cors = { "access-control-allow-origin": app.origin, "access-control-allow-credentials": "true", "access-control-expose-headers": "content-range, x-http-session-id, x-client-wire-protocol, x-total-count", "cache-control": "no-store" };
   // onSample(page): a list on that page was given sample rows
   const reply = (route, { status, body, text, headers = {}, samples: sampled = false }) => { if (sampled) { try { onSample(route.request().frame().page()); } catch { /* a worker's */ } } return route.fulfill({ status, headers: { ...cors, ...(text === undefined && body !== null ? { "content-type": "application/json" } : {}), ...headers }, body: text ?? (body === null || body === undefined ? "" : (soft ? SOFT : "") + JSON.stringify(body)) }); };
 
+  // On its way as it is, but for what is made up in it
+  const send = async (route) => {
+    if (!apart) return route.fallback();
+    const request = route.request();
+    if (tells(request.url()) || tells(request.postDataBuffer() ?? "")) return route.abort("blockedbyclient");
+    const headers = await request.allHeaders(), kept = Object.fromEntries(Object.entries(headers).filter(([, value]) => !tells(value)));
+    return Object.keys(kept).length === Object.keys(headers).length ? route.fallback() : route.fallback({ headers: kept });
+  };
   await context.route(() => true, async (route) => {
     const request = route.request(), type = request.resourceType(), url = new URL(request.url());
     try {
@@ -206,15 +220,15 @@ export async function answerDemo(context, demo, journey, { baseUrl, journeys = [
         return await route.fulfill({ status: 200, contentType: "text/html", body: `<script>location.replace(${JSON.stringify(back.href).replace(/</g, "\\u003c")})</script>` });
       }
       const read = READS.has(request.method());
-      if (type !== "fetch" && type !== "xhr" && (read || (type !== "other" && type !== "ping"))) return await route.fallback();
-      if (harmless?.(request)) return await route.fallback();
+      if (type !== "fetch" && type !== "xhr" && (read || (type !== "other" && type !== "ping"))) return await send(route);
+      if (harmless?.(request)) return await send(route);
       const headers = await request.allHeaders(), text = request.postData() ?? undefined;
       // A stream, and the parts a server draws (Next's, React Router's)
-      if (/text\/(?:event-stream|x-component)/.test(headers.accept ?? "") || headers.rsc || url.searchParams.has("_rsc") || /\.data$|\/__manifest$/.test(url.pathname)) return await route.fallback();
+      if (/text\/(?:event-stream|x-component)/.test(headers.accept ?? "") || headers.rsc || url.searchParams.has("_rsc") || /\.data$|\/__manifest$/.test(url.pathname)) return await send(route);
       let body;
       try { body = text === undefined ? undefined : JSON.parse(text); } catch {}
       const answer = await answerFor({ method: request.method(), url, headers, body, text }, spec, who, fire);
-      if (!answer) return await route.fallback();
+      if (!answer) return await send(route);
       if (answer.drop) {
         const entry = { method: request.method(), path: url.pathname, host: local(url.hostname) ? null : url.hostname };
         try { Object.defineProperty(entry, "page", { value: request.frame().page() }); } catch { /* a worker's */ }
@@ -229,6 +243,12 @@ export async function answerDemo(context, demo, journey, { baseUrl, journeys = [
   // A backend's live socket would be told the made-up token, and can save:
   // open, and silent. The app's own address keeps its, for its dev server
   await context.routeWebSocket((url) => url.host !== app.host, () => {});
+  // apart: that one isn't told it either
+  if (apart) await context.routeWebSocket((url) => url.host === app.host, (socket) => {
+    if (tells(socket.url())) return;
+    const server = socket.connectToServer();
+    socket.onMessage((said) => { if (!tells(said)) server.send(said); });
+  });
   // Convex's socket, answered here: nothing of it is sent on
   if (demo.uses.convex) await context.routeWebSocket((url) => /\/api\/[\d.]+\/sync$/.test(url.pathname), (socket) => {
     const convex = createConvex(who, shapes, (path) => (who.declared ? undefined : askedFor(`convex:${path}`, demo, who)));
@@ -241,6 +261,10 @@ export async function answerDemo(context, demo, journey, { baseUrl, journeys = [
     const sent = { ...headers }, ours = demo.inCopy && url.origin === app.origin;
     if (!ours && sent.authorization?.includes(MARK)) { if (isSupabase(url) && sent.apikey) sent.authorization = `Bearer ${sent.apikey}`; else delete sent.authorization; }
     if (!ours && sent.cookie) { const kept = sent.cookie.split(/;\s*/).filter((c) => !cookies.some((d) => c.startsWith(`${d.name}=`))); if (kept.length) sent.cookie = kept.join("; "); else delete sent.cookie; }
+    if (apart) {
+      if (tells(url.href)) return empty ? reply(route, empty) : route.abort("blockedbyclient");
+      for (const [name, value] of Object.entries(sent)) if (tells(value)) delete sent[name];
+    }
     if (!empty && !patch) return route.fallback({ headers: sent });
     let response = null;
     try { response = await route.fetch({ headers: sent, timeout: 8000 }); } catch { return empty ? reply(route, empty) : route.abort(); }
