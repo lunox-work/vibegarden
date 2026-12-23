@@ -370,3 +370,17 @@ test("where git refuses worktrees, as a builder's sandbox does, versions are wri
     assert.deepEqual(await readdir(join(out, "worktrees")), []);
   });
 });
+
+test("a copy in use is no copy to switch: one that needs it now is told so, one looked for ahead isn't", async (t) => {
+  const repo = await tempFolder(t, "warm-busy", { "package.json": { scripts: { dev: "vite" } }, ".gitignore": "node_modules\n", "index.html": "one", "node_modules/vite/bin/vite.js": VITE, "node_modules/.bin/vite": VITE });
+  await chmod(join(repo, "node_modules/.bin/vite"), 0o755);
+  const git = (...args) => execFileSync("git", ["-C", repo, "-c", "user.name=T", "-c", "user.email=t@example.test", "-c", "commit.gpgsign=false", ...args], { encoding: "utf8" }).trim();
+  const commit = () => { git("add", "."); git("commit", "-qm", "step"); return { rev: git("rev-parse", "HEAD") }; };
+  git("init", "-q");
+  const a = commit();
+  await writeFile(join(repo, "index.html"), "two");
+  const b = commit(), warm = createWarmCopies({ repo, out: await tempFolder(t, "warm-busy-out", {}), quiet: true }), { signal } = new AbortController();
+  t.after(() => warm.close());
+  await warm.with({ version: a, signal }, async () => assert.deepEqual([await warm.running(b), await warm.running(b, { free: true })], [true, false]));
+  assert.equal(await warm.running(b, { free: true }), true);
+});

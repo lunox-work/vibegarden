@@ -16,16 +16,22 @@ const CONFIGS = ["js", "mjs", "ts", "cjs", "mts", "cts"].map((ext) => `vite.conf
 const OTHER_BUNDLER = 8;
 
 // The config: the app's own, read as Vite reads it, with the one plugin added.
+// The files it imports are watched as Vite would (own): one of them changed by
+// a move to another version starts the server again.
 // More import()s than MOST in one file of a package is a list of everything
 const source = (vite) => `import { readFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { loadConfigFromFile, mergeConfig } from ${JSON.stringify(vite)};
 const MOST = 200, lists = new Map();
 const all = (file) => { if (!lists.has(file)) lists.set(file, readFileSync(file, "utf8").split("import(").length > MOST); return lists.get(file); };
 const lazy = { name: "vibegarden-lazy-lists", setup(build) {
   build.onResolve({ filter: /^\\.\\.?\\// }, (args) => (args.kind === "dynamic-import" && /[\\\\/]node_modules[\\\\/]/.test(args.importer) && all(args.importer) ? { path: "/@fs/" + join(args.resolveDir, args.path).replace(/\\\\/g, "/").replace(/^\\//, ""), external: true } : null));
 } };
-export default async (env) => mergeConfig((await loadConfigFromFile(env, undefined, process.cwd()))?.config ?? {}, { optimizeDeps: { esbuildOptions: { plugins: [lazy] } } });
+export default async (env) => {
+  const read = await loadConfigFromFile(env, undefined, process.cwd());
+  const own = { name: "vibegarden-own-config", configResolved(config) { config.configFileDependencies.push(...(read?.dependencies ?? []).map((file) => resolve(file).replace(/\\\\/g, "/"))); } };
+  return mergeConfig(read?.config ?? {}, { plugins: [own], optimizeDeps: { esbuildOptions: { plugins: [lazy] } } });
+};
 `;
 
 // The arguments a version's Vite is started with for it: none where the app

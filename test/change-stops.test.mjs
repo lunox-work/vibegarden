@@ -58,6 +58,15 @@ test("the neighbour whose code changed most of what is drawn goes first, one tha
   assert.deepEqual([pick([]).near, pick([41]).near, pick([31]).near.length], [[], [], 12], "read only where a pick gave way");
 });
 
+test("two picks beside each other that both look the same never share a neighbour: still five", () => {
+  const alike = new Set(["#7", "#5"]), weight = (id) => (id === "#6" ? 90 : 0);
+  assert.deepEqual(numbers(pickStops(history(9), { alike, weight })), [9, 6, 4, 3, 1]);
+  for (let n = 9; n < 60; n++) {
+    const { ids } = pickStops(history(n)), both = new Set(ids.slice(1, 3));
+    assert.equal(pickStops(history(n), { alike: both, weight: (id) => (Number(id.slice(1)) * 7919) % 101 }).ids.length, 5, `${n} changes`);
+  }
+});
+
 test("the commit a stop shows: its own, the last a prompt landed in, else the newest by then", () => {
   const commits = [["c", 300], ["b", 200], ["a", 100]];
   assert.equal(stopCommit({ recipe: { commit: "x" }, at: 0 }, commits), "x");

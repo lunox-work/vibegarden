@@ -21,7 +21,7 @@ const BASE = "http://garden.test/vibegarden";
 // the page has its history in a sheet of its own (page-history.js): most of
 // what is checked here is that sheet
 const PHONE = { width: 390, height: 844 };
-async function garden(t, { viewport = PHONE, saved = false, graph = withChanges(sampleGraph()), answer = () => ({ file: FILE, created: true, changes: CHANGES }), comparisons = null, waits = null } = {}) {
+async function garden(t, { viewport = PHONE, saved = false, graph = withChanges(sampleGraph()), answer = () => ({ file: FILE, created: true, changes: CHANGES }), comparisons = null, waits = null, changes = null } = {}) {
   const browser = await launchBrowser();
   t.after(() => browser.close());
   const page = await browser.newPage({ viewport, reducedMotion: "reduce" }), errors = [], asked = { history: [], visual: [] };
@@ -42,7 +42,7 @@ async function garden(t, { viewport = PHONE, saved = false, graph = withChanges(
     if (url.searchParams.get("id") !== CHANGES[0].id) return json(body);
     return route.fulfill({ status: 200, headers, contentType: "application/x-ndjson", body: `${JSON.stringify({ part: { viewport: body.viewport, installing: true } })}\n${JSON.stringify({ status: 200, body })}\n` });
   });
-  await page.setContent(renderHtml(graph, { testHooks: true, live: saved ? null : { history: `${BASE}/history`, visual: { url: `${BASE}/visual`, token: "tok", ...(comparisons ? { comparisons } : {}) }, ...(waits ? { waits } : {}) } }));
+  await page.setContent(renderHtml(graph, { testHooks: true, live: saved ? null : { history: `${BASE}/history`, visual: { url: `${BASE}/visual`, token: "tok", ...(comparisons ? { comparisons } : {}) }, ...(waits ? { waits } : {}), ...(changes ? { changes } : {}) } }));
   await page.waitForFunction(() => document.querySelectorAll(".pt").length > 3);
   // The sheet, opened by its button in the dock where it isn't open
   const sheet = async () => { if (!(await page.locator("#historyPanel").evaluate((p) => p.classList.contains("open")))) await page.locator(".toggles [data-panel=historyPanel]").click(); };
@@ -138,6 +138,26 @@ test("on a page's history a change is a button; one the host still means to look
   assert.deepEqual(await page.locator("#historyList button.story-item .story-title").allInnerTexts(), ["Add a pricing page", "Compare the plans"]);
   assert.equal(await page.locator("#historyList .story-coming").count(), 0);
   assert.deepEqual(asked.visual, []);
+  assert.deepEqual(errors, []);
+});
+
+test("beside an open page the column has every change to it: one of the five as it was compared, any other a button, whatever was compared of it on another page", async (t) => {
+  const picked = [CHANGES[3], CHANGES[0]], graph = sampleGraph(), everyone = (at) => Object.fromEntries(graph.roles.map((r) => [r.name, at]));
+  const changes = { key: "k0", list: picked, stops: picked.map((c) => ({ id: c.id, commit: c.id.slice(7), state: "ready" })), reading: false, failed: null };
+  const comparisons = { going: false, why: {}, words: {}, rules: {}, pages: { [CHANGES[3].id]: everyone({ "/pricing": "ready" }), [CHANGES[0].id]: everyone({ "/pricing": "new" }), [CHANGES[1].id]: everyone({ "/": "ready" }) } };
+  const { page, errors, asked, open } = await garden(t, { viewport: { width: 1440, height: 900 }, graph, changes, comparisons });
+  await open("/pricing");
+  const labels = CHANGES.map((c) => c.label), column = () => page.locator("#changesList .change-label").allInnerTexts();
+  await page.waitForFunction((n) => document.querySelectorAll("#changesList .change").length === n, CHANGES.length, { timeout: 5000 });
+  assert.deepEqual(await column(), labels);
+  assert.equal(await page.locator("#changesList .change").filter({ has: page.locator("button.change-chip") }).count(), 4);
+  await page.locator("#timelineToggle").click();
+  assert.deepEqual(await page.locator("#timelineList button.story-item .story-title").allInnerTexts(), labels.map((words) => words.replace("/pricing", "pricing")), "Timeline has the same");
+  // One found to look the same is left out of both
+  await page.evaluate((comparisons) => vibegardenTest.receive({ stage: null, notice: null, comparisons }), { ...comparisons, pages: { ...comparisons.pages, [CHANGES[1].id]: everyone({ "/": "ready", "/pricing": "same" }) } });
+  await page.waitForFunction(() => document.querySelectorAll("#changesList .change").length === 3, null, { timeout: 5000 });
+  assert.equal((await column()).includes("Tidy the header"), false);
+  assert.deepEqual(asked.visual, [], "nothing is compared until it is asked for");
   assert.deepEqual(errors, []);
 });
 

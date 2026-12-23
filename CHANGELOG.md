@@ -10,6 +10,8 @@ What changed in each release of the [`vibegarden`](https://www.npmjs.com/package
 - An old version whose `pnpm-lock.yaml` today's pnpm no longer reads is opened with packages installed from its `package.json`, in place of saying it can't be built.
 - A table in a before and after keeps its column widths and the space between its cells, where a column could fall to nothing and its text lie over the next. Kept pages are made again once.
 - A page that couldn't be opened yet in a change keeps its button, in place of "No visible changes", and a date whose version can't be built says so and stays where it was.
+- A change whose version couldn't be built is tried again when you click it. One you leave while it is being built and come back to is shown once it is ready.
+- A long maker's name in **Changes** no longer pushes out the change's day.
 - The garden stops the old versions it ran five minutes after their last use, in place of thirty.
 - In a monorepo, a garden started from the repository's root names the pages each change touched. Before, it named none.
 

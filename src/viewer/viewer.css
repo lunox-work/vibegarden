@@ -1759,10 +1759,11 @@ body{background:var(--s-bg)}
 /* A stop's: its number from the latest, which it is and its day, and where it stands. Where you are in
    time looks the same wherever it is said: here, on the reel's node and in the bar over a page. One
    green, one ringed dot */
-.stop-on{display:inline-flex;align-items:center;gap:7px;min-width:0}
-.change-from:has(.stop-on) b{white-space:nowrap}
+.stop-on{display:inline-flex;flex:none;align-items:center;gap:7px}
+/* A long maker's name gives way to the row's state and day */
+.change-from:has(.stop-on) b{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .stop-n{flex:none;font-size:10.5px;font-weight:600;font-variant-numeric:tabular-nums;color:var(--muted);opacity:.75}
-.stop-say{display:inline-flex;align-items:center;gap:7px;overflow:hidden;text-overflow:ellipsis}
+.stop-say{display:inline-flex;align-items:center;gap:7px}
 .stop-on.is-on .stop-say{padding:3px 10px;border-radius:999px;background:color-mix(in srgb,var(--green) 16%,transparent);color:var(--green-ink);font-weight:700}
 .stop-on.is-on .stop-say::before,.tree-url .live-mark.past::before,.chrome .live-mark.past::before{content:"";flex:none;width:8px;height:8px;box-sizing:border-box;border:1.5px solid var(--frame);border-radius:50%;background:var(--green);box-shadow:0 0 0 1px var(--green),0 0 0 4px color-mix(in srgb,var(--green) 18%,transparent)}
 .stop-on.is-building .stop-say::before{content:"";flex:none;width:9px;height:9px;box-sizing:border-box;border:1.5px solid var(--green);border-top-color:transparent;border-radius:50%;background:none;box-shadow:none;animation:buildspin .8s linear infinite}

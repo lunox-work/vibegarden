@@ -285,8 +285,10 @@ test("a stop still on its way says it is building for as long as it takes and is
   const why = row(2).locator(".change-why");
   assert.ok(await until(async () => { await p.clock.fastForward(500); return await why.count() === 1; }));
   assert.equal(await why.innerText(), "This version couldn’t be built.");
+  assert.match(await p.locator("#timeTold").textContent(), /couldn’t be built/, "a screen reader hears it");
   await p.clock.fastForward(11_000);
   assert.ok(await until(async () => await why.count() === 0, 3000));
+  assert.equal(await p.locator("#timeSaid").textContent(), "", "and the reel says no more of it");
   assert.deepEqual(errors, []);
 });
 
@@ -305,5 +307,40 @@ test("the picture of a page the newest change removed comes once the version bef
   stored = true;
   assert.ok(await until(async () => { await p.clock.fastForward(2000); return await p.locator(".change-picture").count() === 1; }));
   assert.equal(asks, 2);
+  assert.deepEqual(errors, []);
+});
+
+test("one left while it is being built and come back to, or clicked twice, is gone to once built; one left for good waits with a dot, and a click goes to it", async (t) => {
+  let built = new Set();
+  const { p, errors, row, at } = await viewer(t, { timeUrl: TIME }, (at, asked) => (asked.has("stored") ? null : built.has(at) ? pictured(at) : bare(at, { taking: true })), { list: [0, 1, 2, 3, 4].map(commit) });
+  const date = (i) => p.locator("#timeDays .time-day").nth(i), viewing = (i) => p.waitForFunction((id) => document.querySelector(`#changesList .change[data-id="${id}"] .stop-on`).classList.contains("is-on"), commit(i).id, { timeout: 15000 });
+  await date(2).click();
+  await row(2).locator(".stop-on.is-building").waitFor();
+  await date(1).click();
+  await date(2).click();
+  await date(2).click();
+  built = new Set([sha(2), sha(3)]);
+  await viewing(2);
+  assert.equal(await at(), 2);
+  // The other was left: ready, and nothing moves
+  await row(3).locator(".stop-on.is-ready").waitFor();
+  assert.equal(await at(), 2);
+  await row(3).locator(".change-head").click();
+  await viewing(3);
+  assert.deepEqual(errors, []);
+});
+
+test("where the change on screen gives its place to another, a click on the other goes to it", async (t) => {
+  const list = [0, 1, 2, 3, 4].map(commit), other = { ...commit(2.5), id: `commit:${"b".repeat(40)}`, label: "Its neighbour" };
+  const { p, errors, row } = await viewer(t, { timeUrl: TIME }, pictured, { list });
+  await row(2).locator(".change-head").click();
+  await inPast(p);
+  const next = list.map((c, i) => (i === 2 ? other : c));
+  await p.evaluate((changes) => vibegardenTest.receive({ stage: null, notice: null, changes }), { key: "k1", list: next, stops: next.map((c) => ({ id: c.id, commit: c.id.slice(7), state: "ready" })), reading: false, failed: null });
+  const its = p.locator(`#changesList .change[data-id="${other.id}"]`);
+  await its.waitFor();
+  assert.equal(await its.locator(".stop-on.is-on").count(), 0, "it isn't the one on screen");
+  await its.locator(".change-head").click();
+  await its.locator(".stop-on.is-on").waitFor({ timeout: 15000 });
   assert.deepEqual(errors, []);
 });

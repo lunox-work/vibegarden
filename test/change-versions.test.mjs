@@ -177,10 +177,11 @@ test("a config that looks at the commit has every version opened, and a style fi
   assert.equal(pagesAsked(styled.asked), 4);
 });
 
-test("versions with the same packages run in one warm copy, started once, and nothing prepared is left once it ends", async (t) => {
+test("versions with the same packages run in one warm copy, started once, and nothing prepared is left once nothing more is asked for", async (t) => {
   const { run } = await history(t, [{ "src/main.js": words("1") + "document.body.textContent = 1;" }, { "src/main.js": "document.body.textContent = 2;" }, { "src/main.js": "document.body.textContent = 3;" }]);
-  const { out, asked } = await run();
+  const { api, out, asked } = await run();
   assert.deepEqual(startsOf(asked), ["cold"], "three versions for two changes, from one start");
+  await api.tidy();
   assert.ok(!(await readdir(out)).includes("prepared"));
 });
 

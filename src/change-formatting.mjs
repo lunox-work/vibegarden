@@ -144,7 +144,8 @@ function drawnWords(text, path) {
       for (const word of token.slice(1).split(/\s+/)) if (word && !word.split(/:(?![^[]*\])/).slice(0, -1).some((part) => LATER.test(part))) add(word);
     } else if (token === ">" && tokens[i - 1] !== "=") {
       // Text, up to the next element or expression; code after a > is not
-      const end = tokens.findIndex((t, at) => at > i && !/^[\w$.,!?:’'-]+$/.test(t));
+      let end = i + 1;
+      while (end < tokens.length && /^[\w$.,!?:’'-]+$/.test(tokens[end])) end++;
       if (tokens[end] === "<" || tokens[end] === "{") for (const word of tokens.slice(i + 1, end)) add(word);
     } else if (tokens[i - 1] === "<" && /^[A-Za-z]/.test(token) && !/^[\w$]+$/.test(tokens[i - 2] ?? "")) add(`<${token}`);
   }

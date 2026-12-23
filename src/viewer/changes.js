@@ -448,11 +448,12 @@ function keepFoot(list) {
   scroller.addEventListener("scroll", () => {
     const down = scroller.scrollTop > last;
     last = scroller.scrollTop;
-    if (last === top || performance.now() < away) return;
+    if (performance.now() < away) return;
     // On its way up from the foot (leave), its first steps are still there,
     // however late a busy page takes them: only a way down leads back to it
-    if (scroller.scrollHeight - last - scroller.clientHeight >= 24) at = false;
-    else if (down) at = true;
+    const foot = scroller.scrollHeight - last - scroller.clientHeight < 24;
+    if (foot && down) at = true;
+    else if (!foot && last !== top) at = false;
   }, { passive: true });
   // The panel grows into place as it opens, and the list as its words
   // settle in their font: the foot follows both

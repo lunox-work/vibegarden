@@ -20,6 +20,7 @@ function build(out, { changes = nine, full = true, garden: more = {}, visual: ot
   const log = [], gates = new Map(), ended = new Set(), why = {}, said = [], alike = new Set();
   const gate = (name) => { log.push(name); return ended.has(name) ? Promise.resolve() : new Promise((go) => gates.set(name, go)); };
   const finish = (...names) => { for (const name of names) { ended.add(name); gates.get(name)?.(); } };
+  let displace = null;
   const looks = new Map(), comparisons = { pages: {}, rules: {} };
   const garden = {
     graph: { roles: [{ name: "guest", kind: "account" }], nodes: [] }, firstLeafed: false, leafed: false, lanesPending: true,
@@ -30,13 +31,22 @@ function build(out, { changes = nine, full = true, garden: more = {}, visual: ot
   };
   const visual = {
     comparisons, asked: [], plan() {}, onlyAsOpened() {}, warmUp(ids) { log.push(`warm ${ids.join()}`); },
-    prefetch(wanted) { visual.asked.push(wanted); const [id] = wanted.ids; looks.set(id, gate(`look ${id}`).then(() => { comparisons.pages[id] = { guest: { "/": shows } }; return true; })); return looks.get(id); },
+    // One at a time, as the real one: another asked for pushes out the one under way
+    prefetch(wanted) {
+      visual.asked.push(wanted);
+      const [id] = wanted.ids;
+      displace?.();
+      const pushed = new Promise((go) => { displace = () => go(false); });
+      looks.set(id, Promise.race([gate(`look ${id}`).then(() => { comparisons.pages[id] = { guest: { "/": shows } }; return true; }), pushed]));
+      return looks.get(id);
+    },
+    tidy() { log.push("tidy"); },
     looked: (id) => looks.get(id) ?? Promise.resolve(false), alike: (entry) => alike.has(entry.id), ...other,
   };
   const stops = createStops({ garden, visual, out, push: () => said.push(stops.list()), lookMs: 10, ...options });
   const states = () => Object.fromEntries(stops.list().stops.map((s) => [s.id, s.why ?? s.state]));
   const rest = () => { Object.assign(garden, { firstLeafed: true, leafed: true, lanesPending: false }); stops.due(); };
-  return { stops, garden, visual, log, finish, why, said, alike, states, rest };
+  return { stops, garden, visual, comparisons, log, finish, why, said, alike, states, rest };
 }
 const all = (ids) => ids.flatMap((id) => [`look ${id}`, `tree sha${id.slice(1)}`]);
 
@@ -198,6 +208,98 @@ test("a pick given up before the whole history is read waits for it where no nei
   assert.deepEqual(await start("stops-head-alone", nine.slice(0, 1)), ["look c9"], "nothing beside it after all");
 });
 
+test("two clicked one after the other: both are compared before either says it is ready, and the first doesn't push out the second", async (t) => {
+  const { stops, comparisons, log, finish, states, rest } = build(await tempFolder(t, "stops-two-clicks", {}));
+  t.after(() => stops.close());
+  finish("look c9", "tree sha7", "tree sha3", "tree sha1", "look c5", "look c1");
+  rest();
+  assert.ok(await until(() => log.includes("look c7")));
+  stops.want("sha5");
+  assert.ok(await until(() => log.includes("tree sha5")));
+  stops.want("sha3");
+  assert.ok(await until(() => log.includes("look c3")));
+  // The first one's tree ends while the second is compared
+  finish("tree sha5");
+  await tick();
+  assert.equal(log.includes("look c5"), false, "it waits its turn");
+  finish("look c3");
+  assert.ok(await until(() => states().c3 === "ready"));
+  assert.ok(comparisons.pages.c3);
+  finish("look c7");
+  assert.ok(await until(() => stops.done));
+  assert.deepEqual(Object.keys(comparisons.pages).sort(), [...FIVE].sort(), "every one was looked at");
+});
+
+test("one compared and drawn is ready at once, whatever tree is being drawn; the old Latest has a tree to be made, and isn't ready before", async (t) => {
+  const { stops, garden, log, finish, states, rest } = build(await tempFolder(t, "stops-own-tree", {}));
+  t.after(() => stops.close());
+  finish("look c9", "look c7", "tree sha3", "look c3");
+  rest();
+  assert.ok(await until(() => log.includes("tree sha7")));
+  stops.want("sha3");
+  assert.ok(await until(() => states().c3 === "ready"));
+  assert.equal(states().c7, "building");
+  const few = build(await tempFolder(t, "stops-few", {}), { changes: nine.slice(-3) });
+  t.after(() => few.stops.close());
+  few.finish(...all(["c1", "c2", "c3", "c4"]).filter((name) => name !== "tree sha3"));
+  few.rest();
+  assert.ok(await until(() => few.stops.done));
+  few.garden.history = { changes: nine.slice(-4), full: true };
+  few.garden.changes = { ...few.garden.changes, key: "k2" };
+  few.stops.due();
+  assert.ok(await until(() => few.log.includes("tree sha3")));
+  assert.deepEqual(few.states(), { c4: "ready", c3: "building", c2: "ready", c1: "ready" });
+  few.finish("tree sha3");
+  assert.ok(await until(() => few.stops.done));
+  assert.equal(few.log.filter((name) => name === "look c1").length, 1, "one that is made is not asked for again");
+  assert.equal(garden.history.changes.length, 9);
+});
+
+test("one that couldn't be built is tried again when it is clicked; a build that fails with no reason says one", async (t) => {
+  const { stops, garden, log, finish, why, states, rest } = build(await tempFolder(t, "stops-again", {}));
+  t.after(() => stops.close());
+  why.sha7 = "It took too long.";
+  const { versionAhead } = garden;
+  garden.versionAhead = (commit) => (commit === "sha5" ? Promise.reject(new Error("no")) : versionAhead(commit));
+  finish(...all(FIVE));
+  rest();
+  assert.ok(await until(() => stops.done));
+  assert.deepEqual([states().c7, states().c5], ["It took too long.", "This version couldn’t be built."]);
+  delete why.sha7;
+  stops.want("sha7");
+  assert.ok(await until(() => states().c7 === "ready"));
+  assert.equal(log.filter((name) => name === "tree sha7").length, 2);
+});
+
+test("a history that can't be read leaves nothing building for ever; what was prepared goes once all are made", async (t) => {
+  const { stops, garden, log, finish, states } = build(await tempFolder(t, "stops-failed", {}), { changes: [change(9, { kind: "prompt" })], full: false, visual: { looked: async () => false } });
+  t.after(() => stops.close());
+  Object.assign(garden, { firstLeafed: true, leafed: true, lanesPending: false });
+  stops.due();
+  finish("look c9");
+  assert.ok(await until(() => log.includes("look c9") && !stops.building));
+  assert.equal(states().c9, "building", "the whole history may say more of it");
+  assert.ok(!log.includes("tidy"));
+  garden.changes = { ...garden.changes, key: "k2", failed: "The app’s history couldn’t be read." };
+  stops.due();
+  assert.ok(await until(() => states().c9 === "ready"));
+  assert.ok(await until(() => log.includes("tidy")));
+});
+
+test("nothing is picked or built while what was made is being cleared", async (t) => {
+  const { stops, log, finish, rest } = build(await tempFolder(t, "stops-clear", {}));
+  t.after(() => stops.close());
+  finish("look c9");
+  rest();
+  assert.ok(await until(() => log.includes("look c7")));
+  const before = log.length;
+  assert.equal(await stops.clear(async () => { finish("look c7"); stops.due(); await tick(); assert.deepEqual([log.length, stops.ids], [before, []]); return "cleared"; }), "cleared");
+  finish(...all(FIVE));
+  stops.due();
+  assert.ok(await until(() => stops.done));
+  assert.ok(log.length > before);
+});
+
 test("a tree is given the copy of the app its comparison left running", async (t) => {
   const given = [], serve = () => {}, one = build(await tempFolder(t, "stops-packages", {}), { visual: { serve } });
   t.after(() => one.stops.close());
@@ -256,7 +358,7 @@ test("the pictures that never end hold the others back only so long; a garden wi
   preview.rest();
   assert.ok(await until(() => preview.stops.done));
   assert.deepEqual(preview.log.filter((l) => l.startsWith("tree")), []);
-  assert.deepEqual([...new Set(preview.log)], FIVE.map((id) => `look ${id}`));
+  assert.deepEqual([...new Set(preview.log)], [...FIVE.map((id) => `look ${id}`), "tidy"]);
 });
 
 test("started again from nothing: what was picked is forgotten, and picked again with the next tree", async (t) => {

@@ -88,19 +88,23 @@ function changedPageState(c, path) {
 }
 // Where the host has one journey's page of a change: what it found. One it
 // hasn't settled is on its way while the host still means to look at the
-// change, and has nothing to show once it has looked (it left the page out).
-// Where the host compares nothing beforehand (asOpened), or left the page for
-// later once another of the change showed something (later), it is a
-// button, and is compared as it is opened
+// change, or makes a stop of it ready. Else it is a button, compared as it is
+// opened: the host compares nothing beforehand (asOpened), left the page for
+// later once another of the change showed something (later), or compares the
+// stops alone, and this is another change or a stop whose comparison came late
+// or failed. In a list with no stops the host has looked and left the page out
 function comparedState(c, who, path) {
   if (wholeWhy(c)) return "none";
   const at = compared.pages[c.id]?.[who]?.[path];
   if (at) return at === "none" || ALIKE.includes(at) ? at : "open";
-  // Its version couldn't be built: nobody saw the page
-  if (stopOf(c)?.why) return "none";
   if (compared.later?.[c.id]?.[who]?.includes(path)) return "open";
+  const stop = stopOf(c);
+  // Its version couldn't be built: nobody saw the page
+  if (stop?.why) return "none";
   if (compared.planned?.includes(c.id)) return "coming";
-  return compared.asOpened ? "open" : "unseen";
+  if (compared.asOpened) return "open";
+  if (stop?.state === "building" && !["late", "failed"].includes(compared.prefetch?.[c.id]?.state)) return "coming";
+  return changesHeld.stops ? "open" : "unseen";
 }
 // Why a change has no before and after for anyone: its version of the app
 // can't be opened (no way to start it, packages that don't install), which is

@@ -7,6 +7,8 @@ import { logicExamples, logicProblem, matchesLogic } from "../src/logic-config.m
 import { createLogicHistory } from "../src/logic-history.mjs";
 import { logicKey } from "../src/logic-store.mjs";
 import { createWorkLog } from "../src/work-log.mjs";
+import { createHost } from "../src/host/core.mjs";
+import { tempFolder } from "./fixtures/folder.mjs";
 import { logicFixture, delivery, quote } from "./fixtures/logic.mjs";
 
 const supportsPermissions = process.allowedNodeEnvironmentFlags.has("--allow-net");
@@ -200,4 +202,25 @@ test("examples run in the background are there when opened, and give way to one 
   other.host.close();
   await under;
   assert.deepEqual(await readdir(join(`${fixture.out}-2`, "behavior", "worktrees")).catch(() => []), []);
+});
+
+test("the examples of the changes shown, and of a page whose own history is opened, are looked at then, not at the next word from the garden", { skip }, async (t) => {
+  const change = (i) => ({ id: `c${i}`, kind: "commit", at: new Date(Date.UTC(2026, 0, i)).toISOString(), pages: ["/"], byPage: { "/": { files: [] } }, recipe: { commit: `sha${i}` } });
+  const changes = Array.from({ length: 9 }, (_, i) => change(9 - i)), heard = new Set();
+  let runs = 0;
+  const garden = {
+    graph: { roles: [{ name: "guest" }], nodes: [] }, stage: null, failure: null, state: { settings: {}, scan: null }, start: () => Promise.resolve(), close() {}, changed: async () => {}, subscribe(fn) { heard.add(fn); return () => heard.delete(fn); },
+    firstLeafed: true, leafed: true, lanesPending: false, changes: { key: "k", list: [], more: false, reading: false, failed: null, commits: [] }, history: { changes }, historySoFar: () => ({ changes, full: true }), changesList: () => changes,
+    historyDone: async () => { runs++; return { changes }; }, versionAhead: async () => null, treeAt: async () => null, pageHistories: { page: async () => ({ changes: [{ id: "c2" }] }), entry: () => null },
+  };
+  const looked = new Set(), visual = { token: "x", state: null, comparisons: { going: false, pages: {}, why: {}, words: {}, rules: {} }, plan() {}, prefetch({ ids }) { looked.add(ids[0]); return Promise.resolve(); }, looked: async () => true, alike: (entry) => entry.id === "c5", close: async () => {}, compare() {}, signedIn: async () => {} };
+  const host = createHost({ repo: await tempFolder(t, "logic-due", { "package.json": {} }), out: await tempFolder(t, "logic-due-out", {}), garden, visualHistory: () => visual });
+  t.after(() => host.close());
+  const settled = async () => { for (let was = -1; was !== runs;) { was = runs; await new Promise((done) => setTimeout(done, 80)); } return runs; };
+  await settled();
+  for (const fn of [...heard]) fn({ seq: 1, stage: null, graph: garden.graph, picturing: null });
+  const first = await settled();
+  assert.ok(looked.has("c4") && first >= 2, "the five, and again for the one that took c5's place");
+  await host.handleWeb(new Request("http://localhost:5173/vibegarden/history?path=/"), { address: "127.0.0.1" });
+  assert.equal(await settled(), first + 1, "the page's own");
 });

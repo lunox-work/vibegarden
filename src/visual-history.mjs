@@ -672,11 +672,14 @@ export function createVisualHistory({ copiesAhead = () => null, history, soFar =
   // Where a comparison stands now that it was made. One with a side that may
   // open on another try isn't said to have none: it keeps its button
   const unopened = new Set(), unopenedKey = (job) => `${job.id} ${job.role} ${job.path}`;
+  function leave(job) {
+    unopened.add(unopenedKey(job));
+    const left = (later[job.id] ??= {})[job.role] ??= [];
+    if (!left.includes(job.path)) left.push(job.path);
+  }
   function note(job, sides) {
     if (sides.some((s) => !s.html && !s.absent && s.retry)) {
-      unopened.add(unopenedKey(job));
-      const left = (later[job.id] ??= {})[job.role] ??= [];
-      if (!left.includes(job.path)) left.push(job.path);
+      leave(job);
       return;
     }
     unopened.delete(unopenedKey(job));
@@ -839,7 +842,7 @@ export function createVisualHistory({ copiesAhead = () => null, history, soFar =
   // answers, and the turn it took is given back; kept(want): a page of it is
   // in. Gives null, "late", "no browser", or { failed: why }
   async function visitOne(version, wants, run, { up = () => {}, kept = () => {} } = {}) {
-    const cold = copied(wants[0]), starts = cold || !await warm.running(version).catch(() => false);
+    const cold = copied(wants[0]), starts = cold || !await warm.running(version, { free: true }).catch(() => false);
     const release = starts ? await heavy.take() : null;
     const own = new AbortController(), stop = AbortSignal.any([signal, own.signal]);
     const timer = setTimeout(() => own.abort(), compareMs);
@@ -1008,7 +1011,7 @@ export function createVisualHistory({ copiesAhead = () => null, history, soFar =
       }
       // What still needs a side is given up for this run: it is compared
       // when it is opened
-      for (const job of jobs.filter(live)) { const item = itemOfJob.get(job); item.open.delete(job); afterNote(item, run); }
+      for (const job of jobs.filter(live)) { const item = itemOfJob.get(job); leave(job); item.open.delete(job); afterNote(item, run); }
       return null;
     } finally {
       over.add(current);
@@ -1126,13 +1129,24 @@ export function createVisualHistory({ copiesAhead = () => null, history, soFar =
   // Whether all a change does shows only once somebody touches the page (a
   // colour under the pointer, a transition), as its code reads: no reason to
   // say it shows nothing, but one to look at its neighbour first
-  const still = (entry) => (entry?.recipe?.commit ? versionsOf(entry.recipe).then(([before, after]) => formattingOnly(repo, { before, after }, drawnFrom(entry), { rest: true })).catch(() => false) : Promise.resolve(false));
+  const stills = new Map();
+  function still(entry) {
+    if (!entry?.recipe?.commit) return Promise.resolve(false);
+    if (!stills.has(entry.id)) stills.set(entry.id, versionsOf(entry.recipe).then(([before, after]) => formattingOnly(repo, { before, after }, drawnFrom(entry), { rest: true })).catch(() => false));
+    return stills.get(entry.id);
+  }
   // How much of what is drawn each of these changes' code changed
   // (change-formatting.mjs); one that is no commit, nothing known
   const drawn = (entries) => drawnBy(repo, entries.map((entry) => ({ commit: entry.recipe?.commit, paths: entry.recipe?.commit ? drawnFrom(entry) : [] }))).catch(() => []);
   // A version's app, for the pictures of its tree: the copy a comparison left
   // running at it. NOT_WARM, before run, where none can show it
   const serve = (version, stop, run) => warm.with({ version, signal: AbortSignal.any([signal, stop]) }, run);
+  // Nothing more is asked for: what Vite and Next prepared of the versions goes.
+  // Not where a comparison goes on, or may be tried again on it
+  async function tidy() {
+    await fetching;
+    if (!closed && !fetching && !answering.size && !mayRetry()) await clearPrepared(out);
+  }
   // Changes finished with: every journey has looked, or there is nothing to compare
   const finished = new Set();
   const finish = (id) => { finished.add(id); planned.delete(id); for (const go of looking.get(id) ?? []) go(true); looking.delete(id); };
@@ -1296,7 +1310,6 @@ export function createVisualHistory({ copiesAhead = () => null, history, soFar =
         if (!signal.aborted) log.say(slow ? "Three changes in a row took too long to compare, so the garden stopped comparing ahead. The rest are compared when they are opened." : "The changes shown are compared. Any other is compared when it is opened.");
       } finally {
         going = false;
-        if (!answering.size && !mayRetry()) await clearPrepared(out);
         await unlock();
       }
     })().catch((error) => { if (!signal.aborted) log.say(`Stopped: ${firstLine(error)}`); }).finally(() => {
@@ -1392,7 +1405,7 @@ export function createVisualHistory({ copiesAhead = () => null, history, soFar =
   let closing = null;
 
   return {
-    token, signedIn, prefetch, looked, alike: unmoved, plan, onlyAsOpened, warmUp, still, drawn, serve, clearWith,
+    token, signedIn, prefetch, looked, alike: unmoved, plan, onlyAsOpened, warmUp, still, drawn, serve, tidy, clearWith,
     // The comparisons being opened again after a sign-in, or null: { done, total, opened, waiting }
     get state() { return reopening; },
     // What has been found of each comparison looked at (pages, why, words,
@@ -1403,7 +1416,7 @@ export function createVisualHistory({ copiesAhead = () => null, history, soFar =
     // which the list shows as on their way. asOpened: nothing is compared
     // beforehand here (another process holds this app's comparisons, or the
     // machine couldn't keep up): a page is compared as it is opened
-    get comparisons() { return { going, pages: settled, why, ...(planned.size ? { planned: [...planned] } : {}), ...(elsewhere || byHand ? { asOpened: true } : {}), ...(Object.keys(whole).length ? { whole } : {}), ...(Object.keys(ahead).length ? { prefetch: ahead } : {}), ...(asVisitor.length ? { asVisitor } : {}), ...(Object.keys(later).length ? { later } : {}), words, rules }; },
+    get comparisons() { return { going, pages: settled, why, ...(planned.size ? { planned: [...planned] } : {}), ...(elsewhere || byHand || slow ? { asOpened: true } : {}), ...(Object.keys(whole).length ? { whole } : {}), ...(Object.keys(ahead).length ? { prefetch: ahead } : {}), ...(asVisitor.length ? { asVisitor } : {}), ...(Object.keys(later).length ? { later } : {}), words, rules }; },
     // Settles once all that was under way has ended, its versions with it
     close() {
       closing ??= (async () => {

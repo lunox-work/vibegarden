@@ -3,13 +3,13 @@
 // here is a stand-in that reads the config as the real one does
 import assert from "node:assert/strict";
 import { access } from "node:fs/promises";
-import { join, relative } from "node:path";
+import { join, relative, resolve } from "node:path";
 import { test } from "node:test";
 import { pathToFileURL } from "node:url";
 import { lazyLists } from "../src/change-vite.mjs";
 import { putFiles, tempFolder } from "./fixtures/folder.mjs";
 
-const VITE = `export const loadConfigFromFile = async (env, file, root) => ({ config: { mode: env.mode, root } });
+const VITE = `export const loadConfigFromFile = async (env, file, root) => ({ config: { mode: env.mode, root }, dependencies: ["vite.config.ts", "build/extra.ts"] });
 export const mergeConfig = (a, b) => ({ ...a, ...b });
 `;
 const app = (more = {}, version = "5.4.11") => ({
@@ -23,6 +23,10 @@ test("an app whose icon package lists every icon as an import() is started with 
   assert.deepEqual(args, ["--config", join(scratch, "vite.config.mjs")], "in a folder of the garden's own");
   const config = await (await import(pathToFileURL(args[1]).href)).default({ mode: "development", command: "serve" });
   assert.equal(config.mode, "development", "the app's own config is read");
+  // What the app's config imports is watched as Vite would watch it
+  const resolved = { configFileDependencies: ["/garden/vite.config.mjs"] };
+  config.plugins[0].configResolved(resolved);
+  assert.deepEqual(resolved.configFileDependencies, ["/garden/vite.config.mjs", resolve("vite.config.ts"), resolve("build/extra.ts")]);
   const [plugin] = config.optimizeDeps.esbuildOptions.plugins, asked = [];
   plugin.setup({ onResolve: (_, resolve) => asked.push(resolve) });
   const list = join(dir, "node_modules/@tabler/icons-react/dist/list.mjs"), few = join(dir, "node_modules/few/index.mjs"), at = join(dir, "node_modules/x");

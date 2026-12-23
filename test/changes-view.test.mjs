@@ -490,6 +490,61 @@ test("the five are the list: a new change takes the last place and moves nothing
   assert.deepEqual(errors, []);
 });
 
+test("one of the five whose comparison came late, failed or was never reached never says it looks the same: its pages are buttons, and grey while it is still being made ready", async (t) => {
+  const { page, errors } = await newPage(t, { reducedMotion: "reduce" });
+  const list = commits(5).map((c, i) => ({ ...c, pages: i === 4 ? ["/pricing", "/blog"] : ["/pricing"] })), at = (state) => Object.fromEntries(sampleGraph().roles.map((r) => [r.name, { "/pricing": state }]));
+  const comparisons = { going: false, why: {}, words: {}, rules: {}, pages: { [list[0].id]: at("ready"), [list[4].id]: at("ready") }, prefetch: { [list[1].id]: { state: "late", why: "It took too long to compare." }, [list[2].id]: { state: "failed", why: "x" } }, later: { [list[4].id]: Object.fromEntries(sampleGraph().roles.map((r) => [r.name, ["/blog"]])) } };
+  // The third is never reached; the tree of the first can't be built, its pages compared all the same
+  const stops = (more = {}) => five(list, (i) => (i === 4 ? { why: "This version couldn’t be built." } : i === 3 ? more : {}));
+  await page.setContent(renderHtml(sampleGraph(), { testHooks: true, live: { changes: said("k0", list, { stops: stops({ state: "building" }) }), visual: { url: VISUAL_URL, token: "tok", comparisons } } }));
+  await grown(page);
+  await opened(page);
+  const row = (i) => page.locator(`#changesList .change[data-id="${list[i].id}"]`), chips = async () => Promise.all([4, 3, 2, 1, 0].map((i) => row(i).locator("button.change-chip").count()));
+  assert.deepEqual(await chips(), [2, 0, 1, 1, 1]);
+  assert.equal(await row(3).locator(".coming-chip").count(), 1);
+  await feed(page, said("k1", list, { stops: stops() }));
+  assert.deepEqual(await chips(), [2, 1, 1, 1, 1]);
+  assert.equal(await page.locator("#changesList .change-none").count(), 0);
+  assert.deepEqual(errors, []);
+});
+
+test("a long maker's name gives way to the row's state and day, at 1440, 1000 and 390", async (t) => {
+  const { page, errors } = await newPage(t, { reducedMotion: "reduce" });
+  const list = commits(5).map((c) => ({ ...c, by: "Bartholomew Featherstonehaugh-Cholmondeley", pages: ["/pricing"] }));
+  await page.setContent(renderHtml(sampleGraph(), { testHooks: true, live: { changes: said("k0", list, { stops: five(list, (i) => (i > 2 ? { state: "building" } : {})) }) } }));
+  await grown(page);
+  for (const width of [1440, 1000, 390]) {
+    await page.setViewportSize({ width, height: 844 });
+    if (!(await panelOpen(page))) await page.locator("#changesToggle").click();
+    await opened(page);
+    await page.waitForTimeout(300);
+    const cut = await page.locator("#changesList .change").evaluateAll((all) => all.map((li) => {
+      const say = li.querySelector(".stop-say"), line = li.querySelector(".change-from").getBoundingClientRect(), box = say.getBoundingClientRect();
+      return say.scrollWidth > say.clientWidth + 1 || box.right > line.right + 1 || li.querySelector(".change-from b").clientWidth < 20;
+    }));
+    assert.deepEqual(cut, [false, false, false, false, false], `at ${width}`);
+  }
+  assert.deepEqual(errors, []);
+});
+
+test("the list scrolled up and put straight back at its foot is kept there again as the panel changes size", async (t) => {
+  const { page, errors } = await newPage(t, { reducedMotion: "reduce", viewport: { width: 1440, height: 560 } });
+  const list = commits(5).map((c, i) => ({ ...c, label: `Change ${i} ${"in words that wrap over a few lines, as real ones do, ".repeat(5)}` }));
+  await page.setContent(renderHtml(sampleGraph(), { testHooks: true, live: { changes: said("k0", list, { stops: five(list) }) } }));
+  await grown(page);
+  await opened(page);
+  const body = page.locator("#changesPanel .panel-body"), left = () => body.evaluate((s) => Math.round(s.scrollHeight - s.scrollTop - s.clientHeight));
+  await until(async () => await left() < 2, "at its foot");
+  await toTop(page);
+  await page.waitForTimeout(100);
+  assert.ok(await left() > 100, "it stays where it was scrolled to");
+  await body.evaluate((s) => { s.scrollTop = s.scrollHeight; });
+  await page.waitForTimeout(100);
+  await page.setViewportSize({ width: 1440, height: 430 });
+  await until(async () => await left() < 2, "kept at its foot");
+  assert.deepEqual(errors, []);
+});
+
 test("fewer than five are fewer rows, numbered from the latest, the oldest still the first; before the whole history is read the latest stands alone under one line", async (t) => {
   const { page, errors } = await newPage(t, { reducedMotion: "reduce" });
   const list = commits(3);

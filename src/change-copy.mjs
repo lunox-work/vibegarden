@@ -801,9 +801,10 @@ export function createWarmCopies({ repo, app = null, out, packages = null, lanes
     },
     // Whether a copy running now shows this version with nothing started: one
     // at it, or one whose packages suit it
-    async running(version) {
+    // free: and isn't in use
+    async running(version, { free = false } = {}) {
       if (!await fits(version)) return false;
-      for (const lane of all) if (!lane.broken && lane.server && (same(lane, version) || await suits(lane, version))) return true;
+      for (const lane of all) if (!lane.broken && lane.server && !(free && lane.busy) && (same(lane, version) || await suits(lane, version))) return true;
       return false;
     },
     // A version's packages installed ahead, where they aren't those the app

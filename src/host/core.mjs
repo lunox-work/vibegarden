@@ -205,12 +205,13 @@ export function createHost({
   // again whenever the list of changes says something else (its key: the
   // changes, the settings' examples, the app)
   let logicSeen = null;
-  if (logic) garden.subscribe(() => {
+  function logicDue() {
+    if (!logic) return;
     const key = garden.changes?.key ? `${garden.changes.key} ${stops?.ids.join() ?? ""} ${pageChanges.size}` : null;
     if (!key || !garden.history || key === logicSeen) return;
     logicSeen = key;
     logic.index();
-  });
+  }
   // The two logs, each saying what is true of its work now: the visual
   // history compares the changes shown, in every journey, the newest beside
   // the tree's pictures; the logic
@@ -288,10 +289,11 @@ export function createHost({
   stops = visual ? createStops({
     garden, visual, out,
     behaves: (row) => !!row?.logic?.length && logicEnabled() && row.logic.some((item) => !["same", "unavailable"].includes(logic.outcomes.states[item.key])),
-    push: () => { for (const s of streams) s.write(`data: ${JSON.stringify({ stage: garden.stage, notice: said(), ...appSaid(), ...changesFor(s.sent), ...comparing() })}\n\n`); },
+    push: () => { logicDue(); for (const s of streams) s.write(`data: ${JSON.stringify({ stage: garden.stage, notice: said(), ...appSaid(), ...changesFor(s.sent), ...comparing() })}\n\n`); },
   }) : null;
   const changesNow = () => stops?.list() ?? garden.changes ?? null;
-  if (stops) garden.subscribe(() => stops.due());
+  // The examples after the stops, which say whose they are
+  garden.subscribe(() => { stops?.due(); logicDue(); });
   begin();
   const trafficReady = out ? (async () => {
     await graphArrives();
@@ -346,15 +348,14 @@ export function createHost({
     return n;
   }
   const devTools = tooling && out ? createDevTools({ garden, out, work, app: appProfile, forgetSignins: forget, clearHistoryWith: async (clear) => {
-    const pages = () => (visual ? visual.clearWith(clear) : clear());
-    try { return await (logic ? logic.clearWith(pages) : pages()); } finally {
+    const pages = () => (visual ? visual.clearWith(clear) : clear()), all = () => (logic ? logic.clearWith(pages) : pages());
+    try { return await (stops ? stops.clear(all) : all()); } finally {
       // The logic examples start over on the garden that grows next: the
       // same changes as before are to be run all the same
       logicSeen = null;
       for (const log of Object.values(logs)) { log.clear(); log.say(null); }
       // And the changes shown are picked and built again, from nothing: now
       // where the tree stands (a reset of the history alone), else once it has grown
-      await stops?.clear();
       stops?.due();
     }
   } }) : null;
@@ -546,6 +547,7 @@ export function createHost({
     const page = await garden.pageHistories.page(url.searchParams.get("path") ?? "");
     const ids = (page?.changes ?? []).map((c) => c.id).filter(Boolean);
     for (const one of ids) pageChanges.add(one);
+    logicDue();
     return JSON.stringify(page);
   };
   // The list of changes, as the stream sends it. A read that failed starts again

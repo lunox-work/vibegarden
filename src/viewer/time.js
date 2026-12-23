@@ -59,7 +59,7 @@ function timeCannot(id, why, ms) {
   timeBroken.set(id, why);
   if (timeWant === id) [timeWant, timeNote] = [null, { id, why }];
   markTime();
-  setTimeout(() => { timeBroken.delete(id); markTime(); }, ms);
+  setTimeout(() => { timeBroken.delete(id); if (timeNote?.id === id) timeNote = null; markTime(); }, ms);
 }
 async function timeTo({ id, commit, when }) {
   if (!LIVE?.timeUrl) return;
@@ -69,7 +69,6 @@ async function timeTo({ id, commit, when }) {
   if (timeBroken.has(id)) { [timeWant, timeNote] = [null, { id, why: timeBroken.get(id) }]; markTime(); return; }
   if (timeView?.id === id || timeBuilding.has(id)) return;
   if (!commit) { timeCannot(id, TIME_NOT_BUILT, 90_000); return; }
-  const turn = ++timeTurn;
   let past = await pastGraph(commit, true);
   // Not ready to show: the stop says it is building, and what was on screen stays. Before a browser
   // has seen a version's pages its tree has them all, and most then leave it
@@ -93,9 +92,12 @@ async function timeTo({ id, commit, when }) {
     timeCannot(id, past?.whyNot ?? TIME_NOT_BUILT, past ? 90_000 : 10_000);
     return;
   }
+  // Asked for twice, and there since
+  if (timeView?.id === id) return;
   // Another stop (or Live) was asked for while this one was on its way, or a page was opened: what is
-  // on screen stays, and this one says it is ready (a dot) until it is clicked
-  if (turn !== timeTurn || (building && mode !== "tree")) { if (building) timeReady.add(id); markTime(); return; }
+  // on screen stays, and this one says it is ready (a dot) until it is clicked. One left and come
+  // back to is the one asked for
+  if (timeWant !== id || (building && mode !== "tree")) { if (building) timeReady.add(id); markTime(); return; }
   timeReady.delete(id);
   if (!timeView) heldGraph = graph;
   timeView = { id, commit, when, label: timeDayText(when), ago: timeAgo(when) };
@@ -125,7 +127,6 @@ function timePoll(commit, was, quiet = 0) {
   }, 1500);
 }
 function timeLive() {
-  timeTurn++;
   timeWant = null;
   clearTimeout(timePoller);
   if (!timeView) { markTime(); return; }
@@ -147,7 +148,9 @@ function timeStopAt() {
   // The one on screen has given its place to another since: where it stood
   return Math.max(0, timeStops.findLastIndex((stop) => Date.parse(stop.when) <= Date.parse(timeView.when)));
 }
-const timeAt = (id) => timeStops[timeStopAt()]?.id === id;
+// Whether the tree is at a stop, or on its way there. Not where one that was replaced is on screen,
+// or this one was made ready while the person was elsewhere: a click goes to it
+const timeAt = (id) => timeStops[timeStopAt()]?.id === id && !timeReady.has(id) && (timeWant === id || !timeView || timeView.id === id);
 function drawTimeSlider() {
   const box = $("timeSlider"), range = $("timeRange"), said = $("timeSaid");
   const on = timeStops.length > 1 && !narrow();
@@ -172,6 +175,7 @@ function drawTimeSlider() {
   timeFetchNear();
   // One being built turns the node itself; only a screen reader is told in words
   said.textContent = broken ? broken : ready ? "Show this version" : "";
+  if ($("timeTold").textContent !== said.textContent) $("timeTold").textContent = said.textContent;
   range.classList.toggle("is-building", busy);
   range.classList.toggle("is-live", live);
   range.toggleAttribute("aria-busy", busy);
@@ -249,8 +253,7 @@ function timePick(i, { atOnce = false, row = true } = {}) {
   const stop = timeStops[i];
   if (!stop) return;
   const newest = i === timeStops.length - 1;
-  // Whatever was on its way for another is left: the tree never goes to a stop already left
-  timeTurn++;
+  // Whatever was on its way for another is left (timeWant): the tree never goes to a stop already left
   clearTimeout(timeGo);
   timeDue = null;
   timeWant = stop.id;
