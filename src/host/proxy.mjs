@@ -55,6 +55,14 @@ export async function asked(host, port, ms = 500) {
 // Whether something answers on a port
 export const answers = (host, port) => asked(host, port).then((said) => said === "up");
 
+// Whether this machine lets a server have the port: one that nothing answers
+// on can still be held, by another program's own connection out
+export const canHave = (port) => new Promise((done) => {
+  const server = createServer();
+  server.once("error", () => done(false));
+  server.listen(port, "127.0.0.1", () => server.close(() => done(true)));
+});
+
 // Whether a Vibegarden answers at this origin's /vibegarden/: the app's own
 // dev server after `vibegarden init`, or the live garden's proxy
 export const servesGarden = (origin) => fetch(`${origin}${BASE}/`, { signal: AbortSignal.timeout(3000) })

@@ -239,7 +239,7 @@ export function readyPictures(garden, { launch = null, say = (line) => process.s
 // saving: the run's saved files ({ again, last }), written once more as the
 // command stops
 async function goLive(opt, dir, { out, garden }, live, app, saving = null) {
-  const { startProxy, servesGarden, ownGardenAt, findApp, answers } = await import("./host/proxy.mjs");
+  const { startProxy, servesGarden, ownGardenAt, findApp, answers, canHave } = await import("./host/proxy.mjs");
   const target = app ?? await findApp(null, dir);
   const busy = () => new Error(`Port ${opt.port} is busy. Choose another with --port.`);
   const openThere = (address) => {
@@ -258,7 +258,7 @@ async function goLive(opt, dir, { out, garden }, live, app, saving = null) {
     if (!(await servesGarden(there))) throw busy();
     // Another app's garden: the next port nothing holds, the app's own aside
     const last = Math.min(65535, opt.port + PORTS_ON);
-    do { port++; } while (port <= last && (String(port) === target.port || await answers("localhost", port)));
+    do { port++; } while (port <= last && (String(port) === target.port || await answers("localhost", port) || !(await canHave(port))));
     if (port > last) throw busy();
   }
   live.origin = target.origin;
