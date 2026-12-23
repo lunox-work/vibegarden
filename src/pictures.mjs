@@ -638,7 +638,8 @@ export function borrowAim(graph, pictures, who = null) {
   // A signed-in user may be sent on from any of them to another page a
   // visitor is kept out of: that says as much (opensWith in src/signin.mjs)
   if (!paths.length) return null;
-  const judged = paths.slice(0, 4), seen = {};
+  // Five, for a sign-in that shows the same on each (SAME_EVERYWHERE)
+  const judged = paths.slice(0, 5), seen = {};
   for (const path of judged) { const screen = pictures?.get(pictureKey("guest", path))?.screen; if (screen) seen[path] = screen; }
   // base: where the app's pages are (src/app-base.mjs), for the check to
   // open them there
@@ -674,7 +675,8 @@ function theirsOf(graph, pictures) {
 // visitor sent to sign in: never broken on Visitor's tree. Nor is a page of
 // a journey that needs a sign-in (signinOf): that is the journey's trouble,
 // said once, round its whole tree. A signed-in user's page stopped at
-// sign-in is broken only when the sign-in gets into the rest. A Visitor
+// sign-in is broken only when the sign-in gets into the rest, and never
+// where it is itself a way in (/auth/callback). A Visitor
 // page that a signed-in journey opened isn't broken: a visitor can't see
 // it, and someone can. Spec: docs/specs/2026-12-12-ground-design.md
 export function brokenOf(graph, pictures) {
@@ -683,11 +685,15 @@ export function brokenOf(graph, pictures) {
   for (const page of everyView(graph)) {
     const p = pictures?.get(pictureKey(page.role, page.path));
     let broken = null;
-    if (stoppedAtSignin(p)) broken = page.role === "guest" || waiting.has(page.role) ? null : { why: "signin", reason: page.reason };
+    if (stoppedAtSignin(p)) broken = page.role === "guest" || waiting.has(page.role) || DOOR_PAGE.test(page.path) ? null : { why: "signin", reason: page.reason };
     // One that will be tried again by itself stays pending on the tree
     else if (p?.status === "failed" && !retryable(p)) broken = { why: "failed", reason: page.reason };
     if (broken && page.role === "guest" && opened.has(page.path)) broken = null;
     page.broken = broken;
+    // A way in (/auth/callback, /reset-password) that sends a signed-in user
+    // on, or back to sign in, is no page of theirs a sign-in would open: the
+    // viewer never counts it as one that needs a sign-in (walledOff)
+    if (page.role !== "guest" && page.status !== "observed" && DOOR_PAGE.test(page.path)) page.door = true; else delete page.door;
   }
 }
 

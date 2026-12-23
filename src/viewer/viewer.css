@@ -1631,6 +1631,8 @@ body{background:var(--s-bg)}
   .summary{top:0;bottom:auto;inset-inline:auto var(--gut);height:var(--bar);max-width:170px;display:flex;align-items:center;gap:4px;padding:0 0 0 12px;background:transparent;border:0}
   .summary .line{font-size:13px;color:var(--muted);line-height:1.2;text-align:right;text-wrap:balance}
   .summary .line:has(.notice){font-size:11.5px}
+  /* On two lines, no wider than its words, so the padlock stays beside them */
+  .summary .wall-count span{width:min-content;min-width:12.5ch}
   .summary .theme{position:static;translate:none;width:34px;height:34px}
   .traffic-controls{position:static;transform:none}
   .summary:has(#trafficToggle:not([hidden])) .line,.summary:has(#trafficCounts:not([hidden])) .line{padding-left:6px}

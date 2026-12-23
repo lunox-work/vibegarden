@@ -54,8 +54,14 @@ function liveJourney() {
   return { ok: true, port: info.port };
 }
 const frameKey = (port, address) => `http://${role}.localhost:${port}${address}`;
+// A journey whose saved sign-in no longer gets in (it asks for one, or is
+// shown with a demo login meanwhile) would show the app's own sign-in form in
+// the frame, over the page's picture or its ask, where signing in leads
+// nowhere. Only a page a visitor opens too is live for it
+const liveShut = (node) => !!node && borrowLacks(graph.roles.find((r) => r.name === role)) && role !== "guest" && !visitorOpens(node.path);
 // Not while Edit page is on over a frame that wouldn't give its parts
 function liveCan(node) {
+  if (liveShut(node)) return false;
   const address = liveAddress(node), journey = address ? liveJourney() : null;
   return !!journey?.ok && !(pointing && liveFrame.failed === frameKey(journey.port, address));
 }

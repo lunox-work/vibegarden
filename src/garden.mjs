@@ -1643,6 +1643,18 @@ export function createGarden({
           log(`picture ${entry.role} ${entry.path}: ${entry.status}${entry.reason ? ` (${entry.reason})` : entry.landed ? ` to ${entry.landed}` : ""}`, entry.status === "failed" ? "warn" : "info");
           if (isSketch(entry) && standIn?.by) entry = { ...entry, by: standIn.by };
           const key = keyOf(entry), before = pictures.get(key), was = replaced.get(key);
+          // A page came in: a slow lane that still gets somewhere has its
+          // whole time again, and only one that stands still is stopped
+          if (!me.late) me.arm();
+          // A signed-in user's page still loading when its time was up, with
+          // nothing said of its session: a slow app or a busy machine looks
+          // just so, and says nothing against a sign-in that was seen to get
+          // in. Tried again as a page that didn't load is, and only the last
+          // try stands as a wait (signinOf)
+          if (entry.waiting && !isSketch(entry) && entry.role !== "guest" && !entry.renewal && !entry.expired) {
+            const again = { role: entry.role, path: entry.path, status: "failed", reason: "Was still loading", retry: true, url: entry.url, at: entry.at };
+            if (retryable({ ...again, tries: (before?.status === "failed" && before.retry ? before.tries ?? 1 : 0) + 1 })) { drops.push([entry, null]); entry = again; }
+          }
           // A page a demo login opened before and that didn't load this
           // time: what the browser saw there stays, with no reason to
           // take it back, and the page is tried again another time

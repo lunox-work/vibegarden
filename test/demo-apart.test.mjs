@@ -7,7 +7,7 @@ import { createServer } from "node:http";
 import { test } from "node:test";
 import { chromium } from "playwright";
 import { demoToken } from "../src/demo/account.mjs";
-import { answerDemo } from "../src/demo/answer.mjs";
+import { answerDemo, giveCookies } from "../src/demo/answer.mjs";
 import { readDemo } from "../src/demo/read.mjs";
 import { appContext, walk } from "../src/routes/files.mjs";
 import { isSource } from "../src/source-files.mjs";
@@ -105,4 +105,19 @@ test("apart: a cookie the page sets is there for the page, a load later too, and
 test("where the app's own server is the one that answers, it is handed the made-up cookies as before", async (t) => {
   const { told } = await open(t, {});
   assert.deepEqual(told().map((h) => h.url), ["/dashboard"]);
+});
+
+// Better Auth and Auth.js name their cookie __Secure-… on https, and an
+// app's middleware asks for that name beside the plain one, so both are
+// made up. The browser refuses such a name not marked secure, which stopped
+// every page of the journey
+test("a made-up cookie named __Secure- or __Host- is given over http, and one the browser won't take costs the others nothing", async (t) => {
+  const server = createServer((req, res) => res.end(req.headers.cookie ?? ""));
+  await new Promise((done) => server.listen(0, "127.0.0.1", done));
+  const browser = await chromium.launch(), context = await browser.newContext();
+  t.after(async () => { await browser.close(); server.closeAllConnections(); server.close(); });
+  await giveCookies(context, [{ name: "__Secure-better-auth.session_token", value: "a" }, { name: "__Host-session", value: "b" }, { name: "no;good", value: "c" }, { name: "better-auth.session_token", value: "d" }], "127.0.0.1");
+  const page = await context.newPage();
+  await page.goto(`http://127.0.0.1:${server.address().port}/`);
+  assert.deepEqual((await page.innerText("body")).split("; ").sort(), ["__Host-session=b", "__Secure-better-auth.session_token=a", "better-auth.session_token=d"]);
 });

@@ -23,7 +23,7 @@ export const SIGNIN_PAGE = new RegExp(`(?:^|\\/)${SIGNIN_NAME}(?:\\/|\\.\\w+$|$)
 // a magic link, an email to verify. What it shows is the page itself: it
 // never asks a visitor to sign in, and no sign-in is ever judged by it.
 // Spec: docs/specs/2026-12-20-no-false-signin-design.md
-export const DOOR_PAGE = new RegExp(`(?:^|\\/)(?:${SIGNIN_NAME}|auth|sso|masuk|sign-?up|register|registration|create-account|daftar|forgot(?:-?password)?|reset-?password|otp|2fa|mfa|two-factor|magic-link|verify-(?:email|otp|code))(?:\\/|\\.\\w+$|$)`, "i");
+export const DOOR_PAGE = new RegExp(`(?:^|\\/)(?:${SIGNIN_NAME}|auth|sso|masuk|sign-?up|register|registration|create-account|daftar|forgot(?:-?password)?|reset-?password|otp|2fa|mfa|two-factor|magic-link|verify-(?:email|otp|code)|(?:auth-?|oauth-?)?callback)(?:\\/|\\.\\w+$|$)`, "i");
 
 // A provider sign-in offered in a page's text: a gate where the page says
 // little else, and content anywhere else (a sign-in page's own buttons, a

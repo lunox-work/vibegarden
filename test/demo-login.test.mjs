@@ -108,6 +108,18 @@ test("a member gets no role that runs things; whoever does is named as the app n
   assert.equal(bossOf((await roles("export const name = (me) => me.name;\n")).shapes), null, "an app that tells nobody apart");
 });
 
+// Seen on a real app: it asks for the person's row in nutris, then in
+// pacientes, and a row in the first made every patient a nutritionist
+test("a table for each kind of person: a demo login has a row in its own kind's, and none in another's or the admins'", async (t) => {
+  const demo = await demoOf(t, { "supabase/migrations/1.sql": "create table public.nutris (id uuid primary key references auth.users(id), nome text);\ncreate table public.pacientes (id uuid primary key references auth.users(id), nutri_id uuid references public.nutris(id), nome text);\ncreate table public.admins (id uuid primary key);\n" }, { "@supabase/supabase-js": "2" });
+  const journeys = ["guest", "member", "nutri", "paciente"];
+  const has = (table, journey, among = journeys) => answerSupabase({ method: "GET", url: new URL(`https://a.supabase.co/rest/v1/${table}?select=*&id=eq.${DEMO_ID}`), headers: {} }, demoWho(journey, among, demo.shapes), demo.shapes).body.length;
+  assert.deepEqual([has("nutris", "paciente"), has("pacientes", "paciente")], [0, 1]);
+  assert.deepEqual([has("nutris", "nutri"), has("pacientes", "nutri")], [1, 0]);
+  assert.deepEqual([has("nutris", "member"), has("admins", "member")], [1, 0], "a member with no table of its own is somebody, never an admin");
+  assert.equal(has("admins", "admin", ["guest", "member", "admin"]), 1);
+});
+
 const ORDERS = `${SQL}
 create type public.order_status as enum ('paid', 'pending', 'refunded');
 create table public.orders (id uuid primary key, user_id uuid references auth.users(id), title text not null, total numeric not null, status order_status not null default 'pending', created_at timestamptz default now());

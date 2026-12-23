@@ -2,8 +2,8 @@
 // sees its loopback port, and the worktree is removed after the HTML is taken.
 import { execFile, execFileSync, spawn } from "node:child_process";
 import { connect } from "node:net";
-import { rmSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { constants, rmSync } from "node:fs";
+import { copyFile, mkdir, mkdtemp, open, readFile, readdir, realpath, rename, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { dirname, join, resolve, sep } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
@@ -216,7 +216,7 @@ export const clearPrepared = (out) => rm(join(out, "prepared"), { recursive: tru
 
 // The app's environment files git doesn't track (.env, .env.local): linked,
 // so no second copy of a key is written. One the version has is its own
-async function linkEnv(repo, copy, app) {
+async function linkEnv(repo, copy, app, { databases = true } = {}) {
   for (const folder of new Set(["", app ?? ""])) {
     for (const entry of await readdir(join(repo, folder), { withFileTypes: true })) {
       if (!/^\.env(?:\..+)?$/.test(entry.name) || entry.isDirectory()) continue;
@@ -224,6 +224,40 @@ async function linkEnv(repo, copy, app) {
         .catch((error) => { if (error.code !== "EEXIST") throw new Error("The app's environment files could not be read."); });
     }
   }
+  if (databases) await copyDatabases(repo, copy);
+}
+
+// The app's SQLite files git doesn't track (dev.db, data/app.sqlite): a
+// version starts with no rows, or no tables, without them, so every page that
+// reads one fails. Copied, never linked: a version may write to its own, and
+// never to the person's. One the version has is its own. A few folders deep,
+// what a build or a package made aside, and none so big that each version
+// would wait for it
+const DATABASE = /\.(?:db3?|sqlite3?)$/i, NO_DATABASES = /^(?:node_modules|\.git|\.next|\.nuxt|\.output|\.svelte-kit|\.turbo|\.vite|\.cache|\.claude|\.vibegarden|\.venv|venv|dist|build|out|coverage|public)$/;
+const DATABASE_DEEP = 4, DATABASE_MAX = 200 * 1024 * 1024;
+export async function copyDatabases(repo, copy) {
+  const look = async (folder, deep) => {
+    for (const entry of await readdir(join(repo, folder), { withFileTypes: true }).catch(() => [])) {
+      const path = join(folder, entry.name);
+      if (entry.isDirectory()) { if (deep < DATABASE_DEEP && !NO_DATABASES.test(entry.name)) await look(path, deep + 1); continue; }
+      if (!entry.isFile() || !DATABASE.test(entry.name)) continue;
+      const from = join(repo, path), to = join(copy, path);
+      if (await stat(to).catch(() => null) || !await isSqlite(from)) continue;
+      await mkdir(dirname(to), { recursive: true });
+      // What was written and is not yet in the file itself is beside it
+      for (const more of ["", "-wal"]) await copyFile(from + more, to + more, constants.COPYFILE_EXCL | constants.COPYFILE_FICLONE).catch(() => {});
+    }
+  };
+  await look("", 0);
+}
+async function isSqlite(file) {
+  const handle = await open(file, "r").catch(() => null);
+  if (!handle) return false;
+  try {
+    if ((await handle.stat()).size > DATABASE_MAX) return false;
+    const { buffer, bytesRead } = await handle.read(Buffer.alloc(16), 0, 16, 0);
+    return bytesRead === 16 && buffer.toString("latin1") === "SQLite format 3\0";
+  } catch { return false; } finally { await handle.close(); }
 }
 
 // What a version that didn't open may have been missing: the packages
@@ -352,11 +386,11 @@ const accepts = (host, port) => new Promise((done) => {
 });
 
 // What a dev server said as it went wrong: the first line that names an
-// error, the package manager's own report of it last. Without the colours, the
+// error (or its code, EADDRINUSE; "Environments: .env" is no error), the package manager's own report of it last. Without the colours, the
 // version's folder, or more than a line of it
-const ERROR_LINE = /\b(?:error|cannot|can(?:'|’)t|couldn(?:'|’)t|failed|failure|missing|not found|no such|unexpected|invalid|denied|E[A-Z]{4,})\b/i;
+const ERROR_LINE = /\b(?:error|cannot|can(?:'|’)t|couldn(?:'|’)t|failed|failure|missing|not found|no such|unexpected|invalid|denied)\b/i, ERROR_CODE = /\bE[A-Z]{4,}\b/;
 export function firstError(said, folders = []) {
-  const lines = said.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, "").split(/\r?\n/).map((line) => folders.reduce((text, folder) => text.replaceAll(folder, ""), line).replace(/\s+/g, " ").trim()).filter((line) => ERROR_LINE.test(line));
+  const lines = said.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, "").split(/\r?\n/).map((line) => folders.reduce((text, folder) => text.replaceAll(folder, ""), line).replace(/\s+/g, " ").trim()).filter((line) => ERROR_LINE.test(line) || ERROR_CODE.test(line));
   const line = lines.find((one) => !/^(?:npm|pnpm|yarn|bun)\b|ELIFECYCLE|^error Command failed|^\[?ERR_PNPM/i.test(one)) ?? lines[0];
   if (!line) return null;
   const words = line.replace(/^[^\p{L}\p{N}[(]+/u, "").replaceAll("“", "\"").replaceAll("”", "\"");
@@ -386,7 +420,8 @@ export async function withChangeCopy({ repo, app, out, version, signal, quiet = 
         row.phase(packages ? "its packages" : "linking the packages");
         const { loose } = await linkDependencies({ repo, copy, app, packages, held, signal, quiet, prepared, mayNear: !!version.near });
         if (framework === "next") await prepared?.layBuilt(dir);
-        await linkEnv(repo, copy, app);
+        // A demo login's copy is run without any of the app's databases
+        await linkEnv(repo, copy, app, { databases: !furnish });
         const manager = await packageManager(dir), more = await linkedArgs(dir, framework);
         // Next asks itself at localhost for what a middleware lets through
         const host = furnish && framework === "next" ? "localhost" : "127.0.0.1", port = await freePort(), url = new URL(`http://${host}:${port}/`);
@@ -722,7 +757,7 @@ export function createWarmCopies({ repo, app = null, out, packages = null, lanes
     if (await isWorktree(lane.copy)) {
       await git(lane.copy, "checkout", "--force", "--quiet", "--detach", version.rev);
       // What an earlier version's saved files left behind; the links stay
-      await git(lane.copy, "clean", "-fdq", "-e", "node_modules", "-e", ".env*").catch(() => {});
+      await git(lane.copy, "clean", "-fdq", "-e", "node_modules", "-e", ".env*", "-e", "*.db", "-e", "*.db3", "-e", "*.sqlite", "-e", "*.sqlite3", "-e", "*-wal", "-e", "*-shm").catch(() => {});
     } else await rewrite(lane.copy, version.rev, changed);
     await overlay(lane.copy, files, join(out, "changes"));
     [lane.rev, lane.files] = [version.rev, files];

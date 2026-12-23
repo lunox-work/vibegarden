@@ -212,6 +212,22 @@ test("a sign-in check counts a page only where it shows something a visitor wasn
   assert.equal(browser.contexts().length, 0);
 });
 
+// Seen on a real app (Vite, Supabase): an account of neither kind it knows
+// was told so on every page, in Portuguese, and kept as a member's sign-in
+// with 25 pictures of the refusal
+test("a sign-in shown the very same screen on three pages got into none; two alike, or one that differs, is in", async (t) => {
+  const { browser } = await realBrowser(t);
+  const server = createServer((req, res) => { res.writeHead(200, { "content-type": "text/html" }); res.end(`<!doctype html><title>App</title>${req.url === "/tasks" ? "<h1>Tarefas</h1>" : "<h1>Conta sem perfil</h1><p>Este email não está vinculado a uma paciente.</p>"}`); });
+  await new Promise((done) => server.listen(0, "127.0.0.1", done));
+  t.after(() => { server.closeAllConnections(); server.close(); });
+  const origin = `http://127.0.0.1:${server.address().port}`, state = borrowedState({ app: origin, storage: { token: "member" } });
+  const judge = async (...paths) => { const tried = []; return [await opensWith(null, state, paths.map((p) => origin + p), { renewals: false, browser, onTry: (x) => tried.push(x) }), tried]; };
+  assert.deepEqual(await judge("/plan", "/chat", "/feed"), [false, [{ path: "/plan", why: "shows the same screen on every page" }]]);
+  assert.deepEqual(await judge("/plan", "/chat", "/tasks"), [true, [{ path: "/plan", why: null }]]);
+  assert.equal((await judge("/plan", "/chat"))[0], true, "two are too few to say");
+  assert.equal(browser.contexts().length, 0);
+});
+
 // The host's side of it, with the real check in the kept browser
 async function taking(t, { origin, kept, opensMs, opens = undefined, leaveMs = undefined }) {
   const dir = await mkdtemp(join(tmpdir(), "vibegarden-kept-")), was = process.env.VIBEGARDEN_SESSIONS;

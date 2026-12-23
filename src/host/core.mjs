@@ -43,7 +43,7 @@ import { createLogicHistory } from "../logic-history.mjs";
 import { NO_LOG, createWorkLog } from "../work-log.mjs";
 import { answerNode, answerWeb } from "./parts.mjs";
 import { daysOf } from "../change-days.mjs";
-import { DEMO_WAYS, createVisualHistory, journeysAhead, journeysIn } from "../visual-history.mjs";
+import { DEMO_WAYS, addressesIn, createVisualHistory, journeysAhead, journeysIn } from "../visual-history.mjs";
 import { createFrameProxy, frameSignin } from "./frame.mjs";
 import { createMend, MEND_HEADER } from "./mend.mjs";
 import { createTake, TAKE_HEADER, TAKE_MAX } from "./take.mjs";
@@ -323,8 +323,9 @@ export function createHost({
     if (!garden.graph || !garden.firstLeafed) { prefetch.seen = null; prefetch.ended = false; return; }
     // A copy asked for a user: its pages are looked at again with one. And a
     // user whose sign-in or demo login got in since: their pages were
-    // compared as Visitor, who is stopped at them
-    const key = `${garden.changes?.key ?? ""} ${(garden.comparedAhead?.() ?? []).join(" ")} in ${journeysIn(garden.graph).join(" ")}`;
+    // compared as Visitor, who is stopped at them. And a page at a pattern
+    // that got an address since (/tools/:id, once Member's pages are in)
+    const key = `${garden.changes?.key ?? ""} ${(garden.comparedAhead?.() ?? []).join(" ")} in ${journeysIn(garden.graph).join(" ")} at ${addressesIn(garden.graph).join(" ")}`;
     if (key === prefetch.seen) return;
     prefetch.seen = key;
     prefetch.ended = false;
