@@ -115,6 +115,51 @@ test("a version of a pnpm app starts on the packages placed in its copy, with no
   assert.equal(await withEnv({ PATH: `${bin}:${process.env.PATH}` }, () => start()), "new 1 /");
 });
 
+// Corepack's pnpm shim where pnpm 12 is pinned: it stops on a file of its own
+// that isn't there, whatever it is asked. npx runs the very version pinned
+const SHIM = `#!/usr/bin/env node
+console.error("node:internal/modules/cjs/loader:1404\\n  throw err;\\n\\nError: Cannot find module '/home/sam/.cache/node/corepack/v1/pnpm/12.23.0/bin/pnpm.cjs'\\n  code: 'MODULE_NOT_FOUND',");
+process.exit(1);
+`;
+const NPX = `#!/usr/bin/env node
+const { spawnSync } = require("node:child_process"), { appendFileSync } = require("node:fs"), [, , ...args] = process.argv;
+if (process.env.NPX_ASKED) appendFileSync(process.env.NPX_ASKED, args.slice(0, 6).join(" ") + "\\n");
+process.exit(spawnSync("node_modules/.bin/" + process.env.RUNS, args.slice(6), { stdio: "inherit" }).status ?? 1);
+`;
+async function brokenPnpm(t, runs, pnpm = SHIM) {
+  const bin = await tempFolder(t, "broken-pnpm", { pnpm, npx: NPX });
+  for (const name of ["pnpm", "npx"]) await chmod(join(bin, name), 0o755);
+  const list = join(bin, "asked.txt");
+  return { env: { PATH: `${bin}:${process.env.PATH}`, NPX_ASKED: list, RUNS: runs }, asked: async () => (await readFile(list, "utf8").catch(() => "")).split("\n").filter(Boolean) };
+}
+const PINNED = "-y -p pnpm@12.23.0 pnpm run dev";
+test("a version whose pnpm won't start is started with the pnpm its package.json pins, in a copy of its own and in a warm one", async (t) => {
+  const { env, asked } = await brokenPnpm(t, "next");
+  const { repo, git, start } = await app(t, NEXT, { scripts: { dev: "next dev" }, packageManager: "pnpm@12.23.0" });
+  await writeFile(join(repo, "pnpm-lock.yaml"), "lockfileVersion: '9.0'\n");
+  git("add", "."); git("commit", "-qm", "pnpm");
+  assert.equal(await withEnv(env, () => start()), "new 1 /");
+  assert.deepEqual(await asked(), [PINNED]);
+
+  const warm = await brokenPnpm(t, "vite"), { commit, open } = await viteApp(t);
+  // With a predev, so its package manager is what runs it
+  const pinned = await commit({ "package.json": JSON.stringify({ scripts: { predev: "true", dev: "vite" }, packageManager: "pnpm@12.23.0" }), "pnpm-lock.yaml": "lockfileVersion: '9.0'\n" }, "pnpm");
+  assert.equal(await withEnv(warm.env, () => open(pinned)), "one");
+  assert.deepEqual(await warm.asked(), [PINNED]);
+});
+
+test("npx is left alone where nothing is pinned, and where pnpm starts and the app's own script fails in the same words", async (t) => {
+  const failing = async (pnpm, pkg) => {
+    const { env, asked } = await brokenPnpm(t, "next", pnpm), { repo, git, start } = await app(t, NEXT, { scripts: { dev: "next dev" }, ...pkg });
+    await writeFile(join(repo, "pnpm-lock.yaml"), "lockfileVersion: '9.0'\n");
+    git("add", "."); git("commit", "-qm", "pnpm");
+    await assert.rejects(withEnv(env, () => start()), (error) => error.message.startsWith(STOPPED));
+    assert.deepEqual(await asked(), []);
+  };
+  await failing(SHIM, {});
+  await failing(SHIM.replace("console.error", "if (process.argv[2] === \"--version\") process.exit(0);\nconsole.error"), { packageManager: "pnpm@12.23.0" });
+});
+
 test("the first error line of what a dev server said", () => {
   assert.equal(firstError("> app@1 dev\n> next dev\n\n ready\n"), null, "nothing that names an error is nothing to say");
   assert.equal(firstError("npm error code ELIFECYCLE\nnpm error Missing script\n"), "npm error code ELIFECYCLE", "the package manager's own, where nothing else was said");
