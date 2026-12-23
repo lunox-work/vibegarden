@@ -32,13 +32,24 @@ const DRAWS = new Set(["next", "@sveltejs/kit", "@tanstack/react-start", "@tanst
 // does. A page's own request carries the made-up cookies (forward in
 // src/demo/answer.mjs takes them off its requests for data alone), so a
 // server that draws the page could pass them on to its backend, or draw it
-// over its data; one that sends the same file to everyone does neither. The
-// only apps a builder's preview takes a demo login for (sketches: "browser"
-// in src/garden.mjs). Not known is no
+// over its data; one that sends the same file to everyone does neither.
+// Not known is no
 const ALSO_DRAWS = ["@tanstack/start", "@solidjs/start", "@analogjs/platform", "@builder.io/qwik-city", "@qwik.dev/router", "vike", "vite-plugin-ssr", "vinxi", "waku", "@redwoodjs/vite", "rwsdk"];
 export function browserDrawn(pkg) {
   const deps = Object.keys({ ...pkg?.dependencies, ...pkg?.devDependencies });
   return deps.includes("vite") && !deps.some((d) => DRAWS.has(d) || ALSO_DRAWS.includes(d));
+}
+
+// Whether a builder's preview takes a demo login for an app (sketches:
+// "browser" in src/garden.mjs), its server told nothing made up
+// (src/demo/apart.mjs): one drawn in the browser alone, and TanStack Start's,
+// whose usual guard is the browser's too (Lovable's apps since May 2026). Its
+// server draws each page as for a visitor, and the browser takes it from
+// there. Where the server itself decides who sees a page (Next.js,
+// SvelteKit), that would open nothing
+export function previewTakes(pkg) {
+  const deps = Object.keys({ ...pkg?.dependencies, ...pkg?.devDependencies });
+  return browserDrawn(pkg) || (deps.includes("vite") && deps.some((d) => d === "@tanstack/react-start" || d === "@tanstack/solid-start"));
 }
 
 export const NOT_INSIDE = "Vibegarden isn't part of the app's dev server, so what that checks can't be answered";

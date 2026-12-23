@@ -68,7 +68,7 @@ import { bossOf, demoWho } from "./demo/account.mjs";
 import { withServer, withoutSamples } from "./demo/open.mjs";
 import { readDemo } from "./demo/read.mjs";
 import { readSupabaseHosts, readMatcher } from "./guard.mjs";
-import { browserDrawn, planStandIn } from "./stand-in-plan.mjs";
+import { planStandIn, previewTakes } from "./stand-in-plan.mjs";
 import { standInServer } from "./stand-in-server.mjs";
 import { PICTURES_STAGE, applyPictures, borrowAim, bossWanted, doors, dropShots, dropStrayShots, isSketch, keptFrom, keyOf, keyless, needsSignin, noAnswer, noneAsked, notInWith, pictureKey, readPictures, retryable, sentHome, shownNotFound, sketchKey, stoppedAtSignin, takePictures as takePicturesInBrowser, visitorAsked, wantedCopies, wantedPictures, wantedSketches, writePictures } from "./pictures.mjs";
 import { firstLine, isLocalUrl, listed, writeWhole } from "./util.mjs";
@@ -271,10 +271,11 @@ export function createGarden({
   // app's code says of it, read once for each reading of the code and only
   // when one is to be tried; and the ways that open its pages
   // sketches: whether demo logins are tried: true, false, or "browser", only
-  // where the app's pages are drawn in the browser alone (browserDrawn) and
-  // never in a copy of the app: a builder's preview. Known with the code
-  // (readTree), and off until then
-  let sketching = sketches === true;
+  // in the garden's own browser, never in a copy of the app, and for the apps
+  // that can open there (previewTakes): a builder's preview. Known with the
+  // code (readTree), and off until then. demosApart: the app's own server is
+  // told nothing made up (src/demo/apart.mjs)
+  let sketching = sketches === true, demosApart = sketches === "browser";
   let demosOn = new Set(), demosMore = new Set(), demosStopped = new Set(), demoRead = null, demoBroken = false, demoWays = new Map(), demoBoss = null, signsIn = false;
   // Whether a copy of the app may be run for one its own server keeps out
   // (src/demo/copy.mjs), and whether it could at all (runsAsCopy); how many
@@ -669,7 +670,8 @@ export function createGarden({
     demoWays = new Map();
     const pkg = await Promise.resolve(read.ctx?.read("package.json")).then(JSON.parse).catch(() => null);
     if (scan !== read) return false;
-    if (sketches === "browser") sketching = browserDrawn(pkg);
+    if (sketches === "browser") sketching = previewTakes(pkg);
+    demosApart = sketches === "browser" || previewTakes(pkg);
     runsAsCopy = sketches !== "browser" && canCopy(pkg);
     copyable = sketching && runsAsCopy;
     copyFailed = 0;
@@ -1592,7 +1594,7 @@ export function createGarden({
         log(`pictures: ${who}, ${targets.length} pages at ${at}: ${targets.map((t) => `${t.sketch ? "sketch " : ""}${t.url ?? `${t.path} (no address yet)`}`).join(", ")}`);
         const options = {
           baseUrl: at, base: scan?.base ?? "", targets, out, root: scan?.app ? [repo, join(repo, scan.app)] : repo, settings, sessions, borrowed: [...borrowedAs], routes: scan?.routes ?? [], redirects: scan?.redirects ?? [], locales: codeLocales,
-          demo, ways, journeys: graph.roles.map((r) => r.name), log: pages,
+          demo, apart: demosApart, ways, journeys: graph.roles.map((r) => r.name), log: pages,
           // A copy of the app has a short order of its own: nothing to remember
           ...(at === baseUrl ? { lastWay } : {}),
           browser: () => browsers.get(), signal: stop.signal,
@@ -2401,6 +2403,7 @@ export function createGarden({
     keptFrom: () => keptFrom(pictures),
     useDemo,
     demoWaysFor,
+    get demosApart() { return demosApart; },
     comparedAhead,
     reset,
     // The picture browser was made ready after the garden began (the

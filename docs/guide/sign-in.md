@@ -35,7 +35,7 @@ It knows Supabase, Firebase, Clerk, Auth0, Base44, Convex, Appwrite, PocketBase,
 
 **Such a page reads the data your app is running on**, so an admin's page can list the rows of the database your dev server uses. The garden then says "over the data your app is running on" in place of "with none of your data", and the pictures stay on your computer. What such a page saves in Postgres (`pg`, `postgres`, Drizzle, Prisma) is rolled back and a save to Supabase is never sent. With another database (MongoDB, MySQL) it is done only when that database is on your computer, and what a page saves as it opens is kept there, as when you open it yourself. Another service the page calls as it is made (an email, say) is called.
 
-In an app builder's preview, a demo login is used only on a Vite app whose server draws no pages, and anyone with the preview link can see the pictures it takes.
+In an app builder's preview, a demo login is used on a Vite app whose server draws no pages and on TanStack Start, your app's server is told nothing of it, and anyone with the preview link can see the pictures it takes.
 
 Where your dev server can't answer, the button is **Make a demo login**: it runs a private copy of your app for a minute or so, with made-up settings and without your `.env` files, then deletes it. Where only some pages need that, the garden shows the others at once and offers **Open those pages too**. A page that needs a real record of that person's still needs **Sign in**. `VIBEGARDEN_SKETCH=0` turns demo logins off.
 
