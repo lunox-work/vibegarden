@@ -4,6 +4,8 @@ What changed in each release of the [`vibegarden`](https://www.npmjs.com/package
 
 ## Unreleased
 
+- A past day clicked while the garden was already fetching it ahead now gets its pictures first, like any other day picked.
+- A migration with nothing to do (`SELECT 1`) no longer says a statement was not read.
 - A change to the code behind the pages is always in Changes: an API route, a server action, the check before pages open, an edge function, a scheduled job, a redirect or a new setting has a line of its own with its code before and after, on the pages that use it. Before, one that no page looked different for was left out.
 - Migrations written for SQLite (Drizzle, Prisma) are read, and are on the pages that use their tables; triggers, grants, renames, allowed values and changed rows have words. A statement that can't be read no longer hides the rest of its file.
 - A list that was still loading is no longer named as a change: what a page asks for as its code starts is waited for before it is compared.
