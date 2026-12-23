@@ -38,6 +38,7 @@ One run on the real app (143 changes counted), from zero, then the dev server an
 
 - A change whose version couldn't be opened, but might on another try, was taken for one that looks the same, and its neighbours were tried in its place.
 - Building an old version of a large app ahead printed "Possible EventTarget memory leak" once for each request past 1,500. It was no leak; each request now has a signal of its own.
+- Started from a monorepo's root, no change named a page: git names files from the root, the scan from the app's folder. With only changes that touch a page picked, **Changes** was empty there. The app suite's monorepo found it.
 
 ## Not done
 

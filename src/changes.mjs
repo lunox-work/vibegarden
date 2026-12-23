@@ -412,8 +412,11 @@ export async function buildChanges({ app, scan, dir, limit = MAX_STEPS }) {
   }
 
   // Pages and parts, with today's scan
-  const rules = await rulesOf(scan);
-  const meaning = (paths) => (rules ? whatChanged(paths, rules) : { pages: [], shared: [], parts: [], pagesBehind: [], byPage: {} });
+  // A repository's app below its root (a monorepo): git names a file from the
+  // root, a page's own files are named from the app's folder
+  const rules = await rulesOf(scan), below = scan?.app ? `${scan.app}/` : "";
+  const inApp = (path) => (path.startsWith(below) ? path.slice(below.length) : path);
+  const meaning = (paths) => (rules ? whatChanged([...paths].map(inApp), rules) : { pages: [], shared: [], parts: [], pagesBehind: [], byPage: {} });
 
   // A turn's recipe: a base step holding what it started from, directly or
   // through an earlier turn of its session, and the overlays on each side.
