@@ -54,8 +54,10 @@ const timeBuilding = new Set(), timeBroken = new Map(), timeReady = new Set();
 // A version with something seen in it: a tree of pages no browser has opened is never drawn
 const timeSeen = (g) => !g.whyNot && (g.nodes ?? []).some((n) => Object.values(n.views ?? {}).some((v) => v?.status === "observed"));
 const TIME_NOT_BUILT = "This version couldn’t be built.";
+// One picked that can't be shown: the reel goes back to the version on screen, and says why
 function timeCannot(id, why, ms) {
   timeBroken.set(id, why);
+  if (timeWant === id) [timeWant, timeNote] = [null, { id, why }];
   markTime();
   setTimeout(() => { timeBroken.delete(id); markTime(); }, ms);
 }
@@ -64,7 +66,8 @@ async function timeTo({ id, commit, when }) {
   timeWant = id;
   // The latest change, as the app stands now: that is Live
   if (id === timeStops.at(-1)?.id) { timeLive(); return; }
-  if (timeView?.id === id || timeBuilding.has(id) || timeBroken.has(id)) return;
+  if (timeBroken.has(id)) { [timeWant, timeNote] = [null, { id, why: timeBroken.get(id) }]; markTime(); return; }
+  if (timeView?.id === id || timeBuilding.has(id)) return;
   if (!commit) { timeCannot(id, TIME_NOT_BUILT, 90_000); return; }
   const turn = ++timeTurn;
   let past = await pastGraph(commit, true);
@@ -137,7 +140,7 @@ function timeLive() {
 }
 // The reel under the tree: the stops, oldest first, the newest being Live. It says the same as
 // their rows in Changes
-let timeWant = null, timeGo = 0;
+let timeWant = null, timeGo = 0, timeNote = null;
 function timeStopAt() {
   const i = timeStops.findIndex((stop) => stop.id === (timeWant ?? timeView?.id));
   if (i >= 0 || !timeView) return i < 0 ? timeStops.length - 1 : i;
@@ -155,7 +158,7 @@ function drawTimeSlider() {
     if (mode === "tree" && !userMovedCamera) flyTo(treeView);
   }
   const i = timeStopAt(), stop = timeStops[i], id = stop?.id, live = i === timeStops.length - 1;
-  const building = !live && timeBuilding.has(id), broken = !live && timeView?.id !== id && timeBroken.get(id);
+  const building = !live && timeBuilding.has(id), missed = timeNote && timeStops.find((one) => one.id === timeNote.id), broken = missed && `${timeDayText(missed.when)}: ${timeNote.why}`;
   const ready = !live && timeReady.has(id) && !building && !timeAsking;
   // Loading: from the pick until the tree has finished moving into that version, said the same by
   // the node, its row in Changes and the line beside its card
@@ -251,6 +254,7 @@ function timePick(i, { atOnce = false, row = true } = {}) {
   clearTimeout(timeGo);
   timeDue = null;
   timeWant = stop.id;
+  timeNote = null;
   if (row) showStopRow(stop.id);
   const ask = ++timeAsk;
   // Back on the one the tree is already at: nothing to go to
@@ -271,7 +275,7 @@ function timePick(i, { atOnce = false, row = true } = {}) {
 // The other versions are fetched ahead where the garden has them, so a click on one is at once. Asking never starts one being built: the garden has its own order (src/host/stops.mjs)
 let timeAhead = 0, timeNear = null;
 function timeFetchNear() {
-  const i = timeStopAt(), near = timeStops.slice(0, -1).filter((stop, k) => k !== i && stop.commit && stopOf(stop)?.state === "ready" && !timeKept.has(stop.commit));
+  const i = timeStopAt(), near = timeStops.slice(0, -1).filter((stop, k) => k !== i && stop.commit && stopOf(stop)?.state === "ready" && !stopOf(stop).why && !timeKept.has(stop.commit));
   const key = near.map((stop) => stop.id).join();
   if (key === timeNear) return;
   timeNear = key;
@@ -311,8 +315,11 @@ function timeSettleDown() {
   requestAnimationFrame(look);
 }
 const timeStep = (by) => {
-  const next = Math.min(timeStops.length - 1, Math.max(0, timeStopAt() + by));
-  if (next !== timeStopAt()) timePick(next);
+  const at = timeStopAt(), held = (i) => Math.min(timeStops.length - 1, Math.max(0, i)), step = Math.sign(by);
+  // Past one that couldn't be built, where there is another beyond it
+  let next = held(at + by);
+  while (timeBroken.has(timeStops[next]?.id) && timeStops[next + step]) next += step;
+  if (next !== at) timePick(next);
 };
 function changesScroller() { return $("changesList").parentElement; }
 // The row of a stop picked on the reel, in view. The list's own scroll moves nothing but the list

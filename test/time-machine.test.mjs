@@ -163,8 +163,9 @@ test("a row clicked puts the tree at that change and opens its card, live news w
   old.edges = old.edges.filter((e) => ![e.from, e.to].some((id) => String(id).includes(gone)));
   // One node a page, as a garden sends it
   pageNodes(old);
+  // One fetched ahead isn't whole yet, so a click asks, however slow the machine
   const wanted = [];
-  const { p, errors, paths, row, mark, at } = await viewer(t, { timeUrl: TIME }, (commit, asked) => { if (asked.has("want")) wanted.push(commit); return { ...old, past: commit, taking: false }; });
+  const { p, errors, paths, row, mark, at } = await viewer(t, { timeUrl: TIME }, (commit, asked) => { if (asked.has("want")) wanted.push(commit); return { ...old, past: commit, taking: !asked.has("want") }; });
   assert.ok((await paths()).includes(gone));
   assert.equal(await p.locator("#timeSlider").isVisible(), true, "the reel stands under the tree");
   assert.equal(await p.locator("#timeRange").getAttribute("aria-valuemax"), "2", "the same three as the list");
@@ -204,7 +205,9 @@ test("a change whose version can't be built says why on its card, and the tree s
   await row(2).locator(".change-head").click();
   await row(2).locator(".change-why").waitFor({ timeout: 15000 });
   assert.equal(await row(2).locator(".change-why").innerText(), why);
-  assert.equal(await p.locator("#timeSaid").innerText(), why);
+  assert.match(await p.locator("#timeSaid").innerText(), new RegExp(`^\\w+ \\d+: ${why}$`), "with its day, since the reel stays at the version on screen");
+  assert.equal(await p.locator("#changesList .at-time .change-head").count(), 1);
+  assert.equal(await row(2).evaluate((li) => li.classList.contains("at-time")), false);
   assert.equal(await row(2).locator(".change-head").getAttribute("aria-expanded"), "true", "its card opens all the same");
   assert.equal(await p.locator(".app").getAttribute("data-past"), null);
   assert.deepEqual(errors, []);

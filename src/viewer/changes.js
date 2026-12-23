@@ -435,7 +435,7 @@ setInterval(() => { if (changesDay && changesDay !== dayOf(Date.now())) { render
 // and for ms it isn't taken back while it scrolls away
 function keepFoot(list) {
   const scroller = list.parentElement;
-  let at = true, top = null, away = 0;
+  let at = true, top = null, away = 0, last = 0;
   const put = () => { scroller.scrollTop = scroller.scrollHeight; top = scroller.scrollTop; };
   const to = ({ again = false } = {}) => {
     if (again) at = true;
@@ -446,9 +446,13 @@ function keepFoot(list) {
   // A scroll where the list was put (the panel changing size) is not the
   // person's: only one that moves it says where they are
   scroller.addEventListener("scroll", () => {
-    // On its way elsewhere (leave), its first steps are still at the foot
-    if (scroller.scrollTop === top || performance.now() < away) return;
-    at = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 24;
+    const down = scroller.scrollTop > last;
+    last = scroller.scrollTop;
+    if (last === top || performance.now() < away) return;
+    // On its way up from the foot (leave), its first steps are still there,
+    // however late a busy page takes them: only a way down leads back to it
+    if (scroller.scrollHeight - last - scroller.clientHeight >= 24) at = false;
+    else if (down) at = true;
   }, { passive: true });
   // The panel grows into place as it opens, and the list as its words
   // settle in their font: the foot follows both

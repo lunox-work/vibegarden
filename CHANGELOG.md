@@ -4,8 +4,13 @@ What changed in each release of the [`vibegarden`](https://www.npmjs.com/package
 
 ## Unreleased
 
-- **Changes** has five changes: the latest, the first and three between. Click one to see the app as that change left it, or a page of it for its before and after. On a new install the tree and the latest change are made ready side by side, then the other four one after another, and nothing else until you open it. A page's own list still has every change to it. A scroll over the tree zooms again and never changes the day; the line under the tree has every date in view, to click. The list no longer reads back through older changes, and its days are no longer buttons.
+- **Changes** has five changes: the latest, the first and three between. Click one to see the app as that change left it, or a page of it for its before and after. On a new install the tree and the latest change are made ready side by side, then the other four one after another, and nothing else until you open it: a page's own list still has every change to it, each compared when you click it. A change that shows nothing gives its place to one close by, whose code changed most of what a page shows. A scroll over the tree zooms again and never changes the day; the line under the tree has every date in view, to click. The list no longer reads back through older changes, and its days are no longer buttons.
 - The first before and after comes sooner, most of all on a busy computer: a page is compared as soon as both its sides are in, only the packages it needs are installed first, and a browser tab is ready for each page opened at once.
+- An old version of an app that uses Tabler's icons opens in a fraction of the time: each of its pages asked for thousands of icon files.
+- An old version whose `pnpm-lock.yaml` today's pnpm no longer reads is opened with packages installed from its `package.json`, in place of saying it can't be built.
+- A table in a before and after keeps its column widths and the space between its cells, where a column could fall to nothing and its text lie over the next. Kept pages are made again once.
+- A page that couldn't be opened yet in a change keeps its button, in place of "No visible changes", and a date whose version can't be built says so and stays where it was.
+- The garden stops the old versions it ran five minutes after their last use, in place of thirty.
 - In a monorepo, a garden started from the repository's root names the pages each change touched. Before, it named none.
 
 ## 0.6.11 (2026-12-23)

@@ -438,13 +438,13 @@ test("a real garden's changes reach the page off the graph, and no index of the 
 // A visual history that only notes what it is asked, and the options the
 // host made it with
 function notedVisual() {
-  const noted = { options: null, asked: [], planned: [], widened: [], warmed: [], byHand: 0, closed: 0, ending: null };
+  const noted = { options: null, asked: [], planned: [], warmed: [], byHand: 0, closed: 0, ending: null };
   const make = (options) => {
     noted.options = options;
     return {
       token: "t0ken", state: null, comparisons: { going: false, pages: {}, why: {}, words: {}, rules: {} },
       prefetch: (wanted) => { noted.asked.push(wanted); return noted.ending ?? Promise.resolve(); },
-      plan: (ids) => { noted.planned.push(ids); }, widen: (ids) => { noted.widened.push(ids); }, onlyAsOpened: () => { noted.byHand++; },
+      plan: (ids) => { noted.planned.push(ids); }, onlyAsOpened: () => { noted.byHand++; },
       warmUp: (ids) => { noted.warmed.push(ids); },
       signedIn: async () => {}, clearWith: (clear) => clear(), compare: async () => ({ status: 404, body: {} }),
       close: async () => { noted.closed++; },
@@ -483,7 +483,7 @@ test("before and after beforehand: the newest change as soon as there is a tree,
   garden.tell();
   await tick();
   assert.equal(noted.asked.length, 1);
-  assert.deepEqual(Object.keys(noted.asked[0]).sort(), ["changes", "early", "full", "graph", "ids", "role", "roles", "whole"]);
+  assert.deepEqual(Object.keys(noted.asked[0]).sort(), ["changes", "early", "full", "graph", "ids", "role", "roles"]);
   assert.equal(noted.asked[0].graph, graph);
   assert.deepEqual(noted.asked[0].roles, graph.roles.map((r) => r.name), "every journey, Visitor's first");
   assert.deepEqual(noted.options.copiesAhead(), [], "a copy of the app beforehand only for a user the person asked one for");
@@ -523,7 +523,7 @@ test("before and after beforehand: the newest change as soon as there is a tree,
   assert.equal(noted.closed, 1);
 });
 
-test("the changes the list waits on: the ones it shows are planned before anything is compared, and a page's own history joins them, newest first", async (t) => {
+test("the changes the list waits on: the ones it shows are planned before anything is compared, and a page's own history adds none", async (t) => {
   const root = await folder(t, APP), { noted, make } = notedVisual();
   const garden = readingGarden({
     firstLeafed: false, leafed: false, lanesPending: true, changes: { key: "k1", list: [], more: false, reading: false, failed: null },
@@ -538,9 +538,8 @@ test("the changes the list waits on: the ones it shows are planned before anythi
   garden.grow(grown());
   await tick();
   assert.deepEqual(noted.planned.at(-1), ["commit:b", "commit:a"], "on their way");
-  assert.deepEqual(noted.widened, []);
   await get(`${base}/vibegarden/history?path=/pricing`);
-  assert.deepEqual(noted.widened.at(-1), ["commit:b", "commit:a", "commit:old"]);
+  assert.deepEqual(noted.planned.at(-1), ["commit:b", "commit:a"], "those are compared as they are opened");
   // A garden that takes no pictures: every page is compared as it is opened,
   // and copies of the app are started for the changes shown
   assert.equal(noted.byHand, 0);

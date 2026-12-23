@@ -40,7 +40,7 @@ import { promisify } from "node:util";
 import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { scanRepository } from "./scan.mjs";
 import { buildGraph, routeResolver } from "./graph.mjs";
-import { withChangeCopy, withChangeTree } from "./change-copy.mjs";
+import { NOT_WARM, withChangeCopy, withChangeTree } from "./change-copy.mjs";
 import { createPackages } from "./change-packages.mjs";
 import { areaOf, journeyOrder, roleUser } from "./journeys.mjs";
 import { SIGNIN_PAGE } from "./signin-words.mjs";
@@ -978,14 +978,15 @@ export function createGarden({
   }
   // The pictures of a version: { entries, done, why, run }, taken when its turn comes. level: 2 for
   // the day a person is on now, 1 for another asked for, 0 for one made ahead
-  function pastPictures(commit, found, level = 0) {
+  // serve: the app at a version from a copy already running (visual-history.mjs)
+  function pastPictures(commit, found, level = 0, serve = null) {
     const had = pastShots.get(commit);
     if (had) {
       // The day looked at now goes first, as often as it is said; any other keeps the place it has
       if (level > (had.level ?? 2) || level === 2) { had.level = level; had.asked = ++pastAsks; }
       return had;
     }
-    const job = { commit, found, level, asked: ++pastAsks, entries: new Map(), done: false, why: null, signal: pastStop.signal };
+    const job = { commit, found, level, serve, asked: ++pastAsks, entries: new Map(), done: false, why: null, signal: pastStop.signal };
     job.run = new Promise((done) => { job.ended = done; });
     pastShots.set(commit, job);
     pastWaiting.push(job);
@@ -1030,7 +1031,8 @@ export function createGarden({
         log(`time machine: ${commit.slice(0, 7)}: ${job.entries.size} pictures from ${base.from.slice(0, 7)}, ${targets.length} to take`);
       }
       if (targets.length) {
-        await withChangeCopy({ repo, app, out, signal, quiet: true, lane: `time${lane}`, packages: pastPackages(), version: { rev: commit, near: true } }, async (url) => {
+        const version = { rev: commit, near: true }, apart = (run) => withChangeCopy({ repo, app, out, signal, quiet: true, lane: `time${lane}`, packages: pastPackages(), version }, run);
+        await (job.serve ? (run) => job.serve(version, signal, run).catch((error) => { if (error !== NOT_WARM) throw error; return apart(run); }) : apart)(async (url) => {
           // A page that timed out (an old version's first compile is slow) is tried once more
           let todo = targets;
           for (let attempt = 0; attempt < 2 && todo.length && !signal.aborted; attempt++) {
@@ -1145,7 +1147,7 @@ export function createGarden({
   }
   // before: the commit's own parent. stored: only a version already whole, never the start of one.
   // want: the day a person is on now, whose pictures go before any other's
-  async function treeAt(commit, { before = false, stored = false, want = false } = {}) {
+  async function treeAt(commit, { before = false, stored = false, want = false, serve = null } = {}) {
     if (!isCommit(commit)) return null;
     if (before) {
       commit = await run("git", ["-C", repo, "rev-parse", `${commit}^`]).then(({ stdout }) => stdout.trim(), () => null);
@@ -1161,7 +1163,7 @@ export function createGarden({
     if (stored && !(await readVersion(commit))) return null;
     const found = await pastScan(commit);
     if (!found) return null;
-    const job = pastPictures(commit, found, want ? 2 : 1);
+    const job = pastPictures(commit, found, want ? 2 : 1, serve);
     const graph = buildGraph({ repoName: name, scan: found, configRoles: journeys });
     if (job.entries.size) applyPictures(graph, job.entries);
     return { ...graph, past: commit, taking: !job.done, ...(job.why ? { whyNot: job.why } : {}) };
@@ -1169,8 +1171,8 @@ export function createGarden({
   // A version made ready before anybody asks (src/host/stops.mjs): its routes and its pictures.
   // want: a person asked for it meanwhile. Settles once it is, with why where it couldn't be
   let pastSwept = false;
-  async function versionAhead(commit, { want = false } = {}) {
-    const past = await treeAt(commit, { want });
+  async function versionAhead(commit, { want = false, serve = null } = {}) {
+    const past = await treeAt(commit, { want, serve });
     if (!past) return "This version couldn’t be read.";
     const job = pastShots.get(commit);
     await job?.run;

@@ -217,6 +217,23 @@ test("two frozen pages that differ in names alone are drawn alike, and anything 
   ]) assert.ok(!alike(a, b), what);
 });
 
+test("a table column as wide as a percentage says keeps its width though its max-width is less, and still cuts its text short", async (t) => {
+  const page = `<!doctype html><html><head><style>table{width:900px;border-spacing:0}td{padding:0}.wide{width:66.6667%;max-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}</style></head><body><h1>Tasks</h1>
+<table><tr><td>One</td><td class="wide">${"A long title of a task ".repeat(20)}</td><td>Done</td></tr></table></body></html>`;
+  const server = createServer((_, res) => { res.writeHead(200, { "content-type": "text/html" }); res.end(page); }).listen(0, "127.0.0.1");
+  await new Promise((done) => server.once("listening", done));
+  const browser = await launchBrowser({ installs: false });
+  t.after(async () => { await browser.close(); server.close(); });
+  const url = new URL(`http://127.0.0.1:${server.address().port}/`);
+  const side = await capture(browser, versionAt(url, "/nowhere"), { address: "/", at: "2026-01-01T00:00:00Z", role: "guest", journeys: [] });
+  const tab = await browser.newPage({ viewport: { width: 1280, height: 800 } }), widths = () => tab.evaluate(() => [...document.querySelectorAll("td")].map((e) => Math.round(e.getBoundingClientRect().width)));
+  await tab.goto(url.href);
+  const live = await widths();
+  assert.equal(live[1], 600);
+  await tab.setContent(side.html);
+  assert.deepEqual(await widths(), live);
+});
+
 test("what most of a page's elements share is said once, and each is drawn as it was", async (t) => {
   const page = `<!doctype html><html><head><style>.b::before{content:"•";color:red}.a::after{content:"!";color:blue}p{margin:3px 7px}.r{direction:rtl;padding-left:9px}</style></head><body>
 ${'<p class="b">many</p>'.repeat(6)}<p class="a">after alone</p><p class="r b">the other way</p><section dir="rtl"><p>inside</p></section></body></html>`;

@@ -541,12 +541,10 @@ export function createHost({
   };
 
   // One page's history (page-history.mjs), asked for when the page is opened
-  // Its changes join those compared beforehand, newest first, so the page's
-  // History lists those with something to show (src/viewer/ready.js)
+  // Its changes are compared as they are opened, never beforehand: a page may have dozens
   const historyBody = async (url) => {
     const page = await garden.pageHistories.page(url.searchParams.get("path") ?? "");
     const ids = (page?.changes ?? []).map((c) => c.id).filter(Boolean);
-    if (ids.length) visual?.widen?.([...ids].reverse());
     for (const one of ids) pageChanges.add(one);
     return JSON.stringify(page);
   };

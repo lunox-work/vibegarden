@@ -7,9 +7,10 @@ export const STOPS = 5;
 // The stops between are picked again once the history has grown by this much:
 // until then a new change moves the newest alone
 const GROWN = 1.25;
-// A stop that looks the same before and after gives its place to a neighbour,
-// so many of them looked at
-const TRIES = 3;
+// A stop that looks the same before and after gives its place to a neighbour
+// no further off than this, so many of them looked at: the newest's are the
+// next newest, any other's those whose code changed most of what is drawn
+const NEAR = 6, TRIES = { newest: 3, other: 2 };
 
 // Files nothing on a page is drawn from: tests, docs at the root or under
 // docs/, the settings of lint, formatting, CI and the editor. A change of
@@ -32,11 +33,12 @@ export const counts = (entry) => [entry?.pages, entry?.pagesBehind, entry?.logic
 export const placesOf = (n) => (n <= STOPS ? Array.from({ length: n }, (_, i) => i) : Array.from({ length: STOPS }, (_, i) => Math.round((i * (n - 1)) / (STOPS - 1))));
 
 // changes: the history, newest first. held: what was picked last ({ of, base }).
-// alike: the ids that turned out to look the same before and after.
-// Gives { of, base, ids }: how many changes the picks were made among, the
-// picks, and the stops, a neighbour in the place of a pick that looks the
-// same. All newest first
-export function pickStops(changes, { held = null, alike = new Set() } = {}) {
+// alike: the ids that turned out to look the same before and after. weight(id):
+// how much of what is drawn a change's code changed, where it is known.
+// Gives { of, base, ids, near }: how many changes the picks were made among, the
+// picks, the stops, a neighbour in the place of a pick that looks the
+// same, and the neighbours whose weight says which. All newest first
+export function pickStops(changes, { held = null, alike = new Set(), weight = () => 0 } = {}) {
   const list = (changes ?? []).filter(counts), n = list.length, at = new Map(list.map((c, i) => [c.id, i]));
   let places = placesOf(n), of = n;
   if (held?.base?.length === STOPS && n < GROWN * held.of) {
@@ -44,16 +46,25 @@ export function pickStops(changes, { held = null, alike = new Set() } = {}) {
     const kept = held.base.slice(1).map((id) => at.get(id) ?? -1);
     if (kept.every((place, i) => place > (i ? kept[i - 1] : 0))) [places, of] = [[0, ...kept], held.of];
   }
-  const ids = places.map((place, i) => {
+  const near = [], ids = places.map((place, i) => {
     if (!alike.has(list[place].id)) return list[place].id;
     // The older first; before the first change there is none
     const last = i === places.length - 1 && i > 0, newer = i ? places[i - 1] : -1, older = i < places.length - 1 ? places[i + 1] : n;
-    const steps = !i ? [1, 2, 3] : last ? [-1, -2, -3] : [1, -1, 2, -2, 3, -3];
-    const near = steps.map((step) => place + step).filter((p) => p > newer && p < older && p < n).slice(0, TRIES).map((p) => list[p].id);
-    return near.find((id) => !alike.has(id)) ?? list[place].id;
+    const far = Array.from({ length: i ? NEAR : TRIES.newest }, (_, k) => k + 1), steps = !i ? far : last ? far.map((k) => -k) : far.flatMap((k) => [k, -k]);
+    const beside = steps.map((step) => place + step).filter((p) => p > newer && p < older && p < n).map((p) => list[p]);
+    if (i) {
+      near.push(...beside.map((c) => c.id));
+      beside.sort((a, b) => repacks(a) - repacks(b) || weight(b.id) - weight(a.id));
+    }
+    return beside.slice(0, i ? TRIES.other : TRIES.newest).find((c) => !alike.has(c.id))?.id ?? list[place].id;
   });
-  return { of, base: places.map((place) => list[place].id), ids: [...new Set(ids)] };
+  return { of, base: places.map((place) => list[place].id), ids: [...new Set(ids)], near };
 }
+
+// One that changed which packages the app has: two sets of them to install, where
+// a neighbour that didn't runs on those its place has
+const PACKAGES = /(^|\/)(package\.json|npm-shrinkwrap\.json|package-lock\.json|pnpm-lock\.yaml|yarn\.lock|bun\.lockb?)$/;
+const repacks = (entry) => !!entry.files?.some((f) => PACKAGES.test(f.path));
 
 // The commit whose app a stop shows: a commit's own, the last one a prompt's
 // work landed in, else the newest made by the time it was typed

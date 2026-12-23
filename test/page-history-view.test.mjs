@@ -112,7 +112,7 @@ test("an open page's changes are Changes filtered to it: the same list in the sa
   assert.deepEqual(errors, []);
 });
 
-test("on a page's history a change is a button; one the host still means to look at is grey, and one with nothing to show is left out", async (t) => {
+test("on a page's history a change is a button; one the host still means to look at is grey, one it hasn't looked at is compared as it is opened, and one with nothing to show is left out", async (t) => {
   // The second is a commit inside a merge: on this page's history alone
   const sample = withChanges(sampleGraph()), graph = { ...sample, changes: [...sample.changes, ...CHANGES.filter((c, i) => i !== 1)] };
   const at = (states, planned = []) => ({ going: true, pages: Object.fromEntries(Object.entries(states).map(([i, state]) => [CHANGES[i].id, Object.fromEntries(graph.roles.map((r) => [r.name, { "/pricing": state }]))])), words: {}, rules: {}, planned: planned.map((i) => CHANGES[i].id) });

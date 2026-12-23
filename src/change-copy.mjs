@@ -16,6 +16,7 @@ import { STARTS_WITHIN_MS, packageManager, pinnedManager, throughNpx } from "./i
 import { keptProcess } from "./kept-process.mjs";
 import { runQuietly, wontStart } from "./optional.mjs";
 import { placeAll } from "./place-packages.mjs";
+import { lazyLists } from "./change-vite.mjs";
 import { LOCKFILES } from "./suite-paths.mjs";
 import { alive, exists, freePort, nodeBinary } from "./util.mjs";
 import { NO_ROW } from "./work-log.mjs";
@@ -486,7 +487,7 @@ const IMPORTED = /\.(?:json|mdx?)$/;
 // server is started again: no page is opened while it may serve the version
 // before
 const SEEN_MS = 8000, SEEN_AGAIN_MS = 1000;
-const WARM_IDLE_MS = 30 * 60_000;
+const WARM_IDLE_MS = 5 * 60_000;
 // "vite", or "vite" with flags of its own and nothing after them
 const VITE_ALONE = /^\s*vite((?:\s+--?[\w-]+(?:=[\w.-]+)?)*)\s*$/;
 // The files a version's packages are installed from (BESIDE in change-packages)
@@ -632,7 +633,7 @@ export function createWarmCopies({ repo, app = null, out, packages = null, lanes
     const own = VITE_ALONE.exec(pkg.scripts?.dev ?? "");
     const bin = own && !pkg.scripts?.predev ? await realpath(join(lane.dir, "node_modules", "vite", "bin", "vite.js")).catch(() => null) : null;
     const [command, ...args] = bin
-      ? [nodeBinary(), bin, ...own[1].split(/\s+/).filter(Boolean), "--host", "127.0.0.1", "--port", String(port), "--strictPort"]
+      ? [nodeBinary(), bin, ...own[1].split(/\s+/).filter(Boolean), ...await lazyLists(lane.dir, lane.scratch, own[1]), "--host", "127.0.0.1", "--port", String(port), "--strictPort"]
       : [...(through ?? [manager]), ...devArgs(manager, "vite", "127.0.0.1", port, more)];
     lane.server = keptProcess(command, args, {
       cwd: lane.dir, quiet, heard: true, env: { ...terminalEnv(process.env), BROWSER: "none", PORT: String(port), VIBEGARDEN_HISTORICAL: "1", ...asPlaced(manager) },

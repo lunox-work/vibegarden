@@ -35,16 +35,27 @@ test("a new change moves the newest alone, until the history has grown by a quar
   assert.equal(new Set(pickStops(history(31), { held: first }).ids).size, 5);
 });
 
-test("one that looks the same gives its place to a neighbour, the older first, three at most and never past the next stop", () => {
+test("one that looks the same gives its place to a neighbour, the older first, two at most (three for the newest) and never past the next stop", () => {
   const list = history(41), pick = (...alike) => pickStops(list, { alike: new Set(alike.map((i) => `#${i}`)) });
   assert.deepEqual(numbers(pick(31)), [41, 30, 21, 11, 1]);
   assert.deepEqual(numbers(pick(31, 30)), [41, 32, 21, 11, 1]);
-  assert.deepEqual(numbers(pick(31, 30, 32, 29)), [41, 31, 21, 11, 1], "after three, the first pick stays");
+  assert.deepEqual(numbers(pick(31, 30, 32)), [41, 31, 21, 11, 1], "after two, the first pick stays");
+  assert.deepEqual([numbers(pick(41, 40, 39)), numbers(pick(41, 40, 39, 38))], [[38, 31, 21, 11, 1], [41, 31, 21, 11, 1]], "after three, the newest");
   assert.deepEqual(numbers(pick(41, 1)), [40, 31, 21, 11, 2], "the newest gives way to an older one, the first to a newer");
   assert.deepEqual(numbers(pickStops(history(5), { alike: new Set(["#3"]) })), [5, 4, 3, 2, 1], "no neighbour to take it");
   // The picks themselves are what is held, not who stands in for them
   const swapped = pick(31);
   assert.deepEqual(numbers(pickStops(history(42), { held: swapped })), [42, 31, 21, 11, 1]);
+});
+
+test("the neighbour whose code changed most of what is drawn goes first, one that changed the packages last, and the newest's is the next newest whatever it changed", () => {
+  const drawn = { "#29": 4, "#33": 80, "#36": 200, "#25": 300, "#24": 900, "#40": 1, "#39": 500 }, list = history(41);
+  const pick = (alike, changes = list) => pickStops(changes, { alike: new Set(alike.map((i) => `#${i}`)), weight: (id) => drawn[id] ?? 0 });
+  assert.deepEqual(numbers(pick([31])), [41, 25, 21, 11, 1], "of the six on each side");
+  assert.deepEqual(numbers(pick([31, 25])), [41, 36, 21, 11, 1]);
+  assert.deepEqual(numbers(pick([41])), [40, 31, 21, 11, 1]);
+  assert.deepEqual(numbers(pick([31], list.map((c) => (c.id === "#25" ? change(25, { files: [{ path: "web/package.json" }, { path: "src/App.tsx" }] }) : c)))), [41, 36, 21, 11, 1], "two sets of packages to install");
+  assert.deepEqual([pick([]).near, pick([41]).near, pick([31]).near.length], [[], [], 12], "read only where a pick gave way");
 });
 
 test("the commit a stop shows: its own, the last a prompt landed in, else the newest by then", () => {

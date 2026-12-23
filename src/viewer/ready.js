@@ -96,6 +96,8 @@ function comparedState(c, who, path) {
   if (wholeWhy(c)) return "none";
   const at = compared.pages[c.id]?.[who]?.[path];
   if (at) return at === "none" || ALIKE.includes(at) ? at : "open";
+  // Its version couldn't be built: nobody saw the page
+  if (stopOf(c)?.why) return "none";
   if (compared.later?.[c.id]?.[who]?.includes(path)) return "open";
   if (compared.planned?.includes(c.id)) return "coming";
   return compared.asOpened ? "open" : "unseen";
@@ -126,6 +128,8 @@ function noneWhy(c, path) {
 function storyState(c) {
   const target = replay?.target;
   if (!LIVE?.visual || !compared || !target) return "open";
+  // One the host hasn't looked at is compared as it is opened
+  if (!compared.pages[c.id] && !compared.prefetch?.[c.id] && !compared.planned?.includes(c.id) && !wholeWhy(c)) return "open";
   const state = comparedState(c, visitorFor(target.role, target.path), target.path);
   return state === "open" || state === "coming" ? state : null;
 }

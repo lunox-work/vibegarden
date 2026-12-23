@@ -21,7 +21,7 @@ Each is a prompt you typed to Claude Code, or a commit no prompt made (one built
 - **Click a change** and the tree becomes the app as that change left it ([below](#the-app-at-a-change)). Its card opens too: its commit, its files and the code behind that changed.
 - **Click a page** to see it before and after, with what changed outlined. A page that looks the same is left off the card, and one whose versions can’t be opened here is named without a button, with the reason in the open card.
 - **One still on its way says Building.** Click it and it goes next.
-- **They hold still.** A new change takes the last row at once. The three between are picked again only once the history has grown by a quarter. Changes to tests, docs or tooling alone are never picked, and one that turns out to look the same before and after gives its place to the one beside it; your own prompts keep theirs.
+- **They hold still.** A new change takes the last row at once. The three between are picked again only once the history has grown by a quarter. Changes to tests, docs or tooling alone are never picked, and one that turns out to look the same before and after gives its place to a change close by, the one whose code changed most of what a page shows; your own prompts keep theirs.
 
 The changes in between are on the pages they changed: open a page for every one of its own. A box at the foot takes your next prompt; sending it from the garden is coming soon.
 
@@ -54,7 +54,7 @@ Click a change in **Changes**, or its date on the line under the tree, and the g
 
 The local garden opens each changed page at both revisions, works out where they differ and keeps the result, so a comparison opens at once.
 
-- **The latest first, beside the tree.** The latest change is compared in every journey while the garden takes the tree's pictures. Once both are done it makes the other four ready, 2, 3, 4 and then 5, each one's tree and its before and after side by side. Nothing else is compared until you open it, and all of a page's changes are when you open that page.
+- **The latest first, beside the tree.** The latest change is compared in every journey while the garden takes the tree's pictures. Once both are done it makes the other four ready, 2, 3, 4 and then 5, each one's before and after and then its tree. Nothing else is compared until you open it: a page's own older changes are too when you click them.
 - **Kept.** What was made is used again when the garden restarts, and a new change is the only one it makes ready.
 - **The likeliest page first.** A change’s rules are read before its pages are compared, and its pages are taken with the likeliest to show something first.
 - **By version.** It opens each revision it needs once, with every page any change wants of it, in a copy of the app that stays running.

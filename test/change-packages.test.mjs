@@ -35,6 +35,7 @@ function manager(how) {
       if (now === "ok") { await mkdir(join(cwd, "node_modules", "left"), { recursive: true }); return { code: 0 }; }
       if (now === "empty") return { code: 0 };
       if (now === "unlike") child.stderr.emit("data", "npm error code EUSAGE\n");
+      if (now === "old") child.stderr.emit("data", " ERR_PNPM_LOCKFILE_BREAKING_CHANGE  Lockfile /x/pnpm-lock.yaml not compatible with current pnpm\n");
       if (now === "404") child.stderr.emit("data", "npm error code E404\nnpm error 404 Not Found - GET https://sam:secret@registry.example/left\n\nnpm error A complete log of this run can be found in: /logs/2026-debug-0.log\n");
       return { code: 1 };
     })();
@@ -183,6 +184,12 @@ test("a lockfile out of step with its package.json: installed from package.json 
   assert.equal(whole.loose, false);
   assert.deepEqual(second.args.map((a) => a[0]), ["ci"]);
   await whole.release();
+
+  // One written by a manager too old for the one here to read
+  const old = manager((args) => (args.includes("ci") ? "old" : "ok")), aged = await tempFolder(t, "packages-old", app("{\"lockfileVersion\":1}"));
+  const got = await ask(createPackages(out, old.options), aged);
+  assert.deepEqual([got.loose, old.args.map((a) => a[0])], [true, ["ci", "install"]]);
+  await got.release();
 
   // Where that install fails too, the installer's last words come with it
   const third = manager((args) => (args.includes("ci") ? "unlike" : "404")), broken = await tempFolder(t, "packages-broken", app("{\"lockfileVersion\":2}"));

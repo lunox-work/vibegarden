@@ -148,11 +148,18 @@ function copyOf(partsOf) {
   const renumbered = (value) => value.replace(/:[rR][0-9a-zA-Z]+:|«[rR][0-9a-zA-Z]+»|\b_[rR]_[0-9a-zA-Z]+_/g, (id) => made.get(id) ?? made.set(id, `:r${made.size.toString(36)}:`).get(id));
   const skip = "script,style,link,meta,base,iframe,object,embed,template,noscript";
   // The names of a style's properties are the same for every element but for
-  // the page's own (--name), and listing them takes longer than reading them
-  const names = [...getComputedStyle(document.documentElement)].filter((key) => !key.startsWith("-webkit-") && !key.startsWith("--") && !key.startsWith("animation") && !key.startsWith("transition"));
+  // the page's own (--name), and listing them takes longer than reading them.
+  // Chrome lists border-spacing by two names of its own alone (-webkit-)
+  const names = [...new Set([...getComputedStyle(document.documentElement), "border-spacing"])].filter((key) => !key.startsWith("-webkit-") && !key.startsWith("--") && !key.startsWith("animation") && !key.startsWith("transition"));
+  // A table cell as wide as a percentage says is wider than its max-width
+  // (max-w-0 w-2/3, a column that cuts its text short). Its width is read in
+  // pixels, which max-width would hold to: such a cell may be as wide as it is
+  const [isDisplay, isWidth, isMost, isMostInline] = ["display", "width", "max-width", "max-inline-size"].map((key) => names.indexOf(key));
   function styleOf(source, pseudo) {
     const style = getComputedStyle(source, pseudo);
-    return names.map((key) => { const value = style.getPropertyValue(key); return value.includes("url(") ? renumbered(value) : value; });
+    const values = names.map((key) => { const value = style.getPropertyValue(key); return value.includes("url(") ? renumbered(value) : value; });
+    if (values[isDisplay] === "table-cell" && parseFloat(values[isMost]) < parseFloat(values[isWidth])) for (const at of [isMost, isMostInline]) if (at >= 0) values[at] = values[isWidth];
+    return values;
   }
   const ruled = (over, selector, values) => { (drawnBy.get(over) ?? drawnBy.set(over, []).get(over)).push({ selector, values }); };
   // Nearly every value is the same on nearly every element: what most have is

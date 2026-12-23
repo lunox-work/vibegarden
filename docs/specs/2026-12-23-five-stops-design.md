@@ -2,6 +2,8 @@
 
 Status: built 23 December 2026, unreleased. Measured in [the run note](../runs/2026-12-23-five-stops.md).
 
+Since then: made faster the same day, after a run was timed step by step. Four things below read differently from what was first agreed: a stop's comparison goes before its tree, which is drawn beside the next stop's comparison; a neighbour is chosen by how much its code changed what is drawn; a change that shows only once somebody touches the page is passed over unopened; and a page's own older changes are compared when they are opened, not ahead.
+
 ## Why
 
 On a new install the garden works through a history nobody asked for: the newest 20 changes compared in every journey, back to 200 while few show something, then the trees and pictures of up to 60 days. The list down the left grows and shifts for minutes while that runs. A person wants to see two things at once, the app as it is and what was just done to it, and after that a sense of how it got here. Five changes give that.
@@ -36,8 +38,9 @@ A new module, `src/change-stops.mjs`, with no I/O: `pickStops(changes, { held, a
 
 - **What counts.** A change with a page (`pages` or `pagesBehind`), or to the code of a named [behaviour example](../guide/behaviour.md), which may be on no page's own list, and two versions to compare. Not one whose files draw nothing (`undrawn`), nor one that only reformats code (`formattingOnly`), which the garden already knows without a browser. The app's first commit counts: its pages are **New**.
 - **The middle is by place, not date.** Of `n` changes counted, newest at 0, the stops are at 0, (n-1)/4, (n-1)/2, 3(n-1)/4 and n-1, rounded. 41 changes give #41, #31, #21, #11 and #1.
-- **One that turns out to look the same** before and after in every journey, with no rule or behaviour changed, gives its place to its nearest neighbour not yet tried: the older one first, for First the newer. At most three tries a stop and never past the next stop, then the first pick stays and says it looks the same. One whose version couldn't be opened keeps its place and says why: nothing of it was seen, so nothing says it looks the same. A prompt always keeps its place, as the person's own words.
-- **They hold still.** The picks are kept in `<out>/stops.json` (`{ version: 1, of: n, base, alike }`: the picks, and those that turned out to look the same). A new change becomes row 1 at once and the old row 1 leaves. Rows 2 to 4 are picked again only when the history has grown by a quarter since (`n >= 1.25 * of`), when one of them is no longer in the history, or while there are fewer than five. So a commit builds one stop, not four.
+- **One that turns out to look the same** before and after in every journey, with no rule or behaviour changed, gives its place to a neighbour not yet tried, of the six on each side: the one whose code changed most of what is drawn (elements, classes, text) first, and one that changed the app's packages last, since two sets of them have to be installed. Where two are alike in that, the nearer goes first, and of those the older. The code only says which to open first, never that one shows nothing. Latest gives way to the next newest instead, whatever it changed. At most two tries a stop (three for Latest) and never past the next stop, then the first pick stays and says it looks the same. One whose version couldn't be opened keeps its place and says why: nothing of it was seen, so nothing says it looks the same. A prompt always keeps its place, as the person's own words.
+- **One whose code shows only once somebody touches the page** (a colour under the pointer, a transition) gives its place away without being opened. If no neighbour takes it, it is compared after all.
+- **They hold still.** The picks are kept in `<out>/stops.json` (`{ version: 1, of: n, base, alike, weights }`: the picks, those that turned out to look the same, and how much of what is drawn their neighbours changed). A new change becomes row 1 at once and the old row 1 leaves. Rows 2 to 4 are picked again only when the history has grown by a quarter since (`n >= 1.25 * of`), when one of them is no longer in the history, or while there are fewer than five. So a commit builds one stop, not four.
 
 Row 1 can be picked from the newest 20 changes, before the whole history is read. The other four wait for all of it. A newest change that is a prompt also waits, since a prompt's versions are only to be trusted once the history is whole.
 
@@ -47,16 +50,17 @@ Row 1 can be picked from the newest 20 changes, before the whole history is read
 |---|---|---|
 | 1a | the latest tree and its pictures | at once, as today |
 | 1b | stop 1 before and after | the tree is out, the app answers and stop 1 is picked, no longer once Visitor's pictures are in |
-| 2 | stop 2: its tree and pictures, and its before and after | 1a and 1b are done |
-| 3 to 5 | stops 3, 4, 5, each the same way | the stop before is done |
+| 2 | stop 2: its before and after, then its tree and pictures | 1a and 1b are done |
+| 3 to 5 | stops 3, 4, 5, each the same way | the stop before has been compared: its tree is drawn meanwhile |
 
-- Within a stop the tree and the comparison run side by side. A stop is ready when its tree has pictures and every page of the change has been compared in the first journey that has one.
+- Within a stop the comparison goes first, so no tree is drawn for a pick that gives its place away, and the tree's pictures are taken in the copy of the app the comparison left running. One tree at a time, and no comparison further ahead than the next. A stop somebody clicked has its tree first.
+- A stop is ready when its tree has pictures and its first pages have been compared, or all of them where those showed nothing. The rest of its pages are compared when they are opened.
 - Journeys keep their order, Visitor first. Stop 1 says Building until it shows something or every journey's pictures are in, since the journey that can open its pages may still be on its way. Stop 1 is looked at again when a sign-in or a demo login gets a user in, as now.
 - A row clicked goes next. A comparison somebody opened still goes before everything.
 - What is kept on disk (`compare/`, `time/<commit>/`) is used as it is, so a restart builds only what is missing.
 - A stop that can't be built doesn't hold up the next.
 
-**In code.** `src/host/core.mjs` runs the steps in place of `prefetchDue` then `readDaysAhead`. The visual history is handed the stops and compares those, in `src/host/stops.mjs`, so `WINDOW`, `SHOWN`, `FURTHER` and `further()` go; `widen` stays for a page's own history. `warmDays` in `src/garden.mjs` becomes a call that builds one version, and `PAST_DAYS_AHEAD` goes. Behaviour examples run for the five and for a page's own history. `daysOf` leaves the host with `VIBEGARDEN_DAYS`; `dayEntries` stays for the bench. The stops travel with the list of changes on its own channel, which then carries five rows and each one's state (`building`, `ready`, or why not).
+**In code.** `src/host/core.mjs` runs the steps in place of `prefetchDue` then `readDaysAhead`. The visual history is handed the stops and compares those, in `src/host/stops.mjs`, so `WINDOW`, `SHOWN`, `FURTHER` and `further()` go; a page's own history is compared as its changes are opened. `warmDays` in `src/garden.mjs` becomes a call that builds one version, and `PAST_DAYS_AHEAD` goes. Behaviour examples run for the five and for a page's own history. `daysOf` leaves the host with `VIBEGARDEN_DAYS`; `dayEntries` stays for the bench. The stops travel with the list of changes on its own channel, which then carries five rows and each one's state (`building`, `ready`, or why not).
 
 **In the viewer.** `changes.js` loses its paging. `time.js` goes by commit in place of day: `timeStops` are the stops sent. The Timeline (`shell.js`) shows the five.
 
