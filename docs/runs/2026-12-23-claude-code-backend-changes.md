@@ -56,6 +56,16 @@ With that, the 13 changes the garden compared, in both journeys, are as their di
 
 At a load of 40 to 60 on 8 cores, no old version opened in time at first, and the garden said so. The three public apps were read, not opened in the viewer.
 
+## On a real PostgreSQL
+
+Later the same day, a fifth app: a public Next.js CRM on Prisma with a `CLAUDE.md`, its own seven migrations and seed run on a local PostgreSQL, and `test/corpus/backends/supabase.mjs` as its sign-in service. Its newest 60 commits: 16 said nothing with 0.6.11's code, none now.
+
+- One migration is `SELECT 1`, there only to keep Prisma in step, and read "Statement not read". Constants alone change nothing, so it now says nothing.
+- As a visitor every page is sent to its sign-in, and each card says so in place of a before and after. With the admin's sign-in, handed over from the browser, its pages were pictured over the database's rows and compared again.
+- Dashboard, for a new table: "This page looks the same. The change is in a rule it follows.", with "Llm usage: new table". Commerciaux, for a change to its form, its route and its action at once: the form's changes first, then **Behind this page** with both. Seen at 1440, 1000 and 390 px; nothing scrolls sideways.
+- The first try at using the browser's sign-in ended in "That took too long. Try again.", while the dev server was compiling each page for the first time. The second worked.
+- One page answers 500: no migration makes the table it reads. Its branch fell, as it should.
+
 ## Time
 
 One after the other on a busy machine, the rules of 60 changes took 7.1 s before and 13.9 s now (10.5 and 16.5 s of processor time): about 0.1 s more for each change, once, since what is read is kept. They are read in the background, with no version of the app started. Not timed on a quiet machine.
