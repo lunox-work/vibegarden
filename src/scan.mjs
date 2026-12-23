@@ -125,8 +125,8 @@ async function guessRoles(ctx, sources, prefix, areas = false) {
   return roles;
 }
 
-export async function scanRepository(repo, { app = null, readdir, limit } = {}) {
-  const found = await readRoutes(repo, { app, readdir, limit });
+export async function scanRepository(repo, { app = null, readdir, limit, laid } = {}) {
+  const found = await readRoutes(repo, { app, readdir, limit, laid });
   const prefix = found.app ? `${found.app}/` : "";
   const sources = found.files.filter(isSource);
   let routes = found.routes, guessed = false;

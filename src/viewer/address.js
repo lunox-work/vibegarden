@@ -6,6 +6,11 @@
 //   #open=<node id>      that page, open, in its own journey: the page's
 //                        id with the journey in it (viewId, pages.mjs)
 //   #open=<node id>&change=<change id>   that page before and after a change
+//   #open=/pricing       that page, by its address, in the open journey
+//   #change=<8 characters>   a change, by the start of its prompt's id or its
+//                        commit's, as the line at the end of a Claude Code
+//                        turn names it (src/turn-end.mjs): its first page,
+//                        before and after, else its card in Changes
 // A move the person makes (a page opened, back to the tree,
 // another journey) pushes a step onto the browser's history; one
 // the viewer makes by itself (a live snapshot took the open page away)
@@ -46,7 +51,7 @@ function noteAddress(push = false) {
     addressQueued = false;
     const asPush = addressPush;
     addressPush = false;
-    if (hashTarget || (!asPush && location.hash && !/^#(?:open|tree)=/.test(location.hash))) return;
+    if (hashTarget || (!asPush && location.hash && !/^#(?:open|tree|change)=/.test(location.hash))) return;
     const want = addressOf();
     if (location.hash === want || (!want && !location.hash)) return;
     try { history[asPush ? "pushState" : "replaceState"](history.state, "", location.pathname + location.search + want); } catch {}
@@ -57,7 +62,7 @@ function noteAddress(push = false) {
 // set by hand
 function followAddress() {
   const h = location.hash;
-  const m = /^#(open|tree)=(.+)$/.exec(h);
+  const m = /^#(open|tree|change)=(.+)$/.exec(h);
   if (!m && h) return;
   let value = null, change = null;
   if (m) try {
@@ -96,8 +101,10 @@ function retryHashOpen() {
   arriveOnTree();
   const want = hashTarget;
   if (!want) return;
+  if (want.kind === "change") { openNamedChange(want); return; }
   if (want.kind === "open") {
-    const found = pageById(graph, want.value);
+    const byPath = want.value.startsWith("/") ? pageIn(graph, role, want.value) ?? pageForChange(want.value) : null;
+    const found = byPath ? { page: byPath, role: byPath.role ?? null } : pageById(graph, want.value);
     if (!found) return;
     // A page the tree has held back is let on, so that it can be opened
     if (heldPaths()?.has(found.page.path)) { askedPath = found.page.path; applyGraph(graph); return; }
@@ -112,6 +119,34 @@ function retryHashOpen() {
   hashTarget = null;
   if (mode === "replay") setMode("tree");
   enterTree(want.value);
+}
+// The change an address names. Looked for again as changes come in and as
+// their pages are compared (renderChanges, changes.js): the garden may not
+// have read the turn yet. Its card is shown at once, and its first page as
+// soon as there is something to open, unless the person has moved on. One
+// that isn't among the newest is read back to, once the newest have had time
+const CHANGE_COMES_MS = 8000, CHANGE_WAIT_MS = 120000, CHANGE_PAGES_BACK = 10;
+function openNamedChange(want) {
+  want.since ??= performance.now();
+  const waited = performance.now() - want.since;
+  const c = allChanges().find((x) => [x.id.slice(x.id.indexOf(":") + 1), ...(x.landed ?? [])].some((id) => id.startsWith(want.value)));
+  want.timer ??= setTimeout(() => { if (hashTarget === want) retryHashOpen(); }, CHANGE_COMES_MS + 50);
+  if (!c) {
+    if (waited > CHANGE_COMES_MS && changesHeld.more && older === null && (want.back = (want.back ?? 0) + 1) <= CHANGE_PAGES_BACK) olderChanges();
+    return;
+  }
+  const path = openPages(c)[0], n = path ? changedNode(c, path) ?? removedPage(c, path) : null;
+  if (n) { hashTarget = null; openChangedPage(n, c); return; }
+  if (!want.shown) {
+    want.shown = true;
+    if (mode === "replay") setMode("tree");
+    openChange(c.id);
+    openChanges(true);
+    changeRow(c.id)?.scrollIntoView({ block: "center" });
+  }
+  // Nothing of it is on its way (its last edits had time to be read), or it
+  // has taken too long: the card it is
+  if (waited > CHANGE_WAIT_MS || waited > CHANGE_COMES_MS && !changedPages(c).some((p) => changedPageState(c, p) === "coming")) hashTarget = null;
 }
 addEventListener("popstate", followAddress);
 addEventListener("hashchange", followAddress);

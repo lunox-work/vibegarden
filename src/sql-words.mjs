@@ -10,7 +10,9 @@ const WHO = { authenticated: "signed-in people", anon: "visitors", public: "ever
 const names = (list) => (list ?? []).map((n) => n.String?.sval);
 // A cast says nothing of its own: 'admin'::app_role is 'admin'
 const bare = (node) => (node?.TypeCast ? bare(node.TypeCast.arg) : node);
-const isUid = (node) => { const call = bare(node)?.FuncCall; return !!call && names(call.funcname).join(".") === "auth.uid" && !call.args?.length; };
+// (select auth.uid()) is auth.uid(), asked once for all rows
+const once = (node) => { const said = bare(node), select = said?.SubLink?.subLinkType === "EXPR_SUBLINK" ? said.SubLink.subselect?.SelectStmt : null; return select && select.targetList?.length === 1 && !select.fromClause && !select.whereClause ? select.targetList[0].ResTarget?.val : node; };
+const isUid = (node) => { node = once(node); const call = bare(node)?.FuncCall; return !!call && names(call.funcname).join(".") === "auth.uid" && !call.args?.length; };
 const columnOf = (node) => { const fields = names(bare(node)?.ColumnRef?.fields); return fields.length === 1 && fields[0] ? fields[0] : null; };
 const constOf = (node) => bare(node)?.A_Const ?? null;
 
@@ -67,6 +69,12 @@ function strip(node) {
 // length", value: "80" }. < and > are null: the limit they say is one off
 export function checkLimit(expr) {
   const e = bare(expr)?.A_Expr;
+  // status IN ('open', 'done'), as it is written and as PostgreSQL writes it
+  if (e && ["AEXPR_IN", "AEXPR_OP_ANY"].includes(e.kind) && names(e.name).join() === "=") {
+    const column = columnOf(e.lexpr), items = bare(e.rexpr)?.List?.items ?? bare(e.rexpr)?.A_ArrayExpr?.elements ?? [];
+    const values = items.map((item) => { const c = constOf(item); return c?.sval?.sval ?? (c?.ival ? String(c.ival.ival ?? 0) : null); });
+    return column && values.length && values.every((v) => v !== null) ? { column, name: "allowed values", value: values.join(", ") } : null;
+  }
   if (!e || e.kind !== "AEXPR_OP") return null;
   let op = names(e.name).join(), [side, limit] = [e.lexpr, e.rexpr];
   if (!["<=", ">="].includes(op)) return null;
@@ -78,6 +86,37 @@ export function checkLimit(expr) {
   if (!column) return null;
   return { column, name: `${op === "<=" ? "max" : "min"}${measured ? " length" : ""}`, value };
 }
+
+// Whom something is given to, in words where the table has them
+export const roleWords = (spec) => (spec?.roletype === "ROLESPEC_PUBLIC" ? WHO.public : Object.hasOwn(WHO, spec?.rolename) ? WHO[spec.rolename] : spec?.rolename === "service_role" ? "the app’s server" : spec?.rolename ? `“${spec.rolename}”` : null);
+
+// When a scheduled job runs, for the plain ones; anything else as written
+const DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
+export function cronWords(text) {
+  const said = String(text).trim(), parts = said.split(/\s+/);
+  if (parts.length !== 5) return said;
+  const [min, hour, date, month, day] = parts, n = (v) => /^\d{1,2}$/.test(v), at = `${hour.padStart(2, "0")}:${min.padStart(2, "0")} UTC`;
+  if (month !== "*") return said;
+  if (date === "*" && day === "*") {
+    if (min === "*" && hour === "*") return "every minute";
+    const step = /^\*\/(\d+)$/.exec(min)?.[1], hours = /^\*\/(\d+)$/.exec(hour)?.[1];
+    // Only a step that divides the hour or the day comes round evenly
+    if (step && hour === "*" && 60 % step === 0) return step === "1" ? "every minute" : `every ${step} minutes`;
+    if (n(min) && hour === "*") return "every hour";
+    if (n(min) && hours && 24 % hours === 0) return hours === "1" ? "every hour" : `every ${hours} hours`;
+    if (n(min) && n(hour)) return `every day at ${at}`;
+    if (n(min) && /^\d{1,2}(,\d{1,2})+$/.test(hour)) return `every day at ${hour.split(",").map((h) => `${h.padStart(2, "0")}:${min.padStart(2, "0")}`).join(" and ")} UTC`;
+    return said;
+  }
+  if (!n(min) || !n(hour)) return said;
+  if (date === "*" && /^[0-7]$/.test(day)) return `every ${DAYS[day]} at ${at}`;
+  if (date === "*" && day === "1-5") return `Monday to Friday at ${at}`;
+  return day === "*" && n(date) ? `on day ${date} of every month at ${at}` : said;
+}
+
+// A column's kind of value, said; a type not here as it is named
+const KINDS = { int2: "whole number", int4: "whole number", int8: "whole number", numeric: "number", float4: "number", float8: "number", real: "number", bool: "yes or no", boolean: "yes or no", text: "text", varchar: "text", bpchar: "text", timestamp: "date and time", timestamptz: "date and time", datetime: "date and time", json: "structured data", jsonb: "structured data", uuid: "id" };
+export const kindWords = (type) => (Object.hasOwn(KINDS, type) ? KINDS[type] : type);
 
 // A table's or type's name, said: user_roles is "User roles"
 export function tableName(name) {

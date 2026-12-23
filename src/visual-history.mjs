@@ -811,11 +811,11 @@ export function createVisualHistory({ copiesAhead = () => null, history, soFar =
     const { entry, role } = item, outcome = item.outcome ?? (item.pages ? { state: "done", why: null } : null);
     if (outcome && !signal.aborted) ahead[entry.id] = outcome;
     debug(`prefetch: ${entry.id} “${changeName(entry) || entry.id}” as ${role}: ${item.pages} page${item.pages === 1 ? "" : "s"}, ${secs(item.began)}, ${outcome ? `${outcome.state}${outcome.why ? ` (${outcome.why})` : ""}` : "nothing left to compare"}${outcome?.state === "done" ? ` ${JSON.stringify(settled[entry.id]?.[role] ?? {})}` : ""}`);
-    done.add(run.doneKey(entry.id, role));
-    looked.add(entry.id);
+    // One that has changed since is looked at again as it is now
+    if (isNow(entry)) { done.add(run.doneKey(entry.id, role)); looked.add(entry.id); }
     const left = (run.unended.get(entry.id) ?? 1) - 1;
     run.unended.set(entry.id, left);
-    if (!left) finish(entry.id);
+    if (!left && isNow(entry)) finish(entry.id);
     say();
   }
   // A page of the item said, or given up for this run. Once none of its part
@@ -1154,6 +1154,23 @@ export function createVisualHistory({ copiesAhead = () => null, history, soFar =
   // Changes finished with: every journey has looked, or there is nothing to compare
   const finished = new Set();
   const finish = (id) => { finished.add(id); planned.delete(id); };
+  // What each change held when it was last asked for. A prompt is listed as
+  // soon as it is typed, with nothing to compare, and gains its edits while
+  // the turn runs: what was said of it as it stood is taken back, and it is
+  // looked at again
+  const heldAs = new Map(), holds = (entry) => digest(entry.recipe ?? null);
+  const isNow = (entry) => !heldAs.has(entry.id) || heldAs.get(entry.id) === holds(entry);
+  function lookAgain(changes) {
+    for (const entry of changes ?? []) {
+      if (entry.kind !== "prompt") continue;
+      const was = heldAs.get(entry.id), now = holds(entry);
+      heldAs.set(entry.id, now);
+      if (was === undefined || was === now) continue;
+      finished.delete(entry.id);
+      for (const keys of [done, owed]) for (const key of keys) if (key.startsWith(`${entry.id} `)) keys.delete(key);
+      for (const said of [settled, why, whole, ahead, words, rules, later]) delete said[entry.id];
+    }
+  }
   // Older changes the person reads back to, or a page's own history: compared
   // after the window, newest first
   function widen(ids) {
@@ -1206,6 +1223,8 @@ export function createVisualHistory({ copiesAhead = () => null, history, soFar =
     for (const id of windowOf(changes)) {
       if (finished.has(id)) continue;
       const entry = listed.get(id) ?? await find(id).catch(() => null);
+      // It has changed since this list: the next run has it as it is
+      if (entry && !isNow(entry)) continue;
       // Nothing it changed is drawn, or it only reformats code: no version started
       if (entry && undrawn(entry)) finish(id);
       else if (usable(entry) && await formattingOf(entry)) { debug(`prefetch: ${id} “${changeName(entry) || id}” only reformats code: nothing compared`); finish(id); }
@@ -1297,6 +1316,7 @@ export function createVisualHistory({ copiesAhead = () => null, history, soFar =
   function prefetch({ graph, changes, role = "guest", roles = null, full = false } = {}) {
     if (graph) last = { graph, changes, role, roles, full };
     if (closed || clearing || !graph || !ready()) return fetching ?? Promise.resolve();
+    lookAgain(changes);
     plan((changes ?? []).map((entry) => entry.id));
     wanted = { graph, changes, role, roles, full };
     fetching ??= (async () => {

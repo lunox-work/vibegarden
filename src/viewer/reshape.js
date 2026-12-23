@@ -97,6 +97,13 @@ function blendSeedling(shape, id, a, b, beds, e) {
   return true;
 }
 
+// How a fir stands between two trees: the one it leaves until halfway, then
+// the one it is becoming, blended when both are firs. Null for no fir
+function blendFir(a, b, e) {
+  if (!a || !b) return (e < 0.5 ? a : b) ?? null;
+  return { foot: lerp(a.foot, b.foot, e), apex: lerp(a.apex, b.apex, e), wide: lerp(a.wide, b.wide, e) };
+}
+
 // One frame of move fx at now: the model to draw, or null once it is over
 function blendFrame(fx, now) {
   const t = clamp((now - fx.t0) / fx.dur, 0, 1);
@@ -106,12 +113,16 @@ function blendFrame(fx, now) {
   // joined, or rises back there
   // A sapling (ground.js) keeps the young tree it is drawn from
   const beds = blendBeds(fx.from.bed, fx.to.bed, e);
-  const shape = { mix: { from: fx.from.salt, to: fx.to.salt, e }, pos: new Map(), weight: new Map(), theta: new Map(), split: new Map(), foot: new Map(), off: new Map(), rest: new Map(), saplings: new Map(), beds: new Map(), bed: beds.bed, extra: [], color: new Map(), fade: new Map() };
+  const shape = { mix: { from: fx.from.salt, to: fx.to.salt, e }, pos: new Map(), weight: new Map(), theta: new Map(), split: new Map(), foot: new Map(), off: new Map(), rest: new Map(), saplings: new Map(), beds: new Map(), bed: beds.bed, extra: [], color: new Map(), fade: new Map(), fir: blendFir(fx.from.fir, fx.to.fir, e), attach: new Map(), pole: new Set() };
   for (const id of fx.to.info.keys()) {
     const a = fx.from.info.get(id), b = fx.to.info.get(id);
     const pa = a ? a.pos : anchorIn(fx.from, fx.to, id), pb = b.pos;
     shape.pos.set(id, { x: lerp(pa.x, pb.x, e), y: lerp(pa.y, pb.y, e) });
     shape.weight.set(id, lerp(a?.weight ?? 0, b.weight, e));
+    // On a fir, where its bough leaves the pole (fir.js)
+    const ya = a?.attach ?? b.attach, yb = b.attach ?? a?.attach;
+    if (ya != null) shape.attach.set(id, lerp(ya, yb, e));
+    if ((early ? a ?? b : b).pole) shape.pole.add(id);
     // A new page's node comes in as it grows out
     if (!a) shape.fade.set(id, e);
     shape.theta.set(id, (early ? a ?? b : b).theta);

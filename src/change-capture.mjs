@@ -338,13 +338,15 @@ async function freeze(page, address, at, { as = null, dir = null, away = () => n
   if (!response?.ok()) throw stop("The browser couldn’t open this page.", { retry: true });
   // A sign-in check in the app's code may send the browser on after it loads
   row.phase("network going quiet", "wait");
+  let calm = true;
   await quiet(4000).catch(async () => {
+    calm = false;
     row.note("still loading after 4 s");
     // Nothing of the page yet, or a spinner in its place, with an answer on
     // its way: the version's server is building that too, for the first time
     if (pending && await snapshot(page).then((now) => look(page, now)).then(stillWaiting, () => false)) {
       row.phase("what the page is waiting for", "wait");
-      await quiet(waits.first).catch(() => row.note("and after a while more"));
+      await quiet(waits.first).then(() => { calm = true; }, () => row.note("and after a while more"));
     }
   });
   if (WRITTEN.test(await response.text().catch(() => ""))) {
@@ -353,6 +355,18 @@ async function freeze(page, address, at, { as = null, dir = null, away = () => n
   }
   row.phase("page standing still", "wait");
   await settled(page, !pending);
+  // What the app asks for as it starts goes out after the network first went
+  // quiet: frozen before it is in, a list is empty on one side alone and
+  // taken for a change. One that never went quiet (a stream) isn't waited for
+  // The browser says once that it is idle, so what is out is counted here
+  if (calm && pending) {
+    row.phase("the data it asked for as it started", "wait");
+    for (const end = Date.now() + 8000; pending && Date.now() < end;) {
+      while (pending && Date.now() < end) await new Promise((done) => setTimeout(done, 25));
+      await settled(page, !pending);
+    }
+    if (pending) row.note("its data still on its way after 8 s");
+  }
   if (within && new URL(page.url()).pathname !== target.pathname) {
     const words = () => page.evaluate(() => document.body?.innerText ?? ""), start = await words();
     await moveInside(page, target.pathname + target.search);

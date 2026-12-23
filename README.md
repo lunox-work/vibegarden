@@ -19,7 +19,7 @@ If your dev server is running, the garden opens at once at `http://localhost:519
 - **Every prompt you typed to Claude Code is listed**, down the left of the tree, with the pages it changed, each before and after.
 - **Point at a part of a page and say what should change.** Vibegarden turns your notes into one request for your coding agent.
 
-> Vibegarden used to draw tests as leaves and replay them, and to record each Claude Code edit as it was made, through hooks. That work is set aside while the focus is on an app's history of changes, and kept whole in [stash/](stash/README.md); `vibegarden test`, `before` and `after` are not commands for now. The before and after in **Changes** is not that recording: it is made from your git history, by running both versions.
+> Vibegarden used to draw tests as leaves and replay them, and to record each Claude Code edit as it was made, through hooks that held the agent to it. That work is set aside while the focus is on an app's history of changes, and kept whole in [stash/](stash/README.md); `vibegarden test`, `before` and `after` are not commands for now. The before and after in **Changes** is not that recording: it is made from your git history, by running both versions.
 
 Every command, run in your app's folder:
 
@@ -51,7 +51,15 @@ To have `/vibegarden` on the app's own dev server instead:
 npx -y vibegarden@latest init
 ```
 
-It installs vibegarden with your package manager and adds the Vite plugin, or the Next.js route with the bubble's lines in the root layout, asking nothing; it changes `package.json`, the dev config and, on Next.js, the route, the root layout and a pages folder's `_document`, and nothing else. It never edits a config it can't read safely: it prints the lines to add instead. A small Vibegarden bubble then sits in the bottom right corner of every page while the dev server runs, only for you and never in a build: click it for the page count and **Open the garden**. `--preview` sets it up for an app builder's preview, and `--no-open` keeps the browser closed at the end. [The garden in your dev server](docs/guide/init.md) has what it changes on each framework, and the bubble.
+It installs vibegarden with your package manager and adds the Vite plugin, or the Next.js route with the bubble's lines in the root layout, asking nothing; it changes `package.json`, the dev config, `.claude/settings.json` and, on Next.js, the route, the root layout and a pages folder's `_document`, and nothing else. It never edits a config it can't read safely: it prints the lines to add instead. A small Vibegarden bubble then sits in the bottom right corner of every page while the dev server runs, only for you and never in a build: click it for the page count and **Open the garden**. `--preview` sets it up for an app builder's preview, and `--no-open` keeps the browser closed at the end. [The garden in your dev server](docs/guide/init.md) has what it changes on each framework, and the bubble.
+
+In Claude Code, a turn that changed a page or something behind one then ends with a line that says so, with a link that opens the change on the tree:
+
+```
+Vibegarden: edited Checkout and Cart. See it on the tree: http://localhost:5173/vibegarden/#change=4f1c2d3e
+```
+
+It comes from a hook in `.claude/settings.json` that asks no model, says nothing to the agent and never stops an edit or a turn. `npx vibegarden init --no-hook` takes it out ([more](docs/guide/init.md#the-line-in-claude-code)).
 
 ## Signed-in pages
 
@@ -168,7 +176,7 @@ Vibegarden: /home/me/.vibegarden/my-app/index.html
 | `--app <dir>` | In a monorepo, the app to read. By default, the first workspace with a router (Next.js, React Router, Remix, TanStack, SvelteKit, Nuxt, Astro, Vue Router) |
 | `--config <roles.json>` | Journeys beyond the ones found in the code |
 
-Each command takes `--help`. `signin` takes `--window`, `--url` and `--session-path` ([signed-in pages](docs/guide/sign-in.md)); `init` takes `--preview` and `--no-open` ([the garden in your dev server](docs/guide/init.md)); `traffic` takes `--app`, `--out` and `--preview` ([measured traffic](docs/guide/traffic.md)).
+Each command takes `--help`. `signin` takes `--window`, `--url` and `--session-path` ([signed-in pages](docs/guide/sign-in.md)); `init` takes `--preview`, `--no-open` and `--no-hook` ([the garden in your dev server](docs/guide/init.md)); `traffic` takes `--app`, `--out` and `--preview` ([measured traffic](docs/guide/traffic.md)).
 
 ### Settings
 

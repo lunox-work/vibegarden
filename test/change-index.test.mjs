@@ -107,6 +107,26 @@ test("the newest changes are compared before they are opened, the same each time
   assert.deepEqual(later.comparisons.pages, { c: { guest: { "/orders": "ready" } } });
 });
 
+test("a prompt listed before its first edit is compared once it has one, and again when it has more", async (t) => {
+  const { repo, entry } = await site(t, { "src/main.js": main("Old", false) }, { "src/main.js": main("New", false) });
+  const out = await tempFolder(t, "ahead-typed", {}), graph = { roles: [{ name: "guest" }], nodes: pagesFor("guest", "/", "/orders") };
+  let changes = [{ ...entry, id: "p", kind: "prompt", recipe: null, files: [], byPage: {} }];
+  const api = createVisualHistory({ repo, out, history: async () => ({ changes }) });
+  t.after(() => api.close());
+  const look = async (more) => { changes = [{ ...changes[0], ...more }]; await api.prefetch({ graph, changes, role: "guest", full: true }); };
+  // Typed, and nothing edited yet
+  await look({});
+  assert.deepEqual([api.comparisons.pages.p, api.comparisons.planned], [undefined, undefined]);
+  await look({ recipe: entry.recipe, files: entry.files, byPage: { "/": [] } });
+  assert.deepEqual(Object.keys(api.comparisons.pages.p.guest), ["/"]);
+  const first = api.comparisons.pages.p.guest["/"];
+  // Nothing new in it: not looked at again. With no edit left, what was said of it goes
+  await look({});
+  assert.equal(api.comparisons.pages.p.guest["/"], first);
+  await look({ recipe: { base: entry.recipe.commit, before: {}, files: {} }, byPage: { "/": [], "/orders": [] } });
+  assert.deepEqual(api.comparisons.pages.p.guest, { "/": "same", "/orders": "same" });
+});
+
 test("the window is picked: the newest with a version to open, a prompt's only from the whole history, in every journey asked for, each change looked at once", async (t) => {
   const { repo, entry } = await site(t, { "src/main.js": main("Old", false) }, { "src/main.js": main("New", false) });
   const out = await tempFolder(t, "ahead-picked", {}), said = [];

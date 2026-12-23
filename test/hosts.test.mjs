@@ -21,8 +21,9 @@ import * as NEXT_PREVIEW from "../src/host/next-preview.mjs";
 import { MISSES, SILENT, asked, startProxy } from "../src/host/proxy.mjs";
 import { BUBBLE_TAG, injectBubble, withBubble } from "../src/host/inject.mjs";
 import { gzipSync } from "node:zlib";
-import { init as realInit, heldBuilds, installCommand, readsAsBefore, DOCUMENT_BUBBLE, NEXT_BUBBLE_IMPORT, nextBubbleElement, nextDocument, olderVersion, packageManager, vibegardenIn, withNextBubble, withNextExternal, withVitePlugin } from "../src/init.mjs";
+import { init as realInit, heldBuilds, installCommand, readsAsBefore, DOCUMENT_BUBBLE, NEXT_BUBBLE_IMPORT, nextBubbleElement, claudeHooks, nextDocument, olderVersion, packageManager, vibegardenIn, withNextBubble, withNextExternal, withVitePlugin } from "../src/init.mjs";
 import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 import { putFiles, tempFolder, tempHome } from "./fixtures/folder.mjs";
 import { oldShape } from "./fixtures/old-shape.mjs";
 
@@ -1626,8 +1627,8 @@ test("init adds the plugin to a plain vite.config and the devDependency; a secon
   const { version } = JSON.parse(await readFile(new URL("../package.json", import.meta.url), "utf8"));
   assert.deepEqual(JSON.parse(await readFile(join(root, "package.json"), "utf8")).devDependencies, { vibegarden: `^${version}`, vite: "6" }, "init adds the version it is");
   assert.equal(said.at(-1), "Open http://localhost:5190/vibegarden/ while your dev server runs.");
-  // The note for the coding agent and the Claude Code hooks went to stash/ with before-and-after
-  for (const name of ["AGENTS.md", "CLAUDE.md", ".claude/settings.json"]) assert.equal(await readFile(join(root, name), "utf8").catch(() => null), null, name);
+  // The note for the coding agent went to stash/ with before-and-after
+  for (const name of ["AGENTS.md", "CLAUDE.md"]) assert.equal(await readFile(join(root, name), "utf8").catch(() => null), null, name);
   said.length = 0;
   const again = await init([], { cwd: root, say: (l) => said.push(l) });
   assert.deepEqual(again.changed, []);
@@ -1640,15 +1641,15 @@ test("init takes out the note and hooks 0.5.0 wrote for before and after, and no
   const mine = { matcher: "Bash", hooks: [{ type: "command", command: "echo mine" }] };
   const settings = { permissions: { allow: ["Bash(ls)"] }, hooks: { UserPromptSubmit: [old("prompt")], PreToolUse: [mine, old("edit", { matcher: "Edit|Write|MultiEdit" }), old("bash", { matcher: "Bash" })], Stop: [old("stop")] } };
   const note = "<!-- vibegarden:start -->\n## Vibegarden: show every change before and after\n\nRun npx vibegarden before.\n<!-- vibegarden:end -->";
-  const root = await folder(t, { ...APP, ...INSTALLED, "vite.config.ts": config, "package.json": { name: "a", devDependencies: { vite: "6", vibegarden: "^0.5.0" } },
+  const root = await folder(t, { ...APP, ...INSTALLED, "node_modules/vibegarden/bin/hook.mjs": "", "vite.config.ts": config, "package.json": { name: "a", devDependencies: { vite: "6", vibegarden: "^0.5.0" } },
     "AGENTS.md": `# My rules\n\nKeep it small.\n\n${note}\n`, "CLAUDE.md": "@AGENTS.md\n", ".claude/settings.json": settings });
   const said = [];
   await init([], { cwd: root, say: (l) => said.push(l) });
   assert.equal(await readFile(join(root, "AGENTS.md"), "utf8"), "# My rules\n\nKeep it small.\n");
   assert.equal(await readFile(join(root, "CLAUDE.md"), "utf8"), "@AGENTS.md\n", "an import of AGENTS.md is left as it is");
-  assert.deepEqual(JSON.parse(await readFile(join(root, ".claude/settings.json"), "utf8")), { permissions: { allow: ["Bash(ls)"] }, hooks: { PreToolUse: [mine] } });
+  assert.deepEqual(JSON.parse(await readFile(join(root, ".claude/settings.json"), "utf8")), { permissions: { allow: ["Bash(ls)"] }, hooks: { PreToolUse: [mine], UserPromptSubmit: [{ hooks: [HOOKS.UserPromptSubmit] }], Stop: [{ hooks: [HOOKS.Stop] }] } });
   assert.ok(said.includes("Took the old Vibegarden note out of AGENTS.md: recording every change before and after is set aside for now"));
-  assert.ok(said.includes(`Took the old Vibegarden hooks out of ${join(".claude", "settings.json")}`));
+  assert.ok(said.some((l) => l.startsWith(`Added a Claude Code hook to ${join(".claude", "settings.json")}, in place of the old Vibegarden hooks:`)), said.join("\n"));
   said.length = 0;
   const again = await init([], { cwd: root, say: (l) => said.push(l) });
   assert.deepEqual(again.changed, []);
@@ -1656,7 +1657,51 @@ test("init takes out the note and hooks 0.5.0 wrote for before and after, and no
   await writeFile(join(root, ".claude/settings.json"), '{ // mine\n "hooks": { "Stop": [{ "hooks": [{ "command": "node node_modules/vibegarden/bin/hook.mjs stop" }] }] } }');
   said.length = 0;
   await init([], { cwd: root, say: (l) => said.push(l) });
-  assert.ok(said.includes(`Couldn't take the old Vibegarden hooks out of ${join(".claude", "settings.json")} safely: it isn't plain JSON. Left it alone.`));
+  assert.ok(said.includes(`Couldn't add the Claude Code hook to ${join(".claude", "settings.json")} safely: it isn't plain JSON. Left it alone.`));
+});
+
+const HOOKS = claudeHooks("node_modules/vibegarden/bin/hook.mjs");
+test("init writes the Claude Code hook beside the person's own, updates it in place, and takes it out when asked", async (t) => {
+  const files = { ...APP, ...INSTALLED, "node_modules/vibegarden/bin/hook.mjs": "", "vite.config.ts": 'import { defineConfig } from "vite";\nexport default defineConfig({ plugins: [] });\n', "package.json": { name: "a", devDependencies: { vite: "6" } } };
+  const mine = { hooks: [{ type: "command", command: "say done" }] }, root = await folder(t, { ...files, ".claude/settings.json": { model: "opus", hooks: { Stop: [mine] } } });
+  const path = join(root, ".claude/settings.json"), shown = join(".claude", "settings.json"), settings = async () => JSON.parse(await readFile(path, "utf8"));
+  const run = async (...args) => { const said = []; const { changed } = await init(args, { cwd: root, say: (l) => said.push(l) }); return { said, wrote: changed.includes(path) }; };
+  const first = await run();
+  const full = { model: "opus", hooks: { Stop: [mine, { hooks: [HOOKS.Stop] }], UserPromptSubmit: [{ hooks: [HOOKS.UserPromptSubmit] }] } };
+  assert.deepEqual(await settings(), full);
+  assert.ok(first.said.some((l) => l.startsWith(`Added a Claude Code hook to ${shown}:`) && l.endsWith("vibegarden init --no-hook")), first.said.join("\n"));
+  assert.equal((await run()).wrote, false, "a second run changes nothing");
+  // An earlier version's own, put in a group by the person: updated where it stands
+  const moved = structuredClone(full);
+  moved.hooks.Stop = [{ hooks: [{ ...HOOKS.Stop, command: 'node "$CLAUDE_PROJECT_DIR/node_modules/vibegarden/bin/hook.mjs" turn-end', timeout: 3 }, mine.hooks[0]] }];
+  await writeFile(path, JSON.stringify(moved));
+  assert.ok((await run()).said.includes(`Updated the Vibegarden hook in ${shown}`));
+  assert.deepEqual((await settings()).hooks.Stop, [{ hooks: [HOOKS.Stop, mine.hooks[0]] }]);
+  // A builder's preview leaves today's as it is, and never adds one
+  assert.equal((await run("--preview")).wrote, false);
+  const out = await run("--no-hook");
+  assert.ok(out.said.includes(`Took the Vibegarden hooks out of ${shown}`));
+  assert.deepEqual(await settings(), { model: "opus", hooks: { Stop: [mine] } });
+  assert.equal((await run("--no-hook")).wrote, false);
+  assert.equal((await run("--preview")).wrote, false);
+});
+
+test("init in an app of a monorepo writes the hook to the repository's settings, beside another app's", async (t) => {
+  const root = await folder(t, { ".git/HEAD": "ref: refs/heads/main\n", "node_modules/vibegarden/package.json": INSTALLED["node_modules/vibegarden/package.json"], "node_modules/vibegarden/bin/hook.mjs": "", "package.json": { name: "root", workspaces: ["apps/*"] },
+    ...Object.fromEntries(["web", "admin"].flatMap((name) => [[`apps/${name}/package.json`, { name, devDependencies: { vite: "6" } }], [`apps/${name}/index.html`, ""], [`apps/${name}/vite.config.ts`, "export default { plugins: [] };\n"]])) });
+  for (const name of ["web", "admin", "web"]) await init([], { cwd: join(root, "apps", name), say: () => {} });
+  const { hooks } = JSON.parse(await readFile(join(root, ".claude/settings.json"), "utf8")), of = (name) => claudeHooks("node_modules/vibegarden/bin/hook.mjs", `apps/${name}`);
+  assert.deepEqual(hooks.Stop.map((g) => g.hooks[0]), [of("web").Stop, of("admin").Stop]);
+  await init(["--no-hook"], { cwd: join(root, "apps/web"), say: () => {} });
+  assert.deepEqual(JSON.parse(await readFile(join(root, ".claude/settings.json"), "utf8")).hooks.Stop.map((g) => g.hooks[0]), [of("admin").Stop]);
+});
+
+test("the hook's command is silent and exits 0 where vibegarden isn't installed", async (t) => {
+  const root = await folder(t, { "package.json": {} });
+  for (const { command } of Object.values(claudeHooks("node_modules/vibegarden/bin/hook.mjs", "apps/my web"))) {
+    const { stdout, stderr } = await promisify((await import("node:child_process")).execFile)("sh", ["-c", command], { env: { ...process.env, CLAUDE_PROJECT_DIR: root } });
+    assert.deepEqual([stdout, stderr], ["", ""]);
+  }
 });
 
 test("init gets the picture browser ready before its edits, alongside the install, never with --preview, and a failure there never fails it", async (t) => {
@@ -1924,7 +1969,7 @@ test("init changes the config only once the app can load vibegarden, and a linke
   await assert.rejects(init([], { cwd: missing, say: (l) => said.push(l), run: fakeInstall([], { code: 1 }), browser: async () => {} }), /exited with 1\. Changed nothing else\.$/);
   assert.equal(await readFile(join(missing, "vite.config.ts"), "utf8"), config);
   assert.deepEqual(said.slice(0, 2), [
-    `To put /vibegarden in ., init will run npm install --save-dev vibegarden@^${version}, then change vite.config.ts.`,
+    `To put /vibegarden in ., init will run npm install --save-dev vibegarden@^${version}, then change vite.config.ts and ${join(".claude", "settings.json")}.`,
     "Installing vibegarden with npm…",
   ]);
 
@@ -1934,7 +1979,7 @@ test("init changes the config only once the app can load vibegarden, and a linke
   await symlink(fileURLToPath(new URL("..", import.meta.url)), join(linked, "node_modules", "vibegarden"), "dir");
   assert.equal(vibegardenIn(linked), "linked");
   const done = await init([], { cwd: linked, say: () => {} });
-  assert.deepEqual(done.changed, [join(linked, "vite.config.ts")]);
+  assert.deepEqual(done.changed, [join(linked, "vite.config.ts"), join(linked, ".claude", "settings.json")]);
   assert.match(await readFile(join(linked, "vite.config.ts"), "utf8"), /plugins: \[react\(\), vibegarden\(\)\]/);
   assert.equal(JSON.parse(await readFile(join(linked, "package.json"), "utf8")).devDependencies.vibegarden, undefined, "an unpublished version in package.json would break the next install");
 });
@@ -2099,7 +2144,7 @@ test("init updates an older vibegarden in the app before it writes anything; nev
   const calls = [];
   const result = await init([], { cwd: app, say: (l) => said.push(l), run: fakeInstall(calls) });
   assert.deepEqual(calls, [["npm", "install", "--save-dev", `vibegarden@^${OWN_VERSION}`, app]]);
-  assert.equal(said[0], `. has vibegarden 0.0.9. To update it, init will run npm install --save-dev vibegarden@^${OWN_VERSION}.`);
+  assert.equal(said[0], `. has vibegarden 0.0.9. To update it, init will run npm install --save-dev vibegarden@^${OWN_VERSION}, then change ${join(".claude", "settings.json")}.`);
   assert.deepEqual(said.slice(1, 3), ["Updating vibegarden with npm…", `Updated vibegarden in . to ${OWN_VERSION}`]);
   assert.deepEqual(result.changed, [join(app, "package.json")]);
   assert.equal(JSON.parse(await readFile(join(app, "package.json"), "utf8")).devDependencies.vibegarden, `^${OWN_VERSION}`);

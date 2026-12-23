@@ -10,6 +10,7 @@ function frame(now) {
   frameNow = now;
   // A switch between day and night moves the palette on
   const themeChanged = themeTick(now);
+  const festiveMoving = festiveTick(now);
   // What a search finds eases in and out (finds.js)
   searchTick(now);
   // Resize the canvas before drawing if the viewport changed this frame.
@@ -46,7 +47,7 @@ function frame(now) {
   pointsMoved = false;
   // A stone's move in or out has landed (nursery.js)
   bedTick(now);
-  if (mode === "tree" || treeNeedsPaint || cameraMoving || themeChanged || !pointsShown || reshapeFx || (!reduceMotion && selFx)) {
+  if (mode === "tree" || treeNeedsPaint || cameraMoving || themeChanged || festiveMoving || !pointsShown || reshapeFx || (!reduceMotion && selFx)) {
     treeNeedsPaint = false;
     draw(now);
   }
@@ -58,6 +59,7 @@ function draw(now) {
   ctx.clearRect(0, 0, W, H);
   // A stage with no size (a page going away) has nothing to draw on
   if (!model || !canvas.width || !canvas.height) { hideAppTag(); return; }
+  drawSnow(now);
   // With more than one journey the one tree stands on its lawn, the people
   // behind the trunk drawn before it and those in front after (garden.js)
   const inGarden = gardenShown(), showGarden = inGarden && !bedOpenOn(model);
@@ -121,6 +123,7 @@ function drawTree(now, { quiet = false, ground = true, roots = true, shadow = tr
     if (!alone) drawGroundOver(fr, px);
     drawCollars(fr, px, growth);
     drawLeaves(fr, growth);
+    drawFestive(now, growth);
     if (!quiet) drawRoutes(vf, px);
     if (!growth) drawBehindVeins(now, fr, px);
   }
