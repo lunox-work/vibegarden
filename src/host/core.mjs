@@ -162,7 +162,8 @@ export function createHost({
       return cookies.length || storage.length || session.length ? { cookies, storage, ...(session.length ? { session } : {}) } : null;
     },
     // And, before that one, the ways its demo login opens pages
-    ways: (who, path) => garden.demoWaysFor?.(who, path) ?? DEMO_WAYS,
+    appAt: async () => (await garden.appAddress?.().catch(() => null)) ?? null,
+    ways: (who, path, more) => garden.demoWaysFor?.(who, path, more) ?? DEMO_WAYS,
     apart: () => garden.demosApart ?? preview,
     // A copy of the app for the pages compared beforehand: only for a user
     // the person asked a copy for

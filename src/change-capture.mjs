@@ -14,7 +14,7 @@ import { pixelsOf } from "./change-shot.mjs";
 import { assetName, digest } from "./change-store.mjs";
 import { readVersion, wayNamed } from "./change-demo.mjs";
 import { moveInside, openDemo, refusalsTo } from "./demo/open.mjs";
-import { STOPPED, inItsPlace, snapshot, stoppedAt } from "./screen.mjs";
+import { inItsPlace, look, snapshot, stillWaiting, STOPPED, stoppedAt } from "./screen.mjs";
 import { SIGNIN_HOST, SIGNIN_PATH } from "./signin-words.mjs";
 import { NO_ROW } from "./work-log.mjs";
 
@@ -26,9 +26,11 @@ export const net = { tape: null };
 // The waits before a copy, for a bench to try shorter ones (scripts/bench-compare.mjs
 // --waits). still: how long the page must not change; idle: null for the
 // browser's own "network idle" (500 ms), else how long nothing may be in flight;
-// bars: take out a bar fixed along the top of the page before it is copied.
+// load: how long a page may take to load once its server has answered; first:
+// how much longer one with nothing to show yet has for what it asked; bars:
+// take out a bar fixed along the top of the page before it is copied.
 // Never set in the garden
-export const waits = { still: 300, idle: null, bars: false };
+export const waits = { still: 300, idle: null, bars: false, load: 12000, first: 20000 };
 
 export const viewport = { width: 1280, height: 800 };
 // A page is compared and shown from its top to its end, or to here
@@ -326,13 +328,25 @@ async function freeze(page, address, at, { as = null, dir = null, away = () => n
   }, Number.isFinite(Date.parse(at)) ? Date.parse(at) : Date.parse("2020-01-01T12:00:00Z"));
   row.phase("opening", "app");
   const target = new URL(address), within = inside && target.pathname !== "/";
-  const response = await page.goto(within ? target.origin : address, { waitUntil: "load", timeout: 12000 });
+  // Its server may build the page as it is asked for it. The version's first
+  // request built the page a visitor gets, so one behind a sign-in is built
+  // now: its answer is waited for apart from the page loading
+  const response = await page.goto(within ? target.origin : address, { waitUntil: "commit", timeout: 30000 });
+  await page.waitForLoadState("load", { timeout: waits.load });
   row.note(`${asked.size} of its own files`);
   if ([401, 403].includes(response?.status())) throw stop(`This version answered HTTP ${response.status()}.`, { signin: true });
   if (!response?.ok()) throw stop("The browser couldn’t open this page.", { retry: true });
   // A sign-in check in the app's code may send the browser on after it loads
   row.phase("network going quiet", "wait");
-  await quiet(4000).catch(() => row.note("still loading after 4 s"));
+  await quiet(4000).catch(async () => {
+    row.note("still loading after 4 s");
+    // Nothing of the page yet, or a spinner in its place, with an answer on
+    // its way: the version's server is building that too, for the first time
+    if (pending && await snapshot(page).then((now) => look(page, now)).then(stillWaiting, () => false)) {
+      row.phase("what the page is waiting for", "wait");
+      await quiet(waits.first).catch(() => row.note("and after a while more"));
+    }
+  });
   if (WRITTEN.test(await response.text().catch(() => ""))) {
     row.phase("the app starting in the page", "app");
     if (!await begun(page)) throw stop(NOT_BEGUN, { retry: true });

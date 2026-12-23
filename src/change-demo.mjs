@@ -11,6 +11,9 @@ import { readDemo } from "./demo/read.mjs";
 import { appContext, walk } from "./routes/files.mjs";
 import { isSource } from "./source-files.mjs";
 
+// Not a demo login's way: none can get in there, so only the person's own
+// sign-in is tried (demoWaysFor in src/garden.mjs)
+export const PERSON_ALONE = "signin";
 // Those of a version run with made-up settings, beside the ones in the browser
 export const COPY = "copy", COPY_INSIDE = "copy inside";
 const WAYS = new Map([...waysOf({ standIn: true, samples: true }), { name: COPY, copy: true }, { name: COPY_INSIDE, copy: true, inside: true }].map((way) => [way.name, way]));

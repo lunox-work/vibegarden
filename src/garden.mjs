@@ -41,7 +41,7 @@ import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { scanRepository } from "./scan.mjs";
 import { buildGraph, routeResolver } from "./graph.mjs";
 import { withChangeCopy, withChangeTree } from "./change-copy.mjs";
-import { createPackages } from "./change-packages.mjs";
+import { createPackages, nearestModules } from "./change-packages.mjs";
 import { areaOf, journeyOrder, roleUser } from "./journeys.mjs";
 import { SIGNIN_PAGE } from "./signin-words.mjs";
 import { everyView, pageIn, pageNodes } from "./pages.mjs";
@@ -56,7 +56,7 @@ import { addressesInCode } from "./code-addresses.mjs";
 import { localesInCode } from "./locale.mjs";
 import { readAppName } from "./app-name.mjs";
 import { readIcon } from "./icon.mjs";
-import { COPY, COPY_INSIDE } from "./change-demo.mjs";
+import { COPY, COPY_INSIDE, PERSON_ALONE } from "./change-demo.mjs";
 import { DEMO_WAYS } from "./visual-history.mjs";
 import { devMade, devPrint, devRefused, dropDev, refuseDev, saveDev, tryDevSignin } from "./dev-signin.mjs";
 import { OPENS_LATE, borrowOff, browserIs, demoRoles, demoStopped, dropBorrowed, judgeBorrowed, savedRoles, savedState, sessionsDir, setDemo, stopDemo } from "./signin.mjs";
@@ -233,6 +233,8 @@ export function createGarden({
 } = {}) {
   repo = resolve(repo);
   lastWay ??= out ? lastWays(join(out, LAST_WAYS)) : NO_LAST_WAYS;
+  // Read now for demoWaysFor, which can't wait
+  lastWay.first("").catch(() => {});
   let scan = null, paths = null, settings = {}, settingProblems = [], changes = null, appName = null, icon = null;
   let firstCommitDate = null;
   // The pages whose code can't redirect: no wait before their picture
@@ -953,7 +955,7 @@ export function createGarden({
   const pastEnded = async () => { pastStop.abort(); await Promise.allSettled([...[...pastShots.values()].map((job) => job.run), ...pastScans.values(), pastTidying]); };
   // A version with other packages than the ones installed has its own installed first (change-packages.mjs)
   let pastPackagesOf;
-  const pastPackages = () => (process.env.VIBEGARDEN_OLD_PACKAGES === "0" ? null : (pastPackagesOf ??= createPackages(out)));
+  const pastPackages = () => (process.env.VIBEGARDEN_OLD_PACKAGES === "0" ? null : (pastPackagesOf ??= createPackages(out, { installed: () => nearestModules(join(repo, scan?.app ?? "")) })));
   const pastPrefix = (commit) => `time/${commit}/`;
   const pastDir = (commit) => join(out, "time", commit);
   // Whole hashes only, so a commit has one folder
@@ -1057,7 +1059,7 @@ export function createGarden({
         log(`time machine: ${commit.slice(0, 7)}: ${job.entries.size} pictures from ${base.from.slice(0, 7)}, ${targets.length} to take`);
       }
       if (targets.length) {
-        await withChangeCopy({ repo, app, out, signal, quiet: true, lane: `time${lane}`, packages: pastPackages(), version: { rev: commit, near: true } }, async (url) => {
+        await withChangeCopy({ repo, app, out, signal, quiet: true, lane: `time${lane}`, packages: pastPackages(), appAt: await appAddress().catch(() => null), version: { rev: commit, near: true } }, async (url) => {
           // A page that timed out (an old version's first compile is slow) is tried once more
           let todo = targets;
           for (let attempt = 0; attempt < 2 && todo.length && !signal.aborted; attempt++) {
@@ -2286,8 +2288,13 @@ export function createGarden({
   // answered for (server) is this one's alone: a version of it that needs as
   // much is run with made-up settings, as a copy is, once the person uses it.
   // None where demo logins are off (a builder's preview of an app whose
-  // server draws its pages): a before and after goes by the same rule
-  function demoWaysFor(who, path) {
+  // server draws its pages): a before and after goes by the same rule.
+  // held: the person's own sign-in is saved for this user, and tried next. A
+  // page the app's server keeps from a visitor, for a user only that server
+  // has ever let a demo login in for, can't be opened with one in a version
+  // (PERSON_ALONE): trying cost a version slow to build the time its real
+  // sign-in needed
+  function demoWaysFor(who, path, { held = false } = {}) {
     if (!sketching) return [];
     const mine = [...pictures.values()].filter((p) => isSketch(p) && p.role === who), kept = pictures.get(sketchKey(who, path));
     if (demosOn.has(who) && runsAsCopy && kept?.screenshot && kept.way === "server") return [COPY, COPY_INSIDE];
@@ -2296,6 +2303,7 @@ export function createGarden({
     const worked = new Map();
     for (const p of mine) if (p.screenshot && p.way && p.way !== "server" && !p.copy) worked.set(p.way, (worked.get(p.way) ?? 0) + 1);
     const first = kept?.screenshot && !kept.copy && kept.way !== "server" ? [kept.way] : [], most = [...worked].sort(([a, n], [b, m]) => m - n || (a < b ? -1 : 1)).map(([way]) => way);
+    if (held && !worked.size && lastWay.known?.(who) === "server" && everyView(graph).some((n) => n.role === "guest" && n.path === path && n.status === "blocked")) return [PERSON_ALONE];
     const best = [...new Set([...first, ...most, ...DEMO_WAYS])].filter(Boolean);
     if (kept?.away && !kept.screenshot) return best.slice(0, 1);
     // A version that breaks on a sample row is opened with its lists empty next

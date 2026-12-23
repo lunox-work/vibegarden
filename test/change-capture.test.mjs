@@ -6,7 +6,7 @@ import { readFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { test } from "node:test";
 import { launchBrowser } from "../src/browser.mjs";
-import { capture, drawnAlike, versionAt } from "../src/change-capture.mjs";
+import { capture, drawnAlike, versionAt, waits } from "../src/change-capture.mjs";
 import { createStore } from "../src/change-store.mjs";
 import { tempFolder } from "./fixtures/folder.mjs";
 
@@ -64,6 +64,28 @@ test("a picture and a font go into the frozen page whatever their file is called
   assert.deepEqual([refused, asked], [[], []]);
   assert.equal(parts.nofonts, undefined);
   assert.equal(parts.styles[0].f, "Brand");
+});
+
+test("a page its server builds as it is asked for is waited for: that isn't time the page took to load", async (t) => {
+  const server = createServer((req, res) => setTimeout(() => { res.writeHead(200, { "content-type": "text/html" }); res.end("<!doctype html><h1>Dashboard</h1>"); }, req.url === "/" ? 1500 : 0)).listen(0, "127.0.0.1");
+  await new Promise((done) => server.once("listening", done));
+  const browser = await launchBrowser({ installs: false }), was = waits.load;
+  waits.load = 700;
+  t.after(async () => { waits.load = was; await browser.close(); server.close(); });
+  const side = await capture(browser, versionAt(new URL(`http://127.0.0.1:${server.address().port}/`), "/nowhere"), { address: "/", at: "2026-01-01T00:00:00Z", role: "guest", journeys: [] });
+  assert.match(side.html ?? side.reason, /<h1[^>]*>Dashboard/);
+});
+
+test("a page that is empty until its first answer comes is waited for, one that shows something isn't", async (t) => {
+  const PAGES = { "/": "<!doctype html><div id=a></div><script>fetch('/api/session').then((r) => r.text()).then((x) => { document.getElementById('a').innerHTML = '<h1>Hello ' + x + '</h1>'; })</script>", "/shown": "<!doctype html><h1>Your calendars</h1><p id=a>All of them are listed here, with who may open each.</p><script>fetch('/api/session').then((r) => r.text()).then((x) => { document.getElementById('a').textContent = x; })</script>" };
+  const server = createServer((req, res) => setTimeout(() => { res.writeHead(200, { "content-type": "text/html" }); res.end(PAGES[req.url] ?? "Mia"); }, req.url === "/api/session" ? 7000 : 0)).listen(0, "127.0.0.1");
+  await new Promise((done) => server.once("listening", done));
+  const browser = await launchBrowser({ installs: false });
+  t.after(async () => { await browser.close(); server.closeAllConnections(); server.close(); });
+  const at = versionAt(new URL(`http://127.0.0.1:${server.address().port}/`), "/nowhere");
+  const [empty, shown] = await Promise.all(["/", "/shown"].map((address) => capture(browser, at, { address, at: "2026-01-01T00:00:00Z", role: "guest", journeys: [] })));
+  assert.match(empty.html ?? empty.reason, /<h1[^>]*>Hello Mia/);
+  assert.match(shown.html ?? shown.reason, /All of them are listed here/);
 });
 
 test("a page whose font didn't load says it was drawn without its fonts", async (t) => {

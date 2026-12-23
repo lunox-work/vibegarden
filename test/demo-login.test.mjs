@@ -13,7 +13,7 @@ import { keyKind, readDemo } from "../src/demo/read.mjs";
 import { answerAppwrite, answerPocketBase, createConvex } from "../src/demo/services.mjs";
 import { answerSupabase } from "../src/demo/supabase.mjs";
 import { refusalOf, refusalsTo, waysOf, withServer, orderOf, rememberedOf } from "../src/demo/open.mjs";
-import { COPY, COPY_INSIDE } from "../src/change-demo.mjs";
+import { COPY, COPY_INSIDE, PERSON_ALONE } from "../src/change-demo.mjs";
 import { createGarden } from "../src/garden.mjs";
 import { applyPictures, borrowAim, bossWanted, keptFrom, pictureKey, sketchKey, wantedCopies, wantedSketches } from "../src/pictures.mjs";
 import { demoRoles, demoStopped, setDemo, stopDemo } from "../src/signin.mjs";
@@ -495,6 +495,17 @@ test("a page the dev server let the demo login into has its versions run with ma
   assert.deepEqual([member().demo.state, member().demo.appData], ["ready", true]);
   assert.ok(!garden.demoWaysFor("member", "/dashboard").includes("server"), "a version runs on a server of its own");
   assert.ok(!garden.demoWaysFor("member", "/dashboard").includes(COPY), "nothing is run before the person uses it");
+  // With the person's own sign-in saved, no try is spent on one no version lets in
+  const { lastWays } = await import("../src/signin-ways.mjs"), known = lastWays(join(root, "out", "signin", "ways.json"));
+  known.learn("member", "server");
+  await known.settled;
+  const again = createGarden({ repo: join(root, "app"), out: join(root, "out"), appUrl: `http://127.0.0.1:${server.address().port}`, takePictures, history: false, throttleMs: 0 });
+  t.after(() => again.close());
+  await again.start();
+  for (let i = 0; i < 400 && again.graph.roles.find((r) => r.name === "member")?.demo?.state !== "ready"; i++) await new Promise((r) => setTimeout(r, 10));
+  assert.deepEqual(again.demoWaysFor("member", "/dashboard", { held: true }), [PERSON_ALONE]);
+  assert.ok(!again.demoWaysFor("member", "/dashboard").includes(PERSON_ALONE), "nobody's saved: a demo login is all there is");
+  assert.ok(!again.demoWaysFor("member", "/login", { held: true }).includes(PERSON_ALONE), "a page a visitor opens needs nobody's data");
   assert.equal(await garden.useDemo("member", true), true);
   assert.deepEqual(garden.demoWaysFor("member", "/dashboard"), [COPY, COPY_INSIDE]);
 });

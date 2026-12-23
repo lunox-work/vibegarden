@@ -38,9 +38,9 @@ import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { launchBrowser } from "./browser.mjs";
 import { areasOf, capture, drawnAlike, pixelsBoth, shotOf, versionAt, viewport, whyNot } from "./change-capture.mjs";
-import { furnishWith, wayNamed } from "./change-demo.mjs";
+import { PERSON_ALONE, furnishWith, wayNamed } from "./change-demo.mjs";
 import { changesBetween, inOneLine } from "./change-match.mjs";
-import { createPackages } from "./change-packages.mjs";
+import { createPackages, nearestModules } from "./change-packages.mjs";
 import { createRules } from "./change-code.mjs";
 import { formattingOnly } from "./change-formatting.mjs";
 import { pinsOf } from "./change-pins.mjs";
@@ -204,8 +204,8 @@ export function addressOf(graph, path, role) {
 export const addressesIn = (graph) => [...new Set(everyView(graph).filter((n) => /[:*[\]]/.test(n.path ?? "") && (n.sketch?.url || n.evidence?.some((e) => e.kind === "browser" && e.url))).map((n) => n.path))].sort();
 
 // signin(who): the sign-in saved for an account, { cookies, storage, session }, or
-// null. ways(who, path): the ways a demo login is tried in there, best first
-// (change-demo.mjs). reads(): the requests that read through POST
+// null. ways(who, path, { held }): the ways a demo login is tried in there, best
+// first, or PERSON_ALONE (change-demo.mjs). reads(): the requests that read through POST
 // (settings.reads). push(): `state` or `comparisons` changed, for every open
 // page. ready(): whether the journey compared beforehand has its pictures:
 // until then nothing is. busy(): whether any journey's pictures are being
@@ -217,14 +217,14 @@ export const addressesIn = (graph) => [...new Set(everyView(graph).filter((n) =>
 // or null, never waited for; not full, it is the newest changes alone, and of
 // those only a commit's recipe is to be trusted. find(id): a change the
 // history doesn't list, a commit inside a merge. compareMs: a comparison's
-// deadline. log: where the Dev panel hears of each version, page and outline
+// deadline. appAt(): the running app's address. log: where the Dev panel hears of each version, page and outline
 // (src/work-log.mjs). The journeys compared beforehand are the
 // host's to pick (journeysAhead). copiesAhead(): the users a page compared
 // beforehand may be opened for in a copy of the app, each side its own (the
 // garden's comparedAhead), or null for any; a copy for each side of each
 // change is the cost, so never unasked. apart(): whether a version's own
 // server is told nothing made up (src/demo/apart.mjs). One opened by the person may always
-export function createVisualHistory({ copiesAhead = () => null, history, soFar = () => null, find = async () => null, repo, app, out, compareMs = COMPARE_MS, signin = async () => null, ways = () => DEMO_WAYS, apart = () => false, reads = () => [], push = () => {}, ready = () => true, busy = () => false, away = () => false, lanesMs = LANES_MS, scan = () => null, log = NO_LOG, launch = () => launchBrowser({ installs: false }), packages = process.env.VIBEGARDEN_OLD_PACKAGES === "0" ? null : createPackages(out) }) {
+export function createVisualHistory({ copiesAhead = () => null, history, soFar = () => null, find = async () => null, repo, app, out, appAt = async () => null, compareMs = COMPARE_MS, signin = async () => null, ways = () => DEMO_WAYS, apart = () => false, reads = () => [], push = () => {}, ready = () => true, busy = () => false, away = () => false, lanesMs = LANES_MS, scan = () => null, log = NO_LOG, launch = () => launchBrowser({ installs: false }), packages = process.env.VIBEGARDEN_OLD_PACKAGES === "0" ? null : createPackages(out, { installed: () => nearestModules(join(repo, app ?? "")) }) }) {
   // compare/: the folder's name since 0.6.1, with every page taken so far
   const token = randomUUID(), dir = join(out, "compare"), store = createStore(dir), versionFiles = createVersionFiles(repo, app);
   const pagesOf = createRoutes({ repo, app, out, store }), rulesOf = createRules({ repo, app, out, store, scan });
@@ -243,7 +243,7 @@ export function createVisualHistory({ copiesAhead = () => null, history, soFar =
   const places = new Set();
   // Copies of the app kept running and switched from version to version: a
   // version starts in one where it can, else in a folder of its own
-  let warm = createWarmCopies({ repo, app, out, packages });
+  let warm = createWarmCopies({ repo, app, out, packages, appAt });
   const placeOf = () => { let n = 0; while (places.has(n)) n++; places.add(n); return n; };
   // Comparisons the person opened that stopped at a sign-in
   const asked = new Map();
@@ -355,7 +355,9 @@ export function createVisualHistory({ copiesAhead = () => null, history, soFar =
   function attempts(job, held) {
     if (!job.who) return [NOBODY];
     // Compared beforehand for a user no copy was asked for: no copy
-    const named = sketching ? ways(job.who, job.path).filter((way) => !(job.noCopy && wayNamed(way)?.copy)).slice(0, held ? 1 : undefined) : [];
+    const named = sketching ? ways(job.who, job.path, { held: !!held }).filter((way) => !(job.noCopy && wayNamed(way)?.copy)).slice(0, held ? 1 : undefined) : [];
+    // No demo login gets in there: straight to the person's own
+    if (held && named[0] === PERSON_ALONE) return [{ way: null, held }];
     return [...(named.length ? named.map((way) => ({ way, held: null })) : [NOBODY]), ...(held ? [{ way: null, held }] : [])];
   }
   const openedAs = (job, { way, held }) => [job.address, job.at, job.who, job.who ? job.journeys : null, held ? "signin" : way ? `demo ${way}` : sketching && !job.who ? "open" : "visitor", ...(reads().length ? [[...reads()].sort()] : [])];
@@ -447,7 +449,7 @@ export function createVisualHistory({ copiesAhead = () => null, history, soFar =
       const row = under.row(`version ${versionName(start.version)}`, { detail: start.job.title });
       let next = start, came = 0, missed = 0, database = null;
       try {
-        const cold = (run) => withChangeCopy({ repo, app, out, signal: stop, version: start.version, packages, lane: `opened${place}`, furnish: copied(start) ? furnishWith(start.job.journeys) : null, row, first: start.job.address }, run);
+        const at = await appAt(), cold = (run) => withChangeCopy({ repo, app, out, appAt: at, signal: stop, version: start.version, packages, lane: `opened${place}`, furnish: copied(start) ? furnishWith(start.job.journeys) : null, row, first: start.job.address }, run);
         const inWarm = (run) => (copied(start) ? cold(run) : warm.with({ version: start.version, signal: stop, row, first: start.job.address }, run)
           .catch((error) => { if (error !== NOT_WARM) throw error; return cold(run); }));
         await inWarm(async (url, folder, framework, furnished, { loose = false } = {}) => {
@@ -1399,7 +1401,7 @@ export function createVisualHistory({ copiesAhead = () => null, history, soFar =
       wanted = null;
       await Promise.all([installing, ruling]);
       await warm.close();
-      warm = createWarmCopies({ repo, app, out, packages });
+      warm = createWarmCopies({ repo, app, out, packages, appAt });
       warming = null;
       return await clear();
     } finally {

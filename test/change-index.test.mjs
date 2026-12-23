@@ -9,6 +9,7 @@ import { readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
 import { FIRST_PAGES, FURTHER, LATE, LATE_ONE, LATE_RUN, SHOWN, WINDOW, addressesIn, createVisualHistory, journeysAhead, journeysIn } from "../src/visual-history.mjs";
+import { PERSON_ALONE } from "../src/change-demo.mjs";
 import { main, site, VITE } from "./fixtures/change-site.mjs";
 import { tempFolder } from "./fixtures/folder.mjs";
 import { createWorkLog } from "../src/work-log.mjs";
@@ -274,6 +275,14 @@ else document.body.innerHTML = location.pathname === "/login" ? '<input type="pa
   await api.prefetch({ graph, changes: [change], role: "member", roles: ["member"], full: true });
   assert.deepEqual(api.comparisons.pages.c, { member: { "/account": "ready" } });
   assert.equal(lines.filter((line) => /compare: visited /.test(line)).length, 2, "before once and after once");
+  // Where no demo login can get in, none is tried: the sign-in's time is its own
+  const kept = await tempFolder(t, "ahead-alone", {});
+  const alone = createVisualHistory({ repo, out: kept, history: async () => ({ changes: [change] }), signin: async () => ({ cookies: [], storage: [{ name: "k7", value: "Sam" }] }), ways: (who, path, { held }) => (held ? [PERSON_ALONE] : ["answers"]) });
+  t.after(() => alone.close());
+  await alone.prefetch({ graph, changes: [change], role: "member", roles: ["member"], full: true });
+  assert.deepEqual(alone.comparisons.pages.c, { member: { "/account": "ready" } });
+  const captures = join(kept, "compare", "captures"), taken = await Promise.all((await readdir(captures)).map(async (name) => JSON.parse(await readFile(join(captures, name), "utf8")).as));
+  assert.deepEqual(taken, ["signin", "signin"]);
 });
 
 test("a page at a pattern has its change looked at again once some journey has an address for it", async (t) => {

@@ -11,7 +11,7 @@ import { execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { cp, lstat, mkdir, open, readFile, readdir, rename, rm, stat, statfs, utimes, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
-import { shareNatives } from "./change-natives.mjs";
+import { borrowBuilt, shareNatives } from "./change-natives.mjs";
 import { digest } from "./change-store.mjs";
 import { onPath, packageManager, pinOf, throughNpx } from "./init.mjs";
 import { keptProcess } from "./kept-process.mjs";
@@ -312,8 +312,9 @@ export function workspaceFolders(text) {
   return false;
 }
 
-// start: what runs a manager (a test gives its own)
-export function createPackages(out, { has = onPath, start = keptProcess, room = ROOM } = {}) {
+// start: what runs a manager (a test gives its own). installed(): the
+// node_modules the person installed, for what only a package's own script makes
+export function createPackages(out, { installed = async () => null, has = onPath, start = keptProcess, room = ROOM } = {}) {
   const root = join(out, "packages");
   // key → { dir, users, at, ready }: the sets this garden has used. A folder
   // is named for what it was installed from alone, so the next garden, or
@@ -508,6 +509,8 @@ export function createPackages(out, { has = onPath, start = keptProcess, room = 
           throw error;
         }
       }
+      const own = await installed();
+      if (own) await borrowBuilt(join(set.dir, "node_modules"), own).catch(() => {});
       await stamp(set);
       set.whole = true;
       pulse();
