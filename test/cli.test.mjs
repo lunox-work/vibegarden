@@ -731,6 +731,23 @@ test("a port that holds another app's garden is left to it: this garden takes th
   }
 });
 
+test("a port is free only where a server can have it: not one another holds, nor, on Linux, one in use for a connection out", async (t) => {
+  const { connect, createServer } = await import("node:net");
+  const { answers, canHave } = await import("../src/host/proxy.mjs");
+  const held = createServer((socket) => socket.on("error", () => {}));
+  await new Promise((done) => held.listen(0, "127.0.0.1", done));
+  const { port } = held.address(), out = connect(port, "127.0.0.1");
+  t.after(() => { out.destroy(); held.close(); });
+  await new Promise((done) => out.once("connect", done));
+  assert.equal(await canHave(port), false);
+  // Nothing answers there, and macOS lets a server have it all the same
+  assert.equal(await answers("localhost", out.localPort), false);
+  if (process.platform === "linux") assert.equal(await canHave(out.localPort), false);
+  out.destroy();
+  await new Promise((done) => held.close(done));
+  assert.equal(await canHave(port), true);
+});
+
 test("output folder: named after the repository, and the app's place in it below the root, as the live hosts name it", async () => {
   const repo = await mkdtemp(join(tmpdir(), "vg-mono-"));
   await mkdir(join(repo, ".git"));
