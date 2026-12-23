@@ -2,6 +2,10 @@
 
 What changed in each release of the [`vibegarden`](https://www.npmjs.com/package/vibegarden) package, newest first. Dates are when the version reached npm. A release is a version bump merged to `main` ([how](docs/development.md#release)).
 
+## Unreleased
+
+- The first before and after comes sooner, most of all on a busy computer: a page is compared as soon as both its sides are in, only the packages it needs are installed first, and a browser tab is ready for each page opened at once.
+
 ## 0.6.11 (2026-12-23)
 
 - Reads apps' code with TypeScript 6.0, the last version with the JavaScript compiler API the scan uses.
