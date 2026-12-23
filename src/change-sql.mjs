@@ -411,6 +411,8 @@ export function sqlLines({ added, older }) {
         return;
       }
       case "SelectStmt": {
+        // SELECT 1, a migration with nothing to do, changes nothing
+        if (!st.fromClause && !st.intoClause && st.targetList?.length && st.targetList.every((t) => t.ResTarget?.val?.A_Const)) return;
         const job = scheduled(st), runs = st.targetList?.length === 1 && !st.fromClause ? last(st.targetList[0].ResTarget?.val?.FuncCall?.funcname) : null;
         out.push(job ? line(item, `Scheduled job “${job.name}”`, { after: job.when }) : runs ? line(item, `Runs ${runs} once`) : notRead(item));
         return;

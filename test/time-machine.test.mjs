@@ -151,8 +151,8 @@ async function viewer(t, live, answer, { list = [0, 1, 2].map(commit), commits, 
   p.on("pageerror", (e) => errors.push(e.message));
   if (clock) await p.clock.install();
   // An answer of null: the garden has no such version
-  await p.route(`${TIME}*`, (route) => {
-    const asked = new URL(route.request().url()).searchParams, body = answer(asked.get("at"), asked);
+  await p.route(`${TIME}*`, async (route) => {
+    const asked = new URL(route.request().url()).searchParams, body = await answer(asked.get("at"), asked);
     return route.fulfill({ status: body ? 200 : 404, headers: { "access-control-allow-origin": "*" }, contentType: "application/json", body: JSON.stringify(body ?? {}) });
   });
   const changes = { key: "k0", list, commits, more: false, reading: false, failed: null };
@@ -219,6 +219,24 @@ test("a day opens the newest commit made by its end, not what a prompt typed tha
   assert.equal(await click(10), sha(3), "a commit with no row, on the day it was made");
   assert.equal(await click(40), sha(6));
   assert.equal(await p.locator("#timeRange").getAttribute("aria-valuemax"), "3", "a day that changed nothing is no stop");
+  assert.deepEqual(errors, []);
+});
+
+test("a day picked while it is being asked for ahead is still asked for as the one wanted", async (t) => {
+  const ahead = [], wanted = [];
+  let answerAhead;
+  const held = new Promise((done) => { answerAhead = done; });
+  const { p, errors } = await viewer(t, { timeUrl: TIME }, async (at, asked) => {
+    if (asked.has("want")) wanted.push(at);
+    else { ahead.push(at); await held; }
+    return { ...sampleGraph(), nodes: [], edges: [], past: at, taking: false, whyNot: "No" };
+  }, { list: [0, 1, 2, 3].map(commit) });
+  const days = p.locator("#changesList button.change-on:not(.is-live)");
+  await days.nth(0).evaluate((b) => b.click());
+  assert.ok(await until(() => ahead.includes(sha(2)), 5000), "the day beside it, asked for ahead");
+  await days.nth(1).evaluate((b) => b.click());
+  assert.ok(await until(() => wanted.includes(sha(2)), 5000), "and picked before that was answered");
+  answerAhead();
   assert.deepEqual(errors, []);
 });
 

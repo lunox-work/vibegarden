@@ -123,6 +123,11 @@ grant select on all tables in schema public to anon;
   assert.deepEqual(lines[0].code.after, { file: NEW, line: 4, text: "do $$ begin perform 1; end $$;" });
 });
 
+test("a migration kept only to be in step (SELECT 1) says nothing; a select that could do something is still a gap", async () => {
+  assert.deepEqual(said(await linesOf(BASE, { [NEW]: "-- made in the dashboard already\nSELECT 1;\nselect 'done' as note, null;" })), []);
+  assert.deepEqual(said(await linesOf(BASE, { [NEW]: "select id from public.projects;\nselect 1, public.refresh_totals();\nselect 1 from public.projects;\nselect 1 into kept;" })), Array(4).fill("Statement not read (sql-unread)"));
+});
+
 test("what else decides something a person meets", async () => {
   assert.deepEqual(said(await linesOf(BASE, { [NEW]: `
 alter table public.projects add column due date not null, add column status text not null default 'open';

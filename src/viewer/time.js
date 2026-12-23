@@ -37,8 +37,10 @@ async function pastGraph(commit, want = false) {
 const timeKept = new Map(), timeAskedFor = new Map(), TIME_KEPT = 40;
 function pastSaid(commit, want = false) {
   if (timeKept.has(commit)) return Promise.resolve(timeKept.get(commit));
-  if (!timeAskedFor.has(commit)) {
-    timeAskedFor.set(commit, fetch(`${LIVE.timeUrl}?at=${encodeURIComponent(commit)}${want ? "&want=1" : ""}`, { cache: "no-store" }).then(async (r) => {
+  // One asked for ahead doesn't answer for the day picked: the garden wouldn't know it was wanted
+  const asked = timeAskedFor.get(commit);
+  if (!asked || (want && !asked.want)) {
+    const said = fetch(`${LIVE.timeUrl}?at=${encodeURIComponent(commit)}${want ? "&want=1" : ""}`, { cache: "no-store" }).then(async (r) => {
       if (!r.ok) throw new Error(String(r.status));
       const text = await r.text(), past = JSON.parse(text);
       if (!past.taking && timeSeen(past)) {
@@ -46,9 +48,10 @@ function pastSaid(commit, want = false) {
         if (timeKept.size > TIME_KEPT) timeKept.delete(timeKept.keys().next().value);
       }
       return text;
-    }).finally(() => timeAskedFor.delete(commit)));
+    }).finally(() => { if (timeAskedFor.get(commit)?.said === said) timeAskedFor.delete(commit); });
+    timeAskedFor.set(commit, { said, want });
   }
-  return timeAskedFor.get(commit);
+  return timeAskedFor.get(commit).said;
 }
 // Days being built (their pictures taken) and days that can't be (day → why): a day's button is
 // disabled in either, and the view stays on the version last looked at
