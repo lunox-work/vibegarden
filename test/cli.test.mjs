@@ -636,12 +636,13 @@ test("a live run opens its garden before the code is read: Live garden first, th
   assert.deepEqual(flow.changes.map((c) => c.label), ["Name the home page", "Start the app"]);
   assert.deepEqual(flow.changes[0].pages, ["/"]);
   assert.ok(flow.changes.every((c) => !("recipe" in c)) && !("readingChanges" in flow));
+  assert.deepEqual(flow.stops, flow.changes.map((c) => c.id), "which of them the list shows, two of two here");
   assert.match(await readFile(join(out, "index.html"), "utf8"), /Name the home page/);
   const live = await fetch(`http://localhost:${port}/vibegarden/`).then((r) => r.text());
   const graph = JSON.parse(/<script type="application\/json" id="data">(.*?)<\/script>/s.exec(live)[1]);
   assert.ok(!("changes" in graph) && !("readingChanges" in graph), "the live graph has no history on it");
   const beside = JSON.parse(/const LIVE = (.*);\nconst TRAFFIC = /.exec(live)[1]);
-  assert.deepEqual([beside.changes.list.map((c) => c.label), beside.changes.more, beside.changesUrl], [["Name the home page", "Start the app"], false, "/vibegarden/changes"], "the live page gets its newest changes beside it");
+  assert.deepEqual([beside.changes.list.map((c) => c.label), beside.changes.stops.map((stop) => stop.id), beside.changesUrl], [["Name the home page", "Start the app"], flow.stops, "/vibegarden/changes"], "the live page gets the changes it shows beside it");
 
   // Stopped: the saved files are written once more, the garden closes what
   // it had open and the command ends by itself

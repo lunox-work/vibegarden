@@ -397,10 +397,6 @@ test("the changes: never on the graph; being read with the tree, the newest 20 l
   assert.ok(head.list.every((c) => !("recipe" in c)), "recipes stay in changes.json");
   assert.deepEqual([g.historySoFar().full, g.historySoFar().changes[0].recipe.commit.length], [false, 40]);
   assert.equal(g.history, null);
-  // An older page asked for meanwhile is answered at once: nothing yet
-  const asked = Date.now();
-  assert.deepEqual(g.changesPage({ before: head.list.at(-1).id, n: 100 }), { list: [], more: true, reading: true });
-  assert.ok(Date.now() - asked < 100);
   assert.deepEqual(labels(g.changesList()), labels(head.list), "the list so far is the newest changes");
 
   // The whole history
@@ -417,15 +413,6 @@ test("the changes: never on the graph; being read with the tree, the newest 20 l
   const kept = JSON.parse(await readFile(join(out, "changes", "changes.json"), "utf8"));
   assert.equal(kept.changes.length, 23);
   assert.equal(kept.changes[0].recipe.commit.length, 40);
-  // Older ones, a page at a time
-  const last = whole.list.at(-1).id;
-  const two = g.changesPage({ before: last, n: 2 });
-  assert.deepEqual([labels(two.list), two.more, two.reading], [["Change 03", "Change 02"], true, false]);
-  assert.deepEqual([labels(g.changesPage({ before: two.list.at(-1).id }).list), g.changesPage({ before: two.list.at(-1).id }).more], [["Change 01"], false]);
-  assert.equal(g.changesPage({ before: last, n: 0 }).list.length, 1, "at least one");
-  assert.equal(g.changesPage({ before: last, n: 5000 }).list.length, 3, "at most a hundred");
-  assert.equal(g.changesPage({ before: "commit:nothing" }), null, "a change the garden doesn't know");
-  assert.deepEqual(g.changesPage({ before: g.changesList().at(-1).id }), { list: [], more: false, reading: false });
 });
 
 test("the changes: a logic example the settings name is on the rows it matches, newest and older; settings that land give the list a new key", async (t) => {
@@ -446,8 +433,7 @@ test("the changes: a logic example the settings name is on the rows it matches, 
   assert.equal(seen.length, 1, "told with the one snapshot the settings bring");
   const row = g.changes.list[0].logic;
   assert.deepEqual([row.length, row[0].id, row[0].title, typeof row[0].key], [1, "projects", "Projects listed", "string"]);
-  const older = g.changesPage({ before: g.changes.list.at(-1).id }).list;
-  assert.deepEqual(older.map((c) => c.logic?.[0].id), ["projects", "projects"], "and on a page of older ones");
+  assert.deepEqual(g.changesList().slice(20).map((c) => c.logic?.[0].id), ["projects", "projects"], "and on the older ones");
   assert.ok(g.changesList().every((c) => c.logic?.length === 1));
 });
 
@@ -465,8 +451,6 @@ test("the changes: a read of the whole history that never ends is given up on, t
   assert.equal(HISTORY_FAILED, "The app’s history couldn’t be read.");
   assert.equal(await g.historyDone(), null, "nothing waits for it any more");
   assert.deepEqual([g.historySoFar().full, labels(g.changesList())], [false, ["Name the projects page", "Start the app"]]);
-  assert.deepEqual(g.changesPage({ before: failed.list.at(-1).id }), { list: [], more: true, reading: false });
-  assert.equal(g.changesPage({ before: "commit:nothing" }), null);
 
   // Tried again: said to be reading, with the list still there
   const seen = [];
@@ -552,7 +536,6 @@ test("the changes: an app with no commit says one is being read only until git w
     // git hasn't said yet that there is nothing. Then, once, that there is none
     assert.deepEqual(said.map((c) => c.reading).filter((r, i, all) => r !== all[i - 1]), kept ? [true, false] : [false], JSON.stringify(options));
     assert.equal(new Set(said.map((c) => c.key)).size, kept ? 2 : 1, "nothing more to tell");
-    assert.equal(g.changesPage({ before: "commit:nothing" }), null);
     assert.deepEqual(g.changesList(), []);
   }
 });

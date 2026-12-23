@@ -33,7 +33,7 @@ let historyShown = null, historyDrawn = null, historyFoot = null;
 function savedHistory(path) {
   const all = graph.pageHistories, page = all?.pages[path];
   if (!page) return { created: false, changes: [] };
-  const of = (id) => all.changes.find((c) => c.id === id) ?? allChanges().find((c) => c.id === id);
+  const of = (id) => all.changes.find((c) => c.id === id) ?? everyChange().find((c) => c.id === id);
   return { file: page.file, created: page.created, changes: page.ids.map(of).filter(Boolean) };
 }
 async function readPageHistory(path) {
@@ -47,14 +47,14 @@ async function readPageHistory(path) {
 }
 // A change by its id: the app's own, so it reads the same from either list,
 // else as the open page's history has it, which knows commits the app's doesn't
-const changeById = (id) => allChanges().find((c) => c.id === id) ?? historyShown?.data.changes.find((c) => c.id === id) ?? null;
+const changeById = (id) => everyChange().find((c) => c.id === id) ?? historyShown?.data.changes.find((c) => c.id === id) ?? null;
 
 // The app's changes moved (a new graph, a new head: changes.js): read again
-// where a commit or a prompt came in. An older page of them is none
+// where a commit or a prompt came in
 function historyMoved() {
   // An open before and after of a change the lists know only now (visual.js)
   changedByAgain();
-  const key = allChanges().slice(0, 20).map((c) => `${c.id}|${c.at}|${c.landed ?? ""}`).join();
+  const key = allChanges().map((c) => `${c.id}|${c.at}|${c.landed ?? ""}`).join();
   if (key === historyChangesKey) return;
   const first = historyChangesKey === null;
   historyChangesKey = key;
@@ -100,6 +100,8 @@ function renderHistory() {
     if (turn !== historyTurn || replay?.target.path !== path) return;
     historyShown = { path, data };
     drawHistory(another);
+    // Past a phone the column is the list of it (pageChanges, changes.js)
+    renderChanges({ fly: false, place: false });
     // An open before and after of a change only this history knows (visual.js)
     changedByAgain();
   };

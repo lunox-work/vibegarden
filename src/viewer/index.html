@@ -44,7 +44,7 @@
 <div class="stones" id="stones"></div>
 <div class="signs" id="signs"></div>
 <div class="tapes" id="tapes"></div>
-<div class="time-slider" id="timeSlider" hidden><button type="button" class="time-said" id="timeSaid" disabled></button><div class="time-reel" id="timeRange" role="slider" tabindex="0" aria-label="Day of the app’s history" aria-valuemin="0"><div class="time-days" id="timeDays"></div><span class="time-node" aria-hidden="true"></span></div></div>
+<div class="time-slider" id="timeSlider" hidden><button type="button" class="time-said" id="timeSaid" disabled></button><div class="time-reel" id="timeRange" role="slider" tabindex="0" aria-label="Change the app is shown at" aria-valuemin="0"><div class="time-days" id="timeDays"></div><span class="time-node" aria-hidden="true"></span></div></div>
 <div class="demo-bar" id="demoBar" role="group" aria-label="Demo login" hidden></div>
 </main>
 <section class="app-tag-info" id="appTagInfo" popover aria-labelledby="appTagName">
@@ -57,7 +57,7 @@
 <section class="last-change" id="lastChange" aria-label="Last change" aria-live="polite" hidden></section>
 <aside class="panel left" id="changesPanel" aria-label="Changes">
 <div class="panel-head"><div><h2 class="changes-title">Changes</h2><p class="changes-hint" id="changesHint"></p></div><button type="button" class="close" data-close="changesPanel" aria-label="Close changes">×</button></div>
-<div class="panel-body"><p class="changes-older" id="changesOlder" role="status" hidden>Loading history…</p><ol class="changes" id="changesList"></ol></div>
+<div class="panel-body"><p class="changes-reading" id="changesReading" role="status" hidden></p><ol class="changes" id="changesList"></ol></div>
 <form class="compose" id="changesCompose"><textarea id="changesPrompt" rows="1" placeholder="Type a prompt" aria-label="Type a prompt"></textarea><div class="compose-foot"><span class="compose-soon" id="changesSoon">Coming soon</span><button type="submit" class="compose-send" aria-disabled="true" aria-describedby="changesSoon" title="Coming soon">Send</button></div></form>
 </aside>
 <aside class="panel left" id="historyPanel" aria-labelledby="historyTitle">

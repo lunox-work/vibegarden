@@ -1,0 +1,214 @@
+// The order the five changes are built in (src/host/stops.mjs), with a garden
+// and a visual history that only note what they are asked. Which five is
+// test/change-stops.test.mjs; the comparisons themselves test/change-index.test.mjs
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
+import { test } from "node:test";
+import { STOPS_FILE, createStops } from "../src/host/stops.mjs";
+import { tempFolder } from "./fixtures/folder.mjs";
+
+const until = async (ok, ms = 4000) => { for (const end = Date.now() + ms; Date.now() < end; await new Promise((r) => setTimeout(r, 5))) if (ok()) return true; return ok(); };
+const tick = (ms = 40) => new Promise((r) => setTimeout(r, ms));
+// Changes newest first, c9 … c1: with nine the stops are c9, c7, c5, c3 and c1
+const change = (i, more = {}) => ({ id: `c${i}`, kind: "commit", at: new Date(Date.UTC(2026, 0, i)).toISOString(), pages: ["/"], byPage: { "/": [] }, recipe: { commit: `sha${i}` }, ...more });
+const nine = Array.from({ length: 9 }, (_, i) => change(9 - i));
+const FIVE = ["c9", "c7", "c5", "c3", "c1"];
+
+function build(out, { changes = nine, full = true, garden: more = {}, visual: other = {}, shows = "ready", options = {} } = {}) {
+  // log: what was asked for, in turn; finish(name): ends one of them
+  const log = [], gates = new Map(), ended = new Set(), why = {}, said = [], alike = new Set();
+  const gate = (name) => { log.push(name); return ended.has(name) ? Promise.resolve() : new Promise((go) => gates.set(name, go)); };
+  const finish = (...names) => { for (const name of names) { ended.add(name); gates.get(name)?.(); } };
+  const looks = new Map(), comparisons = { pages: {}, rules: {} };
+  const garden = {
+    graph: { roles: [{ name: "guest", kind: "account" }], nodes: [] }, firstLeafed: false, leafed: false, lanesPending: true,
+    changes: { key: "k1", list: [], more: false, reading: false, failed: null, commits: [] },
+    history: { changes, full },
+    historySoFar() { return this.history; }, changesList() { return this.history?.changes.map(({ recipe, ...row }) => row) ?? []; },
+    versionAhead: async (commit) => { await gate(`tree ${commit}`); return why[commit] ?? null; }, ...more,
+  };
+  const visual = {
+    comparisons, asked: [], plan() {}, onlyAsOpened() {}, warmUp(ids) { log.push(`warm ${ids.join()}`); },
+    prefetch(wanted) { visual.asked.push(wanted); const [id] = wanted.ids; looks.set(id, gate(`look ${id}`).then(() => { comparisons.pages[id] = { guest: { "/": shows } }; return true; })); return looks.get(id); },
+    looked: (id) => looks.get(id) ?? Promise.resolve(false), alike: (entry) => alike.has(entry.id), ...other,
+  };
+  const stops = createStops({ garden, visual, out, push: () => said.push(stops.list()), lookMs: 10, ...options });
+  const states = () => Object.fromEntries(stops.list().stops.map((s) => [s.id, s.why ?? s.state]));
+  const rest = () => { Object.assign(garden, { firstLeafed: true, leafed: true, lanesPending: false }); stops.due(); };
+  return { stops, garden, visual, log, finish, why, said, alike, states, rest };
+}
+const all = (ids) => ids.flatMap((id) => [`tree sha${id.slice(1)}`, `look ${id}`]);
+
+test("the newest is compared beside the pictures of the tree; the others wait for both, then go one at a time, each one's tree and before and after side by side", async (t) => {
+  const out = await tempFolder(t, "stops", {}), { stops, visual, log, finish, states, rest, said } = build(out);
+  t.after(() => stops.close());
+  stops.due();
+  assert.ok(await until(() => log.length));
+  assert.deepEqual(log, ["look c9"], "before any picture is in");
+  const { ids, whole, early, full, role } = visual.asked[0];
+  assert.deepEqual({ ids, whole, early, full, role }, { ids: ["c9"], whole: true, early: true, full: true, role: "guest" });
+  assert.deepEqual(stops.ids, FIVE);
+  assert.deepEqual(states(), Object.fromEntries(FIVE.map((id) => [id, "building"])), "all five are listed from the start");
+  assert.deepEqual(stops.list().list.map((row) => row.id), FIVE);
+  assert.ok(stops.list().list.every((row) => !("recipe" in row)), "as the viewer lists them");
+  finish("look c9");
+  assert.ok(await until(() => states().c9 === "ready"));
+  await tick();
+  assert.deepEqual(log, ["look c9"], "the tree's pictures aren't in: the second waits");
+  rest();
+  finish("look c9");
+  assert.ok(await until(() => log.includes("tree sha7")));
+  await tick();
+  assert.ok(!log.includes("tree sha9"), "the newest's tree is the live one");
+  assert.deepEqual(log.filter((l) => !l.endsWith("c9")), all(["c7"]), "the third waits for the second");
+  finish("look c7");
+  await tick();
+  assert.equal(states().c7, "building", "its tree isn't in yet");
+  finish("tree sha7");
+  assert.ok(await until(() => log.includes("tree sha5")));
+  assert.equal(states().c7, "ready");
+  finish(...all(FIVE));
+  assert.ok(await until(() => stops.done));
+  assert.deepEqual(log.filter((l) => !l.endsWith("c9")), all(FIVE.slice(1)));
+  assert.ok(said.length >= 5, "each is said as it is ready");
+  assert.equal(new Set(said.map((s) => s.key)).size, said.length, "under a key of its own");
+});
+
+test("the newest that shows nothing yet still says it is being built, until every journey's pictures are in", async (t) => {
+  const { stops, log, finish, states, rest, said } = build(await tempFolder(t, "stops-none", {}), { shows: "none" });
+  t.after(() => stops.close());
+  stops.due();
+  finish("look c9");
+  assert.ok(await until(() => stops.list().stops.length && !stops.building));
+  await tick();
+  assert.deepEqual([log.filter((l) => l === "look c9").length, states().c9], [1, "building"], "looked at, and the journey that can open its page may still come");
+  const before = said.length;
+  rest();
+  assert.equal(states().c9, "ready");
+  assert.ok(said.length > before, "and the viewer is told");
+});
+
+test("one a person clicks goes next, before the one under way, which goes on after it", async (t) => {
+  const { stops, log, finish, states, rest } = build(await tempFolder(t, "stops-click", {}));
+  t.after(() => stops.close());
+  finish("look c9");
+  rest();
+  assert.ok(await until(() => log.includes("tree sha7")));
+  stops.want("sha3");
+  assert.ok(await until(() => log.includes("tree sha3")), "while the second is still being built");
+  assert.ok(!log.includes("look c5"));
+  finish(...all(["c3"]));
+  assert.ok(await until(() => states().c3 === "ready"));
+  finish(...all(FIVE));
+  assert.ok(await until(() => stops.done));
+  // One that is ready, or a commit that is no stop, moves nothing
+  const before = log.length;
+  stops.want("sha3");
+  stops.want("nothing");
+  await tick();
+  assert.equal(log.length, before);
+});
+
+test("a version that couldn't be built says why, and the next is built all the same", async (t) => {
+  const { stops, finish, why, states, rest } = build(await tempFolder(t, "stops-failed", {}));
+  t.after(() => stops.close());
+  why.sha7 = "It didn’t start.";
+  finish(...all(FIVE));
+  rest();
+  assert.ok(await until(() => stops.done));
+  assert.deepEqual(states(), { c9: "ready", c7: "It didn’t start.", c5: "ready", c3: "ready", c1: "ready" });
+  assert.deepEqual(stops.list().stops[1], { id: "c7", commit: "sha7", state: "ready", why: "It didn’t start." });
+});
+
+test("a pick that looks the same before and after gives its place to its neighbour, kept for the next start; a behaviour that differs keeps it", async (t) => {
+  const out = await tempFolder(t, "stops-alike", {}), first = build(out);
+  first.alike.add("c5");
+  first.finish(...all(FIVE), ...all(["c4"]));
+  first.rest();
+  assert.ok(await until(() => first.stops.done && first.stops.ids.includes("c4")));
+  assert.deepEqual(first.stops.ids, ["c9", "c7", "c4", "c3", "c1"]);
+  await first.stops.close();
+  assert.deepEqual(JSON.parse(await readFile(join(out, STOPS_FILE), "utf8")), { version: 1, of: 9, base: FIVE, alike: ["c5"] });
+  // Started again: the same five at once, though a tenth change is in, which moves the newest alone
+  const again = build(out, { changes: [change(10), ...nine] });
+  t.after(() => again.stops.close());
+  again.stops.due();
+  assert.ok(await until(() => again.stops.ids.length));
+  assert.deepEqual(again.stops.ids, ["c10", "c7", "c4", "c3", "c1"]);
+  const kept = build(await tempFolder(t, "stops-behaves", {}), { options: { behaves: (row) => row.id === "c5" } });
+  t.after(() => kept.stops.close());
+  kept.alike.add("c5");
+  kept.finish(...all(FIVE));
+  kept.rest();
+  assert.ok(await until(() => kept.stops.done));
+  assert.deepEqual(kept.stops.ids, FIVE);
+});
+
+test("a new commit is the newest at once, from the short read, and it alone is built", async (t) => {
+  const { stops, garden, log, finish, rest } = build(await tempFolder(t, "stops-new", {}));
+  t.after(() => stops.close());
+  finish(...all(FIVE));
+  rest();
+  assert.ok(await until(() => stops.done));
+  const before = log.filter((l) => l.startsWith("tree")).length;
+  garden.history = { ...garden.history, fresh: [change(10), ...nine.slice(0, 4)] };
+  garden.changes = { ...garden.changes, key: "k2" };
+  finish("look c10");
+  stops.due();
+  assert.ok(await until(() => log.includes("look c10")));
+  assert.ok(await until(() => stops.done));
+  assert.deepEqual(stops.ids, ["c10", ...FIVE.slice(1)]);
+  assert.equal(log.filter((l) => l.startsWith("tree")).length, before, "no tree is made again");
+});
+
+test("before the whole history is read the newest alone is listed and compared, and the list says more is being read", async (t) => {
+  const { stops, garden, log } = build(await tempFolder(t, "stops-head", {}), { full: false });
+  t.after(() => stops.close());
+  garden.changes.more = true;
+  stops.due();
+  assert.ok(await until(() => log.length));
+  assert.deepEqual([stops.ids, stops.list().reading, log], [["c9"], true, ["look c9"]]);
+  garden.history = { changes: nine, full: true };
+  garden.changes = { ...garden.changes, key: "k2", more: false };
+  stops.due();
+  assert.deepEqual([stops.ids, stops.list().reading], [FIVE, false]);
+});
+
+test("the pictures that never end hold the others back only so long; a garden without pictures compares nothing ahead; one that builds no versions compares all five", async (t) => {
+  const slow = build(await tempFolder(t, "stops-slow", {}), { options: { restMs: 60 } });
+  t.after(() => slow.stops.close());
+  slow.finish(...all(FIVE));
+  slow.stops.due();
+  assert.ok(await until(() => slow.stops.done), "the lanes are still pending");
+  const none = build(await tempFolder(t, "stops-none", {}), { garden: { picturesOff: true, versionAhead: undefined } });
+  t.after(() => none.stops.close());
+  none.stops.due();
+  assert.ok(await until(() => none.stops.done));
+  assert.deepEqual([none.log, none.stops.ids], [[`warm ${FIVE.join()}`], FIVE]);
+  const preview = build(await tempFolder(t, "stops-preview", {}), { garden: { versionAhead: undefined } });
+  t.after(() => preview.stops.close());
+  preview.finish(...all(FIVE));
+  preview.rest();
+  assert.ok(await until(() => preview.stops.done));
+  assert.deepEqual(preview.log.filter((l) => l.startsWith("tree")), []);
+  assert.deepEqual([...new Set(preview.log)], FIVE.map((id) => `look ${id}`));
+});
+
+test("started again from nothing: what was picked is forgotten, and picked again with the next tree", async (t) => {
+  const out = await tempFolder(t, "stops-clear", {}), { stops, garden, finish, rest } = build(out);
+  t.after(() => stops.close());
+  finish(...all(FIVE));
+  rest();
+  assert.ok(await until(() => stops.done));
+  await stops.clear();
+  const { graph } = garden;
+  garden.graph = null;
+  stops.due();
+  assert.deepEqual([stops.ids, stops.list().list], [[], []]);
+  await assert.rejects(readFile(join(out, STOPS_FILE)));
+  garden.graph = graph;
+  stops.due();
+  assert.deepEqual(stops.ids, FIVE);
+  assert.ok(await until(() => stops.done));
+});

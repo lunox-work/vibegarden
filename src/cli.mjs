@@ -5,6 +5,7 @@ import { readFile, mkdir, realpath, stat } from "node:fs/promises";
 import { basename, resolve, join, relative, isAbsolute, sep } from "node:path";
 import { spawn } from "node:child_process";
 import { createGarden, STAGES } from "./garden.mjs";
+import { pickStops } from "./change-stops.mjs";
 import { outFor } from "./suite-paths.mjs";
 import { renderHtml } from "./render.mjs";
 import { withParts } from "./pictures.mjs";
@@ -110,6 +111,9 @@ async function save({ out, garden }) {
   // them), a saved file has nothing to ask
   const changes = garden.changesList?.() ?? [];
   if (changes.length) saved.changes = changes;
+  // Which five the list is of, by their place alone: nothing is compared here
+  const stops = pickStops(changes).ids;
+  if (stops.length) saved.stops = stops;
   // And each page's own history, which a live garden reads when it is opened
   const pageHistories = await garden.pageHistories.all();
   await writeWhole(join(out, "flow.json"), JSON.stringify(saved, null, 2) + "\n");

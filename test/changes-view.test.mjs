@@ -1,14 +1,13 @@
 // Changes in a real browser: the changes with something to show, grey while
 // the host still means to look at them, from a store that is never wiped
 // (src/viewer/ready.js, changes.js), the newest as they come in on the
-// stream, older ones in pages, the last change's message, and a page opened
-// before and after
+// stream, five of them, the last change's message, and a page opened before
+// and after
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { launchBrowser as launch } from "../src/browser.mjs";
 import { buildGraph } from "../src/graph.mjs";
 import { renderHtml } from "../src/render.mjs";
-import { SHOWN } from "../src/visual-history.mjs";
 import { sampleGraph, withChanges } from "./fixtures/sample-graph.mjs";
 
 // ---------- Helpers -----------------------------------------------------------------------------
@@ -32,32 +31,25 @@ const feed = (page, changes) => page.evaluate((changes) => vibegardenTest.receiv
 const ids = (page) => page.locator("#changesList .change").evaluateAll((all) => all.map((li) => li.dataset.id));
 const toTop = (page) => page.locator("#changesPanel .panel-body").evaluate((s) => { s.scrollTop = 0; });
 
+const VISUAL_URL = "http://garden.test/vibegarden/visual";
 // A history of n commits, newest first, an hour apart
 const T0 = Date.now() - 60e3;
 const commit = (i, more = {}) => ({ id: `commit:${String(i).padStart(40, "0")}`, kind: "commit", at: new Date(T0 - i * 3600e3).toISOString(), label: `Change ${i}`, labelFrom: "subject", by: "Lovable", files: [], pages: i % 3 ? ["/pricing"] : [], pagesBehind: [], byPage: {}, ...more });
 const commits = (n, from = 0) => Array.from({ length: n }, (_, i) => commit(from + i));
-// The garden's endpoint over a history that can move: the head, and pages of
-// older ones. hold: answers wait for it
+// The garden's own answer to a list asked for again
 const URL_CHANGES = "http://garden.test/vibegarden/changes";
 async function endpoint(page, state) {
   const asked = [];
   await page.route(`${URL_CHANGES}*`, async (route) => {
     const headers = { "access-control-allow-origin": "*", "access-control-allow-headers": "*" };
     if (route.request().method() === "OPTIONS") return route.fulfill({ status: 204, headers });
-    const query = new URL(route.request().url()).searchParams, before = query.get("before");
-    asked.push(before ? `${before.slice(-3)}+${query.get("n")}` : "head");
-    const json = (body, status = 200) => route.fulfill({ status, headers, contentType: "application/json", body: JSON.stringify(body) });
-    if (state.hold) await state.hold;
-    if (state.never) return;
-    if (!before) return json(state.head());
-    if (state.reading) return json({ list: [], more: true, reading: true });
-    const at = state.list.findIndex((c) => c.id === before);
-    if (at < 0) return json({}, 404);
-    const list = state.list.slice(at + 1, at + 1 + Number(query.get("n")));
-    return json({ list, more: at + 1 + list.length < state.list.length, reading: false });
+    asked.push(new URL(route.request().url()).search);
+    return route.fulfill({ status: 200, headers, contentType: "application/json", body: JSON.stringify(state.head()) });
   });
   return asked;
 }
+// Five of a history as the host sends them (src/host/stops.mjs), newest first
+const five = (list, state = () => ({})) => list.map((c, i) => ({ id: c.id, commit: String(i).repeat(40), state: "ready", ...state(i) }));
 // A journey, picked as a person picks it: from the app's menu past a phone,
 // from the trail's Person or State there
 async function pickJourney(page, name) {
@@ -151,7 +143,7 @@ test("the history of changes: every prompt and change under its day, each with a
   assert.equal(await heads.first().locator(".change-label").innerText(), "Show reading time on posts");
   assert.equal(await heads.last().locator(".change-label").innerText(), "Show yearly prices on the pricing page, with the saving in a badge. Monthly stays the default.");
   await page.waitForFunction(() => { const s = document.getElementById("changesList").parentElement; return s.scrollHeight - s.scrollTop - s.clientHeight < 2; }, null, { timeout: 3000 });
-  assert.equal(await page.locator("#changesOlder").isVisible(), false, "a saved garden has them all");
+  assert.equal(await page.locator("#changesReading").isVisible(), false, "a saved garden has them all");
   // Each day once, beside the name over its first change, the list starting with one
   const days = await page.locator("#changesList .change-from .change-on").allInnerTexts();
   assert.equal(new Set(days).size, days.length);
@@ -228,7 +220,7 @@ test("the history of changes: every prompt and change under its day, each with a
   const before = await ids(page);
   await page.evaluate(() => {
     const g = JSON.parse(document.getElementById("data").textContent), c = g.changes[0];
-    vibegardenTest.receive({ stage: null, notice: null, changes: { key: "k1", list: [{ ...c, id: "prompt:new", text: "Make the badge say Save 20%", at: new Date().toISOString() }, ...g.changes.slice(0, 3)], more: true, reading: false, failed: null } });
+    vibegardenTest.receive({ stage: null, notice: null, changes: { key: "k1", list: [{ ...c, id: "prompt:new", text: "Make the badge say Save 20%", at: new Date().toISOString() }, ...g.changes], more: false, reading: false, failed: null } });
   });
   await page.waitForFunction(() => [...document.querySelectorAll(".change-label")].at(-1)?.textContent === "Make the badge say Save 20%", null, { timeout: 3000 });
   assert.deepEqual(await ids(page), [...before, "prompt:new"]);
@@ -393,7 +385,7 @@ test("Changes while the history is read: open from the first frame with one line
   assert.equal(await hint(), "Reading the app’s history…");
   assert.equal(await page.locator("#changesList > li.change-coming").count(), 3, "one line, and the newest's places in grey");
   assert.equal(await page.locator("#changesList > li.change-coming[aria-hidden=true]").count(), 3);
-  assert.equal(await page.locator("#changesOlder").isVisible(), false);
+  assert.equal(await page.locator("#changesReading").isVisible(), false);
   const x0 = await page.evaluate(() => vibegardenTest.free.x0);
   await feed(page, said("k1", changes));
   assert.equal(await rows(), changes.length);
@@ -403,13 +395,13 @@ test("Changes while the history is read: open from the first frame with one line
   // A restarted dev server reads the history again: its first word has none yet
   await feed(page, said("k2", [], { more: true, reading: true }));
   assert.equal(await rows(), changes.length, "the list on screen stays until it is read again");
-  assert.equal(await page.locator("#changesOlder").innerText(), "Reading the app’s history…");
+  assert.equal(await page.locator("#changesReading").innerText(), "Reading the app’s history…");
   // A new graph says nothing of them, and takes none away
   await page.evaluate((graph) => vibegardenTest.receive({ stage: null, notice: null, graph }), { ...bare, firstCommitDate: "2026-11-19" });
   assert.equal(await rows(), changes.length);
   await feed(page, said("k3", changes));
   assert.equal(await rows(), changes.length);
-  assert.equal(await page.locator("#changesOlder").isVisible(), false);
+  assert.equal(await page.locator("#changesReading").isVisible(), false);
   assert.equal(await page.evaluate(() => window.closings), 0);
   // Read, and there is none: no rows. Past a phone the column stays, folded
   // only from its bar (shell.js)
@@ -440,9 +432,9 @@ test("the history of changes: no rows without one, a later message fills the col
   await page.waitForTimeout(300);
   assert.equal(await cam(), at, "the camera doesn't move");
   // It stays open through the next message
-  await feed(page, said("k2", withChanges(sampleGraph()).changes.slice(0, 2), { more: true }));
+  await feed(page, said("k2", withChanges(sampleGraph()).changes.slice(0, 2)));
   assert.equal(await panelOpen(page), true);
-  assert.equal(await page.locator("#changesList .change").count(), withChanges(sampleGraph()).changes.length);
+  assert.equal(await page.locator("#changesList .change").count(), 2, "the list is what the garden last said");
 
   const phone = await newPage(t, { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, reducedMotion: "reduce" });
   await phone.page.setContent(renderHtml(withChanges(sampleGraph()), { testHooks: true }));
@@ -457,185 +449,108 @@ test("the history of changes: no rows without one, a later message fills the col
 });
 
 // ---------- As they come in ---------------------------------------------------------------------
-test("a head with one new commit keeps the former 20th row", async (t) => {
+test("the five are the list: a new change takes the last place and moves nothing else, each says its number, which it is and where it stands", async (t) => {
   const { page, errors } = await newPage(t, { reducedMotion: "reduce" });
-  const all = commits(30), head = all.slice(0, 20), next = commit(-1, { label: "The newest" });
-  await page.setContent(renderHtml(sampleGraph(), { testHooks: true, live: { changes: said("k0", head, { more: true }) } }));
+  const list = commits(5).map((c) => ({ ...c, pages: ["/pricing"] })), next = commit(-1, { label: "The newest", pages: ["/pricing"] });
+  const everyone = Object.fromEntries(sampleGraph().roles.map((r) => [r.name, { "/pricing": "ready" }]));
+  const compared = (n, more = {}) => ({ going: true, why: {}, words: {}, rules: {}, planned: list.slice(n).map((c) => c.id), pages: Object.fromEntries(list.slice(0, n).map((c) => [c.id, everyone])), ...more });
+  const building = (from) => five(list, (i) => (i >= from ? { state: "building" } : {}));
+  await page.setContent(renderHtml(sampleGraph(), { testHooks: true, live: { changes: said("k0", list, { stops: building(0) }), visual: { url: VISUAL_URL, token: "tok", comparisons: compared(0) } } }));
   await grown(page);
   await opened(page);
-  assert.deepEqual(await ids(page), head.map((c) => c.id).reverse());
-  await feed(page, said("k1", [next, ...head.slice(0, 19)], { more: true }));
-  assert.deepEqual(await ids(page), [next, ...head].map((c) => c.id).reverse(), "the 20th is still there, and nothing else moved");
-  // The same word again changes nothing
-  await feed(page, said("k1", [next, ...head.slice(0, 19)], { more: true }));
-  assert.equal((await ids(page)).length, 21);
+  const marks = () => page.locator("#changesList .stop-on").evaluateAll((all) => all.map((m) => `${m.firstChild.textContent} ${m.lastChild.textContent.replace(/ · [^·]*$/, "")}`));
+  const chips = () => page.locator("#changesList .change").evaluateAll((all) => all.map((li) => li.querySelectorAll("button.change-chip").length));
+  // All five from the first word, in their words, their pages on their way
+  assert.deepEqual(await ids(page), list.map((c) => c.id).reverse());
+  assert.deepEqual([(await marks())[0], (await marks()).at(-1)], ["5 First · Building", "1 Live · Building"]);
+  assert.deepEqual(await chips(), [0, 0, 0, 0, 0]);
+  assert.equal(await page.locator("#changesList .coming-chip").count(), 5);
+  assert.equal(await page.locator("#changesHint").textContent(), "Getting your latest changes ready…");
+  // Two of them are ready
+  await page.evaluate(([changes, comparisons]) => vibegardenTest.receive({ stage: null, notice: null, changes, comparisons }), [said("k1", list, { stops: building(2) }), compared(2)]);
+  assert.deepEqual(await chips(), [0, 0, 0, 1, 1]);
+  assert.deepEqual(await page.locator("#changesList .stop-on.is-building").count(), 3);
+  assert.equal((await marks()).at(-1), "1 Live");
+  // One that looks the same is one of the five all the same, and says so; one that couldn't be built says why
+  const same = compared(5, { planned: [] });
+  same.pages[list[3].id] = Object.fromEntries(Object.keys(everyone).map((name) => [name, { "/pricing": "same" }]));
+  const why = "This version’s packages couldn’t be installed.";
+  await page.evaluate(([changes, comparisons]) => vibegardenTest.receive({ stage: null, notice: null, changes, comparisons }), [said("k2", list, { stops: five(list, (i) => (i === 2 ? { why } : {})) }), same]);
+  assert.deepEqual(await chips(), [1, 0, 1, 1, 1]);
+  assert.equal(await page.locator(`.change[data-id="${list[3].id}"] .change-none`).innerText(), "No visible changes");
+  assert.equal(await page.locator(`.change[data-id="${list[2].id}"] .change-why`).innerText(), why);
+  // A new change is the latest, and the one before it leaves
+  const now = [next, ...list.slice(1)];
+  await feed(page, said("k3", now, { stops: five(now, (i) => (i ? {} : { state: "building" })) }));
+  assert.deepEqual(await ids(page), now.map((c) => c.id).reverse());
+  assert.equal((await marks()).at(-1), "1 Live · Building");
+  // Nothing older is asked for, and nothing says it is loading
+  await toTop(page);
+  assert.equal(await page.locator("#changesReading").isVisible(), false);
   assert.deepEqual(errors, []);
 });
 
-test("older changes come in pages as the list is read back, and a new head with two pages held never lowers the row count", async (t) => {
+test("fewer than five are fewer rows, numbered from the latest, the oldest still the first; before the whole history is read the latest stands alone under one line", async (t) => {
   const { page, errors } = await newPage(t, { reducedMotion: "reduce" });
-  const state = { list: commits(250), head: () => said("k", state.list.slice(0, 20), { more: true }) };
-  const asked = await endpoint(page, state);
-  await page.setContent(renderHtml(sampleGraph(), { testHooks: true, live: { changes: said("k0", state.list.slice(0, 20), { more: true }), changesUrl: URL_CHANGES } }));
+  const list = commits(3);
+  await page.setContent(renderHtml(sampleGraph(), { testHooks: true, live: { changes: said("k0", list.slice(0, 1), { stops: five(list.slice(0, 1)), reading: true }) } }));
   await grown(page);
   await opened(page);
-  const count = () => page.locator("#changesList .change").count();
-  assert.equal(await count(), 20);
-  await page.waitForTimeout(200);
-  assert.deepEqual(asked, [], "nothing is asked for at the foot");
-  // Read back to the top: the next hundred, over what is read
-  await toTop(page);
-  await until(async () => await count() === 120, "the first page");
-  assert.deepEqual(asked, ["019+100"]);
-  assert.ok(await page.locator("#changesPanel .panel-body").evaluate((s) => s.scrollTop > 320), "what was read stays in view");
-  await toTop(page);
-  await until(async () => await count() === 220, "the second page");
-  assert.deepEqual(asked, ["019+100", "119+100"]);
-  // More to come and nothing asked for: nothing is said to be loading
-  assert.equal(await page.locator("#changesOlder").isVisible(), false);
-
-  // The history moves: a new commit, and an old one gone from it (a rebase).
-  // Every row stays until the older pages are read again, then the one the
-  // history lost goes
-  await page.evaluate(() => {
-    const list = document.getElementById("changesList");
-    window.fewest = list.querySelectorAll(".change").length;
-    new MutationObserver(() => { window.fewest = Math.min(window.fewest, list.querySelectorAll(".change").length); }).observe(list, { childList: true });
-  });
-  const gone = state.list[150], newest = commit(-1, { label: "The newest" });
-  state.list = [newest, ...state.list.filter((c) => c !== gone)];
-  let release;
-  state.hold = new Promise((r) => { release = r; });
-  await feed(page, said("k1", state.list.slice(0, 20), { more: true }));
-  assert.equal(await count(), 221, "the new one at once, the rest as they were");
-  release();
-  await until(async () => asked.length === 4 && !(await ids(page)).includes(gone.id), "the pages read again");
-  assert.deepEqual(asked.slice(2), ["018+100", "118+100"], "from the head's last, quietly");
-  assert.equal(await count(), 220);
-  assert.ok(await page.evaluate(() => window.fewest) >= 220, "never fewer on the way");
-  assert.deepEqual((await ids(page)).reverse(), state.list.slice(0, 220).map((c) => c.id));
-
-  // The row a page is asked from is no longer in the history (404): the rows
-  // stay, and are read again from the head's last
-  const tail = state.list[219];
-  state.list = state.list.filter((c) => c !== tail);
-  asked.length = 0;
-  await toTop(page);
-  await until(async () => asked.length >= 3 && !(await ids(page)).includes(tail.id), "read again after a 404");
-  assert.equal(asked[0], `${tail.id.slice(-3)}+100`);
-  assert.equal(asked[1], "018+100");
-  assert.ok(await count() >= 219);
+  const marks = () => page.locator("#changesList .stop-on").evaluateAll((all) => all.map((m) => `${m.firstChild.textContent} ${m.lastChild.textContent.split(" · ")[0]}`));
+  assert.deepEqual(await marks(), ["1 Live"], "one alone is the latest, not the first");
+  assert.equal(await page.locator("#changesReading").innerText(), "Reading the app’s history…");
+  await feed(page, said("k1", list, { stops: five(list) }));
+  const [first, middle, last] = await marks();
+  assert.deepEqual([first, last], ["3 First", "1 Live"]);
+  assert.match(middle, /^2 (Today|Yesterday)$/);
+  assert.equal(await page.locator("#changesReading").isVisible(), false);
+  // A dev server that starts again has read the latest alone: the three stay meanwhile
+  await feed(page, said("k2", list.slice(0, 1), { stops: five(list.slice(0, 1)), reading: true }));
+  assert.equal((await ids(page)).length, 3);
+  assert.equal(await page.locator("#changesReading").isVisible(), true);
+  await feed(page, said("k3", list, { stops: five(list) }));
+  assert.equal(await page.locator("#changesReading").isVisible(), false);
   assert.deepEqual(errors, []);
 });
 
-test("a page of older changes that never answers says so within its deadline and offers to try again; one the garden hasn't read yet is asked again when it next speaks", async (t) => {
+test("a saved garden lists its five, with the whole history kept for its pages' own", async (t) => {
   const { page, errors } = await newPage(t, { reducedMotion: "reduce" });
-  const state = { list: commits(60), never: true, head: () => said("k", state.list.slice(0, 20), { more: true }) };
-  const asked = await endpoint(page, state);
-  await page.setContent(renderHtml(sampleGraph(), { testHooks: true, live: { changes: said("k0", state.list.slice(0, 20), { more: true }), changesUrl: URL_CHANGES, waits: { changes: 300 } } }));
+  const list = commits(30).map((c) => ({ ...c, pages: ["/pricing"] })), stops = [0, 7, 15, 22, 29].map((i) => list[i].id);
+  await page.setContent(renderHtml({ ...sampleGraph(), changes: list, stops }, { testHooks: true }));
   await grown(page);
   await opened(page);
-  const older = page.locator("#changesOlder"), count = () => page.locator("#changesList .change").count();
-  const started = Date.now();
-  await toTop(page);
-  await until(async () => asked.length === 1, "asked");
-  assert.equal(await older.innerText(), "Loading history…");
-  const again = older.getByRole("button", { name: "That took too long. Try again." });
-  await again.waitFor({ timeout: 3000 });
-  assert.ok(Date.now() - started < 3000, "within its deadline");
-  assert.equal(await count(), 20, "the rows stay");
-  // Not asked again by itself
-  await toTop(page);
-  await page.waitForTimeout(200);
-  assert.equal(asked.length, 1);
-  // The garden is still reading the history: said, and asked again when its
-  // next word of the changes comes
-  state.never = false;
-  state.reading = true;
-  await again.click();
-  await until(async () => await older.innerText() === "Reading the app’s history…", "reading");
-  assert.equal(asked.length, 2);
-  state.reading = false;
-  await feed(page, said("k0", state.list.slice(0, 20), { more: true }));
-  await until(async () => await count() === 60, "the page, once read");
-  assert.equal(asked.length, 3);
-  assert.equal(await older.isVisible(), false, "that was the last of them");
-  assert.deepEqual(errors, []);
-});
-
-// The newest twenty, of which only two look different (the rest dependency
-// bumps and pages that look the same), with eight further back that do
-const VISUAL_URL = "http://garden.test/vibegarden/visual";
-function fewShowing(graph, n = 60, ready = [1, 2, 22, 23, 25, 26, 28, 29, 31, 32]) {
-  const list = commits(n), everyone = (at) => Object.fromEntries(graph.roles.map((r) => [r.name, at]));
-  const pages = Object.fromEntries(list.filter((c) => c.pages.length).map((c, i) => [c.id, everyone({ "/pricing": ready.includes(Number(c.id.slice(-3))) ? "ready" : "same" })]));
-  return { list, compared: (more = {}) => ({ going: true, pages, why: {}, words: {}, rules: {}, ...more }) };
-}
-
-test("a first list with few rows that show something asks for older ones at once, with nothing scrolled, until the panel is full or there are none", async (t) => {
-  const graph = sampleGraph(), { list, compared } = fewShowing(graph);
-  const { page, errors } = await newPage(t, { reducedMotion: "reduce" });
-  const state = { list, head: () => said("k", list.slice(0, 20), { more: true }) };
-  const asked = await endpoint(page, state);
-  await page.setContent(renderHtml(graph, { testHooks: true, live: { changes: said("k0", list.slice(0, 20), { more: true }), changesUrl: URL_CHANGES, visual: { url: VISUAL_URL, token: "tok", comparisons: compared({ going: false }) } } }));
-  const started = Date.now();
-  await grown(page);
-  await opened(page);
-  const count = () => page.locator("#changesList .change").count();
-  await until(async () => await count() === 10, "the older ones that show something");
-  assert.ok(Date.now() - started < 4000, "within a moment of opening");
-  assert.deepEqual(asked, ["019+100"], "one page, from the oldest in hand, and the last of them");
-  assert.equal(await page.locator("#changesPanel .panel-body").evaluate((s) => s.scrollTop), await page.locator("#changesPanel .panel-body").evaluate((s) => s.scrollHeight - s.clientHeight), "still at its foot");
-  await page.waitForTimeout(200);
-  assert.equal(asked.length, 1, "none is asked for once there are no more");
-  assert.equal(await page.locator("#changesOlder").isVisible(), false);
-  assert.deepEqual(errors, []);
-});
-
-test("while the garden compares further back for changes that show something, a quiet line over the oldest row says how many it has, and goes once it has enough or stops", async (t) => {
-  const graph = sampleGraph(), { list, compared } = fewShowing(graph, 20);
-  const { page, errors } = await newPage(t, { reducedMotion: "reduce" });
-  await page.setContent(renderHtml(graph, { testHooks: true, live: { changes: said("k0", list), visual: { url: VISUAL_URL, token: "tok", comparisons: compared() } } }));
-  await grown(page);
-  await opened(page);
-  const older = page.locator("#changesOlder");
-  const hears = (comparisons) => page.evaluate((comparisons) => vibegardenTest.receive({ stage: null, notice: null, comparisons }), comparisons);
-  assert.equal(await page.locator("#changesList .change").count(), 2);
-  assert.equal(await older.innerText(), `Comparing older changes… 2 of ${SHOWN} found`);
-  assert.equal(await older.getAttribute("role"), "status");
-  assert.equal(await older.getByRole("button").count(), 0, "quiet: nothing to press");
-  // One more shows something: counted
-  const pages = compared().pages, third = list[4];
-  await hears(compared({ pages: { ...pages, [third.id]: Object.fromEntries(graph.roles.map((r) => [r.name, { "/pricing": "ready" }])) } }));
-  await until(async () => await older.innerText() === `Comparing older changes… 3 of ${SHOWN} found`, "three found");
-  // Nothing is left to compare: the line goes
-  await hears(compared({ going: false }));
-  await until(async () => !(await older.isVisible()), "the line gone");
-  // Ten show something: nothing is said though the garden is still at it
-  const ten = Object.fromEntries(list.filter((c) => c.pages.length).slice(0, SHOWN).map((c) => [c.id, Object.fromEntries(graph.roles.map((r) => [r.name, { "/pricing": "ready" }]))]));
-  await hears(compared({ pages: ten }));
-  await until(async () => await page.locator("#changesList .change").count() === SHOWN, "ten rows");
-  assert.equal(await older.isVisible(), false);
+  assert.deepEqual(await ids(page), [...stops].reverse());
+  assert.match(await page.locator("#changesList .stop-on").last().innerText(), /^1\s+Latest · /, "nothing runs behind a saved file");
+  assert.match(await page.locator("#changesList .stop-on").first().innerText(), /^5\s+First · /);
+  assert.equal(await page.locator("#timeSlider").isVisible(), false);
+  // A click opens the card, and again folds it
+  const head = page.locator("#changesList .change-head").first();
+  await head.click();
+  assert.equal(await head.getAttribute("aria-expanded"), "true");
+  await page.locator("#changesList .change-head").first().click();
+  assert.equal(await page.locator("#changesList .change-head").first().getAttribute("aria-expanded"), "false");
+  // Beside a page, every change of it
+  await page.locator("#changesList button.change-chip").first().click();
+  await modeIs(page, "replay");
+  await until(async () => (await ids(page)).length === 30, "the page's whole history");
   assert.deepEqual(errors, []);
 });
 
 test("a history that couldn't be read says so, and Try again asks the garden to read it again", async (t) => {
   const { page, errors } = await newPage(t, { reducedMotion: "reduce" });
   const list = commits(30), failed = "The app’s history couldn’t be read.";
-  const state = { list, reading: true, head: () => said("k1", list.slice(0, 20), { more: true, reading: true }) };
+  const state = { head: () => said("k1", list.slice(0, 20), { reading: true }) };
   const asked = await endpoint(page, state);
   await page.setContent(renderHtml(sampleGraph(), { testHooks: true, live: { changes: said("k0", list.slice(0, 20), { more: true, failed }), changesUrl: URL_CHANGES } }));
   await grown(page);
   await opened(page);
-  const older = page.locator("#changesOlder");
+  const older = page.locator("#changesReading");
   assert.match(await older.innerText(), /^The app’s history couldn’t be read\.\s*Try again$/);
   assert.equal(await page.locator("#changesList .change").count(), 20, "the newest stay listed");
-  await toTop(page);
-  await page.waitForTimeout(150);
-  assert.deepEqual(asked, [], "no page is asked for of a history that failed");
+  assert.deepEqual(asked, []);
   await older.getByRole("button", { name: "Try again" }).click();
   await until(async () => await older.innerText() === "Reading the app’s history…", "read again");
-  assert.equal(asked[0], "head");
+  assert.deepEqual(asked, [""]);
   assert.equal(await page.locator("#changesList .change").count(), 20);
 
   // With nothing listed: the button and the sentence all the same
@@ -643,7 +558,7 @@ test("a history that couldn't be read says so, and Try again asks the garden to 
   await none.page.setContent(renderHtml(sampleGraph(), { testHooks: true, live: { changes: said("k0", [], { failed }), changesUrl: URL_CHANGES } }));
   await grown(none.page);
   await opened(none.page);
-  assert.match(await none.page.locator("#changesOlder").innerText(), /^The app’s history couldn’t be read\./);
+  assert.match(await none.page.locator("#changesReading").innerText(), /^The app’s history couldn’t be read\./);
   assert.deepEqual([...errors, ...none.errors], []);
 });
 

@@ -324,67 +324,73 @@ const liveIn = (html) => JSON.parse(/const LIVE = (.*);\nconst TRAFFIC = /.exec(
 test("the list of changes: on a stream as it opens and once for each new key, in the page's first frame, and asked for at /vibegarden/changes", async (t) => {
   const root = await folder(t, APP);
   const FAILED = "The app’s history couldn’t be read.";
-  const said = (key, more = {}) => ({ key, list: [{ id: "commit:b", label: "Name the pricing page" }, { id: "commit:a", label: "Start the app" }], more: true, reading: false, failed: null, ...more });
-  const asked = [];
+  const said = (key, more = {}) => ({ key, list: [], more: false, reading: false, failed: null, ...more });
   let again = 0;
+  // The two are the stops: each its own version's commit
+  const rows = [{ id: "commit:b", label: "Name the pricing page" }, { id: "commit:a", label: "Start the app" }];
+  const { make: noted } = notedVisual();
+  // The newest looks different: ready with no wait for the other journeys
+  const make = (options) => Object.assign(noted(options), { comparisons: { going: false, pages: { "commit:b": { guest: { "/": "ready" } } }, why: {}, words: {}, rules: {} } });
   const garden = readingGarden({
-    changes: said("k1"),
-    changesPage: ({ before, n }) => { asked.push([before, n]); return before === "commit:a" ? { list: [{ id: "commit:0", label: "Before the app" }], more: false, reading: false } : null; },
+    changes: said("k1"), changesList: () => rows, historyDone: () => new Promise(() => {}),
+    historySoFar: () => ({ changes: rows.map((row) => ({ ...row, kind: "commit", pages: ["/"], recipe: { commit: row.id.slice(7) } })), full: true }),
     changesAgain: () => { again++; garden.changes = said("k5", { reading: true }); },
   });
-  const host = createHost({ repo: root, out: join(root, "..", "out-changes"), garden, beatMs: 3600000 });
+  const host = createHost({ repo: root, out: join(root, "..", "out-changes"), garden, visualHistory: make, beatMs: 3600000 });
   const server = createServer((req, res) => { if (!host.handleNode(req, res)) { res.writeHead(404); res.end(); } });
   await new Promise((done) => server.listen(0, "127.0.0.1", done));
   t.after(() => { host.close(); server.close(); });
   const base = `http://127.0.0.1:${server.address().port}`;
 
   // Before the tree: the stream's first message has the list, and the page's first frame
+  const ids = (changes) => changes.stops.map((stop) => `${stop.id} ${stop.commit} ${stop.state}`);
   const stream = events(`${base}/vibegarden/events`);
   t.after(() => stream.close());
   const first = await stream.until(() => true, 1000);
-  assert.deepEqual([first.changes, "graph" in first], [said("k1"), false]);
+  assert.deepEqual([first.changes.list, first.changes.stops, "graph" in first], [[], [], false]);
   const live = liveIn((await get(`${base}/vibegarden/`)).body);
-  assert.deepEqual([live.changes, live.changesUrl], [said("k1"), "/vibegarden/changes"]);
+  assert.deepEqual([live.changes.list, live.changesUrl], [[], "/vibegarden/changes"]);
   // The tree, and snapshots after it: the list isn't sent again under the key the stream has
   garden.grow(grown());
   const tree = await stream.until((e) => e.graph);
-  assert.ok(!("changes" in tree) && !("changes" in tree.graph));
-  const snapshots = () => stream.seen.filter((e) => "seq" in e);
+  assert.ok(!("changes" in tree.graph));
+  const listed = (await stream.until((e) => e.changes?.list.length)).changes;
+  assert.deepEqual([listed.list, listed.reading, listed.failed], [rows, false, null]);
+  assert.deepEqual(ids(listed), ["commit:b b building", "commit:a a building"]);
+  await stream.until((e) => e.changes?.stops[0]?.state === "ready");
+  const sent = () => stream.seen.filter((e) => e.changes).map((e) => e.changes.key), before = sent().length, count = stream.seen.length;
   garden.tell();
-  await stream.until(() => snapshots().length === 2);
-  garden.changes = said("k2", { more: false });
+  garden.tell();
+  await stream.until(() => stream.seen.length >= count + 2);
+  assert.equal(sent().length, before);
+  garden.changes = said("k2");
   garden.tell();
   garden.tell();
-  await stream.until(() => snapshots().length === 4);
-  assert.deepEqual([first, ...snapshots()].map((e) => e.changes?.key ?? null), ["k1", null, null, "k2", null], "once for each key");
-  assert.deepEqual(snapshots()[2].changes, said("k2", { more: false }));
+  await stream.until(() => sent().length > before);
+  await tick();
+  assert.equal(new Set(sent()).size, sent().length, "once for each key");
   // A stream opened later hears the list with the tree, the Next route's too
   const late = events(`${base}/vibegarden/events`);
   t.after(() => late.close());
   const caught = await late.until(() => true, 1000);
-  assert.deepEqual([caught.changes.key, !!caught.graph], ["k2", true]);
+  assert.deepEqual([caught.changes.key, !!caught.graph], [sent().at(-1), true]);
   const web = await host.handleWeb(new Request("http://localhost:5173/vibegarden/events"), { address: "127.0.0.1" });
   const reader = web.body.pipeThrough(new TextDecoderStream()).getReader();
   let text = "";
   while (!/"graph":/.test(text)) text += (await reader.read()).value ?? "";
   await reader.cancel();
-  assert.match(text, /"changes":\{"key":"k2"/);
+  assert.ok(text.includes(`"changes":{"key":"${sent().at(-1)}"`));
 
   // Asked for: the list as it stands
   const json = async (path) => { const answer = await get(`${base}${path}`); return [answer.status, JSON.parse(answer.body)]; };
-  assert.deepEqual(await json("/vibegarden/changes"), [200, said("k2", { more: false })]);
+  assert.deepEqual(await json("/vibegarden/changes"), [200, caught.changes]);
   assert.equal(again, 0, "nothing failed: nothing is read again");
-  // Older ones, from a change the garden knows; 404 from one it doesn't
-  assert.deepEqual(await json("/vibegarden/changes?before=commit%3Aa&n=7"), [200, { list: [{ id: "commit:0", label: "Before the app" }], more: false, reading: false }]);
-  assert.deepEqual(await json("/vibegarden/changes?before=commit%3Anothing"), [404, {}]);
-  assert.deepEqual(asked, [["commit:a", "7"], ["commit:nothing", undefined]]);
-  const viaWeb = await host.handleWeb(new Request("http://localhost:5173/vibegarden/changes?before=commit%3Anothing"), { address: "127.0.0.1" });
-  assert.deepEqual([viaWeb.status, await viaWeb.text()], [404, "{}"]);
-  const whole = await host.handleWeb(new Request("http://localhost:5173/vibegarden/changes"), { address: "127.0.0.1" });
-  assert.deepEqual([whole.status, (await whole.json()).key], [200, "k2"]);
+  const viaWeb = await host.handleWeb(new Request("http://localhost:5173/vibegarden/changes"), { address: "127.0.0.1" });
+  assert.deepEqual([viaWeb.status, (await viaWeb.json()).key], [200, caught.changes.key]);
   // A read that failed starts again when the list is asked for
   garden.changes = said("k4", { failed: FAILED });
-  assert.deepEqual(await json("/vibegarden/changes"), [200, said("k5", { reading: true })]);
+  const [status, retried] = await json("/vibegarden/changes");
+  assert.deepEqual([status, retried.reading, retried.failed, retried.list], [200, true, null, rows], "what is listed stays");
   assert.equal(again, 1);
 
   // Only this machine, and only to read
@@ -413,18 +419,15 @@ test("a real garden's changes reach the page off the graph, and no index of the 
   const base = `http://127.0.0.1:${server.address().port}`;
   const stream = events(`${base}/vibegarden/events`);
   t.after(() => stream.close());
-  const listed = await stream.until((e) => e.changes?.list.length === 2 && !e.changes.more, 20000);
+  const listed = await stream.until((e) => e.changes?.list.length === 2 && !e.changes.reading, 20000);
   assert.deepEqual(listed.changes.list.map((c) => c.label), ["Name the pricing page", "Start the app"]);
-  assert.deepEqual([listed.changes.reading, listed.changes.failed], [false, null]);
+  assert.deepEqual([listed.changes.failed, listed.changes.stops.map((s) => [s.id, s.commit.length])], [null, listed.changes.list.map((c) => [c.id, 40])], "each with the commit its tree is of");
   await host.garden.historyDone();
   const html = (await get(`${base}/vibegarden/`)).body;
   assert.ok(!("changes" in graphIn(html)) && !("readingChanges" in graphIn(html)), "the graph carries no history");
-  assert.deepEqual(liveIn(html).changes, host.garden.changes);
-  const older = await get(`${base}/vibegarden/changes?before=${encodeURIComponent(listed.changes.list[1].id)}`);
-  assert.deepEqual([older.status, JSON.parse(older.body)], [200, { list: [], more: false, reading: false }]);
+  assert.deepEqual(liveIn(html).changes.list, listed.changes.list);
   // The index looked at the garden every 1.5 s and never said it was done.
-  // Now at most the newest changes of Visitor's journey are compared
-  // beforehand, once its pictures are in, and that ends
+  // Now the changes shown are compared beforehand, and that ends
   await new Promise((r) => setTimeout(r, 2000));
   const going = async () => liveIn((await get(`${base}/vibegarden/`)).body).visual?.comparisons?.going ?? false;
   for (let i = 0; i < 240 && await going(); i++) await new Promise((r) => setTimeout(r, 250));
@@ -451,87 +454,58 @@ function notedVisual() {
 }
 const tick = (ms = 20) => new Promise((r) => setTimeout(r, ms));
 
-test("before and after beforehand: asked for once Visitor's pictures are in, with the whole history in hand and every journey, and again when the list of changes says something else", async (t) => {
+// A history of so many commits, newest first, as a garden has it in hand
+const commitsOf = (...ids) => ids.map((id) => ({ id, kind: "commit", at: "2026-01-01T00:00:00.000Z", pages: ["/"], byPage: { "/": [] }, recipe: { commit: `sha-${id}` } }));
+
+test("before and after beforehand: the newest change as soon as there is a tree, in every journey, the others once every picture is in, and again when the list of changes says something else", async (t) => {
   const root = await folder(t, APP), { noted, make } = notedVisual();
-  const head = { changes: [{ id: "c3" }, { id: "c2" }], full: false }, whole = { changes: [{ id: "c3" }, { id: "c2" }, { id: "c1" }] };
-  let soFar = head, read = null;
+  const head = { changes: commitsOf("c3", "c2"), full: false }, whole = { changes: commitsOf("c3", "c2", "c1"), full: true };
+  let soFar = null;
   const garden = readingGarden({
-    firstLeafed: false, changes: { key: "k1", list: [], more: true, reading: false, failed: null },
-    historySoFar: () => soFar, historyDone: () => new Promise((done) => { read = done; }),
+    firstLeafed: false, leafed: false, lanesPending: true, changes: { key: "k1", list: [], more: true, reading: false, failed: null },
+    historySoFar: () => soFar, historyDone: () => new Promise(() => {}),
   });
   const host = createHost({ repo: root, out: join(root, "..", "out-prefetch"), garden, visualHistory: make });
   t.after(() => host.close());
   // What the visual history is made with: the history in hand, never waited
-  // for, and ready once Visitor's pictures are in
-  assert.equal(noted.options.soFar(), head);
+  // for, and ready once there is a tree
+  assert.equal(noted.options.soFar(), null);
   assert.equal(noted.options.ready(), false);
+  await tick();
+  assert.deepEqual(noted.asked, [], "nothing before there is a tree");
   const graph = grown();
   garden.grow(graph);
-  garden.tell();
-  await tick();
-  assert.deepEqual(noted.asked, [], "nothing before Visitor's pictures are in");
-
-  garden.firstLeafed = true;
   assert.equal(noted.options.ready(), true);
+  await tick();
+  assert.deepEqual(noted.asked, [], "no change is known yet");
+  soFar = head;
+  garden.changes = { ...garden.changes, key: "k2" };
   garden.tell();
   await tick();
   assert.equal(noted.asked.length, 1);
-  assert.deepEqual(Object.keys(noted.asked[0]).sort(), ["changes", "full", "graph", "role", "roles"]);
+  assert.deepEqual(Object.keys(noted.asked[0]).sort(), ["changes", "early", "full", "graph", "ids", "role", "roles", "whole"]);
   assert.equal(noted.asked[0].graph, graph);
   assert.deepEqual(noted.asked[0].roles, graph.roles.map((r) => r.name), "every journey, Visitor's first");
   assert.deepEqual(noted.options.copiesAhead(), [], "a copy of the app beforehand only for a user the person asked one for");
-  assert.equal(noted.asked[0].changes, head.changes, "every change in hand: the visual history picks its few");
-  assert.deepEqual([noted.asked[0].role, noted.asked[0].full], ["guest", false]);
+  assert.deepEqual([noted.asked[0].ids, noted.asked[0].role, noted.asked[0].full, noted.asked[0].early], [["c3"], "guest", false, true], "the newest alone, beside Visitor's pictures");
   // The same list said again asks nothing
   garden.tell();
   garden.tell();
   await tick();
   assert.equal(noted.asked.length, 1);
 
-  // The whole history is read: the list's key is new, and so is the asking
-  soFar = { changes: whole.changes, full: true };
-  garden.changes = { ...garden.changes, key: "k2" };
+  // The whole history is read: the newest is looked at again with it, the others wait for the pictures
+  soFar = whole;
+  garden.changes = { ...garden.changes, key: "k3", more: false };
   garden.tell();
   await tick();
-  assert.equal(noted.asked.length, 2);
-  assert.deepEqual([noted.asked[1].changes, noted.asked[1].full, noted.asked[1].role], [whole.changes, true, "guest"]);
-
-  // No history in hand yet: the read is waited for, and what it gives is the whole
-  soFar = null;
-  garden.changes = { ...garden.changes, key: "k3" };
+  assert.deepEqual(noted.asked.slice(1).map((a) => [a.ids, a.changes.length, a.full]), [[["c3"], 3, true]]);
+  // They are in: every change shown, one at a time
+  Object.assign(garden, { firstLeafed: true, leafed: true, lanesPending: false });
   garden.tell();
   await tick();
-  assert.equal(noted.asked.length, 2, "not before the history is read");
-  read(whole);
-  await tick();
-  assert.equal(noted.asked.length, 3);
-  assert.deepEqual([noted.asked[2].changes, noted.asked[2].full], [whole.changes, true]);
-  // A read overtaken by a newer list asks once, with the newer one
-  garden.changes = { ...garden.changes, key: "k4" };
-  garden.tell();
-  await tick();
-  soFar = head;
-  garden.changes = { ...garden.changes, key: "k5" };
-  garden.tell();
-  await tick();
-  assert.equal(noted.asked.length, 4);
-  read(whole);
-  await tick();
-  assert.equal(noted.asked.length, 4, "the older asking was dropped");
-  // A history that couldn't be read: nothing to compare
-  soFar = null;
-  garden.changes = { ...garden.changes, key: "k6" };
-  garden.tell();
-  await tick();
-  read(null);
-  await tick();
-  assert.equal(noted.asked.length, 4);
-
-  // Visitor's pictures taken again (a garden grown from nothing): asked again after them
-  garden.firstLeafed = false;
-  garden.tell();
-  soFar = head;
-  garden.firstLeafed = true;
+  assert.deepEqual(noted.asked.slice(2).map((a) => [...a.ids, a.early]), [["c3", false], ["c2", false], ["c1", false]]);
+  // Said again: nothing more
   garden.tell();
   await tick();
   assert.equal(noted.asked.length, 5);
@@ -549,13 +523,12 @@ test("before and after beforehand: asked for once Visitor's pictures are in, wit
   assert.equal(noted.closed, 1);
 });
 
-test("the changes the list waits on: planned from the newest before Visitor's pictures are in, and widened by older pages read back and by a page's own history, newest first", async (t) => {
+test("the changes the list waits on: the ones it shows are planned before anything is compared, and a page's own history joins them, newest first", async (t) => {
   const root = await folder(t, APP), { noted, make } = notedVisual();
   const garden = readingGarden({
-    firstLeafed: false, changes: { key: "k1", list: [{ id: "commit:b" }, { id: "commit:a" }], more: true, reading: false, failed: null },
-    changesPage: ({ before }) => (before === "commit:a" ? { list: [{ id: "commit:0" }], more: false, reading: false } : null),
+    firstLeafed: false, leafed: false, lanesPending: true, changes: { key: "k1", list: [], more: false, reading: false, failed: null },
     pageHistories: { page: async () => ({ file: "src/pricing.tsx", created: true, changes: [{ id: "commit:old" }, { id: "commit:a" }, { id: "commit:b" }] }), entry: () => null },
-    historySoFar: () => null, historyDone: () => new Promise(() => {}),
+    historySoFar: () => ({ changes: commitsOf("commit:b", "commit:a"), full: true }), historyDone: () => new Promise(() => {}),
   });
   const host = createHost({ repo: root, out: join(root, "..", "out-planned"), garden, visualHistory: make });
   const server = createServer((req, res) => { if (!host.handleNode(req, res)) { res.writeHead(404); res.end(); } });
@@ -564,21 +537,20 @@ test("the changes the list waits on: planned from the newest before Visitor's pi
   const base = `http://127.0.0.1:${server.address().port}`;
   garden.grow(grown());
   await tick();
-  assert.deepEqual(noted.asked, [], "nothing compared before Visitor's pictures are in");
-  assert.deepEqual(noted.planned.at(-1), ["commit:b", "commit:a"], "but the newest are on their way");
-  await get(`${base}/vibegarden/changes?before=commit:a&n=100`);
-  assert.deepEqual(noted.widened, [["commit:0"]]);
+  assert.deepEqual(noted.planned.at(-1), ["commit:b", "commit:a"], "on their way");
+  assert.deepEqual(noted.widened, []);
   await get(`${base}/vibegarden/history?path=/pricing`);
   assert.deepEqual(noted.widened.at(-1), ["commit:b", "commit:a", "commit:old"]);
-  // A garden that takes no pictures: nothing waits on Visitor's, every page
-  // is compared as it is opened, and copies of the app are started for the newest
+  // A garden that takes no pictures: every page is compared as it is opened,
+  // and copies of the app are started for the changes shown
   assert.equal(noted.byHand, 0);
   assert.deepEqual(noted.warmed, [], "none while the garden takes its pictures");
+  const asked = noted.asked.length;
   garden.picturesOff = true;
   garden.tell();
   await tick();
   assert.equal(noted.byHand, 1);
-  assert.deepEqual(noted.asked, []);
+  assert.equal(noted.asked.length, asked);
   assert.deepEqual(noted.warmed.at(-1), ["commit:b", "commit:a"]);
 });
 
@@ -588,7 +560,7 @@ test("before and after beforehand: asked for again once a user's demo login or s
   const root = await folder(t, APP), { noted, make } = notedVisual();
   const garden = readingGarden({
     firstLeafed: true, changes: { key: "k1", list: [], more: false, reading: false, failed: null },
-    historySoFar: () => ({ changes: [{ id: "c1" }], full: true }), historyDone: () => new Promise(() => {}),
+    historySoFar: () => ({ changes: commitsOf("c1"), full: true }), historyDone: () => new Promise(() => {}),
   });
   const host = createHost({ repo: root, out: join(root, "..", "out-prefetch-in"), garden, visualHistory: make });
   t.after(() => host.close());

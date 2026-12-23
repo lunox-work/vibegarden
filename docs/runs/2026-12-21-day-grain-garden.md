@@ -1,5 +1,7 @@
 # 2026-12-21: the day grain in the garden itself, grown from zero on the lab's app
 
+Since then (23 December 2026): `VIBEGARDEN_DAYS` and the grain it turned on are gone from the garden, which makes [five changes](../specs/2026-12-23-five-stops-design.md) ready instead.
+
 [The day grain](2026-12-21-day-grain.md) was measured by a bench. This is the same idea inside the garden, behind `VIBEGARDEN_DAYS=1` (off by default; no button, step or setting for the person): the list shows a day of more than one commit as one change, and the comparisons made beforehand open two versions for it, the app as the day's first commit found it and as its last left it. A day's only commit, and every prompt, stay as they were. `daysOf` in `src/change-days.mjs` does it once for each history; the list (`src/garden.mjs`), the comparisons' window (`src/host/core.mjs`) and the engine's lookup by id all read the history through it.
 
 The lab's app, a real app with 339 commits over 76 days, Visitor's journey (Member is "same as Visitor"), a garden grown from an empty output folder on a copy of the app, each run 14 minutes from the start, one run each, machine load 8 to 13 from other sessions. Debug lines of the garden's own comparisons; "showing" is a change with a page that differs.

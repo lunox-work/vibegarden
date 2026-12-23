@@ -309,6 +309,18 @@ test("building ahead asks the dev server once for every module the app's start r
   assert.equal(asked.length, 3);
 });
 
+test("building ahead a large app says nothing of a leak: each request has a signal of its own", async (t) => {
+  const many = Array.from({ length: 1700 }, (_, i) => `import "/m${i}.js";`).join("");
+  const server = createServer((req, res) => res.end(req.url === "/" ? `<script type="module">${many}</script>` : ""));
+  await new Promise((done) => server.listen(0, "127.0.0.1", done));
+  const warned = [], hear = (warning) => warned.push(warning.name);
+  process.on("warning", hear);
+  t.after(() => { process.off("warning", hear); server.close(); });
+  assert.equal(await buildAhead(new URL(`http://127.0.0.1:${server.address().port}/`), new AbortController().signal), true);
+  await new Promise((r) => setImmediate(r));
+  assert.deepEqual(warned, []);
+});
+
 test("a version's packages are installed ahead from its package files alone, and only where they aren't the app's", async (t) => {
   const { repo, commit, first, out, git } = await viteApp(t);
   const given = [];

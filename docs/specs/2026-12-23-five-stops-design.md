@@ -1,6 +1,6 @@
 # Five stops: the latest change, the first, and three between
 
-Status: design agreed 23 December 2026, this spec to be reviewed. Not built.
+Status: built 23 December 2026, unreleased. Measured in [the run note](../runs/2026-12-23-five-stops.md).
 
 ## Why
 
@@ -22,8 +22,8 @@ On a new install the garden works through a history nobody asked for: the newest
 - **Clicking a row** puts the tree at that change, the app as that change left it, and opens its card. It takes over from the day's button. Row 1 is **Live**.
 - **Clicking a page** on a row opens it before and after, as now.
 - **A row not ready** is listed with its words from the moment the five are picked, and says **Building**. Clicking it moves it to the front of the queue; what is on screen stays until it is ready. One that can't be built says why.
-- **The reel under the tree** has the same five stops in place of days.
-- **A scroll over the tree or the reel** goes from stop to stop. Five rows mostly fit the panel, so the list has no scroll of its own to lead with. Scrolling the list, where a card is open and it is long, only scrolls it.
+- **The reel under the tree** has the same five stops in place of days, all in view, each in a place of its own. It stands still: a date is clicked, the node moves to it, and nothing is dragged.
+- **A scroll never changes the tree** (decided while it was built, in place of a scroll that went from stop to stop). Over the tree it zooms, and over the list it scrolls the list.
 - With fewer than five changes there are fewer rows, numbered from 1, the oldest still **First**. With one there is no reel.
 
 Gone: reading back through older changes, "Loading history…", "Comparing older changes…", the day headers as buttons, and the rows between the stops. Those changes are still found on the pages they changed: an open page's own list keeps its full history and compares as it does today.
@@ -34,10 +34,10 @@ No new button, step or setting.
 
 A new module, `src/change-stops.mjs`, with no I/O: `pickStops(changes, { held, alike })` takes the history newest first and gives the stops.
 
-- **What counts.** A change with a page (`pages` or `pagesBehind`) and two versions to compare. Not one whose files draw nothing (`undrawn`), nor one that only reformats code (`formattingOnly`), which the garden already knows without a browser. The app's first commit counts: its pages are **New**.
+- **What counts.** A change with a page (`pages` or `pagesBehind`), or to the code of a named [behaviour example](../guide/behaviour.md), which may be on no page's own list, and two versions to compare. Not one whose files draw nothing (`undrawn`), nor one that only reformats code (`formattingOnly`), which the garden already knows without a browser. The app's first commit counts: its pages are **New**.
 - **The middle is by place, not date.** Of `n` changes counted, newest at 0, the stops are at 0, (n-1)/4, (n-1)/2, 3(n-1)/4 and n-1, rounded. 41 changes give #41, #31, #21, #11 and #1.
-- **One that turns out to look the same** before and after in every journey, with no rule or behaviour changed, gives its place to its nearest neighbour not yet tried: the older one first, for First the newer. At most three tries a stop and never past the next stop, then the first pick stays and says it looks the same. A prompt always keeps its place, as the person's own words.
-- **They hold still.** The picks are kept in `<out>/stops.json` (`{ version: 1, of: n, ids }`). A new change becomes row 1 at once and the old row 1 leaves. Rows 2 to 4 are picked again only when the history has grown by a quarter since (`n >= 1.25 * of`), when one of them is no longer in the history, or while there are fewer than five. So a commit builds one stop, not four.
+- **One that turns out to look the same** before and after in every journey, with no rule or behaviour changed, gives its place to its nearest neighbour not yet tried: the older one first, for First the newer. At most three tries a stop and never past the next stop, then the first pick stays and says it looks the same. One whose version couldn't be opened keeps its place and says why: nothing of it was seen, so nothing says it looks the same. A prompt always keeps its place, as the person's own words.
+- **They hold still.** The picks are kept in `<out>/stops.json` (`{ version: 1, of: n, base, alike }`: the picks, and those that turned out to look the same). A new change becomes row 1 at once and the old row 1 leaves. Rows 2 to 4 are picked again only when the history has grown by a quarter since (`n >= 1.25 * of`), when one of them is no longer in the history, or while there are fewer than five. So a commit builds one stop, not four.
 
 Row 1 can be picked from the newest 20 changes, before the whole history is read. The other four wait for all of it. A newest change that is a prompt also waits, since a prompt's versions are only to be trusted once the history is whole.
 
@@ -51,12 +51,12 @@ Row 1 can be picked from the newest 20 changes, before the whole history is read
 | 3 to 5 | stops 3, 4, 5, each the same way | the stop before is done |
 
 - Within a stop the tree and the comparison run side by side. A stop is ready when its tree has pictures and every page of the change has been compared in the first journey that has one.
-- Journeys keep their order, Visitor first. Stop 1 is looked at again when a sign-in or a demo login gets a user in, as now.
+- Journeys keep their order, Visitor first. Stop 1 says Building until it shows something or every journey's pictures are in, since the journey that can open its pages may still be on its way. Stop 1 is looked at again when a sign-in or a demo login gets a user in, as now.
 - A row clicked goes next. A comparison somebody opened still goes before everything.
 - What is kept on disk (`compare/`, `time/<commit>/`) is used as it is, so a restart builds only what is missing.
 - A stop that can't be built doesn't hold up the next.
 
-**In code.** `src/host/core.mjs` runs the steps in place of `prefetchDue` then `readDaysAhead`. The visual history is handed the stops and compares those, so `WINDOW`, `SHOWN`, `FURTHER` and `further()` go; `widen` stays for a page's own history. `warmDays` in `src/garden.mjs` becomes a call that builds one version, and `PAST_DAYS_AHEAD` goes. Behaviour examples run for the five and for a page's own history. `daysOf` leaves the host with `VIBEGARDEN_DAYS`; `dayEntries` stays for the bench. The stops travel with the list of changes on its own channel, which then carries five rows and each one's state (`building`, `ready`, or why not).
+**In code.** `src/host/core.mjs` runs the steps in place of `prefetchDue` then `readDaysAhead`. The visual history is handed the stops and compares those, in `src/host/stops.mjs`, so `WINDOW`, `SHOWN`, `FURTHER` and `further()` go; `widen` stays for a page's own history. `warmDays` in `src/garden.mjs` becomes a call that builds one version, and `PAST_DAYS_AHEAD` goes. Behaviour examples run for the five and for a page's own history. `daysOf` leaves the host with `VIBEGARDEN_DAYS`; `dayEntries` stays for the bench. The stops travel with the list of changes on its own channel, which then carries five rows and each one's state (`building`, `ready`, or why not).
 
 **In the viewer.** `changes.js` loses its paging. `time.js` goes by commit in place of day: `timeStops` are the stops sent. The Timeline (`shell.js`) shows the five.
 
@@ -74,18 +74,20 @@ The first before and after waits for Visitor's pictures today so that the two do
 
 So it is measured, old code and new in turn, on the made-up app and the real one: when the tree's pictures are all in, when the first before and after shows, and when all five stops are ready. If the tree's pictures come in clearly later, they get priority: both still start at once, and stop 1 opens one page at a time until Visitor's pictures are in.
 
+Measured ([run note](../runs/2026-12-23-five-stops.md)): the pictures come somewhat later and the first before and after sooner. The one page at a time was built, made no clear difference to either, and was taken out again.
+
 ## Done when
 
 - A fresh install shows the tree and the latest change's before and after without either waiting for the other, then stops 2, 3, 4 and 5 in that order.
 - Nothing else is compared or built until a person opens it.
 - A restart builds nothing that was ready. A new commit builds row 1 alone.
-- Tests: `test/change-stops.test.mjs` for the picking (0, 1, 2, 4, 5 and 41 changes, a neighbour taking a place, picks held and picked again); the order of work and the click that jumps the queue; the five rows, their states, the reel and the scroll in a real browser. Those for paging, the window and days are changed or removed, each named in the commit.
+- Tests: `test/change-stops.test.mjs` for the picking (0, 1, 2, 4, 5 and 41 changes, a neighbour taking a place, picks held and picked again); the order of work and the click that jumps the queue; the five rows, their states and the reel in a real browser. Those for paging, the window and days are changed or removed, each named in the commit.
 - Looked at on the sample preview and the lab at 1440, 1000 and 390 px, and the lab's garden grown from zero with its timings in `docs/runs/`.
 - README, the skill, [words](../words.md) and [architecture](../architecture.md) say the same.
 
-## Beside the work in hand on `uiux`
+## Beside the work that was in hand on `uiux`
 
-The `uiux` worktree has uncommitted changes to the reel, in `time.js`, `viewer.css` and `test/time-machine.test.mjs`. The green trail towards the next stop, the trunk's "ago" and the new carving stay. The part that ties the reel to the list's scroll (`timePast`, `listStop`, `dayRest`) is replaced, since the list no longer leads. That work is committed first, then `main` merged in for the [sooner first result](https://github.com/lunox-work/vibegarden/pull/126), and this is built on top.
+The branch held changes to the reel, in `time.js`, `viewer.css` and `test/time-machine.test.mjs`. The trunk's "ago" and the new carving stay; the green trail towards the next stop goes with the scroll it followed. The part that tied the reel to the list's scroll (`timePast`, `listStop`, `dayRest`) is replaced, since the list no longer leads. That work was committed first, then `main` merged in for the [sooner first result](https://github.com/lunox-work/vibegarden/pull/126), and this is built on top.
 
 ## Not here
 

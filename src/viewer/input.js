@@ -103,9 +103,6 @@ stage.addEventListener("wheel", (e) => {
     pointsFollow();
     return;
   }
-  // With a history, a scroll goes through its days (time.js) and a pinch or a ⌘ or Ctrl scroll
-  // zooms; an open bed is left first
-  if (!e.ctrlKey && !e.metaKey && !(bedOpen && e.deltaY > 0) && timeScroll(e.deltaY * unit)) return;
   if (e.deltaY > 0 && cam.k <= treeView().k * 1.001) { if (bedOpen) closeBed(); return; }
   camAnim = null; userMovedCamera = true;
   const r = stage.getBoundingClientRect();

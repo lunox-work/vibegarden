@@ -1,7 +1,7 @@
 // npm run fresh: a newcomer's first run, timed. Sets Vibegarden up in a fresh
 // copy of the lab's app exactly as npm run try does (init, then the app's own
-// dev server), clicks nothing, and reads the garden's event stream until ten
-// changes show something or the time runs out. Then prints when each thing
+// dev server), clicks nothing, and reads the garden's event stream until the
+// five changes it shows are ready or the time runs out. Then prints when each thing
 // happened, counted from the app's dev server starting.
 //
 //   npm run fresh                     this checkout, packed as try packs it
@@ -20,6 +20,7 @@ import { homedir, loadavg } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { options } from "./args.mjs";
+import { STOPS } from "../src/change-stops.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const argv = process.argv.slice(2);
@@ -29,7 +30,6 @@ if (flag("--help") || flag("-h")) {
   process.exit(0);
 }
 const LIMIT = Number(opt("--limit", 900)) * 1000;
-const SHOWN = 10;
 const SHOWS = ["ready", "rule", "new", "gone"];
 const output = join(homedir(), ".vibegarden", "lovable-try");
 const stamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
@@ -110,7 +110,7 @@ function summary(pass, start) {
   const msgs = readFileSync(events, "utf8").trim().split("\n").map((l) => JSON.parse(l)).filter((l) => l.pass === pass);
   const out = { milestones: {}, users: {}, changes: {} };
   const first = (k, at, v) => { if (!(k in out.milestones)) out.milestones[k] = v === undefined ? s(at) : { s: s(at), ...v }; };
-  const showing = new Map(), ready = new Map(), answered = new Map();
+  const showing = new Map(), ready = new Map(), answered = new Map(), stops = new Map();
   let last = null;
   for (const { at, msg } of msgs) {
     if (msg.graph) {
@@ -125,6 +125,8 @@ function summary(pass, start) {
         u.status = r.status; u.reason = r.reason ?? null;
       }
     }
+    // The latest change is the last of the five in number, 1, and is first ready
+    for (const [i, stop] of (msg.changes?.stops ?? []).entries()) if (stop.state === "ready" && !stops.has(i + 1)) stops.set(i + 1, { s: s(at), ...(stop.why ? { why: stop.why } : {}) });
     const c = msg.comparisons;
     if (c) {
       last = c;
@@ -140,7 +142,10 @@ function summary(pass, start) {
   const shows = sorted(showing), readies = sorted(ready);
   out.milestones["first change listed"] = shows[0] ?? null;
   out.milestones["first before and after"] = readies[0] ?? null;
-  out.milestones[`${SHOWN} changes showing`] = shows[SHOWN - 1] ?? null;
+  // Visitor's pictures all in, and every journey's
+  const pictured = Object.values(out.users).filter((u) => u.kind !== "context" && u.pictures?.state === "done").map((u) => u.pictures.s);
+  out.milestones["first journey pictured"] = pictured.length ? Math.min(...pictured) : null;
+  for (let n = 1; n <= STOPS; n++) out.milestones[`change ${n} ready`] = stops.get(n) ?? null;
   const states = {};
   for (const byRole of Object.values(last?.pages ?? {})) for (const p of Object.values(byRole)) for (const x of Object.values(p)) states[x] = (states[x] ?? 0) + 1;
   out.changes = { answered: answered.size, showing: shows.length, withBeforeAndAfter: readies.length, pages: states, going: last?.going ?? null, late: last?.late ?? null };
@@ -160,21 +165,12 @@ function installs(start) {
   }).sort((a, b) => a.began - b.began);
 }
 
-// Over once ten show something, or once comparing has begun and stopped:
-// before it begins the garden says going: false too
-const tenShowing = () => {
-  const showing = new Set();
-  let began = false;
-  return (msg) => {
-    for (const [id, byRole] of Object.entries(msg.comparisons?.pages ?? {})) if (Object.values(byRole).some((p) => Object.values(p).some((x) => SHOWS.includes(x))) || msg.comparisons.rules?.[id]?.length) showing.add(id);
-    if (msg.comparisons?.going) began = true;
-    return showing.size >= SHOWN || (began && msg.comparisons?.going === false);
-  };
-};
+// Over once every change shown is ready, the whole history read
+const allReady = () => (msg) => !!msg.changes?.stops?.length && !msg.changes.reading && msg.changes.stops.every((stop) => stop.state === "ready");
 // start: a function, since the garden's output folder may not be made yet
 // when its stream is first read
 async function pass(label, start) {
-  const rec = record(label, tenShowing());
+  const rec = record(label, allReady());
   const timer = setTimeout(rec.stop, LIMIT);
   await rec.done;
   clearTimeout(timer);

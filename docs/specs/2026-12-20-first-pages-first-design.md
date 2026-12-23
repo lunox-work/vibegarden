@@ -2,6 +2,8 @@
 
 Status: built 20 December 2026, unreleased. Measured in [the run note](../runs/2026-12-20-first-pages-first.md): on the lab's app from zero, ten changes showing in 374 s where `main` took 497 s, and the first before and after in 87 s where it took 99 s, with every page compared to the same state. Short of the aims of 240 s and 60 s.
 
+Since then (23 December 2026, later): the changes compared beforehand are the five shown, one after another, so there is no window to fill and no `SHOWN` to reach ([five stops](2026-12-23-five-stops-design.md)). The order inside a change stands.
+
 ## Why
 
 `npm run fresh` on the lab's app from zero, on `main` after the fixes of 20 December, lists its first change at 37 s, shows its first before and after at 99 s and has ten changes showing at 500 s. The aims are 60 s and 240 s.

@@ -502,6 +502,10 @@ const MODULE_SCRIPT = /<script\b[^>]*\btype=["']module["'][^>]*\bsrc=["']([^"']+
 // `ms`; true once all were asked
 export async function buildAhead(base, signal, { most = 3000, ms = 30_000, at = 8 } = {}) {
   const until = AbortSignal.any([signal, AbortSignal.timeout(ms)]), seen = new Set(), queue = [];
+  // Thousands of requests in a large app: each has a signal of its own, ended
+  // with the rest, since Node takes so many listeners on one for a leak
+  const under = new Set(), end = () => { for (const one of under) one.abort(); };
+  until.addEventListener("abort", end, { once: true });
   const add = (spec, from) => {
     let url;
     try { url = new URL(spec, from); } catch { return; }
@@ -510,9 +514,14 @@ export async function buildAhead(base, signal, { most = 3000, ms = 30_000, at = 
     queue.push(url);
   };
   const text = async (url) => {
-    const response = await fetch(url, { signal: until, redirect: "manual" }).catch(() => null);
-    if (!response?.ok) { await response?.body?.cancel().catch(() => {}); return ""; }
-    return response.text().catch(() => "");
+    const own = new AbortController();
+    under.add(own);
+    if (until.aborted) own.abort();
+    try {
+      const response = await fetch(url, { signal: own.signal, redirect: "manual" }).catch(() => null);
+      if (!response?.ok) { await response?.body?.cancel().catch(() => {}); return ""; }
+      return await response.text().catch(() => "");
+    } finally { under.delete(own); }
   };
   const html = await text(base);
   for (const [, src] of html.matchAll(MODULE_SCRIPT)) add(src, base);
@@ -529,6 +538,7 @@ export async function buildAhead(base, signal, { most = 3000, ms = 30_000, at = 
     };
     next();
   });
+  until.removeEventListener("abort", end);
   return !until.aborted;
 }
 export function createWarmCopies({ repo, app = null, out, packages = null, lanes: most = 2, idleMs = WARM_IDLE_MS, quiet = false, openMs = 45000, firstMs = 120000, seenMs = SEEN_MS }) {

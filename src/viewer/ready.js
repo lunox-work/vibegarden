@@ -1,9 +1,8 @@
 // ---------- What has come in: the app's changes, and what the host says of each ------------------
 // The changes arrive on their own channel (LIVE.changes, then `changes` on the
-// stream; src/garden.mjs): the newest few at once, older ones in pages as the
-// list is read back (changes.js). They are held here by id, and a change once
-// listed stays until the garden says the history no longer has it. A saved
-// garden carries the whole list on its graph.
+// stream; src/host/stops.mjs): five of them, each a stop, whole every time. A
+// saved garden carries every change on its graph, for the pages' own
+// histories, and which five are its stops.
 // The garden also says which changed pages it has before and after
 // (LIVE.visual.comparisons, then `comparisons` on the stream;
 // src/visual-history.mjs), and which changes it is still to look at
@@ -11,60 +10,33 @@
 // settled it its place is a grey shape, and a change with nothing to show
 // once it has is left out of the list
 // (docs/specs/2026-12-18-loaded-again-design.md)
-// rows: newest first. head: the ids of the newest, as the garden last sent
-// them. tail: the oldest in hand, where the next page is asked from. stale:
-// the older rows are from before the head moved, and are to be read again.
-// commits: every commit the garden has read and its time, newest first, [sha,
-// ms]: one a prompt wrote whole has no row of its own (time.js)
-const changesHeld = { rows: [], commits: [], head: [], tail: null, key: null, more: false, reading: false, failed: null, stale: false, loaded: false };
+// rows: those listed, newest first. all: those and the ones a saved file has
+// beside them. stops: { id, commit, state: "building" or "ready", why }, in the
+// order of the rows, or null where the list says nothing of stops: then every
+// change with something to show is a row
+const changesHeld = { rows: [], all: [], stops: null, key: null, reading: false, failed: null, loaded: false };
 const allChanges = () => changesHeld.rows;
-// Newest first, the garden's own order where two are of the same moment
-const newestFirst = (rows) => [...rows].sort((a, b) => (Date.parse(b.at) || 0) - (Date.parse(a.at) || 0));
-// A whole list: a saved garden's graph, the page's first frame
-function changesReplace({ list = [], commits = [], key = null, more = false, reading = false, failed = null }) {
-  Object.assign(changesHeld, { rows: [...list], commits, head: list.map((c) => c.id), tail: list.at(-1)?.id ?? null, key, more: !!more, reading: !!reading, failed: failed ?? null, stale: false, loaded: true });
+const everyChange = () => changesHeld.all;
+function changesReplace({ list = [], stops = null, key = null, reading = false, failed = null }) {
+  const rows = stops ? stops.map((stop) => list.find((c) => c.id === stop.id)).filter(Boolean) : [...list];
+  Object.assign(changesHeld, { rows, all: list, stops: stops?.filter((stop) => rows.some((c) => c.id === stop.id)) ?? null, key, reading: !!reading, failed: failed ?? null, loaded: true });
 }
-// A graph that carries its changes: they are the list
+// A graph that carries its changes: they are the list. Its stops are ids
 function changesFromGraph(g) {
-  if (Array.isArray(g?.changes)) changesReplace({ list: g.changes, reading: !!g.readingChanges });
-}
-// The newest again. Each takes the place of the row with its id, a new one is
-// added, and every other row in hand stays. Returns how many rows are not of
-// this head: older pages, and any the history has lost, which only reading
-// those pages again can tell apart
-function changesMerge({ list, commits = [], key = null, more = false, reading = false, failed = null }) {
-  const ids = new Set(list.map((c) => c.id));
-  // Read, and there is no history: nothing to keep
-  const kept = !list.length && !reading && !failed ? [] : changesHeld.rows.filter((c) => !ids.has(c.id));
-  // The newest commits alone, until the whole history is read again: those before them stay
-  const since = commits.at(-1)?.[1] ?? Infinity;
-  Object.assign(changesHeld, {
-    commits: kept.length ? [...commits, ...changesHeld.commits.filter(([, at]) => at < since)] : commits,
-    rows: kept.length ? newestFirst([...list, ...kept]) : [...list], head: list.length ? list.map((c) => c.id) : changesHeld.head,
-    tail: kept.length ? changesHeld.tail : list.at(-1)?.id ?? null, key, more: kept.length ? changesHeld.more && !!more : !!more, reading: !!reading, failed: failed ?? null, stale: kept.length > 0, loaded: true,
-  });
-  return kept.length;
-}
-// A page of older ones, after those in hand
-function changesAdd({ list = [], more = false }) {
-  const ids = new Set(list.map((c) => c.id));
-  changesHeld.rows = newestFirst([...changesHeld.rows.filter((c) => !ids.has(c.id)), ...list]);
-  changesHeld.tail = list.at(-1)?.id ?? changesHeld.tail;
-  changesHeld.more = !!more && list.length > 0;
-}
-// The older pages read again under a new head: the rows that are in neither
-// go now, and not before
-function changesSwap(older, more) {
-  const head = new Set(changesHeld.head), ids = new Set(older.map((c) => c.id));
-  changesHeld.rows = newestFirst([...changesHeld.rows.filter((c) => head.has(c.id) && !ids.has(c.id)), ...older]);
-  Object.assign(changesHeld, { tail: older.at(-1)?.id ?? changesHeld.head.at(-1) ?? null, more: !!more, stale: false });
+  if (Array.isArray(g?.changes)) changesReplace({ list: g.changes, reading: !!g.readingChanges, stops: g.stops?.map((id) => ({ id, commit: null, state: "ready" })) ?? null });
 }
 // A fresh run (clearChanges, changes.js): none, and being read again
 function changesEmpty() {
-  Object.assign(changesHeld, { rows: [], commits: [], head: [], tail: null, key: null, more: false, reading: true, failed: null, stale: false });
+  Object.assign(changesHeld, { rows: [], all: [], stops: null, key: null, reading: true, failed: null });
+}
+// The stop a change is, with its number from the newest, 1; null for any other
+function stopOf(c) {
+  const stops = changesHeld.stops ?? [], i = stops.findIndex((stop) => stop.id === c.id);
+  return i < 0 ? null : { ...stops[i], n: i + 1, newest: i === 0, first: i > 0 && i === stops.length - 1 };
 }
 if (LIVE?.changes) changesReplace(LIVE.changes);
-else changesReplace({ list: graph.changes ?? [], reading: !!graph.readingChanges });
+else if (Array.isArray(graph.changes)) changesFromGraph(graph);
+else changesReplace({ reading: !!graph.readingChanges });
 
 let compared = LIVE?.visual?.comparisons ?? null, comparedText = JSON.stringify(compared);
 
@@ -173,9 +145,10 @@ function changedLogic(c) {
 }
 // A change has something to show in what people see, in what the app does or
 // in a rule it follows: "open", "coming" while it still may, or null, and
-// then it isn't listed. A prompt is the person's own words: always listed
+// then it isn't listed. A prompt is the person's own words, and a stop one of
+// the five the list is of: always listed, its pages in grey until they are in
 function changeState(c) {
-  if (!LIVE?.visual || !compared || c.kind === "prompt") return "open";
+  if (!LIVE?.visual || !compared || c.kind === "prompt" || stopOf(c)) return "open";
   const states = [changedLogic(c), changedRules(c).length ? "open" : null, ...changedPages(c).map((path) => changedPageState(c, path))];
   if (states.includes("open")) return "open";
   return states.includes("coming") || compared.planned?.includes(c.id) ? "coming" : null;
@@ -202,15 +175,13 @@ function comparedReceive(next) {
 }
 
 // The changes to draw, newest first: every one that is in, and of those
-// still on their way the newest few, so the list never ends in a column of
-// grey. The garden takes the likeliest first, so one further back may be in
-// before a newer one: it stands in its place by date. older: whether more
-// are coming than are drawn
+// still on their way the newest few, so a page's own history never ends in a
+// column of grey. The garden takes the likeliest first, so one further back
+// may be in before a newer one: it stands in its place by date
 const COMING_ROWS = 3;
 function changesSoFar(list) {
   let coming = 0;
-  const rows = list.filter((c) => !changeComing(c) || ++coming <= COMING_ROWS);
-  return { rows, older: coming > COMING_ROWS };
+  return list.filter((c) => !changeComing(c) || ++coming <= COMING_ROWS);
 }
 
 // ---- The grey shapes ----
