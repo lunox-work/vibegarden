@@ -23,7 +23,7 @@ An app with a hosted backend names it in `.vibegarden/tests.json` in the app's f
 | Setting | What it does |
 |---|---|
 | `writeHosts` | Hosts whose saves are dropped |
-| `reads` | Requests that read through POST and may pass (`"POST /graphql"`, `"/api/**"`, or a Supabase function that only reads: `"POST /rest/v1/rpc/search_items"`), in the garden’s pictures and in before and after |
+| `reads` | Requests that read through POST and may pass (`"POST /graphql"`, `"/api/**"`, or a Supabase function that only reads: `"POST /rest/v1/rpc/search_items"`), in the garden’s pictures and in before and after. A GraphQL mutation is dropped even at an address named here |
 | `timezone`, `locale` | The browser's time zone and language, in place of UTC and en-US |
 | `devSignin` | Each user's sign-in for development, below |
 | `behavior` | Named examples to compare before and after: [behaviour](behaviour.md) |

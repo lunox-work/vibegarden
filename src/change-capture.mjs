@@ -5,7 +5,7 @@
 // Specs: docs/specs/2026-12-15-changed-page-comparison-design.md,
 // docs/architecture.md (Decisions: a historical page should repeat)
 import { contextOptions } from "./browser.mjs";
-import { guardWrites, isRenewal, readMatcher } from "./guard.mjs";
+import { guardWrites, isRenewal, maySave, readMatcher } from "./guard.mjs";
 import { isTracker } from "./change-outside.mjs";
 import { partsIn } from "./change-elements.mjs";
 import { differingAreas } from "./change-regions.mjs";
@@ -510,7 +510,7 @@ export async function capture(browser, { url, dir, demo }, { address, at, role, 
       const request = route.request(), target = new URL(request.url());
       if (request.isNavigationRequest() && !request.frame().parentFrame() && /^https?:$/.test(target.protocol) && target.origin !== url.origin) left = target;
       if (request.isNavigationRequest() && target.origin !== url.origin) return route.abort("blockedbyclient");
-      if (!["GET", "HEAD", "OPTIONS"].includes(request.method()) && !isRead(request.method(), target.pathname)) {
+      if (maySave(request, isRead)) {
         // Data may be read so, or a visit counted: there is no telling
         if (data(request) && !isRenewal(request.method(), request.url(), request.postData() ?? "")) partial = true;
         return route.abort("blockedbyclient");

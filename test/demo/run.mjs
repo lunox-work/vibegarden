@@ -21,7 +21,7 @@ import { tryApp } from "../corpus/open.mjs";
 import { APPS } from "./apps.mjs";
 import { serveStart, START, START_PACKAGES } from "./start.mjs";
 
-const PACKAGES = ["@auth0/auth0-react@2", "@base44/sdk@0.8", "@clerk/clerk-react@5", "@clerk/react@6", "@supabase/supabase-js@2", "@tanstack/react-query@5", "@trpc/client@11", "@trpc/react-query@11", "@trpc/server@11", "@vitejs/plugin-react@4", "axios@1", "better-auth@1", "firebase@13", "js-cookie@3", "jwt-decode@4", "pinia@4", "pocketbase@0.29", "react@18", "react-dom@18", "react-router-dom@6", "superjson@2", "vite@6", "vue@3", "vue-router@4", "wouter@3", "zustand@5"];
+const PACKAGES = ["@apollo/client@3", "@auth0/auth0-react@2", "@base44/sdk@0.8", "@clerk/clerk-react@5", "@clerk/react@6", "@supabase/supabase-js@2", "@tanstack/react-query@5", "@trpc/client@11", "@trpc/react-query@11", "@trpc/server@11", "@urql/core@5", "@vitejs/plugin-react@4", "axios@1", "better-auth@1", "firebase@13", "js-cookie@3", "jwt-decode@4", "pinia@4", "pocketbase@0.29", "react@18", "react-dom@18", "react-router-dom@6", "superjson@2", "vite@6", "vue@3", "vue-router@4", "wouter@3", "zustand@5"];
 const there = (path) => access(path).then(() => true, () => false);
 
 async function packages(wanted, dir) {

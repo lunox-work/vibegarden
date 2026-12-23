@@ -9,11 +9,13 @@
 // - anything that would save: dropped, whichever server it was for
 //
 // Spec: docs/specs/2026-12-17-demo-login-design.md
+import { savesInGraphql } from "../graphql-read.mjs";
 import { readMatcher } from "../guard.mjs";
 import { DEMO_EMAIL, DEMO_ID, DEMO_NAME, demoId, demoKeys, demoPerson, demoRow, demoSession, demoToken, demoWho, filledBy, filledIn, FUNCTION, isDemo, plain, rowType, TENANT } from "./account.mjs";
 import { pageCookies, tellsOf } from "./apart.mjs";
 import { clerkScript, clerkUiScript, demoInit } from "./browser.mjs";
 import { createFirebase, firebaseAccount, isFirebase } from "./firebase.mjs";
+import { answerGraphql, graphqlIn } from "./graphql.mjs";
 import { answerAppwrite, answerOrganization, answerPocketBase, createConvex, isAppwrite } from "./services.mjs";
 import { answerSupabase, isSupabase, sessionCookies } from "./supabase.mjs";
 import { personName } from "./reads.mjs";
@@ -115,6 +117,8 @@ function listed(path) {
 // empty }, { drop } or null for one that is none of the demo login's
 export function answerFor(request, demo, who, fire) {
   const { method, url, headers } = request, { shapes } = demo, read = READS.has(method), path = url.pathname;
+  const graphql = answerGraphql(request, who, shapes, { reads: read || demo.reads(method, path) });
+  if (graphql) return graphql;
   if (isSupabase(url)) return answerSupabase(request, who, shapes);
   if (isFirebase(url)) return fire.answer(request);
   if (demo.uses?.pocketbase) { const held = answerPocketBase(request, who, shapes); if (held) return held; }
@@ -143,8 +147,8 @@ export function answerFor(request, demo, who, fire) {
     }
   }
   const empty = { status: 200, body: emptyAt(path, demo, who) };
-  if (read) return headers.authorization?.includes(MARK) || headers.cookie?.includes(MARK) || isDemo(url.href) || demo.own(url) ? { forward: true, only: (status) => status >= 400, empty } : null;
-  return demo.reads(method, path) ? null : { drop: true };
+  if (!read && (!demo.reads(method, path) || savesInGraphql(request.text))) return { drop: true };
+  return headers.authorization?.includes(MARK) || headers.cookie?.includes(MARK) || isDemo(url.href) || demo.own(url) ? { forward: true, only: (status) => status >= 400, empty } : null;
 }
 
 // What the code says of a procedure's answer, or undefined
@@ -223,10 +227,11 @@ export async function answerDemo(context, demo, journey, { baseUrl, journeys = [
       if (type !== "fetch" && type !== "xhr" && (read || (type !== "other" && type !== "ping"))) return await send(route);
       if (harmless?.(request)) return await send(route);
       const headers = await request.allHeaders(), text = request.postData() ?? undefined;
-      // A stream, and the parts a server draws (Next's, React Router's)
-      if (/text\/(?:event-stream|x-component)/.test(headers.accept ?? "") || headers.rsc || url.searchParams.has("_rsc") || /\.data$|\/__manifest$/.test(url.pathname)) return await send(route);
       let body;
       try { body = text === undefined ? undefined : JSON.parse(text); } catch {}
+      // A stream, and the parts a server draws (Next's, React Router's). Some
+      // GraphQL clients say they take a stream with every question
+      if (!graphqlIn({ method: request.method(), url, body }) && (/text\/(?:event-stream|x-component)/.test(headers.accept ?? "") || headers.rsc || url.searchParams.has("_rsc") || /\.data$|\/__manifest$/.test(url.pathname))) return await send(route);
       const answer = await answerFor({ method: request.method(), url, headers, body, text }, spec, who, fire);
       if (!answer) return await send(route);
       if (answer.drop) {

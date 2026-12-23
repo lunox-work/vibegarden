@@ -4,7 +4,9 @@
 //
 // settings.reads names requests that read through POST (GraphQL queries,
 // session refresh): "POST /graphql", "/api/**". `*` stays within one path
-// segment, `**` crosses them; no method means any method
+// segment, `**` crosses them; no method means any method. A GraphQL mutation
+// is a save whatever its address is named (savesInGraphql)
+import { savesInGraphql } from "./graphql-read.mjs";
 import { LOCAL_HOSTS } from "./util.mjs";
 
 export function readMatcher(reads = []) {
@@ -18,6 +20,14 @@ export function readMatcher(reads = []) {
 }
 
 const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
+// Whether a browser's request may save: isRead is readMatcher's. A form with
+// a file in it has no body to read here, and an upload saves
+export function maySave(request, isRead) {
+  if (SAFE_METHODS.has(request.method())) return false;
+  if (!isRead(request.method(), new URL(request.url()).pathname)) return true;
+  const body = request.postData();
+  return body === null ? /^multipart\//i.test(request.headers()["content-type"] ?? "") : savesInGraphql(body);
+}
 const hostOf = (url) => url.hostname.toLowerCase();
 
 // ---- The app's own Supabase, guarded with no setting (F2)
@@ -66,7 +76,7 @@ export async function guardWrites(context, { reads = [], writeHosts = [], ownHos
   const isRead = readMatcher(reads), listed = new Set(writeHosts.map((h) => h.toLowerCase())), own = new Set(ownHosts.map((h) => h.toLowerCase()));
   const ownSupabase = (url) => !listed.has(hostOf(url)) && (own.has(hostOf(url)) || HOSTED_SUPABASE.test(url.hostname));
   const covered = (url) => (local && LOCAL_HOSTS.has(url.hostname)) || listed.has(hostOf(url)) || ownSupabase(url);
-  const saves = (request) => !SAFE_METHODS.has(request.method()) && !isRead(request.method(), new URL(request.url()).pathname);
+  const saves = (request) => maySave(request, isRead);
   await context.route(covered, (route) => {
     const request = route.request();
     if (!saves(request) || harmless?.(request)) return route.fallback();

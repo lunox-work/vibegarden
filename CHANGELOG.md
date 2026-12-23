@@ -13,6 +13,9 @@ What changed in each release of the [`vibegarden`](https://www.npmjs.com/package
 - A page opened in the garden no longer flashes white as the live app takes its picture's place, and one open at a refresh comes in once, not twice.
 - In a builder's preview, a signed-in user's pages on a TanStack Start app (Lovable's newer stack) are pictured with a demo login, before and after a change too.
 - A demo login's made-up session no longer reaches the app's own server in a builder's preview, or on a computer for a Vite app drawn in the browser or on TanStack Start. Its cookie did before, and a server could pass it on to its backend, which refused it.
+- A demo login opens apps that ask for their data in GraphQL (Apollo, urql, Hasura): each query is answered with the fields it asks for. One sent as a POST isn't passed on to the backend, unless `settings.reads` names it.
+- With a demo login, a POST that `settings.reads` names is sent as a visitor's, without the made-up token.
+- A GraphQL mutation is dropped even where `settings.reads` names its address, in every page the garden opens: only its queries may pass.
 
 ## 0.6.10 (2026-12-21)
 

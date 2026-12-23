@@ -392,6 +392,57 @@ const check = (role: string | null) => ({ children }: any) => {
 };
 const Guard = check(null), AdminGuard = check("admin");` }),
   }),
+  app("apollo", "GraphQL with Apollo: a token kept in the browser, the person from a me query with a fragment, a dashboard that reads lists, pages of a list and figures", {
+    "package.json": react({ "@apollo/client": "3", graphql: "16" }),
+    "src/apollo.ts": `import { ApolloClient, InMemoryCache, createHttpLink, gql } from "@apollo/client";
+import { setContext } from "@apollo/client/link/context";
+const auth = setContext((_, { headers }) => ({ headers: { ...headers, authorization: localStorage.getItem("token") ? \`Bearer \${localStorage.getItem("token")}\` : "" } }));
+export const client = new ApolloClient({ link: auth.concat(createHttpLink({ uri: "{{API}}/graphql" })), cache: new InMemoryCache() });
+export const ME = gql\`query Me { me { ...Person workspaces { id name } } } fragment Person on User { id email fullName role }\`;
+export const DASHBOARD = gql\`query Dashboard($first: Int = 10) { projects { id title owner { id fullName } } ordersConnection(first: $first) { edges { node { id total } cursor } pageInfo { hasNextPage endCursor } totalCount } dashboardStats { revenue activeUsers } }\`;
+`,
+    "src/types.ts": 'export enum Role { Admin = "ADMIN", Member = "MEMBER" }\nexport interface User { id: string; email: string; fullName: string; role: Role }\n',
+    "src/pages/Dashboard.tsx": `import { useQuery } from "@apollo/client";
+import { DASHBOARD } from "../apollo";
+export default function Dashboard() {
+  const { data, loading, error } = useQuery(DASHBOARD);
+  if (loading) return <p>Loading…</p>;
+  if (error) throw error;
+  return <main><h1>Dashboard page</h1><p>Revenue {data.dashboardStats.revenue.toFixed(2)}</p>{data.projects.map((p: any) => <p key={p.id}>{p.title} {p.owner.fullName}</p>)}<p>{data.ordersConnection.totalCount} orders{data.ordersConnection.pageInfo.hasNextPage ? ", more" : ""}</p></main>;
+}
+`,
+    "src/App.tsx": routed("Guard", "AdminGuard", { before: `import { ApolloProvider, useQuery } from "@apollo/client";
+import { client, ME } from "./apollo";
+import { Role, User } from "./types";
+const check = (role: Role | null) => ({ children }: any) => {
+  const { data, loading } = useQuery<{ me: User & { workspaces: { id: string; name: string }[] } }>(ME, { skip: !localStorage.getItem("token") });
+  if (loading) return <p>Loading…</p>;
+  return data?.me && data.me.workspaces[0].name && (!role || data.me.role === role) ? children : <Navigate to="/login" />;
+};
+const Guard = check(null), AdminGuard = check(Role.Admin);` }),
+    "src/main.tsx": main("<ApolloProvider client={client}><App /></ApolloProvider>", 'import { ApolloProvider } from "@apollo/client";\nimport { client } from "./apollo";'),
+  }),
+  app("urql", "GraphQL with urql, Hasura's way: the person's row by their id, a union for who is signed in", {
+    "package.json": react({ "@urql/core": "5", graphql: "16" }),
+    "src/App.tsx": routed("Guard", "AdminGuard", { before: `import { useEffect, useState } from "react";
+import { createClient, fetchExchange, gql } from "@urql/core";
+const client = createClient({ url: "{{API}}/v1/graphql", exchanges: [fetchExchange], preferGetMethod: false, fetchOptions: () => ({ headers: { authorization: \`Bearer \${localStorage.getItem("access_token")}\` } }) });
+const VIEWER = gql\`{ viewer { __typename ... on Account { id email } ... on AuthError { message } } }\`;
+const ROW = gql\`query Row($id: uuid!) { users_by_pk(id: $id) { id role } users(where: { id: { _eq: $id } }) { id role } }\`;
+const check = (role: "admin" | null) => ({ children }: any) => {
+  const [me, setMe] = useState<any>(undefined);
+  useEffect(() => { (async () => {
+    if (!localStorage.getItem("access_token")) return setMe(null);
+    const { data } = await client.query(VIEWER, {}).toPromise();
+    if (data?.viewer?.__typename !== "Account") return setMe(null);
+    const row = await client.query(ROW, { id: data.viewer.id }).toPromise();
+    setMe(row.data?.users_by_pk && row.data.users[0].id === data.viewer.id ? row.data.users_by_pk : null);
+  })(); }, []);
+  if (me === undefined) return <p>Loading…</p>;
+  return me && (!role || me.role === role) ? children : <Navigate to="/login" />;
+};
+const Guard = check(null), AdminGuard = check("admin");` }),
+  }),
   app("pocketbase", "PocketBase: its own store in the browser", {
     "package.json": react({ pocketbase: "0.26" }),
     "src/App.tsx": routed("Guard", "AdminGuard", { before: 'import PocketBase from "pocketbase";\nconst pb = new PocketBase("{{API}}");\nconst Guard = ({ children }: any) => (pb.authStore.isValid ? children : <Navigate to="/login" />);\nconst AdminGuard = ({ children }: any) => (pb.authStore.isValid && pb.authStore.record?.role === "admin" ? children : <Navigate to="/login" />);' }),
