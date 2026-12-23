@@ -73,6 +73,15 @@ test("a Next.js app's icon file wins over its metadata, and its metadata over th
   assert.equal(await readIcon(await tempFolder(t, "icon", { ...files, "app/icon.png": "own" })), dataOf("image/png", "own"));
 });
 
+test("a TanStack Start app's icon is the one its root route links", async (t) => {
+  const root = await tempFolder(t, "icon", {
+    "src/routes/__root.tsx": 'import { createRootRoute } from "@tanstack/react-router";\nimport css from "../styles.css?url";\nexport const Route = createRootRoute({ head: () => ({ links: [{ rel: "stylesheet", href: css }, { rel: "icon", href: "/mark.svg" }] }) });\n',
+    "public/mark.svg": SVG,
+    "public/favicon.ico": "not this one",
+  });
+  assert.equal(await readIcon(root), dataOf("image/svg+xml", SVG));
+});
+
 test("the garden carries the app's icon on its graph", async (t) => {
   const root = await tempFolder(t, "icon", {
     "package.json": { dependencies: { "react-router-dom": "6", vite: "5" } },

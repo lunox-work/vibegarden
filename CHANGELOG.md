@@ -8,6 +8,7 @@ What changed in each release of the [`vibegarden`](https://www.npmjs.com/package
 - Before and after come sooner: a page's own timers aren't sat through, the next version starts while one is being copied, and on macOS an old version's packages no longer wait to be checked again. A kept page is a sixteenth the size, so a comparison opens sooner; those already kept are made again once.
 - A day in Changes opens the app as it was then: its tree and its pages' pictures, with **Live** to go back, and a reel of the days under the tree. The newest 60 past days are made ready in the background, and old versions are tidied away.
 - An old version that pins pnpm 12 opens where `pnpm` is corepack's, which can't start it: its dev server is started with the pnpm its `package.json` pins.
+- A TanStack Start app is named by its root route's title, and shows the icon linked there. Before, it went by its folder's name (`dev-server` in Lovable), as one that still has the starter's title does.
 
 ## 0.6.10 (2026-12-21)
 

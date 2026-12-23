@@ -1,6 +1,7 @@
 // What the app's code says about itself in the head of its pages: the tags
-// of its index.html (or SvelteKit's src/app.html), and the metadata a
-// Next.js app exports from its root layout. Read for the app's name
+// of its index.html (or SvelteKit's src/app.html), the metadata a Next.js
+// app exports from its root layout, and the head a TanStack app gives its
+// root route. Read for the app's name
 // (src/app-name.mjs) and its icon (src/icon.mjs), from the code only: what a
 // value is worked out to be while the app runs is never guessed
 import { readFile } from "node:fs/promises";
@@ -9,6 +10,7 @@ import ts from "typescript";
 
 const PAGES = ["index.html", "src/app.html", "public/index.html"];
 const LAYOUTS = ["app", "src/app"].flatMap((dir) => ["tsx", "jsx", "ts", "js"].map((ext) => `${dir}/layout.${ext}`));
+const ROOT_ROUTES = ["src/routes", "app/routes", "src/app/routes"].flatMap((dir) => ["tsx", "jsx", "ts", "js"].map((ext) => `${dir}/__root.${ext}`));
 const textOf = (root, file) => readFile(join(root, file), "utf8").catch(() => null);
 
 // The app's own pages, without what is commented out: [{ page, html }]
@@ -62,18 +64,51 @@ function valueOf(node, consts, depth = 0) {
   return undefined;
 }
 
+// A file, and the consts at its top
+function parsed(file, text) {
+  const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, /x$/.test(file) ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
+  const consts = new Map();
+  for (const s of source.statements) {
+    if (!ts.isVariableStatement(s) || !(s.declarationList.flags & ts.NodeFlags.Const)) continue;
+    for (const d of s.declarationList.declarations) if (ts.isIdentifier(d.name) && d.initializer) consts.set(d.name.text, d.initializer);
+  }
+  return { source, consts };
+}
+
+// What a TanStack app's root route gives as its `head`, as far as it is
+// written out there: { meta: [{ title }, { name, content }], links }, null
+// without one. createRootRoute({ head: () => ({ … }) }), and
+// createRootRouteWithContext<…>()({ … })
+export async function rootRouteHead(root) {
+  for (const file of ROOT_ROUTES) {
+    const text = await textOf(root, file);
+    if (text == null) continue;
+    const { source, consts } = parsed(file, text);
+    let head = null;
+    const look = (node) => {
+      if (head) return;
+      if (ts.isCallExpression(node) && ts.isObjectLiteralExpression(node.arguments[0] ?? node) && /^createRootRoute(?:WithContext)?\b/.test(node.expression.getText(source))) {
+        const own = node.arguments[0].properties.find((p) => p.name?.getText(source) === "head");
+        const made = own && ts.isPropertyAssignment(own) ? own.initializer : own;
+        const body = made && (ts.isArrowFunction(made) || ts.isFunctionExpression(made) || ts.isMethodDeclaration(made)) ? made.body : null;
+        head = body && ts.isBlock(body) ? body.statements.find(ts.isReturnStatement)?.expression : body;
+      }
+      ts.forEachChild(node, look);
+    };
+    look(source);
+    const value = valueOf(head, consts), list = (v) => (Array.isArray(v) ? v.filter((x) => x && typeof x === "object" && !Array.isArray(x)) : []);
+    return value && typeof value === "object" && !Array.isArray(value) ? { meta: list(value.meta), links: list(value.links) } : null;
+  }
+  return null;
+}
+
 // What a Next.js app's root layout exports as `metadata`, as far as it is
 // written out there; null without one
 export async function nextMetadata(root) {
   for (const file of LAYOUTS) {
     const text = await textOf(root, file);
     if (text == null) continue;
-    const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, /x$/.test(file) ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
-    const consts = new Map();
-    for (const s of source.statements) {
-      if (!ts.isVariableStatement(s) || !(s.declarationList.flags & ts.NodeFlags.Const)) continue;
-      for (const d of s.declarationList.declarations) if (ts.isIdentifier(d.name) && d.initializer) consts.set(d.name.text, d.initializer);
-    }
+    const { consts } = parsed(file, text);
     const value = valueOf(consts.get("metadata"), consts);
     return value && typeof value === "object" && !Array.isArray(value) ? value : null;
   }
