@@ -2,8 +2,9 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { DEMO_EMAIL, DEMO_ID, demoToken, demoWho } from "../src/demo/account.mjs";
 import { answerFor } from "../src/demo/answer.mjs";
-import { graphqlIn, readQuery } from "../src/demo/graphql.mjs";
+import { graphqlIn } from "../src/demo/graphql.mjs";
 import { readDemo } from "../src/demo/read.mjs";
+import { readQuery, savesInGraphql } from "../src/graphql-read.mjs";
 import { appContext, walk } from "../src/routes/files.mjs";
 import { isSource } from "../src/source-files.mjs";
 import { tempFolder } from "./fixtures/folder.mjs";
@@ -97,4 +98,13 @@ test("a POST the settings say reads goes on without the made-up token, like any 
   const got = post(demo, { term: "a" }, { reads: true, headers, url: "https://api.example.test/search" });
   assert.equal(got?.forward, true);
   assert.deepEqual(post(demo, { term: "a" }, { headers, url: "https://api.example.test/search" }), { drop: true });
+});
+
+test("a request saves where it holds a mutation, however it is sent", () => {
+  const save = 'mutation Save($t: String!) { saveNote(text: $t) { id } }', ask = "query Notes { notes { id } }";
+  const json = (...all) => JSON.stringify(all.length > 1 ? all : all[0]);
+  for (const body of [json({ query: save }), json({ query: `# a note\n${save}` }), json({ query: `fragment A on Note { id } ${save}` }), json({ query: ask }, { query: save }), save,
+    `--x\r\nContent-Disposition: form-data; name="operations"\r\n\r\n${json({ query: save, variables: { f: null } })}\r\n--x--`,
+    json({ query: `${ask} ${save}` }), json({ query: `${ask} ${save}`, operationName: "Save" }), json({ query: "mutation { broken(" + " {" })]) assert.equal(savesInGraphql(body), true, body);
+  for (const body of [json({ query: ask }), json({ query: `${ask} ${save}`, operationName: "Notes" }), json({ query: '{ notes(kind: "mutation { a }") { id } }' }), json({ query: "{ mutation { id } }" }), json({ term: "mutation" }), "a mutation of the gene", "", null, undefined]) assert.equal(savesInGraphql(body), false, String(body));
 });

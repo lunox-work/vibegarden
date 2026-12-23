@@ -5,65 +5,10 @@
 // passed on, since a POST may save, unless the person's settings say its
 // address only reads.
 // Spec: docs/specs/2026-12-17-demo-login-design.md
+import { readQuery } from "../graphql-read.mjs";
 import { DEMO_EMAIL, DEMO_ID, demoId, demoPerson, demoToken, filledBy, plain, rowType, TENANT } from "./account.mjs";
 import { personName, thing } from "./reads.mjs";
 import { snake } from "./shapes.mjs";
-
-// ---- Reading one ----
-const TOKEN = /"""[\s\S]*?"""|"(?:\\.|[^"\\\n])*"|\.\.\.|[A-Za-z_]\w*|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?|[{}()[\]:=!|&$@]|#[^\n]*|[\s,\uFEFF]+|[\s\S]/g;
-const NAME = /^[A-Za-z_]\w*$/;
-// { operations: [{ type, name, fields }], fragments }, or null for text that
-// is no GraphQL. A field is { name, as, args, fields }, a fragment's place
-// { on, fields } or { spread }
-export function readQuery(text) {
-  const tokens = (text.match(TOKEN) ?? []).filter((t) => !/^(?:#|[\s,\uFEFF]+$)/.test(t));
-  let at = 0;
-  const wanted = (t) => { if (tokens[at++] !== t) throw new SyntaxError(t); };
-  const name = () => { const t = tokens[at++]; if (!NAME.test(t ?? "")) throw new SyntaxError("a name"); return t; };
-  // ( … ), whatever is in it, as text
-  const skipped = (open, close) => {
-    const from = at;
-    for (let depth = 0; at < tokens.length;) { const t = tokens[at++]; if (t === open) depth++; else if (t === close && !--depth) return tokens.slice(from + 1, at - 1).join(" "); }
-    throw new SyntaxError(close);
-  };
-  const directives = () => { while (tokens[at] === "@") { at++; name(); if (tokens[at] === "(") skipped("(", ")"); } };
-  const fields = (depth = 0) => {
-    const list = [];
-    if (depth > 40) throw new SyntaxError("too deep");
-    wanted("{");
-    while (tokens[at] !== "}") {
-      if (tokens[at] === "...") {
-        at++;
-        if (NAME.test(tokens[at] ?? "") && tokens[at] !== "on") { list.push({ spread: name() }); directives(); continue; }
-        const on = tokens[at] === "on" ? (at++, name()) : null;
-        directives();
-        list.push({ on, fields: fields(depth + 1) });
-        continue;
-      }
-      let as = name(), called = as;
-      if (tokens[at] === ":") { at++; called = name(); }
-      const args = tokens[at] === "(" ? skipped("(", ")") : "";
-      directives();
-      list.push({ name: called, as, args, fields: tokens[at] === "{" ? fields(depth + 1) : null });
-    }
-    at++;
-    return list;
-  };
-  const operations = [], fragments = new Map();
-  try {
-    while (at < tokens.length) {
-      if (tokens[at] === "{") { operations.push({ type: "query", name: null, fields: fields() }); continue; }
-      const type = name();
-      if (type === "fragment") { const called = name(); wanted("on"); const on = name(); directives(); fragments.set(called, { on, fields: fields() }); continue; }
-      if (!["query", "mutation", "subscription"].includes(type)) return null;
-      const called = NAME.test(tokens[at] ?? "") ? name() : null;
-      if (tokens[at] === "(") skipped("(", ")");
-      directives();
-      operations.push({ type, name: called, fields: fields() });
-    }
-  } catch { return null; }
-  return operations.length ? { operations, fragments } : null;
-}
 
 // What a request asks in GraphQL: { asked: [{ operation, fragments,
 // variables } or { unknown }], many }, or null for a request that isn't one.

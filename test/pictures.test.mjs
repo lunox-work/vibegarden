@@ -2173,3 +2173,29 @@ test("a page a signed-in account was sent away from, which someone else opened, 
   // The browser looks again: what it saw may change
   assert.ok(wantedPictures(g, new Map(), { roles: ["client"] }).some((w) => w.path === "/jobs"));
 });
+
+test("in a real browser: a GraphQL address the settings say only reads takes its questions and none of its saves", { timeout: 90000 }, async (t) => {
+  const { guardWrites } = await import(process.env.VIBEGARDEN_TEST_GUARD ?? "../src/guard.mjs"), { launchBrowser } = await import("../src/browser.mjs");
+  const heard = [];
+  const server = createServer((req, res) => { let body = ""; req.on("data", (c) => (body += c)); req.on("end", () => { if (req.method === "POST") heard.push(/name="file"/.test(body) ? "upload" : /mutation/.test(body) ? "save" : "question"); res.writeHead(200, { "content-type": req.method === "POST" ? "application/json" : "text/html" }); res.end(req.method === "POST" ? "{}" : "<!doctype html><title>t</title>"); }); });
+  await new Promise((done) => server.listen(0, "127.0.0.1", done));
+  t.after(() => server.close());
+  const browser = await launchBrowser({ installs: false });
+  t.after(() => browser.close());
+  const context = await browser.newContext(), blocked = [];
+  await guardWrites(context, { reads: ["POST /graphql"] }, { blocked });
+  const page = await context.newPage();
+  await page.goto(`http://127.0.0.1:${server.address().port}/`);
+  await page.evaluate(async () => {
+    const send = (body, headers = { "content-type": "application/json" }) => fetch("/graphql", { method: "POST", body, headers }).then(() => {}, () => {});
+    await send(JSON.stringify({ query: "query Notes { notes { id } }" }));
+    await send(JSON.stringify({ query: "mutation Seen { markSeen { id } }" }));
+    await send(JSON.stringify([{ query: "{ me { id } }" }, { query: "mutation { visit }" }]));
+    const form = new FormData();
+    form.append("operations", JSON.stringify({ query: "mutation ($f: Upload!) { put(file: $f) }" }));
+    form.append("file", new Blob(["x"]), "x.txt");
+    await send(form, {});
+  });
+  assert.deepEqual(heard, ["question"]);
+  assert.deepEqual(blocked.map((b) => `${b.method} ${b.path}`), ["POST /graphql", "POST /graphql", "POST /graphql"]);
+});

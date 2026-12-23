@@ -10,6 +10,7 @@ What changed in each release of the [`vibegarden`](https://www.npmjs.com/package
 - An old version that pins pnpm 12 opens where `pnpm` is corepack's, which can't start it: its dev server is started with the pnpm its `package.json` pins.
 - A demo login opens apps that ask for their data in GraphQL (Apollo, urql, Hasura): each query is answered with the fields it asks for. One sent as a POST isn't passed on to the backend, unless `settings.reads` names it.
 - With a demo login, a POST that `settings.reads` names is sent as a visitor's, without the made-up token.
+- A GraphQL mutation is dropped even where `settings.reads` names its address, in every page the garden opens: only its queries may pass.
 
 ## 0.6.10 (2026-12-21)
 

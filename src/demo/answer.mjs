@@ -9,6 +9,7 @@
 // - anything that would save: dropped, whichever server it was for
 //
 // Spec: docs/specs/2026-12-17-demo-login-design.md
+import { savesInGraphql } from "../graphql-read.mjs";
 import { readMatcher } from "../guard.mjs";
 import { DEMO_EMAIL, DEMO_ID, DEMO_NAME, demoId, demoKeys, demoPerson, demoRow, demoSession, demoToken, demoWho, filledBy, filledIn, FUNCTION, isDemo, plain, rowType, TENANT } from "./account.mjs";
 import { clerkScript, clerkUiScript, demoInit } from "./browser.mjs";
@@ -145,7 +146,7 @@ export function answerFor(request, demo, who, fire) {
     }
   }
   const empty = { status: 200, body: emptyAt(path, demo, who) };
-  if (!read && !demo.reads(method, path)) return { drop: true };
+  if (!read && (!demo.reads(method, path) || savesInGraphql(request.text))) return { drop: true };
   return headers.authorization?.includes(MARK) || headers.cookie?.includes(MARK) || isDemo(url.href) || demo.own(url) ? { forward: true, only: (status) => status >= 400, empty } : null;
 }
 
