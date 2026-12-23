@@ -74,7 +74,7 @@ insert into storage.buckets (id, name, public) values ('avatars', 'avatars', fal
 grant select on public.projects to anon;
 ` });
   const lines = await rules.between(added.entry, added.versions);
-  assert.deepEqual(said(lines), ["Projects: name, max length: 80 → 120 [/projects]", "New file bucket “avatars”, private [/profile]", "Statement not read []"]);
+  assert.deepEqual(said(lines), ["Projects: name, max length: 80 → 120 [/projects]", "New file bucket “avatars”, private [/profile]", "Projects: permission to read given to visitors [/projects]"]);
   assert.equal(kept.kept.size, 1, "kept");
   assert.deepEqual(await rules.known(added.entry, added.versions), lines);
 
@@ -90,9 +90,9 @@ alter table public.projects alter column name set not null;
   const removed = await app.commit({ "supabase/migrations/20260201_more.sql": null });
   assert.deepEqual(await rules.between(removed.entry, removed.versions), []);
 
-  // Prisma's lines are on no page
+  // Prisma's are on the pages that use the table, as Supabase's are
   const prisma = await app.commit({ "prisma/migrations/1_init/migration.sql": 'CREATE TABLE "projects" ("id" TEXT NOT NULL);\n' });
-  assert.deepEqual(said(await rules.between(prisma.entry, prisma.versions)), ["Projects: new table []"]);
+  assert.deepEqual(said(await rules.between(prisma.entry, prisma.versions)), ["Projects: new table [/projects]"]);
 });
 
 test("the rules of the changes picked to compare are read first, with no version started: one whose rules changed is listed before its turn comes", async (t) => {

@@ -4,6 +4,9 @@ What changed in each release of the [`vibegarden`](https://www.npmjs.com/package
 
 ## Unreleased
 
+- A change to the code behind the pages is always in Changes: an API route, a server action, the check before pages open, an edge function, a scheduled job, a redirect or a new setting has a line of its own with its code before and after, on the pages that use it. Before, one that no page looked different for was left out.
+- Migrations written for SQLite (Drizzle, Prisma) are read, and are on the pages that use their tables; triggers, grants, renames, allowed values and changed rows have words. A statement that can't be read no longer hides the rest of its file.
+- A rule or an API route is on the pages that use it by name, through the app's own shared code too, not on every page that imports the file.
 - The first before and after comes sooner, most of all on a busy computer: a page is compared as soon as both its sides are in, only the packages it needs are installed first, and a browser tab is ready for each page opened at once.
 
 ## 0.6.11 (2026-12-23)

@@ -90,9 +90,14 @@ Open problems found on real-app runs ([first run](runs/2026-12-05-first-real-run
 - **A thing added and removed in one change is said twice,** once each way, since each new statement is a line of its own.
 - **A garden set up before the SQL reader says a change's migrations couldn't be read** until `vibegarden init` is run again, since a garden in the dev server never installs anything itself.
 - **Prisma's and Drizzle's lines are on no page.** Only Supabase's calls (`.from`, `.rpc`, `.storage.from`) tie a page to a table.
-- **A rule counts for every page that reaches its file.** A limit in a module many pages import names them all, though one uses it. *Proposed:* follow the names each file imports.
 - The list of changes is opened or closed by width when the garden loads (open on a wide screen); resizing across a width doesn't open or close it again.
-- A page that reaches its backend through a layer of its own (the lab's app does) isn't tied to the functions and tables it uses, so a change to one says "In the code: supabase/functions/…" with no page, and Code behind it never shows there.
+- **A backend outside the app's folder says nothing in Changes.** Lines on the code behind an app ([spec](specs/2026-12-23-backend-changes-design.md)) are read from the scanned app's folder alone, so in a monorepo a commit to `apps/api` beside `apps/web` has no line. *Proposed:* read the workspace's other folders that hold a server.
+
+- **A rule in a helper only pages use says nothing where no page looks different.** `canEdit = (user) => user.role === "admin"` in a file no route or action reaches and that reads no data is code of the pages, compared as pictures alone; opened as a user it doesn't concern, both sides look the same and the change isn't listed. *Proposed:* a line for a changed comparison with a role or a permission.
+
+- **tRPC, GraphQL and a server in another language tie to no page.** Their changes are listed ("Server code: changed"), on no page unless an address is spelled out. *Proposed:* follow a tRPC router's names and a GraphQL document's fields as addresses are followed.
+
+- **A `DO` block in a migration is not read.** It says "1 statement not read" and opens on its SQL: what it does depends on the database it runs in.
 
 - **Past a phone, a page's own history that can't be read says nothing.** Beside an open page the list down the left is Changes filtered to the page, which needs no read of its own; the page's own history (its timeline and Live) is read as before, and where that read fails or runs out of time, its words and **Try again** are drawn only in the phone's sheet, hidden on a wider screen. The timeline layover falls back to the app's list. Proposed fix: say it, with **Try again**, at the head of the timeline layover while a page is open.
 
@@ -149,7 +154,7 @@ Open problems found on real-app runs ([first run](runs/2026-12-05-first-real-run
 - **A file last changed more than 5,000 commits ago has no date.** The dates come from one pass over the repository's newest 5,000 commits that aren't merges (`MAX_COMMITS` in `src/last-change.mjs`), whatever they touched, where it had been the newest 5,000 that touched the page's files. Not seen on an app yet.
 - **Guessed pages have no last change.** A page guessed from a path in the code has no page file, so nothing dates it.
 - **Calls in shared code count for no page.** An API client every page imports (`lib/api.ts` with `getPlans()`) names its addresses in a file no page owns, so the code behind them dates no page. *Proposed:* follow a page's named imports into a shared file and read only the functions it imports; or record the requests the browser saw each page make while it was pictured and match those too.
-- **One server file declaring every route belongs to none.** Its edits would light every page that calls any route, so they light none. A table made in the same migration as the others is the same: it is dated only by migrations of its own.
+- **A table made in the same migration as the others is dated only by migrations of its own**, so on the tree its page has no Code behind it from that one. Changes says its line all the same.
 - **Backends outside the app's folder aren't read.** A monorepo's `apps/api` beside `apps/web`, or a `supabase/` folder at the repository root, is outside what the scan reads.
 - **Lovable's own history without GitHub isn't read.** It needs Lovable's MCP server (`list_edits`), a sign-in and the network. A project synced to GitHub is read like any other repository, its commits "by Lovable".
 

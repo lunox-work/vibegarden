@@ -1,0 +1,62 @@
+# 2026-12-23: backend changes in apps built with Claude Code
+
+What Changes says of a commit to the code behind an app. Four apps, their newest commits (60 at most) read with the code of 0.6.11 and with [this change](../specs/2026-12-23-backend-changes-design.md):
+
+- **A scratch app** made for this: Next.js on Supabase, a `CLAUDE.md`, 29 commits, one for each kind of change below.
+- **Three public apps** whose repositories carry a `CLAUDE.md`: a Next.js app on Drizzle and SQLite (38 changes), another with Better Auth and a proxy (60), and a Next.js app on Supabase with Python beside it (60).
+
+| commits to the backend that say nothing | before | after |
+|---|---|---|
+| Scratch app | 13 of 29 | 0 |
+| Drizzle and SQLite | 13 of 38 | 0 |
+| Drizzle, SQLite, Better Auth | 9 of 60 | 2 of 60 |
+| Supabase | 3 of 60 | 0 |
+
+The two left are right: a migration tool's own journal, and a comment in `.env.example`. A commit that says nothing and changes no picture is left out of Changes, so these were missing from it.
+
+## By kind
+
+What the scratch app's commit said, each checked against its diff. "Nothing" is a change missing from the list.
+
+| The change | Before | Now | On |
+|---|---|---|---|
+| Access policy added | the policy's words | the same | the pages that read the table |
+| Column added, required, limit raised | right | right | the same pages |
+| New column with allowed values | "Statement not read" for the values | "Projects: status, allowed values: none → open, done" | the same pages |
+| Table nobody uses yet | "Comments: new table" | the same | no page |
+| Database function | right, on both project pages | right, on the one page that calls it | New |
+| Public file bucket | right | right | no page |
+| Trigger, grant | "Statement not read" | "Users: runs handle_new_user when a row is added", "Projects: permission to read given to visitors" | none; the table's pages |
+| API route's logic | nothing | "/api/plans: changed" | Pricing |
+| API route's answer | nothing | "/api/profile: changed, can now answer “sign in first” (401)" | Settings |
+| Shared server code (a price) | nothing | "Code behind /api/plans: changed" | Pricing |
+| Server action | nothing | "Action create project: changed" | New |
+| Validation limit | right | right | New |
+| Check before pages open | nothing | "Check before pages open: changed" | the three pages it guards |
+| Redirect in an action | right | right | New |
+| Redirect in the config | nothing | "/plans leads to: no redirect → /pricing" | Pricing |
+| Edge function | nothing | "Function send-contact: changed" | Contact |
+| Scheduled job | nothing | "every day at 09:00 UTC → every day at 09:00 and 17:00 UTC" | no page |
+| Webhook | nothing | "/api/webhooks/stripe: new" | no page |
+| Setting | nothing | "New setting STRIPE_SECRET_KEY", never a value | no page |
+
+Two kinds were wrong and not only missing. Every SQLite migration read "Statement not read" (backticks and `AUTOINCREMENT` aren't PostgreSQL's), so neither Drizzle app had one database line. And a rule in a file many pages import was on all of them.
+
+## In the viewer
+
+The scratch app's live garden, at 1440, 1000 and 390 px:
+
+- Every commit in the table is a card with its line, those on no page too. An opened card shows each line with its code; nothing scrolls sideways.
+- A card whose line was on a page said "No pages changed" until that page had been compared. It now has a grey shape there, as other pages on their way do.
+- A new file's code was highlighted from its first line to its last. It has no highlight now.
+- Over a page: "This page looks the same. The change is in the code behind it.", with the line and its code under **Behind this page**. This was looked at with the garden's own page and lines but a comparison written by hand: the machine was too busy (load 40 to 60 on 8 cores) for a version of the app to open in time, and the garden said so ("Opening both versions took too long"). **A real comparison of a backend change, from commit to page, was not seen.** The real apps were read, not opened in the viewer.
+
+## Time
+
+One after the other on a busy machine, the rules of 60 changes took 7.1 s before and 13.9 s now (10.5 and 16.5 s of processor time): about 0.1 s more for each change, once, since what is read is kept. They are read in the background, with no version of the app started. Not timed on a quiet machine.
+
+## Left as it is
+
+- A line says which part changed and shows its code; it doesn't say what the change means to a person using the app, beyond a refusal, a limit or a schedule. A non-expert learns where to look, not always why.
+- A table a shared part reads (the session, in the app with Better Auth) is on every page under it. That is true, and says little.
+- A backend outside the app's folder, tRPC, GraphQL and `DO` blocks: [known issues](../known-issues.md#scan).

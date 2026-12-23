@@ -21,9 +21,17 @@ test("a character of several bytes before a statement moves nothing", async () =
 });
 
 test("a file that isn't PostgreSQL is one unread place, not an error", async () => {
-  const text = "-- MySQL\nCREATE TABLE `users` (\n  id INT AUTO_INCREMENT\n);\n";
-  assert.deepEqual(await sqlReader().read(text, "c"), { unread: { line: 2, text: text.trim() } });
+  const text = "-- Something else\ndb.users.createIndex({ email: 1 });\n";
+  assert.deepEqual(await sqlReader().read(text, "c"), { unread: { line: 1, text: text.trim() } });
   assert.deepEqual(await sqlReader().read("", "empty"), { statements: [] });
+});
+
+test("SQLite's and MySQL's spelling is read statement by statement, and shown as it is written", async () => {
+  const text = "PRAGMA foreign_keys=OFF;--> statement-breakpoint\nCREATE TABLE `notes` (\n\t`id` integer PRIMARY KEY AUTOINCREMENT NOT NULL,\n\t`user_id` text DEFAULT 'a;`b`' REFERENCES user(id)\n) STRICT;\n--> statement-breakpoint\nALTER TABLE `notes` ADD `body` text;\nCREATE TRIGGER t AFTER INSERT ON notes BEGIN UPDATE notes SET body = 'x'; END;\nALTER TABLE t MODIFY COLUMN x int;\nCREATE TABLE `m` (`id` int(11) unsigned NOT NULL AUTO_INCREMENT) ENGINE=InnoDB DEFAULT CHARSET=utf8;";
+  const { statements } = await sqlReader().read(text, "sqlite");
+  assert.deepEqual(statements.map(({ node, line }) => [node, line]), [["CreateStmt", 2], ["AlterTableStmt", 7], ["Unread", 8], ["Unread", 9], ["CreateStmt", 10]]);
+  assert.match(statements[0].text, /^CREATE TABLE `notes`[\s\S]*STRICT;$/);
+  assert.equal(statements[0].stmt.tableElts[1].ColumnDef.constraints[0].Constraint.raw_expr.A_Const.sval.sval, "a;`b`", "quoted text is left alone");
 });
 
 test("without the parser it says so, and that answer isn't kept", async () => {

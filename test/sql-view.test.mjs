@@ -58,7 +58,9 @@ test("a change's migrations are said from the migrations, in its card and over t
   const box = card("one").locator(".change-said-all").filter({ hasText: "Database, from the migrations" });
   assert.equal(await box.locator(".eyebrow").last().textContent(), "Database, from the migrations");
   const items = box.locator(".rule-item");
-  assert.equal(await items.count(), 7);
+  assert.equal(await items.count(), 5, "a few of a long list");
+  await box.getByRole("button", { name: "2 more" }).click();
+  assert.equal(await items.count(), 7, "and the rest when asked for");
   assert.deepEqual(await items.nth(1).locator(".rule-switch").evaluateAll((s) => s.map((x) => x.dataset.on)), ["false", "true"], "optional → required as a switch");
   assert.deepEqual(await items.nth(2).locator(".rule-card figcaption").allInnerTexts(), ["Now"]);
   assert.equal(await items.nth(2).locator(".rule-line").innerText(), "Tags: who can read: everyone: all of them");

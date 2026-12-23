@@ -25,6 +25,60 @@ function startOf(text) {
   }
 }
 
+// ---- Another database's SQL ----
+// SQLite's and MySQL's spelling, set right for PostgreSQL's parser. Only
+// what says the same thing: backticks round a name, a counter's keyword, a
+// table's storage options, OR IGNORE. The text shown stays the file's own
+function respelt(text) {
+  // Outside of quoted text alone
+  return text.split(/('(?:[^']|'')*')/).map((part, i) => (i % 2 ? part : part
+    .replace(/`([^`]*)`/g, (_, name) => `"${name}"`)
+    // A table named by a word PostgreSQL keeps for itself
+    .replace(/\b(REFERENCES|TABLE|INTO|FROM|UPDATE|JOIN)(\s+)(user|order|group)\b/gi, '$1$2"$3"')
+    .replace(/\bAUTO_?INCREMENT\b/gi, "").replace(/\b(int|integer|bigint|smallint|tinyint|mediumint)\s*(?:\(\d+\))?\s+unsigned\b/gi, "$1")
+    .replace(/\bINSERT\s+OR\s+\w+\s+INTO\b/gi, "INSERT INTO")
+    .replace(/\)\s*(?:WITHOUT\s+ROWID|STRICT)\s*(,\s*(?:WITHOUT\s+ROWID|STRICT)\s*)?;?\s*$/i, ")")
+    .replace(/\)\s*(?:(?:DEFAULT\s+)?(?:ENGINE|CHARSET|CHARACTER\s+SET|COLLATE)\b[\s\S]*)$/i, ")"))).join("");
+}
+// The statements of a text, cut at its semicolons outside of quotes,
+// comments and a trigger's body: [{ at, text }], at a character
+function cut(text) {
+  const out = [], token = /'(?:[^']|'')*'|"(?:[^"]|"")*"|`[^`]*`|--[^\n]*|\/\*[\s\S]*?\*\/|\$(\w*)\$[\s\S]*?\$\1\$|;/g;
+  let from = 0;
+  const add = (to) => {
+    const whole = text.slice(from, to), skip = startOf(whole);
+    if (whole.slice(skip).replace(/;$/, "").trim()) out.push({ at: from + skip, text: whole.slice(skip).trimEnd() });
+    from = to;
+  };
+  for (let m; (m = token.exec(text));) {
+    if (m[0] !== ";") continue;
+    const so = text.slice(from + startOf(text.slice(from)), m.index + 1);
+    if (/^create\s+(?:temp\w*\s+)?trigger\b[\s\S]*\bbegin\b/i.test(so) && !/\bend\s*;$/i.test(so)) continue;
+    add(m.index + 1);
+  }
+  add(text.length);
+  return out;
+}
+// Settings of one connection: nothing a person meets
+const PRAGMA = /^pragma\b/i;
+// A file the parser refuses, read statement by statement. One it still
+// refuses is kept with node "Unread"; null where none of them is read
+async function readApart(text, parse) {
+  const statements = [];
+  let read = 0;
+  for (const { at, text: own } of cut(text)) {
+    if (PRAGMA.test(own)) continue;
+    const line = text.slice(0, at).split("\n").length;
+    let stmt = null;
+    for (const spelt of [own, respelt(own)]) {
+      try { const tree = await parse(spelt); if (tree.stmts?.length === 1) { stmt = tree.stmts[0].stmt; break; } } catch { /* the next spelling */ }
+    }
+    if (stmt) { read++; const node = Object.keys(stmt)[0]; statements.push({ node, line, text: own, stmt: stmt[node] }); }
+    else statements.push({ node: "Unread", line, text: own.split("\n").slice(0, UNREAD_LINES).join("\n"), stmt: {} });
+  }
+  return read ? statements : null;
+}
+
 // load: the parser module, for tests
 export function sqlReader({ load = defaultLoad } = {}) {
   let parser = null;
@@ -41,6 +95,8 @@ export function sqlReader({ load = defaultLoad } = {}) {
     let tree;
     try { tree = await parse(text); }
     catch (error) {
+      const statements = await readApart(text, parse);
+      if (statements) return { statements };
       // A position the parser gives counts characters, from 1
       const at = Number(error?.sqlDetails?.cursorPosition ?? 1) - 1;
       const line = text.slice(0, Math.max(0, at)).split("\n").length;

@@ -2,6 +2,8 @@
 
 Status: built 17 December 2026, released in 0.6.2.
 
+Since then (23 December 2026, [every backend change says something](2026-12-23-backend-changes-design.md)): a rule is on the pages that use the name it is in, not on every page that reaches its file; code behind the pages that no rule says has a line of its own.
+
 A page that looks different opens as two pictures with what changed outlined. Logic that changed is only words: a rule from the code is one line ("Max upload size: 10 MB → 100 MB, from the code"), and a [behaviour example](2026-12-16-behavior-history-design.md) is two lists of values. This design shows a logic change as a Before and an After too, in whichever way suits it.
 
 ## What the person sees

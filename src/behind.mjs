@@ -16,17 +16,17 @@
 // belongs to none, as a shared file belongs to no page: one edit there
 // would otherwise light every page at once.
 //
-// A page calls a part when the page's own files (src/last-change.mjs
-// pageFiles) name it: a string like "/api/plans/" or `/api/plans/${id}`,
-// functions.invoke("name"), .from("table") or .rpc("name"). Calls in shared
-// files (an API client every page imports) count for no page
+// A page calls a part when its code names it: a string like "/api/plans/" or
+// `/api/plans/${id}`, functions.invoke("name"), .from("table") or
+// .rpc("name"), in its own files or in what they import by name (an API
+// client's getPlans), followed by src/code-reach.mjs. A part most pages reach
+// through shared code alone (who is signed in, asked by a menu) dates none
 import ts from "typescript";
+import { codeReach, HOLE, routeCall, routeUnit, SERVER_LIB } from "./code-reach.mjs";
 import { resolveImport } from "./routes/imports.mjs";
 import { bracketSegment, isGroup, paramIn, segmentPattern } from "./routes/paths.mjs";
 import { isSource, SOURCE } from "./source-files.mjs";
 
-// A template's ${...}: matches a parameter, never a fixed segment
-const HOLE = "\u0000";
 const segs = (path) => path.split("/").filter(Boolean);
 
 // ---------- Parts ---------------------------------------------------------------------------------
@@ -47,15 +47,22 @@ function fileRoutes(files) {
       const parts = m[1].split("/");
       if (parts.at(-1) === "index") parts.pop();
       out.push({ path: "/" + ["api", ...parts].map(bracketSegment).join("/"), file: f });
+      continue;
+    }
+    // SvelteKit's +server files, and Nuxt's server/api
+    m = /^src\/routes\/(.*?)\/?\+server\.[jt]s$/.exec(f);
+    if (m) { out.push({ path: "/" + m[1].split("/").filter((p) => p && !isGroup(p)).map(bracketSegment).join("/"), file: f }); continue; }
+    m = /^(?:src\/)?server\/(api|routes)\/(.+?)(?:\.(?:get|post|put|patch|delete|head|options))?\.[cm]?[jt]s$/.exec(f);
+    if (m && files.has?.("nuxt.config.ts")) {
+      const parts = m[2].split("/");
+      if (parts.at(-1) === "index") parts.pop();
+      out.push({ path: "/" + [...(m[1] === "api" ? ["api"] : []), ...parts].map(bracketSegment).join("/"), file: f });
     }
   }
   return out;
 }
 
-// app.get("/api/posts", ...), router.post(...), server.route(...): in files
-// that load a server library
-const SERVER_LIB = /from\s+["'](?:express|hono|fastify|@hono\/[\w-]+|koa-router|@koa\/router)["']|require\(\s*["'](?:express|fastify|koa-router)["']\s*\)/;
-const VERBS = new Set(["get", "post", "put", "patch", "delete", "all", "head", "options"]);
+// Routes declared on a server's app or router (routeCall, src/code-reach.mjs)
 async function serverRoutes(ctx, files) {
   const out = [];
   for (const f of files) {
@@ -64,12 +71,8 @@ async function serverRoutes(ctx, files) {
     if (!text || !SERVER_LIB.test(text)) continue;
     const source = ts.createSourceFile(f, text, ts.ScriptTarget.Latest, true);
     (function visit(node) {
-      if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) && VERBS.has(node.expression.name.text)) {
-        const first = node.arguments[0];
-        if (first && (ts.isStringLiteral(first) || ts.isNoSubstitutionTemplateLiteral(first)) && first.text.startsWith("/") && node.arguments.length > 1) {
-          out.push({ path: first.text.replace(/\/+$/, "") || "/", file: f, mounted: true });
-        }
-      }
+      const path = routeCall(node);
+      if (path) out.push({ path, file: f, unit: routeUnit(node), mounted: true });
       ts.forEachChild(node, visit);
     })(source);
   }
@@ -110,18 +113,22 @@ async function migrations(ctx, files) {
   return { tables, functions };
 }
 
-// Every part, each with its own files: what is only its own, never what
-// another part or a page also reaches
-export async function backendParts(ctx, pageReach = new Set()) {
-  const files = ctx.files;
-  const has = (f) => ctx.has(f);
-  const parts = [];
+// Every part there is, one for each place that makes it: { kind, name, own,
+// unit?: the one route of its file that it is, mounted?, rpc? }
+export async function everyPart(ctx) {
+  const files = ctx.files, parts = [];
   for (const r of fileRoutes(files)) parts.push({ kind: "api", name: r.path, own: [r.file] });
-  for (const r of await serverRoutes(ctx, files)) parts.push({ kind: "api", name: r.path, own: [r.file], mounted: true });
+  for (const r of await serverRoutes(ctx, files)) parts.push({ kind: "api", name: r.path, own: [r.file], unit: r.unit, mounted: true });
   for (const [name, own] of edgeFunctions(files)) parts.push({ kind: "function", name, own });
   const { tables, functions } = await migrations(ctx, files);
   for (const [name, own] of tables) parts.push({ kind: "table", name, own: [...own] });
   for (const [name, own] of functions) parts.push({ kind: "function", name, own: [...own], rpc: true });
+  return parts;
+}
+// Every part, each with its own files: what is only its own, never what
+// another part or a page also reaches
+export async function backendParts(ctx, pageReach = new Set()) {
+  const has = (f) => ctx.has(f), parts = await everyPart(ctx);
   if (!parts.length) return [];
 
   // What each part's script files import, followed through the app
@@ -167,17 +174,6 @@ export async function backendParts(ctx, pageReach = new Set()) {
 
 // ---------- Calls ---------------------------------------------------------------------------------
 
-// Every string a file spells out: literals, and templates with HOLE where
-// their ${...} go, so `/api/plans/${id}` reads "/api/plans/\0"
-function stringsOf(source) {
-  const out = [];
-  (function visit(node) {
-    if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) out.push(node.text);
-    else if (ts.isTemplateExpression(node)) out.push(node.head.text + node.templateSpans.map((s) => HOLE + s.literal.text).join(""));
-    ts.forEachChild(node, visit);
-  })(source);
-  return out;
-}
 // The path in a string that names an address: "/api/x?y", "${BASE}/api/x",
 // "https://host/api/x" all give "/api/x"
 function pathIn(text) {
@@ -212,47 +208,44 @@ function matches(pattern, path, mounted) {
   return false;
 }
 
-const INVOKE = /\bfunctions\s*\.\s*invoke\s*(?:<[^>]*>)?\s*\(\s*["'`]([\w-]+)["'`]/g;
-const FROM = /(?<!storage\s*)\.\s*from\s*(?:<[^>]*>)?\s*\(\s*["'`]([\w-]+)["'`]/g;
-const RPC = /\.\s*rpc\s*(?:<[^>]*>)?\s*\(\s*["'`]([\w-]+)["'`]/g;
-const FUNCTION_URL = /\/functions\/v1\/([\w-]+)/;
-
-// The parts one file's code calls, as keys "kind:name"
-async function callsIn(ctx, file, parts) {
-  const found = new Set();
-  if (!SOURCE.test(file)) return found;
-  const text = await ctx.read(file);
-  if (!text) return found;
-  const apis = parts.filter((p) => p.kind === "api"), byKey = new Set(parts.map((p) => `${p.kind}:${p.name}`));
-  if (apis.length || parts.some((p) => p.kind === "function" && !p.rpc)) {
-    const source = await ctx.parse?.(file) ?? ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true);
-    for (const s of stringsOf(source)) {
-      const fn = FUNCTION_URL.exec(s);
-      if (fn && byKey.has(`function:${fn[1]}`)) { found.add(`function:${fn[1]}`); continue; }
-      const path = pathIn(s);
-      if (!path) continue;
-      for (const p of apis) if (matches(p.name, path, p.mounted)) found.add(`api:${p.name}`);
-    }
+// Which of some parts a page's code calls, from what it reached
+// (src/code-reach.mjs): keys "kind:name"
+export function partsCalled({ keys, paths }, parts) {
+  const found = new Set(), apis = parts.filter((p) => p.kind === "api");
+  for (const p of parts) if (p.kind !== "api" && keys.has(`${p.kind}:${p.name.toLowerCase()}`)) found.add(`${p.kind}:${p.name}`);
+  for (const said of paths) {
+    const path = apis.length ? pathIn(said) : null;
+    if (path) for (const p of apis) if (matches(p.name, path, p.mounted)) found.add(`api:${p.name}`);
   }
-  for (const m of text.matchAll(INVOKE)) if (byKey.has(`function:${m[1]}`)) found.add(`function:${m[1]}`);
-  for (const m of text.matchAll(FROM)) if (byKey.has(`table:${m[1].toLowerCase()}`)) found.add(`table:${m[1].toLowerCase()}`);
-  for (const m of text.matchAll(RPC)) if (byKey.has(`function:${m[1].toLowerCase()}`)) found.add(`function:${m[1].toLowerCase()}`);
   return found;
 }
 
-// route path → the parts its own files call: [{ kind, name, files }]
+// route path → the parts its code calls: [{ kind, name, files }]
 export async function pageParts(ctx, owned, parts) {
   const out = new Map();
   if (!parts.length) return out;
-  const byKey = new Map(parts.map((p) => [`${p.kind}:${p.name}`, p]));
-  const cache = new Map();
+  const byKey = new Map(parts.map((p) => [`${p.kind}:${p.name}`, p])), reach = codeReach(ctx);
+  const all = new Map(), own = new Map(), through = new Map();
   for (const [path, files] of owned) {
-    const keys = new Set();
-    for (const f of files) {
-      if (!cache.has(f)) cache.set(f, await callsIn(ctx, f, parts));
-      for (const k of cache.get(f)) keys.add(k);
-    }
-    if (keys.size) out.set(path, [...keys].sort().map((k) => byKey.get(k)));
+    const pages = owned.reach?.get(path)?.own ?? files, start = pages.length ? pages : files;
+    const found = partsCalled(await reach.from(start.map((file) => ({ file }))), parts);
+    all.set(path, found);
+    own.set(path, partsCalled(await ownCalls(reach, files), parts));
+    for (const key of found) if (!own.get(path).has(key)) through.set(key, (through.get(key) ?? 0) + 1);
+  }
+  const most = Math.max(3, owned.size / 2);
+  for (const [path, found] of all) {
+    const keys = [...new Set([...own.get(path), ...[...found].filter((key) => own.get(path).has(key) || through.get(key) <= most)])];
+    if (keys.length) out.set(path, keys.sort().map((k) => byKey.get(k)));
   }
   return out;
+}
+// What a page's own files spell out themselves, whether or not anything uses it
+async function ownCalls(reach, files) {
+  const keys = new Set(), paths = new Set();
+  for (const file of files) for (const unit of (await reach.at(file))?.units ?? []) {
+    for (const key of unit.read.keys) keys.add(key);
+    for (const { text } of unit.read.strings) paths.add(text.replace(/\u0001\w+\u0001/g, HOLE));
+  }
+  return { keys, paths };
 }
