@@ -511,6 +511,8 @@ function renderChanges({ fly = true, place = true } = {}) {
   renderLastPicture();
   showChanges({ fly, place });
   wantOlder();
+  // The change the address names may be in now (address.js)
+  if (hashTarget?.kind === "change") retryHashOpen();
 }
 let rowsDrawn = new Map();
 // The rows in their order, moving none that is in its place

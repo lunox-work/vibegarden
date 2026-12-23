@@ -6,6 +6,8 @@
 // a plugins array of its own where there is none), and writes a vite.config
 // only for an app Vite serves from its own index.html with no config;
 // otherwise it changes nothing at all, prints the lines to add and exits 0.
+// It also writes the Claude Code hook (claudeHooks) in the repository's
+// .claude/settings.json; --no-hook leaves it out, or takes it out.
 // Run again, it changes nothing.
 //
 // --preview sets it up for an app builder's preview (Replit, Emergent): the
@@ -30,7 +32,7 @@ import { findApp } from "./routes/detect.mjs";
 import { LOCKFILES, VITE_CONFIGS, appLocation } from "./suite-paths.mjs";
 import { exists, firstLine } from "./util.mjs";
 
-const INIT_USAGE = "vibegarden init [<app folder>] [--preview] [--no-open]";
+const INIT_USAGE = "vibegarden init [<app folder>] [--preview] [--no-open] [--no-hook]";
 const IMPORT_LINE = 'import vibegarden from "vibegarden/vite";';
 function nextRoute(ext, { agent = true, preview = false } = {}) {
   const param = ext === "ts" ? "request: Request" : "request";
@@ -56,8 +58,8 @@ const optionalText = (path) => readFile(path, "utf8").catch((error) => {
 // 2026-12-12: a marked note in AGENTS.md (and CLAUDE.md when it stood
 // alone) and four Claude Code hooks running bin/hook.mjs. A later init
 // takes out exactly those, so the agent isn't sent to commands that are
-// refused; the person's own words, hooks and settings stay as they are, and
-// no file is removed
+// refused, and writes today's two hooks (claudeHooks); the person's own
+// words, hooks and settings stay as they are, and no file is removed
 const NOTE_START = "<!-- vibegarden:start -->", NOTE_END = "<!-- vibegarden:end -->";
 export const HOOK_MARK = "node_modules/vibegarden/bin/hook.mjs";
 // The file without the note, or null when it has none
@@ -67,38 +69,110 @@ function withoutAgentNote(text) {
   const before = text.slice(0, from).replace(/\s*$/, ""), after = text.slice(to + NOTE_END.length).replace(/^\s*/, "");
   return [before, after].filter(Boolean).join("\n\n") + (before || after ? "\n" : "");
 }
-const isOldHook = (group) => Array.isArray(group?.hooks) && group.hooks.length === 1 && String(group.hooks[0]?.command ?? "").includes(HOOK_MARK);
-// The settings file without the old hooks: { text }, { unchanged }, or { reason } to leave it alone
-function withoutOldHooks(text) {
-  if (text === null || !text.includes(HOOK_MARK)) return { unchanged: true };
+const isOurs = (hook) => String(hook?.command ?? "").includes(HOOK_MARK);
+// The app a hook of ours is for: --app's folder, "" for the repository's own
+const appOf = (hook) => { const m = / --app ("(?:[^"\\]|\\.)*"|\S+?)(?:;|\s|$)/.exec(hook.command); return m ? m[1].replace(/^"|"$/g, "") : ""; };
+const isOldHook = (hook) => isOurs(hook) && !/\bturn-(?:start|end)\b/.test(hook.command);
+
+// Today's two hooks: a line to the person as a turn ends, where it changed
+// something to look at on the tree (src/turn-start.mjs, src/turn-end.mjs;
+// docs/specs/2026-12-23-change-hook-design.md). script: the hook's file from
+// the repository's root. A clone with no node_modules yet, or a machine with
+// no node, says nothing: a file that isn't there is an import that fails
+// quietly, and the shell always leaves with 0
+const HOOK_EVENTS = { UserPromptSubmit: ["turn-start", 10], Stop: ["turn-end", 20] };
+export function claudeHooks(script, app = null) {
+  const run = `node -e "import(require('node:url').pathToFileURL(process.argv[1])).catch(()=>{})"`;
+  return Object.fromEntries(Object.entries(HOOK_EVENTS).map(([event, [verb, timeout]]) => [event,
+    { type: "command", command: `${run} "$CLAUDE_PROJECT_DIR/${script}" ${verb}${app ? ` --app "${app}"` : ""}; exit 0`, timeout }]));
+}
+// The settings file with those hooks (null: without any of ours) in place of
+// any this app had: { text, had, old } or { unchanged }, or { reason } to
+// leave it alone. The person's own hooks, their order and every other
+// setting stay. oldOnly: only 0.5.0's go
+export function withClaudeHooks(text, wanted, app = null, { oldOnly = false } = {}) {
+  if (text === null || !text.trim()) return wanted ? { text: `${JSON.stringify({ hooks: Object.fromEntries(Object.entries(wanted).map(([event, hook]) => [event, [{ hooks: [hook] }]])) }, null, 2)}\n` } : { unchanged: true };
+  if (!wanted && !text.includes(HOOK_MARK)) return { unchanged: true };
   let settings;
   try { settings = JSON.parse(text); } catch { return { reason: "it isn't plain JSON" }; }
-  const hooks = settings?.hooks;
-  if (!hooks || typeof hooks !== "object" || Array.isArray(hooks) || Object.values(hooks).some((v) => !Array.isArray(v))) return { reason: "its hooks aren't in the usual shape" };
-  const kept = {};
+  if (!settings || typeof settings !== "object" || Array.isArray(settings)) return { reason: "it isn't plain JSON settings" };
+  const hooks = settings.hooks ?? {};
+  if (typeof hooks !== "object" || Array.isArray(hooks) || Object.values(hooks).some((v) => !Array.isArray(v))) return { reason: "its hooks aren't in the usual shape" };
+  const next = {};
+  let old = false, had = false;
   for (const [event, groups] of Object.entries(hooks)) {
-    const left = groups.filter((g) => !isOldHook(g));
-    if (left.length || !groups.length) kept[event] = left;
+    const kept = [];
+    let placed = false;
+    for (const group of groups) {
+      if (!Array.isArray(group?.hooks) || !group.hooks.some(isOurs)) { kept.push(group); continue; }
+      const left = [];
+      for (const hook of group.hooks) {
+        if (isOldHook(hook)) old = true;
+        else if (!oldOnly && isOurs(hook) && appOf(hook) === (app ?? "")) {
+          had = true;
+          // Updated where it stands
+          if (wanted?.[event] && !placed) { left.push({ ...hook, ...wanted[event] }); placed = true; }
+        } else left.push(hook);
+      }
+      if (left.length) kept.push({ ...group, hooks: left });
+    }
+    if (wanted?.[event] && !placed) kept.push({ hooks: [wanted[event]] });
+    if (kept.length || !groups.length) next[event] = kept;
   }
-  const next = { ...settings };
-  if (Object.keys(kept).length) next.hooks = kept; else delete next.hooks;
+  for (const event of Object.keys(wanted ?? {})) next[event] ??= [{ hooks: [wanted[event]] }];
+  const out = { ...settings };
+  if (Object.keys(next).length) out.hooks = next; else delete out.hooks;
   const indent = text.match(/^[ \t]+(?=")/m)?.[0] ?? "  ";
-  const out = JSON.stringify(next, null, indent) + (text.endsWith("\n") ? "\n" : "");
-  return out === text ? { unchanged: true } : { text: out };
+  if (JSON.stringify(out) === JSON.stringify(settings)) return { unchanged: true };
+  return { text: JSON.stringify(out, null, indent) + (text.endsWith("\n") ? "\n" : ""), had, old };
 }
-async function retiredWrites(dir, shown, say) {
+async function retiredWrites(dir, shown) {
   const writes = [];
   for (const name of ["AGENTS.md", "CLAUDE.md"]) {
     const path = join(dir, name), next = withoutAgentNote(await optionalText(path));
     if (next !== null) writes.push({ path, text: next, said: `Took the old Vibegarden note out of ${shown(path)}: recording every change before and after is set aside for now` });
   }
-  const { repo } = await appLocation(dir);
-  const settings = join(repo, ".claude", "settings.json"), edit = withoutOldHooks(await optionalText(settings));
-  if (edit.reason) say(`Couldn't take the old Vibegarden hooks out of ${shown(settings)} safely: ${edit.reason}. Left it alone.`);
-  else if (edit.text) writes.push({ path: settings, text: edit.text, said: `Took the old Vibegarden hooks out of ${shown(settings)}` });
   return writes;
 }
-
+// Where the app loads the hook's file from, from the repository's root: its
+// own node_modules, or one above it in a workspace. Null with none
+async function hookScript(repo, dir) {
+  for (let at = dir; ; at = dirname(at)) {
+    if (await exists(join(at, HOOK_MARK))) return relative(repo, join(at, HOOK_MARK)).split(sep).join("/");
+    if (at === repo || dirname(at) === at) return null;
+  }
+}
+// The Claude Code hooks in the repository's shared settings. Worked out after
+// the install, which decides which node_modules holds the hook's file.
+// hook: false takes them out (--no-hook), and a builder's preview never gets
+// them: there is no Claude Code session of the person's there
+async function hookWrites(dir, shown, say, { hook, preview }) {
+  const { repo, app } = await appLocation(dir), path = join(repo, ".claude", "settings.json"), before = await optionalText(path);
+  const place = app ? app.split(sep).join("/") : null, on = hook && !preview;
+  const left = (reason) => say(`Couldn't ${on ? "add the Claude Code hook to" : "take the Vibegarden hooks out of"} ${shown(path)} safely: ${reason}. Left it alone.`);
+  if (!on) {
+    // Only what is ours goes; --preview takes out 0.5.0's alone
+    const edit = withClaudeHooks(before, null, place, { oldOnly: hook });
+    if (edit.reason) { left(edit.reason); return []; }
+    return edit.text ? [{ path, text: edit.text, said: `Took the ${edit.had ? "" : "old "}Vibegarden hooks out of ${shown(path)}` }] : [];
+  }
+  const dry = withClaudeHooks(before, claudeHooks(HOOK_MARK, place), place);
+  if (dry.reason) { left(dry.reason); return []; }
+  const here = await hookScript(repo, dir);
+  if (here && withClaudeHooks(before, claudeHooks(here, place), place).unchanged) return [];
+  return [{ path, prepare: async () => {
+    const script = await hookScript(repo, dir);
+    // Nowhere to run it from (Yarn's Plug'n'Play): only 0.5.0's go
+    if (!script) {
+      const without = withClaudeHooks(before, null, place, { oldOnly: true });
+      return without.text ? { text: without.text, said: `Took the old Vibegarden hooks out of ${shown(path)}` } : null;
+    }
+    const edit = withClaudeHooks(before, claudeHooks(script, place), place);
+    if (!edit.text) return null;
+    return { text: edit.text, said: edit.had ? `Updated the Vibegarden hook in ${shown(path)}`
+      : `Added a Claude Code hook to ${shown(path)}${edit.old ? ", in place of the old Vibegarden hooks" : ""}: when a turn changes a page or what is behind it, one line says so with a link to it on the tree. To take it out: vibegarden init --no-hook` };
+  } }];
+}
 
 async function configName(dir, names) {
   for (const name of names) if (await exists(join(dir, name))) return name;
@@ -462,6 +536,19 @@ export function readsAsBefore(before, after, file) {
   return errors(before) > 0 || errors(after) === 0;
 }
 
+// Whether something is spread into a config that may set one of these keys: a
+// spread is read through where its object is written there, in a choice
+// (...(process.env.X ? { allowedDevOrigins } : {})), and nowhere else
+function spreadsOver(config, keys) {
+  const clear = (node) => {
+    node = unwrap(node);
+    if (!node) return false;
+    if (ts.isConditionalExpression(node)) return clear(node.whenTrue) && clear(node.whenFalse);
+    if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken) return clear(node.right);
+    return ts.isObjectLiteralExpression(node) && node.properties.every((p) => (ts.isSpreadAssignment(p) ? clear(p.expression) : (ts.isIdentifier(p.name) || ts.isStringLiteral(p.name)) && !keys.includes(p.name.text)));
+  };
+  return config.properties.some((p) => ts.isSpreadAssignment(p) && !clear(p.expression));
+}
 // Next bundles dependencies in route handlers unless the config opts out:
 // serverExternalPackages, which Next 14 and older call
 // experimental.serverComponentsExternalPackages. The config's object is
@@ -476,7 +563,7 @@ function nextExternalEdit(text, file, { legacy = false } = {}) {
   if (source.parseDiagnostics.length) return null;
   if (namesExternal(source)) return text;
   let config = nextConfigObject(source);
-  if (!config || config.properties.some(ts.isSpreadAssignment)) return null;
+  if (!config || spreadsOver(config, [...EXTERNAL_KEYS, "experimental"])) return null;
   if (legacy) {
     const experimental = propertiesOf(config, "experimental");
     if (experimental.length > 1) return null;
@@ -594,9 +681,9 @@ async function gardenAnswers(origin, { ms = 10000 } = {}) {
 export async function init(argv, { say = console.log, cwd = process.cwd(), run = runQuietly, browser = readyBrowser, sql = readySql, open = openApp, running = null, serves = gardenAnswers } = {}) {
   if (argv.includes("--help") || argv.includes("-h")) { say(INIT_USAGE); return { changed: [] }; }
   const preview = argv.includes("--preview");
-  const noOpen = argv.includes("--no-open");
+  const noOpen = argv.includes("--no-open"), hook = !argv.includes("--no-hook");
   // --yes and -y were the go-ahead when init asked for one: still accepted
-  const args = argv.filter((a) => !["--preview", "--yes", "-y", "--no-open"].includes(a));
+  const args = argv.filter((a) => !["--preview", "--yes", "-y", "--no-open", "--no-hook"].includes(a));
   const extra = args.find((a, i) => a.startsWith("-") || i > 0);
   if (extra) throw new Error(`unknown argument ${extra}\nusage: ${INIT_USAGE}`);
   const start = resolve(cwd, args[0] ?? ".");
@@ -635,11 +722,14 @@ export async function init(argv, { say = console.log, cwd = process.cwd(), run =
       : withNextExternal(text, name, { legacy });
     // A builder's preview is open to others: nobody is stood in for there.
     // A config it can't go round is left as it is; the rest still works
-    const next = external === null || preview ? external : withNextStandIn(external, name ?? "next.config.mjs") ?? external;
+    // It goes round one whose list can't be written to, too: without it the
+    // app's middleware answers first, and its Content-Security-Policy can
+    // leave the garden empty
+    const next = preview ? external : withNextStandIn(external ?? text, name ?? "next.config.mjs") ?? external;
     // A config that can't be changed safely is left alone, with the one line
     // to add, and the rest goes on: the route and the bubble are written
-    if (next === null) say([`Couldn't change ${shown(config)} safely, so it is left as it is. Add this line to the config it exports:`, "", `  ${nextExternalLine(legacy)}`].join("\n"));
-    else if (next !== text) writes.unshift({ path: config, text: next, said: `Set up ${shown(config)} for Vibegarden`, flag: name ? "w" : "wx" });
+    if (external === null) say([next === null || next === text ? `Couldn't change ${shown(config)} safely, so it is left as it is. Add this line to the config it exports:` : `Couldn't add vibegarden to ${shown(config)}'s external packages safely. Add this line to the config it exports:`, "", `  ${nextExternalLine(legacy)}`].join("\n"));
+    if (next !== null && next !== text) writes.unshift({ path: config, text: next, said: `Set up ${shown(config)} for Vibegarden`, flag: name ? "w" : "wx" });
     // The bubble, in the root layout: one that can't be changed safely is
     // left alone, with the two lines to add, and the rest goes on
     for (const file of ["layout.tsx", "layout.jsx", "layout.js", "layout.ts"]) {
@@ -697,7 +787,7 @@ export async function init(argv, { say = console.log, cwd = process.cwd(), run =
     return { changed: [] };
   }
 
-  writes.push(...await retiredWrites(dir, shown, say));
+  writes.push(...await retiredWrites(dir, shown), ...await hookWrites(dir, shown, say, { hook, preview }));
 
   // Missing, or older than this init: the plugin it writes needs this
   // version in the app. A copy linked from a checkout is the person's own

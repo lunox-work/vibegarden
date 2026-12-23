@@ -2,6 +2,13 @@
 
 What changed in each release of the [`vibegarden`](https://www.npmjs.com/package/vibegarden) package, newest first. Dates are when the version reached npm. A release is a version bump merged to `main` ([how](docs/development.md#release)).
 
+## Unreleased
+
+- In Claude Code, a turn that changed a page, or something behind one, ends with a line that says so and links to it on the tree. `vibegarden init` adds the hook for it to `.claude/settings.json` (run it again in an app already set up), and `--no-hook` takes it out. It asks no model, says nothing to the agent and never stops an edit or a turn.
+- A prompt sent while the garden is open is compared once its edits are in. Before, most were left at "No visible changes".
+- Changes names the pages of an app in a folder of its repository, and puts a layout, a header round the router and the global styles on the pages they are on.
+- `init` sets up a `next.config` with something spread into it, so the garden opens in a Next.js app whose middleware sends a strict Content-Security-Policy.
+
 ## 0.6.12 (2026-12-23)
 
 - The first before and after comes sooner, most of all on a busy computer: a page is compared as soon as both its sides are in, only the packages it needs are installed first, and a browser tab is ready for each page opened at once.

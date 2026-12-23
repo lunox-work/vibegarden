@@ -12,6 +12,7 @@ npx -y vibegarden@latest init
 |---|---|
 | `--preview` | Set it up for an app builder's preview ([In an app builder](../../README.md#in-an-app-builder)) |
 | `--no-open` | Don't open the app or the garden at the end |
+| `--no-hook` | Don't add the [Claude Code hook](#the-line-in-claude-code), or take it out |
 | `--yes`, `-y` | Accepted, and changes nothing: running it is the go-ahead |
 
 ## What it changes
@@ -21,9 +22,10 @@ It says what it will do, then does it, asking nothing, at a terminal or from a s
 - It installs vibegarden with your package manager (npm, pnpm, yarn or bun). Where the pnpm or yarn on your computer won't start (corepack's shim can't start pnpm 12, for one), it runs the version your `packageManager` names through npx instead, and says so; where that won't start either, it changes nothing and says which command failed and the line to run yourself. If the install stops, it puts `package.json` and the lockfile back as they were and says whether `node_modules` changed. pnpm 10 and later hold back build scripts your app hasn't allowed (esbuild's, say); init lets that stay a note rather than stop the install, says which ones, and leaves allowing them to you (`pnpm approve-builds`). Vibegarden needs none. A copy linked from a checkout (`npm link vibegarden`) stays out of `package.json`.
 - On Vite, it adds the plugin to `vite.config.*` (also where the config is a function, or keeps its plugins in a list of its own first). A Vite app with no `vite.config` but its own `index.html` (Vite's vanilla template) gets a `vite.config.js` with just the plugin.
 - On Next.js, it adds the route, and the bubble's two lines in the root layout (`app/layout.tsx`), loaded in development only, and in `pages/_document` when the app has a pages folder too. It also wraps what `next.config` exports, in development only, so a demo login can open pages your server checks; a build gets your own config as it was. Next 14 and older get `experimental.serverComponentsExternalPackages`, the name they know, in place of `serverExternalPackages`.
+- On both, it adds a hook to `.claude/settings.json` at the root of your repository, for [the line in Claude Code](#the-line-in-claude-code). Never with `--preview`.
 - On Nuxt it changes nothing, and points at a bare `npx vibegarden`.
 
-It changes `package.json`, the dev config and, on Next.js, the route, the root layout and a pages folder's `_document`, and nothing else. An app set up with Vibegarden 0.5.0 also has its old note for coding agents and its Claude Code hooks taken out (your own words and hooks stay): they recorded each edit as it was made, which is set aside for now. It never edits a config it can't read safely: it prints the lines to add instead.
+It changes `package.json`, the dev config and, on Next.js, the route, the root layout and a pages folder's `_document`, and `.claude/settings.json`, and nothing else. An app set up with Vibegarden 0.5.0 also has its old note for coding agents and its four old Claude Code hooks taken out (your own words and hooks stay): they recorded each edit as it was made, which is set aside for now. It never edits a config it can't read safely: it prints the lines to add instead.
 
 While vibegarden installs, it gets the browser that takes the pictures ready (Playwright, and Chromium when you have no Chrome: about a minute, once per computer), before it changes your dev config, so a dev server that restarts for the change takes pictures at once; if that fails it says why, and the garden has no pictures until `init` is run again. For an app with database migrations it also installs the SQL reader ([settings](settings.md#what-it-installs-and-where)).
 
@@ -38,3 +40,26 @@ A small Vibegarden bubble then sits in the bottom right corner of every page whi
 On the pages you open, it also tells the garden their address, so a page like `/events/:id` that no link in the garden's own visit reached gets its picture at the event you opened: only the path, never what follows a `?` or `#`, and only on this computer. On a Vite app it also hands your browser's sign-in to the garden while one is wanted ([sign-in](sign-in.md#your-browsers-own-sign-in)).
 
 Turn it off with `vibegarden({ bubble: false })` in `vite.config.*`, or **Hide** it in one tab from its panel.
+
+## The line in Claude Code
+
+When a Claude Code turn ends having changed a page, or something behind one, you get one line under the reply:
+
+```
+Vibegarden: edited Checkout and Cart. See it on the tree: http://localhost:5173/vibegarden/#change=4f1c2d3e
+```
+
+The link opens that change in the garden: its first page before and after once the garden has compared it, else its card in **Changes**. Where no garden of the app is running, the line gives the command that brings one up.
+
+- It speaks for pages, components, styles, API routes, server actions, migrations, the database schema and rules in the code. A question says nothing, and neither do docs, tests, configs, formatting, comments and types.
+- It works from your files and your routes, asks no model, and says nothing to the agent. It never stops an edit or a turn, and any error is silence. It takes about a second at the end of a turn that changed code, and a few in a large app.
+- What you had changed before the turn isn't counted. After a turn that ran the shell, anything else saved meanwhile is.
+- In a clone where vibegarden isn't installed it does nothing.
+- Where your `.gitignore` leaves `.claude/` out, the hook is on this computer alone.
+- Claude Code reads `.claude/settings.json` from the folder it is started in, so in a monorepo start it at the root.
+
+To take it out for everyone who shares the file, run `npx vibegarden init --no-hook`. To silence it for yourself alone, put this in `.claude/settings.local.json`:
+
+```json
+{ "env": { "VIBEGARDEN_HOOK": "0" } }
+```

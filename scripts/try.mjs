@@ -194,7 +194,8 @@ for (const dir of existsSync(npxCache) ? readdirSync(npxCache) : []) {
 }
 
 step("npx vibegarden init --yes");
-run("npx", ["--yes", "vibegarden", "init", "--yes", "--no-open"], { env: source.env });
+// By its version: a bare name runs the copy installed globally, where there is one
+run("npx", ["--yes", `vibegarden@${source.version}`, "init", "--yes", "--no-open"], { env: source.env });
 
 step("Checking what init did");
 const installed = (() => { try { return JSON.parse(readText("node_modules/vibegarden/package.json")).version; } catch { return null; } })();
@@ -202,7 +203,8 @@ check(installed === source.version, `installed vibegarden ${source.version}`, in
 // A range, or the exact version where pnpm 12 holds back one published moments ago
 check(Boolean(JSON.parse(readText("package.json")).devDependencies?.vibegarden), "package.json has vibegarden as a devDependency");
 check(readText("vite.config.ts").includes("vibegarden"), "vite.config.ts has the plugin");
-check(!readText("AGENTS.md").includes("<!-- vibegarden:start -->") && !/vibegarden/.test(readText(".claude/settings.json")), "AGENTS.md and .claude/settings.json are left alone");
+check(!readText("AGENTS.md").includes("<!-- vibegarden:start -->"), "AGENTS.md is left alone");
+check(/bin\/hook\.mjs\\" turn-start/.test(readText(".claude/settings.json")) && /bin\/hook\.mjs\\" turn-end/.test(readText(".claude/settings.json")), ".claude/settings.json has the Claude Code hook");
 
 step("Starting the app's own dev server, against the lab's stand-in backend");
 const [appPort, backendPort] = [await freePort(), await freePort()];

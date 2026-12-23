@@ -13,9 +13,11 @@ import { execFile } from "node:child_process";
 import { mkdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
-import { commitUrl, originOf, pageFiles, whoMade } from "./last-change.mjs";
+import ts from "typescript";
+import { commitUrl, frameFiles, importsReader, layoutsIn, originOf, pageFiles, whoMade } from "./last-change.mjs";
 import { backendParts, pageParts } from "./behind.mjs";
 import { archiveBlob, readArchive, readBlob, stableJson } from "./archive.mjs";
+import { resolveImport } from "./routes/imports.mjs";
 import { byText, listed, writeWhole } from "./util.mjs";
 
 const exec = promisify(execFile);
@@ -43,13 +45,16 @@ export function labelOf({ subject = "", pages = [], parts = [], files = [] }) {
 export const DRAWS = /\.(?:[cm]?[jt]sx|vue|svelte|astro|mdx|css|scss|sass|less|styl|html)$/;
 
 // What a set of changed files means in pages and parts. owned: pageFiles'
-// map; parts: backendParts; calls: pageParts. A page changed when what it
-// shows did: its own files, or a component or style it shares with others
-// (a header in its layout, a card), as each page reaches them by its imports
-export function whatChanged(files, { owned, parts, calls }) {
+// map; parts: backendParts; calls: pageParts; round: what stands round every
+// page (roundPages); over: route path → what its layouts show, where the
+// framework goes by their files' names (layoutsOver). A page changed when what it shows did: its own files, or
+// a component or style it shares with others (a header in its layout, a
+// card), as each page reaches them by its imports
+export function whatChanged(files, { owned, parts, calls, round = new Set(), over = new Map() }) {
   const changed = files instanceof Set ? files : new Set(files);
   const reach = owned.reach ?? new Map([...owned].map(([path, own]) => [path, { own, seen: new Set(own) }]));
-  const onPage = (path) => [...(reach.get(path)?.seen ?? [])].filter((f) => changed.has(f) && (DRAWS.test(f) || owned.get(path)?.includes(f))).sort(byText);
+  const everywhere = [...round].filter((f) => changed.has(f));
+  const onPage = (path) => [...new Set([...[...(reach.get(path)?.seen ?? [])].filter((f) => changed.has(f) && (DRAWS.test(f) || owned.get(path)?.includes(f))), ...[...(over.get(path) ?? [])].filter((f) => changed.has(f)), ...everywhere])].sort(byText);
   const pages = [...reach.keys()].filter((path) => onPage(path).length).sort(byText);
   const ownedFiles = new Set([...owned.values()].flat());
   const shared = [...owned.reached].filter((f) => changed.has(f) && !ownedFiles.has(f)).sort(byText);
@@ -70,16 +75,83 @@ export function whatChanged(files, { owned, parts, calls }) {
 
 // What whatChanged goes by, from a scan: each page's files, the backend parts
 // and which of them each page calls. Null without one; read once for each
-const rulesKept = new WeakMap();
+const rulesKept = new WeakMap(), partsKept = new WeakMap();
 export function rulesOf(scan) {
   if (!scan?.ctx) return Promise.resolve(null);
   if (!rulesKept.has(scan)) rulesKept.set(scan, readRules(scan));
   return rulesKept.get(scan);
 }
+// The same without which parts each page calls, the slowest to read: for the
+// hook, which asks only where a part changed (src/turn-meaning.mjs)
+export function rulesBut(scan) {
+  if (!scan?.ctx) return Promise.resolve(null);
+  if (!partsKept.has(scan)) partsKept.set(scan, readParts(scan));
+  return partsKept.get(scan);
+}
 async function readRules(scan) {
+  const read = await rulesBut(scan);
+  return { ...read, calls: await pageParts(scan.ctx, read.owned, read.parts) };
+}
+async function readParts(scan) {
   const owned = await pageFiles(scan.ctx, scan.routes, scan.app ? `${scan.app}/` : "");
   const parts = await backendParts(scan.ctx, owned.reached);
-  return { owned, parts, calls: await pageParts(scan.ctx, owned, parts) };
+  return { owned, parts, calls: new Map(), ...(await roundPages(scan.ctx, owned, parts)), over: await layoutsOver(scan.ctx, owned) };
+}
+// What the layouts round each page draw, found by their names (Next.js's
+// app/layout.tsx, SvelteKit's +layout.svelte): their files, and the
+// components and styles those import, the global stylesheet among them
+async function layoutsOver(ctx, owned) {
+  const { importsOf } = importsReader(ctx), layouts = [], over = new Map();
+  for (const { file, folder } of layoutsIn(ctx)) {
+    const seen = new Set([file]), queue = [file];
+    while (queue.length) for (const next of await importsOf(queue.shift())) if (!seen.has(next)) { seen.add(next); queue.push(next); }
+    layouts.push({ folder, files: [...seen].filter((f) => DRAWS.test(f)) });
+  }
+  if (layouts.length) for (const [path, { own }] of owned.reach ?? []) {
+    const files = new Set(layouts.filter((l) => own.some((f) => f.startsWith(l.folder))).flatMap((l) => l.files));
+    if (files.size) over.set(path, files);
+  }
+  return over;
+}
+// What is drawn round every page and reached by none: the global stylesheet,
+// Tailwind's theme, a header mounted round the router in App.tsx. App.tsx
+// itself isn't: a new route is an edit to it, and changes no other page. An
+// app whose pages no file is known to make (one with no router) is what its
+// entry loads. frame: App.tsx and its like, for the hook that says one was
+// edited (src/turn-end.mjs)
+const THEME = /^tailwind\.config\.[cm]?[jt]s$/;
+async function roundPages(ctx, owned, parts) {
+  const { above, round } = await frameFiles(ctx, owned, parts), { importsOf } = importsReader(ctx);
+  const seen = new Set(above), queue = [...above];
+  while (queue.length) {
+    const file = queue.shift(), some = above.has(file) ? await onSomePages(ctx, file) : null;
+    for (const next of await importsOf(file)) if (!seen.has(next) && !some?.has(next)) { seen.add(next); queue.push(next); }
+  }
+  const every = new Set([...(owned.size ? [] : above), ...[...round].filter((f) => seen.has(f)), ...[...ctx.files].filter((f) => THEME.test(f))].filter((f) => DRAWS.test(f) || THEME.test(f)));
+  return { round: every, frame: new Set([...above].filter((f) => DRAWS.test(f) && !every.has(f))) };
+}
+// What a file that names the routes shows only inside one of them, a guard
+// round the admin pages (element={<Protected><Admin /></Protected>}): on
+// some pages, and which isn't known here
+const ROUTE_SHOWS = /^(?:element|component|errorElement|fallback)$/i;
+async function onSomePages(ctx, file) {
+  const source = await ctx.parse(file), inside = new Set(), outside = new Set(), from = new Map();
+  if (!source) return inside;
+  for (const node of source.statements) {
+    if (!ts.isImportDeclaration(node) || !node.importClause) continue;
+    const { name, namedBindings } = node.importClause, at = resolveImport(file, node.moduleSpecifier.text, ctx.has, ctx.aliases ?? []);
+    if (!at) continue;
+    if (name) from.set(name.text, at);
+    if (namedBindings && ts.isNamedImports(namedBindings)) for (const e of namedBindings.elements) from.set(e.name.text, at);
+  }
+  (function visit(node, within) {
+    if (ts.isImportDeclaration(node)) return;
+    if ((ts.isJsxAttribute(node) || ts.isPropertyAssignment(node)) && ROUTE_SHOWS.test(node.name.getText(source))) within = true;
+    if (ts.isIdentifier(node) && from.has(node.text)) (within ? inside : outside).add(from.get(node.text));
+    ts.forEachChild(node, (child) => visit(child, within));
+  })(source, false);
+  for (const at of outside) inside.delete(at);
+  return inside;
 }
 
 // A commit's recipe: the commit and its first parent, the version before
@@ -411,9 +483,11 @@ export async function buildChanges({ app, scan, dir, limit = MAX_STEPS }) {
     byShell.set(t.id, { step: s, files });
   }
 
-  // Pages and parts, with today's scan
-  const rules = await rulesOf(scan);
-  const meaning = (paths) => (rules ? whatChanged(paths, rules) : { pages: [], shared: [], parts: [], pagesBehind: [], byPage: {} });
+  // Pages and parts, with today's scan: told by paths from the app's own
+  // folder, which in a monorepo is below the one git is read in
+  const rules = await rulesOf(scan), folder = scan?.app ? `${scan.app}/` : "";
+  const inApp = (path) => (path.startsWith(folder) ? path.slice(folder.length) : path);
+  const meaning = (paths) => (rules ? whatChanged(paths.map(inApp), rules) : { pages: [], shared: [], parts: [], pagesBehind: [], byPage: {} });
 
   // A turn's recipe: a base step holding what it started from, directly or
   // through an earlier turn of its session, and the overlays on each side.
