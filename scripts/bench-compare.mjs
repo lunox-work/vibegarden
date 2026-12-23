@@ -42,25 +42,29 @@
 // --json keeps each change's states and a print of every side it kept, so
 // --stable <earlier run> says where the states or the sides differ
 //
+// --role <name>: that user's journey (member), opened with a demo login as the
+// garden opens it, instead of Visitor's. --src <checkout>: the code timed is
+// that checkout's src/, and this script's own flags stay (bench-turns.mjs)
+//
 // The app's own repository gets worktrees while it runs: use a copy.
 import { createHash } from "node:crypto";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { basename, join, resolve } from "node:path";
 import { options } from "./args.mjs";
-import { buildChanges } from "../src/changes.mjs";
 import { spawn } from "node:child_process";
-import { launchBrowser } from "../src/browser.mjs";
-import { capture, net, versionAt, waits } from "../src/change-capture.mjs";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { createTape } from "./net-tape.mjs";
-import { dayEntries, dayOf } from "../src/change-days.mjs";
-import { buildGraph } from "../src/graph.mjs";
-import { pagesOf } from "../src/pages.mjs";
-import { scanRepository } from "../src/scan.mjs";
-import { createVisualHistory } from "../src/visual-history.mjs";
-import { createWorkLog } from "../src/work-log.mjs";
 
 const { opt, flag } = options(process.argv.slice(2));
+const src = resolve(opt("--src", fileURLToPath(new URL("..", import.meta.url))));
+const from = (file) => import(pathToFileURL(join(src, "src", file)));
+const [{ buildChanges }, { launchBrowser }, { capture, net, versionAt, waits }, { dayEntries, dayOf }, { buildGraph }, { pagesOf }, { scanRepository }, { DEMO_WAYS, createVisualHistory }, { createWorkLog }, { wayNamed }] =
+  await Promise.all(["changes", "browser", "change-capture", "change-days", "graph", "pages", "scan", "visual-history", "work-log", "change-demo"].map((name) => from(`${name}.mjs`)));
 const app = resolve(opt("--app") ?? "");
+// A demo login with sample rows in its lists first, as the garden tries it,
+// where the code timed has them
+const ways = () => ["samples", ...DEMO_WAYS].filter((name) => wayNamed(name));
+const role = opt("--role", "guest"), whose = role === "guest" ? "visitor" : role;
 const n = Number(opt("--n", "5"));
 const out = resolve(opt("--out", join("out", "bench", "garden")));
 const backend = opt("--backend");
@@ -71,8 +75,9 @@ await mkdir(out, { recursive: true });
 
 const t0 = performance.now(), secs = (ms) => `${(ms / 1000).toFixed(1)} s`;
 const scan = await scanRepository(app);
-const graph = buildGraph({ repoName: basename(app), scan });
-const pages = new Set(pagesOf(graph, "guest").filter((x) => !/[:*[\]]/.test(x.path)).map((x) => x.path));
+// Member joins a garden once a visitor is stopped at the sign-in: here, by being asked for
+const graph = buildGraph({ repoName: basename(app), scan, configRoles: role === "guest" ? [] : [{ name: role }] });
+const pages = new Set(pagesOf(graph, role).filter((x) => !/[:*[\]]/.test(x.path)).map((x) => x.path));
 const { changes } = await buildChanges({ app, scan, dir: join(out, "changes") });
 // --by day: each day's commits are one change (src/change-days.mjs)
 const day = opt("--by") === "day";
@@ -84,7 +89,7 @@ const keptDays = opt("--days") ? new Set([...new Set(changes.filter(hasPage).map
 const within = keptDays ? changes.filter((c) => c.kind === "commit" && keptDays.has(dayOf(c.at))) : changes;
 const asked = day ? dayEntries(within) : within;
 const picked = asked.filter((c) => c.recipe?.commit && Object.keys(c.byPage ?? {}).some((p) => pages.has(p))).slice(0, n);
-console.log(`read in ${secs(performance.now() - t0)}: ${pages.size} visitor pages, ${changes.length} changes, ${picked.length} picked`);
+console.log(`read in ${secs(performance.now() - t0)}: ${pages.size} ${whose} pages, ${changes.length} changes, ${picked.length} picked`);
 
 // --waits still=150,idle=250,bars=1: shorter waits before a copy (src/change-capture.mjs waits)
 for (const pair of (opt("--waits") ?? "").split(",").filter(Boolean)) { const [k, v] = pair.split("="); waits[k] = typeof waits[k] === "boolean" ? v === "1" : Number(v); }
@@ -114,7 +119,7 @@ const opened = [], began = Date.now();
 const counted = (row) => (label, opts) => { if (/^version /.test(label)) { versions++; opened.push([label.slice(8), +((Date.now() - began) / 1000).toFixed(1)]); } const r = row(label, opts); return Object.create(r, { row: { value: counted(r.row) } }); };
 const told = { ...log, row: counted(log.row) };
 let push = () => {};
-const visual = createVisualHistory({ repo: app, out, log: told, history: async () => ({ changes: day ? asked : changes }), soFar: () => ({ changes: day ? asked : changes, full: true }), push: () => push() });
+const visual = createVisualHistory({ repo: app, out, log: told, scan: () => scan, ways, history: async () => ({ changes: day ? asked : changes }), soFar: () => ({ changes: day ? asked : changes, full: true }), push: () => push() });
 const results = [];
 if (flag("--ahead")) {
   const SHOWS = ["ready", "rule", "new", "gone"], began = performance.now(), settledAt = new Map(), showedAt = new Map();
@@ -125,21 +130,21 @@ if (flag("--ahead")) {
     for (const [id, journeys] of Object.entries(now.pages ?? {})) if (!showedAt.has(id) && Object.values(journeys).some((states) => Object.values(states).some((state) => SHOWS.includes(state)))) showedAt.set(id, at);
     for (const id of Object.keys(now.rules ?? {})) if (!showedAt.has(id)) showedAt.set(id, at);
   };
-  await visual.prefetch({ graph, changes: picked, role: "guest", full: true });
+  await visual.prefetch({ graph, changes: picked, role, full: true });
   const total = performance.now() - began, now = visual.comparisons;
   console.log(`compared ahead in ${secs(total)}: ${settledAt.size} of ${picked.length} settled, ${showedAt.size} showing`);
   const showing = [...showedAt.values()].sort((a, b) => a - b);
   for (const k of [1, 5, 10]) if (showing[k - 1] !== undefined) console.log(`  ${String(k).padStart(2)} showing at ${secs(showing[k - 1])}`);
   // Each side as it was kept, opened from the store: no version is started
   for (const c of picked) {
-    const states = now.pages?.[c.id]?.guest ?? {}, sides = {};
+    const states = now.pages?.[c.id]?.[role] ?? {}, sides = {};
     for (const [path, state] of Object.entries(states)) {
       if (!["ready", "same", "unsure", "rule", "new", "gone"].includes(state)) continue;
-      const { body } = await visual.compare({ header: visual.token, search: new URLSearchParams({ id: c.id, path, role: "guest" }), graph });
+      const { body } = await visual.compare({ header: visual.token, search: new URLSearchParams({ id: c.id, path, role }), graph });
       sides[path] = ["before", "after"].map((side) => (body?.[side]?.html ? createHash("sha1").update(body[side].html).digest("hex").slice(0, 12) : null));
     }
     results.push({ round: "ahead", id: c.id.slice(7, 15), settled: settledAt.has(c.id) ? Math.round(settledAt.get(c.id)) : null, showed: showedAt.has(c.id) ? Math.round(showedAt.get(c.id)) : null,
-      outcome: now.prefetch?.[c.id] ?? null, states, why: now.why?.[c.id]?.guest ?? {}, whole: now.whole?.[c.id] ?? null, later: now.later?.[c.id]?.guest ?? [], rules: (now.rules?.[c.id] ?? []).length, sides });
+      outcome: now.prefetch?.[c.id] ?? null, states, why: now.why?.[c.id]?.[role] ?? {}, whole: now.whole?.[c.id] ?? null, later: now.later?.[c.id]?.[role] ?? [], rules: (now.rules?.[c.id] ?? []).length, sides });
     console.log(`  ${c.id.slice(7, 15)} settled ${settledAt.has(c.id) ? secs(settledAt.get(c.id)) : "never"}: ${now.prefetch?.[c.id]?.state ?? "-"} ${JSON.stringify(states)}`);
   }
   // --stand-in <k>: a day whose version showed an error or a blank page is tried again
@@ -147,7 +152,7 @@ if (flag("--ahead")) {
   // commits before its before. Told: which stood in, and what came of it
   if (opt("--stand-in") && day) {
     const k = Number(opt("--stand-in")), bad = /error from the dev server|blank page/;
-    for (const c of picked.filter((x) => Object.values(now.why?.[x.id]?.guest ?? {}).some((w) => bad.test(w)))) {
+    for (const c of picked.filter((x) => Object.values(now.why?.[x.id]?.[role] ?? {}).some((w) => bad.test(w)))) {
       const members = c.members ?? [], tries = [];
       for (let j = 1; j <= Math.min(k, members.length - 1); j++) tries.push({ how: `after is ${j} commit${j > 1 ? "s" : ""} earlier in the day`, recipe: { commit: members[j].recipe.commit, ...(c.recipe.parent ? { parent: c.recipe.parent } : {}) }, spans: members.length - j });
       for (let j = 1; j <= k && c.recipe.parent; j++) {
@@ -158,8 +163,8 @@ if (flag("--ahead")) {
       for (const [i, t] of tries.entries()) {
         const entry = { ...c, id: `${c.id}~${i}`, recipe: t.recipe };
         asked.push(entry);
-        await visual.prefetch({ graph, changes: [entry], role: "guest", full: true });
-        const states = visual.comparisons.pages?.[entry.id]?.guest ?? {}, why = visual.comparisons.why?.[entry.id]?.guest ?? {};
+        await visual.prefetch({ graph, changes: [entry], role, full: true });
+        const states = visual.comparisons.pages?.[entry.id]?.[role] ?? {}, why = visual.comparisons.why?.[entry.id]?.[role] ?? {};
         const shown = Object.values(states).filter((s) => ["ready", "same"].includes(s)).length, broken = Object.values(why).filter((w) => bad.test(w)).length;
         console.log(`  ${c.id} stand-in ${t.how}: ${shown} pages compared, ${broken} still broken`);
         if (shown && !broken) { said = `${t.how}; ${shown} pages compared; the comparison spans ${t.spans} of ${members.length} commits`; break; }
@@ -172,10 +177,10 @@ if (flag("--ahead")) {
   // what each came to is told, in the time it took
   if (flag("--later")) {
     const began = performance.now(), found = {};
-    for (const c of picked) for (const path of now.later?.[c.id]?.guest ?? []) {
+    for (const c of picked) for (const path of now.later?.[c.id]?.[role] ?? []) {
       const at = performance.now();
-      await visual.compare({ header: visual.token, search: new URLSearchParams({ id: c.id, path, role: "guest" }), graph });
-      found[`${c.id.slice(7, 15)} ${path}`] = [visual.comparisons.pages?.[c.id]?.guest?.[path] ?? null, Math.round(performance.now() - at)];
+      await visual.compare({ header: visual.token, search: new URLSearchParams({ id: c.id, path, role }), graph });
+      found[`${c.id.slice(7, 15)} ${path}`] = [visual.comparisons.pages?.[c.id]?.[role]?.[path] ?? null, Math.round(performance.now() - at)];
     }
     console.log(`later pages compared in ${secs(performance.now() - began)}: ${JSON.stringify(found)}`);
     results.push({ round: "later", found });
@@ -193,7 +198,7 @@ for (const round of flag("--ahead") ? [] : again ? ["cold", "kept"] : ["cold"]) 
   for (const c of picked) {
     const path = Object.keys(c.byPage).find((p) => pages.has(p));
     const began = performance.now();
-    const { status, body } = await visual.compare({ header: visual.token, search: new URLSearchParams({ id: c.id, path, role: "guest" }), graph });
+    const { status, body } = await visual.compare({ header: visual.token, search: new URLSearchParams({ id: c.id, path, role }), graph });
     const ms = performance.now() - began;
     const said = ["before", "after"].map((side) => (body?.[side]?.html ? "ok" : body?.[side]?.reason ?? "none")).join(" / ");
     const hash = Object.fromEntries(["before", "after"].map((side) => [side, body?.[side]?.html ? createHash("sha1").update(body[side].html).digest("hex").slice(0, 12) : null]));

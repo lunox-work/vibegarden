@@ -1,5 +1,7 @@
 # 2026-12-22: a faster before and after, on the lab's app
 
+Since then (23 December 2026): timed again with old and new code in turn, three runs each, the 6 days take a quarter less, not a third, and the first change isn't clearly sooner ([the run](2026-12-23-bench-in-turn.md)).
+
 Small experiments, each tried in about a minute and kept or dropped. The machine was shared throughout, with load averages of 4 to 68, so a whole run's time is a direction at most: what is relied on is measured in pairs, or is a part of a run that load doesn't explain. Visitor's journey, by day (`--by day`), each run in an empty output folder. "The same" means copied byte for byte as the code before this work copied it.
 
 | idea | result | |
