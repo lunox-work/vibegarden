@@ -10,6 +10,7 @@ What changed in each release of the [`vibegarden`](https://www.npmjs.com/package
 - An old version that pins pnpm 12 opens where `pnpm` is corepack's, which can't start it: its dev server is started with the pnpm its `package.json` pins.
 - A garden whose port is taken moves past every port another program holds, not only those that answer, in place of stopping with "Port … is busy".
 - A TanStack Start app is named by its root route's title, and shows the icon linked there. Before, it went by its folder's name (`dev-server` in Lovable), as one that still has the starter's title does.
+- With the column folded away, as in Lovable's preview beside its chat, an open page's title and address no longer stand over the app's name in the bar.
 - A page opened in the garden no longer flashes white as the live app takes its picture's place, and one open at a refresh comes in once, not twice.
 - In a builder's preview, a signed-in user's pages on a TanStack Start app (Lovable's newer stack) are pictured with a demo login, before and after a change too.
 - A demo login's made-up session no longer reaches the app's own server in a builder's preview, or on a computer for a Vite app drawn in the browser or on TanStack Start. Its cookie did before, and a server could pass it on to its backend, which refused it.
