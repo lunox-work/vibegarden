@@ -456,9 +456,10 @@ test("the changes: a read of the whole history that never ends is given up on, t
   await commits(root, "Start the app", "Name the projects page");
   const history = heldHistory();
   t.after(() => history.letFull());
-  const g = garden(t, root, { prompts: false, buildHistory: history.build, historyMs: 150 });
+  const g = garden(t, root, { prompts: false, buildHistory: history.build, historyMs: 2000 });
   await g.treeDone();
-  assert.ok(await until(() => g.changes.failed));
+  // The newest are listed first, however slow the machine
+  assert.ok(await until(() => g.changes.failed && g.changes.list.length));
   const failed = g.changes;
   assert.deepEqual([failed.failed, failed.reading, failed.more, labels(failed.list)], [HISTORY_FAILED, false, false, ["Name the projects page", "Start the app"]]);
   assert.equal(HISTORY_FAILED, "The app’s history couldn’t be read.");

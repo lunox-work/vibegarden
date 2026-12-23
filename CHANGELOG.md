@@ -10,6 +10,7 @@ What changed in each release of the [`vibegarden`](https://www.npmjs.com/package
 - An old version that pins pnpm 12 opens where `pnpm` is corepack's, which can't start it: its dev server is started with the pnpm its `package.json` pins.
 - A garden whose port is taken moves past every port another program holds, not only those that answer, in place of stopping with "Port … is busy".
 - A TanStack Start app is named by its root route's title, and shows the icon linked there. Before, it went by its folder's name (`dev-server` in Lovable), as one that still has the starter's title does.
+- A page opened in the garden no longer flashes white as the live app takes its picture's place, and one open at a refresh comes in once, not twice.
 
 ## 0.6.10 (2026-12-21)
 

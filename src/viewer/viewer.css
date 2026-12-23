@@ -589,13 +589,15 @@ button.crumb:active{transform:scale(.97)}
 .frame.live-on .live iframe{opacity:1}
 /* Past 5 s without a word from the app: out of sight while it loads */
 .frame.live-late .live{visibility:hidden;pointer-events:none}
-.frame.live-on > :not(.live){visibility:hidden}
+/* The picture stays under the app until the app has faded in over it: gone at
+   once, the empty frame shows through as a flash of white */
+.frame.live-on > :not(.live){visibility:hidden;transition:visibility 0s .3s}
 /* The saves line shows for a while over the app, then stays as the Live marker's tooltip */
 /* Edit page holds the app still: the layer over it takes the pointer */
 .live-mark{flex:none;display:inline-flex;align-items:center;gap:5px;font-size:11px;font-weight:600;letter-spacing:.04em;color:var(--accent)}
 .live-mark::before{content:"";width:6px;height:6px;border-radius:50%;background:currentColor;box-shadow:0 0 0 3px color-mix(in srgb,currentColor 22%,transparent)}
 .live-mark[hidden]{display:none}
-@media(prefers-reduced-motion:reduce){.frame .live iframe{transition:none}}
+@media(prefers-reduced-motion:reduce){.frame .live iframe,.frame.live-on > :not(.live){transition:none}}
 /* A row: glyph, then the title with its kind under it, then the result,
    so a long title has the width to itself */
 @keyframes state-in{from{opacity:0;transform:translateY(10px) scale(.97)}}
@@ -1798,7 +1800,9 @@ button.live-mark{border:0;font-family:inherit;cursor:pointer}
 .app[data-arriving] *,.app[data-arriving] *::before,.app[data-arriving] *::after{transition:none!important}
 .app[data-landing] :is(.stage,.points,.signs,.tapes,.demo-bar){visibility:hidden}
 @keyframes arrive-in{from{opacity:0;filter:blur(14px)}to{opacity:1;filter:blur(0)}}
-.replay.arrive-wait{opacity:0}
+/* As strong as the rule that shows an open page (.app[data-mode=replay] .replay),
+   or the page shows, goes, and comes in again */
+.app .replay.arrive-wait{opacity:0}
 .replay.arrive{animation:arrive-in .6s var(--ease-out) both}
 @media(prefers-reduced-motion:reduce){.replay.arrive{animation:none}}
 @media(prefers-reduced-motion:reduce){.topbar,.back-arrow,.app[data-mode=replay] .back-arrow{transition:none}}

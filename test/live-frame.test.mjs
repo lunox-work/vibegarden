@@ -86,6 +86,30 @@ test("an open page shows the live app as its journey, at its size, and falls bac
   assert.equal(await frameText("guest"), "Signed out");
   assert.equal(await tab.isVisible("#liveMark"), true);
 
+  // A page comes in once on a refresh, never shown, gone and shown again
+  await tab.addInitScript(() => {
+    if (top !== self) return;
+    const seen = (window.__seen = []);
+    requestAnimationFrame(function look() {
+      const page = document.getElementById("replay"), frame = page?.querySelector(".frame"), app = frame?.querySelector(".live iframe"), under = frame?.querySelector(":scope > :not(.live)");
+      if (frame) seen.push({ page: +getComputedStyle(page).opacity, live: frame.classList.contains("live-on"), app: app ? +getComputedStyle(app).opacity : 0, under: under ? getComputedStyle(under).visibility === "visible" : null });
+      requestAnimationFrame(look);
+    });
+  });
+  const whole = () => tab.waitForFunction(() => window.__seen?.at(-1)?.live && window.__seen.at(-1).page === 1 && window.__seen.at(-1).app === 1 && window.__seen.at(-1).under === false, null, { timeout: 10000 });
+  await tab.reload();
+  await whole();
+  const shown = (await tab.evaluate(() => window.__seen)).map((f) => f.page);
+  assert.ok(shown.every((o, i) => !i || o >= shown[i - 1] - 0.01), `the page never goes once it shows: ${shown.map((o) => o.toFixed(1)).join(" ")}`);
+  // Opened from the tree, its picture stays until the app has faded in over it
+  await tab.keyboard.press("Escape");
+  await tab.waitForSelector(".app[data-mode=tree]");
+  await tab.evaluate((hash) => { window.__seen.length = 0; location.hash = hash; }, `open=${encodeURIComponent(idOf("guest", "/"))}`);
+  await whole();
+  const fading = (await tab.evaluate(() => window.__seen)).filter((f) => f.live && f.app < 0.95 && f.under !== null);
+  assert.ok(fading.length, "the app fades in");
+  assert.ok(fading.every((f) => f.under), "over its picture, never over an empty frame");
+
   // The sizes lay the frame out at their width
   await chooseSize(tab, "tablet");
   assert.equal(await tab.$eval(".frame iframe", (f) => f.style.width), "768px");
