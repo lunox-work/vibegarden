@@ -5,6 +5,7 @@
 // Specs: docs/specs/2026-12-15-changed-page-comparison-design.md,
 // docs/architecture.md (Decisions: a historical page should repeat)
 import { contextOptions } from "./browser.mjs";
+import { takeTab } from "./ready-tab.mjs";
 import { guardWrites, isRenewal, maySave, readMatcher } from "./guard.mjs";
 import { isTracker } from "./change-outside.mjs";
 import { partsIn } from "./change-elements.mjs";
@@ -485,21 +486,22 @@ export function versionAt(url, dir, framework = null, furnished = null) {
 // way its demo login is tried in (change-demo.mjs), or null for nobody signed
 // in. reads: the requests that read through POST (settings.reads), the only
 // ones let through that aren't a GET. outside(): what it asks of other sites
-// (change-outside.mjs)
-export async function capture(browser, { url, dir, demo }, { address, at, role, journeys, held = null, way = null, apart = false, reads = [], outside = async () => false, row = NO_ROW }) {
+// (change-outside.mjs). ahead: more pages are on their way, so a tab is
+// opened for one of them now (ready-tab.mjs)
+export async function capture(browser, { url, dir, demo }, { address, at, role, journeys, held = null, way = null, apart = false, reads = [], outside = async () => false, ahead = false, row = NO_ROW }) {
   const made = role === "guest" || held || !way ? null : await demo(), how = made && wayNamed(way);
   // How a signed-in user's page is opened: "demo", "visitor" or "signin"
   const as = role === "guest" ? null : held ? "signin" : how ? "demo" : "visitor";
   const opened = as ? { as } : {};
   let answering = null;
-  let context = null, left = null, partial = false, failed = false;
+  let context = null, tab = null, left = null, partial = false, failed = false;
   // Asked for and not answered yet. A stream that has begun to answer has
   const unanswered = new Set();
   const isRead = readMatcher(reads), data = (request) => ["fetch", "xhr"].includes(request.resourceType()) && !isTracker(new URL(request.url()));
   row.phase("a new tab");
   const tape = net.tape?.open({ address, origin: url.origin }) ?? null;
   try {
-    context = await browser.newContext({ ...contextOptions(), viewport });
+    ({ context, page: tab } = await takeTab(browser, { ...contextOptions(), viewport }, { ahead }));
     await guardWrites(context, { reads }, { blocked: [] });
     context.on("request", (request) => { if (data(request)) unanswered.add(request); });
     // One the page gave up itself, or the browser was kept from, says nothing here
@@ -519,7 +521,7 @@ export async function capture(browser, { url, dir, demo }, { address, at, role, 
       if (!await outside(route)) return route.fallback();
     });
     if (how) answering = await openDemo(context, made, role, how, { baseUrl: url.href, journeys, apart, onSample: () => { opened.samples = true; } });
-    const side = await freeze(await context.newPage(), new URL(address, url).href, at, { as, dir, away: () => left, row, frozen: () => { if (unanswered.size) partial = true; }, ...(how ? { inside: !!how.inside, no: refusalsTo(role, journeys, made) } : {}) });
+    const side = await freeze(tab, new URL(address, url).href, at, { as, dir, away: () => left, row, frozen: () => { if (unanswered.size) partial = true; }, ...(how ? { inside: !!how.inside, no: refusalsTo(role, journeys, made) } : {}) });
     if (failed) return { ...opened, reason: NO_DATA, retry: true };
     return { ...side, ...(partial ? { partial } : {}), ...opened };
   } catch (error) {
