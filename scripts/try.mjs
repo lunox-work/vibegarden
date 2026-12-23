@@ -44,8 +44,6 @@ if (flag("--help") || flag("-h") || unknown.length) {
 }
 const published = flag("--published");
 const LAB = join(root, "lab");
-if (!existsSync(join(LAB, "lab.json")) || !existsSync(join(LAB, "upstream.git"))) stop("The try runs on the lab's app: run npm run lab once first, to fetch it.");
-const labConfig = JSON.parse(readFileSync(join(LAB, "lab.json"), "utf8"));
 // A fixed name, so its output folder (~/.vibegarden/lovable-try) is one known
 // place, apart from the lab's own
 const tryRoot = join(tmpdir(), "vibegarden-try-app");
@@ -57,6 +55,9 @@ const output = join(homedir(), ".vibegarden", basename(app));
 const cleanEnv = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^npm_/i.test(k)));
 const children = new Set();
 let work = null, registry = null, keepApp = false;
+// Here, since stop() clears away what the lines above name
+if (!existsSync(join(LAB, "lab.json")) || !existsSync(join(LAB, "upstream.git"))) stop("The try runs on the lab's app: run npm run lab once first, to fetch it.");
+const labConfig = JSON.parse(readFileSync(join(LAB, "lab.json"), "utf8"));
 const kill = (proc) => { try { process.kill(-proc.child.pid, "SIGTERM"); } catch {} children.delete(proc.child); };
 function cleanup() {
   for (const child of children) { try { process.kill(-child.pid, "SIGTERM"); } catch {} }
