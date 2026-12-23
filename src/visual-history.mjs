@@ -453,7 +453,7 @@ export function createVisualHistory({ copiesAhead = () => null, history, soFar =
               if (!want) return;
               const { job, held, way } = want;
               const page = row.row(`${job.role} ${job.address}`);
-              const shoot = () => capture(browser, version, { row: page, address: job.address, at: job.at, role: job.who ?? "guest", journeys: job.journeys, held, way, apart: apart(), reads: reads(), outside });
+              const shoot = () => capture(browser, version, { row: page, address: job.address, at: job.at, role: job.who ?? "guest", journeys: job.journeys, held, way, apart: apart(), reads: reads(), outside, ahead: true });
               // A version's first page waits for its packages to be prepared:
               // one that ran out of time is opened again while the version
               // still runs
