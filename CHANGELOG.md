@@ -5,6 +5,7 @@ What changed in each release of the [`vibegarden`](https://www.npmjs.com/package
 ## Unreleased
 
 - The first before and after comes sooner, most of all on a busy computer: a page is compared as soon as both its sides are in, only the packages it needs are installed first, and a browser tab is ready for each page opened at once.
+- From 1 December to 6 January the tree is a Christmas fir, with a star on top, small warm lights and a little snow behind it. Every page keeps its place to click, its name and its line. The people round it dress up: Santa, an elf, and the rest in winter clothes. The glowing star switch beside the sun/moon brings the usual tree back, and the choice is remembered.
 
 ## 0.6.11 (2026-12-23)
 

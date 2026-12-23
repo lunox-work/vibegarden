@@ -588,9 +588,9 @@ function treeLayers(m) {
   try { for (const n of m.branches) crownOf(n); } finally { model = was; }
   const part = (keep) => ({ ...m, branches: m.branches.filter(keep), segments: m.segments.filter((s) => keep(s.node ?? s.owner)), ground: m.ground.filter(keep), crownMerge: null, layers: null });
   const wooded = (t) => { t.allWood = new Path2D(); for (const n of t.branches) if (n.secPath) t.allWood.addPath(n.secPath); return t; };
-  const opened = up.size ? wooded(part((n) => up.has(n))) : null;
+  const opened = up.size ? wooded({ ...part((n) => up.has(n)), fir: null }) : null;
   // Each young tree alone too, to push up out of the ground at its own foot
-  const each = new Map(growing.map((f) => { const own = new Set(offUnder(f)); return [f, wooded(part((n) => own.has(n)))]; }));
+  const each = new Map(growing.map((f) => { const own = new Set(offUnder(f)); return [f, wooded({ ...part((n) => own.has(n)), fir: null })]; }));
   return (m.layers = { key, main: part((n) => !rest.has(n) && !up.has(n)), up: opened, each, back, front, growing });
 }
 // The tree without what lies on the ground or stands by the trunk: its
