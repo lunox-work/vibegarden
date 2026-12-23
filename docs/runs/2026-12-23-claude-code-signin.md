@@ -53,4 +53,3 @@ Before and after: on the tool library every changed signed-in page of Member and
 
 - The Mac was busy with other work for most of this (a load of 20 to 120 on 8 cores), so timings say little. At that load BetterShift's before and after still ran past the 90 s limit.
 - What is left open is in [known issues](../known-issues.md): a compiled package at another version, a sign-out hidden by another app's cookie, a page that sends everyone on, and the live frame of an app that names its own address.
-- `vibegarden init` can't edit BetterShift's `next.config.ts` (it spreads another object) and prints only one of the two lines to add.
