@@ -553,6 +553,20 @@ test("a visitor stopped at sign-in makes Member a journey that needs one; a save
   assert.deepEqual(calls.at(-1), ["member /pricing"]);
   assert.equal(journey("member").signin, "ok");
 
+  // Another person's sign-in in its place: every page is opened as them, those
+  // the first saw too. The same person's again asks for nothing more
+  const as = async (sub, exp) => {
+    const token = `e30.${Buffer.from(JSON.stringify({ sub, exp })).toString("base64url")}.x`;
+    await writeFile(join(out, "..", "sessions", "app", "member.json"), JSON.stringify({ cookies: [], origins: [{ origin: url, localStorage: [{ name: "sb-x-auth-token", value: JSON.stringify({ access_token: token }) }] }] }));
+    const n = calls.length;
+    await g.signedIn();
+    await settle(g);
+    return calls.slice(n).flat();
+  };
+  await as("ana", 1);
+  assert.deepEqual((await as("ben", 1)).sort(), ["member /", "member /pricing"]);
+  assert.deepEqual(await as("ben", 2), []);
+
   // Try again: the page alone, taken again
   assert.equal(g.retakePages([pictureKey("member", "/pricing"), "member /nowhere"]), 1);
   await settle(g);

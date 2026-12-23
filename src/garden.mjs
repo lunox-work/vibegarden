@@ -60,7 +60,7 @@ import { COPY, COPY_INSIDE, PERSON_ALONE } from "./change-demo.mjs";
 import { DEMO_WAYS } from "./visual-history.mjs";
 import { devMade, devPrint, devRefused, dropDev, refuseDev, saveDev, tryDevSignin } from "./dev-signin.mjs";
 import { OPENS_LATE, borrowOff, browserIs, demoRoles, demoStopped, dropBorrowed, judgeBorrowed, savedRoles, savedState, sessionsDir, setDemo, stopDemo } from "./signin.mjs";
-import { copyEnds, ranOutAt } from "./no-refresh.mjs";
+import { accountIn, copyEnds, ranOutAt } from "./no-refresh.mjs";
 import { NO_SIGNIN_LOG } from "./signin-report.mjs";
 import { LAST_WAYS, NO_LAST_WAYS, lastWays } from "./signin-ways.mjs";
 import { canCopy, inCopy, startCopy, sweepDemoCopies } from "./demo/copy.mjs";
@@ -294,6 +294,11 @@ export function createGarden({
   // When each saved sign-in was written, as last read: one written since is
   // that journey's alone to take up (signedIn)
   let sessionStamps = new Map();
+  // Whose each saved sign-in is, where it says (accountIn)
+  let accounts = new Map();
+  // How many times another person's took its place, on the graph as role.turn:
+  // the comparisons made as the last one are made again
+  const turns = new Map();
   const stampsOf = async (saved) => new Map(await Promise.all(saved.map(async (s) => [s.name, await stat(s.storageState).then((f) => f.mtimeMs, () => 0)])));
   // When each copy of the person's sign-in is said to have run out
   // (ranOutAt): it holds no refresh token, so from then on the journey is
@@ -310,6 +315,7 @@ export function createGarden({
   async function readJourneys() {
     const saved = await savedRoles(repo).catch(() => []);
     sessionStamps = await stampsOf(saved);
+    accounts = new Map(await Promise.all(saved.map(async (s) => [s.name, accountIn(await savedState(repo, s.name).catch(() => null))])));
     await readCopies(saved);
     signedInAs = new Set(saved.map((s) => s.name));
     borrowedAs = borrowedOf(saved);
@@ -594,6 +600,7 @@ export function createGarden({
     if (appName) graph.title = appName;
     if (icon) graph.icon = icon;
     if (firstCommitDate) graph.firstCommitDate = firstCommitDate;
+    for (const r of graph.roles) if (turns.has(r.name)) r.turn = turns.get(r.name);
     if (fillingOn()) for (const r of graph.roles) if (r.kind !== "context") r.filling = fillingOf(r);
   }
   // A history as the viewer lists it: no recipes, prompts cut
@@ -2201,7 +2208,7 @@ export function createGarden({
     // What the sign-ins folder holds now is seen: the poll doesn't take the
     // same sign-in for another
     if (sessionsTimer) sessionsSeen = await sessionsPrint().catch(() => sessionsSeen);
-    const before = sessionStamps;
+    const before = sessionStamps, were = accounts;
     await readJourneys();
     // The journeys whose sign-in is another now, or came or went: each one's
     // lane begins again with it, and no other journey's is touched
@@ -2211,9 +2218,17 @@ export function createGarden({
       epochs.set(who, epochOf(who) + 1);
       freeLane(who, { end: true });
     }
+    // Another person's sign-in in the last one's place: what that one was
+    // shown, and where they were sent, says nothing of this one
+    const other = new Set(renewed ? [] : [...accounts].filter(([who, whose]) => whose && were.get(who) && were.get(who) !== whose).map(([who]) => who));
+    for (const who of other) turns.set(who, (turns.get(who) ?? 0) + 1);
     build();
     // And every page of a signed-in user's journey its sign-in didn't get into (notInWith)
-    const broken = everyView(graph).filter((p) => (renewed ? p.role === renewed && notInWith(pictures.get(pictureKey(p.role, p.path))) : p.broken || (p.role !== "guest" && notInWith(pictures.get(pictureKey(p.role, p.path)))))).map((p) => pictureKey(p.role, p.path));
+    const broken = everyView(graph).filter((p) => (renewed ? p.role === renewed && notInWith(pictures.get(pictureKey(p.role, p.path))) : p.broken || (other.has(p.role) && pictures.has(pictureKey(p.role, p.path))) || (p.role !== "guest" && notInWith(pictures.get(pictureKey(p.role, p.path)))))).map((p) => pictureKey(p.role, p.path));
+    // One the last person was sent away from is in no journey of theirs (not),
+    // so retakePages has none: forgotten, and so opened as this one
+    const listed = new Set(broken);
+    for (const [key, p] of [...pictures]) if (other.has(p.role) && !isSketch(p) && !listed.has(key)) pictures.delete(key);
     log(renewed ? `renewed: ${renewed}` : `signed in: ${graph.roles.map((r) => r.name).join(", ")}`);
     if (!renewed) for (const heard of signinHeard) heard();
     if (!retakePages(broken)) { publish(); schedulePictures(0); }

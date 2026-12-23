@@ -38,6 +38,14 @@ test("what is no kind of person makes no journey: a state, a message's role, a p
   assert.deepEqual(roles, [["guest", undefined], ["member", {}]]);
 });
 
+test("whether someone is signed in is no kind of person, however it is written", async (t) => {
+  const gate = (status) => `export function Gate({ children }) {\n  const auth = useAuth();\n  if (auth.status === "${status}") return <Navigate to="/login" replace />;\n  return children;\n}\n`;
+  for (const status of ["signedOut", "signed_out", "loggedOut", "signed-out"]) {
+    const { roles } = await rolesOf(t, { "lib/auth.ts": `export type State = { status: "loading" } | { status: "${status}" };\nexport type Stage = "${status}" | "consent" | "app";\n`, "app/gate.tsx": gate(status) });
+    assert.deepEqual(roles, [["guest", undefined], ["member", {}]], status);
+  }
+});
+
 test("a role told to a guard, as a prop, an argument or one of a list; roles listed with no plain user leave no Member", async (t) => {
   const market = await rolesOf(t, {
     "lib/types.ts": 'export type Profile = { id: string; role: "seller" | "buyer" | "admin" };\n',

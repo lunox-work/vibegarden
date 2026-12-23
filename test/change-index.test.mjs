@@ -305,6 +305,26 @@ else document.body.innerHTML = location.pathname === "/login" ? '<input type="pa
   assert.deepEqual(taken, ["signin", "signin"]);
 });
 
+test("another person's sign-in has a before and after of its own, never one side seen as each", async (t) => {
+  const app = (heading) => `const s = localStorage.getItem("sb-x-auth-token"), who = s && JSON.parse(atob(JSON.parse(s).access_token.split(".")[1])).sub;
+if (location.pathname !== "/login" && !who) location.replace("/login");
+else document.body.innerHTML = location.pathname === "/login" ? '<input type="password">' : "<h1>${heading}</h1><p>Hello " + who + "</p>";
+`;
+  const { repo, entry } = await site(t, { "src/main.js": app("Old") }, { "src/main.js": app("New") });
+  const change = { ...entry, byPage: { "/account": ["src/main.js"] } }, graph = (turn) => ({ roles: [{ name: "guest" }, { name: "member", signin: "ok", ...(turn ? { turn } : {}) }], nodes: [{ type: "page", role: "member", path: "/account", status: "observed", reason: null, evidence: [] }] });
+  let who = "ana";
+  const signin = async () => ({ cookies: [], storage: [{ name: "sb-x-auth-token", value: JSON.stringify({ access_token: `e30.${Buffer.from(JSON.stringify({ sub: who })).toString("base64")}.x` }) }] });
+  assert.notDeepEqual(journeysIn(graph(0)), journeysIn(graph(1)), "the host asks again");
+  const out = await tempFolder(t, "ahead-people", {}), api = createVisualHistory({ repo, out, history: async () => ({ changes: [change] }), signin, ways: (_, path, { held }) => (held ? [PERSON_ALONE] : ["answers"]) });
+  t.after(() => api.close());
+  const seen = async () => { const { body } = await api.compare({ header: api.token, search: new URLSearchParams({ id: "c", path: "/account", role: "member" }), graph: graph(0) }); return [body.before.html, body.after.html].map((html) => /Hello (\w+)/.exec(html)?.[1]); };
+  await api.prefetch({ graph: graph(0), changes: [change], role: "member", roles: ["member"], full: true });
+  assert.deepEqual(await seen(), ["ana", "ana"]);
+  who = "ben";
+  await api.prefetch({ graph: graph(1), changes: [change], role: "member", roles: ["member"], full: true });
+  assert.deepEqual(await seen(), ["ben", "ben"]);
+});
+
 test("a page at a pattern has its change looked at again once some journey has an address for it", async (t) => {
   const { repo, entry } = await site(t, { "src/main.js": main("Old", false) }, { "src/main.js": main("New", false) });
   const change = { ...entry, byPage: { "/tools/:id": ["src/main.js"] } };

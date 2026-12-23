@@ -18,6 +18,8 @@ What changed in each release of the [`vibegarden`](https://www.npmjs.com/package
 - A sign-in made after a demo login was in use has its before and after made again as you, and a page like `/tools/:id` has one once the garden knows an address for it.
 - A sign-in is no longer turned down, nor a user's pictures stopped, because the app was slow to open its pages.
 - "1 page needs a sign-in" leads to a page with something to press where an old sign-in ran out, and leaves out pages no sign-in would open. A second user on a demo login can use this browser's sign-in.
+- Signing in to your app as someone else opens every page again as them, with a before and after of their own. Before, pages the first account was sent away from stayed shut.
+- An app that writes `signedIn` and `signedOut` in its code no longer has two users by those names.
 
 ## 0.6.12 (2026-12-23)
 

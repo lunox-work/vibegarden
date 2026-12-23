@@ -41,6 +41,7 @@ import { areasOf, capture, drawnAlike, pixelsBoth, shotOf, versionAt, viewport, 
 import { PERSON_ALONE, furnishWith, wayNamed } from "./change-demo.mjs";
 import { changesBetween, inOneLine } from "./change-match.mjs";
 import { createPackages, nearestModules } from "./change-packages.mjs";
+import { peopleIn } from "./no-refresh.mjs";
 import { createRules } from "./change-code.mjs";
 import { formattingOnly } from "./change-formatting.mjs";
 import { pinsOf } from "./change-pins.mjs";
@@ -163,11 +164,11 @@ function likeVisitor(graph, role) {
 // The journeys that open pages as their own user now, not as a visitor does:
 // one that joins them has pages compared only as Visitor so far, so the host
 // asks for the comparisons again (prefetchDue in src/host/core.mjs)
-export const journeysIn = (graph) => journeysAhead(graph).filter((role) => role !== "guest" && !likeVisitor(graph, role)).map((role) => (signedFor(graph, role) ? `${role} signed in` : role));
+export const journeysIn = (graph) => journeysAhead(graph).filter((role) => role !== "guest" && !likeVisitor(graph, role)).map((role) => `${role}${signedFor(graph, role)}`);
 // Whether a journey's user has a real sign-in that gets in, not a demo login:
 // pages the demo couldn't open, or took too long over, are looked at once
 // more with it. What the demo did compare is in hand and isn't opened again
-const signedFor = (graph, role) => { const who = userOf(graph, role); return !!who && (graph?.roles ?? []).find((r) => r.name === who)?.signin === "ok"; };
+const signedFor = (graph, role) => { const who = userOf(graph, role); const r = who ? (graph?.roles ?? []).find((x) => x.name === who) : null; return r?.signin === "ok" ? ` signed in${r.turn ? ` ${r.turn}` : ""}` : ""; };
 // The side of a page that isn't in that version, by what the change did to it
 const ABSENT = { new: { reason: "Didn’t exist yet", absent: true }, gone: { reason: "No longer a page", absent: true } };
 // The clock a change's pages are opened with: the first of its month. One for
@@ -289,9 +290,12 @@ export function createVisualHistory({ copiesAhead = () => null, history, soFar =
   // The journeys compared as Visitor on the pages Visitor has (likeVisitor)
   let asVisitor = [];
 
+  // Whose it is, where it says: a page seen as one person never stands beside
+  // the other side of its change seen as another. Hashed, for the store's keys
+  const whoseOf = ({ cookies, storage, session = [] }) => { const people = peopleIn({ cookies, origins: [{ localStorage: storage, sessionStorage: session }] }); return people && digest([people]).slice(0, 12); };
   const signinOf = async (who) => {
     const held = who && await signin(who).catch(() => null);
-    return held ? { ...held, print: digest([held.cookies, held.storage, ...(held.session?.length ? [held.session] : [])]) } : null;
+    return held ? { ...held, print: digest([held.cookies, held.storage, ...(held.session?.length ? [held.session] : [])]), whose: whoseOf(held) } : null;
   };
   let prepared = null;
   // Whether each version looked at can be opened here, and with what (change-fit.mjs)
@@ -360,7 +364,7 @@ export function createVisualHistory({ copiesAhead = () => null, history, soFar =
     if (held && named[0] === PERSON_ALONE) return [{ way: null, held }];
     return [...(named.length ? named.map((way) => ({ way, held: null })) : [NOBODY]), ...(held ? [{ way: null, held }] : [])];
   }
-  const openedAs = (job, { way, held }) => [job.address, job.at, job.who, job.who ? job.journeys : null, held ? "signin" : way ? `demo ${way}` : sketching && !job.who ? "open" : "visitor", ...(reads().length ? [[...reads()].sort()] : [])];
+  const openedAs = (job, { way, held }) => [job.address, job.at, job.who, job.who ? job.journeys : null, held ? `signin${held.whose ? ` ${held.whose}` : ""}` : way ? `demo ${way}` : sketching && !job.who ? "open" : "visitor", ...(reads().length ? [[...reads()].sort()] : [])];
   // Worked out once for a comparison, however often it is looked at
   function keysOf(job, version, how) {
     const known = (job.keys ??= new Map()), as = openedAs(job, how), name = `${JSON.stringify(as.slice(4))} ${version.key}`;
@@ -750,7 +754,7 @@ export function createVisualHistory({ copiesAhead = () => null, history, soFar =
     const who = userOf(graph, role), copies = copiesAhead();
     return !who || !copies || copies.includes(who);
   }
-  const triedKey = (job) => `${job.key}${job.who && !job.noCopy ? " copy" : ""}${job.signed ? " signed in" : ""}`;
+  const triedKey = (job) => `${job.key}${job.who && !job.noCopy ? " copy" : ""}${job.signed ?? ""}`;
   // ---- The walk: comparisons ahead by version, not by change ----
   // A block's changes in every journey are planned (itemOf), then the
   // versions they want are opened the likeliest change's first, then in the
@@ -1211,7 +1215,7 @@ export function createVisualHistory({ copiesAhead = () => null, history, soFar =
     // a copy is asked for it, a real sign-in is saved, a page of the change
     // gets an address, or a journey joins the tree
     const known = new Set(addressesIn(graph)), addressed = (id) => { const at = Object.keys(listed.get(id)?.byPage ?? {}).filter((path) => known.has(path)); return at.length ? ` at ${at.sort().join(" ")}` : ""; };
-    const doneKey = (id, role) => `${id} ${role}${userOf(graph, role) && copyAhead(graph, role) ? " copy" : ""}${alike.has(role) ? " as visitor" : ""}${signedFor(graph, role) ? " signed in" : ""}${addressed(id)}`;
+    const doneKey = (id, role) => `${id} ${role}${userOf(graph, role) && copyAhead(graph, role) ? " copy" : ""}${alike.has(role) ? " as visitor" : ""}${signedFor(graph, role)}${addressed(id)}`;
     // A change the others have looked at is looked at again for a journey
     // that hasn't yet, or not with a copy it now has
     for (const id of windowOf(changes)) {
