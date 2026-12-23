@@ -36,7 +36,7 @@ import { randomUUID } from "node:crypto";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { launchBrowser } from "./browser.mjs";
-import { areasOf, capture, drawnAlike, pixelsBoth, shotOf, versionAt, viewport, whyNot } from "./change-capture.mjs";
+import { NO_DATA, areasOf, capture, drawnAlike, pixelsBoth, shotOf, versionAt, viewport, whyNot } from "./change-capture.mjs";
 import { furnishWith, wayNamed } from "./change-demo.mjs";
 import { changesBetween, inOneLine } from "./change-match.mjs";
 import { createPackages } from "./change-packages.mjs";
@@ -372,12 +372,13 @@ export function createVisualHistory({ copiesAhead = () => null, history, soFar =
   }
 
   // ---- Taking captures ----
-  async function keep({ key, held, page, version }, { asked = [], ...side }, running = null) {
+  // twice: its data failed on two tries one after the other
+  async function keep({ key, held, page, version }, { asked = [], ...side }, running = null, twice = false) {
     const tries = (failed.get(key)?.tries ?? 0) + 1;
     failed.delete(key);
     const { retry, ...entry } = side;
     const passing = retry || (held && !side.html);
-    if (passing) failed.set(key, { side, print: held?.print ?? null, tries });
+    if (passing) failed.set(key, { side, print: held?.print ?? null, tries, twice });
     else if (!side.html) await store.set(key, { ...entry, setup });
     else {
       const made = running && await versionFiles.made(version, { ...running, addresses: asked }).catch(() => null);
@@ -428,7 +429,7 @@ export function createVisualHistory({ copiesAhead = () => null, history, soFar =
         const cold = (run) => withChangeCopy({ repo, app, out, signal: stop, version: start.version, packages, lane: `opened${place}`, furnish: copied(start) ? furnishWith(start.job.journeys) : null, row, first: start.job.address }, run);
         const inWarm = (run) => (copied(start) ? cold(run) : warm.with({ version: start.version, signal: stop, row, first: start.job.address }, run)
           .catch((error) => { if (error !== NOT_WARM) throw error; return cold(run); }));
-        await inWarm(async (url, folder, framework, furnished, { loose = false } = {}) => {
+        await inWarm(async (url, folder, framework, furnished, { loose = false, doubt = () => false } = {}) => {
           // Its own database, made from this version's declarations
           // (src/demo/database.mjs): only a copy furnished for a sign-in has one
           database = furnished?.database ? `on ${furnished.database}` : furnished?.noDatabase ? `no database of its own: ${furnished.noDatabase}` : null;
@@ -445,13 +446,20 @@ export function createVisualHistory({ copiesAhead = () => null, history, soFar =
               // A version's first page waits for its packages to be prepared:
               // one that ran out of time is opened again while the version
               // still runs
-              const work = shoot().then((side) => (side.retry && !stop.aborted && browser.isConnected() ? shoot() : side))
-                .then(async (side) => {
+              let twice = false;
+              const work = shoot().then(async (side) => {
+                if (!side.retry || stop.aborted || !browser.isConnected()) return side;
+                const next = await shoot();
+                twice = side.reason === NO_DATA && next.reason === NO_DATA;
+                return next;
+              })
+                .then(async ({ broke, ...side }) => {
                   if (stop.aborted) return;
+                  if (broke && doubt()) side.retry = true;
                   // Opened with packages that may not be the ones it ran with: said with it
                   if (loose && side.html) side = { ...side, loose: true };
                   page.phase("keeping it");
-                  await keep(want, side, version);
+                  await keep(want, side, version, twice);
                   if (side.html) came++; else missed++;
                   log.count(side.html ? "pages kept" : "pages that didn't open");
                   page.done(side.reason ?? HOW[side.as] ?? null, side.html ? null : "warn");
@@ -745,7 +753,7 @@ export function createVisualHistory({ copiesAhead = () => null, history, soFar =
   // is to show something. open: those of the part under way not said yet;
   // pages: how many were compared; outcome, once it isn't "done"
   async function itemOf(entry, role, graph, { has, inJourney }, place, early) {
-    const item = { entry, role, place, likely: likelihood(entry), began: Date.now(), parts: [[], []], part: 0, open: new Set(), settling: new Set(), pages: 0, outcome: null, ended: false, whole: false, waits: false };
+    const item = { entry, role, place, likely: likelihood(entry), began: Date.now(), parts: [[], []], part: 0, open: new Set(), settling: new Set(), pages: 0, outcome: null, ended: false, whole: false, waits: false, opens: false, shut: 0 };
     try {
       const versions = await versionsOf(entry.recipe), [between, ruled] = await Promise.all([pagesOf.between(versions, signal), rulesOf.between(entry, versions)]);
       // Of the pages no tree has today, the first few: the rest are
@@ -806,7 +814,9 @@ export function createVisualHistory({ copiesAhead = () => null, history, soFar =
     if (item.ended || item.open.size) return;
     const [, rest] = item.parts;
     if (item.part === 0 && rest.length) {
-      if (!showsIn(item)) return;
+      // Nor are they compared where none of the first few opened at all: the
+      // version is as shut to the rest, and each is a page to wait for
+      if (!showsIn(item) && !(item.shut > 1 && !item.opens)) return;
       for (const job of rest) ((later[item.entry.id] ??= {})[item.role] ??= []).push(job.path);
     }
     conclude(item, run);
@@ -818,6 +828,7 @@ export function createVisualHistory({ copiesAhead = () => null, history, soFar =
   function settle(job, sides, item, run) {
     if (item.ended || !item.open.has(job) || item.settling.has(job)) return;
     item.settling.add(job);
+    if (!job.lost) if (opened(sides) === 2 || (job.kind && opened(sides))) item.opens = true; else item.shut++;
     const work = (async () => {
       if (!outlined(sides)) {
         const release = await run.outlines.take();
@@ -907,8 +918,9 @@ export function createVisualHistory({ copiesAhead = () => null, history, soFar =
     setup = await setupPrint(repo, app, packages);
     const helds = new Map(), takes = new Map();
     for (const who of new Set(jobs.map((job) => job.who))) helds.set(who, await signinOf(who));
-    // One that failed for a passing reason is tried once more each time
-    const tries = (key) => (takes.has(key) ? takes.get(key) : takes.set(key, (failed.get(key)?.tries ?? 0) + 1).get(key));
+    // One that failed for a passing reason is tried once more each time; one
+    // whose data failed twice over, only once somebody opens it
+    const tries = (key) => (failed.get(key)?.twice ? 0 : takes.has(key) ? takes.get(key) : takes.set(key, (failed.get(key)?.tries ?? 0) + 1).get(key));
     await judge(jobs);
     const live = (job) => { const item = itemOfJob.get(job); return !item.ended && item.open.has(job) && !item.settling.has(job); };
     // What a page still needs; one with both sides is settled

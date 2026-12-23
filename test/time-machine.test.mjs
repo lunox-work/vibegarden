@@ -259,6 +259,21 @@ test("the reel stands still with every date in view, and a date clicked puts the
   assert.deepEqual(errors, []);
 });
 
+test("no two dates on the reel lie over each other: every one where there is room, else the one shown, or the one under the pointer", async (t) => {
+  // Each more than a year back but the newest, so its date has its year
+  const { p } = await viewer(t, { timeUrl: TIME }, pictured, { list: [0, 12, 24, 36, 48].map(commit) });
+  const read = () => p.evaluate(() => [...document.querySelectorAll(".time-date")].filter((d) => getComputedStyle(d).opacity !== "0").map((d) => { const range = document.createRange(); range.selectNodeContents(d); const { left, right } = range.getBoundingClientRect(); return { left, right }; }));
+  for (const [width, dates] of [[1440, 5], [1000, 5], [700, 1]]) {
+    await p.setViewportSize({ width, height: 900 });
+    assert.ok(await until(async () => (await read()).length === dates), `${width}: ${dates} dates`);
+    assert.ok((await read()).every((d, i, all) => !i || d.left > all[i - 1].right), `${width}: apart`);
+    if (process.env.SHOTS) await p.screenshot({ path: `${process.env.SHOTS}/reel-${width}.png` });
+  }
+  await p.locator(".time-day").nth(1).hover();
+  assert.ok(await until(async () => (await read()).length === 1));
+  assert.equal(await p.evaluate(() => getComputedStyle(document.querySelectorAll(".time-date")[1]).opacity), "1", "the one pointed at");
+});
+
 test("one stop is no reel", async (t) => {
   const { p, errors, mark } = await viewer(t, { timeUrl: TIME }, pictured, { list: [commit(0)] });
   assert.equal(await p.locator("#timeSlider").isVisible(), false);

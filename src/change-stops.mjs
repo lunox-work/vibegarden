@@ -12,6 +12,12 @@ const GROWN = 1.25;
 // next newest, any other's those whose code changed most of what is drawn
 const NEAR = 6, TRIES = { newest: 3, other: 2 };
 
+// A pick between the first and the latest whose code changed next to nothing of
+// what is drawn (SLIGHT) gives its place, unopened, to one close by that changed
+// far more (PLENTY): two versions of the app are started to find that such a
+// one shows nothing. Close by is a quarter of the way to the next stop at most
+const SLIGHT = 20, PLENTY = 60, CLOSE = 4;
+
 // Files nothing on a page is drawn from: tests, docs at the root or under
 // docs/, the settings of lint, formatting, CI and the editor. A change of
 // these alone has nothing to show, and no version of it is started
@@ -34,11 +40,13 @@ export const placesOf = (n) => (n <= STOPS ? Array.from({ length: n }, (_, i) =>
 
 // changes: the history, newest first. held: what was picked last ({ of, base }).
 // alike: the ids that turned out to look the same before and after. weight(id):
-// how much of what is drawn a change's code changed, where it is known.
-// Gives { of, base, ids, near }: how many changes the picks were made among, the
-// picks, the stops, a neighbour in the place of a pick that looks the
-// same, and the neighbours whose weight says which. All newest first
-export function pickStops(changes, { held = null, alike = new Set(), weight = () => 0 } = {}) {
+// how much of what is drawn a change's code changed, undefined where it isn't read.
+// Gives { of, base, ids, near, slight }: how many changes the picks were made
+// among, the picks, the stops, a neighbour in the place of a pick that looks the
+// same or changed next to nothing, the neighbours whose weight says which stands
+// in for one that looks the same, and those whose weight says which picks are
+// slight. All newest first
+export function pickStops(changes, { held = null, alike = new Set(), weight = () => undefined } = {}) {
   const list = (changes ?? []).filter(counts), n = list.length, at = new Map(list.map((c, i) => [c.id, i]));
   let places = placesOf(n), of = n;
   if (held?.base?.length === STOPS && n < GROWN * held.of) {
@@ -46,22 +54,36 @@ export function pickStops(changes, { held = null, alike = new Set(), weight = ()
     const kept = held.base.slice(1).map((id) => at.get(id) ?? -1);
     if (kept.every((place, i) => place > (i ? kept[i - 1] : 0))) [places, of] = [[0, ...kept], held.of];
   }
-  // taken: those that stand in for a pick already, so two beside each other never share one
-  const near = [], taken = new Set(), ids = places.map((place, i) => {
-    if (!alike.has(list[place].id)) return list[place].id;
+  // last: where the stop before stands. The next is always older, so two beside
+  // each other never share a stand-in or change places
+  let last = -1;
+  const near = [], slight = [], heavier = (a, b) => (weight(b.id) ?? 0) - (weight(a.id) ?? 0);
+  const standIn = (place, i) => {
+    const pick = list[place], reach = i && i < places.length - 1 ? Math.min(NEAR, Math.floor(Math.min(place - places[i - 1], places[i + 1] - place) / CLOSE)) : 0;
+    if (reach && pick.kind !== "prompt" && !pick.logic?.length) {
+      const close = Array.from({ length: reach }, (_, k) => [list[place + k + 1], list[place - k - 1]]).flat();
+      slight.push(pick.id, ...close.map((c) => c.id));
+      const far = weight(pick.id) < SLIGHT ? close.filter((c) => weight(c.id) >= PLENTY && c.kind !== "prompt" && (repacks(pick) || !repacks(c)) && at.get(c.id) > last) : [];
+      const more = far.sort(heavier).slice(0, TRIES.other).find((c) => !alike.has(c.id));
+      if (more) return more.id;
+    }
+    if (!alike.has(pick.id)) return pick.id;
     // The older first; before the first change there is none
-    const last = i === places.length - 1 && i > 0, newer = i ? places[i - 1] : -1, older = i < places.length - 1 ? places[i + 1] : n;
-    const far = Array.from({ length: i ? NEAR : TRIES.newest }, (_, k) => k + 1), steps = !i ? far : last ? far.map((k) => -k) : far.flatMap((k) => [k, -k]);
-    const beside = steps.map((step) => place + step).filter((p) => p > newer && p < older && p < n).map((p) => list[p]);
+    const first = i === places.length - 1 && i > 0, older = i < places.length - 1 ? places[i + 1] : n;
+    const far = Array.from({ length: i ? NEAR : TRIES.newest }, (_, k) => k + 1), steps = !i ? far : first ? far.map((k) => -k) : far.flatMap((k) => [k, -k]);
+    const beside = steps.map((step) => place + step).filter((p) => p > last && p < older && p < n).map((p) => list[p]);
     if (i) {
       near.push(...beside.map((c) => c.id));
-      beside.sort((a, b) => repacks(a) - repacks(b) || weight(b.id) - weight(a.id));
+      beside.sort((a, b) => repacks(a) - repacks(b) || heavier(a, b));
     }
-    const id = beside.filter((c) => !taken.has(c.id)).slice(0, i ? TRIES.other : TRIES.newest).find((c) => !alike.has(c.id))?.id ?? list[place].id;
-    taken.add(id);
+    return beside.slice(0, i ? TRIES.other : TRIES.newest).find((c) => !alike.has(c.id))?.id ?? pick.id;
+  };
+  const ids = places.map((place, i) => {
+    const id = standIn(place, i);
+    last = at.get(id);
     return id;
   });
-  return { of, base: places.map((place) => list[place].id), ids: [...new Set(ids)], near };
+  return { of, base: places.map((place) => list[place].id), ids: [...new Set(ids)], near, slight };
 }
 
 // One that changed which packages the app has: two sets of them to install, where

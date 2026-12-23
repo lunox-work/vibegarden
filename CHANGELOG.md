@@ -6,6 +6,13 @@ What changed in each release of the [`vibegarden`](https://www.npmjs.com/package
 
 - **Changes** has five changes: the latest, the first and three between. Click one to see the app as that change left it, or a page of it for its before and after. On a new install the tree and the latest change are made ready side by side, then the other four one after another, and nothing else until you open it: a page's own list still has every change to it, each compared when you click it. A change that shows nothing gives its place to one close by, whose code changed most of what a page shows. A scroll over the tree zooms again and never changes the day; the line under the tree has every date in view, to click. The list no longer reads back through older changes, and its days are no longer buttons.
 - The first before and after comes sooner, most of all on a busy computer: a page is compared as soon as both its sides are in, only the packages it needs are installed first, and a browser tab is ready for each page opened at once.
+- In **Changes**, one of the three between whose code changed next to nothing of what a page shows gives its place at once to a far bigger change close by, where both of its versions were started to find nothing.
+- A before and after no longer goes missing on a Tailwind 4 app where one version has an icon the other doesn't: the old version was said to show an error from the dev server.
+- An old version of a TypeScript app no longer waits up to 8 seconds, and starts its dev server again, where a change touched a file of types alone.
+- Before and after work on a TanStack Start app that runs on Nitro with Vite 8, where every page of an old version failed. An old version no longer writes into the running app's `node_modules/.nitro`.
+- Before and after work on a Next.js app whose address leaves out its first language (next-intl's "as-needed"), where an old version sent every page round in circles.
+- An old version whose `package-lock.json` is far out of step with its `package.json` is opened with packages installed from its `package.json`, in place of saying they couldn't be installed.
+- Where none of a change's first few pages can be opened, the rest wait for a click, in place of minutes spent on each.
 - An old version of an app that uses Tabler's icons opens in a fraction of the time: each of its pages asked for thousands of icon files.
 - An old version whose `pnpm-lock.yaml` today's pnpm no longer reads is opened with packages installed from its `package.json`, in place of saying it can't be built.
 - A table in a before and after keeps its column widths and the space between its cells, where a column could fall to nothing and its text lie over the next. Kept pages are made again once.

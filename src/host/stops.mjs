@@ -57,8 +57,9 @@ export function createStops({ garden, visual, out, behaves = () => false, push: 
     entries = [...(h?.fresh ?? []).filter((c) => c.kind === "commit" && !listed.has(c.id)), ...(h?.changes ?? [])]
       .map((c) => (views.get(c.id)?.logic?.length ? { ...c, logic: views.get(c.id).logic } : c));
     full = !!h?.full;
-    let { ids, near: _, ...now } = pickStops(entries, { held: full ? held : null, alike, weight: (id) => weights.get(id) ?? 0 });
+    let { ids, near: _, slight, ...now } = pickStops(entries, { held: full ? held : null, alike, weight: (id) => weights.get(id) });
     if (!full) ids = ids.slice(0, 1);
+    else if (slight.some((id) => !weights.has(id))) weigh(slight);
     else if (JSON.stringify(now) !== JSON.stringify(held)) { held = now; save(); }
     const had = new Map(stops.map((stop) => [stop.id, stop])), commits = garden.changes?.commits ?? [];
     stops = ids.map((id) => {
@@ -69,6 +70,20 @@ export function createStops({ garden, visual, out, behaves = () => false, push: 
     for (const stop of stops) if (treeWanted(stop)) stop.ready = false;
     rows = ids.map((id) => views.get(id) ?? stops.find((stop) => stop.id === id).entry);
     visual.plan?.(ids);
+  }
+  // How much of what is drawn these changes' code changed, where it isn't read yet
+  async function read(ids) {
+    const unread = ids.filter((id) => !weights.has(id));
+    if (!unread.length) return;
+    const found = await Promise.resolve(visual.drawn?.(unread.map((id) => entries.find((c) => c.id === id)))).catch(() => null);
+    for (const [i, id] of unread.entries()) weights.set(id, found?.[i] ?? 0);
+  }
+  // That of the picks between and those close by, all at once as soon as the
+  // history is whole: one that changed next to nothing is never opened then.
+  // Those stops wait for it (weighing)
+  let weighing = null;
+  function weigh(ids) {
+    weighing ??= read(ids).then(() => { weighing = null; if (closed || !known) return; save(); pick(); push(); work(); });
   }
   // Called on every snapshot of the garden. Looked at again when the history,
   // the journeys or whether Visitor's pictures are in says something else: what
@@ -124,6 +139,7 @@ export function createStops({ garden, visual, out, behaves = () => false, push: 
     if (newest?.busy) return null;
     if (newest && open(newest)) return newest;
     if (!others.some(open)) return null;
+    if (weighing) return null;
     if (rested()) return others.find(open);
     clearTimeout(timer);
     timer = setTimeout(work, lookMs);
@@ -185,8 +201,7 @@ export function createStops({ garden, visual, out, behaves = () => false, push: 
     if (stop.entry.kind === "prompt" || alike.has(stop.id) || !stops.includes(stop) || behaves(rows.find((c) => c.id === stop.id)) || !await nothing() || closed) return false;
     // Which neighbour is likeliest to show something, read from their code
     const { near } = pickStops(entries, { held: full ? held : null, alike: new Set([...alike, stop.id]) });
-    const unread = near.filter((id) => !weights.has(id)), read = unread.length ? await visual.drawn?.(unread.map((id) => entries.find((c) => c.id === id))) : null;
-    for (const [i, id] of unread.entries()) weights.set(id, read?.[i] ?? 0);
+    await read(near);
     if (closed || !stops.includes(stop)) return false;
     alike.add(stop.id);
     save();

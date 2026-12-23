@@ -295,6 +295,22 @@ test("a change's pages are compared the likeliest first, and once one of the fir
   assert.equal(api.comparisons.pages.c.guest["/c"], "ready");
 });
 
+test("where none of a change's first few pages opens, the rest are left for when somebody opens them", async (t) => {
+  // As a dev server's own error page says it
+  const broken = (word) => `const at = document.body.appendChild(document.createElement("vite-error-overlay")).attachShadow({ mode: "open" }); at.innerHTML = "<pre class=message>No such file: ${word}</pre>";`;
+  const { repo, entry } = await site(t, { "src/main.js": broken("a.svg") }, { "src/main.js": broken("b.svg") });
+  const paths = ["/", "/a", "/b", "/c", "/d", "/e", "/f"], change = { ...entry, byPage: Object.fromEntries(paths.map((path) => [path, { files: [] }])) };
+  const graph = { roles: [{ name: "guest" }], nodes: pagesFor("guest", ...paths) }, log = createWorkLog();
+  const api = createVisualHistory({ repo, out: await tempFolder(t, "ahead-broken", {}), log, history: async () => ({ changes: [change] }) });
+  t.after(() => api.close());
+  await api.prefetch({ graph, changes: [change], role: "guest", full: true });
+  assert.deepEqual(api.comparisons.pages, { c: { guest: { "/": "none", "/a": "none", "/b": "none", "/c": "none" } } });
+  assert.deepEqual(api.comparisons.later, { c: { guest: ["/d", "/e", "/f"] } });
+  assert.equal(api.comparisons.why.c.guest["/"], "This version showed an error from the dev server.");
+  const notes = JSON.stringify(log.view());
+  assert.match(notes, /No such file: a\.svg/, "what it said is in the work log");
+});
+
 test("a commit that only reformats code is never opened, and leaves the list; the one before it is compared", async (t) => {
   const { repo, entry } = await site(t, { "src/main.js": main("Old", false) }, { "src/main.js": main("New", false) });
   // Quotes, semicolons and a comment: what a formatter changes

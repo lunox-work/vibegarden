@@ -43,7 +43,7 @@ const csp = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-
 export const NOT_BEGUN = "This version’s page didn’t finish starting, so it isn’t compared as it stood.";
 export const NO_DATA = "This version couldn’t load this page’s data, so it isn’t compared as it stood.";
 // Why a side didn't open. signin: signing in may open it; retry: it may open
-// on another try
+// on another try; broke: its dev server said it couldn't build something
 const stop = (reason, why = {}) => Object.assign(new Error(reason), { why });
 // A file of the packages, from the folder they happen to stand in
 const PACKAGES = /(https?:\/\/[^\s"'()<>/]+)\/@fs\/[^\s"'()<>]*?\/node_modules\//g;
@@ -397,7 +397,12 @@ async function freeze(page, address, at, { as = null, dir = null, away = () => n
   // them would compare as no change
   const shown = await page.evaluate(() => (document.querySelector("vite-error-overlay") ? "error"
     : document.body?.innerText.trim() || [...document.querySelectorAll("img,svg,canvas,video,input,button")].some((e) => e.getBoundingClientRect().width > 0) ? "page" : "blank"));
-  if (shown === "error") throw new Error("This version showed an error from the dev server.");
+  if (shown === "error") {
+    // What it says is wrong, for the work log: a file it couldn't build or find
+    const said = await page.evaluate(() => { const at = (part) => document.querySelector("vite-error-overlay")?.shadowRoot?.querySelector(part)?.textContent.trim().split("\n")[0] ?? ""; return [at(".message"), at(".file")].filter(Boolean).join(" · ").slice(0, 300); }).catch(() => "");
+    if (said) row.note(said);
+    throw stop("This version showed an error from the dev server.", { broke: true });
+  }
   // It may have needed someone signed in to draw anything
   if (shown === "blank") throw stop("This version showed a blank page.", { signin: as === "demo" || as === "visitor" });
   // A page that scrolls inside a shell the size of the window (an admin
@@ -538,10 +543,10 @@ export async function capture(browser, { url, dir, demo }, { address, at, role, 
 // Why a page, or a whole version, didn't open
 export function whyNot(error) {
   const text = String(error?.message ?? error), browserFailed = /^(?:page|browser|browserContext|locator)\./.test(text) || /has been closed/.test(text);
-  const { signin = false, retry = browserFailed || /took too long|stopped before/.test(text), detail = "" } = error?.why ?? {};
+  const { signin = false, broke = false, retry = browserFailed || /took too long|stopped before/.test(text), detail = "" } = error?.why ?? {};
   // detail: what the installer itself said last (change-packages.mjs), after the sentence
   const said = typeof detail === "string" && detail.trim() ? ` It said: “${detail.trim().replaceAll("“", "\"").replaceAll("”", "\"")}”` : "";
-  return { reason: browserFailed ? "The browser couldn’t finish opening this page." : `${text.split("\n")[0]}${said}`, ...(signin ? { signin: true } : retry ? { retry: true } : {}) };
+  return { reason: browserFailed ? "The browser couldn’t finish opening this page." : `${text.split("\n")[0]}${said}`, ...(signin ? { signin: true } : retry ? { retry: true } : {}), ...(broke ? { broke } : {}) };
 }
 
 // Whether two frozen pages are drawn alike whatever else they say. A frozen

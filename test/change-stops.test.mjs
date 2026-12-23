@@ -49,7 +49,7 @@ test("one that looks the same gives its place to a neighbour, the older first, t
 });
 
 test("the neighbour whose code changed most of what is drawn goes first, one that changed the packages last, and the newest's is the next newest whatever it changed", () => {
-  const drawn = { "#29": 4, "#33": 80, "#36": 200, "#25": 300, "#24": 900, "#40": 1, "#39": 500 }, list = history(41);
+  const drawn = { "#31": 30, "#29": 4, "#33": 80, "#36": 200, "#25": 300, "#24": 900, "#40": 1, "#39": 500 }, list = history(41);
   const pick = (alike, changes = list) => pickStops(changes, { alike: new Set(alike.map((i) => `#${i}`)), weight: (id) => drawn[id] ?? 0 });
   assert.deepEqual(numbers(pick([31])), [41, 25, 21, 11, 1], "of the six on each side");
   assert.deepEqual(numbers(pick([31, 25])), [41, 36, 21, 11, 1]);
@@ -58,12 +58,31 @@ test("the neighbour whose code changed most of what is drawn goes first, one tha
   assert.deepEqual([pick([]).near, pick([41]).near, pick([31]).near.length], [[], [], 12], "read only where a pick gave way");
 });
 
+test("a pick between that changed next to nothing of what is drawn gives its place to one close by that changed far more, unopened; never the newest, the first, a prompt or one whose code isn't read", () => {
+  const drawn = { "#61": 0, "#46": 3, "#48": 90, "#44": 400, "#50": 900, "#31": 30, "#30": 500, "#16": 0, "#17": 59, "#1": 0, "#2": 900 }, list = history(61);
+  const pick = (more = {}, changes = list, how = {}) => pickStops(changes, { weight: (id) => ({ ...drawn, ...more })[id] ?? 0, ...how });
+  assert.deepEqual(numbers(pickStops(list)), [61, 46, 31, 16, 1], "none of them read yet");
+  assert.deepEqual(numbers(pick()), [61, 44, 31, 16, 1], "a quarter of the way to the next stop at most; the others changed enough, or have nothing far bigger close by");
+  assert.deepEqual(pick().slight.slice(0, 7), ["#46", "#45", "#47", "#44", "#48", "#43", "#49"]);
+  assert.equal(pick().slight.length, 21);
+  assert.deepEqual(numbers(pick({}, list, { alike: new Set(["#44"]) })), [61, 48, 31, 16, 1], "one that looks the same is no stand-in");
+  assert.deepEqual(numbers(pick({}, list, { alike: new Set(["#44", "#48"]) })), [61, 46, 31, 16, 1], "after two, the pick itself is opened after all");
+  assert.deepEqual(numbers(pick({}, list.map((c) => (c.id === "#46" ? change(46, { kind: "prompt" }) : c)))), [61, 46, 31, 16, 1]);
+  assert.deepEqual(numbers(pick({}, list.map((c) => (c.id === "#44" ? change(44, { files: [{ path: "package.json" }, { path: "src/App.tsx" }] }) : c)))), [61, 48, 31, 16, 1], "not one with packages of its own to install");
+  assert.deepEqual([pick().base, pick().of], [["#61", "#46", "#31", "#16", "#1"], 61], "the picks held are those by place");
+  assert.deepEqual(pickStops(history(12), { weight: (id) => (id === "#9" ? 900 : 0) }).slight, [], "in a short history they stay where they are");
+});
+
 test("two picks beside each other that both look the same never share a neighbour: still five", () => {
   const alike = new Set(["#7", "#5"]), weight = (id) => (id === "#6" ? 90 : 0);
   assert.deepEqual(numbers(pickStops(history(9), { alike, weight })), [9, 6, 4, 3, 1]);
   for (let n = 9; n < 60; n++) {
     const { ids } = pickStops(history(n)), both = new Set(ids.slice(1, 3));
-    assert.equal(pickStops(history(n), { alike: both, weight: (id) => (Number(id.slice(1)) * 7919) % 101 }).ids.length, 5, `${n} changes`);
+    for (const by of [101, 37]) {
+      const found = numbers(pickStops(history(n), { alike: both, weight: (id) => (Number(id.slice(1)) * 7919) % by }));
+      assert.equal(found.length, 5, `${n} changes`);
+      assert.deepEqual(found, [...found].sort((a, b) => b - a), `${n} changes: newest first`);
+    }
   }
 });
 

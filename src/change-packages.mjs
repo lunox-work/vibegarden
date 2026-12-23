@@ -435,14 +435,20 @@ export function createPackages(out, { has = onPath, start = keptProcess, room = 
       cwd: dir, quiet, heard: true,
       env: { ...env, CI: "1", npm_config_ignore_scripts: "true", YARN_ENABLE_SCRIPTS: "false", YARN_NODE_LINKER: "node-modules" },
     });
-    let said = "";
-    for (const stream of [child.stdout, child.stderr]) stream.on("data", (chunk) => { said = (said + chunk).slice(-20_000); });
+    // Its first words and its last: npm says what is wrong at the top, and under
+    // it every package the lockfile lacks, hundreds of lines on some
+    let first = "", said = "";
+    for (const stream of [child.stdout, child.stderr]) stream.on("data", (chunk) => {
+      const text = String(chunk), room = 4000 - first.length;
+      first += text.slice(0, room);
+      said = (said + text.slice(room)).slice(-20_000);
+    });
     const timer = setTimeout(end, LONGEST);
     signal.addEventListener("abort", end, { once: true });
     try {
       const { code } = await exited;
       signal.throwIfAborted();
-      return { code, said };
+      return { code, said: first + said };
     } finally {
       clearTimeout(timer);
       signal.removeEventListener("abort", end);

@@ -35,6 +35,8 @@ function manager(how) {
       if (now === "ok") { await mkdir(join(cwd, "node_modules", "left"), { recursive: true }); return { code: 0 }; }
       if (now === "empty") return { code: 0 };
       if (now === "unlike") child.stderr.emit("data", "npm error code EUSAGE\n");
+      // As npm does where hundreds are missing: more than is kept of what it says
+      if (now === "unlike all over") { child.stderr.emit("data", "npm error code EUSAGE\n"); for (let i = 0; i < 900; i++) child.stderr.emit("data", `npm error Missing: package-number-${i}@1.0.0 from lock file\n`); child.stderr.emit("data", 'npm error Run "npm help ci" for more info\n'); }
       if (now === "old") child.stderr.emit("data", " ERR_PNPM_LOCKFILE_BREAKING_CHANGE  Lockfile /x/pnpm-lock.yaml not compatible with current pnpm\n");
       if (now === "404") child.stderr.emit("data", "npm error code E404\nnpm error 404 Not Found - GET https://sam:secret@registry.example/left\n\nnpm error A complete log of this run can be found in: /logs/2026-debug-0.log\n");
       return { code: 1 };
@@ -184,6 +186,12 @@ test("a lockfile out of step with its package.json: installed from package.json 
   assert.equal(whole.loose, false);
   assert.deepEqual(second.args.map((a) => a[0]), ["ci"]);
   await whole.release();
+
+  // One whose reason stands above more than is kept of what npm says
+  const all = manager((args) => (args.includes("ci") ? "unlike all over" : "ok")), far = await tempFolder(t, "packages-far", app("{\"lockfileVersion\":2,\"far\":true}"));
+  const met = await ask(createPackages(out, all.options), far);
+  assert.deepEqual([met.loose, all.args.map((a) => a[0])], [true, ["ci", "install"]]);
+  await met.release();
 
   // One written by a manager too old for the one here to read
   const old = manager((args) => (args.includes("ci") ? "old" : "ok")), aged = await tempFolder(t, "packages-old", app("{\"lockfileVersion\":1}"));

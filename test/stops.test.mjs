@@ -230,6 +230,30 @@ test("two clicked one after the other: both are compared before either says it i
   assert.deepEqual(Object.keys(comparisons.pages).sort(), [...FIVE].sort(), "every one was looked at");
 });
 
+test("one that changed next to nothing is never opened where one close by changed far more: read once the history is whole, kept for the next start", async (t) => {
+  const changes = Array.from({ length: 33 }, (_, i) => change(33 - i, { at: new Date(Date.UTC(2026, 0, 1) + (33 - i) * 36e5).toISOString() })), read = [];
+  const drawn = async (list) => { read.push(list.length); return list.map(({ id }) => ({ c26: 300, c17: 40 })[id] ?? 1); };
+  const out = await tempFolder(t, "stops-slight", {}), { stops, garden, log, finish, rest } = build(out, { changes, full: false, visual: { drawn } });
+  t.after(() => stops.close());
+  stops.due();
+  assert.ok(await until(() => log.length));
+  assert.deepEqual([stops.ids, read], [["c33"], []], "before that, the newest alone");
+  Object.assign(garden, { history: { changes, full: true }, changes: { ...garden.changes, key: "k2" } });
+  finish("look c33");
+  rest();
+  assert.ok(await until(() => log.includes("look c26")));
+  assert.deepEqual([stops.ids, read], [["c33", "c26", "c17", "c9", "c1"], [15]], "in one go");
+  assert.ok(!log.includes("look c25"));
+  // On the disk by now, picks and all: written after what was read
+  for (let kept = ""; !kept.includes('"base":["c33"'); await tick(5)) kept = await readFile(join(out, STOPS_FILE), "utf8").catch(() => "");
+  let asked = 0;
+  const again = build(out, { changes, visual: { drawn: async (list) => { asked++; return list.map(() => 0); } } });
+  t.after(() => again.stops.close());
+  again.stops.due();
+  assert.ok(await until(() => again.stops.ids.length));
+  assert.deepEqual([again.stops.ids, asked], [["c33", "c26", "c17", "c9", "c1"], 0]);
+});
+
 test("one compared and drawn is ready at once, whatever tree is being drawn; the old Latest has a tree to be made, and isn't ready before", async (t) => {
   const { stops, garden, log, finish, states, rest } = build(await tempFolder(t, "stops-own-tree", {}));
   t.after(() => stops.close());
