@@ -7,18 +7,20 @@
 // line. Pure: the statements come from src/sql-read.mjs, the files from
 // src/change-code.mjs.
 // Spec: docs/specs/2026-12-18-sql-changes-design.md
-import { checkLimit, policyWords, tableName } from "./sql-words.mjs";
+import { checkLimit, cronWords, kindWords, policyWords, roleWords, tableName } from "./sql-words.mjs";
 import { squash } from "./util.mjs";
 
-// The folders read, relative to the app. Only Supabase's are tied to pages
-const MIGRATIONS = [/^supabase\/migrations\/[^/]+\.sql$/, /^prisma\/migrations\/.+\/migration\.sql$/, /^drizzle\/[^/]+\.sql$/];
-export const isMigration = (path) => MIGRATIONS.some((re) => re.test(path));
-const isSupabase = (path) => MIGRATIONS[0].test(path);
-// Which of the three a file is in: Before is looked for in the same one
-const toolOf = (path) => MIGRATIONS.findIndex((re) => re.test(path));
+// The files read, relative to the app: any .sql in a folder of migrations
+// (Supabase's, Prisma's, Drizzle's, or the app's own), and a database set up
+// from one file. A file that undoes another, and one of sample rows, is none
+const MIGRATION = /(?:^|\/)(?:migrations|drizzle)\/(?:[^/]+\/)*[^/]+\.sql$|(?:^|\/)schema\.sql$/i;
+const NOT_ONE = /(?:^|\/)node_modules\/|(?:^|\/)(?:down|seeds?)(?:\/|\.sql$)|[._-](?:down|seed)\.sql$/i;
+export const isMigration = (path) => MIGRATION.test(path) && !NOT_ONE.test(path);
+// The folder of migrations a file is in: Before is looked for in the same one
+const toolOf = (path) => /^(.*?(?:^|\/)(?:migrations|drizzle))\//i.exec(path)?.[1] ?? path;
 
 // Nothing a person meets: said by no line, and no gap
-const SKIPPED = new Set(["IndexStmt", "CommentStmt", "VariableSetStmt", "CreateExtensionStmt", "VacuumStmt", "TransactionStmt"]);
+const SKIPPED = new Set(["IndexStmt", "CommentStmt", "VariableSetStmt", "CreateExtensionStmt", "VacuumStmt", "TransactionStmt", "NotifyStmt", "AlterRoleSetStmt", "AlterOwnerStmt"]);
 const NOT_READ = "Statement not read";
 
 const svals = (list) => (list ?? []).map((n) => n.String?.sval);
@@ -28,6 +30,11 @@ const valueOf = (c) => (c?.sval ? c.sval.sval : c?.boolval ? !!c.boolval.boolval
 const codeOf = ({ file, s }) => ({ file, line: s.line, text: s.text });
 const cmdsOf = (st) => (st.cmds ?? []).map((c) => c.AlterTableCmd);
 const relOf = (st) => st.relation?.relname ?? st.table?.relname;
+const typeOf = (def) => last(def?.typeName?.names) ?? null;
+const hasOwn = (def, type) => (def?.constraints ?? []).some((c) => c.Constraint?.contype === type);
+const isRequired = (def) => hasOwn(def, "CONSTR_NOTNULL") || hasOwn(def, "CONSTR_PRIMARY");
+// A new column nobody can leave out: it takes no empty value and has none of its own
+const mustFill = (def) => hasOwn(def, "CONSTR_NOTNULL") && !["CONSTR_DEFAULT", "CONSTR_GENERATED", "CONSTR_IDENTITY"].some((type) => hasOwn(def, type));
 // What Postgres names a check written without a name
 const checkName = (table, column) => `${table}_${column}_check`;
 
@@ -104,6 +111,71 @@ function constraintAt(history, end, table, name) {
   });
 }
 
+// A table's columns before a statement: name → { required, type }, or null
+// where nothing earlier makes it. Each earlier statement on it, oldest first
+function columnsAt(history, end, table) {
+  let columns = null;
+  for (const { s, tool } of history.slice(0, end)) {
+    if (tool !== history.tool) continue;
+    if (tableDropped(s, table)) { columns = null; continue; }
+    if (s.node === "RenameStmt" && relOf(s.stmt) === table && s.stmt.renameType === "OBJECT_COLUMN" && columns?.has(s.stmt.subname)) {
+      columns = new Map([...columns].map(([name, of]) => [name === s.stmt.subname ? s.stmt.newname : name, of]));
+    }
+    if (relOf(s.stmt) !== table) continue;
+    if (s.node === "CreateStmt" && (!columns || s.rebuilt || !s.stmt.if_not_exists)) columns = columnsOf(s.stmt);
+    if (s.node === "AlterTableStmt" && columns) for (const c of cmdsOf(s.stmt)) {
+      const def = c.def?.ColumnDef;
+      if (c.subtype === "AT_AddColumn") columns.set(def.colname, { required: isRequired(def), type: typeOf(def) });
+      if (c.subtype === "AT_DropColumn") columns.delete(c.name);
+      if (["AT_SetNotNull", "AT_DropNotNull"].includes(c.subtype) && columns.has(c.name)) columns.set(c.name, { ...columns.get(c.name), required: c.subtype === "AT_SetNotNull" });
+      if (c.subtype === "AT_AlterColumnType" && columns.has(c.name)) columns.set(c.name, { ...columns.get(c.name), type: typeOf(def) });
+    }
+  }
+  return columns;
+}
+function columnsOf(st) {
+  const columns = new Map(), primary = new Set();
+  for (const e of st.tableElts ?? []) if (e.Constraint?.contype === "CONSTR_PRIMARY") for (const key of svals(e.Constraint.keys)) primary.add(key);
+  for (const { ColumnDef: def } of st.tableElts ?? []) if (def) columns.set(def.colname, { required: isRequired(def) || primary.has(def.colname), type: typeOf(def) });
+  return columns;
+}
+const triggerAt = (history, end, table, name) => lookBack(history, end, (item) => {
+  const { node, stmt: st } = item.s;
+  if (tableDropped(item.s, table) || (node === "DropStmt" && droppedHere(st, "OBJECT_TRIGGER", name, table))) return true;
+  return node === "CreateTrigStmt" && st.trigname === name && relOf(st) === table ? { item } : undefined;
+});
+const viewAt = (history, end, name) => lookBack(history, end, (item) => {
+  if (item.s.node === "DropStmt" && droppedHere(item.s.stmt, "OBJECT_VIEW", name)) return true;
+  return item.s.node === "ViewStmt" && item.s.stmt.view?.relname === name ? { item } : undefined;
+});
+
+// SQLite can't alter a column, so its tools make a new table, copy the rows,
+// drop the old one and give the new one its name. The four are one change of
+// that table: a CreateStmt under the old name, marked rebuilt, in the place
+// of the last, and the rest left out
+function rebuiltTables(statements) {
+  const out = [...statements];
+  for (const [r, s] of statements.entries()) {
+    if (s.node !== "RenameStmt" || s.stmt.renameType !== "OBJECT_TABLE") continue;
+    const from = relOf(s.stmt), to = s.stmt.newname;
+    const made = statements.findIndex((x, i) => i < r && x.node === "CreateStmt" && relOf(x.stmt) === from);
+    const gone = statements.findIndex((x, i) => i < r && i > made && x.node === "DropStmt" && droppedHere(x.stmt, "OBJECT_TABLE", to) && x.stmt.objects.length === 1);
+    if (made < 0 || gone < 0) continue;
+    const create = statements[made];
+    out[r] = { ...create, rebuilt: true, stmt: { ...create.stmt, relation: { ...create.stmt.relation, relname: to } } };
+    out[made] = out[gone] = null;
+    for (let i = made; i < r; i++) if (out[i]?.node === "InsertStmt" && relOf(out[i].stmt) === from) out[i] = null;
+  }
+  // Rows moved in many steps are said once: the same words, with no values
+  const told = new Set();
+  return out.filter((l) => {
+    if (!l || l.kind !== "sql" || l.before !== null || l.after !== null || !/: rows (?:added|changed|deleted)$/.test(l.name)) return !!l;
+    const key = `${l.file}\n${l.name}`, first = !told.has(key);
+    told.add(key);
+    return first;
+  });
+}
+
 const functionAt = (history, end, name) => lookBack(history, end, (item) => {
   const { node, stmt: st } = item.s;
   if (node === "DropStmt" && droppedHere(st, "OBJECT_FUNCTION", name)) return true;
@@ -114,11 +186,28 @@ const tableAt = (history, end, table) => lookBack(history, end, (item) => {
   return item.s.node === "CreateStmt" && relOf(item.s.stmt) === table ? { item } : undefined;
 });
 
+const both = (words) => [...new Set(words)].join(", ").replace(/, ([^,]*)$/, " and $1");
+const quoted = (names) => both(names.map((name) => `“${name}”`));
+const PRIVILEGES = { select: "read", insert: "add", update: "change", delete: "delete", execute: "run it" };
+// "Users: runs handle_new_user when a row is added"
+const EVENTS = [[4, "added"], [16, "changed"], [8, "deleted"]];
+function triggerWords(st) {
+  const when = EVENTS.filter(([bit]) => st.events & bit).map(([, word]) => word);
+  return `${tableName(relOf(st))}: runs ${last(st.funcname)}${when.length ? ` when a row is ${when.join(" or ")}` : ""}`;
+}
+// select cron.schedule('name', '0 9 * * *', …), pg_cron's own call
+function scheduled(st) {
+  const call = st.targetList?.length === 1 ? st.targetList[0].ResTarget?.val?.FuncCall : null;
+  if (!call || svals(call.funcname).join(".") !== "cron.schedule") return null;
+  const [name, when] = (call.args ?? []).map((arg) => valueOf(constOf(arg)));
+  return call.args.length === 3 && typeof name === "string" && typeof when === "string" ? { name, when: cronWords(when) } : null;
+}
+
 // added: [{ file, statements } or { file, unread: { line, text } }], the
 // change's new statements in file order. older: [{ file, statements }], the
 // migrations of the version before it, in file order
 export function sqlLines({ added, older }) {
-  const history = older.flatMap(({ file, statements = [] }) => statements.map((s) => ({ file, s, tool: toolOf(file) })));
+  const history = older.flatMap(({ file, statements = [] }) => rebuiltTables(statements).map((s) => ({ file, s, tool: toolOf(file) })));
   const out = [], drops = [];
 
   function line(item, name, { before = null, after = null, was = null, plain = true, on = null } = {}) {
@@ -126,7 +215,7 @@ export function sqlLines({ added, older }) {
       kind: "sql", file: item.file, name, before, after,
       code: { ...(was ? { before: codeOf(was) } : {}), after: codeOf(item) },
       ...(plain === false ? { plain } : {}),
-      ...(on && isSupabase(item.file) ? { on } : {}),
+      ...(on ? { on } : {}),
     };
   }
   const notRead = (item) => ({ kind: "sql-unread", file: item.file, name: NOT_READ, code: { after: codeOf(item) } });
@@ -135,8 +224,9 @@ export function sqlLines({ added, older }) {
   function policyLine(item, table, was, now, wasItem) {
     const T = tableName(table), on = `table:${table}`;
     const [b, a] = [was && policyWords(was), now && policyWords(now)];
-    const what = (a ?? b)?.what;
-    const unsure = (verb = `${what} changed`) => line(item, `${T}: ${verb}`, { was: wasItem, plain: false, on });
+    const what = (a ?? b)?.what, named = (now ?? was)?.policy_name;
+    // One made or taken away whole is told by the name it was given
+    const unsure = (verb = was && now ? `${what} changed` : now ? `new rule for ${what}, “${named}”` : `rule for ${what} removed, “${named}”`) => line(item, `${T}: ${verb}`, { was: wasItem, plain: false, on });
     if (!what) return unsure("access rule changed");
     if (b && a) {
       if (b.what !== a.what) return unsure("access rule changed");
@@ -159,6 +249,25 @@ export function sqlLines({ added, older }) {
     }
     const verb = was && now ? "check changed" : now ? `new check “${name}”` : `check “${name}” removed`;
     return line(item, `${T}: ${verb}`, { was: wasItem, plain: false, on });
+  }
+  // Two kinds said alike (text and varchar) open on the SQL instead
+  function kindLine(item, table, column, was, now, wasItem = null) {
+    const name = `${tableName(table)}: “${column}”, kind of value`, on = `table:${table}`, [b, a] = [was && kindWords(was), now && kindWords(now)];
+    return a && a !== b ? line(item, name, { before: b, after: a, was: wasItem, on }) : line(item, `${name}: changed`, { was: wasItem, plain: false, on });
+  }
+  // A table's columns before and after, where one statement gives them all
+  function columnLines(item, table, was, now) {
+    const T = tableName(table), on = `table:${table}`, before = out.length;
+    for (const [name, { required, type }] of now) {
+      const old = was.get(name);
+      if (!old) out.push(line(item, `${T}: new column “${name}”`, { on }));
+      else {
+        if (old.required !== required) out.push(line(item, `${T}: “${name}”`, { before: old.required ? "required" : "optional", after: required ? "required" : "optional", on }));
+        if (old.type !== type && old.type && type) out.push(kindLine(item, table, name, old.type, type));
+      }
+    }
+    for (const name of was.keys()) if (!now.has(name)) out.push(line(item, `${T}: column “${name}” removed`, { on }));
+    if (out.length === before) out.push(line(item, `${T}: changed`, { was: tableAt(history, history.length, table)?.item, plain: false, on }));
   }
   // A drop waits in its place for a statement later in the change that
   // makes the same thing again: then the two are one line, there
@@ -192,7 +301,7 @@ export function sqlLines({ added, older }) {
         for (const c of unread ? [] : cmdsOf(st)) {
           const column = c.name ?? c.def?.ColumnDef?.colname;
           if (c.subtype === "AT_EnableRowSecurity" || c.subtype === "AT_DisableRowSecurity") out.push(line(item, `${T(table)}: access rules turned ${c.subtype === "AT_EnableRowSecurity" ? "on" : "off"}`, { on }));
-          else if (c.subtype === "AT_AddColumn") out.push(line(item, `${T(table)}: new column “${column}”`, { on }));
+          else if (c.subtype === "AT_AddColumn") out.push(line(item, `${T(table)}: new column “${column}”${mustFill(c.def?.ColumnDef) ? ", required" : ""}`, { on }));
           else if (c.subtype === "AT_DropColumn") out.push(line(item, `${T(table)}: column “${column}” removed`, { was: columnAt(history, at, table, column)?.item, on }));
           else if (c.subtype === "AT_SetNotNull" || c.subtype === "AT_DropNotNull") {
             const required = c.subtype === "AT_SetNotNull";
@@ -206,14 +315,29 @@ export function sqlLines({ added, older }) {
             const def = constraintAt(history, at, table, c.name);
             if (def && !def.check) { unread = true; continue; }
             dropped({ kind: "check", table, name: c.name, check: def?.check ?? null, limit: def?.check ? checkLimit(def.check) : null, wasItem: def?.item ?? null, item, known: !!def });
-          } else unread = true;
+          } else if (c.subtype === "AT_AddConstraint" && c.def?.Constraint?.contype === "CONSTR_UNIQUE") {
+            const keys = svals(c.def.Constraint.keys);
+            if (keys.length) out.push(line(item, `${T(table)}: ${quoted(keys)}: no two rows the same`, { on }));
+            else unread = true;
+          } else if (c.subtype === "AT_AddConstraint" && c.def?.Constraint?.contype === "CONSTR_FOREIGN") {
+            const def = c.def.Constraint;
+            out.push(line(item, `${T(table)}: ${quoted(svals(def.fk_attrs))} must be in ${T(def.pktable.relname)}`, { on }));
+          } else if (c.subtype === "AT_ColumnDefault") out.push(line(item, `${T(table)}: “${column}”, value when left empty: changed`, { was: columnAt(history, at, table, column)?.item, plain: false, on }));
+          else if (c.subtype === "AT_AlterColumnType") {
+            out.push(kindLine(item, table, column, columnsAt(history, at, table)?.get(column)?.type ?? null, typeOf(c.def?.ColumnDef), columnAt(history, at, table, column)?.item));
+          } else if (c.subtype !== "AT_ValidateConstraint" && c.subtype !== "AT_ChangeOwner") unread = true;
         }
         if (unread) out.push(notRead(item));
         return;
       }
       case "CreateStmt": {
-        const table = relOf(st);
-        if (!tableAt(history, at, table)) out.push(line(item, `${T(table)}: new table`, { on: `table:${table}` }));
+        const table = relOf(st), was = tableAt(history, at, table);
+        if (!was) out.push(line(item, `${T(table)}: new table`, { on: `table:${table}` }));
+        // Made again in the place of the old one, or edited where it stands
+        else if (item.s.rebuilt || was.item.file === item.file) {
+          const columns = columnsAt(history, at, table);
+          if (columns) columnLines(item, table, columns, columnsOf(st));
+        }
         return;
       }
       case "DropStmt": {
@@ -234,7 +358,67 @@ export function sqlLines({ added, older }) {
           for (const parts of named) out.push(line(item, `${T(parts.at(-1))}: table removed`, { was: tableAt(history, at, parts.at(-1))?.item, on: `table:${parts.at(-1)}` }));
           return;
         }
+        if (st.removeType === "OBJECT_TRIGGER") {
+          for (const parts of named) {
+            const [table, name] = parts.slice(-2);
+            dropped({ kind: "trigger", table, name, def: triggerAt(history, at, table, name), item });
+          }
+          return;
+        }
+        if (st.removeType === "OBJECT_VIEW") {
+          for (const parts of named) dropped({ kind: "view", name: parts.at(-1), def: viewAt(history, at, parts.at(-1)), item });
+          return;
+        }
         out.push(notRead(item));
+        return;
+      }
+      case "CreateTrigStmt": {
+        const table = relOf(st), drop = takeDrop("trigger", (d) => d.table === table && d.name === st.trigname), was = drop?.def ?? triggerAt(history, at, table, st.trigname);
+        if (was && squash(was.item.s.text) === squash(item.s.text)) return;
+        out.push(line(item, triggerWords(st), { was: was?.item, ...(was ? { plain: false } : {}), on: `table:${table}` }));
+        return;
+      }
+      case "ViewStmt": {
+        const name = st.view.relname, was = takeDrop("view", (d) => d.name === name)?.def ?? viewAt(history, at, name);
+        if (was && squash(was.item.s.text) === squash(item.s.text)) return;
+        out.push(line(item, `View ${name}: ${was ? "changed" : "new"}`, { was: was?.item, plain: false, on: `table:${name}` }));
+        return;
+      }
+      case "RenameStmt": {
+        const table = relOf(st), on = `table:${table}`;
+        if (st.renameType === "OBJECT_TABLE") out.push(line(item, `${T(table)}: table renamed “${st.newname}”`, { on: `table:${st.newname}` }));
+        else if (st.renameType === "OBJECT_COLUMN") out.push(line(item, `${T(table)}: column “${st.subname}” renamed “${st.newname}”`, { on }));
+        else out.push(notRead(item));
+        return;
+      }
+      case "GrantStmt": {
+        const who = (st.grantees ?? []).map((g) => roleWords(g.RoleSpec)), verbs = (st.privileges ?? []).map((p) => PRIVILEGES[p.AccessPriv?.priv_name]);
+        const kind = { OBJECT_TABLE: "table", OBJECT_FUNCTION: "function" }[st.objtype];
+        const objects = (st.objects ?? []).map((o) => o.RangeVar?.relname ?? last(o.ObjectWithArgs?.objname));
+        if (!kind || st.targtype !== "ACL_TARGET_OBJECT" || !who.length || !who.every(Boolean) || !verbs.every(Boolean) || !objects.length || !objects.every(Boolean)) { out.push(notRead(item)); return; }
+        const may = kind === "function" ? "run it" : verbs.length ? both(verbs) : "do everything";
+        for (const name of objects) out.push(line(item, `${kind === "function" ? `Function ${name}` : T(name)}: permission to ${may} ${st.is_grant ? "given to" : "taken from"} ${both(who)}`, { on: `${kind}:${name}` }));
+        return;
+      }
+      case "CreateEnumStmt": {
+        out.push(line(item, `${T(last(st.typeName))}, allowed values`, { after: svals(st.vals).join(", ") }));
+        return;
+      }
+      case "UpdateStmt":
+      case "DeleteStmt": {
+        const table = relOf(st);
+        out.push(line(item, `${T(table)}: rows ${node === "UpdateStmt" ? "changed" : "deleted"}`, { on: `table:${table}` }));
+        return;
+      }
+      case "SelectStmt": {
+        const job = scheduled(st), runs = st.targetList?.length === 1 && !st.fromClause ? last(st.targetList[0].ResTarget?.val?.FuncCall?.funcname) : null;
+        out.push(job ? line(item, `Scheduled job “${job.name}”`, { after: job.when }) : runs ? line(item, `Runs ${runs} once`) : notRead(item));
+        return;
+      }
+      case "AlterPublicationStmt": {
+        const tables = (st.pubobjects ?? []).map((o) => o.PublicationObjSpec?.pubtable?.relation?.relname);
+        if (st.pubname !== "supabase_realtime" || !tables.length || !tables.every(Boolean) || !["AP_AddObjects", "AP_DropObjects"].includes(st.action)) { out.push(notRead(item)); return; }
+        for (const table of tables) out.push(line(item, `${T(table)}: live updates turned ${st.action === "AP_AddObjects" ? "on" : "off"}`, { on: `table:${table}` }));
         return;
       }
       case "CreateFunctionStmt": {
@@ -250,7 +434,8 @@ export function sqlLines({ added, older }) {
       }
       case "InsertStmt": {
         const rows = st.selectStmt?.SelectStmt?.valuesLists;
-        if (st.relation?.schemaname !== "storage" || st.relation.relname !== "buckets" || !rows?.length) { out.push(notRead(item)); return; }
+        if (st.relation?.schemaname !== "storage" || st.relation.relname !== "buckets") { out.push(line(item, `${T(relOf(st))}: rows added`, { on: `table:${relOf(st)}` })); return; }
+        if (!rows?.length) { out.push(notRead(item)); return; }
         const cols = (st.cols ?? []).map((c) => c.ResTarget?.name);
         const said = rows.map((row) => {
           const values = Object.fromEntries((row.List?.items ?? []).map((v, i) => [cols[i], valueOf(constOf(v))]));
@@ -269,7 +454,7 @@ export function sqlLines({ added, older }) {
 
   for (const entry of added) {
     if (entry.unread) { out.push({ kind: "sql-unread", file: entry.file, name: NOT_READ, code: { after: { file: entry.file, ...entry.unread } } }); continue; }
-    for (const s of entry.statements ?? []) {
+    for (const s of rebuiltTables(entry.statements ?? [])) {
       const item = { file: entry.file, s, tool: toolOf(entry.file) };
       history.tool = item.tool;
       say(item, history.length);
@@ -281,7 +466,16 @@ export function sqlLines({ added, older }) {
     if (d.used) continue;
     if (d.kind === "policy") out[d.slot] = d.def ? policyLine(d.item, d.table, d.def.st, null, d.def.item) : line(d.item, `${tableName(d.table)}: access rule “${d.name}” removed`, { on: `table:${d.table}` });
     else if (d.kind === "check") out[d.slot] = d.known ? checkLine(d.item, d.table, d.check, null, d.wasItem, d.name) : line(d.item, `${tableName(d.table)}: constraint “${d.name}” removed`, { on: `table:${d.table}` });
+    else if (d.kind === "trigger") { if (d.def) out[d.slot] = line(d.item, `${tableName(d.table)}: automatic step “${d.name}” removed`, { was: d.def.item, on: `table:${d.table}` }); }
+    else if (d.kind === "view") out[d.slot] = line(d.item, `View ${d.name}: removed`, { was: d.def?.item, on: `table:${d.name}` });
     else out[d.slot] = line(d.item, `Function ${d.name}: removed`, { was: d.def?.item, plain: false, on: `function:${d.name}` });
   }
-  return out.filter(Boolean);
+  // Rows moved in many steps are said once: the same words, with no values
+  const told = new Set();
+  return out.filter((l) => {
+    if (!l || l.kind !== "sql" || l.before !== null || l.after !== null || !/: rows (?:added|changed|deleted)$/.test(l.name)) return !!l;
+    const key = `${l.file}\n${l.name}`, first = !told.has(key);
+    told.add(key);
+    return first;
+  });
 }

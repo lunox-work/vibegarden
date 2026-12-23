@@ -6,6 +6,8 @@ Since then (12 December 2026): Details lost its tabs ([the stash](../../stash/RE
 
 Since then (17 December 2026): the Details panel was removed; what changed on a page is its [History](2026-12-16-page-history-design.md).
 
+Since then (23 December 2026, [every backend change says something](2026-12-23-backend-changes-design.md)): a page's calls are followed by name through the app's own shared code (`src/code-reach.mjs`), so one that asks `lib/api.ts` is tied to the address it asks for; each route of a one-file server is a part of its own there.
+
 ## Problem
 
 An agent changes an API route, an edge function or a table, and the page that uses it looks untouched: its own files didn't change, so its **Last change** says nothing. The vibecoder only learns of the change when a test breaks. Backend changes need showing, in the same words and marks as a page's own change, without a second tree to learn.
