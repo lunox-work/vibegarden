@@ -482,8 +482,9 @@ async function labInit(config) {
   const check = (ok, text, why = "") => { results.push(ok); console.log(`${ok ? "✓" : "✗"} ${text}${ok || !why ? "" : `: ${why}`}`); };
   check(!/"vibegarden":/.test(read("package.json")), "package.json is left alone for a linked copy");
   check(/from\s+["']vibegarden\/vite["']/.test(read("vite.config.ts")), "vite.config.ts has the plugin");
-  // The agent note and the Claude Code hooks are set aside (stash/README.md): init writes neither
-  check(!read("AGENTS.md").includes("<!-- vibegarden:start -->") && !/vibegarden/.test(read(".claude/settings.json")), "AGENTS.md and .claude/settings.json are left alone");
+  // The agent note is set aside (stash/README.md): init doesn't write it
+  check(!read("AGENTS.md").includes("<!-- vibegarden:start -->"), "AGENTS.md is left alone");
+  check(/bin\/hook\.mjs\\" turn-end/.test(read(".claude/settings.json")), ".claude/settings.json has the Claude Code hook");
   const npx = spawnSync("npx", ["--no-install", "vibegarden", "--help"], { cwd: APP, env, encoding: "utf8" });
   check(npx.status === 0 && /Vibegarden/.test(npx.stdout), "npx vibegarden runs this checkout", (npx.stderr || "").trim().split("\n").at(-1));
 

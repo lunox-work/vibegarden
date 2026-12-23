@@ -118,7 +118,9 @@ export async function pageFiles(ctx, routes, prefix = "") {
   const strip = (f) => (prefix && f.startsWith(prefix) ? f.slice(prefix.length) : f);
   const reach = new Map(), reachedBy = new Map();
   for (const route of routes) {
-    const own = (route.files ?? []).map(strip).filter(has);
+    const named = (route.files ?? []).map(strip).filter(has);
+    // SvelteKit's code for a page stands beside it: its load and its actions
+    const own = [...new Set(named.flatMap((f) => [f, ...(f.endsWith("+page.svelte") ? ["+page.server.ts", "+page.ts", "+page.server.js", "+page.js"].map((name) => f.replace(/\+page\.svelte$/, name)).filter(has) : [])]))];
     // Its layouts show round it, so what they reach is on the page too
     const round = (route.layouts ?? []).map(strip).filter(has);
     const seen = new Set([...own, ...round]), queue = [...seen];
@@ -148,22 +150,18 @@ const EVERY_PAGE_LAYOUT = /^(?:app\.vue|layouts\/[^/]+\.vue)$/;
 // Style config every page shows
 const STYLE_CONFIG = /^(?:tailwind|postcss)\.config\.[cm]?[jt]s$/;
 
-// The code each page shows but doesn't own, for its pictures alone: what
-// it reaches that another page reaches too (a card on two pages); the
-// app's frame, the files that import a page's own file (App.tsx, main.tsx)
-// and the module scripts a Vite app's index.html loads,
-// with what they import that no page reaches (a layout, its header, the
-// global CSS); its layouts by name with what they import that no page
-// reaches; and the style config. Never a backend part's file (that is
-// the code behind). owned: pageFiles' map; parts: backendParts'.
-// Route path → [files], app-relative
-export async function sharedFiles(ctx, owned, parts = []) {
+// The app's frame. above: the files that import a page's own file, at any
+// depth (App.tsx, main.tsx), and the module scripts a Vite app's index.html
+// loads. round: what they import that no page reaches (a header mounted
+// round the router, the global CSS). Neither holds a page's own file or a
+// backend part's
+export async function frameFiles(ctx, owned, parts = []) {
   const { importsOf } = importsReader(ctx);
   const reach = owned.reach ?? new Map();
   const ownedFiles = new Set([...owned.values()].flat()), partFiles = new Set(parts.flatMap((p) => p.files ?? []));
   const pageOwn = new Set([...reach.values()].flatMap((r) => r.own));
   const reached = owned.reached ?? new Set();
-  const sources = ctx.files.filter((f) => isSource(f) || COMPONENT.test(f));
+  const sources = [...ctx.files].filter((f) => isSource(f) || COMPONENT.test(f));
   // Who imports each file
   const importers = new Map();
   for (const file of sources) for (const target of await importsOf(file)) {
@@ -177,11 +175,11 @@ export async function sharedFiles(ctx, owned, parts = []) {
     return seen;
   };
   const notPages = (files) => [...files].filter((f) => !ownedFiles.has(f) && !partFiles.has(f) && !reached.has(f));
-  // The app's frame: every file that imports a page's own file, at any depth
-  const above = new Set(), queue = [...pageOwn];
-  while (queue.length) for (const from of importers.get(queue.shift()) ?? []) if (!above.has(from) && !pageOwn.has(from)) { above.add(from); queue.push(from); }
-  const frame = new Set([...[...above].filter((f) => !ownedFiles.has(f) && !partFiles.has(f)), ...notPages(await below(above))]);
-  for (const f of ctx.files) if (STYLE_CONFIG.test(f)) frame.add(f);
+  // Every file that imports a page's own file, at any depth
+  const importing = new Set(), queue = [...pageOwn];
+  while (queue.length) for (const from of importers.get(queue.shift()) ?? []) if (!importing.has(from) && !pageOwn.has(from)) { importing.add(from); queue.push(from); }
+  const above = new Set([...importing].filter((f) => !ownedFiles.has(f) && !partFiles.has(f)));
+  const round = new Set(notPages(await below(importing)).filter((f) => !above.has(f)));
   // A Vite app's entry: the module scripts its index.html loads run on
   // every page, whether or not they import a page (a router by hand)
   const page = [...ctx.files].filter((f) => /(?:^|\/)index\.html$/.test(f)).sort((a, b) => a.length - b.length)[0];
@@ -189,14 +187,35 @@ export async function sharedFiles(ctx, owned, parts = []) {
     const base = page.slice(0, page.lastIndexOf("/") + 1);
     const html = await Promise.resolve(ctx.read(page)).catch(() => "") ?? "";
     const entries = [...html.matchAll(/<script\b[^>]*\btype=["']module["'][^>]*\bsrc=["']\/?([^"'?#]+)["']/gi)].map((m) => base + m[1]).filter((f) => ctx.files.has?.(f) ?? [...ctx.files].includes(f));
-    for (const f of [...entries.filter((f) => !ownedFiles.has(f)), ...notPages(await below(entries))]) frame.add(f);
+    for (const f of entries) if (!ownedFiles.has(f)) { above.add(f); round.delete(f); }
+    for (const f of notPages(await below(entries))) if (!above.has(f)) round.add(f);
   }
-  // Each layout, over the pages whose own files are below its folder
+  return { above, round, below, notPages, ownedFiles, partFiles };
+}
+
+// The layouts the framework goes by, each over the pages whose own files are
+// below its folder
+export function layoutsIn(ctx) {
+  return [...ctx.files].filter((file) => LAYOUT.test(file) || EVERY_PAGE_LAYOUT.test(file))
+    .map((file) => ({ file, folder: EVERY_PAGE_LAYOUT.test(file) ? "" : file.slice(0, file.lastIndexOf("/") + 1) }));
+}
+
+// The code each page shows but doesn't own, for its pictures alone: what
+// it reaches that another page reaches too (a card on two pages); the
+// app's frame, the files that import a page's own file (App.tsx, main.tsx)
+// and the module scripts a Vite app's index.html loads,
+// with what they import that no page reaches (a layout, its header, the
+// global CSS); its layouts by name with what they import that no page
+// reaches; and the style config. Never a backend part's file (that is
+// the code behind). owned: pageFiles' map; parts: backendParts'.
+// Route path → [files], app-relative
+export async function sharedFiles(ctx, owned, parts = []) {
+  const reach = owned.reach ?? new Map();
+  const { above, round, below, notPages, ownedFiles, partFiles } = await frameFiles(ctx, owned, parts);
+  const frame = new Set([...above, ...round]);
+  for (const f of ctx.files) if (STYLE_CONFIG.test(f)) frame.add(f);
   const layouts = [];
-  for (const file of ctx.files) if ((LAYOUT.test(file) || EVERY_PAGE_LAYOUT.test(file)) && !ownedFiles.has(file) && !partFiles.has(file)) {
-    const folder = EVERY_PAGE_LAYOUT.test(file) ? "" : file.slice(0, file.lastIndexOf("/") + 1);
-    layouts.push({ folder, files: [file, ...notPages(await below([file]))] });
-  }
+  for (const { file, folder } of layoutsIn(ctx)) if (!ownedFiles.has(file) && !partFiles.has(file)) layouts.push({ folder, files: [file, ...notPages(await below([file]))] });
   const shared = new Map();
   for (const [path, files] of owned) {
     const { own = [], seen = new Set() } = reach.get(path) ?? {};

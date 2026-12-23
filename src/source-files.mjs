@@ -1,6 +1,6 @@
 // What counts as the app's own code: the files the scan reads for pages and
-// journeys, and the files whose edits the Claude Code hook holds to
-// recording. node: free and dependency free, so the hook starts fast
+// journeys, and that the Claude Code hook notes before a turn
+// (src/turn-start.mjs). Dependency free, so the hook starts fast
 // A script file: .js, .ts, .jsx, .tsx and their module forms
 export const SOURCE = /\.[cm]?[jt]sx?$/;
 // Test sources hold example paths, not screens, so they are not read

@@ -4,6 +4,10 @@ What changed in each release of the [`vibegarden`](https://www.npmjs.com/package
 
 ## Unreleased
 
+- In Claude Code, a turn that changed a page, or something behind one, ends with a line that says so and links to it on the tree. `vibegarden init` adds the hook for it to `.claude/settings.json` (run it again in an app already set up), and `--no-hook` takes it out. It asks no model, says nothing to the agent and never stops an edit or a turn.
+- A prompt sent while the garden is open is compared once its edits are in. Before, most were left at "No visible changes".
+- Changes names the pages of an app in a folder of its repository, and puts a layout, a header round the router and the global styles on the pages they are on.
+- `init` sets up a `next.config` with something spread into it, so the garden opens in a Next.js app whose middleware sends a strict Content-Security-Policy.
 - A past day clicked while the garden was already fetching it ahead now gets its pictures first, like any other day picked.
 - A migration with nothing to do (`SELECT 1`) no longer says a statement was not read.
 - A change to the code behind the pages is always in Changes: an API route, a server action, the check before pages open, an edge function, a scheduled job, a redirect or a new setting has a line of its own with its code before and after, on the pages that use it. Before, one that no page looked different for was left out.
