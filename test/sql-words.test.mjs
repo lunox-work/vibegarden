@@ -3,7 +3,7 @@
 // docs/specs/2026-12-18-sql-changes-design.md
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { checkLimit, policyWords, tableName } from "../src/sql-words.mjs";
+import { checkLimit, cronWords, policyWords, tableName } from "../src/sql-words.mjs";
 import { sqlReader } from "../src/sql-read.mjs";
 
 const reader = sqlReader();
@@ -20,6 +20,16 @@ test("what a policy lets, and to whom", async () => {
   assert.deepEqual(await policy("to authenticated using (has_role(auth.uid(), 'moderator'::app_role))"), { what: "who can read and change", value: "signed-in people: moderators" }, "no command is all");
   assert.deepEqual(await policy("for select to authenticated using (auth.uid() = owner_id or has_role(auth.uid(), 'admin'))"), { what: "who can read", value: "signed-in people: their own and admins" });
   assert.deepEqual(await policy("for update to authenticated using (auth.uid() = owner_id) with check (auth.uid() = owner_id)"), { what: "who can change", value: "signed-in people: their own" }, "the same check twice");
+  assert.deepEqual(await policy("for select to authenticated using ((select auth.uid()) = owner_id)"), { what: "who can read", value: "signed-in people: their own" }, "asked once for all rows, as Supabase advises");
+});
+
+test("when a job runs, where that is plain", () => {
+  const said = Object.fromEntries(["* * * * *", "*/15 * * * *", "*/25 * * * *", "0 * * * *", "0 */6 * * *", "0 9 * * *", "30 9,17 * * *", "0 9 * * 1", "0 9 * * 1-5", "0 0 1 * *", "0 0 1 1 *", "@daily"].map((c) => [c, cronWords(c)]));
+  assert.deepEqual(said, {
+    "* * * * *": "every minute", "*/15 * * * *": "every 15 minutes", "*/25 * * * *": "*/25 * * * *", "0 * * * *": "every hour", "0 */6 * * *": "every 6 hours",
+    "0 9 * * *": "every day at 09:00 UTC", "30 9,17 * * *": "every day at 09:30 and 17:30 UTC", "0 9 * * 1": "every Monday at 09:00 UTC", "0 9 * * 1-5": "Monday to Friday at 09:00 UTC",
+    "0 0 1 * *": "on day 1 of every month at 00:00 UTC", "0 0 1 1 *": "0 0 1 1 *", "@daily": "@daily",
+  });
 });
 
 test("nothing is guessed", async () => {
@@ -39,7 +49,9 @@ test("a check's plain limit", async () => {
   assert.deepEqual(await check("0 <= seats"), { column: "seats", name: "min", value: "0" }, "either way round");
   assert.equal(await check("seats < 50"), null, "one off from what it says");
   assert.equal(await check("seats <= 50 and seats >= 1"), null);
-  assert.equal(await check("status in ('a', 'b')"), null);
+  assert.deepEqual(await check("status in ('a', 'b')"), { column: "status", name: "allowed values", value: "a, b" });
+  assert.deepEqual(await check("status = any (array['a'::text, 'b'::text])"), { column: "status", name: "allowed values", value: "a, b" });
+  assert.equal(await check("status not in ('a', 'b')"), null);
 });
 
 test("a table's name, said", () => {

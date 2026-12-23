@@ -60,7 +60,7 @@ The garden is found by asking the place it answered last, then the local servers
 ## Never in the way
 
 - Every path ends with exit 0, and nothing is printed but the line. An error, a missing `vibegarden` or a missing `node` is silence.
-- It takes about a second (three in an app of 400 files), and gives up in silence after 12, which only a machine with far more work than cores reaches.
+- It takes about a second (3 to 8 in an app of 400 files), and gives up in silence after 12, which only a machine with far more work than cores reaches.
 - `systemMessage` is shown to the person and isn't given to the model ([hooks reference](https://code.claude.com/docs/en/hooks)). Nothing is returned that continues the turn.
 - It writes only in the garden's output folder (`turns/`), which holds the noted contents for a week, readable by the person alone. Only files the app is made of are noted, never `.env`.
 

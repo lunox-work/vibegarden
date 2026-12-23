@@ -28,7 +28,7 @@ The link opened the change on its page before and after (booking site) and at it
 
 ## Recorded turns
 
-The rest went through the same command with recorded input: `turn-start`, the edit, a transcript, `turn-end`. 50 turns, every one with exit 0 and nothing printed by `turn-start`. Expected and actual are the same but where said.
+The rest went through the same command with recorded input: `turn-start`, the edit, a transcript, `turn-end`. 50 turns, every one with exit 0 and nothing printed by `turn-start`. This is the last pass, on this work with the backend changes of pull request 127 merged. Every turn gave what was expected.
 
 | Turn | Booking site | BetterShift | fintrack |
 |---|---|---|---|
@@ -37,9 +37,9 @@ The rest went through the same command with recorded input: `turn-start`, the ed
 | A shared helper | edited price.ts, behind Home and Rooms | | |
 | CSS alone | edited every page | edited every page ¹ | edited every page ¹ |
 | Root layout | | edited every page ¹ | edited every page ¹ |
-| API route | edited /api/bookings, behind Book | edited /api/notes, behind Home | none ² |
+| API route | edited /api/bookings, behind Book | edited /api/notes, behind Home | edited /api/db-test ² |
 | Server action | | | edited Login ¹ |
-| Migration | Bookings: new column “notes” ¹ | a database migration ² | none ² |
+| Migration | Bookings: new column “notes” ¹ | Calendars: new column “motto” ² | Users: new column “motto” ² |
 | Schema file | | edited the database schema | |
 | Rule | edited Book; Name max length: 40 → 60 | | |
 | New page | added Team | added Help | added Help |
@@ -51,7 +51,7 @@ The rest went through the same command with recorded input: `turn-start`, the ed
 | Formatting, comment or types alone; docs, tests, config; edited and put back; a question; uncommitted edits from before | none | none | none |
 
 ¹ Wrong at first, and fixed: silent, or for the migration "new column “notes”: removed".
-² `src/behind.mjs` and `src/change-sql.mjs` don't know SvelteKit's `+server.ts` or a `migrations/` folder outside Supabase, Prisma and Drizzle, and don't read this Drizzle migration's statement. The backend changes built beside this one (pull request 127) do: with both merged the lines are "edited /api/db-test", "Users: new column “motto”" and "Calendars: new column “motto”".
+² Silent before pull request 127, or "a database migration" with no more said.
 
 ## What it costs
 
@@ -61,9 +61,9 @@ Processor time, which the load doesn't stretch as it does the clock:
 |---|---|---|---|---|
 | Booking site | 0.25 s | 0.25 s | 0.7 s | 1.1 to 2.1 s |
 | fintrack | 0.25 s | 0.25 s | 0.75 s | 1.2 to 1.5 s |
-| BetterShift (430 files) | 0.3 s | 0.3 s | 0.8 s | 3.7 to 5.1 s, 2 to 3.5 s by the clock |
+| BetterShift (430 files) | 0.3 s | 0.2 s | 0.5 s | 5 to 6.9 s, 2.5 to 8 s by the clock |
 
-With pull request 127 merged an edit in BetterShift takes about 2 s more, most of it reading which code each page reaches for the rules.
+About 2 s of an edit in BetterShift is reading which code each page reaches for the rules.
 
 ## Found on the way, and fixed
 
@@ -71,6 +71,11 @@ With pull request 127 merged an edit in BetterShift takes about 2 s more, most o
 - **The garden was empty in BetterShift.** Its middleware sends a Content-Security-Policy with a nonce, and `init` had left its `next.config` alone because of a spread in it, so nothing answered ahead of the middleware. `init` now reads through such a spread.
 - **Layouts, global CSS and SvelteKit's `+page.server.ts` were on no page** in Changes.
 - **With no dev server, `npx vibegarden` saves the tree and ends.** The line now names the app's own dev command where `init` set the garden up in it.
+
+## Still open
+
+- A change to a wording file alone (BetterShift's `messages/en.json`) says nothing.
+- An edit in a large app holds the end of the turn for some seconds ([known issues](../known-issues.md)).
 
 ## Not checked
 

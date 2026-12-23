@@ -82,7 +82,7 @@ export async function originOf(dir, timeoutMs = TIMEOUT_MS) {
 // A component file's script: a Svelte or Vue file's <script> blocks, an
 // Astro file's frontmatter (and its <script> blocks); a script file whole
 const COMPONENT = /\.(?:svelte|vue|astro)$/;
-function scriptOf(file, text) {
+export function scriptOf(file, text) {
   if (!text || !COMPONENT.test(file)) return text;
   const parts = [...text.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/gi)].map((m) => m[1]);
   if (file.endsWith(".astro")) { const front = /^\s*---\r?\n([\s\S]*?)\r?\n---/.exec(text)?.[1]; if (front) parts.unshift(front); }

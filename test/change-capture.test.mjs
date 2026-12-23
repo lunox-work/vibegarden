@@ -163,6 +163,14 @@ test("a page its server wrote is frozen once the app has begun in it, however sl
   assert.doesNotMatch(said, /Replay tour/);
 });
 
+test("what the app asks for as it starts is waited for, though the network had gone quiet before: a list still empty isn't frozen", async (t) => {
+  // Its code begins well after the page is in, as on a busy computer, with no
+  // request out meanwhile, and only then asks for the page's list
+  const page = `<!doctype html><html><head><title>App</title></head><body><h1>Pricing</h1><ul id="l"></ul><script>self.$_TSR={};
+(function begin() { if (performance.now() < 1800) return requestAnimationFrame(begin); document.body["__reactFiber$x"] = {}; fetch("/api/plans").then((r) => r.text()).then((text) => { document.getElementById("l").textContent = text; }); })()</script></body></html>`;
+  assert.equal(await words(t, { "/": page, "/api/plans": "Team $15" }, { "/api/plans": 1500 }), "Pricing Team $15");
+});
+
 test("a window the page opens after a moment is on every side, and what a timer turns over and over isn't", async (t) => {
   const script = `setTimeout(() => { document.getElementById("w").textContent = "First order 10% off"; }, 1500);
 let n = 1; function next() { document.getElementById("c").textContent = "slide " + n++; setTimeout(next, 1200); } next();`;

@@ -139,6 +139,14 @@ function around(node) {
   }
   return names;
 }
+// The top-level declaration a node is in, by the name src/code-reach.mjs has
+// for it: a method of an object written out is one of its own
+function unitOf(node) {
+  let at = node, member = null;
+  for (; at.parent && !ts.isSourceFile(at.parent); at = at.parent) if ((ts.isPropertyAssignment(at) || ts.isMethodDeclaration(at)) && at.parent.parent && ts.isVariableDeclaration(at.parent.parent)) member = at.name.getText();
+  const name = ts.isVariableStatement(at) ? at.declarationList.declarations[0]?.name : at.name;
+  return name && ts.isIdentifier(name) ? [name.text, ...(member ? [`${name.text}.${member}`] : [])] : null;
+}
 const inJsx = (node) => { for (let at = node.parent; at && !ts.isFunctionLike(at); at = at.parent) if (ts.isJsxExpression(at)) return true; return false; };
 const inLoop = (node) => ts.isForStatement(node.parent) && node.parent.condition === node;
 
@@ -175,7 +183,7 @@ function snippetOf({ here, node }) {
 function rulesIn(code, file) {
   const here = code.at(file), rules = [];
   if (!here) return rules;
-  const add = (node, what, name, given, said, { at = null, match = null, plain = true } = {}) => rules.push({ key: `${around(node).join(" > ")}|${what}`, name: capital(name), value: given, said, place: at ?? { here, node }, match, plain });
+  const add = (node, what, name, given, said, { at = null, match = null, plain = true } = {}) => rules.push({ key: `${around(node).join(" > ")}|${what}`, name: capital(name), value: given, said, place: at ?? { here, node }, match, plain, within: unitOf(node) });
 
   // file.size > MAX_UPLOAD
   function comparison(node) {
@@ -354,6 +362,8 @@ export function rulesReader(before, after) {
       one.code = { before: snippetOf(old.place), after: snippetOf(rule.place) };
       if (old.match || rule.match) one.match = { before: old.match, after: rule.match };
       if (!old.plain || !rule.plain) one.plain = false;
+      // Where it is, for the pages that use that part of the file; no part of what is said
+      Object.defineProperty(one, "within", { value: rule.within, enumerable: false });
       changed.push(one);
     }
     return changed;

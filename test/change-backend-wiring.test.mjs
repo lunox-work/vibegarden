@@ -1,0 +1,82 @@
+// The lines on the code behind an app, from commits in a real repository to
+// the pages each is on. docs/specs/2026-12-23-backend-changes-design.md
+import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { test } from "node:test";
+import { promisify } from "node:util";
+import { createRules } from "../src/change-code.mjs";
+import { scanRepository } from "../src/scan.mjs";
+
+const exec = promisify(execFile);
+const FILES = {
+  "package.json": JSON.stringify({ name: "app", dependencies: { next: "^16.0.0", react: "^19.0.0", "drizzle-orm": "^0.40.0" } }),
+  "app/layout.tsx": "export default function Layout({ children }) { return <html><body>{children}</body></html>; }\n",
+  "app/page.tsx": "export default function Home() { return <h1>Home</h1>; }\n",
+  "app/pricing/page.tsx": `"use client";\nimport { api } from "@/lib/api";\nexport default function Pricing() { api.getPlans(); return <h1>Pricing</h1>; }\n`,
+  "app/settings/page.tsx": `"use client";\nimport { api } from "@/lib/api";\nexport default function Settings() { api.getProfile(); return <h1>Settings</h1>; }\n`,
+  "app/projects/page.tsx": `import { listProjects } from "@/lib/projects";\nexport default async function Projects() { const all = await listProjects(); return <h1>{all.length}</h1>; }\n`,
+  "app/projects/new/page.tsx": `import { createProject } from "@/app/actions/projects";\nimport { countProjects } from "@/lib/projects";\nexport default async function New() { await countProjects(); return <form action={createProject}><input name="name" /></form>; }\n`,
+  "app/actions/projects.ts": `"use server";\nimport { db, projects } from "@/lib/db";\nexport async function createProject(form) { await db.insert(projects).values({ name: form.get("name") }); }\n`,
+  "app/api/plans/route.ts": `import { prices } from "@/lib/billing";\nexport async function GET() { return Response.json(prices()); }\n`,
+  "app/api/profile/route.ts": `export async function GET() { return Response.json({ name: "Sam" }); }\n`,
+  "lib/api.ts": `const get = (path) => fetch(\`/api\${path}\`).then((r) => r.json());\nexport const api = { getPlans: () => get("/plans"), getProfile: () => get("/profile") };\n`,
+  "lib/billing.ts": "export const prices = () => [{ name: \"Team\", price: 12 }];\n",
+  "lib/db.ts": `import { sqliteTable, text } from "drizzle-orm/sqlite-core";\nexport const projects = sqliteTable("projects", { name: text("name") });\nexport const db = open();\n`,
+  "lib/projects.ts": `import { db, projects } from "@/lib/db";\nexport async function listProjects() { return db.select().from(projects); }\nexport async function countProjects() { return db.$count(projects); }\n`,
+  "tsconfig.json": JSON.stringify({ compilerOptions: { paths: { "@/*": ["./*"] } } }),
+  "drizzle/0000_init.sql": "CREATE TABLE `projects` (`id` integer PRIMARY KEY AUTOINCREMENT NOT NULL, `name` text NOT NULL);\n",
+};
+
+test("each kind of change behind an app says a line, on the pages that use it", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "vibegarden-backend-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const git = async (...args) => (await exec("git", ["-C", root, ...args], { env: { ...process.env, GIT_CONFIG_NOSYSTEM: "1", HOME: root } })).stdout.trim();
+  await git("init", "-q", "-b", "main");
+  await git("config", "user.name", "Sam Lee");
+  await git("config", "user.email", "sam@example.com");
+  const now = { ...FILES }, made = [];
+  const commit = async (changes) => {
+    for (const [path, text] of Object.entries(changes)) { await mkdir(dirname(join(root, path)), { recursive: true }); await writeFile(join(root, path), text); now[path] = text; }
+    await git("add", "-A");
+    await git("commit", "-q", "-m", "change");
+    return { id: await git("rev-parse", "HEAD"), files: Object.keys(changes).map((path) => ({ path })) };
+  };
+  let last = await commit(FILES);
+  const change = async (path, from, to) => {
+    const text = from === null ? to : now[path].replace(from, to);
+    assert.notEqual(text, now[path], path);
+    const entry = await commit({ [path]: text });
+    made.push([entry, last.id]);
+    last = entry;
+  };
+  await change("app/api/profile/route.ts", "{ return", "{ if (!user) return new Response(null, { status: 401 }); return");
+  await change("lib/billing.ts", "price: 12", "price: 15");
+  await change("app/actions/projects.ts", "{ await", "{ if (full()) return; await");
+  await change("lib/projects.ts", "return db.$count(projects)", "return db.$count(projects, open)");
+  await change("proxy.ts", null, 'export function proxy(req) { return check(req); }\nexport const config = { matcher: ["/projects/:path*"] };\n');
+  await change("drizzle/0001_due.sql", null, "ALTER TABLE `projects` ADD `due_date` text;\n");
+  await change("app/api/webhooks/pay/route.ts", null, "export async function POST() { return new Response(null); }\n");
+  await change("lib/billing.ts", "export", "// What Team costs\nexport");
+
+  const scan = await scanRepository(root), kept = new Map();
+  const rules = createRules({ repo: root, out: root, store: { key: (...p) => JSON.stringify(p), rules: (k) => kept.get(k), setRules: async (k, list) => { kept.set(k, list); } }, scan: () => scan });
+  const said = [];
+  for (const [entry, before] of made) said.push((await rules.between(entry, [{ rev: before, key: before }, { rev: entry.id, key: entry.id }])).map((l) => `${l.name} [${l.pages.join(", ")}]`));
+  assert.deepEqual(said, [
+    // Through a client's own wrapper and base address: api.getProfile
+    ["/api/profile: changed, can now answer “sign in first” (401) [/settings]"],
+    ["Code behind /api/plans: changed [/pricing]"],
+    ["Action create project: changed [/projects/new]"],
+    // countProjects alone, not every page that imports its file
+    ["Code for the projects table: changed [/projects/new]"],
+    ["Check before pages open: new [/projects, /projects/new]"],
+    ["Projects: new column “due_date” [/projects, /projects/new]"],
+    // Nobody calls it: on no page, and still said
+    ["/api/webhooks/pay: new []"],
+    // A comment
+    [],
+  ]);
+});
