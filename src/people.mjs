@@ -31,7 +31,7 @@ const DECIDES = /\bredirect\(|<Navigate\b|\bnavigate\(|\bnotFound\(|\bforbidden\
 const NEAR = 320, MOST = 8;
 // States of a session or of a record, parts of a screen and speakers of a
 // chat: not kinds of person
-const NOT_PEOPLE = new Set(("loading authenticated unauthenticated anonymous idle error pending active inactive disabled enabled invited suspended success failed ready expired ok none guest signed-in signed-out admin-loading anon string object undefined function number boolean "
+const NOT_PEOPLE = new Set(("loading authenticated unauthenticated anonymous idle error pending active inactive disabled enabled invited suspended success failed ready expired ok none guest signed-in signed-out not-authenticated logged-out logged-in admin-loading anon string object undefined function number boolean "
   + "dialog button menu menuitem listbox option tab tabpanel tablist alert tooltip grid row cell img link navigation presentation region assistant system tool developer model "
   + "open closed draft published archived complete completed cancelled canceled approved rejected submitted new paid unpaid text image file video audio").split(" "));
 // Who runs an app rather than uses it
@@ -44,6 +44,8 @@ const FIELD_ORDER = ["persona", "userType", "accountType", "audience", "kind", "
 
 const camel = (s) => s.replace(/_(\w)/g, (_, c) => c.toUpperCase());
 export const slug = (v) => v.replace(/([a-z])([A-Z])/g, "$1-$2").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+// However it is written: signedOut and signed_out as signed-out
+const noPerson = (v) => NOT_PEOPLE.has(v.toLowerCase()) || NOT_PEOPLE.has(slug(v));
 const said = (v) => { const s = slug(v).replace(/-/g, " "); return s[0].toUpperCase() + s.slice(1); };
 const quoted = (text) => [...text.matchAll(/["']([\w-]+)["']/g)].map((x) => x[1]);
 
@@ -57,7 +59,7 @@ export async function readPeople(ctx, sources, prefix = "") {
     for (const m of text.matchAll(/\[\s*(["'][\w-]+["'](?:\s*,\s*["'][\w-]+["']){1,11}\s*,?)\s*\]\s*(?:as\s+const|\))/g)) unions.push(quoted(m[1]));
     const add = (field, value, at) => {
       const name = camel(field);
-      if (NOT_PEOPLE.has(value.toLowerCase()) || RELATIONS.has(value.toLowerCase())) return;
+      if (noPerson(value) || RELATIONS.has(value.toLowerCase())) return;
       const entry = fields.get(name) ?? fields.set(name, { name, values: new Set(), where: [], seen: new Set() }).get(name);
       entry.values.add(value);
       if (!entry.seen.has(file) && entry.where.length < 6) { entry.seen.add(file); entry.where.push({ file: prefix + file, line: lineAt(text, at), kind: "role-code" }); }
@@ -78,7 +80,7 @@ export async function readPeople(ctx, sources, prefix = "") {
   }
   return [...fields.values()].map(({ name, values, where }) => {
     const found = [...values], wider = unions.filter((u) => found.every((v) => u.includes(v)) && u.length <= MOST).sort((a, b) => a.length - b.length)[0] ?? [];
-    return { name, values: found, listed: wider.length > 0, all: [...new Set([...found, ...wider.filter((v) => !NOT_PEOPLE.has(v.toLowerCase()))])], where };
+    return { name, values: found, listed: wider.length > 0, all: [...new Set([...found, ...wider.filter((v) => !noPerson(v))])], where };
   });
 }
 
@@ -116,7 +118,7 @@ export function letsIn(text) {
   const by = new Map();
   const one = (field) => camel(field).replace(/s$/i, "").replace(/^[A-Z]/, (c) => c.toLowerCase()).replace(/type$/, "Type");
   const add = (field, value, at) => {
-    if (NOT_PEOPLE.has(value.toLowerCase()) || RELATIONS.has(value.toLowerCase())) return;
+    if (noPerson(value) || RELATIONS.has(value.toLowerCase())) return;
     const name = one(field), entry = by.get(name) ?? by.set(name, { field: name, values: [], line: lineAt(text, at) }).get(name);
     if (!entry.values.includes(value)) entry.values.push(value);
   };
