@@ -12,8 +12,9 @@ import { NO_DEV, OTHER_PACKAGES, devOf } from "./change-fit.mjs";
 import { nearestModules, nearPackages, samePackages } from "./change-packages.mjs";
 export { nearestModules };
 import { linkedArgs } from "./demo/copy.mjs";
-import { packageManager } from "./init.mjs";
+import { STARTS_WITHIN_MS, packageManager, pinnedManager, throughNpx } from "./init.mjs";
 import { keptProcess } from "./kept-process.mjs";
+import { runQuietly, wontStart } from "./optional.mjs";
 import { placeAll } from "./place-packages.mjs";
 import { LOCKFILES } from "./suite-paths.mjs";
 import { alive, exists, freePort, nodeBinary } from "./util.mjs";
@@ -286,6 +287,17 @@ function keepLive(tree) {
 // later read only their own
 const AS_PLACED = { npm_config_verify_deps_before_run: "false", pnpm_config_verify_deps_before_run: "false" };
 const asPlaced = (manager) => (manager === "pnpm" ? AS_PLACED : {});
+// The manager on PATH stopped before it began the dev script (corepack's shim
+// can't start pnpm 12): what runs the version the package.json pins, as its
+// packages are installed (starting in change-packages.mjs). null where it
+// starts after all, the app's own script having failed in the same words, or
+// where nothing is pinned
+async function pinnedStart(dir, manager, stopped, said) {
+  if (!wontStart({ code: stopped.code, tail: said })) return null;
+  const pin = await pinnedManager(dir).catch(() => null);
+  if (pin?.manager !== manager) return null;
+  return wontStart(await runQuietly(manager, ["--version"], { cwd: dir, timeoutMs: STARTS_WITHIN_MS })) ? throughNpx(pin) : null;
+}
 function devArgs(manager, framework, host, port, more) {
   const flags = ["--host", host, "--port", String(port), "--strictPort"];
   if (framework === "next") flags.splice(0, flags.length, "--hostname", host, "--port", String(port), ...more);
@@ -382,9 +394,11 @@ export async function withChangeCopy({ repo, app, out, version, signal, quiet = 
         const asked = new URL(typeof first === "string" && first.startsWith("/") && !first.startsWith("//") ? first : "/", url);
         // Its predev may need what only its maker's machine has (a server key) and
         // stop the dev server before it starts: then once more without it
-        for (const bare of pkg.scripts.predev ? [false, true] : [false]) {
+        const tries = pkg.scripts.predev ? [false, true] : [false];
+        for (let i = 0, through = null; i < tries.length; i++) {
+          const bare = tries[i], [command, ...before] = through ?? [manager];
           row.phase(bare ? "its dev server, without its predev" : "starting its dev server", "app");
-          server = keptProcess(manager, devArgs(manager, framework, host, port, more), {
+          server = keptProcess(command, [...before, ...devArgs(manager, framework, host, port, more)], {
             cwd: dir, quiet, heard: true,
             env: { ...(furnished?.env ?? terminalEnv(process.env)), BROWSER: "none", PORT: String(port), VIBEGARDEN_HISTORICAL: "1", ...asPlaced(manager), ...(bare ? { npm_config_ignore_scripts: "true", npm_config_enable_pre_post_scripts: "false" } : {}) },
           });
@@ -417,8 +431,9 @@ export async function withChangeCopy({ repo, app, out, version, signal, quiet = 
             }
           }
           if (!stopped) throw Object.assign(new Error(listening ? NEVER_BUILT : NEVER_STARTED), { why: { retry: true } });
+          await Promise.race([Promise.all(closed), delay(500, undefined, { ref: false })]);
+          if (!through && (through = await pinnedStart(dir, manager, stopped, said))) { signal.throwIfAborted(); i--; continue; }
           if (bare || !pkg.scripts.predev) {
-            await Promise.race([Promise.all(closed), delay(500, undefined, { ref: false })]);
             const line = firstError(said, [`${dir}/`, `${copy}/`, dir, copy]);
             throw Object.assign(new Error(line ? `${STOPPED} It said: “${line}”` : STOPPED), { why: { retry: true } });
           }
@@ -593,7 +608,9 @@ export function createWarmCopies({ repo, app = null, out, packages = null, lanes
     for (const release of lane.held.splice(0)) await release().catch(() => {});
   }
   // Its dev server, started and answering its first page
-  async function start(lane, signal, row, first) {
+  // through: what runs the version's own package manager, where the one on
+  // PATH won't start (pinnedStart)
+  async function start(lane, signal, row, first, through = null) {
     const manager = await packageManager(lane.dir), more = await linkedArgs(lane.dir, "vite");
     const port = await freePort();
     lane.url = new URL(`http://127.0.0.1:${port}/`);
@@ -604,21 +621,30 @@ export function createWarmCopies({ repo, app = null, out, packages = null, lanes
     const pkg = JSON.parse(await readFile(join(lane.dir, "package.json"), "utf8"));
     const own = VITE_ALONE.exec(pkg.scripts?.dev ?? "");
     const bin = own && !pkg.scripts?.predev ? await realpath(join(lane.dir, "node_modules", "vite", "bin", "vite.js")).catch(() => null) : null;
-    const [command, args] = bin
-      ? [nodeBinary(), [bin, ...own[1].split(/\s+/).filter(Boolean), "--host", "127.0.0.1", "--port", String(port), "--strictPort"]]
-      : [manager, devArgs(manager, "vite", "127.0.0.1", port, more)];
+    const [command, ...args] = bin
+      ? [nodeBinary(), bin, ...own[1].split(/\s+/).filter(Boolean), "--host", "127.0.0.1", "--port", String(port), "--strictPort"]
+      : [...(through ?? [manager]), ...devArgs(manager, "vite", "127.0.0.1", port, more)];
     lane.server = keptProcess(command, args, {
       cwd: lane.dir, quiet, heard: true, env: { ...terminalEnv(process.env), BROWSER: "none", PORT: String(port), VIBEGARDEN_HISTORICAL: "1", ...asPlaced(manager) },
     });
     // Read to its end, or the server would wait to be heard; its first error
     // is told in the Dev panel where it stops
     let said = "";
-    for (const stream of [lane.server.child.stdout, lane.server.child.stderr]) stream.setEncoding("utf8").on("data", (text) => { if (said.length < HEARD) said += text; }).on("error", () => {});
+    const closed = [lane.server.child.stdout, lane.server.child.stderr].map((stream) => new Promise((done) => {
+      stream.setEncoding("utf8").on("data", (text) => { if (said.length < HEARD) said += text; }).once("close", done).once("error", done);
+    }));
     const stopped = () => { row.note(`a warm copy stopped: ${firstError(said, [`${lane.dir}/`, `${lane.copy}/`]) ?? "no error said"}`); return NOT_WARM; };
     const asked = new URL(typeof first === "string" && first.startsWith("/") && !first.startsWith("//") ? first : "/", lane.url);
     let listening = false, until = Date.now() + openMs;
     while (Date.now() < until) {
-      if (await Promise.race([lane.server.exited, delay(100, null, { signal })])) throw stopped();
+      const ended = await Promise.race([lane.server.exited, delay(100, null, { signal })]);
+      if (ended) {
+        await Promise.race([Promise.all(closed), delay(500, undefined, { ref: false })]);
+        const pinned = bin || through ? null : await pinnedStart(lane.dir, manager, ended, said);
+        signal.throwIfAborted();
+        if (pinned) return start(lane, signal, row, first, pinned);
+        throw stopped();
+      }
       if (!listening) {
         if (!await accepts("127.0.0.1", port)) continue;
         listening = true;

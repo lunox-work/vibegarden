@@ -11,7 +11,7 @@ Since then (18 December 2026, after the re-measure): a lockfile out of step with
 
 Since then (20 December 2026): sets are also cleared past 2 GB of their own bytes, the one used longest ago first and never one in use, beside the limits on their number; a file pnpm links from its store isn't counted. The summary's last line says how much they take ("Old versions’ packages: 1.2 GB, cleared past 2 GB").
 
-Since then (20 December 2026): where the pnpm or yarn on PATH stops before it begins (corepack's shim can't start pnpm 12), the set is installed by the version its `package.json` pins, through npx, as `vibegarden init` does; where that won't start either, it fails with what was tried, never the manager's stack.
+Since then (20 December 2026): where the pnpm or yarn on PATH stops before it begins (corepack's shim can't start pnpm 12), the set is installed by the version its `package.json` pins, through npx, as `vibegarden init` does; where that won't start either, it fails with what was tried, never the manager's stack. Since 23 December 2026 the version's dev server is started the same way (`pinnedStart` in `src/change-copy.mjs`).
 
 Before and after ([only what has loaded, again](2026-12-18-loaded-again-design.md)) starts an old version of the app with the packages installed now. Where that version had others, it didn't open: “This revision uses different dependencies.” With `VIBEGARDEN_OLD_PACKAGES=1` the garden installs the ones it had.
 
