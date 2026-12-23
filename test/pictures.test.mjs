@@ -16,7 +16,7 @@ import { addView, pageIn, pageNodes } from "../src/pages.mjs";
 import { oldShape } from "./fixtures/old-shape.mjs";
 import { saveBorrowed, savedRoles } from "../src/signin.mjs";
 import { createSigninLog } from "../src/signin-report.mjs";
-import { browserDrawn } from "../src/stand-in-plan.mjs";
+import { browserDrawn, previewTakes } from "../src/stand-in-plan.mjs";
 import { ERROR_PAGE, PICTURES_FILE, PICTURES_STAGE, applyPictures, borrowAim, brokenOf, dropShots, keyless, noAnswer, pictureKey, readPictures, sketchKey, takePictures, wantedPictures, wantedSketches, withParts } from "../src/pictures.mjs";
 
 const at = (s) => new Date(Date.UTC(2026, 11, 10, 12, 0, s)).toISOString();
@@ -1495,7 +1495,7 @@ test("VIBEGARDEN_SKETCH=0: no demo login is tried, and none is offered", async (
     await writeFile(join(repo, "src/useAuth.tsx"), 'import { createContext, useContext } from "react";\nconst Ctx = createContext({ user: null });\nsupabase.auth.getSession();\nexport const useAuth = () => useContext(Ctx);\n');
     const url = await appServer(t);
     const calls = [];
-    const g = createGarden({ repo, out, appUrl: url, pictures: true, sketches, takePictures: async (opts) => { calls.push(opts.targets.filter((t) => t.sketch).length); await fakeBrowser([])(opts); }, throttleMs: 0, configRoles: [{ name: "member" }] });
+    const g = createGarden({ repo, out, appUrl: url, pictures: true, sketches, takePictures: async (opts) => { const n = opts.targets.filter((t) => t.sketch).length; calls.push(n); if (n) assert.equal(opts.apart, true); await fakeBrowser([])(opts); }, throttleMs: 0, configRoles: [{ name: "member" }] });
     t.after(() => g.close());
     await g.start();
     await settle(g);
@@ -1506,15 +1506,16 @@ test("VIBEGARDEN_SKETCH=0: no demo login is tried, and none is offered", async (
 });
 
 // A builder's preview (src/host/core.mjs)
-test("sketches: \"browser\" takes a demo login only where the app's pages are drawn in the browser alone, and never offers a copy of the app", async (t) => {
+test("sketches: \"browser\" takes a demo login where the app's pages are drawn in the browser alone, or are TanStack Start's, its server told nothing made up, and never offers a copy of the app", async (t) => {
   for (const [deps, drawn] of [[{ vite: "6" }, true], [{ vite: "6", express: "5" }, true], [{ vite: "6", "@tanstack/react-start": "1" }, false], [{ vite: "6", "@sveltejs/kit": "2" }, false], [{ next: "15" }, false], [{ react: "18" }, false]]) assert.equal(browserDrawn({ dependencies: deps }), drawn, JSON.stringify(deps));
   assert.equal(browserDrawn(null), false, "a package.json that can't be read isn't known to be");
-  for (const [deps, tried] of [[{ vite: "6" }, true], [{ vite: "6", "@tanstack/react-start": "1" }, false]]) {
+  for (const [deps, taken] of [[{ vite: "6" }, true], [{ vite: "6", "@tanstack/react-start": "1" }, true], [{ vite: "6", "@tanstack/solid-start": "1" }, true], [{ "@tanstack/react-start": "1" }, false], [{ vite: "6", "@sveltejs/kit": "2" }, false], [{ next: "15" }, false]]) assert.equal(previewTakes({ dependencies: deps }), taken, JSON.stringify(deps));
+  for (const [deps, tried] of [[{ vite: "6" }, true], [{ vite: "6", "@tanstack/react-start": "1" }, true], [{ vite: "6", "@sveltejs/kit": "2" }, false]]) {
     const { repo, out } = await fixture(t);
     await writeFile(join(repo, "package.json"), JSON.stringify({ name: "app", scripts: { dev: "vite" }, dependencies: { react: "18", "react-router-dom": "6", ...deps } }));
     await writeFile(join(repo, "src/useAuth.tsx"), 'import { createContext, useContext } from "react";\nconst Ctx = createContext({ user: null });\nsupabase.auth.getSession();\nexport const useAuth = () => useContext(Ctx);\n');
     const url = await appServer(t), calls = [];
-    const g = createGarden({ repo, out, appUrl: url, pictures: true, sketches: "browser", takePictures: async (opts) => { calls.push(opts.targets.filter((t) => t.sketch).length); await fakeBrowser([])(opts); }, throttleMs: 0, configRoles: [{ name: "member" }] });
+    const g = createGarden({ repo, out, appUrl: url, pictures: true, sketches: "browser", takePictures: async (opts) => { const n = opts.targets.filter((t) => t.sketch).length; calls.push(n); if (n) assert.equal(opts.apart, true); await fakeBrowser([])(opts); }, throttleMs: 0, configRoles: [{ name: "member" }] });
     t.after(() => g.close());
     await g.start();
     await settle(g);
@@ -1522,6 +1523,7 @@ test("sketches: \"browser\" takes a demo login only where the app's pages are dr
     assert.equal(calls.some((n) => n > 0), tried, JSON.stringify(deps));
     assert.equal(!!demo, tried, JSON.stringify(deps));
     assert.ok(!["copy", "making"].includes(demo?.state), "no private copy of the app is offered");
+    assert.equal(g.demosApart, true, "nor of a before and after's");
     assert.equal(g.demoWaysFor("member", "/pricing").length > 0, tried, `a before and after goes by the same rule: ${JSON.stringify(deps)}`);
   }
 });
@@ -2172,4 +2174,30 @@ test("a page a signed-in account was sent away from, which someone else opened, 
   assert.equal(g.nodes.find((n) => n.path === "/lonely").views.client.not, undefined, "nobody opened it: a gap, drawn pending");
   // The browser looks again: what it saw may change
   assert.ok(wantedPictures(g, new Map(), { roles: ["client"] }).some((w) => w.path === "/jobs"));
+});
+
+test("in a real browser: a GraphQL address the settings say only reads takes its questions and none of its saves", { timeout: 90000 }, async (t) => {
+  const { guardWrites } = await import(process.env.VIBEGARDEN_TEST_GUARD ?? "../src/guard.mjs"), { launchBrowser } = await import("../src/browser.mjs");
+  const heard = [];
+  const server = createServer((req, res) => { let body = ""; req.on("data", (c) => (body += c)); req.on("end", () => { if (req.method === "POST") heard.push(/name="file"/.test(body) ? "upload" : /mutation/.test(body) ? "save" : "question"); res.writeHead(200, { "content-type": req.method === "POST" ? "application/json" : "text/html" }); res.end(req.method === "POST" ? "{}" : "<!doctype html><title>t</title>"); }); });
+  await new Promise((done) => server.listen(0, "127.0.0.1", done));
+  t.after(() => server.close());
+  const browser = await launchBrowser({ installs: false });
+  t.after(() => browser.close());
+  const context = await browser.newContext(), blocked = [];
+  await guardWrites(context, { reads: ["POST /graphql"] }, { blocked });
+  const page = await context.newPage();
+  await page.goto(`http://127.0.0.1:${server.address().port}/`);
+  await page.evaluate(async () => {
+    const send = (body, headers = { "content-type": "application/json" }) => fetch("/graphql", { method: "POST", body, headers }).then(() => {}, () => {});
+    await send(JSON.stringify({ query: "query Notes { notes { id } }" }));
+    await send(JSON.stringify({ query: "mutation Seen { markSeen { id } }" }));
+    await send(JSON.stringify([{ query: "{ me { id } }" }, { query: "mutation { visit }" }]));
+    const form = new FormData();
+    form.append("operations", JSON.stringify({ query: "mutation ($f: Upload!) { put(file: $f) }" }));
+    form.append("file", new Blob(["x"]), "x.txt");
+    await send(form, {});
+  });
+  assert.deepEqual(heard, ["question"]);
+  assert.deepEqual(blocked.map((b) => `${b.method} ${b.path}`), ["POST /graphql", "POST /graphql", "POST /graphql"]);
 });

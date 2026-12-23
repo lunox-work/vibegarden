@@ -1,18 +1,19 @@
 // The app's own icon, for the tag on the trunk (src/viewer/app-tag.js):
 // the favicon its code serves, read from the app's folder and carried on the
 // graph, so a saved garden shows it too. Read from the code only, never
-// fetched: what index.html (or SvelteKit's src/app.html) links, then what
-// Next.js serves by name or its root layout's metadata names, then the files
-// the usual public folders serve by name. Of what is linked, a drawing
-// first, then the largest picture. A small one travels inside the graph as a
-// data address; one over INLINE_BYTES is copied beside the pages' pictures,
-// so no snapshot carries it, and is taken only when no small one stands
-// beside it. One over MAX_BYTES, or outside the app's folder, is passed
-// over. None found, the tag shows a tree.
+// fetched: what index.html (or SvelteKit's src/app.html) links, or a
+// TanStack app's root route, then what Next.js serves by name or its root
+// layout's metadata names, then the files the usual public folders serve by
+// name. Of what is linked in a page, a drawing first, then the largest
+// picture. A small one travels inside the graph as a data address; one over
+// INLINE_BYTES is copied beside the pages' pictures, so no snapshot carries
+// it, and is taken only when no small one stands beside it. One over
+// MAX_BYTES, or outside the app's folder, is passed over. None found, the tag
+// shows a tree.
 import { createHash } from "node:crypto";
 import { mkdir, readFile, readdir, stat, unlink } from "node:fs/promises";
 import { dirname, extname, join, resolve, sep } from "node:path";
-import { nextMetadata, readPages, tagsOf, uncommented } from "./app-head.mjs";
+import { nextMetadata, readPages, rootRouteHead, tagsOf, uncommented } from "./app-head.mjs";
 import { writeWhole } from "./util.mjs";
 
 const INLINE_BYTES = 40 * 1024, MAX_BYTES = 2 * 1024 * 1024;
@@ -109,7 +110,10 @@ async function findIcon(root, out) {
     const got = await firstOf(filesOf(linkedIcons(html), page));
     if (got) return got;
   }
-  return await firstOf(NEXT_ICONS)
+  // A TanStack app's root route links them as a page would
+  const routed = ((await rootRouteHead(root))?.links ?? []).filter((l) => typeof l.href === "string" && /(?:^|\s)icon(?:\s|$)/i.test(l.rel ?? "")).map((l) => l.href);
+  return await firstOf(filesOf(routed))
+    ?? await firstOf(NEXT_ICONS)
     ?? await firstOf(filesOf(metadataIcons((await nextMetadata(root))?.icons)))
     ?? await firstOf(NEXT_FAVICONS)
     ?? await firstOf(NAMED);

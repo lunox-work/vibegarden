@@ -50,10 +50,12 @@ export function withServer(demo, plan) {
 }
 
 // Puts a journey's demo login into a context, in one way. Returns what to
-// close() once its pages are done
-export async function openDemo(context, demo, role, way, { baseUrl, journeys, settings = {}, onDrop = () => {}, onSample = () => {} }) {
+// close() once its pages are done. apart: the app's own server is told
+// nothing made up (apart.mjs), but where it is the one that answers: the dev
+// server stood in for, or a copy's
+export async function openDemo(context, demo, role, way, { baseUrl, journeys, settings = {}, apart = false, onDrop = () => {}, onSample = () => {} }) {
   if (way.server) await askServer(context, demo, role, { baseUrl, journeys });
-  const answering = await answerDemo(context, demo, role, { baseUrl, journeys, settings, onDrop, harmless: way.server && demo.server.undone ? (request) => serverFunction(request, baseUrl) : null, fuller: !!way.fuller, declared: !!way.declared, soft: !!way.soft, samples: !!way.samples, onSample });
+  const answering = await answerDemo(context, demo, role, { baseUrl, journeys, settings, onDrop, harmless: way.server && demo.server.undone ? (request) => serverFunction(request, baseUrl) : null, fuller: !!way.fuller, declared: !!way.declared, soft: !!way.soft, samples: !!way.samples, apart: apart && !way.server && !demo.inCopy, onSample });
   // The hook's file, at any stamp Vite adds (?t=, ?v=), is answered by the
   // stand-in; the stand-in's own import of it isn't
   if (way.hook && demo.standIn) await context.route((url) => url.pathname === demo.standIn.url && !url.search.includes("vibegarden-real"), async (route) => {

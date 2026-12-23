@@ -11,7 +11,9 @@ Since then (19 December 2026, [E5](2026-12-18-sign-in-that-holds-design.md#e5-th
 Since then (20 December 2026, [still trying, again](../runs/2026-12-20-still-trying-again.md)): a new state, `none`: once Visitor's pictures are done, a demo login with no page it could be tried on (none of the journey's own pages has an address yet, those left are past the page limit, or a visitor opens them all) says so and why, rather than `trying` for ever. A page that comes to have an address is tried. Under a page limit, a page with no address holds no place, and one past it is not waited for, so what was tried is the verdict.
 Since then (20 December 2026, [still trying, again](../runs/2026-12-20-still-trying-again.md#the-private-copy-that-was-never-done)): a journey whose lane stopped is `stuck`, not `trying` or `making`; and a session a copy signs or seals holds who the made-up person is alone, without their profile, where the whole would be longer than the 4096 characters a browser keeps in a cookie (a longer one is refused, and failed every page of that journey).
 Since then (22 December 2026): a builder's preview takes a demo login with no click where the app's pages are drawn in the browser alone (`sketches: "browser"`, [run](../runs/2026-12-22-demo-login-in-a-preview.md)), and a user's newest changes are compared again once their demo login or sign-in gets in (`journeysIn` in `src/visual-history.mjs`).
+Since then (23 December 2026, [run](../runs/2026-12-23-demo-login-kept-apart.md)): a builder's preview takes one on TanStack Start too (`previewTakes`), and there, and on a computer for those apps and the ones drawn in the browser alone, the app's own server is told nothing made up (`src/demo/apart.mjs`): the made-up cookies live in the page, never in the browser's store.
 Since then (22 December 2026, [sample rows](../runs/2026-12-22-sample-rows.md)): on Supabase, a list that would be empty has three made-up rows, in two ways tried before the others, `samples` (`answers` with them) and `samples inside` (`inside` with them), where the app declares its tables and its pages are drawn in the browser. One that opened any page is tried first on each page, however many the others opened; a page that breaks on a row falls through to its lists empty.
+Since then (23 December 2026): a GraphQL question is answered from the fields it asks for (`src/demo/graphql.mjs`): the person where it asks who is signed in, a value by each field's name and the app's types, and empty lists. One sent as a POST isn't passed on, since a POST may save, unless `settings.reads` names its address; there, and for one sent as a GET, what a visitor is told is kept; a mutation is dropped even there. And a POST `settings.reads` names goes on without the made-up token, as every other read does: it went with it before.
 
 The aim: a person who can't or won't sign in still sees their app's signed-in pages, whatever kind of app it is. The ask over a journey that needs a sign-in offers two ways in: **Sign in**, the person's own account, and **Use a demo login**, a made-up account that exists in Vibegarden's own browser and nowhere else.
 
@@ -96,7 +98,7 @@ Each version of a page in Changes opens with a demo login made from that version
 
 ## What it knows
 
-Answered in the browser: Supabase, Firebase (Auth and Firestore), Clerk, Auth0, Base44, Appwrite, PocketBase, Convex (Convex Auth, and with Clerk), Better Auth and Auth.js clients, tRPC, and an app's own API with a cookie or a token in storage, in React, Vue and Svelte apps.
+Answered in the browser: Supabase, Firebase (Auth and Firestore), Clerk, Auth0, Base44, Appwrite, PocketBase, Convex (Convex Auth, and with Clerk), Better Auth and Auth.js clients, tRPC, GraphQL (Apollo, urql or a `fetch` of the app's own), and an app's own API with a cookie or a token in storage, in React, Vue and Svelte apps.
 
 ## What it can't do
 
@@ -104,7 +106,7 @@ Answered in the browser: Supabase, Firebase (Auth and Firestore), Clerk, Auth0, 
 - **Pages that need a real record.** `/orders/:id` is opened only when a page links to one, and lists are empty (but for Supabase's, which have sample rows: see Since then).
 - **A Member is given no special permissions.** A page that asks for one (`invoices:read`) stays shut, as it would for a new account.
 - **A page whose data is asked for with a POST.** Only reads reach a server, in a copy too.
-- **GraphQL.** Its questions carry their own shape, and that isn't read yet.
+- **GraphQL whose text the browser never sends** (Relay's stored documents, a `doc_id`): there is nothing to read a shape from. What a list would hold isn't known either: it is empty, as elsewhere.
 - **An app whose hosted backend answers a visitor with an error on every page** may show its own error screen.
 
 ## What it may never do

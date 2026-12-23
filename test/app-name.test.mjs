@@ -69,6 +69,15 @@ test("a Next.js app is named by its root layout's metadata, through the file's o
   assert.equal(await nameOf(t, layout("loop", "const loop = again;\nconst again = loop;")), "packaged");
 });
 
+test("a TanStack Start app, which has no index.html, is named by its root route's head", async (t) => {
+  const route = (head, make = "createRootRoute(") => ({ "src/routes/__root.tsx": `import { createRootRoute } from "@tanstack/react-router";\nconst NAME = "Acme";\nexport const Route = ${make}{ head: ${head}, component: Root });\nfunction Root() { return <html><body /></html>; }\n`, "package.json": { name: "tanstack_start_ts" } });
+  assert.equal(await nameOf(t, route('() => ({ meta: [{ charSet: "utf-8" }, { title: "Acme - Invoices" }, { name: "description", content: "Other" }] })')), "Acme");
+  assert.equal(await nameOf(t, route('() => ({ meta: [{ title: "Home" }, { property: "og:site_name", content: NAME }] })', "createRootRouteWithContext<{ user: string }>()(")), "Acme");
+  assert.equal(await nameOf(t, route('() => { return { meta: [{ title: `${NAME} | Invoices` }], links: [{ rel: "stylesheet", href: css }] }; }')), "Acme");
+  assert.equal(await nameOf(t, route('() => ({ meta: [{ title: "Lovable App" }] })')), null, "a starter's name is none");
+  assert.equal(await nameOf(t, route("() => made()")), null, "nor one worked out as the app runs");
+});
+
 test("the garden carries the name beside its folder's, read again when the code changes, and the tab shows it", async (t) => {
   const { writeFile } = await import("node:fs/promises");
   const root = await tempFolder(t, "name", {

@@ -5,7 +5,7 @@
 // Specs: docs/specs/2026-12-15-changed-page-comparison-design.md,
 // docs/architecture.md (Decisions: a historical page should repeat)
 import { contextOptions } from "./browser.mjs";
-import { guardWrites, isRenewal, readMatcher } from "./guard.mjs";
+import { guardWrites, isRenewal, maySave, readMatcher } from "./guard.mjs";
 import { isTracker } from "./change-outside.mjs";
 import { partsIn } from "./change-elements.mjs";
 import { differingAreas } from "./change-regions.mjs";
@@ -486,7 +486,7 @@ export function versionAt(url, dir, framework = null, furnished = null) {
 // in. reads: the requests that read through POST (settings.reads), the only
 // ones let through that aren't a GET. outside(): what it asks of other sites
 // (change-outside.mjs)
-export async function capture(browser, { url, dir, demo }, { address, at, role, journeys, held = null, way = null, reads = [], outside = async () => false, row = NO_ROW }) {
+export async function capture(browser, { url, dir, demo }, { address, at, role, journeys, held = null, way = null, apart = false, reads = [], outside = async () => false, row = NO_ROW }) {
   const made = role === "guest" || held || !way ? null : await demo(), how = made && wayNamed(way);
   // How a signed-in user's page is opened: "demo", "visitor" or "signin"
   const as = role === "guest" ? null : held ? "signin" : how ? "demo" : "visitor";
@@ -510,7 +510,7 @@ export async function capture(browser, { url, dir, demo }, { address, at, role, 
       const request = route.request(), target = new URL(request.url());
       if (request.isNavigationRequest() && !request.frame().parentFrame() && /^https?:$/.test(target.protocol) && target.origin !== url.origin) left = target;
       if (request.isNavigationRequest() && target.origin !== url.origin) return route.abort("blockedbyclient");
-      if (!["GET", "HEAD", "OPTIONS"].includes(request.method()) && !isRead(request.method(), target.pathname)) {
+      if (maySave(request, isRead)) {
         // Data may be read so, or a visit counted: there is no telling
         if (data(request) && !isRenewal(request.method(), request.url(), request.postData() ?? "")) partial = true;
         return route.abort("blockedbyclient");
@@ -518,7 +518,7 @@ export async function capture(browser, { url, dir, demo }, { address, at, role, 
       if (tape && data(request) && await tape.answer(route, request)) return;
       if (!await outside(route)) return route.fallback();
     });
-    if (how) answering = await openDemo(context, made, role, how, { baseUrl: url.href, journeys, onSample: () => { opened.samples = true; } });
+    if (how) answering = await openDemo(context, made, role, how, { baseUrl: url.href, journeys, apart, onSample: () => { opened.samples = true; } });
     const side = await freeze(await context.newPage(), new URL(address, url).href, at, { as, dir, away: () => left, row, frozen: () => { if (unanswered.size) partial = true; }, ...(how ? { inside: !!how.inside, no: refusalsTo(role, journeys, made) } : {}) });
     if (failed) return { ...opened, reason: NO_DATA, retry: true };
     return { ...side, ...(partial ? { partial } : {}), ...opened };

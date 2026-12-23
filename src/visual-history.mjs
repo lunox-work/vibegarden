@@ -213,8 +213,9 @@ export function addressOf(graph, path, role) {
 // host's to pick (journeysAhead). copiesAhead(): the users a page compared
 // beforehand may be opened for in a copy of the app, each side its own (the
 // garden's comparedAhead), or null for any; a copy for each side of each
-// change is the cost, so never unasked. One opened by the person may always
-export function createVisualHistory({ copiesAhead = () => null, history, soFar = () => null, find = async () => null, repo, app, out, compareMs = COMPARE_MS, signin = async () => null, ways = () => DEMO_WAYS, reads = () => [], push = () => {}, ready = () => true, busy = () => false, away = () => false, lanesMs = LANES_MS, scan = () => null, log = NO_LOG, launch = () => launchBrowser({ installs: false }), packages = process.env.VIBEGARDEN_OLD_PACKAGES === "0" ? null : createPackages(out) }) {
+// change is the cost, so never unasked. apart(): whether a version's own
+// server is told nothing made up (src/demo/apart.mjs). One opened by the person may always
+export function createVisualHistory({ copiesAhead = () => null, history, soFar = () => null, find = async () => null, repo, app, out, compareMs = COMPARE_MS, signin = async () => null, ways = () => DEMO_WAYS, apart = () => false, reads = () => [], push = () => {}, ready = () => true, busy = () => false, away = () => false, lanesMs = LANES_MS, scan = () => null, log = NO_LOG, launch = () => launchBrowser({ installs: false }), packages = process.env.VIBEGARDEN_OLD_PACKAGES === "0" ? null : createPackages(out) }) {
   // compare/: the folder's name since 0.6.1, with every page taken so far
   const token = randomUUID(), dir = join(out, "compare"), store = createStore(dir), versionFiles = createVersionFiles(repo, app);
   const pagesOf = createRoutes({ repo, app, out, store }), rulesOf = createRules({ repo, app, out, store, scan });
@@ -452,7 +453,7 @@ export function createVisualHistory({ copiesAhead = () => null, history, soFar =
               if (!want) return;
               const { job, held, way } = want;
               const page = row.row(`${job.role} ${job.address}`);
-              const shoot = () => capture(browser, version, { row: page, address: job.address, at: job.at, role: job.who ?? "guest", journeys: job.journeys, held, way, reads: reads(), outside });
+              const shoot = () => capture(browser, version, { row: page, address: job.address, at: job.at, role: job.who ?? "guest", journeys: job.journeys, held, way, apart: apart(), reads: reads(), outside });
               // A version's first page waits for its packages to be prepared:
               // one that ran out of time is opened again while the version
               // still runs

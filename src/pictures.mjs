@@ -801,7 +801,7 @@ async function movesBefore(page, until, base = "") {
 // base: where the app serves its pages (src/app-base.mjs, the scan's):
 // each is opened under it, and where a browser ended is read back to the
 // app's own path
-export async function takePictures({ baseUrl, base = "", targets, out, root = null, settings = {}, sessions = {}, borrowed = [], routes = [], redirects = [], locales = [], demo = null, ways = new Map(), lastWay = NO_LAST_WAYS, journeys = [], onPicture = () => {}, onProgress = () => {}, onTaking = () => {}, stopped = () => false, launch = launchBrowser, browser: given = null, signal = null, pagesAtOnce = PAGES_AT_ONCE, log = NO_LOG }) {
+export async function takePictures({ baseUrl, base = "", targets, out, root = null, settings = {}, sessions = {}, borrowed = [], routes = [], redirects = [], locales = [], demo = null, apart = false, ways = new Map(), lastWay = NO_LAST_WAYS, journeys = [], onPicture = () => {}, onProgress = () => {}, onTaking = () => {}, stopped = () => false, launch = launchBrowser, browser: given = null, signal = null, pagesAtOnce = PAGES_AT_ONCE, log = NO_LOG }) {
   if (!demo) targets = targets.filter((t) => !t.sketch);
   if (!targets.length || signal?.aborted) return [];
   const aborted = () => !!signal?.aborted, halted = () => aborted() || stopped();
@@ -1075,7 +1075,7 @@ export async function takePictures({ baseUrl, base = "", targets, out, root = nu
       if (!opened.has(way.name)) opened.set(way.name, (async () => {
         const context = await newContext(contextOptions(settings)), idle = [];
         await live(guard(context, way));
-        const answering = await live(openDemo(context, demo, role, way, { baseUrl, journeys, settings, onDrop: (entry) => watch.blocked.push(entry), onSample: (page) => sampled.add(page) }));
+        const answering = await live(openDemo(context, demo, role, way, { baseUrl, journeys, settings, apart, onDrop: (entry) => watch.blocked.push(entry), onSample: (page) => sampled.add(page) }));
         const tab = async () => idle.pop() ?? (async () => { const page = await live(context.newPage()); return { page, answered: watchAnswers(page, baseUrl, base), quiet: watchQuiet(page, { ready: true }) }; })();
         const notFound = (async () => { await slot(); const row = log.row(`${role} · demo login (${way.name}) · the app's not-found screen`); try { const t = await tab(); const probe = await live(notFoundProbe(t.page, baseUrl, t.quiet, row, base)); idle.push(t); return probe; } finally { row.done(); freeSlot(); } })().catch(() => null);
         return { tab, idle, notFound, close: async () => { await notFound; answering.close(); await shut(context); } };
