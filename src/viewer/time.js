@@ -224,12 +224,13 @@ function placeTimeRail() {
   const moved = new ResizeObserver(placeTimeRail);
   for (const part of [changesScroller(), $("changesList"), $("changesOlder")]) moved.observe(part);
 }
-// How far back a past day is: "-2d", "-4m" from a month, "-1y" from a year
+// How far back a past day is: "2d", "4m" from a month, "1y" from a year. The trunk says "ago" under
+// it (carveAppTag, app-tag.js)
 function timeAgo(when, now = new Date()) {
   const d = new Date(when);
   const months = (now.getFullYear() - d.getFullYear()) * 12 + now.getMonth() - d.getMonth() - (now.getDate() < d.getDate() ? 1 : 0);
-  if (months >= 12) return `-${Math.floor(months / 12)}y`;
-  return months ? `-${months}m` : `-${Math.round((new Date(now.toDateString()) - new Date(d.toDateString())) / DAY)}d`;
+  if (months >= 12) return `${Math.floor(months / 12)}y`;
+  return months ? `${months}m` : `${Math.round((new Date(now.toDateString()) - new Date(d.toDateString())) / DAY)}d`;
 }
 // A reel runs across years: a day not this year says which
 function timeDayText(when) {
@@ -265,6 +266,19 @@ function drawTimeReel(at) {
     item.classList.toggle("gone", far > 1);
   });
   for (const [day, item] of timeItems) if (!kept.has(day)) { item.remove(); timeItems.delete(day); }
+  timeTrail(timePart);
+}
+// How far the scroll has come from the day picked towards the next one: green along the line from
+// the node, to the newer side up to 1, to the older down to -1. There the next day is picked, and
+// the same stretch of line is behind it, still green
+let timePart = 0, timeTrailed = null;
+function timeTrail(part) {
+  timePart = part;
+  const item = timeItems.get(timeStops[timeStopAt()]?.day) ?? null;
+  if (timeTrailed !== item) for (const side of ["--newer", "--older"]) timeTrailed?.style.removeProperty(side);
+  timeTrailed = item;
+  item?.style.setProperty("--newer", `${(Math.max(0, part) * 100).toFixed(1)}%`);
+  item?.style.setProperty("--older", `${(Math.max(0, -part) * 100).toFixed(1)}%`);
 }
 // A day picked is said at once (the reel snaps to it, the rail in Changes) and the tree goes to it
 // a moment after, so days passed in a fast scroll aren't each drawn
@@ -360,11 +374,33 @@ function timeScroll(dy) {
   listHeld = now;
   // A mouse's notch eases, as the list's own does; a trackpad's small ones follow the fingers
   const eased = Math.abs(dy) >= 50 && !reduceMotion;
+  if (timePast(dy)) { wheelTo = 0; wheeledAt = now; wantOlder(); return true; }
   wheelTo = clamp((eased && now - wheeledAt < 200 ? wheelTo : sc.scrollTop) + dy, 0, max);
   wheeledAt = now;
   sc.scrollTo({ top: wheelTo, behavior: eased ? "smooth" : "auto" });
   // At the top there is no scroll left to ask for the days before
   if (wheelTo <= 0) wantOlder();
+  return true;
+}
+// The list ends at the changes the garden is still comparing (changesSoFar, ready.js); the reel has the
+// days before them too. A scroll on past the head of the list goes through those, this far for each,
+// and back down them before the list moves again. False where the scroll is the list's
+const TIME_BEYOND = 120;
+let timeBeyond = false;
+function timePast(dy) {
+  const sc = changesScroller();
+  if (!dy || sc.scrollTop > 1 || (dy > 0 && !timeBeyond)) return false;
+  const drawn = new Set([...$("changesList").children].flatMap((li) => (li.dataset.when ? [dayOf(li.dataset.when)] : [])));
+  const head = timeStops.findIndex((s) => drawn.has(s.day)), at = timeStopAt();
+  if (head <= 0) { timeBeyond = false; return false; }
+  // The day it was on has come into the list since: the list goes to it
+  if (timeBeyond && at >= head) { timeBeyond = false; sidebarTo(timeStops[at].day); return true; }
+  // Where the trail has come to, and as far on as the scroll goes
+  const place = clamp(at + timePart / 2 + dy / TIME_BEYOND, 0, head - 0.5);
+  timeBeyond = place < head - 0.5;
+  const i = timeBeyond ? Math.ceil(place - 0.5) : head;
+  if (i !== at) timePick(i, { fromList: true });
+  timeTrail(clamp((place - i) * 2, -1, 1));
   return true;
 }
 // Changes leads: the day at the middle of the list is the day picked. Over its last half screen the
@@ -375,7 +411,8 @@ function listLine(top, sc) {
   const half = sc.clientHeight / 2, max = sc.scrollHeight - sc.clientHeight;
   return half + Math.max(0, half - (max - top)) - (changesHeld.more ? 0 : Math.max(0, half - top));
 }
-// The reel's day at that line: of the last row starting above it, or the nearest older one
+// The reel's day at that line: of the last row starting above it, or the nearest older one. And the
+// line's place in that day's rows (timeTrail): 0 where picking the day puts it (sidebarTo)
 function listStop() {
   const sc = changesScroller(), rows = $("changesList").children;
   const line = sc.getBoundingClientRect().top + listLine(sc.scrollTop, sc);
@@ -385,13 +422,22 @@ function listStop() {
     if (rows[mid].getBoundingClientRect().top < line) { at = mid; low = mid + 1; }
     else high = mid - 1;
   }
-  for (let k = at; k >= 0; k--) {
-    const when = rows[k]?.dataset.when;
-    const i = when ? timeStops.findIndex((s) => s.day === dayOf(when)) : -1;
-    if (i >= 0) return i;
-  }
-  return 0;
+  const stops = new Map(timeStops.map((s, i) => [s.day, i])), stopOf = (row) => (row?.dataset.when ? stops.get(dayOf(row.dataset.when)) : undefined);
+  let k = at;
+  while (k > 0 && stopOf(rows[k]) === undefined) k--;
+  // Over grey rows alone (comingRow, ready.js), which say no day: the first day after them
+  while (k < rows.length - 1 && stopOf(rows[k]) === undefined) k++;
+  const i = stopOf(rows[k]) ?? 0;
+  if (!rows.length) return { i, part: 0 };
+  let last = k, next = Math.max(k, at) + 1;
+  while (k > 0 && [i, undefined].includes(stopOf(rows[k - 1]))) k--;
+  while (next < rows.length && [i, undefined].includes(stopOf(rows[next]))) { if (stopOf(rows[next]) === i) last = next; next++; }
+  const start = rows[k].getBoundingClientRect().top, foot = rows[last].getBoundingClientRect().bottom, end = rows[next]?.getBoundingClientRect().top ?? foot;
+  const rest = next < rows.length ? start + dayRest(foot - start, sc) : end;
+  return { i, part: line < rest ? -clamp((rest - line) / Math.max(rest - start, 1), 0, 1) : next < rows.length ? clamp((line - rest) / Math.max(end - rest, 1), 0, 1) : 0 };
 }
+// Where in a day's rows the line rests: their middle, or near their start in a long day
+const dayRest = (tall, sc) => Math.min(tall / 2, sc.clientHeight / 4);
 // The list goes to the day: the line in the middle of its rows (near their start, of a long day)
 function sidebarTo(day) {
   const sc = changesScroller(), live = day === timeStops.at(-1)?.day, max = sc.scrollHeight - sc.clientHeight;
@@ -401,7 +447,7 @@ function sidebarTo(day) {
     if (!rows.length) return;
     const from = sc.getBoundingClientRect().top - sc.scrollTop;
     const start = rows[0].getBoundingClientRect().top - from, end = rows.at(-1).getBoundingClientRect().bottom - from;
-    const want = start + Math.min((end - start) / 2, sc.clientHeight / 4);
+    const want = start + dayRest(end - start, sc);
     // The line only moves down the list as it scrolls: the scroll that puts it there
     let low = 0;
     top = max;
@@ -412,6 +458,8 @@ function sidebarTo(day) {
     }
   }
   listHeld = 0;
+  listGoing = true;
+  timeTrail(0);
   // Not held at the foot from here, or a redraw on the way would put it back there
   if (!live) changesFoot?.leave(1000);
   sc.scrollTo({ top, behavior: reduceMotion ? "auto" : "smooth" });
@@ -422,11 +470,19 @@ function sidebarTo(day) {
 }
 let footAgain = 0;
 // Only a scroll the person makes moves the reel: not the list redrawing, or going where the reel sent it
-let listHeld = 0, listPressed = false;
+let listHeld = 0, listPressed = false, listGoing = false;
 function listScrolled() {
-  if ($("timeSlider").hidden || mode !== "tree" || (!listPressed && performance.now() - listHeld > 500)) return;
-  const i = listStop();
-  if (i !== timeStopAt()) timePick(i, { fromList: true });
+  if ($("timeSlider").hidden || mode !== "tree") return;
+  const held = listPressed || performance.now() - listHeld <= 500;
+  if (held) listGoing = false;
+  // On its way to a day picked on the reel, which rests on that day
+  if (listGoing) return;
+  // On a day before those the list has drawn (timePast)
+  if (timeBeyond && changesScroller().scrollTop <= 1) return;
+  timeBeyond = false;
+  const { i, part } = listStop();
+  if (held && i !== timeStopAt()) timePick(i, { fromList: true });
+  if (i === timeStopAt()) timeTrail(part);
 }
 {
   const sc = changesScroller(), held = () => { listHeld = performance.now(); };
@@ -434,6 +490,10 @@ function listScrolled() {
   sc.addEventListener("pointerdown", (e) => { if (e.target === sc) listPressed = true; });
   addEventListener("pointerup", () => { if (listPressed) { listPressed = false; held(); } });
   sc.addEventListener("scroll", listScrolled, { passive: true });
+  sc.addEventListener("wheel", (e) => {
+    if (e.ctrlKey || e.metaKey || $("timeSlider").hidden || mode !== "tree") return;
+    if (timePast(e.deltaY * (e.deltaMode ? 16 : 1))) e.preventDefault();
+  }, { passive: false });
 }
 // Dragged, a day follows the pointer; clicked, it comes to the middle; the arrows step
 let timeDrag = null;
@@ -449,15 +509,16 @@ timeReel.addEventListener("pointermove", (e) => {
   if (!timeDrag.moved) return;
   const next = Math.min(timeStops.length - 1, Math.max(0, timeDrag.at - Math.round(dx / TIME_STEP)));
   if (next !== timeStopAt()) timePick(next);
+  timeTrail(clamp((timeDrag.at - dx / TIME_STEP - next) * 2, -1, 1));
 });
 timeReel.addEventListener("pointerup", () => {
   if (timeDrag && !timeDrag.moved) {
     const i = timeStops.findIndex((s) => s.day === timeDrag.day);
     if (i >= 0) timePick(i, { atOnce: true });
-  }
+  } else timeTrail(0);
   timeDrag = null;
 });
-timeReel.addEventListener("pointercancel", () => { timeDrag = null; });
+timeReel.addEventListener("pointercancel", () => { timeDrag = null; timeTrail(0); });
 timeReel.addEventListener("keydown", (e) => {
   const by = { ArrowLeft: -1, ArrowDown: -1, ArrowRight: 1, ArrowUp: 1, Home: -Infinity, End: Infinity }[e.key];
   if (!by) return;

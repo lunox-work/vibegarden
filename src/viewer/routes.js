@@ -28,6 +28,9 @@ function routeStyle(css) {
   }
   return s;
 }
+// A line's colour as it is drawn: in a move that recolours it (shadeLines,
+// reshape.js), on its way from one to the other
+const lineStyle = (w) => w.shade ?? routeStyle(lineOf(w));
 // The veins grow in last: once the wood has grown and the leaves are mostly
 // in (leafTarget, leaves.js), from the ground up along the wood, each node
 // coming in as the front reaches it. A tree moving into a new shape, or
@@ -299,9 +302,9 @@ function drawRoutes(fr, px) {
     }
   }
   for (const w of veinPaintOrder(veins)) {
-    const { n, colour, path, focused } = veins.get(w);
-    ctx.globalAlpha = routeAlpha(n, focused);
-    ctx.fillStyle = routeStyle(colour);
+    const { n, path, focused } = veins.get(w);
+    ctx.globalAlpha = routeAlpha(n, focused) * (w.lineA ?? 1);
+    ctx.fillStyle = lineStyle(w);
     swayed(n, () => ctx.fill(path));
   }
   ctx.restore();
@@ -335,7 +338,7 @@ function drawStops(vf, px) {
     const s = n.segment;
     const come = vf === Infinity ? 1 : clamp((vf - s.arc1) / 24, 0, 1);
     if (!come) return;
-    const p = s.to, colour = n.routeColor ? routeStyle(n.routeColor) : col("nodeMuted");
+    const p = s.to, colour = s.shade ?? (n.routeColor ? routeStyle(n.routeColor) : col("nodeMuted"));
     const held = n === hotSec || n === focusSec || n.page === selectedPage() || n === routeHover?.source;
     const R = (held ? r * 1.3 : r) * px;
     ctx.globalAlpha = nodeAlpha(n) * come * (n.fade ?? 1);

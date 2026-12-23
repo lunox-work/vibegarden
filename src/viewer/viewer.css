@@ -139,14 +139,30 @@ select,input{border:1px solid var(--line);background:var(--field);padding:7px 10
    glints move out round it */
 .app-tag[data-glint]:is(:has(#appTagIcon:not([hidden])),[data-ago]) .app-tag-carving{visibility:visible;opacity:1;scale:1}
 .app-tag:is(:has(#appTagIcon:not([hidden])),[data-ago]) .app-tag-glint{background:none}
-.app-tag:is(:has(#appTagIcon:not([hidden])),[data-ago]) .app-tag-glint > span:first-of-type{translate:-12px 9px}
-.app-tag:is(:has(#appTagIcon:not([hidden])),[data-ago]) .app-tag-glint > span:nth-of-type(2){translate:12px 3px}
-.app-tag:is(:has(#appTagIcon:not([hidden])),[data-ago]) .app-tag-glint > span:last-of-type{translate:10px -13px}
-/* A past day: how far back, cut into the wood where the favicon was */
-.app-tag-scratch{display:none;width:88%;overflow:visible;rotate:calc(0rad - var(--tag-tilt));fill:none;stroke-linecap:round;stroke-linejoin:round}
-.app-tag-scratch path{stroke:#2a180b;stroke-width:1.5}
-.app-tag-scratch path.lip{stroke:#ffe4b8;stroke-width:1.1;opacity:.7;transform:translate(.7px,.9px)}
-.app-tag[data-ago] .app-tag-scratch{display:block}
+.app-tag:is(:has(#appTagIcon:not([hidden])),[data-ago]) .app-tag-glint > span{max-width:calc(var(--tag-width) * .46);max-height:calc(var(--tag-width) * .6)}
+.app-tag:is(:has(#appTagIcon:not([hidden])),[data-ago]) .app-tag-glint > span:first-of-type{translate:calc(var(--tag-width) * -.48) calc(var(--tag-width) * .36)}
+.app-tag:is(:has(#appTagIcon:not([hidden])),[data-ago]) .app-tag-glint > span:nth-of-type(2){translate:calc(var(--tag-width) * .48) calc(var(--tag-width) * .12)}
+.app-tag:is(:has(#appTagIcon:not([hidden])),[data-ago]) .app-tag-glint > span:last-of-type{translate:calc(var(--tag-width) * .4) calc(var(--tag-width) * -.52)}
+/* A past day: how far back, cut into the wood where the favicon was, in a patch shaved down to the
+   pale wood, its grain running up the trunk. The cuts are the wood's own brown, darker in the shade */
+.app-tag-cut{display:none;width:80%;translate:0 4%;overflow:visible;rotate:calc(0rad - var(--tag-tilt));stroke-linejoin:round}
+.app-tag-cut .lip{fill:none;stroke:color-mix(in srgb,var(--tag-sapwood) 45%,#fff3da);stroke-width:.3;translate:-.16px .2px;opacity:.8}
+.app-tag-cut .rim{fill:#3a1e0b;stroke:#3a1e0b;stroke-width:.3}
+.app-tag-cut .wall{fill:color-mix(in srgb,#a56f3e var(--lit),#3f210d);stroke:color-mix(in srgb,#a56f3e var(--lit),#3f210d);stroke-width:.05}
+.app-tag[data-ago] .app-tag-cut{display:block}
+.app-tag[data-ago] .app-tag-carving{--tag-sapwood:#e2bd8c}
+:root[data-theme=night] .app-tag[data-ago] .app-tag-carving{--tag-sapwood:#c09c74}
+.app-tag[data-ago] .app-tag-carving::before{
+  background:
+    repeating-linear-gradient(91deg,transparent 0 1.7px,#8a582a2e 2px 2.4px,transparent 2.7px 4.3px),
+    repeating-linear-gradient(88.5deg,transparent 0 5px,#fff0d238 5.6px 6.4px,transparent 7px 11px),
+    linear-gradient(90deg,#3a200f2e,transparent 26%,transparent 78%,#fff0d226),
+    radial-gradient(closest-side,
+      var(--tag-sapwood) 62%,
+      color-mix(in srgb,var(--tag-sapwood) 82%,#8a5a30) 80%,
+      color-mix(in srgb,var(--tag-sapwood) 30%,var(--tag-bark)) 97%
+    )
+}
 .app-tag[data-ago] .app-tag-carving > :is(img,.app-tag-symbol){display:none}
 .app-tag:not([data-glint]) .app-tag-glint > span{animation-play-state:paused}
 @keyframes app-tag-shine{
@@ -1822,6 +1838,10 @@ button.live-mark{border:0;font-family:inherit;cursor:pointer}
 .time-day:not(.first)::before,.time-day:not(.newest)::after{content:"";position:absolute;width:112px;top:20px;height:2px;background:var(--line)}
 .time-day:not(.first)::before{right:calc(50% + 4px)}
 .time-day:not(.newest)::after{left:calc(50% + 4px)}
+/* The way the scroll has come towards the next day, green out from the node (timeTrail) */
+.time-day.on{z-index:1}
+.time-day.on::before{background:linear-gradient(var(--green) 0 0) 100% 0/var(--older,0%) 100% no-repeat,var(--line)}
+.time-day.on::after{background:linear-gradient(var(--green) 0 0) 0 0/var(--newer,0%) 100% no-repeat,var(--line)}
 .time-tick{position:absolute;left:50%;top:17px;width:8px;height:8px;translate:-50% 0;border-radius:50%;background:var(--tick);transition:scale .35s ease}
 .time-day.on .time-tick{scale:0}
 .time-date{position:absolute;left:0;right:0;top:34px;text-align:center;font:500 11.5px/16px var(--sans);color:var(--muted);white-space:nowrap;word-spacing:.12em;transition:scale .26s var(--ease-out),color .2s ease}

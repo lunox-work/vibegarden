@@ -222,6 +222,52 @@ test("a day opens the newest commit made by its end, not what a prompt typed tha
   assert.deepEqual(errors, []);
 });
 
+test("the line under the tree fills green towards the day the scroll is coming to", async (t) => {
+  const { p, errors } = await viewer(t, { timeUrl: TIME }, (at) => ({ ...sampleGraph(), past: at, taking: false }), { list: Array.from({ length: 36 }, (_, i) => ({ ...commit(i), at: new Date(Date.now() - (1 + Math.floor(i / 6)) * DAY - i * 60_000).toISOString() })) });
+  const read = () => p.evaluate(() => { const on = document.querySelector(".time-day.on"), of = (side) => parseFloat(on.style.getPropertyValue(side)) || 0; return { day: on.dataset.day, older: of("--older"), newer: of("--newer") }; });
+  const start = await read();
+  assert.deepEqual([start.older, start.newer], [0, 0], "at rest on Live there is no trail");
+  const box = await p.locator("#timeRange").boundingBox();
+  await p.mouse.move(box.x + 20, box.y + 20);
+  const seen = [start];
+  for (let i = 0; i < 60; i++) { await p.mouse.wheel(0, -30); await p.waitForTimeout(25); seen.push(await read()); }
+  assert.ok(new Set(seen.map((s) => s.day)).size > 2, "the scroll goes through days");
+  assert.ok(seen.every((s) => !(s.older && s.newer)), "it is on one side at a time");
+  // Into the past: what is ahead fills, and in the next day what is behind empties
+  for (const [a, b] of seen.slice(1).map((s, i) => [seen[i], s])) {
+    if (a.day === b.day) assert.ok(b.older >= a.older - 0.1 && b.newer <= a.newer + 0.1, `${JSON.stringify(a)} then ${JSON.stringify(b)}`);
+    else assert.ok(a.older > 40 && b.newer > 40, `the same stretch of line stays green: ${JSON.stringify(a)} then ${JSON.stringify(b)}`);
+  }
+  await p.locator("#timeRange").focus();
+  await p.keyboard.press("ArrowLeft");
+  await p.waitForTimeout(900);
+  const still = await read();
+  assert.ok(still.older < 5 && still.newer < 5, "a day picked is rested on");
+  assert.deepEqual(errors, []);
+});
+
+test("a scroll goes on through the days whose changes the list is still waiting for, and back", async (t) => {
+  // One change a day, the older nine still to be compared: the list draws three of those
+  const list = Array.from({ length: 14 }, (_, i) => ({ ...commit(i), at: new Date(Date.now() - (i + 1) * 2 * DAY).toISOString() }));
+  const comparisons = { going: true, why: {}, words: {}, rules: {}, planned: list.slice(5).map((c) => c.id), pages: Object.fromEntries(list.slice(0, 5).map((c) => [c.id, { member: { "/": "ready" }, guest: { "/": "ready" } }])) };
+  const { p, errors } = await viewer(t, { timeUrl: TIME, visual: { url: "http://garden.test/vibegarden/visual", token: "t", comparisons } }, (at) => ({ ...sampleGraph(), past: at, taking: false }), { list });
+  const at = () => p.locator("#timeRange").evaluate((r) => Number(r.getAttribute("aria-valuenow")));
+  assert.equal(await at(), 13);
+  assert.ok(await p.locator("#changesList li[data-when]").count() < 14, "the list ends before the reel does");
+  const reel = await p.locator("#timeRange").boundingBox(), side = await p.locator("#changesList").boundingBox();
+  for (const [where, x, y] of [["the reel", reel.x + 20, reel.y + 20], ["Changes", side.x + 40, 300]]) {
+    await p.mouse.move(x, y);
+    const seen = [];
+    const turn = async (dy, until) => { for (let i = 0; i < 140 && await at() !== until; i++) { await p.mouse.wheel(0, dy); await p.waitForTimeout(20); seen.push(await at()); } };
+    await turn(-45, 0);
+    assert.equal(await at(), 0, `over ${where}, to the first day`);
+    await turn(45, 13);
+    assert.equal(await at(), 13, `over ${where}, back to Live`);
+    assert.ok(seen.every((v, i) => !i || Math.abs(v - seen[i - 1]) <= 2), `with no leap: ${seen}`);
+  }
+  assert.deepEqual(errors, []);
+});
+
 test("a day still on its way says so for as long as it takes, and one the garden can't give says that", async (t) => {
   let answer = (at) => ({ ...sampleGraph(), nodes: [], edges: [], past: at, taking: true });
   const { p, errors } = await viewer(t, { timeUrl: TIME }, (at) => answer(at), { clock: true });

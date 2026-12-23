@@ -148,8 +148,8 @@ function pageRouteColors(pages, root, parent, linked) {
 
 // With shape, one frame of a move between two trees (see reshape.js): each
 // page's place, weight and angle come from shape instead of the layout, and
-// shape.split is the weight forks are split by, 0 for a page that is only
-// passing through. The wood is grown from those as usual
+// so do the limbs its children share (shape.forks), each as far open as the
+// move has it. The wood is grown from those as usual
 // How much the crown's sides sag under their weight, as a share of its size
 const SAG = 0.07;
 // How much taller than round the crown stands. Every label sits level with
@@ -175,7 +175,10 @@ function buildTree(roleName, shape = null, only = null, whole = false) {
   const byId = new Map(all.map((n) => [n.id, n]));
   const pages = all;
   if (!pages.length) return { empty: true, role: roleName, all, pages: [], branches: [], segments: [] };
-  const pageByPath = new Map(pages.map((p) => [p.path, p]));
+  // A page leaving in a move (a ghost) can have the path of one that is
+  // coming: they are two pages here, and only a ghost hangs from its ghost
+  const pageByPath = new Map(pages.filter((p) => !p.ghost).map((p) => [p.path, p]));
+  const ghostByPath = new Map(pages.filter((p) => p.ghost).map((p) => [p.path, p]));
   const root = (only && byId.get(only.id)) || pageByPath.get("/") || [...pages].sort((a, b) => a.path.length - b.path.length || a.path.localeCompare(b.path))[0];
   const pageOf = (id) => byId.get(id) ?? null;
 
@@ -196,7 +199,10 @@ function buildTree(roleName, shape = null, only = null, whole = false) {
     if (seen.has(p.id)) continue;
     const segs = p.path.split("/").filter(Boolean);
     let host = root;
-    for (let i = segs.length - 1; i >= 1; i--) { const c = pageByPath.get("/" + segs.slice(0, i).join("/")); if (c && c !== p && (!c.ghost || p.ghost)) { host = c; break; } }
+    for (let i = segs.length - 1; i >= 1; i--) {
+      const at = "/" + segs.slice(0, i).join("/"), c = (p.ghost ? ghostByPath.get(at) : null) ?? pageByPath.get(at);
+      if (c && c !== p) { host = c; break; }
+    }
     if (host === p) host = root;
     parent.set(p.id, host); seen.add(p.id);
   }
@@ -212,7 +218,11 @@ function buildTree(roleName, shape = null, only = null, whole = false) {
     const pendingColor = p.status !== "observed" && par && linked(par, p) ? colors.get(par.id) : null;
     return [p.id, { page: p, routeColor: colors.get(p.id), pendingColor, reached: reachable(p), entry: entryOf(p), kids: [], parent: par ?? null }];
   }));
-  for (const p of pages) { const par = parent.get(p.id); if (par) info.get(par.id).kids.push(info.get(p.id)); }
+  // In a move, a page whose own page above is on its way out stays on that
+  // wood until the wood has gone, so nothing changes hands in the air. Its
+  // line and its colour are the new tree's (above)
+  for (const [id, up] of shape?.hangs ?? []) if (info.has(id) && info.has(up)) info.get(id).parent = byId.get(up);
+  for (const n of info.values()) if (n.parent) info.get(n.parent.id).kids.push(n);
   // In a move, how far a page coming or going has come: its node fades with it
   for (const [id, f] of shape?.fade ?? []) if (info.has(id)) info.get(id).fade = f;
   for (const n of info.values()) n.kids.sort((a, b) => a.page.path.localeCompare(b.page.path));
@@ -245,9 +255,9 @@ function buildTree(roleName, shape = null, only = null, whole = false) {
   // without dwarfing the crown and a twig is never a wire
   if (shape) for (const n of info.values()) n.weight = shape.weight.get(n.page.id);
   else (function weigh(n) { n.weight = 1 + n.kids.reduce((s, k) => s + (weigh(k), k.off ? 0 : k.weight), 0); return n.weight; })(R);
-  // Forks split by real pages only; a page passing through follows them
-  const splitW = (k) => (shape ? shape.split.get(k.page.id) : k.weight);
-  const realKids = (k) => (shape ? k.kids.filter((c) => splitW(c) > 0) : k.kids);
+  // How much a page is one that others grow from, and how much of that is
+  // still on the tree: all or nothing at rest, in between in a move
+  for (const n of info.values()) { n.bough = shape ? shape.bough.get(n.page.id) : Number(n.kids.length > 0); n.leads = shape ? shape.leads.get(n.page.id) : Number(onTree(n).length > 0); }
   const R0 = 2.9, girthOf = (w) => R0 * w ** 0.42;
   for (const n of info.values()) n.r = girthOf(n.weight);
 
@@ -312,33 +322,34 @@ function buildTree(roleName, shape = null, only = null, whole = false) {
   const wsum = (g) => g.reduce((s, k) => s + k.weight, 0);
   const limbs = [];
   // A stem from p, leaving between heading dir and its own way, arriving
-  // at q turned up towards the light by lift. key bends it a little its
-  // own way, as wood grows, instead of a smooth arc
+  // at q turned up towards the light by lift. Its bend (bendOf) is a little
+  // its own way, as wood grows, instead of a smooth arc
   // Gravity (droop): a stem reaching sideways bends under its own weight,
   // leaving a little higher than its chord and arriving lower, so it arches
   // over; an upright one barely does
-  const curve = (p, dir, q, lift, follow, key, droop = 0) => {
+  const bendOf = (key) => turnsOf(mix, key).slice(2);
+  const curve = (p, dir, q, lift, follow, [r1, r2], droop = 0) => {
     const len = Math.hypot(q.x - p.x, q.y - p.y), chord = unit(q.x - p.x, q.y - p.y);
     const bend = droop * Math.abs(chord.x);
     const head = unit(dir.x + chord.x * follow, dir.y + chord.y * follow + bend * 0.6);
     const rise = unit(chord.x, chord.y + lift * (1 - Math.abs(chord.y) * 0.5) - bend);
-    const [r1, r2] = turnsOf(mix, key).slice(2), b1 = (r1 - 0.5) * 0.22, b2 = (r2 - 0.5) * 0.18, nx = -chord.y, ny = chord.x;
+    const b1 = (r1 - 0.5) * 0.22, b2 = (r2 - 0.5) * 0.18, nx = -chord.y, ny = chord.x;
     const c1 = { x: p.x + head.x * len * 0.4 + nx * len * b1, y: p.y + head.y * len * 0.4 + ny * len * b1 };
     const c2 = { x: q.x - rise.x * len * 0.3 + nx * len * b2, y: q.y - rise.y * len * 0.3 + ny * len * b2 };
     // What grows on from q carries on the way the stem arrives
-    const c = { from: p, c1, c2, to: q, endDir: unit(q.x - c2.x, q.y - c2.y) };
+    const c = { from: p, c1, c2, to: q, endDir: len > 1e-6 ? unit(q.x - c2.x, q.y - c2.y) : dir };
     c.len = curveLen(c);
     return c;
   };
   function stem(k, p, dir, arc, via) {
     // Thin wood bends more than thick; a page with no children most
     const thin = clamp(1.2 - k.r / R.r, 0.2, 1);
-    const c = curve(p, dir, k.pos, realKids(k).length ? 0.28 : 0.5, 0.55, k.page.path, (realKids(k).length ? 0.35 : 0.8) * thin);
+    k.bend = bendOf(k.page.path); k.way = [lerp(0.5, 0.28, k.bough), 0.55, lerp(0.8, 0.35, k.bough) * thin];
+    const [lift, follow, droop] = k.way, c = curve(p, dir, k.pos, lift, follow, k.bend, droop);
     Object.assign(k, { from: p, c1: c.c1, c2: c.c2, endDir: c.endDir, len: c.len, arc0: arc, arc1: arc + c.len, limbs: via });
     k.angle = Math.atan2(k.pos.x - p.x, k.pos.y - p.y);
-    const g = fork(k, [...k.kids].filter((c) => !c.off).sort((a, b) => a.theta - b.theta), k.pos, k.endDir, k.arc1, []);
     // A page whose children all left tapers to a tip of its own
-    k.tipR = realKids(k).some((c) => !c.off) ? g : k.r * 0.42;
+    k.tipR = tipOf(k, forksOf(k));
     breakOff(k);
   }
   // A piece on the ground leaves its page on a stem of its own, from a foot
@@ -353,45 +364,99 @@ function buildTree(roleName, shape = null, only = null, whole = false) {
       // A sapling is its own young tree, drawn small (ground.js): in a
       // move, the one it is on its way to or from, at the foot the move has
       const young = f.off === "sapling" && shape?.saplings?.get(f.page.id);
-      if (young) plantSapling(f, young.tree, young.scale, foot, limbs, info, pageByPath);
+      if (young) plantSapling(f, young.tree, young.scale, foot, limbs, info, f.page.ghost ? ghostByPath : pageByPath);
     }
   }
-  // Returns the girth of the wood that leaves p for this group
-  function fork(n, group, p, dir, arc, via) {
+  const tipOf = (k, g) => lerp(k.r * 0.42, g || k.r * 0.42, k.leads);
+  // The wood that leaves page n for its children
+  function forksOf(n) {
+    const kids = onTree(n);
+    if (shape) return grow(n, shape.forks.get(n.page.id) ?? [], n.pos, n.endDir, n.arc1, []);
+    return fork(n, kids.sort((a, b) => a.theta - b.theta), n.pos, n.endDir, n.arc1, []);
+  }
+  // The middle of what a limb carries, by weight. A page riding on the end of
+  // a limb (grow) has weight and no place of its own
+  const LIMB_WAY = [0.15, 0.7, 0.12];
+  const middleOf = (kids) => { const set = kids.filter((k) => k.pos), w = Math.max(wsum(set), 1e-6); return { x: set.reduce((s, k) => s + k.pos.x * k.weight, 0) / w, y: set.reduce((s, k) => s + k.pos.y * k.weight, 0) / w }; };
+  // One limb of n's, from p on towards the pages it carries (kids), a share
+  // of the way to their weighted middle, never more than half way to the
+  // nearest of them. open: how much of it there is, all of it at rest.
+  // Closed, it has no length and what it carries leaves from p.
+  // at: in a move, where the stem of a page that is now a limb ends (rides,
+  // reshape.js), held to by atK, and way, how it curves
+  function limbOf(n, kids, p, dir, arc, { key, bend, seed, open = 1, at = null, atK = 0, way = LIMB_WAY }) {
+    const w = Math.max(wsum(kids), 1e-6), m = middleOf(kids);
+    const dm = Math.hypot(m.x - p.x, m.y - p.y) || 1;
+    // A page coming or going (n.fade) holds the limb back as far as it is here
+    const nearest = (list) => Math.min(...list.filter((k) => k.pos).map((k) => { const d = Math.hypot(k.pos.x - p.x, k.pos.y - p.y); return k.parts ? lerp(nearest(k.parts), d, k.share) : lerp(Math.max(d, dm * 0.84), d, k.fade ?? 1); }));
+    const go = Math.max(Math.min(dm * 0.42, nearest(kids) * 0.5) * (at ? 1 : open), 1e-3);
+    let q = { x: p.x + ((m.x - p.x) / dm) * go, y: p.y + ((m.y - p.y) / dm) * go };
+    if (at) q = { x: lerp(p.x, lerp(q.x, at.x, atK), open), y: lerp(p.y, lerp(q.y, at.y, atK), open) };
+    const c = curve(p, dir, q, way[0], way[1], bend, way[2]);
+    // What it carries leaves the way the limb does, as far as it is open
+    if (open < 1) c.endDir = unit(lerp(dir.x, c.endDir.x, open), lerp(dir.y, c.endDir.y, open));
+    const limb = { ...c, limb: true, key, bend, seed, open, at, atK, way, owner: n, pages: [], r0: girthOf(w), arc0: arc, arc1: arc + c.len, next: [] };
+    limbs.push(limb);
+    return limb;
+  }
+  // Returns the girth of the wood that leaves p for this group. plan: where
+  // to note how it forks, for a move to another tree (n.forks)
+  function fork(n, group, p, dir, arc, via, plan = (n.forks = [])) {
     if (!group.length) return 0;
-    const real = group.filter((k) => splitW(k) > 0);
-    if (real.length <= 1) { for (const k of group) stem(k, p, dir, arc, via); return Math.max(...group.map((k) => k.r)); }
+    if (group.length === 1) { plan.push({ id: group[0].page.id }); stem(group[0], p, dir, arc, via); return group[0].r; }
     // Split where the weight on either side is closest to even
     let best = 1, bestGap = Infinity, acc = 0;
-    const total = real.reduce((s, k) => s + splitW(k), 0);
-    for (let i = 1; i < real.length; i++) { acc += splitW(real[i - 1]); const gap = Math.abs(total - 2 * acc); if (gap < bestGap) { bestGap = gap; best = i; } }
-    // A page passing through goes with the half on its side
-    const cut = real[best].theta;
+    const total = wsum(group);
+    for (let i = 1; i < group.length; i++) { acc += group[i - 1].weight; const gap = Math.abs(total - 2 * acc); if (gap < bestGap) { bestGap = gap; best = i; } }
     let girth = 0;
-    const passing = group.filter((k) => !(splitW(k) > 0)), byTheta = (a, b) => a.theta - b.theta;
-    for (const half of [[...real.slice(0, best), ...passing.filter((k) => k.theta < cut)].sort(byTheta), [...real.slice(best), ...passing.filter((k) => k.theta >= cut)].sort(byTheta)]) {
-      const own = half.filter((k) => splitW(k) > 0);
-      if (own.length <= 1) { for (const k of half) { stem(k, p, dir, arc, via); girth = Math.max(girth, k.r); } continue; }
-      // The limb runs a share of the way towards its pages' weighted middle,
-      // never more than half way to the nearest of them
-      const w = Math.max(wsum(half), 1e-6);
-      const m = { x: half.reduce((s, k) => s + k.pos.x * k.weight, 0) / w, y: half.reduce((s, k) => s + k.pos.y * k.weight, 0) / w };
-      const near = Math.min(...own.map((k) => Math.hypot(k.pos.x - p.x, k.pos.y - p.y)));
-      const dm = Math.hypot(m.x - p.x, m.y - p.y) || 1, go = Math.min(dm * 0.42, near * 0.5);
-      const q = { x: p.x + ((m.x - p.x) / dm) * go, y: p.y + ((m.y - p.y) / dm) * go };
-      const c = curve(p, dir, q, 0.15, 0.7, own.map((k) => k.page.path).join(), 0.12);
-      const limb = { ...c, limb: true, owner: n, pages: [], r0: girthOf(w), arc0: arc, arc1: arc + c.len, next: [] };
-      limbs.push(limb);
-      limb.r1 = fork(n, half, q, c.endDir, limb.arc1, [...via, limb]);
+    for (const half of [group.slice(0, best), group.slice(best)]) {
+      if (half.length === 1) { plan.push({ id: half[0].page.id }); stem(half[0], p, dir, arc, via); girth = Math.max(girth, half[0].r); continue; }
+      const paths = half.map((k) => k.page.path), key = paths.join(), sorted = [...paths].sort();
+      const limb = limbOf(n, half, p, dir, arc, { key, bend: bendOf(key), seed: `${sorted[0]} ${sorted.at(-1)}` });
+      const kids = [];
+      plan.push({ limb, kids });
+      limb.r1 = fork(n, half, limb.to, limb.endDir, limb.arc1, [...via, limb], kids);
       girth = Math.max(girth, limb.r0);
     }
     return girth;
   }
-  R.tipR = fork(R, [...R.kids].filter((c) => !c.off).sort((a, b) => a.theta - b.theta), R.pos, R.endDir, R.arc1, []) || R.r * 0.42;
+  // The same in a move, along the limbs the move has (forksBetween,
+  // reshape.js) instead of splitting afresh
+  function grow(n, plan, p, dir, arc, via) {
+    let girth = 0;
+    n.forks ??= plan;
+    for (const f of plan) {
+      // A page whose own stem is a limb here rides on the end of it
+      if (f.rides) { const k = info.get(f.id); k.rides = true; k.pos = { ...p }; stem(k, p, dir, arc, via); continue; }
+      if (!f.kids) { const k = info.get(f.id); stem(k, p, dir, arc, via); girth = Math.max(girth, k.r); continue; }
+      // What it carries: each page, and, for the stem of a page, one weight at
+      // its end as far as that is open, as the page itself was
+      const carried = (function under(list) {
+        return list.flatMap((x) => {
+          if (x.rides) return [{ weight: info.get(x.id).weight }];
+          if (!x.kids) return [info.get(x.id)];
+          const parts = under(x.kids);
+          if (!x.at) return parts;
+          const mid = middleOf(parts), share = x.atK * x.open;
+          return [{ parts, share, weight: wsum(parts), pos: { x: lerp(mid.x, x.at.x, share), y: lerp(mid.y, x.at.y, share) } }];
+        });
+      })(f.kids);
+      const limb = f.limb = Object.assign(limbOf(n, carried, p, dir, arc, f), { was: f.was, will: f.will });
+      limb.r1 = grow(n, f.kids, limb.to, limb.endDir, limb.arc1, [...via, limb]);
+      // Closing, it is no thicker than the thickest of what leaves it
+      limb.r0 = lerp(limb.r1, limb.r0, f.open);
+      girth = Math.max(girth, limb.r0);
+    }
+    return girth;
+  }
+  R.tipR = tipOf(R, forksOf(R));
   breakOff(R);
   // Then down onto the ground beneath the crown, a sapling grown as a tree
   // of its own first so it can be planted small
   if (!shape) for (const n of info.values()) if (n.off === "sapling") n.young = buildTree(roleName, null, { id: n.page.id, ids: new Set(offUnder(n).map((k) => k.page.id)) }, whole);
+  // In a move, what is left of the way each stem and limb was bent before it
+  // began, and what there is so far of the way it will be (reshape.js)
+  shape?.settle?.(info, limbs);
   const ground = shape ? [...info.values()].filter((n) => n.lie) : settleGround(info, R, limbs, crown, roleName);
 
   const branches = [...info.values()];

@@ -153,48 +153,50 @@ function twigsAlong(s, t0, t1, count, scale, rnd, F, twigs, clumps, groups) {
 // len, tone, back, order, sprig, how far along it]. groups: a twig with
 // what grows on it, which turns in the air about the twig's foot; the last,
 // tip, is the clump on the page's own tip, whose sprigs grow from its wood.
-// plan: what about it is counted or chosen (how many twigs on each piece of
-// wood, whether the page ends in a tip, its inner shoots on its wood, each
-// leaf's green and side of the wood), so a
-// frame of a move lays the page out as a tree it is moving between did, and
-// its leaves move with the wood rather than starting over (crownPlan, reshape.js)
+// plan: what about it is counted or chosen, as pieces, each with chances of
+// its own, so a change to one leaves the others as they are:
+// - stem: the twigs on its own stem (at: home, tip or on), limb: those on a
+//   limb its children share (key), so many (count);
+// - tip: the clump on its own tip (at);
+// - shoot: an inner shoot from its wood and those that grow from it.
+// tones and backs: each of its leaves' green and side of the wood. A frame
+// of a move is given its pieces from the two trees it is between
+// (piecesBetween, reshape.js), each grown as far as vis out of the bark
 function crownOf(n) {
   if (n.crown) return n.crown;
   // Wood out of the person's reach (model.js) grows no twigs: it is the
   // shape alone
   if (n.page.absent) return (n.crown = { twigs: [], sprigs: [], leaves: [], groups: [], twigsGrown: 0, full: null, twigPath: null, plan: null });
-  const was = model.crownPlan?.(n.page.path) ?? null;
-  const plan = was ?? { counts: [], tip: false, fill: null };
   // Seeded by the path, so a page's twigs are the same in every view of the
   // one tree
-  const s = n.segment, id = n.page.id, rnd = mulberry32(hash(`${n.page.path}:crown`));
+  const s = n.segment;
   const light = crownLight(model);
   // A sapling's pages (ground.js) have theirs from its young tree, drawn
   // small, so up close it is the same tree (plantSapling)
-  const F = crownScale(model);
+  const F = crownScale(model), plan = { pieces: model.crownPieces?.(n) ?? restPieces(n, F) };
   const twigs = [], clumps = [], groups = [], sprigs = [];
-  // A child coming or going in a move counts from halfway, as forks do
-  const tipPage = was ? was.tip : (plan.tip = !n.kids.some((k) => (k.fade ?? 1) >= 0.5));
-  let counted = 0;
-  const along = (w, t0, t1, every, min, max, scale) => {
-    const count = was ? (was.counts[counted++] ?? 0) : clamp(Math.round((w.len * (t1 - t0)) / (every * F)), min, max);
-    if (!was) plan.counts.push(count);
-    if (count) twigsAlong(w, t0, t1, count, scale, rnd, F, twigs, clumps, groups);
-  };
-  if (!n.parent) {
-    // Home: the top of the trunk, where the crown begins
-    along(s, 0.6, 0.97, 18, 2, 5, () => 0.9);
-  } else if (tipPage) along(s, 0.25, 0.93, 15, 2, 8, (t) => 1.05 - 0.35 * t);
-  else along(s, 0.35, 0.93, 17, 2, 6, () => 0.8);
-  for (const l of model.segments) if (l.limb && l.owner === n) along(l, 0.15, 0.95, 18, 1, 6, () => 0.85);
-  // The page's own tip: the biggest clump on a page without children, a
-  // smaller one where the children of another leave it
-  const d = bezTan(s, 1), tipG = groups.length, span = Math.min(0.3, (12 * F) / Math.max(s.len, 1));
-  if (tipPage) clumps.push({ x: s.to.x + d.x * 7 * F, y: s.to.y + d.y * 7 * F, r: (18 + rnd() * 5) * F, dir: d, at: s.arc1, on: s, span, g: tipG });
-  else clumps.push({ x: s.to.x, y: s.to.y + 5 * F, r: (14 + rnd() * 4) * F, dir: { x: 0, y: 1 }, at: s.arc1, on: s, span: span * 0.5, g: tipG });
-  groups.push({ x: s.to.x, y: s.to.y, dx: clumps.at(-1).x - s.to.x, dy: clumps.at(-1).y - s.to.y, tip: true });
-  if (!was) plan.fill = crownFill(model).get(id) ?? null;
-  fillShoots(was ? fillOn(n, was.fill) : plan.fill, F, twigs, clumps, groups);
+  for (const p of plan.pieces) {
+    // In a move a page's own stem can be a limb (rides, reshape.js)
+    const s = p.wood ?? n.segment, d = bezTan(s, 1), span = Math.min(0.3, (12 * F) / Math.max(s.len, 1));
+    const rnd = (p.rnd = mulberry32(hash(`${n.page.path}:crown${p.seed}`))), g0 = groups.length, c0 = clumps.length;
+    if (p.k === "stem") {
+      // Home's are on the top of the trunk, where the crown begins
+      const [t0, t1, scale] = p.at === "home" ? [0.6, 0.97, () => 0.9] : p.at === "tip" ? [0.25, 0.93, (t) => 1.05 - 0.35 * t] : [0.35, 0.93, () => 0.8];
+      twigsAlong(s, t0, t1, p.count, scale, rnd, F, twigs, clumps, groups);
+    } else if (p.k === "limb") {
+      const w = p.wood ?? limbNamed(n, p.key);
+      if (w) twigsAlong(w, 0.15, 0.95, p.count, () => 0.85, rnd, F, twigs, clumps, groups);
+    } else if (p.k === "tip") {
+      // The page's own tip: the biggest clump on a page without children, a
+      // smaller one where the children of another leave it
+      if (p.at === "tip") clumps.push({ x: s.to.x + d.x * 7 * F, y: s.to.y + d.y * 7 * F, r: (18 + rnd() * 5) * F, dir: d, at: s.arc1, on: s, span, g: g0 });
+      else clumps.push({ x: s.to.x, y: s.to.y + 5 * F, r: (14 + rnd() * 4) * F, dir: { x: 0, y: 1 }, at: s.arc1, on: s, span: span * 0.5, g: g0 });
+      groups.push({ x: s.to.x, y: s.to.y, dx: clumps.at(-1).x - s.to.x, dy: clumps.at(-1).y - s.to.y, tip: true });
+    } else fillShoots(fillOn(n, p), F, twigs, clumps, groups);
+    for (let i = g0; i < groups.length; i++) groups[i].vis = p.vis ?? 1;
+    for (let i = c0; i < clumps.length; i++) clumps[i].piece = p;
+    p.leaf = 0;
+  }
   // On a fallen branch they lie in the grass, not up in the air (ground.js)
   const lying = groundRootOf(n)?.lie;
   if (lying?.kind === "fallen") lieInGrass(twigs, clumps, groups, lying.rest ? -Infinity : undefined);
@@ -209,6 +211,7 @@ function crownOf(n) {
   // crown's sunny side lighter overall
   const leaves = [];
   for (const c of clumps) {
+    const { rnd, tones, backs } = c.piece;
     const count = Math.round((c.r / F) * 1.6 + rnd() * 5);
     const sunny = ((c.x - light.x) * SUN.x + (c.y - light.y) * SUN.y) / light.r;
     const shoots = clamp(Math.round(count / 4.5), 3, 8), per = Math.max(3, Math.round(count / shoots));
@@ -244,29 +247,68 @@ function crownOf(n) {
         // moves changes only itself, never the leaves after it
         // A frame of a move keeps each leaf's side and green from the tree
         // it is laid out as, so the greens don't flicker as the light moves
-        const roll = rnd(), k = leaves.length, back = was?.backs ? !!was.backs[k] : facing < -0.15 && roll < 0.75;
-        const tone = was?.tones?.[k] ?? clamp(Math.round((back ? lightness - 0.18 : lightness) * (LEAF_TONES - 1)), 0, LEAF_TONES - 1);
+        const roll = rnd(), k = c.piece.leaf++, back = backs?.[k] ?? (facing < -0.15 && roll < 0.75);
+        const tone = tones?.[k] ?? clamp(Math.round((back ? lightness - 0.18 : lightness) * (LEAF_TONES - 1)), 0, LEAF_TONES - 1);
         leaves.push([p.x, p.y, u.x, u.y, leafLen, tone, back, clamp(c.order, 0, 1) * 0.8 + rnd() * 0.2, si, t]);
+        if (!tones) { (c.piece.newTones ??= []).push(tone); (c.piece.newBacks ??= []).push(back); }
       }
     }
   }
-  if (!was) { plan.tones = leaves.map((l) => l[5]); plan.backs = leaves.map((l) => l[6]); }
+  for (const p of plan.pieces) if (p.newTones) { p.tones = p.newTones; p.backs = p.newBacks; p.newTones = p.newBacks = null; }
+  // A twig on its way in or out in a move, with all that grows on it, is
+  // drawn towards its foot
+  if (groups.some((g) => g.vis < 1)) {
+    for (const l of leaves) { const g = groups[sprigs[l[8]].g]; if (g.vis < 1) { l[0] = lerp(g.x, l[0], g.vis); l[1] = lerp(g.y, l[1], g.vis); l[4] *= g.vis; } }
+    for (const w of [...twigs, ...sprigs]) {
+      const g = groups[w.g];
+      if (g.vis >= 1) continue;
+      for (const q of ["from", "c1", "c2", "c", "to"]) if (w[q]) w[q] = { x: lerp(g.x, w[q].x, g.vis), y: lerp(g.y, w[q].y, g.vis) };
+      w.len = Math.max(w.len * g.vis, 1e-3);
+      for (const q of ["r0", "r1", "r"]) if (w[q]) w[q] *= g.vis;
+    }
+    for (const g of groups) { g.dx *= g.vis; g.dy *= g.vis; }
+  }
   const twigsGrown = Math.max(0, ...twigs.map((tw) => tw.at + tw.len * 1.5), ...sprigs.map((sp) => sp.at + sp.len * 1.5));
   return (n.crown = { twigs, sprigs, leaves, groups, twigsGrown, full: null, twigPath: null, plan });
 }
+// The pieces of a page's crown at rest, counted on its own wood
+function restPieces(n, F) {
+  const s = n.segment, tip = !n.kids.length, out = [];
+  const along = (w, t0, t1, every, min, max, piece) => {
+    const count = clamp(Math.round((w.len * (t1 - t0)) / (every * F)), min, max);
+    if (count) out.push({ ...piece, count });
+  };
+  if (!n.parent) along(s, 0.6, 0.97, 18, 2, 5, { k: "stem", at: "home", seed: "" });
+  else if (tip) along(s, 0.25, 0.93, 15, 2, 8, { k: "stem", at: "tip", seed: "" });
+  else along(s, 0.35, 0.93, 17, 2, 6, { k: "stem", at: "on", seed: "" });
+  for (const l of limbsOf(n)) along(l, 0.15, 0.95, 18, 1, 6, { k: "limb", key: l.key, seed: `:${l.seed}` });
+  out.push({ k: "tip", at: tip ? "tip" : "on", seed: ":tip" });
+  // Its inner shoots, each with those that grow from it
+  const shoots = crownFill(model).get(n.page.id) ?? [], home = [];
+  shoots.forEach((sh, i) => {
+    if (sh.parent < 0) {
+      const w = woodOf(n)[sh.wood];
+      home[i] = [{ k: "shoot", key: w?.limb ? w.key : null, t: sh.t, shoots: [], seed: `:shoot${sh.wood}:${sh.t.toFixed(2)}` }, 0];
+      out.push(home[i][0]);
+    } else home[i] = [home[sh.parent][0], home[sh.parent][0].shoots.length];
+    home[i][0].shoots.push({ ...sh, parent: sh.parent < 0 ? -1 : home[sh.parent][1] });
+  });
+  return out;
+}
 // The wood of page n a twig or inner shoot can grow on: its own stem, then
 // the limbs its children share before they part, in order
-const woodOf = (n) => [n.segment, ...model.segments.filter((l) => l.limb && l.owner === n)];
-// Inner shoots worked out on another tree, grown on page n's wood here: each
-// from the same place along the same piece of wood (or along the shoot it
-// grows from), reaching as far the same way
-function fillOn(n, shoots) {
-  if (!shoots?.length) return null;
-  const wood = woodOf(n), out = [];
-  for (const sh of shoots) {
+const limbsOf = (n) => model.segments.filter((l) => l.limb && l.owner === n);
+const limbNamed = (n, key) => limbsOf(n).find((l) => l.key === key);
+const woodOf = (n) => [n.segment, ...limbsOf(n)];
+// The inner shoots of piece p, grown on page n's wood here: each from its
+// place along that wood (or along the shoot it grows from), reaching as far
+// the same way
+function fillOn(n, p) {
+  const out = [], w = p.wood ?? (p.key == null ? n.segment : limbNamed(n, p.key));
+  if (!w) return out;
+  for (const sh of p.shoots) {
     let from, at, r;
     if (sh.parent < 0) {
-      const w = wood[sh.wood] ?? n.segment;
       from = bez(w, sh.t); at = w.arc0 + sh.t * w.len; r = radAt(w, sh.t);
     } else {
       const P = out[sh.parent];
@@ -306,8 +348,7 @@ function crownFill(m) {
     for (let i = 0; i <= k; i++) { const t = t0 + ((1 - t0) * i) / k, p = bez(w, t); into.push({ x: p.x, y: p.y, n, w, t, wood }); }
   };
   for (const n of m.branches) {
-    // A page coming or going in a move counts from halfway, as forks do
-    if (onGround(n) || !n.segment || (n.fade ?? 1) < 0.5) continue;
+    if (onGround(n) || !n.segment) continue;
     if (!pictured(n.page)) { sample(n.segment, 0.1, n, bare); continue; }
     sample(n.segment, n.parent ? 0.25 : 0.6, n, leafy, 0);
     let k = 0;

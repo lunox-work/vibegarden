@@ -81,7 +81,7 @@ async function pickJourney(page, name) {
     }
   }
   // With a group of pages open its plot closes first (2 s), then the tree
-  // changes shape (0.8 s); a busy machine's slow frames come on top
+  // changes shape (0.5 s); a busy machine's slow frames come on top
   await page.waitForFunction((n) => vibegardenTest.role === n && !vibegardenTest.reshaping, name, { timeout: 10000 });
 }
 // Back to the sitemap from an open page: the house in the trail on a phone,
@@ -1648,6 +1648,27 @@ test("the app tag sits flush on the trunk and leaves the exposed route vein clic
   assert.deepEqual(errors, []);
 });
 
+// Its patch reaches a little past --tag-width (viewer.css)
+test("the carving stays within the trunk, on a tree of one page as on a grown one", async (t) => {
+  const full = sampleGraph({ roles: ["member"] });
+  full.icon = `data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><circle cx="16" cy="16" r="16" fill="#dc451d"/></svg>')}`;
+  for (const graph of [full, { ...full, nodes: full.nodes.filter((n) => n.path === "/") }]) for (const ago of [undefined, "2y", "11m"]) {
+    const { page, errors } = await newPage(t, { reducedMotion: "reduce" });
+    await page.setContent(renderHtml(graph, { testHooks: true }));
+    await grown(page);
+    await page.evaluate((ago) => { vibegardenTest.ago = ago; }, ago);
+    await page.waitForFunction((ago) => { const el = document.getElementById("appTag"); return !el.hidden && el.dataset.ago === ago; }, ago);
+    const { patch, trunk, letters } = await page.evaluate(() => {
+      const T = vibegardenTest, stem = T.model.root.segment, el = document.querySelector("#appTag .app-tag-carving"), cut = document.getElementById("appTagCut");
+      return { patch: parseFloat(getComputedStyle(el, "::before").width), letters: parseFloat(getComputedStyle(cut).width) || 0, trunk: 2 * T.radAt(stem, 0.5) * T.cam.k };
+    });
+    assert.ok(patch > 5 && patch < trunk * 0.93, `bark shows on both sides of ${ago ?? "the favicon"} (${patch} of ${trunk})`);
+    if (ago) assert.ok(letters < patch * 0.8, `${ago} has bare wood round it`);
+    assert.deepEqual(errors, []);
+    await page.close();
+  }
+});
+
 // Spec: docs/specs/2026-12-18-one-node-per-page-design.md
 test("every page stands in the same place whoever looks", async (t) => {
   const base = sampleGraph({ roles: ["guest", "member"] });
@@ -2502,6 +2523,40 @@ test("a live garden grows into each snapshot in place: a new page, the open page
   // A notice from the host comes first in the footer
   await page.evaluate(() => vibegardenTest.receive({ stage: null, notice: "Your app isn't running at :5173" }));
   assert.equal(await page.locator("#headLine").textContent(), "Your app isn't running at :5173");
+  assert.deepEqual(errors, []);
+});
+
+// A live garden's new snapshot, or a day picked on the timeline, moves the
+// tree with no switch on the way: each frame is near the one before, the
+// first is the old tree and the last the new, also for a move cut short
+test("a tree moving into a new shape never jumps, from its first frame to its last, also when a move is cut short", async (t) => {
+  const full = sampleGraph({ roles: ["member"] }), without = (...paths) => ({ ...full, nodes: full.nodes.filter((n) => !paths.includes(n.path)) });
+  const { page, errors } = await newPage(t);
+  await page.setContent(renderHtml(full, { testHooks: true }));
+  await grown(page);
+  await page.waitForTimeout(1600);
+  const worst = await page.evaluate((graphs) => {
+    // Steps fine enough that a fast move is not taken for a jump: a jump is as far however fine they are
+    const T = vibegardenTest, STEPS = 120, out = [];
+    // Points along all the wood of a tree wide enough to be seen
+    const wood = (m) => m.segments.filter((s) => !s.hidden).flatMap((s) => { const n = Math.max(1, Math.ceil(s.len / 3)); return Array.from({ length: n + 1 }, (_, i) => ({ ...T.bez(s, i / n), r: T.radAt(s, i / n) })); });
+    const far = (a, b) => Math.max(0, ...a.filter((p) => p.r > 1).map((p) => Math.min(...b.map((q) => Math.hypot(p.x - q.x, p.y - q.y)))));
+    const apart = (a, b) => Math.max(far(a, b), far(b, a));
+    let was = wood(T.model);
+    graphs.forEach((g, i) => {
+      T.applyGraph(g);
+      const end = i === graphs.length - 1 ? STEPS : STEPS * 0.4;
+      let first = 0, most = 0;
+      for (let k = 0; k < end; k++) { const now = wood(T.moveFrame(k / STEPS)), d = apart(was, now); if (k) most = Math.max(most, d); else first = d; was = now; }
+      out.push({ first, most, last: end === STEPS ? apart(was, wood(T.model)) : 0 });
+    });
+    return out;
+  }, [without("/blog", "/pricing"), without("/dashboard"), without("/dashboard/billing"), full]);
+  for (const [i, w] of worst.entries()) {
+    assert.ok(w.first < 3, `move ${i} starts where the tree is (${w.first})`);
+    assert.ok(w.most < 14, `move ${i} never jumps (${w.most})`);
+    assert.ok(w.last < 3, `move ${i} lands on the new tree (${w.last})`);
+  }
   assert.deepEqual(errors, []);
 });
 
