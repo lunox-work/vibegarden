@@ -119,7 +119,7 @@ function fillAppMenu() {
 const COAT_FIGURE = '<svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="6.6" r="3.3"/><path d="M3.6 17.6c.4-4.2 2.9-6.3 6.4-6.3s6 2.1 6.4 6.3z"/></svg>';
 function coatMark(p) {
   const mark = el("span", "coat");
-  const [day, night] = PALETTE[p.locked ? "silhouette" : COATS[p.slot % COATS.length]];
+  const [day, night] = PALETTE[p.locked ? "silhouette" : coatOf(p, festive)];
   mark.style.setProperty("--coat-day", day);
   mark.style.setProperty("--coat-night", night);
   mark.innerHTML = COAT_FIGURE;
@@ -156,7 +156,7 @@ function fillUsers() {
 // as the view changes)
 function markWho() {
   const who = $("topbarWho"), p = gardenPerson(role);
-  const key = p ? JSON.stringify([p.user, p.slot, p.locked, p.roles.length > 1 ? p.state : ""]) : "";
+  const key = p ? JSON.stringify([p.user, p.slot, p.locked, festive, p.roles.length > 1 ? p.state : ""]) : "";
   if (who.dataset.key === key) return;
   who.dataset.key = key;
   who.hidden = !p;

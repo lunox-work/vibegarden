@@ -97,7 +97,9 @@ const VEIN = 0.34, VEIN_RIM = 1.4, VEIN_MIN = 1.6, VEIN_MAX = 6;
 function veinShare(w, f, widen) {
   const z = routeZoom(), k1 = cam.k * widen;
   const tipR = Math.max(radAt(w, f) * k1, 0.01), baseR = Math.max((w.flare ? w.r0 : radAt(w, 0)) * k1, 0.01);
-  return Math.min(0.6, Math.max(Math.min(VEIN, (VEIN_MAX * z) / (2 * baseR)), (VEIN_MIN * z) / (2 * tipR)));
+  // Slimmer up a fir's pole, which is one straight line (fir.js)
+  const most = w.pole ? VEIN_MAX * 0.6 : VEIN_MAX;
+  return Math.min(0.6, Math.max(Math.min(VEIN, (most * z) / (2 * baseR)), (VEIN_MIN * z) / (2 * tipR)));
 }
 
 // Where on its stem a page reached from elsewhere starts its line: a short

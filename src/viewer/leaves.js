@@ -163,7 +163,10 @@ function crownOf(n) {
   // Wood out of the person's reach (model.js) grows no twigs: it is the
   // shape alone
   if (n.page.absent) return (n.crown = { twigs: [], sprigs: [], leaves: [], groups: [], twigsGrown: 0, full: null, twigPath: null, plan: null });
-  const was = model.crownPlan?.(n.page.path) ?? null;
+  // On a fir its needles (fir.js); a move's plan is of use only to the same
+  // kind of tree
+  const fir = !!model.fir && groundRootOf(n)?.lie.kind !== "sapling", had = model.crownPlan?.(n.page.path) ?? null, was = had && !!had.fir === fir ? had : null;
+  if (fir) return (n.crown = firCrown(n, was));
   const plan = was ?? { counts: [], tip: false, fill: null };
   // Seeded by the path, so a page's twigs are the same in every view of the
   // one tree
@@ -463,7 +466,7 @@ function leafPaths(leaves, back, g, pose = null, paths = Array.from({ length: LE
     const gi = Math.min(g >= 1 ? 1 : clamp((g - l[7] * 0.45) / 0.55, 0, 1), reveal?.(l) ?? 1);
     if (gi <= 0) continue;
     const at = pose ? pose(l, i) : l;
-    leafPath((paths[l[5]] ??= new Path2D()), at[0], at[1], at[2], at[3], Math.max(l[4] * leafOpen(gi), 0.01));
+    (l[10] ? frondPath : leafPath)((paths[l[5]] ??= new Path2D()), at[0], at[1], at[2], at[3], Math.max(l[4] * leafOpen(gi), 0.01));
   }
   return paths;
 }
@@ -491,7 +494,7 @@ function leafLines(leaves, back, g, o, phase, pose = null, lead = true) {
     const k = Math.ceil(a * LINE_STEPS) - 1;
     if (k < 0) continue;
     const at = pose ? pose(l, i) : l;
-    leafPath((steps[k] ??= new Path2D()), at[0], at[1], at[2], at[3], len * Math.max(size, ahead));
+    (l[10] ? frondPath : leafPath)((steps[k] ??= new Path2D()), at[0], at[1], at[2], at[3], len * Math.max(size, ahead));
   }
   return steps;
 }
@@ -581,6 +584,8 @@ function twigPath(c, fr, n, arcScale = 1) {
     if (f > 0) stemPath(path, tw, f, 0.4 + 0.6 * f);
   }
   if (sprigs) for (const sp of c.sprigs) {
+    // A fir's skirts are needles alone, with no twig to see (fir.js)
+    if (sp.skirt) continue;
     const f = Math.min(clamp((fr - sp.at) / (sp.len * arcScale * 1.5), 0, 1), sprigs === 1 ? 1 : sprigGrowth(n, sp));
     if (f > 0) sprigGrown(path, sp.from.x, sp.from.y, sp.c.x, sp.c.y, sp.to.x, sp.to.y, sp.r, f);
   }
@@ -602,7 +607,12 @@ function groupPaths(c) {
 // drawn on its own, under them
 function drawLeafLayer(back, growth) {
   const still = [], moving = [];
+  // A fir's skirts hang on its pole, which hardly moves: once grown they are
+  // drawn first and from one kept shape, however the rest sways
+  const skirts = model.fir && !growth && model.root.leafG >= 1 && crownAlpha(model.root) === 1 ? model.root : null;
+  if (skirts) fillTones(fullLeaves(crownOf(skirts), back));
   for (const n of model.branches) {
+    if (n === skirts) continue;
     const stage = growth?.get(n), c = crownOf(n);
     const g = stage ? Math.min(n.leafG ?? 0, stage.leaves) : n.leafG;
     const o = stage ? 0 : n.leafO, lead = !stage && n.leafLead;
@@ -633,8 +643,8 @@ function drawLeafLayer(back, growth) {
 function strokeLines(steps, a) {
   ctx.lineWidth = 0.9 / cam.k;
   ctx.lineJoin = "round";
-  ctx.strokeStyle = col("leafLine");
-  ctx.fillStyle = col("leafWash");
+  ctx.strokeStyle = col(model.fir ? "firLine" : "leafLine");
+  ctx.fillStyle = col(model.fir ? "fir4" : "leafWash");
   steps.forEach((p, k) => {
     if (!p) return;
     const s = (k + 1) / LINE_STEPS;
@@ -648,5 +658,5 @@ function strokeLines(steps, a) {
 const fullLeaves = (c, back) => (c.full ??= [leafPaths(c.leaves, true, 1), leafPaths(c.leaves, false, 1)])[back ? 0 : 1];
 // Dark first, so the lit leaves lie over the shaded ones
 function fillTones(paths) {
-  paths.forEach((p, tone) => { if (p) { ctx.fillStyle = col(`leaf${tone}`); ctx.fill(p); } });
+  paths.forEach((p, tone) => { if (p) { ctx.fillStyle = col(`${model.fir ? "fir" : "leaf"}${tone}`); ctx.fill(p); } });
 }

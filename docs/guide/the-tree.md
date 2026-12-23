@@ -35,3 +35,5 @@ Search is centered above the tree and finds any page by its name or address. Cli
 Past a phone's width, **Changes** is the column on the left, on the tree and beside an open page; the button at the right of the bar over it folds it away and back. On a phone it opens as a sheet from the **Changes** button ([changes](changes.md)).
 
 The sun/moon button at the right end of the footer switches to night mode, the same garden after dark; the viewer follows your system setting until you choose, and remembers the choice in this browser.
+
+From 1 December to 6 January the tree is a Christmas fir, with a star on top, small lights and a little snow behind it. It reads the same way: needles where a page has its picture, a bare bough where it is pending. The people round it dress up as well. The star switch beside the sun/moon brings the usual tree back, and the choice is remembered in this browser.
