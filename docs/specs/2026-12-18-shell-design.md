@@ -2,6 +2,8 @@
 
 Status: built 18 December 2026, released in 0.6.2. Directed change by change by the person in one session; this records what was decided.
 
+Since then: one arrow at the far left of the bar is the way back, from an open page and from an open group of pages alike, on a phone at the top left; the tree icon stands beside it on an open page, and the house icon is gone (24 December 2026).
+
 ## What changed
 
 Past a phone (wider than 680 px) the viewer is laid out like an app builder:
