@@ -12,7 +12,7 @@ const CHANGED_WORDS = {
   other: "Opening the other version…",
   looking: "Looking for what changed…",
   kind: { new: "New page", gone: "Page removed" },
-  said: (lines) => (lines ? "Click a change to go to it." : "Outlines show the visible changes."),
+  said: (lines) => (!lines ? "Outlines show the visible changes." : matchMedia("(hover:hover)").matches ? "Hover over a change to see it on the page." : "Tap a change to see it on the page."),
   rule: (alike) => (alike === "unsure" ? "No visible changes seen. The change is in a rule this page follows." : "This page looks the same. The change is in a rule it follows."),
   behind: (alike) => (alike === "unsure" ? "No visible changes seen. The change is in the code behind this page." : "This page looks the same. The change is in the code behind it."),
   same: "No visible changes: this page looks the same before and after.",

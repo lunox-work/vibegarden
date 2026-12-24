@@ -4,16 +4,16 @@
 // link in both pages where the host found that part for certain
 // (src/change-pins.mjs), else two cards with its value; under each, the code
 // that holds it in each version, open where its value reads better as code.
-// No browser saw a rule, so a tag is dashed, never an outline, and says
-// where it comes from. Beside them, what a change's migrations do
+// No browser saw a rule, so a tag is a line of a terminal between four
+// corners, never an outline, and says where it comes from. Beside them, what a change's migrations do
 // (docs/specs/2026-12-18-sql-changes-design.md), read from the SQL and never
 // seen by a browser either: their own group, "From the migrations", with no
 // tags on the pages; a line with only one side has one card. Last, what else
 // changed of the code behind the pages (src/change-backend.mjs): which part,
 // opening on its code
-const RULES_FROM = "From the code", RULE_LINES = 5, RULE_PINS_AT_ONCE = 3;
+const RULES_FROM = "Behind the scenes", RULE_LINES = 5, RULE_PINS_AT_ONCE = 3;
 const SQL_FROM = "From the migrations";
-const BEHIND_FROM = "Behind this page";
+const BEHIND_FROM = "Backend";
 const isBehindLine = (rule) => rule.kind === "backend";
 const isSqlLine = (rule) => String(rule.kind).startsWith("sql");
 
@@ -171,7 +171,7 @@ function withMore(box, items, words) {
 
 // ---- Tags on the two pages ----
 // windows: { before, after }, as drawSaid has them. A rule pinned on both
-// gets a dashed ring and a tag with its value on each; with more than a few,
+// gets four corners and a tag with its value on each; with more than a few,
 // a rule's tags show only while its line is pointed at
 function drawRulePins(rules, windows) {
   const pinned = rules.flatMap((rule, r) => (rule.pins ? [[rule, r]] : []));
@@ -220,17 +220,18 @@ function codeRulesPanel(rules, frame) {
   const box = el("section", "changed-group changed-rules");
   box.append(el("h3", null, RULES_FROM));
   let lit = null, held = null;
+  const buttons = [];
   const tags = (r) => frame?.querySelectorAll(`.rule-pin[data-rule="${r}"]`) ?? [];
   const light = (r) => {
-    if (lit !== null) for (const tag of tags(lit)) tag.classList.remove("lit");
+    if (lit !== null) for (const tag of [buttons[lit], ...tags(lit)]) tag.classList.remove("lit");
     lit = r;
-    if (r !== null) for (const tag of tags(r)) tag.classList.add("lit");
+    if (r !== null) for (const tag of [buttons[r], ...tags(r)]) tag.classList.add("lit");
     frame?.classList.toggle("pinning", r !== null);
   };
   const items = rules.map((rule, r) => {
     const item = el("div", "rule-item");
     if (rule.pins && frame) {
-      const button = el("button", "changed-line rule-line"), was = el("span", "rule-was", rule.before), now = el("b", null, rule.after);
+      const button = buttons[r] = el("button", `changed-line rule-line${tags(r).length ? " placed" : ""}`), was = el("span", "rule-was", rule.before), now = el("b", null, rule.after);
       button.type = "button";
       button.append(`${rule.name}: `, was, " → ", now);
       button.setAttribute("aria-label", `${rule.name}: ${rule.before} → ${rule.after}, ${RULES_FROM.toLowerCase()}: show it on the pages`);
@@ -288,6 +289,6 @@ function rulesInCard(c, open) {
     return item;
   }));
   if (lines.length) group(`Database, ${SQL_FROM.toLowerCase()}`, asSaid(sqlItems(lines, onPages)));
-  if (behind.length) group(`Behind the pages, ${RULES_FROM.toLowerCase()}`, asSaid(behind.map((rule) => sqlItem(rule, onPages(rule)))));
+  if (behind.length) group(`${BEHIND_FROM}, ${RULES_FROM.toLowerCase()}`, asSaid(behind.map((rule) => sqlItem(rule, onPages(rule)))));
   return box;
 }

@@ -2,6 +2,10 @@
 
 What changed in each release of the [`vibegarden`](https://www.npmjs.com/package/vibegarden) package, newest first. Dates are when the version reached npm. A release is a version bump merged to `main` ([how](docs/development.md#release)).
 
+## Unreleased
+
+- Before and after: it is plainer that a change can be hovered. Each line has a small outline before it, which lights with its place on the page. What changed in the code and shows on no page looks like a terminal, under **Behind the scenes** (it was "From the code") and **Backend** (it was "Behind this page").
+
 ## 0.6.13 (2026-12-24)
 
 - **The garden says what it is on your first visit.** Light climbs the tree and a card opens out of the trunk to say this is your whole app, and through whose eyes. It then goes back into the trunk, where you can find it again. A click, a key or a scroll sends it home early.
