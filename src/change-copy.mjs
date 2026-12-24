@@ -7,7 +7,7 @@ import { copyFile, mkdir, mkdtemp, open, readFile, readdir, realpath, rename, rm
 import { dirname, join, resolve, sep } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
-import { blobHash, readBlob } from "./archive.mjs";
+import { blobHash, readBlobBytes } from "./archive.mjs";
 import { NO_DEV, OTHER_PACKAGES, devOf } from "./change-fit.mjs";
 import { nearestModules, nearPackages, samePackages } from "./change-packages.mjs";
 import { blobsOf } from "./change-tree.mjs";
@@ -132,7 +132,7 @@ async function overlay(path, files, archive) {
     }
     await rm(target, { force: true });
     if (blob !== null) {
-      const bytes = await readBlob(archive, blob).catch(() => { throw new Error("A saved file is missing."); });
+      const bytes = await readBlobBytes(archive, blob).catch(() => { throw new Error("A saved file is missing."); });
       if (blobHash(bytes) !== blob) throw new Error("A saved file could not be verified.");
       await mkdir(folder, { recursive: true });
       await writeFile(target, bytes);

@@ -78,6 +78,8 @@ export async function readArchive(dir) {
 }
 
 export const readBlob = (dir, hash) => readFile(join(dir, "blobs", hash), "utf8");
+// The same as bytes: a version is given a file exactly as it was, an image too
+export const readBlobBytes = (dir, hash) => readFile(join(dir, "blobs", hash));
 
 export async function archiveBlob(dir, bytes) {
   const hash = blobHash(bytes);

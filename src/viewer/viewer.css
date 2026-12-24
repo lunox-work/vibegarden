@@ -1407,7 +1407,10 @@ button.dev-user-head{cursor:pointer}
 /* What changed, lifted off the page (said.js): the rest under a thin
    veil, and each change in its own colours, ringed, with a glow and a shadow.
    One palette by day and night: what is under it is the app's own page */
-.changed-marks{--lift:#5a5fe0;--edge:3px;container-type:size;position:absolute;inset:0;pointer-events:none}
+/* What comes from the code has a terminal's: near-black, green, monospaced */
+.changed-page{--lift:#5a5fe0;--pin:#0b9a6a;--term:#101713;--term-fg:#7df0b8;--term-dim:#93ab9f;--code:#0a7a55;--mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+:root[data-theme=night] .changed-page{--term:#07100b;--code:#6be0aa}
+.changed-marks{--edge:3px;container-type:size;position:absolute;inset:0;pointer-events:none}
 .changed-veil{position:absolute;inset:0;width:100%;height:100%;animation:changed-in .35s ease-out}
 .changed-dim{fill:#171a33;fill-opacity:.13}
 .changed-mark,.changed-hole{--room:clamp(3px,1cqw,6px);--x0:max(var(--edge),var(--l) - var(--room));--y0:max(var(--edge),var(--t) - var(--room));--x1:max(var(--edge),var(--r) - var(--room));--y1:max(var(--edge),var(--b) - var(--room))}
@@ -1435,7 +1438,7 @@ button.dev-user-head{cursor:pointer}
 /* Over the pages, the rules across the whole width, in as many columns as fit */
 .changed-said .changed-rules{column-span:all;display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,300px),1fr));column-gap:20px;align-items:start}
 .changed-rules > h3,.changed-rules > .changed-more{grid-column:1/-1}
-.changed-rules .rule-line.changed-line{display:block;padding:3px 8px}
+.changed-rules .rule-line.changed-line{display:block;padding:3px 8px 3px 30px}
 .rule-cards{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;margin:4px 0 2px}
 .rule-cards.one{grid-template-columns:minmax(0,calc(50% - 3px))}
 .rule-card{min-width:0;margin:0;padding:7px 9px 8px;border:1px solid var(--line);border-radius:8px;background:var(--field)}
@@ -1465,22 +1468,55 @@ button.dev-user-head{cursor:pointer}
 .rule-code-none{margin:3px 0 0;color:var(--muted);font-size:11.5px}
 .change-said-all .rule-cards,.change-said-all .rule-code{margin-bottom:6px}
 .change-said-all .rule-value{font-size:14px}
-/* Its tags on the two pages: dashed, never an outline, saying where they come
-   from. One palette by day and night: what is under it is the app's page */
-.rule-pins{--pin:#c2700c;container-type:size;position:absolute;inset:0;pointer-events:none}
-.rule-pin{position:absolute;left:var(--l);top:var(--t);right:var(--r);bottom:var(--b);border-radius:6px;outline:2px dashed var(--pin);outline-offset:3px;transition:opacity .15s ease;animation:changed-in .35s ease-out backwards}
-.rule-pin.edge{bottom:auto;height:0;outline:0;border-top:3px dashed var(--pin);border-radius:0}
-.rule-tag{position:absolute;left:-3px;bottom:calc(100% + 7px);display:flex;gap:5px;align-items:baseline;max-width:min(320px,90cqw);padding:2px 7px 3px;border-radius:6px;background:var(--pin);color:#fff;font-size:11.5px;line-height:1.3;white-space:nowrap;box-shadow:0 2px 8px -2px #0d102e80}
-.rule-tag b{overflow:hidden;text-overflow:ellipsis;font-weight:700}
-.rule-tag span{opacity:.85;font-size:10px}
-.rule-pin.low .rule-tag,.rule-pin.edge .rule-tag{top:calc(100% + 7px);bottom:auto}
+/* Its tags on the two pages: four corners that aim at the part, never an
+   outline, and a line of a terminal saying the value and where it comes from.
+   One palette by day and night: what is under it is the app's page */
+.rule-pins{container-type:size;position:absolute;inset:0;pointer-events:none}
+.rule-pin{position:absolute;left:var(--l);top:var(--t);right:var(--r);bottom:var(--b);transition:opacity .15s ease;animation:changed-in .35s ease-out backwards}
+/* The corners, and small before the line that lights them */
+.rule-pin:not(.edge)::before,.changed-line.rule-line.placed::before{--w:2px;--arm:min(10px,38%);--ink-c:linear-gradient(var(--c),var(--c));
+  background:var(--ink-c) 0 0/var(--arm) var(--w),var(--ink-c) 0 0/var(--w) var(--arm),var(--ink-c) 100% 0/var(--arm) var(--w),var(--ink-c) 100% 0/var(--w) var(--arm),
+    var(--ink-c) 0 100%/var(--arm) var(--w),var(--ink-c) 0 100%/var(--w) var(--arm),var(--ink-c) 100% 100%/var(--arm) var(--w),var(--ink-c) 100% 100%/var(--w) var(--arm),var(--fill,transparent);
+  background-repeat:no-repeat}
+.rule-pin:not(.edge)::before{content:"";--c:var(--pin);position:absolute;inset:-6px;filter:drop-shadow(0 0 1px #fff)}
+.rule-pin.lit:not(.edge)::before{--fill:color-mix(in srgb,var(--pin) 12%,transparent);animation:rule-aim .28s var(--ease-out)}
+@keyframes rule-aim{from{inset:-16px;opacity:0}}
+.rule-pin.edge{bottom:auto;height:0;border-top:3px dashed var(--pin)}
+.rule-tag{position:absolute;left:-6px;bottom:calc(100% + 10px);display:flex;gap:6px;align-items:baseline;max-width:min(320px,90cqw);padding:3px 8px;border-radius:5px;background:var(--term);color:var(--term-dim);font:11.5px/1.35 var(--mono);white-space:nowrap;box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--term-fg) 28%,transparent),0 3px 10px -3px #0d102e80}
+.rule-tag::before{content:">"}
+.rule-tag b{overflow:hidden;text-overflow:ellipsis;color:var(--term-fg);font-weight:600}
+.rule-tag span{font-size:10px}
+/* Its cursor, which blinks while the line is pointed at */
+.rule-tag::after{content:"";flex:none;align-self:center;width:5px;height:11px;background:var(--term-fg);opacity:.55}
+.rule-pin.lit .rule-tag::after{opacity:1;animation:rule-cursor 1s steps(1) infinite}
+@keyframes rule-cursor{50%{opacity:0}}
+.rule-pin.low .rule-tag,.rule-pin.edge .rule-tag{top:calc(100% + 10px);bottom:auto}
 .rule-pins:not(.few) .rule-pin,.pinning .rule-pin:not(.lit){opacity:0}
 .rule-pins .rule-pin.lit{opacity:1}
-@media(prefers-reduced-motion:reduce){.rule-pin,.rule-switch::after{animation:none;transition:none}}
+@media(prefers-reduced-motion:reduce){.rule-pin,.rule-pin.lit:not(.edge)::before,.rule-pin.lit .rule-tag::after,.rule-switch::after{animation:none;transition:none}}
 .changed-line,.changed-more{display:block;max-width:calc(100% + 8px);margin-left:-8px;padding:3px 8px;border:0;border-radius:6px;background:transparent;color:var(--ink-2);font-size:13px;line-height:1.4;text-align:left;overflow-wrap:anywhere}
 .changed-more{color:var(--muted)}
+/* A line with a place on the pages has that place's outline before it, small:
+   grey until the line is pointed at or chosen, then in the outline's colour.
+   A rule has its corners, and is a line of the terminal its tag is */
+.changed-line{position:relative;padding-left:30px;transition:background-color .15s ease,color .15s ease}
+.changed-line.placed::before{content:"";position:absolute;left:8px;top:calc(3px + .7em - 4.5px);box-sizing:border-box;width:15px;height:9px;border:1.5px solid color-mix(in srgb,var(--muted) 70%,transparent);border-radius:3px;transition:border-color .15s ease,background-color .15s ease}
+.changed-line.lit{background:var(--hover);color:var(--ink)}
+.changed-line.lit::before{border-color:var(--lift);background:color-mix(in srgb,var(--lift) 22%,transparent)}
+@media(prefers-reduced-motion:reduce){.changed-line,.changed-line::before{transition:none}}
 .changed-line:focus-visible{background:var(--hover)}
 @media(hover:hover){.changed-line:hover,.changed-more:hover{background:var(--hover);color:var(--ink)}}
+.changed-rules{--accent:var(--code)}
+.changed-rules > h3{display:flex;align-items:center;gap:6px}
+.changed-rules > h3::before{content:">_";content:">_" / "";flex:none;width:18px;border-radius:4px;background:var(--term);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--term-fg) 28%,transparent);color:var(--term-fg);font:700 9px/15px var(--mono);letter-spacing:-.5px;text-align:center}
+.changed-rules .rule-line{font:12px/1.5 var(--mono)}
+.changed-rules .rule-line b,.changed-rules .rule-value{color:var(--code)}
+.changed-rules .rule-value{font-family:var(--mono);font-size:15px}
+.changed-line.rule-line.placed::before{--c:color-mix(in srgb,var(--muted) 80%,transparent);--w:1.5px;--arm:4px;border:0;border-radius:0;height:10px;top:7px}
+.changed-rules .changed-line.rule-line:is(.lit,:focus-visible){background-color:var(--term);color:var(--term-dim)}
+.changed-line.rule-line.lit::before{--c:var(--term-fg)}
+.changed-line.rule-line.lit :is(b,.rule-was){color:inherit}
+.changed-rules .changed-line.rule-line.lit b{color:var(--term-fg)}
 @media(max-width:680px){.changed-window.absent{aspect-ratio:auto}.changed-side:has(.absent) > .changed-message{display:none}.changed-grid{grid-template-columns:minmax(0,1fr)}.frame.changed-page{padding:10px}}
 
 /* Logic examples and their revision history, inside the Changes sheet */

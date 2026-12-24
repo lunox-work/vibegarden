@@ -10,15 +10,16 @@
 // prompt made: an app built in Lovable, a hand commit, one with no
 // transcripts on this machine
 import { execFile } from "node:child_process";
-import { mkdir, readFile } from "node:fs/promises";
+import { mkdir, readFile, readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import ts from "typescript";
 import { commitUrl, frameFiles, importsReader, layoutsIn, originOf, pageFiles, whoMade } from "./last-change.mjs";
 import { backendParts, pageParts } from "./behind.mjs";
-import { archiveBlob, readArchive, readBlob, stableJson } from "./archive.mjs";
+import { archiveBlob, readArchive, readBlob, readBlobBytes, stableJson } from "./archive.mjs";
 import { resolveImport } from "./routes/imports.mjs";
 import { byText, listed, writeWhole } from "./util.mjs";
+import { readWorking } from "./working-tree.mjs";
 
 const exec = promisify(execFile);
 const GIT = ["-c", "core.quotePath=false", "--no-optional-locks"];
@@ -276,7 +277,7 @@ async function stepsOf(dir, limit) {
     step.parent = step.parents[0] ?? null;
     if (step.parents.length > 1) step.commits = folded.get(step.sha) ?? [step.sha];
   }
-  return { steps, more, since };
+  return { steps, more, since, head: dag.head, headAt: dag.head ? dag.graph.get(dag.head).time * 1000 : 0 };
 }
 
 // What a commit holds at a path never changes, so it is asked of git once. Let
@@ -342,16 +343,19 @@ function applyHunks(text, hunks) {
 // and ended (blob hashes, null for no file), its lines, its prompt. A
 // prompt typed before `since` is left out before any of its blobs is read;
 // the others keep the place in their session they have without it
-async function turnsOf(dir, sessions, since = -Infinity) {
+async function turnsOf(dir, sessions, since = -Infinity, hooked = new Map()) {
   const turns = [];
   for (const { session, prompts } of sessions) {
     for (let k = 0; k < prompts.length; k++) {
       const p = prompts[k], next = prompts[k + 1];
       if (Date.parse(p.at) < since) continue;
+      const kept = hookTurnOf(hooked.get(session), p, next);
       const paths = [...new Set([...p.changes.map((c) => c.path), ...Object.keys(p.deltas)])].sort(byText);
       const files = [];
       for (const path of paths) {
-        const start = path in p.deltas ? p.deltas[path] : path in p.snapshot ? p.snapshot[path] : undefined;
+        // Where Claude Code kept no copy (a session run with -p), the hook's
+        // copy as the prompt was sent is the same thing
+        const start = path in p.deltas ? p.deltas[path] : path in p.snapshot ? p.snapshot[path] : kept && path in kept ? kept[path].start : undefined;
         const changes = p.changes.filter((c) => c.path === path);
         // The agent's own work: its start with its edits applied. The next
         // prompt's checkpoint also holds what the person changed by hand in
@@ -371,11 +375,62 @@ async function turnsOf(dir, sessions, since = -Infinity) {
         }
         files.push({ path, start, end, after, ...counts });
       }
+      // What the shell changed, from the hook's turn: each file its edit
+      // tools didn't name, as it stood before and after the turn
+      for (const [path, f] of Object.entries(p.shell ? kept ?? {} : {}).sort(([a], [b]) => byText(a, b))) {
+        if (paths.includes(path)) continue;
+        files.push({ path, start: f.start, end: f.end, after: undefined, ...(await linesBetween(dir, f.start, f.end)), hook: true });
+      }
+      files.sort((a, b) => byText(a.path, b.path));
       const last = p.changes.at(-1)?.at ?? p.at;
       turns.push({ id: p.id, session, index: k, prompt: p, files, at: Date.parse(last), promptAt: Date.parse(p.at) });
     }
   }
   return turns;
+}
+
+// ---- the hook's turns
+
+// What the Claude Code hook kept of each turn (src/turn-end.mjs keepTurn), by
+// session: [{ at, files: { path: { start, end } } }], paths made the app's
+// own (prefix: the app's folder in the repository). A file outside it is left out
+async function readHookTurns(dir, prefix) {
+  const out = new Map();
+  for (const name of (await readdir(join(dir, "turns")).catch(() => [])).filter((n) => n.endsWith(".json")).sort(byText)) {
+    const data = await readFile(join(dir, "turns", name), "utf8").then(JSON.parse, () => null);
+    if (data?.version !== 1 || typeof data.session !== "string" || !Array.isArray(data.turns)) continue;
+    const turns = data.turns.filter((t) => Number.isFinite(t?.at) && t.files && typeof t.files === "object").map((t) => ({
+      at: t.at, ...(Number.isFinite(t.end) ? { end: t.end } : {}),
+      files: Object.fromEntries(Object.entries(t.files).filter(([path, f]) => path.startsWith(prefix) && validHash(f?.start) && validHash(f?.end)).map(([path, f]) => [path.slice(prefix.length), { start: f.start, end: f.end }])),
+    }));
+    out.set(data.session, [...(out.get(data.session) ?? []), ...turns].sort((a, b) => a.at - b.at));
+  }
+  return out;
+}
+const validHash = (h) => h === null || (typeof h === "string" && /^[0-9a-f]{40}$/.test(h));
+// The hook's turn for a prompt: the last prompt of the session sent before
+// the turn ended, and not long before it began (the hook notes a prompt as it
+// is sent; one sent from the garden, by a notification, began at the Stop before)
+const HOOK_SKEW_MS = 5000;
+function hookTurnOf(list, p, next) {
+  if (!list?.length) return null;
+  const at = Date.parse(p.at), until = next ? Date.parse(next.at) : Infinity;
+  const ends = (t) => t.end ?? t.at;
+  const found = list.filter((t) => at >= t.at - HOOK_SKEW_MS && at <= ends(t) && until > ends(t)).sort((a, b) => Math.abs(a.at - at) - Math.abs(b.at - at))[0];
+  return found && Object.keys(found.files).length ? found.files : null;
+}
+// Lines added and removed between two kept contents, by line: a line in
+// one more often than in the other. A binary file counts none
+async function linesBetween(dir, from, to) {
+  const read = async (h) => (h === null ? "" : await readBlobBytes(dir, h).then((b) => (b.includes(0) ? null : b.toString("utf8")), () => null));
+  const [a, b] = await Promise.all([read(from), read(to)]);
+  if (a === null || b === null) return { added: 0, removed: 0 };
+  const count = (text) => { const m = new Map(); for (const line of text.split("\n").filter((l, i, all) => i < all.length - 1 || l)) m.set(line, (m.get(line) ?? 0) + 1); return m; };
+  const x = count(a), y = count(b);
+  let added = 0, removed = 0;
+  for (const [line, n] of y) added += Math.max(0, n - (x.get(line) ?? 0));
+  for (const [line, n] of x) removed += Math.max(0, n - (y.get(line) ?? 0));
+  return { added, removed };
 }
 
 // Every way a command may name one of these files: its path, or an end of it
@@ -420,18 +475,18 @@ function namedFiles(commands, suffixes) {
 export async function buildChanges({ app, scan, dir, limit = MAX_STEPS }) {
   const empty = { version: CHANGES_VERSION, changes: [], more: false };
   const most = Math.max(1, Math.min(MAX_STEPS, Math.floor(Number(limit)) || MAX_STEPS));
-  let steps, more, since, prefix, remote;
+  let steps, more, since, prefix, remote, head, headAt, working, person;
   try {
     prefix = (await exec("git", [...GIT, "-C", app, "rev-parse", "--show-prefix"])).stdout.trim();
-    [{ steps, more, since }, remote] = await Promise.all([stepsOf(app, most), originOf(app)]);
+    [{ steps, more, since, head, headAt }, remote, working, person] = await Promise.all([stepsOf(app, most), originOf(app), readWorking(dir), personOf(app)]);
   } catch {
     return empty;
   }
-  const sessions = await readArchive(dir);
+  const [sessions, hooked] = await Promise.all([readArchive(dir), readHookTurns(dir, prefix)]);
   // With older steps unread, a prompt from before the window has no step of
   // its own here: left in, it would land on the first step in the window
   // that touches its file and take that file off the commit's row
-  const turns = (await turnsOf(dir, sessions, more ? since - SKEW_MS : -Infinity)).sort((a, b) => a.promptAt - b.promptAt || byText(a.id, b.id));
+  const turns = (await turnsOf(dir, sessions, more ? since - SKEW_MS : -Infinity, hooked)).sort((a, b) => a.promptAt - b.promptAt || byText(a.id, b.id));
   const editing = turns.filter((t) => t.files.length);
 
   // Every blob a check needs: each step's files, and each turn's starting
@@ -494,7 +549,7 @@ export async function buildChanges({ app, scan, dir, limit = MAX_STEPS }) {
   // A file the turn left alone but its session had changed since the base,
   // not committed yet, is on both sides: the turn's own files may need it
   const recipeOf = (t) => {
-    const want = new Map(), overlay = new Map();
+    const want = new Map(), overlay = new Map(), loose = new Map();
     const resolve = (turn, path, hash, depth) => {
       if (steps.some((s) => at(s.sha, path) === hash) || depth > 50) { want.set(path, hash); return true; }
       const earlier = turns.filter((x) => x.session === turn.session && x.index < turn.index).reverse()
@@ -506,7 +561,10 @@ export async function buildChanges({ app, scan, dir, limit = MAX_STEPS }) {
     };
     for (const f of t.files) {
       if (f.start === undefined || f.end === undefined) return { cannot: "Claude Code kept no copy of this file from before the turn" };
-      if (!resolve(t, f.path, f.start, 0)) return { cannot: "It started from code no commit holds" };
+      if (resolve(t, f.path, f.start, 0)) continue;
+      // The hook kept what the shell started from: laid on the side before
+      if (f.hook) { loose.set(f.path, f.start); continue; }
+      return { cannot: "It started from code no commit holds" };
     }
     const fits = (s) => [...want].every(([path, hash]) => at(s.sha, path) === hash);
     const before = steps.filter((s) => s.at <= t.promptAt + SKEW_MS);
@@ -516,7 +574,8 @@ export async function buildChanges({ app, scan, dir, limit = MAX_STEPS }) {
       if (!t.files.some((f) => f.path === path) && at(base.sha, path) !== hash) overlay.set(path, hash);
     }
     const files = Object.fromEntries([...overlay, ...t.files.map((f) => [f.path, f.end])].sort(([a], [b]) => byText(a, b)));
-    return { base: base.sha, files, ...(overlay.size ? { before: Object.fromEntries([...overlay].sort(([a], [b]) => byText(a, b))) } : {}) };
+    const sides = new Map([...overlay, ...loose]);
+    return { base: base.sha, files, ...(sides.size ? { before: Object.fromEntries([...sides].sort(([a], [b]) => byText(a, b))) } : {}) };
   };
 
   const sum = (files, k) => files.reduce((n, f) => n + f[k], 0);
@@ -547,13 +606,57 @@ export async function buildChanges({ app, scan, dir, limit = MAX_STEPS }) {
     if (!files.length) return [];
     return [commitEntry({ ...s, files, meaning: meaning(files.map((f) => f.path)), remote })];
   });
-  const changes = [...prompted, ...committed];
+  const unbuilt = new Set(prompted.filter((e) => e.recipe?.cannot).map((e) => e.id.slice("prompt:".length)));
+  const changes = [...prompted, ...committed, ...workingRow({ working, head, headAt, editing: editing.filter((t) => !unbuilt.has(t.id)), landing, person, meaning })];
   // Newest first; commits made in the same second in git's order
   const order = new Map(steps.map((s, i) => [`commit:${s.sha}`, i]));
   changes.sort((a, b) => byText(b.at, a.at) || (order.get(b.id) ?? -1) - (order.get(a.id) ?? -1) || byText(a.id, b.id));
   // Every step and its time, newest first, [sha, ms]: one whose files were all prompts' has no row of its own above
   return { version: CHANGES_VERSION, changes, more, commits: steps.map((s) => [s.sha, s.at]).reverse() };
 }
+
+// ---- not committed yet
+
+// Who edits the working tree: the person, by git's name for them
+async function personOf(dir) {
+  const name = await exec("git", [...GIT, "-C", dir, "config", "user.name"]).then(({ stdout }) => stdout.trim(), () => "");
+  return name || "You";
+}
+
+// The saved working tree (src/working-tree.mjs) as the change "Not committed
+// yet": the uncommitted files no prompt explains. A file holding what the
+// last uncommitted turn that edited it left is that prompt's. The rest are
+// the row's, each before as that turn left it, else as HEAD has it; the
+// others are on both sides, as a prompt's are. Nothing where the save is of
+// another HEAD (a commit came in since) or every file is a prompt's
+function workingRow({ working, head, headAt, editing, landing, person, meaning }) {
+  if (!working || !head || working.head !== head) return [];
+  if (working.cannot) {
+    return [{ id: `working:${head}`, kind: "working", at: workingAt(working, headAt), label: NOT_COMMITTED, labelFrom: "files", by: person,
+      added: 0, removed: 0, files: [], uncommitted: true, pages: [], shared: [], parts: [], pagesBehind: [], byPage: {}, recipe: { cannot: working.cannot } }];
+  }
+  const own = [], before = {};
+  for (const [path, hash] of Object.entries(working.files ?? {}).sort(([a], [b]) => byText(a, b))) {
+    // The last turn that edited it and whose edit isn't in a commit yet
+    const last = editing.filter((t) => t.files.some((f) => f.path === path) && !landing.get(t.id).some((l) => l.path === path)).at(-1);
+    const end = last?.files.find((f) => f.path === path).end;
+    if (end !== undefined && end === hash) { before[path] = hash; continue; }
+    own.push(path);
+    if (end !== undefined) before[path] = end;
+  }
+  if (!own.length) return [];
+  const files = own.map((path) => ({ path, added: working.lines?.[path]?.added ?? 0, removed: working.lines?.[path]?.removed ?? 0 }));
+  const said = meaning(own), sum = (k) => files.reduce((n, f) => n + f[k], 0);
+  return [{
+    id: `working:${head}`, kind: "working", at: workingAt(working, headAt),
+    label: NOT_COMMITTED, labelFrom: "files", by: person,
+    added: sum("added"), removed: sum("removed"), files, uncommitted: true, ...said,
+    recipe: { base: head, files: { ...working.files }, ...(Object.keys(before).length ? { before } : {}) },
+  }];
+}
+export const NOT_COMMITTED = "Not committed yet";
+// When the state was first seen, never before the commit it is on
+const workingAt = (working, headAt) => new Date(Math.max(Date.parse(working.at) || 0, headAt + 1000)).toISOString();
 
 // Writes <dir>/changes.json, renamed into place, only when it changed
 export async function writeChanges(dir, history) {

@@ -5,6 +5,7 @@ What changed in each release of the [`vibegarden`](https://www.npmjs.com/package
 ## 0.6.14 (2026-12-24)
 
 - The first `npx vibegarden` you run at a terminal in a Vite or Next.js app sets it up by itself: it runs `vibegarden init` without asking, lists the files it changed and opens the garden. `--no-init` leaves the app as it is. It happens once, so an app you take Vibegarden out of stays without it, and never from a script, a pipe, CI or an app builder's shell. The skill does the same with `vibegarden init --once`.
+- Before and after: it is plainer that a change can be hovered. Each line has a small outline before it, which lights with its place on the page. What changed in the code and shows on no page looks like a terminal, under **Behind the scenes** (it was "From the code") and **Backend** (it was "Behind this page").
 
 ## 0.6.13 (2026-12-24)
 

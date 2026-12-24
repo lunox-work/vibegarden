@@ -189,14 +189,14 @@ test("a slow git says so, apart from no git at all; the garden keeps the dates i
   // A first read that timed out: no dates yet, then one more read with
   // longer to finish brings them, once git answers
   const out = await mkdtemp(join(tmpdir(), "vibegarden-last-change-out-"));
-  t.after(() => rm(out, { recursive: true, force: true }));
   // The garden's own reads, each with the time it gives git. One read again
   // has longer than the first, here as long as this machine needs: a busy
   // one can use the whole 30 s before git answers at all
   const gave = [];
   const readDates = (scan, options = {}) => { gave.push(options.timeoutMs ?? null); return readChanges(scan, options.timeoutMs ? { timeoutMs: 600000 } : options); };
   const garden = createGarden({ repo: app.root, out, lastRun: false, throttleMs: 0, readDates });
-  t.after(() => garden.close());
+  // Closed before its folder goes: what it was writing is done
+  t.after(async () => { await garden.close(); await rm(out, { recursive: true, force: true }); });
   const pagesOf = (graph) => oldShape(graph).nodes.filter((n) => n.type === "page");
   const dated = () => pagesOf(garden.graph).filter((n) => n.lastChange).length;
   // The first snapshot from now on that `ok` says yes to

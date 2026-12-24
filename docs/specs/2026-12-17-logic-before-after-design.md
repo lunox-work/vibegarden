@@ -4,6 +4,8 @@ Status: built 17 December 2026, released in 0.6.2.
 
 Since then (23 December 2026, [every backend change says something](2026-12-23-backend-changes-design.md)): a rule is on the pages that use the name it is in, not on every page that reaches its file; code behind the pages that no rule says has a line of its own.
 
+Since then (24 December 2026): over the two pages, what comes from the code looks like a terminal, so nobody takes it for a visual change. A pin is four corners round its part in place of the dashes, with its value and "behind the scenes" on a dark line (`> 60`), the words that were "from the code"; the groups read from the code and the migrations have a `>_` before their heading and monospaced lines, and a line pointed at turns into the dark line its tag is.
+
 A page that looks different opens as two pictures with what changed outlined. Logic that changed is only words: a rule from the code is one line ("Max upload size: 10 MB → 100 MB, from the code"), and a [behaviour example](2026-12-16-behavior-history-design.md) is two lists of values. This design shows a logic change as a Before and an After too, in whichever way suits it.
 
 ## What the person sees
