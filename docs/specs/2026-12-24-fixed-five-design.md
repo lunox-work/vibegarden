@@ -1,6 +1,6 @@
 # Five from the past, then only what is made from here
 
-Status: agreed 24 December 2026, partly built. Built: an open page's list (the host's `/history` answers with the listed changes that touched the page), the fixed pick and changes added since (`fixedStops` in `src/change-stops.mjs`, `fix` in `src/host/stops.mjs`). Not built: every page ahead, no button without a kept result, a late stop tried again, the line under the tree cut to the five and Live (it has every stop), and the timings.
+Status: agreed 24 December 2026, built but for two parts and not yet measured. Built: an open page's list (the host's `/history` answers with the listed changes that touched the page), the fixed pick and changes added since (`fixedStops` in `src/change-stops.mjs`, `fix` in `src/host/stops.mjs`), every page compared ahead (the rest after the first few, `afterNote` in `src/visual-history.mjs`), a late or failed stop tried twice more and no button for one given up on (`comparedState` in `src/viewer/ready.js`). Not built: the line under the tree cut to the five and Live (it has every stop), and `compare` refusing a change that isn't listed. Not measured: the lab's garden from zero, the app suite, the preview at three widths.
 
 Changes part of [five stops](2026-12-23-five-stops-design.md): the five are picked once and stay, a new change is added and none leaves, every page of a listed change is compared ahead, and an open page's list is no longer its whole history.
 
@@ -33,7 +33,7 @@ No new button, step or setting.
 
 **The host** (`src/host/stops.mjs`) keeps the queue it has: the latest change first, then the others, one comparison at a time and one tree beside it. A change made since joins the end; where many arrive at once (a pull), the newest goes first. Each still gets its tree, so clicking its row shows the app as it left it. A late or failed stop goes to the end of the queue twice, then says why.
 
-**Every page ahead** (`src/visual-history.mjs`). `itemOf` no longer splits a change's pages into the first few and the rest: `FIRST_PAGES`, `OVER` and `comparisons.later` go. The likeliest still go first. The pages no tree has today stay limited (`ASIDE`), named without a button past it. A version is opened once with all the pages wanted of it, so the cost is pages, not versions: about 1.4 s each on a quiet machine, four at a time.
+**Every page ahead** (`src/visual-history.mjs`). A change's pages are still taken the first few first, the likeliest (`FIRST_PAGES`), and the rest now follow in a pass of their own whether one of the first showed something or not. `comparisons.later` stays for one case: where none of the first few opened at all the version is as shut to the rest, and they are left for a click. The pages no tree has today stay limited (`ASIDE`), named without a button past it. A version is opened once with all the pages wanted of it, so the cost is pages, not versions: about 1.4 s each on a quiet machine, four at a time.
 
 **A page's own history goes.** The host no longer reads a page's whole history for the viewer (`find`, a commit inside a merge; the page-history read in `src/host/core.mjs`), and behaviour examples run for the listed changes alone. `compare` answers only for a listed change.
 

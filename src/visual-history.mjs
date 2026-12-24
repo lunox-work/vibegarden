@@ -69,9 +69,9 @@ export const LATE_RUN = 3;
 // And how many pages of each that no tree has today (removed since, or never
 // reachable): a version that named dozens would take the whole deadline
 export const ASIDE = 4;
-// Compared beforehand, a change's pages this many first. Once one shows
-// something, the rest are compared when they are opened. No more than OVER
-// besides, and all are compared at once
+// Compared beforehand, a change's pages this many first, the likeliest to
+// show something, then the rest. No more than OVER besides, and all are
+// compared at once
 export const FIRST_PAGES = 4;
 const OVER = 2;
 // From the request for a comparison to its answer: looking the change up, its
@@ -803,9 +803,9 @@ export function createVisualHistory({ copiesAhead = () => null, history, soFar =
       noteRules(entry.id, ruled);
       for (const job of jobs) tried.add(triedKey(job));
       // Those likeliest to show something first: a rule's, then the one
-      // with the most of the change's files. Once one of the first few
-      // shows something the change is listed, and the rest are compared
-      // when they are opened (comparisons.later). One with no address
+      // with the most of the change's files. The rest follow in a pass of
+      // their own; where none of the first few opens they are left for a
+      // click (comparisons.later). One with no address
       // starts nothing, and is said at once
       const weight = (job) => (job.lost ? 1e6 : 0) + (job.rules.length ? 1000 : 0) + (entry.byPage?.[job.path]?.files?.length ?? 0);
       jobs.sort((a, b) => weight(b) - weight(a) || (a.path < b.path ? -1 : 1));
@@ -837,15 +837,16 @@ export function createVisualHistory({ copiesAhead = () => null, history, soFar =
     say();
   }
   // A page of the item said, or given up for this run. Once none of its part
-  // is left: after the first, where one showed something the rest wait to be
-  // opened, else they are the next pass's
+  // is left: after the first, the rest are the next pass's, whether one showed
+  // something or not, so that every page of a change shown is kept before it is
+  // a button (docs/specs/2026-12-24-fixed-five-design.md)
   function afterNote(item, run) {
     if (item.ended || item.open.size) return;
     const [, rest] = item.parts;
     if (item.part === 0 && rest.length) {
-      // Nor are they compared where none of the first few opened at all: the
-      // version is as shut to the rest, and each is a page to wait for
-      if (!showsIn(item) && !(item.shut > 1 && !item.opens)) return;
+      // But where none of the first few opened at all: the version is as shut
+      // to the rest, and each is a page to wait for
+      if (!(item.shut > 1 && !item.opens)) return;
       for (const job of rest) ((later[item.entry.id] ??= {})[item.role] ??= []).push(job.path);
     }
     conclude(item, run);

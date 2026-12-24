@@ -463,3 +463,17 @@ test("started again from nothing: what was picked is forgotten, and picked again
   assert.deepEqual(stops.ids, FIVE);
   assert.ok(await until(() => stops.done));
 });
+
+test("one whose comparison came late goes round again after those not tried yet, twice, and is still being built until then; given up on, it is ready with its tree", async (t) => {
+  const { stops, comparisons, log, finish, rest, states } = build(await tempFolder(t, "stops-again", {}));
+  t.after(() => stops.close());
+  comparisons.prefetch = { c7: { state: "late", why: "It took too long." } };
+  finish(...all(FIVE));
+  rest();
+  assert.ok(await until(() => stops.done));
+  const looks = log.filter((l) => l.startsWith("look"));
+  assert.deepEqual(looks, ["look c9", "look c7", "look c5", "look c3", "look c1", "look c7", "look c7"]);
+  assert.equal(log.filter((l) => l === "tree sha7").length, 1, "its tree once, when it is given up on");
+  assert.ok(log.indexOf("tree sha7") > log.lastIndexOf("look c7"));
+  assert.deepEqual(states(), Object.fromEntries(FIVE.map((id) => [id, "ready"])));
+});

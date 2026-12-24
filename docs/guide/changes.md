@@ -54,13 +54,14 @@ Click a change in **Changes**, or its date on the line under the tree, and the g
 
 The local garden opens each changed page at both revisions, works out where they differ and keeps the result, so a comparison opens at once.
 
-- **The latest first, beside the tree.** The latest change is compared in every journey while the garden takes the tree's pictures. Once both are done it makes the other four ready, 2, 3, 4 and then 5, each one's before and after and then its tree. Nothing else is compared until you open it.
+- **The latest first, beside the tree.** The latest change is compared in every journey while the garden takes the tree's pictures. Once both are done it makes the other four ready, 2, 3, 4 and then 5, each one's before and after and then its tree. Every page of each is compared, the likeliest to show something first, so a page is a button only once its before and after is kept. A change made after the five is compared the same way as it lands.
 - **Kept.** What was made is used again when the garden restarts, and a new change is the only one it makes ready.
 - **The likeliest page first.** A change’s rules are read before its pages are compared, and its pages are taken with the likeliest to show something first.
 - **By version.** It opens each revision it needs once, with every page any change wants of it, in a copy of the app that stays running.
 - **As Visitor where it is the same.** A user who sees what a visitor sees (no sign-in, no demo login that gets in) is compared only on their own pages.
 - **Signed-in pages** open with a demo login made from that version's code, showing none of your data. On Supabase their lists have the same few sample rows on both sides, so a change to a card or a table row shows. A version that still stops at a sign-in opens with the one the garden has saved, or offers **Sign in**; once you have signed in, every change that stopped there opens again.
 - **A deadline.** A comparison has a minute and a half: past that it says “Opening both versions took too long, so the garden stopped.”, with **Try again**. After three revisions in a row that take too long the garden stops comparing ahead. Where another garden on the same app already compares, every page is a button, compared when you open it.
+- **Tried again.** One of the changes shown that took too long or failed is compared twice more, after the rest. Until then it says Building. Given up on, its pages are named without a button, with why in its open card.
 - A history that couldn’t be read says so at the top of the list, with **Try again**.
 
 ## Old versions' packages

@@ -22,6 +22,8 @@ export const STOPS_FILE = "stops.json";
 // often it looks (a pass that ends says so by itself, one put off may not)
 const REST_MS = 10 * 60_000, LOOK_MS = 1000;
 const NOT_BUILT = "This version couldn’t be built.";
+// How often a stop whose comparison came late or failed is compared again
+const TRIES_AGAIN = 2;
 
 // behaves(row): whether a change's behaviour examples may still come out
 // otherwise. push(): the list says something else now
@@ -144,15 +146,19 @@ export function createStops({ garden, visual, out, behaves = () => false, push: 
     const { pages = {}, rules = {} } = visual.comparisons ?? {};
     return !rules[stop.id]?.length && !Object.values(pages[stop.id] ?? {}).some((at) => Object.values(at).some((state) => SHOWS.includes(state)));
   }
+  // Whether what was compared of it ahead came late or failed
+  const missed = (stop) => ["late", "failed"].includes(visual.comparisons?.prefetch?.[stop.id]?.state);
+  // Not one that is going round again
+  const first = (stop) => open(stop) && !stop.tries;
   function next() {
     const asked = stops.find((stop) => stop.id === wanted && open(stop));
     if (asked) return asked;
     const [newest, ...others] = stops;
     if (newest?.busy) return null;
-    if (newest && open(newest)) return newest;
+    if (newest && open(newest) && (first(newest) || !others.some(first))) return newest;
     if (!others.some(open)) return null;
     if (weighing) return null;
-    if (rested()) return others.find(open);
+    if (rested()) return others.find(first) ?? others.find(open);
     clearTimeout(timer);
     timer = setTimeout(work, lookMs);
     timer.unref?.();
@@ -179,6 +185,13 @@ export function createStops({ garden, visual, out, behaves = () => false, push: 
       const looked = await look(stop, turn, over);
       if (closed || looked === "overtaken") return;
       if (looked) stop.compared = true;
+      // Its comparison came late or failed: it goes round again, after those
+      // not tried yet, twice at most. Until then it is still being built
+      if (looked && missed(stop) && (stop.tries ?? 0) < TRIES_AGAIN) {
+        stop.tries = (stop.tries ?? 0) + 1;
+        Object.assign(stop, { look: true, ready: false });
+        return;
+      }
       if (looked && await passes(stop, () => visual.alike?.(stop.entry))) return;
       // Its tree beside the comparison of the next, and no further ahead than
       // that: one tree at a time
