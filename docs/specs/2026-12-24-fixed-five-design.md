@@ -1,6 +1,6 @@
 # Five from the past, then only what is made from here
 
-Status: built 24 December 2026, unreleased. Not measured yet: the lab's garden from zero, the app suite, the preview at three widths.
+Status: built 24 December 2026, unreleased. Measured in [the run note](../runs/2026-12-24-fixed-five.md): all five ready about half as late again on a first run, one run each on a busy machine.
 
 Changes part of [five stops](2026-12-23-five-stops-design.md): the five are picked once and stay, a new change is added and none leaves, every page of a listed change is compared ahead, and an open page's list is no longer its whole history.
 
