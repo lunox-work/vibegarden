@@ -772,3 +772,91 @@ test("output folder: named after the repository, and the app's place in it below
   await rm(repo, { recursive: true, force: true });
   await rm(plain, { recursive: true, force: true });
 });
+
+// ---------- the first run in an app -------------------------------------------------------------------
+test("a first run sets the app up only for a person at a terminal, and never with --no-init", async () => {
+  const { setsUp } = await import("../src/init.mjs");
+  const at = (argv, { isTTY = true, env = {}, versions = {} } = {}) => setsUp(parseArgs(argv), { stdout: { isTTY }, env, versions });
+  assert.equal(at([]), true);
+  assert.equal(at(["--no-init"]), false);
+  assert.equal(at(["--json"]), false);
+  assert.equal(at(["--config", "roles.json"]), false, "the app's own dev server doesn't take a role config");
+  assert.equal(at([], { isTTY: false }), false, "piped");
+  assert.equal(at(["--live"], { isTTY: false }), false, "an agent's live garden edits nothing");
+  assert.equal(at([], { env: { CI: "1" } }), false, "CI");
+  assert.equal(at([], { env: { REPL_ID: "x" } }), false, "Replit's shell");
+  assert.equal(at([], { versions: { webcontainer: "1" } }), false, "Bolt's shell");
+});
+
+const VITE = 'import { defineConfig } from "vite";\nexport default defineConfig({ plugins: [] });\n';
+async function firstApp(t, pkg, files = {}) {
+  const dir = await realpath(await mkdtemp(join(tmpdir(), "vibegarden-first-")));
+  t.after(() => removeFolder(dir));
+  for (const [name, text] of Object.entries({ "package.json": JSON.stringify(pkg), ...files })) {
+    await mkdir(join(dir, name, ".."), { recursive: true });
+    await writeFile(join(dir, name), text);
+  }
+  return dir;
+}
+// The app's install, as npm leaves it: the package, the devDependency and the lockfile
+async function npmInstall(dir) {
+  const { version } = JSON.parse(await readFile(new URL("../package.json", import.meta.url), "utf8"));
+  const pkg = JSON.parse(await readFile(join(dir, "package.json"), "utf8"));
+  await mkdir(join(dir, "node_modules/vibegarden"), { recursive: true });
+  await writeFile(join(dir, "node_modules/vibegarden/package.json"), JSON.stringify({ name: "vibegarden", version }));
+  await writeFile(join(dir, "package.json"), JSON.stringify({ ...pkg, devDependencies: { ...pkg.devDependencies, vibegarden: `^${version}` } }));
+  await writeFile(join(dir, "package-lock.json"), "{}");
+  return { code: 0, tail: "" };
+}
+const first = async (dir, options = {}) => {
+  const { firstUse } = await import("../src/init.mjs");
+  const said = [];
+  const changed = await firstUse(dir, { say: (l) => said.push(l), browser: async () => {}, sql: async () => {}, open: async () => assert.fail("a first run opened a window from init"), running: async () => null, serves: async () => true, run: () => npmInstall(dir), ...options });
+  return { changed, said };
+};
+
+test("a first run runs init once and lists the files it changed; one taken out again is not put back", async (t) => {
+  const { init } = await import("../src/init.mjs");
+  const dir = await firstApp(t, { name: "a", devDependencies: { vite: "8" } }, { "vite.config.ts": VITE, "index.html": "" });
+  const waited = [];
+  // A server that restarts for its changed config answers nothing for a while, as Next does
+  const done = await first(dir, { running: async () => (/vibegarden/.test(await readFile(join(dir, "vite.config.ts"), "utf8")) ? null : new URL("http://localhost:5173")), serves: async (origin) => waited.push(origin) });
+  assert.equal(done.changed, true);
+  assert.match(done.said[0], /^First run in this app: .*vibegarden --no-init$/);
+  assert.ok(done.said.includes("Files changed: package.json, package-lock.json, vite.config.ts"), done.said.join("\n"));
+  assert.deepEqual(waited, ["http://localhost:5173"], "the run waits for the restarted dev server before it opens the garden there");
+  assert.match(await readFile(join(dir, "vite.config.ts"), "utf8"), /vibegarden\(\)/);
+  assert.deepEqual(await first(dir), { changed: false, said: [] }, "a second run says nothing of it");
+
+  await writeFile(join(dir, "vite.config.ts"), VITE);
+  assert.deepEqual(await first(dir), { changed: false, said: [] }, "taken out by the person, it stays out");
+  const said = [], once = await init(["--once"], { cwd: dir, say: (l) => said.push(l) });
+  assert.deepEqual([once.changed, said], [[], ["vibegarden init has run here before. Changed nothing. To run it again: vibegarden init"]]);
+  assert.equal(await readFile(join(dir, "vite.config.ts"), "utf8"), VITE);
+});
+
+test("an app set up already, by a teammate say, is left as it is, and stays out once taken out", async (t) => {
+  const config = 'import vibegarden from "vibegarden/vite";\nexport default { plugins: [vibegarden()] };\n';
+  const dir = await firstApp(t, { name: "a", devDependencies: { vite: "8" } }, { "vite.config.ts": config });
+  const run = () => assert.fail("nothing to install");
+  assert.deepEqual(await first(dir, { run }), { changed: false, said: [] });
+  await writeFile(join(dir, "vite.config.ts"), VITE);
+  assert.deepEqual(await first(dir, { run }), { changed: false, said: [] });
+});
+
+test("a first run says nothing where init has nowhere to go, and a failed one is said, changes nothing and is tried again", async (t) => {
+  const run = () => assert.fail("nothing to install");
+  assert.deepEqual(await first(await firstApp(t, { name: "n", dependencies: { nuxt: "4" } }), { run }), { changed: false, said: [] }, "Nuxt");
+  const bare = await firstApp(t, {});
+  await rm(join(bare, "package.json"));
+  assert.deepEqual(await first(bare, { run }), { changed: false, said: [] }, "no package.json");
+
+  const dir = await firstApp(t, { name: "a", devDependencies: { vite: "8" } }, { "vite.config.ts": VITE, "index.html": "" });
+  const before = await readFile(join(dir, "package.json"), "utf8");
+  const failed = await first(dir, { run: async () => ({ code: 1, tail: "offline" }) });
+  assert.equal(failed.changed, false);
+  assert.match(failed.said.at(-1), /^Couldn't set Vibegarden up in this app: .*Changed nothing else\.\n\s*offline$/);
+  assert.equal(await readFile(join(dir, "package.json"), "utf8"), before);
+  assert.equal(await readFile(join(dir, "vite.config.ts"), "utf8"), VITE);
+  assert.equal((await first(dir)).changed, true, "the next run tries again");
+});

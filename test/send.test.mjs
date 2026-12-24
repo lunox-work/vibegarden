@@ -72,7 +72,8 @@ test("a newer hook replaces its session's older one, through /clear too, and a s
   assert.equal(await wait("a", { source: "compact" }), null, "in the middle of a turn");
   const cleared = wait("b");
   assert.equal(await newer, null);
-  assert.deepEqual((await inbox.state()).sessions.map((s) => s.id), ["b"]);
+  // The old session's file goes a moment before the new one's is there
+  await until(async () => (await inbox.state()).sessions.map((s) => s.id).join() === "b");
   await inbox.send({ to: "b", words: "One" });
   await cleared;
   const lost = await inbox.send({ to: "b", words: "Two" }), gone = await inbox.send({ to: "b", words: "Three" });
