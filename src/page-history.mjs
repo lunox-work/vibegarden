@@ -110,7 +110,7 @@ export async function buildPageHistories({ repo, scan, history, walked = () => w
     const makes = (c) => c.byPage[path].files?.includes(file);
     const first = !file ? -1 : made
       ? on.findIndex((c) => c.id === `commit:${made.sha}` || (c.kind === "prompt" && makes(c) && Date.parse(c.at) <= made.at + 1000))
-      : on.findIndex((c) => c.kind === "prompt" && c.uncommitted && makes(c));
+      : on.findIndex((c) => (c.kind === "prompt" || c.kind === "working") && c.uncommitted && makes(c));
     const since = first < 0 ? on : on.slice(first);
     if (since.length) pages.set(path, { file, ids: since.map((c) => c.id), created: first >= 0 && (!made || whole) });
   }

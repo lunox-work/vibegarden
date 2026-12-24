@@ -4,8 +4,11 @@
 // mean by the code that decides what Changes lists (src/turn-meaning.mjs). No model is asked and
 // nothing is sent to the agent. Null where there is nothing to look at.
 // Spec: docs/specs/2026-12-23-change-hook-design.md
+import { execFile } from "node:child_process";
+import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
 import { join } from "node:path";
-import { git, matters, readTurn, repoOf, revive, standing, textNow, turnsIn, writeTurn } from "./turn-start.mjs";
+import { archiveIn, git, keepBlob, matters, readTurn, repoOf, revive, standing, textNow, turnsIn, writeTurn } from "./turn-start.mjs";
 import { sessionSince } from "./transcripts.mjs";
 import { physicalPath } from "./util.mjs";
 
@@ -50,6 +53,77 @@ async function filesChanged(repo, app, was, now, made) {
   return out;
 }
 
+// ---- What the turn changed, kept ----
+// Every file the turn changed, whatever it is, its content before and after
+// by hash, in the archive (<out>/changes/turns/<session>.json): what the
+// history gives a prompt that edited through the shell (src/changes.mjs).
+// A file clean before or after is read from the commit HEAD was on then.
+// Paths are from the repository's top. A second Stop of the same turn adds
+// to it: its start stays the first's
+export const HOOK_TURNS_VERSION = 1;
+export async function keepTurn({ repo, keep, session, was, now, made }) {
+  if (!was.hashes || !now.hashes || !session) return false;
+  const paths = [...new Set([...Object.keys(was.hashes), ...Object.keys(now.hashes), ...made.paths])].sort();
+  // What the commits hold of the files that were clean, read in one go
+  const fromGit = await keptAt(repo, keep, [
+    ...paths.filter((path) => !Object.hasOwn(was.hashes, path)).map((path) => [was.head, path]),
+    ...paths.filter((path) => !Object.hasOwn(now.hashes, path)).map((path) => [now.head, path]),
+  ]);
+  const files = {};
+  for (const path of paths) {
+    const start = Object.hasOwn(was.hashes, path) ? was.hashes[path] : fromGit.get(`${was.head}:${path}`);
+    const end = Object.hasOwn(now.hashes, path) ? now.hashes[path] : fromGit.get(`${now.head}:${path}`);
+    // "": a file too large to keep. undefined: one git couldn't give
+    if (start === "" || end === "" || start === undefined || end === undefined || start === end) continue;
+    files[path] = { start, end };
+  }
+  if (!Object.keys(files).length) return false;
+  const folder = join(keep, "turns"), file = join(folder, `${String(session).replace(/[^\w-]/g, "").slice(0, 80) || "session"}.json`);
+  const old = await readFile(file, "utf8").then(JSON.parse, () => null);
+  const list = old?.version === HOOK_TURNS_VERSION && Array.isArray(old.turns) ? old.turns : [];
+  const began = was.began ?? was.at, same = list.find((t) => t.at === began);
+  if (same) for (const [path, f] of Object.entries(files)) same.files[path] = { start: Object.hasOwn(same.files, path) ? same.files[path].start : f.start, end: f.end };
+  else list.push({ at: began, head: was.head, files });
+  if (same) { same.end = Date.now(); for (const [path, f] of Object.entries(same.files)) if (f.start === f.end) delete same.files[path]; }
+  else list.at(-1).end = Date.now();
+  list.sort((a, b) => a.at - b.at);
+  await mkdir(folder, { recursive: true });
+  const part = `${file}.${randomUUID().slice(0, 8)}.part`;
+  await writeFile(part, `${JSON.stringify({ version: HOOK_TURNS_VERSION, session, turns: list }, null, 1)}\n`);
+  await rename(part, file);
+  return true;
+}
+// Files as commits hold them, kept, by "<commit>:<path>": the hash, null
+// where the commit hasn't the file (or there is no commit), "" where it is
+// too large to keep, undefined where git couldn't say. One git process
+async function keptAt(repo, keep, pairs) {
+  const out = new Map(), asked = [];
+  for (const [head, path] of pairs) {
+    if (!head) out.set(`${head}:${path}`, null);
+    else if (!asked.includes(`${head}:${path}`)) asked.push(`${head}:${path}`);
+  }
+  if (!asked.length) return out;
+  const bytes = await new Promise((done) => {
+    const child = execFile("git", ["--no-optional-locks", "-C", repo, "cat-file", "--batch"], { encoding: "buffer", maxBuffer: 512 * 1024 * 1024, timeout: 8000 }, (error, stdout) => done(error ? null : stdout));
+    child.stdin.on("error", () => {});
+    child.stdin.end(`${asked.join("\n")}\n`);
+  });
+  if (!bytes) return out;
+  // "<sha> blob <size>\n<content>\n" each, or "<name> missing\n"
+  let at = 0;
+  for (const name of asked) {
+    const end = bytes.indexOf(10, at);
+    if (end < 0) break;
+    const head = bytes.subarray(at, end).toString("utf8").split(" ");
+    at = end + 1;
+    if (head[1] !== "blob") { out.set(name, head[1] === "missing" ? null : undefined); continue; }
+    const size = Number(head[2]), content = bytes.subarray(at, at + size);
+    at += size + 1;
+    out.set(name, size > 2 * 1024 * 1024 ? "" : await keepBlob(keep, content).catch(() => undefined));
+  }
+  return out;
+}
+
 // The line, whole. link: where the garden shows it, or null where none runs
 export function lineFor({ words, link, command }) {
   return link ? `Vibegarden: ${words}. See it on the tree: ${link}` : `Vibegarden: ${words}. To see it on the tree, run: ${command}`;
@@ -65,11 +139,13 @@ export async function turnEnd({ input, dir, app = null, find }) {
   if (!repo || !input.session_id) return null;
   const turns = turnsIn(repo, app), kept = await readTurn(turns, input.session_id);
   if (!kept) return null;
-  const was = revive(kept), now = await standing(repo, app);
+  const keep = archiveIn(repo, app), was = revive(kept), now = await standing(repo, app, keep);
   // Told once: a second Stop of the turn starts from here
   const working = (input.background_tasks ?? []).some((t) => t?.status === "running" && /agent/i.test(t.type ?? ""));
-  await writeTurn(turns, input.session_id, { version: 1, at: Date.now(), ...now, ended: true, working });
+  await writeTurn(turns, input.session_id, { version: 1, at: Date.now(), began: was.began ?? was.at, ...now, ended: true, working });
   const made = await committed(repo, was.head, now.head, was.at);
+  // Whatever it changed, kept for the history, before anything decides the line
+  const keptIt = await keepTurn({ repo, keep, session: input.session_id, was, now, made }).catch(() => false);
   let files = await filesChanged(repo, app, was, now, made.paths);
   if (!files.length) return null;
   const roots = [...new Set([repo, await physicalPath(repo)])];
@@ -88,8 +164,9 @@ export async function turnEnd({ input, dir, app = null, find }) {
   if (!words) return null;
   const { origin, command } = await finding;
   // What names the change in the garden: the person's prompt where an edit
-  // tool made it, else the commit it went into, else a page as it is now
-  const byTool = session?.prompt && files.some((f) => session.edited.has(f.path)), page = [...means.added, ...means.edited].find((path) => !/[:*]/.test(path)) ?? [...means.added, ...means.edited][0];
+  // tool made it, or the shell with the turn kept for the history, else the
+  // commit it went into, else a page as it is now
+  const byTool = session?.prompt && ((keptIt && session.tools.has("Bash")) || files.some((f) => session.edited.has(f.path))), page = [...means.added, ...means.edited].find((path) => !/[:*]/.test(path)) ?? [...means.added, ...means.edited][0];
   const hash = byTool ? `#change=${session.prompt.slice(0, 8)}` : made.sha ? `#change=${made.sha.slice(0, 8)}` : page ? `#open=${encodeURI(page)}` : "";
   return lineFor({ words, link: origin && `${origin}/vibegarden/${hash}`, command });
 }

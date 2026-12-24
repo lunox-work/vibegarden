@@ -150,15 +150,28 @@ test("through the shell: a page removed, a migration, a commit in the turn, and 
     await rm(join(repo, "src/pages/About.tsx"));
     await sub("src/App.tsx", 'import About from "./pages/About";\n', "");
     await sub("src/App.tsx", '    <Route path="/about" element={<About />} />\n', "");
-  }, { shell: true }), `Vibegarden: removed About. See it on the tree: ${LINK}`);
-  // Nothing in the garden names an uncommitted shell edit yet: the page as it is
-  assert.equal(await turn(() => sub("src/pages/Pricing.tsx", "Plans", "Our plans"), { shell: true }), `Vibegarden: edited Pricing. See it on the tree: ${LINK}#open=/pricing`);
+  }, { shell: true }), `Vibegarden: removed About. See it on the tree: ${LINK}#change=11112222`);
+  // The turn is kept for the history, so its prompt names a shell edit, committed or not
+  assert.equal(await turn(() => sub("src/pages/Pricing.tsx", "Plans", "Our plans"), { shell: true }), edited("edited Pricing"));
   assert.match(await turn(() => write("supabase/migrations/2_more.sql", "alter table orders add column paid bool not null;\n"), { shell: true }), /^Vibegarden: (?:a database migration|orders|Orders)/);
   assert.match(await turn(() => rm(join(repo, "api/orders.ts")), { shell: true }), /^Vibegarden: removed \/api\/orders\. /);
   // Committed as the turn ran, with nothing left uncommitted
   const line = await turn(async () => { await sub("src/pages/Pricing.tsx", "Plans", "Our plans"); await p.commit("Plans"); }, { shell: true });
   const sha = (await git("rev-parse", "HEAD")).stdout.trim();
-  assert.equal(line, `Vibegarden: edited Pricing. See it on the tree: ${LINK}#change=${sha.slice(0, 8)}`);
+  assert.equal(line, edited("edited Pricing"));
+  // A turn noted before the hook kept its files: the commit it went into
+  const s = p.session(), noted = join(turnsIn(repo, p.app), `${s.id}.json`);
+  await p.start(s);
+  const old = JSON.parse(await readFile(noted, "utf8"));
+  delete old.hashes;
+  await writeFile(noted, JSON.stringify(old));
+  s.prompt("11112222-3333");
+  await sub("src/pages/Pricing.tsx", "Our plans", "Plans");
+  const back = await p.commit("Plans back");
+  s.tool("Bash", { command: "git commit" });
+  await s.save();
+  assert.notEqual(back, sha);
+  assert.equal(await p.stop(s), `Vibegarden: edited Pricing. See it on the tree: ${LINK}#change=${back.slice(0, 8)}`);
 });
 
 test("what was there before the turn, or came from someone else, isn't the turn's", async () => {
@@ -255,7 +268,7 @@ test("on Next.js and SvelteKit a layout, its styles, an action and a deleted pag
   for (const [p, path, from, to, words] of cases) assert.equal(await p.turn(() => p.sub(path, from, to).then(() => [path])), edited(words), path);
   // A page's file deleted and its route left in place
   const p = await project("gone");
-  assert.equal(await p.turn(() => rm(join(p.repo, "src/pages/About.tsx")), { shell: true }), `Vibegarden: edited About. See it on the tree: ${LINK}#open=/about`);
+  assert.equal(await p.turn(() => rm(join(p.repo, "src/pages/About.tsx")), { shell: true }), edited("edited About"));
 });
 
 test("past its time the line leaves out what a rule was, and says the rest", async () => {

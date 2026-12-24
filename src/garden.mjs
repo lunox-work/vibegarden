@@ -73,6 +73,7 @@ import { standInServer } from "./stand-in-server.mjs";
 import { PICTURES_STAGE, applyPictures, borrowAim, bossWanted, doors, dropShots, dropStrayShots, isSketch, keptFrom, keyOf, keyless, needsSignin, noAnswer, noneAsked, notInWith, pictureKey, readPictures, retryable, sentHome, shownNotFound, sketchKey, stoppedAtSignin, takePictures as takePicturesInBrowser, visitorAsked, wantedCopies, wantedPictures, wantedSketches, writePictures } from "./pictures.mjs";
 import { firstLine, isLocalUrl, listed, writeWhole } from "./util.mjs";
 import { syncArchive } from "./archive.mjs";
+import { saveWorking } from "./working-tree.mjs";
 import { buildChanges, changesForGraph, writeChanges } from "./changes.mjs";
 import { dayOf, daysOf } from "./change-days.mjs";
 import { createPageHistories } from "./page-history.mjs";
@@ -120,6 +121,9 @@ export const SESSIONS_POLL_MS = 1000;
 // How often git's HEAD and Claude Code's sessions are looked at for a new
 // commit or prompt, which changes the history (src/changes.mjs)
 export const HISTORY_POLL_MS = 5000;
+// How long the app's files are left alone before what isn't committed is
+// saved: a burst of saves is one save, and one comparison
+export const WORKING_QUIET_MS = 1500;
 // The most pages a pass keeps rows of, for the Dev panel
 const MAX_PAGE_ROWS = 240;
 // How long the read of the dates that comes after one that timed out may
@@ -867,6 +871,7 @@ export function createGarden({
         // A reset meanwhile reads its own
         if (!(await commitsRun) || gen !== generation || closed) continue;
         const reading = timings ? step(timeline, "changes-head", "Reading the newest changes") : null;
+        await saveWorkingTree();
         const built = await buildHistory({ app: repo, scan, dir: historyDir(), limit: HEAD_CHANGES }).catch((error) => { reading?.done(`failed: ${error.message}`, "warn"); throw error; });
         reading?.done(`${built.changes.length} changes`);
         if (gen !== generation || closed) continue;
@@ -890,6 +895,7 @@ export function createGarden({
           const reading = timings ? step(timeline, "history", "Reading the history of changes") : null;
           const parts = reading?.log() ?? null;
           const historyRead = (async () => {
+            await timed(parts, "working", "saving what isn't committed", () => saveWorkingTree());
             if (readTranscripts) await timed(parts, "sessions", "copying Claude Code's sessions", () => syncArchive(repo, dir)).catch((error) => log(`history: ${error.message}`, "warn"));
             return timed(parts, "changes", "commits and prompts into changes", () => buildHistory({ app: repo, scan, dir }), (h) => `${h.changes.length} changes`);
           })();
@@ -1248,16 +1254,43 @@ export function createGarden({
   async function historyPrint() {
     gitDir ??= await run("git", ["-C", repo, "rev-parse", "--absolute-git-dir"]).then(({ stdout }) => stdout.trim(), () => "");
     const head = gitDir ? await stat(join(gitDir, "logs", "HEAD")).then((s) => `${s.mtimeMs}:${s.size}`, () => "") : "";
-    return `${head}#${readTranscripts ? await promptsPrint(repo) : ""}`;
+    // A turn the Claude Code hook kept (src/turn-end.mjs keepTurn) is written into its folder by a rename
+    const kept = historyDir() ? await stat(join(historyDir(), "turns")).then((s) => `${s.mtimeMs}`, () => "") : "";
+    return `${head}#${readTranscripts ? await promptsPrint(repo) : ""}#${kept}`;
+  }
+  // What isn't committed, saved into the archive (src/working-tree.mjs): one
+  // save at a time, and whether it says something else now
+  let workingRun = Promise.resolve(false), workingTimer = null, heardAt = 0;
+  function saveWorkingTree() {
+    if (!keepHistory || !historyDir() || closed) return Promise.resolve(false);
+    const dir = historyDir();
+    workingRun = workingRun.catch(() => false).then(() => (closed ? false : saveWorking(repo, dir).catch((error) => { log(`history: what isn't committed: ${firstLine(error)}`, "warn"); return false; })));
+    return workingRun;
+  }
+  // After the app's files changed: once they are left alone for a moment,
+  // what isn't committed is saved, and the history read again where it moved
+  function workingSoon() {
+    heardAt = Date.now();
+    if (!keepHistory || !historyDir() || closed || !historyTimer) return;
+    clearTimeout(workingTimer);
+    workingTimer = setTimeout(async () => {
+      workingTimer = null;
+      if (closed) return;
+      if (Date.now() - heardAt < WORKING_QUIET_MS) { workingSoon(); return; }
+      if (await saveWorkingTree()) { log("history: an edit not committed yet"); readHistory(); readHead(); }
+    }, WORKING_QUIET_MS);
+    workingTimer.unref?.();
   }
   function watchHistory() {
     if (historyTimer || closed || !keepHistory || !historyDir()) return;
     historyPrint().then((print) => { historySeen ??= print; }, () => {});
     historyTimer = setInterval(async () => {
       const print = await historyPrint().catch(() => historySeen);
-      if (print === historySeen) return;
+      // An edit the hosts didn't hear (one in a hidden folder), saved once the files are quiet
+      const moved = !workingTimer && Date.now() - heardAt >= WORKING_QUIET_MS && await saveWorkingTree();
+      if (print === historySeen && !moved) return;
+      log(print === historySeen ? "history: an edit not committed yet" : "history: a commit or a prompt");
       historySeen = print;
-      log("history: a commit or a prompt");
       readHistory();
       readHead();
     }, historyPollMs);
@@ -2003,6 +2036,7 @@ export function createGarden({
       heard.push(rel);
     }
     if (heard.length) log(`files: ${heard.slice(0, 5).join(", ")}${heard.length > 5 ? ` and ${heard.length - 5} more` : ""}`);
+    if (heard.length) workingSoon();
     if (queued && !running) running = drain();
     return running ?? Promise.resolve(graph);
   }
@@ -2505,6 +2539,6 @@ export function createGarden({
     pageHistories,
     // Settles once a history build under way has stopped writing to out
     // and the browser has closed, the lane in hand ended under it
-    close() { closed = true; clearTimeout(dueTimer); copying?.abort(); lane?.stop.abort(); clearTimeout(timer); clearTimeout(pictureTimer); clearInterval(sessionsTimer); clearInterval(historyTimer); timer = null; subscribers.clear(); return Promise.all([historyRun, copying && picturing, pastEnded(), browsers.close()]).then(() => {}); },
+    close() { closed = true; clearTimeout(dueTimer); copying?.abort(); lane?.stop.abort(); clearTimeout(timer); clearTimeout(pictureTimer); clearInterval(sessionsTimer); clearInterval(historyTimer); clearTimeout(workingTimer); timer = null; subscribers.clear(); return Promise.all([historyRun, workingRun.catch(() => {}), copying && picturing, pastEnded(), browsers.close()]).then(() => {}); },
   };
 }

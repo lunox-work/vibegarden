@@ -1,6 +1,7 @@
 # A line when a turn changes the app: the Claude Code hook
 
 Status: built 23 December 2026, unreleased. Tried on three apps with real sessions: [the run note](../runs/2026-12-23-claude-code-hook.md).
+Since then: the hook keeps every file a turn changed, before and after, in the archive (`changes/turns/`), so Changes lists a shell edit under its prompt before it is committed, and the line links to that prompt where the turn ran the shell: [Every edit in Changes before it is committed](2026-12-24-uncommitted-changes-design.md).
 
 It brings back a Claude Code hook. The hooks of 0.5.0 were set aside on 12 December ([stash](../../stash/README.md)): they held the agent to recording each change, by refusing edits and sending it back at the end of a turn. This one refuses nothing, sends the agent back for nothing and says nothing to it. It tells the person.
 

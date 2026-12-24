@@ -771,8 +771,10 @@ function refillChange(id) {
 // The rest: its commit, the files with their lines, the code behind
 function changeBody(c) {
   const body = el("div", "change-body");
-  const shas = c.kind === "prompt" ? c.landed ?? [] : [c.id.slice("commit:".length)];
-  const line = [...shas.map((sha) => `commit ${sha.slice(0, 7)}`), !shas.length || c.uncommitted ? "Not committed yet" : null].filter(Boolean).join(" · ");
+  const shas = c.kind === "commit" ? [c.id.slice("commit:".length)] : c.landed ?? [];
+  // What isn't committed yet says so in its title: here, the commit it is on
+  const line = c.kind === "working" ? `On top of commit ${c.id.slice("working:".length, "working:".length + 7)}`
+    : [...shas.map((sha) => `commit ${sha.slice(0, 7)}`), !shas.length || c.uncommitted ? "Not committed yet" : null].filter(Boolean).join(" · ");
   const who = el("p", "change-who", line);
   if (c.url) {
     const see = el("a", "change-see", "See the commit");
