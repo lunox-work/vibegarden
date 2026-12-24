@@ -56,7 +56,7 @@ import { createStore, digest } from "./change-store.mjs";
 import { areaOf, journeyOrder, roleUser } from "./journeys.mjs";
 import { everyView, pageIn, pageNodes } from "./pages.mjs";
 import { NO_LOG, changeName } from "./work-log.mjs";
-import { firstLine } from "./util.mjs";
+import { alive, firstLine, writtenByAnother } from "./util.mjs";
 
 // TABS: a bench may try more (VIBEGARDEN_BENCH_TABS), never set in the garden
 const TABS = Number(process.env.VIBEGARDEN_BENCH_TABS) || 4, MAX_ASKED = 40, FRONTS = 2;
@@ -119,6 +119,8 @@ const userOf = (graph, role) => {
 // So many of a block's changes planned at once: git and the module graph
 // read, no version started
 const PLANNING = 4;
+// So many of a window's changes read at once to pick those worth comparing
+const PICKING = 8;
 // Each of list through work, so many at a time, the results in its order
 async function inTurns(list, most, work) {
   const results = new Array(list.length);
@@ -744,7 +746,10 @@ export function createVisualHistory({ copiesAhead = () => null, history, soFar =
   const unlock = async () => { if (holding) { holding = false; await rm(lock, { force: true }).catch(() => {}); } };
   async function locked() {
     const pid = Number(await readFile(lock, "utf8").catch(() => 0));
-    if (pid && pid !== process.pid) try { process.kill(pid, 0); return pid; } catch (error) { if (error.code === "EPERM") return pid; }
+    // Held by a process that is running, unless that process began after
+    // the lock was written: the garden that wrote it ended without giving it
+    // back, and its number went to another process
+    if (pid && pid !== process.pid && alive(pid) && !await writtenByAnother(lock, pid)) return pid;
     await mkdir(dir, { recursive: true, mode: 0o700 });
     await writeFile(lock, String(process.pid));
     holding = true;
@@ -1254,14 +1259,21 @@ export function createVisualHistory({ copiesAhead = () => null, history, soFar =
       planned.add(id);
     }
     const picked = [], place = new Map(asks.map((id, i) => [id, i]));
-    for (const id of asks) {
-      if (finished.has(id)) continue;
+    // Each one's entry, and whether it only reformats code, read a few at a
+    // time: one after another, each waits for every git process before it
+    const open = asks.filter((id) => !finished.has(id));
+    const read = new Map(await inTurns(open, PICKING, async (id) => {
       const entry = listed.get(id) ?? await find(id).catch(() => null);
+      return [id, { entry, reformats: !!entry && isNow(entry) && !undrawn(entry) && usable(entry) && await formattingOf(entry) }];
+    }));
+    for (const id of open) {
+      if (finished.has(id)) continue;
+      const { entry, reformats } = read.get(id);
       // It has changed since this list: the next run has it as it is
       if (entry && !isNow(entry)) continue;
       // Nothing it changed is drawn, or it only reformats code: no version started
       if (entry && undrawn(entry)) finish(id);
-      else if (usable(entry) && await formattingOf(entry)) { debug(`prefetch: ${id} “${changeName(entry) || id}” only reformats code: nothing compared`); finish(id); }
+      else if (usable(entry) && reformats) { debug(`prefetch: ${id} “${changeName(entry) || id}” only reformats code: nothing compared`); finish(id); }
       else if (usable(entry)) picked.push(entry);
       // A prompt's waits for the whole history; one with no version, or
       // gone from the history, has nothing to compare

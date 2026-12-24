@@ -71,3 +71,19 @@ export async function site(t, before, after, options = () => ({})) {
   return { open, api, repo, out, entry,
     left: async () => (await readdir(join(out, "worktrees"))).filter((name) => !name.startsWith("warm-")) };
 }
+
+// A journey's pages, as the tree has them
+export const pagesFor = (role, ...paths) => paths.map((path) => ({ type: "page", role, path }));
+// More commits on a site's repository, one for each step's files. Its
+// changes, newest first, each a version of its own: the site's own commit
+// is the oldest, id "c"
+export function onTop(repo, entry, steps) {
+  const git = (...args) => execFileSync("git", ["-C", repo, "-c", "user.name=T", "-c", "user.email=t@example.test", "-c", "commit.gpgsign=false", ...args], { encoding: "utf8" }).trim();
+  for (const [i, step] of steps.entries()) {
+    for (const [file, text] of Object.entries(step)) execFileSync("sh", ["-c", 'cat > "$0"', join(repo, file)], { input: text });
+    git("add", ".");
+    git("commit", "-qm", `Step ${i}`);
+  }
+  const commits = git("rev-list", "HEAD").split("\n").slice(0, -1);
+  return commits.map((commit, i) => (i === commits.length - 1 ? entry : { ...entry, id: `c${commits.length - 1 - i}`, recipe: { commit } }));
+}

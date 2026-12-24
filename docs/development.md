@@ -53,7 +53,7 @@ The lab's garden has a **Dev** bubble at its bottom right (and Shift+D), which g
 
 ## Trying it as a newcomer
 
-`npm run try` sets Vibegarden up the way a newcomer would, from a clean start, and checks that it worked: on a throwaway clone of the lab's app at its pin, outside this folder (so packages can't resolve from this checkout), with the app's own `npm run dev` against the stand-in. It runs `npx vibegarden init --yes` (`init` asks nothing now; `--yes` is kept for `--published`, whose version may still ask) and checks what init wrote (the Claude Code hook in `.claude/settings.json` among it, and that it left `AGENTS.md` alone), the version installed, the garden, the bubble and its status, then removes the clone. It needs the lab fetched once.
+`npm run try` sets Vibegarden up the way a newcomer would, from a clean start, and checks that it worked: on a throwaway clone of the lab's app at its pin, outside this folder (so packages can't resolve from this checkout), with the app's own `npm run dev` against the stand-in. It runs `npx vibegarden init --yes` (`init` asks nothing now; `--yes` is kept for `--published`, whose version may still ask) and checks what init wrote (the Claude Code hook in `.claude/settings.json` among it, and that it left `AGENTS.md` alone), the version installed, the garden, the bubble and its status, then removes the clone. It needs the lab fetched once. Each try's clone and its garden's folder are named for its process (`lovable-try-<pid>`, under the temp folder and `~/.vibegarden`), so two at once, from sessions working side by side, don't remove each other's; one a try left behind as it was stopped is removed by the next try.
 
 ```sh
 npm run try                 # this checkout, without publishing

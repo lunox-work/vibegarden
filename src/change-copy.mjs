@@ -10,6 +10,7 @@ import { promisify } from "node:util";
 import { blobHash, readBlob } from "./archive.mjs";
 import { NO_DEV, OTHER_PACKAGES, devOf } from "./change-fit.mjs";
 import { nearestModules, nearPackages, samePackages } from "./change-packages.mjs";
+import { blobsOf } from "./change-tree.mjs";
 export { nearestModules };
 import { linkedArgs } from "./demo/copy.mjs";
 import { STARTS_WITHIN_MS, packageManager, pinnedManager, throughNpx } from "./init.mjs";
@@ -616,7 +617,12 @@ export function createWarmCopies({ repo, app = null, out, packages = null, appAt
   const all = [];
   let closed = false, made = 0;
   const folders = [...new Set(["", app ?? ""])];
-  const shown = (rev, path) => git(repo, "show", `${rev}:${path}`).then(({ stdout }) => Buffer.from(stdout), () => null);
+  // A file as a commit has it, null where it has none: asked of the one git
+  // process that reads the repository's versions, which keeps its answers,
+  // and of a process of its own where that one doesn't answer
+  const blobs = blobsOf(repo);
+  const ownShow = (rev, path) => git(repo, "show", `${rev}:${path}`).then(({ stdout }) => Buffer.from(stdout), () => null);
+  const shown = (rev, path) => (hash.test(rev ?? "") ? blobs.bytes(`${rev}:${path.split(sep).join("/")}`).catch(() => ownShow(rev, path)) : ownShow(rev, path));
   const at = (rev) => (folder) => (name) => shown(rev, join(folder, name));
   // Whether a version can be shown in a warm copy at all: a Vite app
   async function fits(version) {

@@ -31,7 +31,6 @@ if (flag("--help") || flag("-h")) {
 }
 const LIMIT = Number(opt("--limit", 900)) * 1000;
 const SHOWS = ["ready", "rule", "new", "gone"];
-const output = join(homedir(), ".vibegarden", "lovable-try");
 const stamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
 const dir = join(root, "out", "fresh", stamp);
 mkdirSync(dir, { recursive: true });
@@ -42,6 +41,8 @@ const tryArgs = [join(root, "scripts", "try.mjs"), "--keep", "--dev-log", join(d
 const loadAtStart = load();
 console.log(`Load average at the start: ${loadAtStart}. Everything goes to ${dir}`);
 const child = spawn(process.execPath, tryArgs, { cwd: root, env: { ...process.env, VIBEGARDEN_DEBUG: "1" }, stdio: ["ignore", "pipe", "pipe"] });
+// The try's copy of the app is named for its process, and so is the folder its garden writes to
+const output = join(homedir(), ".vibegarden", `lovable-try-${child.pid}`);
 let said = "";
 const lines = [];
 const onLine = (fn) => lines.push(fn);
