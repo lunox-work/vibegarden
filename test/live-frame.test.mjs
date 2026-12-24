@@ -147,7 +147,9 @@ test("an open page shows the live app as its journey, at its size, and falls bac
   await tab.locator(".note-card").getByRole("button", { name: "Done" }).click();
   assert.deepEqual(await tab.locator(".live .note-pin").allTextContents(), ["1"]);
   assert.equal(await guestFrame().evaluate(() => location.pathname), "/", "the app didn't follow the click");
-  await tab.getByRole("button", { name: "Copy request" }).click();
+  await tab.locator("#composeTo").selectOption("copy");
+  await tab.locator("#notesStrip").getByRole("button", { name: "Copy prompt" }).click();
+  await tab.waitForFunction(() => /^Copied/.test(document.querySelector("#composeSay").textContent));
   const request = await tab.evaluate(() => navigator.clipboard.readText());
   assert.match(request, /picked on the live page on \d+ \w+\./);
   assert.match(request, /1\. Home \(\/\)(?: · Visitor)?, desktop\n   The part: Link “Pricing”\n   Not tied to a line of code\n   Change: Call it Plans/);

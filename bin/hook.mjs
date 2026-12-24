@@ -3,8 +3,11 @@
 //   turn-start   before a prompt: notes how the app's files stand
 //   turn-end     as the turn ends: one line to the person where it changed
 //                something they can look at on the tree
-// It never blocks, never speaks to the agent and always exits 0: any error is
-// silence. The verbs 0.5.0's hooks used (prompt, edit, bash, stop; set aside
+//   listen       beside an open session: waits for what the person sends it
+//                from the garden, and hands it over by exiting with 2
+//                (docs/specs/2026-12-24-send-to-agent-design.md)
+// The first two never block, never speak to the agent and always exit 0, and
+// listen exits 0 unless the person sent something: any error is silence. The verbs 0.5.0's hooks used (prompt, edit, bash, stop; set aside
 // in stash/) answer nothing, until init replaces those hooks.
 // Spec: docs/specs/2026-12-23-change-hook-design.md
 const GIVE_UP_MS = Number(process.env.VIBEGARDEN_HOOK_MS) || 12000;
@@ -17,6 +20,16 @@ async function read() {
   let text = "";
   for await (const chunk of process.stdin) text += chunk;
   return JSON.parse(text);
+}
+if (verb === "listen" && process.env.VIBEGARDEN_HOOK !== "0") {
+  let said = null;
+  try {
+    const input = await read(), at = args.indexOf("--app"), app = at >= 0 ? args[at + 1] ?? null : null;
+    const [{ repoOf }, { defaultOut }, { inboxIn, listen }] = await Promise.all([import("../src/turn-start.mjs"), import("../src/suite-paths.mjs"), import("../src/inbox.mjs")]);
+    const repo = await repoOf(process.env.CLAUDE_PROJECT_DIR || input.cwd || process.cwd());
+    if (repo) said = await listen({ input, dir: inboxIn(defaultOut(repo, app)) });
+  } catch { /* nothing to hand over */ }
+  if (said) { await new Promise((done) => { process.stderr.write(said, done); }); process.exit(2); }
 }
 if (["turn-start", "turn-end"].includes(verb) && process.env.VIBEGARDEN_HOOK !== "0") {
   setTimeout(quit, GIVE_UP_MS).unref();
