@@ -751,7 +751,13 @@ function fillChange(li, c) {
 // before and after (whole-change.js). With no host to compare them the tree
 // goes to that change, and clicked again there the card folds
 function pickRow(c) {
-  if (LIVE?.visual) { openChange(c.id, true); openWhole(c); return; }
+  if (LIVE?.visual) {
+    // On a phone its pages take the list's place: with none, what it has is on its card, which opens and folds there
+    const stays = narrow() && !shownPages(c).length;
+    openChange(stays && changeOpen === c.id ? null : c.id, true);
+    if (!stays) openWhole(c);
+    return;
+  }
   const there = !stopOf(c) || changesPage() || !timeOn() || timeAt(c.id);
   openChange(there && changeOpen === c.id ? null : c.id, true);
   if (!there) timeChoose(c.id);
