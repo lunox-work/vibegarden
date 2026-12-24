@@ -6,7 +6,7 @@ What a live garden shows of your app's history, and how it compares a page befor
 
 Past a phone's width, **Changes** is the column down the left of the tree; the button at the right of the bar over it folds it away and back. On a phone it is a sheet, and when something changes a message under the **Changes** button says who did it, when, and to which pages ("Lovable · 1 min ago · Edited Home and Super Admin"): click it, or a page's name, to see that page before and after.
 
-It has five changes, the first at the top and the latest at the foot:
+It starts with five changes from your app's history, the first at the top and the latest at the foot:
 
 | Row | Which change |
 |---|---|
@@ -21,7 +21,7 @@ Each is a prompt you typed to Claude Code, or a commit no prompt made (one built
 - **Click a change** and the tree becomes the app as that change left it ([below](#the-app-at-a-change)). Its card opens too: its commit, its files and the code behind that changed.
 - **Click a page** to see it before and after, with what changed outlined. A page that looks the same is left off the card, and one whose versions can’t be opened here is named without a button, with the reason in the open card.
 - **One still on its way says Building.** Click it and it goes next.
-- **They hold still.** A new change takes the last row at once. The three between are picked again only once the history has grown by a quarter. Changes to tests, docs or tooling alone are never picked, and one that turns out to look the same before and after gives its place to a change close by, the one whose code changed most of what a page shows; your own prompts keep theirs.
+- **The five hold still, and what you make next is added.** Once all five are ready they are never picked again. Every prompt or commit made after that which touches a page is added at the foot as the new **Live**, and none leaves. One of those that looks the same before and after is left out; your own prompts stay. Changes to tests, docs or tooling alone are never listed. Until the five are ready, one that turns out to look the same gives its place to a change close by, the one whose code changed most of what a page shows.
 
 A box at the foot takes your next prompt; sending it from the garden is coming soon.
 

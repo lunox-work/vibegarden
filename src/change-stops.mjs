@@ -92,6 +92,23 @@ export function pickStops(changes, { held = null, alike = new Set(), weight = ()
   return { of, base: places.map((place) => list[place].id), ids: [...new Set(ids)], near, slight };
 }
 
+// The stops once the five are fixed (docs/specs/2026-12-24-fixed-five-design.md):
+// every counted change made since the newest of them, then the five, newest
+// first. One made since that turned out to look the same is left out; a prompt
+// stays, as the person's own words. A fixed one gone from the history drops
+// out and none takes its place. null where none of the five is left: they are
+// picked afresh.
+// since: when the newest of the five was made. Where that one is gone (its
+// commit amended or rebased), what stood between it and the next isn't taken
+// for made since: only what is as new as it was
+export function fixedStops(changes, fixed, alike = new Set(), since = null) {
+  const all = changes ?? [], at = new Map(all.map((c, i) => [c.id, i])), kept = (fixed ?? []).filter((id) => at.has(id));
+  if (!kept.length) return null;
+  const newest = Math.min(...kept.map((id) => at.get(id))), from = kept[0] === fixed[0] ? NaN : Date.parse(since);
+  const made = (c) => counts(c) && (c.kind === "prompt" || !alike.has(c.id)) && !(Date.parse(c.at) < from);
+  return [...all.slice(0, newest).filter(made).map((c) => c.id), ...kept];
+}
+
 // One that changed which packages the app has: two sets of them to install, where
 // a neighbour that didn't runs on those its place has
 const PACKAGES = /(^|\/)(package\.json|npm-shrinkwrap\.json|package-lock\.json|pnpm-lock\.yaml|yarn\.lock|bun\.lockb?)$/;

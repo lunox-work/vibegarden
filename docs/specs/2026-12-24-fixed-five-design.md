@@ -1,6 +1,6 @@
 # Five from the past, then only what is made from here
 
-Status: agreed 24 December 2026. Built so far: an open page's list (the host's `/history` answers with the listed changes that touched the page). Not built: the fixed pick, changes added since, every page ahead, no button without a kept result, the line under the tree.
+Status: agreed 24 December 2026, partly built. Built: an open page's list (the host's `/history` answers with the listed changes that touched the page), the fixed pick and changes added since (`fixedStops` in `src/change-stops.mjs`, `fix` in `src/host/stops.mjs`). Not built: every page ahead, no button without a kept result, a late stop tried again, the line under the tree cut to the five and Live (it has every stop), and the timings.
 
 Changes part of [five stops](2026-12-23-five-stops-design.md): the five are picked once and stay, a new change is added and none leaves, every page of a listed change is compared ahead, and an open page's list is no longer its whole history.
 
@@ -29,7 +29,7 @@ No new button, step or setting.
 
 ## How
 
-**The pick is kept and frozen.** `<out>/stops.json` gains `fixed`, the five ids in the list's order, written once every one of the five is ready or says why it can't be built (`version: 2`; a file of version 1 is read as not yet fixed). While `fixed` is unset the pick runs as today, stand-ins and all. Once set, `pickStops` isn't called: the stops are `fixed`, then every counted change newer than the newest of `fixed`, in the history's order. A fixed id that is gone from the history (a rebase) drops out and isn't replaced. Removing the output folder picks five afresh.
+**The pick is kept and frozen.** `<out>/stops.json` gains `fixed`, the five ids in the list's order, and `since`, when the newest of them was made, written once every one of the five is ready or says why it can't be built. The file stays `version: 1`: one without `fixed` is read as not yet fixed. While `fixed` is unset the pick runs as today, stand-ins and all. Once set, `pickStops` isn't called: the stops are `fixed`, then every counted change newer than the newest of `fixed`, in the history's order. A fixed id that is gone from the history (a rebase) drops out and isn't replaced. Where the newest of the five is the one gone (its commit amended), only what is as new as it was (`since`) counts as made since, so the changes that stood between it and the next aren't added. Removing the output folder picks five afresh.
 
 **The host** (`src/host/stops.mjs`) keeps the queue it has: the latest change first, then the others, one comparison at a time and one tree beside it. A change made since joins the end; where many arrive at once (a pull), the newest goes first. Each still gets its tree, so clicking its row shows the app as it left it. A late or failed stop goes to the end of the queue twice, then says why.
 

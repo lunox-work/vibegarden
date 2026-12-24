@@ -189,13 +189,13 @@ test("a pick that looks the same before and after gives its place to the neighbo
   assert.deepEqual(first.stops.ids, ["c9", "c7", "c4", "c3", "c1"]);
   assert.ok(!first.log.includes("tree sha5"), "no tree is made for one that gives its place away");
   await first.stops.close();
-  assert.deepEqual(JSON.parse(await readFile(join(out, STOPS_FILE), "utf8")), { version: 1, of: 9, base: FIVE, alike: ["c5"], weights: { c4: 0, c6: 0 } });
-  // Started again: the same five at once, though a tenth change is in, which moves the newest alone
+  assert.deepEqual(JSON.parse(await readFile(join(out, STOPS_FILE), "utf8")), { version: 1, of: 9, base: FIVE, fixed: ["c9", "c7", "c4", "c3", "c1"], since: nine[0].at, alike: ["c5"], weights: { c4: 0, c6: 0 } });
+  // Started again: the same five at once, and a tenth change that is in is added to them
   const again = build(out, { changes: [change(10), ...nine] });
   t.after(() => again.stops.close());
   again.stops.due();
   assert.ok(await until(() => again.stops.ids.length));
-  assert.deepEqual(again.stops.ids, ["c10", "c7", "c4", "c3", "c1"]);
+  assert.deepEqual(again.stops.ids, ["c10", "c9", "c7", "c4", "c3", "c1"]);
   const kept = build(await tempFolder(t, "stops-behaves", {}), { options: { behaves: (row) => row.id === "c5" } });
   t.after(() => kept.stops.close());
   kept.alike.add("c5");
@@ -369,7 +369,7 @@ test("a tree is given the copy of the app its comparison left running", async (t
   assert.deepEqual(given, [serve]);
 });
 
-test("a new commit is the newest at once, from the short read, and it alone is built", async (t) => {
+test("a new commit is added as the newest at once, from the short read: the five stay, it alone is compared, and the one that was the newest gets its tree", async (t) => {
   const { stops, garden, log, finish, rest } = build(await tempFolder(t, "stops-new", {}));
   t.after(() => stops.close());
   finish(...all(FIVE));
@@ -382,8 +382,35 @@ test("a new commit is the newest at once, from the short read, and it alone is b
   stops.due();
   assert.ok(await until(() => log.includes("look c10")));
   assert.ok(await until(() => stops.done));
-  assert.deepEqual(stops.ids, ["c10", ...FIVE.slice(1)]);
-  assert.equal(log.filter((l) => l.startsWith("tree")).length, before, "no tree is made again");
+  finish("tree sha9");
+  assert.ok(await until(() => stops.done));
+  assert.deepEqual(stops.ids, ["c10", ...FIVE]);
+  assert.deepEqual(log.filter((l) => l.startsWith("tree")).slice(before), ["tree sha9"], "the one that was Live, and no other again");
+  assert.deepEqual(log.filter((l) => l.startsWith("look")).slice(5), ["look c10"], "none of the five is compared again");
+});
+
+test("the five are fixed once all are ready: the history growing by far more than a quarter picks none again, one made since that looks the same is left out, and one of the five gone from the history isn't replaced", async (t) => {
+  const out = await tempFolder(t, "stops-fixed", {}), first = build(out);
+  first.finish(...all(FIVE));
+  first.rest();
+  assert.ok(await until(() => first.stops.done));
+  await first.stops.close();
+  assert.deepEqual(JSON.parse(await readFile(join(out, STOPS_FILE), "utf8")).fixed, FIVE);
+  // Six more, where a quarter more used to pick the three between again
+  const more = Array.from({ length: 6 }, (_, i) => change(15 - i)), grown = build(out, { changes: [...more, ...nine] });
+  t.after(() => grown.stops.close());
+  grown.alike.add("c12");
+  grown.alike.add("c5");
+  grown.finish(...all([...more.map((c) => c.id), ...FIVE]));
+  grown.rest();
+  assert.ok(await until(() => grown.stops.done && !grown.stops.ids.includes("c12")));
+  assert.deepEqual(grown.stops.ids, ["c15", "c14", "c13", "c11", "c10", ...FIVE], "c5 keeps its place though it looks the same");
+  await grown.stops.close();
+  const lost = build(out, { changes: [...more, ...nine].filter((c) => c.id !== "c7") });
+  t.after(() => lost.stops.close());
+  lost.stops.due();
+  assert.ok(await until(() => lost.stops.ids.length));
+  assert.deepEqual(lost.stops.ids, ["c15", "c14", "c13", "c11", "c10", "c9", "c5", "c3", "c1"]);
 });
 
 test("before the whole history is read the newest alone is listed and compared, and the list says more is being read", async (t) => {

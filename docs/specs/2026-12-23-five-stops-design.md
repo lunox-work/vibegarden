@@ -6,7 +6,7 @@ Since then: made faster the same day, after a run was timed step by step. Four t
 
 Since then (24 December 2026): code behind the pages counts as touching one, also where no page is known to use it (a webhook, a new setting, the check before pages open), since [every backend change says something](2026-12-23-backend-changes-design.md).
 
-Since then (24 December 2026, later): an open page's list is those of the changes shown that touched it, no longer its whole history ([fixed five](2026-12-24-fixed-five-design.md), which also fixes the five and adds each change made since; those parts are not built yet).
+Since then (24 December 2026, later): an open page's list is those of the changes shown that touched it, no longer its whole history ([fixed five](2026-12-24-fixed-five-design.md), which also says what is still to build). The five are fixed once all are ready and never picked again, and a change made since is added in place of taking row 1: **They hold still** below reads differently now.
 
 ## Why
 
