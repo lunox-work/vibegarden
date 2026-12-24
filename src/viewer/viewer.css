@@ -1940,6 +1940,7 @@ body{background:var(--s-bg)}
 .time-day:not(.newest)::after{content:"";position:absolute;left:calc(50% + 4px);width:calc(100% - 8px);top:20px;height:2px;background:var(--line);pointer-events:none}
 .time-tick{position:absolute;left:50%;top:17px;width:8px;height:8px;translate:-50% 0;border-radius:50%;background:var(--tick);transition:scale .35s ease}
 .time-day.on .time-tick{scale:0}
+.time-day.between{display:none;pointer-events:none}.time-day.between.on{display:block}.time-day.between::after{display:none}
 .time-date{position:absolute;left:0;right:0;top:34px;text-align:center;font:500 11.5px/16px var(--sans);color:var(--muted);white-space:nowrap;word-spacing:.12em;transition:scale .26s var(--ease-out),color .2s ease}
 .time-day:hover .time-date{color:var(--ink)}
 .time-day.on .time-date{color:var(--green-ink);font-weight:700;scale:1.14}

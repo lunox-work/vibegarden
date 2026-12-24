@@ -373,7 +373,7 @@ test("a page at a pattern has its change looked at again once some journey has a
   assert.deepEqual(api.comparisons.pages.c, { guest: { "/tools/:id": "ready" } });
 });
 
-test("a change's pages are compared the likeliest first, and once one of the first few shows something the rest are compared when they are opened", async (t) => {
+test("a change's pages are compared the likeliest first, and the rest after the first few: every one is kept before it is opened", async (t) => {
   const { repo, entry } = await site(t, { "src/main.js": main("Old", false) }, { "src/main.js": main("New", false) });
   const paths = ["/", "/a", "/b", "/c", "/d", "/e", "/f"];
   // "/e" has a file of the change's: first
@@ -383,10 +383,10 @@ test("a change's pages are compared the likeliest first, and once one of the fir
   t.after(() => api.close());
   await api.prefetch({ graph, changes: [change], role: "guest", full: true });
   assert.equal(FIRST_PAGES, 4);
-  assert.deepEqual(api.comparisons.pages, { c: { guest: { "/": "ready", "/a": "ready", "/b": "ready", "/e": "ready" } } });
-  assert.deepEqual(api.comparisons.later, { c: { guest: ["/c", "/d", "/f"] } });
+  assert.deepEqual(api.comparisons.pages, { c: { guest: Object.fromEntries(paths.map((path) => [path, "ready"])) } }, "every page, the rest after the first few");
+  assert.equal(api.comparisons.later, undefined);
   assert.deepEqual(api.comparisons.prefetch, { c: { state: "done", why: null } });
-  // One left for later is compared as it is opened
+  // Opened, it is the one kept
   const { body } = await api.compare({ header: api.token, search: new URLSearchParams({ id: "c", path: "/c", role: "guest" }), graph });
   assert.match(body.after.html, /New/);
   assert.equal(api.comparisons.pages.c.guest["/c"], "ready");
