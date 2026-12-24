@@ -60,11 +60,11 @@ A request for data that has had no answer when the page is frozen marks that sid
 
 ### What is kept of a page
 
-When a page is frozen, in the same turn, its elements are written down beside its HTML: what each is (a button, a title, a landmark), accessible name, own text, place and size, parent, and the styles a person can see (font, colour, background, border, spacing, opacity). A wrapper with no look of its own isn't one. They are kept by content like the rest of `compare/`. The store's version goes up, so every page is taken once more.
+When a page is frozen, in the same turn, its elements are written down beside its HTML: what each is (a button, a title, a landmark), accessible name, own text, place and size, parent, and the styles a person can see (font, colour, background, border, spacing, opacity). A wrapper with no look of its own isn't one, and nor are words, a control or a picture that something solid lies over, which the browser is asked at nine points; below the first screen it can't tell, and the part is kept. A box all of whose parts are covered goes with them, and one fixed to the window isn't cut by what it stands in. They are kept by content like the rest of `compare/`. The store's version goes up, so every page is taken once more.
 
 ### Which element is which
 
-The two trees are matched from the top down, each element's children against its counterpart's. Two are the same where they share an id or test id, else the same kind and words, else the same words as another kind (a text that became a link), else the same kind and the closest words and shape, in page order. Two with no word in common are the same only in the same place between their neighbours. One left over is looked for once more on the whole page, by its words, so something that went into another part moved. Ties go to the first, so a run never differs from the last.
+The two trees are matched from the top down, each element's children against its counterpart's. Two are the same where they share an id or test id, else the same kind and words, else the same words as another kind (a text that became a link), else the same kind and the closest words and shape, in page order. Two with no word in common are the same only in the same place between their neighbours. One left over is looked for once more on the whole page, by its words, so something that went into another part moved. Where a layout was put round what was there or taken from round it, what is still left over is told by where it stands: a box that became a landmark round the same words, and one of the same kind, words and size close by (an icon button), or that went along with what is matched nearest to it. A frame nobody can see, with no look but the colour it stands on, isn't said to be added or removed. Ties go to the first, so a run never differs from the last.
 
 What matched is compared, and what didn't was added or removed. Something that only sits lower because of what is above it isn't a change. The two pictures have the last word: a style that differs where the element looks the same at its own place is not said.
 
@@ -72,7 +72,7 @@ What matched is compared, and what didn't was added or removed. Something that o
 |---|---|
 | Added, removed | "Button added", "'Trial' removed" |
 | Words | "'Start' → 'Try it free'" |
-| Size | "Title larger, 18 → 24 px" |
+| Size | "Title larger, 18 → 24 px", and the width of a sidebar, which is whatever container stands down one edge of the page and takes less than half of it: "Wider, 200 → 240 px" |
 | Colour | "Button colour changed" |
 | Space, border, shape | "More space around it", "Corners rounder" |
 | Order among its neighbours | "Moved up", the fewest that can have moved |

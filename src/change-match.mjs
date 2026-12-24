@@ -102,8 +102,40 @@ function pair(before, after) {
   // One that went into another part, or out of one: told by what it says,
   // where nothing else says the same
   const telling = (part) => (part.id ? `${part.k} ${part.id}` : part.all.length > 2 || part.i ? sameWords(part) : null);
+  const near = new Map();
+  const again = () => { for (const x of before) if (x.with && !x.done) { x.done = true; children(x, x.with); } };
   byKey(before, after, telling, true);
-  for (const x of before) if (x.with && !x.done) { x.done = true; children(x, x.with); }
+  again();
+  // A layout put round what was there, or taken from round it, parts the same
+  // things: a box that became a landmark, and what has too few words to be
+  // told by them, are told by where they stand
+  byPlace(before, after, (a, b) => a.k !== b.k && CONTAINERS.has(a.k) && CONTAINERS.has(b.k) && a.all && a.all === b.all && overlap(a.b, b.b) > 0.7);
+  again();
+  byPlace(before, after, (a, b) => a.k === b.k && a.k !== "page" && !CONTAINERS.has(a.k) && sameWords(a) === sameWords(b) && Math.abs(a.b[2] - b.b[2]) <= 2 && Math.abs(a.b[3] - b.b[3]) <= 2 && strayed(a, b) <= NEAR);
+  again();
+  // How far one stands from where the other did, or from where that would be
+  // had it gone along with what is matched nearest to it
+  function strayed(a, b) {
+    if (!near.has(a)) near.set(a, before.reduce((best, x) => (x.with && !holder(x) && (!best || apart(a.b, x.b) < apart(a.b, best.b)) ? x : best), null));
+    const by = near.get(a), [dx, dy] = by ? [by.with.b[0] - by.b[0], by.with.b[1] - by.b[1]] : [0, 0];
+    return Math.min(apart(a.b, b.b), apart([a.b[0] + dx, a.b[1] + dy, a.b[2], a.b[3]], b.b));
+  }
+  // The nearest first. Only what stands in the same part, whatever unmatched
+  // frames are between: what is in a part that came or went whole is its own
+  function byPlace(as, bs, same) {
+    const free = (all) => all.filter((x) => !x.with && x.p >= 0 && framed(all, x)), left = free(as), right = free(bs), found = [];
+    for (const a of left) for (const b of right) if (same(a, b) && home(as, a).with === home(bs, b)) found.push([strayed(a, b), a, b]);
+    for (const [, a, b] of found.sort((p, q) => p[0] - q[0] || p[1].at - q[1].at || p[2].at - q[2].at)) if (!a.with && !b.with) join(a, b);
+  }
+}
+const NEAR = 48;
+const anyPaired = (part) => part.children.some((child) => child.with || anyPaired(child));
+const home = (all, part) => { let at = all[part.p]; while (!at.with) at = all[at.p]; return at; };
+const framed = (all, part) => { for (let at = all[part.p]; !at.with; at = all[at.p]) if (!anyPaired(at)) return false; return true; };
+const apart = (p, q) => Math.max(Math.abs(p[0] + p[2] / 2 - q[0] - q[2] / 2), Math.abs(p[1] + p[3] / 2 - q[1] - q[3] / 2));
+function overlap(p, q) {
+  const w = Math.min(p[0] + p[2], q[0] + q[2]) - Math.max(p[0], q[0]), h = Math.min(p[1] + p[3], q[1] + q[3]) - Math.max(p[1], q[1]), both = Math.max(0, w) * Math.max(0, h);
+  return both / (p[2] * p[3] + q[2] * q[3] - both);
 }
 
 // ---- The pictures ----
@@ -229,16 +261,32 @@ export function changesBetween(before, after, { pixels = null, areas = [] } = {}
 
   // Added and removed, each once for all that is in it
   const gone = (all) => all.filter((part) => !part.with && up(all, part)?.with);
-  const anyPaired = (part) => part.children.some((child) => child.with || anyPaired(child));
+  // Whether a frame can be seen at all: one in the colour it stands on can't
+  const under = (all, part) => { for (let at = up(all, part); at; at = up(all, at)) if (at.style.g) return at.style.g; return ""; };
+  const shows = (all, { style, ...part }) => !!(style.i || style.h || style.b.some(Boolean) || (style.g && style.g !== under(all, part)));
   for (const [all, kind] of [[A, "removed"], [B, "added"]]) for (const part of gone(all)) {
     // One with no look of its own says nothing once all in it is elsewhere
     const frame = anyPaired(part);
-    say(containerOf(all, up(all, part)), { part, how: kind, frame, was: kind === "removed" ? part : null, now: kind === "added" ? part : null });
+    const seen = frame ? frameSeen(all, part) : part;
+    if (seen) say(containerOf(all, up(all, part)), { part: seen, how: kind, frame, was: kind === "removed" ? seen : null, now: kind === "added" ? seen : null });
     // What is new in a frame put round what was there
     if (frame) for (const inner of deep(part)) say(containerOf(all, up(all, part)), { part: inner, how: kind, was: kind === "removed" ? inner : null, now: kind === "added" ? inner : null });
   }
+  // The outermost of the frames put round the same things that can be seen
+  function frameSeen(all, part) {
+    if (shows(all, part)) return part;
+    for (const child of part.children) { const seen = !child.with && anyPaired(child) && frameSeen(all, child); if (seen) return seen; }
+    return null;
+  }
   function deep(part) { return part.children.flatMap((child) => (child.with ? [] : anyPaired(child) ? deep(child) : [child])); }
 
+  // A sidebar, whatever it is made of: down one edge of the page, and less
+  // than half of it. Its width is its own; other boxes are as wide as their room
+  function column([page], { k, b: [x, , w, h] }) {
+    const across = page.b[2], left = x <= 1, right = x + w >= across - 1;
+    return CONTAINERS.has(k) && left !== right && w < across / 2 && h >= Math.min(page.b[3], across / 2) * 0.8;
+  }
+  function inColumn(part) { for (let at = up(B, part); at; at = up(B, at)) if (at.with && column(B, at) && column(A, at.with)) return true; return false; }
   // What differs in those that are there on both sides
   const stands = (all, part) => { let at = up(all, part); while (at && !at.with) at = up(all, at); return at; };
   const inOrder = new Map(), squares = pixels && squaresOf(pixels), cover = pixels && [coverOf(A, squares), coverOf(B, squares)];
@@ -246,6 +294,7 @@ export function changesBetween(before, after, { pixels = null, areas = [] } = {}
     const a = b.with;
     if (!a) continue;
     const { said, words = null } = phrasesOf(a, b, pixels, cover, !before.nofonts && !after.nofonts);
+    if (column(B, b) && column(A, a) && wider(a.b[2], b.b[2], 4) && !inColumn(b)) said.unshift(`${b.b[2] > a.b[2] ? "wider" : "narrower"}, ${Math.round(a.b[2])} → ${Math.round(b.b[2])} px`);
     if (said.length || words) say(around(B, b), { part: b, how: "changed", said, words, was: a, now: b });
     if (b.p < 0) continue;
     if (stands(A, a)?.with !== stands(B, b)) say(around(B, up(B, b)), { part: b, how: "moved", said: ["moved"], was: a, now: b });

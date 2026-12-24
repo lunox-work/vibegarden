@@ -77,6 +77,41 @@ test("a box put round what was there adds the box alone", () => {
   assert.deepEqual(said(changesBetween(form(...inner), form(["box", [10, 50, 380, 80], { b: [1, 1, 1, 1], bc: "grey" }, inner]))), ["Sign up: Box added"]);
 });
 
+test("a layout put round what was there takes nothing out and adds nothing back", () => {
+  const icon = (x) => ["button", [x, 14, 36, 36], {}, [["picture", [x + 8, 22, 20, 20]]]], initials = ["button", [1216, 16, 32, 32], { x: "AB" }];
+  const menu = (w) => ["nav", [0, 64, w, 360], {}, [["link", [0, 64, w, 48], { x: "Home" }], ["link", [0, 116, w, 48], { x: "Help" }]]];
+  const side = (kind, w) => [kind, [0, 0, w, 800], { b: [0, 2, 0, 0], bc: "grey" }, [menu(w), ["button", [w - 18, 400, 36, 36]]]];
+  const rest = [["heading", [288, 92, 147, 36], { x: "Plans" }], icon(1100), icon(1164), initials];
+  const before = page(side("box", 200), ...rest), after = page(side("aside", 220), ["main", [220, 0, 1060, 800], {}, rest]);
+  assert.deepEqual(said(changesBetween(before, after)), ["Sidebar: Wider, 200 → 220 px"]);
+  assert.deepEqual(said(changesBetween(after, before)).filter((line) => /added|removed/.test(line)), [], "nor the other way round");
+});
+
+test("a sidebar's width is said whatever it is made of, once, and no other box's", () => {
+  const side = (kind, w) => [kind, [0, 0, w, 800], { b: [0, 2, 0, 0], bc: "grey" }, [["nav", [0, 0, w, 800], {}, [["link", [0, 64, 90, 48], { x: "Home" }], ["link", [0, 116, 90, 48], { x: "Help" }]]]]];
+  const card = (x) => ["section", [x, 100, 1270 - x, 300], { g: "gold" }, [["heading", [300, 110, 200, 30], { x: "Offers" }], ["text", [300, 150, 200, 20], { x: "Up" }]]];
+  for (const kind of ["box", "nav", "aside"]) {
+    const lines = said(changesBetween(page(side(kind, 200), card(250)), page(side(kind, 250), card(290))));
+    assert.equal(lines.filter((line) => /wider, 200 → 250 px/i.test(line)).length, 1, `${kind}: ${lines}`);
+    assert.equal(lines.filter((line) => /narrower/i.test(line)).length, 0);
+  }
+  const callout = (w) => page(["aside", [0, 100, w, 90], { g: "gold" }, [text("Note", 110), text("More", 140)]]);
+  assert.deepEqual(said(changesBetween(callout(300), callout(340))), []);
+});
+
+test("an icon button that went down with what it stands by is the same one", () => {
+  const top = (y) => [["heading", [20, y, 300, 30], { x: "Plans" }], ["button", [340, y, 32, 32]]];
+  const lines = said(changesBetween(page(...top(10)), page(["header", [0, 0, 1250, 90], { g: "gold" }, [text("Sale", 40)]], ["main", [0, 90, 1250, 700], {}, top(100)])));
+  assert.deepEqual(lines, ["Page: Header added"]);
+});
+
+test("a button with no words that came somewhere else is still said", () => {
+  const icon = (x) => ["button", [x, 14, 36, 36]], heading = ["heading", [288, 92, 147, 36], { x: "Plans" }];
+  const lines = said(changesBetween(page(icon(100), heading), page(["main", [0, 0, 1250, 800], {}, [icon(900), heading]])));
+  assert.equal(lines.filter((line) => line.endsWith("Button removed")).length, 1);
+  assert.equal(lines.filter((line) => line.endsWith("Button added")).length, 1);
+});
+
 test("words that became a link or stopped being one stay the same words", () => {
   assert.deepEqual(said(changesBetween(form(text("Our terms", 60)), form(["link", [20, 60, 300, 20], { x: "Our terms" }]))), ["Sign up: “Our terms”: now a link"].map((s) => s.replace("“Our terms”: ", "Link ")));
   assert.deepEqual(said(changesBetween(form(["link", [20, 60, 300, 20], { x: "Our terms" }]), form(text("Our terms", 60)))), ["Sign up: “Our terms”: no longer a link"]);
