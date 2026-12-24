@@ -88,7 +88,7 @@ function formatExample(scenario, { id, title }) {
 
 // log: where the Dev panel hears of each comparison, version and example
 // (src/work-log.mjs). push(): what `outcomes` says changed, for every open page
-export function createLogicHistory({ repo, out, context, history, log = NO_LOG, push = () => {} }) {
+export function createLogicHistory({ repo, out, context, history, only = () => null, log = NO_LOG, push = () => {} }) {
   const token = randomBytes(24).toString("hex");
   const store = logicStore(out);
   // What is being asked for: key → { promise, controller, tell }
@@ -285,7 +285,7 @@ export function createLogicHistory({ repo, out, context, history, log = NO_LOG, 
   let outcomes = {};
   async function build(signal) {
     const { scenarios, app } = context(), next = {};
-    const changes = (await history())?.changes ?? [], wanted = changes.flatMap((entry) => scenarios.filter((s) => matchesLogic(entry, s, app)).map((scenario) => ({ entry, scenario })));
+    const among = only(), changes = ((await history())?.changes ?? []).filter((entry) => !among || among.has(entry.id)), wanted = changes.flatMap((entry) => scenarios.filter((s) => matchesLogic(entry, s, app)).map((scenario) => ({ entry, scenario })));
     for (const [i, { entry, scenario }] of wanted.entries()) {
       if (signal.aborted) return;
       log.say(`${i} of ${wanted.length} comparisons ready.`);

@@ -1,0 +1,281 @@
+// The five changes the garden shows, and the order they are built in
+// (docs/specs/2026-12-23-five-stops-design.md): the newest is compared beside
+// the pictures of the tree, then, once both are done, each of the others in
+// turn: its before and after, and once it is known to stay, its tree with its
+// pictures, in the copy of the app the comparison left running, beside the
+// comparison of the next. No tree is drawn for a pick that gives its place away.
+// Which five is src/change-stops.mjs; how a version is built is the garden's
+// (versionAhead) and how a change is compared the visual history's (prefetch).
+// One a person clicks goes next. Nothing else is built until it is opened.
+import { createHash } from "node:crypto";
+import { mkdir, readFile, rm } from "node:fs/promises";
+import { join } from "node:path";
+import { pickStops, stopCommit } from "../change-stops.mjs";
+import { writeWhole } from "../util.mjs";
+import { addressesIn, journeysAhead, journeysIn } from "../visual-history.mjs";
+
+// What was picked, in the output folder: { version, of, base, alike, weights }
+export const STOPS_FILE = "stops.json";
+// How long the second waits for the tree's pictures before going on, and how
+// often it looks (a pass that ends says so by itself, one put off may not)
+const REST_MS = 10 * 60_000, LOOK_MS = 1000;
+const NOT_BUILT = "This version couldn’t be built.";
+
+// behaves(row): whether a change's behaviour examples may still come out
+// otherwise. push(): the list says something else now
+export function createStops({ garden, visual, out, behaves = () => false, push: say = () => {}, restMs = REST_MS, lookMs = LOOK_MS }) {
+  const file = join(out, STOPS_FILE);
+  let held = null, alike = new Set(), weights = new Map(), closed = false, known = false;
+  // The stops, newest first: { id, entry, commit, look: to be compared, tree:
+  // its version is made, busy, ready, why }, and the rows the viewer lists
+  let stops = [], rows = [], entries = [], full = false;
+  let seen = null, picked = null, wanted = null, working = null, overtake = null, timer = null, restSince = null, saving = Promise.resolve();
+  // The tree being drawn, or the last that was
+  let drawing = Promise.resolve();
+  // Said once for each thing it says
+  let said = null;
+  const push = () => { const { key } = list(); if (key !== said) { said = key; say(); } };
+  const loaded = readFile(file, "utf8").then(JSON.parse).then((kept) => {
+    if (kept?.version !== 1 || !Array.isArray(kept.base)) return;
+    held = { of: Number(kept.of) || 0, base: kept.base };
+    alike = new Set(kept.alike ?? []);
+    weights = new Map(Object.entries(kept.weights ?? {}));
+  }).catch(() => {}).then(() => { known = true; if (closed || !garden.graph) return; due(); said = null; push(); });
+
+  function save() {
+    const text = JSON.stringify({ version: 1, ...held, alike: [...alike], weights: Object.fromEntries(weights) });
+    saving = saving.then(async () => { await mkdir(out, { recursive: true }); await writeWhole(file, text); }).catch(() => {});
+  }
+  // The five as the history in hand has them. Before the whole of it is read,
+  // the newest alone
+  function pick() {
+    picked = garden.changes?.key ?? null;
+    const h = garden.historySoFar?.() ?? null, listed = new Set((h?.changes ?? []).map((c) => c.id));
+    // Commits made since the whole was read. A prompt's recipe waits for it
+    // logic: the behaviour examples a change's code is of, which the garden's rows alone say
+    const views = new Map([...(garden.changesList?.() ?? []), ...(garden.changes?.list ?? [])].map((row) => [row.id, row]));
+    entries = [...(h?.fresh ?? []).filter((c) => c.kind === "commit" && !listed.has(c.id)), ...(h?.changes ?? [])]
+      .map((c) => (views.get(c.id)?.logic?.length ? { ...c, logic: views.get(c.id).logic } : c));
+    full = !!h?.full;
+    let { ids, near: _, slight, ...now } = pickStops(entries, { held: full ? held : null, alike, weight: (id) => weights.get(id) });
+    if (!full) ids = ids.slice(0, 1);
+    else if (slight.some((id) => !weights.has(id))) weigh(slight);
+    else if (JSON.stringify(now) !== JSON.stringify(held)) { held = now; save(); }
+    const had = new Map(stops.map((stop) => [stop.id, stop])), commits = garden.changes?.commits ?? [];
+    stops = ids.map((id) => {
+      const entry = entries.find((c) => c.id === id), stop = had.get(id) ?? { id, look: true, tree: false, busy: false, ready: false, why: null };
+      return Object.assign(stop, { entry, commit: stopCommit(entry, commits) });
+    });
+    // The one that was the newest has a tree to be made now
+    for (const stop of stops) if (treeWanted(stop)) stop.ready = false;
+    rows = ids.map((id) => views.get(id) ?? stops.find((stop) => stop.id === id).entry);
+    visual.plan?.(ids);
+  }
+  // How much of what is drawn these changes' code changed, where it isn't read yet
+  async function read(ids) {
+    const unread = ids.filter((id) => !weights.has(id));
+    if (!unread.length) return;
+    const found = await Promise.resolve(visual.drawn?.(unread.map((id) => entries.find((c) => c.id === id)))).catch(() => null);
+    for (const [i, id] of unread.entries()) weights.set(id, found?.[i] ?? 0);
+  }
+  // That of the picks between and those close by, all at once as soon as the
+  // history is whole: one that changed next to nothing is never opened then.
+  // Those stops wait for it (weighing)
+  let weighing = null;
+  function weigh(ids) {
+    weighing ??= read(ids).then(() => { weighing = null; if (closed || !known) return; save(); pick(); push(); work(); });
+  }
+  // Called on every snapshot of the garden. Looked at again when the history,
+  // the journeys or whether Visitor's pictures are in says something else: what
+  // was looked at before is not opened again
+  function due() {
+    // What was picked last is read first: a moment, once
+    if (closed || !known) return;
+    // Started again from nothing: the stops wait for the next tree
+    if (!garden.graph) { seen = null; restSince = null; return; }
+    if (garden.picturesOff) visual.onlyAsOpened?.();
+    restSince = inLeaf() ? null : restSince ?? Date.now();
+    // Who looks, and whether what is read of a change can be trusted: all are looked at
+    // again. The list alone: those that aren't made yet, or read differently now
+    const who = JSON.stringify([!!garden.historySoFar?.()?.full, !!garden.firstLeafed, !!garden.picturesOff, journeysIn(garden.graph), garden.comparedAhead?.() ?? []]);
+    // A page at a pattern can be compared once the browser has an address for it
+    const found = addressesIn(garden.graph);
+    const key = JSON.stringify([garden.changes?.key ?? null, who, found]);
+    if (key !== seen) {
+      const first = seen === null;
+      seen = key;
+      pick();
+      for (const stop of stops) {
+        const print = JSON.stringify([who, stop.entry.recipe, stop.entry.pages, found.filter((path) => stop.entry.pages?.includes(path))]);
+        if (!stop.ready || print !== stop.print) stop.look = true;
+        stop.print = print;
+      }
+      if (garden.picturesOff && stops.length) visual.warmUp?.(stops.map((stop) => stop.id));
+      if (first) said = list().key;
+    }
+    push();
+    work();
+  }
+  const treeWanted = (stop) => stops.indexOf(stop) > 0 && !stop.tree && !!garden.versionAhead && !!stop.commit;
+  const open = (stop) => !stop.busy && (stop.look || treeWanted(stop));
+  // The tree's pictures are in, every journey's, or have kept the rest long enough
+  const inLeaf = () => garden.picturesOff || (garden.leafed && !(garden.lanesPending ?? garden.picturing));
+  function rested() {
+    if (inLeaf()) return true;
+    restSince ??= Date.now();
+    return Date.now() - restSince > restMs;
+  }
+  // What the newest came to so far may be nothing because the journey that can
+  // open its pages isn't in yet: still building until one shows something, or
+  // every journey is, and it has been looked at with their addresses
+  const SHOWS = ["ready", "rule", "new", "gone"];
+  function waits(stop) {
+    if (stop !== stops[0] || garden.picturesOff) return false;
+    if (!stop.look && !stop.busy && (inLeaf() || (restSince && Date.now() - restSince > restMs))) return false;
+    const { pages = {}, rules = {} } = visual.comparisons ?? {};
+    return !rules[stop.id]?.length && !Object.values(pages[stop.id] ?? {}).some((at) => Object.values(at).some((state) => SHOWS.includes(state)));
+  }
+  function next() {
+    const asked = stops.find((stop) => stop.id === wanted && open(stop));
+    if (asked) return asked;
+    const [newest, ...others] = stops;
+    if (newest?.busy) return null;
+    if (newest && open(newest)) return newest;
+    if (!others.some(open)) return null;
+    if (weighing) return null;
+    if (rested()) return others.find(open);
+    clearTimeout(timer);
+    timer = setTimeout(work, lookMs);
+    timer.unref?.();
+    return null;
+  }
+  // One at a time, but for one a person clicked, which goes before the one under way
+  function work() {
+    working ??= (async () => {
+      for (let stop = next(); stop && !closed; stop = next()) {
+        const turn = { lost: false }, over = new Promise((go) => { overtake = () => { turn.lost = true; go(); }; });
+        await Promise.race([build(stop, turn, over), over]);
+      }
+    })().catch(() => {}).finally(() => { working = null; });
+    return working;
+  }
+  // turn.lost: another was clicked since, and goes first (over settles then)
+  async function build(stop, turn, over) {
+    stop.busy = true;
+    let drawn = null;
+    try {
+      // A person who clicked it waits for its tree
+      if (stop.id === wanted) await tree(stop);
+      if (await passes(stop, () => visual.still?.(stop.entry))) return;
+      const looked = await look(stop, turn, over);
+      if (closed || looked === "overtaken") return;
+      if (looked && await passes(stop, () => visual.alike?.(stop.entry))) return;
+      // Its tree beside the comparison of the next, and no further ahead than
+      // that: one tree at a time
+      if (treeWanted(stop)) await drawing;
+      if (closed || !stops.includes(stop)) return;
+      const draws = treeWanted(stop);
+      drawn = tree(stop).then(() => {
+        if (closed || !stops.includes(stop)) return;
+        // The newest, looked at before the pictures were in, may have a page left.
+        // A history that can't be read has nothing more to say of it
+        if (looked || full || garden.changes?.failed) stop.ready = true;
+        push();
+      });
+      if (draws) drawing = drawn;
+    } finally {
+      const end = () => {
+        stop.busy = false;
+        if (closed) return;
+        // The newest is said to be ready only now, where it shows nothing (waits)
+        push();
+        if (stops.some(open)) Promise.resolve(working).then(work);
+        else if (!garden.picturesOff && stops.length && stops.every((one) => one.ready && !one.busy)) visual.tidy?.();
+      };
+      if (drawn) drawn.then(end, end); else end();
+    }
+  }
+  async function tree(stop) {
+    if (closed || !stops.includes(stop) || !treeWanted(stop)) return;
+    const why = await Promise.resolve(garden.versionAhead(stop.commit, { want: stop.id === wanted, serve: visual.serve })).catch(() => NOT_BUILT);
+    [stop.tree, stop.why] = [true, why ?? null];
+  }
+  // One that comes to nothing a person sees gives its place to a neighbour not
+  // tried yet: whether it did. A prompt keeps its place, as the person's own words
+  async function passes(stop, nothing) {
+    if (stop.entry.kind === "prompt" || alike.has(stop.id) || !stops.includes(stop) || behaves(rows.find((c) => c.id === stop.id)) || !await nothing() || closed) return false;
+    // Which neighbour is likeliest to show something, read from their code
+    const { near } = pickStops(entries, { held: full ? held : null, alike: new Set([...alike, stop.id]) });
+    await read(near);
+    if (closed || !stops.includes(stop)) return false;
+    alike.add(stop.id);
+    save();
+    pick();
+    push();
+    if (!stops.includes(stop)) return true;
+    // Before the whole history is read there may be no neighbour to take it: it
+    // waits for that (due), and is looked at then where there is none after all
+    if (!full) stop.look = false;
+    return !full;
+  }
+  // Compared in every journey: whether all of them have looked
+  async function look(stop, turn, over) {
+    // Asked for now, it would push out the comparison of the one that goes first
+    if (turn.lost || !stops.includes(stop)) return "overtaken";
+    if (!stop.look) return true;
+    stop.look = false;
+    if (garden.picturesOff || !visual.prefetch || !garden.graph) return true;
+    const run = visual.prefetch({ graph: garden.graph, changes: entries, ids: [stop.id], role: "guest", roles: journeysAhead(garden.graph), full, early: !garden.firstLeafed });
+    const how = await Promise.race([visual.looked ? visual.looked(stop.id) : Promise.resolve(run).then(() => true, () => true), over.then(() => "overtaken")]);
+    if (how === "overtaken") stop.look = true;
+    return how;
+  }
+  // A person clicked it, by its commit: it goes next
+  function want(commit) {
+    const stop = stops.find((one) => one.commit === commit);
+    // One that couldn't be built may be by now: tried again
+    const again = !!stop?.why && !stop.busy;
+    if (!stop || (!again && (stop.ready || wanted === stop.id))) return;
+    wanted = stop.id;
+    if (again) Object.assign(stop, { why: null, tree: false, ready: false });
+    if (stop.busy) return;
+    overtake?.();
+    work();
+  }
+  // What the viewer lists: the garden's own channel, cut to the stops.
+  // state: "building" until its tree and its before and after are made. why:
+  // its version couldn't be built
+  function list() {
+    // A page loaded between the history's end and the next snapshot has them too
+    if ((garden.changes?.key ?? null) !== picked) due();
+    const { key = null, reading = false, more = false, failed = null } = garden.changes ?? {};
+    const said = {
+      list: rows, stops: stops.map((stop) => ({ id: stop.id, commit: stop.commit, state: stop.ready && !waits(stop) ? "ready" : "building", ...(stop.why ? { why: stop.why } : {}) })),
+      // Nothing is said of the changes before what was picked last is read
+      reading: !!reading || (!failed && !!garden.changes && (!known || (!full && !!more))), failed,
+    };
+    return { key: createHash("sha1").update(JSON.stringify([key, said])).digest("hex").slice(0, 16), ...said };
+  }
+  return {
+    due, want, list,
+    get ids() { return stops.map((stop) => stop.id); },
+    get building() { return stops.some((stop) => stop.busy); },
+    get done() { return stops.length > 0 && stops.every((stop) => stop.ready); },
+    // What was made is gone (the Dev panel): picked and built again. run: what
+    // clears it, with nothing picked or built meanwhile
+    async clear(run = async () => {}) {
+      await loaded;
+      known = false;
+      overtake?.();
+      const forget = () => { [held, alike, weights, stops, rows, seen, picked, wanted, restSince] = [null, new Set(), new Map(), [], [], null, null, null, null]; };
+      forget();
+      try { return await run(); } finally {
+        await saving;
+        forget();
+        await rm(file, { force: true });
+        known = true;
+      }
+    },
+    close() { closed = true; clearTimeout(timer); overtake?.(); return Promise.all([loaded, saving]); },
+  };
+}

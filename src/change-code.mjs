@@ -38,12 +38,12 @@ export const SQL_MISSING = "The database setup changed. It couldn’t be read he
 
 // Many files of a version at once: path → its text, or null
 export async function textsAt(repo, rev, paths) {
-  const texts = await catFile(repo, paths.map((path) => `${rev}:${path}`));
+  const texts = await objectsAt(repo, paths.map((path) => `${rev}:${path}`));
   return new Map(paths.map((path) => [path, texts.get(`${rev}:${path}`) ?? null]));
 }
 // Many objects at once, each named as git cat-file is given it ("rev:path" or
 // a blob's name): name → its text, or null
-async function catFile(repo, paths) {
+export async function objectsAt(repo, paths) {
   const texts = new Map(paths.map((path) => [path, null]));
   if (!paths.length) return texts;
   // What never changes under its name is asked of the one git process kept
@@ -175,7 +175,7 @@ export function createRules({ repo, app, out, store, scan = () => null, sql = sq
     const [before, after] = await Promise.all(versions.map((version) => migrationsAt(repo, version, prefix)));
     const laid = new Set(versions.flatMap((version) => Object.values(version.files ?? {})).filter(Boolean));
     const blobs = [...new Set([...before.values(), ...after.values()])];
-    const inGit = await catFile(repo, blobs.filter((blob) => !laid.has(blob)));
+    const inGit = await objectsAt(repo, blobs.filter((blob) => !laid.has(blob)));
     const textOf = async (blob) => (laid.has(blob) ? readFile(join(out, "changes", "blobs", blob), "utf8").catch(() => null) : inGit.get(blob) ?? null);
     const statementsOf = async (blob) => {
       const read = await sql.read((await textOf(blob)) ?? "", blob);

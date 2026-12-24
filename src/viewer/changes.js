@@ -1,8 +1,11 @@
 // ---------- Changes: the app's history down the left of the tree ----------------------------------
-// The app's changes (src/changes.mjs, held in ready.js as they come in): every
-// prompt typed to the coding agent, and the commits no prompt explains, as
-// a chat under its days: oldest at the top, the newest at the foot over a
-// box to type the next prompt in. A prompt is the person's bubble; what was
+// Five of the app's changes (src/change-stops.mjs, held in ready.js as they
+// come in): the first, the latest, and three between, each a prompt typed to
+// the coding agent or a commit no prompt explains, as a chat: the first at the
+// top, the latest at the foot over a box to type the next prompt in. A click
+// on one puts the tree at it (time.js) and opens its card
+// (docs/specs/2026-12-23-five-stops-design.md). Beside an open page the list
+// is that page's own whole history (page-history.js). A prompt is the person's bubble; what was
 // done is its maker's card, with a button for each page it changed that
 // opens the page before and after (visual.js). A card opens to the
 // rest: who, the commit, the files, the code behind
@@ -121,7 +124,7 @@ function openChanges(on) {
   if (!narrow()) chooseChanges(on);
   openPanel("changesPanel", on);
   renderLatest();
-  if (on) { changesToFoot(); wantOlder(); }
+  if (on) changesToFoot();
 }
 // The list is the tree's: it steps aside while a page is open. Its button
 // is there whenever there is a history, one being read, or one that couldn't
@@ -134,7 +137,7 @@ function showChanges(how) {
   renderLatest();
 }
 function placeChanges({ fly = true, place = true } = {}) {
-  const any = hasChanges() || awaitsChanges() || !!changesHeld.failed || comparingOlder(), btn = $("changesToggle");
+  const any = hasChanges() || awaitsChanges() || !!changesHeld.failed, btn = $("changesToggle");
   const shown = any && mode === "tree";
   if (btn.hidden === shown) { btn.hidden = !shown; renderTrail(); }
   // On a phone it is a sheet, opened only by its button. Past a phone it is
@@ -160,9 +163,6 @@ function clearChanges() {
   $("logicFilter")?.remove();
   changesKey = null;
   changeOpen = null;
-  olderTurn++; catchTurn++;
-  older = null;
-  changesShown = CHANGES_PAGE;
   changesEmpty();
   renderChanges({ fly: false, place: false });
 }
@@ -178,123 +178,25 @@ const listedChanges = () => (devWantsGraph() ? [] : allChanges().filter(changeSt
 const settledChanges = () => listedChanges().filter((c) => !changeComing(c));
 
 // ---- As they come in ----
-// The newest, from the stream (receive, live.js) or asked for again. The rows
-// in hand stay; where older pages are held under a head that moved, they are
-// read again quietly and swapped in. A message never opens or closes the
-// panel, and never moves the camera
-const CHANGES_PAGE = 100;
-const CHANGES_WORDS = { reading: "Reading the app’s history…", comparing: (found) => `Comparing older changes… ${found} of ${CHANGES_SOUGHT} found`, ready: "Getting your latest changes ready…", loading: "Loading history…", late: "That took too long. Try again.", again: "Try again" };
-const askChanges = (query = null) => askJson(`${LIVE.changesUrl}${query ? `?${new URLSearchParams(query)}` : ""}`, { cache: "no-store" }, LIVE?.waits?.changes ?? 20000);
+// The list whole, from the stream (receive, live.js) or asked for again. A
+// message never opens or closes the panel, and never moves the camera
+const CHANGES_WORDS = { reading: "Reading the app’s history…", ready: "Getting your latest changes ready…", again: "Try again" };
+const askChanges = () => askJson(LIVE.changesUrl, { cache: "no-store" }, LIVE?.waits?.changes ?? 20000);
 // shell: the garden is on a graph with no pages (it has just started, or
 // started again) and has read nothing yet: a list with nothing in it then is
 // not a history found empty, and the rows in hand stay
 function changesReceive(next, shell = false) {
   if (!next || !Array.isArray(next.list)) return;
-  if (shell && !next.list.length && !next.failed && changesHeld.rows.length) return;
-  const same = next.key != null && next.key === changesHeld.key;
-  if (!same) {
-    const held = changesMerge(next);
-    renderChanges({ fly: false, place: false });
-    historyMoved();
-    // Nothing older in hand: nothing of an earlier head is still to come
-    if (!held) catchTurn++;
+  if (next.key != null && next.key === changesHeld.key) return;
+  // Nor is one with fewer that is still being read (a dev server restarted): those stay until it is
+  if (!next.failed && next.list.length < changesHeld.rows.length && (next.reading || (shell && !next.list.length))) {
+    changesHeld.reading = !!next.reading;
+    drawReading();
+    return;
   }
-  changesAgainNow();
-}
-// What waited on the garden is asked again: older rows from before the head
-// moved, and a page it couldn't give while it read the history
-let changesAsked = 0;
-function changesAgainNow() {
-  if (changesHeld.stale) catchUpChanges();
-  else if (older === "reading") { older = null; olderChanges(); }
-}
-// The same on any word from the garden, a few seconds apart: the answer may
-// be ready though the newest changes, and so their message, stayed the same
-function changesNudge() {
-  if ((changesHeld.stale || older === "reading") && performance.now() - changesAsked > 4000) changesAgainNow();
-}
-// Older rows under a head that moved: read again from the head's last as far
-// back as they went, then swapped in as one. Until then every row stays
-let catchTurn = 0, catching = false;
-async function catchUpChanges() {
-  const head = changesHeld.head, want = changesHeld.rows.length - head.length, tail = changesHeld.tail;
-  if (!LIVE?.changesUrl || !head.length) return;
-  const turn = ++catchTurn;
-  olderTurn++;
-  if (older === "asking") older = null;
-  catching = true;
-  changesAsked = performance.now();
-  try {
-    // An id the garden no longer has (404): once more from the head's last
-    for (let tries = 0; tries < 2; tries++) {
-      const got = [];
-      let before = head.at(-1), more = true;
-      try {
-        while (more && got.length < want && !got.some((c) => c.id === tail)) {
-          const page = await askChanges({ before, n: CHANGES_PAGE });
-          if (turn !== catchTurn) return;
-          // Not read that far yet: asked again when the garden next speaks
-          if (page.reading) return;
-          got.push(...page.list);
-          more = !!page.more && page.list.length > 0;
-          before = page.list.at(-1)?.id;
-        }
-        changesSwap(got, more);
-        renderChanges({ fly: false, place: false });
-        return;
-      } catch (error) {
-        if (turn !== catchTurn) return;
-        if (error.status !== 404) { console.warn(error); return; }
-      }
-    }
-  } finally {
-    if (turn === catchTurn) { catching = false; drawOlder(); wantOlder(); }
-  }
-}
-// ---- Older ones, a page at a time ----
-// How many rows are drawn: a long history (a saved garden carries it whole)
-// is drawn a page at a time too, as the list is read back
-let changesShown = CHANGES_PAGE;
-// null; "asking"; "reading", the garden hasn't read that far; "late", the
-// answer didn't come
-let older = null, olderTurn = 0;
-const LOAD_FILL_MS = 4000, LOAD_FILL_HOLD_MS = 450;
-async function olderChanges() {
-  const before = changesHeld.tail;
-  if (!LIVE?.changesUrl || !changesHeld.more || !before || older === "asking" || catching) return;
-  const turn = ++olderTurn;
-  older = "asking";
-  changesAsked = performance.now();
-  // A page opening on a list too short to fill the panel asks for older
-  // rows at once: the list waits for them (a moment at most) rather than
-  // showing a gap and "Loading history…" that the older rows then jump into
-  const body = $("changesList").parentElement;
-  if (performance.now() < LOAD_FILL_MS && body.clientHeight && body.scrollHeight <= body.clientHeight + 1) {
-    body.classList.add("filling");
-    setTimeout(() => body.classList.remove("filling"), LOAD_FILL_HOLD_MS);
-  }
-  drawOlder();
-  try {
-    const page = await askChanges({ before, n: CHANGES_PAGE });
-    if (turn !== olderTurn) return;
-    if (page.reading) older = "reading";
-    else {
-      older = null;
-      changesAdd(page);
-      changesShown += page.list.length;
-    }
-  } catch (error) {
-    if (turn !== olderTurn) return;
-    console.warn(error);
-    // The row it was asked from is no longer in the history: the older rows
-    // are read again from the head's last, and stay until they are
-    if (error.status === 404 && changesHeld.rows.length > changesHeld.head.length) { older = null; changesHeld.stale = true; catchUpChanges(); return; }
-    // The newest themselves have moved, and their message is on its way:
-    // asked again when it comes
-    older = error.status === 404 ? "reading" : "late";
-  }
+  changesReplace(next);
   renderChanges({ fly: false, place: false });
-  body.classList.remove("filling");
+  historyMoved();
 }
 // The history couldn't be read: asked for again, which starts the read
 async function historyAgain(button) {
@@ -302,73 +204,56 @@ async function historyAgain(button) {
   try { changesReceive(await askChanges()); }
   catch (error) { console.warn(error); button.disabled = false; }
 }
-// Near the oldest row drawn: more of what is in hand, else the next page.
-// Not before the list has been put at its foot (setupCompose), where it
-// starts. A list that doesn't fill the panel is near its oldest row from
-// the first: older ones are asked for at once, a page at a time, until it
-// does or there are none, with nothing scrolled
-function wantOlder() {
-  if (!changesFoot || !isOpen("changesPanel") || mode !== "tree" || changesHeld.failed) return;
-  const scroller = $("changesList").parentElement;
-  if (!scroller.clientHeight || scroller.scrollTop > 320) return;
-  if (listedChanges().length > changesShown) { changesShown += CHANGES_PAGE; renderChanges({ fly: false, place: false }); }
-  else if (older === null) olderChanges();
-}
-// The garden goes on comparing further back while fewer than this many of
-// the changes show something (SHOWN in src/visual-history.mjs)
-const CHANGES_SOUGHT = 10;
-// Those listed that show something, a prompt always, as the garden counts them
-const changesFound = () => listedChanges().filter((c) => changeState(c) === "open").length;
-// The garden is still comparing further back for changes that show
-// something (comparisons.going): the list says so, and how many it has
-const comparingOlder = () => !!LIVE?.visual && !!compared?.going && changesHeld.rows.length > 0 && !changesHeld.failed && changesFound() < CHANGES_SOUGHT;
-// The line over the oldest change drawn: what is on its way, or why it isn't
-function drawOlder() {
-  const box = $("changesOlder"), { failed, reading } = changesHeld;
-  const act = (words, run) => { const b = el("button", "copy mend-b", words); b.type = "button"; b.onclick = () => run(b); return b; };
-  const say = failed ? [failed, act(CHANGES_WORDS.again, historyAgain)]
-    : older === "late" ? [act(CHANGES_WORDS.late, () => { older = null; olderChanges(); })]
-    : older === "reading" || (reading && hasChanges()) ? [CHANGES_WORDS.reading]
-    // Over a page of older ones being fetched too, so the line doesn't flicker
-    : comparingOlder() ? [CHANGES_WORDS.comparing(Math.min(changesFound(), CHANGES_SOUGHT))]
-    // Only while a page of older ones is being fetched: with older changes
-    // to come and nothing asked, the scroll does the work and nothing is said
-    : older === "asking" && hasChanges() ? [CHANGES_WORDS.loading] : null;
-  const key = JSON.stringify([failed, older, say?.length, say?.[0]?.textContent ?? say?.[0]]);
+// The line over the first change: the rest are still being read, or why they aren't
+function drawReading() {
+  const box = $("changesReading"), { failed, reading } = changesHeld;
+  const say = failed ? [failed, el("button", "copy mend-b", CHANGES_WORDS.again)] : reading && hasChanges() ? [CHANGES_WORDS.reading] : null;
+  const key = JSON.stringify([failed, say?.length]);
   if (box.dataset.says === key) return;
   box.dataset.says = key;
   box.hidden = !say;
-  box.classList.toggle("asks", !!failed || older === "late");
+  box.classList.toggle("asks", !!failed);
+  if (failed) Object.assign(say[1], { type: "button", onclick: () => historyAgain(say[1]) });
   box.replaceChildren(...(say ?? []));
 }
 
 // The day a change is under: "Today", "Yesterday", "Tuesday", "Oct 10"
 const dayOf = (at) => new Date(at).toDateString();
 // The day, at the right of the maker's name on the first change of each (li.dataset.day)
-// A day is a button: the app as that day's last commit left it (time.js)
-function dayMark(li, live = false) {
+function dayMark(li) {
   if (!li.dataset.day) return [];
-  // No garden to ask for another day (a saved file), or nothing committed by then: the day, as words
-  if (!live && !(LIVE?.timeUrl && dayCommit(li.dataset.when))) { const said = el("span", "change-on", li.dataset.day); said.title = new Date(li.dataset.when).toLocaleDateString(undefined, { dateStyle: "long" }); return [said]; }
-  // The newest day while the app answers: one pill, "● Live · Nov 28"
-  const b = el("button", live ? "change-on is-live" : "change-on", live ? `Live · ${li.dataset.day}` : li.dataset.day);
-  b.type = "button";
-  b.dataset.when = li.dataset.when;
-  b.dataset.text = b.textContent;
-  b.title = b.dataset.title = live ? "Back to the app as it is now" : timeTitle(li.dataset.when);
-  // Live is where the garden already is: it does nothing there, and brings back the day left from a past one
-  b.onclick = live ? () => { if (timeView || timeWant) timeChoose(li.dataset.when); } : () => timeChoose(li.dataset.when);
-  return [b];
+  const said = el("span", "change-on", li.dataset.day);
+  said.title = new Date(li.dataset.when).toLocaleDateString(undefined, { dateStyle: "long" });
+  return [said];
 }
-// The newest change is the app as it runs now: while the app answers, a
-// "Live" mark, before the day, or at the foot where the row has no name over it
-function liveMark(li) {
-  if (!li.classList.contains("last") || !LIVE?.frame || appDown) return null;
-  const b = el("button", "live-mark", "Live");
-  b.type = "button";
-  b.title = "Back to the app as it is now";
-  b.onclick = () => timeLive();
-  return b;
+// A stop's own: its number, which it is, its day, and where it stands. It is
+// built, on screen or can't be: said here again whenever that changes, the row as it is
+const STOP_WORDS = { live: "Live", latest: "Latest", first: "First", building: "Building", viewing: "Viewing" };
+function stopMark(c) {
+  const mark = el("span", "change-on stop-on");
+  mark.append(el("span", "stop-n", String(stopOf(c).n)), el("span", "stop-say"));
+  return [mark];
+}
+function markStops(loading = null) {
+  for (const li of $("changesList").children) {
+    const mark = li.querySelector(".stop-on"), c = mark && allChanges().find((x) => x.id === li.dataset.id), stop = c && stopOf(c);
+    if (!stop) continue;
+    // Where no app runs behind the list (a saved file, one that has stopped) the newest is the latest, not live
+    const live = stop.newest && !!LIVE && !appDown, on = timeOn() && (timeView ? timeView.id === c.id : stop.newest);
+    const why = stop.newest || on ? null : timeBroken.get(c.id) ?? stop.why ?? null, building = !why && !on && (stop.state === "building" || timeBuilding.has(c.id) || loading === c.id);
+    const day = timeDayText(c.at), name = stop.newest ? (live ? STOP_WORDS.live : STOP_WORDS.latest) : stop.first ? STOP_WORDS.first : null;
+    const waits = building || (stop.newest && stop.state === "building");
+    mark.lastChild.textContent = [name, waits ? STOP_WORDS.building : null, on && !stop.newest ? `${STOP_WORDS.viewing} ${day}` : day].filter(Boolean).join(" · ");
+    mark.title = why ?? new Date(c.at).toLocaleDateString(undefined, { dateStyle: "long" });
+    for (const [name, is] of [["is-live", live], ["is-on", on], ["is-building", waits], ["is-ready", timeReady.has(c.id) && !on], ["is-broken", !!why]]) mark.classList.toggle(name, is);
+    const head = li.querySelector(".change-head");
+    if (on) head.setAttribute("aria-current", "true"); else head.removeAttribute("aria-current");
+    // Why its version can't be shown, on the card, where a title alone would never be read
+    const said = li.querySelector(".change-why");
+    if (said?.textContent === (why ?? undefined)) continue;
+    said?.remove();
+    if (why) li.querySelector(".change-foot").before(el("p", "change-alike change-why", why));
+  }
 }
 function dayText(at, now = new Date()) {
   const d = new Date(at), days = Math.round((new Date(now.toDateString()) - new Date(d.toDateString())) / DAY);
@@ -429,6 +314,7 @@ function chatRows(changes, fill) {
   return rows;
 }
 let changesDay = null, changesHere = null;
+const changesHint = (here) => [!here && changesHeld.stops && LIVE?.timeUrl ? "Click a change to see the app then." : null, LIVE?.visual ? "Click a page to see it before and after." : "Click a page to open it."].filter(Boolean).join(" ");
 const CHANGES_NONE_HERE = "No changes to this page yet.";
 // The open page the list is filtered to, past a phone (there an open page has its own sheet, page-history.js)
 const changesPage = () => (!narrow() && mode === "replay" ? replay?.target.path ?? null : null);
@@ -443,24 +329,31 @@ function markChangeShown() {
     }
   }
 }
+// The open page's, newest first: its whole history once it is read, those of
+// the app's own that touched it until then
+function pageChanges(path) {
+  const read = historyShown?.path === path ? [...historyShown.data.changes].reverse().map((c) => changeById(c.id) ?? c) : null;
+  return (read ?? everyChange()).filter((c) => changeState(c) && shownPages(c).includes(path));
+}
 function renderChanges({ fly = true, place = true } = {}) {
   const entries = listedChanges();
   setLogicFilter(entries);
   // Beside an open page, the ones that changed that page: the same list, filtered
   const here = changesPage();
-  const list = (changeLogic ? entries.filter((c) => c.logic?.some((item) => item.id === changeLogic)) : entries).filter((c) => !here || shownPages(c).includes(here));
+  const list = (here ? pageChanges(here) : entries).filter((c) => !changeLogic || c.logic?.some((item) => item.id === changeLogic));
   changesDay = dayOf(Date.now());
-  const { rows: soFar, older: moreComing } = changesSoFar(list.slice(0, changesShown));
+  const soFar = changesSoFar(list);
   const keyOf = (c) => changeComing(c) ? `${c.id}|coming` : `${c.id}|${c.at}|${c.label ?? c.text}|${c.landed ?? ""}|${c.uncommitted ?? ""}|${c.pages ?? ""}|${c.pagesBehind ?? ""}|${c.logic?.map((item) => item.key) ?? ""}|${changedPages(c).map((path) => `${changedPageState(c, path)} ${changedKind(c, path)} ${pageForChange(path)?.label} ${changedPageState(c, path) === "none" ? noneWhy(c, path) : ""}`)}|${changedLogic(c)}|${JSON.stringify([changeSaid(c), changedRules(c)])}`;
   const keys = new Map(soFar.map((c) => [c, keyOf(c)]));
-  const key = [changesDay, changeLogic, here ?? "", awaitsChanges(), moreComing, ...keys.values()].join("\n");
+  const waits = !here && !!changesHeld.stops?.length && changesHeld.stops.every((stop) => stop.state === "building");
+  const key = [changesDay, changeLogic, here ?? "", awaitsChanges(), waits, ...keys.values()].join("\n");
   const moved = here !== changesHere;
   changesHere = here;
   if (key !== changesKey) {
     changesKey = key;
     // A card stays open while the list is filtered to a page it isn't on: back on the app's list it is as it was left
     if (!here && !list.some((c) => c.id === changeOpen)) changeOpen = null;
-    $("changesHint").textContent = awaitsChanges() ? CHANGES_WORDS.reading : !soFar.length ? "" : soFar.every(changeComing) ? CHANGES_WORDS.ready : LIVE?.visual ? "Click a page to see it before and after." : "Click a page to open it.";
+    $("changesHint").textContent = awaitsChanges() ? CHANGES_WORDS.reading : !soFar.length ? "" : waits || soFar.every(changeComing) ? CHANGES_WORDS.ready : changesHint(!!here);
     const rows = [], last = newestOpen();
     // A row that says the same stays the one on screen, with what is open
     // or in focus in it
@@ -484,9 +377,9 @@ function renderChanges({ fly = true, place = true } = {}) {
         due = dayText(c.at);
       }
       // In a row by the same maker: one name over them all
-      const follows = c.kind === "commit" && before?.kind === "commit" && makerOf(before) === makerOf(c), on = due;
+      const stop = here ? null : stopOf(c), follows = !stop && c.kind === "commit" && before?.kind === "commit" && makerOf(before) === makerOf(c), on = due;
       due = "";
-      row(c.id, `${keys.get(c)}|${follows}|${c === last}|${on}|${!!on && !!dayCommit(c.at)}|${here ?? ""}|${c === last && !!LIVE?.frame && !appDown}`, () => {
+      row(c.id, `${keys.get(c)}|${follows}|${c === last}|${on}|${here ?? ""}|${stop?.n ?? ""}`, () => {
         const li = el("li", "change");
         // Here in grey a moment ago: it comes in
         li.classList.toggle("arrived", was.get(c.id)?.says === "coming");
@@ -500,18 +393,17 @@ function renderChanges({ fly = true, place = true } = {}) {
     }
     if (here && !rows.length) row("none", CHANGES_NONE_HERE, () => el("li", "story-say", CHANGES_NONE_HERE));
     keepChangesPlace(() => {
-      drawOlder();
+      drawReading();
       placeRows($("changesList"), rows);
     });
     // Another page's, or the app's again: from the newest
     if (moved) changesFoot?.to({ again: true });
     renderTimeline();
-  } else drawOlder();
+  } else drawReading();
   markChangeShown();
   markTime();
   renderLastPicture();
   showChanges({ fly, place });
-  wantOlder();
   // The change the address names may be in now (address.js)
   if (hashTarget?.kind === "change") retryHashOpen();
 }
@@ -526,7 +418,7 @@ function placeRows(list, rows) {
     else list.insertBefore(li, at);
   }
 }
-// Older changes come in over what is read: at the foot the list stays at its
+// Changes come in over what is read: at the foot the list stays at its
 // foot, and further up the first change in view stays where it is
 function keepChangesPlace(draw) {
   const scroller = $("changesList").parentElement, top = scroller.getBoundingClientRect().top;
@@ -546,7 +438,7 @@ setInterval(() => { if (changesDay && changesDay !== dayOf(Date.now())) { render
 // and for ms it isn't taken back while it scrolls away
 function keepFoot(list) {
   const scroller = list.parentElement;
-  let at = true, top = null, away = 0;
+  let at = true, top = null, away = 0, last = 0;
   const put = () => { scroller.scrollTop = scroller.scrollHeight; top = scroller.scrollTop; };
   const to = ({ again = false } = {}) => {
     if (again) at = true;
@@ -557,9 +449,14 @@ function keepFoot(list) {
   // A scroll where the list was put (the panel changing size) is not the
   // person's: only one that moves it says where they are
   scroller.addEventListener("scroll", () => {
-    // On its way elsewhere (leave), its first steps are still at the foot
-    if (scroller.scrollTop === top || performance.now() < away) return;
-    at = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 24;
+    const down = scroller.scrollTop > last;
+    last = scroller.scrollTop;
+    if (performance.now() < away) return;
+    // On its way up from the foot (leave), its first steps are still there,
+    // however late a busy page takes them: only a way down leads back to it
+    const foot = scroller.scrollHeight - last - scroller.clientHeight < 24;
+    if (foot && down) at = true;
+    else if (!foot && last !== top) at = false;
   }, { passive: true });
   // The panel grows into place as it opens, and the list as its words
   // settle in their font: the foot follows both
@@ -727,11 +624,10 @@ function fillChange(li, c) {
   head.append(el("span", prompt ? "change-label prompt-words" : "change-label", prompt ? c.text : c.label));
   // One that changed no page says so to a screen reader alone
   if (!changedPages(c).length) head.append(el("span", "sr", ". No pages changed"));
-  head.onclick = () => openChange(open ? null : c.id, true);
+  head.onclick = () => pickRow(c);
+  li.onclick = (e) => { if (!e.target.closest("button, a, .change-body") && !String(getSelection())) pickRow(c); };
   const from = el("p", "change-from"), card = el("div", "change-card");
-  const live = liveMark(li);
-  const merged = !!live && !li.classList.contains("follows") && !!li.dataset.day;
-  from.append(makerMark(makerOf(c)), el("b", null, makerOf(c)), ...(live && !li.classList.contains("follows") && !merged ? [live] : []), ...dayMark(li, merged));
+  from.append(makerMark(makerOf(c)), el("b", null, makerOf(c)), ...(stopOf(c) && !changesPage() ? stopMark(c) : dayMark(li)));
   const foot = el("div", "change-foot"), picture = li.classList.contains("last") ? lastPicture(c) : null;
   // One whose only change is in a rule no page reaches has no button. One no
   // page of which opens, and an example that comes out otherwise: Behaviour
@@ -742,7 +638,7 @@ function fillChange(li, c) {
   else if (!changedPages(c).length) { const none = el("span", "change-none", "No pages changed"); none.setAttribute("aria-hidden", "true"); chips.append(none); }
   // A prompt whose pages all look the same: listed all the same, and said
   else if (!shownPages(c).length && !changedLogic(c) && !changedRules(c).length) chips.append(el("span", "change-none", "No visible changes"));
-  foot.append(chips, ...(live && li.classList.contains("follows") ? [live] : []), changeTime(c));
+  foot.append(chips, changeTime(c));
   if (!prompt) card.append(head);
   const said = open ? null : saidAtRest(c);
   if (said) card.append(said);
@@ -756,6 +652,13 @@ function fillChange(li, c) {
   li.replaceChildren(...(prompt ? [head] : []), from, card);
   return li;
 }
+// A row clicked: the tree goes to that change and its card opens. Clicked
+// again there, the card folds. Beside an open page it only opens the card
+function pickRow(c) {
+  const there = !stopOf(c) || changesPage() || !timeOn() || timeAt(c.id);
+  openChange(there && changeOpen === c.id ? null : c.id, true);
+  if (!there) timeChoose(c.id);
+}
 // One open at a time
 function openChange(id, focus = false) {
   const was = changeOpen;
@@ -765,8 +668,10 @@ function openChange(id, focus = false) {
 }
 const changeRow = (id) => [...$("changesList").children].find((x) => x.dataset.id === id);
 function refillChange(id) {
-  const c = allChanges().find((x) => x.id === id), li = changeRow(id);
-  if (c && li) fillChange(li, c);
+  const c = changeById(id), li = changeRow(id);
+  if (!c || !li) return;
+  fillChange(li, c);
+  markStops();
 }
 
 // The rest: its commit, the files with their lines, the code behind
@@ -863,12 +768,5 @@ function openChangedPage(n, change) {
 function setupCompose() {
   changesFoot = keepFoot($("changesList"));
   changesToFoot();
-  // Read back to the oldest drawn: older ones come in
-  const scroller = $("changesList").parentElement;
-  scroller.addEventListener("scroll", wantOlder, { passive: true });
-  // A list too short to scroll: older ones at once, and again as the panel
-  // opens or changes size
-  new ResizeObserver(() => wantOlder()).observe(scroller);
-  wantOlder();
   setupSend();
 }

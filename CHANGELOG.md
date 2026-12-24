@@ -13,6 +13,26 @@ What changed in each release of the [`vibegarden`](https://www.npmjs.com/package
 - "Member · Signed in" has its space after the dot again, there and wherever else the garden uses one.
 - **Send to your agent, in beta.** What you type under **Changes** goes into the Claude Code session you have open, in the terminal or the desktop app, and the garden says when it is done. With none open, it opens Claude Code, Codex or Cursor with the prompt filled in, or copies it. Run `npx vibegarden init` again in an app already set up, and reopen Claude Code.
 - **Edit page** puts each edit in the same box, ready to send together, with **Send** over the page too. This replaces **Copy request** and **Clear notes**.
+- **Changes** has five changes: the latest, the first and three between. Click one to see the app as that change left it, or a page of it for its before and after. On a new install the tree and the latest change are made ready side by side, then the other four one after another, and nothing else until you open it: a page's own list still has every change to it, each compared when you click it. A change that shows nothing gives its place to one close by, whose code changed most of what a page shows. A scroll over the tree zooms again and never changes the day; the line under the tree has every date in view, to click. The list no longer reads back through older changes, and its days are no longer buttons.
+- In **Changes**, one of the three between whose code changed next to nothing of what a page shows gives its place at once to a far bigger change close by, where both of its versions were started to find nothing.
+- A before and after no longer goes missing on a Tailwind 4 app where one version has an icon the other doesn't: the old version was said to show an error from the dev server.
+- An old version of a TypeScript app no longer waits up to 8 seconds, and starts its dev server again, where a change touched a file of types alone.
+- Before and after work on a TanStack Start app that runs on Nitro with Vite 8, where every page of an old version failed. An old version no longer writes into the running app's `node_modules/.nitro`.
+- Before and after work on a Next.js app whose address leaves out its first language (next-intl's "as-needed"), where an old version sent every page round in circles.
+- An old version whose `package-lock.json` is far out of step with its `package.json` is opened with packages installed from its `package.json`, in place of saying they couldn't be installed.
+- A page whose address is found in the code, and that a busy app was too slow to open, is tried once more, in place of being left with no address. The latest change is compared again once such a page has its address.
+- A before and after is drawn in the app's own font where that comes from Google Fonts or another site. Its text was measured in one font and drawn in another, so words ran on to a second line.
+- Before and after work on a Next.js app whose `postcss.config.js` says `export default`, where every page of an old version failed.
+- A page of an old Next.js version that its dev server is still building is waited for, in place of being given up after two short tries.
+- A page of an old version whose server answers with an error says so, in place of "The browser couldn’t open this page."
+- Where none of a change's first few pages can be opened, the rest wait for a click, in place of minutes spent on each.
+- An old version of an app that uses Tabler's icons opens in a fraction of the time: each of its pages asked for thousands of icon files.
+- An old version whose `pnpm-lock.yaml` today's pnpm no longer reads is opened with packages installed from its `package.json`, in place of saying it can't be built.
+- A table in a before and after keeps its column widths and the space between its cells, where a column could fall to nothing and its text lie over the next. Kept pages are made again once.
+- A page that couldn't be opened yet in a change keeps its button, in place of "No visible changes", and a date whose version can't be built says so and stays where it was.
+- A change whose version couldn't be built is tried again when you click it. One you leave while it is being built and come back to is shown once it is ready.
+- A long maker's name in **Changes** no longer pushes out the change's day.
+- The garden stops the old versions it ran five minutes after their last use, in place of thirty.
 - The first changes show sooner on a busy computer. Which pages each change added or removed is read straight from git, with no copy of the app's files made for it, and the newest changes are picked together. Before, this step could hold everything up for two minutes when the computer was busy.
 - Changes no longer comes up empty in an app where a page imports a stylesheet with a line starting `var(`, or holds a statement that is still being typed.
 - A garden that was stopped without tidying no longer keeps the next one from comparing the newest changes ahead of time. Before, this happened when the computer gave the stopped garden's process number to another program.
@@ -20,7 +40,6 @@ What changed in each release of the [`vibegarden`](https://www.npmjs.com/package
 - A prompt sent while the garden is open is compared once its edits are in. Before, most were left at "No visible changes".
 - Changes names the pages of an app in a folder of its repository, and puts a layout, a header round the router and the global styles on the pages they are on.
 - `init` sets up a `next.config` with something spread into it, so the garden opens in a Next.js app whose middleware sends a strict Content-Security-Policy.
-- A past day clicked while the garden was already fetching it ahead now gets its pictures first, like any other day picked.
 - A migration with nothing to do (`SELECT 1`) no longer says a statement was not read.
 - A change to the code behind the pages is always in Changes: an API route, a server action, the check before pages open, an edge function, a scheduled job, a redirect or a new setting has a line of its own with its code before and after, on the pages that use it. Before, one that no page looked different for was left out.
 - Such a line says what the change does where the code settles it: "can now answer “sign in first” (401)", "can now delete from projects", "can now contact api.resend.com", "Team “cents”: 1200 → 1500", "now runs before /settings". The Claude Code line says the same. A new column in Prisma's schema or Drizzle's tables is named, and so is a first limit on a form's field ("Notes max length: none → 500").

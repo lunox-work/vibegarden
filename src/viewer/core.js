@@ -119,7 +119,7 @@ const keepJourney = (name) => { try { localStorage.setItem(JOURNEY_KEY, name); }
 let role = openingJourney(), selected = null, query = "";
 // The time machine (time.js): the date being looked at, null for Live; the
 // live graph held while it is, and which request is the latest
-let timeView = null, heldGraph = null, timeTurn = 0;
+let timeView = null, heldGraph = null;
 // The page a link asked to open, when the tree holds back pages not yet known (model.js)
 let askedPath = null;
 let model = null;

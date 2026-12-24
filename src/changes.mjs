@@ -542,7 +542,7 @@ export async function buildChanges({ app, scan, dir, limit = MAX_STEPS }) {
   // folder, which in a monorepo is below the one git is read in
   const rules = await rulesOf(scan), folder = scan?.app ? `${scan.app}/` : "";
   const inApp = (path) => (path.startsWith(folder) ? path.slice(folder.length) : path);
-  const meaning = (paths) => (rules ? whatChanged(paths.map(inApp), rules) : { pages: [], shared: [], parts: [], pagesBehind: [], byPage: {} });
+  const meaning = (paths) => (rules ? whatChanged([...paths].map(inApp), rules) : { pages: [], shared: [], parts: [], pagesBehind: [], byPage: {} });
 
   // A turn's recipe: a base step holding what it started from, directly or
   // through an earlier turn of its session, and the overlays on each side.

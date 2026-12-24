@@ -34,42 +34,84 @@ function setAppTagDetails() {
   $("appTagUnknown").hidden = known;
 }
 
-// How far back a past day is, scratched into the wood in the favicon's place: each letter as the
-// strokes of a knife, after its width on a grid 10 high
-const SCRATCHES = {
-  "-": [5, "0,5 4.5,5"],
-  0: [6, "1.5,0 4.5,0 6,2 6,8 4.5,10 1.5,10 0,8 0,2 1.5,0"],
-  1: [5, "0.5,2.5 3,0 3,10"],
-  2: [6, "0,2 1.5,0 4.5,0 6,2 6,3.5 0,10 6,10"],
-  3: [6, "0,1 1.5,0 4.5,0 6,1.5 6,3.5 3,5 6,6.5 6,8.5 4.5,10 1.5,10 0,9"],
-  4: [6, "4.5,10 4.5,0 0,7 6,7"],
-  5: [6, "6,0 0.5,0 0,4.5 4,4.2 6,6 6,8.5 4,10 0,9.5"],
-  6: [6, "5,0 1.5,2 0,5.5 0,8.5 1.5,10 4.5,10 6,8.5 6,6.5 4.5,5 0,5.8"],
-  7: [6, "0,0 6,0 2,10"],
-  8: [6, "1.5,0 4.5,0 6,1.5 6,3.5 4.5,5 1.5,5 0,3.5 0,1.5 1.5,0", "1.5,5 0,6.5 0,8.5 1.5,10 4.5,10 6,8.5 6,6.5 4.5,5"],
-  9: [6, "6,4.2 1.5,5 0,3.5 0,1.5 1.5,0 4.5,0 6,1.5 6,4.5 4.5,8 1,10"],
-  d: [5, "5,0 5,10", "5,4.5 3.5,3.5 1.5,3.5 0,5 0,8.5 1.5,10 3.5,10 5,9"],
-  m: [7, "0,10 0,3.5", "0,5 1.5,3.5 2.5,3.5 3.5,5 3.5,10", "3.5,5 5,3.5 6,3.5 7,5 7,10"],
-  y: [6, "0,3.5 3,9", "6,3.5 1.5,12"],
+// How far back a past day is, cut into the wood in the favicon's place, "1d" with a small "ago" under
+// it. Each letter is the strokes of a knife on a grid 10 high, after its width: a stroke bends
+// through its points, and a corner is where one ends and the next begins
+const CUTS = {
+  0: [6, "3,0 5.4,1.6 6,5 5.4,8.4 3,10 .6,8.4 0,5 .6,1.6 3,0"],
+  1: [5, ".3,2.7 1.8,1.6 3,0", "3,0 2.9,5 3,10", ".8,10 3,9.8 5.1,10"],
+  2: [6, ".2,2.7 1,.7 3,0 5,.8 5.6,2.8 4.6,5.2 2.4,7.6 .2,10", ".2,10 3,9.7 6.1,9.9"],
+  3: [6, ".4,1.5 1.8,.2 3.6,.1 5.2,1.2 5.2,3.2 4,4.5 2.2,4.9", "2.2,4.9 4.4,5.1 5.9,6.6 5.7,8.6 4,9.9 1.8,9.9 .1,8.5"],
+  4: [6.2, "4.3,0 2.2,3.6 0,7", "0,7 3,6.8 6.3,7", "4.4,.2 4.3,5 4.4,10"],
+  5: [6, "5.7,.1 3.2,.2 1,0", "1,0 .7,2.4 .6,4.5", ".6,4.5 2.6,3.7 4.8,4.3 6,6.4 5.4,8.8 3.4,10 1.6,9.9 0,8.8"],
+  6: [6, "5.2,.1 2.6,1.6 .7,4.2 .1,7 1,9.2 3,10 5,9.2 5.9,7 5,4.9 3,4.2 1.2,5 .2,6.8"],
+  7: [6, "0,.1 3,.3 6,0", "6,0 3.6,4.6 2,10"],
+  8: [6, "3,4.7 1,3.7 .6,1.8 1.6,.3 3,0 4.4,.3 5.4,1.8 5,3.7 3,4.7 .9,5.8 0,7.6 .9,9.3 3,10 5.1,9.3 6,7.6 5.1,5.8 3,4.7"],
+  9: [6, ".8,9.9 3.4,8.4 5.3,5.8 5.9,3 5,.8 3,0 1,.8 .1,3 1,5.1 3,5.8 4.8,5 5.8,3.2"],
+  d: [5, "4.9,5.7 4,4.1 2.4,3.7 .7,4.8 0,6.9 .7,9 2.4,10 4,9.5 4.9,8", "5,-.4 4.9,5 5,10"],
+  m: [7.4, "0,3.6 .1,7 0,10", "0,5.7 1.2,4.1 2.6,3.8 3.6,5.2 3.7,10", "3.7,5.7 4.9,4.1 6.3,3.8 7.3,5.2 7.4,10"],
+  y: [5.8, "0,3.6 1.4,6.8 2.9,9.7", "5.8,3.6 4.2,7.6 2.4,11.4 .4,12.6"],
+  a: [5, "4.9,5.7 4,4.1 2.4,3.7 .7,4.8 0,6.9 .7,9 2.4,10 4,9.5 4.9,8", "5,3.6 4.9,7 5,10"],
+  g: [5, "4.9,5.7 4,4.1 2.4,3.7 .7,4.8 0,6.9 .7,9 2.4,10 4,9.5 4.9,8", "5,3.6 5,10.6 4,12.6 2.2,13.1 .2,12.2"],
+  o: [5.4, "2.7,3.7 4.7,4.7 5.4,6.9 4.7,9 2.7,10 .7,9 0,6.9 .7,4.7 2.7,3.7"],
 };
-function scratchAppTag(text) {
-  let x = 0, path = "", n = 0;
-  for (const letter of text) {
-    const [width, ...strokes] = SCRATCHES[letter];
-    for (const stroke of strokes) {
-      // A hand isn't a ruler: each point a little off, the same way every time
-      path += "M" + stroke.split(" ").map((p) => {
-        const [px, py] = p.split(",").map(Number);
-        n++;
-        return `${(x + px + Math.sin(n * 12.9) * .28).toFixed(2)} ${(py + Math.sin(n * 7.7) * .28).toFixed(2)}`;
-      }).join("L");
-    }
-    x += width + 2.4;
+// A cut is a V: two walls that meet along its middle, each as light as it faces the light, which
+// comes from the upper right, in CUT_TONES steps from shade to lit
+const CUT_TONES = 12, CUT_STEP = 0.16;
+// Adds a stroke to walls (a path for each tone) and rims (its outline): wide as the blade goes deep,
+// to a point where it goes in and where it comes out, and thinner across the grain than along it
+function cutStroke(points, wide, walls, rims) {
+  const n = points.length, round = Math.hypot(points[0].x - points[n - 1].x, points[0].y - points[n - 1].y) < 1e-6;
+  const at = (i) => (round ? points[(i + n - 1) % (n - 1)] : points[clamp(i, 0, n - 1)]), line = [];
+  for (let i = 0; i < n - 1; i++) {
+    const [a, b, c, d] = [at(i - 1), at(i), at(i + 1), at(i + 2)], steps = Math.max(2, Math.ceil(Math.hypot(c.x - b.x, c.y - b.y) / (CUT_STEP * wide)));
+    const bend = (p, q, r, s, t) => 0.5 * (2 * q + (r - p) * t + (2 * p - 5 * q + 4 * r - s) * t * t + (3 * q - p - 3 * r + s) * t ** 3);
+    for (let k = 0; k < steps; k++) line.push({ x: bend(a.x, b.x, c.x, d.x, k / steps), y: bend(a.y, b.y, c.y, d.y, k / steps) });
   }
-  const scratch = $("appTagScratch");
-  scratch.setAttribute("viewBox", `-1.5 -1.5 ${x + .6} 15`);
-  // The light lip under each cut
-  scratch.innerHTML = `<path class="lip" d="${path}"/><path d="${path}"/>`;
+  line.push(points[n - 1]);
+  let long = 0;
+  const along = line.map((p, i) => (long += i ? Math.hypot(p.x - line[i - 1].x, p.y - line[i - 1].y) : 0)), last = line.length - 1;
+  const edge = line.map((p, i) => {
+    const a = line[i ? i - 1 : round ? last - 1 : 0], b = line[i < last ? i + 1 : round ? 1 : last], d = unitV(b.x - a.x, b.y - a.y);
+    const deep = round ? 1 : 0.3 + 0.7 * Math.sin(Math.PI / 2 * clamp(Math.min(along[i] + 0.1, long - along[i]) / (wide * 1.3), 0, 1));
+    const w = wide / 2 * deep * (0.72 + 0.28 * Math.abs(d.y));
+    return { nx: d.y, ny: -d.x, w };
+  });
+  const put = (q) => `${q.x.toFixed(2)} ${q.y.toFixed(2)}`, off = (i, side) => ({ x: line[i].x + edge[i].nx * edge[i].w * side, y: line[i].y + edge[i].ny * edge[i].w * side });
+  for (const side of [1, -1]) for (let i = 0; i < last; i++) {
+    // The wall on this side faces back across the cut
+    const lit = -side * (edge[i].nx * 0.64 - edge[i].ny * 0.77);
+    const tone = clamp(Math.floor((lit + 1) / 2 * CUT_TONES), 0, CUT_TONES - 1);
+    walls[tone] += `M${put(line[i])}L${put(off(i, side))}L${put(off(i + 1, side))}L${put(line[i + 1])}Z`;
+  }
+  rims.push(`M${line.map((_, i) => put(off(i, 1))).join("L")}${round ? "Z" : "L"}${round ? "M" : ""}${line.map((_, i) => put(off(last - i, -1))).join("L")}Z`);
+}
+function carveAppTag(text, bare = false) {
+  const walls = Array(CUT_TONES).fill(""), rims = [];
+  let n = 0;
+  const row = (words, size, base, wide, gap) => {
+    const long = [...words].reduce((s, l) => s + CUTS[l][0] + gap, -gap) * size;
+    let x = -long / 2;
+    for (const letter of words) {
+      const [w, ...strokes] = CUTS[letter];
+      for (const stroke of strokes) {
+        const points = stroke.split(" ").map((p) => { const [px, py] = p.split(",").map(Number); return { x: x + px * size, y: base + (py - 10) * size }; });
+        // A hand isn't a ruler: each point a little off, the same way every time
+        const loop = points.length > 3 && points[0].x === points.at(-1).x && points[0].y === points.at(-1).y;
+        for (const p of points) { n++; p.x += Math.sin(n * 12.9) * 0.16 * size; p.y += Math.sin(n * 7.7) * 0.16 * size; }
+        if (loop) points[points.length - 1] = points[0];
+        cutStroke(points, wide, walls, rims);
+      }
+      x += (w + gap) * size;
+    }
+    return long;
+  };
+  const tail = bare ? -7 : text.includes("y") ? 1.2 : 0;
+  const wide = Math.max(row(text, 1, 10, 1.6, 2.5), bare ? 0 : row("ago", 0.52, 16.2 + tail, 0.95, 2.8), bare ? 0 : 16);
+  const cut = $("appTagCut"), rim = rims.join("");
+  cut.setAttribute("viewBox", `${(-wide / 2 - 1).toFixed(2)} -1.4 ${(wide + 2).toFixed(2)} ${(20.2 + tail).toFixed(2)}`);
+  // The edge of the wood turned up by the blade, the cut's own dark edge, and its walls
+  cut.innerHTML = `<path class="lip" d="${rim}"/><path class="rim" d="${rim}"/>${walls.map((d, i) => (d ? `<path class="wall" style="--lit:${Math.round((i / (CUT_TONES - 1)) * 100)}%" d="${d}"/>` : "")).join("")}`;
 }
 
 // Sample the icon once at the size of the carving.
@@ -122,6 +164,8 @@ appTagInfo.addEventListener("beforetoggle", (e) => {
   if (e.newState === "closed") delete appTagInfo.dataset.positioned;
 });
 
+// What is cut there now
+let carved = null;
 // The carving sits on the center of the drawn trunk. The route vein runs
 // behind it and takes clicks on the exposed wood above and below.
 function positionAppTag(drawn, now) {
@@ -134,10 +178,13 @@ function positionAppTag(drawn, now) {
   const t = TAG_AT, p = bez(stem, t), at = root.sway ? swayAt(root.sway, p) : p;
   const { x, y } = toScreen(at.x, at.y);
   const carvingWidth = Math.min(radAt(stem, t) * 1.55, stem.len / 2) * cam.k;
+  // The trunk where the patch ends, its thinnest there. The patch never covers more than this
+  // much of it, however young the tree, so bark shows on both sides
+  const trunk = 2 * radAt(stem, Math.min(1, t + carvingWidth / cam.k / stem.len)) * cam.k, most = Math.min(trunk * 0.8, stem.len * 0.42 * cam.k);
   // At the fitted zoom or when the icon would be too small, the glint: with an icon the carving
-  // stays under it, no smaller than reads.
+  // stays under it, as big as reads where the trunk has room.
   const glint = carvingWidth < 19 || cam.k <= fitView().k * 1.05;
-  const hitWidth = glint ? 0 : carvingWidth;
+  const hitWidth = glint ? 0 : carvingWidth, ago = timeView?.ago;
   const halfW = Math.max(24, hitWidth) / 2, halfH = Math.max(28, hitWidth * 1.56) / 2;
   // Keep the marker on the bark while it fades at the edge of the view.
   appTag.style.transform = `translate(${x.toFixed(2)}px, ${y.toFixed(2)}px)`;
@@ -147,15 +194,17 @@ function positionAppTag(drawn, now) {
   }
 
   setAppTagDetails();
-  const ago = timeView?.ago;
-  if (ago !== appTag.dataset.ago) {
-    if (ago) { appTag.dataset.ago = ago; scratchAppTag(ago); }
+  // A trunk too thin for "ago" to read has the number alone
+  const cut = ago ? `${ago}${most < 12 ? "" : " ago"}` : null;
+  if (cut !== carved) {
+    carved = cut;
+    if (ago) { appTag.dataset.ago = ago; carveAppTag(ago, most < 12); }
     else delete appTag.dataset.ago;
   }
   const tangent = bezTan(stem, t);
   const swayAngle = root.sway ? Math.atan2(root.sway[1], root.sway[0]) : 0;
   appTag.toggleAttribute("data-glint", glint);
-  appTag.style.setProperty("--tag-width", `${(glint ? Math.max(ago ? 28 : 22, carvingWidth) : carvingWidth).toFixed(2)}px`);
+  appTag.style.setProperty("--tag-width", `${(ago ? most : glint ? Math.min(Math.max(22, carvingWidth), most) : carvingWidth).toFixed(2)}px`);
   appTag.style.setProperty("--tag-tilt", `${(Math.atan2(tangent.x, tangent.y) - swayAngle).toFixed(4)}rad`);
   const bark = stem.colour;
   if (appTag.style.getPropertyValue("--tag-bark") !== bark) appTag.style.setProperty("--tag-bark", bark);

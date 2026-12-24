@@ -9,14 +9,14 @@ import { tempFolder } from "./fixtures/folder.mjs";
 
 // Packages as installers leave them: a package, a .bin link to it, a .bin
 // launcher, a link to the app's own workspace package, an installer's record
-// and Vite's prepared folder
+// and Vite's prepared folder, and Nitro's
 async function app(t, start = "1.166.0") {
   const root = await realpath(await tempFolder(t, "place", {
     "app/node_modules/@tanstack/react-start/package.json": { name: "@tanstack/react-start", version: start },
     "app/node_modules/@tanstack/react-start/dist/client.js": "export default 1;\n",
     "app/node_modules/react/package.json": { name: "react", version: "19.0.0" },
     "app/node_modules/.bin/next": "app's launcher\n", "app/node_modules/.modules.yaml": "layoutVersion: 5\n",
-    "app/node_modules/.vite/deps/react.js": "", "app/packages/ui/index.js": "", "copy/package.json": "{}",
+    "app/node_modules/.vite/deps/react.js": "", "app/node_modules/.nitro/vite/dev-worker.mjs": "", "app/packages/ui/index.js": "", "copy/package.json": "{}",
   }));
   const modules = join(root, "app/node_modules");
   await symlink("../@tanstack/react-start/dist/client.js", join(modules, ".bin/start"));
@@ -37,6 +37,7 @@ test("any other app's packages are a link each, and Vite's prepared folder stays
   assert.ok((await lstat(join(target, "react"))).isSymbolicLink());
   assert.equal(await realpath(join(target, "react")), join(modules, "react"));
   await assert.rejects(stat(join(target, ".vite")));
+  await assert.rejects(stat(join(target, ".nitro")), "nor what Nitro wrote: a copy's would go into the running app's");
 });
 
 test("packages that have to lie inside the copy are hard links there, links among them lead where they did, and what a package manager writes over is the copy's own", async (t) => {
@@ -48,6 +49,7 @@ test("packages that have to lie inside the copy are hard links there, links amon
   assert.equal(await readlink(join(target, ".bin/start")), "../@tanstack/react-start/dist/client.js");
   assert.equal(await realpath(join(target, "ui")), join(root, "app/packages/ui"), "the copy has no packages folder of its own to lead to");
   await assert.rejects(stat(join(target, ".vite")));
+  await assert.rejects(stat(join(target, ".nitro")), "nor what Nitro wrote: a copy's would go into the running app's");
   // Written over in place, as an installer does
   await writeFile(join(target, ".bin/next"), "copy's launcher\n");
   await writeFile(join(target, ".modules.yaml"), "layoutVersion: 6\n");

@@ -1,7 +1,7 @@
 // The app's installed packages, put in a copy of it (a version before or
 // after a change, src/change-copy.mjs, or a demo login's private copy,
 // src/demo/copy.mjs) without copying them: a link for each, which takes no
-// time. What the copy prepares for itself (.vite, .cache) stays its own.
+// time. What the copy prepares for itself (.vite, .cache, .nitro) stays its own.
 //
 // Some dev servers serve nothing from a package that lies outside the folder
 // they run in (TanStack Start before 1.169: its client entry answers 404, and
@@ -12,7 +12,9 @@
 import { copyFile, link, mkdir, readFile, readdir, readlink, rm, stat, symlink } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
 
-const OWN = /^\.(?:vite(?:-temp)?|cache)$/;
+// Working files a dev server or a tool keeps among the packages. Linked, a
+// copy's would write the running app's own (Nitro's name files by their path)
+const OWN = /^\.(?:vite(?:-temp)?|cache|nitro|astro|mf|tmp)$/;
 const START = ["react-start", "solid-start", "vue-start"];
 
 // Whether packages linked from elsewhere would leave the app's pages blank
