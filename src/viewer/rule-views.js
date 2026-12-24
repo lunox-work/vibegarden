@@ -13,7 +13,14 @@
 // opening on its code
 const RULES_FROM = "Behind the scenes", RULE_LINES = 5, RULE_PINS_AT_ONCE = 3;
 const SQL_FROM = "From the migrations";
-const BEHIND_FROM = "Backend";
+const behindFrom = (n) => (n === 1 ? "Logic change" : "Logic changes");
+// A group's heading over the pages, by the icon logic has everywhere
+function rulesHead(words) {
+  const head = el("h3");
+  head.innerHTML = LOGIC;
+  head.append(words);
+  return head;
+}
 // With more lines than this their code is folded, so the lines are read first
 const BEHIND_OPEN = 3;
 const isBehindLine = (rule) => rule.kind === "backend";
@@ -220,12 +227,12 @@ function rulesPanel(all, frame) {
   if (rules.length) out.append(codeRulesPanel(rules, frame));
   if (lines.length) {
     const box = el("section", "changed-group changed-rules");
-    box.append(el("h3", null, SQL_FROM));
+    box.append(rulesHead(SQL_FROM));
     out.append(withMore(box, sqlItems(lines), "more"));
   }
   if (behind.length) {
     const box = el("section", "changed-group changed-rules");
-    box.append(el("h3", null, BEHIND_FROM));
+    box.append(rulesHead(behindFrom(behind.length)));
     out.append(withMore(box, behind.map((rule) => sqlItem(rule, behind.length <= BEHIND_OPEN)), "more"));
   }
   return out;
@@ -233,7 +240,7 @@ function rulesPanel(all, frame) {
 // rules: those from the code alone, whose indexes are their tags'
 function codeRulesPanel(rules, frame) {
   const box = el("section", "changed-group changed-rules");
-  box.append(el("h3", null, RULES_FROM));
+  box.append(rulesHead(RULES_FROM));
   let lit = null, held = null;
   const buttons = [];
   const tags = (r) => frame?.querySelectorAll(`.rule-pin[data-rule="${r}"]`) ?? [];
@@ -296,6 +303,6 @@ function logicList(c) {
   const sqlRow = (rule) => row(sqlLineOf(rule), rule);
   if (rules.length) group(`Rules, ${RULES_FROM.toLowerCase()}`, rules.map((rule) => row(ruleLine(rule), rule)));
   if (lines.length) group(`Database, ${SQL_FROM.toLowerCase()}`, sqlItems(lines, sqlRow));
-  if (behind.length) group(`${BEHIND_FROM}, ${RULES_FROM.toLowerCase()}`, behind.map(sqlRow));
+  if (behind.length) group(`${behindFrom(behind.length)}, ${RULES_FROM.toLowerCase()}`, behind.map(sqlRow));
   return box;
 }

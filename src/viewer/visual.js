@@ -217,6 +217,7 @@ function compareIn(change, frame, asking, { whole = false } = {}) {
       }
       // With no lines for them, the places alone
       const areas = (boxes ?? []).map(({ x, y, w, h }) => [x, y, w, h]);
+      if (whole) change.looks = comparisonLooks(body, (name) => figures[name].querySelector("iframe")?.srcdoc);
       // With lines to point at, a place is outlined only while its line is
       // hovered or chosen; with none, the outlines are all there is
       drawSaid(groups ?? [{ name: PAGE_NAME, lines: areas.map((box) => ({ before: [box], after: [box] })) }], surfaces, !!groups);

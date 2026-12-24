@@ -609,11 +609,36 @@ test("a change's card counts its pages, with none of their names and none of wha
   assert.match(await card.locator(".change-count").getAttribute("title"), /^Pricing, /, "its pages by name, the one with something of its own first");
 });
 
+test("pages of a change that showed the same content stand once under all their names, whatever their menus and ids; one with another heading, content or line stays apart", async (t) => {
+  const { changes, roles } = withChanges(sampleGraph()), paths = ["/", "/pricing", "/blog", "/docs", "/login"];
+  const one = { ...changes.find((x) => x.pages?.length), pages: paths, pagesBehind: [], byPage: {} }, all = readyBut([one], roles, { going: false });
+  const page1 = (path, { title = "", words = "Add your settings first" } = {}) => `<nav><a class="${path === "/" ? "on" : ""}" href="${path}">${path}</a></nav>${title}<main id="r${path.length}"><h1>${words}</h1></main>`;
+  const html = { "/": page1("/"), "/pricing": page1("/pricing"), "/blog": page1("/blog", { title: "<h2>Blog</h2>" }), "/docs": page1("/docs", { words: "Docs" }), "/login": page1("/login") };
+  const { page } = await viewer(t, (n, query) => ({ ...shown, kind: "gone", before: { html: html[query.get("path")] }, after: { reason: "No longer a page", absent: true }, boxes: null }), all, { changes: [one] });
+  await page.evaluate(() => vibegardenTest.setRole("guest"));
+  if (!(await page.locator("#changesPanel").evaluate((p) => p.classList.contains("open")))) await page.locator("#changesToggle").click();
+  await page.locator("#changesList .change-head").click();
+  const parts = page.locator(".changed-part:visible"), shared = page.locator(".changed-shared");
+  // Each comes in as the ones over it make room
+  for (let i = 0; i < 20 && await page.locator(".changed-part iframe").count() < 5; i++) { await parts.last().scrollIntoViewIfNeeded(); await page.waitForTimeout(100); }
+  await page.waitForFunction(() => [...document.querySelectorAll(".changed-part")].filter((x) => !x.hidden).length === 3);
+  assert.equal(await shared.count(), 1);
+  assert.equal(await shared.locator(".changed-message").innerText(), "All 3 pages showed the same content, so it is here once.");
+  const names = await parts.filter({ has: shared }).locator(".changed-name").allInnerTexts();
+  assert.equal(names.length, 3);
+  for (const path of ["/blog", "/docs"]) assert.ok(!names.some((name) => name.includes(path)), `${path} stands apart`);
+  assert.equal(await page.locator(".changed-by .change-chip").count(), 5, "each keeps its button");
+  // A name under the first still opens its own page
+  await shared.getByRole("button").first().click();
+  await page.locator(".changed-page > .changed-grid iframe").waitFor();
+  assert.notEqual(await page.locator("#pageHere").textContent(), "In page /");
+});
+
 test("a change's card opens every page it changed before and after, asked for as they come near; one of the buttons over them leaves that page alone, and again brings them back", async (t) => {
   const { changes, roles } = withChanges(sampleGraph()), paths = ["/", "/pricing", "/blog", "/docs", "/login"];
   const [first, second] = changes.filter((x) => x.pages?.length).map((c, i) => ({ ...c, pages: i ? ["/pricing"] : paths, pagesBehind: [], byPage: {} }));
-  const list = [first, second], all = readyBut(list, roles, { going: false }), tall = { ...shown, before: { html: "<p>b", height: 1600 }, after: { html: "<p>a", height: 1600 } };
-  const { page, asked } = await viewer(t, () => tall, all, { changes: list });
+  const list = [first, second], all = readyBut(list, roles, { going: false }), tall = (n, query) => ({ ...shown, before: { html: `<p>b ${query.get("path")}`, height: 1600 }, after: { html: `<p>a ${query.get("path")}`, height: 1600 } });
+  const { page, asked } = await viewer(t, tall, all, { changes: list });
   await page.evaluate(() => vibegardenTest.setRole("guest"));
   if (!(await page.locator("#changesPanel").evaluate((p) => p.classList.contains("open")))) await page.locator("#changesToggle").click();
   const row = (c) => page.locator(`#changesList .change[data-id="${c.id}"]`), parts = page.locator(".changed-part"), names = () => parts.locator(".changed-name code").allInnerTexts();

@@ -481,8 +481,8 @@ select,input{border:1px solid var(--line);background:var(--field);padding:7px 10
 .change-count{display:inline-flex;align-items:center;gap:6px;min-height:26px;padding:3px 0;border:0;border-radius:var(--r-chip);background:transparent;color:var(--s-ink);font-size:12px;font-weight:500;line-height:1.3;white-space:nowrap;transition:background-color .15s ease}
 button.change-count{margin:0 -7px 0 1px;padding:3px 7px}
 /* What is seen and what is behind it (VISUAL, LOGIC): on a count and on a page's button */
-:is(.change-count,.change-chip) svg{flex:none;width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
-:is(.change-count,.change-chip) svg .full{fill:currentColor}
+:is(.change-count,.change-chip,.changed-rules > h3) svg{flex:none;width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
+:is(.change-count,.change-chip,.changed-rules > h3) svg .full{fill:currentColor}
 .change-count svg{color:var(--s-muted)}
 .change-count[aria-pressed=true]{background:var(--s-sunken)}
 @media(hover:hover){button.change-count:hover{background:var(--s-hover)}button.stop-on:not(.is-on):hover .stop-say{color:var(--s-ink);text-decoration:underline;text-decoration-color:var(--tick);text-underline-offset:3px}.changes > .change.on button.change-count:hover{background:var(--s-raised)}}
@@ -1424,6 +1424,7 @@ button.dev-user-head{cursor:pointer}
 .changed-note:empty,.changed-part > .changed-message:empty{display:none}
 .changed-part + .changed-part{margin-top:28px;padding-top:24px;border-top:1px solid var(--line)}
 .changed-name{display:flex;align-items:baseline;gap:8px;margin:0 0 8px;font-size:15px;line-height:1.4}
+.changed-shared > .changed-message{margin-top:12px}
 .changed-name button{padding:0;border:0;background:transparent;color:var(--ink);font:inherit;font-weight:650;text-align:left;cursor:pointer}
 .changed-name code{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--muted);font-size:12px;font-weight:400}
 @media(hover:hover){.changed-name button:hover{text-decoration:underline;text-decoration-color:var(--tick);text-underline-offset:3px}}
@@ -1565,7 +1566,7 @@ button.dev-user-head{cursor:pointer}
 .behind-alone > .changed-said{padding:12px 14px;border-radius:var(--r-card);background:color-mix(in srgb,var(--code) 9%,transparent);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--code) 32%,transparent)}
 .behind-alone > .changed-said > :last-child,.behind-alone > .changed-said > :last-child > .rule-item:last-child{padding-bottom:0}
 .changed-rules > h3{display:flex;align-items:center;gap:6px}
-.changed-rules > h3::before{content:">_";content:">_" / "";flex:none;width:18px;border-radius:4px;background:var(--term);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--term-fg) 28%,transparent);color:var(--term-fg);font:700 9px/15px var(--mono);letter-spacing:-.5px;text-align:center}
+.changed-rules > h3 svg{color:var(--s-muted)}
 .changed-rules .rule-line{font:12px/1.5 var(--mono)}
 .changed-rules .rule-line b,.changed-rules .rule-value{color:var(--code)}
 .changed-rules .rule-value{font-family:var(--mono);font-size:15px}

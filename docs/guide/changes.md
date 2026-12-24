@@ -21,7 +21,7 @@ Each is a prompt you typed to Claude Code, or a commit no prompt made (one built
 - **Click a change's date** to see the tree as that change left the app, from its pages before and after too.
 - **Click its card**, anywhere on it, to see every page it changed before and after, one under another, in the tree's place. The card is filled while they are shown. The arrow over the list goes back to the tree, which stays at the version it was at.
 - **Click a page** over them to see that page alone before and after, with what changed outlined, and again for all of them. A page with something changed behind it has a second button, by the logic icon, and **Behind the scenes** shows only what changed on none of them; click it again for the pages. A page that looks the same isn't counted as visual, and so is one whose versions can’t be opened here.
-- **Click its count of logic** and the card also turns over to the rules, migrations and backend code it changed, each line opening on its code. Again turns it back.
+- **Click its count of logic** and the card also turns over to the rules, migrations and code behind the pages it changed, each line opening on its code. Again turns it back.
 - **Point at a change's time** for its commit's number, which opens the commit, where the repository is on GitHub, GitLab or Bitbucket.
 - **One still on its way says Building.** Click it and it goes next.
 - **The five hold still, and what you make next is added.** Once all five are ready they are never picked again. Every prompt or commit made after that which touches a page is added at the foot as the new **Live**, and none leaves. One of those that looks the same before and after is left out; your own prompts stay. Changes to tests, docs or tooling alone are never listed. Until the five are ready, one that turns out to look the same gives its place to a change close by, the one whose code changed most of what a page shows.
@@ -39,6 +39,8 @@ Some changes show on no page: an upload limit, a field that is now required, whe
 A change that adds a database migration (in `supabase/migrations`, `prisma/migrations` or `drizzle`) is said the same way, “From the migrations”: one line for each new statement, such as “Projects: who can read: signed-in people: their own → signed-in people: their own and admins” or “Projects: “name”: optional → required”, with its SQL. Supabase’s lines go on the pages whose code uses that table, function or file bucket. Statements it can’t say are counted as not read, never left out. Nothing asks the database, so a change made in Supabase’s dashboard isn’t seen. The SQL reader (PostgreSQL’s own parser, about 2 MB) is installed by `vibegarden init`; a garden in your dev server never installs it itself, and says a change’s migrations couldn’t be read until it is there.
 
 A page that a change added or removed says **New** or **Removed**, and opens beside an empty frame. That comes from the routes of both revisions, never from how a page failed to open.
+
+Where several pages of a change showed the same content, such as one screen asking for a setting before any page opens, they stand once under all their names, saying “All 4 pages showed the same content, so it is here once.” Menus around the content don’t count; a different heading, dialog or listed change keeps a page apart.
 
 ## An open page's changes
 
