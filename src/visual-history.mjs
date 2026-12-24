@@ -149,7 +149,7 @@ const LIKELY = /\b(feat|feature|style|styles|ui|ux|layout|design|redesign|theme)
 const STYLED = /\.(css|scss|sass|less|styl|pcss)$/i;
 function likelihood(entry) {
   const words = entry?.subject ?? entry?.label ?? "";
-  if (entry?.kind === "prompt" || LIKELY.test(words) || (entry?.files ?? []).some((f) => STYLED.test(f.path))) return 0;
+  if (entry?.kind === "prompt" || entry?.kind === "working" || LIKELY.test(words) || (entry?.files ?? []).some((f) => STYLED.test(f.path))) return 0;
   return UPKEEP.test(words) ? 2 : 1;
 }
 // A journey whose user has no saved sign-in and whose demo login doesn't get
@@ -1171,7 +1171,9 @@ export function createVisualHistory({ copiesAhead = () => null, history, soFar =
   const isNow = (entry) => !heldAs.has(entry.id) || heldAs.get(entry.id) === holds(entry);
   function lookAgain(changes) {
     for (const entry of changes ?? []) {
-      if (entry.kind !== "prompt") continue;
+      // A prompt gains edits while its turn runs; what isn't committed yet
+      // changes with every save
+      if (entry.kind !== "prompt" && entry.kind !== "working") continue;
       const was = heldAs.get(entry.id), now = holds(entry);
       heldAs.set(entry.id, now);
       if (was === undefined || was === now) continue;

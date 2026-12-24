@@ -478,7 +478,8 @@ test("the changes: a read of the whole history that never ends is given up on, t
   assert.deepEqual([g.changes.failed, g.changes.reading, labels(g.changes.list)], [null, true, ["Name the projects page", "Start the app"]]);
   assert.notEqual(g.changes.key, failed.key);
   assert.equal(seen.length, 1, "and published");
-  assert.equal(history.builds.full, 2, "the whole history is read again");
+  // Once what isn't committed is saved (src/working-tree.mjs)
+  assert.ok(await until(() => history.builds.full === 2), "the whole history is read again");
   history.letFull();
   await g.historyDone();
   assert.deepEqual([g.changes.failed, g.changes.reading, g.changes.more, g.historySoFar().full], [null, false, false, true]);

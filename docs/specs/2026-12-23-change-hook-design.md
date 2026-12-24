@@ -1,6 +1,7 @@
 # A line when a turn changes the app: the Claude Code hook
 
 Status: built 23 December 2026, released in 0.6.13. Tried on three apps with real sessions: [the run note](../runs/2026-12-23-claude-code-hook.md).
+Since then: the hook keeps every file a turn changed, before and after, in the archive (`changes/turns/`), so Changes lists a shell edit under its prompt before it is committed, and the line links to that prompt where the turn ran the shell: [Every edit in Changes before it is committed](2026-12-24-uncommitted-changes-design.md).
 
 Since then (24 December 2026): a second hook waits for what the person sends from the garden, and is the one that speaks to the agent ([send to your agent](2026-12-24-send-to-agent-design.md)).
 

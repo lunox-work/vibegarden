@@ -315,7 +315,7 @@ function drawHistory(fresh, { follow = true } = {}) {
 const storyPicked = () => (LIVE?.visual ? replay?.change?.id : historyPick) ?? null;
 // Its commit, its lines, and where it is on the web
 function storyMore(c) {
-  const more = el("p", "story-more change-who"), shas = c.kind === "prompt" ? c.landed ?? [] : [c.id.slice("commit:".length)];
+  const more = el("p", "story-more change-who"), shas = c.kind === "commit" ? [c.id.slice("commit:".length)] : c.landed ?? [];
   // The page's share, its names from the app's folder; the change's from the repository's
   const on = shareOf(c).files ?? [], files = c.files.filter((f) => on.some((file) => f.path === file || f.path.endsWith(`/${file}`)));
   const sum = (k) => files.reduce((n, f) => n + f[k], 0);
