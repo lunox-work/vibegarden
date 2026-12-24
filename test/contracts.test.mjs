@@ -94,7 +94,7 @@ test("packages installed from package.json (change-packages) are said on the sid
   await shut.api.close();
 });
 
-test("a version that can't be opened is said once for its change (visual-history comparisons.whole) and the list takes its buttons away in every journey (viewer/ready.js, changes.js)", async (t) => {
+test("a version that can't be opened is told once for its change (visual-history comparisons.whole) and the list shows none of its pages in any journey (viewer/ready.js, changes.js)", async (t) => {
   const { changes, ...graph } = withChanges(sampleGraph()), newest = changes[0];
   // Other packages, and none may be installed: true of the version, whoever looks
   const made = await site(t, { "src/main.js": main("Old", false), ...withVite("4") }, { "src/main.js": main("New", false), ...withVite("5") }, () => ({ packages: null }));
@@ -111,7 +111,8 @@ test("a version that can't be opened is said once for its change (visual-history
   await opened(page);
   const row = page.locator(`#changesList .change[data-id="${newest.id}"]`);
   assert.equal(await row.locator("button.change-chip").count(), 0, "no button that would open the same dead end");
-  assert.equal(await row.locator(".change-no-both").innerText(), `No before and after: ${OTHER_PACKAGES}`);
+  assert.equal(await row.locator(".change-chip").count(), 0, "nor a name with nowhere to go");
+  assert.doesNotMatch(await row.innerText(), /No before and after|No visible changes/, "and nothing said of it");
   await page.evaluate(() => vibegardenTest.setRole("guest"));
   assert.equal(await row.locator("button.change-chip").count(), 0, "in another journey too");
   assert.deepEqual(errors, []);

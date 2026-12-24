@@ -33,31 +33,51 @@ test("a change behind the pages is listed, says which part, and shows its code o
   const card = (id) => page.locator(`#changesList .change[data-id="${id}"]`);
 
   // Both are listed, the one on no page too
-  assert.equal(await card("one").locator(".rule-line").innerText(), `${ROUTE.name}, behind the scenes and 2 more`);
-  assert.equal(await card("two").locator(".rule-line").innerText(), "New setting STRIPE_KEY, behind the scenes");
+  assert.equal(await card("one").locator(".rule-line").count(), 0, "its page first: what is behind it is on the card's other side");
+  assert.equal(await card("two").locator(".rule-line").innerText(), "New setting STRIPE_KEY");
+  assert.equal(await card("two").locator(".change-logic .eyebrow").textContent(), "Backend, behind the scenes");
+  assert.equal(await card("two").locator(".change-turn").count(), 0, "one list alone: nothing to turn over to");
   assert.equal(await card("two").locator(".change-none").innerText(), "No pages changed");
-  // One whose page isn't compared yet doesn't say that no page changed
-  assert.equal(await card("three").locator(".rule-line").count(), 1);
+  // One whose page isn't compared yet: that page in grey, never that no page changed, and what is behind it on the other side
+  assert.equal(await card("three").locator(".coming-chip").count(), 1);
   assert.equal(await card("three").getByText("No pages changed").count(), 0);
+  await card("three").locator(".change-when").hover();
+  await card("three").locator(".change-turn").click();
+  await card("three").locator(".change-logic").waitFor();
   // What it means stands out, and its code is folded under it
   assert.equal(await card("three").locator(".rule-line b").innerText(), REFUSES.means);
-  await card("three").locator(".change-head").click();
-  assert.equal(await card("three").locator(".rule-code").evaluate((d) => d.open), false);
+  assert.equal(await card("three").locator(".logic-row").evaluate((d) => d.open), false);
 
-  await card("one").locator(".change-head").click();
-  const box = card("one").locator(".change-said-all").filter({ hasText: "Backend, behind the scenes" }), items = box.locator(".rule-item");
+  // Turned over from the time: the same title over the other list, and back
+  const turn = (id) => card(id).locator(".change-turn"), title = await card("one").locator(".change-label").innerText();
+  await card("one").locator(".change-when").hover();
+  assert.equal(await turn("one").getAttribute("aria-label"), "Logic changes");
+  // Pressed as a person does, once the time has faded: a click at once would land before the time could be in its way
+  await page.waitForFunction(() => getComputedStyle(document.querySelector('#changesList .change[data-id="one"] .change-time')).opacity === "0");
+  const at = await turn("one").boundingBox();
+  await page.mouse.click(at.x + at.width / 2, at.y + at.height / 2);
+  const box = card("one").locator(".change-logic"), items = box.locator(".rule-item");
+  await box.waitFor();
+  assert.equal(await card("one").locator(".change-label").innerText(), title);
+  assert.equal(await card("one").locator("button.change-chip").count(), 0);
+  assert.equal(await page.evaluate(() => document.querySelector(".app").dataset.mode), "tree", "nothing else moves");
   assert.equal(await items.count(), 3);
-  assert.equal(await items.nth(0).locator(".rule-card").count(), 0, "no value cards for a line with none");
-  assert.equal(await items.nth(0).locator(".rule-code").evaluate((d) => d.open), true, "opens on its code");
-  assert.equal(await items.nth(0).locator(".rule-code summary").innerText(), "The code");
+  assert.equal(await box.locator(".rule-card").count(), 0, "a line each");
+  assert.equal(await items.nth(0).locator(".rule-code-pair").isVisible(), false);
+  await items.nth(0).locator("summary").click();
+  assert.equal(await items.nth(0).locator(".rule-code-pair").isVisible(), true, "opens on its code");
   // A line that is another whole is lit whole, a row for each line
   assert.deepEqual(await items.nth(0).locator("mark.whole").allInnerTexts(), ["if (!user) return no(401);"]);
   assert.deepEqual(await items.nth(0).locator(".rule-code-side").nth(1).locator(".rule-code-n").allInnerTexts(), ["4", "5"]);
   assert.equal(await items.nth(0).locator(".rule-code-none").innerText(), "2 more places changed in this file.");
   assert.equal(await items.nth(1).locator(".rule-line").innerText(), "Scheduled job /api/cron: every day at 09:00 UTC");
-  assert.deepEqual(await items.nth(1).locator(".rule-card figcaption").allInnerTexts(), ["Now"]);
   assert.equal(await items.nth(1).locator(".rule-code-side").count(), 1, "no Before for a new thing");
-  assert.equal(await items.nth(2).locator(".rule-code").count(), 0, "a setting is its name alone");
+  assert.equal(await items.nth(2).evaluate((x) => x.tagName), "DIV", "a setting is its name alone");
+  await card("one").locator(".change-when").hover();
+  assert.equal(await turn("one").getAttribute("aria-label"), "Visual changes");
+  await turn("one").click();
+  await card("one").locator("button.change-chip").waitFor();
+  assert.equal(await box.count(), 0);
 
   await card("one").locator("button.change-chip").click();
   const frame = page.locator(".changed-page");

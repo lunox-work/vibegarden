@@ -30,23 +30,26 @@ const CHANGED_WORDS = {
 // The comparisons the host is opening again, from a snapshot
 let changedAgain = null;
 const changedIs = (change) => (c) => c.id === change.id && c.path === change.path && c.role === change.role;
+// The comparisons on screen: the page's one, or each part of a whole change
+// (whole-change.js)
+const shownComparisons = () => replay?.change?.parts ?? (replay?.change ? [replay.change] : []);
 function reopenChanged(change) {
-  if (replay?.change !== change) return;
+  if (!shownComparisons().includes(change)) return;
+  if (replay.change !== change) { wholeReopen(replay.change, change); return; }
   change.frame = null;
   renderChangedPage();
 }
 function changedReceive(state) {
   changedAgain = state && state.done < state.total ? state : null;
-  const change = replay?.change;
-  if (!change) return;
   // Its own came in: shown, once for each time it was opened again
-  if (change.asks && state?.opened.some(changedIs(change))) { reopenChanged(change); return; }
+  for (const change of shownComparisons()) if (change.asks && state?.opened.some(changedIs(change))) reopenChanged(change);
   changedSay();
 }
 // The line under the button: the sign-in under way, then the comparisons
 // being opened again
-function changedSay() {
-  const change = replay?.change, say = change?.frame?.querySelector(".changed-say");
+function changedSay() { for (const change of shownComparisons()) saySignin(change); }
+function saySignin(change) {
+  const say = change.frame?.querySelector(".changed-say");
   if (!say) return;
   const mine = mendLive?.who === change.asks && JSON.stringify(mendLive) !== change.heard ? mendLive : null;
   const going = changedAgain?.waiting.some(changedIs(change));
@@ -111,7 +114,7 @@ function changedLeave() { changedAsk?.abort(); changedAsk = null; }
 function renderChangedPage() {
   const change = replay.change;
   $("sizes").hidden = true;
-  showAddress(change.path);
+  showAddress(change.path ?? "");
   markPoint(replay.steps[replay.i]);
   markAsk(replay.steps[replay.i]);
   const view = $("view");
@@ -122,13 +125,22 @@ function renderChangedPage() {
   change.frame = frame;
   showFrame(frame, view.firstElementChild);
   markLive();
-
-  const message = el("p", "changed-message");
+  frame.append(...[changedBy(change)].filter(Boolean));
+  if (change.whole) { fillWhole(change, frame, asking); return; }
+  // Moving quickly from change to change asks only where the person stops
+  const quick = performance.now() - changedAsked < 700;
+  changedAsked = performance.now();
+  const ask = compareIn(change, frame, asking);
+  if (quick) setTimeout(ask, 260); else ask();
+}
+// One page before and after a change, drawn in frame: the two empty at once,
+// and what is returned asks for them. whole: one among the change's others,
+// whose head says the change for them all
+function compareIn(change, frame, asking, { whole = false } = {}) {
+  const message = el("p", "changed-message"), captioned = whole ? null : change;
   message.setAttribute("role", "status");
   const grid = el("div", "changed-grid");
-  frame.append(...[changedBy(change)].filter(Boolean), message, grid);
-  // One that is ready comes in before this would be read
-  setTimeout(() => { if (!message.textContent) message.textContent = CHANGED_WORDS.opening; }, 250);
+  frame.append(message, grid);
   const user = journeyUser(graph.roles.find((r) => r.name === change.role) ?? { name: change.role });
   // The two frames at once, empty, for one that is still to be opened. Each
   // page takes its own's place as it comes in, then the outlines both
@@ -136,23 +148,24 @@ function renderChangedPage() {
   for (const [name, label] of [["before", "Before"], ["after", "After"]]) {
     const side = figures[name] = el("figure", "changed-side waiting"), empty = el("div", "changed-window");
     empty.setAttribute("aria-hidden", "true");
-    side.append(sideCaption(label, null, change));
+    side.append(sideCaption(label, null, captioned));
     // The room its line on how it was opened will take
     if (change.role !== "guest") side.append(el("p", "changed-message", "\u00a0"));
     side.append(empty);
     grid.append(side);
   }
   const put = (name, side, viewport) => {
-    const figure = changeSide(name === "before" ? "Before" : "After", side, viewport, user, change.role !== "guest", change);
+    const figure = changeSide(name === "before" ? "Before" : "After", side, viewport, user, change.role !== "guest", captioned);
     figures[name].replaceWith(figure);
     figures[name] = figure;
   };
   const query = new URLSearchParams({ id: change.id, path: change.path, role: change.role });
   let cameOrWent;
-  // Moving quickly from change to change asks only where the person stops
-  const quick = performance.now() - changedAsked < 700;
-  changedAsked = performance.now();
-  new Promise((go) => { if (quick) setTimeout(go, 260); else go(); }).then(() => (asking.signal.aborted ? new Promise(() => {}) : askInParts(`${LIVE.visual.url}?${query}`, { "X-Vibegarden-Visual": LIVE.visual.token }, (part) => {
+  return () => {
+    if (asking.signal.aborted) return new Promise(() => {});
+    // One that is ready comes in before this would be read
+    setTimeout(() => { if (!message.textContent) message.textContent = CHANGED_WORDS.opening; }, 250);
+    return askInParts(`${LIVE.visual.url}?${query}`, { "X-Vibegarden-Visual": LIVE.visual.token }, (part) => {
     if (!frame.isConnected) return;
     for (const name of ["before", "after"]) if (part[name]) put(name, part[name], part.viewport);
     // A page that came or went has nothing to compare: so it says to the end
@@ -160,8 +173,7 @@ function renderChangedPage() {
     // What the host is at, in its own words, where it says (part.step)
     const step = typeof part.step === "string" && part.step.trim() ? part.step.trim() : null;
     message.textContent = part.installing ? CHANGED_WORDS.installing : step ?? CHANGED_WORDS.kind[cameOrWent] ?? (grid.querySelector(".waiting") ? CHANGED_WORDS.other : CHANGED_WORDS.looking);
-  }, asking.signal, LIVE.waits?.compare ?? 100000)))
-    .then(({ ok, body }) => {
+  }, asking.signal, LIVE.waits?.compare ?? 100000).then(({ ok, body }) => {
       if (!ok) throw new Error();
       const { before, after, viewport, boxes, groups, rules, alike, kind } = body, sides = { before, after };
       if (!frame.isConnected) return;
@@ -217,7 +229,7 @@ function renderChangedPage() {
         if (frame.scrollTop > 0) frame.scrollTop += frame.scrollHeight - high;
       }
       // The lines say where to go; with none, to the first place
-      if (!groups) showFirstMark(frame);
+      if (!groups && !whole) showFirstMark(frame);
     })
     .catch((error) => { if (asking.signal.aborted) return;
       // Neither a part nor an end for too long (askInParts): said, not waited on
@@ -229,6 +241,7 @@ function renderChangedPage() {
       box.append(again);
       grid.replaceWith(box);
     });
+  };
 }
 // A change further down the page: brought into view, unless the person has
 // begun to scroll
@@ -326,6 +339,7 @@ function changedByAgain() {
   if (!head) return;
   frame.prepend(head);
   if (frame.querySelector(".changed-grid.one")) return;
+  if (change.whole) { wholeAgain(); return; }
   for (const caption of frame.querySelectorAll(".changed-side figcaption")) {
     const which = caption.querySelector(".changed-which");
     if (!which || caption.querySelector(".changed-of")) continue;
@@ -338,7 +352,7 @@ function changedByAgain() {
 // place of the few when it is further on
 function changedChips(c, path, all = false) {
   const chips = el("div", "change-chips"), paths = chipOrder(c);
-  if (!paths.includes(path)) paths.unshift(path);
+  if (path && !paths.includes(path)) paths.unshift(path);
   const few = all || paths.length <= CHIPS + 2 ? paths.length : CHIPS + 1, at = paths.indexOf(path);
   for (const other of at < few ? paths.slice(0, few) : [...paths.slice(0, few - 1), path]) {
     const chip = pageChip(c, other);

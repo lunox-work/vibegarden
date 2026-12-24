@@ -407,7 +407,7 @@ test("Changes shows a change in grey while the host still means to look at it, i
   assert.deepEqual(await grey(), []);
   for (const id of paged) assert.ok(await buttons(id) > 0, id);
   for (const id of bare) assert.equal(await page.locator(`#changesList .change[data-id="${id}"]`).count(), 0, id);
-  assert.equal(await page.locator("#changesHint").innerText(), "Click a page to see it before and after.");
+  assert.equal(await page.locator("#changesHint").innerText(), "Click a change to see its pages before and after, or a page to see it alone.");
   // Read from the top: one with no before and after leaves, and what is read stays
   const scroller = page.locator("#changesPanel .panel-body");
   await scroller.evaluate((s) => { s.scrollTop = 0; });
@@ -423,7 +423,6 @@ test("a changed page the host hasn't settled is grey in its change and a button 
   const { page, asked } = await viewer(t, () => shown, { ...readyBut(changes, roles, { unseen: [`${two.id} ${path}`] }), planned: [two.id] });
   if (!(await page.locator("#changesPanel").evaluate((p) => p.classList.contains("open")))) await page.locator("#changesToggle").click();
   const row = page.locator(`#changesList .change[data-id="${two.id}"]`), its = row.locator(`button.change-chip[title$=": ${path}"]`);
-  await row.locator(".change-head").click();
   assert.equal(await row.locator(".coming-chip").count(), 1, "its place in grey");
   assert.equal(await row.locator("button.change-chip").count(), pagesOf(two).length - 1);
   // The host compares nothing beforehand: a button, compared as it is opened
@@ -449,8 +448,12 @@ test("a page with nothing to outline is left out of its change, and one that cha
   assert.equal(await row(first).count(), 1, "a change with no page left is listed all the same");
   assert.equal(await row(first).locator(".change-chip").count(), 0);
   assert.equal(await row(two).locator(".change-chip").count(), new Set([...two.pages, ...(two.pagesBehind ?? [])]).size - 1);
+  // One that looks the same goes without a word; one not seen whole may hide a change, and that is said
+  await row(first).locator(".change-head").click();
+  assert.equal(await row(first).evaluate((li) => li.classList.contains("open")), true);
+  assert.equal(await row(first).locator(".change-alike").count(), 0);
   await row(two).locator(".change-head").click();
-  assert.match(await row(two).locator(".change-body .change-alike").innerText(), /^1 page uses this code and shows no visible change\. Some of it couldn’t be seen/);
+  assert.equal(await row(two).locator(".change-alike").innerText(), "Part of a page couldn’t be seen, so a change there may be missing here.");
 
   const role = await page.evaluate(() => vibegardenTest.role), path = second.pages[0];
   const other = withChanges(sampleGraph()).nodes.find((n) => n.type === "page" && n.path === path && n.role !== role).role;
@@ -587,7 +590,7 @@ test("what changed stands in lines over the two pages, and a line lights its own
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
 });
 
-test("a change's card says what changed, once for the pages that say the same, with those pages folded under it", async (t) => {
+test("a change's card names the page with something of its own, the pages that only say the same folded behind a button, and none of what changed", async (t) => {
   const { changes, roles } = withChanges(sampleGraph()), paths = ["/", "/pricing", "/blog", "/docs", "/login"];
   const one = { ...changes.find((x) => x.pages?.length), pages: paths, pagesBehind: [], byPage: Object.fromEntries(paths.map((p) => [p, { files: [] }])) };
   const at = Object.fromEntries(roles.map((r) => [r.name, Object.fromEntries(paths.map((p) => [p, p === "/pricing" ? [0, 1] : [0]]))]));
@@ -596,12 +599,62 @@ test("a change's card says what changed, once for the pages that say the same, w
   await page.evaluate(() => vibegardenTest.setRole("guest"));
   if (!(await page.locator("#changesPanel").evaluate((p) => p.classList.contains("open")))) await page.locator("#changesToggle").click();
   const card = page.locator("#changesList .change");
-  assert.equal(await card.locator(".change-said").innerText(), "Header, on 5 pages: link “Help” added");
+  assert.doesNotMatch(await card.innerText(), /Header|Start/);
   // The one with something of its own, and the rest behind one button
   assert.deepEqual(await card.locator(".change-chip").allInnerTexts(), ["Pricing", "4 more pages"]);
   await card.locator(".change-more").click();
-  assert.deepEqual(await card.locator(".change-said").allInnerTexts(), ["Header, on 5 pages: link “Help” added", "Pricing: “Start” → “Try it free”"]);
+  assert.doesNotMatch(await card.innerText(), /What changed|Header|Start/);
   assert.equal(await card.locator("button.change-chip").count(), 5);
+});
+
+test("a change's card opens every page it changed before and after, asked for as they come near; one of its buttons leaves that page alone, and again brings them back", async (t) => {
+  const { changes, roles } = withChanges(sampleGraph()), paths = ["/", "/pricing", "/blog", "/docs", "/login"];
+  const [first, second] = changes.filter((x) => x.pages?.length).map((c, i) => ({ ...c, pages: i ? ["/pricing"] : paths, pagesBehind: [], byPage: {} }));
+  const list = [first, second], all = readyBut(list, roles, { going: false }), tall = { ...shown, before: { html: "<p>b", height: 1600 }, after: { html: "<p>a", height: 1600 } };
+  const { page, asked } = await viewer(t, () => tall, all, { changes: list });
+  await page.evaluate(() => vibegardenTest.setRole("guest"));
+  if (!(await page.locator("#changesPanel").evaluate((p) => p.classList.contains("open")))) await page.locator("#changesToggle").click();
+  const row = (c) => page.locator(`#changesList .change[data-id="${c.id}"]`), parts = page.locator(".changed-part"), names = () => parts.locator(".changed-name code").allInnerTexts();
+  const mode = () => page.evaluate(() => document.querySelector(".app").dataset.mode), hash = () => page.evaluate(() => location.hash);
+  await row(first).locator(".change-head").click();
+  await parts.first().locator("iframe").nth(1).waitFor();
+  assert.equal(await mode(), "replay");
+  const chips = await row(first).locator("button.change-chip").evaluateAll((all) => all.map((b) => b.dataset.path));
+  assert.deepEqual([...chips].sort(), [...paths].sort());
+  assert.deepEqual(await names(), chips, "in the order of the card's buttons");
+  // The list is still the app's, this change marked in it
+  assert.equal(await page.locator("#changesList .change").count(), 2);
+  assert.equal(await page.locator("#changesList .change.on").getAttribute("data-id"), first.id);
+  assert.match(await page.locator("#pageHere").textContent(), /^In change ./);
+  const fill = (c) => row(c).locator(".change-card").evaluate((x) => { for (const a of x.getAnimations()) a.finish(); return getComputedStyle(x).backgroundColor; });
+  assert.notEqual(await fill(first), await fill(second), "its card is filled");
+  // Those far down wait until they come near
+  await page.waitForTimeout(400);
+  assert.ok(asked.visual < paths.length, `${asked.visual} asked for`);
+  await parts.last().scrollIntoViewIfNeeded();
+  await parts.last().locator("iframe").nth(1).waitFor();
+  // One of its pages alone, and all of them again by the same button
+  const whole = await hash();
+  assert.match(whole, /^#change=/);
+  await row(first).locator('button.change-chip[data-path="/pricing"]').click();
+  await page.locator(".changed-page > .changed-grid iframe").nth(1).waitFor();
+  assert.equal(await parts.count(), 0);
+  assert.equal(await page.locator("#pageHere").textContent(), "In page /pricing");
+  await row(first).locator('button.change-chip[data-path="/pricing"]').click();
+  await parts.first().waitFor();
+  assert.deepEqual([await names(), await hash()], [chips, whole]);
+  // One found to look the same goes; another change takes its place; the tree is a step back
+  const without = structuredClone(all);
+  for (const at of Object.values(without.pages[first.id])) at["/docs"] = "same";
+  await page.evaluate((comparisons) => vibegardenTest.receive({ stage: null, notice: null, comparisons }), without);
+  await page.waitForFunction(() => document.querySelectorAll(".changed-part").length === 4);
+  assert.equal((await names()).includes("/docs"), false);
+  await row(second).locator(".change-head").click();
+  await page.waitForFunction(() => document.querySelectorAll(".changed-part").length === 1);
+  assert.deepEqual(await names(), ["/pricing"]);
+  await page.locator("#back").click();
+  await page.waitForFunction(() => document.querySelector(".app").dataset.mode === "tree");
+  assert.equal(await page.locator("#pageHere").isVisible(), false);
 });
 
 test("a rule that changed is said as behind the scenes, over both pages with nothing outlined, and one no page reaches is listed alone", async (t) => {
@@ -619,14 +672,18 @@ test("a rule that changed is said as behind the scenes, over both pages with not
   await page.evaluate(() => vibegardenTest.setRole("guest"));
   if (!(await page.locator("#changesPanel").evaluate((p) => p.classList.contains("open")))) await page.locator("#changesToggle").click();
   const card = (id) => page.locator(`#changesList .change[data-id="${id}"]`);
-  assert.equal(await card("one").locator(".rule-line").innerText(), "Max upload size: 10 MB → 100 MB, behind the scenes");
-  assert.equal(await card("two").locator(".rule-line").innerText(), "Daily emails limit: 20 → 50, behind the scenes");
+  assert.equal(await card("one").locator(".rule-line").count(), 0);
+  assert.equal(await card("two").locator(".rule-line").innerText(), "Daily emails limit: 20 → 50");
+  assert.equal(await card("two").locator(".change-logic .eyebrow").textContent(), "Rules, behind the scenes");
   assert.equal(await card("two").locator(".change-chip").count(), 0);
-  // Opened, a card has its two values, and no page to pin them on
+  // Clicked, with no page to show: its two values, in the tree's place
   await card("two").locator(".change-head").click();
-  assert.deepEqual(await card("two").locator(".rule-value").allInnerTexts(), ["20", "50"]);
-  assert.equal(await card("two").locator(".rule-ratio").innerText(), "×2.5");
-  assert.equal(await card("two").locator(".rule-code").count(), 0, "no code where none was read");
+  const whole = page.locator(".changed-page");
+  await whole.getByText("No pages changed", { exact: true }).waitFor();
+  assert.deepEqual(await whole.locator(".rule-value").allInnerTexts(), ["20", "50"]);
+  assert.equal(await whole.locator(".rule-ratio").innerText(), "×2.5");
+  assert.equal(await whole.locator(".rule-code").count(), 0, "no code where none was read");
+  assert.equal(await whole.locator(".changed-side").count(), 0);
   await card("one").locator("button.change-chip").click();
   const frame = page.locator(".changed-page");
   await frame.getByText("This page looks the same. The change is in a rule it follows.").waitFor();

@@ -10,6 +10,8 @@ Since then (24 December 2026): code behind the pages counts as touching one, als
 
 Since then (24 December 2026, later): an open page's list is those of the changes shown that touched it, no longer its whole history ([fixed five](2026-12-24-fixed-five-design.md), which also says what is still to build). The five are fixed once all are ready and never picked again, and a change made since is added in place of taking row 1: **They hold still** below reads differently now.
 
+Since then (24 December 2026): a click on a change opens every page it changed before and after in the tree's place, where it put the tree at that change; the reel under the tree still does. One still being built goes next all the same.
+
 ## Why
 
 On a new install the garden works through a history nobody asked for: the newest 20 changes compared in every journey, back to 200 while few show something, then the trees and pictures of up to 60 days. The list down the left grows and shifts for minutes while that runs. A person wants to see two things at once, the app as it is and what was just done to it, and after that a sense of how it got here. Five changes give that.

@@ -38,6 +38,8 @@ function setColumn(on) {
   placeChanges({ fly: false });
   measureFree();
   if (mode === "tree" && !userMovedCamera) flyTo(treeView);
+  // The tree goes with its button, from the page's line to the bar and back
+  if (mode === "replay") { camAnim = null; Object.assign(cam, placeTreeDock()); treeNeedsPaint = true; }
 }
 
 // ---- The timeline, in its own panel ----
@@ -45,7 +47,7 @@ const timelineOpen = () => !$("timelinePanel").hidden;
 // An open page's, once it is read; else the app's
 const timelineOfPage = () => (mode === "replay" && hasHistory() && historyShown?.path === replay?.target.path ? historyShown : null);
 // One of the app's changes: its words, who and the day, and how many pages.
-// A click opens the first page it changed, before and after
+// A click opens the pages it changed, before and after
 function appNode(c) {
   const pages = openPages(c), open = pages.length > 0;
   const li = el("li", "story-row story-node"), item = el(open ? "button" : "div", open ? "story-item" : "story-item still"), dot = el("span", "story-dot"), meta = el("span", "story-meta");
@@ -58,7 +60,7 @@ function appNode(c) {
   if (open) {
     item.type = "button";
     item.title = seeWords();
-    item.onclick = () => { const n = changedNode(c, pages[0]) ?? removedPage(c, pages[0]); if (n) openChangedPage(n, c); };
+    item.onclick = () => { if (LIVE?.visual) { openWhole(c); return; } const n = changedNode(c, pages[0]) ?? removedPage(c, pages[0]); if (n) openChangedPage(n, c); };
   }
   li.append(item);
   return li;
@@ -67,13 +69,13 @@ let timelineDrawn = null;
 function renderTimeline() {
   if (!timelineOpen()) return;
   const page = timelineOfPage(), list = $("timelineList");
-  const changes = page ? storyChanges(page.data.changes).filter((c) => storyState(c) !== "coming") : [...settledChanges()].sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+  const changes = page ? storyChanges(pageStory().changes).filter((c) => storyState(c) !== "coming") : [...settledChanges()].sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
   $("timelineTitle").textContent = page ? SHELL_WORDS.timelineOf(replay.target.label ?? page.path) : SHELL_WORDS.timeline;
   const key = JSON.stringify([page?.path ?? null, dayOf(Date.now()), changes.map((c) => [c.id, c.at, page ? storyState(c) : openPages(c).length])]);
   if (key !== timelineDrawn) {
     timelineDrawn = key;
     list.classList.toggle("long", changes.length > 300);
-    list.replaceChildren(...(changes.length ? storyNodes(changes, page ? storyNode : appNode) : [el("li", "story-say", SHELL_WORDS.none)]));
+    list.replaceChildren(...(changes.length ? storyNodes(changes, page ? storyNode : appNode) : [el("li", "story-say", page ? noStoryWords() : SHELL_WORDS.none)]));
     // The newest is at the foot, as in the column
     const scroller = list.parentElement;
     scroller.scrollTop = scroller.scrollHeight;

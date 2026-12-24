@@ -15,10 +15,13 @@ function go(id, change = null, page = null) {
   if (change) replay.change = change;
   select(page ? null : id);
   setMode("replay");
+  placeHistory();
   noteAddress(true);
   renderReplay();
   renderHistory();
   renderChanges({ fly: false });
+  // The card clicked stays in view, as the list makes room for the line over it
+  if (page?.whole) { changesFoot?.leave(); changeRow(change.id)?.scrollIntoView({ block: "nearest" }); }
 }
 function select(id) {
   const prevPage = selectedPage();

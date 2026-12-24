@@ -51,6 +51,25 @@ async function readPageHistory(path) {
 // else as the open page's history has it, which knows commits the app's doesn't
 const changeById = (id) => everyChange().find((c) => c.id === id) ?? historyShown?.data.changes.find((c) => c.id === id) ?? null;
 
+// The open page's history with those of the app's changes the host can't know
+// are this page's. It picks them by what their code reaches (historyBody,
+// src/host/core.mjs), so a page since removed has none of its own: one that a
+// comparison or a rule found on this page is added, and the one open now, so a
+// change whose card has a button for the page is in the page's list
+function pageStory() {
+  const { path, data } = historyShown;
+  if (!LIVE?.visual) return data;
+  const has = new Set(data.changes.map((c) => c.id));
+  const more = allChanges().filter((c) => !has.has(c.id) && (changeIsOpen(c, path) || journeysSaying(c, path, ["ready", "rule", ...KINDS]).length || changedRules(c).some((rule) => rule.pages?.includes(path))));
+  if (!more.length) return data;
+  const changes = [...data.changes, ...more].sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+  return { ...data, changes, created: data.created && changes[0] === data.changes[0] };
+}
+// The change whose before and after of this page is on screen
+const changeIsOpen = (c, path) => mode === "replay" && replay?.target.path === path && replay.change?.id === c.id;
+// Why an open page's list is empty
+const noStoryWords = () => (replay?.target.removed ? HISTORY_WORDS.gone : historyShown && !(historyShown.data.file && LIVE?.history) ? HISTORY_WORDS.none : HISTORY_WORDS.unlisted);
+
 // The app's changes moved (a new graph, a new head: changes.js): read again
 // where a commit or a prompt came in
 function historyMoved() {
@@ -81,8 +100,10 @@ function roomForHistory() {
   roomForHistory.after = setTimeout(() => app.removeAttribute("data-making-room"), 480);
 }
 function placeHistory() {
-  $("historyToggle").hidden = !hasHistory();
-  app.toggleAttribute("data-has-history", hasHistory());
+  // A change with all of its pages open is of no page: the app's own list is the one beside it
+  const its = hasHistory() && !wholeShown();
+  $("historyToggle").hidden = !its;
+  app.toggleAttribute("data-has-history", its);
   roomForHistory();
   setPanel("historyPanel", mode === "replay" && !narrow() && historyWanted());
 }
@@ -153,8 +174,8 @@ function storyWhere(c) {
 // something to show, and back from the newest to the first few on their way.
 // Where it was made stays, at the top; and a prompt, the person's own words
 function storyChanges(changes) {
-  const made = historyShown?.data.created ? changes[0] : null;
-  const shown = changes.filter((c) => c === made || c.kind === "prompt" || storyState(c) !== null);
+  const made = historyShown && pageStory().created ? changes[0] : null;
+  const shown = changes.filter((c) => c === made || changeIsOpen(c, historyShown.path) || c.kind === "prompt" || storyState(c) !== null);
   // Every one that is in, and the newest few still on their way (changesSoFar)
   let coming = 0;
   return [...shown].reverse().filter((c) => c === made || storyState(c) !== "coming" || ++coming <= COMING_ROWS).reverse();
@@ -170,7 +191,7 @@ function storyItem(c) {
 // A change, all of it one button: who, what it says, where, and when, as a
 // card in Changes has them. Before and after is the mark its page buttons have
 function storyChange(li, c) {
-  const made = historyShown.data.created && c === historyShown.data.changes[0], prompt = c.kind === "prompt";
+  const story = pageStory(), made = story.created && c === story.changes[0], prompt = c.kind === "prompt";
   // On its way: its shape in grey (ready.js)
   if (!made && storyState(c) === "coming") return comingRow(c.id, prompt);
   li.classList.add("story-row");
@@ -204,7 +225,7 @@ function timelineWanted() {
   return timelineChoice;
 }
 function storyNode(c) {
-  const first = c === historyShown.data.changes[0], made = first && historyShown.data.created;
+  const story = pageStory(), first = c === story.changes[0], made = first && story.created;
   // On its way: its place on the stem, in grey
   if (!made && storyState(c) === "coming") {
     const li = el("li", "story-node story-coming"), item = el("div", "story-item still"), dot = el("span", "story-dot"), h = hash(c.id);
@@ -278,7 +299,7 @@ function markTimeline() {
 }
 // The page as it is, at the foot whatever the list is scrolled to
 function liveRow() {
-  const row = el("div", "story-row story-live"), item = el("button", "story-item"), last = historyShown?.data.changes.at(-1);
+  const row = el("div", "story-row story-live"), item = el("button", "story-item"), last = historyShown && pageStory().changes.at(-1);
   row.dataset.id = "";
   item.type = "button";
   // With the app down nothing here is live: the row is the saved picture's
@@ -291,10 +312,10 @@ function liveRow() {
   return row;
 }
 function drawHistory(fresh, { follow = true } = {}) {
-  const { path, data } = historyShown, changes = storyChanges(data.changes), list = $("historyList"), since = $("historySince"), timeline = timelineWanted();
+  const { path } = historyShown, data = pageStory(), changes = storyChanges(data.changes), list = $("historyList"), since = $("historySince"), timeline = timelineWanted();
   const key = JSON.stringify([path, timeline, data.created, dayOf(Date.now()), changes.map((c) => [c.id, c.at, c.uncommitted, storyState(c)])]);
   if (key !== historyDrawn) {
-    if (!changes.length) sayHistory(replay?.target.removed ? HISTORY_WORDS.gone : data.file && LIVE?.history ? HISTORY_WORDS.unlisted : HISTORY_WORDS.none);
+    if (!changes.length) sayHistory(noStoryWords());
     else {
       $("historyHint").textContent = HISTORY_WORDS.hint();
       $("historyBar").hidden = false;
@@ -345,7 +366,7 @@ function markHistory({ follow = false, jump = true } = {}) {
     if (on === item.hasAttribute("aria-current")) continue;
     if (!on) { item.removeAttribute("aria-current"); row.querySelector(".story-more")?.remove(); continue; }
     item.setAttribute("aria-current", "true");
-    const c = id && historyShown?.data.changes.find((x) => x.id === id);
+    const c = id && historyShown && pageStory().changes.find((x) => x.id === id);
     if (c) row.append(storyMore(c));
   }
   markTimelineRows();

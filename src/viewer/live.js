@@ -80,7 +80,7 @@ function refreshTree({ from, camFrom, moved, growing, grew, rolesChanged }, runn
   hotSec = again(hotSec); focusSec = again(focusSec); secFlash = null; selFx = null;
   if (selected && !model.byId.has(selected)) selected = null;
   if (mode === "replay") {
-    const page = replay && (replay.target.removed ? replay.target : model.byId.get(replay.target.id));
+    const page = replay && (replay.target.removed || replay.target.whole ? replay.target : model.byId.get(replay.target.id));
     if (!page) { replay = null; setMode("tree"); }
     else {
       replay = { ...replay, target: page, steps: [{ node: page, page }], i: 0 };

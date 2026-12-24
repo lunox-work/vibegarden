@@ -71,8 +71,8 @@ function removedPage(c, path) {
   return name ? { id: `removed:${name}:${path}`, type: "page", role: name, path, label: path, status: "source-only", evidence: [], removed: true } : null;
 }
 // A changed page in the list: "open", a button; "coming", a grey shape;
-// "same", "unsure" and "unseen", left out; "none" (a version of it can't be
-// opened), its name and no button; "gone", no longer a page of the app, named
+// "same", "unsure" and "unseen", left out, and "none" (a version of it can't
+// be opened) too, with nothing said of it; "gone", no longer a page of the app, named
 // and no button in a saved garden. A saved garden, with no host to compare,
 // opens every page
 function changedPageState(c, path) {
@@ -90,7 +90,7 @@ function changedPageState(c, path) {
 // hasn't settled is on its way while the host still means to look at the
 // change, or makes a stop of it ready, which it goes on doing while one that
 // came late or failed is tried again. A stop it gave up on has no button:
-// nothing is kept to open, and why is said (noneWhy). Else it is a button,
+// nothing is kept to open. Else it is a button,
 // compared as it is opened: the host compares nothing beforehand (asOpened),
 // left the page where its version opened none of the first few (later), or
 // compared the stop in other journeys than this one. In a list with no stops
@@ -124,14 +124,6 @@ function wholeWhy(c) {
 // The pages of a change that a comparison is known to exist for, in the
 // journey each opens in: only these have a picture to press in the list
 const comparedPages = (c) => openPages(c).filter((path) => { const n = changedNode(c, path) ?? removedPage(c, path); return !!n && ["ready", "rule", ...KINDS].includes(compared?.pages[c.id]?.[n.role]?.[path]); });
-// Why a page of a change has no before and after, where the host says
-function noneWhy(c, path) {
-  const whole = wholeWhy(c);
-  if (whole) return whole;
-  const why = compared?.why?.[c.id] ?? {};
-  // Else why the whole of it wasn't compared ahead: it came late, or failed
-  return [role, ...Object.keys(why)].map((name) => why[name]?.[path]).find(Boolean) ?? compared?.prefetch?.[c.id]?.why ?? null;
-}
 // A change on the open page's History: "open", "coming", or null, nothing to
 // open (no visible change, or a version that can't be opened)
 function storyState(c) {
@@ -168,12 +160,13 @@ function changeState(c) {
 }
 // Nothing of it to open yet. One the person is reading stays
 const changeComing = (c) => c.id !== changeOpen && changeState(c) === "coming";
-// Its pages with no visible change, those to name, and those with no before
-// and after. One the host left out ("unseen") isn't named
+// The pages it touched, less those with no visible change, for the words
+// about it; and of these the ones to show, on its card and in the page's
+// own list: one with no before and after ("none") isn't shown. One the host left out
+// ("unseen") is in neither
 const LEFT_OUT = [...ALIKE, "unseen"];
-const alikePages = (c) => changedPages(c).filter((path) => ALIKE.includes(changedPageState(c, path)));
-const shownPages = (c) => changedPages(c).filter((path) => !LEFT_OUT.includes(changedPageState(c, path)));
-const nonePages = (c) => changedPages(c).filter((path) => changedPageState(c, path) === "none");
+const touchedPages = (c) => changedPages(c).filter((path) => !LEFT_OUT.includes(changedPageState(c, path)));
+const shownPages = (c) => touchedPages(c).filter((path) => changedPageState(c, path) !== "none");
 const unsurePages = (c) => changedPages(c).some((path) => changedPageState(c, path) === "unsure");
 // Its pages that lead somewhere, for the message and the picture
 const openPages = (c) => changedPages(c).filter((path) => changedPageState(c, path) === "open");
@@ -184,6 +177,7 @@ function comparedReceive(next) {
   [compared, comparedText] = [next ?? null, text];
   renderChanges({ fly: false, place: false });
   changedChipsAgain();
+  wholeAgain();
   if (mode === "replay" && historyShown) drawHistory(false, { follow: false });
 }
 

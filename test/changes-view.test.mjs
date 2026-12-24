@@ -113,7 +113,7 @@ test("the ask for a sign-in never stands under the last change's message, with C
 });
 
 // ---------- The list ----------------------------------------------------------------------------
-test("the history of changes: every prompt and change under its day, each with a button for every page it changed, opening to its commit and files", async (t) => {
+test("the history of changes: every prompt and change under its day, each with a button for every page it changed, and its commit where the time is", async (t) => {
   const { page, errors } = await newPage(t, { reducedMotion: "reduce" });
   await page.setContent(renderHtml(withChanges(sampleGraph()), { testHooks: true }));
   await grown(page);
@@ -171,19 +171,25 @@ test("the history of changes: every prompt and change under its day, each with a
   // Not committed yet
   await head("Show yearly prices").click();
   assert.equal(await head("Let people sign up").getAttribute("aria-expanded"), "false", "one open at a time");
-  assert.equal(await page.locator(".change.open .change-who").innerText(), "Not committed yet");
+  assert.equal(await page.locator(".change.open .change-see").count(), 0, "no commit to see yet");
 
-  // A long prompt shows three lines, and all of it once opened, with its
-  // commit, its files and the code behind
+  // A long prompt shows three lines, and all of it once opened, with nothing
+  // of its commit, its files or the code behind in words
   const words = head("Let people sign up").locator(".prompt-words");
   assert.ok(await words.evaluate((w) => w.scrollHeight > w.clientHeight + 2), "cut at rest");
   await head("Let people sign up").click();
   assert.ok(await words.evaluate((w) => w.scrollHeight <= w.clientHeight + 2), "whole when open");
-  const body = (await page.locator(".change.open .change-body").innerText()).replace(/\n+/g, "\n");
-  assert.match(body, /^commit 5f0e2b9\nIn the code\nsrc\/routes\/signup\.tsx\n\+111 −63\n111 lines added, 63 removed\nsrc\/routes\/signup\/verify\.tsx\n/);
-  assert.match(body, /Code behind it\nSign up uses the send-magic-link function\.$/);
+  assert.doesNotMatch(await page.locator("#changesList").innerText(), /What changed|In the code|Code behind it|See the commit|commit [0-9a-f]{7}|verify\.tsx/);
   await head("Add an archive button").click();
-  assert.equal(await page.locator(".change.open .change-see").getAttribute("href"), "https://github.com/sam/app/commit/c2e8a4f6b0d3e9c5a1f7b3d0e6c2a8f4b1d7e3c9");
+  // Its commit is an icon in the time's place while that is pointed at, and opens in a tab of its own
+  const see = page.locator(".change.open .change-see"), opacity = (part) => page.locator(`.change.open ${part}`).evaluate((x) => Number(getComputedStyle(x).opacity));
+  assert.deepEqual([await see.getAttribute("href"), await see.getAttribute("target"), await see.getAttribute("aria-label")], ["https://github.com/sam/app/commit/c2e8a4f6b0d3e9c5a1f7b3d0e6c2a8f4b1d7e3c9", "_blank", "See the commit"]);
+  await page.mouse.move(700, 5);
+  await until(async () => (await opacity(".change-time")) === 1 && (await opacity(".change-acts")) === 0, "the time at rest");
+  await page.locator(".change.open .change-when").hover();
+  await until(async () => (await opacity(".change-time")) === 0 && (await opacity(".change-acts")) === 1, "its icons in the time's place");
+  // The time, faded out, is under them: pressed as a person does, once it has gone, the icon takes it
+  assert.equal(await see.evaluate((x) => { const b = x.getBoundingClientRect(); return !!document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2)?.closest(".change-see"); }), true, "the commit's icon can be pressed");
 
   // The box for the next prompt, in beta: a saved garden has no agent to
   // send to, so it copies
@@ -492,7 +498,7 @@ test("the five are the list: a new change takes the last place and moves nothing
   assert.deepEqual(errors, []);
 });
 
-test("one of the five whose comparison came late or failed never says it looks the same, and is no button: its page is named, with nothing kept to open; one never reached is a button, and grey while it is still being made ready", async (t) => {
+test("one of the five whose comparison came late or failed never says it looks the same, and doesn't show its page, with nothing kept to open; one never reached is a button, and grey while it is still being made ready", async (t) => {
   const { page, errors } = await newPage(t, { reducedMotion: "reduce" });
   const list = commits(5).map((c, i) => ({ ...c, pages: i === 4 ? ["/pricing", "/blog"] : ["/pricing"] })), at = (state) => Object.fromEntries(sampleGraph().roles.map((r) => [r.name, { "/pricing": state }]));
   const comparisons = { going: false, why: {}, words: {}, rules: {}, pages: { [list[0].id]: at("ready"), [list[4].id]: at("ready") }, prefetch: { [list[1].id]: { state: "late", why: "It took too long to compare." }, [list[2].id]: { state: "failed", why: "x" } }, later: { [list[4].id]: Object.fromEntries(sampleGraph().roles.map((r) => [r.name, ["/blog"]])) } };
@@ -506,7 +512,7 @@ test("one of the five whose comparison came late or failed never says it looks t
   assert.equal(await row(3).locator(".coming-chip").count(), 1);
   await feed(page, said("k1", list, { stops: stops() }));
   assert.deepEqual(await chips(), [2, 1, 0, 0, 1]);
-  for (const i of [1, 2]) assert.match(await row(i).innerText(), /Pricing/, "named all the same");
+  for (const i of [1, 2]) assert.doesNotMatch(await row(i).innerText(), /Pricing|No before and after/, "listed, its page not shown");
   assert.equal(await page.locator("#changesList .change-none").count(), 0);
   assert.deepEqual(errors, []);
 });
@@ -654,11 +660,13 @@ test("a change the host still means to look at is grey; one with nothing to show
   assert.equal(await row(settings).count(), 0);
   // Its only page has no before and after: not listed
   assert.equal(await row(first).count(), 0);
-  // One page opens: listed, its other page named with no button, and the open card says why
+  // One page opens: listed with it alone, and nothing said of the other, at rest or opened
   assert.equal(await row(two).locator("button.change-chip").count(), 1);
-  assert.equal(await row(two).locator("span.change-chip").count(), 1);
+  assert.equal(await row(two).locator(".change-chip").count(), 1);
+  assert.doesNotMatch(await row(two).innerText(), /Sign up|No before and after/);
   await row(two).locator(".change-head").click();
-  assert.match(await row(two).locator(".change-body").innerText(), /No before and after for Sign up\.(\n|$)/);
+  await page.locator(`#changesList .change.open[data-id="${two.id}"]`).waitFor();
+  assert.doesNotMatch(await row(two).innerText(), /Sign up|No before and after/);
   // Not planned and never looked at: nothing to show
   assert.equal(await row(old).count(), 0);
   // The host looks at it: a button
@@ -670,7 +678,8 @@ test("a change the host still means to look at is grey; one with nothing to show
   await hears(compared({ planned: [], asOpened: true }));
   await row(old).getByRole("button", { name: /^\/old-plans: see before and after$/ }).click();
   await page.locator(".changed-page").getByText("Page removed", { exact: true }).waitFor();
-  assert.deepEqual(asked, [[old.id, "/old-plans", "guest"]]);
+  // The change clicked before asked for its own page
+  assert.deepEqual(asked.filter(([id]) => id === old.id), [[old.id, "/old-plans", "guest"]]);
   assert.deepEqual(errors, []);
 
   // In a saved garden there is nothing to ask: it stays a name
@@ -887,7 +896,7 @@ test("a reload during a before and after comes back to it: the address names the
   assert.deepEqual(errors, []);
 });
 
-test("#change=<8 characters> opens the change the end of a Claude Code turn names: its card while it is on its way, then its page before and after", async (t) => {
+test("#change=<8 characters> opens the change the end of a Claude Code turn names: its card while it is on its way, then its pages before and after", async (t) => {
   const { page, errors } = await newPage(t, { reducedMotion: "reduce" });
   const { changes, ...graph } = withChanges(sampleGraph());
   const id = "4f1c2d3e-0000-4000-8000-000000000000", turn = { ...changes.find((c) => c.kind === "prompt" && c.pages?.length), id: `prompt:${id}` };
@@ -912,7 +921,8 @@ test("#change=<8 characters> opens the change the end of a Claude Code turn name
   await come({ comparisons: states("ready") });
   await modeIs(page, "replay");
   await page.locator(".changed-page").waitFor({ timeout: 5000 });
-  await until(async () => new URL(page.url()).hash.endsWith(`&change=${encodeURIComponent(turn.id)}`), "the address of the page it opened");
+  await page.locator(".changed-part").waitFor({ timeout: 5000 });
+  assert.equal(new URL(page.url()).hash, "#change=4f1c2d3e", "the address is the change's own");
   // One the garden has already opens at once; one by the commit it landed in too
   list = [{ ...turn, landed: ["abcdef0123456789"] }, ...list];
   await page.route("http://garden.test/vibegarden/", (route) => route.fulfill({ status: 200, contentType: "text/html", body: renderHtml(graph, { testHooks: true, live: { changes: said("k2", list), visual: { ...VISUAL, comparisons: states("ready") } } }) }));
