@@ -1,7 +1,8 @@
 // `vibegarden init`: puts /vibegarden in the app's dev server. It finds the
 // app and its framework, adds the devDependency, and adds the plugin to
 // vite.config.* or writes the Next route file and puts the bubble in the
-// Next root layout (withNextBubble). It edits a config only when
+// Next root layout (withNextBubble); a static site (output: "export") gets no
+// route, which its build would stop at (exportsStatic). It edits a config only when
 // the change is one import and one entry in a plugins array it can read (or
 // a plugins array of its own where there is none), and writes a vite.config
 // only for an app Vite serves from its own index.html with no config;
@@ -28,7 +29,7 @@
 // link, file:) is not added to package.json, where an unpublished version
 // would break the next install
 import { existsSync, readFileSync } from "node:fs";
-import { mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, rm, rmdir, stat, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { delimiter, dirname, join, relative, resolve, sep } from "node:path";
 import { lastLines, runQuietly, stillInstalling, whyStopped, wontStart } from "./optional.mjs";
@@ -52,6 +53,10 @@ export async function GET(${param}) {
 export const HEAD = GET;
 ${agent && !preview ? "export const POST = GET;\n" : ""}`;
 }
+// The route as init wrote it, in either mode or an older one, whatever a
+// formatter did to its spaces, quotes and semicolons
+const bare = (text) => text.replace(/[\s;'"]/g, "");
+const isOurRoute = (text) => ["ts", "js"].some((ext) => [{ agent: false }, {}, { preview: true }].some((mode) => bare(nextRoute(ext, mode)) === bare(text)));
 const pluginCall = (preview) => (preview ? "vibegarden({ preview: true })" : "vibegarden()");
 const NEXT_CONFIGS = ["next.config.js", "next.config.mjs", "next.config.ts"];
 const optionalText = (path) => readFile(path, "utf8").catch((error) => {
@@ -373,6 +378,38 @@ function nextConfigObject(source) {
   };
   return follow(exportedConfig(source));
 }
+// Whether a next.config may make a static site: output: "export", in a choice
+// too (output: process.env.CI ? "export" : undefined), by a name the file
+// declares, or set afterwards (config.output = "export"). Such a build stops
+// at any route that answers as it is asked, so init writes none there: the
+// dev server serves /vibegarden through withNextStandIn's line alone
+export function exportsStatic(text, file) {
+  const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true);
+  const named = new Set();
+  let found = false;
+  const says = (node) => {
+    if (ts.isStringLiteralLike(node) && node.text === "export") found = true;
+    else if (ts.isIdentifier(node)) named.add(node.text);
+    ts.forEachChild(node, says);
+  };
+  const isOutput = (name) => (ts.isIdentifier(name) || ts.isStringLiteral(name)) && name.text === "output";
+  const look = (node) => {
+    if (ts.isPropertyAssignment(node) && isOutput(node.name)) says(node.initializer);
+    if (ts.isShorthandPropertyAssignment(node) && isOutput(node.name)) named.add("output");
+    if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.EqualsToken && ts.isPropertyAccessExpression(node.left) && isOutput(node.left.name)) says(node.right);
+    ts.forEachChild(node, look);
+  };
+  look(source);
+  const declared = (node) => {
+    if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && named.has(node.name.text) && node.initializer) {
+      const value = unwrap(node.initializer), either = ts.isConditionalExpression(value) ? [value.whenTrue, value.whenFalse].map(unwrap) : [value];
+      if (either.some((v) => ts.isStringLiteralLike(v) && v.text === "export")) found = true;
+    }
+    ts.forEachChild(node, declared);
+  };
+  if (!found && named.size) declared(source);
+  return found;
+}
 // Whether a next.config names vibegarden in a list of external packages
 // already, wherever in the file that list is written
 function namesExternal(source) {
@@ -625,6 +662,23 @@ export function withNextStandIn(text, file) {
   const at = exported[0].getStart(source);
   return `${text.slice(0, at)}const ${name} = ${said};\n\n${text.slice(at, from)}${through(name)}${text.slice(value.end)}`;
 }
+// The line a person puts a static site's config through where init couldn't
+const NEXT_STATIC_LINE = 'export default process.env.NODE_ENV === "development" ? async (...args) => (await import("vibegarden/next/config")).withVibegarden(nextConfig)(...args) : nextConfig;';
+// A route of init's own, with the folders made for it where nothing else is
+// in them, and the types next dev made of it: Next 16's build reads those
+// too (.next/dev/types/validator.ts), and stops at a route that is gone. The
+// next dev or build makes them again
+async function removeRoute(route, dir, config = "") {
+  await rm(route, { force: true });
+  await rmdir(dirname(route)).then(() => rmdir(dirname(dirname(route)))).catch(() => {});
+  const made = resolve(dir, config.match(/\bdistDir\s*:\s*["'`]([^"'`$]+)["'`]/)?.[1] ?? ".next");
+  if (!made.startsWith(dir + sep)) return;
+  for (const types of [join(made, "types"), join(made, "dev", "types")]) {
+    await rm(join(types, "app", "vibegarden", "[[...path]]"), { recursive: true, force: true });
+    const validator = join(types, "validator.ts");
+    if ((await optionalText(validator))?.includes("app/vibegarden/[[...path]]/route")) await rm(validator, { force: true });
+  }
+}
 // The major version of Next the app has: the installed one, else its range
 function nextMajor(dir, range) {
   try {
@@ -774,17 +828,30 @@ async function setUp(argv, { say = console.log, cwd = process.cwd(), run = runQu
     const current = await optionalText(route);
     const wanted = nextRoute(ext, { preview });
     const ours = [nextRoute(ext, { agent: false }), nextRoute(ext), nextRoute(ext, { preview: true })];
-    if (current === null) writes.push({ path: route, text: wanted, said: `Wrote ${shown(route)}`, flag: "wx" });
+    const name = await configName(dir, NEXT_CONFIGS);
+    const config = join(dir, name ?? "next.config.mjs");
+    const text = name ? await readFile(config, "utf8") : null;
+    // A static site's build can't hold the route: none is written, and one
+    // an earlier init wrote goes
+    const fixed = text !== null && exportsStatic(text, name);
+    if (fixed && (current === null || current.includes("vibegarden/next"))) {
+      const mine = current !== null && isOurRoute(current);
+      if (current !== null && !mine) say(`${shown(route)} has changed since vibegarden init wrote it, so it is left as it is. next build can't export it (output: "export"): delete it. The dev server serves /vibegarden without it.`);
+      if (preview) {
+        if (mine) await removeRoute(route, dir, text);
+        say(`${shown(config)} makes a static site (output: "export"), whose build can't hold the route a builder's preview needs. ${mine ? `Removed ${shown(route)}, and changed` : "Changed"} nothing${mine ? " else" : ""}.`);
+        return { changed: mine ? [route] : [] };
+      }
+      if (mine) writes.push({ path: route, remove: text, said: `Removed ${shown(route)}: next build can't export it (output: "export"), and the dev server serves /vibegarden without it` });
+    } else if (current === null) writes.push({ path: route, text: wanted, said: `Wrote ${shown(route)}`, flag: "wx" });
     else if (current !== wanted && ours.includes(current)) writes.push({ path: route, text: wanted, said: `Updated ${shown(route)} for ${preview ? "your builder's preview" : "live actions"}` });
     else if (!current.includes("vibegarden/next")) {
       say(`${shown(route)} is already there and isn't Vibegarden's. Changed nothing.`);
       return { changed: [] };
     }
-    const name = await configName(dir, NEXT_CONFIGS);
-    const config = join(dir, name ?? "next.config.mjs");
-    const text = name ? await readFile(config, "utf8") : null;
     const legacy = nextMajor(dir, deps.next) < 15;
-    const external = text === null
+    // With no route there is nothing for Next to bundle
+    const external = fixed ? text : text === null
       ? (legacy ? 'export default { experimental: { serverComponentsExternalPackages: ["vibegarden"] } };\n' : 'export default { serverExternalPackages: ["vibegarden"] };\n')
       : withNextExternal(text, name, { legacy });
     // A builder's preview is open to others: nobody is stood in for there.
@@ -795,6 +862,7 @@ async function setUp(argv, { say = console.log, cwd = process.cwd(), run = runQu
     const next = preview ? external : withNextStandIn(external ?? text, name ?? "next.config.mjs") ?? external;
     // A config that can't be changed safely is left alone, with the one line
     // to add, and the rest goes on: the route and the bubble are written
+    if (fixed && next === text && !text.includes("vibegarden/next/config")) say([`Couldn't change ${shown(config)} safely, so it is left as it is. For /vibegarden in your dev server, put what it exports (nextConfig here) through this line:`, "", `  ${NEXT_STATIC_LINE}`].join("\n"));
     if (external === null) say([next === null || next === text ? `Couldn't change ${shown(config)} safely, so it is left as it is. Add this line to the config it exports:` : `Couldn't add vibegarden to ${shown(config)}'s external packages safely. Add this line to the config it exports:`, "", `  ${nextExternalLine(legacy)}`].join("\n"));
     if (next !== null && next !== text) writes.unshift({ path: config, text: next, said: `Set up ${shown(config)} for Vibegarden`, flag: name ? "w" : "wx" });
     // The bubble, in the root layout: one that can't be changed safely is
@@ -947,8 +1015,11 @@ async function setUp(argv, { say = console.log, cwd = process.cwd(), run = runQu
       if (!ready) continue;
       Object.assign(w, ready);
     }
-    await mkdir(join(w.path, ".."), { recursive: true });
-    await writeFile(w.path, w.text, { flag: w.flag ?? "w" });
+    if (w.remove !== undefined) await removeRoute(w.path, dir, w.remove);
+    else {
+      await mkdir(join(w.path, ".."), { recursive: true });
+      await writeFile(w.path, w.text, { flag: w.flag ?? "w" });
+    }
     if (!done.includes(w.path)) done.push(w.path);
     say(w.said);
   }
