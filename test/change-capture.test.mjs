@@ -66,6 +66,35 @@ test("a picture and a font go into the frozen page whatever their file is called
   assert.equal(parts.styles[0].f, "Brand");
 });
 
+test("a font whose rules stand in another site's stylesheet, linked or imported, is in the frozen page as well", async (t) => {
+  // As Google's: a page may use its rules and not read them
+  const fonts = createServer((req, res) => {
+    if (req.url.startsWith("/css2")) { res.writeHead(200, { "content-type": "text/css; charset=utf-8" }); return res.end("/* cyrillic */\n@font-face {\n  font-family: 'Site';\n  src: url(/s/cyrillic.woff2) format('woff2');\n  unicode-range: U+0400-04FF;\n}\n/* latin */\n@font-face {\n  font-family: 'Site';\n  font-display: swap;\n  src: url(/s/latin.woff2) format('woff2');\n}\n"); }
+    res.writeHead(200, { "content-type": "font/woff2", "access-control-allow-origin": "*" }); res.end(FONT);
+  }).listen(0, "127.0.0.1");
+  await new Promise((done) => fonts.once("listening", done));
+  const css = `http://127.0.0.1:${fonts.address().port}/css2?family=Site:wght@100..900&display=swap`;
+  const server = createServer((req, res) => {
+    const linked = req.url === "/linked";
+    res.writeHead(200, { "content-type": "text/html" });
+    res.end(`<!doctype html><html><head><title>App</title>${linked ? `<link rel="stylesheet" href="${css.replace("&", "&amp;")}">` : `<style>@import url("${css}");</style>`}<style>h1{font-family:Site,serif}</style></head><body><h1>Monthly Sales</h1></body></html>`);
+  }).listen(0, "127.0.0.1");
+  await new Promise((done) => server.once("listening", done));
+  const browser = await launchBrowser({ installs: false });
+  t.after(async () => { await browser.close(); server.close(); fonts.close(); });
+  const version = versionAt(new URL(`http://127.0.0.1:${server.address().port}/`), "/nowhere"), store = createStore(await tempFolder(t, "capture-fonts"));
+  await store.load();
+  for (const address of ["/linked", "/imported"]) {
+    const side = await capture(browser, version, { address, at: "2026-01-01T00:00:00Z", role: "guest", journeys: [] });
+    const page = await browser.newPage();
+    await page.setContent(await store.html((await store.set(address, side)).html));
+    await page.evaluate(() => document.fonts.ready);
+    assert.deepEqual(await page.evaluate(() => [...document.fonts].map((font) => [font.family.replaceAll('"', ""), font.status])), [["Site", "loaded"]], `${address}: the one it used alone`);
+    assert.equal(JSON.parse(side.parts).nofonts, undefined);
+    await page.close();
+  }
+});
+
 test("a page whose font didn't load says it was drawn without its fonts", async (t) => {
   const { html, refused, asked, parts } = await frozen(t, { fonts: false });
   assert.equal(parts.nofonts, true);
@@ -116,6 +145,26 @@ test("a side whose requests for data failed isn't kept as it stood: it is tried 
   for (const address of ["/ok", "/shut"]) assert.equal((await at(address)).reason, undefined, `${address}: answered, the app's own answer`);
 });
 
+test("a page its server is still building is waited for apart from its loading, and one that never answers says it was waited for", async (t) => {
+  // Longer to answer than a page is given to load (12 s), as Next with several to build
+  const server = createServer((req, res) => {
+    if (req.url === "/never") return;
+    if (req.url === "/broken") { res.writeHead(500, { "content-type": "text/html" }); return res.end(`<!doctype html><script type="application/json">{"err":{"message":"Module not found: Can't resolve '@/x'\\nmore"}}</script>`); }
+    setTimeout(() => { res.writeHead(200, { "content-type": "text/html" }); res.end("<!doctype html><title>App</title><h1>Orders</h1>"); }, req.url === "/built" ? 12_500 : 0);
+  }).listen(0, "127.0.0.1");
+  await new Promise((done) => server.once("listening", done));
+  const browser = await launchBrowser({ installs: false });
+  t.after(async () => { await browser.close(); server.closeAllConnections(); server.close(); });
+  const version = versionAt(new URL(`http://127.0.0.1:${server.address().port}/`), "/nowhere");
+  const at = (address, more = {}) => capture(browser, version, { address, at: "2026-01-01T00:00:00Z", role: "guest", journeys: [], ...more });
+  const notes = [], row = { phase() {}, note: (said) => notes.push(said) };
+  const [built, never, broken] = await Promise.all([at("/built"), at("/never", { answerMs: 500 }), at("/broken", { row })]);
+  assert.deepEqual([broken.reason, broken.retry], ["This version showed an error from the dev server.", true]);
+  assert.ok(notes.includes("Module not found: Can't resolve '@/x'"), "what it said, for the Dev panel");
+  assert.match(built.html ?? built.reason, /<h1[^>]*>Orders/);
+  assert.deepEqual([never.reason, never.retry, never.late], ["The browser couldn’t finish opening this page.", true, true]);
+});
+
 test("each file of the app draws the same random numbers each time, whichever ran first", async (t) => {
   // As a dev server serves the app's own file, and a build its hashed one
   const files = { "/one.js": "one", "/two-AbCd1234.js": "two" };
@@ -161,6 +210,14 @@ test("a page its server wrote is frozen once the app has begun in it, however sl
   const said = await words(t, { "/": page, "/late.js": late }, { "/late.js": 5500 });
   assert.match(said, /Welcome/);
   assert.doesNotMatch(said, /Replay tour/);
+});
+
+test("a page its server wrote is frozen with what its app asks for once it has begun, however long that takes to build", async (t) => {
+  const page = '<!doctype html><html><head><title>App</title></head><body><h1>Orders</h1><p id="bell">No news</p><script>self.$_TSR={}</script><script type="module" src="/app.js"></script></body></html>';
+  // Begun after the network went quiet; the second is asked for by the first
+  const app = 'setTimeout(async () => { document.body["__reactFiber$x"] = {}; await fetch("/api/one"); const more = await fetch("/api/two"); document.getElementById("bell").textContent = await more.text(); }, 900);';
+  const said = await words(t, { "/": page, "/app.js": app, "/api/one": "ok", "/api/two": "2 new" }, { "/api/one": 5000, "/api/two": 700 });
+  assert.match(said, /2 new/);
 });
 
 test("a window the page opens after a moment is on every side, and what a timer turns over and over isn't", async (t) => {

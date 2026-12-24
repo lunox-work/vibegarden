@@ -12,6 +12,12 @@ What changed in each release of the [`vibegarden`](https://www.npmjs.com/package
 - Before and after work on a TanStack Start app that runs on Nitro with Vite 8, where every page of an old version failed. An old version no longer writes into the running app's `node_modules/.nitro`.
 - Before and after work on a Next.js app whose address leaves out its first language (next-intl's "as-needed"), where an old version sent every page round in circles.
 - An old version whose `package-lock.json` is far out of step with its `package.json` is opened with packages installed from its `package.json`, in place of saying they couldn't be installed.
+- A page whose address is found in the code, and that a busy app was too slow to open, is tried once more, in place of being left with no address. The latest change is compared again once such a page has its address.
+- A before and after is drawn in the app's own font where that comes from Google Fonts or another site. Its text was measured in one font and drawn in another, so words ran on to a second line.
+- Before and after work on a Next.js app whose `postcss.config.js` says `export default`, where every page of an old version failed.
+- A page of an old Next.js version that its dev server is still building is waited for, in place of being given up after two short tries.
+- A before and after of a Next.js or TanStack Start page waits for the data its app asks for once it has started. A number or a list could be missing from one side and be named as a change.
+- A page of an old version whose server answers with an error says so, in place of "The browser couldn’t open this page."
 - Where none of a change's first few pages can be opened, the rest wait for a click, in place of minutes spent on each.
 - An old version of an app that uses Tabler's icons opens in a fraction of the time: each of its pages asked for thousands of icon files.
 - An old version whose `pnpm-lock.yaml` today's pnpm no longer reads is opened with packages installed from its `package.json`, in place of saying it can't be built.

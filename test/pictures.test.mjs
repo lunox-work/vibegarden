@@ -1269,19 +1269,23 @@ test("addresses guessed from the code: tried in turn, one that opens the page is
   assert.deepEqual(found.get("/blog/:slug"), ["/blog/hello-world"], "a content file in the route's folder");
 
   // /events/gone isn't there: the app's not-found page
+  // and the app is too busy for /events/42 the first time
   const calls = [], fake = fakeBrowser([]);
+  let busy = true;
   const takePictures = async (o) => {
     calls.push(o.targets.filter((x) => x.url).map((x) => `${x.url}${x.guess ? " (guess)" : ""}`));
     const gone = o.targets.filter((x) => x.url === "/events/gone");
     for (const x of gone) o.onPicture({ role: x.role, path: x.path, status: "failed", reason: "Showed the app's not-found page", url: "http://localhost/events/gone", at: new Date().toISOString() });
-    await fake({ ...o, targets: o.targets.filter((x) => x.url && !gone.includes(x)) });
+    const late = busy ? o.targets.filter((x) => x.url === "/events/42") : [];
+    for (const x of late) { busy = false; o.onPicture({ role: x.role, path: x.path, status: "failed", reason: "page.goto: Timeout 15000ms exceeded.", retry: true, at: new Date().toISOString() }); }
+    await fake({ ...o, targets: o.targets.filter((x) => x.url && !gone.includes(x) && !late.includes(x)) });
   };
   const g = createGarden({ repo, out, appUrl: await appServer(t), pictures: true, takePictures, throttleMs: 0, pictureDelayMs: 0 });
   t.after(() => g.close());
   await g.start();
-  for (let i = 0; i < 400 && calls.length < 2; i++) await new Promise((r) => setTimeout(r, 5));
+  for (let i = 0; i < 400 && calls.length < 3; i++) await new Promise((r) => setTimeout(r, 5));
   await settle(g);
-  assert.deepEqual(calls, [["/", "/blog/hello-world (guess)", "/events/gone (guess)"], ["/events/42 (guess)"]]);
+  assert.deepEqual(calls, [["/", "/blog/hello-world (guess)", "/events/gone (guess)"], ["/events/42 (guess)"], ["/events/42 (guess)"]], "one that ran out of time once more");
   const page = (path) => oldShape(g.graph).nodes.find((n) => n.type === "page" && n.path === path);
   assert.equal(page("/events/:id").status, "observed", "the guess that opened it");
   assert.equal(page("/events/:id").broken ?? null, null, "the one that didn't left nothing behind");

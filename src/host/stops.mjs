@@ -12,7 +12,7 @@ import { mkdir, readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { pickStops, stopCommit } from "../change-stops.mjs";
 import { writeWhole } from "../util.mjs";
-import { journeysAhead, journeysIn } from "../visual-history.mjs";
+import { addressed, journeysAhead, journeysIn } from "../visual-history.mjs";
 
 // What was picked, in the output folder: { version, of, base, alike, weights }
 export const STOPS_FILE = "stops.json";
@@ -98,13 +98,15 @@ export function createStops({ garden, visual, out, behaves = () => false, push: 
     // Who looks, and whether what is read of a change can be trusted: all are looked at
     // again. The list alone: those that aren't made yet, or read differently now
     const who = JSON.stringify([!!garden.historySoFar?.()?.full, !!garden.firstLeafed, !!garden.picturesOff, journeysIn(garden.graph), garden.comparedAhead?.() ?? []]);
-    const key = JSON.stringify([garden.changes?.key ?? null, who]);
+    // A page at a pattern can be compared once the browser has an address for it
+    const found = addressed(garden.graph);
+    const key = JSON.stringify([garden.changes?.key ?? null, who, found]);
     if (key !== seen) {
       const first = seen === null;
       seen = key;
       pick();
       for (const stop of stops) {
-        const print = JSON.stringify([who, stop.entry.recipe, stop.entry.pages]);
+        const print = JSON.stringify([who, stop.entry.recipe, stop.entry.pages, found.filter((path) => stop.entry.pages?.includes(path))]);
         if (!stop.ready || print !== stop.print) stop.look = true;
         stop.print = print;
       }
@@ -125,10 +127,11 @@ export function createStops({ garden, visual, out, behaves = () => false, push: 
   }
   // What the newest came to so far may be nothing because the journey that can
   // open its pages isn't in yet: still building until one shows something, or
-  // every journey is
+  // every journey is, and it has been looked at with their addresses
   const SHOWS = ["ready", "rule", "new", "gone"];
   function waits(stop) {
-    if (stop !== stops[0] || inLeaf() || (restSince && Date.now() - restSince > restMs)) return false;
+    if (stop !== stops[0] || garden.picturesOff) return false;
+    if (!stop.look && !stop.busy && (inLeaf() || (restSince && Date.now() - restSince > restMs))) return false;
     const { pages = {}, rules = {} } = visual.comparisons ?? {};
     return !rules[stop.id]?.length && !Object.values(pages[stop.id] ?? {}).some((at) => Object.values(at).some((state) => SHOWS.includes(state)));
   }
@@ -184,6 +187,8 @@ export function createStops({ garden, visual, out, behaves = () => false, push: 
       const end = () => {
         stop.busy = false;
         if (closed) return;
+        // The newest is said to be ready only now, where it shows nothing (waits)
+        push();
         if (stops.some(open)) Promise.resolve(working).then(work);
         else if (!garden.picturesOff && stops.length && stops.every((one) => one.ready && !one.busy)) visual.tidy?.();
       };

@@ -181,6 +181,8 @@ export function addressOf(graph, path, role) {
   const url = of((n) => n.evidence?.find((e) => e.kind === "browser" && e.url)?.url) ?? of((n) => n.sketch?.url);
   return url ? new URL(url).pathname : path;
 }
+// The patterns' pages an address is known for, which could be compared now
+export const addressed = (graph) => pageNodes(graph).map((n) => n.path).filter((path) => /[:*[\]]/.test(path) && addressOf(graph, path) !== path).sort();
 
 // signin(who): the sign-in saved for an account, { cookies, storage, session }, or
 // null. ways(who, path): the ways a demo login is tried in there, best first
@@ -448,12 +450,12 @@ export function createVisualHistory({ copiesAhead = () => null, history, soFar =
               // still runs
               let twice = false;
               const work = shoot().then(async (side) => {
-                if (!side.retry || stop.aborted || !browser.isConnected()) return side;
+                if (!side.retry || side.late || stop.aborted || !browser.isConnected()) return side;
                 const next = await shoot();
                 twice = side.reason === NO_DATA && next.reason === NO_DATA;
                 return next;
               })
-                .then(async ({ broke, ...side }) => {
+                .then(async ({ broke, late: _, ...side }) => {
                   if (stop.aborted) return;
                   if (broke && doubt()) side.retry = true;
                   // Opened with packages that may not be the ones it ran with: said with it
@@ -856,7 +858,9 @@ export function createVisualHistory({ copiesAhead = () => null, history, soFar =
     const cold = copied(wants[0]), starts = cold || !await warm.running(version, { free: true }).catch(() => false);
     const release = starts ? await heavy.take() : null;
     const own = new AbortController(), stop = AbortSignal.any([signal, own.signal]);
-    const timer = setTimeout(() => own.abort(), compareMs);
+    // Nobody waits for this one: twice as long as a click is given, since a
+    // version of a Next app on a busy machine is only just up by then
+    const timer = setTimeout(() => own.abort(), compareMs * 2);
     try {
       const browser = await browserOf(run);
       if (!browser) return "no browser";
@@ -890,7 +894,7 @@ export function createVisualHistory({ copiesAhead = () => null, history, soFar =
     // Not behind an install: the walk would wait for that too
     if (heavy.held) return;
     const release = await heavy.take();
-    try { await startCopy(visit.version, AbortSignal.any([signal, AbortSignal.timeout(compareMs)])); up(); } catch {} finally { release(); }
+    try { await startCopy(visit.version, AbortSignal.any([signal, AbortSignal.timeout(compareMs * 2)])); up(); } catch {} finally { release(); }
   }
   // Asked again with another list, stopped, or the journey's pictures are
   // being taken again: the walk ends before the next version

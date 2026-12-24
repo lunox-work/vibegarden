@@ -239,7 +239,7 @@ export function createGarden({
   // The languages the app's code lists (src/locale.mjs): an address with
   // one in front is the page itself
   let codeLocales = [];
-  const guessesTried = new Map();
+  const guessesTried = new Map(), guessesLate = new Set();
   // The pages a pass took since the last change to the code: while one with
   // an address is left, another pass follows (wantedPictures' taken)
   const taken = new Set();
@@ -1599,6 +1599,8 @@ export function createGarden({
           // no trace, and the next guess in a later pass
           const guessed = guessing.get(key);
           if (guessed && entry.status !== "captured") {
+            // One the app had no time for says nothing of the address: once more
+            if (entry.status === "failed" && entry.retry && !guessesLate.has(`${key} ${guessed}`)) { guessesLate.add(`${key} ${guessed}`); log(`guess ${guessed} for ${entry.role} ${entry.path} didn't load: once more`); return; }
             if (!guessesTried.has(key)) guessesTried.set(key, new Set());
             guessesTried.get(key).add(guessed);
             log(`guess ${guessed} for ${entry.role} ${entry.path} didn't open it`);
@@ -2055,6 +2057,7 @@ export function createGarden({
     pictures = new Map();
     addresses = new Map();
     guessesTried.clear();
+    guessesLate.clear();
     openedOnce.clear();
     stale.clear();
     // The sign-ins may have gone with it

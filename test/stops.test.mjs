@@ -100,8 +100,42 @@ test("the newest that shows nothing yet still says it is being built, until ever
   assert.deepEqual([log.filter((l) => l === "look c9").length, states().c9], [1, "building"], "looked at, and the journey that can open its page may still come");
   const before = said.length;
   rest();
-  assert.equal(states().c9, "ready");
+  assert.ok(await until(() => states().c9 === "ready"), "once it was looked at with all of them");
   assert.ok(said.length > before, "and the viewer is told");
+});
+
+test("the newest is looked at again once the browser has an address for a page of it, and not for another's", async (t) => {
+  const changes = [change(9, { pages: ["/:locale/profile"] }), ...nine.slice(1)];
+  const { stops, garden, log, finish } = build(await tempFolder(t, "stops-address", {}), { changes, shows: "none" });
+  t.after(() => stops.close());
+  const page = (path, url) => ({ type: "page", path, views: { guest: { type: "page", role: "guest", path, evidence: url ? [{ kind: "browser", url: `http://localhost:3000${url}` }] : [] } } });
+  const looks = () => log.filter((l) => l === "look c9").length;
+  const see = (...nodes) => { garden.graph = { ...garden.graph, nodes }; stops.due(); };
+  finish("look c9");
+  see(page("/:locale/profile"), page("/:locale/blank"));
+  assert.ok(await until(() => looks() === 1 && !stops.building));
+  see(page("/:locale/profile"), page("/:locale/blank", "/en/blank"));
+  await tick();
+  assert.equal(looks(), 1, "not a page of this change");
+  see(page("/:locale/profile", "/en/profile"), page("/:locale/blank", "/en/blank"));
+  assert.ok(await until(() => looks() === 2), "its page can be opened now");
+});
+
+test("the newest that shows nothing yet is still being built while it is looked at again, though every picture is in", async (t) => {
+  const changes = [change(9, { pages: ["/:locale/profile"] })];
+  const { stops, garden, log, finish, states, rest } = build(await tempFolder(t, "stops-again", {}), { changes, shows: "none" });
+  t.after(() => stops.close());
+  const looks = () => log.filter((l) => l === "look c9").length;
+  stops.due();
+  assert.ok(await until(() => looks() === 1));
+  finish("look c9");
+  rest();
+  assert.ok(await until(() => states().c9 === "ready" && !stops.building));
+  const visual = looks();
+  garden.graph = { ...garden.graph, nodes: [{ type: "page", path: "/:locale/profile", views: { guest: { type: "page", role: "guest", path: "/:locale/profile", evidence: [{ kind: "browser", url: "http://localhost:3000/en/profile" }] } } }] };
+  stops.due();
+  assert.equal(states().c9, "building", "its page has an address now");
+  assert.ok(await until(() => looks() === visual + 1 && states().c9 === "ready"), "and is ready once it was looked at");
 });
 
 test("one a person clicks goes next, before the one under way, which goes on after it", async (t) => {

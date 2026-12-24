@@ -33,6 +33,11 @@ export const waits = { still: 300, idle: null, bars: false };
 export const viewport = { width: 1280, height: 800 };
 // A page is compared and shown from its top to its end, or to here
 const TALLEST = 12000;
+// How long a page may take to answer, and then to load. Next builds one when it
+// is first asked for, several at once one after another
+const ANSWER_MS = 40_000, LOAD_MS = 12_000;
+// And what the app then asks that server for, which is built the same way
+const DATA_MS = 12_000;
 const csp = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; media-src data:; form-action 'none'; base-uri 'none'";
 
 // A side whose requests for data failed (an error from its server, or no
@@ -44,6 +49,7 @@ export const NOT_BEGUN = "This version’s page didn’t finish starting, so it 
 export const NO_DATA = "This version couldn’t load this page’s data, so it isn’t compared as it stood.";
 // Why a side didn't open. signin: signing in may open it; retry: it may open
 // on another try; broke: its dev server said it couldn't build something
+const BROKE = "This version showed an error from the dev server.";
 const stop = (reason, why = {}) => Object.assign(new Error(reason), { why });
 // A file of the packages, from the folder they happen to stand in
 const PACKAGES = /(https?:\/\/[^\s"'()<>/]+)\/@fs\/[^\s"'()<>]*?\/node_modules\//g;
@@ -225,10 +231,12 @@ function copyOf(partsOf) {
         if (rule.type === CSSRule.FONT_FACE_RULE) rules.push(rule.cssText.replace(/url\(["']?([^"'()]+)["']?\)/g, (_, url) => `url("${new URL(url, sheet.href ?? document.baseURI).href}")`));
         if (rule.styleSheet) fonts(rule.styleSheet);
       }
-    } catch {}
+    } catch { if (sheet.href) shut.push(sheet.href); }
   }
+  // Another site's, which a page may not read (Google's fonts): its address
+  const shut = [];
   for (const sheet of document.styleSheets) fonts(sheet);
-  return { html: root.outerHTML, rules: rules.join("\n"), parts };
+  return { html: root.outerHTML, rules: rules.join("\n"), parts, shut };
 }
 
 // as: how the page is opened ("demo", "visitor", "signin"; null for a
@@ -236,14 +244,19 @@ function copyOf(partsOf) {
 // inside: reached from the app's start, as a click would. no: how the app
 // would say the page isn't this user's (refusalsTo). frozen(): called just
 // before what it shows is copied
-async function freeze(page, address, at, { as = null, dir = null, away = () => null, inside = false, no = null, row = NO_ROW, frozen = () => {} } = {}) {
+async function freeze(page, address, at, { as = null, dir = null, away = () => null, inside = false, no = null, row = NO_ROW, answerMs = ANSWER_MS, asking = () => false, frozen = () => {} } = {}) {
   const assets = new Map(), kept = new Map(), receiving = [], asked = new Set(), fontsAsked = new Set(), own = new URL(address).origin;
   page.on("request", (request) => {
     if (request.url().startsWith(`${own}/`)) asked.add(request.url().split("?")[0]);
     if (request.resourceType() === "font") fontsAsked.add(sameFile(request.url()));
   });
+  const sheets = new Map();
   page.on("response", (response) => {
     const type = response.headers()["content-type"]?.split(";")[0];
+    if (type === "text/css" && !response.url().startsWith(`${own}/`) && sheets.size < 50) {
+      const text = response.text().catch(() => "");
+      for (let from = response.request(); from; from = from.redirectedFrom()) sheets.set(from.url(), text);
+    }
     if (!/^(image\/|font\/|application\/(?:font|x-font))/.test(type ?? "") || receiving.length >= 1000) return;
     // Under the address the page names it by, where the app sent that on
     const named = [response.url()];
@@ -333,19 +346,42 @@ async function freeze(page, address, at, { as = null, dir = null, away = () => n
   }, Number.isFinite(Date.parse(at)) ? Date.parse(at) : Date.parse("2020-01-01T12:00:00Z"));
   row.phase("opening", "app");
   const target = new URL(address), within = inside && target.pathname !== "/";
-  const response = await page.goto(within ? target.origin : address, { waitUntil: "load", timeout: 12000 });
+  const response = await page.goto(within ? target.origin : address, { waitUntil: "commit", timeout: answerMs }).catch((error) => {
+    // Waited for as long as it is worth: not at once again
+    if (error?.name === "TimeoutError") throw stop("The browser couldn’t finish opening this page.", { retry: true, late: true });
+    throw error;
+  });
+  await page.waitForLoadState("load", { timeout: LOAD_MS });
   row.note(`${asked.size} of its own files`);
   if ([401, 403].includes(response?.status())) throw stop(`This version answered HTTP ${response.status()}.`, { signin: true });
+  // Its own server broke on it (Next says so with a 500): a commit that never
+  // ran, or something that may pass
+  if (response?.status() >= 500) {
+    const said = (await response.text().catch(() => "")).match(/"message":"((?:[^"\\]|\\.)*)"/)?.[1].split("\\n")[0];
+    if (said) row.note(said.slice(0, 200));
+    throw stop(BROKE, { retry: true });
+  }
   if (!response?.ok()) throw stop("The browser couldn’t open this page.", { retry: true });
   // A sign-in check in the app's code may send the browser on after it loads
   row.phase("network going quiet", "wait");
   await quiet(4000).catch(() => row.note("still loading after 4 s"));
-  if (WRITTEN.test(await response.text().catch(() => ""))) {
+  const written = WRITTEN.test(await response.text().catch(() => ""));
+  if (written) {
     row.phase("the app starting in the page", "app");
     if (!await begun(page)) throw stop(NOT_BEGUN, { retry: true });
   }
   row.phase("page standing still", "wait");
   await settled(page, !pending);
+  // A page its server wrote was quiet before its app began, and asks for its
+  // data only then
+  if (written && asking()) {
+    row.phase("its data", "app");
+    for (const end = Date.now() + DATA_MS; asking() && Date.now() < end;) {
+      while (asking() && Date.now() < end) await new Promise((done) => setTimeout(done, 25));
+      // One answer may lead to the next request
+      await settled(page, !pending);
+    }
+  }
   if (within && new URL(page.url()).pathname !== target.pathname) {
     const words = () => page.evaluate(() => document.body?.innerText ?? ""), start = await words();
     await moveInside(page, target.pathname + target.search);
@@ -401,7 +437,7 @@ async function freeze(page, address, at, { as = null, dir = null, away = () => n
     // What it says is wrong, for the work log: a file it couldn't build or find
     const said = await page.evaluate(() => { const at = (part) => document.querySelector("vite-error-overlay")?.shadowRoot?.querySelector(part)?.textContent.trim().split("\n")[0] ?? ""; return [at(".message"), at(".file")].filter(Boolean).join(" · ").slice(0, 300); }).catch(() => "");
     if (said) row.note(said);
-    throw stop("This version showed an error from the dev server.", { broke: true });
+    throw stop(BROKE, { broke: true });
   }
   // It may have needed someone signed in to draw anything
   if (shown === "blank") throw stop("This version showed a blank page.", { signin: as === "demo" || as === "visitor" });
@@ -448,7 +484,8 @@ async function freeze(page, address, at, { as = null, dir = null, away = () => n
   // would; a picture has no address. A font the page had asked for and that
   // isn't in the copy is one it is drawn without
   let fontless = unloaded;
-  const rules = drawn.rules.replace(/^@font-face[^\n]*$/gm, (rule) => {
+  const elsewhere = (await Promise.all(drawn.shut.map(async (href) => fontRules(await sheets.get(href) ?? "", href)))).flat();
+  const rules = [drawn.rules, ...elsewhere].join("\n").replace(/^@font-face[^\n]*$/gm, (rule) => {
     const from = [...rule.matchAll(/url\("((?:[^"\\\n]|\\.)*)"\)/g)].map(([, url]) => url.replace(/\\(.)/g, "$1")).filter((url) => /^https?:/.test(url));
     if (!from.length || from.some(found)) return rule;
     if (from.some((url) => fontsAsked.has(sameFile(url)))) fontless = true;
@@ -463,6 +500,11 @@ async function freeze(page, address, at, { as = null, dir = null, away = () => n
   const parts = replaced(JSON.stringify({ ...drawn.parts, ...(fontless ? { nofonts: true } : {}) }));
   return { html, parts, assets: kept, asked: [...asked], height: Math.max(viewport.height, Math.min(tall, TALLEST)), ...(inner || tall > TALLEST ? { cut: true } : {}) };
 }
+
+// The font rules of a stylesheet, one to a line, as the page's own are read:
+// each address whole and in quotes
+export const fontRules = (css, href) => (css.replace(/\/\*[\s\S]*?\*\//g, "").match(/@font-face\s*\{[^}]*\}/gi) ?? []).map((rule) => rule.replace(/\s+/g, " ").replace(/^@font-face/i, "@font-face")
+  .replace(/url\(\s*(?:"([^"]*)"|'([^']*)'|([^"'()\s]+))\s*\)/g, (all, a, b, c) => { try { return `url("${new URL(a ?? b ?? c, href).href}")`; } catch { return all; } }));
 
 // A saved sign-in put in place for the version's own port. The browser still
 // drops everything but reads, so the session is never renewed here. session:
@@ -500,7 +542,7 @@ export function versionAt(url, dir, framework = null, furnished = null) {
 // ones let through that aren't a GET. outside(): what it asks of other sites
 // (change-outside.mjs). ahead: more pages are on their way, so a tab is
 // opened for one of them now (ready-tab.mjs)
-export async function capture(browser, { url, dir, demo }, { address, at, role, journeys, held = null, way = null, apart = false, reads = [], outside = async () => false, ahead = false, row = NO_ROW }) {
+export async function capture(browser, { url, dir, demo }, { address, at, role, journeys, held = null, way = null, apart = false, reads = [], outside = async () => false, ahead = false, answerMs = ANSWER_MS, row = NO_ROW }) {
   const made = role === "guest" || held || !way ? null : await demo(), how = made && wayNamed(way);
   // How a signed-in user's page is opened: "demo", "visitor" or "signin"
   const as = role === "guest" ? null : held ? "signin" : how ? "demo" : "visitor";
@@ -533,7 +575,7 @@ export async function capture(browser, { url, dir, demo }, { address, at, role, 
       if (!await outside(route)) return route.fallback();
     });
     if (how) answering = await openDemo(context, made, role, how, { baseUrl: url.href, journeys, apart, onSample: () => { opened.samples = true; } });
-    const side = await freeze(tab, new URL(address, url).href, at, { as, dir, away: () => left, row, frozen: () => { if (unanswered.size) partial = true; }, ...(how ? { inside: !!how.inside, no: refusalsTo(role, journeys, made) } : {}) });
+    const side = await freeze(tab, new URL(address, url).href, at, { as, dir, away: () => left, row, answerMs, asking: () => [...unanswered].some((request) => new URL(request.url()).origin === url.origin), frozen: () => { if (unanswered.size) partial = true; }, ...(how ? { inside: !!how.inside, no: refusalsTo(role, journeys, made) } : {}) });
     if (failed) return { ...opened, reason: NO_DATA, retry: true };
     return { ...side, ...(partial ? { partial } : {}), ...opened };
   } catch (error) {
@@ -543,10 +585,10 @@ export async function capture(browser, { url, dir, demo }, { address, at, role, 
 // Why a page, or a whole version, didn't open
 export function whyNot(error) {
   const text = String(error?.message ?? error), browserFailed = /^(?:page|browser|browserContext|locator)\./.test(text) || /has been closed/.test(text);
-  const { signin = false, broke = false, retry = browserFailed || /took too long|stopped before/.test(text), detail = "" } = error?.why ?? {};
+  const { signin = false, broke = false, late = false, retry = browserFailed || /took too long|stopped before/.test(text), detail = "" } = error?.why ?? {};
   // detail: what the installer itself said last (change-packages.mjs), after the sentence
   const said = typeof detail === "string" && detail.trim() ? ` It said: “${detail.trim().replaceAll("“", "\"").replaceAll("”", "\"")}”` : "";
-  return { reason: browserFailed ? "The browser couldn’t finish opening this page." : `${text.split("\n")[0]}${said}`, ...(signin ? { signin: true } : retry ? { retry: true } : {}), ...(broke ? { broke } : {}) };
+  return { reason: browserFailed ? "The browser couldn’t finish opening this page." : `${text.split("\n")[0]}${said}`, ...(signin ? { signin: true } : retry ? { retry: true } : {}), ...(broke ? { broke } : {}), ...(late ? { late } : {}) };
 }
 
 // Whether two frozen pages are drawn alike whatever else they say. A frozen
