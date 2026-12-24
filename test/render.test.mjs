@@ -14,6 +14,9 @@ import { launchBrowser as launch } from "../src/browser.mjs";
 import { renderHtml } from "../src/render.mjs";
 import { sampleGraph, withBackendChanges, withChanges, withNursery } from "./fixtures/sample-graph.mjs";
 
+// The ordinary tree whatever the date: Christmas has its own tests (festive.test.mjs)
+process.env.VIBEGARDEN_CHRISTMAS ??= "0";
+
 // ---------- Helpers -----------------------------------------------------------------------------
 const pagesOf = (graph, role) => graph.nodes.filter((n) => n.type === "page" && (!role || n.role === role));
 const pageCount = (graph) => new Set(pagesOf(graph).map((n) => n.path)).size;
@@ -1585,7 +1588,8 @@ test("the app tag sits flush on the trunk and leaves the exposed route vein clic
     const icon = tag.locator("#appTagIcon");
     const animations = () => glint.evaluate((el) => Array.from(el.children, (spark) => getComputedStyle(spark).animationName));
     await glint.waitFor({ state: "visible" });
-    await icon.waitFor({ state: "visible" });
+    // At the whole tree's view the glints alone mark the tag: the favicon shows once zoomed in
+    await icon.waitFor({ state: "hidden" });
     assert.deepEqual(await animations(), ["none", "none", "none"], "only the still point shows with reduced motion");
     await page.emulateMedia({ reducedMotion: "no-preference" });
     assert.deepEqual(await animations(), ["app-tag-shine", "app-tag-shine", "app-tag-shine"]);
@@ -1633,7 +1637,7 @@ test("the app tag sits flush on the trunk and leaves the exposed route vein clic
     }
     await page.mouse.wheel(0, width === 1440 ? 1200 : 700);
     await glint.waitFor({ state: "visible" });
-    assert.equal(await icon.isVisible(), true, "zooming back out keeps the carving, under the glimmer");
+    assert.equal(await icon.isVisible(), false, "zooming back out hides the favicon again: the glimmer alone marks the tag");
     if (width === 390) await tag.tap();
     else await tag.click();
     await card.waitFor({ state: "visible" });
@@ -2090,7 +2094,7 @@ test("a journey that needs a sign-in is taped: one Sign in for its whole tree, i
   const panned = await page.evaluate(() => ({ ...vibegardenTest.cam }));
   assert.ok(Math.abs(panned.x - held.cam.x) > 20 && panned.k === held.cam.k, `the drag moves the tree, from ${JSON.stringify(held.cam)} to ${JSON.stringify(panned)}`);
   assert.equal(await page.evaluate(() => vibegardenTest.role), "member");
-  const node = await page.evaluate(() => { const n = vibegardenTest.model.branches.find((b) => b.page.path === "/pricing"), p = vibegardenTest.toScreen(n.segment.to.x, n.segment.to.y), s = document.getElementById("stage").getBoundingClientRect(); return { x: s.left + p.x, y: s.top + p.y, found: !!vibegardenTest.nodeAt(p.x, p.y, null) }; });
+  const node = await page.evaluate(() => { const n = vibegardenTest.model.branches.find((b) => b.page.path === "/pricing"), p = vibegardenTest.nodeOnScreen(n), s = document.getElementById("stage").getBoundingClientRect(); return { x: s.left + p.x, y: s.top + p.y, found: !!vibegardenTest.nodeAt(p.x, p.y, null) }; });
   assert.ok(node.found, "the node is there");
   await page.mouse.move(node.x, node.y, { steps: 3 });
   await page.waitForTimeout(120);

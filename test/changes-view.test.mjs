@@ -460,7 +460,7 @@ test("the five are the list: a new change takes the last place and moves nothing
   await page.setContent(renderHtml(sampleGraph(), { testHooks: true, live: { changes: said("k0", list, { stops: building(0) }), visual: { url: VISUAL_URL, token: "tok", comparisons: compared(0) } } }));
   await grown(page);
   await opened(page);
-  const marks = () => page.locator("#changesList .stop-on").evaluateAll((all) => all.map((m) => `${m.firstChild.textContent} ${m.lastChild.textContent.replace(/ · [^·]*$/, "")}`));
+  const marks = () => page.locator("#changesList .stop-on").evaluateAll((all) => all.map((m) => `${m.dataset.n} ${m.lastChild.textContent.replace(/ · [^·]*$/, "")}`));
   const chips = () => page.locator("#changesList .change").evaluateAll((all) => all.map((li) => li.querySelectorAll("button.change-chip").length));
   // All five from the first word, in their words, their pages on their way
   assert.deepEqual(await ids(page), list.map((c) => c.id).reverse());
@@ -554,7 +554,7 @@ test("fewer than five are fewer rows, numbered from the latest, the oldest still
   await page.setContent(renderHtml(sampleGraph(), { testHooks: true, live: { changes: said("k0", list.slice(0, 1), { stops: five(list.slice(0, 1)), reading: true }) } }));
   await grown(page);
   await opened(page);
-  const marks = () => page.locator("#changesList .stop-on").evaluateAll((all) => all.map((m) => `${m.firstChild.textContent} ${m.lastChild.textContent.split(" · ")[0]}`));
+  const marks = () => page.locator("#changesList .stop-on").evaluateAll((all) => all.map((m) => `${m.dataset.n} ${m.lastChild.textContent.split(" · ")[0]}`));
   assert.deepEqual(await marks(), ["1 Live"], "one alone is the latest, not the first");
   assert.equal(await page.locator("#changesReading").innerText(), "Reading the app’s history…");
   await feed(page, said("k1", list, { stops: five(list) }));
@@ -578,8 +578,10 @@ test("a saved garden lists its five, with the whole history kept for its pages' 
   await grown(page);
   await opened(page);
   assert.deepEqual(await ids(page), [...stops].reverse());
-  assert.match(await page.locator("#changesList .stop-on").last().innerText(), /^1\s+Latest · /, "nothing runs behind a saved file");
-  assert.match(await page.locator("#changesList .stop-on").first().innerText(), /^5\s+First · /);
+  // Each row's number is kept on it and never shown
+  const said = (row) => row.evaluate((m) => `${m.dataset.n} ${m.innerText}`);
+  assert.match(await said(page.locator("#changesList .stop-on").last()), /^1 Latest · /, "nothing runs behind a saved file");
+  assert.match(await said(page.locator("#changesList .stop-on").first()), /^5 First · /);
   assert.equal(await page.locator("#timeSlider").isVisible(), false);
   // A click opens the card, and again folds it
   const head = page.locator("#changesList .change-head").first();

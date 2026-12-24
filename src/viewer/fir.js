@@ -1,7 +1,8 @@
 // ---------- Fir: the tree's shape at Christmas ---------------------------------------------------
 // While Christmas is on (festive.js) the same pages stand on a fir: a pole
-// straight up from Home, boughs leaving it to either side in tiers that
-// droop and narrow to a point, and needles for leaves. What the tree says is
+// straight up from Home, boughs climbing from it to either side as a pine's
+// do, their ends turned up, in tiers that narrow to a point, skirts of
+// needles hanging between them, and needles for leaves. What the tree says is
 // unchanged: every page is solid wood with its node, name and line; one with
 // a picture is in needles, a pending one is a bare bough. model.js grows the
 // wood from the places given here; leaves.js draws the needles as it draws
@@ -10,8 +11,10 @@
 // How much of the pole one page at the end of a bough takes, the point above
 // them all, and how wide the foot is, as a share of the height
 const FIR_STEP = 36, FIR_POINT = 84, FIR_WIDE = 0.44;
-// How far a bough comes down from the pole on its way out
-const FIR_DROOP = 0.26;
+// How far a bough climbs from the pole on its way out
+const FIR_RISE = 0.3;
+// The height a bough leaves the pole at, for a page at p
+const firLeaves = (p) => p.y - FIR_RISE * Math.abs(p.x);
 // Half the fir's width at height y
 const firHalf = (f, y) => f.wide * clamp(1 - (y - f.foot) / (f.apex - f.foot), 0, 1) ** 0.88;
 
@@ -53,7 +56,7 @@ function layFir(R, onTree) {
     k.depth = from.depth + 1; k.theta = mid; k.up = (from.up ?? 0) + 1;
     k.reach = kids.length ? Math.max(0.28 + 0.6 * (k.up / (k.up + k.down)), (from.side ? from.reach : 0) + 0.06) : Math.max(0.86 + r * 0.14, (from.side ? from.reach : 0) + 0.08);
     const y = heightOf(mid), out = Math.max(firHalf(f, y) * k.reach, (from.side ? Math.abs(from.pos.x) : 0) + 24);
-    k.pos = { x: k.side * out, y: Math.max(y - out * 0.1, R.pos.y + 8) };
+    k.pos = { x: k.side * out, y: Math.max(y, R.pos.y + 8) };
     let at = k.band[0];
     for (const c of kids.sort((a, b) => a.page.path.localeCompare(b.page.path))) { c.side = k.side; c.band = [at, (at += c.span)]; place(c, k); }
   };
@@ -63,7 +66,9 @@ function layFir(R, onTree) {
     if (n !== R) { n.pos = { x: 0, y: Math.max(heightOf(n.unit), last + 14) }; last = n.pos.y; }
     const own = boughs.filter((k) => k.on === n);
     for (const k of own) place(k, n);
-    for (const k of own.sort((a, b) => a.pos.y + FIR_DROOP * Math.abs(a.pos.x) - b.pos.y - FIR_DROOP * Math.abs(b.pos.x))) last = k.attach = Math.max(k.pos.y + FIR_DROOP * Math.abs(k.pos.x), last + 6);
+    let high = last;
+    for (const k of own.sort((a, b) => firLeaves(a.pos) - firLeaves(b.pos))) { last = k.attach = Math.max(firLeaves(k.pos), last + 6); high = Math.max(high, k.pos.y - 10); }
+    last = Math.max(last, high);
   }
   f.apex = Math.max(f.apex, last + 40);
   return f;

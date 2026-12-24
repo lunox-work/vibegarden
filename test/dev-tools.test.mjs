@@ -328,7 +328,7 @@ test("a reset during a picture pass empties the list of changes, and its rows co
   // The app's two commits, though the pass is held and no comparison has been
   // made: in their words, the latest at the foot, until they are looked at
   const row = "#changesList > li[data-id]", rows = () => page.locator(row).count();
-  const ids = () => page.locator(row).evaluateAll((all) => all.map((li) => li.querySelector(".stop-n")?.textContent));
+  const ids = () => page.locator(row).evaluateAll((all) => all.map((li) => li.querySelector(".stop-on")?.dataset.n));
   await page.waitForFunction(() => document.querySelectorAll("#changesList > li[data-id]").length === 2, null, { timeout: 15000 });
   assert.deepEqual(await ids(), ["2", "1"]);
   for (let i = 0; i < 200 && !pass; i++) await new Promise((r) => setTimeout(r, 10));

@@ -226,12 +226,14 @@ function dayMark(li) {
   said.title = new Date(li.dataset.when).toLocaleDateString(undefined, { dateStyle: "long" });
   return [said];
 }
-// A stop's own: its number, which it is, its day, and where it stands. It is
+// A stop's own: which it is, its day, and where it stands (its number is
+// kept on it, never shown). It is
 // built, on screen or can't be: said here again whenever that changes, the row as it is
 const STOP_WORDS = { live: "Live", latest: "Latest", first: "First", building: "Building", viewing: "Viewing" };
 function stopMark(c) {
   const mark = el("span", "change-on stop-on");
-  mark.append(el("span", "stop-n", String(stopOf(c).n)), el("span", "stop-say"));
+  mark.dataset.n = String(stopOf(c).n);
+  mark.append(el("span", "stop-say"));
   return [mark];
 }
 function markStops(loading = null) {
@@ -530,15 +532,21 @@ function pageChip(c, path) {
   chip.onpointerleave = () => lightChangedPage(null);
   return chip;
 }
-function pageChips(c, open) {
+// A change's pages in the order its buttons stand in, the same wherever they
+// are shown and whichever page is open, so a button keeps its place
+function chipOrder(c) {
   // Those that are only named, then those on their way, after those that open
   const named = (path) => ({ open: 0, coming: 2 })[changedPageState(c, path)] ?? 1;
   // Where the pages only say what they all do, one of them stands for it
-  const own = new Set(ownPages(c)), first = (path) => Number(!own.has(path)), box = el("div", "change-chips");
-  // Beside an open page, that page's button first
-  const here = changesPage(), there = (path) => Number(path !== here);
-  const paths = shownPages(c).sort((a, b) => there(a) - there(b) || named(a) - named(b) || first(a) - first(b)), most = Math.min(CHIPS, Math.max(1, own.size));
-  const shown = open || paths.length <= (own.size === paths.length ? CHIPS + 1 : 1) ? paths : paths.slice(0, most);
+  const own = new Set(ownPages(c)), first = (path) => Number(!own.has(path));
+  return shownPages(c).sort((a, b) => named(a) - named(b) || first(a) - first(b));
+}
+function pageChips(c, open) {
+  const own = new Set(ownPages(c)), box = el("div", "change-chips");
+  const here = changesPage(), paths = chipOrder(c), most = Math.min(CHIPS, Math.max(1, own.size));
+  const few = open || paths.length <= (own.size === paths.length ? CHIPS + 1 : 1) ? paths : paths.slice(0, most);
+  // Beside an open page, that page's button is among the few: in the last place when it stands further on
+  const shown = few.length < paths.length && paths.includes(here) && !few.includes(here) ? [...few.slice(0, -1), here] : few;
   for (const path of shown) box.append(pageChip(c, path));
   if (shown.length < paths.length) {
     const more = el("button", "change-chip change-more", `${paths.length - shown.length} more ${paths.length - shown.length === 1 ? "page" : "pages"}`);

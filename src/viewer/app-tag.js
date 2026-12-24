@@ -181,8 +181,8 @@ function positionAppTag(drawn, now) {
   // The trunk where the patch ends, its thinnest there. The patch never covers more than this
   // much of it, however young the tree, so bark shows on both sides
   const trunk = 2 * radAt(stem, Math.min(1, t + carvingWidth / cam.k / stem.len)) * cam.k, most = Math.min(trunk * 0.8, stem.len * 0.42 * cam.k);
-  // At the fitted zoom or when the icon would be too small, the glint: with an icon the carving
-  // stays under it, as big as reads where the trunk has room.
+  // At the fitted zoom or when the icon would be too small, the glint alone: the favicon shows
+  // once the tree is zoomed in. A past day's cut stays under the glint, as big as reads.
   const glint = carvingWidth < 19 || cam.k <= fitView().k * 1.05;
   const hitWidth = glint ? 0 : carvingWidth, ago = timeView?.ago;
   const halfW = Math.max(24, hitWidth) / 2, halfH = Math.max(28, hitWidth * 1.56) / 2;

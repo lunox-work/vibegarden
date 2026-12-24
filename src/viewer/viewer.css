@@ -5,6 +5,8 @@ body{margin:0;background:var(--paper);color:var(--ink);font-family:var(--sans);-
 button,input,select{font:inherit;color:inherit}
 button{cursor:pointer}
 button:focus-visible,input:focus-visible,select:focus-visible,summary:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+/* The ring is for the keyboard: none on a button the pointer pressed, or one given the focus after a press (shell.js) */
+:root[data-pointer] :is(button,summary,[role=button],[role=switch],[tabindex]):focus-visible,:root[data-pointer] .app-tag:focus-visible :is(.app-tag-carving,.app-tag-glint){outline:0}
 .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 .app{position:fixed;inset:0;overflow:hidden;--footer-h:0px;--replay-left:calc(var(--side) + 32px);--replay-right:16px;--top-gap:16px}
 .eyebrow{font-size:12px;font-weight:500;color:var(--muted)}
@@ -135,14 +137,14 @@ select,input{border:1px solid var(--line);background:var(--field);padding:7px 10
 .app-tag-glint > span:first-of-type{width:7px;height:9px;translate:-5px 4px}
 .app-tag-glint > span:nth-of-type(2){animation-delay:-2.4s}
 .app-tag-glint > span:last-of-type{width:6px;height:8px;translate:6px -5px;animation-delay:-4.8s}
-/* With something on it, a favicon or how far back, the carving stays at the fitted zoom too, and the
+/* With how far back on it, the carving stays at the fitted zoom too, and the
    glints move out round it */
-.app-tag[data-glint]:is(:has(#appTagIcon:not([hidden])),[data-ago]) .app-tag-carving{visibility:visible;opacity:1;scale:1}
-.app-tag:is(:has(#appTagIcon:not([hidden])),[data-ago]) .app-tag-glint{background:none}
-.app-tag:is(:has(#appTagIcon:not([hidden])),[data-ago]) .app-tag-glint > span{max-width:calc(var(--tag-width) * .46);max-height:calc(var(--tag-width) * .6)}
-.app-tag:is(:has(#appTagIcon:not([hidden])),[data-ago]) .app-tag-glint > span:first-of-type{translate:calc(var(--tag-width) * -.48) calc(var(--tag-width) * .36)}
-.app-tag:is(:has(#appTagIcon:not([hidden])),[data-ago]) .app-tag-glint > span:nth-of-type(2){translate:calc(var(--tag-width) * .48) calc(var(--tag-width) * .12)}
-.app-tag:is(:has(#appTagIcon:not([hidden])),[data-ago]) .app-tag-glint > span:last-of-type{translate:calc(var(--tag-width) * .4) calc(var(--tag-width) * -.52)}
+.app-tag[data-glint][data-ago] .app-tag-carving{visibility:visible;opacity:1;scale:1}
+.app-tag[data-ago] .app-tag-glint{background:none}
+.app-tag[data-ago] .app-tag-glint > span{max-width:calc(var(--tag-width) * .46);max-height:calc(var(--tag-width) * .6)}
+.app-tag[data-ago] .app-tag-glint > span:first-of-type{translate:calc(var(--tag-width) * -.48) calc(var(--tag-width) * .36)}
+.app-tag[data-ago] .app-tag-glint > span:nth-of-type(2){translate:calc(var(--tag-width) * .48) calc(var(--tag-width) * .12)}
+.app-tag[data-ago] .app-tag-glint > span:last-of-type{translate:calc(var(--tag-width) * .4) calc(var(--tag-width) * -.52)}
 /* A past day: how far back, cut into the wood where the favicon was, in a patch shaved down to the
    pale wood, its grain running up the trunk. The cuts are the wood's own brown, darker in the shade */
 .app-tag-cut{display:none;width:80%;translate:0 4%;overflow:visible;rotate:calc(0rad - var(--tag-tilt));stroke-linejoin:round}
@@ -691,7 +693,7 @@ kbd{font:10px ui-monospace,Menlo,monospace;border:1px solid var(--line);border-b
 /* A label steps back and forward with a search as the wood does, eased */
 .pt{position:absolute;z-index:1;left:0;top:0;width:30px;height:30px;margin:-15px 0 0 -15px;border:0;padding:0;background:transparent;pointer-events:none;border-radius:50%;transition:opacity .2s ease}
 @media(prefers-reduced-motion:reduce){.pt{transition:none}}
-.pt .tag{position:absolute;left:calc(50% + 10px);top:50%;transform:translateY(-50%);white-space:nowrap;font-family:var(--sans);font-size:13px;line-height:1;color:var(--ink);padding:4px 5px;border-radius:4px;background:transparent;-webkit-text-stroke:3.5px var(--paper-2);paint-order:stroke fill;text-shadow:0 0 6px var(--paper-2),0 0 12px var(--paper-2);opacity:1;transition:opacity .22s ease,transform .18s var(--ease-out),background-color .25s ease,color .25s ease;pointer-events:none}
+.pt .tag{position:absolute;left:calc(50% + var(--label-off,10px));top:50%;transform:translateY(-50%);white-space:nowrap;font-family:var(--sans);font-size:13px;line-height:1;color:var(--ink);padding:4px 5px;border-radius:4px;background:transparent;-webkit-text-stroke:3.5px var(--paper-2);paint-order:stroke fill;text-shadow:0 0 6px var(--paper-2),0 0 12px var(--paper-2);opacity:1;transition:opacity .22s ease,transform .18s var(--ease-out),background-color .25s ease,color .25s ease;pointer-events:none}
 /* A pending page is a bare branch, its label a little muted */
 .pt:is(.source-only,.blocked) .tag{color:color-mix(in srgb,var(--ink) 62%,var(--muted))}
 /* Page status and address show only on hover, focus or selection, on a
@@ -704,7 +706,7 @@ kbd{font:10px ui-monospace,Menlo,monospace;border:1px solid var(--line);border-b
 .pt .tag small{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:9.5px}
 .pt.selected .tag .more,.pt.hot .tag .more,.pt:focus-visible .tag .more{opacity:1;transform:none}
 .pt.selected .tag .more{left:8px}.pt.selected.left .tag .more{left:auto;right:8px}
-.pt.left .tag{left:auto;right:calc(50% + 10px)}
+.pt.left .tag{left:auto;right:calc(50% + var(--label-off,10px))}
 .pt:not(.quiet) .tag{pointer-events:auto;cursor:pointer}
 .pt.quiet .tag{opacity:0;transform:translateY(-50%) translateX(-4px)}
 .pt.left.quiet .tag{transform:translateY(-50%) translateX(4px)}
@@ -1035,28 +1037,16 @@ kbd{font:10px ui-monospace,Menlo,monospace;border:1px solid var(--line);border-b
 :root[data-theme=night] .theme .moon{opacity:1;transform:none}
 /* It dresses the tree, so it is there with the tree */
 .festive[hidden],.app[data-mode=replay] .festive{display:none}
-/* A switch whose knob is the tree's own star: dim at the left when off; on, it slides across a small night sky and glows. Only opacity and transform move */
-.festive{position:relative;align-self:center;flex:none;width:46px;height:26px;margin:0 4px 0 8px;padding:0;border:1px solid var(--line);border-radius:999px;background:var(--chip);cursor:pointer;transition:border-color .3s ease,scale .16s var(--ease-out)}
+/* A plain switch: a flat track, grey when off and the fir's green when on, and a white knob that slides across with a small star on it, gold when on. Only colour and transform move */
+.festive{position:relative;align-self:center;flex:none;width:38px;height:22px;margin:0 6px 0 8px;padding:0;border:0;border-radius:999px;background:color-mix(in srgb,var(--muted) 34%,transparent);cursor:pointer;transition:background-color .2s ease,scale .16s var(--ease-out)}
 .festive:active{scale:.95}
-.festive-sky{position:absolute;inset:0;border-radius:inherit;background:linear-gradient(100deg,#1d2a52,#4a4690);opacity:0;overflow:hidden;transition:opacity .35s ease}
-.festive-sky i{position:absolute;width:2px;height:2px;border-radius:50%;background:#fff}
-.festive-sky i:nth-child(1){left:8px;top:7px}
-.festive-sky i:nth-child(2){left:15px;top:15px;animation-delay:-.9s}
-.festive-sky i:nth-child(3){left:20px;top:5px;animation-delay:-1.7s}
-.festive-star{position:absolute;left:1px;top:1px;width:22px;height:22px;transition:transform .45s cubic-bezier(.3,1.45,.5,1)}
-.festive-star::before{content:"";position:absolute;inset:-11px;border-radius:50%;background:radial-gradient(circle,rgb(255 214 110/.85),rgb(255 200 96/.32) 38%,transparent 68%);opacity:0;transition:opacity .35s ease}
-.festive-star svg{position:relative;display:block;width:22px;height:22px;fill:var(--muted);opacity:.75;transition:fill .3s ease,opacity .3s ease}
-.festive-star .fold{fill:rgb(0 0 0/.16)}
-.festive[aria-checked=true]{border-color:#d9a83f}
-.festive[aria-checked=true] .festive-sky{opacity:1}
-.festive[aria-checked=true] .festive-sky i{animation:festive-twinkle 2.6s ease-in-out infinite}
-.festive[aria-checked=true] .festive-star{transform:translateX(20px) rotate(72deg)}
-.festive[aria-checked=true] .festive-star svg{fill:#ffcf57;opacity:1}
-.festive[aria-checked=true] .festive-star::before{opacity:1;animation:festive-glow 2.8s ease-in-out infinite}
-@media(hover:hover){.festive:hover{border-color:#d9a83f}.festive:hover .festive-star svg{fill:#e8b440;opacity:1}.festive:hover .festive-star::before{opacity:.7}}
-@keyframes festive-glow{50%{opacity:.6;transform:scale(.88)}}
-@keyframes festive-twinkle{50%{opacity:.2}}
-@media(prefers-reduced-motion:reduce){.festive *,.festive ::before{animation:none!important}}
+.festive-star{position:absolute;left:2px;top:2px;display:grid;place-items:center;width:18px;height:18px;border-radius:50%;background:#fff;box-shadow:0 1px 2px rgb(0 0 0/.22);transition:transform .22s var(--ease-out)}
+.festive-star svg{display:block;width:12px;height:12px;fill:#b8bdb6;transition:fill .2s ease}
+.festive[aria-checked=true]{background:var(--green)}
+.festive[aria-checked=true] .festive-star{transform:translateX(16px)}
+.festive[aria-checked=true] .festive-star svg{fill:#e0a92e}
+@media(hover:hover){.festive:hover{background:color-mix(in srgb,var(--muted) 48%,transparent)}.festive[aria-checked=true]:hover{background:color-mix(in srgb,var(--green) 86%,#000)}}
+@media(prefers-reduced-motion:reduce){.festive,.festive *{transition:none}}
 .summary{padding-inline:52px}
 @media(width <= 680px){.app[data-season][data-mode=tree] .summary{padding-inline:102px}}
 .agent-dialog .copy::before,.copy.ask-agent::before{content:none}
@@ -1867,7 +1857,6 @@ body{background:var(--s-bg)}
 .stop-on{display:inline-flex;flex:none;align-items:center;gap:7px}
 /* A long maker's name gives way to the row's state and day */
 .change-from:has(.stop-on) b{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.stop-n{flex:none;font-size:10.5px;font-weight:600;font-variant-numeric:tabular-nums;color:var(--muted);opacity:.75}
 .stop-say{display:inline-flex;align-items:center;gap:7px}
 .stop-on.is-on .stop-say{padding:3px 10px;border-radius:999px;background:color-mix(in srgb,var(--green) 16%,transparent);color:var(--green-ink);font-weight:700}
 .stop-on.is-on .stop-say::before,.tree-url .live-mark.past::before,.chrome .live-mark.past::before{content:"";flex:none;width:8px;height:8px;box-sizing:border-box;border:1.5px solid var(--frame);border-radius:50%;background:var(--green);box-shadow:0 0 0 1px var(--green),0 0 0 4px color-mix(in srgb,var(--green) 18%,transparent)}

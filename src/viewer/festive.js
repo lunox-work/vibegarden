@@ -258,3 +258,119 @@ function drawHeadwear(w, coat, { h, hx, hy, hr, by, side, front, rear, t, seed }
     for (const s of [-1, 1]) dot(hx + s * hr * 1.04, hy + hr * 0.02, hr * 0.4, w.knit);
   }
 }
+
+// At Christmas a plot's seedlings are one present on the grass where they
+// stood (the bed's earth is not drawn then: drawBed, ground.js): a wrapped
+// box seen from its corner and a little above, a square of its floor for
+// each seedling (one, two or three in a row, four as two by two, and so on),
+// under a lid, a ribbon round it both ways and a bow on top, in one of a few
+// papers, none of them pale. open, 0 to 1, as its plot opens (nursery.js):
+// the lid is tossed off and the box falls away, for the young trees to grow
+// out of where it stood
+const GIFT_WRAPS = [["gift0", "knit0"], ["gift1", "knit1"], ["gift2", "knit1"], ["gift3", "knit0"]];
+// The presents of tree m: { key, fs, lead, at, cols, rows, unit }, the
+// farthest first. lead: its seedling nearest the front, which says when it
+// is drawn
+function giftsOf(m) {
+  if (m.gifts) return m.gifts;
+  const by = new Map(), tallOf = (k) => Math.hypot(k.pos.x - k.lie.foot.x, k.pos.y - k.lie.foot.y);
+  for (const k of m.ground) {
+    if (k.lie?.kind !== "sapling") continue;
+    const key = k.lie.bed?.group ?? k.page.id;
+    if (!by.has(key)) by.set(key, []);
+    by.get(key).push(k);
+  }
+  const unit = Math.max(0, ...[...by.values()].flat().map(tallOf)) * 0.78;
+  m.gifts = [...by].map(([key, fs]) => {
+    const n = fs.length, rows = n < 4 ? 1 : n < 9 ? 2 : 3;
+    return { key, fs, lead: fs.reduce((a, b) => (b.lie.foot.y < a.lie.foot.y ? b : a)), at: { x: fs.reduce((t, k) => t + k.lie.foot.x, 0) / n, y: fs.reduce((t, k) => t + k.lie.foot.y, 0) / n }, cols: Math.ceil(n / rows), rows, unit };
+  }).sort((a, b) => b.at.y - a.at.y);
+  return m.gifts;
+}
+// How a step along either side of a present's floor lies on the page
+const GIFT_CX = 0.8, GIFT_CY = 0.44;
+const giftTall = (gift) => gift.unit * (0.92 + ((hash(`gift:${gift.key}`) >> 4) % 3) * 0.1);
+// A present's outline on the lawn, in the tree's own measures: its two near
+// sides and its top. The pointer takes the present there, and it glows there
+function giftOutline(gift) {
+  const la = gift.unit * gift.cols, lb = gift.unit * gift.rows, h = giftTall(gift);
+  const x = gift.at.x - GIFT_CX * (la - lb) / 2, y = gift.at.y - GIFT_CY * (la + lb) / 2, ax = GIFT_CX * la, ay = GIFT_CY * la, bx = -GIFT_CX * lb, by = GIFT_CY * lb;
+  return [[x, y], [x + ax, y + ay], [x + ax, y + ay + h], [x + ax + bx, y + ay + by + h], [x + bx, y + by + h], [x + bx, y + by]];
+}
+// The present under a point of the tree's own measures, the nearest first: its plot's key, or null
+function giftAt(m, w) {
+  for (const gift of [...giftsOf(m)].reverse()) {
+    const p = giftOutline(gift);
+    let inside = false;
+    for (let i = 0, j = p.length - 1; i < p.length; j = i++) if ((p[i][1] > w.y) !== (p[j][1] > w.y) && w.x < ((p[j][0] - p[i][0]) * (w.y - p[i][1])) / (p[j][1] - p[i][1]) + p[i][0]) inside = !inside;
+    if (inside) return gift.key;
+  }
+  return null;
+}
+function drawPresent(gift, g, px, now, open = 0) {
+  if (!g || !gift.unit) return;
+  const up = smooth(0, 1, g), seed = hash(`gift:${gift.key}`), [wrap, band] = GIFT_WRAPS[seed % GIFT_WRAPS.length];
+  // Its height and its lid's
+  const u = gift.unit, cx = GIFT_CX, cy = GIFT_CY, tall = giftTall(gift), lid = tall * 0.28;
+  const was = ctx.globalAlpha * Math.min(1, up * 1.6), gone = smooth(0.3, 0.85, open), off = smooth(0, 0.7, open), lean = seed % 2 ? 1 : -1;
+  const quad = (fill, ...p) => { ctx.fillStyle = fill; ctx.beginPath(); ctx.moveTo(p[0], p[1]); for (let i = 2; i < 8; i += 2) ctx.lineTo(p[i], p[i + 1]); ctx.closePath(); ctx.fill(); };
+  // A box from its near corner (x, y): la along its right side, lb along
+  // its left, hh tall. Its left side in shade, its right lit, its top the
+  // lightest, the ribbon over all three
+  const box = (x, y, la, lb, hh) => {
+    const ax = cx * la, ay = cy * la, bx = -cx * lb, by = cy * lb, paper = col(wrap), bow = col(band), ra = Math.min(0.3, rib / la), rb = Math.min(0.3, rib / lb);
+    const side = (ex, ey, r, shade) => {
+      quad(paper, x, y, x + ex, y + ey, x + ex, y + ey + hh, x, y + hh);
+      quad(bow, x + ex * (0.5 - r), y + ey * (0.5 - r), x + ex * (0.5 + r), y + ey * (0.5 + r), x + ex * (0.5 + r), y + ey * (0.5 + r) + hh, x + ex * (0.5 - r), y + ey * (0.5 - r) + hh);
+      if (shade) quad(col("baubleShade", shade), x, y, x + ex, y + ey, x + ex, y + ey + hh, x, y + hh);
+    };
+    side(bx, by, rb, 0.34);
+    side(ax, ay, ra, 0.1);
+    const t = y + hh, top = (a0, a1, b0, b1, fill) => quad(fill, x + ax * a0 + bx * b0, t + ay * a0 + by * b0, x + ax * a1 + bx * b0, t + ay * a1 + by * b0, x + ax * a1 + bx * b1, t + ay * a1 + by * b1, x + ax * a0 + bx * b1, t + ay * a0 + by * b1);
+    top(0, 1, 0, 1, paper);
+    top(0.5 - ra, 0.5 + ra, 0, 1, bow);
+    top(0, 1, 0.5 - rb, 0.5 + rb, bow);
+    top(0, 1, 0, 1, col("baubleGlint", 0.14));
+    return { x: x + (ax + bx) / 2, y: t + (ay + by) / 2 };
+  };
+  // Half its ribbon's width, and its bow: more on a bigger box
+  const la = u * gift.cols, lb = u * gift.rows, big = Math.sqrt(gift.cols * gift.rows), rib = u * 0.09 * (0.55 + 0.45 * big);
+  groundPool(gift.at.x, (la + lb) * cx * 0.62 * up, (la + lb) * cy * 0.62 * up, 0.36 * (1 - gone) * Math.min(1, up * 1.6), gift.at.y);
+  ctx.save();
+  // Its floor's middle is where its seedlings stood
+  ctx.translate(gift.at.x, gift.at.y); ctx.scale(up, up);
+  ctx.translate(-cx * (la - lb) / 2, -cy * (la + lb) / 2);
+  if (gone < 1) {
+    // The box: its sides fold down to the ground as it goes
+    ctx.save();
+    ctx.globalAlpha = was * (1 - gone);
+    ctx.scale(1 + 0.2 * gone, 1 - 0.8 * gone);
+    box(0, 0, la, lb, tall - lid);
+    ctx.restore();
+  }
+  const lidA = 1 - smooth(0.45, 0.9, open);
+  if (lidA > 0) {
+    // The lid, a little wider, with its bow; off, it is tossed up and aside
+    const o = u * 0.05;
+    ctx.globalAlpha = was * lidA;
+    ctx.translate(lean * off * u * 1.6, tall - lid + off * u * 2.6 * (1 - 0.45 * off));
+    ctx.rotate(lean * off * -0.7);
+    const c = box(0, -2 * cy * o, la + 2 * o, lb + 2 * o, lid), w = u * 0.3 * (0.6 + 0.4 * big);
+    ctx.fillStyle = col(band);
+    for (const s of [-1, 1]) { ctx.beginPath(); ctx.ellipse(c.x + s * w * 0.8, c.y + w * 0.42, w * 0.8, w * 0.4, s * 0.5, 0, TAU); ctx.fill(); }
+    ctx.fillStyle = col("baubleShade", 0.2);
+    for (const s of [-1, 1]) { ctx.beginPath(); ctx.ellipse(c.x + s * w * 0.8, c.y + w * 0.42, w * 0.4, w * 0.16, s * 0.5, 0, TAU); ctx.fill(); }
+    ctx.fillStyle = col(band); ctx.beginPath(); ctx.arc(c.x, c.y + w * 0.14, w * 0.3, 0, TAU); ctx.fill();
+  }
+  ctx.restore();
+  // Under the pointer or the keyboard the present glows, not the ground
+  if (!open && up >= 1 && gift.key === bedHotKey()) {
+    const p = giftOutline(gift);
+    ctx.save();
+    ctx.globalAlpha = 1;
+    ctx.beginPath(); p.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y))); ctx.closePath();
+    ctx.fillStyle = col("plotGlow", 0.3); ctx.fill();
+    ctx.lineJoin = "round"; ctx.strokeStyle = col("plotGlow", 0.95); ctx.lineWidth = px * 2; ctx.stroke();
+    ctx.restore();
+  }
+}

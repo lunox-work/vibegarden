@@ -353,6 +353,8 @@ function bedHit(sx, sy) {
     ctx.restore();
     return hit ? bedOpen.key : null;
   }
+  // At Christmas a plot is its present (festive.js), also where it stands before the trunk
+  if (festive) return giftAt(model, w);
   if (trunkHit(sx, sy)) return null;
   const r = Math.hypot(w.x, w.y / ISO), a = Math.atan2(w.x, -w.y / ISO) + bedA;
   for (const ring of model.bed.rings) {
@@ -420,6 +422,9 @@ function positionStones() {
     b.classList.toggle("hot", b.dataset.key === hot);
     let at = null;
     for (const ring of m.bed.rings) for (const st of ring.stones) if (st.key === b.dataset.key) at = bedAt((st.a0 + st.a1) / 2, (ring.r0 + ring.r1) / 2);
+    // At Christmas on its present
+    const gift = festive ? giftsOf(m).find((o) => o.key === b.dataset.key) : null;
+    if (gift) at = { x: gift.at.x, y: gift.at.y + giftTall(gift) / 2 };
     if (!at) continue;
     const q = toScreen(at.x, at.y);
     b.style.transform = `translate(${q.x.toFixed(1)}px,${q.y.toFixed(1)}px)`;
@@ -623,7 +628,8 @@ function drawSprouts(fs, now, a = 1) {
   const growth = GROW_MS ? clamp((now - growStart - SPROUT_DELAY_MS) / SPROUT_GROW_MS, 0, 1) : 1;
   for (const f of fs) {
     ctx.globalAlpha = was * a * (f.fade ?? 1);
-    drawSaplingFoot(f, growth, px);
+    // At Christmas it is a present (festive.js), which stands on no mound
+    if (!festive) drawSaplingFoot(f, growth, px);
   }
   for (const f of fs) {
     // Its pages' leaves move on as the tree's do, though only its own show
@@ -631,7 +637,13 @@ function drawSprouts(fs, now, a = 1) {
     for (const n of offUnder(f)) if (stepLeaves(n, now, fr)) moving = true;
     if (moving) treeNeedsPaint = true;
     ctx.globalAlpha = was * a * (f.fade ?? 1);
-    drawSprout(f, growth, px, now);
+    if (!festive) drawSprout(f, growth, px, now);
+  }
+  // At Christmas each plot's seedlings are one present (festive.js), drawn
+  // with the one of them nearest the front
+  if (festive) for (const gift of giftsOf(model)) if (fs.includes(gift.lead)) {
+    ctx.globalAlpha = was * a * (gift.lead.fade ?? 1);
+    drawPresent(gift, growth, px, now);
   }
   ctx.globalAlpha = was;
 }
@@ -719,7 +731,10 @@ function drawTreeLayers(now, m, inGarden) {
   // Back to front, so the nearer stand over the farther
   const plants = [...L.growing].sort((a, b) => b.lie.foot.y - a.lie.foot.y);
   const rises = plants.map((f, i) => ({ f, w: riseWindow(i, plants.length) })).map((o) => ({ ...o, ...burrowAt(p, o.w, true) }));
-  if (seed.down < 1) for (const f of plants) {
+  // At Christmas their present, unwrapped where it stands (festive.js)
+  const gift = festive ? giftsOf(m).find((o) => plants.includes(o.lead)) : null;
+  if (gift) drawPresent(gift, 1, px, now, seed.down);
+  else if (seed.down < 1) for (const f of plants) {
     // A seedling at rest on its stone, sinking into a little burst of soil,
     // drawing in its leaves as it goes
     const F = f.lie.foot, h = Math.hypot(f.pos.x - F.x, f.pos.y - F.y);

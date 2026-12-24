@@ -158,3 +158,9 @@ const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls)
 // The page a node is. Every node is a page for now; a test hung on one
 const pageOfNode = (n) => (n.type === "page" ? n : model.byId.get(n.page) ?? model.pages.find((p) => p.path === n.path) ?? model.root.page);
 function selectedPage() { if (!selected || !model || model.empty) return null; const n = model.byId.get(selected); return n ? pageOfNode(n) : null; }
+
+// Whether the pointer was used last, on the root for viewer.css: a focus ring
+// is for the keyboard, and a button pressed, or given the focus after a
+// press, shows none. Any key but a modifier brings the rings back
+addEventListener("pointerdown", () => { document.documentElement.dataset.pointer = ""; }, true);
+addEventListener("keydown", (e) => { if (!["Shift", "Control", "Alt", "Meta"].includes(e.key)) delete document.documentElement.dataset.pointer; }, true);

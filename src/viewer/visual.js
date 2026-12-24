@@ -332,12 +332,15 @@ function changedByAgain() {
     which.after(...[...sideCaption(which.textContent, null, change).children].slice(1));
   }
 }
-// This page first. A change to something every page shows names a few, and the
-// rest when asked (all)
+// The pages in their own order, this one marked where it stands, so a chip
+// stays put as one after another is opened. A change to something every page
+// shows names a few, and the rest when asked (all); this page takes the last
+// place of the few when it is further on
 function changedChips(c, path, all = false) {
-  const chips = el("div", "change-chips"), shown = new Set(shownPages(c)), paths = [path, ...changedPages(c).filter((x) => x !== path && shown.has(x))];
-  const few = all || paths.length <= CHIPS + 2 ? paths.length : CHIPS + 1;
-  for (const other of paths.slice(0, few)) {
+  const chips = el("div", "change-chips"), paths = chipOrder(c);
+  if (!paths.includes(path)) paths.unshift(path);
+  const few = all || paths.length <= CHIPS + 2 ? paths.length : CHIPS + 1, at = paths.indexOf(path);
+  for (const other of at < few ? paths.slice(0, few) : [...paths.slice(0, few - 1), path]) {
     const chip = pageChip(c, other);
     if (other === path) chip.setAttribute("aria-current", "page");
     chips.append(chip);

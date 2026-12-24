@@ -123,7 +123,7 @@ function turfLabels(on) {
   const g = turf.at, spots = on ? Array.from({ length: 9 }, (_, i) => bedAt(g.c + g.half * (i / 4 - 1), (g.top + g.r) / 2)).map((p) => toScreen(p.x, p.y)) : [];
   for (const n of model.branches) {
     if (!n.el) continue;
-    const q = toScreen(n.segment.to.x, n.segment.to.y), w = (n.tagW || 60) + LABEL_OFF, x0 = n.el.classList.contains("left") ? q.x - w : q.x;
+    const at = stopSpot(n), q = toScreen(at.x, at.y), w = (n.tagW || 60) + LABEL_OFF, x0 = n.el.classList.contains("left") ? q.x - w : q.x;
     n.el.classList.toggle("under-name", spots.some((p) => Math.abs(p.y - q.y) < 18 && p.x > x0 - 8 && p.x < x0 + w + 8));
   }
 }
@@ -218,7 +218,7 @@ function drawSap(now, px) {
   if (!reduceMotion) for (const n of model.branches) {
     const g = (head - n.segment.arc1) / pace / SAP_RING_MS;
     if (g <= 0 || g >= 1 || !own(n)) continue;
-    const p = n.sway ? swayAt(n.sway, n.segment.to) : n.segment.to;
+    const p = n.sway ? swayAt(n.sway, stopSpot(n)) : stopSpot(n);
     ctx.strokeStyle = col("beckon", (1 - g) * sap.a); ctx.lineWidth = lerp(3, 0.8, g) * px;
     ctx.beginPath(); ctx.arc(p.x, p.y, (nodeR() + 2 + 13 * easeOutCubic(g)) * px, 0, TAU); ctx.stroke();
   }

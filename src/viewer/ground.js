@@ -614,6 +614,10 @@ function drawBed(m, now, px, { only = null, omit = null } = {}) {
     // An open stone's earth gives way to its plot's cells as its trees
     // grow (fence.js); its outline still takes the pointer
     ctx.globalAlpha *= (st.alpha ?? 1) * (only ? 1 - plotShown(grow) : 1);
+    // At Christmas the presents stand on the grass (festive.js): no earth
+    // until a plot opens, and the present glows under the pointer, not the ground
+    const whole = ctx.globalAlpha;
+    ctx.globalAlpha = whole * (festive ? smooth(0, 0.45, grow) : 1);
     const point = plot ? openedPlotPoints(st, ring, pad, grow, plot) : bedAt;
     const path = stonePath(st.a0, st.a1, ring.r0, ring.r1, pad, point, grow);
     if (only) bed.openPath = path;
@@ -654,7 +658,8 @@ function drawBed(m, now, px, { only = null, omit = null } = {}) {
     }
     ctx.restore();
     ctx.strokeStyle = col("plotEdge"); ctx.lineWidth = px * 0.8; ctx.stroke(path);
-    const g = (st.key === hot ? 1 : 0) + (st.key === open ? glowK * (1 - grow) : 0);
+    ctx.globalAlpha = whole;
+    const g = festive && !only ? 0 : (st.key === hot ? 1 : 0) + (st.key === open ? glowK * (1 - grow) : 0);
     if (g > 0) {
       ctx.fillStyle = col("plotGlow", 0.26 * Math.min(1, g)); ctx.fill(path);
       ctx.strokeStyle = col("plotGlow", 0.85 * Math.min(1, g)); ctx.lineWidth = px * 1.6; ctx.stroke(path);
