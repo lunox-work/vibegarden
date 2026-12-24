@@ -106,6 +106,8 @@ test("the fir has every page of the round tree, inside a shape that narrows to i
 
 test("a page on the fir opens from its node, and the button stays with the tree", async (t) => {
   const { page, errors, button } = await gardenOn(t, "2026-12-23");
+  // Its pages take a click once the tree is grown, a frame or more after its labels are there
+  await page.waitForFunction(() => { const n = vibegardenTest.model.branches.find((b) => b.page.path === "/pricing"), p = vibegardenTest.nodeOnScreen(n); return vibegardenTest.nodeAt(p.x, p.y) === n; });
   const at = await page.evaluate(() => { const n = vibegardenTest.model.branches.find((b) => b.page.path === "/pricing"), p = vibegardenTest.nodeOnScreen(n), r = document.getElementById("tree").getBoundingClientRect(); return { x: p.x + r.x, y: p.y + r.y }; });
   await page.mouse.click(at.x, at.y);
   await page.waitForFunction(() => document.querySelector(".app").dataset.mode === "replay" && document.getElementById("replayTitle").textContent === "Pricing");
