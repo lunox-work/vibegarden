@@ -183,6 +183,24 @@ test("a day picked puts the tree at that day, live news waits, and Live goes bac
   assert.deepEqual(errors, []);
 });
 
+test("a scroll over the tree zooms it and leaves Changes and the day alone; one over the reel scrolls Changes", async (t) => {
+  const { p, errors } = await viewer(t, { timeUrl: TIME }, () => sampleGraph(), { list: Array.from({ length: 40 }, (_, i) => commit(i)) });
+  const at = () => p.evaluate(() => ({ k: vibegardenTest.cam.k, top: document.getElementById("changesList").parentElement.scrollTop, day: document.getElementById("timeRange").getAttribute("aria-valuenow") }));
+  await p.waitForFunction(() => document.getElementById("changesList").parentElement.scrollTop > 0);
+  const tree = await p.locator("#stage").boundingBox(), was = await at();
+  await p.mouse.move(tree.x + tree.width * 0.6, tree.y + tree.height * 0.4);
+  await p.mouse.wheel(0, -300);
+  await p.waitForFunction((k) => vibegardenTest.cam.k > k * 1.2, was.k);
+  await p.waitForTimeout(200);
+  const zoomed = await at();
+  assert.deepEqual([zoomed.top, zoomed.day], [was.top, was.day]);
+  await p.locator("#timeRange").hover();
+  await p.mouse.wheel(0, -300);
+  await p.waitForFunction((top) => document.getElementById("changesList").parentElement.scrollTop < top, was.top);
+  assert.equal((await at()).k, zoomed.k);
+  assert.deepEqual(errors, []);
+});
+
 test("a day that can't be built says why, and the tree stays; with no garden to ask, a day is only words", async (t) => {
   const why = "This version’s packages couldn’t be installed.";
   const { p, errors } = await viewer(t, { timeUrl: TIME }, (at) => ({ ...sampleGraph(), nodes: [], edges: [], past: at, taking: false, whyNot: why }));

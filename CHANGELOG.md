@@ -2,9 +2,14 @@
 
 What changed in each release of the [`vibegarden`](https://www.npmjs.com/package/vibegarden) package, newest first. Dates are when the version reached npm. A release is a version bump merged to `main` ([how](docs/development.md#release)).
 
-## 0.6.13 (2026-12-24)
+## 0.6.14 (2026-12-24)
 
 - The first `npx vibegarden` you run at a terminal in a Vite or Next.js app sets it up by itself: it runs `vibegarden init` without asking, lists the files it changed and opens the garden. `--no-init` leaves the app as it is. It happens once, so an app you take Vibegarden out of stays without it, and never from a script, a pipe, CI or an app builder's shell. The skill does the same with `vibegarden init --once`.
+
+## 0.6.13 (2026-12-24)
+
+- **The garden says what it is on your first visit.** Light climbs the tree and a card opens out of the trunk to say this is your whole app, and through whose eyes. It then goes back into the trunk, where you can find it again. A click, a key or a scroll sends it home early.
+- "Member · Signed in" has its space after the dot again, there and wherever else the garden uses one.
 - **Send to your agent, in beta.** What you type under **Changes** goes into the Claude Code session you have open, in the terminal or the desktop app, and the garden says when it is done. With none open, it opens Claude Code, Codex or Cursor with the prompt filled in, or copies it. Run `npx vibegarden init` again in an app already set up, and reopen Claude Code.
 - **Edit page** puts each edit in the same box, ready to send together, with **Send** over the page too. This replaces **Copy request** and **Clear notes**.
 - The first changes show sooner on a busy computer. Which pages each change added or removed is read straight from git, with no copy of the app's files made for it, and the newest changes are picked together. Before, this step could hold everything up for two minutes when the computer was busy.

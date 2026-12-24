@@ -58,8 +58,8 @@ function stepPeople(now) {
     const hot = gardenHot === p, lifts = hot && !hereOnly(p);
     p.hov = ease(p.hov, lifts ? 1 : 0, 150);
     // They wave when pointed at, and from their own view while the trunk is
-    // in hand (turf.js)
-    p.wave = ease(p.wave, !p.locked && (lifts || (trunkHot && p === front)) ? 1 : 0, 200);
+    // in hand (turf.js) or the garden says what it is (welcome.js)
+    p.wave = ease(p.wave, !p.locked && (lifts || ((trunkHot || welcome.on) && p === front)) ? 1 : 0, 200);
     // Dressed for Christmas they are worth a look from across the lawn
     const aGoal = p === front ? 1 : dressedUp() && !p.locked ? (hot ? 0.85 : 0.7) : hot ? 0.62 : 0.32;
     p.alpha = ease(p.alpha, aGoal, 180);
