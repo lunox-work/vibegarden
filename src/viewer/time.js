@@ -353,12 +353,11 @@ const timeStep = (by) => {
   const next = Math.min(timeStops.length - 1, Math.max(0, timeStopAt() + by));
   if (next !== timeStopAt()) timePick(next);
 };
-// A scroll over the tree, or over the reel, is a scroll of Changes: the same distance does the same
-// thing on both sides. False where there is no history to scroll
+// A scroll over the reel is a scroll of Changes, by the same distance. Over the tree a scroll zooms
+// (input.js)
 let wheelTo = 0, wheeledAt = 0;
 function timeScroll(dy) {
-  if ($("timeSlider").hidden) return false;
-  if (!dy) return true;
+  if ($("timeSlider").hidden || !dy) return;
   const sc = changesScroller(), max = sc.scrollHeight - sc.clientHeight, now = performance.now();
   listHeld = now;
   // A mouse's notch eases, as the list's own does; a trackpad's small ones follow the fingers
@@ -368,7 +367,6 @@ function timeScroll(dy) {
   sc.scrollTo({ top: wheelTo, behavior: eased ? "smooth" : "auto" });
   // At the top there is no scroll left to ask for the days before
   if (wheelTo <= 0) wantOlder();
-  return true;
 }
 // Changes leads: the day at the middle of the list is the day picked. Over its last half screen the
 // line slides down to the foot, so the newest days and Live can be reached, and at the start of
