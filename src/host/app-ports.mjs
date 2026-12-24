@@ -4,13 +4,15 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { VITE_CONFIGS } from "../suite-paths.mjs";
 
-// Whether init put the garden in this app's dev server: the Next route, or
-// the Vite plugin in its config. A run that finds the app's server not
+// Whether init put the garden in this app's dev server: the Next route or
+// line in its config, or the Vite plugin. A run that finds the app's server not
 // answering there says so as it starts the garden beside it (src/cli.mjs)
 export async function setUpInside(dir) {
   const read = (path) => readFile(join(dir, path), "utf8").catch(() => null);
   for (const at of ["app", "src/app"]) for (const ext of ["ts", "js"]) if ((await read(`${at}/vibegarden/[[...path]]/route.${ext}`))?.includes("vibegarden/next")) return true;
   for (const name of VITE_CONFIGS) if ((await read(name))?.includes("vibegarden/vite")) return true;
+  // A static Next.js site has no route: its config alone serves the garden
+  for (const name of ["next.config.js", "next.config.mjs", "next.config.ts"]) if ((await read(name))?.includes("vibegarden/next/config")) return true;
   return false;
 }
 

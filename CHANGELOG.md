@@ -2,18 +2,15 @@
 
 What changed in each release of the [`vibegarden`](https://www.npmjs.com/package/vibegarden) package, newest first. Dates are when the version reached npm. A release is a version bump merged to `main` ([how](docs/development.md#release)).
 
-## 0.6.14 (2026-12-24)
+## 0.6.15 (2026-12-24)
 
-- The first `npx vibegarden` you run at a terminal in a Vite or Next.js app sets it up by itself: it runs `vibegarden init` without asking, lists the files it changed and opens the garden. `--no-init` leaves the app as it is. It happens once, so an app you take Vibegarden out of stays without it, and never from a script, a pipe, CI or an app builder's shell. The skill does the same with `vibegarden init --once`.
-- Before and after: it is plainer that a change can be hovered. Each line has a small outline before it, which lights with its place on the page. What changed in the code and shows on no page looks like a terminal, under **Behind the scenes** (it was "From the code") and **Backend** (it was "Behind this page").
-
-## 0.6.13 (2026-12-24)
-
-- **The garden says what it is on your first visit.** Light climbs the tree and a card opens out of the trunk to say this is your whole app, and through whose eyes. It then goes back into the trunk, where you can find it again. A click, a key or a scroll sends it home early.
-- "Member · Signed in" has its space after the dot again, there and wherever else the garden uses one.
-- **Send to your agent, in beta.** What you type under **Changes** goes into the Claude Code session you have open, in the terminal or the desktop app, and the garden says when it is done. With none open, it opens Claude Code, Codex or Cursor with the prompt filled in, or copies it. Run `npx vibegarden init` again in an app already set up, and reopen Claude Code.
-- **Edit page** puts each edit in the same box, ready to send together, with **Send** over the page too. This replaces **Copy request** and **Clear notes**.
-- **Changes** has five changes: the latest, the first and three between. Click one to see the app as that change left it, or a page of it for its before and after. On a new install the tree and the latest change are made ready side by side, then the other four one after another, and nothing else until you open it: a page's own list still has every change to it, each compared when you click it. A change that shows nothing gives its place to one close by, whose code changed most of what a page shows. A scroll over the tree zooms again and never changes the day; the line under the tree has every date in view, to click. The list no longer reads back through older changes, and its days are no longer buttons.
+- `npx vibegarden init` no longer breaks `next build` on a static Next.js site (`output: "export"`). Such a site gets no route file: the dev server serves `/vibegarden` without one. If 0.6.13 or 0.6.14 set yours up, run `npx vibegarden@latest init` again: it takes the route out.
+- **Changes** has five changes: the latest, the first and three between. Click one to see the app as that change left it, or a page of it for its before and after. On a new install the tree and the latest change are made ready side by side, then the other four one after another. A change that shows nothing gives its place to one close by, whose code changed most of what a page shows. A scroll over the tree zooms again and never changes the day; the line under the tree has the five and **Live** in view, to click. The list no longer reads back through older changes, and its days are no longer buttons.
+- Once all five are ready they stay for good. A prompt or commit made after that is added at the foot of the list, and none leaves.
+- Every page of a change in the list is compared ahead, and is a button only once its before and after is ready, so a click no longer waits at "Opening both versions…". This makes a first run longer: all five were ready in about 5 minutes on our test app, from about 3 and a half.
+- An open page lists only the changes in the list that touched it, in place of every commit that ever did.
+- **At Christmas, pages are baubles and helper pages are presents.** Each page hangs from its bough as a bauble that grows as you come closer. The helper pages of each group wait under the tree in one present: click it to unwrap it. The fir's boughs climb, with their ends turned up.
+- A change's page buttons keep the same order whichever page is open, its place on the line no longer shows a number, and a focus ring shows for the keyboard only.
 - In **Changes**, one of the three between whose code changed next to nothing of what a page shows gives its place at once to a far bigger change close by, where both of its versions were started to find nothing.
 - A before and after no longer goes missing on a Tailwind 4 app where one version has an icon the other doesn't: the old version was said to show an error from the dev server.
 - An old version of a TypeScript app no longer waits up to 8 seconds, and starts its dev server again, where a change touched a file of types alone.
@@ -29,10 +26,30 @@ What changed in each release of the [`vibegarden`](https://www.npmjs.com/package
 - An old version of an app that uses Tabler's icons opens in a fraction of the time: each of its pages asked for thousands of icon files.
 - An old version whose `pnpm-lock.yaml` today's pnpm no longer reads is opened with packages installed from its `package.json`, in place of saying it can't be built.
 - A table in a before and after keeps its column widths and the space between its cells, where a column could fall to nothing and its text lie over the next. Kept pages are made again once.
-- A page that couldn't be opened yet in a change keeps its button, in place of "No visible changes", and a date whose version can't be built says so and stays where it was.
+- A page that couldn't be opened in a change is tried twice more by itself, then named without a button, with why, in place of "No visible changes". A date whose version can't be built says so and stays where it was.
 - A change whose version couldn't be built is tried again when you click it. One you leave while it is being built and come back to is shown once it is ready.
 - A long maker's name in **Changes** no longer pushes out the change's day.
 - The garden stops the old versions it ran five minutes after their last use, in place of thirty.
+- Such a line says what the change does where the code settles it: "can now answer “sign in first” (401)", "can now delete from projects", "can now contact api.resend.com", "Team “cents”: 1200 → 1500", "now runs before /settings". The Claude Code line says the same. A new column in Prisma's schema or Drizzle's tables is named, and so is a first limit on a form's field ("Notes max length: none → 500").
+- The code shown beside a change never carries a key or a setting's value: they are dots.
+- What the garden saw as one account is never shown as another's: signing out and in as someone else, or doing so while the garden is off, opens every page again, where some of the first account's pages stayed.
+- Opening the garden in a second browser where you aren't signed in no longer ends the sign-in taken from the first.
+- After you sign in over the garden, or use this browser's sign-in, it says "Opening Member’s pages…" while it checks. A check cut short by a dev server still building the page is made once more by itself.
+- The bar over a demo login's tree no longer covers its top. The sign-in opens over the tree, with nothing half behind it, and "10 pages need a sign-in" no longer runs out of the top bar while pictures are taken.
+- With more than one kind of user, a demo login's count leaves out the pages that are another user's, which no sign-in as this one would open.
+- An old version of an app whose settings name its SQLite file by its full path opens a copy of it too, never yours.
+
+## 0.6.14 (2026-12-24)
+
+- The first `npx vibegarden` you run at a terminal in a Vite or Next.js app sets it up by itself: it runs `vibegarden init` without asking, lists the files it changed and opens the garden. `--no-init` leaves the app as it is. It happens once, so an app you take Vibegarden out of stays without it, and never from a script, a pipe, CI or an app builder's shell. The skill does the same with `vibegarden init --once`.
+- Before and after: it is plainer that a change can be hovered. Each line has a small outline before it, which lights with its place on the page. What changed in the code and shows on no page looks like a terminal, under **Behind the scenes** (it was "From the code") and **Backend** (it was "Behind this page").
+
+## 0.6.13 (2026-12-24)
+
+- **The garden says what it is on your first visit.** Light climbs the tree and a card opens out of the trunk to say this is your whole app, and through whose eyes. It then goes back into the trunk, where you can find it again. A click, a key or a scroll sends it home early.
+- "Member · Signed in" has its space after the dot again, there and wherever else the garden uses one.
+- **Send to your agent, in beta.** What you type under **Changes** goes into the Claude Code session you have open, in the terminal or the desktop app, and the garden says when it is done. With none open, it opens Claude Code, Codex or Cursor with the prompt filled in, or copies it. Run `npx vibegarden init` again in an app already set up, and reopen Claude Code.
+- **Edit page** puts each edit in the same box, ready to send together, with **Send** over the page too. This replaces **Copy request** and **Clear notes**.
 - The first changes show sooner on a busy computer. Which pages each change added or removed is read straight from git, with no copy of the app's files made for it, and the newest changes are picked together. Before, this step could hold everything up for two minutes when the computer was busy.
 - Changes no longer comes up empty in an app where a page imports a stylesheet with a line starting `var(`, or holds a statement that is still being typed.
 - A garden that was stopped without tidying no longer keeps the next one from comparing the newest changes ahead of time. Before, this happened when the computer gave the stopped garden's process number to another program.
@@ -40,10 +57,9 @@ What changed in each release of the [`vibegarden`](https://www.npmjs.com/package
 - A prompt sent while the garden is open is compared once its edits are in. Before, most were left at "No visible changes".
 - Changes names the pages of an app in a folder of its repository, and puts a layout, a header round the router and the global styles on the pages they are on.
 - `init` sets up a `next.config` with something spread into it, so the garden opens in a Next.js app whose middleware sends a strict Content-Security-Policy.
+- A past day clicked while the garden was already fetching it ahead now gets its pictures first, like any other day picked.
 - A migration with nothing to do (`SELECT 1`) no longer says a statement was not read.
 - A change to the code behind the pages is always in Changes: an API route, a server action, the check before pages open, an edge function, a scheduled job, a redirect or a new setting has a line of its own with its code before and after, on the pages that use it. Before, one that no page looked different for was left out.
-- Such a line says what the change does where the code settles it: "can now answer “sign in first” (401)", "can now delete from projects", "can now contact api.resend.com", "Team “cents”: 1200 → 1500", "now runs before /settings". The Claude Code line says the same. A new column in Prisma's schema or Drizzle's tables is named, and so is a first limit on a form's field ("Notes max length: none → 500").
-- The code shown beside a change never carries a key or a setting's value: they are dots.
 - Migrations written for SQLite (Drizzle, Prisma) are read, and are on the pages that use their tables; triggers, grants, renames, allowed values and changed rows have words. A statement that can't be read no longer hides the rest of its file.
 - A list that was still loading is no longer named as a change: what a page asks for as its code starts is waited for before it is compared.
 - A rule or an API route is on the pages that use it by name, through the app's own shared code too, not on every page that imports the file.
@@ -52,12 +68,6 @@ What changed in each release of the [`vibegarden`](https://www.npmjs.com/package
 - A sign-in is no longer turned down, nor a user's pictures stopped, because the app was slow to open its pages.
 - "1 page needs a sign-in" leads to a page with something to press where an old sign-in ran out, and leaves out pages no sign-in would open. A second user on a demo login can use this browser's sign-in.
 - Signing in to your app as someone else opens every page again as them, with a before and after of their own. Before, pages the first account was sent away from stayed shut.
-- What the garden saw as one account is never shown as another's: signing out and in as someone else, or doing so while the garden is off, opens every page again, where some of the first account's pages stayed.
-- Opening the garden in a second browser where you aren't signed in no longer ends the sign-in taken from the first.
-- After you sign in over the garden, or use this browser's sign-in, it says "Opening Member’s pages…" while it checks. A check cut short by a dev server still building the page is made once more by itself.
-- The bar over a demo login's tree no longer covers its top. The sign-in opens over the tree, with nothing half behind it, and "10 pages need a sign-in" no longer runs out of the top bar while pictures are taken.
-- With more than one kind of user, a demo login's count leaves out the pages that are another user's, which no sign-in as this one would open.
-- An old version of an app whose settings name its SQLite file by its full path opens a copy of it too, never yours.
 - An app that writes `signedIn` and `signedOut` in its code no longer has two users by those names.
 
 ## 0.6.12 (2026-12-23)

@@ -24,7 +24,7 @@ It installs vibegarden with the project's package manager, then edits the config
 
 **Without a shell** (Lovable, Bolt), make the edits yourself.
 
-1. In `package.json`, add `"vibegarden": "^0.6.14"` to `devDependencies`. The builder installs it.
+1. In `package.json`, add `"vibegarden": "^0.6.15"` to `devDependencies`. The builder installs it.
 2. **Vite** (`vite.config.ts`, `.js` or `.mjs`): add the import and the plugin, keeping everything else as it is.
 
    ```ts
@@ -35,7 +35,7 @@ It installs vibegarden with the project's package manager, then edits the config
    });
    ```
 
-3. **Next.js App Router** instead: create `app/vibegarden/[[...path]]/route.ts` (in `src/app/` when the app lives there):
+3. **Next.js App Router** instead: create `app/vibegarden/[[...path]]/route.ts` (in `src/app/` when the app lives there). Not where `next.config` has `output: "export"`: a static site's build fails with this route in it, so stop here and say so.
 
    ```ts
    export const dynamic = "force-dynamic";

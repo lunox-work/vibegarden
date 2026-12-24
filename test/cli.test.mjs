@@ -557,6 +557,62 @@ test("init leaves a next.config that names vibegarden alone, and one it can't ch
   assert.ok(second.said.includes("Vibegarden is already set up here. Changed nothing."));
 });
 
+test("a static Next.js site (output: \"export\") gets no route, which its build would stop at, and one an earlier init wrote goes", async (t) => {
+  const { exportsStatic, init } = await import("../src/init.mjs");
+  const { setUpInside } = await import("../src/host/app-ports.mjs");
+  const { access } = await import("node:fs/promises");
+  const at = "app/vibegarden/[[...path]]/route.ts", there = (dir, path) => access(join(dir, path)).then(() => true, () => false);
+  const config = 'import type { NextConfig } from "next";\n\nconst nextConfig: NextConfig = {\n  output: "export",\n  trailingSlash: true,\n};\n\nexport default nextConfig;\n';
+  // As 0.6.13 and 0.6.14 left one
+  const route = 'export const dynamic = "force-dynamic";\n\nexport async function GET(request: Request) {\n  if (process.env.NODE_ENV !== "development") return new Response(null, { status: 404 });\n  const handler = await import("vibegarden/next");\n  return handler.GET(request);\n}\n\nexport const HEAD = GET;\nexport const POST = GET;\n';
+
+  const fresh = await nextApp(t, config);
+  const first = await initIn(fresh);
+  assert.deepEqual(first.changed, ["app/layout.tsx", "next.config.ts"]);
+  assert.equal(await there(fresh, "app/vibegarden"), false);
+  const set = await readFile(join(fresh, "next.config.ts"), "utf8");
+  assert.match(set, /NODE_ENV === "development" \? .*vibegarden\/next\/config.* : nextConfig;/, "the dev server serves the garden from here");
+  assert.equal(await setUpInside(fresh), true);
+  assert.deepEqual((await initIn(fresh)).changed, [], "a second run changes nothing");
+
+  const wrapped = set.replace("= {\n", '= {\n  serverExternalPackages: ["vibegarden"],\n');
+  for (const text of [route, route.replaceAll('"', "'").replaceAll(";", "")]) {
+    // Next 16's build reads the types its dev server made, and stops where they name a route that is gone
+    const types = ".next/dev/types/validator.ts", other = ".next/types/validator.ts";
+    const old = await nextApp(t, wrapped, { [at]: text, [types]: `import("../../../${at.replace(".ts", ".js")}")\n`, [other]: "export {};\n" });
+    const again = await initIn(old);
+    assert.deepEqual(again.changed, ["app/layout.tsx", at]);
+    assert.ok(again.said.some((l) => l.startsWith(`Removed ${at}: next build can't export it`)), again.said.join("\n"));
+    assert.equal(await there(old, "app/vibegarden"), false, "its folders go with it");
+    assert.deepEqual([await there(old, types), await there(old, other)], [false, true]);
+    assert.equal(await readFile(join(old, "next.config.ts"), "utf8"), wrapped);
+    assert.deepEqual((await initIn(old)).changed, []);
+  }
+  // One the person changed is theirs to delete, and an app's own page there stays
+  const mine = await nextApp(t, wrapped, { [at]: `${route}// mine\n` });
+  const kept = await initIn(mine);
+  assert.equal(await there(mine, at), true);
+  assert.ok(kept.said.some((l) => /left as it is\. next build can't export it.*delete it/.test(l)), kept.said.join("\n"));
+  const theirs = await nextApp(t, config, { [at]: "export const GET = () => new Response();\n" });
+  assert.deepEqual((await initIn(theirs)).changed, []);
+  // A builder's preview needs the route: nothing is set up there
+  const built = await nextApp(t, config, { [at]: route.replace("vibegarden/next", "vibegarden/next/preview").replace("export const POST = GET;\n", "") });
+  const said = [];
+  const result = await init(["--preview"], { cwd: built, say: (l) => said.push(l), run: () => assert.fail("nothing to install") });
+  assert.deepEqual(result.changed.map((path) => path.slice(built.length + 1)), [at]);
+  assert.equal(await readFile(join(built, "next.config.ts"), "utf8"), config);
+  assert.match(said.join("\n"), /makes a static site/);
+  // A config init can't change: the line to put it through, and still no route
+  const odd = 'export default async function config() {\n  return { output: "export" };\n}\n';
+  const made = await nextApp(t, odd);
+  const left = await initIn(made);
+  assert.deepEqual(left.changed, ["app/layout.tsx"]);
+  assert.ok(left.said.some((l) => /Couldn't change next\.config\.ts safely.*withVibegarden\(nextConfig\)/s.test(l)), left.said.join("\n"));
+
+  for (const text of ['export default { output: "export" };', "module.exports = withX({ 'output': 'export' });", 'export default { output: process.env.CI ? "export" : undefined };', 'const output = "export";\nexport default { output };', 'const mode = "export" as const;\nexport default { output: mode };', 'const c = {};\nc.output = "export";\nexport default c;', odd]) assert.equal(exportsStatic(text, "next.config.ts"), true, text);
+  for (const text of ['export default { output: "standalone" };', "export default {};", '// output: "export"\nexport default { images: { loader: "export" } };', 'const other = "export";\nexport default { output: "standalone", other };']) assert.equal(exportsStatic(text, "next.config.ts"), false, text);
+});
+
 test("server.port is read past the blocks inside server", async () => {
   const { serverPort } = await import("../src/host/proxy.mjs");
   assert.equal(serverPort('export default { server: { proxy: { "/api": { target: "http://localhost:8787" } }, port: 5190 } };'), 5190);

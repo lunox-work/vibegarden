@@ -2,6 +2,10 @@
 
 Open problems found on real-app runs ([first run](runs/2026-12-05-first-real-run.md), [the garden grown in stages](runs/2026-12-18-incremental-garden.md)) and on test apps, each with a proposed fix. Fixed issues leave this list; git history keeps them.
 
+## Setup
+
+- **A Next.js site whose `output: "export"` isn't written in its `next.config` still gets the route that stops its build.** `init` reads that file alone (`exportsStatic` in `src/init.mjs`), so one set by a file it imports is missed. *Way round:* delete `app/vibegarden/`; the dev server serves the garden without it.
+
 ## Scan
 
 - **In Lovable's editor, `/vibegarden` shows the app's own 404 until the preview is refreshed, when the app has been idle.** While a project's sandbox sleeps, Lovable's editor shows a saved build of the app (its frame is `static-preview-panel`, on `id-preview--….lovable.app`), where neither the garden nor the bubble ever is. The refresh button beside the preview's address brings the running app (`live-preview-panel`) in 10 to 20 seconds, and the garden with it: checked on 2026-12-19 on 8 of 8 apps, the 7 thought to fail among them ([run](runs/2026-12-18-lovable-ten.md)). The page picker alone doesn't wake it, and `https://<project>.lovableproject.com` answers "Lovable proxy error" while it sleeps. builders.md tells the agent to say so. Nothing in the bubble can help, since a build never has it.
