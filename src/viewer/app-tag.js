@@ -2,6 +2,8 @@
 const appTag = $("appTag"), appTagInfo = $("appTagInfo"), appTagIcon = $("appTagIcon");
 const appCommitFormat = new Intl.DateTimeFormat("en", { dateStyle: "medium", timeZone: "UTC" });
 let appTagGraph = null;
+// How far up the trunk it sits, 0 to 1
+const TAG_AT = 0.38;
 
 function setAppTagDetails() {
   // What the tree is (turf.js), for a screen with no hover and the keyboard
@@ -129,7 +131,7 @@ function positionAppTag(drawn, now) {
     hideAppTag();
     return;
   }
-  const t = 0.38, p = bez(stem, t), at = root.sway ? swayAt(root.sway, p) : p;
+  const t = TAG_AT, p = bez(stem, t), at = root.sway ? swayAt(root.sway, p) : p;
   const { x, y } = toScreen(at.x, at.y);
   const carvingWidth = Math.min(radAt(stem, t) * 1.55, stem.len / 2) * cam.k;
   // At the fitted zoom or when the icon would be too small, the glint: with an icon the carving
