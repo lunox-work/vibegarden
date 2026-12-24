@@ -124,6 +124,10 @@ export const HISTORY_POLL_MS = 5000;
 // How long the app's files are left alone before what isn't committed is
 // saved: a burst of saves is one save, and one comparison
 export const WORKING_QUIET_MS = 1500;
+// How long a read of the history waits for that save: past it, the read goes
+// on with the last one, and a save that says something new reads it again.
+// A git whose status is slow (a large repo, a busy disk) never holds up the list
+export const WORKING_WAIT_MS = 2000;
 // The most pages a pass keeps rows of, for the Dev panel
 const MAX_PAGE_ROWS = 240;
 // How long the read of the dates that comes after one that timed out may
@@ -871,7 +875,7 @@ export function createGarden({
         // A reset meanwhile reads its own
         if (!(await commitsRun) || gen !== generation || closed) continue;
         const reading = timings ? step(timeline, "changes-head", "Reading the newest changes") : null;
-        await saveWorkingTree();
+        await savedForRead();
         const built = await buildHistory({ app: repo, scan, dir: historyDir(), limit: HEAD_CHANGES }).catch((error) => { reading?.done(`failed: ${error.message}`, "warn"); throw error; });
         reading?.done(`${built.changes.length} changes`);
         if (gen !== generation || closed) continue;
@@ -895,7 +899,7 @@ export function createGarden({
           const reading = timings ? step(timeline, "history", "Reading the history of changes") : null;
           const parts = reading?.log() ?? null;
           const historyRead = (async () => {
-            await timed(parts, "working", "saving what isn't committed", () => saveWorkingTree());
+            await timed(parts, "working", "saving what isn't committed", () => savedForRead());
             if (readTranscripts) await timed(parts, "sessions", "copying Claude Code's sessions", () => syncArchive(repo, dir)).catch((error) => log(`history: ${error.message}`, "warn"));
             return timed(parts, "changes", "commits and prompts into changes", () => buildHistory({ app: repo, scan, dir }), (h) => `${h.changes.length} changes`);
           })();
@@ -1259,13 +1263,28 @@ export function createGarden({
     return `${head}#${readTranscripts ? await promptsPrint(repo) : ""}#${kept}`;
   }
   // What isn't committed, saved into the archive (src/working-tree.mjs): one
-  // save at a time, and whether it says something else now
-  let workingRun = Promise.resolve(false), workingTimer = null, heardAt = 0;
+  // save at a time, those asked for meanwhile one more after it, and whether
+  // it says something else now
+  let savingNow = null, saveAgain = false, workingTimer = null, heardAt = 0;
   function saveWorkingTree() {
     if (!keepHistory || !historyDir() || closed) return Promise.resolve(false);
-    const dir = historyDir();
-    workingRun = workingRun.catch(() => false).then(() => (closed ? false : saveWorking(repo, dir).catch((error) => { log(`history: what isn't committed: ${firstLine(error)}`, "warn"); return false; })));
-    return workingRun;
+    if (savingNow) { saveAgain = true; return savingNow; }
+    savingNow = (async () => {
+      let changed = false;
+      do {
+        saveAgain = false;
+        if (closed) break;
+        changed = (await saveWorking(repo, historyDir()).catch((error) => { log(`history: what isn't committed: ${firstLine(error)}`, "warn"); return false; })) || changed;
+      } while (saveAgain && !closed);
+      return changed;
+    })().finally(() => { savingNow = null; });
+    return savingNow;
+  }
+  // A read of the history waits for the save a moment at most (WORKING_WAIT_MS)
+  async function savedForRead() {
+    const saving = saveWorkingTree();
+    const done = await Promise.race([saving.then(() => true, () => true), new Promise((r) => { setTimeout(r, WORKING_WAIT_MS).unref?.(); }).then(() => false)]);
+    if (!done) saving.then((changed) => { if (changed && !closed) { log("history: an edit not committed yet, saved late"); readHistory(); readHead(); } }, () => {});
   }
   // After the app's files changed: once they are left alone for a moment,
   // what isn't committed is saved, and the history read again where it moved
@@ -2539,6 +2558,6 @@ export function createGarden({
     pageHistories,
     // Settles once a history build under way has stopped writing to out
     // and the browser has closed, the lane in hand ended under it
-    close() { closed = true; clearTimeout(dueTimer); copying?.abort(); lane?.stop.abort(); clearTimeout(timer); clearTimeout(pictureTimer); clearInterval(sessionsTimer); clearInterval(historyTimer); clearTimeout(workingTimer); timer = null; subscribers.clear(); return Promise.all([historyRun, workingRun.catch(() => {}), copying && picturing, pastEnded(), browsers.close()]).then(() => {}); },
+    close() { closed = true; clearTimeout(dueTimer); copying?.abort(); lane?.stop.abort(); clearTimeout(timer); clearTimeout(pictureTimer); clearInterval(sessionsTimer); clearInterval(historyTimer); clearTimeout(workingTimer); timer = null; subscribers.clear(); return Promise.all([historyRun, savingNow?.catch(() => {}), copying && picturing, pastEnded(), browsers.close()]).then(() => {}); },
   };
 }
