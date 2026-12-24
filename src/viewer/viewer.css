@@ -552,17 +552,9 @@ button.change-chip:active{transform:scale(.97)}
 .replay-pending{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12.5px;color:var(--muted)}
 .replay-pending[hidden]{display:none}
 .where{display:flex;align-items:center;gap:10px;min-width:0}
-.where .home{flex:none;display:grid;place-items:center;width:36px;height:36px;padding:0;border:1px solid var(--line);border-radius:8px;background:var(--panel);color:var(--ink);transition:background-color .15s ease,transform .16s var(--ease-out)}
-.where .home svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
-.where .home:active{transform:scale(.94)}
-@media(hover:hover){.where .home:hover{background:var(--hover)}}
 #replayTitle{font-family:var(--sans);font-size:17px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-/* The page title and its way back to the journey’s sitemap. */
-.where-trail{display:contents}
+/* The trail: the open group’s name and, on a phone, whose view it is. */
 .crumb{flex:0 1 auto;min-width:0;border:0;background:transparent;color:var(--muted);font-family:var(--sans);font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding:6px 8px;margin:0 -4px;border-radius:7px;transition:background-color .15s ease,color .15s ease}
-button.crumb{cursor:pointer}
-button.crumb:active{transform:scale(.97)}
-@media(hover:hover){button.crumb:hover{background:var(--hover);color:var(--ink)}}
 .crumb.here{color:var(--ink);font-weight:500}
 /* Person and state in the sitemap trail and above an open page. */
 .crumb-pickers{display:flex;align-items:center;gap:4px;min-width:0;max-width:240px;color:var(--ink);font-size:13px;font-weight:500}
@@ -574,8 +566,6 @@ button.crumb:active{transform:scale(.97)}
 .trail{display:flex;align-items:center;gap:6px;min-width:0;height:36px;padding:0 10px 0 4px;border:1px solid var(--line);border-radius:999px;background:var(--panel);box-shadow:0 8px 20px -14px color-mix(in srgb,var(--shade) 60%,transparent);opacity:0;transform:translateX(-8px);visibility:hidden;transition:opacity .22s ease,transform .26s var(--ease-out),visibility 0s linear .26s}
 .trail.on{opacity:1;transform:none;visibility:visible;transition:opacity .26s ease .08s,transform .32s var(--ease-out) .08s,visibility 0s}
 .trail .crumb{font-size:12.5px;padding:5px 9px;margin:0;border:0;border-radius:999px;background:transparent;box-shadow:none}
-.trail .crumb.up{display:flex;align-items:center;gap:5px;color:var(--ink)}
-.trail .crumb.up svg{flex:none;width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
 .trail .crumb.here{max-width:220px;padding-left:2px}
 .app.lead-moving .find{transition:left .32s var(--sheet),right .32s var(--sheet)}
 .screen{position:relative;margin:0;min-height:0;display:flex;flex-direction:column;background:var(--field);border:1px solid var(--line);border-radius:10px;overflow:hidden;box-shadow:0 26px 50px -36px color-mix(in srgb,var(--shade) 66.7%,transparent)}
@@ -633,7 +623,12 @@ button.crumb:active{transform:scale(.97)}
 .controls button{border:0;background:transparent;border-radius:999px;min-width:32px;height:28px;padding:0 8px;font-size:15px;line-height:1;transition:background-color .15s ease,transform .16s var(--ease-out),opacity .15s ease}
 .controls .back{width:42px;height:36px;padding:0;margin-right:4px;background:var(--chip)}
 .controls .back:active{transform:none}
-.back-arrow{display:none}
+/* The way back: one arrow at the far left, on every size and before anything else there, whenever
+   there is something to go back from, an open page or an open group of pages (renderTrail) */
+.back-arrow{position:absolute;z-index:9;left:10px;top:var(--top-gap);display:grid;place-items:center;width:36px;height:36px;padding:0;margin:0;border:0;border-radius:var(--r-ctl);background:transparent;color:var(--ink);cursor:pointer;opacity:0;visibility:hidden;translate:-8px 0;transition:opacity .2s ease,translate var(--tree-motion,.42s) var(--sheet),background-color .15s ease,visibility 0s linear .2s}
+.back-arrow svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+.app[data-way-back] .back-arrow{opacity:1;visibility:visible;translate:0 0;transition-delay:.14s,0s,0s,0s}
+@media(hover:hover){.back-arrow:hover{background:var(--hover)}}
 .controls button:active{transform:scale(.92)}
 .controls button:disabled{opacity:.32;cursor:default}
 @media(hover:hover){.controls button:not(:disabled):hover{background:var(--hover)}}
@@ -909,8 +904,10 @@ kbd{font:10px ui-monospace,Menlo,monospace;border:1px solid var(--line);border-b
   .app:not([data-dock]) .toggles{display:none}
   .toggles .trail{height:38px;box-shadow:none;background:transparent;border-color:transparent;padding-left:0}
   .toggles .trail .crumb{font-size:13px;padding:8px 10px}
-  .toggles .trail .crumb.up{border:1px solid var(--line);background:var(--panel);padding:7px 12px}
-  .replay-head{padding-left:0}
+  /* What stands at the top left makes room for the way back */
+  .replay-head{padding-left:42px}
+  .app[data-mode=tree][data-way-back] .find{left:52px}
+  .app[data-mode=replay][data-search-open] .back-arrow{visibility:hidden}
   .close{display:block}
   .panel,.panel.left{left:0;right:0;top:auto;bottom:calc(var(--dock) + var(--footer-h));width:auto;max-height:none;height:min(56dvh,calc(100dvh - var(--footer-h) - 190px));border-radius:14px 14px 0 0;border-bottom:0;transform:translateY(24px);transform-origin:center bottom}
   .panel.open{transform:none}
@@ -1630,7 +1627,6 @@ body{background:var(--s-bg)}
 .story-live{margin:0 8px 12px;border-radius:var(--r-card)}
 .story-live .story-item{border-radius:var(--r-card)}
 .story-live.on{border-color:var(--s-tick);background:var(--s-raised)}
-.where .home{width:34px;height:34px;border-radius:var(--r-ctl)}
 .crumb{font-family:var(--ui);border-radius:var(--r-chip)}
 .crumb-state{border-radius:var(--r-chip)}
 #replayTitle{font-family:var(--ui);font-size:15px;font-weight:600;letter-spacing:-.01em}
@@ -1696,8 +1692,10 @@ body{background:var(--s-bg)}
      middle, the summary at its right; each control 34px, on the bar's line */
   /* --head: where the bar's left part ends: the column's width, or with the column folded away the name and its two buttons, however long (shell.js) */
   .toggles{left:var(--head);top:var(--top-gap);height:34px}
-  .toggles .trail,.trail{height:34px;padding:0 8px 0 6px;border-radius:var(--r-ctl);box-shadow:none}
-  .trail .crumb{border-radius:var(--r-chip)}
+  .toggles .trail{height:34px;padding:0 0 0 10px;border:0;background:transparent;box-shadow:none}
+  .app[data-way-back]:not([data-column-closed]) .toggles{left:calc(var(--head) + 34px)}
+  /* An open group is named as an open page is, up to where search starts */
+  .trail .crumb.here{max-width:146px;padding:0 2px 0 0;font-size:15px;font-weight:600;letter-spacing:-.01em}
   .app[data-mode] .find{top:var(--top-gap);height:34px;left:calc(var(--head) + 200px);right:calc(var(--gut) + 180px)}
   .search-trigger,.find input{height:34px}
   .app[data-mode=replay] .search-trigger{width:34px}
@@ -1730,25 +1728,23 @@ body{background:var(--s-bg)}
      page all sit in the bar, and the page fills the pane under it. The
      window's own box goes, so its parts take their places in the bar's row */
   .replay{bottom:var(--gut);grid-template-columns:auto minmax(0,1fr) minmax(220px,460px) minmax(230px,1fr);grid-template-rows:auto auto minmax(0,1fr);gap:0 10px}
-  /* The way back sits at the bar's far left, before the app's name: an arrow, then the tree in its
-     button. The bar leaves room for it and lets a click through where it has nothing of its own */
+  /* The way back sits at the bar's far left, before the app's name: the arrow, then on an open page
+     the tree in its button. The bar leaves room for them and lets a click through where it has
+     nothing of its own. The names of an open group and an open page start at the same place */
   .replay{grid-template-columns:34px minmax(0,1fr) minmax(220px,460px) minmax(230px,1fr)}
-  .replay > .timeline{position:absolute;top:0;left:calc(var(--gut) - var(--col));gap:0}
-  .back-arrow{display:inline-flex;align-items:center;justify-content:center;width:22px;height:34px;padding:0;margin:0;border:0;border-radius:var(--r-ctl);background:transparent;color:var(--s-ink-2)}
-  .back-arrow svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+  .replay > .timeline{position:absolute;top:0;left:calc(var(--gut) + 32px - var(--col));gap:0}
+  .back-arrow{left:var(--gut);width:32px;height:34px;color:var(--s-ink-2)}
   /* The name is pushed along as the way back comes in, at the pace of the tree's own flight */
   .topbar{transition:padding-left var(--tree-motion,.42s) var(--sheet),width var(--tree-motion,.42s) var(--sheet)}
-  .back-arrow{opacity:0;translate:-8px 0;transition:opacity .2s ease,translate var(--tree-motion,.42s) var(--sheet)}
-  .app[data-mode=replay] .back-arrow{opacity:1;translate:0 0;transition-delay:.14s}
-  .app[data-mode=replay] .topbar{pointer-events:none;padding-left:calc(var(--gut) + 22px + 34px + 4px)}
-  .app[data-mode=replay]:not([data-column-closed]) .topbar{width:calc(var(--list) + 38px)}
+  .app[data-way-back] .topbar{padding-left:calc(var(--gut) + 32px)}
+  .app[data-mode=replay] .topbar{pointer-events:none;padding-left:calc(var(--gut) + 32px + 34px - 4px)}
+  .app[data-way-back]:not([data-column-closed]) .topbar{width:calc(var(--list) + 38px)}
   .app[data-mode=replay] .topbar > *{pointer-events:auto}
   .replay-head{grid-area:1/2;min-height:34px;margin:0 0 var(--top-gap)!important;padding-right:0}
   .screen{display:contents}
   .chrome{grid-area:1/3;min-width:0;margin-bottom:var(--top-gap);padding:0;border:0;background:transparent}
   .notes-pill{position:relative;grid-area:3/1/4/-1;align-self:end;justify-self:center;left:auto;bottom:auto;translate:none;margin:0 12px 18px}
   .view{grid-area:3/1/4/-1;border:1px solid var(--s-line);border-radius:var(--r-pane);background:var(--frame);box-shadow:0 1px 2px color-mix(in srgb,var(--shade) 6%,transparent)}
-  .where .home{display:none}
   .controls{padding:0;border:0;background:transparent}
   /* The tree stands on the bar itself; its box shows only under the pointer */
   .controls .back{width:34px;height:34px;margin:0;border:0;border-radius:var(--r-ctl);background:transparent;box-shadow:none}
@@ -1897,7 +1893,7 @@ button.live-mark{border:0;font-family:inherit;cursor:pointer}
 .app .replay.arrive-wait{opacity:0}
 .replay.arrive{animation:arrive-in .6s var(--ease-out) both}
 @media(prefers-reduced-motion:reduce){.replay.arrive{animation:none}}
-@media(prefers-reduced-motion:reduce){.topbar,.back-arrow,.app[data-mode=replay] .back-arrow{transition:none}}
+@media(prefers-reduced-motion:reduce){.topbar,.app .back-arrow{transition:none}}
 /* The time machine's reel, under the tree: a capsule where the days pass under a node that stays in
    the middle, one day showing on each side */
 .time-slider{position:absolute;z-index:6;left:var(--free-x,50%);bottom:calc(var(--gut,16px) + 8px);translate:-50% 0;width:min(520px,calc(var(--free-w,100%) - 160px));animation:time-in .45s var(--sheet) backwards}

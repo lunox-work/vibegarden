@@ -181,7 +181,7 @@ test("Timeline draws the same changes as nodes under their months, keeps the pla
   await toggle.click();
   assert.ok(Math.abs((await y("Change 14")) - at) < 2);
   // Another page opens as a timeline too
-  await page.locator(".where .home").click();
+  await page.locator("#backArrow").click();
   await open("/changelog");
   await page.waitForFunction(() => document.querySelectorAll("#historyList .story-node").length === 25);
   assert.deepEqual(errors, []);

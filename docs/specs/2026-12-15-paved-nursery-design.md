@@ -2,6 +2,7 @@
 
 Status: built 15 December 2026, released in 0.6.0. It changes the sapling of 14 December (its lasting decision is in [architecture](../architecture.md#decisions)): the nursery in front of the trunk and the furrow rows give way to the paved bed, and a sapling up close gives way to its group opening in place.
 Since then (15 December 2026): the bed opens from the active journey’s fitted tree. An open group’s trail has a back-to-sitemap button and, with multiple journeys, a **Journey** selector.
+Since then (24 December 2026): the way back from an open group is the arrow at the far left, as from an open page; the house is gone from the trail.
 
 Built as below, with these changes: the bed is the tree's ground, so it stays put when the lens goes round to a person (as the tree does) and turns only when a stone opens, the lens with it in a garden; the grown saplings stand in a row across the front of their stone rather than spread over it; and the canvas reads "Sign-in: 3 pages no link reaches yet: each page is a button". Then the bed was laid in grass: a stone only where saplings stand (no centre stone, no plain stones), grass on every side of each, and on one tree a round of grass under the bed in place of the earth.
 

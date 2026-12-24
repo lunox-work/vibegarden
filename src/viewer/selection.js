@@ -80,18 +80,13 @@ function setRole(name, { keep = false } = {}) {
 }
 
 // ---------- Where you are --------------------------------------------------------------------
-// The trail switches journeys on the tree and returns from an open page
-// or group of pages to its sitemap.
-const HOUSE = '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3.2 9.2 10 3.4l6.8 5.8M5.2 7.6v8.6h3.6v-4.6h2.4v4.6h3.6V7.6"/></svg>';
+// The trail names the open group of pages and, on a phone, switches journeys.
 const CHEVRON = '<svg class="sep" viewBox="0 0 12 12" aria-hidden="true"><path d="m4.6 2.6 3.4 3.4-3.4 3.4"/></svg>';
 // Back to the open page's view of the tree
 function toTree() { noteAddress(true); setMode("tree"); }
-const crumbButton = (cls, html, onclick, title) => {
-  const b = el("button", cls);
-  b.type = "button"; b.innerHTML = html; b.onclick = onclick;
-  if (title) b.title = title;
-  return b;
-};
+// The one way back, the arrow at the far left: from an open page to the tree
+// as it was left, an open stone among it, and from an open stone to its tree
+function goBack() { if (mode === "replay") toTree(); else if (bedOpen) closeBed(); }
 
 // Switching from an open page keeps its route when the destination has it.
 function switchTrailJourney(name, pick) {
@@ -145,7 +140,7 @@ function trailPickers(person, roles) {
 
 const trailDock = matchMedia("(max-width: 680px)");
 function focusTrailPicker(label) {
-  const box = mode === "replay" && !trailDock.matches ? $("whereTrail") : $("trail");
+  const box = $("trail");
   (box.querySelector(`select[aria-label="${label}"]`) ?? box.querySelector("select"))?.focus();
 }
 
@@ -157,26 +152,21 @@ function renderTrail() {
   // Past a phone the users are in the app's menu, in the bar (shell.js)
   const pickers = !!person && trailDock.matches;
   const showTrail = !!near || pickers;
-  const trail = $("trail"), where = $("whereTrail");
+  const trail = $("trail"), back = $("backArrow");
   const roles = journeyOrder(graph.roles);
   const key = JSON.stringify([!!person, pickers, open, docked, role, roles.map((r) => [r.name, journeyUser(r), journeyState(r), r.status, r.reason]), near?.key, near?.name]);
   trail.classList.toggle("on", showTrail);
   trail.inert = !showTrail;
+  app.toggleAttribute("data-way-back", open || !!near);
+  back.inert = !open && !near;
   if (key !== trailKey) {
     trailKey = key;
     const active = document.activeElement;
     const focusedPicker = active?.matches("select.crumb-state") ? active.getAttribute("aria-label") : null;
-    const back = crumbButton("home", HOUSE, toTree, "Back to the sitemap");
-    back.id = "home";
-    back.setAttribute("aria-label", "Back to the sitemap");
-    where.replaceChildren(back);
     trail.replaceChildren();
     if (pickers) trail.append(trailPickers(person, roles));
     if (near) {
-      const back = crumbButton("crumb up", HOUSE, () => closeBed(), "Back to the sitemap");
-      back.setAttribute("aria-label", "Back to the sitemap");
-      trail.prepend(back);
-      trail.insertAdjacentHTML("beforeend", CHEVRON);
+      if (pickers) trail.insertAdjacentHTML("beforeend", CHEVRON);
       const here = el("span", "crumb here", near.name);
       here.setAttribute("aria-current", "page");
       trail.append(here);

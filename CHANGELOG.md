@@ -5,6 +5,9 @@ What changed in each release of the [`vibegarden`](https://www.npmjs.com/package
 ## Unreleased
 
 - Before and after: it is plainer that a change can be hovered. Each line has a small outline before it, which lights with its place on the page. What changed in the code and shows on no page looks like a terminal, under **Behind the scenes** (it was "From the code") and **Backend** (it was "Behind this page").
+
+## 0.6.13 (2026-12-24)
+
 - **Send to your agent, in beta.** What you type under **Changes** goes into the Claude Code session you have open, in the terminal or the desktop app, and the garden says when it is done. With none open, it opens Claude Code, Codex or Cursor with the prompt filled in, or copies it. Run `npx vibegarden init` again in an app already set up, and reopen Claude Code.
 - **Edit page** puts each edit in the same box, ready to send together, with **Send** over the page too. This replaces **Copy request** and **Clear notes**.
 - The first changes show sooner on a busy computer. Which pages each change added or removed is read straight from git, with no copy of the app's files made for it, and the newest changes are picked together. Before, this step could hold everything up for two minutes when the computer was busy.
