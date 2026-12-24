@@ -52,11 +52,12 @@ export async function walk(root, { limit = 20000, readdir = fsReaddir, skip = ne
 
 // What adapters read the app through: its file list, and cached reads and
 // parses, so a file two adapters need is read once. laid: texts to read in
-// place of the files' own (path → text), for a version that isn't on disk
-export function appContext(root, files, laid = new Map()) {
+// place of the files' own (path → text), for a version that isn't on disk.
+// readText: what reads a file, the disk unless the version is read from git
+export function appContext(root, files, laid = new Map(), readText = readFile) {
   const texts = new Map(laid), trees = new Map();
   const read = async (file) => {
-    if (!texts.has(file)) texts.set(file, await readFile(join(root, file), "utf8").catch(() => null));
+    if (!texts.has(file)) texts.set(file, await readText(join(root, file), "utf8").catch(() => null));
     return texts.get(file);
   };
   const parse = async (file) => {

@@ -1,4 +1,5 @@
 // Small helpers shared by the CLI and its modules
+import { execFile } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { realpath, rename, rm, stat, writeFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
@@ -33,6 +34,25 @@ export async function physicalPath(path) {
     if (error.code !== "ENOENT" || dirname(path) === path) throw error;
     return join(await physicalPath(dirname(path)), basename(path));
   }
+}
+
+// When a process began, in milliseconds, or null where it can't be told
+// (Windows, a process that has ended, a ps that says nothing of it)
+export const startedAt = (pid) => new Promise((done) => {
+  if (process.platform === "win32" || !Number.isInteger(pid) || pid <= 0) return done(null);
+  execFile("ps", ["-p", String(pid), "-o", "lstart="], { env: { ...process.env, LC_ALL: "C" }, timeout: 5000 }, (error, stdout) => {
+    const at = error ? NaN : Date.parse(String(stdout).trim());
+    done(Number.isFinite(at) ? at : null);
+  });
+});
+// Whether a file that names a process was written by another: the process of
+// that number began after the file was last written, so the one that wrote it
+// has ended and its number was given out again. False where it can't be told
+export async function writtenByAnother(file, pid) {
+  const [written, began] = await Promise.all([stat(file).then((s) => s.mtimeMs, () => null), startedAt(pid)]);
+  // ps says the second a process began in: one that began in the second the
+  // file was written is the one that wrote it
+  return written !== null && began !== null && began > written + 2000;
 }
 
 // A short, stable name for a value, for file names
