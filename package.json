@@ -1,7 +1,7 @@
 {
   "name": "vibegarden",
-  "version": "0.6.14",
-  "description": "Draw a web app's pages as a tree from its repository, with a picture of each and when it last changed",
+  "version": "0.6.15",
+  "description": "See what your coding agent changed in your web app: every page on a tree, with its before and after",
   "type": "module",
   "bin": {
     "vibegarden": "bin/vibegarden.mjs"
