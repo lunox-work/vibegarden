@@ -400,7 +400,7 @@ async function readHookTurns(dir, prefix) {
     const data = await readFile(join(dir, "turns", name), "utf8").then(JSON.parse, () => null);
     if (data?.version !== 1 || typeof data.session !== "string" || !Array.isArray(data.turns)) continue;
     const turns = data.turns.filter((t) => Number.isFinite(t?.at) && t.files && typeof t.files === "object").map((t) => ({
-      at: t.at,
+      at: t.at, ...(Number.isFinite(t.end) ? { end: t.end } : {}),
       files: Object.fromEntries(Object.entries(t.files).filter(([path, f]) => path.startsWith(prefix) && validHash(f?.start) && validHash(f?.end)).map(([path, f]) => [path.slice(prefix.length), { start: f.start, end: f.end }])),
     }));
     out.set(data.session, [...(out.get(data.session) ?? []), ...turns].sort((a, b) => a.at - b.at));
@@ -408,13 +408,15 @@ async function readHookTurns(dir, prefix) {
   return out;
 }
 const validHash = (h) => h === null || (typeof h === "string" && /^[0-9a-f]{40}$/.test(h));
-// The hook's turn for a prompt: begun as it was sent (a moment either side),
-// and before the session's next prompt
+// The hook's turn for a prompt: the last prompt of the session sent before
+// the turn ended, and not long before it began (the hook notes a prompt as it
+// is sent; one sent from the garden, by a notification, began at the Stop before)
 const HOOK_SKEW_MS = 5000;
 function hookTurnOf(list, p, next) {
   if (!list?.length) return null;
   const at = Date.parse(p.at), until = next ? Date.parse(next.at) : Infinity;
-  const found = list.filter((t) => t.at >= at - HOOK_SKEW_MS && t.at < until - 500).sort((a, b) => Math.abs(a.at - at) - Math.abs(b.at - at))[0];
+  const ends = (t) => t.end ?? t.at;
+  const found = list.filter((t) => at >= t.at - HOOK_SKEW_MS && at <= ends(t) && until > ends(t)).sort((a, b) => Math.abs(a.at - at) - Math.abs(b.at - at))[0];
   return found && Object.keys(found.files).length ? found.files : null;
 }
 // Lines added and removed between two kept contents, by line: a line in

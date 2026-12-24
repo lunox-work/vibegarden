@@ -167,15 +167,16 @@ test("an edit the shell made is its prompt's, from the hook's turn, before it is
   const c0 = await commit("Start", "2026-12-01T09:00:00Z");
   // The person changed About by hand before the prompt; the agent then ran sed on Home and About
   await write("src/pages/About.tsx", "about by hand\n");
-  const was = { at: Date.parse("2026-12-01T10:00:00.500Z"), began: Date.parse("2026-12-01T10:00:00.500Z"), head: c0, ...(await standing(app, null, dir)) };
+  // The hook notes the prompt a moment after the transcript has it
+  const sent = Date.now(), was = { at: sent + 300, began: sent + 300, head: c0, ...(await standing(app, null, dir)) };
   await write("src/pages/Home.tsx", "hello\n");
   await write("src/pages/About.tsx", "about by sed\n");
   await write("src/pages/New.tsx", "new\n");
   const now = await standing(app, null, dir);
   assert.equal(await keepTurn({ repo: app, keep: dir, session: "s1", was, now, made: { paths: [] } }), true);
   await session("s1", [
-    prompt("p1", "2026-12-01T10:00:00.000Z", "Use sed to say hello", { shell: true, commands: ["sed -i '' s/home/hello/ src/pages/Home.tsx"] }),
-    prompt("p2", "2026-12-01T10:05:00.000Z", "Thanks"),
+    prompt("p1", new Date(sent).toISOString(), "Use sed to say hello", { shell: true, commands: ["sed -i '' s/home/hello/ src/pages/Home.tsx"] }),
+    prompt("p2", new Date(Date.now() + 60000).toISOString(), "Thanks"),
   ]);
   await saveWorking(app, dir);
   let { changes } = await buildChanges({ app, scan: null, dir });
@@ -193,7 +194,7 @@ test("an edit the shell made is its prompt's, from the hook's turn, before it is
   // Every uncommitted file is the prompt's: no row
   assert.equal(changes.filter((c) => c.kind === "working").length, 0);
   // Committed: the prompt lands there, and the commit has no row of its own
-  const c1 = await commit("Hello", "2026-12-01T10:10:00Z");
+  const c1 = await commit("Hello", new Date(Date.now() + 120000).toISOString());
   await saveWorking(app, dir);
   ({ changes } = await buildChanges({ app, scan: null, dir }));
   assert.deepEqual(changes.find((c) => c.id === "prompt:p1").landed, [c1]);
@@ -205,10 +206,10 @@ test("a prompt that didn't run the shell takes nothing from the hook's turn: a h
   const { app, dir, write, commit, session } = await setup(t);
   await write("src/Home.tsx", "home\n");
   const c0 = await commit("Start", "2026-12-01T09:00:00Z");
-  const was = { at: Date.parse("2026-12-01T10:00:00.200Z"), head: c0, ...(await standing(app, null, dir)) };
+  const sent = Date.now(), was = { at: sent + 200, head: c0, ...(await standing(app, null, dir)) };
   await write("src/Home.tsx", "by hand\n");
-  await keepTurn({ repo: app, keep: dir, session: "s1", was, now: await standing(app, null, dir), made: { paths: [] } });
-  await session("s1", [prompt("p1", "2026-12-01T10:00:00.000Z", "What does Home show?")]);
+  assert.equal(await keepTurn({ repo: app, keep: dir, session: "s1", was, now: await standing(app, null, dir), made: { paths: [] } }), true);
+  await session("s1", [prompt("p1", new Date(sent).toISOString(), "What does Home show?")]);
   await saveWorking(app, dir);
   const { changes } = await buildChanges({ app, scan: null, dir });
   assert.deepEqual(changes.find((c) => c.id === "prompt:p1").files, []);
@@ -262,4 +263,22 @@ export default function App() { return <Routes><Route path="/" element={<Home />
   assert.ok(row.parts.length, "the API route is a part that changed");
   assert.deepEqual(row.pagesBehind, ["/pricing"]);
   assert.deepEqual(row.pages, []);
+});
+
+test("a prompt sent from the garden, which no hook notes, takes the turn that began at the Stop before; the prompt before it doesn't", async (t) => {
+  const { app, dir, write, commit, session } = await setup(t);
+  await write("src/Home.tsx", "home\n");
+  const c0 = await commit("Start", "2026-12-01T09:00:00Z");
+  const first = Date.now() - 120000, stopped = first + 20000, sent = stopped + 40000;
+  // The turn of the garden's prompt: noted from the last Stop, kept at its own
+  const was = { at: stopped, began: stopped, head: c0, ...(await standing(app, null, dir)) };
+  await write("src/Home.tsx", "hello\n");
+  await keepTurn({ repo: app, keep: dir, session: "s1", was, now: await standing(app, null, dir), made: { paths: [] } });
+  await session("s1", [
+    prompt("p0", new Date(first).toISOString(), "Look around", { shell: true, commands: ["ls"] }),
+    prompt("p1", new Date(sent).toISOString(), "Say hello", { shell: true, commands: ["sed -i '' s/home/hello/ src/Home.tsx"] }),
+  ]);
+  const { changes } = await buildChanges({ app, scan: null, dir });
+  assert.deepEqual(changes.find((c) => c.id === "prompt:p0").files, []);
+  assert.deepEqual(changes.find((c) => c.id === "prompt:p1").files.map((f) => f.path), ["src/Home.tsx"]);
 });

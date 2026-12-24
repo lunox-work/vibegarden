@@ -142,10 +142,15 @@ export async function turnEnd({ input, dir, app = null, find }) {
   const keep = archiveIn(repo, app), was = revive(kept), now = await standing(repo, app, keep);
   // Told once: a second Stop of the turn starts from here
   const working = (input.background_tasks ?? []).some((t) => t?.status === "running" && /agent/i.test(t.type ?? ""));
-  await writeTurn(turns, input.session_id, { version: 1, at: Date.now(), began: was.began ?? was.at, ...now, ended: true, working });
+  // began: when the turn began. A Stop after one that ended, with no prompt
+  // noted between (a prompt sent from the garden comes by a notification),
+  // is a turn that began at that Stop; after one a background agent kept
+  // going, the same turn
+  const turnBegan = was.ended && !was.working ? was.at : was.began ?? was.at;
+  await writeTurn(turns, input.session_id, { version: 1, at: Date.now(), began: turnBegan, ...now, ended: true, working });
   const made = await committed(repo, was.head, now.head, was.at);
   // Whatever it changed, kept for the history, before anything decides the line
-  const keptIt = await keepTurn({ repo, keep, session: input.session_id, was, now, made }).catch(() => false);
+  const keptIt = await keepTurn({ repo, keep, session: input.session_id, was: { ...was, began: turnBegan }, now, made }).catch(() => false);
   let files = await filesChanged(repo, app, was, now, made.paths);
   if (!files.length) return null;
   const roots = [...new Set([repo, await physicalPath(repo)])];

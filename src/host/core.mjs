@@ -35,6 +35,7 @@ import { fontUrl } from "../font.mjs";
 import { trafficPath, watchTraffic } from "../traffic/cache.mjs";
 import { createAgentActions } from "../agents/actions.mjs";
 import { agentResponse } from "./agent-http.mjs";
+import { createSend, SEND_HEADER, SEND_MAX } from "./send.mjs";
 import { status } from "../status.mjs";
 import { devMode, devToolsOn, watchViewer } from "./dev.mjs";
 import { createDevTools, DEV_HEADER } from "./dev-tools.mjs";
@@ -433,12 +434,15 @@ export function createHost({
   // The pages the person opens, from the bubble (seen.mjs): never in a
   // builder's preview either
   const seen = preview ? null : createSeen({ garden });
+  // What the person sends to the Claude Code session they have open
+  // (send.mjs): never in a builder's preview, whose visitors aren't them
+  const sending = preview || !out ? null : createSend({ repo, out, garden, streams, push: () => { for (const s of streams) s.write(`data: ${JSON.stringify({ stage: garden.stage, notice: said(), send: sending.state })}\n\n`); } });
   // The page's tokens ride on every snapshot too: a dev server restarted
   // under an open page has new ones, and the page picks them up from the
   // stream it reconnects to (which a page on another site can't read), so
   // its Sign in and this browser's sign-in keep working without a reload
   const tokens = () => {
-    const t = { ...(take ? { take: take.token } : {}), ...(mend ? { mend: mend.token } : {}), ...(agents ? { agents: agents.token } : {}), ...(visual ? { visual: visual.token } : {}), ...(logicEnabled() ? { logic: logic.token } : {}) };
+    const t = { ...(take ? { take: take.token } : {}), ...(mend ? { mend: mend.token } : {}), ...(agents ? { agents: agents.token } : {}), ...(sending ? { send: sending.token } : {}), ...(visual ? { visual: visual.token } : {}), ...(logicEnabled() ? { logic: logic.token } : {}) };
     return Object.keys(t).length ? { tokens: t } : {};
   };
   // The graph is the bulk of a snapshot, and most snapshots in a picture
@@ -461,7 +465,7 @@ export function createHost({
     return { changes };
   };
   const eventOf = (s, sent = null) => {
-    const rest = JSON.stringify({ seq: s.seq, stage: s.stage, notice: said(), ...appSaid(), picturing: s.picturing ?? null, ...changesFor(sent), ...(traffic ? { traffic } : {}), ...(dev ? { dev: dev.id } : {}), ...(mend?.state ? { mend: mend.state } : {}), ...(visual ? comparing() : {}), ...tokens(), ...timings() });
+    const rest = JSON.stringify({ seq: s.seq, stage: s.stage, notice: said(), ...appSaid(), picturing: s.picturing ?? null, ...changesFor(sent), ...(traffic ? { traffic } : {}), ...(dev ? { dev: dev.id } : {}), ...(mend?.state ? { mend: mend.state } : {}), ...(visual ? comparing() : {}), ...(sending ? { send: sending.state } : {}), ...tokens(), ...timings() });
     // No graph yet (a start that failed says so with none): the line alone
     if (!s.graph || (sent && sent.has && sent.graph === s.graph)) return `data: ${rest}\n\n`;
     if (sent) { sent.has = true; sent.graph = s.graph; }
@@ -471,7 +475,7 @@ export function createHost({
   // snapshot comes only with a graph (subscribe), and a page drawn from the
   // shell is waiting to hear what the garden is doing: the stage, the
   // notice, and what a page left open through a restart needs anew
-  const hello = (sent = null) => `data: ${JSON.stringify({ stage: garden.stage ?? null, notice: said(), ...appSaid(), ...changesFor(sent), ...(traffic ? { traffic } : {}), ...(dev ? { dev: dev.id } : {}), ...tokens(), ...timings() })}\n\n`;
+  const hello = (sent = null) => `data: ${JSON.stringify({ stage: garden.stage ?? null, notice: said(), ...appSaid(), ...changesFor(sent), ...(traffic ? { traffic } : {}), ...(dev ? { dev: dev.id } : {}), ...(sending ? { send: sending.state } : {}), ...tokens(), ...timings() })}\n\n`;
   // And every beatMs after, so a stream with nothing to say isn't taken for
   // one that has gone
   let beats = 0;
@@ -498,6 +502,7 @@ export function createHost({
     if (takeAction) return { type: "take", action: takeAction, method };
     if (take && rest === "/signin/heard") return method === "GET" ? { type: "heard" } : { type: "not-allowed" };
     if (seen && rest === "/seen") return method === "POST" ? { type: "seen" } : { type: "not-allowed" };
+    if (sending && rest === "/send") return method === "POST" ? { type: "send" } : { type: "not-allowed" };
     if (method !== "GET" && method !== "HEAD") return { type: "not-allowed" };
     if (rest === "" || rest === "/" || rest === "/index.html") return { type: "page" };
     if (rest === "/events" || rest === "/events/") return { type: "events" };
@@ -534,9 +539,9 @@ export function createHost({
     begin();
     return shell;
   }
-  const page = async () => renderHtml(await pageGraph(), {
-    traffic, live: { events: `${BASE}/events`, media: `${BASE}/media/`, ...appSaid(), ...(preview ? { preview: true } : {}), ...(garden.pageHistories ? { history: `${BASE}/history` } : {}), ...(garden.changes ? { changes: garden.changes } : {}), ...(garden.changesPage ? { changesUrl: `${BASE}/changes` } : {}), ...(garden.treeAt ? { timeUrl: `${BASE}/time` } : {}), ...(logic ? { logic: { url: `${BASE}/logic`, ...(logicEnabled() ? { token: logic.token } : {}) } } : {}), ...(visual ? { visual: { url: `${BASE}/visual`, token: visual.token, comparisons: comparisons() } } : {}), ...(frames ? { frame: `${BASE}/frame`, parts: `${BASE}/parts` } : {}), ...(agents ? { agents: { url: `${BASE}/agent`, token: agents.token } } : {}), ...(mend ? { mend: { url: `${BASE}/mend/`, token: mend.token, header: MEND_HEADER } } : {}), ...(take ? { take: { url: `${BASE}/signin/`, token: take.token, header: TAKE_HEADER, appPort: await appPort() } } : {}), ...(dev ? { dev: dev.id } : {}), ...(devTools ? { devTools: { url: `${BASE}/dev/`, token: devTools.token, header: DEV_HEADER } } : {}) },
-  });
+  const page = async () => (await sending?.look(), renderHtml(await pageGraph(), {
+    traffic, live: { events: `${BASE}/events`, media: `${BASE}/media/`, ...appSaid(), ...(preview ? { preview: true } : {}), ...(garden.pageHistories ? { history: `${BASE}/history` } : {}), ...(garden.changes ? { changes: garden.changes } : {}), ...(garden.changesPage ? { changesUrl: `${BASE}/changes` } : {}), ...(garden.treeAt ? { timeUrl: `${BASE}/time` } : {}), ...(logic ? { logic: { url: `${BASE}/logic`, ...(logicEnabled() ? { token: logic.token } : {}) } } : {}), ...(visual ? { visual: { url: `${BASE}/visual`, token: visual.token, comparisons: comparisons() } } : {}), ...(frames ? { frame: `${BASE}/frame`, parts: `${BASE}/parts` } : {}), ...(agents ? { agents: { url: `${BASE}/agent`, token: agents.token } } : {}), ...(sending ? { send: { url: `${BASE}/send`, token: sending.token, header: SEND_HEADER, cwd: repo, ...sending.state } } : {}), ...(mend ? { mend: { url: `${BASE}/mend/`, token: mend.token, header: MEND_HEADER } } : {}), ...(take ? { take: { url: `${BASE}/signin/`, token: take.token, header: TAKE_HEADER, appPort: await appPort() } } : {}), ...(dev ? { dev: dev.id } : {}), ...(devTools ? { devTools: { url: `${BASE}/dev/`, token: devTools.token, header: DEV_HEADER } } : {}) },
+  }));
   // Answers at once, even while the garden is still growing
   // While a sign-in is wanted, where the bubble hands this browser's over:
   // for the first signed-in user, and for another that holds a copy
@@ -677,6 +682,15 @@ export function createHost({
       })().then(({ status, body }) => send(status, "application/json; charset=utf-8", JSON.stringify(body)), () => send(500, "application/json; charset=utf-8", JSON.stringify({ ok: false })));
       return true;
     }
+    if (decision.type === "send") {
+      (async () => {
+        let size = 0;
+        const chunks = [];
+        for await (const chunk of req) { size += chunk.length; if (size > SEND_MAX) return { status: 413, body: { ok: false } }; chunks.push(chunk); }
+        return sending.respond({ method: req.method, header: (name) => req.headers[name], origin: `${req.socket?.encrypted ? "https" : "http"}://${req.headers.host}`, text: Buffer.concat(chunks).toString("utf8") });
+      })().then(({ status, body }) => send(status, "application/json; charset=utf-8", JSON.stringify(body)), () => send(500, "application/json; charset=utf-8", JSON.stringify({ ok: false })));
+      return true;
+    }
     if (decision.type === "heard") { res.writeHead(req.headers[TAKE_HEADER] === take.token ? 204 : 403, { "cache-control": "no-store" }); res.end(); return true; }
     if (decision.type === "page") { page().then((html) => send(200, "text/html; charset=utf-8", html), () => send(TEXT.failed[0], "text/plain; charset=utf-8", pageFailed())); return true; }
     if (decision.type === "status") { statusBody().then((body) => send(200, "application/json; charset=utf-8", body), () => send(TEXT.failed[0], "text/plain; charset=utf-8", TEXT.failed[1])); return true; }
@@ -771,6 +785,11 @@ export function createHost({
     if (decision.type === "seen") {
       const text = await request.text().catch(() => "");
       const { status, body } = text.length > SEEN_MAX ? { status: 413, body: { ok: false } } : await seen.respond({ method: request.method, header: (name) => request.headers.get(name), origin: `${url.protocol}//${request.headers.get("host") ?? url.host}`, text }).catch(() => ({ status: 500, body: { ok: false } }));
+      return new Response(JSON.stringify(body), { status, headers: headers("application/json; charset=utf-8") });
+    }
+    if (decision.type === "send") {
+      const text = await request.text().catch(() => "");
+      const { status, body } = text.length > SEND_MAX ? { status: 413, body: { ok: false } } : await sending.respond({ method: request.method, header: (name) => request.headers.get(name), origin: `${url.protocol}//${request.headers.get("host") ?? url.host}`, text }).catch(() => ({ status: 500, body: { ok: false } }));
       return new Response(JSON.stringify(body), { status, headers: headers("application/json; charset=utf-8") });
     }
     if (decision.type === "heard") return new Response(null, { status: request.headers.get(TAKE_HEADER) === take.token ? 204 : 403, headers: { "cache-control": "no-store" } });
@@ -873,6 +892,7 @@ export function createHost({
       watcher?.close();
       for (const stream of streams) stream.close();
       agents?.close();
+      sending?.close();
       const ended = [() => visual?.close(), () => logic?.close?.(), () => garden.close()].map((end) => { try { return Promise.resolve(end()); } catch (error) { return Promise.reject(error); } });
       frames?.close();
       return (closing = Promise.allSettled(ended).then(() => {}));

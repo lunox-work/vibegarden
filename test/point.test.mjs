@@ -218,11 +218,12 @@ test("Point and ask: hover names a part, a click pins a note, Wider part moves i
 
   const point = page.locator("#pointAsk");
   assert.equal(await point.isVisible(), true);
-  assert.equal(await page.locator("#notesStrip").isVisible(), false, "no strip before notes or the mode");
+  assert.equal(await page.locator("#notesStrip").isVisible(), false, "no pill before edits or the mode");
   await point.click();
   assert.equal(await point.getAttribute("aria-pressed"), "true");
-  assert.equal(await page.locator("#notesStrip").textContent(), "Click a part of the page to add a note.");
-  const strip = await page.locator("#notesStrip").boundingBox();
+  assert.equal(await page.locator("#notesStrip").textContent(), "Click a part of the page to edit it");
+  await laidOut(page);
+  const picture = await page.locator(".parts").boundingBox();
 
   // Hover outlines the smallest part under the pointer and names it
   const team = desktop.items.find((p) => p.name === "Choose Team");
@@ -232,7 +233,7 @@ test("Point and ask: hover names a part, a click pins a note, Wider part moves i
   assert.equal(await page.locator(".part-box.hover").isVisible(), true);
   await page.mouse.click(where.x, where.y);
   const card = page.locator(".note-card");
-  assert.equal(await card.locator("strong").textContent(), "Note 1");
+  assert.equal(await card.locator("strong").textContent(), "Edit 1");
   // By its part and inside the picture's frame
   const cardBox = await card.boundingBox(), frameBox = await card.evaluate((n) => n.offsetParent.getBoundingClientRect().toJSON());
   assert.ok(cardBox.y >= frameBox.y && cardBox.y + cardBox.height <= frameBox.y + frameBox.height && Math.abs(cardBox.x - where.x) < 120, `the note card sits by its part: ${JSON.stringify(cardBox)} in ${JSON.stringify(frameBox)}`);
@@ -249,9 +250,10 @@ test("Point and ask: hover names a part, a click pins a note, Wider part moves i
   await card.getByRole("button", { name: "Done" }).click();
   assert.equal(await card.count(), 0);
   assert.deepEqual(await page.locator(".note-pin").allTextContents(), ["1"]);
-  assert.equal(await page.locator(".notes-toggle strong").textContent(), "1 note");
-  assert.equal(await page.locator(".notes-toggle span").textContent(), "· Pricing");
-  assert.deepEqual(await page.locator("#notesStrip").boundingBox(), strip, "the picture never moves under the pointer");
+  // It is in the box under Changes, and counted over the page
+  assert.equal(await page.locator("#notesStrip .notes-say").textContent(), "1 edit");
+  assert.deepEqual(await page.locator(".edit-go").evaluateAll((all) => all.map((b) => [...b.children].map((c) => c.textContent))), [["1", "Show the yearly saving on this card", "Pricing · Section “Team”"]]);
+  assert.deepEqual(await page.locator(".parts").boundingBox(), picture, "the picture never moves under the pointer");
 
   // By keyboard: a part's button, Enter, words, Esc keeps the note
   const price = desktop.items.findIndex((p) => p.name === "$39/month");
@@ -276,22 +278,22 @@ test("Point and ask: hover names a part, a click pins a note, Wider part moves i
   assert.deepEqual(await page.locator(".note-pin").allTextContents(), ["1", "2"], "pins stay drawn");
 
   // The request, copied, is the one the shared module builds
-  await page.getByRole("button", { name: "Copy request" }).click();
+  await page.locator("#notesStrip").getByRole("button", { name: "Copy prompt" }).click();
+  await page.waitForFunction(() => /^Copied/.test(document.querySelector("#composeSay").textContent));
   const kept = await page.evaluate(() => JSON.parse(localStorage.getItem("vibegarden:sample-app:notes")));
   const expected = notesPrompt(promptContext(graph), kept.map(cleanNote), { at: graph.generatedAt });
   assert.equal(await page.evaluate(() => navigator.clipboard.readText()), expected);
   assert.match(expected, /1\. Pricing \(\/pricing\) · Member · Signed in, desktop\n   The part: PlanCard › Section “Team”\n   In the code: src\/components\/PlanCard\.tsx, line 5\n   Picture: .*shots\/member-pricing\.png \(the part is at \d+, \d+, \d+ × \d+\)\n   Change: Show the yearly saving on this card/);
-  assert.equal(await page.locator("#notesStrip").getByRole("button", { name: "Ask an agent" }).count(), 0, "a saved file only copies");
+  assert.equal(await page.locator("#composeTo").isVisible(), false, "a saved file only copies");
 
   // Notes outlast a reload, and the list opens the note's page and card
   await page.reload();
   await page.waitForFunction(() => document.querySelectorAll(".pt").length > 0);
   await openPricing(page);
-  assert.equal(await page.locator(".notes-toggle strong").textContent(), "2 notes");
-  await page.locator(".notes-toggle").click();
-  assert.deepEqual(await page.locator(".notes-row small").allTextContents(), ["Show the yearly saving on this card", "Keep this price when Yearly is on"]);
-  await page.locator(".notes-row").nth(1).click();
-  assert.equal(await page.locator(".note-card strong").textContent(), "Note 2");
+  assert.equal(await page.locator("#notesStrip .notes-say").textContent(), "2 edits");
+  assert.deepEqual(await page.locator(".edit-go span").allTextContents(), ["Show the yearly saving on this card", "Keep this price when Yearly is on"]);
+  await page.locator(".edit-go").nth(1).click();
+  assert.equal(await page.locator(".note-card strong").textContent(), "Edit 2");
   await page.waitForFunction(() => document.activeElement?.closest(".note-card"), null, { timeout: 2000 });
 
   // A picture without parts says so when pointing
@@ -304,7 +306,9 @@ test("Point and ask: hover names a part, a click pins a note, Wider part moves i
   await page.waitForFunction(() => document.querySelectorAll(".note-pin").length === 2, null, { timeout: 3000 }).catch(() => {});
   assert.equal(await page.locator(".note-pin").count(), 2);
 
-  await page.getByRole("button", { name: "Clear notes" }).click();
+  await page.getByRole("button", { name: "Remove edit 2" }).click();
+  assert.equal(await page.locator(".note-pin").count(), 1);
+  await page.getByRole("button", { name: "Remove edit 1" }).click();
   assert.equal(await page.locator(".note-pin").count(), 0);
   assert.equal(await page.evaluate(() => localStorage.getItem("vibegarden:sample-app:notes")), null);
   assert.deepEqual(errors, []);
@@ -362,7 +366,7 @@ test("in a live garden a picture's parts are a file beside it, fetched once Edit
 
 test("in a live garden with agent actions, Ask an agent sends the notes for review", async (t) => {
   const { graph, desktop, browser } = await gardenWithPicture(t);
-  const html = renderHtml(graph, { testHooks: true, live: { agents: { url: "/vibegarden/agent", token: "page-token" } } });
+  const html = renderHtml(graph, { testHooks: true, live: { agents: { url: "/vibegarden/agent", token: "page-token" }, send: { url: "/vibegarden/send", token: "t", header: "x-vibegarden-send", cwd: "/app", sessions: [], sent: [], hook: true } } });
   const origin = await serve(t, { "/vibegarden/": ["text/html", html] });
   const context = await browser.newContext({ viewport: { width: 1000, height: 800 } });
   const page = await context.newPage();
@@ -384,9 +388,10 @@ test("in a live garden with agent actions, Ask an agent sends the notes for revi
   await page.mouse.click(where.x, where.y);
   await page.locator(".note-card textarea").fill("Say Start free trial");
   await page.locator(".note-card").getByRole("button", { name: "Done" }).click();
-  await page.locator("#notesStrip").getByRole("button", { name: "Ask an agent" }).click();
+  await page.locator("#composeTo").selectOption("agents");
+  await page.locator("#notesStrip").getByRole("button", { name: "Send to agent" }).click();
   const dialog = page.locator("dialog.agent-dialog");
-  assert.equal(await dialog.locator(".agent-subject").textContent(), "1 note · Pricing");
+  assert.equal(await dialog.locator(".agent-subject").textContent(), "1 edit · Pricing");
   assert.equal(await dialog.locator("textarea:not(.agent-prompt)").count(), 0, "the notes are the request");
   await dialog.getByRole("button", { name: "Review request" }).click();
   await dialog.locator(".agent-prompt").waitFor();
