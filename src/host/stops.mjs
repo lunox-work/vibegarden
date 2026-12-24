@@ -281,6 +281,7 @@ export function createStops({ garden, visual, out, behaves = () => false, push: 
     work();
   }
   // What the viewer lists: the garden's own channel, cut to the stops.
+  // since: made after the five were fixed, which the line under the tree leaves out
   // state: "building" until its tree and its before and after are made. why:
   // its version couldn't be built
   function list() {
@@ -288,7 +289,7 @@ export function createStops({ garden, visual, out, behaves = () => false, push: 
     if ((garden.changes?.key ?? null) !== picked) due();
     const { key = null, reading = false, more = false, failed = null } = garden.changes ?? {};
     const said = {
-      list: rows, stops: stops.map((stop) => ({ id: stop.id, commit: stop.commit, state: stop.ready && !waits(stop) ? "ready" : "building", ...(stop.why ? { why: stop.why } : {}) })),
+      list: rows, stops: stops.map((stop) => ({ id: stop.id, commit: stop.commit, state: stop.ready && !waits(stop) ? "ready" : "building", ...(stop.why ? { why: stop.why } : {}), ...(held?.fixed && !held.fixed.includes(stop.id) ? { since: true } : {}) })),
       // Nothing is said of the changes before what was picked last is read
       reading: !!reading || (!failed && !!garden.changes && (!known || (!full && !!more))), failed,
     };

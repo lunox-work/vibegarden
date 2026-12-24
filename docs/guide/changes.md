@@ -43,7 +43,7 @@ Open a page and the list is those of the changes shown that touched it, the newe
 
 ## The app at a change
 
-Click a change in **Changes**, or its date on the line under the tree, and the garden shows the app as that change left it: the pages it had then, with their pictures. **Live** goes back. A scroll never changes the tree: over it, it zooms. It only looks: your app and its files stay as they are.
+Click a change in **Changes**, or its date on the line under the tree, and the garden shows the app as that change left it: the pages it had then, with their pictures. **Live** goes back. A scroll never changes the tree: over it, it zooms. It only looks: your app and its files stay as they are. The line has the five from the past and **Live**; a change made since is clicked in the list.
 
 - What you were looking at stays until the change you clicked is ready. One that can't be built says why.
 - A prompt's work is shown as of the commit it landed in.

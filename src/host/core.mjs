@@ -145,8 +145,6 @@ export function createHost({
     // The history in hand, never waited for: the newest changes before the
     // whole of it is read ({ changes, full })
     soFar: () => garden.historySoFar?.() ?? null,
-    // A commit inside a merge, on a page's own history alone
-    find: (id) => garden.pageHistories?.entry(id) ?? null,
     // The sign-in the garden's own pictures of that user are taken with
     signin: async (who) => {
       const file = (await savedRoles(repo)).find((s) => s.name === who)?.storageState, at = file && await garden.appAddress?.();

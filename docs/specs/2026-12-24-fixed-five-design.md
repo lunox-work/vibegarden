@@ -1,6 +1,6 @@
 # Five from the past, then only what is made from here
 
-Status: agreed 24 December 2026, built but for two parts and not yet measured. Built: an open page's list (the host's `/history` answers with the listed changes that touched the page), the fixed pick and changes added since (`fixedStops` in `src/change-stops.mjs`, `fix` in `src/host/stops.mjs`), every page compared ahead (the rest after the first few, `afterNote` in `src/visual-history.mjs`), a late or failed stop tried twice more and no button for one given up on (`comparedState` in `src/viewer/ready.js`). Not built: the line under the tree cut to the five and Live (it has every stop), and `compare` refusing a change that isn't listed. Not measured: the lab's garden from zero, the app suite, the preview at three widths.
+Status: built 24 December 2026, unreleased. Not measured yet: the lab's garden from zero, the app suite, the preview at three widths.
 
 Changes part of [five stops](2026-12-23-five-stops-design.md): the five are picked once and stay, a new change is added and none leaves, every page of a listed change is compared ahead, and an open page's list is no longer its whole history.
 
@@ -35,7 +35,7 @@ No new button, step or setting.
 
 **Every page ahead** (`src/visual-history.mjs`). A change's pages are still taken the first few first, the likeliest (`FIRST_PAGES`), and the rest now follow in a pass of their own whether one of the first showed something or not. `comparisons.later` stays for one case: where none of the first few opened at all the version is as shut to the rest, and they are left for a click. The pages no tree has today stay limited (`ASIDE`), named without a button past it. A version is opened once with all the pages wanted of it, so the cost is pages, not versions: about 1.4 s each on a quiet machine, four at a time.
 
-**A page's own history goes.** The host no longer reads a page's whole history for the viewer (`find`, a commit inside a merge; the page-history read in `src/host/core.mjs`), and behaviour examples run for the listed changes alone. `compare` answers only for a listed change.
+**A page's own history goes from the viewer.** The host's `/history` answers with the listed changes that touched the page; the page's own history (`src/page-history.mjs`) still says its file and whether the oldest listed is the change that made it, and still fills a saved file. Behaviour examples run for the listed changes alone. The host no longer looks up a commit inside a merge for a comparison (`find`). `compare` still answers for any change in the app's history when asked directly, as a garden that compares nothing ahead needs; no list offers one that isn't shown.
 
 **The viewer.** `comparedState` (`src/viewer/ready.js`) gives "open" only where the host has a kept result or the host compares nothing ahead (`asOpened`); a stop still building or due another try is "coming", one given up on is "none". `storyChanges` (`src/viewer/page-history.js`) filters the listed rows by the open page in place of reading the page's own changes. The line under the tree (`src/viewer/time.js`) takes the five and Live.
 
@@ -49,6 +49,7 @@ All five took about 200 s from zero on a real app with the first four pages of e
 
 - `test/change-stops.test.mjs`: fixed picks stay when the history grows by a quarter and when one looks the same; changes since are appended; a fixed id gone from the history drops out.
 - The host's stops test: a pull of several is compared newest first; a late stop is tried twice more, then says why.
-- `test/visual-history.test.mjs`: every page of a change is compared ahead; `compare` refuses a change that isn't listed.
+- `test/change-index.test.mjs`: every page of a change is compared ahead, the rest after the first few.
+- `test/time-machine.test.mjs`: the line under the tree keeps the five and Live with changes made since.
 - A viewer test: an open page lists only the listed changes that touched it, and no page is a button without a kept result.
 - The app suite, the lab's garden from zero with its timings, and the preview at 1440, 1000 and 390 px.
