@@ -17,7 +17,7 @@ If your dev server is running, the garden opens at once at `http://localhost:519
 - **Pages are branches.** Click one to open it: while your app runs, the page itself, live, as the user you picked, at desktop, tablet and phone sizes; otherwise its picture.
 - **Each page says when it last changed**, and who changed it: Claude Code, Lovable, or whoever committed it. When the code behind a page changes (an API route it calls, a table it reads), the page says that too.
 - **Five changes say how the app got here**, down the left of the tree: the latest, the first and three between. Click one to see the app as it was then, or a page of it to see that page before and after.
-- **Point at a part of a page and say what should change.** Vibegarden turns your notes into one request for your coding agent.
+- **Point at a part of a page and say what should change.** Send your edits straight to your coding agent.
 
 > Vibegarden used to draw tests as leaves and replay them, and to record each Claude Code edit as it was made, through hooks that held the agent to it. That work is set aside while the focus is on an app's history of changes, and kept whole in [stash/](stash/README.md); `vibegarden test`, `before` and `after` are not commands for now. The before and after in **Changes** is not that recording: it is made from your git history, by running both versions.
 
@@ -59,7 +59,7 @@ In Claude Code, a turn that changed a page or something behind one then ends wit
 Vibegarden: edited Checkout and Cart. See it on the tree: http://localhost:5173/vibegarden/#change=4f1c2d3e
 ```
 
-It comes from a hook in `.claude/settings.json` that asks no model, says nothing to the agent and never stops an edit or a turn. `npx vibegarden init --no-hook` takes it out ([more](docs/guide/init.md#the-line-in-claude-code)).
+It comes from a hook in `.claude/settings.json` that asks no model, says nothing to the agent and never stops an edit or a turn. Another waits for what you [send from the garden](#send-to-your-agent). `npx vibegarden init --no-hook` takes both out ([more](docs/guide/init.md#the-line-in-claude-code)).
 
 ## Signed-in pages
 
@@ -86,14 +86,24 @@ The local garden makes the latest change ready beside the pictures of the tree, 
 
 ## Point at a part and ask
 
-Open a page in the live garden and press **Edit page** in its address bar. The app holds still, and Vibegarden reads the parts on screen: what each part is, where it is, and, when the app says so, where it is in the code. To note something further down, turn Edit page off, scroll, and turn it on again. Where the app isn't running, Edit page works the same over the page's picture, whose parts were read when it was taken. Move over the page to see each part named, click one, and write what should change there. **Wider part** picks the part around it, such as the whole card around a button. Add as many notes as you like, on one page or several, at any of the screen sizes (**Desktop**, **Tablet** and **Phone**: on a phone three icons, past it one button that steps through them).
+Open a page in the live garden and press **Edit page** in its address bar. The app holds still, and Vibegarden reads the parts on screen: what each part is, where it is, and, when the app says so, where it is in the code. To note something further down, turn Edit page off, scroll, and turn it on again. Where the app isn't running, Edit page works the same over the page's picture, whose parts were read when it was taken. Move over the page to see each part named, click one, and write what should change there. **Wider part** picks the part around it, such as the whole card around a button. Add as many edits as you like, on one page or several, at any of the screen sizes (**Desktop**, **Tablet** and **Phone**: on a phone three icons, past it one button that steps through them).
 
-The notes strip under the address bar turns all of them into one request, numbered in the order you made them, with each part's page, its name, its file and line, and what should change:
+Each edit goes into the box under **Changes**, with anything you type there, and one **Send** hands it all to your agent: [where it goes](#send-to-your-agent).
 
-- **Copy request** puts it on the clipboard, to paste into Lovable's chat, Bolt, Replit or any coding agent. This works in a saved file and in a builder's preview.
-- **Ask an agent**, in a live garden with agent actions on, sends it to Claude Code, Lovable or Replit after the same review as any other request.
+Where a part is in the code comes from the app's development build: React 18's development source, React 19's element stacks mapped through the dev server's source maps, `lovable-tagger`, or `data-lov-id` and `data-component-*` attributes. A part that is a whole shared component, such as a `Button` from a UI kit, names the file and line that use it first and the component's own file second, so a change to one button doesn't land on all of them. Other frameworks get each part's kind, name and place on the screen, which an agent can search for. The request says when its pictures were taken, since the code may have moved since. Edits stay in your browser until you send them or take them out.
 
-Where a part is in the code comes from the app's development build: React 18's development source, React 19's element stacks mapped through the dev server's source maps, `lovable-tagger`, or `data-lov-id` and `data-component-*` attributes. A part that is a whole shared component, such as a `Button` from a UI kit, names the file and line that use it first and the component's own file second, so a change to one button doesn't land on all of them. Other frameworks get each part's kind, name and place on the screen, which an agent can search for. The request says when its pictures were taken, since the code may have moved since. Notes stay in your browser until you clear them.
+## Send to your agent
+
+In beta. Type in the box under **Changes**, or pin edits with **Edit page**, and press **Send**. The box says where it goes, and you can choose:
+
+| You work in | What Send does |
+|---|---|
+| Claude Code, with a session open in the app's folder | The prompt goes into that session, in the terminal or the desktop app. The garden says when it is working and when it is done. |
+| Claude Code, with none open | A terminal opens with the prompt filled in. Press Enter to send it. |
+| Codex, Cursor | A new chat opens with the prompt filled in. Press Enter to send it. |
+| Lovable, Bolt, Replit or anything else | **Copy prompt** copies it, to paste into the chat. A saved garden and a builder's preview always do this. |
+
+Sending into an open session needs the hooks `npx vibegarden init` adds to `.claude/settings.json` (run it again in an app already set up, then reopen Claude Code). The session's own permissions apply: it still asks before anything it would ask about. Only the garden on your own computer can send, and `npx vibegarden init --no-hook` turns it off.
 
 ## Ask an agent from the garden
 

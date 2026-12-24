@@ -53,6 +53,7 @@ const PARTS = [
   "ready.js", // what has come in: pages pictured, and the list of changes, merged and never emptied
   "logic.js", // the replayable examples below a prompt or commit
   "changes.js", // the app's history down the left of the tree: changes, their prompts and pages
+  "send.js", // the box under Changes: what is typed and the edits pinned on pages, sent to the person's agent
   "page-history.js", // an open page's timeline, down its left
   "shell.js", // the bar over the column: the app's name and its menu, the timeline as a panel of its own, the column folded away
   "room.js", // in a builder's preview: one left panel at a time, and the tip that makes room
@@ -68,7 +69,7 @@ const PARTS = [
 // Modules the CLI and the viewer share, inlined in their own scope so their
 // helpers never meet the viewer's; only these names come out
 const SHARED = ["journeys.mjs", "pages.mjs", "notes.mjs"];
-const SHARED_NAMES = ["pageNodes", "everyView", "pagesOf", "pageIn", "pageById", "viewId", "nodeOf", "linkViews", "copyOf", "roleLabel", "roleUser", "roleState", "journeyOrder", "promptContext", "NOTE_LIMIT", "NOTE_TEXT", "cleanElements", "cleanNote", "partLabel", "codePlace", "notesPrompt"];
+const SHARED_NAMES = ["pageNodes", "everyView", "pagesOf", "pageIn", "pageById", "viewId", "nodeOf", "linkViews", "copyOf", "roleLabel", "roleUser", "roleState", "journeyOrder", "promptContext", "NOTE_LIMIT", "NOTE_TEXT", "cleanElements", "cleanNote", "partLabel", "partName", "codePlace", "notesPrompt"];
 function sharedScript() {
   const code = SHARED.map((f) => readFileSync(new URL(`./${f}`, import.meta.url), "utf8").replace(/^import .*$/gm, "").replace(/^export /gm, "")).join("\n");
   return `const { ${SHARED_NAMES.join(", ")} } = (() => {\n${code}\nreturn { ${SHARED_NAMES.join(", ")} };\n})();`;

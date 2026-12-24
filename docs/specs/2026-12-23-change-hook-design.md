@@ -2,7 +2,7 @@
 
 Status: built 23 December 2026, unreleased. Tried on three apps with real sessions: [the run note](../runs/2026-12-23-claude-code-hook.md).
 
-Since then (24 December 2026): Changes shows [five changes](2026-12-23-five-stops-design.md), so the link opens a change only while it is one of them; an older turn's shows the tree.
+Since then (24 December 2026): Changes shows [five changes](2026-12-23-five-stops-design.md), so the link opens a change only while it is one of them; an older turn's shows the tree. A second hook waits for what the person sends from the garden, and is the one that speaks to the agent ([send to your agent](2026-12-24-send-to-agent-design.md)).
 
 It brings back a Claude Code hook. The hooks of 0.5.0 were set aside on 12 December ([stash](../../stash/README.md)): they held the agent to recording each change, by refusing edits and sending it back at the end of a turn. This one refuses nothing, sends the agent back for nothing and says nothing to it. It tells the person.
 

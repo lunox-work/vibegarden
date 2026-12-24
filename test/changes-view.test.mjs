@@ -185,13 +185,13 @@ test("the history of changes: every prompt and change under its day, each with a
   await head("Add an archive button").click();
   assert.equal(await page.locator(".change.open .change-see").getAttribute("href"), "https://github.com/sam/app/commit/c2e8a4f6b0d3e9c5a1f7b3d0e6c2a8f4b1d7e3c9");
 
-  // The box for the next prompt: it takes words, and Send says it is coming soon
+  // The box for the next prompt, in beta: a saved garden has no agent to
+  // send to, so it copies
+  assert.equal(await page.locator("#composeSend").isDisabled(), true, "nothing to send yet");
   await page.locator("#changesPrompt").fill("Make the badge green");
-  assert.equal(await page.locator(".compose-send").getAttribute("aria-disabled"), "true");
-  await page.locator("#changesPrompt").press("Enter");
-  assert.equal(await page.locator("#changesPrompt").inputValue(), "Make the badge green", "nothing is sent");
-  assert.equal(await page.locator(".compose-soon").evaluate((s) => s.classList.contains("said")), true);
-  assert.equal(await page.locator(".compose-soon").innerText(), "Coming soon");
+  assert.equal(await page.locator(".compose-beta").innerText(), "Beta");
+  assert.equal(await page.locator("#composeSend").innerText(), "Copy prompt");
+  assert.equal(await page.locator("#composeTo").isVisible(), false);
   // Typing in it moves nothing on the tree: f is a letter there
   await page.locator("#changesPrompt").press("f");
   assert.equal(await page.locator("#changesPrompt").inputValue(), "Make the badge greenf");

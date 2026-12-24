@@ -4,6 +4,8 @@ What changed in each release of the [`vibegarden`](https://www.npmjs.com/package
 
 ## Unreleased
 
+- **Send to your agent, in beta.** What you type under **Changes** goes into the Claude Code session you have open, in the terminal or the desktop app, and the garden says when it is done. With none open, it opens Claude Code, Codex or Cursor with the prompt filled in, or copies it. Run `npx vibegarden init` again in an app already set up, and reopen Claude Code.
+- **Edit page** puts each edit in the same box, ready to send together, with **Send** over the page too. This replaces **Copy request** and **Clear notes**.
 - **Changes** has five changes: the latest, the first and three between. Click one to see the app as that change left it, or a page of it for its before and after. On a new install the tree and the latest change are made ready side by side, then the other four one after another, and nothing else until you open it: a page's own list still has every change to it, each compared when you click it. A change that shows nothing gives its place to one close by, whose code changed most of what a page shows. A scroll over the tree zooms again and never changes the day; the line under the tree has every date in view, to click. The list no longer reads back through older changes, and its days are no longer buttons.
 - In **Changes**, one of the three between whose code changed next to nothing of what a page shows gives its place at once to a far bigger change close by, where both of its versions were started to find nothing.
 - A before and after no longer goes missing on a Tailwind 4 app where one version has an icon the other doesn't: the old version was said to show an error from the dev server.

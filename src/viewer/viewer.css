@@ -519,16 +519,43 @@ button.change-chip:active{transform:scale(.97)}
 .changed-who .ago{font-size:12px;color:var(--muted)}
 .changed-words{max-width:80ch;font-size:14px;line-height:1.45;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
 .changed-by .change-chips{margin-top:8px}
-/* The box for the next prompt; Send is blocked and says it is coming soon */
+/* The box for the next prompt (send.js): edits pinned on pages, what is typed,
+   where it goes, and over it what was sent */
 .compose{flex:none;margin:0 8px 8px;padding:8px 8px 6px 12px;border:1px solid var(--line);border-radius:12px;background:var(--field)}
 .compose:focus-within{border-color:var(--accent)}
 .compose textarea{display:block;width:100%;max-height:140px;padding:2px 0;border:0;outline:none;resize:none;background:transparent;color:var(--ink);font:inherit;font-size:13px;line-height:1.45}
 .compose textarea::placeholder{color:var(--muted)}
-.compose-foot{display:flex;align-items:center;justify-content:flex-end;gap:10px;margin-top:4px}
-.compose-soon{font-size:11.5px;color:var(--muted)}
-.compose-soon.said{animation:soon-said .9s ease}
-@keyframes soon-said{25%{color:var(--accent)}}
-.compose-send{padding:5px 13px;border:0;border-radius:999px;background:var(--chip);color:var(--muted);font-size:12.5px;cursor:not-allowed}
+.compose-foot{display:flex;align-items:center;gap:8px;margin-top:6px}
+.compose-beta{flex:none;padding:1px 7px;border:1px solid var(--line);border-radius:999px;color:var(--muted);font-size:11px;line-height:1.5}
+.compose-to{flex:1;min-width:0;display:flex;justify-content:flex-end}
+.compose-to[hidden]{display:block;visibility:hidden}
+.compose-to select{appearance:none;max-width:100%;padding:5px 20px 5px 8px;border:0;border-radius:var(--r-chip);background:transparent var(--chevron) right 7px center/8px no-repeat;color:var(--muted);font:inherit;font-size:12px;text-overflow:ellipsis;cursor:pointer}
+@media(hover:hover){.compose-to select:hover{background-color:var(--hover);color:var(--ink)}}
+.send-go{flex:none;padding:6px 14px;border:0;border-radius:var(--r-ctl);background:var(--ink);color:var(--on-ink);font-size:12.5px;font-weight:500;white-space:nowrap;transition:background-color .15s ease,color .15s ease}
+.send-go:disabled{background:var(--chip);color:var(--muted);cursor:default}
+.compose-say{margin:6px 0 0;color:var(--muted);font-size:12px;line-height:1.4}
+.say-clear{padding:0;border:0;background:transparent;color:var(--ink);font-size:inherit;text-decoration:underline;text-underline-offset:2px}
+.compose-edits{margin:0 0 8px -6px;padding:0;list-style:none;display:flex;flex-direction:column;gap:4px;max-height:min(208px,30vh);overflow:auto}
+.compose-edits[hidden],.compose-sent[hidden],.compose-say[hidden]{display:none}
+.compose-edits li{flex:none;display:flex;align-items:center;border-radius:var(--r-ctl);background:var(--chip);animation:edit-in .28s var(--ease-out)}
+@keyframes edit-in{from{opacity:0;transform:translateY(6px)}}
+.edit-go{flex:1;min-width:0;display:grid;grid-template-columns:auto minmax(0,1fr);gap:0 9px;align-items:center;padding:6px 4px 6px 8px;border:0;border-radius:inherit;background:transparent;color:var(--ink);font-size:13px;text-align:left}
+.edit-go b{grid-row:span 2;display:grid;place-items:center;min-width:20px;height:20px;border-radius:999px;background:var(--accent);color:var(--frame);font-size:10.5px;font-variant-numeric:tabular-nums}
+.edit-go :is(span,small){overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.edit-go small{color:var(--muted);font-size:11.5px}
+.edit-off,.sent-do{flex:none;min-width:28px;height:28px;padding:0 6px;border:0;border-radius:var(--r-chip);background:transparent;color:var(--muted);font-size:14px}
+@media(hover:hover){.compose-edits li:hover{background:var(--chip-hover)}:is(.edit-off,.sent-do):hover{color:var(--ink)}}
+.compose-sent{flex:none;margin:0 12px 8px;padding:0;list-style:none;display:flex;flex-direction:column;gap:2px;max-height:120px;overflow:auto}
+.sent{display:flex;align-items:center;gap:8px;min-height:28px;padding:0 6px;font-size:12.5px;animation:edit-in .28s var(--ease-out)}
+.sent-words{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sent small{flex:none;color:var(--muted);font-size:12px}
+.sent-do{font-size:12px}
+.sent-dot{flex:none;width:8px;height:8px;border-radius:50%;background:var(--muted)}
+.working > .sent-dot{background:var(--accent);animation:sent-beat 1.4s ease-in-out infinite}
+.done > .sent-dot{background:var(--green)}
+.lost > .sent-dot{background:transparent;box-shadow:inset 0 0 0 1.5px var(--muted)}
+@keyframes sent-beat{50%{opacity:.35}}
+@media(prefers-reduced-motion:reduce){.compose-edits li,.sent,.working > .sent-dot,.notes-pill{animation:none}}
 .panel.open{visibility:visible;opacity:1;transform:none;transition-delay:0s}
 /* As the viewer starts, a panel that is open is simply there (main.js) */
 .app[data-starting] .panel{transition:none}
@@ -1064,7 +1091,7 @@ kbd{font:10px ui-monospace,Menlo,monospace;border:1px solid var(--line);border-b
 @media(hover:hover){.sizes button:not([aria-pressed=true]):hover{color:var(--ink);opacity:1}}
 .frame:is(.size-tablet,.size-phone) img{background:transparent;padding:14px 0;box-sizing:border-box;filter:drop-shadow(0 6px 18px var(--shade))}
 /* Edit page (point mode): parts of a page picture, numbered notes on them and the
-   notes strip. Drawn in the accent, never a result colour (notes.js) */
+   pill that sends them. Drawn in the accent, never a result colour (notes.js) */
 .chrome .point{flex:none;display:inline-flex;align-items:center;gap:5px;height:26px;margin-left:4px;padding:0 11px 0 9px;border:1px solid var(--line);border-radius:8px;background:var(--card);color:var(--ink);font-size:12px;font-weight:500;line-height:1;white-space:nowrap;box-shadow:0 1px 2px color-mix(in srgb,var(--shade) 10%,transparent);transition:background .15s,border-color .15s,color .15s}
 .chrome .point svg{flex:none;color:var(--accent)}
 .chrome .point[hidden]{display:none}
@@ -1096,23 +1123,12 @@ kbd{font:10px ui-monospace,Menlo,monospace;border:1px solid var(--line);border-b
 .note-actions{display:flex;justify-content:flex-end;gap:6px}
 .note-actions .copy::before{display:none}
 .parts-note{top:auto;bottom:12px;right:50%;translate:50% 0;max-width:calc(100% - 28px);white-space:normal;text-align:center;border-radius:8px}
-.notes-strip{flex-direction:column;align-items:stretch;gap:6px}
-.notes-head{min-height:30px;display:flex;align-items:center;justify-content:space-between;gap:8px 12px;flex-wrap:wrap}
-.notes-toggle{display:flex;align-items:baseline;gap:0;min-width:0;padding:2px 0;border:0;background:transparent;color:var(--ink);font-size:12.5px;text-align:left}
-.notes-toggle span{margin-left:.35em;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.notes-toggle::before{content:"";flex:none;align-self:center;width:7px;height:7px;margin-right:8px;border-right:1.5px solid currentColor;border-bottom:1.5px solid currentColor;rotate:-45deg;transition:rotate .2s var(--ease-out)}
-.notes-toggle[aria-expanded=true]::before{rotate:45deg}
-.notes-actions{display:flex;flex-wrap:wrap;gap:6px}
-.notes-actions .copy::before{display:none}
-.notes-actions button:disabled{opacity:.45;cursor:not-allowed}
-.notes-say{margin:0;color:var(--muted)}
-.notes-say:empty{display:none}
-.notes-list{margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:2px;max-height:180px;overflow:auto}
-.notes-row{display:grid;grid-template-columns:auto 1fr;gap:1px 9px;width:100%;padding:5px 7px;border:0;border-radius:6px;background:transparent;color:var(--ink);font-size:12px;text-align:left}
-@media(hover:hover){.notes-row:hover{background:var(--hover)}}
-.notes-row b{grid-row:span 2;display:grid;place-items:center;min-width:20px;height:20px;border-radius:999px;background:var(--accent);color:var(--frame);font-size:10.5px}
-.notes-row span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.notes-row small{color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* The pill over an open page: what to do, then the edits and Send */
+.notes-pill{position:absolute;z-index:6;left:50%;bottom:16px;translate:-50% 0;display:flex;align-items:center;gap:10px;box-sizing:border-box;width:max-content;max-width:calc(100% - 24px);min-height:40px;padding:5px 16px;border:1px solid var(--line);border-radius:999px;background:var(--card);color:var(--ink);font-size:13px;box-shadow:0 12px 32px -12px color-mix(in srgb,var(--shade) 55%,transparent);pointer-events:none;animation:edit-in .28s var(--ease-out)}
+.notes-pill[hidden]{display:none}
+.notes-pill.ready{padding-right:5px;pointer-events:auto}
+.notes-pill .send-go{border-radius:999px;min-height:30px}
+.notes-say{min-width:0;font-variant-numeric:tabular-nums}
 /* Dev: working on Vibegarden (VIBEGARDEN_DEVTOOLS=1 only, src/viewer/dev.js).
    A terminal: dark over the day theme, bright over night, so it never reads as part of the garden */
 .stage.dev-blank canvas,.stage.dev-blank .points{opacity:0;transition:opacity .2s ease}
@@ -1585,7 +1601,6 @@ body{background:var(--s-bg)}
 .compose{margin:0 12px 12px;padding:12px 10px 10px 16px;border-radius:var(--r-bubble);box-shadow:0 1px 2px color-mix(in srgb,var(--shade) 5%,transparent),0 8px 24px -18px color-mix(in srgb,var(--shade) 30%,transparent);transition:border-color .15s ease}
 .compose:focus-within{border-color:var(--s-tick)}
 .compose textarea{font-size:14px}
-.compose-send{padding:6px 14px;border-radius:var(--r-ctl)}
 .story-since{border-radius:var(--r-chip)}
 .story-view{border-radius:var(--r-chip)}
 .story-view[aria-pressed=true]{background:var(--s-sunken);border-color:var(--s-line);color:var(--s-ink)}
@@ -1710,9 +1725,8 @@ body{background:var(--s-bg)}
   .replay-head{grid-area:1/2;min-height:34px;margin:0 0 var(--top-gap)!important;padding-right:0}
   .screen{display:contents}
   .chrome{grid-area:1/3;min-width:0;margin-bottom:var(--top-gap);padding:0;border:0;background:transparent}
-  .notes-strip{grid-area:2/1/3/-1;border:1px solid var(--s-line);border-bottom-color:var(--s-line-2);border-radius:var(--r-pane) var(--r-pane) 0 0}
+  .notes-pill{position:relative;grid-area:3/1/4/-1;align-self:end;justify-self:center;left:auto;bottom:auto;translate:none;margin:0 12px 18px}
   .view{grid-area:3/1/4/-1;border:1px solid var(--s-line);border-radius:var(--r-pane);background:var(--frame);box-shadow:0 1px 2px color-mix(in srgb,var(--shade) 6%,transparent)}
-  .notes-strip:not([hidden]) + .view{border-top:0;border-top-left-radius:0;border-top-right-radius:0}
   .where .home{display:none}
   .controls{padding:0;border:0;background:transparent}
   /* The tree stands on the bar itself; its box shows only under the pointer */

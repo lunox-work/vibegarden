@@ -19,6 +19,7 @@ import { createReadStream } from "node:fs";
 import { readdir, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { delimiter, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { sentWords } from "./inbox.mjs";
 import { exists, physicalPath } from "./util.mjs";
 
 const MAX_LINE = 8 * 1024 * 1024, MAX_COMMAND = 4000;
@@ -101,8 +102,21 @@ async function* lines(file) {
 
 const parse = (line) => { try { return JSON.parse(line); } catch { return null; } };
 
+// What the person sent from the garden (src/inbox.mjs) reaches a session
+// through a hook, as a notification: a line of its own, or, in the middle of
+// a turn, a command that was queued
+function sentOf(entry) {
+  const queued = entry.type === "attachment" && entry.attachment?.type === "queued_command" ? entry.attachment : null;
+  const text = queued ? queued.prompt : entry.type === "user" && !entry.isSidechain ? entry.message?.content : null;
+  if ((queued ?? entry).origin?.kind !== "task-notification" || typeof text !== "string" || !/^\s*<task-notification>/.test(text)) return null;
+  const words = sentWords(text);
+  return words && { text: words, images: 0 };
+}
 // The person's words in a prompt line, and its pictures, or null
 function promptOf(entry) {
+  if (!entry) return null;
+  const sent = sentOf(entry);
+  if (sent) return sent;
   if (entry?.type !== "user" || entry.isMeta || entry.isSidechain) return null;
   if (entry.origin != null && entry.origin?.kind !== "human") return null;
   const content = entry.message?.content;
@@ -187,7 +201,7 @@ async function readSession(file, extra, roots, owns) {
   for await (const line of lines(file)) {
     const entry = parse(line);
     if (!entry) continue;
-    if (entry.type === "user") {
+    if (entry.type === "user" || entry.type === "attachment") {
       const edit = editOf(entry);
       if (edit) { addEdit(current, edit); continue; }
       const said = promptOf(entry);

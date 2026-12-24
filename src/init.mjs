@@ -72,26 +72,31 @@ function withoutAgentNote(text) {
 const isOurs = (hook) => String(hook?.command ?? "").includes(HOOK_MARK);
 // The app a hook of ours is for: --app's folder, "" for the repository's own
 const appOf = (hook) => { const m = / --app ("(?:[^"\\]|\\.)*"|\S+?)(?:;|\s|$)/.exec(hook.command); return m ? m[1].replace(/^"|"$/g, "") : ""; };
-const isOldHook = (hook) => isOurs(hook) && !/\bturn-(?:start|end)\b/.test(hook.command);
+const verbOf = (hook) => /\b(turn-start|turn-end|listen)\b/.exec(hook.command.split(HOOK_MARK).at(-1))?.[1] ?? null;
+const isOldHook = (hook) => isOurs(hook) && !verbOf(hook);
 
-// Today's two hooks: a line to the person as a turn ends, where it changed
+// Today's hooks: a line to the person as a turn ends, where it changed
 // something to look at on the tree (src/turn-start.mjs, src/turn-end.mjs;
 // docs/specs/2026-12-23-change-hook-design.md). script: the hook's file from
 // the repository's root. A clone with no node_modules yet, or a machine with
 // no node, says nothing: a file that isn't there is an import that fails
 // quietly, and the shell always leaves with 0
-const HOOK_EVENTS = { UserPromptSubmit: ["turn-start", 10], Stop: ["turn-end", 20] };
+// And the one that waits beside an open session for what the person sends it
+// from the garden (src/inbox.mjs), for a week at most: it alone may leave with
+// 2, which is what hands the prompt over (asyncRewake)
+const WEEK_S = 7 * 24 * 3600;
+const HOOK_EVENTS = { SessionStart: [["listen", WEEK_S]], UserPromptSubmit: [["turn-start", 10]], Stop: [["turn-end", 20], ["listen", WEEK_S]] };
 export function claudeHooks(script, app = null) {
   const run = `node -e "import(require('node:url').pathToFileURL(process.argv[1])).catch(()=>{})"`;
-  return Object.fromEntries(Object.entries(HOOK_EVENTS).map(([event, [verb, timeout]]) => [event,
-    { type: "command", command: `${run} "$CLAUDE_PROJECT_DIR/${script}" ${verb}${app ? ` --app "${app}"` : ""}; exit 0`, timeout }]));
+  return Object.fromEntries(Object.entries(HOOK_EVENTS).map(([event, hooks]) => [event, hooks.map(([verb, timeout]) => (
+    { type: "command", command: `${run} "$CLAUDE_PROJECT_DIR/${script}" ${verb}${app ? ` --app "${app}"` : ""}; ${verb === "listen" ? "[ $? -eq 2 ] && exit 2; " : ""}exit 0`, timeout, ...(verb === "listen" ? { asyncRewake: true } : {}) }))]));
 }
 // The settings file with those hooks (null: without any of ours) in place of
 // any this app had: { text, had, old } or { unchanged }, or { reason } to
 // leave it alone. The person's own hooks, their order and every other
 // setting stay. oldOnly: only 0.5.0's go
 export function withClaudeHooks(text, wanted, app = null, { oldOnly = false } = {}) {
-  if (text === null || !text.trim()) return wanted ? { text: `${JSON.stringify({ hooks: Object.fromEntries(Object.entries(wanted).map(([event, hook]) => [event, [{ hooks: [hook] }]])) }, null, 2)}\n` } : { unchanged: true };
+  if (text === null || !text.trim()) return wanted ? { text: `${JSON.stringify({ hooks: Object.fromEntries(Object.entries(wanted).map(([event, hooks]) => [event, [{ hooks }]])) }, null, 2)}\n` } : { unchanged: true };
   if (!wanted && !text.includes(HOOK_MARK)) return { unchanged: true };
   let settings;
   try { settings = JSON.parse(text); } catch { return { reason: "it isn't plain JSON" }; }
@@ -102,7 +107,7 @@ export function withClaudeHooks(text, wanted, app = null, { oldOnly = false } = 
   let old = false, had = false;
   for (const [event, groups] of Object.entries(hooks)) {
     const kept = [];
-    let placed = false;
+    const due = new Map((wanted?.[event] ?? []).map((hook) => [verbOf(hook), hook]));
     for (const group of groups) {
       if (!Array.isArray(group?.hooks) || !group.hooks.some(isOurs)) { kept.push(group); continue; }
       const left = [];
@@ -111,15 +116,16 @@ export function withClaudeHooks(text, wanted, app = null, { oldOnly = false } = 
         else if (!oldOnly && isOurs(hook) && appOf(hook) === (app ?? "")) {
           had = true;
           // Updated where it stands
-          if (wanted?.[event] && !placed) { left.push({ ...hook, ...wanted[event] }); placed = true; }
+          const now = due.get(verbOf(hook));
+          if (now) { left.push({ ...hook, ...now }); due.delete(verbOf(hook)); }
         } else left.push(hook);
       }
       if (left.length) kept.push({ ...group, hooks: left });
     }
-    if (wanted?.[event] && !placed) kept.push({ hooks: [wanted[event]] });
+    if (due.size) kept.push({ hooks: [...due.values()] });
     if (kept.length || !groups.length) next[event] = kept;
   }
-  for (const event of Object.keys(wanted ?? {})) next[event] ??= [{ hooks: [wanted[event]] }];
+  for (const event of Object.keys(wanted ?? {})) next[event] ??= [{ hooks: wanted[event] }];
   const out = { ...settings };
   if (Object.keys(next).length) out.hooks = next; else delete out.hooks;
   const indent = text.match(/^[ \t]+(?=")/m)?.[0] ?? "  ";
@@ -170,7 +176,7 @@ async function hookWrites(dir, shown, say, { hook, preview }) {
     const edit = withClaudeHooks(before, claudeHooks(script, place), place);
     if (!edit.text) return null;
     return { text: edit.text, said: edit.had ? `Updated the Vibegarden hook in ${shown(path)}`
-      : `Added a Claude Code hook to ${shown(path)}${edit.old ? ", in place of the old Vibegarden hooks" : ""}: when a turn changes a page or what is behind it, one line says so with a link to it on the tree. To take it out: vibegarden init --no-hook` };
+      : `Added a Claude Code hook to ${shown(path)}${edit.old ? ", in place of the old Vibegarden hooks" : ""}: when a turn changes a page or what is behind it, one line says so with a link to it on the tree, and what you send from the garden goes to the session you have open. To take it out: vibegarden init --no-hook` };
   } }];
 }
 
